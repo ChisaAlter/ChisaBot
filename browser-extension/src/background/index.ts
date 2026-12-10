@@ -1405,6 +1405,12 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           pushStateSnapshot();
           return { ok: true };
         }
+        case "PANEL_RECONNECT": {
+          if (!auth) return { ok: false, error: "尚未登录。" };
+          wsClient.start();
+          pushStateSnapshot();
+          return { ok: true };
+        }
         case "PANEL_SET_ATTACHED": {
           tabGroups.setAttached(msg.attached);
           if (!msg.attached) {

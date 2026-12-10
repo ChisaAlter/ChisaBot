@@ -223,6 +223,7 @@ export type PanelRequestMessage =
       code: string;
     }
   | { type: "PANEL_LOGOUT" }
+  | { type: "PANEL_RECONNECT" }
   | { type: "PANEL_SET_ATTACHED"; attached: boolean }
   | { type: "PANEL_FOCUS_TAB"; tabId: number }
   | { type: "PANEL_RESUME_CONTROL" }

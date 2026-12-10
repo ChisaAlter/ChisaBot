@@ -52,6 +52,10 @@ export function TopBar({
     statusText = `${botName}已附着当前标签页`;
   }
 
+  const statusTitle = runtime.wsError
+    ? `${statusText}：${runtime.wsError}`
+    : statusText;
+
   return (
     <header className="sp-topbar" data-surface="panel">
       <div className="sp-topbar-left">
@@ -79,7 +83,7 @@ export function TopBar({
         </button>
       </div>
 
-      <div className="sp-status-pill" data-surface="inset" title={statusText}>
+      <div className="sp-status-pill" data-surface="inset" title={statusTitle}>
         <span className="sp-status-dot" data-tone={tone} />
         <span className="sp-status-text">{statusText}</span>
       </div>

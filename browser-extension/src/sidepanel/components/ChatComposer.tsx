@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useState } from "react";
 import type { TabContextSummary } from "../../types/protocol";
 
 interface ChatComposerProps {
@@ -7,8 +7,10 @@ interface ChatComposerProps {
   running: boolean;
   liveStepLabel: string | null;
   disabled: boolean;
+  canSend?: boolean;
+  clearDraftToken?: { seq: number; text: string } | null;
   onToggleAttached: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<boolean>;
   onStop: () => void;
 }
 
@@ -28,22 +30,39 @@ export function ChatComposer({
   running,
   liveStepLabel,
   disabled,
+  canSend = true,
+  clearDraftToken,
   onToggleAttached,
   onSend,
   onStop,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  function submitText() {
+  useEffect(() => {
+    if (!clearDraftToken) return;
+    setDraft((prev) => (prev.trim() === clearDraftToken.text ? "" : prev));
+  }, [clearDraftToken]);
+
+  async function submitText() {
     const clean = draft.trim();
-    if (!clean || disabled || running) return;
-    setDraft("");
-    onSend(clean);
+    if (!clean || disabled || running || !canSend || submitting) return;
+    setSubmitting(true);
+    try {
+      const ok = await onSend(clean);
+      if (ok === true) {
+        setDraft("");
+      }
+    } catch {
+      // 发送异常时保留草稿，避免用户输入丢失
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    submitText();
+    void submitText();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -53,7 +72,7 @@ export function ChatComposer({
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
-      submitText();
+      void submitText();
     }
   }
 
@@ -123,7 +142,7 @@ export function ChatComposer({
             <button
               type="submit"
               className="sp-send-btn"
-              disabled={disabled || !draft.trim()}
+              disabled={disabled || !canSend || submitting || !draft.trim()}
             >
               发送
             </button>
