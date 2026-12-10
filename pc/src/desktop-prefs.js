@@ -7,12 +7,156 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { hasControlChar, readConfigFileStrictSync } = require("./safe-fs");
 
+const DEFAULT_QUICK_ASK_SHORTCUT = "CommandOrControl+Shift+Space";
+
 const DESKTOP_PREFS_DEFAULTS = Object.freeze({
   hardwareAcceleration: true,
   spellcheck: true,
   timezone: "",
   allowedEgressDomains: [],
+  quickAskEnabled: true,
+  quickAskShortcut: DEFAULT_QUICK_ASK_SHORTCUT,
 });
+
+const QUICK_ASK_MODIFIER_MAP = new Map([
+  ["commandorcontrol", "CommandOrControl"],
+  ["cmdorctrl", "CommandOrControl"],
+  ["control", "Control"],
+  ["ctrl", "Control"],
+  ["command", "Command"],
+  ["cmd", "Command"],
+  ["meta", "Super"],
+  ["super", "Super"],
+  ["alt", "Alt"],
+  ["option", "Alt"],
+  ["altgr", "AltGr"],
+  ["shift", "Shift"],
+]);
+
+const QUICK_ASK_MODIFIER_ORDER = [
+  "CommandOrControl",
+  "Control",
+  "Command",
+  "Super",
+  "Alt",
+  "AltGr",
+  "Shift",
+];
+
+const QUICK_ASK_KEY_MAP = new Map([
+  ["space", "Space"],
+  ["spacebar", "Space"],
+  ["tab", "Tab"],
+  ["enter", "Enter"],
+  ["return", "Return"],
+  ["backspace", "Backspace"],
+  ["delete", "Delete"],
+  ["insert", "Insert"],
+  ["home", "Home"],
+  ["end", "End"],
+  ["pageup", "PageUp"],
+  ["pagedown", "PageDown"],
+  ["up", "Up"],
+  ["arrowup", "Up"],
+  ["down", "Down"],
+  ["arrowdown", "Down"],
+  ["left", "Left"],
+  ["arrowleft", "Left"],
+  ["right", "Right"],
+  ["arrowright", "Right"],
+  ["plus", "Plus"],
+  ["minus", "-"],
+  ["equal", "="],
+  ["slash", "/"],
+  ["backslash", "\\"],
+  ["comma", ","],
+  ["period", "."],
+  ["semicolon", ";"],
+  ["quote", "'"],
+  ["backquote", "`"],
+  ["bracketleft", "["],
+  ["bracketright", "]"],
+]);
+
+const QUICK_ASK_SINGLE_PUNCT = new Set([
+  "-",
+  "=",
+  "[",
+  "]",
+  "\\",
+  ";",
+  "'",
+  ",",
+  ".",
+  "/",
+  "`",
+]);
+
+/** 规范化并校验全局随手问快捷键（Electron accelerator 格式，必须包含至少一个修饰键与一个主键）。 */
+function normalizeQuickAskShortcut(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 80 || hasControlChar(trimmed)) return "";
+  const tokens = trimmed
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (tokens.length < 2 || tokens.length > 5) return "";
+
+  const modifiers = new Set();
+  let mainKey = "";
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    const mod = QUICK_ASK_MODIFIER_MAP.get(lower);
+    if (mod) {
+      modifiers.add(mod);
+      continue;
+    }
+    if (mainKey) return "";
+    if (/^[a-z]$/i.test(token)) {
+      mainKey = token.toUpperCase();
+    } else if (/^[0-9]$/.test(token)) {
+      mainKey = token;
+    } else if (/^f([1-9]|1[0-9]|2[0-4])$/i.test(token)) {
+      mainKey = token.toUpperCase();
+    } else if (QUICK_ASK_KEY_MAP.has(lower)) {
+      mainKey = QUICK_ASK_KEY_MAP.get(lower);
+    } else if (QUICK_ASK_SINGLE_PUNCT.has(token)) {
+      mainKey = token;
+    } else {
+      return "";
+    }
+  }
+
+  if (modifiers.size === 0 || !mainKey) return "";
+  const orderedMods = QUICK_ASK_MODIFIER_ORDER.filter((m) => modifiers.has(m));
+  return [...orderedMods, mainKey].join("+");
+}
+
+function isValidQuickAskShortcut(raw) {
+  return Boolean(normalizeQuickAskShortcut(raw));
+}
+
+/** 将 Electron accelerator 格式化为面向用户的按键标签（如 Ctrl+Shift+Space / Cmd+Shift+Space）。 */
+function formatQuickAskShortcutLabel(
+  accelerator,
+  platform = process.platform,
+) {
+  const normalized = normalizeQuickAskShortcut(accelerator);
+  if (!normalized) return "";
+  const isMac = platform === "darwin";
+  return normalized
+    .split("+")
+    .map((part) => {
+      if (part === "CommandOrControl") return isMac ? "Cmd" : "Ctrl";
+      if (part === "Control") return "Ctrl";
+      if (part === "Command") return "Cmd";
+      if (part === "Super") return isMac ? "Cmd" : "Win";
+      if (part === "Alt") return isMac ? "Option" : "Alt";
+      return part;
+    })
+    .join("+");
+}
 
 const MAX_ALLOWED_EGRESS_DOMAINS = 64;
 const DOMAIN_RE =
@@ -79,6 +223,8 @@ function readBootstrapDesktopPrefs(userDataDir) {
     spellcheck: DESKTOP_PREFS_DEFAULTS.spellcheck,
     timezone: DESKTOP_PREFS_DEFAULTS.timezone,
     allowedEgressDomains: [...DESKTOP_PREFS_DEFAULTS.allowedEgressDomains],
+    quickAskEnabled: DESKTOP_PREFS_DEFAULTS.quickAskEnabled,
+    quickAskShortcut: DESKTOP_PREFS_DEFAULTS.quickAskShortcut,
   };
   if (typeof userDataDir !== "string" || !userDataDir.trim()) return result;
   try {
@@ -110,6 +256,15 @@ function readBootstrapDesktopPrefs(userDataDir) {
         parsed.allowedEgressDomains,
       );
     }
+    if (typeof parsed.quickAskEnabled === "boolean") {
+      result.quickAskEnabled = parsed.quickAskEnabled;
+    }
+    if (typeof parsed.quickAskShortcut === "string") {
+      const normalized = normalizeQuickAskShortcut(parsed.quickAskShortcut);
+      if (normalized) {
+        result.quickAskShortcut = normalized;
+      }
+    }
   } catch {}
   return result;
 }
@@ -134,6 +289,15 @@ function sanitizeDesktopPrefsPatch(patch) {
     next.allowedEgressDomains = normalizeAllowedDomains(
       patch.allowedEgressDomains,
     );
+  }
+  if (typeof patch.quickAskEnabled === "boolean") {
+    next.quickAskEnabled = patch.quickAskEnabled;
+  }
+  if (typeof patch.quickAskShortcut === "string") {
+    const normalized = normalizeQuickAskShortcut(patch.quickAskShortcut);
+    if (normalized) {
+      next.quickAskShortcut = normalized;
+    }
   }
   return next;
 }
@@ -369,9 +533,13 @@ function isEgressUrlAllowed(rawUrl, options = {}) {
 }
 
 module.exports = {
+  DEFAULT_QUICK_ASK_SHORTCUT,
   DESKTOP_PREFS_DEFAULTS,
   isValidTimezone,
   normalizeAllowedDomains,
+  normalizeQuickAskShortcut,
+  isValidQuickAskShortcut,
+  formatQuickAskShortcutLabel,
   readBootstrapDesktopPrefs,
   takeBootstrapRawConfig,
   sanitizeDesktopPrefsPatch,

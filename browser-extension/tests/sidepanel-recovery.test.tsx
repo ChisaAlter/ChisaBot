@@ -728,4 +728,192 @@ describe("Sidepanel state guards, draft preservation, and recovery banners", () 
     expect(getByText("小千最新消息")).toBeTruthy();
     expect(queryByText("过期的小爱消息")).toBeNull();
   });
+
+  test("failed multimodal send preserves both draft and attachments and Retry resends them", async () => {
+    let sendAttempts = 0;
+    const sentPayloads: PanelRequestMessage[] = [];
+    installChromeMock(async (msg) => {
+      if (msg.type === "PANEL_GET_STATE") {
+        return { ok: true, state: makeRuntime() };
+      }
+      if (msg.type === "PANEL_BOOTSTRAP") {
+        return {
+          ok: true,
+          data: {
+            user: { id: "u1", name: "Alice" },
+            bots: [BOT_A],
+            defaultBotId: BOT_A.id,
+          },
+        };
+      }
+      if (msg.type === "PANEL_SELECT_BOT") {
+        return { ok: true };
+      }
+      if (msg.type === "PANEL_OPEN_THREAD") {
+        return {
+          ok: true,
+          thread: {
+            threadId: "t-1",
+            channelId: "t-1",
+            botId: BOT_A.id,
+            messages: [],
+            history: [],
+            running: false,
+          },
+        };
+      }
+      if (msg.type === "PANEL_CAPTURE_SCREENSHOT") {
+        return {
+          ok: true,
+          attachment: {
+            id: "shot-1",
+            name: "可见区域截图.jpg",
+            mimeType: "image/jpeg",
+            data: "AAAA",
+            sizeBytes: 3,
+            previewUrl: "data:image/jpeg;base64,AAAA",
+            kind: "image",
+          },
+        };
+      }
+      if (msg.type === "PANEL_SEND_MESSAGE") {
+        sentPayloads.push(msg);
+        sendAttempts += 1;
+        if (sendAttempts === 1) {
+          return { ok: false, error: "发送超时，请重试。" };
+        }
+        return { ok: true };
+      }
+      return { ok: true };
+    });
+
+    const { getByLabelText, getByRole, getByText, queryByText } = render(
+      <App />,
+    );
+
+    await waitFor(() => {
+      expect(getByText("你好，我是 小千")).toBeTruthy();
+    });
+
+    // Attach a screenshot via capture menu
+    fireEvent.click(getByLabelText("截取当前网页"));
+    fireEvent.click(getByRole("menuitem", { name: /截取可见区域/ }));
+    await waitFor(() => {
+      expect(getByText("可见区域截图.jpg")).toBeTruthy();
+    });
+
+    const textarea = getByLabelText("输入消息") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "请分析截图" } });
+    fireEvent.click(getByRole("button", { name: "发送" }));
+
+    await waitFor(() => {
+      expect(getByText("发送超时，请重试。")).toBeTruthy();
+    });
+
+    // Both draft text and attachment are preserved on failure
+    expect(textarea.value).toBe("请分析截图");
+    expect(getByText("可见区域截图.jpg")).toBeTruthy();
+
+    // Retry resends text + attachment and clears both from composer
+    fireEvent.click(getByRole("button", { name: "重试" }));
+
+    await waitFor(() => {
+      expect(sendAttempts).toBe(2);
+      expect(textarea.value).toBe("");
+      expect(queryByText("可见区域截图.jpg")).toBeNull();
+    });
+
+    const retryMsg = sentPayloads[1];
+    expect(
+      retryMsg?.type === "PANEL_SEND_MESSAGE"
+        ? retryMsg.attachments?.[0]?.name
+        : undefined,
+    ).toBe("可见区域截图.jpg");
+  });
+
+  test("pending quick action waits until bootstrapStatus is ready before auto-sending", async () => {
+    let resolveBootstrap: ((value: unknown) => void) | null = null;
+    const mock = installChromeMock(async (msg) => {
+      if (msg.type === "PANEL_GET_STATE") {
+        return { ok: true, state: makeRuntime() };
+      }
+      if (msg.type === "PANEL_BOOTSTRAP") {
+        return await new Promise((resolve) => {
+          resolveBootstrap = resolve;
+        });
+      }
+      if (msg.type === "PANEL_SELECT_BOT") {
+        return { ok: true };
+      }
+      if (msg.type === "PANEL_OPEN_THREAD") {
+        return {
+          ok: true,
+          thread: {
+            threadId: "t-1",
+            channelId: "t-1",
+            botId: BOT_A.id,
+            messages: [],
+            history: [],
+            running: false,
+          },
+        };
+      }
+      return { ok: true };
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(resolveBootstrap).not.toBeNull();
+    });
+
+    // Push pending action while bootstrap is still loading
+    act(() => {
+      mock.pushToPanel({
+        type: "PENDING_ACTION",
+        action: {
+          id: "act-wait-1",
+          kind: "summarize_page",
+          prompt: "总结当前网页",
+          autoSend: true,
+          createdAt: Date.now(),
+        },
+      });
+    });
+
+    // Must not ack or send before bootstrap completes
+    expect(
+      mock.sentMessages.some((m) => m.type === "PANEL_ACK_PENDING_ACTION"),
+    ).toBe(false);
+    expect(mock.sentMessages.some((m) => m.type === "PANEL_SEND_MESSAGE")).toBe(
+      false,
+    );
+
+    // Complete bootstrap -> pending action is now acked and sent
+    await act(async () => {
+      resolveBootstrap?.({
+        ok: true,
+        data: {
+          user: { id: "u1", name: "Alice" },
+          bots: [BOT_A],
+          defaultBotId: BOT_A.id,
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        mock.sentMessages.some(
+          (m) =>
+            m.type === "PANEL_ACK_PENDING_ACTION" &&
+            m.actionId === "act-wait-1",
+        ),
+      ).toBe(true);
+      expect(
+        mock.sentMessages.some(
+          (m) => m.type === "PANEL_SEND_MESSAGE" && m.text === "总结当前网页",
+        ),
+      ).toBe(true);
+    });
+  });
 });

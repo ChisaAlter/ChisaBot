@@ -15,8 +15,10 @@
   let state = await render();
   window.chisa.onState(async () => (state = await render()));
   const params = new URLSearchParams(location.search);
-  if (params.get("error")) $("detail").textContent = `网络断开或服务器暂时不可用（${params.get("error")}）。恢复后会自动重新载入。`;
+  const errorText = (params.get("error") || state?.offlineInfo?.reason || "").trim();
+  if (errorText) $("detail").textContent = errorText;
   const retry = asyncButton($("retry"), { pending: "正在连接…", success: "已连接", error: "仍然连不上" });
   $("retry").addEventListener("click", () => retry(() => window.chisa.invoke("chat:retry")).catch(() => {}));
+  $("openLauncher")?.addEventListener("click", () => window.chisa.invoke("launcher:open").catch(() => {}));
   $("pause").addEventListener("click", () => window.chisa.invoke("paused:set", !state.local.localPaused).then(render));
 })();

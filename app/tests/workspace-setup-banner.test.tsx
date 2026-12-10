@@ -305,9 +305,63 @@ describe("selectWorkspaceSetupPrompt", () => {
       }),
     ).toBeNull();
   });
+  test("shows model setup prompt for admins on server deployments too", () => {
+    const adminUser = makeUser({ role: "admin", profileNeedsSetup: true });
+    expect(
+      selectWorkspaceSetupPrompt({
+        scope: "app",
+        user: adminUser,
+        isDesktopLocal: false,
+        modelSettings: makeModelSettings({ hasApiKey: false }),
+        dismissedModel: false,
+        dismissedProfile: false,
+      }),
+    ).toEqual({ kind: "model" });
+
+    const regularUser = makeUser({ role: "user", profileNeedsSetup: false });
+    expect(
+      selectWorkspaceSetupPrompt({
+        scope: "app",
+        user: regularUser,
+        isDesktopLocal: false,
+        modelSettings: makeModelSettings({ hasApiKey: false }),
+        dismissedModel: false,
+        dismissedProfile: false,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("WorkspaceSetupBanner", () => {
+  test("shows model setup prompt for server-mode admins without desktop-only copy and navigates to /admin/models", async () => {
+    const user = makeUser({
+      id: "u-server-admin-1",
+      role: "admin",
+      profileNeedsSetup: false,
+    });
+    const { view, router } = renderWithProviders(
+      <WorkspaceSetupBanner scope="app" />,
+      {
+        user,
+        deploymentMode: "server",
+        modelSettings: makeModelSettings({ hasApiKey: false }),
+      },
+    );
+
+    const banner = await view.findByTestId("workspace-setup-banner");
+    expect(banner.getAttribute("data-prompt-kind")).toBe("model");
+    expect(banner.textContent).toContain("尚未配置模型服务商，配置后即可开始对话");
+    expect(banner.textContent).not.toContain("本地对话");
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId("workspace-setup-action"));
+    });
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/admin/models");
+    });
+  });
+
   test("opens ProfileDialog via openAccountDialog and persists session dismissal", async () => {
     const events: string[] = [];
     const onDialog = (event: Event) => {

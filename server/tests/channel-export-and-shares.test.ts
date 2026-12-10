@@ -12,13 +12,14 @@ import type { AgentActor } from "../src/agents/profile-types";
 import type { AppVariables, AuthenticatedActor } from "../src/auth/guards";
 import {
   createPublicShareRoutes,
-  scanTranscriptSecrets,
   SNAPSHOT_CSP,
+  scanTranscriptSecrets,
 } from "../src/channels/export-service";
 import {
   type ChannelStore,
   createChannelRoutes,
 } from "../src/channels/routes";
+import { parseChatHistoryJsonText } from "../src/conversations/history-import-parsers";
 import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
 import {
   createPgliteDatabase,
@@ -59,7 +60,11 @@ describe("1:1 channel transcript export & read-only snapshot links", () => {
   const THREAD_ID = "th-1on1-main";
   const EMPTY_CHANNEL_ID = "ch-1on1-empty";
   const EMPTY_THREAD_ID = "th-1on1-empty";
+  const GROUP_CHANNEL_ID = "ch-group-main";
+  const EMPTY_GROUP_CHANNEL_ID = "ch-group-empty";
   const BOT_ID = "bot-chisa";
+  const BOT_ARCH_ID = "bot-architect";
+  const MEMBER_USER_ID = "user-member";
 
   beforeAll(async () => {
     tempRoot = mkdtempSync(join(tmpdir(), "chisabot-export-shares-"));
@@ -99,20 +104,63 @@ describe("1:1 channel transcript export & read-only snapshot links", () => {
     `);
 
     await sql.unsafe(
+      `INSERT INTO users (id, email, name)
+       VALUES ($1, $2, $3), ($4, $5, $6)`,
+      [
+        OWNER.id,
+        OWNER.email,
+        OWNER.name,
+        MEMBER_USER_ID,
+        "member@example.com",
+        "Alice",
+      ],
+    );
+
+    await sql.unsafe(
       `INSERT INTO agents (id, name, type, configuration)
-       VALUES ($1, $2, 'built_in', '{}'::jsonb)`,
-      [BOT_ID, "Chisa 助手"],
+       VALUES ($1, $2, 'built_in', '{}'::jsonb), ($3, $4, 'built_in', '{}'::jsonb)`,
+      [BOT_ID, "Chisa 助手", BOT_ARCH_ID, "架构师 Bot"],
     );
 
     await sql.unsafe(
       `INSERT INTO channels (id, name, description, summary, last_message_at)
-       VALUES ($1, $2, '', $3, now()), ($4, $5, '', NULL, NULL)`,
+       VALUES
+         ($1, $2, '', $3, now()),
+         ($4, $5, '', NULL, NULL),
+         ($6, $7, '', $8, now()),
+         ($9, $10, '', NULL, NULL)`,
       [
         CHANNEL_ID,
         "Chisa 助手",
         "产品发布检查清单",
         EMPTY_CHANNEL_ID,
         "Chisa 助手",
+        GROUP_CHANNEL_ID,
+        "群聊频道",
+        "多 Bot 架构评审",
+        EMPTY_GROUP_CHANNEL_ID,
+        "空群聊",
+      ],
+    );
+
+    await sql.unsafe(
+      `INSERT INTO group_messages (id, channel_id, owner_user_id, agent_id, text, status, created_at)
+       VALUES
+         ('gm-2', $1, $2, $3, '建议把事件总线和存储解耦。', 'completed', '2026-10-02T10:01:00.000Z'::timestamptz),
+         ('gm-1', $1, $2, NULL, '⟦chisabot:goal=1⟧\n请两位助手一起评审缓存方案。', 'completed', '2026-10-02T10:00:00.000Z'::timestamptz),
+         ('gm-empty', $1, $2, NULL, '⟦chisabot:meta=1⟧   ', 'completed', '2026-10-02T10:01:30.000Z'::timestamptz),
+         ('gm-running', $1, $2, $4, '正在生成中的草稿不应导出', 'running', '2026-10-02T10:02:00.000Z'::timestamptz),
+         ('gm-failed', $1, $2, $4, '失败消息不应导出', 'failed', '2026-10-02T10:02:10.000Z'::timestamptz),
+         ('gm-3', $1, $5, NULL, '补充一下：需要支持多租户隔离。', 'completed', '2026-10-02T10:03:00.000Z'::timestamptz),
+         ('gm-4', $1, $2, $4, '好的，已加入 <script>alert(1)</script> 隔离策略。', 'completed', '2026-10-02T10:04:00.000Z'::timestamptz),
+         ('gm-e1', $6, $2, $3, '排队中消息', 'queued', '2026-10-02T10:05:00.000Z'::timestamptz)`,
+      [
+        GROUP_CHANNEL_ID,
+        OWNER.id,
+        BOT_ID,
+        BOT_ARCH_ID,
+        MEMBER_USER_ID,
+        EMPTY_GROUP_CHANNEL_ID,
       ],
     );
 
@@ -217,6 +265,26 @@ describe("1:1 channel transcript export & read-only snapshot links", () => {
             name: "Chisa 助手",
             agentIds: [BOT_ID],
             threadId: EMPTY_THREAD_ID,
+            active: true,
+            lastMessageAt: null,
+          };
+        }
+        if (channelId === GROUP_CHANNEL_ID) {
+          return {
+            id: GROUP_CHANNEL_ID,
+            name: "群聊频道",
+            agentIds: [BOT_ID, BOT_ARCH_ID],
+            threadId: "th-group-unused",
+            active: true,
+            lastMessageAt: new Date("2026-10-02T10:04:00.000Z"),
+          };
+        }
+        if (channelId === EMPTY_GROUP_CHANNEL_ID) {
+          return {
+            id: EMPTY_GROUP_CHANNEL_ID,
+            name: "空群聊",
+            agentIds: [BOT_ID, BOT_ARCH_ID],
+            threadId: "th-group-empty-unused",
             active: true,
             lastMessageAt: null,
           };
@@ -449,5 +517,103 @@ describe("1:1 channel transcript export & read-only snapshot links", () => {
       "api-key",
       "github-token",
     ]);
+  });
+
+  test("exports multi-agent group channel as Markdown, JSON (round-trippable), and sandboxed snapshot", async () => {
+    currentActor = OWNER;
+
+    // 1. Markdown export
+    const mdRes = await authedApp.request(
+      `/api/channels/${GROUP_CHANNEL_ID}/export?format=md&download=1`,
+    );
+    expect(mdRes.status).toBe(200);
+    expect(mdRes.headers.get("content-type")).toContain("text/markdown");
+    const md = await mdRes.text();
+    expect(md).toContain("# 多 Bot 架构评审");
+    expect(md).toContain("## Owner · 2026-10-02T10:00:00.000Z");
+    expect(md).toContain("## Chisa 助手 · 2026-10-02T10:01:00.000Z");
+    expect(md).toContain("## Alice · 2026-10-02T10:03:00.000Z");
+    expect(md).toContain("## 架构师 Bot · 2026-10-02T10:04:00.000Z");
+    expect(md).toContain("请两位助手一起评审缓存方案。");
+    expect(md).not.toContain("⟦chisabot:");
+    expect(md).not.toContain("正在生成中的草稿不应导出");
+    expect(md).not.toContain("失败消息不应导出");
+
+    // Chronological ordering check
+    expect(md.indexOf("请两位助手一起评审缓存方案。")).toBeLessThan(
+      md.indexOf("建议把事件总线和存储解耦。"),
+    );
+    expect(md.indexOf("建议把事件总线和存储解耦。")).toBeLessThan(
+      md.indexOf("补充一下：需要支持多租户隔离。"),
+    );
+    expect(md.indexOf("补充一下：需要支持多租户隔离。")).toBeLessThan(
+      md.indexOf("好的，已加入 <script>alert(1)</script> 隔离策略。"),
+    );
+
+    // 2. JSON export (with timestamps omitted and with timestamps included)
+    const jsonNoTsRes = await authedApp.request(
+      `/api/channels/${GROUP_CHANNEL_ID}/export?format=json&timestamps=0`,
+    );
+    expect(jsonNoTsRes.status).toBe(200);
+    const jsonNoTs = (await jsonNoTsRes.json()) as TranscriptExportJson;
+    expect(jsonNoTs.version).toBe(1);
+    expect(jsonNoTs.channelId).toBe(GROUP_CHANNEL_ID);
+    expect(jsonNoTs.title).toBe("多 Bot 架构评审");
+    expect(jsonNoTs.botName).toBeNull();
+    expect(jsonNoTs.messageCount).toBe(4);
+    expect(jsonNoTs.includeTimestamps).toBe(false);
+    expect(jsonNoTs.messages.map((m) => [m.id, m.role, m.speaker])).toEqual([
+      ["gm-1", "user", "Owner"],
+      ["gm-2", "assistant", "Chisa 助手"],
+      ["gm-3", "user", "Alice"],
+      ["gm-4", "assistant", "架构师 Bot"],
+    ]);
+    expect(jsonNoTs.messages.every((m) => m.createdAt === null)).toBe(true);
+
+    // Round-trip group JSON export through history import parser
+    const imported = parseChatHistoryJsonText(JSON.stringify(jsonNoTs));
+    expect(imported.format).toBe("generic");
+    expect(imported.conversations).toHaveLength(1);
+    expect(imported.conversations[0]?.sourceId).toBe(GROUP_CHANNEL_ID);
+    expect(imported.conversations[0]?.messages).toHaveLength(4);
+
+    // 3. Snapshot creation & public HTML rendering with CSP
+    const createRes = await authedApp.request(
+      `/api/channels/${GROUP_CHANNEL_ID}/shares`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expiresIn: "30d" }),
+      },
+    );
+    expect(createRes.status).toBe(201);
+    const { share } = (await createRes.json()) as { share: ChannelShareView };
+    expect(share.messageCount).toBe(4);
+
+    const snapRes = await publicApp.request(`/s/${share.slug}/`);
+    expect(snapRes.status).toBe(200);
+    expect(snapRes.headers.get("content-security-policy")).toBe(SNAPSHOT_CSP);
+    const html = await snapRes.text();
+    expect(html).toContain("多 Bot 架构评审");
+    expect(html).toContain("架构师 Bot");
+    expect(html).toContain("Alice");
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("正在生成中的草稿不应导出");
+
+    // 4. Empty group channel (only non-completed messages) returns 400
+    const emptyExportRes = await authedApp.request(
+      `/api/channels/${EMPTY_GROUP_CHANNEL_ID}/export?format=md`,
+    );
+    expect(emptyExportRes.status).toBe(400);
+    const emptyShareRes = await authedApp.request(
+      `/api/channels/${EMPTY_GROUP_CHANNEL_ID}/shares`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expiresIn: "7d" }),
+      },
+    );
+    expect(emptyShareRes.status).toBe(400);
   });
 });

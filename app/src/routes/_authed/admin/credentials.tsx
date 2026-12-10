@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { IconKey, IconPlug, IconPlus } from "@tabler/icons-react";
 import { useForm } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -49,6 +48,7 @@ import {
   type CredentialStatus,
   credentialListQueryOptions,
 } from "@/lib/credentials/queries";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/admin/credentials")({
   head: () => pageHead("模型密钥"),
@@ -93,7 +93,7 @@ function CredentialsPage() {
   async function handleRevoke(credential: CredentialStatus) {
     const ok = await confirmDialog({
       title: `撤销凭据「${credential.provider} / ${credential.keyId}」？`,
-      description: "撤销后引用此 keyId 的模型或连接器将无法继续鉴权。",
+      description: "撤销后引用此密钥 ID 的模型或连接器将无法继续鉴权。",
       confirmLabel: "撤销",
       destructive: true,
     });
@@ -264,7 +264,7 @@ function CredentialsPage() {
                       onChange={(event) =>
                         field.handleChange(event.target.value)
                       }
-                      placeholder="生产"
+                      placeholder="例如：prod-default"
                       value={field.state.value}
                     />
                     {isInvalid ? (
@@ -355,7 +355,7 @@ function CredentialsPage() {
           <PageEmpty>
             {revokedCount > 0 && !showRevoked
               ? "当前没有活跃凭据，可开启右上角「显示已撤销」查看历史记录。"
-              : "未配置凭据，点击右上角「添加密钥」登记供模型或连接器按 keyId 引用的静态凭证。"}
+              : "未配置凭据，点击右上角「添加密钥」登记供模型或连接器按密钥 ID 引用的静态凭证。"}
           </PageEmpty>
         ) : (
           <PageRows>
@@ -385,7 +385,7 @@ function CredentialsPage() {
                   }
                   description={
                     <span className="font-mono text-xs" data-private="">
-                      {`${kindText} · keyId: ${credential.keyId}`}
+                      {`${kindText} · 密钥 ID：${credential.keyId}`}
                     </span>
                   }
                   icon={credential.kind === "connector" ? IconPlug : IconKey}

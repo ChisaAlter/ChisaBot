@@ -1,4 +1,5 @@
 import {
+  IconAlertTriangle,
   IconAt,
   IconChevronDown,
   IconDownload,
@@ -20,6 +21,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,21 +45,24 @@ import {
   MessageContent,
   MessageHeader,
 } from "@/components/ui/message";
-import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import {
-  measureViewportScrollbarGutters,
   MessageScroller,
   MessageScrollerButton,
   MessageScrollerContent,
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  measureViewportScrollbarGutters,
+  useMessageScroller,
 } from "@/components/ui/message-scroller";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
+import { UNSENT_ATTR } from "@/lib/activity";
 import {
   applyMentionCompletion,
   detectGoalDeliverableIds,
@@ -72,10 +77,18 @@ import {
   splitGroupMentionSegments,
 } from "@/lib/channels/group-api";
 import type { AgentChannel } from "@/lib/channels/queries";
+import { friendlyError } from "@/lib/chat/friendly-error";
+import {
+  markDraftSent,
+  setThreadUi,
+  threadUi,
+  wasJustSent,
+} from "@/lib/chat/ui-memory";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
 import { newId } from "@/lib/new-id";
 import { relativeTime, useRelativeNow } from "@/lib/relative-time";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import {
   type InteractionActionEvent,
@@ -328,6 +341,94 @@ function createGroupMarkdownComponents(
   };
 }
 
+function readSavedGroupDraft(channelId: string): string {
+  const saved = threadUi(channelId)?.draft;
+  if (
+    !Array.isArray(saved) ||
+    saved.length !== 1 ||
+    typeof saved[0] !== "string"
+  ) {
+    return "";
+  }
+  const text = saved[0];
+  if (!text.trim() || wasJustSent(channelId, text)) {
+    setThreadUi(channelId, { draft: undefined });
+    return "";
+  }
+  return text;
+}
+
+function findPrecedingUserPrompt(
+  messages: readonly GroupTranscriptMessage[],
+  index: number,
+): string | null {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const candidate = messages[i];
+    if (candidate && candidate.agentId === null && candidate.text.trim()) {
+      return candidate.text;
+    }
+  }
+  return null;
+}
+
+function GroupAutoScrollInit({ hasMessages }: { hasMessages: boolean }) {
+  const { scrollToEnd } = useMessageScroller();
+  const initializedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!hasMessages) {
+      initializedRef.current = false;
+      return;
+    }
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      scrollToEnd({ behavior: "instant" });
+    }
+  }, [hasMessages, scrollToEnd]);
+
+  return null;
+}
+
+function GroupFailedReply({ reason }: { reason: string }) {
+  const friendly = friendlyError(reason);
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div
+      className="chat-error-card is-embedded"
+      data-testid="group-failed-reply"
+      role="alert"
+    >
+      <span aria-hidden="true" className="chat-error-icon">
+        <IconAlertTriangle className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="chat-error-title">{friendly.title}</p>
+        {friendly.hint ? (
+          <p className="chat-error-hint">{friendly.hint}</p>
+        ) : null}
+        {friendly.detail ? (
+          <>
+            <div className="chat-error-meta-actions">
+              <button
+                aria-expanded={open}
+                className="chat-error-toggle"
+                onClick={() => setOpen((value) => !value)}
+                type="button"
+              >
+                {open ? "收起详情" : "查看详情"}
+              </button>
+            </div>
+            <SmoothCollapse open={open} unmountOnExit>
+              <pre className="chat-error-detail">{friendly.detail}</pre>
+            </SmoothCollapse>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function GroupMessageFooter({
   align,
   text,
@@ -335,6 +436,7 @@ function GroupMessageFooter({
   ariaLabel,
   timestamp,
   extra,
+  pinned = false,
 }: {
   align: "end" | "start";
   text?: string;
@@ -342,6 +444,7 @@ function GroupMessageFooter({
   ariaLabel?: string;
   timestamp: string;
   extra?: ReactNode;
+  pinned?: boolean;
 }) {
   const [copyActive, setCopyActive] = useState(false);
   const hasActions = Boolean(text || extra);
@@ -363,7 +466,7 @@ function GroupMessageFooter({
         ) : null
       }
       align={align}
-      pinned={copyActive}
+      pinned={copyActive || pinned}
       timestamp={timestamp ? <MessageTimestamp label={timestamp} /> : null}
     />
   );
@@ -378,6 +481,9 @@ export const GroupMessageRow = memo(function GroupMessageRow({
   now,
   isGoalDeliverable,
   onMentionBot,
+  onRetryBot,
+  retryPrompt,
+  retryDisabled = false,
 }: {
   message: GroupTranscriptMessage;
   bots: readonly GroupBotMember[];
@@ -387,6 +493,9 @@ export const GroupMessageRow = memo(function GroupMessageRow({
   now: number;
   isGoalDeliverable: boolean;
   onMentionBot?: (botName: string) => void;
+  onRetryBot?: (agentId: string, prompt: string) => void;
+  retryPrompt?: string | null;
+  retryDisabled?: boolean;
 }) {
   const timestamp = relativeTime(message.createdAt, now);
 
@@ -432,6 +541,8 @@ export const GroupMessageRow = memo(function GroupMessageRow({
   const isWaiting = message.status === "waiting";
   const isRunning = message.status === "running";
   const isFailed = message.status === "failed";
+  const failedFriendly = isFailed ? friendlyError(message.text) : null;
+  const showRetry = Boolean(isFailed && failedFriendly?.retryable && onRetryBot);
 
   return (
     <Message
@@ -493,8 +604,10 @@ export const GroupMessageRow = memo(function GroupMessageRow({
               surfaceMode="embedded"
               testId="group-live-status"
             />
+          ) : isFailed ? (
+            <GroupFailedReply reason={message.text} />
           ) : (
-            <div className={cn("min-w-0", isFailed && "text-destructive")}>
+            <div className="min-w-0">
               <BotBubbles
                 components={markdownComps}
                 streaming={isRunning}
@@ -517,21 +630,44 @@ export const GroupMessageRow = memo(function GroupMessageRow({
             align="start"
             ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
             extra={
-              onMentionBot ? (
-                <button
-                  aria-label={`点名 ${botName}`}
-                  className="chat-msg-action"
-                  onClick={() => onMentionBot(botName)}
-                  type="button"
-                >
-                  <span aria-hidden="true" className="icon-slot-14">
-                    <IconAt className="size-3.5" />
-                  </span>
-                  <span>{"点名"}</span>
-                </button>
+              showRetry || onMentionBot ? (
+                <>
+                  {showRetry ? (
+                    <button
+                      aria-label={`重试 ${botName}`}
+                      className="chat-msg-action"
+                      disabled={retryDisabled || !retryPrompt}
+                      onClick={() => {
+                        if (retryPrompt && onRetryBot) {
+                          onRetryBot(botId, retryPrompt);
+                        }
+                      }}
+                      type="button"
+                    >
+                      <span aria-hidden="true" className="icon-slot-14">
+                        <IconRefresh className="size-3.5" />
+                      </span>
+                      <span>{"重试"}</span>
+                    </button>
+                  ) : null}
+                  {onMentionBot ? (
+                    <button
+                      aria-label={`点名 ${botName}`}
+                      className="chat-msg-action"
+                      onClick={() => onMentionBot(botName)}
+                      type="button"
+                    >
+                      <span aria-hidden="true" className="icon-slot-14">
+                        <IconAt className="size-3.5" />
+                      </span>
+                      <span>{"点名"}</span>
+                    </button>
+                  ) : null}
+                </>
               ) : null
             }
             label={isGoalDeliverable ? "复制结论" : "复制"}
+            pinned={showRetry}
             text={message.text || undefined}
             timestamp={timestamp}
           />
@@ -558,8 +694,29 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
   const pendingMessageIdRef = useRef<string | null>(null);
   const isComposingRef = useRef(false);
 
-  const [draft, setDraft] = useState("");
-  const [cursorPos, setCursorPos] = useState(0);
+  const [draft, setDraft] = useState(() => readSavedGroupDraft(channel.id));
+  const [cursorPos, setCursorPos] = useState(() => draft.length);
+  const prevChannelIdRef = useRef(channel.id);
+  const lastWrittenDraftRef = useRef(draft);
+
+  useEffect(() => {
+    if (prevChannelIdRef.current !== channel.id) {
+      prevChannelIdRef.current = channel.id;
+      const restored = readSavedGroupDraft(channel.id);
+      lastWrittenDraftRef.current = restored;
+      pendingMessageIdRef.current = null;
+      setDraft(restored);
+      setCursorPos(restored.length);
+      setDismissedMentionStart(null);
+      setActiveMentionIndex(0);
+      setReconcileState(null);
+      return;
+    }
+    if (lastWrittenDraftRef.current === draft) return;
+    lastWrittenDraftRef.current = draft;
+    const keep = Boolean(draft.trim()) && !wasJustSent(channel.id, draft);
+    setThreadUi(channel.id, { draft: keep ? [draft] : undefined });
+  }, [channel.id, draft]);
   const [goalMode, setGoalMode] = useState(false);
   const [activeMentionIndex, setActiveMentionIndex] = useState(0);
   const [dismissedMentionStart, setDismissedMentionStart] = useState<
@@ -743,18 +900,21 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
       pendingMessageIdRef.current = newId();
     }
     const messageId = pendingMessageIdRef.current;
+    const submittedText = draft;
     setReconcileState(null);
 
     sendMutation.mutate(
       {
         channelId: channel.id,
         id: messageId,
-        text: draft,
+        text: submittedText,
         goalMode,
       },
       {
         onSuccess: () => {
           pendingMessageIdRef.current = null;
+          markDraftSent(channel.id, submittedText);
+          lastWrittenDraftRef.current = "";
           setDraft("");
           setCursorPos(0);
           setDismissedMentionStart(null);
@@ -770,6 +930,8 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
               false;
             if (landed) {
               pendingMessageIdRef.current = null;
+              markDraftSent(channel.id, submittedText);
+              lastWrittenDraftRef.current = "";
               setDraft("");
               setCursorPos(0);
               setDismissedMentionStart(null);
@@ -779,7 +941,10 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             } else {
               setReconcileState({
                 kind: "unconfirmed",
-                message: error.message,
+                message: formatUserError(
+                  error,
+                  "消息可能未送达，请检查网络后重试。",
+                ),
               });
             }
           } finally {
@@ -789,6 +954,27 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
       },
     );
   };
+
+  const handleRetryBot = useCallback(
+    (agentId: string, prompt: string) => {
+      if (
+        channel.active === false ||
+        sendMutation.isPending ||
+        isReconciling ||
+        !prompt.trim()
+      ) {
+        return;
+      }
+      setReconcileState(null);
+      sendMutation.mutate({
+        channelId: channel.id,
+        id: newId(),
+        text: prompt,
+        agentId,
+      });
+    },
+    [channel.active, channel.id, isReconciling, sendMutation],
+  );
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1011,7 +1197,8 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         </header>
       </div>
 
-      <MessageScrollerProvider autoScroll={false}>
+      <MessageScrollerProvider autoScroll>
+        <GroupAutoScrollInit hasMessages={messages.length > 0} />
         <MessageScroller className="min-h-0 flex-1">
           <MessageScrollerViewport className="[overflow-anchor:auto]">
             <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
@@ -1030,7 +1217,10 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
                       {"重试"}
                     </Button>
                   }
-                  description={groupQuery.error.message}
+                  description={formatUserError(
+                    groupQuery.error,
+                    "无法加载群聊内容，请稍后重试。",
+                  )}
                   title="无法加载群聊内容"
                 />
               ) : messages.length === 0 ? (
@@ -1039,29 +1229,44 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
                   title="还没有群聊记录"
                 />
               ) : (
-                messages.map((message) => (
-                  <MessageScrollerItem
-                    data-group-message-id={message.id}
-                    key={message.id}
-                    messageId={message.id}
-                    scrollAnchor={message.agentId === null}
-                  >
-                    <GroupMessageRow
-                      botIndexMap={botIndexMap}
-                      botNameMap={botNameMap}
-                      bots={bots}
-                      isGoalDeliverable={goalDeliverableIds.has(message.id)}
-                      markdownComps={groupMarkdownComponents}
-                      message={message}
-                      now={now}
-                      onMentionBot={
-                        channel.active === false
-                          ? undefined
-                          : handleInsertMention
-                      }
-                    />
-                  </MessageScrollerItem>
-                ))
+                messages.map((message, index) => {
+                  const retryPrompt =
+                    message.status === "failed"
+                      ? findPrecedingUserPrompt(messages, index)
+                      : null;
+                  return (
+                    <MessageScrollerItem
+                      data-group-message-id={message.id}
+                      key={message.id}
+                      messageId={message.id}
+                      scrollAnchor={message.agentId === null}
+                    >
+                      <GroupMessageRow
+                        botIndexMap={botIndexMap}
+                        botNameMap={botNameMap}
+                        bots={bots}
+                        isGoalDeliverable={goalDeliverableIds.has(message.id)}
+                        markdownComps={groupMarkdownComponents}
+                        message={message}
+                        now={now}
+                        onMentionBot={
+                          channel.active === false
+                            ? undefined
+                            : handleInsertMention
+                        }
+                        onRetryBot={
+                          channel.active === false ? undefined : handleRetryBot
+                        }
+                        retryDisabled={
+                          sendMutation.isPending ||
+                          isReconciling ||
+                          !retryPrompt
+                        }
+                        retryPrompt={retryPrompt}
+                      />
+                    </MessageScrollerItem>
+                  );
+                })
               )}
             </MessageScrollerContent>
           </MessageScrollerViewport>
@@ -1090,13 +1295,11 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
           >
             {mentionCandidates.map((bot, index) => {
               const selected = index === safeMentionIndex;
-              const toneIndex = botIndexMap.get(bot.id) ?? 0;
-              const tone = BOT_BADGE_TONES[toneIndex % BOT_BADGE_TONES.length];
               return (
                 <button
                   aria-selected={selected}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
+                    "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
                     selected
                       ? "bg-primary/12 text-foreground"
                       : "text-foreground/85 hover:bg-muted/70",
@@ -1118,14 +1321,6 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
                       size={18}
                     />
                     <span className="truncate font-medium">{`@${bot.name}`}</span>
-                  </span>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]",
-                      tone,
-                    )}
-                  >
-                    {bot.id}
                   </span>
                 </button>
               );
@@ -1219,7 +1414,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
           </div>
         ) : sendMutation.error ? (
           <p className="text-xs text-destructive" role="alert">
-            {sendMutation.error.message}
+            {formatUserError(sendMutation.error, "消息发送失败，请稍后重试。")}
           </p>
         ) : null}
 
@@ -1228,6 +1423,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             {"群聊消息输入框"}
           </label>
           <Textarea
+            {...{ [UNSENT_ATTR]: "" }}
             aria-activedescendant={
               isMentionMenuOpen && mentionCandidates[safeMentionIndex]
                 ? `${mentionListId}-${mentionCandidates[safeMentionIndex].id}`

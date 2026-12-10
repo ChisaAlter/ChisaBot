@@ -9,6 +9,7 @@ import {
   IconPencil,
   IconPlayerPlay,
   IconPlayerSkipForward,
+  IconPlus,
   IconTrash,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -59,7 +60,10 @@ import { useOpenThread } from "@/lib/channels/open-thread";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { agoText } from "@/lib/im";
 import { agentInstancesQueryOptions } from "@/lib/local-agents";
-import { scheduleZone } from "@/lib/schedule-edit";
+import {
+  type SchedulePresetInitial,
+  scheduleZone,
+} from "@/lib/schedule-edit";
 import { useRetainedValue } from "@/lib/motion";
 import {
   deleteSchedule,
@@ -111,11 +115,17 @@ function SchedulesPage() {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [detail, setDetail] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [creating, setCreating] = useState<{
+    preset?: SchedulePresetInitial;
+  } | null>(null);
   const [purging, setPurging] = useState(false);
   const items = (list.data ?? []).filter((s) => !hidden.has(s.id));
   const agentInstances = useQuery({
     ...agentInstancesQueryOptions(),
-    enabled: Boolean(editing) || items.some((s) => Boolean(s.agentInstanceId)),
+    enabled:
+      Boolean(creating) ||
+      Boolean(editing) ||
+      items.some((s) => Boolean(s.agentInstanceId)),
   });
   const instanceName = new Map(
     (agentInstances.data ?? []).map((inst) => [
@@ -211,23 +221,42 @@ function SchedulesPage() {
         schedule={shown}
       />
       <ScheduleEditDialog
+        bots={(bots.data ?? []).map((bot) => ({ id: bot.id, name: bot.name }))}
+        initialPreset={creating?.preset}
         instances={agentInstances.data ?? []}
-        onOpenChange={(open) => !open && setEditing(null)}
+        mode={editingSchedule ? "edit" : "create"}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditing(null);
+            setCreating(null);
+          }
+        }}
+        open={Boolean(creating)}
         schedule={editingSchedule}
       />
       <PageShell
         action={
-          <Button
-            data-testid="schedules-go-chat-btn"
-            // 审查模块 13 S4：只把中性的起手句填进对话输入框，不发送，也不预设推送 / 整理记忆这类动作。
-            onClick={() => sendPromptToChat(navigate, SCHEDULE_STARTER)}
-            size="sm"
-            title="打开对话，把「帮我设一个定时任务：」填进输入框，补完再发送"
-            variant="outline"
-          >
-            <IconMessageReply className="size-3.5" />
-            {"去对话创建定时任务"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              data-testid="schedules-go-chat-btn"
+              // 审查模块 13 S4：只把中性的起手句填进对话输入框，不发送，也不预设推送 / 整理记忆这类动作。
+              onClick={() => sendPromptToChat(navigate, SCHEDULE_STARTER)}
+              size="sm"
+              title="打开对话，把「帮我设一个定时任务：」填进输入框，补完再发送"
+              variant="outline"
+            >
+              <IconMessageReply className="size-3.5" />
+              {"去对话创建"}
+            </Button>
+            <Button
+              data-testid="schedules-create-btn"
+              onClick={() => setCreating({})}
+              size="sm"
+            >
+              <IconPlus className="size-3.5" />
+              {"新建定时任务"}
+            </Button>
+          </div>
         }
         description="机器人替你设的提醒和定时任务。在任何对话里说「明早 9 点提醒我…」「每个工作日 18:00 帮我…」就会建一个；到点时结果发回原来的对话，并通知你。时间按北京时间，除非你说了别的地方。"
         title="定时任务"
@@ -291,7 +320,7 @@ function SchedulesPage() {
             <span className="flex flex-col items-center gap-3">
               <span>
                 {
-                  "还没有定时任务。在对话里对机器人说「明早 9 点提醒我给妈妈打电话」就会建一个。也可以点下面的起手句，它会填进对话输入框，补完再发送："
+                  "还没有定时任务。你可以直接点右上角「新建定时任务」，或选一个常用模板快速开始："
                 }
               </span>
               <span className="flex flex-wrap items-center justify-center gap-2">
@@ -299,7 +328,7 @@ function SchedulesPage() {
                   <Button
                     data-testid={`schedule-preset-${preset.id}`}
                     key={preset.id}
-                    onClick={() => sendPromptToChat(navigate, preset.prompt)}
+                    onClick={() => setCreating({ preset: preset.initial })}
                     size="sm"
                     type="button"
                     variant="outline"

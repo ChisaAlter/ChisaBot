@@ -22,7 +22,11 @@ import {
   type SignAvatarMood,
   type SignFormAvatarInput,
 } from "@/lib/agents/avatar-expressions";
-import { providerName, signInWith } from "@/lib/auth/client";
+import {
+  formatOAuthCallbackError,
+  providerName,
+  signInWith,
+} from "@/lib/auth/client";
 import { appConfig } from "@/lib/generated/application-config";
 import {
   type AuthProviderId,
@@ -37,8 +41,32 @@ const ENTRANCE_SECONDS = 0.4;
 const ENTRANCE_STAGGER_SECONDS = 0.08;
 const ENTRANCE_OFFSET_Y = 12;
 
+export type SignRouteSearch = {
+  error?: string;
+  error_description?: string;
+};
+
+export function parseSignSearch(
+  search: Record<string, unknown>,
+): SignRouteSearch {
+  const error =
+    typeof search.error === "string" && search.error.trim()
+      ? search.error.trim()
+      : undefined;
+  const errorDescription =
+    typeof search.error_description === "string" &&
+    search.error_description.trim()
+      ? search.error_description.trim()
+      : undefined;
+  return {
+    ...(error ? { error } : {}),
+    ...(errorDescription ? { error_description: errorDescription } : {}),
+  };
+}
+
 export const Route = createFileRoute("/sign")({
   head: () => pageHead("登录"),
+  validateSearch: parseSignSearch,
   beforeLoad: async ({ context }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
@@ -179,22 +207,49 @@ function SignAvatarStage({
   );
 }
 
-function SignScreen() {
+function SignScreen({
+  signIn = signInWith,
+}: {
+  signIn?: typeof signInWith;
+} = {}) {
+  const search = Route.useSearch();
+  const callbackErrorKey = `${search.error ?? ""}:${search.error_description ?? ""}`;
+  const callbackError = formatOAuthCallbackError(
+    search.error,
+    search.error_description,
+  );
   // Which provider is being opened, rather than whether one is: with three buttons, a single
   // boolean would put "Opening…" on all of them.
   const [opening, setOpening] = useState<AuthProviderId | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [dismissedCallbackKey, setDismissedCallbackKey] = useState<
+    string | null
+  >(null);
   const [succeeded, setSucceeded] = useState(false);
-  const { data: options } = useQuery(authProvidersQueryOptions());
+  const {
+    data: options,
+    isFetching: isRefetchingProviders,
+    refetch: refetchProviders,
+  } = useQuery(authProvidersQueryOptions());
   const providers = options?.providers ?? [];
+
+  // Returning from an external IdP via browser Back can restore this page from bfcache with
+  // `opening` still set; clearing it on pageshow immediately unlocks all provider buttons.
+  useWindowEvent("pageshow", () => {
+    setOpening(null);
+  });
+
+  const activeError =
+    error ?? (dismissedCallbackKey === callbackErrorKey ? null : callbackError);
 
   async function handleSignIn(provider: AuthProviderId) {
     setError(null);
+    setDismissedCallbackKey(callbackErrorKey);
     setSucceeded(false);
     setOpening(provider);
 
     try {
-      await signInWith(provider);
+      await signIn(provider);
       setSucceeded(true);
     } catch (caughtError) {
       setError(
@@ -274,7 +329,7 @@ function SignScreen() {
             variants={{ hidden, shown }}
           >
             <SignAvatarStage
-              hasError={Boolean(error)}
+              hasError={Boolean(activeError)}
               submitting={opening !== null}
               succeeded={succeeded}
             />
@@ -295,13 +350,38 @@ function SignScreen() {
             {providers.length > 0 ? (
               providerButtons
             ) : (
-              <p className="text-center text-sm text-muted-foreground">
-                {"此部署未配置登录提供者。"}
-              </p>
+              <div
+                className="flex flex-col items-center gap-3 rounded-xl border border-border/70 bg-muted/40 px-4 py-4 text-center"
+                data-testid="sign-no-providers"
+              >
+                <p className="font-medium text-sm text-foreground">
+                  {"此部署尚未配置登录方式"}
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {
+                    "请联系管理员在部署环境变量中配置至少一个 OAuth 登录提供者（如 Google、Microsoft 或 Okta）并重启服务。"
+                  }
+                </p>
+                <Button
+                  className="mt-1"
+                  data-testid="sign-retry-providers"
+                  disabled={isRefetchingProviders}
+                  onClick={() => void refetchProviders()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {isRefetchingProviders ? "正在检测…" : "重新检测登录方式"}
+                </Button>
+              </div>
             )}
-            {error ? (
-              <p className="mt-3 text-sm text-destructive" role="alert">
-                {error}
+            {activeError ? (
+              <p
+                className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-center text-sm text-destructive"
+                data-testid="sign-error-alert"
+                role="alert"
+              >
+                {activeError}
               </p>
             ) : null}
           </motion.div>

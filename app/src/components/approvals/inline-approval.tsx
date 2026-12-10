@@ -81,7 +81,13 @@ export function InlineApproval({
   );
   const reason = zhReason(shownRequest.action.policy?.reason);
   const trimmedScope = shownRequest.action.scope.trim();
+  const isTeamRule = shownRequest.action.policy?.source === "team_rule";
   const canAllowAlways = !handOff && !payment && trimmedScope.length > 0;
+  const canAllowSession =
+    !handOff &&
+    !payment &&
+    !isTeamRule &&
+    Boolean(shownRequest.action.threadId?.trim());
   const scopeHint = canAllowAlways
     ? formatApprovalScopeHint(trimmedScope)
     : undefined;
@@ -105,12 +111,16 @@ export function InlineApproval({
         onAllowAlways={
           canAllowAlways ? () => decide("allow_always") : undefined
         }
+        onAllowSession={
+          canAllowSession ? () => decide("allow_session") : undefined
+        }
         onApprove={() => decide(handOff ? "handled" : "allow_once")}
         onDeny={() => decide("deny")}
         originTaskTitle={originTaskTitle}
         replyToExcerpt={replyToExcerpt}
         replyToMessageId={replyToMessageId}
         scopeHint={scopeHint}
+        sessionLabel="本次对话允许"
         testId={pending ? "upstream-approval-card" : undefined}
       />
     </SmoothCollapse>

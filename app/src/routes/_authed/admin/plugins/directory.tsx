@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconChevronRight,
   IconDeviceDesktop,
@@ -19,6 +18,7 @@ import {
 import { RowMark } from "@/components/layout/row-mark";
 import { SettingsDialog } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
 import {
   Item,
@@ -29,6 +29,8 @@ import {
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
+import { pageHead } from "@/lib/page-title";
+import { normalizeMcpServerId } from "@/lib/plugins/mcp-json-import";
 import {
   type DirectoryItem,
   pluginsDirectoryQueryOptions,
@@ -319,7 +321,17 @@ function ConnectDialog({
               </Button>
             ) : entry.connect.kind === "remote" ? (
               <Button
-                render={<Link to="/admin/plugins" />}
+                render={
+                  <Link
+                    search={{
+                      addCustom: "1",
+                      id: normalizeMcpServerId(entry.key) || undefined,
+                      title: entry.title,
+                      url: entry.connect.url,
+                    }}
+                    to="/admin/plugins"
+                  />
+                }
                 size="sm"
                 type="button"
                 variant="outline"
@@ -356,7 +368,14 @@ function ConnectDialog({
           </ol>
           {entry.connect.kind === "remote" ? (
             <div className="mt-3">
-              <p className="mb-1 text-muted-foreground text-xs">{"端点"}</p>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <p className="text-muted-foreground text-xs">{"端点"}</p>
+                <CopyButton
+                  size="sm"
+                  value={entry.connect.url}
+                  variant="ghost"
+                />
+              </div>
               <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
                 {entry.connect.url}
               </code>

@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconBrandGoogleDrive,
   IconBrandNotion,
@@ -20,7 +19,10 @@ import {
 } from "@/components/layout/page-shell";
 import { RowMark } from "@/components/layout/row-mark";
 import { AppPackagesPanel } from "@/components/settings/app-packages-panel";
-import { CustomMcpDialog } from "@/components/settings/custom-mcp-dialog";
+import {
+  CustomMcpDialog,
+  type CustomMcpInitialValues,
+} from "@/components/settings/custom-mcp-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Item,
@@ -31,6 +33,7 @@ import {
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
+import { pageHead } from "@/lib/page-title";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import {
   type CatalogueItem,
@@ -52,8 +55,43 @@ import {
  * tool per Bot do not fit on a row, and the previous screen's attempt to fit them made a page that
  * scrolled sideways.
  */
+export type PluginsSearchParams = {
+  addCustom?: "1";
+  id?: string;
+  title?: string;
+  url?: string;
+};
+
+export function validatePluginsSearch(
+  search: Record<string, unknown>,
+): PluginsSearchParams {
+  const out: PluginsSearchParams = {};
+  if (search.addCustom === "1" || search.addCustom === true) {
+    out.addCustom = "1";
+  }
+  if (typeof search.id === "string" && search.id.trim()) {
+    out.id = search.id.trim().slice(0, 64);
+  }
+  if (typeof search.title === "string" && search.title.trim()) {
+    out.title = search.title.trim().slice(0, 120);
+  }
+  if (typeof search.url === "string" && search.url.trim()) {
+    const trimmed = search.url.trim();
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        out.url = trimmed.slice(0, 2048);
+      }
+    } catch {
+      // Malformed URLs are ignored safely.
+    }
+  }
+  return out;
+}
+
 export const Route = createFileRoute("/_authed/admin/plugins/")({
   head: () => pageHead("插件管理"),
+  validateSearch: validatePluginsSearch,
   component: RouteComponent,
 });
 
@@ -110,10 +148,46 @@ function summaryFor(
 
 function RouteComponent() {
   const navigate = useNavigate();
+  const search = Route.useSearch();
   const queryClient = useQueryClient();
   const plugins = useQuery(pluginsPageQueryOptions());
   const connections = useQuery(connectionsQueryOptions());
-  const [customOpen, setCustomOpen] = React.useState(false);
+  const [customOpen, setCustomOpen] = React.useState(
+    search.addCustom === "1",
+  );
+
+  const prefillInitialValues = React.useMemo<
+    CustomMcpInitialValues | undefined
+  >(() => {
+    if (search.addCustom !== "1") return undefined;
+    return {
+      ...(search.id ? { id: search.id } : {}),
+      ...(search.title ? { title: search.title } : {}),
+      ...(search.url ? { url: search.url } : {}),
+    };
+  }, [search.addCustom, search.id, search.title, search.url]);
+
+  React.useEffect(() => {
+    if (search.addCustom === "1") {
+      setCustomOpen(true);
+    }
+  }, [search.addCustom]);
+
+  const handleCustomOpenChange = React.useCallback(
+    (nextOpen: boolean) => {
+      setCustomOpen(nextOpen);
+      if (
+        !nextOpen &&
+        (search.addCustom !== undefined ||
+          search.id !== undefined ||
+          search.title !== undefined ||
+          search.url !== undefined)
+      ) {
+        void navigate({ to: "/admin/plugins", search: {}, replace: true });
+      }
+    },
+    [navigate, search.addCustom, search.id, search.title, search.url],
+  );
 
   const connected = new Set(
     (connections.data?.connections ?? []).map((row) => row.serverId),
@@ -130,7 +204,8 @@ function RouteComponent() {
   return (
     <>
       <CustomMcpDialog
-        onOpenChange={setCustomOpen}
+        initialValues={prefillInitialValues}
+        onOpenChange={handleCustomOpenChange}
         open={customOpen}
         queryClient={queryClient}
       />

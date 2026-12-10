@@ -70,7 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
@@ -81,6 +81,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.ayase.chisabot.AppViewModel
 import cn.ayase.chisabot.BuildConfig
+import cn.ayase.chisabot.R
 import cn.ayase.chisabot.ShareDraft
 import cn.ayase.chisabot.VoiceAudioBridge
 import cn.ayase.chisabot.VoiceCallAudioManager
@@ -99,7 +100,15 @@ import java.util.Collections
 @Composable
 fun WebScreen(vm: AppViewModel, path: String, title: String) {
     val sky = LocalSky.current
-    val origin = vm.origin() ?: return
+    val origin = vm.origin()
+    if (origin == null) {
+        ChatRecoveryOverlay(
+            title = stringResource(R.string.recovery_missing_origin_title),
+            message = stringResource(R.string.recovery_missing_origin_message),
+            onSwitchServer = { vm.switchServer() },
+        )
+        return
+    }
     val theme = if (sky.dark) "dark" else "light"
     val scope = rememberCoroutineScope()
     var progress by remember(origin) { mutableStateOf(0) }
@@ -346,7 +355,7 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
     }
     androidx.compose.runtime.key(origin) {
         val desiredBgColor = if (sky.dark) android.graphics.Color.rgb(13, 22, 36) else android.graphics.Color.rgb(247, 249, 252)
-        val desiredVisibility = if (loadError == null) View.VISIBLE else View.INVISIBLE
+        val desiredVisibility = if (shouldShowWebView(loadError != null, renewing)) View.VISIBLE else View.INVISIBLE
         var lastBgColor by remember(origin) { mutableStateOf<Int?>(null) }
         val webDestroyed = remember(origin) { java.util.concurrent.atomic.AtomicBoolean(false) }
         val mainFrameUrlHolder = remember(origin) { MainFrameUrlHolder() }
@@ -407,9 +416,20 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                             if (renewing) return
                             renewing = true
                             scope.launch {
-                                val restored = vm.renewWebSession()
-                                renewing = false
-                                if (restored) loadUrl(origin + path) else vm.expired()
+                                val restored = try {
+                                    vm.renewWebSession()
+                                } catch (_: Exception) {
+                                    false
+                                } finally {
+                                    renewing = false
+                                }
+                                if (webDestroyed.get()) return@launch
+                                if (restored) {
+                                    loadError = null
+                                    loadUrl(origin + path)
+                                } else {
+                                    vm.expired()
+                                }
                             }
                         }
                         webViewClient = object : WebViewClient() {
@@ -482,11 +502,17 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                                 if (originKey(url) == originKey(origin) && Uri.parse(url).path?.startsWith("/login") == true) recoverLogin()
                             }
                             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                if (request.isForMainFrame) loadError = "暂时无法连接服务器，请检查网络后重试。"
+                                if (request.isForMainFrame) loadError = context.getString(R.string.recovery_network_error_message)
                             }
                             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                if (request.isForMainFrame && response.statusCode == 401) recoverLogin()
-                                else if (request.isForMainFrame && response.statusCode >= 500) loadError = "服务器暂时不可用，请稍后重试。"
+                                when (classifyMainFrameHttpError(request.isForMainFrame, response.statusCode)) {
+                                    MainFrameHttpErrorAction.RenewSession -> recoverLogin()
+                                    MainFrameHttpErrorAction.ShowForbidden -> loadError = context.getString(R.string.recovery_http_403_message)
+                                    MainFrameHttpErrorAction.ShowNotFound -> loadError = context.getString(R.string.recovery_http_404_message)
+                                    MainFrameHttpErrorAction.ShowClientError -> loadError = context.getString(R.string.recovery_http_4xx_message)
+                                    MainFrameHttpErrorAction.ShowServerError -> loadError = context.getString(R.string.recovery_http_5xx_message)
+                                    MainFrameHttpErrorAction.Ignore -> Unit
+                                }
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
@@ -589,21 +615,28 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                     view.destroy()
                 },
             )
-            androidx.compose.animation.AnimatedVisibility(visible = progress in 1..99, exit = fadeOut(tween(200))) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !renewing && loadError == null && progress in 1..99,
+                exit = fadeOut(tween(200)),
+            ) {
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().statusBarsPadding().height(2.dp), color = sky.accent, trackColor = Color.Transparent)
             }
-            loadError?.let { message ->
-                SkyBackground(showClouds = true) {
-                    Column(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(message, color = sky.ink1, textAlign = TextAlign.Center)
-                        // 首屏加载就失败时 WebView 没有已提交的 URL，reload() 是空操作；退回原始地址重新加载。
-                        TextButton(onClick = {
+            if (renewing) {
+                ChatRenewalOverlay(
+                    message = stringResource(R.string.recovery_session_renewing_message),
+                )
+            } else {
+                loadError?.let { message ->
+                    ChatRecoveryOverlay(
+                        message = message,
+                        primaryActionLabel = stringResource(R.string.recovery_action_reconnect),
+                        onPrimaryAction = {
                             loadError = null
                             val w = web
                             if (w?.url != null) w.reload() else w?.loadUrl(origin + path)
-                        }) { Text("重新连接") }
-                        TextButton(onClick = { vm.switchServer() }) { Text("切换服务器") }
-                    }
+                        },
+                        onSwitchServer = { vm.switchServer() },
+                    )
                 }
             }
         }
@@ -789,3 +822,32 @@ internal fun webDownloadName(url: String, disposition: String?, mime: String?): 
     val name = decoded?.substringAfterLast('/')?.substringAfterLast('\\')?.replace(Regex("[\\x00-\\x1f\\x7f]"), "")?.trim()
     return name?.takeIf { it.isNotEmpty() && it != "." && it != ".." } ?: URLUtil.guessFileName(url, disposition, mime)
 }
+
+internal enum class MainFrameHttpErrorAction {
+    Ignore,
+    RenewSession,
+    ShowForbidden,
+    ShowNotFound,
+    ShowClientError,
+    ShowServerError,
+}
+
+/** 仅拦截主框架 HTTP 异常：401 触发静默续期，403/404/其他 4xx 与 5xx 展示恢复页；子资源响应一律放行。 */
+internal fun classifyMainFrameHttpError(
+    isForMainFrame: Boolean,
+    statusCode: Int,
+): MainFrameHttpErrorAction {
+    if (!isForMainFrame) return MainFrameHttpErrorAction.Ignore
+    return when {
+        statusCode == 401 -> MainFrameHttpErrorAction.RenewSession
+        statusCode == 403 -> MainFrameHttpErrorAction.ShowForbidden
+        statusCode == 404 -> MainFrameHttpErrorAction.ShowNotFound
+        statusCode in 400..499 -> MainFrameHttpErrorAction.ShowClientError
+        statusCode >= 500 -> MainFrameHttpErrorAction.ShowServerError
+        else -> MainFrameHttpErrorAction.Ignore
+    }
+}
+
+/** 主框架加载出错或正在静默续期时隐藏底层 WebView，避免露出原始错误页或 `/login` 页。 */
+internal fun shouldShowWebView(hasLoadError: Boolean, renewing: Boolean): Boolean =
+    !hasLoadError && !renewing

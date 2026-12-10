@@ -341,6 +341,9 @@ function installHud(): void {
 
   function render(model: HudViewModel): void {
     if (!model.visible) {
+      if (hostEl) {
+        hostEl.removeAttribute("data-chisabot-hud-active");
+      }
       if (layerEl) {
         layerEl.setAttribute("data-hidden", "true");
       }
@@ -349,6 +352,9 @@ function installHud(): void {
     ensureMounted();
     if (!layerEl || !avatarEl || !nameEl || !stepEl || !resumeBtn) return;
 
+    if (hostEl) {
+      hostEl.setAttribute("data-chisabot-hud-active", "true");
+    }
     layerEl.setAttribute(
       "data-hidden",
       model.hiddenForCapture ? "true" : "false",

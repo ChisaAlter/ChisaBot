@@ -3,4 +3,20 @@
     <string name="app_name">ChisaBot</string>
     <string name="shortcut_server">切换服务器</string>
     <string name="shortcut_logout">退出登录</string>
+
+    <!-- 聊天恢复、网页回退与会话续期 -->
+    <string name="recovery_nsh_runtime_title">原生聊天遇到问题</string>
+    <string name="recovery_nsh_runtime_message">原生聊天界面暂时无法继续运行。你可以重试原生聊天，或临时切换到网页版继续对话。</string>
+    <string name="recovery_action_retry_native">重试原生聊天</string>
+    <string name="recovery_action_open_web">打开网页版聊天</string>
+    <string name="recovery_action_reconnect">重新连接</string>
+    <string name="recovery_action_switch_server">切换服务器</string>
+    <string name="recovery_missing_origin_title">尚未选择服务器</string>
+    <string name="recovery_missing_origin_message">当前未配置有效的服务器地址，请先选择或重新配置服务器。</string>
+    <string name="recovery_network_error_message">暂时无法连接服务器，请检查网络后重试。</string>
+    <string name="recovery_http_403_message">当前账号没有权限访问此页面，请切换服务器或联系管理员。</string>
+    <string name="recovery_http_404_message">请求的页面不存在或已被移除，请重试或切换服务器。</string>
+    <string name="recovery_http_4xx_message">服务器无法处理当前请求，请重试或切换服务器。</string>
+    <string name="recovery_http_5xx_message">服务器暂时不可用，请稍后重试。</string>
+    <string name="recovery_session_renewing_message">正在刷新登录状态…</string>
 </resources>

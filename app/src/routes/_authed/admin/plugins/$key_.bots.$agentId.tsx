@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useParams } from "@tanstack/react-router";
 import * as React from "react";
@@ -20,8 +19,16 @@ import {
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import {
+  formatBatchGrantProgress,
+  formatEmptyReadTools,
+  formatEmptyWriteTools,
+  TOOL_EFFECT_LABELS,
+  TOOL_SECTION_LABELS,
+} from "@/lib/admin-copy";
 import { useBotNames } from "@/lib/agents/bot-names";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { pageHead } from "@/lib/page-title";
 import {
   grantPlugin,
   invalidatePlugins,
@@ -213,9 +220,9 @@ function RouteComponent() {
       <PageShell
         backButton={back}
         description={
-          "此部署没有名为该名称的机器人，因此没有人可以授予这些操作。"
+          "此部署未找到该机器人，因此无法为其授予这些操作。"
         }
-        title={"不是机器人"}
+        title={"未找到机器人"}
       >
         <PageEmpty>{"它可能在此页面打开后已被删除。"}</PageEmpty>
       </PageShell>
@@ -275,7 +282,9 @@ function RouteComponent() {
                * say about this row is that what it changes does not come back.
                */}
               {tool.destructive ? (
-                <span className="text-destructive text-xs">{"销毁东西"}</span>
+                <span className="text-destructive text-xs">
+                  {TOOL_EFFECT_LABELS.destructive}
+                </span>
               ) : null}
               {/*
                * Binary and immediate, which is what a Switch is for: it takes effect when switched
@@ -357,22 +366,18 @@ function RouteComponent() {
               >
                 {/* The one in flight, not the ones finished: a count starting at zero of forty reads as nothing happening. */}
                 {granting
-                  ? `授予 ${Math.min(granting.done + 1, granting.total)} 的 ${granting.total}…`
+                  ? formatBatchGrantProgress(granting.done, granting.total)
                   : "开启所有只读操作"}
               </Button>
             </div>
           ) : null}
 
           <PageSection
-            description={"这些仅可读取。关于写入的边界规则不适用于它们。"}
-            title={"读取"}
+            description={"这些操作仅读取数据。针对写入的权限规则不适用于它们。"}
+            title={TOOL_SECTION_LABELS.read}
           >
             {reads.length === 0 ? (
-              <PageEmpty>
-                {needle
-                  ? `没有仅读取的匹配 "${search.trim()}"。`
-                  : `${appTitle} 什么也不提供，只提供读取。`}
-              </PageEmpty>
+              <PageEmpty>{formatEmptyReadTools(appTitle, search)}</PageEmpty>
             ) : (
               rows(reads)
             )}
@@ -380,16 +385,12 @@ function RouteComponent() {
 
           <PageSection
             description={
-              "这些在供应商处更改某些内容。关于写入的边界规则适用于它们，当匹配时每个调用被拒绝。"
+              "这些操作会在供应商处修改数据。针对写入的权限规则适用于它们，命中时每次调用都会被拒绝。"
             }
-            title={"更改事物"}
+            title={TOOL_SECTION_LABELS.write}
           >
             {writes.length === 0 ? (
-              <PageEmpty>
-                {needle
-                  ? `没有可以改变事物的匹配 "${search.trim()}"。`
-                  : `${appTitle} 什么也不提供，无法更改任何内容。`}
-              </PageEmpty>
+              <PageEmpty>{formatEmptyWriteTools(appTitle, search)}</PageEmpty>
             ) : (
               rows(writes)
             )}

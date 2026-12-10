@@ -1,5 +1,36 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useState } from "react";
-import type { TabContextSummary } from "../../types/protocol";
+import {
+  type ChangeEvent,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  ACCEPTED_IMAGE_MIME,
+  ACCEPTED_TEXT_MIME,
+  classifyAttachment,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
+  shouldClaimPaste,
+  unsupportedImageReason,
+} from "../../../../shared/attachments";
+import type {
+  ComposerAttachment,
+  PendingQuickAction,
+  TabContextSummary,
+} from "../../types/protocol";
+
+const FILE_INPUT_ACCEPT = [
+  ...ACCEPTED_IMAGE_MIME,
+  ...ACCEPTED_TEXT_MIME,
+  ".txt",
+  ".md",
+  ".csv",
+  ".json",
+].join(",");
 
 interface ChatComposerProps {
   attached: boolean;
@@ -8,9 +39,21 @@ interface ChatComposerProps {
   liveStepLabel: string | null;
   disabled: boolean;
   canSend?: boolean;
-  clearDraftToken?: { seq: number; text: string } | null;
+  clearDraftToken?: {
+    seq: number;
+    text: string;
+    attachmentIds?: readonly string[];
+  } | null;
+  prefillAction?: PendingQuickAction | null;
+  onPrefillConsumed?: (actionId: string) => void;
   onToggleAttached: () => void;
-  onSend: (text: string) => Promise<boolean>;
+  onCaptureScreenshot?: (
+    mode: "viewport" | "full_page",
+  ) => Promise<ComposerAttachment | null>;
+  onSend: (
+    text: string,
+    attachments?: ComposerAttachment[],
+  ) => Promise<boolean> | boolean;
   onStop: () => void;
 }
 
@@ -24,6 +67,93 @@ function summarizeTab(tab: TabContextSummary | null): string {
   }
 }
 
+function formatMegabytes(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))}MB`;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function inferMimeTypeForFile(file: File): string {
+  if (file.type?.trim()) return file.type.trim();
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  switch (ext) {
+    case "png":
+      return "image/png";
+    case "jpg":
+    case "jpeg":
+      return "image/jpeg";
+    case "gif":
+      return "image/gif";
+    case "webp":
+      return "image/webp";
+    case "md":
+      return "text/markdown";
+    case "csv":
+      return "text/csv";
+    case "json":
+      return "application/json";
+    case "txt":
+      return "text/plain";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+async function readFileAsAttachment(
+  file: File,
+): Promise<{ attachment?: ComposerAttachment; error?: string }> {
+  const name = file.name?.trim() || "未命名文件";
+  const mimeType = inferMimeTypeForFile(file);
+  const kind = classifyAttachment(mimeType);
+
+  if (kind === "unsupported-image") {
+    return { error: unsupportedImageReason(name, mimeType) };
+  }
+  if (kind === "unsupported") {
+    return {
+      error: `「${name}」暂不支持上传。支持 JPG/PNG/GIF/WebP 图片，以及 TXT/MD/CSV/JSON 文本文件。`,
+    };
+  }
+  if (file.size <= 0) {
+    return { error: `「${name}」是空文件，无法附加。` };
+  }
+  if (kind === "image" && file.size > MAX_IMAGE_BYTES) {
+    return {
+      error: `图片「${name}」超过 ${formatMegabytes(MAX_IMAGE_BYTES)} 上限，请压缩后再试。`,
+    };
+  }
+  if (kind === "text" && file.size > MAX_FILE_BYTES) {
+    return {
+      error: `文件「${name}」超过 ${formatMegabytes(MAX_FILE_BYTES)} 上限。`,
+    };
+  }
+
+  const buffer = await file.arrayBuffer();
+  const base64 = arrayBufferToBase64(buffer);
+  return {
+    attachment: {
+      id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name,
+      mimeType,
+      data: base64,
+      sizeBytes: file.size,
+      kind,
+      ...(kind === "image"
+        ? { previewUrl: `data:${mimeType};base64,${base64}` }
+        : {}),
+    },
+  };
+}
+
 export function ChatComposer({
   attached,
   activeTab,
@@ -32,29 +162,209 @@ export function ChatComposer({
   disabled,
   canSend = true,
   clearDraftToken,
+  prefillAction,
+  onPrefillConsumed,
   onToggleAttached,
+  onCaptureScreenshot,
   onSend,
   onStop,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
+  const [capturingMode, setCapturingMode] = useState<
+    "viewport" | "full_page" | null
+  >(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const captureWrapRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (!clearDraftToken) return;
     setDraft((prev) => (prev.trim() === clearDraftToken.text ? "" : prev));
+    if (
+      clearDraftToken.attachmentIds &&
+      clearDraftToken.attachmentIds.length > 0
+    ) {
+      const clearedIds = new Set(clearDraftToken.attachmentIds);
+      setAttachments((prev) => prev.filter((att) => !clearedIds.has(att.id)));
+    }
   }, [clearDraftToken]);
 
-  async function submitText() {
+  useEffect(() => {
+    if (!prefillAction) return;
+    if (prefillAction.prompt) {
+      setDraft(prefillAction.prompt);
+    }
+    const incomingAttachments = prefillAction.attachments;
+    if (incomingAttachments && incomingAttachments.length > 0) {
+      setAttachments((prev) => {
+        const room = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
+        if (room <= 0) {
+          setAttachmentError(
+            `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件。`,
+          );
+          return prev;
+        }
+        return [...prev, ...incomingAttachments.slice(0, room)];
+      });
+    }
+    setAttachmentError(null);
+    onPrefillConsumed?.(prefillAction.id);
+    textareaRef.current?.focus();
+  }, [prefillAction, onPrefillConsumed]);
+
+  useEffect(() => {
+    if (!captureMenuOpen) return undefined;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        captureWrapRef.current &&
+        !captureWrapRef.current.contains(event.target as Node)
+      ) {
+        setCaptureMenuOpen(false);
+      }
+    };
+    const handleKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCaptureMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [captureMenuOpen]);
+
+  async function appendFiles(files: readonly File[]) {
+    if (files.length === 0) return;
+    setAttachmentError(null);
+    const remainingSlots = MAX_ATTACHMENTS_PER_MESSAGE - attachments.length;
+    if (remainingSlots <= 0) {
+      setAttachmentError(
+        `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件。`,
+      );
+      return;
+    }
+
+    const accepted: ComposerAttachment[] = [];
+    let firstError: string | null = null;
+    const slice = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+      firstError = `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件，已保留前 ${remainingSlots} 个。`;
+    }
+
+    for (const file of slice) {
+      const result = await readFileAsAttachment(file);
+      if (result.error) {
+        if (!firstError) firstError = result.error;
+      } else if (result.attachment) {
+        accepted.push(result.attachment);
+      }
+    }
+
+    if (accepted.length > 0) {
+      setAttachments((prev) =>
+        [...prev, ...accepted].slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
+      );
+    }
+    if (firstError) {
+      setAttachmentError(firstError);
+    }
+  }
+
+  function handleFileInputChange(event: ChangeEvent<HTMLInputElement>) {
+    const list = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = "";
+    void appendFiles(list);
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files: File[] = [];
+    if (clipboard.items && clipboard.items.length > 0) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === "file") {
+          const file = item.getAsFile();
+          if (file) files.push(file);
+        }
+      }
+    } else if (clipboard.files && clipboard.files.length > 0) {
+      files.push(...Array.from(clipboard.files));
+    }
+    if (files.length === 0) return;
+
+    const plainText = clipboard.getData("text/plain") ?? "";
+    const kinds = files.map((file) =>
+      classifyAttachment(inferMimeTypeForFile(file)),
+    );
+    if (!shouldClaimPaste({ kinds, plainText })) return;
+
+    event.preventDefault();
+    void appendFiles(files);
+  }
+
+  async function handleCapture(mode: "viewport" | "full_page") {
+    setCaptureMenuOpen(false);
+    if (!onCaptureScreenshot || capturingMode) return;
+    if (attachments.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      setAttachmentError(
+        `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件。`,
+      );
+      return;
+    }
+    setAttachmentError(null);
+    setCapturingMode(mode);
+    try {
+      const shot = await onCaptureScreenshot(mode);
+      if (shot) {
+        setAttachments((prev) =>
+          [...prev, shot].slice(0, MAX_ATTACHMENTS_PER_MESSAGE),
+        );
+      }
+    } catch (error) {
+      setAttachmentError(
+        error instanceof Error ? error.message : "页面截图失败，请稍后重试。",
+      );
+    } finally {
+      setCapturingMode(null);
+    }
+  }
+
+  function handleRemoveAttachment(id: string) {
+    setAttachments((prev) => prev.filter((item) => item.id !== id));
+    setAttachmentError(null);
+  }
+
+  async function submitMessage() {
     const clean = draft.trim();
-    if (!clean || disabled || running || !canSend || submitting) return;
+    if (
+      (!clean && attachments.length === 0) ||
+      disabled ||
+      running ||
+      !canSend ||
+      submitting ||
+      capturingMode
+    ) {
+      return;
+    }
+    const outgoingAttachments =
+      attachments.length > 0 ? [...attachments] : undefined;
     setSubmitting(true);
     try {
-      const ok = await onSend(clean);
-      if (ok === true) {
+      const ok = await onSend(clean, outgoingAttachments);
+      if (ok !== false) {
         setDraft("");
+        setAttachments([]);
+        setAttachmentError(null);
       }
     } catch {
-      // 发送异常时保留草稿，避免用户输入丢失
+      // 发送异常时保留草稿与附件，避免用户输入丢失
     } finally {
       setSubmitting(false);
     }
@@ -62,7 +372,7 @@ export function ChatComposer({
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    void submitText();
+    void submitMessage();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -72,9 +382,17 @@ export function ChatComposer({
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
-      void submitText();
+      void submitMessage();
     }
   }
+
+  const canSubmit =
+    !disabled &&
+    canSend &&
+    !running &&
+    !submitting &&
+    !capturingMode &&
+    (draft.trim().length > 0 || attachments.length > 0);
 
   return (
     <div className="sp-bottom">
@@ -98,7 +416,68 @@ export function ChatComposer({
         data-surface="panel"
         onSubmit={handleSubmit}
       >
+        {/* 附件预览条 */}
+        {attachments.length > 0 ? (
+          <ul className="sp-attachment-strip" aria-label="已添加的附件">
+            {attachments.map((att) => (
+              <li
+                key={att.id}
+                className="sp-attachment-chip"
+                data-surface="inset"
+              >
+                {att.kind === "image" && att.previewUrl ? (
+                  <img
+                    className="sp-attachment-thumb"
+                    src={att.previewUrl}
+                    alt={att.name}
+                  />
+                ) : (
+                  <span className="sp-attachment-file-badge" aria-hidden="true">
+                    📄
+                  </span>
+                )}
+                <span className="sp-attachment-name" title={att.name}>
+                  {att.name}
+                </span>
+                <button
+                  type="button"
+                  className="sp-attachment-remove"
+                  aria-label={`移除附件 ${att.name}`}
+                  onClick={() => handleRemoveAttachment(att.id)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {attachmentError ? (
+          <div className="sp-attachment-error" role="alert">
+            <span>{attachmentError}</span>
+            <button
+              type="button"
+              className="sp-attachment-error-close"
+              aria-label="关闭错误提示"
+              onClick={() => setAttachmentError(null)}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={FILE_INPUT_ACCEPT}
+          hidden
+          aria-label="选择本地图片或文件"
+          onChange={handleFileInputChange}
+        />
+
         <textarea
+          ref={textareaRef}
           className="sp-textarea"
           aria-label="输入消息"
           placeholder={
@@ -109,30 +488,119 @@ export function ChatComposer({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           rows={2}
           disabled={disabled}
         />
 
         <div className="sp-composer-bar">
-          <button
-            type="button"
-            className="sp-attach-pill"
-            data-attached={attached}
-            aria-pressed={attached}
-            title={
-              attached
-                ? `点击断开当前页附着（${summarizeTab(activeTab)}）`
-                : "点击附着当前浏览器标签页"
-            }
-            onClick={onToggleAttached}
-          >
-            <span aria-hidden="true">{attached ? "●" : "○"}</span>
-            <span className="sp-attach-label">
-              {attached
-                ? `当前页已附着 · ${summarizeTab(activeTab)}`
-                : "当前页未附着"}
-            </span>
-          </button>
+          <div className="sp-composer-tools">
+            <button
+              type="button"
+              className="sp-attach-pill"
+              data-attached={attached}
+              aria-pressed={attached}
+              title={
+                attached
+                  ? `点击断开当前页附着（${summarizeTab(activeTab)}）`
+                  : "点击附着当前浏览器标签页"
+              }
+              onClick={onToggleAttached}
+            >
+              <span aria-hidden="true">{attached ? "●" : "○"}</span>
+              <span className="sp-attach-label">
+                {attached
+                  ? `当前页已附着 · ${summarizeTab(activeTab)}`
+                  : "当前页未附着"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="sp-composer-icon-btn"
+              aria-label="上传图片或文件"
+              title="上传图片或文件"
+              disabled={disabled || running}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+            </button>
+
+            {onCaptureScreenshot ? (
+              <div className="sp-capture-wrap" ref={captureWrapRef}>
+                {captureMenuOpen ? (
+                  <div
+                    className="sp-capture-popover"
+                    data-surface="elevated"
+                    role="menu"
+                    aria-label="选择截图方式"
+                  >
+                    <button
+                      type="button"
+                      className="sp-capture-option"
+                      role="menuitem"
+                      disabled={Boolean(capturingMode)}
+                      onClick={() => void handleCapture("viewport")}
+                    >
+                      <span aria-hidden="true">⛶</span>
+                      <span>截取可见区域</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sp-capture-option"
+                      role="menuitem"
+                      disabled={Boolean(capturingMode)}
+                      onClick={() => void handleCapture("full_page")}
+                    >
+                      <span aria-hidden="true">⤢</span>
+                      <span>截取整页</span>
+                    </button>
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="sp-composer-icon-btn"
+                  data-active={captureMenuOpen || Boolean(capturingMode)}
+                  aria-label="截取当前网页"
+                  aria-haspopup="menu"
+                  aria-expanded={captureMenuOpen}
+                  title={capturingMode ? "正在截取页面…" : "截取当前网页"}
+                  disabled={disabled || running || Boolean(capturingMode)}
+                  onClick={() => setCaptureMenuOpen((prev) => !prev)}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                    <circle cx="12" cy="13" r="4" />
+                  </svg>
+                </button>
+              </div>
+            ) : null}
+          </div>
 
           {running ? (
             <button type="button" className="sp-stop-btn" onClick={onStop}>
@@ -142,7 +610,7 @@ export function ChatComposer({
             <button
               type="submit"
               className="sp-send-btn"
-              disabled={disabled || !canSend || submitting || !draft.trim()}
+              disabled={!canSubmit}
             >
               发送
             </button>

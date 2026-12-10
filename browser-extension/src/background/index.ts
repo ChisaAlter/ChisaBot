@@ -1,15 +1,28 @@
-import type { ChromeApi, ChromePort } from "../types/chrome";
+import {
+  buildSelectionActionPrompt,
+  isHttpPageUrl,
+} from "../content/selection-toolbar-logic";
+import type {
+  ChromeApi,
+  ChromeContextMenuOnClickData,
+  ChromeMessageSender,
+  ChromePort,
+  ChromeTab,
+} from "../types/chrome";
 import type {
   BrowserCompanionOperation,
   BrowserLiveCardState,
   CompanionAuthRecord,
   CompanionLocalSettings,
   CompanionStateReport,
+  ComposerAttachment,
   HudInboundMessage,
   HudOutboundMessage,
   PanelPushMessage,
   PanelRequestMessage,
   PendingApprovalItem,
+  PendingQuickAction,
+  SelectionToolbarOutboundMessage,
 } from "../types/protocol";
 import { createExtensionAuth } from "./auth";
 import {
@@ -51,6 +64,91 @@ import {
  */
 
 const HUD_SCRIPT_PATH = "content/hud.js";
+const PENDING_ACTION_TTL_MS = 60_000;
+const MAX_PENDING_QUICK_ACTIONS = 10;
+
+export const CONTEXT_MENU_IDS = {
+  ROOT: "chisabot-root",
+  SEL_SUMMARIZE: "chisabot-sel-summarize",
+  SEL_EXPLAIN: "chisabot-sel-explain",
+  SEL_TRANSLATE: "chisabot-sel-translate",
+  SEL_ASK: "chisabot-sel-ask",
+  SEPARATOR: "chisabot-sep-page",
+  PAGE_SUMMARIZE: "chisabot-page-summarize",
+  PAGE_SCREENSHOT: "chisabot-page-screenshot",
+  PAGE_OPEN: "chisabot-page-open",
+} as const;
+
+export function registerContextMenus(api: ChromeApi): void {
+  const menus = api.contextMenus;
+  if (!menus) return;
+  const createAll = () => {
+    const items: Array<Parameters<typeof menus.create>[0]> = [
+      {
+        id: CONTEXT_MENU_IDS.ROOT,
+        title: "ChisaBot",
+        contexts: ["page", "selection"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.SEL_SUMMARIZE,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "总结选中内容",
+        contexts: ["selection"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.SEL_EXPLAIN,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "解释选中内容",
+        contexts: ["selection"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.SEL_TRANSLATE,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "翻译选中内容",
+        contexts: ["selection"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.SEL_ASK,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "向 ChisaBot 追问",
+        contexts: ["selection"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.PAGE_SUMMARIZE,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "总结当前页面",
+        contexts: ["page"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.PAGE_SCREENSHOT,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "截取当前页面截图",
+        contexts: ["page"],
+      },
+      {
+        id: CONTEXT_MENU_IDS.PAGE_OPEN,
+        parentId: CONTEXT_MENU_IDS.ROOT,
+        title: "打开 ChisaBot 侧边栏",
+        contexts: ["page"],
+      },
+    ];
+    for (const item of items) {
+      try {
+        menus.create(item, () => {
+          // 读取 lastError 防止重复创建时抛出未捕获警告
+          void api.runtime.lastError;
+        });
+      } catch {
+        // 忽略不支持的上下文项
+      }
+    }
+  };
+  try {
+    menus.removeAll(createAll);
+  } catch {
+    createAll();
+  }
+}
 
 const MUTATING_OPERATIONS = new Set<string>([
   "browser_navigate",
@@ -1048,7 +1146,8 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         case "browser_screenshot": {
           const quality =
             typeof call.args.quality === "number" ? call.args.quality : 78;
-          const shot = await cdp.screenshot(targetTabId, quality);
+          const fullPage = call.args.fullPage === true;
+          const shot = await cdp.screenshot(targetTabId, { quality, fullPage });
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1252,7 +1351,188 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     },
   });
 
-  // ---- 顶层同步注册 Action / Port / Runtime 监听器（零 await 前置，MV3 唤醒不丢事件） ----
+  // ---- 挂起快捷动作队列（侧边栏尚未打开时缓存，连接后立即交付执行） ----
+
+  let pendingQuickActions: PendingQuickAction[] = [];
+
+  function pruneExpiredQuickActions(): void {
+    const now = Date.now();
+    pendingQuickActions = pendingQuickActions.filter(
+      (item) => now - item.createdAt <= PENDING_ACTION_TTL_MS,
+    );
+  }
+
+  function enqueueQuickAction(action: PendingQuickAction): void {
+    pruneExpiredQuickActions();
+    pendingQuickActions = [
+      ...pendingQuickActions.slice(-(MAX_PENDING_QUICK_ACTIONS - 1)),
+      action,
+    ];
+    if (panelPorts.size > 0) {
+      broadcastToPanels({ type: "PENDING_ACTION", action });
+    }
+  }
+
+  function estimateBase64ByteLength(base64: string): number {
+    const clean = base64.replace(/=+$/, "");
+    return Math.floor((clean.length * 3) / 4);
+  }
+
+  async function captureManualScreenshot(
+    mode: "viewport" | "full_page",
+    explicitTab?: ChromeTab,
+  ): Promise<ComposerAttachment> {
+    await tabGroups.refreshActiveTab();
+    const targetTab = explicitTab ?? (await resolveActiveHttpTab());
+    if (!targetTab || typeof targetTab.id !== "number") {
+      throw new Error("未找到可截图的网页标签页，请先切换到普通网页。");
+    }
+    const tabUrl = targetTab.url ?? targetTab.pendingUrl ?? "";
+    if (!isHttpPageUrl(tabUrl)) {
+      throw new Error("当前页面不支持截图，请切换到 HTTP/HTTPS 网页。");
+    }
+    const blockedReason = getBlockedUrlReason(tabUrl, settings.blockedDomains);
+    if (blockedReason) {
+      throw new Error(blockedReason);
+    }
+
+    const wasAttached = cdp.isAttached(targetTab.id);
+    const isBotControlling =
+      session.state === "controlling" || session.state === "awaiting_approval";
+    try {
+      const shot = await cdp.screenshot(targetTab.id, {
+        quality: mode === "full_page" ? 72 : 82,
+        fullPage: mode === "full_page",
+      });
+      const sizeBytes = estimateBase64ByteLength(shot.base64);
+      return {
+        id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: mode === "full_page" ? "整页截图.jpg" : "可见区域截图.jpg",
+        mimeType: shot.mimeType,
+        data: shot.base64,
+        sizeBytes,
+        previewUrl: shot.dataUrl,
+        kind: "image",
+        ...(shot.truncated ? { truncated: true } : {}),
+      };
+    } finally {
+      if (!wasAttached && !isBotControlling) {
+        await cdp.detach(targetTab.id).catch(() => {});
+      }
+    }
+  }
+
+  async function resolveActiveHttpTab(): Promise<ChromeTab | null> {
+    try {
+      const tabs = await api.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      return tabs[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function openSidePanelForTab(tab?: ChromeTab): Promise<void> {
+    const windowId = tab?.windowId ?? (await resolveActiveHttpTab())?.windowId;
+    if (typeof windowId === "number") {
+      await api.sidePanel?.open({ windowId }).catch(() => {});
+    }
+  }
+
+  async function triggerQuickActionForTab(
+    kind: PendingQuickAction["kind"],
+    input: {
+      tab?: ChromeTab;
+      selectionText?: string;
+      pageUrl?: string;
+      pageTitle?: string;
+    },
+  ): Promise<void> {
+    await readyPromise;
+    const resolvedTab =
+      input.tab ?? (await resolveActiveHttpTab()) ?? undefined;
+    const tabUrl =
+      input.pageUrl ?? resolvedTab?.url ?? resolvedTab?.pendingUrl ?? "";
+    const tabTitle = input.pageTitle ?? resolvedTab?.title ?? "";
+
+    if (tabUrl) {
+      const blockedReason = getBlockedUrlReason(
+        tabUrl,
+        settings.blockedDomains,
+      );
+      if (blockedReason) {
+        return;
+      }
+    }
+
+    const actionId = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    if (
+      kind === "summarize_selection" ||
+      kind === "explain_selection" ||
+      kind === "translate_selection" ||
+      kind === "ask_selection"
+    ) {
+      const selectionText = (input.selectionText ?? "").trim();
+      if (!selectionText) return;
+      const built = buildSelectionActionPrompt(kind, selectionText);
+      enqueueQuickAction({
+        id: actionId,
+        kind,
+        prompt: built.prompt,
+        autoSend: built.autoSend,
+        selectionText,
+        tabUrl,
+        tabTitle,
+        createdAt: Date.now(),
+      });
+      return;
+    }
+
+    if (kind === "summarize_page") {
+      if (tabUrl && !isHttpPageUrl(tabUrl)) return;
+      enqueueQuickAction({
+        id: actionId,
+        kind: "summarize_page",
+        prompt: "请总结当前网页的核心内容与要点。",
+        autoSend: true,
+        tabUrl,
+        tabTitle,
+        createdAt: Date.now(),
+      });
+      return;
+    }
+
+    if (kind === "capture_screenshot") {
+      try {
+        const attachment = await captureManualScreenshot(
+          "viewport",
+          resolvedTab,
+        );
+        enqueueQuickAction({
+          id: actionId,
+          kind: "capture_screenshot",
+          prompt: "",
+          autoSend: false,
+          tabUrl,
+          tabTitle,
+          attachments: [attachment],
+          createdAt: Date.now(),
+        });
+      } catch {
+        // 无法截图（例如 chrome:// 或黑名单域名）时静默忽略，仅打开侧边栏
+      }
+    }
+  }
+
+  // ---- 顶层同步注册 Action / ContextMenus / Commands / Port / Runtime 监听器（零 await 前置，MV3 唤醒不丢事件） ----
+
+  const handleInstalled = () => {
+    registerContextMenus(api);
+  };
+  api.runtime.onInstalled.addListener(handleInstalled);
 
   const handleActionClick = (tab: { windowId?: number }) => {
     if (typeof tab.windowId === "number") {
@@ -1260,6 +1540,89 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     }
   };
   api.action?.onClicked.addListener(handleActionClick);
+
+  const handleContextMenuClick = (
+    info: ChromeContextMenuOnClickData,
+    tab?: ChromeTab,
+  ) => {
+    // MV3 红线：必须在用户手势同步调用链内立即打开侧边栏，严禁先 await
+    if (typeof tab?.windowId === "number") {
+      void api.sidePanel?.open({ windowId: tab.windowId }).catch(() => {});
+    } else {
+      void openSidePanelForTab(tab);
+    }
+
+    const menuId = String(info.menuItemId);
+    const pageUrl = info.pageUrl ?? tab?.url ?? "";
+    const pageTitle = tab?.title ?? "";
+
+    switch (menuId) {
+      case CONTEXT_MENU_IDS.SEL_SUMMARIZE:
+        void triggerQuickActionForTab("summarize_selection", {
+          tab,
+          selectionText: info.selectionText,
+          pageUrl,
+          pageTitle,
+        });
+        break;
+      case CONTEXT_MENU_IDS.SEL_EXPLAIN:
+        void triggerQuickActionForTab("explain_selection", {
+          tab,
+          selectionText: info.selectionText,
+          pageUrl,
+          pageTitle,
+        });
+        break;
+      case CONTEXT_MENU_IDS.SEL_TRANSLATE:
+        void triggerQuickActionForTab("translate_selection", {
+          tab,
+          selectionText: info.selectionText,
+          pageUrl,
+          pageTitle,
+        });
+        break;
+      case CONTEXT_MENU_IDS.SEL_ASK:
+        void triggerQuickActionForTab("ask_selection", {
+          tab,
+          selectionText: info.selectionText,
+          pageUrl,
+          pageTitle,
+        });
+        break;
+      case CONTEXT_MENU_IDS.PAGE_SUMMARIZE:
+        void triggerQuickActionForTab("summarize_page", {
+          tab,
+          pageUrl,
+          pageTitle,
+        });
+        break;
+      case CONTEXT_MENU_IDS.PAGE_SCREENSHOT:
+        void triggerQuickActionForTab("capture_screenshot", {
+          tab,
+          pageUrl,
+          pageTitle,
+        });
+        break;
+      default:
+        break;
+    }
+  };
+  api.contextMenus?.onClicked.addListener(handleContextMenuClick);
+
+  const handleCommand = (command: string, tab?: ChromeTab) => {
+    if (typeof tab?.windowId === "number") {
+      void api.sidePanel?.open({ windowId: tab.windowId }).catch(() => {});
+    } else {
+      void openSidePanelForTab(tab);
+    }
+
+    if (command === "summarize-page") {
+      void triggerQuickActionForTab("summarize_page", { tab });
+    } else if (command === "capture-screenshot") {
+      void triggerQuickActionForTab("capture_screenshot", { tab });
+    }
+  };
+  api.commands?.onCommand.addListener(handleCommand);
 
   const handleConnect = (port: ChromePort) => {
     if (port.name !== "sidepanel") return;
@@ -1289,6 +1652,13 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             card: liveCard,
           } satisfies PanelPushMessage);
         }
+        pruneExpiredQuickActions();
+        for (const action of pendingQuickActions) {
+          port.postMessage({
+            type: "PENDING_ACTION",
+            action,
+          } satisfies PanelPushMessage);
+        }
       })
       .catch(() => {});
   };
@@ -1296,12 +1666,28 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
 
   const handleRuntimeMessage = (
     rawMessage: unknown,
-    _sender: unknown,
+    sender: ChromeMessageSender,
     sendResponse: (response?: unknown) => void,
   ): boolean | undefined => {
-    const msg = rawMessage as (HudOutboundMessage | PanelRequestMessage) | null;
+    const msg = rawMessage as
+      | (
+          | HudOutboundMessage
+          | SelectionToolbarOutboundMessage
+          | PanelRequestMessage
+        )
+      | null;
     if (!msg || typeof msg !== "object" || typeof msg.type !== "string") {
       return undefined;
+    }
+
+    // 划词工具栏点击动作时同步打开侧边栏，避免 await 后丢失用户手势
+    if (
+      msg.type === "SELECTION_TOOLBAR_ACTION" &&
+      typeof sender?.tab?.windowId === "number"
+    ) {
+      void api.sidePanel
+        ?.open({ windowId: sender.tab.windowId })
+        .catch(() => {});
     }
 
     const handleAsync = async (): Promise<unknown> => {
@@ -1555,12 +1941,52 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           activeThreadId = thread.threadId || thread.channelId || null;
           return { ok: true, thread };
         }
+        case "SELECTION_TOOLBAR_ACTION": {
+          await triggerQuickActionForTab(msg.action, {
+            tab: sender?.tab,
+            selectionText: msg.selectionText,
+            pageUrl: msg.pageUrl,
+            pageTitle: msg.pageTitle,
+          });
+          return { ok: true };
+        }
+        case "SELECTION_TOOLBAR_DISABLE": {
+          if (msg.scope === "global") {
+            settings = normalizeSettings({
+              ...settings,
+              selectionToolbarEnabled: false,
+            });
+          } else if (msg.scope === "domain" && msg.domain) {
+            settings = normalizeSettings({
+              ...settings,
+              selectionToolbarDisabledDomains: [
+                ...settings.selectionToolbarDisabledDomains,
+                msg.domain,
+              ],
+            });
+          }
+          await storage.saveSettings(settings);
+          pushStateSnapshot();
+          return { ok: true, settings };
+        }
+        case "PANEL_CAPTURE_SCREENSHOT": {
+          const attachment = await captureManualScreenshot(msg.mode);
+          return { ok: true, attachment };
+        }
+        case "PANEL_ACK_PENDING_ACTION": {
+          pendingQuickActions = pendingQuickActions.filter(
+            (item) => item.id !== msg.actionId,
+          );
+          return { ok: true };
+        }
         case "PANEL_SEND_MESSAGE": {
           if (!auth) return { ok: false, error: "尚未登录。" };
           activeChatAbort?.abort();
           const controller = new AbortController();
           activeChatAbort = controller;
-          currentPhaseBadge = msg.text.slice(0, 14);
+          currentPhaseBadge =
+            msg.text.slice(0, 14) ||
+            (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
           liveCard = null;
           const snap = tabGroups.snapshot();
           const targetThreadId = msg.channelId || activeThreadId || undefined;
@@ -1575,6 +2001,9 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
                 text: msg.text,
                 attached: snap.attached && session.attached,
                 attachedTab: snap.activeTab,
+                ...(msg.attachments && msg.attachments.length > 0
+                  ? { attachments: msg.attachments }
+                  : {}),
               },
               (event) => {
                 if (typeof event.threadId === "string" && event.threadId) {
@@ -1688,6 +2117,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     }
 
     await tabGroups.refreshActiveTab();
+    registerContextMenus(api);
     if (auth) {
       wsClient.start();
     }
@@ -1698,7 +2128,10 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     wsClient.stop();
     tabGroups.dispose();
     cdp.dispose();
+    api.runtime.onInstalled.removeListener(handleInstalled);
     api.action?.onClicked.removeListener(handleActionClick);
+    api.contextMenus?.onClicked.removeListener(handleContextMenuClick);
+    api.commands?.onCommand.removeListener(handleCommand);
     api.runtime.onConnect.removeListener(handleConnect);
     api.runtime.onMessage.removeListener(handleRuntimeMessage);
   }
@@ -1708,6 +2141,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     dispose,
     getRuntimeState: buildRuntimeState,
     getActiveThreadId: () => activeThreadId,
+    getPendingQuickActions: () => [...pendingQuickActions],
   };
 }
 

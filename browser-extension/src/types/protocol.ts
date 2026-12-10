@@ -70,6 +70,47 @@ export interface CompanionLocalSettings {
   appearance: AppearancePrefs;
   selectedBotId: string | null;
   attachedByDefault: boolean;
+  selectionToolbarEnabled: boolean;
+  selectionToolbarDisabledDomains: string[];
+}
+
+export interface ComposerAttachmentInput {
+  name: string;
+  mimeType: string;
+  /** Raw base64 payload (no data: prefix). */
+  data: string;
+  sizeBytes?: number;
+}
+
+export interface ComposerAttachment extends ComposerAttachmentInput {
+  id: string;
+  sizeBytes: number;
+  /** Preview data URL for images. */
+  previewUrl?: string;
+  /** Whether the attachment is an image or a text document. */
+  kind: "image" | "text";
+  /** True when a full-page capture was clamped to stay within safe limits. */
+  truncated?: boolean;
+}
+
+export type QuickActionKind =
+  | "summarize_selection"
+  | "explain_selection"
+  | "translate_selection"
+  | "ask_selection"
+  | "summarize_page"
+  | "capture_screenshot";
+
+export interface PendingQuickAction {
+  id: string;
+  kind: QuickActionKind;
+  prompt: string;
+  autoSend: boolean;
+  selectionText?: string;
+  tabUrl?: string;
+  tabTitle?: string;
+  attachments?: ComposerAttachment[];
+  createdAt: number;
 }
 
 export interface TabContextSummary {
@@ -143,6 +184,7 @@ export interface ChatMessageItem {
   createdAt: string;
   streaming?: boolean;
   liveCard?: BrowserLiveCardState;
+  attachments?: ComposerAttachment[];
   error?: string;
 }
 
@@ -205,6 +247,25 @@ export type HudOutboundMessage =
   | { type: "HUD_USER_RESUME" }
   | { type: "HUD_USER_ABORT" };
 
+/** Content Script Selection Toolbar -> Background 消息 */
+export type SelectionToolbarOutboundMessage =
+  | {
+      type: "SELECTION_TOOLBAR_ACTION";
+      action:
+        | "summarize_selection"
+        | "explain_selection"
+        | "translate_selection"
+        | "ask_selection";
+      selectionText: string;
+      pageUrl: string;
+      pageTitle: string;
+    }
+  | {
+      type: "SELECTION_TOOLBAR_DISABLE";
+      scope: "domain" | "global";
+      domain?: string;
+    };
+
 /** Side Panel -> Background RPC 消息 */
 export type PanelRequestMessage =
   | { type: "PANEL_GET_STATE" }
@@ -255,9 +316,18 @@ export type PanelRequestMessage =
       botId: string;
       channelId?: string;
       text: string;
+      attachments?: ComposerAttachmentInput[];
     }
   | { type: "PANEL_STOP_RUN"; botId: string; channelId?: string }
-  | { type: "PANEL_OPEN_VOICE"; botId?: string };
+  | { type: "PANEL_OPEN_VOICE"; botId?: string }
+  | {
+      type: "PANEL_CAPTURE_SCREENSHOT";
+      mode: "viewport" | "full_page";
+    }
+  | {
+      type: "PANEL_ACK_PENDING_ACTION";
+      actionId: string;
+    };
 
 /** Background -> Side Panel 广播事件 */
 export type PanelPushMessage =
@@ -270,6 +340,10 @@ export type PanelPushMessage =
   | {
       type: "LIVE_CARD_UPDATE";
       card: BrowserLiveCardState;
+    }
+  | {
+      type: "PENDING_ACTION";
+      action: PendingQuickAction;
     };
 
 export type {

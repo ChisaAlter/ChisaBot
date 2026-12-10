@@ -1159,6 +1159,82 @@ export function createConfirmations(
     return requestView(updated);
   }
 
+  const MAX_BULK_CONFIRM_ITEMS = 50;
+
+  async function bulkDecide(
+    owner: string,
+    ids: readonly string[],
+    decision: "approve" | "deny",
+    via: "web" | "device" = "web",
+  ): Promise<{
+    results: {
+      id: string;
+      ok: boolean;
+      status?: ConfirmRequestView["status"];
+      error?: string;
+    }[];
+    succeeded: number;
+    failed: number;
+  }> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0)
+      throw new ConfirmError("请至少选择一条待确认卡片。");
+    if (uniqueIds.length > MAX_BULK_CONFIRM_ITEMS)
+      throw new ConfirmError(
+        `单次最多批量处理 ${MAX_BULK_CONFIRM_ITEMS} 条确认卡片。`,
+      );
+    const results: {
+      id: string;
+      ok: boolean;
+      status?: ConfirmRequestView["status"];
+      error?: string;
+    }[] = [];
+    let succeeded = 0;
+    let failed = 0;
+    for (const id of uniqueIds) {
+      try {
+        const row = await requestById(owner, id);
+        if (!row) {
+          results.push({ id, ok: false, error: "找不到这张确认卡片。" });
+          failed += 1;
+          continue;
+        }
+        const categoryInfo = CONFIRM_CATEGORY_INFO[row.category];
+        if (decision === "approve" && categoryInfo?.locked) {
+          results.push({
+            id,
+            ok: false,
+            error: `${categoryInfo.label}一律先问你，不支持批量批准，请单独确认。`,
+          });
+          failed += 1;
+          continue;
+        }
+        if (row.status !== "pending") {
+          results.push({
+            id,
+            ok: false,
+            status: row.status,
+            error: "这张确认卡片已经处理过了。",
+          });
+          failed += 1;
+          continue;
+        }
+        const resolved = await decide(owner, id, decision, via);
+        results.push({ id, ok: true, status: resolved.status });
+        succeeded += 1;
+      } catch (error) {
+        results.push({
+          id,
+          ok: false,
+          error:
+            error instanceof Error ? error.message : "这条确认卡片处理失败。",
+        });
+        failed += 1;
+      }
+    }
+    return { results, succeeded, failed };
+  }
+
   async function list(
     owner: string,
     options: { threadId?: string; limit?: number } = {},
@@ -1833,6 +1909,18 @@ export function createConfirmations(
         }),
       );
     });
+    app.post("/requests/bulk", async (c) => {
+      const body = z
+        .strictObject({
+          ids: z
+            .array(z.string().trim().min(1).max(128))
+            .min(1)
+            .max(MAX_BULK_CONFIRM_ITEMS),
+          decision: z.enum(["approve", "deny"]),
+        })
+        .parse(await c.req.json());
+      return c.json(await bulkDecide(c.var.actor.id, body.ids, body.decision));
+    });
     app.post("/requests/:id", async (c) => {
       const raw = (await c.req.json()) as Record<string, unknown>;
       const parsed = validateApprovalMethodArgs("confirm_decision", {
@@ -1888,6 +1976,7 @@ export function createConfirmations(
     modeFor,
     check,
     decide,
+    bulkDecide,
     async durableDecision(owner: string, id: string) {
       const row = await requestById(owner, id);
       if (!row?.continuation || !["approved", "denied"].includes(row.status))

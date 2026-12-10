@@ -243,7 +243,12 @@ async function bundleEntry({ entryPoint, outfile, format, jsx = false }) {
 
 async function buildIcons(targetIconsDir) {
   mkdirSync(targetIconsDir, { recursive: true });
-  const sourceIcon = path.join(REPO_ROOT, "app", "public", "pwa-maskable-192.png");
+  const sourceIcon = path.join(
+    REPO_ROOT,
+    "app",
+    "public",
+    "pwa-maskable-192.png",
+  );
   const sizes = [16, 32, 48, 128];
 
   let sharpLib = null;
@@ -293,9 +298,15 @@ function validateManifest(manifest, rootDir) {
   if (/https?:\/\/(?!\*\/\*)/i.test(serialized)) {
     throw new Error("manifest.json 不允许引用远程脚本或非通配符远程资源。");
   }
+  const contentScriptPaths = Array.isArray(manifest.content_scripts)
+    ? manifest.content_scripts.flatMap((entry) =>
+        Array.isArray(entry?.js) ? entry.js : [],
+      )
+    : [];
   const requiredPaths = [
     manifest.background?.service_worker,
     manifest.side_panel?.default_path,
+    ...contentScriptPaths,
     ...Object.values(manifest.icons ?? {}),
     ...Object.values(manifest.action?.default_icon ?? {}),
   ].filter(Boolean);
@@ -325,6 +336,13 @@ export async function buildExtension() {
     await bundleEntry({
       entryPoint: path.join(EXT_ROOT, "src", "content", "hud.ts"),
       outfile: path.join(stageDist, "content", "hud.js"),
+      format: "iife",
+    });
+
+    // 2b. 打包划词快捷工具栏 Content Script（IIFE，Closed Shadow DOM 隔离）
+    await bundleEntry({
+      entryPoint: path.join(EXT_ROOT, "src", "content", "selection-toolbar.ts"),
+      outfile: path.join(stageDist, "content", "selection-toolbar.js"),
       format: "iife",
     });
 

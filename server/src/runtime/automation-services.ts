@@ -56,7 +56,7 @@ import { recoverPanelTaskStatus } from "../panels/task-status";
 import type { SignInService } from "../passwords/service";
 import type { PersonalSourcesService } from "../personal-sources/service";
 import type { PluginStore } from "../plugins/store";
-import { createSchedules } from "../schedules/service";
+import { createSchedules, ScheduleError } from "../schedules/service";
 import { createLocalAgentRun } from "../task-center/local-agent-runner";
 import { createTaskCenterRoots } from "../task-center/roots";
 import { createTaskCenterRuntime } from "../task-center/runtime";
@@ -502,6 +502,34 @@ export async function createAutomationServices(deps: {
         agentId,
       );
       return Boolean(profile && !profile.deletedAt);
+    },
+    resolveThread: async (ownerUserId, requestedAgentId) => {
+      const actor = await actorFor(ownerUserId);
+      let botId = requestedAgentId?.trim() || null;
+      if (botId) {
+        const profile = await agentProfileStore.get(actor, botId);
+        if (!profile || profile.deletedAt) {
+          throw new ScheduleError("所选机器人不可用，请重新选择。");
+        }
+      } else {
+        botId = await primaryAgentService
+          .resolveForBackground(ownerUserId)
+          .catch(() => null);
+        if (!botId) {
+          const profiles = await agentProfileStore.list(actor);
+          botId = profiles[0]?.id ?? null;
+        }
+        if (!botId) {
+          throw new ScheduleError("当前账号下没有可用机器人，无法创建定时任务。");
+        }
+      }
+      const current = await botThreads
+        .current(ownerUserId, botId)
+        .catch(() => null);
+      const threadId = current?.threadId
+        ? current.threadId
+        : (await channelStore.direct(actor, botId)).threadId;
+      return { agentId: botId, threadId };
     },
     isSuspension: (error) => error instanceof HeadlessToolSuspension,
     isPaused: (error) => error instanceof BotPausedError,

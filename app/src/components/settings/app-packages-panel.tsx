@@ -20,6 +20,7 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
   DialogBody,
@@ -77,6 +78,12 @@ const RUNTIME_LABELS: Record<AppPackageSummary["runtime"]["kind"], string> = {
   "remote-mcp": "远程扩展服务",
   "skills-only": "纯技能包",
 };
+
+function getAppPackageDisplayName(
+  app: Pick<AppPackageSummary, "id" | "name">,
+): string {
+  return app.name["zh-CN"] || app.name.en || app.id;
+}
 
 function formatDateTime(iso: string): string {
   const ts = Date.parse(iso);
@@ -186,7 +193,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
     mutationFn: clearAppPackageOAuth,
     onSuccess: (app) => {
       void refreshAll();
-      toast.success(`已清空「${app.name["zh-CN"]}」认证令牌`);
+      setConfigApp((prev) => (prev?.id === app.id ? app : prev));
+      toast.success(`已清空「${getAppPackageDisplayName(app)}」认证令牌`);
     },
     onError: (err: Error) =>
       toast.fromError(err, { fallback: "清空认证令牌失败，请稍后重试。" }),
@@ -270,8 +278,34 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       const { authorizationUrl } = await startAppPackageOAuth(app.id);
       window.location.href = authorizationUrl;
     } catch (error) {
-      toast.fromError(error, { fallback: "暂时无法发起账号授权，请稍后重试。" });
+      toast.fromError(error, {
+        fallback: "暂时无法发起账号授权，请稍后重试。",
+      });
     }
+  }
+
+  async function handleDeleteApp(app: AppPackageSummary): Promise<void> {
+    const displayName = getAppPackageDisplayName(app);
+    const ok = await confirmDialog({
+      title: `删除微应用「${displayName}」？`,
+      description:
+        "删除后将移除该微应用及其所有历史版本记录、加密配置与托管认证令牌，此操作不可撤销。",
+      confirmLabel: "删除应用",
+      destructive: true,
+    });
+    if (ok) deleteMutation.mutate(app.id);
+  }
+
+  async function handleClearOAuth(app: AppPackageSummary): Promise<void> {
+    const displayName = getAppPackageDisplayName(app);
+    const ok = await confirmDialog({
+      title: `解绑「${displayName}」的托管认证令牌？`,
+      description:
+        "解绑后将从服务端清空已加密保存的认证令牌，该微应用将无法继续使用此凭据访问外部服务，需重新授权或填写令牌后方可恢复。",
+      confirmLabel: "确认解绑",
+      destructive: true,
+    });
+    if (ok) clearOAuthMutation.mutate(app.id);
   }
 
   async function handleFileSelect(
@@ -351,126 +385,146 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
             </PageEmpty>
           ) : (
             <div className="space-y-3">
-              {apps.map((app) => (
-                <div
-                  className="rounded-xl border border-border/70 bg-card/60 p-4 space-y-3"
-                  data-testid={`app-package-card-${app.id}`}
-                  key={app.id}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-sm">
-                          {app.name["zh-CN"] || app.name.en}
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-                          {`${app.id}@${app.version}`}
-                        </span>
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                          {RUNTIME_LABELS[app.runtime.kind]}
-                        </span>
-                        {app.needsReview ? (
-                          <StatusBadge className="rounded" size="xs" tone="warn">
-                            {app.installed ? "新版待重审" : "草稿待审阅"}
-                          </StatusBadge>
-                        ) : app.enabled ? (
-                          <StatusBadge className="rounded" size="xs" tone="ok">
-                            {"已批准运行"}
-                          </StatusBadge>
-                        ) : (
-                          <StatusBadge className="rounded" size="xs" tone="neutral">
-                            {"已停用"}
-                          </StatusBadge>
-                        )}
-                      </div>
-                      <p className="text-muted-foreground text-xs">
-                        {app.description["zh-CN"] || app.description.en}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
-                        <span className="font-mono">
-                          {`SHA-256: ${app.currentDigest.slice(0, 16)}…`}
-                        </span>
-                        <span>
-                          {`网络白名单: ${app.permissions.network.length > 0 ? app.permissions.network.join(", ") : "无外网声明"}`}
-                        </span>
-                        {app.oauth ? (
-                          <span>
-                            {`认证: ${app.oauth.type}（${app.oauthConnected ? "已连接" : "未连接"}）`}
+              {apps.map((app) => {
+                const displayName = getAppPackageDisplayName(app);
+                return (
+                  <div
+                    className="rounded-xl border border-border/70 bg-card/60 p-4 space-y-3"
+                    data-testid={`app-package-card-${app.id}`}
+                    key={app.id}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-sm">
+                            {displayName}
                           </span>
-                        ) : null}
-                        {app.skills.length > 0 ? (
-                          <span>{`捆绑技能: ${app.skills.length} 个`}</span>
-                        ) : null}
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                            {`${app.id}@${app.version}`}
+                          </span>
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                            {RUNTIME_LABELS[app.runtime.kind]}
+                          </span>
+                          {app.needsReview ? (
+                            <StatusBadge
+                              className="rounded"
+                              size="xs"
+                              tone="warn"
+                            >
+                              {app.installed ? "新版待重审" : "草稿待审阅"}
+                            </StatusBadge>
+                          ) : app.enabled ? (
+                            <StatusBadge
+                              className="rounded"
+                              size="xs"
+                              tone="ok"
+                            >
+                              {"已批准运行"}
+                            </StatusBadge>
+                          ) : (
+                            <StatusBadge
+                              className="rounded"
+                              size="xs"
+                              tone="neutral"
+                            >
+                              {"已停用"}
+                            </StatusBadge>
+                          )}
+                        </div>
+                        <p className="text-muted-foreground text-xs">
+                          {app.description["zh-CN"] || app.description.en}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
+                          <span className="font-mono">
+                            {`SHA-256: ${app.currentDigest.slice(0, 16)}…`}
+                          </span>
+                          <span>
+                            {`网络白名单: ${app.permissions.network.length > 0 ? app.permissions.network.join(", ") : "无外网声明"}`}
+                          </span>
+                          {app.oauth ? (
+                            <span>
+                              {`认证: ${app.oauth.type}（${app.oauthConnected ? "已连接" : "未连接"}）`}
+                            </span>
+                          ) : null}
+                          {app.skills.length > 0 ? (
+                            <span>{`捆绑技能: ${app.skills.length} 个`}</span>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        data-testid={`review-app-${app.id}`}
-                        onClick={() => setReviewId(app.id)}
-                        size="sm"
-                        type="button"
-                        variant={app.needsReview ? "default" : "outline"}
-                      >
-                        <IconCode className="size-3.5" />
-                        {app.needsReview ? "审阅源码并安装" : "源码与摘要"}
-                      </Button>
-                      {app.enabled && !app.needsReview ? (
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
-                          disabled={disableMutation.isPending}
-                          onClick={() => disableMutation.mutate(app.id)}
+                          data-testid={`review-app-${app.id}`}
+                          onClick={() => setReviewId(app.id)}
+                          size="sm"
+                          type="button"
+                          variant={app.needsReview ? "default" : "outline"}
+                        >
+                          <IconCode className="size-3.5" />
+                          {app.needsReview ? "审阅源码并安装" : "源码与摘要"}
+                        </Button>
+                        {app.enabled && !app.needsReview ? (
+                          <Button
+                            disabled={disableMutation.isPending}
+                            onClick={() => disableMutation.mutate(app.id)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            <IconPlayerPause className="size-3.5" />
+                            {"停用"}
+                          </Button>
+                        ) : null}
+                        {app.configSchema.length > 0 || app.oauth ? (
+                          <Button
+                            onClick={() => openConfigDialog(app)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            <IconKey className="size-3.5" />
+                            {"配置 / OAuth"}
+                          </Button>
+                        ) : null}
+                        {app.revisions.length > 0 ? (
+                          <Button
+                            onClick={() => setHistoryApp(app)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            <IconHistory className="size-3.5" />
+                            {`版本 (${app.revisions.length})`}
+                          </Button>
+                        ) : null}
+                        <Button
+                          onClick={() => void handleExport(app)}
                           size="sm"
                           type="button"
                           variant="outline"
                         >
-                          <IconPlayerPause className="size-3.5" />
-                          {"停用"}
+                          <IconDownload className="size-3.5" />
+                          {"脱敏导出"}
                         </Button>
-                      ) : null}
-                      {app.configSchema.length > 0 || app.oauth ? (
                         <Button
-                          onClick={() => openConfigDialog(app)}
-                          size="sm"
+                          aria-label={`删除 ${displayName}`}
+                          disabled={deleteMutation.isPending}
+                          onClick={() => void handleDeleteApp(app)}
+                          size="icon-sm"
+                          title={`删除 ${displayName}`}
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                         >
-                          <IconKey className="size-3.5" />
-                          {"配置 / OAuth"}
+                          <IconTrash
+                            aria-hidden
+                            className="size-3.5 text-destructive"
+                          />
                         </Button>
-                      ) : null}
-                      {app.revisions.length > 0 ? (
-                        <Button
-                          onClick={() => setHistoryApp(app)}
-                          size="sm"
-                          type="button"
-                          variant="outline"
-                        >
-                          <IconHistory className="size-3.5" />
-                          {`版本 (${app.revisions.length})`}
-                        </Button>
-                      ) : null}
-                      <Button
-                        onClick={() => void handleExport(app)}
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                      >
-                        <IconDownload className="size-3.5" />
-                        {"脱敏导出"}
-                      </Button>
-                      <Button
-                        disabled={deleteMutation.isPending}
-                        onClick={() => deleteMutation.mutate(app.id)}
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                      >
-                        <IconTrash className="size-3.5 text-destructive" />
-                      </Button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -771,7 +825,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                     {configApp.oauthConnected ? (
                       <Button
                         disabled={clearOAuthMutation.isPending}
-                        onClick={() => clearOAuthMutation.mutate(configApp.id)}
+                        onClick={() => void handleClearOAuth(configApp)}
                         size="sm"
                         type="button"
                         variant="ghost"
@@ -1180,7 +1234,7 @@ export function McpEnhancementsCard({
         </div>
 
         <Field>
-          <FieldLabel>{"连接器专属使用指引（customInstructions）"}</FieldLabel>
+          <FieldLabel>{"连接器专属使用指引"}</FieldLabel>
           <Textarea
             className="min-h-20 text-xs"
             onChange={(e) => setInstructionsDraft(e.target.value)}
