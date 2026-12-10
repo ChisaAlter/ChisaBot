@@ -7703,6 +7703,23 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 .pending-prefs-link:hover { background: var(--glass-hover); color: var(--ink-1); }
 .pending-prefs-t { display: block; font-size: 14px; font-weight: 500; color: var(--ink-1); }
 .pending-prefs-s { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.pending-bulk-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--r-card, 16px);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-solid-elevated) 94%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+}
 @media (max-width: 560px) { .pending-inbox .ap-row { flex-wrap: wrap; padding-bottom: 12px; } .pending-inbox .ap-row > .flex { margin-left: 68px; } }
 .ap-status[data-status="approved"] { color: var(--success); }
 .ap-status[data-status="pending"] { color: var(--warn); }

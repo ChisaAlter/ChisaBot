@@ -540,6 +540,13 @@
       "when": 1796825691379,
       "tag": "0076_channel_search_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796825700000,
+      "tag": "0077_approval_session_grants",
+      "breakpoints": true
     }
   ]
 }

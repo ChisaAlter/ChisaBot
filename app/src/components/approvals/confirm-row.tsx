@@ -1,6 +1,7 @@
 import {
   IconCreditCard,
   IconDeviceDesktop,
+  IconLock,
   IconPlugConnected,
   IconSend2,
   IconTrash,
@@ -9,6 +10,7 @@ import { ContinuationStatus } from "@/components/chat/continuation-status";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Item,
   ItemActions,
@@ -61,6 +63,9 @@ export function ConfirmRow({
   onDecided,
   threadTarget,
   originTaskTitle,
+  selectable = false,
+  selected = false,
+  onSelectedChange,
 }: {
   request: ConfirmRequestView;
   botName: string;
@@ -69,8 +74,17 @@ export function ConfirmRow({
   threadTarget?: string | null;
   /** 可选多后台来源任务名提示。 */
   originTaskTitle?: string | null;
+  /** 是否在待处理收件箱中显示批量勾选框。 */
+  selectable?: boolean;
+  /** 当前行是否已选中。 */
+  selected?: boolean;
+  /** 切换勾选状态回调。 */
+  onSelectedChange?: (checked: boolean) => void;
 }) {
   const Icon = CONFIRM_ICON[request.category];
+  const categoryInfo = CONFIRM_CATEGORY_INFO[request.category];
+  const locked = Boolean(categoryInfo?.locked);
+  const canSelect = selectable && request.status === "pending" && !locked;
   const openThread = useOpenThread();
   const resolvedThreadId = threadTarget ?? request.threadId;
   const open = useAsyncAction(
@@ -97,6 +111,22 @@ export function ConfirmRow({
   const busy = approve.state === "pending" || deny.state === "pending";
   return (
     <Item data-testid="confirm-recent" size="sm">
+      {selectable ? (
+        <Checkbox
+          aria-label={
+            locked
+              ? `${categoryInfo.label}不支持批量勾选`
+              : `选择「${request.title}」`
+          }
+          checked={canSelect ? selected : false}
+          data-testid={`confirm-select-${request.id}`}
+          disabled={!canSelect}
+          onCheckedChange={(checked) => {
+            if (canSelect) onSelectedChange?.(Boolean(checked));
+          }}
+          title={locked ? `${categoryInfo.label}不支持批量勾选` : undefined}
+        />
+      ) : null}
       <ItemMedia variant="icon">
         <Icon className="size-4" />
       </ItemMedia>
@@ -105,8 +135,21 @@ export function ConfirmRow({
         <ItemDescription
           className={request.continuation ? "min-h-[2lh]" : undefined}
         >
-          {failure ??
-            `${originTaskTitle ? `来自后台任务「${originTaskTitle}」 · ` : ""}${botName} · ${CONFIRM_CATEGORY_INFO[request.category].label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>
+              {failure ??
+                `${originTaskTitle ? `来自后台任务「${originTaskTitle}」 · ` : ""}${botName} · ${categoryInfo.label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
+            </span>
+            {locked && request.status === "pending" ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--line-soft)] bg-[var(--surface-inset)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--ink-3)]"
+                data-testid={`confirm-locked-badge-${request.id}`}
+              >
+                <IconLock aria-hidden="true" className="size-3" />
+                <span>{`${categoryInfo.label}一律先问你`}</span>
+              </span>
+            ) : null}
+          </span>
         </ItemDescription>
       </ItemContent>
       <ItemActions className="shrink-0">

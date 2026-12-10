@@ -107,7 +107,7 @@ export const approvalRequests = pgTable(
     ),
     check(
       "approval_decision_check",
-      sql`${table.decision} IN ('allow_once', 'allow_always', 'deny', 'handled')`,
+      sql`${table.decision} IN ('allow_once', 'allow_session', 'allow_always', 'deny', 'handled')`,
     ),
   ],
 );
@@ -167,6 +167,36 @@ export const approvalTeamRules = pgTable(
     check(
       "approval_team_rules_behaviour_check",
       sql`${table.behaviour} IN ('allow', 'pre_approved', 'ask', 'hand_off')`,
+    ),
+  ],
+);
+
+/**
+ * Thread-scoped session grants created when a user selects `allow_session`.
+ * Active only within the same conversation thread until `expiresAt` or `revokedAt`.
+ */
+export const approvalSessionGrants = pgTable(
+  "approval_session_grants",
+  {
+    id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    threadId: text("thread_id").notNull(),
+    botId: text("bot_id").notNull(),
+    toolRef: text("tool_ref").notNull(),
+    effect: text("effect").notNull(),
+    scope: text("scope").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("approval_session_grants_owner_thread_idx").on(
+      table.ownerUserId,
+      table.threadId,
     ),
   ],
 );

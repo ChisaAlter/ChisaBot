@@ -73,6 +73,8 @@ export function DecisionOriginRow({
 export type DecisionCardProps = DecisionOriginProps & {
   /** 无障碍区域标签。 */
   ariaLabel?: string;
+  /** 头部最左侧辅助槽（如批量选择复选框）。 */
+  leading?: ReactNode;
   /** 左上角图标（28x28px inset 槽）。 */
   icon?: ReactNode;
   /** 图标与状态语义色。 */
@@ -117,6 +119,7 @@ export type DecisionCardProps = DecisionOriginProps & {
  */
 export function DecisionCard({
   ariaLabel,
+  leading,
   icon,
   tone = "default",
   eyebrow,
@@ -197,6 +200,9 @@ export function DecisionCard({
       />
       <div className="decision-head">
         <div className="decision-title-row">
+          {leading ? (
+            <div className="flex shrink-0 items-start pt-0.5">{leading}</div>
+          ) : null}
           {icon ? (
             <span
               aria-hidden="true"
