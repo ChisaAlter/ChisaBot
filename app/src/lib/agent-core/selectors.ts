@@ -161,6 +161,87 @@ export function resolveCoreWorkspaceAuthorization(
   };
 }
 
+export type CoreSettingsRecoveryAction =
+  | "open_provider_settings"
+  | "enable_instance"
+  | "enable_as_core"
+  | "install_antigravity"
+  | "login_antigravity";
+
+export type CoreRecoveryAction =
+  | { kind: "none" }
+  | {
+      kind: "configure_workspace";
+      environmentId: string | null;
+      canAuthorize: boolean;
+      readOnly: boolean;
+    }
+  | {
+      kind: "probe_dsh";
+      canProbe: boolean;
+      readOnly: boolean;
+    }
+  | {
+      kind: "open_settings";
+      action: CoreSettingsRecoveryAction;
+    };
+
+/**
+ * 统一解析核心未就绪时的内联恢复动作：
+ * - `configure_workspace`：复用工作区写授权门禁，区分一键授权与只读提示；
+ * - `probe_dsh`：优先消费后端 `canProbeDsh`，旧服务端缺字段时按管理员兜底；
+ * - 其余设置类恢复动作（离线、未启用、未认证、缺 CLI 等）：引导内联重检或跳转提供方设置。
+ */
+export function resolveCoreRecoveryAction(
+  data: BotCoreEngineStateView | undefined,
+  activeOption: UnifiedEngineCatalogItem | undefined,
+  currentUser: AuthenticatedUser | null | undefined,
+): CoreRecoveryAction {
+  if (!data?.available || data.readiness.ready || !data.readiness.action) {
+    return { kind: "none" };
+  }
+  switch (data.readiness.action) {
+    case "configure_workspace": {
+      const workspaceAuth = resolveCoreWorkspaceAuthorization(
+        data,
+        activeOption,
+        currentUser,
+      );
+      if (!workspaceAuth.needsWorkspace) {
+        return { kind: "none" };
+      }
+      return {
+        kind: "configure_workspace",
+        environmentId: workspaceAuth.environmentId,
+        canAuthorize: workspaceAuth.canAuthorize,
+        readOnly: workspaceAuth.readOnly,
+      };
+    }
+    case "probe_dsh": {
+      const canProbe =
+        typeof data.canProbeDsh === "boolean"
+          ? data.canProbeDsh
+          : currentUser?.role === "admin";
+      return {
+        kind: "probe_dsh",
+        canProbe,
+        readOnly: !canProbe,
+      };
+    }
+    case "open_provider_settings":
+    case "enable_instance":
+    case "enable_as_core":
+    case "install_antigravity":
+    case "login_antigravity":
+      return {
+        kind: "open_settings",
+        action: data.readiness.action,
+      };
+    default:
+      return { kind: "none" };
+  }
+}
+
 export function readinessShortLabel(readiness: CoreEngineReadiness): string {
   if (readiness.status === "ready") return "就绪";
   if (readiness.status === "standby") return "按需就绪";
