@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconAdjustmentsHorizontal,
   IconBrain,
@@ -44,12 +43,11 @@ import {
   type PooledKeyDraft,
   pooledKeyDraftKey,
   pooledKeyDraftsFromCurrent,
+  pooledKeysSaveValidation,
 } from "@/lib/model-settings/form";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
-import {
-  draftFromModelConfig,
-  useChatModelForm,
-} from "@/lib/model-settings/use-chat-model-form";
+import { useChatModelForm } from "@/lib/model-settings/use-chat-model-form";
+import { pageHead } from "@/lib/page-title";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/admin/models")({
@@ -266,7 +264,7 @@ function MediaDefaults() {
   );
 }
 
-function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
+export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [chatDialogOpen, setChatDialogOpen] = useState(false);
   const [poolDialogOpen, setPoolDialogOpen] = useState(false);
@@ -277,10 +275,7 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
     onUserChange: () => setSavedNotice(null),
   });
   const {
-    current,
-    setCurrent,
     draft,
-    setDraft,
     errors,
     setErrors,
     feedback,
@@ -293,7 +288,7 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
   } = form;
 
   function syncDraftToCurrent() {
-    syncToConfig(current);
+    syncToConfig(config);
   }
 
   function addPooledKey() {
@@ -326,20 +321,39 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
     );
   }
 
-  const saveAction = useAsyncAction(() => submit("save"), {
+  const saveAction = useAsyncAction(() => submit("save", "chat"), {
     errorToast: false,
   });
-  const testAction = useAsyncAction(() => submit("test"), {
+  const savePoolAction = useAsyncAction(() => submit("save", "pool"), {
+    errorToast: false,
+  });
+  const testAction = useAsyncAction(() => submit("test", "chat"), {
     errorToast: false,
   });
 
-  async function submit(action: "save" | "test"): Promise<boolean> {
+  async function submit(
+    action: "save" | "test",
+    scope: "chat" | "pool",
+  ): Promise<boolean> {
     if (busy) return false;
-    const validation = modelSettingsValidation(draft, current);
-    setErrors(validation);
-    setFeedback(null);
-    if (Object.keys(validation).length) {
-      throw new Error("请先修正标出的字段");
+    if (scope === "pool") {
+      const { errors: poolErrors, summaryError } = pooledKeysSaveValidation(
+        draft,
+        config,
+      );
+      setErrors(poolErrors);
+      if (summaryError) {
+        setFeedback({ ok: false, message: summaryError });
+        throw new Error(summaryError);
+      }
+      setFeedback(null);
+    } else {
+      const validation = modelSettingsValidation(draft, config);
+      setErrors(validation);
+      setFeedback(null);
+      if (Object.keys(validation).length) {
+        throw new Error("请先修正标出的字段");
+      }
     }
     const input = modelSettingsInput(draft);
     try {
@@ -353,9 +367,7 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         return true;
       }
       const saved = await save.mutateAsync(input);
-      setCurrent(saved);
-      setDraft(draftFromModelConfig(saved));
-      setFeedback(null);
+      syncToConfig(saved);
       setSavedNotice("已保存，下一轮对话将使用新的模型设置。");
       return true;
     } catch (error) {
@@ -375,20 +387,20 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
     }
   }
 
-  const projections = config.pooledKeys ?? current.pooledKeys ?? [];
+  const projections = config.pooledKeys ?? [];
   const healthyPoolCount = projections.filter((k) => k.healthy).length;
   const pooledCount = projections.length;
 
   const chatDirty =
-    draft.provider !== current.provider ||
-    draft.model !== current.model ||
-    draft.baseUrl !== current.baseUrl ||
-    draft.useApiKey !== current.useApiKey ||
+    draft.provider !== config.provider ||
+    draft.model !== config.model ||
+    draft.baseUrl !== config.baseUrl ||
+    draft.useApiKey !== config.useApiKey ||
     draft.apiKey !== "";
 
   const poolDirty =
     JSON.stringify(draft.pooledKeys ?? []) !==
-    JSON.stringify(pooledKeyDraftsFromCurrent(current.pooledKeys));
+    JSON.stringify(pooledKeyDraftsFromCurrent(config.pooledKeys));
 
   return (
     <PageSection
@@ -414,12 +426,12 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         <SettingsRow
           badge={
             <StatusPill
-              tone={current.source === "saved" ? "accent" : "neutral"}
+              tone={config.source === "saved" ? "accent" : "neutral"}
             >
-              {current.source === "saved" ? "网页配置" : "部署配置"}
+              {config.source === "saved" ? "网页配置" : "部署配置"}
             </StatusPill>
           }
-          description={`${current.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${current.baseUrl || "未填写接口地址"}`}
+          description={`${config.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${config.baseUrl || "未填写接口地址"}`}
           icon={IconBrain}
           kind="action"
           onClick={() => {
@@ -427,25 +439,25 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
             setChatDialogOpen(true);
           }}
           testId="chat-model-row"
-          title={current.model || "未设置默认模型"}
+          title={config.model || "未设置默认模型"}
           value="编辑"
         />
 
         <SettingsRow
           badge={
             <StatusPill
-              dot={current.useApiKey && current.hasApiKey}
+              dot={config.useApiKey && config.hasApiKey}
               tone={
-                !current.useApiKey
+                !config.useApiKey
                   ? "neutral"
-                  : current.hasApiKey
+                  : config.hasApiKey
                     ? "ok"
                     : "warn"
               }
             >
-              {!current.useApiKey ? (
+              {!config.useApiKey ? (
                 "无需密钥"
-              ) : current.hasApiKey ? (
+              ) : config.hasApiKey ? (
                 <>
                   <IconCheck className="size-3" />
                   {"API Key 已配置"}
@@ -456,19 +468,29 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
             </StatusPill>
           }
           description={
-            pooledCount > 0
-              ? `已配 ${pooledCount} 个备选 Key，其中 ${healthyPoolCount} 个当前健康（限流或异常时自动轮换）`
-              : "配置多个备选 API Key 实现粘性故障转移，触发限流或异常时自动切换。"
+            !config.useApiKey
+              ? "当前已关闭 API Key 鉴权，请先在「聊天模型配置」中开启「此接口需要 API Key」后再管理备选密钥池。"
+              : pooledCount > 0
+                ? `已配 ${pooledCount} 个备选 Key，其中 ${healthyPoolCount} 个当前健康（限流或异常时自动轮换）`
+                : "配置多个备选 API Key 实现粘性故障转移，触发限流或异常时自动切换。"
           }
+          disabled={!config.useApiKey}
           icon={IconKey}
           kind="action"
           onClick={() => {
+            if (!config.useApiKey) return;
             syncDraftToCurrent();
             setPoolDialogOpen(true);
           }}
           testId="pooled-keys-row"
           title="主鉴权与备选 API Key 池"
-          value={pooledCount > 0 ? `${pooledCount} 个备选` : "管理密钥池"}
+          value={
+            !config.useApiKey
+              ? "需先开启鉴权"
+              : pooledCount > 0
+                ? `${pooledCount} 个备选`
+                : "管理密钥池"
+          }
         />
       </PageRows>
 
@@ -576,7 +598,7 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         }}
         onRemoveNew={removeNewPooledKey}
         onSave={async () => {
-          const ok = await saveAction.run();
+          const ok = await savePoolAction.run();
           if (ok) setPoolDialogOpen(false);
         }}
         onToggleRemove={(id, removed) =>

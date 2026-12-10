@@ -9,6 +9,7 @@ import {
   modelDiscoveryValidation,
   modelSettingsInput,
   modelSettingsValidation,
+  type PooledKeyDraft,
   pooledKeyDraftsFromCurrent,
 } from "./form";
 import {
@@ -38,6 +39,17 @@ export type ChatModelFeedback = {
   ok: boolean;
   message: string;
 };
+
+function markPooledKeysRemoved(
+  pooledKeys?: readonly PooledKeyDraft[],
+): PooledKeyDraft[] {
+  return (pooledKeys ?? [])
+    .filter(
+      (entry): entry is Extract<PooledKeyDraft, { kind: "existing" }> =>
+        entry.kind === "existing",
+    )
+    .map((entry) => ({ ...entry, newApiKey: "", removed: true }));
+}
 
 export function draftFromModelConfig(
   config: ModelSettingsCurrent,
@@ -175,13 +187,21 @@ export function useChatModelForm(options: UseChatModelFormOptions = {}) {
       const isDifferentPreset = preset.id !== presetId;
       userEditedRef.current = true;
       setPresetId(preset.id);
-      setDraft((previous) => applyModelPresetToDraft(previous, preset));
+      setDraft((previous) => {
+        const next = applyModelPresetToDraft(previous, preset);
+        return {
+          ...next,
+          pooledKeys: next.useApiKey
+            ? pooledKeyDraftsFromCurrent(current.pooledKeys)
+            : markPooledKeysRemoved(previous.pooledKeys),
+        };
+      });
       setErrors({});
       setFeedback(null);
       onUserChangeRef.current?.();
       if (isDifferentPreset) resetDiscovery();
     },
-    [presetId, resetDiscovery],
+    [current.pooledKeys, presetId, resetDiscovery],
   );
 
   const updateField = useCallback(
@@ -199,7 +219,14 @@ export function useChatModelForm(options: UseChatModelFormOptions = {}) {
       setDraft((previous) => ({
         ...previous,
         [key]: value,
-        ...(key === "useApiKey" && !value ? { apiKey: "" } : {}),
+        ...(key === "useApiKey"
+          ? value
+            ? { pooledKeys: pooledKeyDraftsFromCurrent(current.pooledKeys) }
+            : {
+                apiKey: "",
+                pooledKeys: markPooledKeysRemoved(previous.pooledKeys),
+              }
+          : {}),
       }));
       if (key === "baseUrl" || key === "provider") {
         setPresetId(findMatchingModelPreset(nextProvider, nextBaseUrl)?.id);
@@ -211,7 +238,7 @@ export function useChatModelForm(options: UseChatModelFormOptions = {}) {
         resetDiscovery();
       }
     },
-    [draft.baseUrl, draft.provider, resetDiscovery],
+    [current.pooledKeys, draft.baseUrl, draft.provider, resetDiscovery],
   );
 
   const validate = useCallback((): ModelSettingsErrors => {
