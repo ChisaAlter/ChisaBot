@@ -14,7 +14,14 @@ import {
   readJson,
   readJsonField,
 } from "../text";
-import type { AdapterContext, ImInbound, ImReply, TestResult } from "../types";
+import type {
+  AdapterContext,
+  ImDeliveryReceipt,
+  ImInbound,
+  ImReply,
+  ImStreamSession,
+  TestResult,
+} from "../types";
 import { dataBytes, LoopAdapter } from "./base";
 
 /**
@@ -179,6 +186,10 @@ export class FeishuAdapter extends LoopAdapter {
   private pingInterval = 120_000;
   private serviceId = 0;
   private fragments = new Map<string, { parts: Uint8Array[]; at: number }>();
+  private workingReactions = new Map<
+    string,
+    { messageId: string; reactionId?: string; at: number }
+  >();
 
   constructor(ctx: AdapterContext) {
     super(ctx);
@@ -327,7 +338,11 @@ export class FeishuAdapter extends LoopAdapter {
     });
   }
 
-  private async reply(messageId: string, msgType: string, content: unknown) {
+  private async reply(
+    messageId: string,
+    msgType: string,
+    content: unknown,
+  ): Promise<string | undefined> {
     const response = await this.ctx.fetch(
       `${feishuBase(this.ctx.config)}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reply`,
       {
@@ -347,24 +362,201 @@ export class FeishuAdapter extends LoopAdapter {
       throw new Error(
         `飞书回复失败：${String(body.code ?? "")} ${String(body.msg ?? "")}`.trim(),
       );
+    return asString(readJsonField(body.data, "message_id"));
   }
 
-  async send(reply: ImReply): Promise<undefined> {
+  private async updateMessage(
+    messageId: string,
+    msgType: string,
+    content: unknown,
+  ): Promise<void> {
+    const response = await this.ctx.fetch(
+      `${feishuBase(this.ctx.config)}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${await this.tenantToken()}`,
+          "Content-Type": "application/json; charset=utf-8",
+        },
+        body: JSON.stringify({
+          msg_type: msgType,
+          content: JSON.stringify(content),
+        }),
+      },
+    );
+    const body = await readJson(response, "飞书更新消息");
+    if (body.code !== 0)
+      throw new Error(
+        `飞书更新消息失败：${String(body.code ?? "")} ${String(body.msg ?? "")}`.trim(),
+      );
+  }
+
+  private async sendPostOrText(
+    replyToMessageId: string,
+    chunk: string,
+  ): Promise<{ messageId?: string; msgType: "post" | "text" }> {
+    try {
+      const messageId = await this.reply(replyToMessageId, "post", {
+        zh_cn: { content: [[{ tag: "md", text: chunk }]] },
+      });
+      return { messageId, msgType: "post" };
+    } catch (error) {
+      this.ctx.log(
+        "warn",
+        `Markdown 回复失败（${errorText(error)}），改用纯文本`,
+      );
+      const messageId = await this.reply(replyToMessageId, "text", {
+        text: chunk,
+      });
+      return { messageId, msgType: "text" };
+    }
+  }
+
+  private async updatePostOrText(
+    messageId: string,
+    chunk: string,
+    preferredType: "post" | "text",
+  ): Promise<void> {
+    if (preferredType === "text") {
+      await this.updateMessage(messageId, "text", { text: chunk });
+      return;
+    }
+    try {
+      await this.updateMessage(messageId, "post", {
+        zh_cn: { content: [[{ tag: "md", text: chunk }]] },
+      });
+    } catch {
+      await this.updateMessage(messageId, "text", { text: chunk });
+    }
+  }
+
+  private async clearWorkingReaction(inbound: ImInbound): Promise<void> {
+    const messageId = String(inbound.reply.messageId ?? inbound.messageId);
+    const entry = this.workingReactions.get(messageId);
+    if (!entry) return;
+    this.workingReactions.delete(messageId);
+    if (!entry.reactionId) return;
+    try {
+      await this.ctx.fetch(
+        `${feishuBase(this.ctx.config)}/open-apis/im/v1/messages/${encodeURIComponent(entry.messageId)}/reactions/${encodeURIComponent(entry.reactionId)}`,
+        {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${await this.tenantToken()}` },
+        },
+      );
+    } catch {}
+  }
+
+  async typing(inbound: ImInbound): Promise<void> {
+    const messageId = String(inbound.reply.messageId ?? inbound.messageId);
+    if (!messageId || this.workingReactions.has(messageId)) return;
+    const now = Date.now();
+    const record: { messageId: string; reactionId?: string; at: number } = {
+      messageId,
+      at: now,
+    };
+    this.workingReactions.set(messageId, record);
+    if (this.workingReactions.size > 200) {
+      for (const [key, value] of this.workingReactions) {
+        if (now - value.at > 30 * 60_000 || this.workingReactions.size > 200) {
+          this.workingReactions.delete(key);
+        } else break;
+      }
+    }
+    try {
+      const response = await this.ctx.fetch(
+        `${feishuBase(this.ctx.config)}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${await this.tenantToken()}`,
+            "Content-Type": "application/json; charset=utf-8",
+          },
+          body: JSON.stringify({ reaction_type: { emoji_type: "Typing" } }),
+        },
+      );
+      const body = await readJson(response, "飞书添加处理中表情");
+      if (body.code === 0) {
+        const reactionId = asString(readJsonField(body.data, "reaction_id"));
+        if (reactionId && this.workingReactions.get(messageId) === record) {
+          record.reactionId = reactionId;
+        }
+      }
+    } catch {}
+  }
+
+  async beginStream(inbound: ImInbound): Promise<ImStreamSession> {
+    const replyToMessageId = String(
+      inbound.reply.messageId ?? inbound.messageId,
+    );
+    let draftMessageId: string | null = null;
+    let draftMsgType: "post" | "text" = "post";
+    let lastText = "";
+
+    return {
+      update: async (text: string) => {
+        const chunk = text.slice(0, this.maxChunk);
+        if (!chunk || chunk === lastText) return;
+        if (draftMessageId === null) {
+          const sent = await this.sendPostOrText(replyToMessageId, chunk);
+          if (!sent.messageId) {
+            throw new Error("飞书回复未返回 message_id");
+          }
+          draftMessageId = sent.messageId;
+          draftMsgType = sent.msgType;
+          lastText = chunk;
+          return;
+        }
+        await this.updatePostOrText(draftMessageId, chunk, draftMsgType);
+        lastText = chunk;
+      },
+      finish: async (reply: ImReply): Promise<ImDeliveryReceipt> => {
+        const [first, ...rest] = reply.chunks;
+        const messageIds: string[] = [];
+        try {
+          if (first != null) {
+            if (draftMessageId === null) {
+              const sent = await this.sendPostOrText(replyToMessageId, first);
+              if (sent.messageId) messageIds.push(sent.messageId);
+            } else {
+              if (first !== lastText) {
+                await this.updatePostOrText(
+                  draftMessageId,
+                  first,
+                  draftMsgType,
+                );
+              }
+              messageIds.push(draftMessageId);
+            }
+          }
+          for (const chunk of rest) {
+            const sent = await this.sendPostOrText(replyToMessageId, chunk);
+            if (sent.messageId) messageIds.push(sent.messageId);
+          }
+          return { messageIds };
+        } finally {
+          void this.clearWorkingReaction(reply.inbound);
+        }
+      },
+      abort: async () => {
+        await this.clearWorkingReaction(inbound);
+      },
+    };
+  }
+
+  async send(reply: ImReply): Promise<ImDeliveryReceipt | undefined> {
     const messageId = String(
       reply.inbound.reply.messageId ?? reply.inbound.messageId,
     );
-    for (const chunk of reply.chunks) {
-      try {
-        await this.reply(messageId, "post", {
-          zh_cn: { content: [[{ tag: "md", text: chunk }]] },
-        });
-      } catch (error) {
-        this.ctx.log(
-          "warn",
-          `Markdown 回复失败（${errorText(error)}），改用纯文本`,
-        );
-        await this.reply(messageId, "text", { text: chunk });
+    const messageIds: string[] = [];
+    try {
+      for (const chunk of reply.chunks) {
+        const sent = await this.sendPostOrText(messageId, chunk);
+        if (sent.messageId) messageIds.push(sent.messageId);
       }
+      return messageIds.length > 0 ? { messageIds } : undefined;
+    } finally {
+      void this.clearWorkingReaction(reply.inbound);
     }
   }
 }

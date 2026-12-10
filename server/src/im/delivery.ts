@@ -154,6 +154,44 @@ export function createImDelivery(
           );
       });
     },
+    async recordSent(
+      input: Omit<ImOutboxRecord, "state" | "receipt" | "error">,
+      receipt: ImDeliveryReceipt | undefined,
+      inboxId?: string,
+    ) {
+      await sql.begin(async (tx) => {
+        await tx.unsafe(
+          `INSERT INTO chisabot_im_outbox(id,connection_id,owner_user_id,agent_id,thread_id,inbound,text,chunks,files,state,receipt,error)
+          VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8::text::jsonb,$9::text::jsonb,'sent',$10::text::jsonb,NULL)
+          ON CONFLICT(id) DO UPDATE SET
+            text=EXCLUDED.text,
+            chunks=EXCLUDED.chunks,
+            files=EXCLUDED.files,
+            state='sent',
+            receipt=EXCLUDED.receipt,
+            error=NULL,
+            updated_at=now()
+          WHERE chisabot_im_outbox.state <> 'sent'`,
+          [
+            input.id,
+            input.connection_id,
+            input.owner_user_id,
+            input.agent_id,
+            input.thread_id,
+            JSON.stringify(input.inbound),
+            input.text,
+            JSON.stringify(input.chunks),
+            JSON.stringify(input.files ?? []),
+            JSON.stringify(receipt ?? null),
+          ],
+        );
+        if (inboxId)
+          await tx.unsafe(
+            "UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1",
+            [inboxId],
+          );
+      });
+    },
     async queued(connectionIds: string[]) {
       return sql.unsafe<{ id: string }[]>(
         "SELECT id FROM chisabot_im_outbox WHERE state IN ('queued','sending') AND connection_id IN (SELECT jsonb_array_elements_text($1::text::jsonb)) ORDER BY created_at LIMIT 100",
