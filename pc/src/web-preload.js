@@ -106,6 +106,11 @@ if (isLocalPage) {
             allowedEgressDomains: Array.isArray(patch?.allowedEgressDomains)
               ? patch.allowedEgressDomains
               : undefined,
+            quickAskEnabled: bool(patch?.quickAskEnabled),
+            quickAskShortcut:
+              typeof patch?.quickAskShortcut === "string"
+                ? patch.quickAskShortcut
+                : undefined,
           }),
         checkUpdate: () => ipcRenderer.invoke("pc:check-update"),
         installUpdate: () => ipcRenderer.invoke("pc:install-update"),
@@ -116,6 +121,8 @@ if (isLocalPage) {
         logout: () => ipcRenderer.invoke("pc:logout"),
         focusWindow: () => ipcRenderer.invoke("pc:focus-window"),
         consumeDeepLink: () => ipcRenderer.invoke("pc:consume-deep-link"),
+        consumeQuickAskPrompt: () =>
+          ipcRenderer.invoke("pc:consume-quick-ask-prompt"),
         diagnosticsExport: () => ipcRenderer.invoke("pc:diagnostics-export"),
         browserProfiles: () => ipcRenderer.invoke("pc:browser-profiles"),
         securityAudit: () => ipcRenderer.invoke("pc:security-audit"),
@@ -154,6 +161,12 @@ if (isLocalPage) {
           const listener = (_event, link) => callback(link);
           ipcRenderer.on("pc:deep-link", listener);
           return () => ipcRenderer.removeListener("pc:deep-link", listener);
+        },
+        onQuickAskPrompt(callback) {
+          const listener = (_event, payload) => callback(payload);
+          ipcRenderer.on("pc:quick-ask-prompt", listener);
+          return () =>
+            ipcRenderer.removeListener("pc:quick-ask-prompt", listener);
         },
         onChange(callback) {
           const listener = () => callback();

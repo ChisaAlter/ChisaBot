@@ -8,7 +8,7 @@ const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 
 function registerIpc(ctx) {
-  const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } =
+  const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } =
     ctx.electron;
   const { auth, windowChrome, voiceAudio } = ctx.deps;
   const wm = ctx.windowManager;
@@ -378,6 +378,76 @@ function registerIpc(ctx) {
       ctx.confirmWindow?.close();
     }
   });
+  handleLocal("quick-ask:state", () => wm.quickAskUiState());
+  handleLocal("quick-ask:hide", () => wm.hideQuickAsk());
+  handleLocal("quick-ask:submit", (input = {}) => {
+    const data = input && typeof input === "object" ? input : {};
+    const actionId = typeof data.actionId === "string" ? data.actionId : "";
+    const rawText = typeof data.text === "string" ? data.text.trim() : "";
+
+    if (actionId === "brief") {
+      return wm.deliverQuickAskPrompt({
+        text: "请帮我生成今日晨报，汇总实时天气、今日日程、重要未读邮件与待办",
+        mode: "prefill",
+      });
+    }
+    if (actionId === "updates") {
+      return wm.deliverQuickAskPrompt({
+        text: "帮我巡检一下接下来两小时的临近会议、重要未读邮件和最新动态",
+        mode: "prefill",
+      });
+    }
+    if (actionId === "calendar") {
+      return wm.deliverQuickAskPrompt({
+        text: "帮我查看未来 7 天的日程安排",
+        mode: "prefill",
+      });
+    }
+    if (actionId === "clipboard" || data.attachClipboard === true) {
+      let clip = "";
+      try {
+        clip = String(clipboard?.readText?.() || "").trim();
+      } catch {}
+      if (clip) {
+        const snippet = clip.slice(0, 2000);
+        if (rawText) {
+          return wm.deliverQuickAskPrompt({
+            text: `${rawText}\n\n---\n${snippet}`,
+            mode: "prefill",
+          });
+        }
+        return wm.deliverQuickAskPrompt({
+          text: snippet,
+          sourceLabel: "剪贴板上下文",
+          mode: "quote",
+        });
+      }
+      return wm.deliverQuickAskPrompt({
+        text: rawText || "帮我查看我电脑当前的剪贴板内容并分析",
+        mode: "prefill",
+      });
+    }
+    if (actionId === "quote") {
+      if (rawText) {
+        return wm.deliverQuickAskPrompt({
+          text: rawText,
+          sourceLabel: "快捷追问",
+          mode: "quote",
+        });
+      }
+      return wm.deliverQuickAskPrompt({
+        text: "请帮我针对刚才的内容做进一步拆解与总结",
+        mode: "prefill",
+      });
+    }
+    if (!rawText) return false;
+    return wm.deliverQuickAskPrompt({
+      text: rawText,
+      sourceLabel:
+        typeof data.sourceLabel === "string" ? data.sourceLabel : undefined,
+      mode: data.mode === "quote" ? "quote" : "prefill",
+    });
+  });
 
   // ---------- 网页本机桥（web-preload.js → window.chisabotPC） ----------
 
@@ -517,6 +587,12 @@ function registerIpc(ctx) {
       pathname: ctx.pendingDeepLink.pathname,
     };
     ctx.pendingDeepLink = null;
+    return next;
+  });
+  handleWeb("pc:consume-quick-ask-prompt", () => {
+    if (!ctx.pendingQuickAskPrompt) return null;
+    const next = ctx.pendingQuickAskPrompt;
+    ctx.pendingQuickAskPrompt = null;
     return next;
   });
   handleWeb("pc:appearance", (value) => {

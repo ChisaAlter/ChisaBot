@@ -161,6 +161,7 @@ function createWindowManager(ctx) {
       ctx.windows.login,
       ctx.windows.vpsWizard,
       ctx.windows.chat,
+      ctx.windows.quickAsk,
       ctx.approvalWindow,
       ctx.confirmWindow,
       ctx.updateWindow,
@@ -764,6 +765,7 @@ function createWindowManager(ctx) {
         if (ctx.isServerUrl(win.webContents.getURL())) {
           ctx.chatDomReady = true;
           flushPendingDeepLink();
+          flushPendingQuickAskPrompt();
         }
       });
       win.webContents.on("did-navigate", (_event, url) => {
@@ -1197,6 +1199,231 @@ function createWindowManager(ctx) {
     });
   }
 
+  const QUICK_ASK_WIDTH = 640;
+  const QUICK_ASK_HEIGHT = 468;
+  let quickAskBlurSuppressUntil = 0;
+
+  function computeQuickAskBounds(
+    width = QUICK_ASK_WIDTH,
+    height = QUICK_ASK_HEIGHT,
+  ) {
+    let display = null;
+    try {
+      const point =
+        typeof screen?.getCursorScreenPoint === "function"
+          ? screen.getCursorScreenPoint()
+          : null;
+      if (point && typeof screen?.getDisplayNearestPoint === "function") {
+        display = screen.getDisplayNearestPoint(point);
+      } else if (typeof screen?.getPrimaryDisplay === "function") {
+        display = screen.getPrimaryDisplay();
+      }
+    } catch {}
+    const workArea = display?.workArea || {
+      x: 0,
+      y: 0,
+      width: 1280,
+      height: 800,
+    };
+    const w = Math.min(width, Math.max(360, workArea.width - 32));
+    const h = Math.min(height, Math.max(300, workArea.height - 48));
+    const x = Math.round(workArea.x + (workArea.width - w) / 2);
+    const topOffset = Math.min(128, Math.max(40, Math.round(workArea.height * 0.14)));
+    const rawY = workArea.y + topOffset;
+    const maxY = workArea.y + Math.max(0, workArea.height - h - 16);
+    const y = Math.min(Math.max(workArea.y + 16, rawY), maxY);
+    return { x, y, width: w, height: h };
+  }
+
+  function positionQuickAskWindow(win) {
+    if (!win || win.isDestroyed()) return;
+    const bounds = computeQuickAskBounds();
+    try {
+      win.setBounds(bounds, false);
+    } catch {}
+  }
+
+  function readQuickAskClipboardPreview() {
+    try {
+      const text = String(clipboard?.readText?.() || "").trim();
+      if (!text) return "";
+      return text.replace(/\s+/g, " ").slice(0, 120);
+    } catch {
+      return "";
+    }
+  }
+
+  function quickAskUiState() {
+    const shortcutStatus = ctx.quickAskShortcut?.getStatus?.() || null;
+    const cfg = ctx.config?.peek ? ctx.config.peek() : {};
+    const shortcut =
+      shortcutStatus?.shortcut ||
+      desktopPrefs.normalizeQuickAskShortcut(cfg.quickAskShortcut) ||
+      desktopPrefs.DEFAULT_QUICK_ASK_SHORTCUT;
+    return {
+      appearance: cfg.appearance || {},
+      enabled: shortcutStatus
+        ? shortcutStatus.enabled
+        : cfg.quickAskEnabled !== false,
+      shortcut,
+      shortcutLabel:
+        shortcutStatus?.shortcutLabel ||
+        desktopPrefs.formatQuickAskShortcutLabel(shortcut),
+      clipboardPreview: readQuickAskClipboardPreview(),
+    };
+  }
+
+  function ensureQuickAskWindow() {
+    if (ctx.windows.quickAsk && !ctx.windows.quickAsk.isDestroyed()) {
+      return ctx.windows.quickAsk;
+    }
+    const bounds = computeQuickAskBounds();
+    const win = new BrowserWindow({
+      ...bounds,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: false,
+      backgroundColor: "#00000000",
+      title: "ChisaBot · 随手问",
+      icon: ctx.WINDOW_ICON,
+      webPreferences: {
+        preload: path.join(ctx.ROOT_DIR, "preload.js"),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+    ctx.windows.quickAsk = win;
+    try {
+      win.setMenu?.(null);
+      win.setAlwaysOnTop?.(
+        true,
+        process.platform === "darwin" ? "pop-up-menu" : "floating",
+      );
+      win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+    } catch {}
+    win.loadFile(path.join(ctx.UI, "quick-ask.html"));
+    win.on("blur", () => {
+      if (Date.now() < quickAskBlurSuppressUntil) return;
+      hideQuickAsk();
+    });
+    win.on("close", (event) => {
+      if (!ctx.quitting) {
+        event.preventDefault();
+        win.hide();
+      }
+    });
+    win.on("closed", () => {
+      if (ctx.windows.quickAsk === win) ctx.windows.quickAsk = null;
+    });
+    return win;
+  }
+
+  function prewarmQuickAsk() {
+    try {
+      ensureQuickAskWindow();
+    } catch {}
+  }
+
+  function hideQuickAsk() {
+    const win = ctx.windows.quickAsk;
+    if (!win || win.isDestroyed()) return false;
+    if (win.isVisible()) {
+      win.hide();
+      if (process.platform === "darwin") {
+        const anyOtherVisible = [
+          ctx.windows.chat,
+          ctx.windows.login,
+          ctx.windows.vpsWizard,
+          ctx.approvalWindow,
+          ctx.confirmWindow,
+        ].some((w) => w && !w.isDestroyed() && w.isVisible());
+        if (!anyOtherVisible) {
+          try {
+            app.hide?.();
+          } catch {}
+        }
+      }
+    }
+    return true;
+  }
+
+  function showQuickAsk() {
+    const win = ensureQuickAskWindow();
+    if (!win || win.isDestroyed()) return null;
+    positionQuickAskWindow(win);
+    quickAskBlurSuppressUntil = Date.now() + 180;
+    const state = quickAskUiState();
+    try {
+      win.webContents?.send?.("quick-ask:open", state);
+    } catch {}
+    win.show();
+    if (typeof win.moveTop === "function") win.moveTop();
+    win.focus();
+    return win;
+  }
+
+  function toggleQuickAsk() {
+    const win = ctx.windows.quickAsk;
+    if (win && !win.isDestroyed() && win.isVisible()) {
+      hideQuickAsk();
+      return false;
+    }
+    showQuickAsk();
+    return true;
+  }
+
+  function flushPendingQuickAskPrompt() {
+    if (!ctx.pendingQuickAskPrompt) return false;
+    const win = ctx.windows.chat;
+    if (!win || win.isDestroyed() || ctx.chatOffline || !ctx.chatDomReady) {
+      return false;
+    }
+    if (!ctx.isServerUrl(win.webContents.getURL())) return false;
+    const payload = ctx.pendingQuickAskPrompt;
+    ctx.pendingQuickAskPrompt = null;
+    win.webContents.send("pc:quick-ask-prompt", payload);
+    focusMainWindow(win);
+    return true;
+  }
+
+  function deliverQuickAskPrompt(payload) {
+    if (!payload || typeof payload !== "object") return false;
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    const mode =
+      payload.mode === "brief" || payload.mode === "quote"
+        ? payload.mode
+        : "prefill";
+    if (!text && mode !== "brief") return false;
+    const normalized = {
+      text,
+      mode,
+      ...(typeof payload.sourceLabel === "string" && payload.sourceLabel.trim()
+        ? { sourceLabel: payload.sourceLabel.trim() }
+        : {}),
+    };
+    hideQuickAsk();
+    ctx.pendingQuickAskPrompt = normalized;
+    if (
+      ctx.windows.chat &&
+      !ctx.windows.chat.isDestroyed() &&
+      !ctx.chatOffline &&
+      ctx.chatDomReady
+    ) {
+      if (flushPendingQuickAskPrompt()) return true;
+    }
+    void openApp();
+    return true;
+  }
+
   function closeApproval(id) {
     const queued = ctx.approvalQueue.findIndex((item) => item.request.id === id);
     if (queued >= 0) ctx.approvalQueue.splice(queued, 1)[0].resolve("dismissed");
@@ -1235,6 +1462,15 @@ function createWindowManager(ctx) {
     openChat,
     openApp,
     openDeviceSettings,
+    computeQuickAskBounds,
+    quickAskUiState,
+    ensureQuickAskWindow,
+    prewarmQuickAsk,
+    showQuickAsk,
+    hideQuickAsk,
+    toggleQuickAsk,
+    flushPendingQuickAskPrompt,
+    deliverQuickAskPrompt,
     confirmLocal,
     askApproval,
     closeApproval,
