@@ -65,6 +65,19 @@ const SYNC_FEEDBACK = {
   error: "同步失败",
 };
 
+export function magpiePageDescription(overview?: MagpieOverview): string {
+  if (!overview) {
+    return "管理自托管的 Magpie 模型网关状态、模型同步与控制台入口。";
+  }
+  if (!overview.configured) {
+    return "自托管的 Magpie 模型网关可统一管理模型服务、账户与调用密钥。安装并配置后，可在这里查看网关状态与模型同步。";
+  }
+  if (overview.connection?.viaMagpie) {
+    return "当前机器人的模型请求正经由自托管的 Magpie 网关调用。这里查看网关状态与模型同步，并可直接打开管理控制台。";
+  }
+  return "Magpie 网关已接入，但当前模型设置仍在使用其他接口。这里可查看网关状态、打开管理控制台，或前往模型设置切换接入。";
+}
+
 /**
  * 管理后台 → 模型平台 Magpie。展示网关运行状态、模型同步状态与内嵌控制台入口。
  */
@@ -110,7 +123,7 @@ function MagpiePage() {
           </Button>
         </div>
       }
-      description="所有机器人的模型都经由自托管的 Magpie 网关调用。这里查看网关状态与模型同步，并可直接打开管理控制台。"
+      description={magpiePageDescription(overview.data)}
       title="模型平台 Magpie"
     >
       {overview.isPending ? (
@@ -320,7 +333,7 @@ function Overview({
             description={
               data.managementAvailable
                 ? "在设置内嵌打开 Magpie 控制台管理提供方、模型、密钥、用量与路由（沿用 ChisaBot 登录）。"
-                : "此部署未配置 Magpie 管理密钥（MAGPIE_ADMIN_URL + MAGPIE_WEB_KEY_FILE），暂时无法内嵌。"
+                : "当前部署尚未配置 Magpie 管理连接与管理密钥，暂时无法内嵌控制台。请联系服务器运维人员完成配置。"
             }
             icon={IconPlugConnected}
             kind="control"
@@ -443,11 +456,18 @@ function shortDigest(digest: string) {
   return digest.replace(/^sha256:/u, "").slice(0, 12);
 }
 
-function GatewayUpdateSection({ magpieVersion }: { magpieVersion?: string }) {
+export function GatewayUpdateSection({
+  magpieVersion,
+}: {
+  magpieVersion?: string;
+}) {
   const queryClient = useQueryClient();
   const update = useQuery(systemUpdateQueryOptions());
   const [busy, setBusy] = useState<"check" | "magpie" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    action: "check" | "magpie";
+    message: string;
+  } | null>(null);
 
   const data: SystemUpdateOverview | undefined = update.data;
   const gateway = data?.magpie;
@@ -474,7 +494,10 @@ function GatewayUpdateSection({ magpieVersion }: { magpieVersion?: string }) {
         queryKey: systemUpdateKeys.overview,
       });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "请求失败。");
+      setError({
+        action,
+        message: failure instanceof Error ? failure.message : "请求失败。",
+      });
     } finally {
       setBusy(null);
     }
@@ -509,8 +532,8 @@ function GatewayUpdateSection({ magpieVersion }: { magpieVersion?: string }) {
     >
       {error ? (
         <ErrorCard
-          description={error}
-          onRetry={() => void run("check")}
+          description={error.message}
+          onRetry={() => void run(error.action)}
           title="操作没有完成"
         />
       ) : null}

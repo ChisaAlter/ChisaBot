@@ -184,6 +184,17 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     category: "local",
   },
   {
+    id: "magpie",
+    label: "Magpie 网关",
+    provider: "openai",
+    baseUrl: "http://magpie:3425/v1",
+    defaultModel: "",
+    modelPlaceholder: "搜索或输入 Magpie 开放的模型 ID",
+    useApiKey: true,
+    category: "local",
+    featured: false,
+  },
+  {
     id: "custom-openai",
     label: "自定义 OpenAI",
     provider: "openai",
