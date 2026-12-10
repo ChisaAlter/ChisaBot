@@ -3,6 +3,7 @@ import type { BaseEvent } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import { eq } from "drizzle-orm";
 import { Observable } from "rxjs";
+import { MAX_EXTRACTED_CHARACTERS } from "../../../shared/attachments";
 import { connectSnapshotAnchors } from "../../../shared/connect-snapshot";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { canUseComputer } from "../agents/computer-access";
@@ -37,7 +38,57 @@ import type { QuotaService } from "../quotas/service";
 import type { UserPreferencesStore } from "../user-preferences";
 import type { BrowserCompanionService } from "./browser-companion";
 import type { DeviceHub } from "./hub";
-import type { CompanionRouteBridge } from "./routes";
+import type { CompanionRouteBridge, CompanionSendAttachment } from "./routes";
+
+function extractCompanionTextDocument(bytes: Buffer): string {
+  const full = bytes.toString("utf8");
+  if (full.length <= MAX_EXTRACTED_CHARACTERS) return full;
+  const sliced = full.slice(0, MAX_EXTRACTED_CHARACTERS);
+  const last = sliced.charCodeAt(sliced.length - 1);
+  const splitPair = last >= 0xd800 && last <= 0xdbff;
+  const cut = splitPair ? sliced.slice(0, -1) : sliced;
+  return `${cut}\n\n[attachment truncated at ${cut.length} characters]`;
+}
+
+function buildCompanionMessageContent(
+  text: string,
+  attachments?: CompanionSendAttachment[],
+) {
+  if (!attachments || attachments.length === 0) {
+    return text;
+  }
+  const parts: Array<
+    | { type: "text"; text: string }
+    | {
+        type: "image";
+        source: { type: "data"; value: string; mimeType: string };
+        metadata?: { filename?: string };
+      }
+  > = [];
+  if (text.trim()) {
+    parts.push({ type: "text", text });
+  }
+  for (const att of attachments) {
+    if (att.kind === "image") {
+      parts.push({
+        type: "image",
+        source: {
+          type: "data",
+          value: att.base64,
+          mimeType: att.mimeType,
+        },
+        metadata: { filename: att.name },
+      });
+    } else {
+      const extracted = extractCompanionTextDocument(att.bytes);
+      parts.push({
+        type: "text",
+        text: `Attached file "${att.name}":\n\n${extracted}`,
+      });
+    }
+  }
+  return parts;
+}
 
 export function createCompanionRouteBridge(deps: {
   database: Database;
@@ -277,9 +328,7 @@ export function createCompanionRouteBridge(deps: {
           ok: false,
           status,
           error:
-            error instanceof Error
-              ? error.message
-              : "当前暂时无法发起对话。",
+            error instanceof Error ? error.message : "当前暂时无法发起对话。",
         };
       }
 
@@ -302,6 +351,11 @@ export function createCompanionRouteBridge(deps: {
         attached: input.attached !== false,
       });
 
+      const messageContent = buildCompanionMessageContent(
+        input.text,
+        input.attachments,
+      );
+
       const runInput = RunAgentInputSchema.parse({
         threadId: channel.threadId,
         runId: input.runId ?? randomUUID(),
@@ -310,7 +364,7 @@ export function createCompanionRouteBridge(deps: {
           {
             id: input.messageId ?? randomUUID(),
             role: "user",
-            content: input.text,
+            content: messageContent,
           },
         ],
         tools: [],
