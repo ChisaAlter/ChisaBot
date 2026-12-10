@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,11 +17,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewModelScope
 import cn.ayase.chisabot.AppViewModel
 import cn.ayase.chisabot.NshChatTarget
+import cn.ayase.chisabot.NshHealthState
 import cn.ayase.chisabot.OpenUrlDecision
+import cn.ayase.chisabot.R
 import cn.ayase.chisabot.buildNshChatParams
 import cn.ayase.chisabot.buildNshGrantedCapabilitiesJson
 import cn.ayase.chisabot.classifyNshOpenUrl
@@ -28,6 +32,7 @@ import cn.ayase.chisabot.isCookieOriginAllowed
 import cn.ayase.chisabot.normalizeWebFallbackPath
 import com.longbridge.nsh.NshView
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * NSH 原生聊天宿主层。Kotlin 壳始终作为唯一信任边界：
@@ -39,8 +44,10 @@ import kotlinx.coroutines.launch
 fun NshChatScreen(vm: AppViewModel, active: Boolean = true) {
     val activeOriginSnapshot = vm.origin()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val released = remember(activeOriginSnapshot) { AtomicBoolean(false) }
     var bundleLoaded by remember(activeOriginSnapshot) { mutableStateOf(false) }
-    var wasActive by remember(activeOriginSnapshot) { mutableStateOf(active) }
+    val showNativeView = active && vm.nshHealthState == NshHealthState.Healthy
+    var wasActive by remember(activeOriginSnapshot) { mutableStateOf(showNativeView) }
 
     fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -50,17 +57,33 @@ fun NshChatScreen(vm: AppViewModel, active: Boolean = true) {
         }
     }
 
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { context ->
-            NshView(context).apply {
-                setErrorListener { message -> Log.e("nsh", message) }
-                val grantedJson = buildNshGrantedCapabilitiesJson(vm.origin())
-                if (grantedJson == null || !setGrantedCapabilities(grantedJson)) {
-                    Log.e("nsh", "refused to load NSH bundle: invalid origin or capability grant failed")
-                    bundleLoaded = false
-                    return@apply
-                }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                NshView(context).apply {
+                    setErrorListener { message ->
+                        Log.e("nsh", message)
+                        if (!released.get()) {
+                            runOnMain {
+                                if (!released.get()) {
+                                    vm.reportNshRuntimeError()
+                                }
+                            }
+                        }
+                    }
+                    val grantedJson = buildNshGrantedCapabilitiesJson(vm.origin())
+                    if (grantedJson == null || !setGrantedCapabilities(grantedJson)) {
+                        Log.e("nsh", "refused to load NSH bundle: invalid origin or capability grant failed")
+                        bundleLoaded = false
+                        visibility = View.INVISIBLE
+                        mainHandler.post {
+                            if (!released.get()) {
+                                vm.reportNshStartupFailure()
+                            }
+                        }
+                        return@apply
+                    }
 
                 setOpenUrlHandler { rawUrl ->
                     when (val decision = classifyNshOpenUrl(rawUrl, vm.origin())) {
@@ -232,11 +255,17 @@ fun NshChatScreen(vm: AppViewModel, active: Boolean = true) {
                 bundleLoaded = loadAssetBundle("nsh")
                 if (!bundleLoaded) {
                     Log.e("nsh", "missing assets/nsh/bundle.nshc")
+                    visibility = View.INVISIBLE
+                    mainHandler.post {
+                        if (!released.get()) {
+                            vm.reportNshStartupFailure()
+                        }
+                    }
                 }
             }
         },
         update = { view ->
-            if (active) {
+            if (showNativeView) {
                 if (view.visibility != View.VISIBLE) {
                     view.visibility = View.VISIBLE
                 }
@@ -268,8 +297,23 @@ fun NshChatScreen(vm: AppViewModel, active: Boolean = true) {
                     view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 }
             }
-            wasActive = active
+            wasActive = showNativeView
         },
-        onRelease = { view -> view.destroy() },
-    )
+        onRelease = { view ->
+            released.set(true)
+            view.destroy()
+        },
+        )
+        if (active && vm.nshHealthState == NshHealthState.RuntimeFailed) {
+            ChatRecoveryOverlay(
+                title = stringResource(R.string.recovery_nsh_runtime_title),
+                message = stringResource(R.string.recovery_nsh_runtime_message),
+                primaryActionLabel = stringResource(R.string.recovery_action_retry_native),
+                onPrimaryAction = { vm.retryNshNativeChat() },
+                secondaryActionLabel = stringResource(R.string.recovery_action_open_web),
+                onSecondaryAction = { vm.useNshWebFallbackForSession() },
+                onSwitchServer = { vm.switchServer() },
+            )
+        }
+    }
 }

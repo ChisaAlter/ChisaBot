@@ -173,9 +173,20 @@ fun resolveInitialScreen(nshEnabled: Boolean, startPath: String): Screen {
     return if (safePath == "/") Screen.Bots else Screen.Web(safePath, "ChisaBot")
 }
 
-/** 仅当 NSH 已开启且导航栈中仍包含 `Screen.Bots` 时保活底层 `NshView`。 */
-fun shouldKeepNshLayerAlive(nshEnabled: Boolean, stack: List<Screen>): Boolean =
-    nshEnabled && stack.any { it is Screen.Bots }
+/** 判断 `Screen.Bots` 当前是否应直接回退渲染 `WebScreen`（NSH 未启用、启动失败或本会话启用了网页版回退）。 */
+fun shouldUseWebFallbackForBots(
+    nshEnabled: Boolean,
+    healthState: NshHealthState = NshHealthState.Healthy,
+    webFallbackActive: Boolean = false,
+): Boolean = !nshEnabled || healthState == NshHealthState.StartupFailed || webFallbackActive
+
+/** 仅当 NSH 已开启、未进入网页回退且导航栈中仍包含 `Screen.Bots` 时保活底层 `NshView`。 */
+fun shouldKeepNshLayerAlive(
+    nshEnabled: Boolean,
+    stack: List<Screen>,
+    healthState: NshHealthState = NshHealthState.Healthy,
+    webFallbackActive: Boolean = false,
+): Boolean = !shouldUseWebFallbackForBots(nshEnabled, healthState, webFallbackActive) && stack.any { it is Screen.Bots }
 
 /** 构造传给 NSH `params.chat` / `chisabot.nav.resume` 的安全参数映射（过滤空字段）。 */
 fun buildNshChatParams(target: NshChatTarget): Map<String, Any> = buildMap {
