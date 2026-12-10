@@ -34,6 +34,9 @@ const CHANNELS = new Set([
   "update:retry",
   "dialog:fit",
   "window:local",
+  "quick-ask:state",
+  "quick-ask:hide",
+  "quick-ask:submit",
 ]);
 
 contextBridge.exposeInMainWorld("chisa", {
@@ -71,5 +74,10 @@ contextBridge.exposeInMainWorld("chisa", {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("migration:progress", listener);
     return () => ipcRenderer.removeListener("migration:progress", listener);
+  },
+  onQuickAskOpen(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("quick-ask:open", listener);
+    return () => ipcRenderer.removeListener("quick-ask:open", listener);
   },
 });
