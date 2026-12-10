@@ -4,6 +4,7 @@ import type {
   ApprovalCandidate,
   ApprovalPolicyOutcome,
   ApprovalRule,
+  ApprovalSessionGrant,
   ApprovalTeamRule,
   HostCommandPolicy,
   RuleBehaviour,
@@ -59,6 +60,23 @@ export function ruleMatches(rule: AnyRule, candidate: ApprovalCandidate) {
     globMatches(rule.toolRef, candidate.toolRef) &&
     globMatches(rule.effect, candidate.effect) &&
     globMatches(rule.scope, candidate.scope)
+  );
+}
+
+export function sessionGrantMatches(
+  grant: ApprovalSessionGrant,
+  candidate: ApprovalCandidate,
+  threadId: string,
+  now: Date = new Date(),
+): boolean {
+  if (grant.revokedAt !== null) return false;
+  if (grant.expiresAt.getTime() <= now.getTime()) return false;
+  if (grant.threadId !== threadId) return false;
+  return (
+    globMatches(grant.botId, candidate.botId) &&
+    globMatches(grant.toolRef, candidate.toolRef) &&
+    globMatches(grant.effect, candidate.effect) &&
+    globMatches(grant.scope, candidate.scope)
   );
 }
 
@@ -291,6 +309,9 @@ export async function decideAction(input: {
   messages?: readonly Message[];
   team: readonly ApprovalTeamRule[];
   personal: readonly ApprovalRule[];
+  sessionGrants?: readonly ApprovalSessionGrant[];
+  threadId?: string;
+  now?: Date;
   customRulesEnabled: boolean;
   autoReview: boolean;
   askBeforeChanges: boolean;
@@ -372,6 +393,41 @@ export async function decideAction(input: {
         reason: review.reason,
         review,
         ...(rule ? { ruleId: rule.ruleId } : {}),
+      };
+  }
+  if (matched?.layer === "team_rule" && matched.rule.behaviour === "ask")
+    return {
+      behaviour: "ask",
+      source: matched.layer,
+      ruleId: matched.rule.id,
+      reason: "A rule asks before this kind of action.",
+      ...(review ? { review } : {}),
+    };
+  if (
+    matched?.layer === "team_rule" &&
+    matched.rule.behaviour === "pre_approved" &&
+    !(review?.preApproved && !review.failedClosed)
+  )
+    return {
+      behaviour: "ask",
+      source: matched.layer,
+      ruleId: matched.rule.id,
+      reason:
+        "A rule allows this only when the person asked for it, and this run's request did not.",
+      ...(review ? { review } : {}),
+    };
+  if (input.threadId && input.sessionGrants?.length) {
+    const now = input.now ?? new Date();
+    const activeGrant = input.sessionGrants.find((grant) =>
+      sessionGrantMatches(grant, candidate, input.threadId as string, now),
+    );
+    if (activeGrant)
+      return {
+        behaviour: "allow",
+        source: "session_grant",
+        ruleId: activeGrant.id,
+        reason: "Allowed for this conversation session.",
+        ...(review ? { review } : {}),
       };
   }
   if (matched?.rule.behaviour === "ask")
