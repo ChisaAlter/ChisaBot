@@ -57,6 +57,132 @@ function resolveAppearanceTheme(raw) {
   return APPEARANCE_LEGACY_THEME_MAP[key] || null;
 }
 
+const DEFAULT_OFFLINE_REASON = "网络断开或服务器暂时不可用，恢复后会自动重新载入。";
+
+const CHROMIUM_LOAD_ERROR_MAP = Object.freeze({
+  ERR_INTERNET_DISCONNECTED: "本机网络已断开，请检查网络连接。",
+  ERR_NAME_NOT_RESOLVED: "找不到服务器地址，请检查域名或 DNS 设置。",
+  ERR_CONNECTION_REFUSED: "服务器拒绝连接，请确认服务已启动或端口已开放。",
+  ERR_CONNECTION_TIMED_OUT: "连接服务器超时，请检查网络或防火墙设置。",
+  ERR_TIMED_OUT: "连接服务器超时，请检查网络或防火墙设置。",
+  ERR_CONNECTION_RESET: "与服务器的连接被中断，请稍后重试。",
+  ERR_CONNECTION_CLOSED: "服务器意外关闭了连接，请稍后重试。",
+  ERR_CONNECTION_ABORTED: "连接被中止，请检查网络环境后重试。",
+  ERR_CONNECTION_FAILED: "无法建立到服务器的连接，请检查网络或服务器状态。",
+  ERR_ADDRESS_UNREACHABLE: "无法访问服务器地址，请检查网络或路由设置。",
+  ERR_NETWORK_CHANGED: "网络环境发生变化，连接已中断。",
+  ERR_NETWORK_ACCESS_DENIED: "网络访问被系统或防火墙拦截，请检查安全设置。",
+  ERR_PROXY_CONNECTION_FAILED: "无法通过代理连接到服务器，请检查系统代理设置。",
+  ERR_TUNNEL_CONNECTION_FAILED: "无法通过代理连接到服务器，请检查系统代理设置。",
+  ERR_EMPTY_RESPONSE: "服务器未返回有效响应，请检查服务端是否正常运行。",
+  ERR_TOO_MANY_REDIRECTS: "服务器重定向次数过多，请检查反向代理配置。",
+  ERR_HTTP2_PROTOCOL_ERROR: "服务器通信协议异常，请稍后重试。",
+  ERR_SSL_PROTOCOL_ERROR: "安全证书或 HTTPS 连接异常，请检查服务器证书或系统时间。",
+  ERR_SSL_VERSION_OR_CIPHER_MISMATCH:
+    "安全证书或 HTTPS 连接异常，请检查服务器证书或系统时间。",
+  ERR_FAILED: "无法载入服务器页面，请检查网络或服务器状态。",
+});
+
+const CHROMIUM_LOAD_CODE_MAP = Object.freeze({
+  "-2": CHROMIUM_LOAD_ERROR_MAP.ERR_FAILED,
+  "-7": CHROMIUM_LOAD_ERROR_MAP.ERR_TIMED_OUT,
+  "-21": CHROMIUM_LOAD_ERROR_MAP.ERR_NETWORK_CHANGED,
+  "-100": CHROMIUM_LOAD_ERROR_MAP.ERR_CONNECTION_CLOSED,
+  "-101": CHROMIUM_LOAD_ERROR_MAP.ERR_CONNECTION_RESET,
+  "-102": CHROMIUM_LOAD_ERROR_MAP.ERR_CONNECTION_REFUSED,
+  "-103": CHROMIUM_LOAD_ERROR_MAP.ERR_CONNECTION_ABORTED,
+  "-104": CHROMIUM_LOAD_ERROR_MAP.ERR_CONNECTION_FAILED,
+  "-105": CHROMIUM_LOAD_ERROR_MAP.ERR_NAME_NOT_RESOLVED,
+  "-106": CHROMIUM_LOAD_ERROR_MAP.ERR_INTERNET_DISCONNECTED,
+  "-107": CHROMIUM_LOAD_ERROR_MAP.ERR_SSL_PROTOCOL_ERROR,
+  "-109": CHROMIUM_LOAD_ERROR_MAP.ERR_ADDRESS_UNREACHABLE,
+  "-111": CHROMIUM_LOAD_ERROR_MAP.ERR_TUNNEL_CONNECTION_FAILED,
+  "-113": CHROMIUM_LOAD_ERROR_MAP.ERR_SSL_VERSION_OR_CIPHER_MISMATCH,
+  "-118": CHROMIUM_LOAD_ERROR_MAP.ERR_CONNECTION_TIMED_OUT,
+  "-130": CHROMIUM_LOAD_ERROR_MAP.ERR_PROXY_CONNECTION_FAILED,
+  "-138": CHROMIUM_LOAD_ERROR_MAP.ERR_NETWORK_ACCESS_DENIED,
+  "-310": CHROMIUM_LOAD_ERROR_MAP.ERR_TOO_MANY_REDIRECTS,
+  "-324": CHROMIUM_LOAD_ERROR_MAP.ERR_EMPTY_RESPONSE,
+  "-337": CHROMIUM_LOAD_ERROR_MAP.ERR_HTTP2_PROTOCOL_ERROR,
+});
+
+const RENDER_PROCESS_GONE_MAP = Object.freeze({
+  "clean-exit": "页面已关闭。",
+  oom: "页面因内存不足已关闭，请点击重新连接。",
+  crashed: "页面进程发生崩溃，请点击重新连接。",
+  killed: "页面进程被系统终止，请点击重新连接。",
+  "abnormal-exit": "页面进程异常退出，请点击重新连接。",
+  "launch-failed": "页面进程启动失败，请点击重新连接。",
+  "integrity-failure": "页面进程校验失败，请重新启动客户端。",
+});
+
+function formatChromiumLoadError(description, code) {
+  const descKey = String(description || "")
+    .trim()
+    .toUpperCase();
+  if (descKey) {
+    if (CHROMIUM_LOAD_ERROR_MAP[descKey]) {
+      return CHROMIUM_LOAD_ERROR_MAP[descKey];
+    }
+    if (descKey.startsWith("ERR_CERT_") || descKey.startsWith("ERR_SSL_")) {
+      return CHROMIUM_LOAD_ERROR_MAP.ERR_SSL_PROTOCOL_ERROR;
+    }
+  }
+  const numCode =
+    typeof code === "number"
+      ? code
+      : typeof code === "string" && /^-\d+$/.test(code.trim())
+        ? Number(code.trim())
+        : Number.NaN;
+  if (Number.isFinite(numCode)) {
+    const mapped = CHROMIUM_LOAD_CODE_MAP[String(numCode)];
+    if (mapped) return mapped;
+    if (numCode <= -200 && numCode >= -299) {
+      return CHROMIUM_LOAD_ERROR_MAP.ERR_SSL_PROTOCOL_ERROR;
+    }
+  }
+  return "";
+}
+
+function formatRenderProcessGoneReason(reason) {
+  const key = String(reason || "")
+    .trim()
+    .toLowerCase();
+  if (key && RENDER_PROCESS_GONE_MAP[key]) {
+    return RENDER_PROCESS_GONE_MAP[key];
+  }
+  return "页面进程意外退出，请点击重新连接。";
+}
+
+function formatOfflineReason(input) {
+  if (input && typeof input === "object") {
+    if (typeof input.renderGoneReason === "string") {
+      return formatRenderProcessGoneReason(input.renderGoneReason);
+    }
+    const fromLoad = formatChromiumLoadError(input.description, input.code);
+    if (fromLoad) return fromLoad;
+    if (typeof input.reason === "string" && input.reason.trim()) {
+      return formatOfflineReason(input.reason);
+    }
+    return DEFAULT_OFFLINE_REASON;
+  }
+  if (typeof input === "number") {
+    return formatChromiumLoadError("", input) || DEFAULT_OFFLINE_REASON;
+  }
+  const raw = String(input || "").trim();
+  if (!raw) return DEFAULT_OFFLINE_REASON;
+  const fromLoad = formatChromiumLoadError(raw, raw);
+  if (fromLoad) return fromLoad;
+  const lower = raw.toLowerCase();
+  if (RENDER_PROCESS_GONE_MAP[lower]) {
+    return RENDER_PROCESS_GONE_MAP[lower];
+  }
+  if (/^(?:ERR_[A-Z0-9_]+|-\d+|unknown)$/i.test(raw)) {
+    return DEFAULT_OFFLINE_REASON;
+  }
+  return raw;
+}
+
 function boundsOptionsOf(initial) {
   return {
     width: initial.width,
@@ -421,8 +547,17 @@ function createWindowManager(ctx) {
     if (win.isDestroyed()) return;
     cancelChatRetry();
     ctx.chatOffline = true;
+    const plainReason = formatOfflineReason(reason);
+    const active = ctx.config?.getActiveProfile?.();
+    const origin =
+      ctx.serverOrigin() || ctx.config?.peek?.()?.serverUrl || "";
+    setOfflineInfo({
+      targetName: active?.name || "",
+      serverUrl: origin,
+      reason: plainReason,
+    });
     win.loadFile(path.join(ctx.UI, "offline.html"), {
-      query: { error: String(reason).slice(0, 80) },
+      query: { error: plainReason.slice(0, 120) },
     });
     clearInterval(ctx.chatRetryTimer);
     ctx.chatRetryTimer = setInterval(() => {
@@ -788,7 +923,14 @@ function createWindowManager(ctx) {
           try {
             rememberWebPath(url);
           } catch {}
-          showOffline(win, description || String(code));
+          ctx.diagnosticsLog?.record?.({
+            category: "network",
+            level: "warn",
+            event: "chat_load_failed",
+            message: `主窗口载入页面失败（${description || code}）`,
+            detail: { code, description, url },
+          });
+          showOffline(win, { code, description });
         },
       );
       const crashTimestamps = [];
@@ -822,7 +964,7 @@ function createWindowManager(ctx) {
                 try {
                   win.webContents.reload();
                 } catch {
-                  showOffline(win, "页面进程意外退出");
+                  showOffline(win, { renderGoneReason: reason });
                 }
               }
             }, 600);
@@ -830,12 +972,7 @@ function createWindowManager(ctx) {
             return;
           }
         }
-        showOffline(
-          win,
-          reason === "clean-exit"
-            ? "页面已关闭"
-            : `页面进程意外退出（${reason}）`,
-        );
+        showOffline(win, { renderGoneReason: reason });
       });
       win.on("unresponsive", () => {
         ctx.diagnosticsLog?.record?.({
@@ -1247,5 +1384,6 @@ module.exports = {
   APPEARANCE_VALID_MATERIALS,
   APPEARANCE_VALID_CANVASES,
   resolveAppearanceTheme,
+  formatOfflineReason,
   createWindowManager,
 };

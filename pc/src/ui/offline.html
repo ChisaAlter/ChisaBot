@@ -6,7 +6,9 @@
 <title>ChisaBot · 连不上服务器</title>
 <link rel="stylesheet" href="skyglass-tokens.css" />
 <link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="chrome.css" />
 <link rel="stylesheet" href="setup.css" />
+<script src="chrome.js"></script>
 </head>
 <body class="setup-page">
 <!-- 主窗口载入网页失败时的本机页（网页的 ErrorCard 风格）。紧急停止在断网时也能按。 -->
@@ -26,8 +28,23 @@
       </div>
     </div>
     <button id="retry" class="btn lg block enter enter-3" type="button">重新连接</button>
+    <button id="openLauncher" class="btn outline lg block enter enter-3" type="button">切换服务器 / 打开启动器</button>
   </section>
 </main>
+<div class="win-bar">
+  <section class="win-ctrls" aria-label="窗口">
+    <button class="win-ctrl" data-win="minimize" type="button" aria-label="最小化" title="最小化">
+      <svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.35" aria-hidden="true"><path d="M2.5 7h9"/></svg>
+    </button>
+    <button class="win-ctrl" data-win="toggle-maximize" type="button" aria-label="最大化" title="最大化">
+      <svg class="ico-max" viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.35" aria-hidden="true"><rect x="2.25" y="2.25" width="9.5" height="9.5" rx="1.8"/></svg>
+      <svg class="ico-restore" viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.35" aria-hidden="true"><rect x="2" y="4.2" width="7.8" height="7.8" rx="1.4"/><path d="M4.6 2h5.6c1 0 1.8.8 1.8 1.8v5.6"/></svg>
+    </button>
+    <button class="win-ctrl is-close" data-win="close" type="button" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.35" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+    </button>
+  </section>
+</div>
 <script src="sky.js"></script>
 <script src="ui.js"></script>
 <script src="offline.js"></script>

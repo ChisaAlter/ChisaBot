@@ -64,18 +64,6 @@ html[data-frame="clip"] body.update-page::after {
   color: rgba(255, 255, 255, 0.9);
 }
 
-.update-page .win-ctrl .ico-restore {
-  display: none;
-}
-
-html[data-maximized="true"] .update-page .win-ctrl .ico-max {
-  display: none;
-}
-
-html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
-  display: block;
-}
-
 /* 居中舞台与单列堆叠。 */
 .update-stage {
   flex: 1;

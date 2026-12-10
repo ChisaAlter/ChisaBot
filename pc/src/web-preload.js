@@ -67,7 +67,12 @@ function exposeWindowControls() {
 
 if (isLocalPage) {
   exposeWindowControls();
-  const CHANNELS = new Set(["state:get", "paused:set", "chat:retry"]);
+  const CHANNELS = new Set([
+    "state:get",
+    "paused:set",
+    "chat:retry",
+    "launcher:open",
+  ]);
   contextBridge.exposeInMainWorld("chisa", {
     invoke(channel, payload) {
       if (!CHANNELS.has(channel))
