@@ -9,7 +9,6 @@ import {
 import type { ShellScope } from "@/components/layout/glass-topbar";
 import { Button } from "@/components/ui/button";
 import { type AuthenticatedUser, currentUserQueryOptions } from "@/lib/auth/queries";
-import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import type { ModelSettingsCurrent } from "@/lib/model-settings/form";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 
@@ -83,7 +82,7 @@ export type WorkspaceSetupPromptSelection =
 export function selectWorkspaceSetupPrompt(input: {
   scope: ShellScope;
   user: AuthenticatedUser | null | undefined;
-  isDesktopLocal: boolean;
+  isDesktopLocal?: boolean;
   modelSettings: ModelSettingsCurrent | undefined;
   dismissedModel: boolean;
   dismissedProfile: boolean;
@@ -91,14 +90,12 @@ export function selectWorkspaceSetupPrompt(input: {
   const {
     scope,
     user,
-    isDesktopLocal,
     modelSettings,
     dismissedModel,
     dismissedProfile,
   } = input;
   if (scope !== "app" || !user) return null;
   if (
-    isDesktopLocal &&
     user.role === "admin" &&
     !dismissedModel &&
     isModelUnconfigured(modelSettings)
@@ -118,10 +115,7 @@ export function selectWorkspaceSetupPrompt(input: {
 export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
   const navigate = useNavigate();
   const { data: user } = useQuery(currentUserQueryOptions());
-  const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
-  const isDesktopLocal = capabilities?.deploymentMode === "desktop-local";
-  const shouldCheckModel =
-    scope === "app" && isDesktopLocal && user?.role === "admin";
+  const shouldCheckModel = scope === "app" && user?.role === "admin";
   const { data: modelSettings } = useQuery({
     ...modelSettingsQueryOptions(),
     enabled: shouldCheckModel,
@@ -143,7 +137,6 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
   const prompt = selectWorkspaceSetupPrompt({
     scope,
     user,
-    isDesktopLocal,
     modelSettings,
     dismissedModel,
     dismissedProfile,
@@ -184,7 +177,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
           )}
           <p className="truncate text-[13px] text-muted-foreground leading-5">
             {isModelPrompt
-              ? "尚未配置模型服务商，配置后即可开始本地对话"
+              ? "尚未配置模型服务商，配置后即可开始对话"
               : "欢迎来到 ChisaBot，随时设置你的显示名称与头像"}
           </p>
         </div>
