@@ -2741,6 +2741,19 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
   color: var(--ink-3);
 }
 .magpie-frame-skeleton .model-pill-shimmer { position: relative; width: 160px; height: 10px; border-radius: 999px; overflow: hidden; }
+.magpie-frame-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.magpie-frame-fallback > .sg-errcard {
+  width: 100%;
+  max-width: 520px;
+}
 @media (max-width: 640px) { .magpie-console { padding: 12px 12px 12px; } }
 @media (prefers-reduced-motion: reduce) {
   .magpie-console { animation: none; }
