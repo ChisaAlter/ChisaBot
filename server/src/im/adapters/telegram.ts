@@ -7,7 +7,14 @@ import {
   readJson,
   readJsonField,
 } from "../text";
-import type { AdapterContext, ImInbound, ImReply, TestResult } from "../types";
+import type {
+  AdapterContext,
+  ImDeliveryReceipt,
+  ImInbound,
+  ImReply,
+  ImStreamSession,
+  TestResult,
+} from "../types";
 import { LoopAdapter } from "./base";
 
 /**
@@ -164,28 +171,120 @@ export class TelegramAdapter extends LoopAdapter {
     } catch {}
   }
 
-  async send(reply: ImReply): Promise<undefined> {
+  private async sendChunk(
+    chatId: string,
+    text: string,
+    replyToMessageId?: number | string,
+  ): Promise<string | undefined> {
+    const result = asJsonRecord(
+      await this.call("sendMessage", {
+        chat_id: chatId,
+        text,
+        ...(replyToMessageId
+          ? {
+              reply_parameters: {
+                message_id: replyToMessageId,
+                allow_sending_without_reply: true,
+              },
+            }
+          : {}),
+      }),
+    );
+    return result?.message_id != null ? String(result.message_id) : undefined;
+  }
+
+  private async editChunk(
+    chatId: string,
+    messageId: number | string,
+    text: string,
+  ): Promise<void> {
+    try {
+      await this.call("editMessageText", {
+        chat_id: chatId,
+        message_id: messageId,
+        text,
+      });
+    } catch (error) {
+      if (errorText(error).toLowerCase().includes("message is not modified")) {
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async beginStream(inbound: ImInbound): Promise<ImStreamSession> {
+    const rawMessageId = inbound.reply.messageId;
+    const replyToMessageId =
+      typeof rawMessageId === "number" || typeof rawMessageId === "string"
+        ? rawMessageId
+        : undefined;
+    let draftMessageId: string | null = null;
+    let lastText = "";
+
+    return {
+      update: async (text: string) => {
+        const content = text.slice(0, this.maxChunk);
+        if (!content || content === lastText) return;
+        if (draftMessageId === null) {
+          const sentId = await this.sendChunk(
+            inbound.chatId,
+            content,
+            replyToMessageId,
+          );
+          if (!sentId) throw new Error("Telegram sendMessage 未返回 message_id");
+          draftMessageId = sentId;
+          lastText = content;
+          return;
+        }
+        await this.editChunk(inbound.chatId, draftMessageId, content);
+        lastText = content;
+      },
+      finish: async (reply: ImReply): Promise<ImDeliveryReceipt> => {
+        const [first, ...rest] = reply.chunks;
+        const messageIds: string[] = [];
+        if (first != null) {
+          if (draftMessageId === null) {
+            const sentId = await this.sendChunk(
+              reply.inbound.chatId,
+              first,
+              replyToMessageId,
+            );
+            if (sentId) messageIds.push(sentId);
+          } else {
+            if (first !== lastText) {
+              await this.editChunk(reply.inbound.chatId, draftMessageId, first);
+            }
+            messageIds.push(draftMessageId);
+          }
+        }
+        for (const chunk of rest) {
+          const sentId = await this.sendChunk(reply.inbound.chatId, chunk);
+          if (sentId) messageIds.push(sentId);
+        }
+        return { messageIds };
+      },
+      abort: async () => {},
+    };
+  }
+
+  async send(reply: ImReply): Promise<ImDeliveryReceipt | undefined> {
     const rawMessageId = reply.inbound.reply.messageId;
     const messageId =
       typeof rawMessageId === "number" || typeof rawMessageId === "string"
         ? rawMessageId
         : undefined;
     let first = true;
+    const messageIds: string[] = [];
     for (const chunk of reply.chunks) {
-      await this.call("sendMessage", {
-        chat_id: reply.inbound.chatId,
-        text: chunk,
-        ...(first && messageId
-          ? {
-              reply_parameters: {
-                message_id: messageId,
-                allow_sending_without_reply: true,
-              },
-            }
-          : {}),
-      });
+      const sentId = await this.sendChunk(
+        reply.inbound.chatId,
+        chunk,
+        first ? messageId : undefined,
+      );
+      if (sentId) messageIds.push(sentId);
       first = false;
     }
+    return messageIds.length > 0 ? { messageIds } : undefined;
   }
 }
 

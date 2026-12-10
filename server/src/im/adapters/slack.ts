@@ -15,6 +15,7 @@ import type {
   ImMediaKind,
   ImReply,
   ImReplyFile,
+  ImStreamSession,
   TestResult,
 } from "../types";
 import {
@@ -183,6 +184,10 @@ export class SlackAdapter extends LoopAdapter {
 
   private botUserId: string | null = null;
   private botId: string | null = null;
+  private workingReactions = new Map<
+    string,
+    { channel: string; ts: string; at: number }
+  >();
 
   constructor(ctx: AdapterContext) {
     super(ctx);
@@ -312,6 +317,195 @@ export class SlackAdapter extends LoopAdapter {
     this.ackEnvelope(envelopeId);
   }
 
+  private assertSlackOk(
+    method: string,
+    response: Response,
+    parsed: JsonRecord,
+  ): void {
+    if (!response.ok || parsed.ok === false) {
+      const errCode = asString(parsed.error) ?? "";
+      const errDetail = `${errCode} ${asString(parsed.warning) ?? ""}`.trim();
+      if (
+        SLACK_TERMINAL_WINDOW_ERRORS.has(errCode) ||
+        detectPlatformWindowExpired("slack", response.status, errDetail)
+      ) {
+        throw new ImWindowExpiredError(
+          `Slack 发送失败（频道不可达或已归档）：${errCode || response.status}`,
+          "slack",
+          errCode || response.status,
+        );
+      }
+      throw new Error(
+        `Slack ${method} 失败：HTTP ${response.status} ${errCode || "unknown"}`.trim(),
+      );
+    }
+  }
+
+  private async clearWorkingReaction(inbound: ImInbound): Promise<void> {
+    const entry = this.workingReactions.get(inbound.messageId);
+    if (!entry) return;
+    this.workingReactions.delete(inbound.messageId);
+    if (!this.botToken) return;
+    try {
+      await this.postSlack("reactions.remove", this.botToken, {
+        channel: entry.channel,
+        timestamp: entry.ts,
+        name: "hourglass_flowing_sand",
+      });
+    } catch {}
+  }
+
+  async typing(inbound: ImInbound): Promise<void> {
+    if (!this.botToken) return;
+    if (this.workingReactions.has(inbound.messageId)) return;
+    const channel = asString(inbound.reply.channel) ?? inbound.chatId;
+    const ts = asString(inbound.reply.ts);
+    if (!channel || !ts) return;
+    const now = Date.now();
+    this.workingReactions.set(inbound.messageId, { channel, ts, at: now });
+    if (this.workingReactions.size > 200) {
+      for (const [key, value] of this.workingReactions) {
+        if (now - value.at > 30 * 60_000 || this.workingReactions.size > 200) {
+          this.workingReactions.delete(key);
+        } else break;
+      }
+    }
+    try {
+      await this.postSlack("reactions.add", this.botToken, {
+        channel,
+        timestamp: ts,
+        name: "hourglass_flowing_sand",
+      });
+    } catch {}
+  }
+
+  async beginStream(inbound: ImInbound): Promise<ImStreamSession | null> {
+    if (!this.botToken) return null;
+    const channel = asString(inbound.reply.channel) ?? inbound.chatId;
+    const threadTs =
+      asString(inbound.reply.threadTs) ?? asString(inbound.reply.thread_ts);
+    let draftTs: string | null = null;
+    let draftChannel = channel;
+    let lastText = "";
+
+    return {
+      update: async (text: string) => {
+        const chunk = text.slice(0, this.maxChunk);
+        if (!chunk || chunk === lastText) return;
+        if (draftTs === null) {
+          const { response, parsed } = await this.postSlack(
+            "chat.postMessage",
+            this.botToken,
+            {
+              channel,
+              text: chunk,
+              ...(threadTs ? { thread_ts: threadTs } : {}),
+            },
+          );
+          this.assertSlackOk("chat.postMessage", response, parsed);
+          const sentTs = asString(parsed.ts);
+          if (!sentTs) throw new Error("Slack chat.postMessage 未返回 ts");
+          draftTs = sentTs;
+          draftChannel = asString(parsed.channel) ?? channel;
+          lastText = chunk;
+          return;
+        }
+        const { response, parsed } = await this.postSlack(
+          "chat.update",
+          this.botToken,
+          {
+            channel: draftChannel,
+            ts: draftTs,
+            text: chunk,
+          },
+        );
+        this.assertSlackOk("chat.update", response, parsed);
+        lastText = chunk;
+      },
+      finish: async (reply: ImReply): Promise<ImDeliveryReceipt | undefined> => {
+        const linkFiles = (reply.files ?? []).filter((file) => file.url);
+        const chunks = reply.chunks.length
+          ? [...reply.chunks]
+          : reply.text.trim()
+            ? [reply.text.trim()]
+            : [];
+        if (linkFiles.length > 0) {
+          const suffix = formatSlackFiles(linkFiles);
+          if (chunks.length > 0) {
+            const lastIndex = chunks.length - 1;
+            const merged = `${chunks[lastIndex] ?? ""}\n${suffix}`.trim();
+            if (merged.length <= this.maxChunk) {
+              chunks[lastIndex] = merged;
+            } else {
+              chunks.push(suffix);
+            }
+          } else {
+            chunks.push(suffix);
+          }
+        }
+        if (chunks.length === 0) {
+          void this.clearWorkingReaction(reply.inbound);
+          return undefined;
+        }
+
+        const [first, ...rest] = chunks;
+        const messageIds: string[] = [];
+        try {
+          if (first != null) {
+            if (draftTs === null) {
+              const { response, parsed } = await this.postSlack(
+                "chat.postMessage",
+                this.botToken,
+                {
+                  channel,
+                  text: first,
+                  ...(threadTs ? { thread_ts: threadTs } : {}),
+                },
+              );
+              this.assertSlackOk("chat.postMessage", response, parsed);
+              const sentTs = asString(parsed.ts);
+              if (sentTs) messageIds.push(sentTs);
+            } else {
+              if (first !== lastText) {
+                const { response, parsed } = await this.postSlack(
+                  "chat.update",
+                  this.botToken,
+                  {
+                    channel: draftChannel,
+                    ts: draftTs,
+                    text: first,
+                  },
+                );
+                this.assertSlackOk("chat.update", response, parsed);
+              }
+              messageIds.push(draftTs);
+            }
+          }
+          for (const chunk of rest) {
+            const { response, parsed } = await this.postSlack(
+              "chat.postMessage",
+              this.botToken,
+              {
+                channel,
+                text: chunk,
+                ...(threadTs ? { thread_ts: threadTs } : {}),
+              },
+            );
+            this.assertSlackOk("chat.postMessage", response, parsed);
+            const sentTs = asString(parsed.ts);
+            if (sentTs) messageIds.push(sentTs);
+          }
+          return { messageIds };
+        } finally {
+          void this.clearWorkingReaction(reply.inbound);
+        }
+      },
+      abort: async () => {
+        await this.clearWorkingReaction(inbound);
+      },
+    };
+  }
+
   async send(reply: ImReply): Promise<ImDeliveryReceipt | undefined> {
     if (!this.botToken) throw new Error("请填写 Slack Bot Token");
     const channel =
@@ -339,40 +533,31 @@ export class SlackAdapter extends LoopAdapter {
         chunks.push(suffix);
       }
     }
-    if (chunks.length === 0) return undefined;
+    if (chunks.length === 0) {
+      void this.clearWorkingReaction(reply.inbound);
+      return undefined;
+    }
 
     const messageIds: string[] = [];
-    for (const chunk of chunks) {
-      const { response, parsed } = await this.postSlack(
-        "chat.postMessage",
-        this.botToken,
-        {
-          channel,
-          text: chunk,
-          ...(threadTs ? { thread_ts: threadTs } : {}),
-        },
-      );
-      if (!response.ok || parsed.ok === false) {
-        const errCode = asString(parsed.error) ?? "";
-        const errDetail = `${errCode} ${asString(parsed.warning) ?? ""}`.trim();
-        if (
-          SLACK_TERMINAL_WINDOW_ERRORS.has(errCode) ||
-          detectPlatformWindowExpired("slack", response.status, errDetail)
-        ) {
-          throw new ImWindowExpiredError(
-            `Slack 发送失败（频道不可达或已归档）：${errCode || response.status}`,
-            "slack",
-            errCode || response.status,
-          );
-        }
-        throw new Error(
-          `Slack chat.postMessage 失败：HTTP ${response.status} ${errCode || "unknown"}`.trim(),
+    try {
+      for (const chunk of chunks) {
+        const { response, parsed } = await this.postSlack(
+          "chat.postMessage",
+          this.botToken,
+          {
+            channel,
+            text: chunk,
+            ...(threadTs ? { thread_ts: threadTs } : {}),
+          },
         );
+        this.assertSlackOk("chat.postMessage", response, parsed);
+        const sentTs = asString(parsed.ts);
+        if (sentTs) messageIds.push(sentTs);
       }
-      const sentTs = asString(parsed.ts);
-      if (sentTs) messageIds.push(sentTs);
+      return { messageIds };
+    } finally {
+      void this.clearWorkingReaction(reply.inbound);
     }
-    return { messageIds };
   }
 }
 
