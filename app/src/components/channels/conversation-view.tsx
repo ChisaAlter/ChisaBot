@@ -95,6 +95,7 @@ export function ConversationView({
   earlierHistoryLoading = false,
   earlierHistoryFailed = false,
   onLoadEarlierHistory,
+  onLoadMessageWindow,
   onSubmit,
   onStop,
   fallbacks,
@@ -216,6 +217,8 @@ export function ConversationView({
   /** 上一次向上翻页失败；按钮仍可重试。 */
   earlierHistoryFailed?: boolean;
   onLoadEarlierHistory?: () => void;
+  /** 跳转到未加载的早期消息前，按锚点拉取前后窗口。 */
+  onLoadMessageWindow?: (messageId: string) => Promise<boolean>;
   onSubmit: (draft: ComposerDraft) => void | Promise<void>;
   /** Stop the Bot mid-answer; forwarded to turn the send button into a stop button. */
   onStop?: () => void;
@@ -877,6 +880,8 @@ export function ConversationView({
           earlierHistoryLoading={earlierHistoryLoading}
           earlierHistoryFailed={earlierHistoryFailed}
           {...(onLoadEarlierHistory ? { onLoadEarlierHistory } : {})}
+          {...(channelId ? { channelId } : {})}
+          {...(onLoadMessageWindow ? { onLoadMessageWindow } : {})}
           {...(scrollKey ? { scrollKey } : {})}
           topNotice={transcriptNotice}
           {...(fallbacks ? { fallbacks } : {})}

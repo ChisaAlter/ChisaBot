@@ -93,6 +93,7 @@ import {
   channelListQueryOptions,
 } from "@/lib/channels/queries";
 import {
+  type ChannelSearchFilters,
   type ChannelSearchHit,
   highlightParts,
   useChannelMessageSearch,
@@ -334,11 +335,14 @@ function SearchHitRow({
   hit,
   agentIds = [],
   botName,
+  onExpandChannel,
 }: {
   hit: ChannelSearchHit;
   agentIds?: string[];
   /** CB-106：结果里带上机器人名和最近活动时间，不只是会话标题。 */
   botName?: string | undefined;
+  /** 同一会话有多条命中时点击徽章展开该会话全部命中。 */
+  onExpandChannel?: (channelId: string) => void;
 }) {
   const now = useRelativeNow();
   // CB-106 r2：摘要里的 markdown 图片显示成「[图片]」；时间写成「最近活动 8分钟前」。
@@ -350,43 +354,57 @@ function SearchHitRow({
   const meta = [botName, when].filter(Boolean).join(" · ");
   const title = hit.summary?.trim() || hit.name;
   const message = hit.messageId?.trim() || undefined;
+  const matchCount = hit.channelMatchCount ?? 0;
   const closeDrawer = useCloseMobileDrawer();
   return (
-    <Link
-      className="flex flex-row py-2 px-2 gap-2 items-center w-full rounded-lg transition-colors duration-100 hover:bg-foreground/5"
-      onClick={closeDrawer}
-      params={{ channelId: hit.channelId }}
-      search={message ? { message } : {}}
-      to="/channel/$channelId"
-    >
-      <span className="shrink-0">
-        <ChannelAvatar participantIds={agentIds} size={32} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-[0.9rem] leading-5 font-medium tracking-[-1%]">
-            {title}
+    <div className="group/hit relative flex items-center gap-1 rounded-lg transition-colors duration-100 hover:bg-foreground/5">
+      <Link
+        className="flex min-w-0 flex-1 flex-row items-center gap-2 py-2 pl-2 pr-2"
+        onClick={closeDrawer}
+        params={{ channelId: hit.channelId }}
+        search={message ? { message } : {}}
+        to="/channel/$channelId"
+      >
+        <span className="shrink-0">
+          <ChannelAvatar participantIds={agentIds} size={32} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="min-w-0 flex-1 truncate text-[0.9rem] leading-5 font-medium tracking-[-1%]">
+              {title}
+            </span>
           </span>
           {meta ? (
             <span
-              className="shrink-0 text-[11px] leading-4 text-muted-foreground"
+              className="block truncate text-[11px] leading-4 text-muted-foreground"
               data-testid="search-hit-meta"
             >
               {meta}
             </span>
           ) : null}
+          <span className="mt-px block truncate text-[12px] leading-4 text-muted-foreground">
+            {parts.before}
+            {parts.match ? (
+              <mark className="rounded-sm bg-primary/20 px-0.5 text-foreground">
+                {parts.match}
+              </mark>
+            ) : null}
+            {parts.after}
+          </span>
         </span>
-        <span className="mt-px block truncate text-[12px] leading-4 text-muted-foreground">
-          {parts.before}
-          {parts.match ? (
-            <mark className="rounded-sm bg-primary/20 px-0.5 text-foreground">
-              {parts.match}
-            </mark>
-          ) : null}
-          {parts.after}
-        </span>
-      </span>
-    </Link>
+      </Link>
+      {matchCount > 1 && onExpandChannel ? (
+        <button
+          aria-label={`展开 ${matchCount} 条匹配`}
+          className="mr-2 shrink-0 self-start mt-2 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary tabular-nums transition-colors hover:bg-primary/25"
+          data-testid="search-hit-multi-badge"
+          onClick={() => onExpandChannel(hit.channelId)}
+          type="button"
+        >
+          {`${matchCount} 条匹配`}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -1102,13 +1120,59 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       new Map((channels.data ?? []).map((channel) => [channel.id, channel])),
     [channels.data],
   );
+  const routeParams = useParams({ strict: false }) as { channelId?: string };
+  const activeChannelId = routeParams.channelId ?? null;
+  const [filterAgentId, setFilterAgentId] = useState<string | null>(null);
+  const [filterRole, setFilterRole] = useState<"user" | "assistant" | null>(
+    null,
+  );
+  const [filterDateRange, setFilterDateRange] = useState<
+    "7d" | "30d" | "90d" | null
+  >(null);
+  const [filterChannelId, setFilterChannelId] = useState<string | null>(null);
+  const hasActiveFilters = Boolean(
+    filterAgentId || filterRole || filterDateRange || filterChannelId,
+  );
+  const clearSearchFilters = useCallback(() => {
+    setFilterAgentId(null);
+    setFilterRole(null);
+    setFilterDateRange(null);
+    setFilterChannelId(null);
+  }, []);
+
+  const searchFilters = useMemo<ChannelSearchFilters | undefined>(() => {
+    if (!hasActiveFilters) return undefined;
+    let from: string | undefined;
+    if (filterDateRange) {
+      const days =
+        filterDateRange === "7d" ? 7 : filterDateRange === "30d" ? 30 : 90;
+      const date = new Date(Date.now() - days * 86_400_000);
+      date.setUTCHours(0, 0, 0, 0);
+      from = date.toISOString();
+    }
+    return {
+      ...(filterChannelId ? { channelId: filterChannelId } : {}),
+      ...(filterAgentId ? { agentId: filterAgentId } : {}),
+      ...(filterRole ? { role: filterRole } : {}),
+      ...(from ? { from } : {}),
+    };
+  }, [
+    hasActiveFilters,
+    filterChannelId,
+    filterAgentId,
+    filterRole,
+    filterDateRange,
+  ]);
+
   const trimmedSearch = search.trim();
   const searching = trimmedSearch.length > 0;
-  const matchedBots = searching ? matchingBots(ordered, search) : [];
-  const titleMatches = searching
-    ? pinnedFirst(matchingChannels(channels.data, search, botNameById))
-    : [];
-  const contentSearch = useChannelMessageSearch(search);
+  const matchedBots =
+    searching && !hasActiveFilters ? matchingBots(ordered, search) : [];
+  const titleMatches =
+    searching && !hasActiveFilters
+      ? pinnedFirst(matchingChannels(channels.data, search, botNameById))
+      : [];
+  const contentSearch = useChannelMessageSearch(search, searchFilters);
   const contentHits =
     contentSearch.debouncedQuery === trimmedSearch
       ? (contentSearch.data ?? [])
@@ -1118,8 +1182,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   );
   // 标题命中优先；正文命中与分页外元数据命中补上本地第 1 页没扫到的会话。
   const titleIds = new Set(titleMatches.map((c) => c.id));
-  const extraHits = contentHits.filter((hit) => !titleIds.has(hit.channelId));
+  const extraHits = hasActiveFilters
+    ? contentHits
+    : contentHits.filter((hit) => !titleIds.has(hit.channelId));
   const visibleChannels = titleMatches;
+  const hasApproximateDateHits =
+    Boolean(filterDateRange) &&
+    contentHits.some((hit) => hit.approximateTimestamp);
   // CR-P2-03：搜索失败不能当成「没有结果」。
   const searchFailed =
     searching &&
@@ -1223,8 +1292,185 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               className="ch-view-enter flex min-h-0 flex-1 flex-col"
               key="search"
             >
-              <div className="glass-sec">
+              {/* 紧凑筛选胶囊条（机器人 / 角色 / 时间范围 / 当前对话 + 一键清除） */}
+              <fieldset
+                aria-label="搜索筛选条件"
+                className="flex min-w-0 items-center justify-between gap-1.5 border-0 px-2 pb-1.5"
+                data-testid="sidebar-search-filters"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-thin pb-0.5">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          className={cn(
+                            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            filterAgentId
+                              ? "border-primary/30 bg-primary/15 text-primary"
+                              : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
+                          )}
+                          data-testid="sidebar-filter-bot"
+                          type="button"
+                        />
+                      }
+                    >
+                      {filterAgentId
+                        ? `机器人: ${botNameById.get(filterAgentId) ?? "已选"}`
+                        : "机器人"}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-36">
+                      <DropdownMenuItem
+                        onClick={() => setFilterAgentId(null)}
+                      >
+                        {"全部机器人"}
+                      </DropdownMenuItem>
+                      {ordered.map((bot) => (
+                        <DropdownMenuItem
+                          key={bot.id}
+                          onClick={() => setFilterAgentId(bot.id)}
+                        >
+                          {bot.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          className={cn(
+                            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            filterRole
+                              ? "border-primary/30 bg-primary/15 text-primary"
+                              : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
+                          )}
+                          data-testid="sidebar-filter-role"
+                          type="button"
+                        />
+                      }
+                    >
+                      {filterRole === "user"
+                        ? "角色: 用户"
+                        : filterRole === "assistant"
+                          ? "角色: 助手"
+                          : "角色"}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-28">
+                      <DropdownMenuItem onClick={() => setFilterRole(null)}>
+                        {"全部角色"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setFilterRole("user")}>
+                        {"用户"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => setFilterRole("assistant")}
+                      >
+                        {"助手"}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <button
+                          className={cn(
+                            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            filterDateRange
+                              ? "border-primary/30 bg-primary/15 text-primary"
+                              : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
+                          )}
+                          data-testid="sidebar-filter-date"
+                          type="button"
+                        />
+                      }
+                    >
+                      {filterDateRange === "7d"
+                        ? "近 7 天"
+                        : filterDateRange === "30d"
+                          ? "近 30 天"
+                          : filterDateRange === "90d"
+                            ? "近 90 天"
+                            : "时间"}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-28">
+                      <DropdownMenuItem
+                        onClick={() => setFilterDateRange(null)}
+                      >
+                        {"全部时间"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => setFilterDateRange("7d")}
+                      >
+                        {"近 7 天"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => setFilterDateRange("30d")}
+                      >
+                        {"近 30 天"}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => setFilterDateRange("90d")}
+                      >
+                        {"近 90 天"}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  {activeChannelId || filterChannelId ? (
+                    <button
+                      aria-pressed={Boolean(filterChannelId)}
+                      className={cn(
+                        "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                        filterChannelId
+                          ? "border-primary/30 bg-primary/15 text-primary"
+                          : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
+                      )}
+                      data-testid="sidebar-filter-channel"
+                      onClick={() =>
+                        setFilterChannelId((prev) =>
+                          prev ? null : activeChannelId,
+                        )
+                      }
+                      type="button"
+                    >
+                      {filterChannelId && filterChannelId !== activeChannelId
+                        ? `会话: ${channelById.get(filterChannelId)?.name ?? "已选"}`
+                        : "当前对话"}
+                    </button>
+                  ) : null}
+                </div>
+
+                {hasActiveFilters ? (
+                  <button
+                    className="shrink-0 text-[11px] text-muted-foreground transition-colors hover:text-primary"
+                    data-testid="sidebar-search-clear-filters"
+                    onClick={clearSearchFilters}
+                    type="button"
+                  >
+                    {"清除"}
+                  </button>
+                ) : null}
+              </fieldset>
+
+              {hasApproximateDateHits ? (
+                <div
+                  className="px-2.5 pb-1 text-[10.5px] text-muted-foreground"
+                  data-testid="sidebar-search-approx-note"
+                >
+                  {"1:1 旧消息按会话时间近似筛选"}
+                </div>
+              ) : null}
+
+              <div className="glass-sec flex items-center justify-between">
                 <span>{`搜索“${trimmedSearch}”`}</span>
+                {!contentSearch.isSearching &&
+                visibleChannels.length + extraHits.length > 0 ? (
+                  <span className="text-[11px] tabular-nums text-muted-foreground">
+                    {visibleChannels.length + extraHits.length}
+                  </span>
+                ) : null}
               </div>
               {/* CB-106 r2 / CB-157：读屏的 listbox；每条结果外面包一层 option，和输入框的 combobox 对上。 */}
               <div
@@ -1330,6 +1576,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                                   name: channel.name,
                                   summary: channel.summary ?? hit.summary,
                                 }}
+                                onExpandChannel={
+                                  filterChannelId
+                                    ? undefined
+                                    : setFilterChannelId
+                                }
                               />
                             </motion.div>
                           );
@@ -1349,7 +1600,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                           </div>
                         );
                       })}
-                      {extraHits.map((hit) => {
+                      {extraHits.map((hit, index) => {
                         const resolvedAgentIds = resolveSearchHitAgentIds(
                           hit,
                           channelById.get(hit.channelId),
@@ -1362,7 +1613,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                             initial={{ opacity: 0 }}
                             role="option"
                             tabIndex={-1}
-                            key={`extra-${hit.channelId}-${hit.messageId ?? hit.snippet.slice(0, 12)}`}
+                            key={`extra-${hit.channelId}-${hit.messageId ?? `${index}-${hit.snippet.slice(0, 12)}`}`}
                           >
                             <SearchHitRow
                               agentIds={resolvedAgentIds}
@@ -1372,6 +1623,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                                 botNameById,
                               )}
                               hit={hit}
+                              onExpandChannel={
+                                filterChannelId ? undefined : setFilterChannelId
+                              }
                             />
                           </motion.div>
                         );

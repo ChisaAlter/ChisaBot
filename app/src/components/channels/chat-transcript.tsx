@@ -292,6 +292,10 @@ type ChatTranscriptProps = {
   /** 上一次向上翻页失败；顶部胶囊仍可重试。 */
   earlierHistoryFailed?: boolean;
   onLoadEarlierHistory?: () => void;
+  /** 当前会话 id（供对话内查找向服务端发起全量历史搜索）。 */
+  channelId?: string;
+  /** 跳转到未加载的早期消息前，按锚点拉取其前后窗口。 */
+  onLoadMessageWindow?: (messageId: string) => Promise<boolean>;
   /** 最新一条用户消息的服务器发送时刻（本机时钟）：决定下一条发出去时翻不翻页（DESIGN.md §94）。 */
   lastSentAt?: SentAtReading | null;
   /**
@@ -3883,6 +3887,8 @@ function areChatTranscriptPropsEqual(
     prev.earlierHistoryLoading !== next.earlierHistoryLoading ||
     prev.earlierHistoryFailed !== next.earlierHistoryFailed ||
     prev.onLoadEarlierHistory !== next.onLoadEarlierHistory ||
+    prev.channelId !== next.channelId ||
+    prev.onLoadMessageWindow !== next.onLoadMessageWindow ||
     prev.fallbacks !== next.fallbacks ||
     prev.lastSentAt !== next.lastSentAt
   ) {
@@ -3914,6 +3920,8 @@ function ChatTranscriptImpl({
   earlierHistoryLoading = false,
   earlierHistoryFailed = false,
   onLoadEarlierHistory,
+  channelId,
+  onLoadMessageWindow,
   stopped,
   stoppedTurns,
   onRetry,
@@ -4743,9 +4751,11 @@ function ChatTranscriptImpl({
             </MessageScrollerContent>
           </MessageScrollerViewport>
           <TranscriptFindControls
+            channelId={channelId}
             handleRef={virtualHandle}
             items={items}
             layerRef={dataLayerRef}
+            onLoadMessageWindow={onLoadMessageWindow}
             onRequestAllHistory={mountAll}
             textOf={findTextOf}
             viewportRef={viewportRef}
