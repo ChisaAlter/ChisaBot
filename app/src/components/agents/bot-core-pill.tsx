@@ -3,8 +3,10 @@ import {
   IconAlertTriangle,
   IconCheck,
   IconChevronDown,
+  IconExternalLink,
   IconFolderCheck,
   IconLoader2,
+  IconRefresh,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -24,6 +26,7 @@ import {
 } from "@/lib/agent-core/core-admission";
 import {
   authorizeDefaultWorkspaceMutationOptions,
+  probeDshRuntimeMutationOptions,
   saveBotCoreMutationOptions,
 } from "@/lib/agent-core/mutations";
 import {
@@ -35,7 +38,7 @@ import {
 } from "@/lib/agent-core/queries";
 import {
   hostLabelOf,
-  resolveCoreWorkspaceAuthorization,
+  resolveCoreRecoveryAction,
 } from "@/lib/agent-core/selectors";
 import { agentQueryOptions } from "@/lib/agents/queries";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
@@ -81,6 +84,9 @@ function BotCorePillImpl({
   );
   const authorizeWorkspace = useMutation(
     authorizeDefaultWorkspaceMutationOptions(queryClient),
+  );
+  const probeDshMutation = useMutation(
+    probeDshRuntimeMutationOptions(queryClient),
   );
   const coreSaving = useBotCoreSaving(agentId);
 
@@ -201,15 +207,16 @@ function BotCorePillImpl({
   const currentUser = queryClient.getQueryData<AuthenticatedUser | null>(
     authKeys.currentUser(),
   );
-  const workspaceAuth = resolveCoreWorkspaceAuthorization(
+  const recoveryAction = resolveCoreRecoveryAction(
     freshCoreData,
     activeOption,
     currentUser,
   );
   const canOneClickWorkspace =
     !coreDetailFailed &&
-    workspaceAuth.canAuthorize &&
-    Boolean(workspaceAuth.environmentId);
+    recoveryAction.kind === "configure_workspace" &&
+    recoveryAction.canAuthorize &&
+    Boolean(recoveryAction.environmentId);
 
   async function pickCore(target: CoreEngineTarget) {
     if (!canEdit || switching) return;
@@ -237,15 +244,16 @@ function BotCorePillImpl({
 
   async function handleQuickWorkspace() {
     if (
-      !workspaceAuth.canAuthorize ||
-      !workspaceAuth.environmentId ||
+      recoveryAction.kind !== "configure_workspace" ||
+      !recoveryAction.canAuthorize ||
+      !recoveryAction.environmentId ||
       authorizeWorkspace.isPending
     ) {
       return;
     }
     try {
       const result = await authorizeWorkspace.mutateAsync(
-        workspaceAuth.environmentId,
+        recoveryAction.environmentId,
       );
       toast.success(
         `已授权默认沙箱工作区${result.workspaceRoot ? `：${result.workspaceRoot}` : ""}`,
@@ -256,6 +264,28 @@ function BotCorePillImpl({
           ? error.message
           : "无法授权默认沙箱工作区，请前往提供方设置配置",
       );
+    }
+  }
+
+  async function handleProbeDsh() {
+    if (
+      recoveryAction.kind !== "probe_dsh" ||
+      !recoveryAction.canProbe ||
+      probeDshMutation.isPending
+    ) {
+      return;
+    }
+    try {
+      const next = await probeDshMutation.mutateAsync();
+      if (next.status === "unavailable") {
+        toast.error(next.error || "DSH 运行时不可用");
+      } else {
+        toast.success(
+          `DSH 探活成功${next.version ? `（${next.version}）` : ""}`,
+        );
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "DSH 探活失败");
     }
   }
 
@@ -408,15 +438,80 @@ function BotCorePillImpl({
                       ? "正在授权…"
                       : "一键授权默认工作区"}
                   </Button>
-                ) : workspaceAuth.readOnly ? (
+                ) : recoveryAction.kind === "configure_workspace" &&
+                  recoveryAction.readOnly ? (
                   <p
                     className="mt-1.5 text-[11px] text-[var(--ink-3)]"
                     data-testid="bot-core-pill-workspace-readonly"
                   >
-                    {workspaceAuth.environmentId === SERVER_ENVIRONMENT_ID
+                    {recoveryAction.environmentId === SERVER_ENVIRONMENT_ID
                       ? "服务器本机工作区仅管理员可授权，请联系管理员或前往提供方设置查看。"
                       : "当前账号无权授权该环境工作区，请前往提供方设置查看。"}
                   </p>
+                ) : recoveryAction.kind === "probe_dsh" &&
+                  recoveryAction.canProbe ? (
+                  <Button
+                    className="mt-1.5 h-7 w-full text-xs"
+                    data-testid="bot-core-pill-probe-dsh"
+                    disabled={probeDshMutation.isPending}
+                    onClick={() => void handleProbeDsh()}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    {probeDshMutation.isPending ? (
+                      <IconLoader2 className="size-3 animate-spin" />
+                    ) : (
+                      <IconRefresh className="size-3" />
+                    )}
+                    {probeDshMutation.isPending
+                      ? "正在探测 DSH…"
+                      : "重新探测并启动 DSH"}
+                  </Button>
+                ) : recoveryAction.kind === "probe_dsh" &&
+                  recoveryAction.readOnly ? (
+                  <p
+                    className="mt-1.5 text-[11px] text-[var(--ink-3)]"
+                    data-testid="bot-core-pill-dsh-readonly"
+                  >
+                    {
+                      "仅管理员或桌面本机模式可主动探测并启动 DSH 运行时，请联系管理员或前往提供方设置查看。"
+                    }
+                  </p>
+                ) : recoveryAction.kind === "open_settings" ? (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <Button
+                      className="h-7 flex-1 text-xs"
+                      data-testid="bot-core-pill-recheck-status"
+                      disabled={coreQuery.isFetching}
+                      onClick={() => void coreQuery.refetch()}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      {coreQuery.isFetching ? (
+                        <IconLoader2 className="size-3 animate-spin" />
+                      ) : (
+                        <IconRefresh className="size-3" />
+                      )}
+                      {coreQuery.isFetching ? "检测中…" : "重新检测状态"}
+                    </Button>
+                    <Button
+                      className="h-7 flex-1 text-xs"
+                      data-testid="bot-core-pill-open-settings"
+                      render={
+                        <Link
+                          onClick={() => setOpen(false)}
+                          to="/settings/agent-providers"
+                        />
+                      }
+                      size="xs"
+                      variant="outline"
+                    >
+                      <IconExternalLink className="size-3" />
+                      {"前往提供方设置"}
+                    </Button>
+                  </div>
                 ) : null}
               </div>
             ) : null}
