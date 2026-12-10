@@ -3,6 +3,7 @@ import type {
   BotSummary,
   BrowserPermissionTier,
   CompanionAuthRecord,
+  ComposerAttachmentInput,
   PendingApprovalItem,
   TabContextSummary,
   ThreadSummary,
@@ -271,6 +272,7 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
         messageId?: string;
         attached: boolean;
         attachedTab: TabContextSummary | null;
+        attachments?: ComposerAttachmentInput[];
       },
       onEvent: (event: Record<string, unknown>) => void,
       signal?: AbortSignal,
@@ -299,6 +301,15 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
                     windowId: input.attachedTab.windowId,
                   }
                 : null,
+            ...(input.attachments && input.attachments.length > 0
+              ? {
+                  attachments: input.attachments.map((att) => ({
+                    name: att.name,
+                    mimeType: att.mimeType,
+                    data: att.data,
+                  })),
+                }
+              : {}),
           }),
           signal,
         },

@@ -15,11 +15,11 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import type { ModelCatalog } from "../../shared/model-selection";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
 import type { ModelSettingsCurrent } from "@/lib/model-settings/form";
 import { saveModelSettingsMutationOptions } from "@/lib/model-settings/mutations";
 import { modelSettingsKeys } from "@/lib/model-settings/queries";
+import type { ModelCatalog } from "../../shared/model-selection";
 
 type LoadedModules = {
   ChatModelSection: typeof import("@/routes/_authed/admin/models").ChatModelSection;

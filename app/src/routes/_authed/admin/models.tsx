@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconAdjustmentsHorizontal,
   IconBrain,
@@ -6,7 +5,7 @@ import {
   IconKey,
   IconNetwork,
 } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
@@ -15,6 +14,7 @@ import {
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import { ChatModelFormFields } from "@/components/settings/chat-model-form";
 import { ContextPolicyPanel } from "@/components/settings/context-policy-panel";
 import { FallbackModelsCard } from "@/components/settings/fallback-models";
 import { HistorySummaryModelCard } from "@/components/settings/history-summary-model";
@@ -23,14 +23,8 @@ import {
   VisionDefaultCard,
 } from "@/components/settings/media-models";
 import { MediaPoolSettingsSection } from "@/components/settings/media-pool-settings";
-import {
-  ModelDiscoveryField,
-  type ModelDiscoveryStatus,
-} from "@/components/settings/model-discovery-field";
-import { ModelProviderPresetPicker } from "@/components/settings/model-provider-presets";
 import { PooledApiKeysDialog } from "@/components/settings/pooled-api-keys";
 import {
-  SecretInput,
   SettingsDialog,
   SettingsRow,
   StatusPill,
@@ -40,30 +34,10 @@ import { WebSearchSettingsSection } from "@/components/settings/web-search-setti
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { GlassTabs } from "@/components/ui/liquid-glass";
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { ErrorCard } from "@/components/ui/skyglass";
-import { Switch } from "@/components/ui/switch";
 import { mediaAdminQueryOptions } from "@/lib/media-models";
 import {
   type ModelSettingsCurrent,
-  type ModelSettingsDraft,
-  type ModelSettingsErrors,
-  modelDiscoveryInput,
-  modelDiscoveryValidation,
   modelSettingsInput,
   modelSettingsValidation,
   type PooledKeyDraft,
@@ -71,19 +45,9 @@ import {
   pooledKeyDraftsFromCurrent,
   pooledKeysSaveValidation,
 } from "@/lib/model-settings/form";
-import {
-  type DiscoveredModelItem,
-  discoverModelsMutationOptions,
-  saveModelSettingsMutationOptions,
-  testModelConnectionMutationOptions,
-} from "@/lib/model-settings/mutations";
-import {
-  applyModelPresetToDraft,
-  findMatchingModelPreset,
-  MODEL_PROVIDER_PRESETS,
-  type ModelProviderPreset,
-} from "@/lib/model-settings/presets";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
+import { useChatModelForm } from "@/lib/model-settings/use-chat-model-form";
+import { pageHead } from "@/lib/page-title";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/admin/models")({
@@ -111,17 +75,6 @@ const MODEL_TAB_ANCHORS: Record<string, ModelTab> = {
   "models.web-search": "search",
   "web-search": "search",
 };
-
-function draftFromConfig(config: ModelSettingsCurrent): ModelSettingsDraft {
-  return {
-    provider: config.provider,
-    model: config.model,
-    baseUrl: config.baseUrl,
-    useApiKey: config.useApiKey,
-    apiKey: "",
-    pooledKeys: pooledKeyDraftsFromCurrent(config.pooledKeys),
-  };
-}
 
 function ModelSettingsPage() {
   const settings = useQuery(modelSettingsQueryOptions());
@@ -311,160 +264,31 @@ function MediaDefaults() {
   );
 }
 
-function markPooledKeysRemoved(
-  pooledKeys?: readonly PooledKeyDraft[],
-): PooledKeyDraft[] {
-  return (pooledKeys ?? [])
-    .filter(
-      (entry): entry is Extract<PooledKeyDraft, { kind: "existing" }> =>
-        entry.kind === "existing",
-    )
-    .map((entry) => ({ ...entry, newApiKey: "", removed: true }));
-}
-
 export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
-  const queryClient = useQueryClient();
-  const save = useMutation(saveModelSettingsMutationOptions(queryClient));
-  const testConnection = useMutation(testModelConnectionMutationOptions());
-  const discoverModel = useMutation(discoverModelsMutationOptions());
-
-  const [draft, setDraft] = useState<ModelSettingsDraft>(() =>
-    draftFromConfig(config),
-  );
-  const [presetId, setPresetId] = useState<string | undefined>(
-    () => findMatchingModelPreset(config.provider, config.baseUrl)?.id,
-  );
-  const [errors, setErrors] = useState<ModelSettingsErrors>({});
-  const [feedback, setFeedback] = useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
-  const [discoveredModels, setDiscoveredModels] = useState<
-    DiscoveredModelItem[]
-  >([]);
-  const [discoveryStatus, setDiscoveryStatus] = useState<ModelDiscoveryStatus>({
-    kind: "idle",
-  });
-  const [comboboxOpen, setComboboxOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [chatDialogOpen, setChatDialogOpen] = useState(false);
   const [poolDialogOpen, setPoolDialogOpen] = useState(false);
   const nextPooledKeyRef = useRef(0);
-  const discoverSeqRef = useRef(0);
 
-  const activePreset =
-    MODEL_PROVIDER_PRESETS.find((preset) => preset.id === presetId) ??
-    findMatchingModelPreset(draft.provider, draft.baseUrl);
-  const busy = save.isPending || testConnection.isPending;
-
-  function resetDiscovery() {
-    discoverSeqRef.current += 1;
-    setDiscoveredModels([]);
-    setDiscoveryStatus({ kind: "idle" });
-    setComboboxOpen(false);
-  }
+  const form = useChatModelForm({
+    savedConfig: config,
+    onUserChange: () => setSavedNotice(null),
+  });
+  const {
+    draft,
+    errors,
+    setErrors,
+    feedback,
+    setFeedback,
+    busy,
+    saveModel: save,
+    testModel: testConnection,
+    syncToConfig,
+    updateField: change,
+  } = form;
 
   function syncDraftToCurrent() {
-    setDraft(draftFromConfig(config));
-    setPresetId(findMatchingModelPreset(config.provider, config.baseUrl)?.id);
-    setErrors({});
-    setFeedback(null);
-    resetDiscovery();
-  }
-
-  function applyPreset(preset: ModelProviderPreset) {
-    const isDifferentPreset = preset.id !== presetId;
-    setPresetId(preset.id);
-    setDraft((previous) => {
-      const next = applyModelPresetToDraft(previous, preset);
-      return {
-        ...next,
-        pooledKeys: next.useApiKey
-          ? pooledKeyDraftsFromCurrent(config.pooledKeys)
-          : markPooledKeysRemoved(previous.pooledKeys),
-      };
-    });
-    setErrors({});
-    setFeedback(null);
-    setSavedNotice(null);
-    if (isDifferentPreset) resetDiscovery();
-  }
-
-  function change<Key extends keyof ModelSettingsDraft>(
-    key: Key,
-    value: ModelSettingsDraft[Key],
-  ) {
-    const nextProvider =
-      key === "provider"
-        ? (value as ModelSettingsDraft["provider"])
-        : draft.provider;
-    const nextBaseUrl =
-      key === "baseUrl" ? (value as string) : draft.baseUrl;
-    setDraft((previous) => ({
-      ...previous,
-      [key]: value,
-      ...(key === "useApiKey"
-        ? value
-          ? { pooledKeys: pooledKeyDraftsFromCurrent(config.pooledKeys) }
-          : {
-              apiKey: "",
-              pooledKeys: markPooledKeysRemoved(previous.pooledKeys),
-            }
-        : {}),
-    }));
-    if (key === "baseUrl" || key === "provider") {
-      setPresetId(findMatchingModelPreset(nextProvider, nextBaseUrl)?.id);
-    }
-    setErrors({});
-    setFeedback(null);
-    setSavedNotice(null);
-    if (key === "baseUrl" || key === "provider" || key === "useApiKey") {
-      resetDiscovery();
-    }
-  }
-
-  async function handleDiscover() {
-    if (busy || discoverModel.isPending) return;
-    const validation = modelDiscoveryValidation(draft, config);
-    setErrors(validation);
-    if (Object.keys(validation).length > 0) return;
-
-    const seq = ++discoverSeqRef.current;
-    setDiscoveryStatus({ kind: "loading" });
-    try {
-      const result = await discoverModel.mutateAsync(
-        modelDiscoveryInput(draft),
-      );
-      if (discoverSeqRef.current !== seq) return;
-      if (!result.ok) {
-        setDiscoveryStatus({
-          kind: "error",
-          message:
-            result.message || "无法获取模型列表，请直接手动输入模型 ID。",
-        });
-        return;
-      }
-      setDiscoveredModels(result.models);
-      if (result.models.length === 0) {
-        setDiscoveryStatus({
-          kind: "empty",
-          message: "接口未返回可用模型，请直接手动输入模型 ID。",
-        });
-        setComboboxOpen(false);
-      } else {
-        setDiscoveryStatus({ kind: "loaded", count: result.models.length });
-        setComboboxOpen(true);
-      }
-    } catch (error) {
-      if (discoverSeqRef.current !== seq) return;
-      setDiscoveryStatus({
-        kind: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "无法获取模型列表，请直接手动输入模型 ID。",
-      });
-    }
+    syncToConfig(config);
   }
 
   function addPooledKey() {
@@ -543,9 +367,7 @@ export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         return true;
       }
       const saved = await save.mutateAsync(input);
-      setDraft(draftFromConfig(saved));
-      setPresetId(findMatchingModelPreset(saved.provider, saved.baseUrl)?.id);
-      setFeedback(null);
+      syncToConfig(saved);
       setSavedNotice("已保存，下一轮对话将使用新的模型设置。");
       return true;
     } catch (error) {
@@ -732,132 +554,16 @@ export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         title="聊天模型配置"
       >
         <div className="space-y-4">
-          <FieldGroup>
-            <Field>
-              <FieldLabel>{"常见服务商预设"}</FieldLabel>
-              <ModelProviderPresetPicker
-                activePresetId={presetId}
-                align="start"
-                collapsible
-                disabled={busy || discoverModel.isPending}
-                onSelect={applyPreset}
-                testIdPrefix="admin-model-preset"
-              />
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="model-provider">{"接口协议"}</FieldLabel>
-              <Select
-                disabled={busy}
-                onValueChange={(value) =>
-                  change("provider", value as ModelSettingsDraft["provider"])
-                }
-                value={draft.provider}
-              >
-                <SelectTrigger className="w-full" id="model-provider">
-                  <SelectValue>
-                    {draft.provider === "openai" ? "OpenAI 兼容" : "Anthropic"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="openai">{"OpenAI 兼容"}</SelectItem>
-                  <SelectItem value="anthropic">{"Anthropic"}</SelectItem>
-                </SelectContent>
-              </Select>
-              <FieldDescription>
-                {"MiniMax、DeepSeek、Ollama 等兼容接口选择 OpenAI 兼容。"}
-              </FieldDescription>
-            </Field>
-
-            <Field data-invalid={Boolean(errors.baseUrl)}>
-              <FieldLabel htmlFor="model-base-url">
-                {"接口地址（Base URL）"}
-              </FieldLabel>
-              <Input
-                aria-invalid={Boolean(errors.baseUrl)}
-                autoComplete="off"
-                disabled={busy}
-                id="model-base-url"
-                inputMode="url"
-                onChange={(event) => change("baseUrl", event.target.value)}
-                placeholder={
-                  draft.provider === "openai"
-                    ? "https://api.minimax.cn/v1"
-                    : "https://api.anthropic.com/v1"
-                }
-                spellCheck={false}
-                value={draft.baseUrl}
-              />
-              <FieldDescription id="model-base-url-help">
-                {
-                  "通常以 /v1 结尾，不包含 /chat/completions 或 /messages；仅填写域名时会自动补上 /v1。"
-                }
-              </FieldDescription>
-              <FieldError>{errors.baseUrl}</FieldError>
-            </Field>
-
-            <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="font-medium text-sm">{"此接口需要 API Key"}</div>
-                <div className="text-muted-foreground text-xs">
-                  {"无需鉴权的自建模型接口可以关闭此项。"}
-                </div>
-              </div>
-              <Switch
-                aria-label="此接口需要 API Key"
-                checked={draft.useApiKey}
-                disabled={busy}
-                id="model-use-api-key"
-                onCheckedChange={(checked) => change("useApiKey", checked)}
-              />
-            </div>
-
-            {draft.useApiKey ? (
-              <Field data-invalid={Boolean(errors.apiKey)}>
-                <FieldLabel htmlFor="model-api-key">{"API Key"}</FieldLabel>
-                <SecretInput
-                  aria-invalid={Boolean(errors.apiKey)}
-                  className="font-mono"
-                  disabled={busy}
-                  id="model-api-key"
-                  onChange={(event) => change("apiKey", event.target.value)}
-                  placeholder={
-                    config.hasApiKey
-                      ? "留空保留当前密钥"
-                      : "填写此接口的 API Key"
-                  }
-                  value={draft.apiKey}
-                />
-                <FieldDescription id="model-api-key-help">
-                  {
-                    "密钥加密保存，保存后不再显示。更换协议或接口地址时请填写新密钥。"
-                  }
-                </FieldDescription>
-                <FieldError>{errors.apiKey}</FieldError>
-              </Field>
-            ) : null}
-
-            <ModelDiscoveryField
-              comboboxOpen={comboboxOpen}
-              description="点击「获取模型列表」自动发现接口可用模型，或直接手动输入完整模型 ID。"
-              disabled={busy}
-              discoveredModels={discoveredModels}
-              discovering={discoverModel.isPending}
-              discoveryStatus={discoveryStatus}
-              error={errors.model}
-              id="model-name"
-              label="模型名称"
-              onChange={(next) => change("model", next)}
-              onComboboxOpenChange={setComboboxOpen}
-              onDiscover={() => void handleDiscover()}
-              placeholder={
-                activePreset?.modelPlaceholder ??
-                "例如 MiniMax-M3.1-Flash-Preview"
-              }
-              testIdPrefix="admin-model"
-              value={draft.model}
-            />
-          </FieldGroup>
+          <ChatModelFormFields
+            form={form}
+            idPrefix="model"
+            modelLabel="模型名称"
+            modelPlaceholderFallback="例如 MiniMax-M3.1-Flash-Preview"
+            presetTestIdPrefix="admin-model-preset"
+            showDescriptions
+            showInlinePresets
+            testIdPrefix="admin-model"
+          />
 
           {feedback?.ok ? (
             <p className="img-probe is-ok" role="status">

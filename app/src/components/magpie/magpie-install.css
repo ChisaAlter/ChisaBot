@@ -154,6 +154,41 @@
 .magpie-next-steps li[data-done] {
   color: var(--success);
 }
+.magpie-next-endpoint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-bg, var(--inset-bg));
+  border: 1px solid var(--surface-border, var(--inset-border, var(--line)));
+  max-width: 100%;
+}
+.magpie-operator-details {
+  margin-top: 8px;
+}
+.magpie-operator-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.magpie-operator-toggle:hover {
+  color: var(--ink-1);
+}
+.magpie-operator-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
 .magpie-next-actions {
   flex: none;
   display: flex;

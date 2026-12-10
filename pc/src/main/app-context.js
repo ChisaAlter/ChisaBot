@@ -122,7 +122,7 @@ function createAppContext({
     updater: null,
     updateWindow: null,
     tray: null,
-    windows: { login: null, chat: null, vpsWizard: null },
+    windows: { login: null, chat: null, vpsWizard: null, quickAsk: null },
     approvalQueue: [],
     approvalWindow: null,
     currentApproval: null,
@@ -130,6 +130,7 @@ function createAppContext({
     confirmCurrent: null,
     confirmWindow: null,
     pendingDeepLink: null,
+    pendingQuickAskPrompt: null,
     chatDomReady: false,
     chatOffline: false,
     chatRetryTimer: null,
@@ -154,6 +155,7 @@ function createAppContext({
     profileOrchestrator: null,
     updateController: null,
     shellShortcuts: null,
+    quickAskShortcut: null,
 
     // 懒加载模块访问器
     getNodeAgentMod: () => lazyRequire("nodeAgent", "../agent/core"),

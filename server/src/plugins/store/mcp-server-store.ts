@@ -628,6 +628,303 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
       return added;
     },
 
+    /**
+     * Updates an existing curated (`first-party`) or custom (`custom`) MCP server in place
+     * without deleting `pluginGrants`. Enforces origin-change credential safety, revokes
+     * superseded bearer credentials, records an audit event, and refreshes tools.
+     */
+    async updateServer(input: {
+      serverId: string;
+      title?: string;
+      url?: string;
+      instanceHost?: string;
+      credentialId?: string;
+      clearCredentials?: boolean;
+      transport?: McpTransportMode;
+      customHeaders?: Record<string, string>;
+      by: string;
+    }): Promise<ServerRecord> {
+      const { row, entry } = await requireServer(input.serverId);
+      requireNotBrokered(row.id, row);
+
+      if (row.provenance === "device") {
+        throw new CustomServerRefusedError(
+          `${row.id} is a paired-PC device MCP entry and cannot be updated via this endpoint.`,
+        );
+      }
+      if (entry?.auth.kind === "builtin") {
+        throw new CustomServerRefusedError(
+          "Built-in servers cannot be updated.",
+        );
+      }
+
+      const revokeSupersededCredential = async (
+        previousCredentialId: string | null,
+        reason: string,
+      ) => {
+        if (!previousCredentialId) return;
+        const [live] = await database
+          .select({ id: credentialRows.id })
+          .from(credentialRows)
+          .where(
+            and(
+              eq(credentialRows.id, previousCredentialId),
+              isNull(credentialRows.revokedAt),
+            ),
+          );
+        if (live) {
+          await credentials.revoke(live.id);
+          await audit.recordCredentialRevoked({
+            credentialId: live.id,
+            serverId: row.id,
+            by: input.by,
+            reason,
+          });
+        }
+      };
+
+      const changedFields: string[] = [];
+      const nextCredentialId = input.credentialId?.trim() || undefined;
+
+      if (row.provenance === "first-party") {
+        if (!entry) throw new CatalogueEntryUnknownError(row.id);
+        if (
+          input.title !== undefined ||
+          input.url !== undefined ||
+          input.transport !== undefined ||
+          input.customHeaders !== undefined
+        ) {
+          throw new CustomServerRefusedError(
+            "Curated servers only support updating credentialId and instanceHost.",
+          );
+        }
+
+        let nextUrl = row.url;
+        if (input.instanceHost !== undefined) {
+          if (entry.host !== null) {
+            throw new CustomServerRefusedError(
+              `${entry.title} uses a pinned vendor host and does not accept a custom instance host.`,
+            );
+          }
+          const resolved = resolveServerUrl(row.id, input.instanceHost.trim());
+          if (!resolved) {
+            throw new CustomServerRefusedError(
+              `The instance host for ${entry.title} is not admissible.`,
+            );
+          }
+          nextUrl = resolved.url;
+          if (nextUrl !== row.url) {
+            changedFields.push("instanceHost");
+          }
+        }
+
+        if (nextCredentialId) {
+          await requireCredentialOfKind(
+            entry.title,
+            row.id,
+            nextCredentialId,
+            serverCredentialKind(entry),
+          );
+        }
+
+        const shouldClearCred = Boolean(input.clearCredentials && !nextCredentialId);
+        const resolvedCredentialId = nextCredentialId
+          ? nextCredentialId
+          : shouldClearCred
+            ? null
+            : row.credentialId;
+
+        if (resolvedCredentialId !== row.credentialId) {
+          changedFields.push("credentialId");
+        }
+
+        await database
+          .update(mcpServers)
+          .set({
+            url: nextUrl,
+            credentialId: resolvedCredentialId,
+            updatedAt: new Date(),
+          })
+          .where(eq(mcpServers.id, row.id));
+
+        if (row.credentialId && resolvedCredentialId !== row.credentialId) {
+          await revokeSupersededCredential(
+            row.credentialId,
+            resolvedCredentialId
+              ? "mcp_server_credential_rotated"
+              : "mcp_server_credential_cleared",
+          );
+        }
+
+        await audit.recordServerUpdated({
+          serverId: row.id,
+          url: nextUrl,
+          by: input.by,
+          provenance: row.provenance,
+          changedFields,
+        });
+
+        await refreshTools(row.id, input.by);
+        const updated = (await listServers()).find(
+          (server) => server.id === row.id,
+        );
+        if (!updated) throw new CatalogueEntryUnknownError(row.id);
+        return updated;
+      }
+
+      if (row.provenance !== "custom") {
+        throw new CustomServerRefusedError(
+          `${row.id} with provenance "${row.provenance}" cannot be updated in place.`,
+        );
+      }
+
+      if (input.instanceHost !== undefined) {
+        throw new CustomServerRefusedError(
+          "Custom servers use url rather than instanceHost.",
+        );
+      }
+
+      const nextTitle =
+        input.title !== undefined ? input.title.trim() : row.title;
+      if (!nextTitle) {
+        throw new CustomServerRefusedError("A server title is required.");
+      }
+      if (nextTitle !== row.title) {
+        changedFields.push("title");
+      }
+
+      const nextUrl = input.url !== undefined ? input.url.trim() : row.url;
+      if (input.url !== undefined) {
+        const refusal = customUrlRefusal(nextUrl);
+        if (refusal) throw new CustomServerRefusedError(refusal);
+      }
+      if (nextUrl !== row.url) {
+        changedFields.push("url");
+      }
+
+      let validatedTransport: McpTransportMode | undefined;
+      let validatedHeaders: Record<string, string> | undefined;
+      try {
+        if (input.transport !== undefined) {
+          validatedTransport = validateTransportMode(input.transport);
+          changedFields.push("transport");
+        }
+        if (input.customHeaders !== undefined) {
+          validatedHeaders = validateCustomHeaders(input.customHeaders);
+          changedFields.push("customHeaders");
+        }
+      } catch (error) {
+        if (error instanceof McpEnhancementValidationError) {
+          throw new CustomServerRefusedError(error.message);
+        }
+        throw error;
+      }
+
+      const prevOrigin = new URL(row.url).origin;
+      const nextOrigin = new URL(nextUrl).origin;
+      const originChanged = prevOrigin !== nextOrigin;
+      const hasExistingVaultCred = Boolean(row.credentialId);
+      const hasExistingEnhancementCreds =
+        (await enhancements?.hasCredentials(row.id)) ?? false;
+      const isReplacementCredential = Boolean(
+        nextCredentialId && nextCredentialId !== row.credentialId,
+      );
+
+      if (
+        originChanged &&
+        (hasExistingVaultCred || hasExistingEnhancementCreds) &&
+        !input.clearCredentials &&
+        !isReplacementCredential
+      ) {
+        throw new CustomServerRefusedError(
+          `${row.id} holds stored credentials or custom headers. Changing its URL origin requires clearing stored credentials (clearCredentials: true) or supplying a new credentialId.`,
+        );
+      }
+
+      if (nextCredentialId) {
+        await requireCredentialOfKind(
+          nextTitle,
+          row.id,
+          nextCredentialId,
+          "mcp",
+        );
+      }
+
+      const shouldClearVaultCred = Boolean(
+        (input.clearCredentials || originChanged) && !nextCredentialId,
+      );
+      const resolvedCredentialId = nextCredentialId
+        ? nextCredentialId
+        : shouldClearVaultCred
+          ? null
+          : row.credentialId;
+
+      if (resolvedCredentialId !== row.credentialId) {
+        changedFields.push("credentialId");
+      }
+
+      await database
+        .update(mcpServers)
+        .set({
+          title: nextTitle,
+          url: nextUrl,
+          vendor: new URL(nextUrl).hostname,
+          credentialId: resolvedCredentialId,
+          updatedAt: new Date(),
+        })
+        .where(eq(mcpServers.id, row.id));
+
+      if (enhancements) {
+        if (
+          (originChanged || input.clearCredentials) &&
+          hasExistingEnhancementCreds
+        ) {
+          await enhancements.clearCredentials(row.id, input.by);
+          if (!changedFields.includes("customHeaders")) {
+            changedFields.push("customHeaders");
+          }
+        }
+        if (validatedTransport !== undefined || validatedHeaders !== undefined) {
+          await enhancements.update(
+            row.id,
+            {
+              ...(validatedTransport !== undefined
+                ? { transport: validatedTransport }
+                : {}),
+              ...(validatedHeaders !== undefined
+                ? { customHeaders: validatedHeaders }
+                : {}),
+            },
+            input.by,
+          );
+        }
+      }
+
+      if (row.credentialId && resolvedCredentialId !== row.credentialId) {
+        await revokeSupersededCredential(
+          row.credentialId,
+          resolvedCredentialId
+            ? "mcp_server_credential_rotated"
+            : "mcp_server_credential_cleared",
+        );
+      }
+
+      await audit.recordServerUpdated({
+        serverId: row.id,
+        url: nextUrl,
+        by: input.by,
+        provenance: row.provenance,
+        changedFields,
+      });
+
+      await refreshTools(row.id, input.by);
+      const updated = (await listServers()).find(
+        (server) => server.id === row.id,
+      );
+      if (!updated) throw new CatalogueEntryUnknownError(row.id);
+      return updated;
+    },
+
     /** 登记来自用户已配对电脑发现的本地 MCP 元数据（provenance = "device"）。 */
     async registerDeviceMcpServer(input: {
       id: string;

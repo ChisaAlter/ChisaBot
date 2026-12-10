@@ -1,10 +1,11 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { createAuditStore, recordAuditEvent } from "../audit";
 import type { Database } from "../db/client";
 import {
   approvalPreferences,
   approvalRequests,
   approvalRules,
+  approvalSessionGrants,
   approvalTeamRules,
   approvalTeamSettings,
 } from "../db/schema/approvals";
@@ -21,6 +22,8 @@ import {
 } from "./types";
 
 const TEAM = "team";
+/** Thread-scoped session grants stay active for 12 hours within the same conversation thread. */
+export const SESSION_GRANT_TTL_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_PREFERENCES: ApprovalPreferences = {
   enabled: false,
   autoReview: false,
@@ -152,6 +155,22 @@ export function createApprovalStore(database: Database): ApprovalStore {
             effect: request.action.effect,
             scope: request.action.scope,
           });
+        if (decision === "allow_session") {
+          if (!request.action.threadId?.trim())
+            throw new ApprovalRefusedError(
+              "Session grants require an active conversation thread.",
+            );
+          await tx.insert(approvalSessionGrants).values({
+            id: crypto.randomUUID(),
+            ownerUserId: owner,
+            threadId: request.action.threadId,
+            botId: request.action.botId,
+            toolRef: request.action.toolRef,
+            effect: request.action.effect,
+            scope: request.action.scope,
+            expiresAt: new Date(Date.now() + SESSION_GRANT_TTL_MS),
+          });
+        }
         const [updated] = await tx
           .update(approvalRequests)
           .set({
@@ -173,6 +192,9 @@ export function createApprovalStore(database: Database): ApprovalStore {
             bot: request.action.botId,
             tool: request.action.toolRef,
             scope: request.action.scope,
+            ...(decision === "allow_session"
+              ? { threadId: request.action.threadId }
+              : {}),
           },
         });
         await tx
@@ -510,6 +532,20 @@ function createPolicyStore(database: Database): ApprovalPolicyStore {
         });
       }
       return withdrawn;
+    },
+    async sessionGrants(owner, threadId) {
+      return database
+        .select()
+        .from(approvalSessionGrants)
+        .where(
+          and(
+            eq(approvalSessionGrants.ownerUserId, owner),
+            eq(approvalSessionGrants.threadId, threadId),
+            isNull(approvalSessionGrants.revokedAt),
+            gt(approvalSessionGrants.expiresAt, new Date()),
+          ),
+        )
+        .orderBy(desc(approvalSessionGrants.createdAt));
     },
     async recordDecision(input) {
       await recordAuditEvent(audit, {

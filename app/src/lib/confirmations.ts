@@ -235,6 +235,32 @@ export function useThreadConfirmations(
   return query;
 }
 
+export type BulkConfirmationDecisionItem = {
+  id: string;
+  ok: boolean;
+  status?: ConfirmRequestView["status"];
+  error?: string;
+};
+
+export type BulkConfirmationDecisionResult = {
+  results: BulkConfirmationDecisionItem[];
+  succeeded: number;
+  failed: number;
+};
+
+export async function bulkDecideConfirmations(
+  ids: string[],
+  decision: "approve" | "deny",
+): Promise<BulkConfirmationDecisionResult> {
+  const response = await client("/api/confirmations/requests/bulk", {
+    method: "POST",
+    body: { ids, decision },
+    fallback:
+      decision === "approve" ? "批量确认失败，请重试" : "批量取消失败，请重试",
+  });
+  return response.json();
+}
+
 export function decideConfirmation(
   id: string,
   decision: "approve" | "deny",

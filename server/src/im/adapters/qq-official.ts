@@ -7,7 +7,13 @@ import {
   readJson,
   readJsonField,
 } from "../text";
-import type { AdapterContext, ImInbound, ImReply, TestResult } from "../types";
+import type {
+  AdapterContext,
+  ImDeliveryReceipt,
+  ImInbound,
+  ImReply,
+  TestResult,
+} from "../types";
 import { dataText, LoopAdapter } from "./base";
 
 /**
@@ -156,6 +162,8 @@ export class QqOfficialAdapter extends LoopAdapter {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private seq: number | null = null;
   private sessionId: string | null = null;
+  /** 按被动回复 msg_id 记录已发出的 msg_seq，确保延迟处理中提示与最终回复序号严格递增不冲突。 */
+  private replySeqByMsgId = new Map<string, { nextSeq: number; at: number }>();
 
   constructor(ctx: AdapterContext) {
     super(ctx);
@@ -298,30 +306,51 @@ export class QqOfficialAdapter extends LoopAdapter {
     return { path: `/dms/${reply.guildId}/messages`, v2: false };
   }
 
-  async send(reply: ImReply): Promise<undefined> {
+  private nextMsgSeq(msgId: string | undefined): number {
+    if (!msgId) return 1;
+    const now = Date.now();
+    const existing = this.replySeqByMsgId.get(msgId);
+    const seq = existing ? existing.nextSeq : 1;
+    this.replySeqByMsgId.set(msgId, { nextSeq: seq + 1, at: now });
+    if (this.replySeqByMsgId.size > 300) {
+      for (const [key, value] of this.replySeqByMsgId) {
+        if (now - value.at > 30 * 60_000 || this.replySeqByMsgId.size > 300) {
+          this.replySeqByMsgId.delete(key);
+        } else break;
+      }
+    }
+    return seq;
+  }
+
+  async send(reply: ImReply): Promise<ImDeliveryReceipt | undefined> {
     const { path, v2 } = this.pathFor(reply.inbound);
     const msgId = (reply.inbound.reply as { msgId?: string }).msgId;
-    let seq = 1;
+    const messageIds: string[] = [];
     for (const chunk of reply.chunks) {
+      const seq = v2 ? this.nextMsgSeq(msgId) : 0;
       const body = v2
         ? { content: chunk, msg_type: 0, msg_id: msgId, msg_seq: seq }
         : { content: chunk, msg_id: msgId };
       try {
-        await this.post(path, body);
+        const res = await this.post(path, body);
+        const sentId = asString(res.id);
+        if (sentId) messageIds.push(sentId);
       } catch (error) {
         // QQ 群 / 私聊不允许未报备的网址：把网址换掉再发一次。
         if (/https?:\/\//.test(chunk)) {
           const stripped = chunk.replace(/https?:\/\/\S+/g, "[链接已省略]");
           this.ctx.log("warn", `发送被拒（${errorText(error)}），去掉网址重发`);
-          await this.post(path, {
+          const res = await this.post(path, {
             ...body,
             content: stripped,
-            ...(v2 ? { msg_seq: ++seq } : {}),
+            ...(v2 ? { msg_seq: this.nextMsgSeq(msgId) } : {}),
           });
+          const sentId = asString(res.id);
+          if (sentId) messageIds.push(sentId);
         } else throw error;
       }
-      seq++;
     }
+    return messageIds.length > 0 ? { messageIds } : undefined;
   }
 }
 

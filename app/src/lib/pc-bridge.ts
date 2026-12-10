@@ -36,6 +36,14 @@ export type PcLocalState = {
   startHidden: boolean;
   /** 自动更新（docs/online-update.md §PC）。旧客户端没有这个字段，网页就不显示更新设置。 */
   autoUpdate?: boolean;
+  /** 是否启用全局随手问快捷键。 */
+  quickAskEnabled?: boolean;
+  /** 全局随手问快捷键（Electron accelerator，如 CommandOrControl+Shift+Space）。 */
+  quickAskShortcut?: string;
+  /** 面向当前平台的快捷键展示文本（如 Ctrl+Shift+Space / Cmd+Shift+Space）。 */
+  quickAskShortcutLabel?: string;
+  /** 主进程全局快捷键注册状态与冲突诊断。 */
+  quickAskShortcutStatus?: PcQuickAskShortcutStatus;
   update?: PcUpdateState;
   /** 桌面端内置本地前端状态（0.1.154 起，DESIGN.md §137）。 */
   webUi?: {
@@ -186,6 +194,23 @@ export type PcSecurityAudit = {
   files: PcSecurityAuditFile[];
 };
 
+export type PcQuickAskShortcutStatus = {
+  enabled: boolean;
+  shortcut: string;
+  shortcutLabel: string;
+  registeredShortcut: string;
+  status: "registered" | "disabled" | "conflict" | "invalid" | "unavailable";
+  conflict: boolean;
+  error: string;
+  attemptedShortcut?: string;
+};
+
+export type PcQuickAskPrompt = {
+  text: string;
+  mode: "prefill" | "quote" | "brief";
+  sourceLabel?: string;
+};
+
 export type PcLocalPatch = Partial<
   Pick<
     PcLocalState,
@@ -194,6 +219,8 @@ export type PcLocalPatch = Partial<
     | "autoStart"
     | "startHidden"
     | "autoUpdate"
+    | "quickAskEnabled"
+    | "quickAskShortcut"
   >
 >;
 
@@ -228,6 +255,8 @@ export type PcBridge = {
   focusWindow?(): Promise<boolean>;
   /** 拉取窗口就绪前缓冲的 chisabot:// 深链（消费即清空）。 */
   consumeDeepLink?(): Promise<PcDeepLink | null>;
+  /** 拉取窗口就绪前缓冲的原生随手问提交内容（消费即清空）。 */
+  consumeQuickAskPrompt?(): Promise<PcQuickAskPrompt | null>;
   /** 导出 PC 主进程环形诊断日志（已自动脱敏）。 */
   diagnosticsExport?(): Promise<Record<string, unknown>>;
   /** 列出本机发现的 Chrome / Edge 浏览器配置列表。 */
@@ -264,6 +293,8 @@ export type PcBridge = {
   ): () => void;
   /** 监听主进程转发的 chisabot:// 深链导航事件。 */
   onDeepLink?(callback: (link: PcDeepLink) => void): () => void;
+  /** 监听原生随手问悬浮条投递到主聊天窗口的提问载荷。 */
+  onQuickAskPrompt?(callback: (payload: PcQuickAskPrompt) => void): () => void;
   onChange(callback: () => void): () => void;
   onUpdateProgress?(
     callback: (update: Partial<PcUpdateState>) => void,

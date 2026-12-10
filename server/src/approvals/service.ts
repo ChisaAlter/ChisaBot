@@ -25,6 +25,8 @@ import {
   type ApprovalRuleInput,
   type ApprovalStore,
   type ApprovalTeamSettings,
+  type BulkApprovalDecisionItem,
+  type BulkApprovalDecisionResult,
   approvalAction,
   approvalPreview,
   currentApprovalContext,
@@ -46,6 +48,9 @@ export const WITHDRAWN_APPROVALS_OFF =
   "Not done: this request was withdrawn because the person switched off asking before changes. Try the action again if it is still needed.";
 export const WITHDRAWN_RULE_ALLOWS =
   "Not done: this request was withdrawn because a rule the person saved now allows it without asking. Try the action again if it is still needed.";
+export const WITHDRAWN_SESSION_ALLOWS =
+  "Not done: this request was withdrawn because the person allowed this action for the current conversation session. Try the action again if it is still needed.";
+export const MAX_BULK_DECISION_ITEMS = 50;
 
 /** Snapshot ids and element refs change on every page read; the action they point at does not. */
 const VOLATILE = new Set(["snapshotId", "ref", "toolCallId", "signal"]);
@@ -153,24 +158,54 @@ export function createApprovalService(
         ruleMatches(rule, action),
     );
   }
-  /** Safety, rules, auto-review and the person's default, settled once per action and audited. */
+  /**
+   * A thread-scoped `allow_session` grant closes matching pending requests in the same thread
+   * that were only waiting on the person's default or personal rules. Safety hand-offs, team
+   * rules, auto-review stops, and other threads are left alone.
+   */
+  async function withdrawSessionAllowed(
+    ownerUserId: string,
+    granted: ApprovalAction,
+  ) {
+    if (!store.policy || !granted.threadId) return;
+    await store.policy.withdrawPending(
+      ownerUserId,
+      WITHDRAWN_SESSION_ALLOWS,
+      (action) =>
+        action.threadId === granted.threadId &&
+        (!action.policy ||
+          action.policy.source === "default" ||
+          action.policy.source === "personal_rule") &&
+        action.botId === granted.botId &&
+        action.toolRef === granted.toolRef &&
+        action.effect === granted.effect &&
+        action.scope === granted.scope,
+    );
+  }
+  /** Safety, rules, auto-review, session grants and the person's default, settled once per action and audited. */
   async function evaluate(
     candidate: ApprovalCandidate,
   ): Promise<ApprovalPolicyOutcome | undefined> {
     const policy = store.policy;
     if (!policy) return undefined;
-    const [preferences, team, teamRules, personal] = await Promise.all([
-      policy.preferences(candidate.actorId),
-      policy.teamSettings(),
-      policy.teamRules(),
-      store.rules(candidate.actorId),
-    ]);
     const continuation = candidate.continuation ?? currentApprovalContext();
+    const [preferences, team, teamRules, personal, sessionGrants] =
+      await Promise.all([
+        policy.preferences(candidate.actorId),
+        policy.teamSettings(),
+        policy.teamRules(),
+        store.rules(candidate.actorId),
+        continuation?.threadId && policy.sessionGrants
+          ? policy.sessionGrants(candidate.actorId, continuation.threadId)
+          : Promise.resolve([]),
+      ]);
     const outcome = await decideAction({
       candidate,
       messages: continuation?.messages,
       team: teamRules,
       personal,
+      sessionGrants,
+      ...(continuation?.threadId ? { threadId: continuation.threadId } : {}),
       customRulesEnabled: team.customRulesEnabled,
       autoReview: preferences.autoReview || team.enforceAutoReview,
       askBeforeChanges: preferences.enabled,
@@ -382,11 +417,71 @@ export function createApprovalService(
       );
     },
     async decide(ownerUserId: string, id: string, decision: ApprovalDecision) {
-      if (!["allow_once", "allow_always", "deny", "handled"].includes(decision))
+      if (
+        ![
+          "allow_once",
+          "allow_session",
+          "allow_always",
+          "deny",
+          "handled",
+        ].includes(decision)
+      )
         throw new ApprovalRefusedError(
-          "Choose allow once, allow always, deny, or done.",
+          "Choose allow once, allow for this session, allow always, deny, or done.",
         );
-      return store.decide(ownerUserId, id, decision);
+      const record = await store.decide(ownerUserId, id, decision);
+      if (decision === "allow_session")
+        await withdrawSessionAllowed(ownerUserId, record.action);
+      return record;
+    },
+    async bulkDecide(
+      ownerUserId: string,
+      ids: readonly string[],
+      decision: Exclude<ApprovalDecision, "handled">,
+    ): Promise<BulkApprovalDecisionResult> {
+      if (
+        !["allow_once", "allow_session", "allow_always", "deny"].includes(
+          decision,
+        )
+      )
+        throw new ApprovalRefusedError(
+          "Choose allow once, allow for this session, allow always, or deny.",
+        );
+      const uniqueIds = [...new Set(ids)];
+      if (uniqueIds.length === 0)
+        throw new ApprovalRefusedError("Select at least one approval request.");
+      if (uniqueIds.length > MAX_BULK_DECISION_ITEMS)
+        throw new ApprovalRefusedError(
+          `At most ${MAX_BULK_DECISION_ITEMS} approvals can be decided per batch.`,
+        );
+      const results: BulkApprovalDecisionItem[] = [];
+      const grantedActions: ApprovalAction[] = [];
+      let succeeded = 0;
+      let failed = 0;
+      for (const id of uniqueIds) {
+        try {
+          const record = await store.decide(ownerUserId, id, decision);
+          if (decision === "allow_session") grantedActions.push(record.action);
+          results.push({ id, ok: true, status: record.status });
+          succeeded += 1;
+        } catch (error) {
+          results.push({
+            id,
+            ok: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : "Could not decide this approval.",
+          });
+          failed += 1;
+        }
+      }
+      if (decision === "allow_session" && grantedActions.length > 0) {
+        for (const action of grantedActions) {
+          await withdrawSessionAllowed(ownerUserId, action);
+        }
+      }
+      return { results, succeeded, failed };
     },
     revoke: (ownerUserId: string, id: string) => store.revoke(ownerUserId, id),
     async answerQuestion(

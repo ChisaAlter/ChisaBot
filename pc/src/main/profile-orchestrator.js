@@ -1289,6 +1289,28 @@ function createProfileOrchestrator(ctx) {
       allowedEgressDomains: Array.isArray(local.allowedEgressDomains)
         ? local.allowedEgressDomains
         : [],
+      quickAskEnabled: local.quickAskEnabled !== false,
+      quickAskShortcut:
+        desktopPrefs.normalizeQuickAskShortcut(local.quickAskShortcut) ||
+        desktopPrefs.DEFAULT_QUICK_ASK_SHORTCUT,
+      quickAskShortcutLabel: desktopPrefs.formatQuickAskShortcutLabel(
+        desktopPrefs.normalizeQuickAskShortcut(local.quickAskShortcut) ||
+          desktopPrefs.DEFAULT_QUICK_ASK_SHORTCUT,
+      ),
+      quickAskShortcutStatus: ctx.quickAskShortcut?.getStatus?.() || {
+        enabled: local.quickAskEnabled !== false,
+        shortcut:
+          desktopPrefs.normalizeQuickAskShortcut(local.quickAskShortcut) ||
+          desktopPrefs.DEFAULT_QUICK_ASK_SHORTCUT,
+        shortcutLabel: desktopPrefs.formatQuickAskShortcutLabel(
+          desktopPrefs.normalizeQuickAskShortcut(local.quickAskShortcut) ||
+            desktopPrefs.DEFAULT_QUICK_ASK_SHORTCUT,
+        ),
+        registeredShortcut: "",
+        status: local.quickAskEnabled === false ? "disabled" : "unavailable",
+        conflict: false,
+        error: "",
+      },
       update: ctx.updater
         ? ctx.updater.state
         : { supported: false, status: "idle" },
@@ -1353,7 +1375,32 @@ function createProfileOrchestrator(ctx) {
       });
       ctx.updater?.schedule();
     }
-    const desktopPatch = desktopPrefs.sanitizeDesktopPrefsPatch(patch);
+    const hasQuickAskUpdate =
+      typeof patch.quickAskEnabled === "boolean" ||
+      typeof patch.quickAskShortcut === "string";
+    if (hasQuickAskUpdate && ctx.quickAskShortcut?.applyUpdate) {
+      const result = ctx.quickAskShortcut.applyUpdate({
+        ...(typeof patch.quickAskEnabled === "boolean"
+          ? { enabled: patch.quickAskEnabled }
+          : {}),
+        ...(typeof patch.quickAskShortcut === "string"
+          ? { shortcut: patch.quickAskShortcut }
+          : {}),
+      });
+      if (result?.ok) {
+        ctx.config.appendAudit({
+          at: new Date().toISOString(),
+          actor: "本机",
+          operation: "config_changed",
+          outcome: "succeeded",
+          summary: `全局随手问快捷键已更新：${result.state.enabled ? result.state.shortcutLabel : "已关闭"}`,
+        });
+      }
+    }
+    const nonQuickAskPatch = { ...patch };
+    delete nonQuickAskPatch.quickAskEnabled;
+    delete nonQuickAskPatch.quickAskShortcut;
+    const desktopPatch = desktopPrefs.sanitizeDesktopPrefsPatch(nonQuickAskPatch);
     if (Object.keys(desktopPatch).length > 0) {
       ctx.config.set(desktopPatch);
       if (typeof desktopPatch.spellcheck === "boolean") {

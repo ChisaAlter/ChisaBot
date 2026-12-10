@@ -704,6 +704,206 @@ export function createPluginRoutes(
   });
 
   /**
+   * Update an existing curated or custom MCP server in place without deleting bot grants.
+   * Enforces origin-change credential safety and revokes superseded credentials.
+   */
+  routes.patch("/servers/:id", requireUser, async (context) => {
+    const forbidden = requireAdmin(context);
+    if (forbidden) return forbidden;
+
+    const serverId = context.req.param("id");
+    if (!(await store.serverExists(serverId))) {
+      return context.json({ error: "Unknown MCP server." }, 404);
+    }
+
+    const body = (await context.req.json().catch(() => null)) as {
+      title?: unknown;
+      url?: unknown;
+      instanceHost?: unknown;
+      credentialId?: unknown;
+      clearCredentials?: unknown;
+      transport?: unknown;
+      customHeaders?: unknown;
+    } | null;
+
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return context.json({ error: "A JSON update body is required." }, 400);
+    }
+
+    const hasAnyField =
+      body.title !== undefined ||
+      body.url !== undefined ||
+      body.instanceHost !== undefined ||
+      body.credentialId !== undefined ||
+      body.clearCredentials !== undefined ||
+      body.transport !== undefined ||
+      body.customHeaders !== undefined;
+    if (!hasAnyField) {
+      return context.json(
+        { error: "At least one field to update is required." },
+        400,
+      );
+    }
+
+    if (
+      body.title !== undefined &&
+      (typeof body.title !== "string" || !body.title.trim())
+    ) {
+      return context.json(
+        { error: "A title must be a non-empty string." },
+        400,
+      );
+    }
+    if (
+      body.url !== undefined &&
+      (typeof body.url !== "string" || !body.url.trim())
+    ) {
+      return context.json({ error: "A URL must be a non-empty string." }, 400);
+    }
+    if (
+      body.instanceHost !== undefined &&
+      (typeof body.instanceHost !== "string" || !body.instanceHost.trim())
+    ) {
+      return context.json(
+        { error: "An instance host must be a non-empty string." },
+        400,
+      );
+    }
+    if (
+      body.credentialId !== undefined &&
+      (typeof body.credentialId !== "string" || !body.credentialId.trim())
+    ) {
+      return context.json(
+        { error: "A credential id must be a non-empty string." },
+        400,
+      );
+    }
+    if (
+      body.clearCredentials !== undefined &&
+      typeof body.clearCredentials !== "boolean"
+    ) {
+      return context.json(
+        { error: "clearCredentials must be a boolean." },
+        400,
+      );
+    }
+
+    let transport: McpTransportMode | undefined;
+    let customHeaders: Record<string, string> | undefined;
+    try {
+      if (body.transport !== undefined) {
+        transport = validateTransportMode(body.transport);
+      }
+      if (body.customHeaders !== undefined) {
+        customHeaders = validateCustomHeaders(body.customHeaders);
+      }
+    } catch (error) {
+      if (error instanceof McpEnhancementValidationError) {
+        return context.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
+
+    try {
+      const server = await store.updateServer({
+        serverId,
+        ...(typeof body.title === "string" ? { title: body.title.trim() } : {}),
+        ...(typeof body.url === "string" ? { url: body.url.trim() } : {}),
+        ...(typeof body.instanceHost === "string"
+          ? { instanceHost: body.instanceHost.trim() }
+          : {}),
+        ...(typeof body.credentialId === "string"
+          ? { credentialId: body.credentialId.trim() }
+          : {}),
+        ...(typeof body.clearCredentials === "boolean"
+          ? { clearCredentials: body.clearCredentials }
+          : {}),
+        ...(transport !== undefined ? { transport } : {}),
+        ...(customHeaders !== undefined ? { customHeaders } : {}),
+        by: actorEmail(context),
+      });
+      return context.json({ server });
+    } catch (error) {
+      if (
+        error instanceof CustomServerRefusedError ||
+        error instanceof CatalogueEntryUnknownError
+      ) {
+        return context.json({ error: error.message }, 400);
+      }
+      if (isDeploymentFault(error)) {
+        return context.json({ error: deploymentFaultSentence(error) }, 409);
+      }
+      throw error;
+    }
+  });
+
+  /**
+   * Register paired-PC local stdio MCP server metadata (`provenance: "device"`).
+   * Never executes commands on the server host; calls route through `device_mcp_call`.
+   */
+  routes.post("/servers/device", requireUser, async (context) => {
+    const forbidden = requireAdmin(context);
+    if (forbidden) return forbidden;
+
+    const body = (await context.req.json().catch(() => null)) as {
+      id?: unknown;
+      title?: unknown;
+      deviceId?: unknown;
+      source?: unknown;
+      url?: unknown;
+    } | null;
+
+    if (
+      typeof body?.id !== "string" ||
+      !body.id.trim() ||
+      typeof body?.title !== "string" ||
+      !body.title.trim() ||
+      typeof body?.deviceId !== "string" ||
+      !body.deviceId.trim() ||
+      typeof body?.source !== "string" ||
+      !body.source.trim()
+    ) {
+      return context.json(
+        { error: "id, title, deviceId, and source are required." },
+        400,
+      );
+    }
+
+    if (
+      body.url !== undefined &&
+      (typeof body.url !== "string" || !body.url.trim())
+    ) {
+      return context.json(
+        { error: "url must be a non-empty string when provided." },
+        400,
+      );
+    }
+
+    try {
+      const server = await store.registerDeviceMcpServer({
+        id: body.id.trim(),
+        title: body.title.trim(),
+        deviceId: body.deviceId.trim(),
+        source: body.source.trim(),
+        ...(typeof body.url === "string" ? { url: body.url.trim() } : {}),
+        by: actorEmail(context),
+      });
+      return context.json({ server });
+    } catch (error) {
+      if (
+        error instanceof CustomServerRefusedError ||
+        error instanceof CatalogueEntryUnknownError
+      ) {
+        return context.json({ error: error.message }, 400);
+      }
+      if (isDeploymentFault(error)) {
+        return context.json({ error: deploymentFaultSentence(error) }, 409);
+      }
+      throw error;
+    }
+  });
+
+  /**
    * Register this deployment's OAuth client for a server reached as the person asking.
    *
    * Its own endpoint rather than a field on `POST /servers`, because it is a separate act with a

@@ -152,7 +152,17 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App() {
         val screen = vm.screen
-        val keepNshAlive = shouldKeepNshLayerAlive(BuildConfig.NSH_ENABLED, vm.stack)
+        val useWebFallbackForBots = shouldUseWebFallbackForBots(
+            nshEnabled = BuildConfig.NSH_ENABLED,
+            healthState = vm.nshHealthState,
+            webFallbackActive = vm.nshWebFallbackActive,
+        )
+        val keepNshAlive = shouldKeepNshLayerAlive(
+            nshEnabled = BuildConfig.NSH_ENABLED,
+            stack = vm.stack,
+            healthState = vm.nshHealthState,
+            webFallbackActive = vm.nshWebFallbackActive,
+        )
         BackHandler(enabled = vm.stack.size > 1) { vm.back() }
         Box(Modifier.fillMaxSize()) {
             if (keepNshAlive) {
@@ -171,7 +181,7 @@ class MainActivity : ComponentActivity() {
             ) { s ->
                 when (s) {
                     Screen.Login -> LoginScreen(vm, this@MainActivity)
-                    Screen.Bots -> if (BuildConfig.NSH_ENABLED) Box(Modifier.fillMaxSize()) else WebScreen(vm, "/", "ChisaBot")
+                    Screen.Bots -> if (useWebFallbackForBots) WebScreen(vm, "/", "ChisaBot") else Box(Modifier.fillMaxSize())
                     Screen.Settings -> WebScreen(vm, "/settings", "设置")
                     is Screen.Web -> WebScreen(vm, s.path, s.title)
                 }

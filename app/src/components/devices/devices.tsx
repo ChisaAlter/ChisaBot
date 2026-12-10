@@ -27,7 +27,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useInterval } from "@/hooks";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
@@ -91,6 +91,11 @@ import {
   type PcUpdateState,
   pcBridge,
 } from "@/lib/pc-bridge";
+import {
+  DEFAULT_QUICK_ASK_SHORTCUT,
+  formatQuickAskAccelerator,
+  keyboardEventToAccelerator,
+} from "@/lib/quick-ask-shortcut";
 import { cn } from "@/lib/utils";
 import {
   BROWSER_PERMISSION_INFO,
@@ -1591,6 +1596,8 @@ export function ThisPcPanel({
 }) {
   const bridge = pcBridge();
   const [busy, setBusy] = useState<string | null>(null);
+  const [recordingShortcut, setRecordingShortcut] = useState(false);
+  const [shortcutFeedback, setShortcutFeedback] = useState<string | null>(null);
   const logout = useAsyncAction(async () => {
     await bridge?.logout();
   });
@@ -1598,13 +1605,92 @@ export function ThisPcPanel({
     if (!bridge) return;
     setBusy(key);
     try {
-      onLocal(await bridge.setLocal({ [key]: value }));
+      const next = await bridge.setLocal({ [key]: value });
+      onLocal(next);
+      if (key === "quickAskEnabled") {
+        setShortcutFeedback(next.quickAskShortcutStatus?.error || null);
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "修改失败");
     } finally {
       setBusy(null);
     }
   };
+  const applyShortcut = useCallback(
+    async (accelerator: string) => {
+      if (!bridge) return;
+      setBusy("quickAskShortcut");
+      setShortcutFeedback(null);
+      try {
+        const next = await bridge.setLocal({
+          quickAskEnabled: true,
+          quickAskShortcut: accelerator,
+        });
+        onLocal(next);
+        const status = next.quickAskShortcutStatus;
+        if (status?.conflict || status?.status === "invalid") {
+          setShortcutFeedback(
+            status.error || "该快捷键已被系统或其他应用占用，已保留原快捷键。",
+          );
+        } else {
+          setShortcutFeedback(null);
+          toast.success(
+            `已更新全局随手问快捷键为 ${next.quickAskShortcutLabel || formatQuickAskAccelerator(accelerator, next.platform)}`,
+          );
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "修改快捷键失败";
+        setShortcutFeedback(msg);
+        toast.error(msg);
+      } finally {
+        setBusy(null);
+        setRecordingShortcut(false);
+      }
+    },
+    [bridge, onLocal],
+  );
+
+  useEffect(() => {
+    if (!recordingShortcut) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (
+        event.key === "Escape" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        setRecordingShortcut(false);
+        return;
+      }
+      const parsed = keyboardEventToAccelerator(event, local.platform);
+      if (!parsed) return;
+      if (!parsed.ok) {
+        setShortcutFeedback(parsed.error);
+        return;
+      }
+      void applyShortcut(parsed.accelerator);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [applyShortcut, local.platform, recordingShortcut]);
+
+  const quickAskEnabled = local.quickAskEnabled !== false;
+  const quickAskShortcut =
+    local.quickAskShortcut || DEFAULT_QUICK_ASK_SHORTCUT;
+  const quickAskLabel =
+    local.quickAskShortcutLabel ||
+    formatQuickAskAccelerator(quickAskShortcut, local.platform);
+  const shortcutStatus = local.quickAskShortcutStatus;
+  const shortcutError =
+    shortcutFeedback ||
+    (shortcutStatus?.conflict || shortcutStatus?.status === "invalid"
+      ? shortcutStatus.error
+      : "");
+  const isDefaultShortcut = quickAskShortcut === DEFAULT_QUICK_ASK_SHORTCUT;
   const online = local.agentState === "online";
   return (
     <>
@@ -1687,6 +1773,89 @@ export function ThisPcPanel({
             onCheckedChange={(value) => void set("startHidden", value)}
             switchLabel="启动时隐藏到托盘"
             title="启动时隐藏到托盘"
+          />
+          <Separator />
+          <SettingsRow
+            badge={
+              shortcutStatus?.conflict ? (
+                <StatusPill tone="warn">{"快捷键冲突"}</StatusPill>
+              ) : null
+            }
+            checked={quickAskEnabled}
+            description="在任意应用前通过全局快捷键唤起轻量化悬浮随手问条，不打断当前窗口。"
+            disabled={busy === "quickAskEnabled"}
+            kind="toggle"
+            onCheckedChange={(value) => {
+              setRecordingShortcut(false);
+              void set("quickAskEnabled", value);
+            }}
+            switchLabel="启用全局随手问快捷键"
+            title={
+              <span className="device-cap-t">
+                <IconKeyboard className="size-4" />
+                {"全局随手问快捷键"}
+              </span>
+            }
+          />
+          <Separator />
+          <SettingsRow
+            actions={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <kbd
+                  className="inline-flex min-w-16 items-center justify-center rounded-md border border-border/80 bg-muted/60 px-2.5 py-1 font-mono text-xs text-foreground"
+                  data-testid="quick-ask-shortcut-badge"
+                >
+                  {recordingShortcut ? "请按下组合键…" : quickAskLabel}
+                </kbd>
+                <Button
+                  data-testid="quick-ask-shortcut-record-btn"
+                  disabled={busy === "quickAskShortcut"}
+                  onClick={() => {
+                    setShortcutFeedback(null);
+                    setRecordingShortcut((prev) => !prev);
+                  }}
+                  size="sm"
+                  type="button"
+                  variant={recordingShortcut ? "default" : "outline"}
+                >
+                  {recordingShortcut ? "取消录制 (Esc)" : "录制快捷键"}
+                </Button>
+                {!isDefaultShortcut ? (
+                  <Button
+                    data-testid="quick-ask-shortcut-reset-btn"
+                    disabled={busy === "quickAskShortcut"}
+                    onClick={() => {
+                      setRecordingShortcut(false);
+                      void applyShortcut(DEFAULT_QUICK_ASK_SHORTCUT);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {"恢复默认"}
+                  </Button>
+                ) : null}
+              </div>
+            }
+            description={
+              shortcutError ? (
+                <span
+                  className="text-[var(--danger)]"
+                  data-testid="quick-ask-shortcut-conflict"
+                  role="alert"
+                >
+                  {shortcutError}
+                </span>
+              ) : recordingShortcut ? (
+                "请同时按下修饰键（Ctrl / Cmd / Alt / Shift）与主键完成录制，按 Esc 取消。"
+              ) : quickAskEnabled ? (
+                `当前使用 ${quickAskLabel} 唤起悬浮随手问条；更改后立即生效，无需重启。`
+              ) : (
+                `全局快捷键当前已关闭；重新开启后将使用 ${quickAskLabel}。`
+              )
+            }
+            kind="control"
+            title="随手问唤起组合键"
           />
           {local.update ? (
             <>

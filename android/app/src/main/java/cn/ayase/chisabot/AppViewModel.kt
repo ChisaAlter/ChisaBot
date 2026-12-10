@@ -43,6 +43,12 @@ data class NshChatTarget(
     val threadId: String? = null,
 )
 
+enum class NshHealthState {
+    Healthy,
+    StartupFailed,
+    RuntimeFailed,
+}
+
 /**
  * 整个应用的状态。登录信息沿用 SharedPreferences「chisabot」和 CookieManager，
  * 由 NSH 原生聊天宿主与 WebScreen 兜底页共享同一份会话与主题状态。
@@ -59,9 +65,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     var nshReturnChat: NshChatTarget? = null
 
-    /** 登录会话代数：同源换号/重新扫码绑定时递增，确保保活层销毁旧 NshView 并重建干净实例。 */
+    /** 登录会话代数：同源换号/重新扫码绑定/重试原生聊天时递增，确保保活层销毁旧 NshView 并重建干净实例。 */
     var nshSessionEpoch by mutableStateOf(0L)
         private set
+
+    /** NSH 原生聊天层的运行时健康状态：启动失败将自动回退 WebScreen，运行期异常则展示恢复覆盖层。 */
+    var nshHealthState by mutableStateOf(NshHealthState.Healthy)
+        private set
+
+    /** 当前会话内启用 WebView 聊天回退的标记；重进应用、切服、登出或会话过期时重置。 */
+    var nshWebFallbackActive by mutableStateOf(false)
+        private set
+
+    fun reportNshStartupFailure() {
+        nshHealthState = NshHealthState.StartupFailed
+        nshWebFallbackActive = true
+        clearNshState()
+    }
+
+    fun reportNshRuntimeError() {
+        if (nshHealthState != NshHealthState.StartupFailed) {
+            nshHealthState = NshHealthState.RuntimeFailed
+        }
+    }
+
+    fun retryNshNativeChat() {
+        nshHealthState = NshHealthState.Healthy
+        nshWebFallbackActive = false
+        nshSessionEpoch++
+    }
+
+    fun useNshWebFallbackForSession() {
+        nshWebFallbackActive = true
+        clearNshState()
+    }
+
+    private fun resetNshRecoveryState() {
+        nshHealthState = NshHealthState.Healthy
+        nshWebFallbackActive = false
+    }
 
     fun consumeNshReturnChat(): NshChatTarget? {
         val next = nshReturnChat
@@ -232,6 +274,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun enterApp() {
         clearNshState()
+        resetNshRecoveryState()
         nshSessionEpoch++
         notice = ""
         val targetPath = consumePendingWebRoute() ?: webStartPath()
@@ -376,6 +419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lastRenewSucceededAt = 0L
         }
         clearNshState()
+        resetNshRecoveryState()
         nshSessionEpoch++
         stack.clear(); stack += Screen.Login
         viewModelScope.launch(Dispatchers.IO) {
@@ -404,6 +448,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (deviceToken == null) prefs.edit().putBoolean("loggedIn", false).apply()
         }
         clearNshState()
+        resetNshRecoveryState()
         nshSessionEpoch++
         notice = if (notice.isNotBlank()) notice else "登录已过期，请重新登录或扫码绑定。"
         stack.clear(); stack += Screen.Login
@@ -428,5 +473,5 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setTheme(mode: String) { themeMode = mode; prefs.edit().putString("theme", mode).apply() }
 
     /** 切换服务器：回登录页（不退出当前账号，登录页里可以换地址）。 */
-    fun switchServer() { clearNshState(); nshSessionEpoch++; stack.clear(); stack += Screen.Login }
+    fun switchServer() { clearNshState(); resetNshRecoveryState(); nshSessionEpoch++; stack.clear(); stack += Screen.Login }
 }
