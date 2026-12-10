@@ -21,11 +21,6 @@ import { lazyPart } from "@/components/ui/lazy-part";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
 import {
-  clearDynamicPageTitle,
-  formatPageTitle,
-  setDynamicPageTitle,
-} from "@/lib/page-title";
-import {
   isChannelDeleted,
   useIsChannelOrBotDeleted,
 } from "@/lib/agents/deleted-guard";
@@ -47,6 +42,11 @@ import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import { useComputerAutoWatch } from "@/lib/computers/auto-watch";
 import { useMarkBotHidden } from "@/lib/kept-visible";
 import { restampOverlayMarker } from "@/lib/overlay-back";
+import {
+  clearDynamicPageTitle,
+  formatPageTitle,
+  setDynamicPageTitle,
+} from "@/lib/page-title";
 
 /*
  * 机器人资料窗格（?settings=true）、多机器人群聊、分支侧栏（?side=true）不进入单聊首屏闭包，
@@ -328,7 +328,7 @@ export const ChannelPage = memo(function ChannelPage({
             open={historyOpen}
           />
         ) : null}
-        {!isGroupChannel && channel.data ? (
+        {channel.data ? (
           <LazyExportShareDialog
             channelId={channelId}
             channelTitle={channel.data.name}

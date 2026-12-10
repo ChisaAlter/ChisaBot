@@ -15,10 +15,11 @@ import { clipTitle } from "../bot-threads";
  *
  * 支持来源：
  * - ChatGPT（`conversations.json` 树形 `mapping` + `current_node` 回溯主分支）
+ * - Claude（`conversations.json` / `.zip` `chat_messages` 数组导出）
  * - Open WebUI（`chat.history.messages` 树形或 `chat.messages` 线性导出）
  * - LobeChat（`data.sessions / data.topics / data.messages` 备份）
  * - Cherry Studio（`indexedDB.topics` + `indexedDB.message_blocks` 或 `topics` 备份）
- * - 通用 role/content JSON 数组（单段或数组包装）
+ * - 通用 role/content（或 role/text）JSON 数组（单段或数组包装，含 ChisaBot 自身 JSON 导出）
  *
  * 仅保留纯文本消息与原始时间戳（`metadata.createdAt`），忽略二进制附件与工具调用轨迹。
  */
@@ -807,15 +808,86 @@ function parseCherryStudio(payload: {
   return collector.finish();
 }
 
-// ── 5. Generic Role-and-Content JSON ─────────────────────────────────────
+// ── 5. Claude Export (conversations.json / .zip) ─────────────────────────
+
+function isClaudeConversation(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && Array.isArray(value.chat_messages);
+}
+
+function isClaudeExport(data: unknown): Record<string, unknown>[] | null {
+  if (Array.isArray(data)) {
+    const convs = data.filter(isClaudeConversation);
+    return convs.length > 0 ? convs : null;
+  }
+  if (isClaudeConversation(data)) {
+    return [data];
+  }
+  if (isRecord(data) && Array.isArray(data.conversations)) {
+    const convs = data.conversations.filter(isClaudeConversation);
+    return convs.length > 0 ? convs : null;
+  }
+  return null;
+}
+
+function parseClaude(
+  conversations: Record<string, unknown>[],
+): ParsedHistoryDocument {
+  const collector = createConversationCollector("claude");
+
+  for (const conv of conversations) {
+    if (!Array.isArray(conv.chat_messages)) continue;
+    const messages: RawMessage[] = [];
+    for (const rawMsg of conv.chat_messages) {
+      if (
+        messages.length >= CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation
+      ) {
+        break;
+      }
+      if (!isRecord(rawMsg)) continue;
+      const role = normalizeRole(rawMsg.sender ?? rawMsg.role);
+      if (!role) continue;
+      const textFromText =
+        typeof rawMsg.text === "string" ? clipMessageText(rawMsg.text) : "";
+      const content = textFromText || extractPlainText(rawMsg.content);
+      if (!content) continue;
+      messages.push({
+        role,
+        content,
+        createdAt:
+          normalizeTimestamp(rawMsg.created_at) ??
+          normalizeTimestamp(rawMsg.createdAt) ??
+          normalizeTimestamp(rawMsg.updated_at) ??
+          normalizeTimestamp(rawMsg.updatedAt),
+      });
+    }
+
+    collector.push({
+      sourceId: stringOrNull(conv.uuid) ?? stringOrNull(conv.id),
+      title: stringOrNull(conv.name) ?? stringOrNull(conv.title),
+      createdAt:
+        normalizeTimestamp(conv.created_at) ??
+        normalizeTimestamp(conv.createdAt),
+      updatedAt:
+        normalizeTimestamp(conv.updated_at) ??
+        normalizeTimestamp(conv.updatedAt),
+      messages,
+    });
+  }
+
+  return collector.finish();
+}
+
+// ── 6. Generic Role-and-Content JSON ─────────────────────────────────────
+
+function hasGenericBody(value: unknown): boolean {
+  return typeof value === "string" || Array.isArray(value) || isRecord(value);
+}
 
 function isGenericMessage(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
   return (
     normalizeRole(value.role) !== null &&
-    (typeof value.content === "string" ||
-      Array.isArray(value.content) ||
-      isRecord(value.content))
+    (hasGenericBody(value.content) || hasGenericBody(value.text))
   );
 }
 
@@ -828,7 +900,8 @@ function parseGenericMessagesArray(items: unknown[]): RawMessage[] {
     if (!isRecord(item)) continue;
     const role = normalizeRole(item.role);
     if (!role) continue;
-    const content = extractPlainText(item.content);
+    const content =
+      extractPlainText(item.content) || extractPlainText(item.text);
     if (!content) continue;
     out.push({
       role,
@@ -874,14 +947,15 @@ function parseGeneric(data: unknown): ParsedHistoryDocument | null {
       if (messages.length === 0) continue;
       pushedAny = true;
       collector.push({
-        sourceId: stringOrNull(item.id),
+        sourceId: stringOrNull(item.id) ?? stringOrNull(item.channelId),
         title: stringOrNull(item.title) ?? stringOrNull(item.name),
         createdAt:
           normalizeTimestamp(item.createdAt) ??
           normalizeTimestamp(item.created_at),
         updatedAt:
           normalizeTimestamp(item.updatedAt) ??
-          normalizeTimestamp(item.updated_at),
+          normalizeTimestamp(item.updated_at) ??
+          normalizeTimestamp(item.exportedAt),
         messages,
       });
     }
@@ -890,20 +964,21 @@ function parseGeneric(data: unknown): ParsedHistoryDocument | null {
     }
   }
 
-  // 形态 C: { title?, messages: [{ role, content }, ...] }
+  // 形态 C: { title?, messages: [{ role, content | text }, ...] }（含 ChisaBot JSON 导出）
   if (isRecord(data) && Array.isArray(data.messages)) {
     const messages = parseGenericMessagesArray(data.messages);
     if (messages.length > 0) {
       const collector = createConversationCollector("generic");
       collector.push({
-        sourceId: stringOrNull(data.id),
+        sourceId: stringOrNull(data.id) ?? stringOrNull(data.channelId),
         title: stringOrNull(data.title) ?? stringOrNull(data.name),
         createdAt:
           normalizeTimestamp(data.createdAt) ??
           normalizeTimestamp(data.created_at),
         updatedAt:
           normalizeTimestamp(data.updatedAt) ??
-          normalizeTimestamp(data.updated_at),
+          normalizeTimestamp(data.updated_at) ??
+          normalizeTimestamp(data.exportedAt),
         messages,
       });
       return collector.finish();
@@ -950,13 +1025,18 @@ export function parseChatHistoryJsonText(jsonText: string): ParsedHistoryDocumen
     return parseLobeChat(lobe);
   }
 
+  const claude = isClaudeExport(parsed);
+  if (claude) {
+    return parseClaude(claude);
+  }
+
   const generic = parseGeneric(parsed);
   if (generic) {
     return generic;
   }
 
   throw new ChatHistoryParseError(
-    "无法识别该文件的聊天记录格式。当前支持 ChatGPT、Open WebUI、LobeChat、Cherry Studio 导出及通用 role/content JSON。",
+    "无法识别该文件的聊天记录格式。当前支持 ChatGPT、Claude、Open WebUI、LobeChat、Cherry Studio 导出及通用 role/content JSON。",
     "UNSUPPORTED_FORMAT",
     400,
   );

@@ -1,10 +1,11 @@
 /**
  * 聊天记录两阶段导入（Preview + Commit）的共享类型、格式定义与边界常量。
- * 支持 ChatGPT（conversations.json / .zip）、Open WebUI、LobeChat、Cherry Studio 及通用 JSON。
+ * 支持 ChatGPT（conversations.json / .zip）、Claude（conversations.json / .zip）、Open WebUI、LobeChat、Cherry Studio 及通用 JSON。
  */
 
 export type ChatHistoryFormat =
   | "chatgpt"
+  | "claude"
   | "open-webui"
   | "lobechat"
   | "cherry-studio"
@@ -12,6 +13,7 @@ export type ChatHistoryFormat =
 
 export const CHAT_HISTORY_FORMAT_LABELS: Record<ChatHistoryFormat, string> = {
   chatgpt: "ChatGPT",
+  claude: "Claude",
   "open-webui": "Open WebUI",
   lobechat: "LobeChat",
   "cherry-studio": "Cherry Studio",
