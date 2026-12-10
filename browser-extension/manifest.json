@@ -13,12 +13,43 @@
     "scripting",
     "storage",
     "activeTab",
-    "webNavigation"
+    "webNavigation",
+    "contextMenus"
   ],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/selection-toolbar.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "toggle-sidepanel": {
+      "suggested_key": {
+        "default": "Alt+Shift+C",
+        "mac": "Command+Shift+E"
+      },
+      "description": "打开 ChisaBot 侧边栏"
+    },
+    "summarize-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Command+Shift+S"
+      },
+      "description": "总结当前网页内容"
+    },
+    "capture-screenshot": {
+      "suggested_key": {
+        "default": "Alt+Shift+X",
+        "mac": "Command+Shift+X"
+      },
+      "description": "截取当前网页截图并附到对话框"
+    }
   },
   "side_panel": {
     "default_path": "sidepanel/index.html"

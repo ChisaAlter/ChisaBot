@@ -12,9 +12,11 @@ import type {
   ChatMessageItem,
   CompanionLocalSettings,
   CompanionRuntimeState,
+  ComposerAttachment,
   DetectedChisaBotTab,
   PanelPushMessage,
   PanelRequestMessage,
+  PendingQuickAction,
   ThreadSummary,
 } from "../types/protocol";
 import { ApprovalCard } from "./components/ApprovalCard";
@@ -88,20 +90,55 @@ function normalizeHistoryMessages(
     const roleRaw = String(item.role ?? "");
     if (roleRaw !== "user" && roleRaw !== "assistant") continue;
     let content = "";
+    const msgAttachments: ComposerAttachment[] = [];
     if (typeof item.content === "string") {
       content = item.content;
     } else if (Array.isArray(item.content)) {
       content = item.content
-        .map((part) => {
+        .map((part, partIdx) => {
           if (typeof part === "string") return part;
-          if (part && typeof part === "object" && "text" in part) {
-            return String((part as { text?: unknown }).text ?? "");
+          if (part && typeof part === "object") {
+            const p = part as Record<string, unknown>;
+            if (
+              p.type === "image" &&
+              p.source &&
+              typeof p.source === "object"
+            ) {
+              const src = p.source as Record<string, unknown>;
+              const meta =
+                p.metadata && typeof p.metadata === "object"
+                  ? (p.metadata as Record<string, unknown>)
+                  : null;
+              const name =
+                typeof meta?.filename === "string" && meta.filename
+                  ? meta.filename
+                  : `图片-${partIdx + 1}.png`;
+              if (
+                src.type === "data" &&
+                typeof src.value === "string" &&
+                typeof src.mimeType === "string"
+              ) {
+                msgAttachments.push({
+                  id: `hist-att-${i}-${partIdx}`,
+                  name,
+                  mimeType: src.mimeType,
+                  data: src.value,
+                  sizeBytes: Math.floor((src.value.length * 3) / 4),
+                  previewUrl: `data:${src.mimeType};base64,${src.value}`,
+                  kind: "image",
+                });
+              }
+              return "";
+            }
+            if ("text" in p) {
+              return String(p.text ?? "");
+            }
           }
           return "";
         })
         .join("");
     }
-    if (!content.trim()) continue;
+    if (!content.trim() && msgAttachments.length === 0) continue;
     out.push({
       id:
         typeof item.id === "string" && item.id
@@ -109,6 +146,7 @@ function normalizeHistoryMessages(
           : `hist-${roleRaw}-${i}-${content.slice(0, 8)}`,
       role: roleRaw,
       content,
+      ...(msgAttachments.length > 0 ? { attachments: msgAttachments } : {}),
       createdAt:
         typeof item.createdAt === "string"
           ? item.createdAt
@@ -132,10 +170,17 @@ export function App() {
   const [running, setRunning] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingActions, setPendingActions] = useState<PendingQuickAction[]>(
+    [],
+  );
+  const [prefillAction, setPrefillAction] = useState<PendingQuickAction | null>(
+    null,
+  );
   const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const bootstrappedRef = useRef<string | null>(null);
+  const handledActionIdsRef = useRef<Set<string>>(new Set());
 
   const refreshDetectedTabs = useCallback(async () => {
     setDetecting(true);
@@ -277,6 +322,14 @@ export function App() {
         setLiveCard(msg.card);
       } else if (msg.type === "CHAT_STREAM_EVENT") {
         handleStreamEvent(msg.event);
+      } else if (msg.type === "PENDING_ACTION") {
+        if (!handledActionIdsRef.current.has(msg.action.id)) {
+          setPendingActions((prev) =>
+            prev.some((item) => item.id === msg.action.id)
+              ? prev
+              : [...prev, msg.action],
+          );
+        }
       }
     };
 
@@ -330,15 +383,19 @@ export function App() {
   }, [scrollSignal]);
 
   const handleSend = useCallback(
-    async (text: string) => {
+    async (text: string, attachments?: ComposerAttachment[]) => {
       const botId = selectedBot?.id ?? bots[0]?.id;
       if (!botId) return;
+      const cleanText = text.trim();
+      const hasAttachments = Boolean(attachments && attachments.length > 0);
+      if (!cleanText && !hasAttachments) return;
       setMessages((prev) => [
         ...prev,
         {
           id: `user-${Date.now()}`,
           role: "user",
-          content: text,
+          content: cleanText,
+          ...(hasAttachments ? { attachments } : {}),
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -347,10 +404,72 @@ export function App() {
         type: "PANEL_SEND_MESSAGE",
         botId,
         ...(activeThreadId ? { channelId: activeThreadId } : {}),
-        text,
+        text: cleanText,
+        ...(attachments && attachments.length > 0
+          ? {
+              attachments: attachments.map((att) => ({
+                name: att.name,
+                mimeType: att.mimeType,
+                data: att.data,
+                sizeBytes: att.sizeBytes,
+              })),
+            }
+          : {}),
       });
     },
     [selectedBot, bots, activeThreadId],
+  );
+
+  // 消费后台挂起的快捷动作（右键菜单 / 快捷键 / 划词工具栏）
+  useEffect(() => {
+    if (!runtime.auth || pendingActions.length === 0) return;
+    const botId = selectedBot?.id ?? bots[0]?.id;
+    if (!botId) return;
+    const next = pendingActions[0];
+    if (!next) return;
+    if (handledActionIdsRef.current.has(next.id)) {
+      setPendingActions((prev) => prev.slice(1));
+      return;
+    }
+    handledActionIdsRef.current.add(next.id);
+    setPendingActions((prev) => prev.slice(1));
+    void rpc({ type: "PANEL_ACK_PENDING_ACTION", actionId: next.id });
+
+    if (next.autoSend) {
+      if (!runtime.attached) {
+        void rpc({ type: "PANEL_SET_ATTACHED", attached: true });
+      }
+      void handleSend(next.prompt, next.attachments);
+    } else {
+      setPrefillAction(next);
+    }
+  }, [
+    runtime.auth,
+    runtime.attached,
+    pendingActions,
+    selectedBot,
+    bots,
+    handleSend,
+  ]);
+
+  const handleCaptureScreenshot = useCallback(
+    async (
+      mode: "viewport" | "full_page",
+    ): Promise<ComposerAttachment | null> => {
+      const resp = await rpc<{
+        ok: boolean;
+        attachment?: ComposerAttachment;
+        error?: string;
+      }>({
+        type: "PANEL_CAPTURE_SCREENSHOT",
+        mode,
+      });
+      if (!resp.ok || !resp.attachment) {
+        throw new Error(resp.error || "页面截图失败，请稍后重试。");
+      }
+      return resp.attachment;
+    },
+    [],
   );
 
   const handleStop = useCallback(async () => {
@@ -501,7 +620,28 @@ export function App() {
         {messages.map((msg) => (
           <div key={msg.id} className="sp-msg-row" data-role={msg.role}>
             {msg.role === "user" ? (
-              <div className="sp-bubble sp-bubble-user">{msg.content}</div>
+              <div className="sp-bubble sp-bubble-user">
+                {msg.attachments && msg.attachments.length > 0 ? (
+                  <div className="sp-msg-attachments">
+                    {msg.attachments.map((att) =>
+                      att.kind === "image" && att.previewUrl ? (
+                        <img
+                          key={att.id}
+                          className="sp-msg-att-img"
+                          src={att.previewUrl}
+                          alt={att.name}
+                          title={att.name}
+                        />
+                      ) : (
+                        <span key={att.id} className="sp-msg-att-file">
+                          📄 {att.name}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                ) : null}
+                {msg.content ? <div>{msg.content}</div> : null}
+              </div>
             ) : (
               <div
                 className={`sp-bubble${msg.error ? " sp-bubble-error" : ""}`}
@@ -536,10 +676,13 @@ export function App() {
         running={running}
         liveStepLabel={liveStripLabel}
         disabled={runtime.wsState === "revoked"}
+        prefillAction={prefillAction}
+        onPrefillConsumed={() => setPrefillAction(null)}
         onToggleAttached={() =>
           void rpc({ type: "PANEL_SET_ATTACHED", attached: !runtime.attached })
         }
-        onSend={(text) => void handleSend(text)}
+        onCaptureScreenshot={handleCaptureScreenshot}
+        onSend={(text, attachments) => void handleSend(text, attachments)}
         onStop={() => void handleStop()}
       />
 
