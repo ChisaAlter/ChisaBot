@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { IconArrowUpRight, IconChevronDown, IconPlugConnected } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
@@ -29,6 +28,8 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { pageHead } from "@/lib/page-title";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import {
   addCuratedServerMutationOptions,
@@ -75,6 +76,8 @@ function RouteComponent() {
 
 function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
   const queryClient = useQueryClient();
+  const { data: currentUser } = useQuery(currentUserQueryOptions());
+  const isAdmin = currentUser?.role === "admin";
   const plugins = useQuery(pluginsPageQueryOptions());
   const connections = useQuery(connectionsQueryOptions());
   const [notice, setNotice] = useState<string | null>(null);
@@ -339,7 +342,9 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
               <ItemTitle>{"你的账号"}</ItemTitle>
               <ItemDescription>
                 {!enabled
-                  ? "尚未在此部署中启用该连接器。可点击右侧「立即启用连接器」开启，或前往「插件与 MCP」配置 OAuth 凭据。"
+                  ? isAdmin
+                    ? "尚未在此部署中启用该连接器。可点击右侧「立即启用连接器」开启，或前往「插件与 MCP」配置 OAuth 凭据。"
+                    : "尚未在此部署中启用该连接器，请联系管理员先在部署中启用后再连接你的账号。"
                   : connection
                     ? "授予其工具的机器人将此读取为你的，并只看到你能看到的内容。"
                     : "还没有连接，机器人不能以你的身份读取这里的内容。点连接会跳到服务商页面确认授权。"}
@@ -347,34 +352,43 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
             </ItemContent>
             <ItemActions className="flex items-center gap-2">
               {!enabled ? (
-                <>
-                  <Button
-                    data-testid="inline-enable-connector-btn"
-                    disabled={enableServer.isPending}
-                    onClick={() => {
-                      setNotice(null);
-                      enableServer.mutate({ key: entry.key });
-                    }}
-                    size="sm"
-                    type="button"
-                    variant="default"
+                isAdmin ? (
+                  <>
+                    <Button
+                      data-testid="inline-enable-connector-btn"
+                      disabled={enableServer.isPending}
+                      onClick={() => {
+                        setNotice(null);
+                        enableServer.mutate({ key: entry.key });
+                      }}
+                      size="sm"
+                      type="button"
+                      variant="default"
+                    >
+                      <IconPlugConnected className="size-3.5" />
+                      {enableServer.isPending ? "启用中…" : "立即启用连接器"}
+                    </Button>
+                    <Button
+                      render={
+                        <Link
+                          params={{ key: entry.key }}
+                          to="/admin/plugins/$key"
+                        />
+                      }
+                      size="sm"
+                      variant="outline"
+                    >
+                      {"插件设置"}
+                    </Button>
+                  </>
+                ) : (
+                  <span
+                    className="shrink-0 text-xs text-muted-foreground"
+                    data-testid="connector-admin-managed-note"
                   >
-                    <IconPlugConnected className="size-3.5" />
-                    {enableServer.isPending ? "启用中…" : "立即启用连接器"}
-                  </Button>
-                  <Button
-                    render={
-                      <Link
-                        params={{ key: entry.key }}
-                        to="/admin/plugins/$key"
-                      />
-                    }
-                    size="sm"
-                    variant="outline"
-                  >
-                    {"插件设置"}
-                  </Button>
-                </>
+                    {"由管理员管理"}
+                  </span>
+                )
               ) : connection ? (
                 /*
                  * A state and a menu, not a switch. Connected is a fact about a grant that lives at

@@ -652,6 +652,11 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
           `${row.id} is a paired-PC device MCP entry and cannot be updated via this endpoint.`,
         );
       }
+      if (entry?.auth.kind === "builtin") {
+        throw new CustomServerRefusedError(
+          "Built-in servers cannot be updated.",
+        );
+      }
 
       const revokeSupersededCredential = async (
         previousCredentialId: string | null,
@@ -759,7 +764,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
           changedFields,
         });
 
-        await refreshTools(row.id);
+        await refreshTools(row.id, input.by);
         const updated = (await listServers()).find(
           (server) => server.id === row.id,
         );
@@ -912,7 +917,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         changedFields,
       });
 
-      await refreshTools(row.id);
+      await refreshTools(row.id, input.by);
       const updated = (await listServers()).find(
         (server) => server.id === row.id,
       );
