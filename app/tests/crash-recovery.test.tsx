@@ -173,6 +173,7 @@ describe("CrashRecoveryCard interactions & diagnostics recording", () => {
     });
 
     const exportedBlobs: Blob[] = [];
+    const originalHref = window.location.href;
     const originalCreateObjectURL = URL.createObjectURL;
     const originalRevokeObjectURL = URL.revokeObjectURL;
     URL.createObjectURL = (blob: Blob) => {
@@ -289,6 +290,16 @@ describe("CrashRecoveryCard interactions & diagnostics recording", () => {
       URL.createObjectURL = originalCreateObjectURL;
       URL.revokeObjectURL = originalRevokeObjectURL;
       (window as { chisabotPC?: unknown }).chisabotPC = originalBridge;
+      // Happy DOM navigates window.location when clicking <a href="blob:..." download>,
+      // turning window.location.origin into "null" for subsequent test files.
+      const happyDom = (
+        window as { happyDOM?: { setURL?: (url: string) => void } }
+      ).happyDOM;
+      if (happyDom?.setURL) {
+        happyDom.setURL(originalHref);
+      } else if (window.location.href !== originalHref) {
+        window.location.href = originalHref;
+      }
     }
   });
 });
@@ -297,6 +308,10 @@ describe("ScopedErrorBoundary with KeepAliveStage isolation", () => {
   test("isolates a single channel render crash while keeping shell and sibling channel drafts alive, and recovers in place on Retry", () => {
     let shouldCrashChannelA = true;
     const reloadSpy = mock(() => {});
+    const originalLocationDesc = Object.getOwnPropertyDescriptor(
+      window,
+      "location",
+    );
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
       configurable: true,
@@ -414,10 +429,14 @@ describe("ScopedErrorBoundary with KeepAliveStage isolation", () => {
       expect(view.getByTestId("channel-body-ch-a")).toBeTruthy();
       expect(reloadSpy).not.toHaveBeenCalled();
     } finally {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: originalLocation,
-      });
+      if (originalLocationDesc) {
+        Object.defineProperty(window, "location", originalLocationDesc);
+      } else {
+        Object.defineProperty(window, "location", {
+          configurable: true,
+          value: originalLocation,
+        });
+      }
     }
   });
 });
@@ -449,6 +468,10 @@ describe("StartupFailure classification & stale-chunk reload guard", () => {
 
   test("triggers single automatic reload for stale chunk error and shows update-needed prompt when cooldown blocks reload", () => {
     const reloadSpy = mock(() => {});
+    const originalLocationDesc = Object.getOwnPropertyDescriptor(
+      window,
+      "location",
+    );
     const originalLocation = window.location;
     Object.defineProperty(window, "location", {
       configurable: true,
@@ -473,10 +496,14 @@ describe("StartupFailure classification & stale-chunk reload guard", () => {
       expect(second.getByText("应用已更新，需要重新加载")).toBeTruthy();
       expect(second.container.textContent).not.toContain("网络连接");
     } finally {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: originalLocation,
-      });
+      if (originalLocationDesc) {
+        Object.defineProperty(window, "location", originalLocationDesc);
+      } else {
+        Object.defineProperty(window, "location", {
+          configurable: true,
+          value: originalLocation,
+        });
+      }
     }
   });
 });
