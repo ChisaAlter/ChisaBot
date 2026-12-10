@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useParams } from "@tanstack/react-router";
 import { useState } from "react";
@@ -17,8 +16,10 @@ import {
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import { toolEffectLabel } from "@/lib/admin-copy";
 import { grantRoster } from "@/lib/agents/grant-roster";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { pageHead } from "@/lib/page-title";
 import { setPluginGrantMutationOptions } from "@/lib/plugins/mutations";
 import { pluginsPageQueryOptions } from "@/lib/plugins/queries";
 
@@ -179,7 +180,7 @@ function RouteComponent() {
                     : "text-muted-foreground text-xs"
                 }
               >
-                {tool.effect === "write" ? "更改事物" : "读取"}
+                {toolEffectLabel(tool.effect)}
               </span>
             </ItemActions>
           </Item>
@@ -210,7 +211,7 @@ function RouteComponent() {
                         {held
                           ? canCallBack(bot)
                             ? "可以调用此工具。每次调用仍需检查权限规则并记录到审计。"
-                            : "已授权，但此机器人没有调用工具的凭据，因此每次调用在到达权限规则前被拒绝。在其单独页面上申请一个，或为部署设置 AGENT_TOOL_TOKEN。"
+                            : "已授权，但此机器人尚未配置调用工具的凭据，因此每次调用都会在进入权限规则前被拒绝。请在该机器人的详情页签发工具凭据，或为当前部署配置共享工具凭据。"
                           : "无法调用此工具。它根本不提供给模型，所以没有拒绝选项。"}
                       </ItemDescription>
                     </ItemContent>
