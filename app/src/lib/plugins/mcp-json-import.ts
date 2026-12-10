@@ -32,10 +32,21 @@ export type ParsedMcpServerEntry = {
   customHeaders: CustomHeaderDraft[];
 };
 
+export type ParsedStdioServerEntry = {
+  /** 原始键名（来自 mcpServers.<key> 或单服务配置）。 */
+  sourceKey: string;
+  id: string;
+  title: string;
+  command: string;
+  args: string[];
+  envKeys: string[];
+};
+
 export type McpJsonParseResult =
   | {
       ok: true;
       entries: ParsedMcpServerEntry[];
+      stdioEntries: ParsedStdioServerEntry[];
       skippedStdioNames: string[];
       warnings: string[];
     }
@@ -43,6 +54,7 @@ export type McpJsonParseResult =
       ok: false;
       kind: "empty" | "syntax" | "stdio" | "validation";
       error: string;
+      stdioEntries: ParsedStdioServerEntry[];
       skippedStdioNames: string[];
     };
 
@@ -143,14 +155,57 @@ function extractUrl(entry: Record<string, unknown>): string | null {
   return null;
 }
 
+function parseStdioEntry(
+  sourceKey: string,
+  entry: Record<string, unknown>,
+): ParsedStdioServerEntry {
+  const command =
+    typeof entry.command === "string" && entry.command.trim()
+      ? entry.command.trim()
+      : "stdio";
+  const args = Array.isArray(entry.args)
+    ? entry.args
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : [];
+  const envKeys = isPlainRecord(entry.env)
+    ? Object.keys(entry.env)
+        .map((key) => key.trim())
+        .filter(Boolean)
+    : [];
+  const rawTitle =
+    (typeof entry.title === "string" && entry.title.trim()) ||
+    (typeof entry.name === "string" && entry.name.trim()) ||
+    sourceKey;
+  const rawId =
+    (typeof entry.id === "string" && entry.id.trim()) ||
+    sourceKey ||
+    command;
+  const normalizedId = normalizeMcpServerId(rawId);
+
+  return {
+    sourceKey,
+    id: normalizedId,
+    title: rawTitle || normalizedId || sourceKey,
+    command,
+    args,
+    envKeys,
+  };
+}
+
 function parseSingleEntry(
   sourceKey: string,
   entry: Record<string, unknown>,
-): { entry?: ParsedMcpServerEntry; stdio?: boolean; error?: string } {
+): {
+  entry?: ParsedMcpServerEntry;
+  stdioEntry?: ParsedStdioServerEntry;
+  error?: string;
+} {
   const url = extractUrl(entry);
   if (!url) {
     if (isStdioConfig(entry)) {
-      return { stdio: true };
+      return { stdioEntry: parseStdioEntry(sourceKey, entry) };
     }
     return {
       error: `配置项「${sourceKey}」缺少远程 URL（url 或 serverUrl）。`,
@@ -257,6 +312,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
       ok: false,
       kind: "empty",
       error: "请粘贴 mcpServers JSON 或单个远程 MCP 服务器配置。",
+      stdioEntries: [],
       skippedStdioNames: [],
     };
   }
@@ -269,6 +325,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
       ok: false,
       kind: "syntax",
       error: `JSON 语法错误：${error instanceof Error ? error.message : "无法解析 JSON"}`,
+      stdioEntries: [],
       skippedStdioNames: [],
     };
   }
@@ -278,6 +335,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
       ok: false,
       kind: "validation",
       error: "JSON 顶层必须是对象（例如 { \"mcpServers\": { ... } }）。",
+      stdioEntries: [],
       skippedStdioNames: [],
     };
   }
@@ -296,6 +354,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
           ok: false,
           kind: "validation",
           error: `配置项「${key}」必须是 JSON 对象。`,
+          stdioEntries: [],
           skippedStdioNames: [],
         };
       }
@@ -306,6 +365,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
         ok: false,
         kind: "validation",
         error: "mcpServers 中没有任何服务器配置项。",
+        stdioEntries: [],
         skippedStdioNames: [],
       };
     }
@@ -318,12 +378,14 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
   }
 
   const entries: ParsedMcpServerEntry[] = [];
+  const stdioEntries: ParsedStdioServerEntry[] = [];
   const skippedStdioNames: string[] = [];
   const warnings: string[] = [];
 
   for (const [key, config] of rawEntries) {
     const result = parseSingleEntry(key, config);
-    if (result.stdio) {
+    if (result.stdioEntry) {
+      stdioEntries.push(result.stdioEntry);
       skippedStdioNames.push(key);
       continue;
     }
@@ -332,6 +394,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
         ok: false,
         kind: "validation",
         error: result.error,
+        stdioEntries,
         skippedStdioNames,
       };
     }
@@ -341,11 +404,12 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
   }
 
   if (entries.length === 0) {
-    if (skippedStdioNames.length > 0) {
+    if (stdioEntries.length > 0) {
       return {
         ok: false,
         kind: "stdio",
         error: LOCAL_STDIO_NOTICE,
+        stdioEntries,
         skippedStdioNames,
       };
     }
@@ -353,6 +417,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
       ok: false,
       kind: "validation",
       error: "未找到可用的远程 HTTP / SSE MCP 服务器配置。",
+      stdioEntries: [],
       skippedStdioNames,
     };
   }
@@ -366,6 +431,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
   return {
     ok: true,
     entries,
+    stdioEntries,
     skippedStdioNames,
     warnings,
   };
