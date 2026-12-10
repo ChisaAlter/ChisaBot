@@ -155,4 +155,65 @@ describe("parseMcpServersJson", () => {
     expect(validateCustomHeaderKey("Transfer-Encoding")).not.toBeNull();
     expect(validateCustomHeaderKey("X-API-Key")).toBeNull();
   });
+
+  test("returns structured stdioEntries with command, args, and envKeys for mixed and stdio-only payloads", () => {
+    const mixed = JSON.stringify({
+      mcpServers: {
+        "github-mcp": {
+          name: "GitHub MCP",
+          url: "https://api.githubcopilot.com/mcp/",
+          headers: { Authorization: "Bearer ghp_123" },
+        },
+        "local-fs": {
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+          env: {
+            FS_ROOT: "/workspace",
+            LOG_LEVEL: "info",
+          },
+        },
+      },
+    });
+
+    const mixedResult = parseMcpServersJson(mixed);
+    expect(mixedResult.ok).toBe(true);
+    if (!mixedResult.ok) return;
+
+    expect(mixedResult.entries).toHaveLength(1);
+    expect(mixedResult.stdioEntries).toEqual([
+      {
+        sourceKey: "local-fs",
+        id: "local-fs",
+        title: "local-fs",
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+        envKeys: ["FS_ROOT", "LOG_LEVEL"],
+      },
+    ]);
+
+    const stdioOnly = JSON.stringify({
+      mcpServers: {
+        postgres: {
+          command: "uvx",
+          args: ["mcp-server-postgres"],
+          env: { DATABASE_URL: "postgres://localhost/app" },
+        },
+      },
+    });
+    const stdioResult = parseMcpServersJson(stdioOnly);
+    expect(stdioResult.ok).toBe(false);
+    if (stdioResult.ok) return;
+
+    expect(stdioResult.kind).toBe("stdio");
+    expect(stdioResult.stdioEntries).toEqual([
+      {
+        sourceKey: "postgres",
+        id: "postgres",
+        title: "postgres",
+        command: "uvx",
+        args: ["mcp-server-postgres"],
+        envKeys: ["DATABASE_URL"],
+      },
+    ]);
+  });
 });

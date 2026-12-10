@@ -138,6 +138,7 @@ export function createPluginStore(options: PluginStoreOptions) {
     // --- Server & tool catalogue ---
     addServer: serverLayer.addServer,
     addCustomServer: serverLayer.addCustomServer,
+    updateServer: serverLayer.updateServer,
     registerDeviceMcpServer: serverLayer.registerDeviceMcpServer,
     addBrokeredApp: serverLayer.addBrokeredApp,
     removeServer: serverLayer.removeServer,

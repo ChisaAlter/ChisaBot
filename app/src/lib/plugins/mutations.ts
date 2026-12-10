@@ -51,6 +51,25 @@ export type CustomServerInput = {
   customHeaders?: Record<string, string>;
 };
 
+export type UpdatePluginServerInput = {
+  serverId: string;
+  title?: string;
+  url?: string;
+  instanceHost?: string;
+  credentialId?: string;
+  clearCredentials?: boolean;
+  transport?: McpTransportMode;
+  customHeaders?: Record<string, string>;
+};
+
+export type RegisterDeviceMcpServerInput = {
+  id: string;
+  title: string;
+  deviceId: string;
+  source: string;
+  url?: string;
+};
+
 export type CustomServerTestInput = {
   url: string;
   transport?: McpTransportMode;
@@ -189,10 +208,47 @@ export function addCuratedServerMutationOptions(queryClient: QueryClient) {
   });
 }
 
+/**
+ * Add one custom MCP server without invalidating queries immediately.
+ * Used by sequential batch imports so queries invalidate once at the end.
+ */
+export async function addCustomServerRequest(
+  input: CustomServerInput,
+): Promise<void> {
+  await client("/api/plugins/servers/custom", {
+    method: "POST",
+    body: input,
+    fallback: FALLBACK,
+  });
+}
+
 export function addCustomServerMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
-    mutationFn: async (input: CustomServerInput) => {
-      await client("/api/plugins/servers/custom", {
+    mutationFn: addCustomServerRequest,
+    onSettled: () => invalidatePlugins(queryClient),
+  });
+}
+
+export function updatePluginServerMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: async (input: UpdatePluginServerInput) => {
+      const { serverId, ...patch } = input;
+      await client(`/api/plugins/servers/${encodeURIComponent(serverId)}`, {
+        method: "PATCH",
+        body: patch,
+        fallback: FALLBACK,
+      });
+    },
+    onSettled: () => invalidatePlugins(queryClient),
+  });
+}
+
+export function registerDeviceMcpServerMutationOptions(
+  queryClient: QueryClient,
+) {
+  return mutationOptions({
+    mutationFn: async (input: RegisterDeviceMcpServerInput) => {
+      await client("/api/plugins/servers/device", {
         method: "POST",
         body: input,
         fallback: FALLBACK,
