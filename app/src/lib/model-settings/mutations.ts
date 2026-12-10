@@ -38,11 +38,13 @@ export function saveModelSettingsMutationOptions(queryClient: QueryClient) {
         body: input,
         fallback: "无法保存模型设置。",
       }),
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (saved) => {
+      queryClient.setQueryData(modelSettingsKeys.current, saved);
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: modelSettingsKeys.current }),
         queryClient.invalidateQueries({ queryKey: credentialKeys.all }),
-      ]),
+      ]);
+    },
   });
 }
 

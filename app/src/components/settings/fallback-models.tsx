@@ -76,10 +76,20 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
       .map((m) => m.id),
   );
   const checked = Boolean(catalog.data?.models.length && !catalog.data.stale);
-  const addable = (catalog.data?.models ?? []).filter(
-    (m) =>
-      m.supportsTools !== false && m.id !== mainModel && !list.includes(m.id),
+  const eligible = (catalog.data?.models ?? []).filter(
+    (m) => m.supportsTools !== false && m.id !== mainModel,
   );
+  const addable = eligible.filter((m) => !list.includes(m.id));
+  const emptyAddHint =
+    list.length < MAX_FALLBACK_MODELS && addable.length === 0
+      ? catalog.isPending
+        ? "正在加载可用模型目录…"
+        : catalog.isError
+          ? "暂时无法加载模型目录，请稍后重试。"
+          : eligible.length === 0
+            ? "当前模型目录中没有其它支持工具调用的候选模型可添加。"
+            : "目录中所有可用的候选模型都已加入备用列表。"
+      : null;
   const dirty =
     JSON.stringify(list) !== JSON.stringify(saved.data?.models ?? []);
   const save = useMutation(saveFallbackModelsMutationOptions(queryClient));
@@ -269,6 +279,15 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
               ))}
             </SelectContent>
           </Select>
+
+          {emptyAddHint ? (
+            <p
+              className="text-muted-foreground text-xs"
+              data-testid="fallback-add-hint"
+            >
+              {emptyAddHint}
+            </p>
+          ) : null}
         </div>
       </SettingsDialog>
     </div>

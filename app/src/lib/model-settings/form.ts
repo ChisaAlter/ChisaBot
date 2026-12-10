@@ -230,6 +230,42 @@ export function modelSettingsInput(
   };
 }
 
+function pooledKeysValidation(
+  draft: ModelSettingsDraft,
+): Record<string, PooledKeyFieldErrors> | undefined {
+  if (!draft.pooledKeys?.length) return undefined;
+  const pooledErrors: Record<string, PooledKeyFieldErrors> = {};
+  if (!draft.useApiKey) {
+    for (const entry of draft.pooledKeys) {
+      if (entry.kind === "existing" && entry.removed) continue;
+      pooledErrors[pooledKeyDraftKey(entry)] = {
+        apiKey: "已选择不使用 API Key，请清空备选 API Key 配置。",
+      };
+    }
+    return Object.keys(pooledErrors).length > 0 ? pooledErrors : undefined;
+  }
+  for (const entry of draft.pooledKeys) {
+    if (entry.kind === "existing" && entry.removed) continue;
+    const entryErrors: PooledKeyFieldErrors = {};
+    if (!entry.label.trim()) {
+      entryErrors.label = "请填写备选 Key 的别名。";
+    }
+    if (entry.kind === "new" && !entry.apiKey.trim()) {
+      entryErrors.apiKey = "请填写新增备选 Key 的 API Key。";
+    } else if (
+      entry.kind === "existing" &&
+      !entry.hasApiKey &&
+      !entry.newApiKey.trim()
+    ) {
+      entryErrors.apiKey = "请填写此备选 Key 的 API Key，或将其移除。";
+    }
+    if (entryErrors.label || entryErrors.apiKey) {
+      pooledErrors[pooledKeyDraftKey(entry)] = entryErrors;
+    }
+  }
+  return Object.keys(pooledErrors).length > 0 ? pooledErrors : undefined;
+}
+
 export function modelSettingsValidation(
   draft: ModelSettingsDraft,
   current: ModelSettingsCurrent,
@@ -251,32 +287,50 @@ export function modelSettingsValidation(
   ) {
     errors.apiKey = "请为此接口填写 API Key，或关闭“此接口需要 API Key”。";
   }
-  if (draft.useApiKey && draft.pooledKeys?.length) {
-    const pooledErrors: Record<string, PooledKeyFieldErrors> = {};
-    for (const entry of draft.pooledKeys) {
-      if (entry.kind === "existing" && entry.removed) continue;
-      const entryErrors: PooledKeyFieldErrors = {};
-      if (!entry.label.trim()) {
-        entryErrors.label = "请填写备选 Key 的别名。";
-      }
-      if (entry.kind === "new" && !entry.apiKey.trim()) {
-        entryErrors.apiKey = "请填写新增备选 Key 的 API Key。";
-      } else if (
-        entry.kind === "existing" &&
-        !entry.hasApiKey &&
-        !entry.newApiKey.trim()
-      ) {
-        entryErrors.apiKey = "请填写此备选 Key 的 API Key，或将其移除。";
-      }
-      if (entryErrors.label || entryErrors.apiKey) {
-        pooledErrors[pooledKeyDraftKey(entry)] = entryErrors;
-      }
-    }
-    if (Object.keys(pooledErrors).length > 0) {
-      errors.pooledKeys = pooledErrors;
-    }
+  const pooledErrors = pooledKeysValidation(draft);
+  if (pooledErrors) {
+    errors.pooledKeys = pooledErrors;
   }
   return errors;
+}
+
+export type ScopedValidationResult = {
+  errors: ModelSettingsErrors;
+  summaryError: string | null;
+};
+
+/**
+ * 备选 API Key 池弹窗专用校验：先校验当前弹窗内的备选 Key 字段，
+ * 再检查主模型必填项，避免对隐藏字段抛出笼统的「请先修正标出的字段」。
+ */
+export function pooledKeysSaveValidation(
+  draft: ModelSettingsDraft,
+  current: ModelSettingsCurrent,
+): ScopedValidationResult {
+  const pooledErrors = pooledKeysValidation(draft);
+  if (pooledErrors) {
+    return {
+      errors: { pooledKeys: pooledErrors },
+      summaryError: !draft.useApiKey
+        ? "已选择不使用 API Key，请先在「聊天模型配置」中开启「此接口需要 API Key」或清空备选 Key。"
+        : "请先修正标出的备选 Key 字段。",
+    };
+  }
+
+  const fullErrors = modelSettingsValidation(draft, current);
+  const missingPrimaryFields: string[] = [];
+  if (fullErrors.model) missingPrimaryFields.push("模型名称");
+  if (fullErrors.baseUrl) missingPrimaryFields.push("接口地址（Base URL）");
+  if (fullErrors.apiKey) missingPrimaryFields.push("主 API Key");
+
+  if (missingPrimaryFields.length > 0) {
+    return {
+      errors: {},
+      summaryError: `无法保存备选密钥池：请先在「聊天模型配置」中完善${missingPrimaryFields.join("、")}。`,
+    };
+  }
+
+  return { errors: {}, summaryError: null };
 }
 
 function normalizedEndpoint(
