@@ -2,6 +2,7 @@ import {
   IconAlertTriangle,
   IconArrowRight,
   IconCheck,
+  IconChevronRight,
   IconDownload,
   IconPlugConnected,
   IconRefresh,
@@ -15,6 +16,7 @@ import { useState } from "react";
 import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Card, ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
 import { magpieKeys } from "@/lib/magpie";
@@ -46,6 +48,11 @@ import "./magpie-install.css";
  *
  * 已经配好 Magpie 的部署（MAGPIE_ADMIN_URL）根本看不到这块：页面只在 `configured === false` 时渲染它。
  */
+
+export const MAGPIE_GATEWAY_BASE_URL = "http://magpie:3425/v1";
+
+const UPDATER_STATUS_COMMAND = "systemctl status chisabot-updater";
+const ISOLATION_APPLY_COMMAND = "isolate-sidecar-app.sh --apply";
 
 export type MagpieInstallView =
   /** 服务器没装宿主机更新程序：页面装不了，给出要在服务器上运行的那一行。 */
@@ -86,9 +93,9 @@ export function magpieInstallView(
   if (job?.status === "succeeded" && !gateway?.installed)
     return { kind: "connecting" };
   if (gateway?.installed) return { kind: "external" };
+  if (!update.updaterOnline) return { kind: "offline" };
   if (update.updaterOutdated || !gateway?.installable)
     return { kind: "outdated" };
-  if (!update.updaterOnline) return { kind: "offline" };
   const otherBusy =
     update.externalBusy ||
     update.pending.some(
@@ -353,6 +360,13 @@ export function MagpieInstallCard({
           </div>
         ) : null}
 
+        {view.kind === "offline" ? (
+          <OperatorCommandDetails
+            command={UPDATER_STATUS_COMMAND}
+            hint="请在服务器上运行以下命令，查看更新服务为何未运行："
+          />
+        ) : null}
+
         {view.kind === "outdated" ? (
           <div className="magpie-install-actions">
             <Button
@@ -383,16 +397,56 @@ function leadText(view: MagpieInstallView) {
     case "connecting":
       return "服务器已经启动了 Magpie，ChisaBot 正在读取它的管理密钥，几秒内这一页就会切换成网关状态。";
     case "external":
-      return "这个 Magpie 不是在这里一键安装的，ChisaBot 不会去改它。按 docs/magpie.md「部署配置」给 ChisaBot 配上 MAGPIE_ADMIN_URL 和管理密钥文件即可接入。";
+      return "服务器上已存在外部安装的 Magpie，ChisaBot 不会修改它。请联系服务器运维人员在部署配置中填入 Magpie 管理地址与管理密钥文件以完成接入。";
     case "outdated":
-      return "服务器上的更新程序还是旧版本，不会安装 Magpie。先在「系统更新」里更新一次，更新程序会跟着升级，再回来点「一键安装」。";
+      return "服务器上的更新程序还是旧版本，暂不支持安装 Magpie。请先在「系统更新」里更新一次，更新程序会跟着升级，再回来点「一键安装」。";
     case "offline":
-      return "服务器上的更新程序现在没有运行，页面发不出安装请求。在服务器上运行 systemctl status chisabot-updater 查看原因。";
+      return "服务器上的更新程序当前处于离线状态，页面暂时无法发起安装请求。请先确认服务器上的更新服务已启动。";
     case "busy":
-      return "系统正在更新，Magpie 安装和系统更新共用一把锁。等这次更新结束后再来安装。";
+      return "系统正在执行其他更新任务，请等待当前更新结束后再来安装。";
     case "no-updater":
       return "页面上安装 Magpie 需要服务器上的更新程序（应用本身没有权限启动容器）。在服务器上运行一次下面这行，装好后回到这里点「一键安装」。";
   }
+}
+
+function OperatorCommandDetails({
+  command,
+  hint,
+  label = "运维排查命令",
+}: {
+  command: string;
+  hint: string;
+  label?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="magpie-operator-details">
+      <button
+        aria-expanded={open}
+        className="magpie-operator-toggle"
+        onClick={() => setOpen((prev) => !prev)}
+        type="button"
+      >
+        <IconChevronRight
+          aria-hidden
+          className={cn(
+            "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
+        {label}
+      </button>
+      <SmoothCollapse open={open} unmountOnExit>
+        <div className="magpie-operator-body">
+          <p className="magpie-install-meta">{hint}</p>
+          <div className="sysupd-cmd" data-surface="inset">
+            <code className="sysupd-mono">{command}</code>
+            <CopyButton size="sm" value={command} variant="outline" />
+          </div>
+        </div>
+      </SmoothCollapse>
+    </div>
+  );
 }
 
 function InstallSteps({ view }: { view: MagpieInstallView }) {
@@ -446,11 +500,11 @@ function InstallSteps({ view }: { view: MagpieInstallView }) {
 export function isolationWarning(isolation?: MagpieIsolation) {
   switch (isolation) {
     case "no-iptables":
-      return "宿主机上找不到 iptables（PATH、/usr/sbin、/sbin 都没有），没能补上隔离规则：Magpie 现在可能主动连上 ChisaBot。请在宿主机装上 iptables，再按 docs/ops/trust-boundary.md §5.1 运行 isolate-sidecar-app.sh --apply。";
+      return "服务器缺少网络防火墙工具（iptables），未能自动应用网络隔离规则。Magpie 当前仍可使用，但可能主动访问 ChisaBot 服务。请在服务器上安装 iptables 后补跑隔离配置。";
     case "failed":
-      return "隔离规则没有补上（见 docs/ops/trust-boundary.md §5.1）。Magpie 本身已经可用，但现在可能主动连上 ChisaBot。";
+      return "未能自动应用网络隔离规则。Magpie 本身已经可用，但当前可能主动访问 ChisaBot 服务。请由服务器运维人员排查并重新应用隔离配置。";
     case "skipped":
-      return "安装时没能补上隔离规则（不是以 root 运行，或更新程序目录里没有隔离脚本）。Magpie 本身已经可用，请按 docs/ops/trust-boundary.md §5.1 补跑 isolate-sidecar-app.sh --apply。";
+      return "安装时跳过了网络隔离规则配置（可能缺少管理员权限或未找到隔离脚本）。Magpie 本身已经可用，建议由服务器运维人员补跑隔离配置。";
     default:
       return null;
   }
@@ -472,6 +526,11 @@ export function MagpieIsolationWarning({
       <div className="min-w-0 flex-1">
         <h4>{"网络隔离没有补上"}</h4>
         <p>{text}</p>
+        <OperatorCommandDetails
+          command={ISOLATION_APPLY_COMMAND}
+          hint="请在服务器上以管理员权限运行以下命令补跑网络隔离规则："
+          label="运维修复命令"
+        />
       </div>
     </Card>
   );
@@ -496,9 +555,20 @@ export function MagpieNextSteps({ providers }: { providers: number }) {
               : "打开 Magpie 管理，添加一个模型服务或账户（提供方）。"}
           </li>
           <li>
-            {
-              "在 Magpie 的「网关 → 网关密钥」里为 ChisaBot 创建一个密钥，再到「模型设置」把接口地址改为 http://magpie:3425/v1、填上这个密钥。"
-            }
+            <span>
+              {
+                "在 Magpie 的「网关 → 网关密钥」里为 ChisaBot 创建一个密钥，再到「模型设置」选择「Magpie 网关」预设（或填写下方接口地址）并粘贴密钥。"
+              }
+            </span>
+            <div className="magpie-next-endpoint" data-surface="inset">
+              <code className="sysupd-mono">{MAGPIE_GATEWAY_BASE_URL}</code>
+              <CopyButton
+                aria-label="复制 Magpie 接口地址"
+                size="sm"
+                value={MAGPIE_GATEWAY_BASE_URL}
+                variant="outline"
+              />
+            </div>
           </li>
         </ol>
       </div>

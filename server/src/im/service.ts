@@ -52,6 +52,11 @@ import {
   startPlatformQr,
 } from "./qr-auth";
 import { createAdapter, testAdapter } from "./registry";
+import {
+  createImStreamCoordinator,
+  type ImStreamCoordinator,
+  type ImStreamThrottle,
+} from "./stream";
 import { errorText, markdownToPlain, splitText } from "./text";
 import type {
   AdapterContext,
@@ -325,6 +330,10 @@ export type ImServiceOptions = {
   ) => Promise<void> | void;
   /** 可选自定义交付恢复退避阶梯（毫秒），默认 [1000, 2000, 5000, 15000]。 */
   deliveryDelaysMs?: readonly number[];
+  /** 无 typing / 流式能力平台（钉钉 / QQ 官方 / OneBot）延迟发送单次处理中提示的阈值（毫秒），默认 8000；<=0 禁用。 */
+  workingNoticeDelayMs?: number;
+  /** 可选覆盖流式更新节流参数（主要用于测试）。 */
+  streamThrottle?: Partial<ImStreamThrottle>;
   /** 测试用：注入适配器工厂，验证多平台接入行为而不拨号真实网络。 */
   adapterFactory?: (platform: ImPlatform, ctx: AdapterContext) => ImAdapter;
 };
@@ -1075,6 +1084,7 @@ export function createImService(options: ImServiceOptions) {
       expectedPlatform?: ImPlatform;
       expectedThreadId?: string;
       turnContext?: TurnContext;
+      stream?: ImStreamCoordinator;
     },
   ) {
     validateImOutboundSource({
@@ -1089,6 +1099,7 @@ export function createImService(options: ImServiceOptions) {
     });
     const body = formatImOutboundText(text, adapter);
     if (!body) {
+      await sourceMeta?.stream?.abort("empty_body");
       if (inboxId) {
         await sql
           .unsafe("UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1", [
@@ -1097,6 +1108,31 @@ export function createImService(options: ImServiceOptions) {
           .catch(() => {});
       }
       return "sent" as const;
+    }
+    const chunks = splitText(body, adapter.maxChunk);
+    if (sourceMeta?.stream?.isActive()) {
+      const finalized = await sourceMeta.stream.finalize({
+        inbound,
+        text: body,
+        chunks,
+      });
+      if (finalized.delivered) {
+        await delivery.recordSent(
+          {
+            id,
+            connection_id: row.id,
+            owner_user_id: row.owner_user_id,
+            agent_id: row.agent_id,
+            thread_id: threadId,
+            inbound,
+            text: body,
+            chunks,
+          },
+          finalized.receipt,
+          inboxId,
+        );
+        return "sent" as const;
+      }
     }
     await delivery.stage(
       {
@@ -1107,7 +1143,7 @@ export function createImService(options: ImServiceOptions) {
         thread_id: threadId,
         inbound,
         text: body,
-        chunks: splitText(body, adapter.maxChunk),
+        chunks,
       },
       inboxId,
     );
@@ -1596,6 +1632,36 @@ export function createImService(options: ImServiceOptions) {
     const typingTimer = adapter.typing
       ? setInterval(() => void adapter.typing?.(inbound), 5000)
       : null;
+    const workingNoticeDisabled =
+      row.config?.workingNotice === "false" ||
+      row.config?.workingNotice === "0";
+    const workingNoticeDelayMs = options.workingNoticeDelayMs ?? 8000;
+    const workingNoticeTimer =
+      !adapter.typing &&
+      !adapter.beginStream &&
+      !workingNoticeDisabled &&
+      workingNoticeDelayMs > 0
+        ? setTimeout(() => {
+            if (live.get(connectionId) !== entry) return;
+            const notice = "正在处理中，请稍候…";
+            void adapter
+              .send({ inbound, text: notice, chunks: [notice] })
+              .catch((error) => {
+                log(
+                  row.id,
+                  "warn",
+                  `发送延迟处理提示失败：${errorText(error)}`,
+                );
+              });
+          }, workingNoticeDelayMs)
+        : null;
+    const streamCoordinator = createImStreamCoordinator({
+      adapter,
+      inbound,
+      turnContext: inboundTurnContext,
+      throttle: options.streamThrottle,
+      onWarn: (message) => log(row.id, "warn", message),
+    });
     let answer: string;
     activeTurns.add(messageId);
     try {
@@ -1635,6 +1701,7 @@ export function createImService(options: ImServiceOptions) {
           instruction: content,
           initiator: { kind: "routine", id: `${IM_INITIATOR_PREFIX}${row.id}` },
           userMessage,
+          onText: streamCoordinator.onText,
           forwardedProps: {
             chisabotIm: { connectionId: row.id, platform: row.platform },
             chatType: inbound.chatType,
@@ -1669,6 +1736,7 @@ export function createImService(options: ImServiceOptions) {
         throw new Error(gateDecision.reason);
       }
       if (gateDecision.kind === "silent") {
+        await streamCoordinator.abort("silent");
         await sql
           .unsafe("UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1", [
             messageId,
@@ -1692,6 +1760,7 @@ export function createImService(options: ImServiceOptions) {
       }
     } catch (error) {
       if (live.get(connectionId) !== entry) {
+        await streamCoordinator.abort("connection_stopped");
         activeTurns.delete(messageId);
         return;
       }
@@ -1728,6 +1797,7 @@ export function createImService(options: ImServiceOptions) {
       }
     } finally {
       if (typingTimer) clearInterval(typingTimer);
+      if (workingNoticeTimer) clearTimeout(workingNoticeTimer);
       options.signalThreadBusy?.(threadId, false);
     }
     try {
@@ -1747,6 +1817,7 @@ export function createImService(options: ImServiceOptions) {
           expectedPlatform: row.platform,
           expectedThreadId: threadId,
           turnContext: inboundTurnContext,
+          stream: streamCoordinator,
         },
       );
       const outcomeStatus =

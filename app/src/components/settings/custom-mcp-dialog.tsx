@@ -1,12 +1,13 @@
 import {
   IconAlertCircle,
+  IconAlertTriangle,
   IconCheck,
   IconClipboardText,
-  IconInfoCircle,
   IconLoader2,
+  IconRefresh,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMutation, type useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, type useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import {
   SecretInput,
@@ -14,6 +15,7 @@ import {
   SettingsTabs,
 } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,18 +33,23 @@ import {
   type McpTransportMode,
 } from "@/lib/app-packages";
 import { storeMcpToken } from "@/lib/credentials/mutations";
+import { deviceListQueryOptions } from "@/lib/devices";
 import {
   type CustomHeaderDraft,
   MAX_CUSTOM_HEADERS,
   normalizeMcpServerId,
   type ParsedMcpServerEntry,
+  type ParsedStdioServerEntry,
   parseMcpServersJson,
   validateCustomHeaderKey,
   validateCustomHeaderValue,
 } from "@/lib/plugins/mcp-json-import";
 import {
   addCustomServerMutationOptions,
+  addCustomServerRequest,
   type CustomServerTestResult,
+  invalidatePlugins,
+  registerDeviceMcpServerMutationOptions,
   testCustomServerMutationOptions,
 } from "@/lib/plugins/mutations";
 
@@ -52,10 +59,28 @@ type HeaderRowState = CustomHeaderDraft & {
   rowId: string;
 };
 
+type BatchItemState =
+  | { status: "idle" }
+  | { status: "importing" }
+  | { status: "success" }
+  | { status: "error"; message: string };
+
+type StdioRegisterState =
+  | { status: "idle" }
+  | { status: "registering" }
+  | { status: "registered" }
+  | { status: "error"; message: string };
+
 const TRANSPORT_SHORT_LABELS: Record<McpTransportMode, string> = {
   auto: "自动 / SSE",
   "streamable-http": "Streamable HTTP",
   sse: "仅 SSE",
+};
+
+const TRANSPORT_BADGE_LABELS: Record<McpTransportMode, string> = {
+  auto: "自动 / SSE",
+  "streamable-http": "Streamable HTTP",
+  sse: "SSE",
 };
 
 const TRANSPORT_RESULT_LABELS: Record<McpTransportMode, string> = {
@@ -77,14 +102,22 @@ const JSON_PLACEHOLDER = `{
   }
 }`;
 
+export type CustomMcpInitialValues = {
+  id?: string;
+  title?: string;
+  url?: string;
+};
+
 export function CustomMcpDialog({
   open,
   onOpenChange,
   queryClient,
+  initialValues,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   queryClient: ReturnType<typeof useQueryClient>;
+  initialValues?: CustomMcpInitialValues;
 }) {
   const [tab, setTab] = React.useState<DialogTab>("form");
   const [id, setId] = React.useState("");
@@ -104,11 +137,68 @@ export function CustomMcpDialog({
   const [draftHeaderValue, setDraftHeaderValue] = React.useState("");
   const [headerError, setHeaderError] = React.useState<string | null>(null);
   const [jsonText, setJsonText] = React.useState("");
-  const [selectedJsonIndex, setSelectedJsonIndex] = React.useState("0");
+  const [selectedSourceKeys, setSelectedSourceKeys] = React.useState<
+    ReadonlySet<string>
+  >(new Set());
+  const [batchStatusByKey, setBatchStatusByKey] = React.useState<
+    Record<string, BatchItemState>
+  >({});
+  const [batchProgress, setBatchProgress] = React.useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const [selectedDeviceId, setSelectedDeviceId] = React.useState("");
+  const [stdioStatusByKey, setStdioStatusByKey] = React.useState<
+    Record<string, StdioRegisterState>
+  >({});
   const [testResult, setTestResult] =
     React.useState<CustomServerTestResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const jsonInputRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  React.useEffect(() => {
+    if (!open || !initialValues) return;
+    setTab("form");
+    if (initialValues.id) {
+      const normalizedId = normalizeMcpServerId(initialValues.id);
+      if (normalizedId) {
+        setId(normalizedId);
+        setIdManuallyEdited(true);
+      }
+    }
+    if (initialValues.title) {
+      setTitle(initialValues.title);
+    }
+    if (initialValues.url) {
+      setUrl(initialValues.url);
+    }
+    setTestResult(null);
+    setError(null);
+  }, [open, initialValues]);
+
+  const devicesQuery = useQuery({
+    ...deviceListQueryOptions(false),
+    enabled: open && tab === "json",
+  });
+  const pairedDevices = React.useMemo(
+    () =>
+      (devicesQuery.data?.devices ?? []).filter((device) => !device.revoked),
+    [devicesQuery.data?.devices],
+  );
+
+  React.useEffect(() => {
+    if (pairedDevices.length === 0) {
+      setSelectedDeviceId("");
+      return;
+    }
+    if (
+      !selectedDeviceId ||
+      !pairedDevices.some((device) => device.id === selectedDeviceId)
+    ) {
+      const online = pairedDevices.find((device) => device.online);
+      setSelectedDeviceId((online ?? pairedDevices[0])?.id ?? "");
+    }
+  }, [pairedDevices, selectedDeviceId]);
 
   const resetAll = React.useCallback(() => {
     setTab("form");
@@ -123,7 +213,10 @@ export function CustomMcpDialog({
     setDraftHeaderValue("");
     setHeaderError(null);
     setJsonText("");
-    setSelectedJsonIndex("0");
+    setSelectedSourceKeys(new Set());
+    setBatchStatusByKey({});
+    setBatchProgress(null);
+    setStdioStatusByKey({});
     setTestResult(null);
     setError(null);
   }, []);
@@ -162,25 +255,220 @@ export function CustomMcpDialog({
     },
   });
 
+  const registerDeviceMcp = useMutation({
+    ...registerDeviceMcpServerMutationOptions(queryClient),
+  });
+
   const parsedJson = React.useMemo(
     () => (jsonText.trim() ? parseMcpServersJson(jsonText) : null),
     [jsonText],
   );
 
-  React.useEffect(() => {
-    if (parsedJson?.ok) {
-      const idx = Number.parseInt(selectedJsonIndex, 10);
-      if (Number.isNaN(idx) || idx < 0 || idx >= parsedJson.entries.length) {
-        setSelectedJsonIndex("0");
-      }
-    }
-  }, [parsedJson, selectedJsonIndex]);
+  const remoteEntries: ParsedMcpServerEntry[] = React.useMemo(
+    () => (parsedJson?.ok ? parsedJson.entries : []),
+    [parsedJson],
+  );
 
-  const selectedEntry: ParsedMcpServerEntry | null = React.useMemo(() => {
-    if (!parsedJson?.ok) return null;
-    const idx = Number.parseInt(selectedJsonIndex, 10);
-    return parsedJson.entries[idx] ?? parsedJson.entries[0] ?? null;
-  }, [parsedJson, selectedJsonIndex]);
+  const stdioEntries: ParsedStdioServerEntry[] = React.useMemo(
+    () => parsedJson?.stdioEntries ?? [],
+    [parsedJson],
+  );
+
+  const remoteEntriesKey = React.useMemo(
+    () => remoteEntries.map((entry) => entry.sourceKey).join("\0"),
+    [remoteEntries],
+  );
+
+  React.useEffect(() => {
+    if (!remoteEntriesKey) {
+      setSelectedSourceKeys(new Set());
+      setBatchStatusByKey({});
+      return;
+    }
+    setSelectedSourceKeys(new Set(remoteEntriesKey.split("\0")));
+    setBatchStatusByKey({});
+  }, [remoteEntriesKey]);
+
+  const stdioEntriesKey = React.useMemo(
+    () => stdioEntries.map((entry) => entry.sourceKey).join("\0"),
+    [stdioEntries],
+  );
+
+  React.useEffect(() => {
+    if (!stdioEntriesKey) {
+      setStdioStatusByKey({});
+      return;
+    }
+    setStdioStatusByKey({});
+  }, [stdioEntriesKey]);
+
+  const selectedRemoteEntries = React.useMemo(
+    () =>
+      remoteEntries.filter((entry) => selectedSourceKeys.has(entry.sourceKey)),
+    [remoteEntries, selectedSourceKeys],
+  );
+
+  const firstSelectedEntry: ParsedMcpServerEntry | null =
+    selectedRemoteEntries[0] ?? remoteEntries[0] ?? null;
+
+  const allRemoteSelected =
+    remoteEntries.length > 0 &&
+    selectedRemoteEntries.length === remoteEntries.length;
+
+  const toggleSelectAllRemote = (checked: boolean) => {
+    if (checked) {
+      setSelectedSourceKeys(
+        new Set(remoteEntries.map((entry) => entry.sourceKey)),
+      );
+    } else {
+      setSelectedSourceKeys(new Set());
+    }
+  };
+
+  const toggleRemoteEntry = (sourceKey: string) => {
+    setSelectedSourceKeys((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(sourceKey)) next.add(sourceKey);
+      return next;
+    });
+  };
+
+  const importSingleRemoteEntry = async (
+    entry: ParsedMcpServerEntry,
+  ): Promise<boolean> => {
+    const cleanId = normalizeMcpServerId(entry.id || entry.sourceKey);
+    const cleanTitle = entry.title.trim() || cleanId;
+    if (!cleanId) {
+      setBatchStatusByKey((prev) => ({
+        ...prev,
+        [entry.sourceKey]: {
+          status: "error",
+          message: `无法为「${entry.sourceKey}」生成合法的服务器 ID。`,
+        },
+      }));
+      return false;
+    }
+    setBatchStatusByKey((prev) => ({
+      ...prev,
+      [entry.sourceKey]: { status: "importing" },
+    }));
+    try {
+      const credentialId = entry.token
+        ? await storeMcpToken(cleanId, entry.token)
+        : undefined;
+      const customHeaders: Record<string, string> = {};
+      for (const header of entry.customHeaders) {
+        if (header.key.trim() && header.value) {
+          customHeaders[header.key.trim()] = header.value;
+        }
+      }
+      await addCustomServerRequest({
+        id: cleanId,
+        title: cleanTitle,
+        url: entry.url,
+        transport: entry.transport,
+        ...(credentialId ? { credentialId } : {}),
+        ...(Object.keys(customHeaders).length > 0 ? { customHeaders } : {}),
+      });
+      setBatchStatusByKey((prev) => ({
+        ...prev,
+        [entry.sourceKey]: { status: "success" },
+      }));
+      return true;
+    } catch (thrown) {
+      setBatchStatusByKey((prev) => ({
+        ...prev,
+        [entry.sourceKey]: {
+          status: "error",
+          message:
+            thrown instanceof Error ? thrown.message : "导入失败，请重试。",
+        },
+      }));
+      return false;
+    }
+  };
+
+  const handleBatchImport = async () => {
+    if (selectedRemoteEntries.length === 0 || batchProgress !== null) return;
+    setError(null);
+    const targets = selectedRemoteEntries.filter(
+      (entry) => batchStatusByKey[entry.sourceKey]?.status !== "success",
+    );
+    const runList = targets.length > 0 ? targets : selectedRemoteEntries;
+    setBatchProgress({ done: 0, total: runList.length });
+    let succeeded = 0;
+    let failed = 0;
+    try {
+      for (let idx = 0; idx < runList.length; idx += 1) {
+        const entry = runList[idx];
+        if (!entry) continue;
+        const ok = await importSingleRemoteEntry(entry);
+        if (ok) succeeded += 1;
+        else failed += 1;
+        setBatchProgress({ done: idx + 1, total: runList.length });
+      }
+    } finally {
+      await invalidatePlugins(queryClient);
+      setBatchProgress(null);
+    }
+
+    if (failed === 0 && succeeded > 0) {
+      toast.success(`已批量导入 ${succeeded} 个远程 MCP 服务器`);
+      if (stdioEntries.length === 0) {
+        onOpenChange(false);
+        resetAll();
+      }
+    } else if (failed > 0) {
+      setError(
+        `批量导入完成：${succeeded} 个成功，${failed} 个失败。请查看下方错误并重试失败项。`,
+      );
+    }
+  };
+
+  const handleRetrySingleRemote = async (entry: ParsedMcpServerEntry) => {
+    if (batchProgress !== null) return;
+    setError(null);
+    const ok = await importSingleRemoteEntry(entry);
+    await invalidatePlugins(queryClient);
+    if (ok) {
+      toast.success(`已成功导入「${entry.title || entry.id}」`);
+    }
+  };
+
+  const handleRegisterStdioEntry = async (entry: ParsedStdioServerEntry) => {
+    const deviceId = selectedDeviceId || "paired-pc";
+    const cleanId = normalizeMcpServerId(entry.id || entry.sourceKey);
+    const safeId = cleanId.length >= 2 ? cleanId : `pc-${cleanId || "mcp"}`;
+    const source =
+      [entry.command, ...entry.args].filter(Boolean).join(" ").slice(0, 160) ||
+      "stdio";
+    setStdioStatusByKey((prev) => ({
+      ...prev,
+      [entry.sourceKey]: { status: "registering" },
+    }));
+    try {
+      await registerDeviceMcp.mutateAsync({
+        id: safeId,
+        title: entry.title || entry.sourceKey,
+        deviceId,
+        source,
+      });
+      setStdioStatusByKey((prev) => ({
+        ...prev,
+        [entry.sourceKey]: { status: "registered" },
+      }));
+      toast.success(`已将「${entry.title || entry.sourceKey}」登记到已配对电脑`);
+    } catch (thrown) {
+      setStdioStatusByKey((prev) => ({
+        ...prev,
+        [entry.sourceKey]: {
+          status: "error",
+          message:
+            thrown instanceof Error ? thrown.message : "登记失败，请重试。",
+        },
+      }));
+    }
+  };
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -349,12 +637,12 @@ export function CustomMcpDialog({
     setHeaderError(null);
 
     if (tab === "json") {
-      if (selectedEntry) {
-        applyParsedEntry(selectedEntry);
-      } else if (parsedJson && !parsedJson.ok) {
+      if (selectedRemoteEntries.length > 0) {
+        await handleBatchImport();
+      } else if (parsedJson && !parsedJson.ok && parsedJson.kind !== "stdio") {
         setError(parsedJson.error);
       } else {
-        setError("请先粘贴有效的 mcpServers JSON 并导入到表单。");
+        setError("请先粘贴有效的 mcpServers JSON 并勾选要导入的远程服务器。");
       }
       return;
     }
@@ -389,13 +677,14 @@ export function CustomMcpDialog({
     }
   };
 
-  const isBusy = addCustom.isPending || testConnection.isPending;
+  const isBusy =
+    addCustom.isPending || testConnection.isPending || batchProgress !== null;
 
   return (
     <SettingsDialog
-      className="max-w-[620px]"
+      className="max-w-[680px]"
       description={
-        "支持直接粘贴标准 mcpServers JSON，配置自定义加密 Header 并在保存前测试连通性。"
+        "支持直接粘贴标准 mcpServers JSON 批量导入远程服务器，自动识别本地 stdio 配置并登记到已配对电脑。"
       }
       error={error}
       footer={
@@ -435,16 +724,34 @@ export function CustomMcpDialog({
               </Button>
             </>
           ) : (
-            <Button
-              data-testid="apply-mcp-json-btn"
-              disabled={!selectedEntry}
-              onClick={() => {
-                if (selectedEntry) applyParsedEntry(selectedEntry);
-              }}
-              type="button"
-            >
-              {"导入到表单"}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                data-testid="apply-mcp-json-btn"
+                disabled={isBusy || !firstSelectedEntry}
+                onClick={() => {
+                  if (firstSelectedEntry) applyParsedEntry(firstSelectedEntry);
+                }}
+                type="button"
+                variant="outline"
+              >
+                {"导入选中到表单"}
+              </Button>
+              <Button
+                data-testid="batch-import-mcp-json-btn"
+                disabled={isBusy || selectedRemoteEntries.length === 0}
+                onClick={() => void handleBatchImport()}
+                type="button"
+              >
+                {batchProgress ? (
+                  <>
+                    <IconLoader2 className="size-3.5 animate-spin" />
+                    {`导入中 (${batchProgress.done}/${batchProgress.total})…`}
+                  </>
+                ) : (
+                  `批量导入 ${selectedRemoteEntries.length} 个远程服务器`
+                )}
+              </Button>
+            </div>
           )}
         </>
       }
@@ -506,98 +813,291 @@ export function CustomMcpDialog({
               />
             </Field>
 
-            {parsedJson && !parsedJson.ok ? (
+            {parsedJson && !parsedJson.ok && parsedJson.kind !== "stdio" ? (
               <div
-                className={
-                  parsedJson.kind === "stdio"
-                    ? "flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
-                    : "flex items-start gap-2 rounded-xl border border-destructive/35 bg-destructive/10 p-3 text-xs text-destructive"
-                }
-                data-testid={
-                  parsedJson.kind === "stdio"
-                    ? "custom-mcp-stdio-notice"
-                    : "custom-mcp-json-error"
-                }
+                className="flex items-start gap-2 rounded-xl border border-destructive/35 bg-destructive/10 p-3 text-xs text-destructive"
+                data-testid="custom-mcp-json-error"
                 role="alert"
               >
-                {parsedJson.kind === "stdio" ? (
-                  <IconInfoCircle className="mt-0.5 size-4 shrink-0" />
-                ) : (
-                  <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                )}
+                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
                 <span>{parsedJson.error}</span>
               </div>
             ) : null}
 
-            {parsedJson?.ok ? (
-              <div className="space-y-3">
-                {parsedJson.warnings.map((warning) => (
-                  <div
-                    className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
-                    key={warning}
-                    role="status"
-                  >
-                    <IconInfoCircle className="mt-0.5 size-4 shrink-0" />
-                    <span>{warning}</span>
+            {remoteEntries.length > 0 ? (
+              <div
+                className="space-y-2"
+                data-testid="custom-mcp-remote-checklist"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    {`已识别 ${remoteEntries.length} 个远程 MCP 服务器`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      checked={allRemoteSelected}
+                      data-testid="custom-mcp-select-all"
+                      disabled={batchProgress !== null}
+                      id="custom-mcp-select-all-cb"
+                      onCheckedChange={(checked) =>
+                        toggleSelectAllRemote(Boolean(checked))
+                      }
+                    />
+                    <label
+                      className="cursor-pointer select-none text-xs text-muted-foreground"
+                      htmlFor="custom-mcp-select-all-cb"
+                    >
+                      {"全选"}
+                    </label>
                   </div>
-                ))}
+                </div>
 
-                {parsedJson.entries.length > 1 ? (
-                  <Field>
-                    <FieldLabel>
-                      {`检测到 ${parsedJson.entries.length} 个远程 MCP 服务器，请选择要导入的一项`}
-                    </FieldLabel>
+                <div className="space-y-2">
+                  {remoteEntries.map((entry) => {
+                    const checked = selectedSourceKeys.has(entry.sourceKey);
+                    const rowStatus = batchStatusByKey[entry.sourceKey] ?? {
+                      status: "idle",
+                    };
+                    const rowToneClass =
+                      rowStatus.status === "error"
+                        ? "border-destructive/40 bg-destructive/5"
+                        : checked || rowStatus.status === "success"
+                          ? "border-emerald-500/35 bg-emerald-500/10"
+                          : "border-border bg-muted/30";
+                    const displayLabel =
+                      entry.title && entry.title !== entry.id
+                        ? `${entry.title} (${entry.id})`
+                        : entry.id || entry.sourceKey;
+
+                    return (
+                      <div
+                        className={`rounded-xl border p-3 transition-colors ${rowToneClass}`}
+                        data-testid={`custom-mcp-remote-row-${entry.id}`}
+                        key={entry.sourceKey}
+                      >
+                        <div className="flex items-start gap-3">
+                          <Checkbox
+                            checked={checked}
+                            className="mt-0.5"
+                            data-testid={`custom-mcp-remote-cb-${entry.id}`}
+                            disabled={batchProgress !== null}
+                            id={`remote-cb-${entry.sourceKey}`}
+                            onCheckedChange={() =>
+                              toggleRemoteEntry(entry.sourceKey)
+                            }
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label
+                                className="cursor-pointer text-sm font-medium text-foreground"
+                                htmlFor={`remote-cb-${entry.sourceKey}`}
+                              >
+                                {displayLabel}
+                              </label>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded border border-border/70 bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                  {TRANSPORT_BADGE_LABELS[entry.transport]}
+                                </span>
+                                {entry.token ? (
+                                  <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                    {"已提取 Bearer 令牌"}
+                                  </span>
+                                ) : null}
+                                {entry.customHeaders.length > 0 ? (
+                                  <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                    {`${entry.customHeaders.length} 项自定义 Header`}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="truncate font-mono text-xs text-muted-foreground">
+                              {entry.url}
+                            </div>
+
+                            {rowStatus.status === "importing" ? (
+                              <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground">
+                                <IconLoader2 className="size-3.5 animate-spin" />
+                                <span>{"正在连接并导入…"}</span>
+                              </div>
+                            ) : null}
+
+                            {rowStatus.status === "success" ? (
+                              <div
+                                className="flex items-center gap-1.5 pt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                                data-testid={`custom-mcp-remote-success-${entry.id}`}
+                              >
+                                <IconCheck className="size-3.5 shrink-0" />
+                                <span>{"已导入并刷新工具"}</span>
+                              </div>
+                            ) : null}
+
+                            {rowStatus.status === "error" ? (
+                              <div
+                                className="flex items-start justify-between gap-2 pt-1 text-xs text-destructive"
+                                data-testid={`custom-mcp-remote-error-${entry.id}`}
+                                role="alert"
+                              >
+                                <div className="flex items-start gap-1.5 min-w-0">
+                                  <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                                  <span className="break-words">
+                                    {rowStatus.message}
+                                  </span>
+                                </div>
+                                <Button
+                                  className="h-6 shrink-0 px-2 text-xs"
+                                  data-testid={`custom-mcp-remote-retry-${entry.id}`}
+                                  disabled={batchProgress !== null}
+                                  onClick={() =>
+                                    void handleRetrySingleRemote(entry)
+                                  }
+                                  size="sm"
+                                  type="button"
+                                  variant="outline"
+                                >
+                                  <IconRefresh className="size-3" />
+                                  {"重试"}
+                                </Button>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {stdioEntries.length > 0 ? (
+              <div
+                className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200"
+                data-testid="custom-mcp-stdio-notice"
+                role="status"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-medium">
+                    <IconAlertTriangle className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      {`检测到 ${stdioEntries.length} 个本地 stdio 配置（需配对电脑）`}
+                    </span>
+                  </div>
+                  {pairedDevices.length > 1 ? (
                     <Select
                       onValueChange={(value) => {
-                        if (value !== null) setSelectedJsonIndex(value);
+                        if (value !== null) setSelectedDeviceId(value);
                       }}
-                      value={selectedJsonIndex}
+                      value={selectedDeviceId}
                     >
-                      <SelectTrigger data-testid="custom-mcp-json-server-select">
+                      <SelectTrigger
+                        className="h-7 w-[180px] bg-background text-xs"
+                        data-testid="custom-mcp-stdio-device-select"
+                      >
                         <SelectValue>
-                          {selectedEntry
-                            ? `${selectedEntry.title} (${selectedEntry.id})`
-                            : "选择服务器"}
+                          {pairedDevices.find(
+                            (device) => device.id === selectedDeviceId,
+                          )?.name ?? "选择配对电脑"}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
-                        {parsedJson.entries.map((entry, index) => (
-                          <SelectItem
-                            data-testid={`custom-mcp-json-option-${entry.id}`}
-                            key={entry.sourceKey}
-                            value={String(index)}
-                          >
-                            {`${entry.title} (${entry.id})`}
+                        {pairedDevices.map((device) => (
+                          <SelectItem key={device.id} value={device.id}>
+                            {`${device.name}${device.online ? " · 在线" : ""}`}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                  </Field>
-                ) : null}
+                  ) : pairedDevices.length === 1 ? (
+                    <span className="text-[11px] text-amber-800/80 dark:text-amber-200/80">
+                      {`目标电脑：${pairedDevices[0]?.name}`}
+                    </span>
+                  ) : null}
+                </div>
 
-                {selectedEntry ? (
-                  <div
-                    className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs"
-                    data-testid="custom-mcp-json-preview"
-                  >
-                    <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
-                      <IconCheck className="size-4 shrink-0" />
-                      {`已识别远程服务器：${selectedEntry.title}（${selectedEntry.id}）`}
-                    </div>
-                    <div className="font-mono text-muted-foreground break-all">
-                      {selectedEntry.url}
-                    </div>
-                    <div className="flex flex-wrap gap-2 text-muted-foreground">
-                      <span>{`协议：${TRANSPORT_SHORT_LABELS[selectedEntry.transport]}`}</span>
-                      {selectedEntry.token ? (
-                        <span>{"· 已提取 Bearer 令牌"}</span>
-                      ) : null}
-                      {selectedEntry.customHeaders.length > 0 ? (
-                        <span>{`· ${selectedEntry.customHeaders.length} 项自定义 Header`}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
+                <div className="space-y-2">
+                  {stdioEntries.map((entry) => {
+                    const stdioState = stdioStatusByKey[entry.sourceKey] ?? {
+                      status: "idle",
+                    };
+                    const commandLine = [entry.command, ...entry.args]
+                      .filter(Boolean)
+                      .join(" ");
+
+                    return (
+                      <div
+                        className="flex flex-col gap-2 rounded-lg border border-amber-500/25 bg-background/60 p-2.5 sm:flex-row sm:items-center sm:justify-between"
+                        data-testid={`custom-mcp-stdio-row-${entry.id}`}
+                        key={entry.sourceKey}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">
+                              {entry.sourceKey}
+                            </span>
+                            <code className="truncate font-mono text-[11px] text-muted-foreground">
+                              {commandLine}
+                            </code>
+                          </div>
+                          {entry.envKeys.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-[11px] text-muted-foreground">
+                                {"环境变量："}
+                              </span>
+                              {entry.envKeys.map((envKey) => (
+                                <span
+                                  className="rounded border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+                                  key={envKey}
+                                >
+                                  {envKey}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                          {stdioState.status === "error" ? (
+                            <p
+                              className="text-destructive text-[11px]"
+                              role="alert"
+                            >
+                              {stdioState.message}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="shrink-0">
+                          {stdioState.status === "registered" ? (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                              data-testid={`custom-mcp-stdio-registered-${entry.id}`}
+                            >
+                              <IconCheck className="size-3.5" />
+                              {"已登记到配对电脑"}
+                            </span>
+                          ) : (
+                            <Button
+                              data-testid={`register-stdio-${entry.id}`}
+                              disabled={stdioState.status === "registering"}
+                              onClick={() =>
+                                void handleRegisterStdioEntry(entry)
+                              }
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              {stdioState.status === "registering" ? (
+                                <>
+                                  <IconLoader2 className="size-3.5 animate-spin" />
+                                  {"登记中…"}
+                                </>
+                              ) : stdioState.status === "error" ? (
+                                "重试登记"
+                              ) : (
+                                "登记到已配对电脑"
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             ) : null}
           </div>

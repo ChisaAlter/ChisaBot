@@ -28,6 +28,9 @@ const { createTrayController } = require("./main/tray");
 const { createProfileOrchestrator } = require("./main/profile-orchestrator");
 const { createUpdateController } = require("./main/update-controller");
 const { createShellShortcutsController } = require("./main/shell-shortcuts");
+const {
+  createQuickAskShortcutController,
+} = require("./main/quick-ask-shortcut");
 const { registerIpc } = require("./main/ipc-router");
 
 if (process.platform === "win32") app.setAppUserModelId(APP_USER_MODEL_ID);
@@ -240,6 +243,9 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
   ctx.profileOrchestrator = createProfileOrchestrator(ctx);
   ctx.updateController = createUpdateController(ctx);
   ctx.shellShortcuts = createShellShortcutsController(ctx);
+  ctx.quickAskShortcut = createQuickAskShortcutController(ctx, {
+    onTrigger: () => ctx.windowManager.toggleQuickAsk(),
+  });
 
   try {
     if (process.defaultApp && process.argv.length >= 2) {
@@ -320,6 +326,7 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     ctx.windowManager.disposePrewarmedChatWindow();
     ctx.updateController.stopTimersForQuit();
     try {
+      ctx.quickAskShortcut?.dispose?.();
       globalShortcut?.unregisterAll?.();
     } catch {}
     ctx.agent?.stop();
@@ -417,21 +424,11 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
 
     registerIpc(ctx);
 
-    try {
-      globalShortcut?.register?.("Alt+Space", () => {
-        void Promise.resolve(ctx.windowManager.openApp()).then((win) => {
-          if (win && !win.isDestroyed()) {
-            win.show();
-            win.focus();
-            win.webContents
-              .executeJavaScript(
-                'window.dispatchEvent(new CustomEvent("chisabot-spotlight"))',
-              )
-              .catch(() => {});
-          }
-        });
-      });
-    } catch {}
+    ctx.quickAskShortcut.syncFromConfig();
+
+    setTimeout(() => {
+      ctx.windowManager.prewarmQuickAsk();
+    }, 1200).unref();
 
     setTimeout(() => {
       void ctx.shellShortcuts.refreshShellIfChanged().catch(() => {});

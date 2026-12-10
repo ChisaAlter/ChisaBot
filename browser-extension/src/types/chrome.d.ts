@@ -82,6 +82,36 @@ export interface ChromeWebNavigationTargetDetails {
   timeStamp: number;
 }
 
+export interface ChromeContextMenuCreateProperties {
+  id: string;
+  parentId?: string;
+  title?: string;
+  type?: "normal" | "checkbox" | "radio" | "separator";
+  contexts?: Array<
+    | "all"
+    | "page"
+    | "frame"
+    | "selection"
+    | "link"
+    | "editable"
+    | "image"
+    | "video"
+    | "audio"
+    | "action"
+  >;
+  documentUrlPatterns?: string[];
+}
+
+export interface ChromeContextMenuOnClickData {
+  menuItemId: string | number;
+  parentMenuItemId?: string | number;
+  selectionText?: string;
+  pageUrl?: string;
+  frameUrl?: string;
+  linkUrl?: string;
+  srcUrl?: string;
+}
+
 export interface ChromeApi {
   runtime: {
     id: string;
@@ -216,6 +246,19 @@ export interface ChromeApi {
     onCreatedNavigationTarget: ChromeEvent<
       (details: ChromeWebNavigationTargetDetails) => void
     >;
+  };
+  contextMenus?: {
+    create(
+      createProperties: ChromeContextMenuCreateProperties,
+      callback?: () => void,
+    ): string | number;
+    removeAll(callback?: () => void): void;
+    onClicked: ChromeEvent<
+      (info: ChromeContextMenuOnClickData, tab?: ChromeTab) => void
+    >;
+  };
+  commands?: {
+    onCommand: ChromeEvent<(command: string, tab?: ChromeTab) => void>;
   };
 }
 

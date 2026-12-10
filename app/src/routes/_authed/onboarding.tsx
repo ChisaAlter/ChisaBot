@@ -13,47 +13,20 @@ import {
   MAIN_CONTENT_ID,
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
-import {
-  ModelDiscoveryField,
-  type ModelDiscoveryStatus,
-} from "@/components/settings/model-discovery-field";
+import { ChatModelFormFields } from "@/components/settings/chat-model-form";
 import { ModelProviderPresetPicker } from "@/components/settings/model-provider-presets";
-import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
-import {
-  Field,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import { saveAvatarDraft } from "@/lib/agents/avatars";
 import { createAgentMutationOptions } from "@/lib/agents/mutations";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { appConfig } from "@/lib/generated/application-config";
+import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import {
-  type ModelSettingsDraft,
-  type ModelSettingsErrors,
-  modelDiscoveryInput,
-  modelDiscoveryValidation,
-  modelSettingsInput,
-  modelSettingsValidation,
-} from "@/lib/model-settings/form";
-import {
-  type DiscoveredModelItem,
-  discoverModelsMutationOptions,
-  saveModelSettingsMutationOptions,
-  testModelConnectionMutationOptions,
-} from "@/lib/model-settings/mutations";
-import {
-  applyModelPresetToDraft,
-  findMatchingModelPreset,
-  MODEL_PROVIDER_PRESETS,
-  type ModelProviderPreset,
-} from "@/lib/model-settings/presets";
+  type ChatModelFormController,
+  useChatModelForm,
+} from "@/lib/model-settings/use-chat-model-form";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
 import { pageHead } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
@@ -72,21 +45,19 @@ export const Route = createFileRoute("/_authed/onboarding")({
     if (!user) {
       throw redirect({ to: "/" });
     }
-    await context.queryClient
-      .ensureQueryData(deploymentCapabilitiesQueryOptions())
-      .catch(() => undefined);
+    await Promise.all([
+      context.queryClient
+        .ensureQueryData(deploymentCapabilitiesQueryOptions())
+        .catch(() => undefined),
+      user.role === "admin"
+        ? context.queryClient
+            .ensureQueryData(modelSettingsQueryOptions())
+            .catch(() => undefined)
+        : Promise.resolve(),
+    ]);
   },
   component: OnboardingPage,
 });
-
-const EMPTY_CURRENT_MODEL = {
-  provider: "openai" as const,
-  model: "",
-  baseUrl: "",
-  useApiKey: false,
-  hasApiKey: false,
-  source: "environment" as const,
-};
 
 function WelcomeStep() {
   return (
@@ -147,165 +118,29 @@ function ComputerUseStep({ desktopLocal }: { desktopLocal: boolean }) {
 }
 
 function LocalModelSetupStep({
+  form,
   onBack,
   onNext,
 }: {
+  form: ChatModelFormController;
   onBack: () => void;
   onNext: () => void;
 }) {
-  const queryClient = useQueryClient();
-  const saveModel = useMutation(saveModelSettingsMutationOptions(queryClient));
-  const testModel = useMutation(testModelConnectionMutationOptions());
-  const discoverModel = useMutation(discoverModelsMutationOptions());
-
-  const firstPreset = MODEL_PROVIDER_PRESETS[0];
-  const [presetId, setPresetId] = React.useState(firstPreset.id);
-  const [draft, setDraft] = React.useState<ModelSettingsDraft>({
-    provider: firstPreset.provider,
-    baseUrl: firstPreset.baseUrl,
-    model: firstPreset.defaultModel,
-    useApiKey: firstPreset.useApiKey,
-    apiKey: "",
-  });
-  const [errors, setErrors] = React.useState<ModelSettingsErrors>({});
-  const [feedback, setFeedback] = React.useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
-  const [discoveredModels, setDiscoveredModels] = React.useState<
-    DiscoveredModelItem[]
-  >([]);
-  const [discoveryStatus, setDiscoveryStatus] =
-    React.useState<ModelDiscoveryStatus>({ kind: "idle" });
-  const [comboboxOpen, setComboboxOpen] = React.useState(false);
-  const discoverSeqRef = React.useRef(0);
-
-  const activePreset =
-    MODEL_PROVIDER_PRESETS.find((preset) => preset.id === presetId) ??
-    findMatchingModelPreset(draft.provider, draft.baseUrl);
-  const busy = saveModel.isPending || testModel.isPending;
-
-  const resetDiscovery = () => {
-    discoverSeqRef.current += 1;
-    setDiscoveredModels([]);
-    setDiscoveryStatus({ kind: "idle" });
-    setComboboxOpen(false);
-  };
-
-  const applyPreset = (preset: ModelProviderPreset) => {
-    const isDifferentPreset = preset.id !== presetId;
-    setPresetId(preset.id);
-    setDraft((prev) => applyModelPresetToDraft(prev, preset));
-    setErrors({});
-    setFeedback(null);
-    if (isDifferentPreset) resetDiscovery();
-  };
-
-  const updateField = <K extends keyof ModelSettingsDraft>(
-    key: K,
-    value: ModelSettingsDraft[K],
-  ) => {
-    const nextProvider =
-      key === "provider"
-        ? (value as ModelSettingsDraft["provider"])
-        : draft.provider;
-    const nextBaseUrl =
-      key === "baseUrl" ? (value as string) : draft.baseUrl;
-    setDraft((prev) => ({
-      ...prev,
-      [key]: value,
-      ...(key === "useApiKey" && !value ? { apiKey: "" } : {}),
-    }));
-    if (key === "baseUrl" || key === "provider") {
-      const matched = findMatchingModelPreset(nextProvider, nextBaseUrl);
-      if (matched) setPresetId(matched.id);
-    }
-    setErrors({});
-    setFeedback(null);
-    if (key === "baseUrl" || key === "provider" || key === "useApiKey") {
-      resetDiscovery();
-    }
-  };
-
-  const validate = () => {
-    const nextErrors = modelSettingsValidation(draft, EMPTY_CURRENT_MODEL);
-    setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
-  };
-
-  const handleDiscover = async () => {
-    if (busy || discoverModel.isPending) return;
-    const nextErrors = modelDiscoveryValidation(draft, EMPTY_CURRENT_MODEL);
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    const seq = ++discoverSeqRef.current;
-    setDiscoveryStatus({ kind: "loading" });
-    try {
-      const result = await discoverModel.mutateAsync(
-        modelDiscoveryInput(draft),
-      );
-      if (discoverSeqRef.current !== seq) return;
-      if (!result.ok) {
-        setDiscoveryStatus({
-          kind: "error",
-          message:
-            result.message || "无法获取模型列表，请直接手动输入模型 ID。",
-        });
-        return;
-      }
-      setDiscoveredModels(result.models);
-      if (result.models.length === 0) {
-        setDiscoveryStatus({
-          kind: "empty",
-          message: "接口未返回可用模型，请直接手动输入模型 ID。",
-        });
-        setComboboxOpen(false);
-      } else {
-        setDiscoveryStatus({ kind: "loaded", count: result.models.length });
-        setComboboxOpen(true);
-      }
-    } catch (error) {
-      if (discoverSeqRef.current !== seq) return;
-      setDiscoveryStatus({
-        kind: "error",
-        message:
-          error instanceof Error
-            ? error.message
-            : "无法获取模型列表，请直接手动输入模型 ID。",
-      });
-    }
-  };
-
-  const handleTest = async () => {
-    if (busy || !validate()) return;
-    setFeedback(null);
-    try {
-      const result = await testModel.mutateAsync(modelSettingsInput(draft));
-      setFeedback({
-        ok: result.ok,
-        message: `${result.message}${result.ok ? `（${Math.round(result.latencyMs)} 毫秒）` : ""}`,
-      });
-    } catch (error) {
-      setFeedback({
-        ok: false,
-        message: error instanceof Error ? error.message : "无法测试模型连接。",
-      });
-    }
-  };
+  const {
+    presetId,
+    feedback,
+    busy,
+    saving,
+    testing,
+    discovering,
+    applyPreset,
+    runTest,
+    runSave,
+  } = form;
 
   const handleSaveAndContinue = async () => {
-    if (busy || !validate()) return;
-    setFeedback(null);
-    try {
-      await saveModel.mutateAsync(modelSettingsInput(draft));
-      onNext();
-    } catch (error) {
-      setFeedback({
-        ok: false,
-        message: error instanceof Error ? error.message : "无法保存模型设置。",
-      });
-    }
+    const saved = await runSave();
+    if (saved) onNext();
   };
 
   return (
@@ -321,75 +156,20 @@ function LocalModelSetupStep({
         activePresetId={presetId}
         className="mt-6 w-full max-w-xl"
         collapsible
-        disabled={busy || discoverModel.isPending}
+        disabled={busy || discovering}
         onSelect={applyPreset}
         testIdPrefix="onboarding-preset"
       />
 
       <div className="mt-5 w-full max-w-lg rounded-2xl border border-border bg-card p-6">
-        <FieldGroup>
-          <Field data-invalid={Boolean(errors.baseUrl)}>
-            <FieldLabel htmlFor="onboarding-base-url">
-              {"接口地址（Base URL）"}
-            </FieldLabel>
-            <Input
-              disabled={busy}
-              id="onboarding-base-url"
-              onChange={(event) => updateField("baseUrl", event.target.value)}
-              placeholder="https://api.example.com/v1"
-              spellCheck={false}
-              value={draft.baseUrl}
-            />
-            {errors.baseUrl ? <FieldError>{errors.baseUrl}</FieldError> : null}
-          </Field>
-
-          <Field data-invalid={Boolean(errors.apiKey)}>
-            <div className="flex items-center justify-between gap-2">
-              <FieldLabel htmlFor="onboarding-api-key">{"API Key"}</FieldLabel>
-              <label className="flex cursor-pointer items-center gap-2 text-muted-foreground text-xs">
-                <span>{"需要 API Key"}</span>
-                <Switch
-                  aria-label="需要 API Key"
-                  checked={draft.useApiKey}
-                  disabled={busy}
-                  onCheckedChange={(checked) =>
-                    updateField("useApiKey", checked)
-                  }
-                  size="sm"
-                />
-              </label>
-            </div>
-            <SecretInput
-              disabled={busy || !draft.useApiKey}
-              id="onboarding-api-key"
-              onChange={(event) => updateField("apiKey", event.target.value)}
-              placeholder={
-                draft.useApiKey
-                  ? "填写服务商提供的 API Key"
-                  : "本机 Ollama / LM Studio 默认无需 API Key"
-              }
-              value={draft.apiKey}
-            />
-            {errors.apiKey ? <FieldError>{errors.apiKey}</FieldError> : null}
-          </Field>
-
-          <ModelDiscoveryField
-            comboboxOpen={comboboxOpen}
-            disabled={busy}
-            discoveredModels={discoveredModels}
-            discovering={discoverModel.isPending}
-            discoveryStatus={discoveryStatus}
-            error={errors.model}
-            id="onboarding-model-id"
-            label="模型 ID"
-            onChange={(next) => updateField("model", next)}
-            onComboboxOpenChange={setComboboxOpen}
-            onDiscover={() => void handleDiscover()}
-            placeholder={activePreset?.modelPlaceholder ?? "搜索或输入模型 ID"}
-            testIdPrefix="onboarding-model"
-            value={draft.model}
-          />
-        </FieldGroup>
+        <ChatModelFormFields
+          form={form}
+          idPrefix="onboarding"
+          modelLabel="模型 ID"
+          modelPlaceholderFallback="搜索或输入模型 ID"
+          showDescriptions={false}
+          testIdPrefix="onboarding-model"
+        />
 
         {feedback ? (
           <p
@@ -411,13 +191,13 @@ function LocalModelSetupStep({
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
           <Button
             className="rounded-full"
-            disabled={busy || discoverModel.isPending}
-            onClick={() => void handleTest()}
+            disabled={busy || discovering}
+            onClick={() => void runTest()}
             size="sm"
             type="button"
             variant="outline"
           >
-            {testModel.isPending ? "测试中…" : "测试连接"}
+            {testing ? "测试中…" : "测试连接"}
           </Button>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -431,12 +211,12 @@ function LocalModelSetupStep({
             </Button>
             <Button
               className="rounded-full"
-              disabled={busy || discoverModel.isPending}
+              disabled={busy || discovering}
               onClick={() => void handleSaveAndContinue()}
               size="sm"
               type="button"
             >
-              {saveModel.isPending ? "保存中…" : "保存并继续"}
+              {saving ? "保存中…" : "保存并继续"}
             </Button>
           </div>
         </div>
@@ -565,10 +345,23 @@ function OnboardingPage() {
   const queryClient = useQueryClient();
   const complete = useMutation(completeOnboardingMutationOptions(queryClient));
   const createAgent = useMutation(createAgentMutationOptions(queryClient));
+  const { data: user } = useQuery(currentUserQueryOptions());
   const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
   const desktopLocal = capabilities?.deploymentMode === "desktop-local";
+  const isAdmin = user?.role === "admin";
 
-  const steps: readonly StepKind[] = desktopLocal
+  const { data: savedModelSettings } = useQuery({
+    ...modelSettingsQueryOptions(),
+    enabled: isAdmin,
+  });
+
+  // Lifted above AnimatePresence so stepping between `model` and `roster` preserves unsaved edits.
+  const modelForm = useChatModelForm({
+    savedConfig: savedModelSettings,
+    fallbackToFirstPreset: true,
+  });
+
+  const steps: readonly StepKind[] = isAdmin
     ? ["welcome", "computer", "model", "roster"]
     : ["welcome", "computer", "roster"];
 
@@ -622,9 +415,18 @@ function OnboardingPage() {
     onSuccess: () => setLeaving(true),
   });
 
+  const skipOnboarding = useMutation({
+    mutationFn: async () => {
+      await complete.mutateAsync();
+    },
+    onSuccess: () => setLeaving(true),
+  });
+
   const safeStep = Math.min(step, steps.length - 1);
   const currentStep = steps[safeStep];
   const last = safeStep === steps.length - 1;
+  const exiting =
+    leaving || finishOnboarding.isPending || skipOnboarding.isPending;
 
   const go = (to: number) => {
     const clamped = Math.max(0, Math.min(to, steps.length - 1));
@@ -641,6 +443,7 @@ function OnboardingPage() {
       case "model":
         return (
           <LocalModelSetupStep
+            form={modelForm}
             onBack={() => go(safeStep - 1)}
             onNext={() => go(safeStep + 1)}
           />
@@ -654,6 +457,8 @@ function OnboardingPage() {
         );
     }
   };
+
+  const exitError = finishOnboarding.error ?? skipOnboarding.error;
 
   return (
     // Outside `_app` on purpose: no sidebar and no chrome until onboarding is done.
@@ -676,7 +481,53 @@ function OnboardingPage() {
         tabIndex={-1}
         transition={{ duration: 0.5, ease: "easeInOut" }}
       >
-      <div className="mx-auto w-full max-w-2xl px-4">
+      <div className="mx-auto w-full max-w-2xl px-4 py-8">
+        <div className="mb-8 flex items-center justify-between gap-4">
+          <div
+            aria-label={`第 ${safeStep + 1} 步，共 ${steps.length} 步`}
+            aria-valuemax={steps.length}
+            aria-valuemin={1}
+            aria-valuenow={safeStep + 1}
+            className="flex items-center gap-2.5"
+            data-testid="onboarding-progress"
+            role="progressbar"
+          >
+            <div className="flex items-center gap-1.5" aria-hidden="true">
+              {steps.map((stepKind, index) => (
+                <span
+                  className={cn(
+                    "h-1.5 rounded-full transition-all duration-300",
+                    index === safeStep
+                      ? "w-6 bg-primary"
+                      : index < safeStep
+                        ? "w-2 bg-primary/50"
+                        : "w-2 bg-muted-foreground/30",
+                  )}
+                  key={stepKind}
+                />
+              ))}
+            </div>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {`${safeStep + 1} / ${steps.length}`}
+            </span>
+          </div>
+          {!last ? (
+            <Button
+              className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              data-testid="onboarding-skip"
+              disabled={exiting}
+              onClick={() => skipOnboarding.mutate()}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {skipOnboarding.isPending ? "正在跳过…" : "跳过引导"}
+            </Button>
+          ) : (
+            <span aria-hidden="true" className="h-8" />
+          )}
+        </div>
+
         <MotionConfig transition={{ duration: 0.5, type: "spring", bounce: 0 }}>
           {/* The frame follows each pane's height, so the buttons glide instead of jumping. */}
           <motion.div
@@ -701,9 +552,9 @@ function OnboardingPage() {
                 </motion.div>
               </AnimatePresence>
 
-              {finishOnboarding.error ? (
+              {exitError ? (
                 <p className="mt-4 text-destructive text-sm text-center" role="alert">
-                  {finishOnboarding.error.message}
+                  {exitError.message}
                 </p>
               ) : null}
 

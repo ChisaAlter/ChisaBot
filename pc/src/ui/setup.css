@@ -1,5 +1,5 @@
 body.setup-page { overflow: auto; }
-.setup { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.setup { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 48px 16px 24px; }
 .setup-card { width: 100%; max-width: 420px; padding: 28px 28px 24px; display: flex; flex-direction: column; align-items: center; }
 .orb { border-radius: 18px; box-shadow: var(--shadow-2); }
 .setup-card .t-h1 { margin-top: 16px; }
@@ -13,3 +13,4 @@ body.setup-page { overflow: auto; }
 #done .btn { margin-top: 24px; }
 .offline-rows { width: 100%; margin-top: 24px; text-align: left; }
 .setup-card > .btn.block { margin-top: 20px; }
+.setup-card > .btn.block + .btn.block { margin-top: 10px; }

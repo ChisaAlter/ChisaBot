@@ -16,6 +16,7 @@ import type {
   ImMediaKind,
   ImReply,
   ImReplyFile,
+  ImStreamSession,
   TestResult,
 } from "../types";
 import {
@@ -401,6 +402,44 @@ export class DiscordAdapter extends LoopAdapter {
     return parsed;
   }
 
+  private async editMessage(
+    channelId: string,
+    messageId: string,
+    payload: Record<string, unknown>,
+  ): Promise<JsonRecord> {
+    if (!this.botToken) throw new Error("请填写 Discord Bot Token");
+    const endpoint = `${this.apiBase}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`;
+    const response = await this.ctx.fetch(endpoint, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bot ${this.botToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const rawBody = await response.text();
+    let parsed: JsonRecord = {};
+    try {
+      parsed = parseJsonRecord(rawBody);
+    } catch {}
+    if (!response.ok) {
+      const codeStr = parsed.code != null ? String(parsed.code) : "";
+      const msgStr = asString(parsed.message) ?? rawBody.slice(0, 200);
+      const combined = `${codeStr} ${msgStr}`.trim();
+      if (detectPlatformWindowExpired("discord", response.status, combined)) {
+        throw new ImWindowExpiredError(
+          `Discord 编辑被拒（窗口关闭或用户拒收）：${combined || response.status}`,
+          "discord",
+          codeStr || response.status,
+        );
+      }
+      throw new Error(
+        `Discord 编辑失败：HTTP ${response.status} ${combined}`.trim(),
+      );
+    }
+    return parsed;
+  }
+
   async typing(inbound: ImInbound): Promise<void> {
     const channelId = asString(inbound.reply.channelId) ?? inbound.chatId;
     if (!channelId || !this.botToken) return;
@@ -413,6 +452,129 @@ export class DiscordAdapter extends LoopAdapter {
         },
       );
     } catch {}
+  }
+
+  async beginStream(inbound: ImInbound): Promise<ImStreamSession | null> {
+    if (!this.botToken) return null;
+    const channelId = asString(inbound.reply.channelId) ?? inbound.chatId;
+    const replyToId = asString(inbound.reply.messageId) ?? inbound.messageId;
+    let draftMessageId: string | null = null;
+    let lastText = "";
+
+    return {
+      update: async (text: string) => {
+        const content = text.slice(0, this.maxChunk);
+        if (!content || content === lastText) return;
+        if (draftMessageId === null) {
+          const result = await this.postMessage(channelId, {
+            content,
+            ...(replyToId
+              ? {
+                  message_reference: {
+                    message_id: replyToId,
+                    fail_if_not_exists: false,
+                  },
+                }
+              : {}),
+          });
+          const sentId = asString(result.id);
+          if (!sentId) throw new Error("Discord 发送消息未返回 id");
+          draftMessageId = sentId;
+          lastText = content;
+          return;
+        }
+        await this.editMessage(channelId, draftMessageId, { content });
+        lastText = content;
+      },
+      finish: async (reply: ImReply): Promise<ImDeliveryReceipt | undefined> => {
+        const allFiles = reply.files ?? [];
+        const inlineFiles = allFiles.filter(
+          (file): file is ImReplyFile & { dataBase64: string } =>
+            typeof file.dataBase64 === "string" &&
+            file.dataBase64.trim().length > 0,
+        );
+        const linkFiles = allFiles.filter(
+          (file) => !file.dataBase64 && file.url,
+        );
+        const chunks = reply.chunks.length
+          ? [...reply.chunks]
+          : reply.text.trim()
+            ? [reply.text.trim()]
+            : [];
+        if (linkFiles.length > 0) {
+          const suffix = formatFilesFallback(linkFiles);
+          if (chunks.length > 0) {
+            const lastIndex = chunks.length - 1;
+            const lastChunk = chunks[lastIndex] ?? "";
+            const merged = `${lastChunk}\n${suffix}`.trim();
+            if (merged.length <= this.maxChunk) {
+              chunks[lastIndex] = merged;
+            } else {
+              chunks.push(suffix);
+            }
+          } else {
+            chunks.push(suffix);
+          }
+        }
+        if (chunks.length === 0 && inlineFiles.length > 0) {
+          chunks.push("");
+        }
+        if (chunks.length === 0) return undefined;
+
+        const [first, ...rest] = chunks;
+        const messageIds: string[] = [];
+        if (first != null) {
+          if (draftMessageId === null) {
+            const result = await this.postMessage(
+              channelId,
+              {
+                content: first,
+                ...(replyToId
+                  ? {
+                      message_reference: {
+                        message_id: replyToId,
+                        fail_if_not_exists: false,
+                      },
+                    }
+                  : {}),
+              },
+              rest.length === 0 ? inlineFiles : [],
+            );
+            const sentId = asString(result.id);
+            if (sentId) messageIds.push(sentId);
+          } else {
+            if (first !== lastText) {
+              await this.editMessage(channelId, draftMessageId, {
+                content: first,
+              });
+            }
+            messageIds.push(draftMessageId);
+            if (rest.length === 0 && inlineFiles.length > 0) {
+              const attachResult = await this.postMessage(
+                channelId,
+                { content: "" },
+                inlineFiles,
+              );
+              const attachId = asString(attachResult.id);
+              if (attachId) messageIds.push(attachId);
+            }
+          }
+        }
+        for (let index = 0; index < rest.length; index++) {
+          const chunk = rest[index] ?? "";
+          const isLast = index === rest.length - 1;
+          const result = await this.postMessage(
+            channelId,
+            { content: chunk },
+            isLast ? inlineFiles : [],
+          );
+          const sentId = asString(result.id);
+          if (sentId) messageIds.push(sentId);
+        }
+        return { messageIds };
+      },
+      abort: async () => {},
+    };
   }
 
   async send(reply: ImReply): Promise<ImDeliveryReceipt | undefined> {
