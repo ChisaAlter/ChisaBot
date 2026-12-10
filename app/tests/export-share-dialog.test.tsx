@@ -20,6 +20,7 @@ import type {
   ChannelShareSummaryResponse,
   ChannelShareView,
 } from "../../shared/channel-export";
+import { installHappyDomInspectGuards } from "./preload-dom";
 
 type DialogModule = typeof import("../src/components/channels/export-share-dialog");
 
@@ -35,6 +36,7 @@ beforeAll(async () => {
     GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
+  installHappyDomInspectGuards();
   dialogMod = await import("../src/components/channels/export-share-dialog");
 }, 20_000);
 
@@ -186,5 +188,21 @@ describe("ExportShareDialog", () => {
       "create-share-link-btn",
     ) as HTMLButtonElement;
     expect(createBtn.disabled).toBe(true);
+  });
+
+  test("formats Happy DOM elements concisely on failed null assertions without OOM", () => {
+    const el = document.createElement("div");
+    el.setAttribute("data-testid", "inspect-guard-probe");
+    document.body.appendChild(el);
+    let failureMessage = "";
+    try {
+      expect(el).toBeNull();
+    } catch (error) {
+      failureMessage = error instanceof Error ? error.message : String(error);
+    } finally {
+      el.remove();
+    }
+    expect(failureMessage).toContain('<div data-testid="inspect-guard-probe">');
+    expect(failureMessage.length).toBeLessThan(256);
   });
 });
