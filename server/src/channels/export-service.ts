@@ -176,6 +176,104 @@ export type ExportableChannelRef = {
   threadId: string;
 };
 
+type GroupMessageRow = {
+  id: string;
+  owner_user_id: string;
+  agent_id: string | null;
+  text: string;
+  created_at: Date | string;
+  agent_name: string | null;
+  user_name: string | null;
+  user_email: string | null;
+};
+
+type GroupChannelMetaRow = {
+  name: string;
+  summary: string | null;
+};
+
+async function loadGroupChannelTranscript(
+  database: Database,
+  actor: AgentActor,
+  channel: ExportableChannelRef,
+  options: {
+    includeTimestamps: boolean;
+    includeToolSummaries: boolean;
+  },
+): Promise<TranscriptExportJson> {
+  const { includeTimestamps, includeToolSummaries } = options;
+
+  const [metaRows, groupRows] = await Promise.all([
+    database.$client.unsafe<GroupChannelMetaRow[]>(
+      `SELECT name, summary
+       FROM channels
+       WHERE id = $1
+       LIMIT 1`,
+      [channel.id],
+    ),
+    database.$client.unsafe<GroupMessageRow[]>(
+      `SELECT
+         gm.id,
+         gm.owner_user_id,
+         gm.agent_id,
+         gm.text,
+         gm.created_at,
+         a.name AS agent_name,
+         u.name AS user_name,
+         u.email AS user_email
+       FROM group_messages gm
+       LEFT JOIN agents a ON a.id = gm.agent_id
+       LEFT JOIN users u ON u.id = gm.owner_user_id
+       WHERE gm.channel_id = $1
+         AND gm.status = 'completed'
+       ORDER BY gm.created_at ASC, gm.id ASC`,
+      [channel.id],
+    ),
+  ]);
+
+  const meta = metaRows[0];
+  const title =
+    meta?.summary?.trim() ||
+    meta?.name?.trim() ||
+    channel.name.trim() ||
+    "多 Bot 群聊";
+
+  const messages: TranscriptMessage[] = [];
+  for (const row of groupRows) {
+    const cleaned = stripChisabotPrefix(row.text ?? "").trim();
+    if (!cleaned) continue;
+
+    const isAssistant = row.agent_id !== null;
+    const speaker = isAssistant
+      ? row.agent_name?.trim() || row.agent_id || "助手"
+      : row.user_name?.trim() ||
+        (row.owner_user_id === actor.id
+          ? "你"
+          : row.user_email?.trim() || "用户");
+    const createdAt = includeTimestamps ? isoString(row.created_at) : null;
+
+    messages.push({
+      id: row.id,
+      role: isAssistant ? "assistant" : "user",
+      speaker,
+      text: cleaned,
+      createdAt,
+    });
+  }
+
+  return {
+    version: 1,
+    channelId: channel.id,
+    title,
+    botName: null,
+    exportedAt: new Date().toISOString(),
+    messageCount: messages.length,
+    includeTimestamps,
+    includeToolSummaries,
+    messages,
+  };
+}
+
 export async function loadChannelTranscript(
   database: Database,
   actor: AgentActor,
@@ -185,11 +283,16 @@ export async function loadChannelTranscript(
     includeToolSummaries?: boolean;
   } = {},
 ): Promise<TranscriptExportJson> {
-  if (channel.agentIds.length > 1) {
-    throw new ChannelExportError("仅支持导出与分享 1:1 机器人对话。", 400);
-  }
   const includeTimestamps = options.includeTimestamps !== false;
   const includeToolSummaries = options.includeToolSummaries === true;
+
+  if (channel.agentIds.length > 1) {
+    return loadGroupChannelTranscript(database, actor, channel, {
+      includeTimestamps,
+      includeToolSummaries,
+    });
+  }
+
   const botId = channel.agentIds[0] ?? null;
 
   const [metaRows, threadRows] = await Promise.all([

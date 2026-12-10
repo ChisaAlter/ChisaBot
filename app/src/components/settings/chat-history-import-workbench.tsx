@@ -57,6 +57,7 @@ function formatDateZh(iso: string | null): string {
 
 const SUPPORTED_SOURCES = [
   "ChatGPT (conversations.json / .zip)",
+  "Claude (conversations.json / .zip)",
   "Open WebUI (.json)",
   "LobeChat (.json)",
   "Cherry Studio (.json)",

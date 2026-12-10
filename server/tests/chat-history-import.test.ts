@@ -7,11 +7,11 @@ import { eq } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { CHAT_HISTORY_IMPORT_LIMITS } from "../../shared/chat-history-import";
 import { readMessageCreatedAt } from "../../shared/message-timestamp";
+import { modelMessages } from "../src/agents/classic-runtime";
 import {
   buildCrossCoreHandoffPacket,
   buildDshMigrationContext,
 } from "../src/agents/cross-core-context";
-import { modelMessages } from "../src/agents/classic-runtime";
 import { toDshUserContent } from "../src/agents/dsh-session-executor";
 import { createAgentProfileStore } from "../src/agents/profile-store";
 import type { AgentActor } from "../src/agents/profile-types";
@@ -410,6 +410,152 @@ describe("chat history format parsers & zip security", () => {
     );
     expect(genericDoc.format).toBe("generic");
     expect(genericDoc.conversations[0]?.messages).toHaveLength(2);
+  });
+
+  test("round-trips ChisaBot TranscriptExportJson with text bodies, channelId, exportedAt, and marker stripping", () => {
+    const exportedJson = {
+      version: 1,
+      channelId: "ch-roundtrip-42",
+      title: "ChisaBot 导出回环测试",
+      botName: "Chisa 助手",
+      exportedAt: "2026-10-05T12:00:00.000Z",
+      messageCount: 2,
+      includeTimestamps: true,
+      includeToolSummaries: false,
+      messages: [
+        {
+          id: "m-1",
+          role: "user",
+          speaker: "你",
+          text: "⟦chisabot:meta=1⟧导出后再导入能保留上下文吗？",
+          createdAt: "2026-10-05T11:55:00.000Z",
+        },
+        {
+          id: "m-2",
+          role: "assistant",
+          speaker: "Chisa 助手",
+          text: "可以，text 字段和时间戳都会被完整还原。",
+          createdAt: "2026-10-05T11:56:00.000Z",
+        },
+      ],
+    };
+
+    const doc = parseChatHistoryJsonText(JSON.stringify(exportedJson));
+    expect(doc.format).toBe("generic");
+    expect(doc.conversations).toHaveLength(1);
+    const conv = doc.conversations[0];
+    expect(conv?.sourceId).toBe("ch-roundtrip-42");
+    expect(conv?.title).toBe("ChisaBot 导出回环测试");
+    expect(conv?.updatedAt).toBe("2026-10-05T12:00:00.000Z");
+    expect(conv?.messages).toHaveLength(2);
+    expect(conv?.messages[0]?.role).toBe("user");
+    expect(conv?.messages[0]?.content).toBe("导出后再导入能保留上下文吗？");
+    expect(readMessageCreatedAt(conv?.messages[0])).toBe(
+      "2026-10-05T11:55:00.000Z",
+    );
+    expect(conv?.messages[1]?.role).toBe("assistant");
+    expect(conv?.messages[1]?.content).toBe(
+      "可以，text 字段和时间戳都会被完整还原。",
+    );
+
+    // Form A array with text instead of content
+    const arrayDoc = parseChatHistoryJsonText(
+      JSON.stringify([
+        { role: "user", text: "单段数组 text 消息" },
+        { role: "assistant", text: "收到" },
+      ]),
+    );
+    expect(arrayDoc.format).toBe("generic");
+    expect(arrayDoc.conversations[0]?.messages).toHaveLength(2);
+    expect(arrayDoc.conversations[0]?.messages[0]?.content).toBe(
+      "单段数组 text 消息",
+    );
+  });
+
+  test("parses Claude JSON and ZIP exports with content block fallback and internal marker stripping", () => {
+    const claudeExport = [
+      {
+        uuid: "claude-conv-001",
+        name: "Claude 架构讨论",
+        created_at: "2026-09-20T08:00:00.000Z",
+        updated_at: "2026-09-20T08:10:00.000Z",
+        chat_messages: [
+          {
+            uuid: "cm-1",
+            sender: "human",
+            text: "⟦chisabot:bg=1⟧帮我梳理事件溯源的优缺点。",
+            content: [
+              { type: "text", text: "帮我梳理事件溯源的优缺点。" },
+            ],
+            created_at: "2026-09-20T08:01:00.000Z",
+          },
+          {
+            uuid: "cm-2",
+            sender: "assistant",
+            text: "",
+            content: [
+              { type: "thinking", thinking: "先整理审计与重放优势" },
+              { type: "tool_use", name: "web_search", input: { q: "event sourcing" } },
+              { type: "text", text: "优点是天然具备审计日志与状态重放能力。" },
+            ],
+            created_at: "2026-09-20T08:02:00.000Z",
+          },
+          {
+            uuid: "cm-3",
+            sender: "assistant",
+            text: "",
+            content: [
+              { type: "tool_use", name: "fetch_doc", input: {} },
+              { type: "tool_result", content: "ignored" },
+            ],
+            created_at: "2026-09-20T08:03:00.000Z",
+          },
+        ],
+      },
+    ];
+
+    const doc = parseChatHistoryJsonText(JSON.stringify(claudeExport));
+    expect(doc.format).toBe("claude");
+    expect(doc.conversations).toHaveLength(1);
+    const conv = doc.conversations[0];
+    expect(conv?.sourceId).toBe("claude-conv-001");
+    expect(conv?.title).toBe("Claude 架构讨论");
+    expect(conv?.createdAt).toBe("2026-09-20T08:00:00.000Z");
+    expect(conv?.updatedAt).toBe("2026-09-20T08:10:00.000Z");
+    expect(conv?.messages).toHaveLength(2);
+    expect(conv?.messages[0]?.role).toBe("user");
+    expect(conv?.messages[0]?.content).toBe("帮我梳理事件溯源的优缺点。");
+    expect(readMessageCreatedAt(conv?.messages[0])).toBe(
+      "2026-09-20T08:01:00.000Z",
+    );
+    expect(conv?.messages[1]?.role).toBe("assistant");
+    expect(conv?.messages[1]?.content).toBe(
+      "优点是天然具备审计日志与状态重放能力。",
+    );
+
+    // Claude ZIP archive containing users.json, projects.json, and conversations.json
+    const zipBuf = buildRawZip([
+      {
+        name: "users.json",
+        content: Buffer.from(JSON.stringify([{ uuid: "u-1" }]), "utf8"),
+      },
+      {
+        name: "projects.json",
+        content: Buffer.from(JSON.stringify([]), "utf8"),
+      },
+      {
+        name: "conversations.json",
+        content: Buffer.from(JSON.stringify(claudeExport), "utf8"),
+      },
+    ]);
+    const extracted = extractHistoryJsonFromZip(zipBuf);
+    expect(extracted.entryName).toBe("conversations.json");
+    const zipDoc = parseChatHistoryJsonText(
+      extracted.jsonBytes.toString("utf8"),
+    );
+    expect(zipDoc.format).toBe("claude");
+    expect(zipDoc.conversations).toHaveLength(1);
+    expect(zipDoc.conversations[0]?.sourceDigest).toBe(conv?.sourceDigest);
   });
 });
 

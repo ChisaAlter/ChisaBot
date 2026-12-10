@@ -333,7 +333,7 @@ export const ChannelPage = memo(function ChannelPage({
             open={historyOpen}
           />
         ) : null}
-        {!isGroupChannel && channel.data ? (
+        {channel.data ? (
           <LazyExportShareDialog
             channelId={channelId}
             channelTitle={channel.data.name}
