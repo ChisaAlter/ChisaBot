@@ -506,7 +506,10 @@ describe("ChatComposer uploads, clipboard paste, screenshot popover, and Setting
             kind: "image",
           };
         }}
-        onSend={(text, attachments) => sent.push({ text, attachments })}
+        onSend={(text, attachments) => {
+          sent.push({ text, attachments });
+          return true;
+        }}
         onStop={() => {}}
       />,
     );
@@ -541,7 +544,7 @@ describe("ChatComposer uploads, clipboard paste, screenshot popover, and Setting
         liveStepLabel={null}
         disabled={false}
         onToggleAttached={() => {}}
-        onSend={() => {}}
+        onSend={() => true}
         onStop={() => {}}
       />,
     );

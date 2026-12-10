@@ -38,13 +38,22 @@ interface ChatComposerProps {
   running: boolean;
   liveStepLabel: string | null;
   disabled: boolean;
+  canSend?: boolean;
+  clearDraftToken?: {
+    seq: number;
+    text: string;
+    attachmentIds?: readonly string[];
+  } | null;
   prefillAction?: PendingQuickAction | null;
   onPrefillConsumed?: (actionId: string) => void;
   onToggleAttached: () => void;
   onCaptureScreenshot?: (
     mode: "viewport" | "full_page",
   ) => Promise<ComposerAttachment | null>;
-  onSend: (text: string, attachments?: ComposerAttachment[]) => void;
+  onSend: (
+    text: string,
+    attachments?: ComposerAttachment[],
+  ) => Promise<boolean> | boolean;
   onStop: () => void;
 }
 
@@ -151,6 +160,8 @@ export function ChatComposer({
   running,
   liveStepLabel,
   disabled,
+  canSend = true,
+  clearDraftToken,
   prefillAction,
   onPrefillConsumed,
   onToggleAttached,
@@ -159,6 +170,7 @@ export function ChatComposer({
   onStop,
 }: ChatComposerProps) {
   const [draft, setDraft] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
@@ -169,6 +181,18 @@ export function ChatComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const captureWrapRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!clearDraftToken) return;
+    setDraft((prev) => (prev.trim() === clearDraftToken.text ? "" : prev));
+    if (
+      clearDraftToken.attachmentIds &&
+      clearDraftToken.attachmentIds.length > 0
+    ) {
+      const clearedIds = new Set(clearDraftToken.attachmentIds);
+      setAttachments((prev) => prev.filter((att) => !clearedIds.has(att.id)));
+    }
+  }, [clearDraftToken]);
 
   useEffect(() => {
     if (!prefillAction) return;
@@ -317,20 +341,38 @@ export function ChatComposer({
     setAttachmentError(null);
   }
 
-  function submitMessage() {
+  async function submitMessage() {
     const clean = draft.trim();
-    if ((!clean && attachments.length === 0) || disabled || running) return;
+    if (
+      (!clean && attachments.length === 0) ||
+      disabled ||
+      running ||
+      !canSend ||
+      submitting ||
+      capturingMode
+    ) {
+      return;
+    }
     const outgoingAttachments =
       attachments.length > 0 ? [...attachments] : undefined;
-    setDraft("");
-    setAttachments([]);
-    setAttachmentError(null);
-    onSend(clean, outgoingAttachments);
+    setSubmitting(true);
+    try {
+      const ok = await onSend(clean, outgoingAttachments);
+      if (ok !== false) {
+        setDraft("");
+        setAttachments([]);
+        setAttachmentError(null);
+      }
+    } catch {
+      // 发送异常时保留草稿与附件，避免用户输入丢失
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    submitMessage();
+    void submitMessage();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -340,13 +382,15 @@ export function ChatComposer({
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
-      submitMessage();
+      void submitMessage();
     }
   }
 
-  const canSend =
+  const canSubmit =
     !disabled &&
+    canSend &&
     !running &&
+    !submitting &&
     !capturingMode &&
     (draft.trim().length > 0 || attachments.length > 0);
 
@@ -563,7 +607,11 @@ export function ChatComposer({
               停止
             </button>
           ) : (
-            <button type="submit" className="sp-send-btn" disabled={!canSend}>
+            <button
+              type="submit"
+              className="sp-send-btn"
+              disabled={!canSubmit}
+            >
               发送
             </button>
           )}

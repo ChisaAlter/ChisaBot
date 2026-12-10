@@ -168,6 +168,25 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [liveCard, setLiveCard] = useState<BrowserLiveCardState | null>(null);
   const [running, setRunning] = useState(false);
+  const [bootstrapStatus, setBootstrapStatus] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [threadStatus, setThreadStatus] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+  const [threadError, setThreadError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<{
+    message: string;
+    retryText: string;
+    retryAttachments?: ComposerAttachment[];
+  } | null>(null);
+  const [clearDraftToken, setClearDraftToken] = useState<{
+    seq: number;
+    text: string;
+    attachmentIds?: readonly string[];
+  } | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingActions, setPendingActions] = useState<PendingQuickAction[]>(
@@ -180,6 +199,18 @@ export function App() {
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const bootstrappedRef = useRef<string | null>(null);
+  const bootstrapReqRef = useRef(0);
+  const threadReqRef = useRef(0);
+  const lastThreadRequestRef = useRef<{
+    bot: BotSummary;
+    channelId?: string;
+    fresh: boolean;
+  } | null>(null);
+  const selectedBotIdRef = useRef<string | null>(
+    runtime.settings.selectedBotId,
+  );
+  selectedBotIdRef.current = runtime.settings.selectedBotId;
+  const prevWsStateRef = useRef(runtime.wsState);
   const handledActionIdsRef = useRef<Set<string>>(new Set());
 
   const refreshDetectedTabs = useCallback(async () => {
@@ -198,52 +229,106 @@ export function App() {
 
   const openBotThread = useCallback(
     async (bot: BotSummary, channelId?: string, fresh = false) => {
+      const reqId = ++threadReqRef.current;
+      lastThreadRequestRef.current = { bot, channelId, fresh };
       setSelectedBot(bot);
-      await rpc({
-        type: "PANEL_SELECT_BOT",
-        botId: bot.id,
-        botName: bot.name,
-        botAvatarUrl: bot.avatarUrl ?? null,
-      });
-      const resp = await rpc<{
-        ok: boolean;
-        thread?: CompanionThreadResponse;
-      }>({
-        type: "PANEL_OPEN_THREAD",
-        botId: bot.id,
-        ...(channelId && !fresh ? { channelId } : {}),
-        ...(fresh ? { fresh: true } : {}),
-      });
-      if (resp.ok && resp.thread) {
+      setThreadStatus("loading");
+      setThreadError(null);
+      setSendError(null);
+      setMessages([]);
+      setActiveThreadId(null);
+      setRunning(false);
+      setLiveCard(null);
+      try {
+        await rpc({
+          type: "PANEL_SELECT_BOT",
+          botId: bot.id,
+          botName: bot.name,
+          botAvatarUrl: bot.avatarUrl ?? null,
+        });
+        if (reqId !== threadReqRef.current) return;
+        const resp = await rpc<{
+          ok: boolean;
+          error?: string;
+          thread?: CompanionThreadResponse;
+        }>({
+          type: "PANEL_OPEN_THREAD",
+          botId: bot.id,
+          ...(channelId && !fresh ? { channelId } : {}),
+          ...(fresh ? { fresh: true } : {}),
+        });
+        if (reqId !== threadReqRef.current) return;
+        if (!resp.ok || !resp.thread) {
+          setThreadStatus("error");
+          setThreadError(resp.error || "加载对话历史失败，请重试。");
+          return;
+        }
         setActiveThreadId(resp.thread.threadId || resp.thread.channelId);
         setThreads(resp.thread.history ?? []);
         setMessages(normalizeHistoryMessages(resp.thread.messages ?? []));
         setRunning(resp.thread.running);
-        if (fresh) {
-          setLiveCard(null);
-        }
+        setThreadStatus("ready");
+        setThreadError(null);
+      } catch (err) {
+        if (reqId !== threadReqRef.current) return;
+        setThreadStatus("error");
+        setThreadError(
+          err instanceof Error && err.message
+            ? err.message
+            : "加载对话历史失败，请重试。",
+        );
       }
     },
     [],
   );
 
   const loadBootstrap = useCallback(async () => {
-    const resp = await rpc<{
-      ok: boolean;
-      data?: CompanionBootstrapResponse;
-    }>({ type: "PANEL_BOOTSTRAP" });
-    if (!resp.ok || !resp.data) return;
-    const list = resp.data.bots;
-    setBots(list);
-    const chosen =
-      list.find((b) => b.id === runtime.settings.selectedBotId) ??
-      list.find((b) => b.id === resp.data?.defaultBotId) ??
-      list[0] ??
-      null;
-    if (chosen) {
-      await openBotThread(chosen);
+    const reqId = ++bootstrapReqRef.current;
+    setBootstrapStatus("loading");
+    setBootstrapError(null);
+    try {
+      const resp = await rpc<{
+        ok: boolean;
+        error?: string;
+        data?: CompanionBootstrapResponse;
+      }>({ type: "PANEL_BOOTSTRAP" });
+      if (reqId !== bootstrapReqRef.current) return;
+      if (!resp.ok || !resp.data) {
+        bootstrappedRef.current = null;
+        setBootstrapStatus("error");
+        setBootstrapError(resp.error || "加载助手列表失败，请重试。");
+        return;
+      }
+      const list = resp.data.bots;
+      setBots(list);
+      setBootstrapStatus("ready");
+      setBootstrapError(null);
+      const chosen =
+        list.find((b) => b.id === selectedBotIdRef.current) ??
+        list.find((b) => b.id === resp.data?.defaultBotId) ??
+        list[0] ??
+        null;
+      if (chosen) {
+        await openBotThread(chosen);
+      } else {
+        setSelectedBot(null);
+        setThreads([]);
+        setActiveThreadId(null);
+        setMessages([]);
+        setThreadStatus("ready");
+        setThreadError(null);
+      }
+    } catch (err) {
+      if (reqId !== bootstrapReqRef.current) return;
+      bootstrappedRef.current = null;
+      setBootstrapStatus("error");
+      setBootstrapError(
+        err instanceof Error && err.message
+          ? err.message
+          : "加载助手列表失败，请重试。",
+      );
     }
-  }, [openBotThread, runtime.settings.selectedBotId]);
+  }, [openBotThread]);
 
   const handleStreamEvent = useCallback((event: Record<string, unknown>) => {
     const type = String(event.type ?? "");
@@ -362,18 +447,55 @@ export function App() {
     return () => mq.removeEventListener("change", listener);
   }, [runtime.settings.appearance]);
 
-  // 未登录时探测已打开的 ChisaBot 标签；已登录时自动拉取 bootstrap
+  // 未登录时探测已打开的 ChisaBot 标签；已登录时自动拉取 bootstrap，恢复在线时自动重试失败的 bootstrap
   useEffect(() => {
+    const prevWsState = prevWsStateRef.current;
+    prevWsStateRef.current = runtime.wsState;
+
     if (!runtime.auth) {
       bootstrappedRef.current = null;
+      bootstrapReqRef.current += 1;
+      threadReqRef.current += 1;
+      lastThreadRequestRef.current = null;
+      setBootstrapStatus("idle");
+      setBootstrapError(null);
+      setThreadStatus("idle");
+      setThreadError(null);
+      setSendError(null);
+      setBots([]);
+      setSelectedBot(null);
+      setThreads([]);
+      setActiveThreadId(null);
+      setMessages([]);
+      setLiveCard(null);
+      setRunning(false);
       void refreshDetectedTabs();
       return;
     }
+
     const tokenKey = `${runtime.auth.serverUrl}:${runtime.auth.deviceId}`;
+    const becameOnline =
+      prevWsState !== "online" && runtime.wsState === "online";
+
     if (bootstrappedRef.current === tokenKey) return;
-    bootstrappedRef.current = tokenKey;
-    void loadBootstrap();
-  }, [runtime.auth, loadBootstrap, refreshDetectedTabs]);
+
+    if (bootstrapStatus === "idle") {
+      bootstrappedRef.current = tokenKey;
+      void loadBootstrap();
+      return;
+    }
+
+    if (bootstrapStatus === "error" && becameOnline) {
+      bootstrappedRef.current = tokenKey;
+      void loadBootstrap();
+    }
+  }, [
+    runtime.auth,
+    runtime.wsState,
+    bootstrapStatus,
+    loadBootstrap,
+    refreshDetectedTabs,
+  ]);
 
   // 新消息或实时进度变化时自动贴底（使用 instant 禁止平滑滚抖动）
   const scrollSignal = `${messages.length}:${liveCard?.stepLabel ?? ""}:${runtime.pendingApprovals.length}`;
@@ -382,47 +504,133 @@ export function App() {
     feedEndRef.current?.scrollIntoView({ behavior: "instant" });
   }, [scrollSignal]);
 
+  const handleRetryBootstrap = useCallback(() => {
+    if (!runtime.auth) return;
+    const tokenKey = `${runtime.auth.serverUrl}:${runtime.auth.deviceId}`;
+    bootstrappedRef.current = tokenKey;
+    void loadBootstrap();
+  }, [runtime.auth, loadBootstrap]);
+
+  const handleRetryThread = useCallback(() => {
+    const last = lastThreadRequestRef.current;
+    const targetBot = last?.bot ?? selectedBot ?? bots[0] ?? null;
+    if (!targetBot) return;
+    void openBotThread(targetBot, last?.channelId, last?.fresh ?? false);
+  }, [selectedBot, bots, openBotThread]);
+
+  const handleLogout = useCallback(() => {
+    setSettingsOpen(false);
+    setDrawerOpen(false);
+    setMessages([]);
+    setLiveCard(null);
+    setSendError(null);
+    void rpc({ type: "PANEL_LOGOUT" });
+  }, []);
+
+  const handleReconnect = useCallback(async () => {
+    if (reconnecting) return;
+    setReconnecting(true);
+    try {
+      await rpc({ type: "PANEL_RECONNECT" });
+    } finally {
+      setReconnecting(false);
+    }
+  }, [reconnecting]);
+
   const handleSend = useCallback(
-    async (text: string, attachments?: ComposerAttachment[]) => {
-      const botId = selectedBot?.id ?? bots[0]?.id;
-      if (!botId) return;
-      const cleanText = text.trim();
+    async (
+      text: string,
+      attachments?: ComposerAttachment[],
+    ): Promise<boolean> => {
+      const clean = text.trim();
       const hasAttachments = Boolean(attachments && attachments.length > 0);
-      if (!cleanText && !hasAttachments) return;
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `user-${Date.now()}`,
-          role: "user",
-          content: cleanText,
-          ...(hasAttachments ? { attachments } : {}),
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      if (!clean && !hasAttachments) return false;
+      const botId = selectedBot?.id ?? bots[0]?.id;
+      if (!botId) {
+        setSendError({
+          message: "助手尚未就绪，请先等待加载完成或重试。",
+          retryText: clean,
+          ...(hasAttachments ? { retryAttachments: attachments } : {}),
+        });
+        return false;
+      }
+      setSendError(null);
       setRunning(true);
-      await rpc({
-        type: "PANEL_SEND_MESSAGE",
-        botId,
-        ...(activeThreadId ? { channelId: activeThreadId } : {}),
-        text: cleanText,
-        ...(attachments && attachments.length > 0
-          ? {
-              attachments: attachments.map((att) => ({
-                name: att.name,
-                mimeType: att.mimeType,
-                data: att.data,
-                sizeBytes: att.sizeBytes,
-              })),
-            }
-          : {}),
-      });
+      try {
+        const resp = await rpc<{ ok: boolean; error?: string }>({
+          type: "PANEL_SEND_MESSAGE",
+          botId,
+          ...(activeThreadId ? { channelId: activeThreadId } : {}),
+          text: clean,
+          ...(attachments && attachments.length > 0
+            ? {
+                attachments: attachments.map((att) => ({
+                  name: att.name,
+                  mimeType: att.mimeType,
+                  data: att.data,
+                  sizeBytes: att.sizeBytes,
+                })),
+              }
+            : {}),
+        });
+        if (!resp?.ok) {
+          setRunning(false);
+          setSendError({
+            message: resp?.error || "发送消息失败，请重试。",
+            retryText: clean,
+            ...(hasAttachments ? { retryAttachments: attachments } : {}),
+          });
+          return false;
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `user-${Date.now()}`,
+            role: "user",
+            content: clean,
+            ...(hasAttachments ? { attachments } : {}),
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        return true;
+      } catch (err) {
+        setRunning(false);
+        setSendError({
+          message:
+            err instanceof Error && err.message
+              ? err.message
+              : "发送消息失败，请重试。",
+          retryText: clean,
+          ...(hasAttachments ? { retryAttachments: attachments } : {}),
+        });
+        return false;
+      }
     },
     [selectedBot, bots, activeThreadId],
   );
 
+  const handleRetrySend = useCallback(async () => {
+    if (!sendError) return;
+    const { retryText, retryAttachments } = sendError;
+    const ok = await handleSend(retryText, retryAttachments);
+    if (ok) {
+      setClearDraftToken((prev) => ({
+        seq: (prev?.seq ?? 0) + 1,
+        text: retryText,
+        attachmentIds: retryAttachments?.map((att) => att.id),
+      }));
+    }
+  }, [sendError, handleSend]);
+
   // 消费后台挂起的快捷动作（右键菜单 / 快捷键 / 划词工具栏）
   useEffect(() => {
-    if (!runtime.auth || pendingActions.length === 0) return;
+    if (
+      !runtime.auth ||
+      bootstrapStatus !== "ready" ||
+      pendingActions.length === 0
+    ) {
+      return;
+    }
     const botId = selectedBot?.id ?? bots[0]?.id;
     if (!botId) return;
     const next = pendingActions[0];
@@ -446,6 +654,7 @@ export function App() {
   }, [
     runtime.auth,
     runtime.attached,
+    bootstrapStatus,
     pendingActions,
     selectedBot,
     bots,
@@ -546,6 +755,10 @@ export function App() {
   const botName = selectedBot?.name || runtime.activeBotName || "ChisaBot";
   const liveStripLabel =
     runtime.currentStepLabel || (liveCard?.running ? liveCard.stepLabel : null);
+  const canSend =
+    bootstrapStatus === "ready" && Boolean(selectedBot?.id ?? bots[0]?.id);
+  const showRevokedBanner = runtime.wsState === "revoked";
+  const showOfflineBanner = runtime.wsState === "offline";
 
   return (
     <div className="sp-shell">
@@ -560,6 +773,39 @@ export function App() {
         }
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {showRevokedBanner ? (
+        <div className="sp-recovery-banner" data-tone="danger" role="alert">
+          <span className="sp-recovery-text">
+            {runtime.wsError || "设备令牌已被撤销或失效，请重新登录。"}
+          </span>
+          <div className="sp-yield-actions">
+            <button
+              type="button"
+              className="sp-btn sp-btn-danger sp-btn-sm"
+              onClick={handleLogout}
+            >
+              重新登录
+            </button>
+          </div>
+        </div>
+      ) : showOfflineBanner ? (
+        <div className="sp-recovery-banner" data-tone="warn" role="status">
+          <span className="sp-recovery-text">
+            {runtime.wsError || "与服务器的实时连接已断开，请尝试重新连接。"}
+          </span>
+          <div className="sp-yield-actions">
+            <button
+              type="button"
+              className="sp-btn sp-btn-primary sp-btn-sm"
+              disabled={reconnecting}
+              onClick={() => void handleReconnect()}
+            >
+              {reconnecting ? "重连中…" : "立即重连"}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {runtime.sessionState === "yielded_to_human" ? (
         <div className="sp-yield-banner" role="status">
@@ -586,7 +832,52 @@ export function App() {
       ) : null}
 
       <main className="sp-feed">
-        {messages.length === 0 && !liveCard ? (
+        {bootstrapStatus === "loading" || bootstrapStatus === "idle" ? (
+          <section className="sp-empty" data-surface="panel" role="status">
+            <div className="sp-spinner" aria-hidden="true" />
+            <h2 className="sp-empty-title">正在加载助手…</h2>
+            <p className="sp-empty-desc">
+              正在同步你的助手列表与对话上下文，请稍候。
+            </p>
+          </section>
+        ) : bootstrapStatus === "error" ? (
+          <section
+            className="sp-empty sp-empty-error"
+            data-surface="panel"
+            role="alert"
+          >
+            <h2 className="sp-empty-title">加载助手失败</h2>
+            <p className="sp-empty-desc">
+              {bootstrapError || "无法连接到 ChisaBot 服务，请检查网络后重试。"}
+            </p>
+            <button
+              type="button"
+              className="sp-btn sp-btn-primary sp-btn-sm"
+              onClick={handleRetryBootstrap}
+            >
+              重试
+            </button>
+          </section>
+        ) : threadStatus === "loading" ? (
+          <section className="sp-empty" data-surface="panel" role="status">
+            <div className="sp-spinner" aria-hidden="true" />
+            <h2 className="sp-empty-title">正在加载 {botName} 的对话…</h2>
+            <p className="sp-empty-desc">请稍候，正在同步当前会话历史。</p>
+          </section>
+        ) : threadStatus === "error" ? (
+          <div className="sp-inline-error" role="alert">
+            <span className="sp-recovery-text">
+              {threadError || "加载对话历史失败，请重试。"}
+            </span>
+            <button
+              type="button"
+              className="sp-btn sp-btn-sm"
+              onClick={handleRetryThread}
+            >
+              重试
+            </button>
+          </div>
+        ) : messages.length === 0 && !liveCard ? (
           <section className="sp-empty" data-surface="panel">
             <div className="sp-empty-avatar">
               {selectedBot?.avatarUrl ? (
@@ -597,23 +888,28 @@ export function App() {
             </div>
             <h2 className="sp-empty-title">你好，我是 {botName}</h2>
             <p className="sp-empty-desc">
-              {runtime.attached
-                ? "已附着当前浏览器页面。直接提问，我会在专属标签组中与你协作浏览。"
-                : "当前未附着网页。打开下方附着开关即可让我读取或操作当前标签页。"}
+              {bots.length === 0
+                ? "暂无可用助手，请先在 ChisaBot 中创建或配置助手。"
+                : runtime.attached
+                  ? "已附着当前浏览器页面。直接提问，我会在专属标签组中与你协作浏览。"
+                  : "当前未附着网页。打开下方附着开关即可让我读取或操作当前标签页。"}
             </p>
-            <div className="sp-quick-prompts">
-              {QUICK_PROMPTS.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className="sp-quick-chip"
-                  data-surface="control"
-                  onClick={() => void handleSend(prompt)}
-                >
-                  {prompt}
-                </button>
-              ))}
-            </div>
+            {bots.length > 0 ? (
+              <div className="sp-quick-prompts">
+                {QUICK_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="sp-quick-chip"
+                    data-surface="control"
+                    disabled={running || runtime.wsState === "revoked"}
+                    onClick={() => void handleSend(prompt)}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </section>
         ) : null}
 
@@ -670,19 +966,37 @@ export function App() {
         <div ref={feedEndRef} />
       </main>
 
+      {sendError ? (
+        <div className="sp-send-error" role="alert">
+          <span className="sp-recovery-text">{sendError.message}</span>
+          <div className="sp-yield-actions">
+            <button
+              type="button"
+              className="sp-btn sp-btn-sm"
+              disabled={running || !canSend || runtime.wsState === "revoked"}
+              onClick={() => void handleRetrySend()}
+            >
+              重试
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <ChatComposer
         attached={runtime.attached}
         activeTab={runtime.activeTab}
         running={running}
         liveStepLabel={liveStripLabel}
         disabled={runtime.wsState === "revoked"}
+        canSend={canSend}
+        clearDraftToken={clearDraftToken}
         prefillAction={prefillAction}
         onPrefillConsumed={() => setPrefillAction(null)}
         onToggleAttached={() =>
           void rpc({ type: "PANEL_SET_ATTACHED", attached: !runtime.attached })
         }
         onCaptureScreenshot={handleCaptureScreenshot}
-        onSend={(text, attachments) => void handleSend(text, attachments)}
+        onSend={handleSend}
         onStop={() => void handleStop()}
       />
 
@@ -716,12 +1030,7 @@ export function App() {
         returnFocusRef={settingsTriggerRef}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
-        onLogout={() => {
-          setSettingsOpen(false);
-          setMessages([]);
-          setLiveCard(null);
-          void rpc({ type: "PANEL_LOGOUT" });
-        }}
+        onLogout={handleLogout}
       />
     </div>
   );
