@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   type ConditionMode,
   classifyScheduleReply,
+  describeCronZh,
   describeSchedule,
   evaluateConditionOutcome,
   failStreakShouldPause,
@@ -27,6 +28,7 @@ import {
   type ScheduleConditionState,
   type ScheduleEvent,
   type ScheduleKind,
+  type SchedulePreview,
   type ScheduleRunStatus,
   type ScheduleRunView,
   type ScheduleStatus,
@@ -273,16 +275,28 @@ export const whenSchema = z.strictObject({
       "once 的另一种写法：从现在起多少分钟后（「半小时后提醒我」= 30）。和 at 二选一",
     ),
   days: z
-    .array(z.number().int().min(1).max(7))
-    .max(7)
+    .array(
+      z
+        .number()
+        .int("星期几必须是整数。")
+        .min(1, "星期几范围是 1（周一）到 7（周日）。")
+        .max(7, "星期几范围是 1（周一）到 7（周日）。"),
+    )
+    .max(7, "最多选择 7 天。")
     .optional()
     .describe("weekly：星期几，1=周一 … 7=周日"),
-  day: z.number().int().min(1).max(31).optional().describe("monthly：几号"),
+  day: z
+    .number()
+    .int("每月日期必须是整数。")
+    .min(1, "每月日期范围是 1 到 31。")
+    .max(31, "每月日期范围是 1 到 31。")
+    .optional()
+    .describe("monthly：几号"),
   every: z
     .number()
-    .int()
-    .min(15)
-    .max(720)
+    .int("间隔分钟数必须是整数。")
+    .min(15, "定时任务最密每 15 分钟一次。")
+    .max(720, "间隔最多 720 分钟（12 小时）。")
     .optional()
     .describe(
       "every_minutes：间隔分钟数，至少 15；能整除 60（15/20/30）或是整小时（60/120/180…）",
@@ -461,6 +475,11 @@ export type ScheduleDeps = {
     message: Message;
   }) => Promise<boolean>;
   botAvailable?: (ownerUserId: string, agentId: string) => Promise<boolean>;
+  /** 可选：网页直接新建定时任务未传 threadId 时，按机器人当前活跃对话或直连对话解析目标线程。 */
+  resolveThread?: (
+    ownerUserId: string,
+    agentId?: string,
+  ) => Promise<{ agentId: string; threadId: string }>;
   isSuspension?: (error: unknown) => boolean;
   isPaused?: (error: unknown) => boolean;
   /** 回合结束后释放对话锁（防定时挂起后输入框一直灰）。 */
@@ -1103,6 +1122,35 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
     const created = view(written(rows));
     if (created.status === "active") wake();
     return created;
+  }
+
+  function preview(when: WhenInput, tz?: string): SchedulePreview {
+    const timezone = tz?.trim() || SCHEDULE_DEFAULT_TZ;
+    const currentNow = now();
+    const resolved = resolveWhen(when, timezone, currentNow);
+    const nextRuns: string[] = [iso(resolved.next)];
+    if (resolved.kind === "cron" && resolved.cron) {
+      let cursor = resolved.next;
+      for (let i = 1; i < 3; i += 1) {
+        try {
+          cursor = nextOccurrence(resolved.cron, timezone, cursor);
+          nextRuns.push(iso(cursor));
+        } catch {
+          break;
+        }
+      }
+    }
+    const summary =
+      resolved.kind === "once"
+        ? `${formatWhen(resolved.runAt ?? resolved.next, timezone, currentNow)}（一次）`
+        : describeCronZh(resolved.cron ?? "");
+    return {
+      summary,
+      timezone,
+      kind: resolved.kind,
+      cron: resolved.cron,
+      nextRuns,
+    };
   }
 
   async function update(
@@ -3046,6 +3094,59 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         }),
       }),
     );
+    app.post("/preview", async (c) => {
+      const body = z
+        .strictObject({
+          when: whenSchema,
+          timezone: z.string().max(60).optional(),
+        })
+        .parse(await c.req.json());
+      return c.json({ preview: preview(body.when, body.timezone) });
+    });
+    app.post("/", async (c) => {
+      const body = z
+        .strictObject({
+          agentId: z.string().min(1).max(120).optional(),
+          threadId: z.string().min(1).max(120).optional(),
+          title: z.string().min(1, "名字不能为空。").max(60),
+          instruction: z.string().min(1, "到点时做什么不能为空。").max(4000),
+          when: whenSchema,
+          timezone: z.string().max(60).optional(),
+          paused: z.boolean().optional(),
+          agentInstanceId: z.string().max(120).nullable().optional(),
+        })
+        .parse(await c.req.json());
+      const owner = c.var.actor.id;
+      let agentId = body.agentId?.trim() || "";
+      let threadId = body.threadId?.trim() || "";
+      if (!threadId) {
+        if (!deps.resolveThread) {
+          throw new ScheduleError("缺少目标对话（threadId）。");
+        }
+        const resolved = await deps.resolveThread(owner, agentId || undefined);
+        agentId = resolved.agentId;
+        threadId = resolved.threadId;
+      } else {
+        if (!agentId) {
+          throw new ScheduleError("请选择机器人。");
+        }
+        if (deps.botAvailable && !(await deps.botAvailable(owner, agentId))) {
+          throw new ScheduleError("所选机器人不可用，请重新选择。");
+        }
+      }
+      const created = await create({
+        owner,
+        agentId,
+        threadId,
+        title: body.title,
+        instruction: body.instruction,
+        when: body.when,
+        timezone: body.timezone,
+        paused: body.paused,
+        agentInstanceId: body.agentInstanceId,
+      });
+      return c.json({ schedule: created }, 201);
+    });
     app.get("/events", async (c) => {
       const raw = c.req.query("after");
       const after =
@@ -3115,6 +3216,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
     list,
     get,
     create,
+    preview,
     update,
     remove,
     skipNext,
