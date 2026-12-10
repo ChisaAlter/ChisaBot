@@ -11,20 +11,37 @@
   // macOS 用原生红绿灯（titleBarStyle=hiddenInset，window-chrome.js）：本页 .win-ctrl 按钮按 data-os 隐藏。
   document.documentElement.dataset.os = /Mac/.test(navigator.userAgent) ? "mac" : "";
   document.addEventListener("DOMContentLoaded", () => {
-    const buttons = document.querySelectorAll("[data-win]");
-    for (const button of buttons) {
-      button.addEventListener("click", () => {
-        if (window.chisa) window.chisa.invoke("window:local", button.dataset.win).catch(() => {});
-      });
-    }
-    window.chisa?.onWindowMaximized?.((maximized) => {
-      document.documentElement.dataset.maximized = maximized ? "true" : "false";
+    const winApi = window.chisabotWindow;
+    const applyMaximized = (maximized) => {
+      const isMax = Boolean(maximized);
+      document.documentElement.dataset.maximized = isMax ? "true" : "false";
       const maxBtn = document.querySelector('[data-win="toggle-maximize"]');
       if (maxBtn) {
-        const label = maximized ? "还原" : "最大化";
+        const label = isMax ? "还原" : "最大化";
         maxBtn.setAttribute("aria-label", label);
         maxBtn.setAttribute("title", label);
       }
-    });
+    };
+    const buttons = document.querySelectorAll("[data-win]");
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        const action = button.dataset.win;
+        if (winApi) {
+          if (action === "minimize") winApi.minimize?.();
+          else if (action === "toggle-maximize") winApi.toggleMaximize?.();
+          else if (action === "close") winApi.close?.();
+          return;
+        }
+        if (window.chisa) window.chisa.invoke("window:local", action).catch(() => {});
+      });
+    }
+    if (winApi) {
+      if (typeof winApi.isMaximized === "function") {
+        Promise.resolve(winApi.isMaximized()).then(applyMaximized).catch(() => {});
+      }
+      winApi.onMaximizedChange?.(applyMaximized);
+    } else {
+      window.chisa?.onWindowMaximized?.(applyMaximized);
+    }
   });
 })();

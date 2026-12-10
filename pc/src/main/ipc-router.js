@@ -305,6 +305,10 @@ function registerIpc(ctx) {
     return po.publicState();
   });
   handleLocal("chat:retry", () => wm.retryChat());
+  handleLocal("launcher:open", () => {
+    wm.openOfflineLauncher({ reason: ctx.lastOfflineInfo?.reason || "" });
+    return true;
+  });
   handleLocal("launcher:retry", () => wm.retryFromLauncher());
   handleLocal("approval:current", () => ctx.currentApproval?.request ?? null);
   handleLocal("approval:decide", ({ id, decision }) => {
