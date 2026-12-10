@@ -1,5 +1,3 @@
-import { pageHead } from "@/lib/page-title";
-import { requireExtra } from "@/lib/deployment/extras";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -11,6 +9,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErrorCard } from "@/components/ui/skyglass";
+import {
+  DRY_RUN_CLAUSE_LABELS,
+  formatDryRunDecision,
+  formatDryRunElementClause,
+  formatDryRunFileClause,
+  formatDryRunSummary,
+  formatDryRunTruncatedNotice,
+} from "@/lib/admin-copy";
 import { isComposing } from "@/lib/composing";
 import { saveActionPolicyMutationOptions } from "@/lib/computers/mutations";
 import {
@@ -20,6 +26,8 @@ import {
   dryRunActionPolicy,
   type PolicyMode,
 } from "@/lib/computers/queries";
+import { requireExtra } from "@/lib/deployment/extras";
+import { pageHead } from "@/lib/page-title";
 import { queryClient } from "@/query-client";
 
 /**
@@ -32,7 +40,7 @@ import { queryClient } from "@/query-client";
  */
 const PRESETS: { label: string; rule: string; cost?: string }[] = [
   {
-    label: "从未提交表单",
+    label: "禁止提交表单",
     // `key` is guarded by tool name so the clause short-circuits before it on actions that have no
     // keypress in them. Both tools that can press Enter are named: `computer_type` takes a `submit`
     // flag that presses it once the text is in, and a rule naming only `computer_key` left that door
@@ -41,7 +49,7 @@ const PRESETS: { label: string; rule: string; cost?: string }[] = [
     cost: "代价：机器人在任何输入框里按回车也会被拦，因为表单在任一字段按回车都会提交。",
   },
   {
-    label: "从未在密码字段中输入",
+    label: "禁止在密码字段中输入",
     rule: 'intent == "type" && contains(element.name, "password")',
     cost: "注意：只认标签里带 password 的输入框，网页起了别的名字的密码框拦不住。",
   },
@@ -340,9 +348,7 @@ function DryRunResult({ report }: { report: DryRunReport }) {
   if (report.scanned === 0) {
     return (
       <p className="mt-2 text-xs text-muted-foreground" role="status">
-        {
-          "暂无记录的计算机操作可供测试。规则有效；匹配的内容只有在机器人行动后才会知道。"
-        }
+        {formatDryRunSummary(0, 0)}
       </p>
     );
   }
@@ -350,9 +356,7 @@ function DryRunResult({ report }: { report: DryRunReport }) {
   return (
     <div className="mt-2" role="status">
       <p className="text-xs text-muted-foreground">
-        {report.wouldRefuse === 0
-          ? `针对最近 ${report.scanned} 次记录的操作进行测试：此规则本应拒绝其中任何操作。它可能仍匹配未来的操作。`
-          : `针对最近 ${report.scanned} 次记录的操作进行测试：此规则本应拒绝 ${report.wouldRefuse}。`}
+        {formatDryRunSummary(report.scanned, report.wouldRefuse)}
       </p>
       {report.changes.length > 0 ? (
         <ul className="mt-2 divide-y divide-border rounded-md border border-border">
@@ -360,29 +364,21 @@ function DryRunResult({ report }: { report: DryRunReport }) {
             <li className="px-3 py-2" key={change.id}>
               <p className="text-xs">
                 <span className="font-medium">
-                  {change.would === "refused" ? "将拒绝" : "现在允许"}
+                  {formatDryRunDecision(change.would)}
                 </span>{" "}
                 <code className="font-mono">{change.action}</code>
                 {change.element?.name ? (
-                  <>
-                    {" "}
-                    {"开 “"}
-                    {change.element.name}”
-                  </>
+                  <> {formatDryRunElementClause(change.element.name)}</>
                 ) : null}
                 {change.command ? (
                   <>
                     {" "}
-                    {"运行中"}
+                    {DRY_RUN_CLAUSE_LABELS.commandPrefix}
                     <code className="font-mono">{change.command}</code>
                   </>
                 ) : null}
                 {change.file ? (
-                  <>
-                    {" "}
-                    {"触摸"}
-                    {change.file}
-                  </>
+                  <> {formatDryRunFileClause(change.file)}</>
                 ) : null}
               </p>
               <p className="mt-0.5 text-muted-foreground text-xs">
@@ -396,9 +392,7 @@ function DryRunResult({ report }: { report: DryRunReport }) {
       ) : null}
       {report.wouldRefuse > report.changes.length ? (
         <p className="mt-1 text-muted-foreground text-xs">
-          {"显示第一个"}
-          {report.changes.length}
-          {"; 上面的计数涵盖了所有扫描的内容。"}
+          {formatDryRunTruncatedNotice(report.changes.length)}
         </p>
       ) : null}
     </div>

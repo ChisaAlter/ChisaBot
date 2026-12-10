@@ -1180,7 +1180,7 @@ export function McpEnhancementsCard({
         </div>
 
         <Field>
-          <FieldLabel>{"连接器专属使用指引（customInstructions）"}</FieldLabel>
+          <FieldLabel>{"连接器专属使用指引"}</FieldLabel>
           <Textarea
             className="min-h-20 text-xs"
             onChange={(e) => setInstructionsDraft(e.target.value)}

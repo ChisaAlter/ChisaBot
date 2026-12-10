@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconArrowUpRight,
   IconChevronRight,
@@ -40,12 +39,22 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@/components/ui/item";
-import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
+import {
+  formatBatchGrantProgress,
+  formatGrantSelectionSummary,
+  formatGrantSummary,
+  formatHeldSummary,
+  formatWithdrawnToolNotice,
+  TOOL_SECTION_LABELS,
+  toolEffectLabel,
+} from "@/lib/admin-copy";
 import { grantRoster } from "@/lib/agents/grant-roster";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { storeMcpToken } from "@/lib/credentials/mutations";
+import { pageHead } from "@/lib/page-title";
+import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import {
   addCuratedServerMutationOptions,
   connectAccountMutationOptions,
@@ -87,32 +96,6 @@ function toggled(
   const next = new Set(set);
   if (!next.delete(member)) next.add(member);
   return next;
-}
-
-/**
- * How widely a tool is granted, in words rather than a fraction.
- *
- * "0/3" needs decoding and reads as a score. The two ends are the ones worth recognising without
- * reading — nothing holds this, or everything does — so they are named, and the middle is the only
- * case that gets a number.
- */
-function grantSummary(held: number, total: number): string {
-  if (held === 0) return "暂无机器人";
-  if (held === total) return total === 1 ? "1 Bot" : "全部机器人";
-  return `${held} / ${total} 个机器人`;
-}
-
-/**
- * How much of this vendor one Bot holds, in the same voice as {@link grantSummary}.
- *
- * The same decision counted the other way round, for the rows that open a Bot's own page against
- * this app. Named ends rather than a fraction, for the reason recorded above: "0/167" reads as a
- * score, and the two answers worth recognising without reading are none of it and all of it.
- */
-function heldSummary(held: number, total: number): string {
-  if (held === 0) return "暂无工具";
-  if (held === total) return total === 1 ? "1 tool" : "全部工具";
-  return `${held} 个 ${total} 工具`;
 }
 
 /**
@@ -448,8 +431,8 @@ function RouteComponent() {
     return (
       <PageShell
         backButton={{ label: "插件", linkProps: { to: "/admin/plugins" } }}
-        description={"此部署没有名为该名称的插件，目录也没有提供。"}
-        title={"不是插件"}
+        description={"此部署未找到该插件，目录中也没有对应条目。"}
+        title={"未找到插件"}
       >
         <PageEmpty>{"无需配置。"}</PageEmpty>
       </PageShell>
@@ -584,7 +567,7 @@ function RouteComponent() {
                */
               <Item size="sm">
                 <ItemContent>
-                  <ItemTitle>{"如何达成"}</ItemTitle>
+                  <ItemTitle>{"连接方式"}</ItemTitle>
                   <ItemDescription>
                     {
                       "此应用通过 Composio 访问，Composio 持有账户。此部署发送一个密钥和询问者的名称，因此每个人连接自己的，机器人只能看到该人可见的内容。无需粘贴令牌。"
@@ -840,7 +823,7 @@ function RouteComponent() {
               {!plugins.data?.redirectUri ? (
                 <p className="mt-3 text-destructive text-sm" role="alert">
                   {
-                    "此部署没有公共 URL，因此没有人可以完成同意流程。请设置 CHISABOT_PUBLIC_URL。"
+                    "此部署尚未配置公网访问地址，因此暂时无法完成授权流程。请先为部署配置公网访问 URL。"
                   }
                 </p>
               ) : server?.dynamicClient ? null : (
@@ -957,7 +940,7 @@ function RouteComponent() {
                        * one at a time.
                        */}
                       <span className="text-muted-foreground text-xs">
-                        {grantSummary(tool.grantedTo.length, bots.length)}
+                        {formatGrantSummary(tool.grantedTo.length, bots.length)}
                       </span>
                       {/*
                        * The effect, not a description. It is what a boundary written about writes
@@ -970,7 +953,7 @@ function RouteComponent() {
                             : "text-muted-foreground text-xs"
                         }
                       >
-                        {tool.effect === "write" ? "更改事物" : "读取"}
+                        {toolEffectLabel(tool.effect)}
                       </span>
                       <IconChevronRight className="size-4 shrink-0 text-muted-foreground" />
                     </ItemActions>
@@ -992,7 +975,7 @@ function RouteComponent() {
            */}
           {server.tools.length > 0 && bots.length > 0 ? (
             <>
-              <p className="mt-8 font-medium text-sm">{"由机器人"}</p>
+              <p className="mt-8 font-medium text-sm">{"按机器人查看"}</p>
               <PageRows>
                 {bots.map((bot, index) => (
                   <React.Fragment key={bot.id}>
@@ -1016,7 +999,7 @@ function RouteComponent() {
                       </ItemContent>
                       <ItemActions>
                         <span className="text-muted-foreground text-xs">
-                          {heldSummary(
+                          {formatHeldSummary(
                             server.tools.filter((tool) =>
                               tool.grantedTo.includes(bot.id),
                             ).length,
@@ -1059,14 +1042,15 @@ function RouteComponent() {
                       {held.name}
                     </ItemTitle>
                     <ItemDescription>
-                      {"未列出"}
-                      {title}
-                      {server.toolsRefreshedAt ? "截至上次刷新" : ""}.
+                      {formatWithdrawnToolNotice(
+                        title,
+                        Boolean(server.toolsRefreshedAt),
+                      )}
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
                     <span className="text-muted-foreground text-xs">
-                      {grantSummary(held.grantedTo.length, bots.length)}
+                      {formatGrantSummary(held.grantedTo.length, bots.length)}
                     </span>
                   </ItemActions>
                 </Item>
@@ -1216,7 +1200,7 @@ function RouteComponent() {
                */}
               <fieldset aria-labelledby="grant-to-heading" className="min-w-0">
                 <p className="mb-2 font-medium text-sm" id="grant-to-heading">
-                  {"至"}
+                  {"授权对象"}
                 </p>
                 <div className="space-y-2">
                   {bots.map((bot) => (
@@ -1251,7 +1235,7 @@ function RouteComponent() {
                         className="font-medium text-sm"
                         id="grant-reads-heading"
                       >
-                        {"读取"}
+                        {TOOL_SECTION_LABELS.read}
                       </p>
                       <Button
                         onClick={() =>
@@ -1301,7 +1285,7 @@ function RouteComponent() {
                         className="font-medium text-amber-600 text-sm dark:text-amber-500"
                         id="grant-writes-heading"
                       >
-                        {"更改事物"}
+                        {TOOL_SECTION_LABELS.write}
                       </p>
                       <Button
                         onClick={() =>
@@ -1347,11 +1331,11 @@ function RouteComponent() {
               {/* What is about to happen, in one sentence, before it does. */}
               {selectedRefs.size > 0 && chosenNames.length > 0 ? (
                 <p className="flex-1 text-muted-foreground text-xs">
-                  {`授予 ${selectedRefs.size} ${selectedRefs.size === 1 ? "工具" : "工具"}${
-                    chosenWrites > 0
-                      ? `，其中 ${chosenWrites} 项会${chosenWrites === 1 ? "修改" : "修改"}数据，`
-                      : ""
-                  } 给 ${chosenNames.join(", ")}。`}
+                  {formatGrantSelectionSummary(
+                    selectedRefs.size,
+                    chosenWrites,
+                    chosenNames,
+                  )}
                 </p>
               ) : null}
               <Button onClick={() => setDialog(null)} size="sm" variant="ghost">
@@ -1368,7 +1352,7 @@ function RouteComponent() {
               >
                 {/* The one in flight, not the ones finished: a count that starts at zero of twelve reads as nothing happening. */}
                 {granting
-                  ? `授予 ${Math.min(granting.done + 1, granting.total)} 的 ${granting.total}…`
+                  ? formatBatchGrantProgress(granting.done, granting.total)
                   : "授权"}
               </Button>
             </DialogFooter>

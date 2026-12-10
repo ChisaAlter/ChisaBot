@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { IconFileText, IconPlus } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -28,6 +27,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { useBotNames } from "@/lib/agents/bot-names";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { pageHead } from "@/lib/page-title";
 import {
   removeSkillMutationOptions,
   saveSkillMutationOptions,
@@ -232,7 +232,7 @@ function RouteComponent() {
 
       <SettingsDialog
         description={
-          "slug 是人斜杠后输入的内容，指令在输入时添加到运行中。这里每个人都可以使用它，您决定哪些机器人可以使用它。"
+          "标识名是用户输入 / 后紧跟的命令名，触发时会自动将下方指令加入本次对话。共享技能可供所有成员调用，由你决定授权给哪些机器人使用。"
         }
         dirty={dirty}
         error={error}

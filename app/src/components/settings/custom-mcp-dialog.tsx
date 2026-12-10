@@ -705,7 +705,7 @@ export function CustomMcpDialog({
                   {"自定义加密 Header"}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {"保存后将使用 KMS 加密存储"}
+                  {"保存后将加密存储"}
                 </span>
               </div>
 
