@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconAlertTriangle,
   IconArrowUpRight,
@@ -24,6 +23,7 @@ import { McpEnhancementsCard } from "@/components/settings/app-packages-panel";
 import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { confirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
   DialogBody,
@@ -42,12 +42,13 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@/components/ui/item";
-import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { grantRoster } from "@/lib/agents/grant-roster";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { storeMcpToken } from "@/lib/credentials/mutations";
+import { pageHead } from "@/lib/page-title";
+import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import {
   addCuratedServerMutationOptions,
   connectAccountMutationOptions,
@@ -87,6 +88,16 @@ function originOfUrl(raw: string): string | null {
     return new URL(raw.trim()).origin;
   } catch {
     return null;
+  }
+}
+
+/** Extract the origin (scheme + host) from a stored per-instance server URL for editing. */
+export function instanceHostFromUrl(url: string | undefined): string {
+  if (!url?.trim()) return "";
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url.trim();
   }
 }
 
@@ -264,13 +275,11 @@ function RouteComponent() {
     ...addCuratedServerMutationOptions(queryClient),
     ...report,
   });
-  const updateServer = useMutation({
-    ...updatePluginServerMutationOptions(queryClient),
-    ...report,
-  });
   const registerClient = useMutation({
     ...registerOAuthClientMutationOptions(queryClient),
-    ...report,
+  });
+  const updateServer = useMutation({
+    ...updatePluginServerMutationOptions(queryClient),
   });
   const refresh = useMutation({
     ...refreshPluginServerMutationOptions(queryClient),
@@ -378,6 +387,21 @@ function RouteComponent() {
     checkable: connection?.checkable ?? false,
   });
 
+  const openConfigDialog = (next: Exclude<OpenDialog, "grant">) => {
+    setDialogError(null);
+    if (next === "instance") {
+      setInstanceHost(instanceHostFromUrl(server?.url));
+    } else if (next === "token") {
+      setToken("");
+    } else if (next === "custom" && server) {
+      setCustomTitle(server.title);
+      setCustomUrl(server.url);
+      setCustomReplacementToken("");
+      setConfirmOriginReset(false);
+    }
+    setDialog(next);
+  };
+
   /** Adding is two writes when a token was typed: the credential, then the record pointing at it. */
   const add = async () => {
     setError(null);
@@ -398,7 +422,112 @@ function RouteComponent() {
       setClient({ clientId: "", clientSecret: "" });
       setDialog(null);
     } catch (thrown) {
-      setError((thrown as Error).message);
+      const message = (thrown as Error).message;
+      setError(message);
+      setDialogError(message);
+    }
+  };
+
+  const isDialogPending =
+    isSavingDialog ||
+    updateServer.isPending ||
+    registerClient.isPending ||
+    addCurated.isPending;
+
+  const saveDialog = async () => {
+    setDialogError(null);
+    setError(null);
+
+    if (!server) {
+      setIsSavingDialog(true);
+      try {
+        await add();
+      } finally {
+        setIsSavingDialog(false);
+      }
+      return;
+    }
+
+    setIsSavingDialog(true);
+    try {
+      if (dialog === "client") {
+        if (!client.clientId.trim() || !client.clientSecret.trim()) {
+          setDialogError("请同时填写客户端 ID 和客户端密钥。");
+          return;
+        }
+        await registerClient.mutateAsync({
+          serverId: key,
+          clientId: client.clientId.trim(),
+          clientSecret: client.clientSecret.trim(),
+        });
+        setClient({ clientId: "", clientSecret: "" });
+      } else if (dialog === "token") {
+        const cleanToken = token.trim();
+        if (!cleanToken) {
+          setDialogError("请输入新的访问令牌。");
+          return;
+        }
+        const credentialId = await storeMcpToken(key, cleanToken);
+        if (!credentialId) {
+          setDialogError("未能保存访问令牌，请重试。");
+          return;
+        }
+        await updateServer.mutateAsync({
+          serverId: key,
+          credentialId,
+        });
+        setToken("");
+      } else if (dialog === "instance") {
+        const cleanHost = instanceHost.trim();
+        if (!cleanHost) {
+          setDialogError("请输入实例主机地址。");
+          return;
+        }
+        await updateServer.mutateAsync({
+          serverId: key,
+          instanceHost: cleanHost,
+        });
+      } else if (dialog === "custom") {
+        const cleanTitle = customTitle.trim();
+        const cleanUrl = customUrl.trim();
+        if (!cleanTitle || !cleanUrl) {
+          setDialogError("请填写显示名称和 HTTPS 端点地址。");
+          return;
+        }
+        const prevOrigin = originOfUrl(server.url);
+        const nextOrigin = originOfUrl(cleanUrl);
+        const originChanged = Boolean(
+          prevOrigin && nextOrigin && prevOrigin !== nextOrigin,
+        );
+        const replacementToken = customReplacementToken.trim();
+        if (originChanged && !confirmOriginReset && !replacementToken) {
+          setDialogError(
+            "变更域名（Origin）时请先勾选确认清除旧凭据，或输入新域名的 Bearer 令牌。",
+          );
+          return;
+        }
+        const credentialId =
+          originChanged && replacementToken
+            ? await storeMcpToken(key, replacementToken)
+            : undefined;
+        await updateServer.mutateAsync({
+          serverId: key,
+          title: cleanTitle,
+          url: cleanUrl,
+          ...(credentialId ? { credentialId } : {}),
+          ...(originChanged ? { clearCredentials: true } : {}),
+        });
+        setCustomReplacementToken("");
+        setConfirmOriginReset(false);
+      }
+      setDialog(null);
+      setDialogError(null);
+    } catch (thrown) {
+      setDialogError(
+        thrown instanceof Error ? thrown.message : "保存失败，请重试。",
+      );
+    } finally {
+      setIsSavingDialog(false);
     }
   };
 
@@ -528,10 +657,24 @@ function RouteComponent() {
               <Switch
                 aria-label={`为此部署启用 ${title}`}
                 checked={server !== undefined}
+                disabled={addCurated.isPending || remove.isPending}
                 onCheckedChange={(next) => {
                   setError(null);
-                  if (next) void add();
-                  else remove.mutate(key);
+                  if (next) {
+                    void add();
+                    return;
+                  }
+                  void (async () => {
+                    const ok = await confirmDialog({
+                      title: `关闭「${title}」？`,
+                      description:
+                        "关闭后会永久移除此 MCP 服务器以及所有机器人已获得的该服务工具授权，重新开启后无法自动恢复。",
+                      confirmLabel: "关闭并移除",
+                      destructive: true,
+                    });
+                    if (!ok) return;
+                    remove.mutate(key);
+                  })();
                 }}
               />
             </ItemActions>
@@ -624,11 +767,7 @@ function RouteComponent() {
               <Item
                 render={
                   <button
-                    onClick={() => {
-                      setDialogError(null);
-                      setToken("");
-                      setDialog("token");
-                    }}
+                    onClick={() => openConfigDialog("token")}
                     type="button"
                   />
                 }
@@ -656,14 +795,7 @@ function RouteComponent() {
                   render={
                     <button
                       data-testid="edit-custom-server-trigger"
-                      onClick={() => {
-                        setDialogError(null);
-                        setCustomTitle(server.title);
-                        setCustomUrl(server.url);
-                        setCustomReplacementToken("");
-                        setConfirmOriginReset(false);
-                        setDialog("custom");
-                      }}
+                      onClick={() => openConfigDialog("custom")}
                       type="button"
                     />
                   }
@@ -709,7 +841,10 @@ function RouteComponent() {
             {auth === "user-oauth" && !server?.dynamicClient ? (
               <Item
                 render={
-                  <button onClick={() => setDialog("client")} type="button" />
+                  <button
+                    onClick={() => openConfigDialog("client")}
+                    type="button"
+                  />
                 }
                 size="sm"
               >
@@ -837,11 +972,7 @@ function RouteComponent() {
                 <Item
                   render={
                     <button
-                      onClick={() => {
-                        setDialogError(null);
-                        setInstanceHost(server?.url ?? "");
-                        setDialog("instance");
-                      }}
+                      onClick={() => openConfigDialog("instance")}
                       type="button"
                     />
                   }
@@ -1154,7 +1285,7 @@ function RouteComponent() {
 
       <Dialog
         onOpenChange={(open) => {
-          if (!open && !isSavingDialog) {
+          if (!open && !isDialogPending) {
             setDialog(null);
             setDialogError(null);
           }
@@ -1346,7 +1477,7 @@ function RouteComponent() {
           </DialogBody>
           <DialogFooter className="mt-4">
             <Button
-              disabled={isSavingDialog}
+              disabled={isDialogPending}
               onClick={() => {
                 setDialog(null);
                 setDialogError(null);
@@ -1359,109 +1490,12 @@ function RouteComponent() {
             </Button>
             <Button
               data-testid="plugin-edit-dialog-save"
-              disabled={isSavingDialog}
-              onClick={async () => {
-                setDialogError(null);
-                setError(null);
-                if (!server) {
-                  setIsSavingDialog(true);
-                  try {
-                    await add();
-                  } finally {
-                    setIsSavingDialog(false);
-                  }
-                  return;
-                }
-                setIsSavingDialog(true);
-                try {
-                  if (dialog === "client") {
-                    if (!client.clientId.trim() || !client.clientSecret.trim()) {
-                      setDialogError("请同时填写客户端 ID 和客户端密钥。");
-                      return;
-                    }
-                    await registerClient.mutateAsync({
-                      serverId: key,
-                      clientId: client.clientId.trim(),
-                      clientSecret: client.clientSecret.trim(),
-                    });
-                    setClient({ clientId: "", clientSecret: "" });
-                  } else if (dialog === "token") {
-                    const cleanToken = token.trim();
-                    if (!cleanToken) {
-                      setDialogError("请输入新的访问令牌。");
-                      return;
-                    }
-                    const credentialId = await storeMcpToken(key, cleanToken);
-                    if (!credentialId) {
-                      setDialogError("未能保存访问令牌，请重试。");
-                      return;
-                    }
-                    await updateServer.mutateAsync({
-                      serverId: key,
-                      credentialId,
-                    });
-                    setToken("");
-                  } else if (dialog === "instance") {
-                    const cleanHost = instanceHost.trim();
-                    if (!cleanHost) {
-                      setDialogError("请输入实例主机地址。");
-                      return;
-                    }
-                    await updateServer.mutateAsync({
-                      serverId: key,
-                      instanceHost: cleanHost,
-                    });
-                  } else if (dialog === "custom") {
-                    const cleanTitle = customTitle.trim();
-                    const cleanUrl = customUrl.trim();
-                    if (!cleanTitle || !cleanUrl) {
-                      setDialogError("请填写显示名称和 HTTPS 端点地址。");
-                      return;
-                    }
-                    const prevOrigin = originOfUrl(server.url);
-                    const nextOrigin = originOfUrl(cleanUrl);
-                    const originChanged = Boolean(
-                      prevOrigin && nextOrigin && prevOrigin !== nextOrigin,
-                    );
-                    const replacementToken = customReplacementToken.trim();
-                    if (
-                      originChanged &&
-                      !confirmOriginReset &&
-                      !replacementToken
-                    ) {
-                      setDialogError(
-                        "变更域名（Origin）时请先勾选确认清除旧凭据，或输入新域名的 Bearer 令牌。",
-                      );
-                      return;
-                    }
-                    const credentialId =
-                      originChanged && replacementToken
-                        ? await storeMcpToken(key, replacementToken)
-                        : undefined;
-                    await updateServer.mutateAsync({
-                      serverId: key,
-                      title: cleanTitle,
-                      url: cleanUrl,
-                      ...(credentialId ? { credentialId } : {}),
-                      ...(originChanged ? { clearCredentials: true } : {}),
-                    });
-                    setCustomReplacementToken("");
-                    setConfirmOriginReset(false);
-                  }
-                  setDialog(null);
-                  setDialogError(null);
-                } catch (thrown) {
-                  setDialogError(
-                    thrown instanceof Error ? thrown.message : "保存失败，请重试。",
-                  );
-                } finally {
-                  setIsSavingDialog(false);
-                }
-              }}
+              disabled={isDialogPending}
+              onClick={() => void saveDialog()}
               size="sm"
               type="button"
             >
-              {isSavingDialog ? (
+              {isDialogPending ? (
                 <>
                   <IconLoader2 className="size-3.5 animate-spin" />
                   {"保存中…"}

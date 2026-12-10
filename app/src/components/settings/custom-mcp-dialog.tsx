@@ -102,14 +102,22 @@ const JSON_PLACEHOLDER = `{
   }
 }`;
 
+export type CustomMcpInitialValues = {
+  id?: string;
+  title?: string;
+  url?: string;
+};
+
 export function CustomMcpDialog({
   open,
   onOpenChange,
   queryClient,
+  initialValues,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   queryClient: ReturnType<typeof useQueryClient>;
+  initialValues?: CustomMcpInitialValues;
 }) {
   const [tab, setTab] = React.useState<DialogTab>("form");
   const [id, setId] = React.useState("");
@@ -147,6 +155,26 @@ export function CustomMcpDialog({
     React.useState<CustomServerTestResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const jsonInputRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  React.useEffect(() => {
+    if (!open || !initialValues) return;
+    setTab("form");
+    if (initialValues.id) {
+      const normalizedId = normalizeMcpServerId(initialValues.id);
+      if (normalizedId) {
+        setId(normalizedId);
+        setIdManuallyEdited(true);
+      }
+    }
+    if (initialValues.title) {
+      setTitle(initialValues.title);
+    }
+    if (initialValues.url) {
+      setUrl(initialValues.url);
+    }
+    setTestResult(null);
+    setError(null);
+  }, [open, initialValues]);
 
   const devicesQuery = useQuery({
     ...deviceListQueryOptions(false),
