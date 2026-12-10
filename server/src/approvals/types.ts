@@ -7,6 +7,7 @@ import type { AuditInitiator } from "../audit";
 /** `handled` answers a hand-off: the person did it themselves, so it is never executed for them. */
 export type ApprovalDecision =
   | "allow_once"
+  | "allow_session"
   | "allow_always"
   | "deny"
   | "handled";
@@ -27,12 +28,13 @@ export type HostCommandPolicy = "ask" | "allow" | "never";
 /** Why the gate settled an action the way it did; stored on the request and in the audit row. */
 export type ApprovalPolicyOutcome = {
   behaviour: "allow" | "ask" | "hand_off" | "deny";
-  /** Which layer decided: a built-in safety requirement, a rule, auto-review, or the default. */
+  /** Which layer decided: a built-in safety requirement, a rule, auto-review, a session grant, or the default. */
   source:
     | "safety"
     | "team_rule"
     | "personal_rule"
     | "auto_review"
+    | "session_grant"
     | "default"
     /** The person already declined this action, or an equivalent, earlier in this conversation. */
     | "person_declined";
@@ -121,6 +123,29 @@ export type ApprovalRule = {
 export type ApprovalTeamRule = Omit<ApprovalRule, "ownerUserId"> & {
   createdBy: string | null;
 };
+export type ApprovalSessionGrant = {
+  id: string;
+  ownerUserId: string;
+  threadId: string;
+  botId: string;
+  toolRef: string;
+  effect: string;
+  scope: string;
+  expiresAt: Date;
+  revokedAt: Date | null;
+  createdAt: Date;
+};
+export type BulkApprovalDecisionItem = {
+  id: string;
+  ok: boolean;
+  status?: ApprovalRecord["status"];
+  error?: string;
+};
+export type BulkApprovalDecisionResult = {
+  results: BulkApprovalDecisionItem[];
+  succeeded: number;
+  failed: number;
+};
 export type ApprovalRuleInput = {
   botId: string;
   toolRef: string;
@@ -187,6 +212,11 @@ export type ApprovalPolicyStore = {
     reason: string,
     match: (action: ApprovalAction) => boolean,
   ): Promise<string[]>;
+  /** Active, unexpired thread-scoped session grants for this owner and thread. */
+  sessionGrants?(
+    ownerUserId: string,
+    threadId: string,
+  ): Promise<ApprovalSessionGrant[]>;
   /** One audit row per settled action, so every verdict can be read back. */
   recordDecision(input: {
     ownerUserId: string;

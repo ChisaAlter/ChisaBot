@@ -159,6 +159,53 @@ export function SettingsPopover({
           />
         </section>
 
+        {/* 划词快捷工具栏开关与禁用域名 */}
+        <section className="sp-switch-row" data-surface="inset">
+          <div>
+            <div className="sp-tier-title">划词快捷工具栏</div>
+            <div className="sp-tier-desc">
+              在网页中选中文字时浮现「总结 / 解释 / 翻译 / 追问」快捷栏
+            </div>
+          </div>
+          <input
+            id="cb-selection-toolbar"
+            type="checkbox"
+            aria-label="启用划词快捷工具栏"
+            checked={settings.selectionToolbarEnabled}
+            onChange={(e) =>
+              onUpdateSettings({ selectionToolbarEnabled: e.target.checked })
+            }
+          />
+        </section>
+
+        {settings.selectionToolbarDisabledDomains.length > 0 ? (
+          <section>
+            <div className="sp-section-label">已禁用划词工具栏的站点</div>
+            <div className="sp-domain-tags">
+              {settings.selectionToolbarDisabledDomains.map((domain) => (
+                <span key={domain} className="sp-domain-tag">
+                  <span>{domain}</span>
+                  <button
+                    type="button"
+                    className="sp-domain-remove"
+                    aria-label={`重新启用划词工具栏 ${domain}`}
+                    onClick={() =>
+                      onUpdateSettings({
+                        selectionToolbarDisabledDomains:
+                          settings.selectionToolbarDisabledDomains.filter(
+                            (d) => d !== domain,
+                          ),
+                      })
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         {/* 自定义站点黑名单 */}
         <section>
           <div className="sp-section-label">

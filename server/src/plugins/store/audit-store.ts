@@ -51,6 +51,28 @@ export function createPluginAuditStore(auditStore: AuditStore) {
       });
     },
 
+    async recordServerUpdated(input: {
+      serverId: string;
+      url: string;
+      by: string;
+      provenance: string;
+      changedFields: string[];
+    }): Promise<void> {
+      await recordAuditEvent(auditStore, {
+        eventType: "configuration.changed",
+        targetType: "mcp_server",
+        targetId: input.serverId,
+        payload: {
+          actor: input.by,
+          change: "mcp_server_updated",
+          server: input.serverId,
+          url: input.url,
+          provenance: input.provenance,
+          changedFields: input.changedFields,
+        },
+      });
+    },
+
     async recordDeviceServerRegistered(input: {
       serverId: string;
       deviceId: string;

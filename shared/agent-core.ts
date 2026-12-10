@@ -167,6 +167,8 @@ export type BotCoreEngineStateView = {
   workspaceEnvironmentId?: string | null;
   /** 当前操作人是否具备为当前核心所属环境授权工作区的写权限（例如 server 环境仅管理员可写）。 */
   canConfigureWorkspace?: boolean;
+  /** 当前操作人是否具备主动探测并拉起 DSH 运行时的权限（桌面本机模式或管理员）。 */
+  canProbeDsh?: boolean;
   profileOverride: BotCoreProfileOverride | null;
   readiness: CoreEngineReadiness;
   options: UnifiedEngineCatalogItem[];

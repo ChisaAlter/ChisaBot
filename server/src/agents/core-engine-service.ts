@@ -805,6 +805,7 @@ export function createAgentCoreEngineService(
         workspaceRoot: null,
         workspaceEnvironmentId: null,
         canConfigureWorkspace: false,
+        canProbeDsh: false,
         profileOverride: null,
         readiness: {
           status: "unavailable",
@@ -877,6 +878,7 @@ export function createAgentCoreEngineService(
       workspaceRoot: userBotOverride?.workspaceRoot ?? null,
       workspaceEnvironmentId: presented.workspaceEnvironmentId,
       canConfigureWorkspace: presented.canConfigureWorkspace,
+      canProbeDsh: desktopLocal || actor.role === "admin",
       profileOverride: userBotOverride?.profileOverride ?? null,
       readiness: presented.readiness,
       options: selectableOptions,

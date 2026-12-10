@@ -1,3 +1,4 @@
+import { MAX_IMAGE_BYTES } from "../../../shared/attachments";
 import type { ChromeApi, ChromeDebuggee } from "../types/chrome";
 import type {
   BrowserSnapshotElement,
@@ -23,6 +24,9 @@ const OPTION_LIMIT = 60;
 const READ_TEXT_LIMIT = 24_000;
 const DEFAULT_IDLE_DETACH_MS = 10 * 60_000;
 const SYNTHETIC_WINDOW_BUFFER_MS = 380;
+export const MAX_FULL_PAGE_HEIGHT = 16_000;
+export const MAX_FULL_PAGE_WIDTH = 4_096;
+const SAFE_SCREENSHOT_BYTES = Math.floor(MAX_IMAGE_BYTES * 0.85);
 
 const INTERACTIVE_ROLES = new Set([
   "button",
@@ -135,6 +139,12 @@ export interface CdpActionResult {
   elapsedMs: number;
 }
 
+export interface CdpScreenshotOptions {
+  quality?: number;
+  fullPage?: boolean;
+  maxHeight?: number;
+}
+
 export interface CdpScreenshotResult {
   tabId: number;
   base64: string;
@@ -142,6 +152,8 @@ export interface CdpScreenshotResult {
   dataUrl: string;
   width: number;
   height: number;
+  fullPage?: boolean;
+  truncated?: boolean;
   url: string;
   title: string;
   capturedAt: string;
@@ -1105,11 +1117,31 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
     };
   }
 
+  function estimateBase64Bytes(base64: string): number {
+    const clean = base64.replace(/=+$/, "");
+    return Math.floor((clean.length * 3) / 4);
+  }
+
   async function screenshot(
     tabId: number,
-    quality = 78,
+    qualityOrOptions: number | CdpScreenshotOptions = 78,
   ): Promise<CdpScreenshotResult> {
-    const clampedQuality = Math.max(30, Math.min(95, Math.round(quality)));
+    const opts: CdpScreenshotOptions =
+      typeof qualityOrOptions === "number"
+        ? { quality: qualityOrOptions }
+        : qualityOrOptions;
+    const fullPage = opts.fullPage === true;
+    const clampedQuality = Math.max(
+      30,
+      Math.min(95, Math.round(opts.quality ?? (fullPage ? 72 : 78))),
+    );
+    const maxHeight = Math.max(
+      800,
+      Math.min(
+        MAX_FULL_PAGE_HEIGHT,
+        Math.round(opts.maxHeight ?? MAX_FULL_PAGE_HEIGHT),
+      ),
+    );
     await ensureAttached(tabId);
     if (options.onBeforeScreenshot) {
       await options.onBeforeScreenshot(tabId).catch(() => {});
@@ -1120,28 +1152,107 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
     let base64 = "";
     let width = 1280;
     let height = 800;
+    let truncated = false;
     let meta = { url: "", title: "" };
     try {
-      const [capture, metrics, pageMeta] = await Promise.all([
-        send<{ data?: string }>(tabId, "Page.captureScreenshot", {
-          format: "jpeg",
-          quality: clampedQuality,
-        }),
+      const [metrics, pageMeta] = await Promise.all([
         send<{
           visualViewport?: { clientWidth?: number; clientHeight?: number };
+          cssContentSize?: { width?: number; height?: number };
+          contentSize?: { width?: number; height?: number };
         }>(tabId, "Page.getLayoutMetrics").catch(() => ({
           visualViewport: undefined,
+          cssContentSize: undefined,
+          contentSize: undefined,
         })),
         readPageMeta(tabId),
       ]);
-      base64 = capture.data ?? "";
-      if (metrics.visualViewport?.clientWidth) {
-        width = Math.round(metrics.visualViewport.clientWidth);
-      }
-      if (metrics.visualViewport?.clientHeight) {
-        height = Math.round(metrics.visualViewport.clientHeight);
-      }
       meta = pageMeta;
+
+      if (fullPage) {
+        const rawWidth =
+          metrics.cssContentSize?.width ??
+          metrics.contentSize?.width ??
+          metrics.visualViewport?.clientWidth ??
+          1280;
+        const rawHeight =
+          metrics.cssContentSize?.height ??
+          metrics.contentSize?.height ??
+          metrics.visualViewport?.clientHeight ??
+          800;
+        width = Math.max(
+          1,
+          Math.min(MAX_FULL_PAGE_WIDTH, Math.round(rawWidth)),
+        );
+        height = Math.max(1, Math.min(maxHeight, Math.round(rawHeight)));
+        if (rawHeight > maxHeight || rawWidth > MAX_FULL_PAGE_WIDTH) {
+          truncated = true;
+        }
+
+        const capture = await send<{ data?: string }>(
+          tabId,
+          "Page.captureScreenshot",
+          {
+            format: "jpeg",
+            quality: clampedQuality,
+            captureBeyondViewport: true,
+            fromSurface: true,
+            clip: {
+              x: 0,
+              y: 0,
+              width,
+              height,
+              scale: 1,
+            },
+          },
+        );
+        base64 = capture.data ?? "";
+
+        // 若整页截图体积超过安全上传上限，自动降质并限高重试一次，避免内存峰值或上传被拒
+        if (base64 && estimateBase64Bytes(base64) > SAFE_SCREENSHOT_BYTES) {
+          const fallbackHeight = Math.min(height, Math.round(maxHeight / 2));
+          if (fallbackHeight < height) {
+            height = fallbackHeight;
+            truncated = true;
+          }
+          const retry = await send<{ data?: string }>(
+            tabId,
+            "Page.captureScreenshot",
+            {
+              format: "jpeg",
+              quality: Math.min(clampedQuality, 52),
+              captureBeyondViewport: true,
+              fromSurface: true,
+              clip: {
+                x: 0,
+                y: 0,
+                width,
+                height,
+                scale: 1,
+              },
+            },
+          );
+          if (retry.data) {
+            base64 = retry.data;
+          }
+        }
+      } else {
+        if (metrics.visualViewport?.clientWidth) {
+          width = Math.round(metrics.visualViewport.clientWidth);
+        }
+        if (metrics.visualViewport?.clientHeight) {
+          height = Math.round(metrics.visualViewport.clientHeight);
+        }
+        const capture = await send<{ data?: string }>(
+          tabId,
+          "Page.captureScreenshot",
+          {
+            format: "jpeg",
+            quality: clampedQuality,
+          },
+        );
+        base64 = capture.data ?? "";
+      }
     } finally {
       if (options.onAfterScreenshot) {
         await options.onAfterScreenshot(tabId).catch(() => {});
@@ -1159,6 +1270,8 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
       dataUrl: `data:image/jpeg;base64,${base64}`,
       width,
       height,
+      fullPage,
+      ...(truncated ? { truncated: true } : {}),
       url: meta.url,
       title: meta.title,
       capturedAt: new Date().toISOString(),

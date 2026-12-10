@@ -317,10 +317,31 @@ export function createApprovalRoutes(
       ),
     ),
   );
+  routes.post("/bulk-decision", async (context) => {
+    const input = z
+      .strictObject({
+        ids: z.array(z.string().trim().min(1).max(128)).min(1).max(50),
+        decision: z.enum(["allow_once", "allow_session", "allow_always", "deny"]),
+      })
+      .parse(await context.req.json());
+    return context.json(
+      await service.bulkDecide(
+        context.var.actor.id,
+        input.ids,
+        input.decision,
+      ),
+    );
+  });
   routes.post("/:id/decision", async (context) => {
     const input = z
       .strictObject({
-        decision: z.enum(["allow_once", "allow_always", "deny", "handled"]),
+        decision: z.enum([
+          "allow_once",
+          "allow_session",
+          "allow_always",
+          "deny",
+          "handled",
+        ]),
       })
       .parse(await context.req.json());
     const request = await service.decide(
