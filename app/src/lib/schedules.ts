@@ -1,7 +1,15 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
-import type { ScheduleEditPatch } from "@/lib/schedule-edit";
-import type { ScheduleEvent, ScheduleView } from "../../../shared/schedules";
+import type {
+  ScheduleCreatePayload,
+  ScheduleEditPatch,
+  ScheduleWhenInput,
+} from "@/lib/schedule-edit";
+import type {
+  ScheduleEvent,
+  SchedulePreview,
+  ScheduleView,
+} from "../../../shared/schedules";
 
 /** 定时任务 / 提醒（DESIGN.md §55，docs/schedules.md）。 */
 export const scheduleKeys = { all: ["schedules"] as const };
@@ -53,6 +61,28 @@ export function scheduleRunsQueryOptions(
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
     retry: false,
+  });
+}
+
+export function createSchedule(
+  body: ScheduleCreatePayload & { threadId?: string; paused?: boolean },
+): Promise<ScheduleView> {
+  return client("/api/schedules", "schedule", {
+    method: "POST",
+    body,
+    fallback: "创建失败，请重试",
+  });
+}
+
+export function previewSchedule(
+  body: { when: ScheduleWhenInput; timezone?: string },
+  signal?: AbortSignal,
+): Promise<SchedulePreview> {
+  return client("/api/schedules/preview", "preview", {
+    method: "POST",
+    body,
+    fallback: "无法预览执行时间",
+    ...(signal ? { signal } : {}),
   });
 }
 
