@@ -254,6 +254,79 @@ describe("stage-local-server verifyLocalServerDir layouts & regression guard", (
       /MAX_PATH/,
     );
   });
+
+  test("applies darwin POSIX path budget for macOS .app native deps while still rejecting unpruned devtools", () => {
+    const stageRoot = path.join(
+      makeTempDir("chisabot-darwin-budget-"),
+      "local-server",
+    );
+    populateLocalServerFixture(stageRoot, { layout: "staged-flat" });
+
+    // Replicate the 207-char @deepseek-ai/libreoffice-kit-darwin-arm64 macOS .app bundle path.
+    const macAppFile = path.join(
+      stageRoot,
+      "dsh-deps",
+      "@deepseek-ai",
+      "libreoffice-kit-darwin-arm64",
+      "program",
+      "LibreOfficeDev.app",
+      "Contents",
+      "Resources",
+      "config",
+      "soffice.cfg",
+      "modules",
+      "simpress",
+      "popupmenu",
+      "pagepanecanvasmaster.xml",
+    );
+    writeFile(macAppFile, "<menu/>\n");
+
+    const darwinResult = stageLocalServer.verifyLocalServerDir(stageRoot, {
+      requireDshRuntime: true,
+      targetPlatform: "darwin",
+      targetArch: "arm64",
+    });
+    assert.equal(darwinResult.hasDshRuntime, true);
+    assert.equal(
+      darwinResult.maxPackagedRelativePathLength >
+        stageLocalServer.MAX_PACKAGED_RELATIVE_PATH_LEN,
+      true,
+    );
+
+    // Windows verification must still strictly reject the 207-char path under MAX_PATH.
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(stageRoot, {
+          requireDshRuntime: true,
+          targetPlatform: "win32",
+          targetArch: "x64",
+        }),
+      /MAX_PATH/,
+    );
+
+    // Darwin must still reject unpruned PRUNED_DSH_SUBTREES even when under 512 chars.
+    writeFile(
+      path.join(
+        stageRoot,
+        "dsh-deps",
+        "@deepseek-ai",
+        "dsh-experimental-inspector",
+        "lib",
+        "devtools",
+        "index.js",
+      ),
+      "export {};\n",
+    );
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(stageRoot, {
+          requireDshRuntime: true,
+          targetPlatform: "darwin",
+          targetArch: "arm64",
+        }),
+      /应裁剪的无用目录/,
+    );
+  });
 });
 
 describe("prepare-release-build --configure --dry-run", () => {
