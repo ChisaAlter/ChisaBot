@@ -487,4 +487,159 @@ describe("In-thread sibling branch tree", () => {
     expect(readMessageBranch(v1Body.messages[1])?.branchIndex).toBe(0);
     expect(readMessageBranch(v1Body.messages[1])?.branchCount).toBe(2);
   });
+
+  test("syncBranchNodesFromMessages batches new rows and executes at most 1 node write for a single streaming update on a 200-message thread", async () => {
+    const threadId = "thread-diff-batch-200";
+    const messages: Message[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      messages.push(
+        i % 2 === 0
+          ? userMsg(`m-${i}`, `User turn ${i}`)
+          : assistantMsg(`m-${i}`, `Assistant turn ${i}`),
+      );
+    }
+    await seedThread(threadId, messages);
+
+    const origUnsafe = handle.db.$client.unsafe.bind(handle.db.$client);
+    let nodeWriteQueries = 0;
+    const countedSql = {
+      async unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T> {
+        if (
+          /^\s*(INSERT|UPDATE)\b/i.test(query) &&
+          query.includes("chisabot_thread_branch_nodes")
+        ) {
+          nodeWriteQueries += 1;
+        }
+        return origUnsafe<T>(query, params);
+      },
+    };
+
+    // Initial seed of 200 new messages should batch into 4 chunks of 50.
+    await syncBranchNodesFromMessages(countedSql, threadId, messages, {
+      runId: "run-init",
+      eventSeqStart: 1,
+      eventSeqEnd: 200,
+    });
+    expect(nodeWriteQueries).toBe(4);
+
+    // Syncing a single streaming assistant update at the tail should execute at most 1 node write.
+    nodeWriteQueries = 0;
+    const updatedMessages = messages.slice();
+    updatedMessages[199] = assistantMsg(
+      "m-199",
+      "Assistant turn 199 (streaming delta 1)",
+    );
+    await syncBranchNodesFromMessages(countedSql, threadId, updatedMessages, {
+      runId: "run-stream",
+      eventSeqStart: 201,
+      eventSeqEnd: 205,
+    });
+    expect(nodeWriteQueries).toBe(1);
+
+    // Verify historical rows kept their original run_id/event_seq_end while m-199 updated.
+    const checkRows = await origUnsafe<
+      {
+        message_id: string;
+        run_id: string | null;
+        event_seq_end: string | null;
+        message: Message;
+      }[]
+    >(
+      `SELECT message_id, run_id, event_seq_end::text AS event_seq_end, message
+       FROM chisabot_thread_branch_nodes
+       WHERE thread_id = $1 AND message_id IN ('m-0', 'm-198', 'm-199')
+       ORDER BY message_id`,
+      [threadId],
+    );
+    const byId = new Map(checkRows.map((r) => [r.message_id, r]));
+    expect(byId.get("m-0")?.event_seq_end).toBe("200");
+    expect(byId.get("m-198")?.event_seq_end).toBe("200");
+    expect(byId.get("m-199")?.event_seq_end).toBe("205");
+    expect(byId.get("m-199")?.message.content).toBe(
+      "Assistant turn 199 (streaming delta 1)",
+    );
+
+    // Re-syncing identical messages with different object key order and advancing eventSeqEnd executes 0 node writes.
+    nodeWriteQueries = 0;
+    const reorderedMessages = updatedMessages.map(
+      (m) =>
+        ({
+          content: m.content,
+          role: m.role,
+          id: m.id,
+        }) as Message,
+    );
+    await syncBranchNodesFromMessages(countedSql, threadId, reorderedMessages, {
+      runId: "run-stream-2",
+      eventSeqStart: 206,
+      eventSeqEnd: 210,
+    });
+    expect(nodeWriteQueries).toBe(0);
+  });
+
+  test("syncBranchNodesFromMessages handles duplicate IDs, preserves active_child_id on truncated prefix, and backfills null run metadata", async () => {
+    const threadId = "thread-diff-edge-cases";
+    const u1 = userMsg("u1", "hello");
+    const a1 = assistantMsg("a1", "world");
+    const u2 = userMsg("u2", "follow-up");
+    await seedThread(threadId, [u1, a1, u2]);
+
+    // Sync with duplicate message ID in one array (last occurrence should win without ON CONFLICT error).
+    await syncBranchNodesFromMessages(handle.db.$client, threadId, [
+      u1,
+      a1,
+      { id: "u2", role: "user", content: "follow-up v1" } as Message,
+      { id: "u2", role: "user", content: "follow-up v2" } as Message,
+    ]);
+
+    const afterDup = await handle.db.$client.unsafe<
+      {
+        message_id: string;
+        active_child_id: string | null;
+        run_id: string | null;
+        event_seq_start: string | null;
+        message: Message;
+      }[]
+    >(
+      `SELECT message_id, active_child_id, run_id,
+              event_seq_start::text AS event_seq_start, message
+       FROM chisabot_thread_branch_nodes
+       WHERE thread_id = $1`,
+      [threadId],
+    );
+    const dupMap = new Map(afterDup.map((r) => [r.message_id, r]));
+    expect(dupMap.get("u2")?.message.content).toBe("follow-up v2");
+    expect(dupMap.get("a1")?.active_child_id).toBe("u2");
+    expect(dupMap.get("u1")?.run_id).toBeNull();
+    expect(dupMap.get("u1")?.event_seq_start).toBeNull();
+
+    // Sync truncated prefix [u1, a1] with runMeta: a1 is now last (nextChildId = null),
+    // so its active_child_id ("u2") must remain intact while null run_id/event_seq_start backfill.
+    await syncBranchNodesFromMessages(handle.db.$client, threadId, [u1, a1], {
+      runId: "run-backfill",
+      eventSeqStart: 42,
+      eventSeqEnd: 50,
+    });
+
+    const afterBackfill = await handle.db.$client.unsafe<
+      {
+        message_id: string;
+        active_child_id: string | null;
+        run_id: string | null;
+        event_seq_start: string | null;
+      }[]
+    >(
+      `SELECT message_id, active_child_id, run_id,
+              event_seq_start::text AS event_seq_start
+       FROM chisabot_thread_branch_nodes
+       WHERE thread_id = $1`,
+      [threadId],
+    );
+    const backfillMap = new Map(afterBackfill.map((r) => [r.message_id, r]));
+    expect(backfillMap.get("a1")?.active_child_id).toBe("u2");
+    expect(backfillMap.get("u1")?.run_id).toBe("run-backfill");
+    expect(backfillMap.get("u1")?.event_seq_start).toBe("42");
+    expect(backfillMap.get("a1")?.run_id).toBe("run-backfill");
+    expect(backfillMap.get("a1")?.event_seq_start).toBe("42");
+  });
 });

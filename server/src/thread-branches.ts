@@ -58,6 +58,158 @@ export type SyncBranchRunMeta = {
   eventSeqEnd?: bigint | number | string | null;
 };
 
+const BRANCH_NODE_UPSERT_CHUNK_SIZE = 50;
+
+type ExistingBranchNodeRow = {
+  message_id: string;
+  parent_message_id: string | null;
+  sibling_order: number;
+  active_child_id: string | null;
+  run_id: string | null;
+  event_seq_start: string | number | bigint | null;
+  message: unknown;
+};
+
+type ExistingBranchNodeState = {
+  parentMessageId: string | null;
+  siblingOrder: number;
+  activeChildId: string | null;
+  runId: string | null;
+  eventSeqStart: string | null;
+  message: unknown;
+};
+
+type PendingBranchNodeRow = {
+  messageId: string;
+  parentMessageId: string | null;
+  siblingOrder: number;
+  role: string;
+  messageJson: string;
+  runId: string | null;
+  eventSeqStart: string | null;
+  eventSeqEnd: string | null;
+  activeChildId: string | null;
+};
+
+function parseJsonbValue(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+function isJsonOmittedValue(value: unknown): boolean {
+  return (
+    value === undefined ||
+    typeof value === "function" ||
+    typeof value === "symbol"
+  );
+}
+
+function jsonValuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || a === undefined || b === undefined) {
+    return false;
+  }
+  if (
+    typeof a === "object" &&
+    "toJSON" in a &&
+    typeof (a as { toJSON?: unknown }).toJSON === "function"
+  ) {
+    return jsonValuesEqual((a as { toJSON(): unknown }).toJSON(), b);
+  }
+  if (
+    typeof b === "object" &&
+    "toJSON" in b &&
+    typeof (b as { toJSON?: unknown }).toJSON === "function"
+  ) {
+    return jsonValuesEqual(a, (b as { toJSON(): unknown }).toJSON());
+  }
+  if (typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
+  const aIsArray = Array.isArray(a);
+  const bIsArray = Array.isArray(b);
+  if (aIsArray !== bIsArray) return false;
+  if (aIsArray && bIsArray) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const av = isJsonOmittedValue(a[i]) ? null : a[i];
+      const bv = isJsonOmittedValue(b[i]) ? null : b[i];
+      if (!jsonValuesEqual(av, bv)) return false;
+    }
+    return true;
+  }
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  const aKeys = Object.keys(aObj).filter((k) => !isJsonOmittedValue(aObj[k]));
+  let bDefinedCount = 0;
+  for (const k of Object.keys(bObj)) {
+    if (!isJsonOmittedValue(bObj[k])) bDefinedCount += 1;
+  }
+  if (aKeys.length !== bDefinedCount) return false;
+  for (const key of aKeys) {
+    if (!Object.hasOwn(bObj, key) || isJsonOmittedValue(bObj[key])) {
+      return false;
+    }
+    if (!jsonValuesEqual(aObj[key], bObj[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function upsertBranchNodesChunked(
+  sql: SqlExecutor,
+  threadId: string,
+  rows: readonly PendingBranchNodeRow[],
+): Promise<void> {
+  for (
+    let start = 0;
+    start < rows.length;
+    start += BRANCH_NODE_UPSERT_CHUNK_SIZE
+  ) {
+    const chunk = rows.slice(start, start + BRANCH_NODE_UPSERT_CHUNK_SIZE);
+    const valuesSql: string[] = [];
+    const params: unknown[] = [];
+    let paramIndex = 1;
+    for (const row of chunk) {
+      valuesSql.push(
+        `($${paramIndex}, $${paramIndex + 1}, $${paramIndex + 2}, $${paramIndex + 3}, $${paramIndex + 4}, $${paramIndex + 5}::text::jsonb, $${paramIndex + 6}, $${paramIndex + 7}::bigint, $${paramIndex + 8}::bigint, $${paramIndex + 9})`,
+      );
+      params.push(
+        threadId,
+        row.messageId,
+        row.parentMessageId,
+        row.siblingOrder,
+        row.role,
+        row.messageJson,
+        row.runId,
+        row.eventSeqStart,
+        row.eventSeqEnd,
+        row.activeChildId,
+      );
+      paramIndex += 10;
+    }
+    await sql.unsafe(
+      `INSERT INTO chisabot_thread_branch_nodes (
+         thread_id, message_id, parent_message_id, sibling_order,
+         role, message, run_id, event_seq_start, event_seq_end, active_child_id
+       ) VALUES ${valuesSql.join(", ")}
+       ON CONFLICT (thread_id, message_id) DO UPDATE SET
+         message = EXCLUDED.message,
+         active_child_id = COALESCE(EXCLUDED.active_child_id, chisabot_thread_branch_nodes.active_child_id),
+         run_id = COALESCE(chisabot_thread_branch_nodes.run_id, EXCLUDED.run_id),
+         event_seq_start = COALESCE(chisabot_thread_branch_nodes.event_seq_start, EXCLUDED.event_seq_start),
+         event_seq_end = COALESCE(EXCLUDED.event_seq_end, chisabot_thread_branch_nodes.event_seq_end),
+         updated_at = now()`,
+      params,
+    );
+  }
+}
+
 /**
  * Idempotently persists a linear path of messages into `chisabot_thread_branch_nodes`
  * and updates active child/root pointers along that path.
@@ -74,21 +226,15 @@ export async function syncBranchNodesFromMessages(
   messages: readonly Message[],
   runMeta?: SyncBranchRunMeta,
 ): Promise<void> {
-  const existingRows = await sql.unsafe<
-    {
-      message_id: string;
-      parent_message_id: string | null;
-      sibling_order: number;
-    }[]
-  >(
-    "SELECT message_id, parent_message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+  const existingRows = await sql.unsafe<ExistingBranchNodeRow[]>(
+    `SELECT message_id, parent_message_id, sibling_order, active_child_id,
+            run_id, event_seq_start::text AS event_seq_start, message
+     FROM chisabot_thread_branch_nodes
+     WHERE thread_id = $1`,
     [threadId],
   );
 
-  const existingById = new Map<
-    string,
-    { parentMessageId: string | null; siblingOrder: number }
-  >();
+  const existingById = new Map<string, ExistingBranchNodeState>();
   const maxOrderByParent = new Map<string, number>();
   const parentKey = (parentId: string | null) =>
     parentId === null ? "__ROOT__" : parentId;
@@ -97,6 +243,11 @@ export async function syncBranchNodesFromMessages(
     existingById.set(row.message_id, {
       parentMessageId: row.parent_message_id,
       siblingOrder: Number(row.sibling_order),
+      activeChildId: row.active_child_id ?? null,
+      runId: row.run_id ?? null,
+      eventSeqStart:
+        row.event_seq_start != null ? String(row.event_seq_start) : null,
+      message: parseJsonbValue(row.message),
     });
     const key = parentKey(row.parent_message_id);
     const prev = maxOrderByParent.get(key) ?? -1;
@@ -111,6 +262,8 @@ export async function syncBranchNodesFromMessages(
   const seqEnd =
     runMeta?.eventSeqEnd != null ? String(runMeta.eventSeqEnd) : null;
 
+  const pendingById = new Map<string, PendingBranchNodeRow>();
+
   for (let i = 0; i < messages.length; i += 1) {
     const message = messages[i];
     if (!message?.id) continue;
@@ -121,45 +274,39 @@ export async function syncBranchNodesFromMessages(
     const existing = existingById.get(message.id);
 
     if (existing) {
-      if (nextChildId !== null) {
-        await sql.unsafe(
-          `UPDATE chisabot_thread_branch_nodes
-           SET message = $3::text::jsonb,
-               active_child_id = $4,
-               run_id = COALESCE(run_id, $5),
-               event_seq_start = COALESCE(event_seq_start, $6::bigint),
-               event_seq_end = COALESCE($7::bigint, event_seq_end),
-               updated_at = now()
-           WHERE thread_id = $1 AND message_id = $2`,
-          [
-            threadId,
-            message.id,
-            JSON.stringify(message),
-            nextChildId,
-            runId,
-            seqStart,
-            seqEnd,
-          ],
-        );
-      } else {
-        await sql.unsafe(
-          `UPDATE chisabot_thread_branch_nodes
-           SET message = $3::text::jsonb,
-               run_id = COALESCE(run_id, $4),
-               event_seq_start = COALESCE(event_seq_start, $5::bigint),
-               event_seq_end = COALESCE($6::bigint, event_seq_end),
-               updated_at = now()
-           WHERE thread_id = $1 AND message_id = $2`,
-          [
-            threadId,
-            message.id,
-            JSON.stringify(message),
-            runId,
-            seqStart,
-            seqEnd,
-          ],
-        );
+      const messageChanged = !jsonValuesEqual(existing.message, message);
+      const activeChildChanged =
+        nextChildId !== null && existing.activeChildId !== nextChildId;
+      const runIdBackfilled = existing.runId === null && runId !== null;
+      const seqStartBackfilled =
+        existing.eventSeqStart === null && seqStart !== null;
+
+      if (
+        !messageChanged &&
+        !activeChildChanged &&
+        !runIdBackfilled &&
+        !seqStartBackfilled
+      ) {
+        continue;
       }
+
+      existing.message = message;
+      if (nextChildId !== null) existing.activeChildId = nextChildId;
+      if (runIdBackfilled) existing.runId = runId;
+      if (seqStartBackfilled) existing.eventSeqStart = seqStart;
+
+      const prevPending = pendingById.get(message.id);
+      pendingById.set(message.id, {
+        messageId: message.id,
+        parentMessageId: existing.parentMessageId,
+        siblingOrder: existing.siblingOrder,
+        role: String(message.role ?? "user"),
+        messageJson: JSON.stringify(message),
+        runId,
+        eventSeqStart: seqStart,
+        eventSeqEnd: seqEnd,
+        activeChildId: nextChildId ?? prevPending?.activeChildId ?? null,
+      });
     } else {
       const key = parentKey(parentId);
       const nextOrder = (maxOrderByParent.get(key) ?? -1) + 1;
@@ -167,34 +314,28 @@ export async function syncBranchNodesFromMessages(
       existingById.set(message.id, {
         parentMessageId: parentId,
         siblingOrder: nextOrder,
+        activeChildId: nextChildId,
+        runId,
+        eventSeqStart: seqStart,
+        message,
       });
 
-      await sql.unsafe(
-        `INSERT INTO chisabot_thread_branch_nodes (
-           thread_id, message_id, parent_message_id, sibling_order,
-           role, message, run_id, event_seq_start, event_seq_end, active_child_id
-         ) VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8::bigint, $9::bigint, $10)
-         ON CONFLICT (thread_id, message_id) DO UPDATE SET
-           message = EXCLUDED.message,
-           active_child_id = COALESCE(EXCLUDED.active_child_id, chisabot_thread_branch_nodes.active_child_id),
-           run_id = COALESCE(chisabot_thread_branch_nodes.run_id, EXCLUDED.run_id),
-           event_seq_start = COALESCE(chisabot_thread_branch_nodes.event_seq_start, EXCLUDED.event_seq_start),
-           event_seq_end = COALESCE(EXCLUDED.event_seq_end, chisabot_thread_branch_nodes.event_seq_end),
-           updated_at = now()`,
-        [
-          threadId,
-          message.id,
-          parentId,
-          nextOrder,
-          String(message.role ?? "user"),
-          JSON.stringify(message),
-          runId,
-          seqStart,
-          seqEnd,
-          nextChildId,
-        ],
-      );
+      pendingById.set(message.id, {
+        messageId: message.id,
+        parentMessageId: parentId,
+        siblingOrder: nextOrder,
+        role: String(message.role ?? "user"),
+        messageJson: JSON.stringify(message),
+        runId,
+        eventSeqStart: seqStart,
+        eventSeqEnd: seqEnd,
+        activeChildId: nextChildId,
+      });
     }
+  }
+
+  if (pendingById.size > 0) {
+    await upsertBranchNodesChunked(sql, threadId, [...pendingById.values()]);
   }
 
   const rootId = messages[0]?.id ?? null;
@@ -203,7 +344,8 @@ export async function syncBranchNodesFromMessages(
      VALUES ($1, $2, now())
      ON CONFLICT (thread_id) DO UPDATE SET
        active_root_id = COALESCE($2, chisabot_thread_branch_state.active_root_id),
-       updated_at = now()`,
+       updated_at = now()
+     WHERE chisabot_thread_branch_state.active_root_id IS DISTINCT FROM COALESCE($2, chisabot_thread_branch_state.active_root_id)`,
     [threadId, rootId],
   );
 }
