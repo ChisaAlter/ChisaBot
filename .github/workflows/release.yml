@@ -439,7 +439,7 @@ jobs:
           if [ "$FLAVOR" = custom ]; then
             export CHISABOT_SERVER_URL="$SERVER_URL" CHISABOT_ANDROID_UPDATE_FEED="$ANDROID_FEED"
           fi
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon testReleaseUnitTest assembleRelease
           ls -la app/build/outputs/apk/release/
       - name: APK + feed json
         env:

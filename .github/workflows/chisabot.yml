@@ -65,6 +65,10 @@ jobs:
         run: bun run test:app
       - name: PC client tests
         run: bun run test:pc
+      - name: Agent computer tests
+        run: bun run test:agent-computer
+      - name: Browser extension tests
+        run: bun run test:extension
       - name: Private host info guard
         env:
           DENY: ${{ vars.PRIVATE_HOST_DENY }}
@@ -134,3 +138,104 @@ jobs:
             exit 1
           fi
           echo "chisabot-node $printed built."
+
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check Android path changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event ($EVENT_NAME): enabling android-tests."
+            exit 0
+          fi
+          if ! changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" -- android/ .github/workflows/chisabot.yml)"; then
+            echo "::warning::git diff failed; falling back to enabling android-tests."
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$changed" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "Android or CI workflow files changed: enabling android-tests."
+            printf '%s\n' "$changed"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+            echo "No Android or CI workflow files changed: skipping android-tests."
+          fi
+
+  android-tests:
+    name: Android unit tests
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          gradle-version: "8.9"
+      - name: Run Android debug unit tests
+        run: gradle --no-daemon testDebugUnitTest
+
+  ci-status:
+    name: All required checks
+    if: always()
+    needs: [typecheck-and-build, biome, pc-build, changes, android-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required check results
+        env:
+          TYPECHECK_AND_BUILD: ${{ needs.typecheck-and-build.result }}
+          BIOME: ${{ needs.biome.result }}
+          PC_BUILD: ${{ needs.pc-build.result }}
+          CHANGES: ${{ needs.changes.result }}
+          ANDROID_NEEDED: ${{ needs.changes.outputs.android }}
+          ANDROID_TESTS: ${{ needs.android-tests.result }}
+        run: |
+          for pair in \
+            "typecheck-and-build:$TYPECHECK_AND_BUILD" \
+            "biome:$BIOME" \
+            "pc-build:$PC_BUILD" \
+            "changes:$CHANGES"; do
+            name="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::Required job '$name' finished with result '$result'."
+              exit 1
+            fi
+          done
+          if [ "$ANDROID_NEEDED" = "true" ]; then
+            if [ "$ANDROID_TESTS" != "success" ]; then
+              echo "::error::Job 'android-tests' was required and finished with result '$ANDROID_TESTS'."
+              exit 1
+            fi
+          elif [ "$ANDROID_TESTS" != "skipped" ]; then
+            echo "::error::Job 'android-tests' was expected to be skipped, got '$ANDROID_TESTS'."
+            exit 1
+          fi
+          echo "All required checks passed (android-tests: $ANDROID_TESTS)."
