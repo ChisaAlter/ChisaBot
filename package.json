@@ -31,7 +31,7 @@
     "test:pc": "node --test pc/test/*.test.js",
     "check:full": "bun run check && bun run test:formal && bun run test:server && bun run test:app && bun run test:pc",
     "composio:smoke": "bun scripts/composio-smoke.ts",
-    "prepare": "bun scripts/setup-githooks.ts"
+    "prepare": "bun -e \"if(await Bun.file('scripts/setup-githooks.ts').exists())(await import('./scripts/setup-githooks.ts')).configureGitHooksIfUnset()\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
