@@ -893,14 +893,18 @@ html .a-monolith .glass-composer.glass-composer-pill {
   --surface-blur: var(--filter-pill);
 }
 
-/* 仅对话输入框在聚焦时呈现柔和上浮阴影，不使用外圈高亮边框 */
+/* 指针点击对话输入框呈现柔和上浮阴影；键盘聚焦同步显示 2px 外轮廓 */
 html .a-monolith .glass-composer:focus-within {
-  outline: none;
   border-color: var(--glass-border-strong);
   transform: translateY(-2px);
   box-shadow:
     0 22px 48px -10px rgba(15, 23, 42, 0.18),
     0 8px 20px -4px rgba(15, 23, 42, 0.1);
+}
+
+html .a-monolith .glass-composer:has(:is([contenteditable="true"], textarea, input):focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 
 html.dark .a-monolith .glass-composer:focus-within {
@@ -917,11 +921,17 @@ html[data-theme="deepseek"] .a-monolith .glass-composer {
 html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
   border-width: 0.5px;
   border-color: var(--glass-border-strong);
-  outline: none;
   transform: translateY(-2px);
   box-shadow:
     0 22px 48px -10px rgba(15, 23, 42, 0.18),
     0 8px 20px -4px rgba(15, 23, 42, 0.1);
+}
+
+html[data-theme="deepseek"]
+  .a-monolith
+  .glass-composer:has(:is([contenteditable="true"], textarea, input):focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 
 html.dark[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {

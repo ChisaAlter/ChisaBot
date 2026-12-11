@@ -538,7 +538,7 @@ function PendingInputForm({
                 ) : null}
                 <input
                   aria-label={question.header || question.question}
-                  className="h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
+                  className="h-8 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
                   data-testid={`local-agent-input-field-${question.id}`}
                   disabled={submit.state === "pending"}
                   onChange={(event) => {
@@ -638,7 +638,7 @@ function ContinueBar({
     >
       <textarea
         aria-label="继续追问指令"
-        className="min-h-8 min-w-[10rem] flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none"
+        className="min-h-8 min-w-[10rem] flex-1 resize-none rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
         data-testid="local-agent-continue-input"
         disabled={submit.state === "pending"}
         onChange={(event) => setPrompt(event.currentTarget.value)}
