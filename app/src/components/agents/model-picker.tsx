@@ -4,12 +4,16 @@ import {
   IconSparkles,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { createContext, memo, useContext, useState } from "react";
 import type { ModelPickerPopoverProps } from "@/components/agents/model-picker-popover";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import {
+  type ModelCatalogBannerState,
+  shouldRefetchCatalogOnOpen,
+  useModelCatalogRefreshing,
   useModelSelectionSaving,
   useModelSelectionSync,
 } from "@/lib/model-selection/hooks";
@@ -118,6 +122,60 @@ export function ProviderMark({
     >
       {provider.slice(0, 1).toUpperCase()}
     </span>
+  );
+}
+
+/** 管理员前往「模型设置」的快捷链接；非管理员不应渲染。 */
+export function AdminModelsLink({
+  className,
+  onNavigate,
+}: {
+  className?: string;
+  onNavigate?: () => void;
+}) {
+  return (
+    <Link
+      className={cn(
+        "shrink-0 font-medium text-[var(--accent)] underline-offset-2 hover:underline",
+        className,
+      )}
+      onClick={onNavigate}
+      to="/admin/models"
+    >
+      {"模型设置 ↗"}
+    </Link>
+  );
+}
+
+/** 目录加载失败或空目录时的弹层内提示条，供聊天弹层与设置行下拉共用。 */
+export function ModelCatalogBanner({
+  banner,
+  isAdmin,
+  onNavigate,
+  className,
+}: {
+  banner: ModelCatalogBannerState;
+  isAdmin: boolean;
+  onNavigate?: () => void;
+  className?: string;
+}) {
+  const isError = banner.tone === "error";
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 border px-3 py-2 text-xs",
+        isError
+          ? "border-[var(--sem-warn-border,rgba(220,80,60,0.28))] bg-[var(--sem-warn-soft,rgba(220,80,60,0.08))] text-destructive"
+          : "border-[var(--control-border)] bg-[var(--glass-2)] text-muted-foreground",
+        className,
+      )}
+      role={isError ? "alert" : "status"}
+    >
+      <span className="min-w-0 flex-[1_1_10rem] break-words [overflow-wrap:anywhere]">
+        {banner.message}
+      </span>
+      {isAdmin ? <AdminModelsLink onNavigate={onNavigate} /> : null}
+    </div>
   );
 }
 
@@ -298,10 +356,30 @@ function ModelPickerImpl({
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
   const saving = useModelSelectionSaving(agentId);
+  const refreshing = useModelCatalogRefreshing();
   const [activated, setActivated] = useState(false);
   const [open, setOpen] = useState(false);
+  const [prevAgentId, setPrevAgentId] = useState(agentId);
+  if (prevAgentId !== agentId) {
+    setPrevAgentId(agentId);
+    if (open) setOpen(false);
+  }
   const openRequest = useContext(ModelPickerOpenRequestContext);
   useModelSelectionSync();
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    const shouldRefetch = shouldRefetchCatalogOnOpen({
+      wasOpen: open,
+      nextOpen,
+      isError: catalog.isError,
+      isFetching: catalog.isFetching,
+      isRefreshing: refreshing,
+    });
+    setOpen(nextOpen);
+    if (shouldRefetch) {
+      void catalog.refetch();
+    }
+  };
 
   const requestAction: "open" | "discard" | null =
     openRequest.requestId <= 0
@@ -309,11 +387,10 @@ function ModelPickerImpl({
       : disabled ||
           saving ||
           state.isError ||
-          catalog.isError ||
           (state.data !== undefined &&
             (!state.data.available || !state.data.canManage))
         ? "discard"
-        : state.data && catalog.data
+        : state.data
           ? "open"
           : null;
   useExternalConnection(
@@ -323,7 +400,7 @@ function ModelPickerImpl({
     () => {
       if (requestAction === "open") {
         setActivated(true);
-        setOpen(true);
+        handleOpenChange(true);
       }
       openRequest.consume();
     },
@@ -373,10 +450,12 @@ function ModelPickerImpl({
     { model: effective },
     catalog.data,
   );
-  const locked = disabled || saving || !state.data.canManage || !catalog.data;
+  const catalogFailed = catalog.isError && !catalog.data;
+  // 目录暂未返回或失败时不锁定触发按钮，确保用户能点开弹层查看报错、刷新目录或切回部署默认。
+  const locked = disabled || saving || !state.data.canManage;
   const pillClassName = cn(
     "model-pill",
-    modelMissing && "model-pill-warn",
+    (modelMissing || catalogFailed) && "model-pill-warn",
     saving && "model-pill-busy",
   );
   const pillTitle = [
@@ -385,6 +464,9 @@ function ModelPickerImpl({
       : `部署默认 · ${state.data.defaultModel}`,
     !state.data.canManage ? "只有此机器人的拥有者或管理员可以更改模型" : "",
     modelMissing ? "当前模型已不可用，请重新选择" : "",
+    catalogFailed
+      ? catalog.error?.message || "模型列表加载失败，点击展开重试"
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -400,7 +482,7 @@ function ModelPickerImpl({
         modelMissing={modelMissing}
         onOpen={() => {
           setActivated(true);
-          setOpen(true);
+          handleOpenChange(true);
         }}
         saving={saving}
         title={pillTitle}
@@ -412,13 +494,16 @@ function ModelPickerImpl({
     <LazyModelPickerPopover
       agentId={agentId}
       catalogData={catalog.data}
+      catalogDataUpdatedAt={catalog.dataUpdatedAt}
       catalogError={catalog.error}
+      catalogFetching={catalog.isFetching}
       effectiveName={effectiveName}
       effectiveProvider={effectiveProvider}
+      key={agentId}
       locked={locked}
       modelMissing={modelMissing}
       models={models}
-      onOpenChange={setOpen}
+      onOpenChange={handleOpenChange}
       open={open}
       pillClassName={pillClassName}
       pillTitle={pillTitle}

@@ -13,7 +13,6 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
-import { BotCorePill } from "@/components/agents/bot-core-pill";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { ChannelAvatar } from "@/components/channels/avatar";
@@ -291,7 +290,6 @@ function BotChat({
     () =>
       chosenId ? (
         <span className="glass-composer-model-pills inline-flex min-w-0 shrink-0 items-center gap-1.5">
-          <BotCorePill agentId={chosenId} />
           <ModelPicker agentId={chosenId} />
         </span>
       ) : null,

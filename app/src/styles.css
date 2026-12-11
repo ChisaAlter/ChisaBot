@@ -218,6 +218,10 @@ html {
   position: relative;
   background: transparent;
 }
+/* 禁止主舞台内容容器成为隐藏滚动容器，避免输入框底部护幕伪元素（bottom: -2px）在弹层焦点恢复 scrollIntoView 时将对话区与输入框静默上拽 2px。 */
+.glass-main-content {
+  overflow: clip;
+}
 .glass-shell [data-slot="sidebar-rail"]::after {
   display: none;
 }
@@ -835,19 +839,7 @@ html {
   gap: 8px;
   padding: 10px 15px;
   border-radius: var(--composer-radius-expanded, 20px);
-  transition: transform 200ms var(--ease-out), box-shadow 220ms var(--ease-out), border-color 0.2s ease, border-radius 0.2s ease;
-}
-.glass-composer:focus-within {
-  transform: translateY(-2px);
-  box-shadow:
-    0 22px 48px -10px rgba(15, 23, 42, 0.18),
-    0 8px 20px -4px rgba(15, 23, 42, 0.1);
-}
-.dark .glass-composer:focus-within {
-  transform: translateY(-2px);
-  box-shadow:
-    0 24px 52px -10px rgba(0, 0, 0, 0.62),
-    0 8px 22px -4px rgba(0, 0, 0, 0.42);
+  transition: border-radius 0.2s ease;
 }
 .glass-composer-hero {
   padding: 10px 15px;
@@ -2551,7 +2543,6 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 /* ---------- Chat (template A) ---------- */
 .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] a { color: inherit; text-decoration: underline; }
 .glass-composer { border-radius: var(--r-xl); }
-.glass-composer:focus-within { box-shadow: 0 22px 48px -10px rgba(15, 23, 42, 0.18), 0 8px 20px -4px rgba(15, 23, 42, 0.1); }
 .glass-composer-send:not(:disabled) { background: var(--ink-primary); color: var(--on-primary); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3147,24 +3138,6 @@ html.dark .jr-card {
 .rail-list .nav-row-s { display: none; }
 .nav-row-ico { width: 20px; height: 20px; background: transparent; color: var(--ink-3); }
 .nav-row.is-on .nav-row-ico { background: transparent; color: var(--ink-1); }
-
-/* ---------- Composer: focus is a subtle floating shadow, never an outer border ring ---------- */
-.glass-composer:focus-within {
-  transform: translateY(-2px);
-  box-shadow:
-    0 22px 48px -10px rgba(15, 23, 42, 0.18),
-    0 8px 20px -4px rgba(15, 23, 42, 0.1);
-}
-.dark .glass-composer:focus-within {
-  transform: translateY(-2px);
-  box-shadow:
-    0 24px 52px -10px rgba(0, 0, 0, 0.62),
-    0 8px 22px -4px rgba(0, 0, 0, 0.42);
-}
-/*
- * 底色只在下面「输入框不透字」那一处定义（§25）：两支渐变，聚焦时只更实一点。这里以前还有一条
- * `background: var(--glass-3)`（纯色）——渐变和纯色之间插不了值，0.2s 的过渡只能瞬间跳，正是「输入框闪一下」。
- */
 
 /* ---------- Chat: the chosen Bot, quietly, before the first message ---------- */
 .chat-intro {
@@ -4209,7 +4182,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .glass-composer-send[data-testid="composer-stop"]:hover { transform: translateY(-1px); }
 
 .composer-frame { container-type: inline-size; }
-/* 窄输入框（手机 / 竖屏 / 窄停靠框 <= 480px）：权限、核心引擎、模型与上下文统一收折为等高图标胶囊，保持单行对齐不折行错位。 */
+/* 窄输入框（手机 / 竖屏 / 窄停靠框 <= 480px）：权限、模型与上下文统一收折为等高图标胶囊，保持单行对齐不折行错位。 */
 @container (max-width: 480px) {
   .glass-composer-toolbar {
     flex-wrap: wrap;
@@ -7065,7 +7038,7 @@ body[data-has-takeover] .install-hint { display: none; }
    文字输入（input / textarea / select / 输入组 / 组合框 / 搜索框 / 地址栏等）在指针点击时
    不显示外圈 outline 或多余阴影；键盘 Tab (:focus-visible) 显示清晰的 2px --focus-line 外轮廓。
    出错（aria-invalid）的红色描边与 ring 保持不受干扰。
-   对话主输入框（.glass-composer）在 composer-rail-v93.css 与上方规则提供轻盈上浮阴影。 */
+   对话主输入框（.glass-composer）不因聚焦/切换弹层触发整框位移动效或投影闪烁。 */
 :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):focus:not(:focus-visible) {
   outline: none;
 }
@@ -7087,6 +7060,9 @@ body[data-has-takeover] .install-hint { display: none; }
 :is(.side-search, .settings-search, .bot-starter-prompt-row, .computer-urlbar-field, .model-popover-search, .live-panel-model-search, .chat-spotlight-bar):has(:focus-visible) {
   outline: 2px solid var(--focus-line);
   outline-offset: 2px;
+}
+.glass-composer:focus-within:not([data-drag-over="true"]):not(:has(:focus-visible)) {
+  outline: none;
 }
 .glass-composer:has(:is([contenteditable="true"], textarea, input):focus-visible) {
   outline: 2px solid var(--focus-line);
@@ -12913,7 +12889,7 @@ html[data-desktop] .a-monolith .a-mini-rail :is(a, button) {
   border-left: 1px solid var(--stage-border);
   border-right: 1px solid var(--stage-border);
   box-shadow: var(--stage-shadow);
-  overflow: hidden;
+  overflow: clip;
   transition: border-radius 220ms var(--ease-out);
 }
 html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])

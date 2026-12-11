@@ -1,0 +1,1 @@
+全端同步更新至 v0.1.221（Android versionCode 401）：重构智能体核心与模型选择器设置交互，服务端模型目录支持多 API Key 池自动故障切换、Anthropic 分页续拉与保存即时失效缓存；同步收口左栏运行环境展示与连接设置，并根治 Windows 桌面端 NSIS 升级 MAX_PATH 问题。

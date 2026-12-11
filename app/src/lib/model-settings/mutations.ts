@@ -1,6 +1,8 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import { credentialKeys } from "@/lib/credentials/queries";
+import { modelSelectionKeys } from "@/lib/model-selection/queries";
+import { notifyModelSelectionChanged } from "@/lib/model-selection/sync";
 import type {
   ModelDiscoverySubmission,
   ModelSettingsCurrent,
@@ -40,9 +42,12 @@ export function saveModelSettingsMutationOptions(queryClient: QueryClient) {
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData(modelSettingsKeys.current, saved);
+      notifyModelSelectionChanged();
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: modelSettingsKeys.current }),
         queryClient.invalidateQueries({ queryKey: credentialKeys.all }),
+        queryClient.invalidateQueries({ queryKey: modelSelectionKeys.catalog }),
+        queryClient.invalidateQueries({ queryKey: modelSelectionKeys.agents }),
       ]);
     },
   });
