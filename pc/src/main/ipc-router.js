@@ -308,7 +308,7 @@ function registerIpc(ctx) {
     await po.requestPaused(!!paused);
     return po.publicState();
   });
-  handleLocal("chat:retry", () => wm.retryChat());
+  handleLocal("chat:retry", () => wm.retryChat({ manual: true }));
   handleLocal("launcher:open", () => {
     wm.openOfflineLauncher({ reason: ctx.lastOfflineInfo?.reason || "" });
     return true;

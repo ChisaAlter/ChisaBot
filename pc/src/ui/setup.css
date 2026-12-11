@@ -11,6 +11,9 @@ body.setup-page { overflow: auto; }
 .ok-ic { width: 56px; height: 56px; border-radius: 99px; display: grid; place-items: center; color: #fff; background: var(--success); box-shadow: 0 0 0 8px var(--success-soft); }
 .ok-ic svg { width: 28px; height: 28px; }
 #done .btn { margin-top: 24px; }
+.offline-card { max-width: 448px; }
 .offline-rows { width: 100%; margin-top: 24px; text-align: left; }
+.offline-caption { margin: 16px 0 0; font-size: var(--fs-12); line-height: 1.5; color: var(--ink-3); min-height: 18px; }
 .setup-card > .btn.block { margin-top: 20px; }
+.offline-caption + .btn.block { margin-top: 14px; }
 .setup-card > .btn.block + .btn.block { margin-top: 10px; }

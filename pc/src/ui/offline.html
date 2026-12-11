@@ -13,13 +13,13 @@
 <body class="setup-page">
 <!-- 主窗口载入网页失败时的本机页（网页的 ErrorCard 风格）。紧急停止在断网时也能按。 -->
 <main class="setup">
-  <section class="auth-card setup-card">
+  <section class="auth-card setup-card offline-card">
     <img class="orb enter" src="../../assets/icon.png" alt="" width="52" height="52" />
     <h1 class="t-h1 center enter enter-2">暂时连不上 ChisaBot</h1>
     <p class="t-sub center enter enter-2" id="detail">网络断开或服务器暂时不可用。恢复后会自动重新载入。</p>
     <div class="sg-card offline-rows enter enter-3">
       <div class="sg-srow">
-        <div class="grow"><div class="sg-srow-t">服务器</div><div class="sg-srow-s mono" id="server"></div></div>
+        <div class="grow"><div class="sg-srow-t" id="targetLabel">当前环境</div><div class="sg-srow-s mono" id="server"></div></div>
         <span class="badge is-warn" id="status">离线</span>
       </div>
       <div class="sg-srow">
@@ -27,6 +27,7 @@
         <button id="pause" class="btn sm destructive" type="button">紧急停止</button>
       </div>
     </div>
+    <p class="offline-caption center enter enter-3" id="retryCaption" aria-live="polite"></p>
     <button id="retry" class="btn lg block enter enter-3" type="button">重新连接</button>
     <button id="openLauncher" class="btn outline lg block enter enter-3" type="button">切换服务器 / 打开启动器</button>
   </section>

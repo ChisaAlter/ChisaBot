@@ -20,6 +20,8 @@ function createProfileOrchestrator(ctx) {
 
   let lastReadyLocalOrigin = "";
   let lastReadyLocalToken = "";
+  let activeRecovery = null;
+  let startingLocalMode = false;
 
   function resolveVpsBootstrapPath() {
     const candidates = [];
@@ -194,19 +196,25 @@ function createProfileOrchestrator(ctx) {
           );
           lastReadyLocalOrigin = status.origin;
           lastReadyLocalToken = token;
-          if (restarted && token) {
+          if ((restarted || ctx.chatOffline) && token) {
             void (async () => {
               await injectLocalSessionCookie(status.origin, token);
               ctx.refreshEgressPolicy();
-              if (originChanged) {
+              if (originChanged || ctx.chatOffline) {
                 await ensureLocalDeviceEnrolled(status.origin, token).catch(
                   () => {},
                 );
               }
               startAgent();
               const win = ctx.windows.chat;
-              if (win && !win.isDestroyed() && !ctx.chatOffline) {
-                if (originChanged) {
+              if (win && !win.isDestroyed()) {
+                if (ctx.chatOffline) {
+                  if (!activeRecovery && !startingLocalMode) {
+                    ctx.windowManager?.recoverOfflineChatWindow?.(
+                      status.origin,
+                    );
+                  }
+                } else if (originChanged) {
                   void win.loadURL(`${status.origin}${ctx.lastWebPath || "/"}`);
                 } else {
                   win.webContents.reload();
@@ -228,8 +236,21 @@ function createProfileOrchestrator(ctx) {
     if (ctx.sshTunnelManager) return ctx.sshTunnelManager;
     const { createSshTunnelManager } = ctx.getSshTunnelMod();
     ctx.sshTunnelManager = createSshTunnelManager({
-      onStateChange: () => {
+      onStateChange: (status) => {
         ctx.refreshEgressPolicy();
+        const active = ctx.config?.getActiveProfile?.();
+        if (
+          status?.state === "connected" &&
+          status?.localOrigin &&
+          active?.kind === "cloud-ssh" &&
+          (!status.profileId || status.profileId === active.id) &&
+          ctx.chatOffline &&
+          !activeRecovery
+        ) {
+          ctx.ensureSessionConfigured(ctx.partitionForProfile(active));
+          ctx.refreshEgressPolicy();
+          ctx.windowManager?.recoverOfflineChatWindow?.(status.localOrigin);
+        }
         ctx.trayController.refreshTray({ forceBroadcast: true });
       },
     });
@@ -266,7 +287,13 @@ function createProfileOrchestrator(ctx) {
 
   async function startLocalMode({ openWindow = true } = {}) {
     const mgr = ensureLocalServerManager();
-    const started = await mgr.start();
+    startingLocalMode = true;
+    let started;
+    try {
+      started = await mgr.start();
+    } finally {
+      startingLocalMode = false;
+    }
     lastReadyLocalOrigin = started.origin;
     lastReadyLocalToken = started.sessionToken;
 
@@ -378,6 +405,205 @@ function createProfileOrchestrator(ctx) {
     else void repairDevice();
     ctx.trayController.refreshTray({ forceBroadcast: true });
     return connected;
+  }
+
+  async function recoverActiveProfile({
+    source = "manual",
+    signal,
+    mode,
+  } = {}) {
+    const active = ctx.config?.getActiveProfile?.();
+    const startEpoch = ctx.profileSwitchEpoch || 0;
+    const startProfileId = active?.id || "";
+    const effectiveKind =
+      active?.kind ||
+      (ctx.serverOrigin() || ctx.config?.peek?.()?.serverUrl
+        ? "cloud-https"
+        : "");
+    const effectiveMode =
+      mode ||
+      (source === "launcher" &&
+      effectiveKind !== "local" &&
+      effectiveKind !== "cloud-ssh"
+        ? "session"
+        : "reachability");
+
+    if (
+      activeRecovery &&
+      activeRecovery.profileId === startProfileId &&
+      activeRecovery.epoch === startEpoch
+    ) {
+      return activeRecovery.promise;
+    }
+
+    const isStillCurrent = () => {
+      const current = ctx.config?.getActiveProfile?.();
+      return (
+        (ctx.profileSwitchEpoch || 0) === startEpoch &&
+        (current?.id || "") === startProfileId &&
+        (current?.kind || "") === (active?.kind || "")
+      );
+    };
+
+    const entry = {
+      profileId: startProfileId,
+      epoch: startEpoch,
+      promise: null,
+    };
+
+    entry.promise = (async () => {
+      if (effectiveKind === "local") {
+        let origin = ctx.serverOrigin();
+        let reachable = false;
+        if (origin && typeof ctx.probeOrigin === "function") {
+          const probe = await ctx
+            .probeOrigin({ origin, mode: "reachability", signal })
+            .catch(() => ({ reachable: false }));
+          reachable = Boolean(probe?.reachable);
+        }
+        if (!isStillCurrent()) {
+          return { ok: false, stale: true, kind: "local", origin: "" };
+        }
+        let sessionToken = ctx.localServerManager?.getSessionToken?.() || "";
+        let restarted = false;
+        if (!origin || !reachable) {
+          const mgr = ensureLocalServerManager();
+          const started = await mgr.start();
+          if (!isStillCurrent()) {
+            return { ok: false, stale: true, kind: "local", origin: "" };
+          }
+          origin = started.origin;
+          sessionToken = started.sessionToken || mgr.getSessionToken?.() || "";
+          lastReadyLocalOrigin = origin;
+          lastReadyLocalToken = sessionToken;
+          restarted = true;
+        }
+        if (!origin) {
+          throw new Error("本地内置服务未就绪，请稍后重试。");
+        }
+        if (sessionToken) {
+          await injectLocalSessionCookie(origin, sessionToken);
+        }
+        ctx.refreshEgressPolicy();
+        await ctx.localWeb
+          ?.probeVersion?.({
+            origin,
+            fetchImpl: ctx.loopbackFetch,
+            cookieHeader: sessionToken
+              ? `chisabot_local_token=${sessionToken}`
+              : await ctx
+                  .cookieHeaderFor(origin, "persist:chisabot-local")
+                  .catch(() => ""),
+            timeoutMs: 2500,
+          })
+          .catch(() => null);
+        if (restarted && sessionToken) {
+          try {
+            await ensureLocalDeviceEnrolled(origin, sessionToken);
+            ctx.enrollIssue = "";
+          } catch (err) {
+            ctx.enrollIssue = `本地设备自动登记失败：${err?.message || err}`;
+          }
+        }
+        if (!isStillCurrent()) {
+          return { ok: false, stale: true, kind: "local", origin: "" };
+        }
+        startAgent();
+        ctx.trayController?.refreshTray?.({ forceBroadcast: true });
+        return { ok: true, kind: "local", origin, restarted };
+      }
+
+      if (effectiveKind === "cloud-ssh") {
+        let origin = ctx.serverOrigin();
+        let reachable = false;
+        if (origin && typeof ctx.probeOrigin === "function") {
+          const probe = await ctx
+            .probeOrigin({ origin, mode: "reachability", signal })
+            .catch(() => ({ reachable: false }));
+          reachable = Boolean(probe?.reachable);
+        }
+        if (!isStillCurrent()) {
+          return { ok: false, stale: true, kind: "cloud-ssh", origin: "" };
+        }
+        let restarted = false;
+        if (!origin || !reachable) {
+          const connected = await activateSshProfile(active);
+          if (!isStillCurrent()) {
+            return { ok: false, stale: true, kind: "cloud-ssh", origin: "" };
+          }
+          origin = connected?.localOrigin || ctx.serverOrigin();
+          restarted = true;
+        } else {
+          ctx.ensureSessionConfigured(ctx.partitionForProfile(active));
+          ctx.refreshEgressPolicy();
+          await ctx.localWeb
+            ?.probeVersion?.({
+              origin,
+              fetchImpl: ctx.loopbackFetch,
+              cookieHeader: await ctx
+                .cookieHeaderFor(origin, ctx.partitionForProfile(active))
+                .catch(() => ""),
+              timeoutMs: 2500,
+            })
+            .catch(() => null);
+        }
+        if (!origin) {
+          throw new Error("SSH 隧道未建立本地端口，请重试。");
+        }
+        return { ok: true, kind: "cloud-ssh", origin, restarted };
+      }
+
+      const origin = ctx.serverOrigin();
+      if (
+        effectiveMode === "session" &&
+        typeof ctx.probeSessionDetail === "function"
+      ) {
+        const detail = await ctx.probeSessionDetail();
+        if (!isStillCurrent()) {
+          return { ok: false, stale: true, kind: "cloud-https", origin: "" };
+        }
+        if (detail.status === "ok") {
+          return { ok: true, kind: "cloud-https", origin, restarted: false };
+        }
+        if (detail.status === "login") {
+          return {
+            ok: false,
+            expired: true,
+            kind: "cloud-https",
+            origin,
+            reason: detail.reason || "",
+          };
+        }
+        throw new Error(detail.reason || "仍然连不上服务器。");
+      }
+
+      const probe = await ctx
+        .probeOrigin({ origin, mode: "reachability", signal })
+        .catch(() => ({ reachable: false }));
+      if (!isStillCurrent()) {
+        return { ok: false, stale: true, kind: "cloud-https", origin: "" };
+      }
+      if (!probe?.reachable) {
+        throw new Error(probe?.reason || "仍然连不上服务器。");
+      }
+      await ctx.localWeb
+        ?.probeVersion?.({
+          origin,
+          fetchImpl: ctx.netFetch,
+          cookieHeader: await ctx.cookieHeaderFor(origin).catch(() => ""),
+          timeoutMs: 2500,
+        })
+        .catch(() => null);
+      if (!isStillCurrent()) {
+        return { ok: false, stale: true, kind: "cloud-https", origin: "" };
+      }
+      return { ok: true, kind: "cloud-https", origin, restarted: false };
+    })().finally(() => {
+      if (activeRecovery === entry) activeRecovery = null;
+    });
+
+    activeRecovery = entry;
+    return entry.promise;
   }
 
   async function switchProfile(
@@ -1519,6 +1745,7 @@ function createProfileOrchestrator(ctx) {
     ensureSshTunnelManager,
     startLocalMode,
     activateSshProfile,
+    recoverActiveProfile,
     switchProfile,
     deleteProfile,
     handleMigrationSummary,
