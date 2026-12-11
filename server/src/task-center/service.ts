@@ -56,6 +56,7 @@ import { conversationAdmissionClosedAsync } from "../conversations/maintenance";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
+import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
 import { assertTaskEvidence, TaskResultNeedsReview } from "./outcome";
 import type { TaskCenterProactiveGate } from "./proactive-gate";
 import { createTaskCenterRoutes } from "./routes";
@@ -314,7 +315,7 @@ export function createTaskCenter(
       ? options.sweepDelaysMs
       : ([5_000, 15_000, 30_000] as const);
   const recoverIntervalMs = options.recoverIntervalMs ?? 30_000;
-  let loop: { wake: () => void; stop: () => void } | undefined;
+  let loop: WakeableRepeating | undefined;
   let sweeping = false;
   let stopping = false;
   let lastRecoverAt = 0;
@@ -2053,60 +2054,15 @@ export function createTaskCenter(
   function start() {
     if (loop) return;
     stopping = false;
-    let stopped = false;
-    let runningPass = false;
-    let pendingWake = false;
-    let backoffIndex = 0;
-    let nextTimer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = (delayMs: number) => {
-      if (stopped) return;
-      if (nextTimer) clearTimeout(nextTimer);
-      nextTimer = setTimeout(() => {
-        nextTimer = null;
-        void step();
-      }, delayMs);
-      nextTimer.unref?.();
-    };
-    const step = async () => {
-      if (stopped || runningPass) return;
-      runningPass = true;
-      pendingWake = false;
-      let busy = false;
-      try {
-        busy = await sweepPass(false);
-      } catch (error) {
+    loop = repeatWithBackoff({
+      delaysMs: sweepDelays,
+      initialDelayMs: 0,
+      fallbackDelayMs: 5_000,
+      run: () => sweepPass(false),
+      onError: (error) => {
         console.error("[task-center]", reasonWithoutStatement(error));
-      } finally {
-        runningPass = false;
-      }
-      if (stopped) return;
-      if (pendingWake) {
-        backoffIndex = 0;
-        schedule(0);
-        return;
-      }
-      backoffIndex = busy
-        ? 0
-        : Math.min(backoffIndex + 1, sweepDelays.length - 1);
-      schedule(sweepDelays[backoffIndex] ?? 5_000);
-    };
-    loop = {
-      wake: () => {
-        if (stopped) return;
-        backoffIndex = 0;
-        if (runningPass) {
-          pendingWake = true;
-        } else {
-          schedule(0);
-        }
       },
-      stop: () => {
-        stopped = true;
-        if (nextTimer) clearTimeout(nextTimer);
-        nextTimer = null;
-      },
-    };
-    schedule(0);
+    });
   }
   async function stop() {
     stopping = true;
