@@ -16,6 +16,10 @@ import type {
   TestResult,
   WsLike,
 } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+} from "../window-expiry";
 import { dataText, LoopAdapter, randomId } from "./base";
 
 /**
@@ -262,9 +266,7 @@ export class WecomBotAdapter extends LoopAdapter {
           "respond",
         );
         if (ack?.errcode !== 0) {
-          throw new Error(
-            `企业微信流式更新失败：${ack ? `${String(ack.errcode ?? "")} ${String(ack.errmsg ?? "")}` : "没有回执"}`.trim(),
-          );
+          this.throwAckError("企业微信流式更新失败", ack);
         }
         lastContent = content;
       },
@@ -376,15 +378,29 @@ export class WecomBotAdapter extends LoopAdapter {
       },
       "send",
     );
-    if (ack?.errcode !== 0)
-      throw new Error(
-        `企业微信发送失败：${ack ? `${String(ack.errcode ?? "")} ${String(ack.errmsg ?? "")}` : "没有回执"}`,
-      );
+    if (ack?.errcode !== 0) this.throwAckError("企业微信发送失败", ack);
     return (
       asString(readJsonField(ack.body, "msgid")) ??
       asString(ack.msgid) ??
       asString(readJsonField(ack.headers, "req_id"))
     );
+  }
+
+  private throwAckError(prefix: string, ack: JsonRecord | null): never {
+    if (ack) {
+      const codeStr = ack.errcode != null ? String(ack.errcode) : "";
+      const msgStr = String(ack.errmsg ?? "");
+      const combined = `${codeStr} ${msgStr}`.trim();
+      if (detectPlatformWindowExpired("wecom_bot", 200, combined)) {
+        throw new ImWindowExpiredError(
+          `企业微信发送被拒（回复窗口已过期或不可达）：${combined}`,
+          "wecom_bot",
+          codeStr || undefined,
+        );
+      }
+      throw new Error(`${prefix}：${combined}`.trim());
+    }
+    throw new Error(`${prefix}：没有回执`);
   }
 }
 

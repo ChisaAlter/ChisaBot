@@ -4,6 +4,7 @@ import {
   asString,
   errorText,
   type JsonRecord,
+  parseJsonRecord,
   readJson,
   readJsonField,
 } from "../text";
@@ -14,6 +15,10 @@ import type {
   ImReply,
   TestResult,
 } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+} from "../window-expiry";
 import { LoopAdapter, randomId } from "./base";
 
 /**
@@ -191,7 +196,44 @@ export class WeixinAdapter extends LoopAdapter {
           signal: controller.signal,
         },
       );
-      return await readJson(response, `微信 ${endpoint}`);
+      const rawBody = await response.text();
+      let parsed: JsonRecord = {};
+      let jsonValid = true;
+      try {
+        parsed = parseJsonRecord(rawBody);
+      } catch {
+        jsonValid = false;
+      }
+      if (!response.ok) {
+        const code = parsed.errcode ?? parsed.ret;
+        const codeStr = code != null ? String(code) : "";
+        const msgStr = asString(parsed.errmsg) ?? rawBody.slice(0, 200);
+        const combined = `${codeStr} ${msgStr}`.trim();
+        if (
+          code !== SESSION_EXPIRED &&
+          detectPlatformWindowExpired("weixin", response.status, combined)
+        ) {
+          throw new ImWindowExpiredError(
+            `微信发送被拒（回复窗口已过期或不可达）：${combined || response.status}`,
+            "weixin",
+            codeStr || response.status,
+          );
+        }
+        if (!jsonValid) {
+          throw new Error(
+            `微信 ${endpoint}：HTTP ${response.status}，返回的不是 JSON（Upstream returned invalid JSON）`,
+          );
+        }
+        throw new Error(
+          `微信 ${endpoint}：HTTP ${response.status} ${rawBody.slice(0, 200)}`,
+        );
+      }
+      if (!jsonValid) {
+        throw new Error(
+          `微信 ${endpoint}：HTTP ${response.status}，返回的不是 JSON（Upstream returned invalid JSON）`,
+        );
+      }
+      return parsed;
     } finally {
       clearTimeout(timer);
       this.requests.delete(controller);
@@ -282,10 +324,23 @@ export class WeixinAdapter extends LoopAdapter {
         },
       });
       const code = body.errcode ?? body.ret;
-      if (code && code !== 0)
-        throw new Error(
-          `微信发送失败：${String(code)} ${String(body.errmsg ?? "")}`.trim(),
-        );
+      if (code === SESSION_EXPIRED) {
+        this.expired = true;
+        throw new Error("微信授权已过期，请在连接里重新「扫码授权」");
+      }
+      if (code && code !== 0) {
+        const codeStr = String(code);
+        const msgStr = String(body.errmsg ?? "");
+        const combined = `${codeStr} ${msgStr}`.trim();
+        if (detectPlatformWindowExpired("weixin", 200, combined)) {
+          throw new ImWindowExpiredError(
+            `微信发送被拒（回复窗口已过期或不可达）：${combined}`,
+            "weixin",
+            codeStr,
+          );
+        }
+        throw new Error(`微信发送失败：${combined}`.trim());
+      }
     }
   }
 }

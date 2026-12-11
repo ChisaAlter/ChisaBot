@@ -14,6 +14,11 @@ import type {
   ImReply,
   TestResult,
 } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+  isImWindowExpiredError,
+} from "../window-expiry";
 import { dataText, LoopAdapter } from "./base";
 
 /**
@@ -284,10 +289,23 @@ export class QqOfficialAdapter extends LoopAdapter {
     try {
       parsed = parseJsonRecord(text);
     } catch {}
-    if (!response.ok || (parsed.code && parsed.code !== 0 && !parsed.id))
+    if (!response.ok || (parsed.code && parsed.code !== 0 && !parsed.id)) {
+      const codeStr = parsed.code != null ? String(parsed.code) : "";
+      const msgStr = asString(parsed.message) ?? text.slice(0, 160);
+      const combined = `${codeStr} ${msgStr}`.trim();
+      if (
+        detectPlatformWindowExpired("qq_official", response.status, combined)
+      ) {
+        throw new ImWindowExpiredError(
+          `QQ 发送被拒（回复窗口已过期或不可达）：${combined || response.status}`,
+          "qq_official",
+          codeStr || response.status,
+        );
+      }
       throw new Error(
-        `QQ 发送失败：HTTP ${response.status} ${String(parsed.code ?? "")} ${String(parsed.message ?? text.slice(0, 160))}`.trim(),
+        `QQ 发送失败：HTTP ${response.status} ${combined}`.trim(),
       );
+    }
     return parsed;
   }
 
@@ -336,6 +354,7 @@ export class QqOfficialAdapter extends LoopAdapter {
         const sentId = asString(res.id);
         if (sentId) messageIds.push(sentId);
       } catch (error) {
+        if (isImWindowExpiredError(error)) throw error;
         // QQ 群 / 私聊不允许未报备的网址：把网址换掉再发一次。
         if (/https?:\/\//.test(chunk)) {
           const stripped = chunk.replace(/https?:\/\/\S+/g, "[链接已省略]");

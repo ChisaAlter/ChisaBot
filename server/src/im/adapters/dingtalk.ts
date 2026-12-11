@@ -8,6 +8,10 @@ import {
   readJsonField,
 } from "../text";
 import type { AdapterContext, ImInbound, ImReply, TestResult } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+} from "../window-expiry";
 import { dataText, LoopAdapter } from "./base";
 
 /**
@@ -164,11 +168,64 @@ export class DingtalkAdapter extends LoopAdapter {
           markdown: { title, text: chunk },
         }),
       });
-      const body = await readJson(response, "钉钉回复");
-      if (body.errcode && body.errcode !== 0)
+      const rawBody = await response.text();
+      let body: Record<string, unknown> = {};
+      let jsonValid = true;
+      try {
+        body = parseJsonRecord(rawBody);
+      } catch {
+        jsonValid = false;
+      }
+      if (!response.ok) {
+        const codeStr =
+          body.errcode != null
+            ? String(body.errcode)
+            : body.code != null
+              ? String(body.code)
+              : "";
+        const msgStr =
+          asString(body.errmsg) ??
+          asString(body.message) ??
+          rawBody.slice(0, 200);
+        const combined = `${codeStr} ${msgStr}`.trim();
+        if (
+          detectPlatformWindowExpired("dingtalk", response.status, combined)
+        ) {
+          throw new ImWindowExpiredError(
+            `钉钉回复被拒（回复窗口已过期或不可达）：${combined || response.status}`,
+            "dingtalk",
+            codeStr || response.status,
+          );
+        }
+        if (!jsonValid) {
+          throw new Error(
+            `钉钉回复：HTTP ${response.status}，返回的不是 JSON（Upstream returned invalid JSON）`,
+          );
+        }
         throw new Error(
-          `钉钉回复失败：${String(body.errcode)} ${String(body.errmsg ?? "")}`,
+          `钉钉回复：HTTP ${response.status} ${rawBody.slice(0, 200)}`,
         );
+      }
+      if (!jsonValid) {
+        throw new Error(
+          `钉钉回复：HTTP ${response.status}，返回的不是 JSON（Upstream returned invalid JSON）`,
+        );
+      }
+      if (body.errcode && body.errcode !== 0) {
+        const codeStr = String(body.errcode);
+        const msgStr = String(body.errmsg ?? "");
+        const combined = `${codeStr} ${msgStr}`.trim();
+        if (
+          detectPlatformWindowExpired("dingtalk", response.status, combined)
+        ) {
+          throw new ImWindowExpiredError(
+            `钉钉回复被拒（回复窗口已过期或不可达）：${combined}`,
+            "dingtalk",
+            codeStr,
+          );
+        }
+        throw new Error(`钉钉回复失败：${combined}`.trim());
+      }
     }
   }
 }

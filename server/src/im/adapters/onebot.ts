@@ -7,6 +7,10 @@ import type {
   TestResult,
   WsLike,
 } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+} from "../window-expiry";
 import { dataText, LoopAdapter, randomId } from "./base";
 
 /**
@@ -249,13 +253,24 @@ export class OneBotAdapter extends LoopAdapter {
       if (
         payload.status === "failed" ||
         (typeof payload.retcode === "number" && payload.retcode !== 0)
-      )
-        entry.reject(
-          new Error(
-            `协议端返回错误 ${String(payload.retcode ?? "")} ${String(payload.wording ?? payload.message ?? payload.msg ?? "")}`.trim(),
-          ),
+      ) {
+        const retcode = payload.retcode != null ? String(payload.retcode) : "";
+        const detail = String(
+          payload.wording ?? payload.message ?? payload.msg ?? "",
         );
-      else entry.resolve(payload.data);
+        const combined = `${retcode} ${detail}`.trim();
+        if (detectPlatformWindowExpired("onebot", 200, combined)) {
+          entry.reject(
+            new ImWindowExpiredError(
+              `OneBot 发送被拒（回复窗口已过期或用户拒收）：${combined}`,
+              "onebot",
+              retcode || undefined,
+            ),
+          );
+        } else {
+          entry.reject(new Error(`协议端返回错误 ${combined}`.trim()));
+        }
+      } else entry.resolve(payload.data);
       return;
     }
     if (payload.post_type === "meta_event") {
