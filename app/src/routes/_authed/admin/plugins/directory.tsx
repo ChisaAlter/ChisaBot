@@ -164,7 +164,10 @@ function RouteComponent() {
           {directory.isPending ? (
             <PageSkeleton />
           ) : directory.error ? (
-            <p className="mt-4 text-destructive text-sm" role="alert">
+            <p
+              className="mt-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+              role="alert"
+            >
               {directory.error.message || "国内应用目录无法加载。"}
             </p>
           ) : filtered.length === 0 ? (
@@ -390,7 +393,7 @@ function ConnectDialog({
             </div>
           ) : null}
           {entry.note ? (
-            <p className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700 text-xs dark:text-amber-300">
+            <p className="mt-3 break-words [overflow-wrap:anywhere] rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700 text-xs dark:text-amber-300">
               {`⚠️ ${entry.note}`}
             </p>
           ) : null}

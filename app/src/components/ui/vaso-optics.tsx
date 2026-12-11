@@ -40,10 +40,10 @@ export const VASO_FILTER_SPECS: readonly VasoFilterSpec[] = [
 export const VASO_OPTICS_STORAGE_KEY = "chisabot-vaso-optics";
 
 export const DEFAULT_VASO_OPTICS_STATE: Readonly<VasoOpticsState> = {
-  mode: "crisp",
+  mode: "flat",
   depth: 0.95,
   dispersion: 0,
-  pointerLight: true,
+  pointerLight: false,
 };
 
 const VALID_MODES = new Set<VasoOpticsMode>(["crisp", "vivid", "flat", "none"]);
@@ -52,7 +52,7 @@ const DEPTH_MAX = 2.4;
 const DISPERSION_MIN = 0;
 const DISPERSION_MAX = 0.8;
 const DISPERSION_EPSILON = 0.04;
-const POINTER_MARGIN_PX = 200;
+const POINTER_THROTTLE_MS = 33;
 
 const SVG_HIDDEN_STYLE: CSSProperties = {
   position: "fixed",
@@ -107,7 +107,7 @@ function parseStoredOpticsState(raw: string | null): VasoOpticsState {
 function syncRootOpticsAttributes(next: VasoOpticsState): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  if (next.mode === "crisp") {
+  if (next.mode === "flat") {
     if (root.getAttribute("data-optics") !== null) {
       root.removeAttribute("data-optics");
     }
@@ -433,21 +433,11 @@ export function useOpticsActive(): boolean {
 }
 
 /* ============================================================================
- * 全站单例指针追光引擎：
- * - 全站最多挂 1 份 document pointermove（passive）监听；
- * - 使用 IntersectionObserver 缓存视口内可见的 `.lg-surface`；
- * - rAF 内严格两阶段批处理（Phase 1 批量读 rect，Phase 2 批量写 CSS 变量），
- *   彻底消灭读-写交错引发的 Recalculate Style / Layout 抖动；
- * - 光标移出 200px 边界后复位默认高光位置并从活跃集移除。
+ * 轻量指针追光引擎（默认关闭，仅用户显式开启 pointerLight 时挂载）：
+ * - 零 document.body MutationObserver、零全树 querySelectorAll(".lg-surface")；
+ * - 33ms（≤30fps）节流 + 单节点 closest(".lg-surface") 局部命中更新，仅重绘当前悬停节点；
+ * - 窗口缩放（data-resizing）期自动跳过；移出或停用时自动复位高光变量。
  * ============================================================================ */
-
-interface LightWrite {
-  readonly el: HTMLElement;
-  readonly reset: boolean;
-  readonly mx: string;
-  readonly my: string;
-  readonly deg: string;
-}
 
 let globalPointerRefCount = 0;
 const scopedTargets = new Set<RefObject<HTMLElement | null>>();
@@ -455,107 +445,62 @@ let pointerActive = false;
 let pointerRafId = 0;
 let lastPointerX = 0;
 let lastPointerY = 0;
+let lastFlushAt = 0;
+let hoveredSurface: HTMLElement | null = null;
+let pendingTarget: HTMLElement | null = null;
 let stopSingletonPointer: (() => void) | null = null;
-const visibleSurfaces = new Set<HTMLElement>();
-const litSurfaces = new WeakSet<HTMLElement>();
-let surfaceIO: IntersectionObserver | null = null;
-let surfaceMO: MutationObserver | null = null;
-let surfaceScanQueued = false;
 
-function observeAllSurfaces(): void {
-  if (!surfaceIO || typeof document === "undefined") return;
-  const nodes = document.querySelectorAll<HTMLElement>(".lg-surface");
-  for (const el of nodes) {
-    surfaceIO.observe(el);
-  }
+function resetSurfaceLight(el: HTMLElement | null): void {
+  if (!el) return;
+  el.style.removeProperty("--mx");
+  el.style.removeProperty("--my");
+  el.style.removeProperty("--light-deg");
 }
 
-function scheduleSurfaceRescan(): void {
-  if (surfaceScanQueued || typeof window === "undefined") return;
-  surfaceScanQueued = true;
-  window.requestAnimationFrame(() => {
-    surfaceScanQueued = false;
-    observeAllSurfaces();
-  });
-}
-
-function collectCandidateElements(): HTMLElement[] {
-  const candidates = new Set<HTMLElement>();
-  if (globalPointerRefCount > 0 && typeof document !== "undefined") {
-    if (surfaceIO) {
-      for (const el of visibleSurfaces) {
-        if (el.isConnected) {
-          candidates.add(el);
-        } else {
-          visibleSurfaces.delete(el);
-        }
-      }
-    } else {
-      for (const el of document.querySelectorAll<HTMLElement>(".lg-surface")) {
-        candidates.add(el);
+function resolvePointerTarget(rawTarget: EventTarget | null): HTMLElement | null {
+  if (rawTarget instanceof Element) {
+    if (globalPointerRefCount > 0) {
+      const hit = rawTarget.closest<HTMLElement>(".lg-surface");
+      if (hit?.isConnected) return hit;
+    }
+    for (const refObj of scopedTargets) {
+      const node = refObj.current;
+      if (node?.isConnected && node.contains(rawTarget)) {
+        return node;
       }
     }
   }
-  for (const refObj of scopedTargets) {
-    const node = refObj.current;
-    if (node?.isConnected) candidates.add(node);
-  }
-  return [...candidates];
+  return null;
 }
 
 function flushPointerLights(): void {
   pointerRafId = 0;
-  const candidates = collectCandidateElements();
-  if (candidates.length === 0) return;
-
-  // Phase 1: 纯读阶段（一次性采集全部边界，零样式写入）
-  const writes: LightWrite[] = [];
-  for (const el of candidates) {
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height) continue;
-    const within =
-      lastPointerX >= r.left - POINTER_MARGIN_PX &&
-      lastPointerX <= r.right + POINTER_MARGIN_PX &&
-      lastPointerY >= r.top - POINTER_MARGIN_PX &&
-      lastPointerY <= r.bottom + POINTER_MARGIN_PX;
-
-    if (within) {
-      const x = lastPointerX - r.left;
-      const y = lastPointerY - r.top;
-      const deg =
-        Math.atan2(y - r.height / 2, x - r.width / 2) * (180 / Math.PI) + 90;
-      writes.push({
-        el,
-        reset: false,
-        mx: `${x.toFixed(1)}px`,
-        my: `${y.toFixed(1)}px`,
-        deg: `${deg.toFixed(1)}deg`,
-      });
-    } else if (litSurfaces.has(el)) {
-      writes.push({
-        el,
-        reset: true,
-        mx: "",
-        my: "",
-        deg: "",
-      });
-    }
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-resizing")
+  ) {
+    return;
   }
 
-  // Phase 2: 纯写阶段（批量写入 CSS 变量，零布局读取）
-  for (const w of writes) {
-    if (w.reset) {
-      w.el.style.removeProperty("--mx");
-      w.el.style.removeProperty("--my");
-      w.el.style.removeProperty("--light-deg");
-      litSurfaces.delete(w.el);
-    } else {
-      w.el.style.setProperty("--mx", w.mx);
-      w.el.style.setProperty("--my", w.my);
-      w.el.style.setProperty("--light-deg", w.deg);
-      litSurfaces.add(w.el);
-    }
+  const nextEl = pendingTarget?.isConnected ? pendingTarget : null;
+  if (hoveredSurface && hoveredSurface !== nextEl) {
+    resetSurfaceLight(hoveredSurface);
+    hoveredSurface = null;
   }
+  if (!nextEl) return;
+
+  const r = nextEl.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+
+  const x = lastPointerX - r.left;
+  const y = lastPointerY - r.top;
+  const deg =
+    Math.atan2(y - r.height / 2, x - r.width / 2) * (180 / Math.PI) + 90;
+
+  nextEl.style.setProperty("--mx", `${x.toFixed(1)}px`);
+  nextEl.style.setProperty("--my", `${y.toFixed(1)}px`);
+  nextEl.style.setProperty("--light-deg", `${deg.toFixed(1)}deg`);
+  hoveredSurface = nextEl;
 }
 
 function syncSingletonPointerEngine(): void {
@@ -563,53 +508,39 @@ function syncSingletonPointerEngine(): void {
   if (needsEngine && !pointerActive && typeof document !== "undefined") {
     pointerActive = true;
 
-    if (typeof IntersectionObserver !== "undefined") {
-      surfaceIO = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            const target = entry.target;
-            if (!(target instanceof HTMLElement)) continue;
-            if (entry.isIntersecting) {
-              visibleSurfaces.add(target);
-            } else {
-              visibleSurfaces.delete(target);
-            }
-          }
-        },
-        { rootMargin: `${POINTER_MARGIN_PX}px` },
-      );
-      observeAllSurfaces();
-    }
-
-    if (typeof MutationObserver !== "undefined" && document.body) {
-      surfaceMO = new MutationObserver(() => {
-        scheduleSurfaceRescan();
-      });
-      surfaceMO.observe(document.body, {
-        childList: true,
-        subtree: true,
-      });
-    }
-
     const onMove = (event: PointerEvent) => {
+      const now =
+        typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (now - lastFlushAt < POINTER_THROTTLE_MS) return;
+      lastFlushAt = now;
       lastPointerX = event.clientX;
       lastPointerY = event.clientY;
+      pendingTarget = resolvePointerTarget(event.target);
       if (pointerRafId !== 0 || typeof window === "undefined") return;
       pointerRafId = window.requestAnimationFrame(flushPointerLights);
     };
 
+    const onLeave = () => {
+      pendingTarget = null;
+      if (hoveredSurface) {
+        resetSurfaceLight(hoveredSurface);
+        hoveredSurface = null;
+      }
+    };
+
     document.addEventListener("pointermove", onMove, { passive: true });
+    document.addEventListener("pointerleave", onLeave, { passive: true });
     stopSingletonPointer = () => {
       document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerleave", onLeave);
       if (pointerRafId !== 0 && typeof window !== "undefined") {
         window.cancelAnimationFrame(pointerRafId);
         pointerRafId = 0;
       }
-      surfaceIO?.disconnect();
-      surfaceIO = null;
-      surfaceMO?.disconnect();
-      surfaceMO = null;
-      visibleSurfaces.clear();
+      resetSurfaceLight(hoveredSurface);
+      hoveredSurface = null;
+      pendingTarget = null;
+      lastFlushAt = 0;
     };
   } else if (!needsEngine && pointerActive) {
     pointerActive = false;
@@ -620,17 +551,22 @@ function syncSingletonPointerEngine(): void {
 
 /**
  * 指针追光钩子：
- * - 全站共享唯一一份 `pointermove`（passive）+ 两阶段批处理 rAF 引擎；
- * - 传入 `ref` 时仅追踪该节点，不传 `ref` 时经 `IntersectionObserver` 追踪视口内所有 `.lg-surface`；
- * - 在 solid / perf / claude / prefers-reduced-motion 或 `pointerLight=false` 下自动休眠，零开销。
+ * - 默认关闭（pointerLight=false），零监听、零 MutationObserver；
+ * - 用户显式启用时仅按 33ms 节流更新当前光标命中的单个 `.lg-surface` 节点；
+ * - 在 solid / perf / claude / optics="none" / prefers-reduced-motion 下自动休眠。
  */
 export function usePointerLight(
   ref?: RefObject<HTMLElement | null>,
   enabled = true,
 ): void {
   const [state] = useVasoOptics();
-  const active = useOpticsActive();
-  const shouldTrack = enabled && active && state.pointerLight;
+  const envDisabled = useSyncExternalStore(
+    subscribeEnvDisabled,
+    getEnvDisabledSnapshot,
+    () => true,
+  );
+  const shouldTrack =
+    enabled && !envDisabled && state.mode !== "none" && state.pointerLight;
 
   useExternalConnection(shouldTrack ? (ref ? "scoped" : "global") : null, () => {
     if (ref) {
@@ -702,16 +638,20 @@ export function VasoOpticsDefs({
 
   const hasDispersion = effectiveDispersion > DISPERSION_EPSILON;
 
+  if (!active) {
+    return null;
+  }
+
   return (
     <svg
       aria-hidden="true"
       className="vaso-svg-defs"
-      data-vaso-active={active ? "on" : "off"}
+      data-vaso-active="on"
       focusable="false"
       style={SVG_HIDDEN_STYLE}
     >
       <defs>
-        {active && maps
+        {maps
           ? VASO_FILTER_SPECS.map((spec) => {
               const href = maps[spec.id];
               if (!href) return null;

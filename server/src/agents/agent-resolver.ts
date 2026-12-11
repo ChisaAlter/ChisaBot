@@ -114,6 +114,7 @@ export type ActorAgentResolverDependencies = {
   modelObserver?: Pick<ModelObservationService, "isEnabled" | "record">;
   usageBreakdown?: Pick<UsageBreakdownService, "record">;
   promptWorkbench?: PromptWorkbenchStore;
+  environment?: Readonly<Record<string, string | undefined>>;
 };
 
 /**
@@ -165,7 +166,8 @@ export function createActorAgentResolver(
       deps.scenarioLog ||
       deps.modelObserver ||
       deps.usageBreakdown ||
-      deps.promptWorkbench
+      deps.promptWorkbench ||
+      deps.environment
         ? {
             ...(connection?.pooledKeys
               ? { pooledKeys: connection.pooledKeys }
@@ -188,6 +190,7 @@ export function createActorAgentResolver(
             ...(deps.promptWorkbench
               ? { promptWorkbench: deps.promptWorkbench }
               : {}),
+            ...(deps.environment ? { environment: deps.environment } : {}),
           }
         : undefined;
     const isGroupTurn =

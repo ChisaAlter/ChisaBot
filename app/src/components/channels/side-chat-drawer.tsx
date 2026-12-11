@@ -601,7 +601,11 @@ export function SideChatDrawer({
     >
       <Sheet onOpenChange={handleOpenChange} open={isOpen}>
       <SheetContent
-        className={cn("w-full gap-0 p-0 sm:max-w-[440px]", className)}
+        className={cn(
+          "side-chat-sheet w-full gap-0 p-0 sm:max-w-[440px]",
+          className,
+        )}
+        data-surface="elevated"
         data-testid="side-chat-drawer"
         side="right"
       >
@@ -691,8 +695,8 @@ export function SideChatDrawer({
               onClick={() => setDigestExpanded((prev) => !prev)}
               type="button"
             >
-              <span className="flex items-center gap-1.5 font-medium">
-                <IconSparkles className="size-3.5 text-primary" />
+              <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                <IconSparkles className="size-3.5 shrink-0 text-primary" />
                 {effectiveAnchorId
                   ? "已锚定主对话消息的只读摘要"
                   : "主对话只读上下文摘要"}
@@ -709,7 +713,7 @@ export function SideChatDrawer({
             <SmoothCollapse open={Boolean(digestExpanded && digestText)}>
               {digestText ? (
                 <pre
-                  className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-sans text-[11px] leading-relaxed text-[var(--ink-2)]"
+                  className="mt-2 max-h-32 max-w-full overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg p-2.5 font-sans text-[11px] leading-relaxed text-[var(--ink-2)]"
                   data-surface="inset"
                   id={digestPanelId}
                 >
@@ -851,7 +855,7 @@ export function SideChatDrawer({
               </p>
               <div className="flex items-end gap-2">
                 <Textarea
-                  className="min-h-10 resize-none text-xs"
+                  className="min-h-10 min-w-0 flex-1 resize-none text-xs"
                   data-surface="inset"
                   disabled={steerMutation.isPending}
                   id={steerInputId}
@@ -872,7 +876,7 @@ export function SideChatDrawer({
                 </Button>
               </div>
               {steerFeedback ? (
-                <p className="text-[11px] text-muted-foreground" role="status">
+                <p className="break-words [overflow-wrap:anywhere] text-[11px] text-muted-foreground" role="status">
                   {steerFeedback}
                 </p>
               ) : null}
@@ -903,7 +907,7 @@ export function SideChatDrawer({
             </label>
             <div className="flex items-end gap-2">
               <Textarea
-                className="min-h-11 resize-none text-sm"
+                className="min-h-11 min-w-0 flex-1 resize-none text-sm"
                 data-surface="inset"
                 disabled={isAsking}
                 id={sideInputId}

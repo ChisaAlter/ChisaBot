@@ -252,9 +252,14 @@ export function readinessShortLabel(readiness: CoreEngineReadiness): string {
   return "不可用";
 }
 
-export function hostLabelOf(item: UnifiedEngineCatalogItem): string {
+export function hostLabelOf(
+  item: UnifiedEngineCatalogItem,
+  options?: { desktopLocal?: boolean },
+): string {
   if (item.environmentName) return item.environmentName;
-  if (item.driver === "dsh") return "本机运行时";
+  if (item.driver === "dsh") {
+    return options?.desktopLocal ? "本机运行时" : "服务端运行时";
+  }
   if (item.driver === "classic" || item.driver === "builtin") return "始终可用";
   return "未绑定环境";
 }

@@ -1,0 +1,1129 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import { createElement as h, type ReactNode } from "react";
+import type { BotCoreEngineStateView } from "../../shared/agent-core";
+import type { ConfirmRequestView } from "../../shared/confirmations";
+
+type Modules = {
+  authKeys: typeof import("../src/lib/auth/keys").authKeys;
+  agentCoreKeys: typeof import("../src/lib/agent-core/queries").agentCoreKeys;
+  modelSettingsKeys: typeof import("../src/lib/model-settings/queries").modelSettingsKeys;
+  Stopped: typeof import("../src/components/channels/chat-transcript").Stopped;
+  ChatTranscript: typeof import("../src/components/channels/chat-transcript").ChatTranscript;
+  BotCoreReadinessAlert: typeof import("../src/components/agents/bot-core-selector").BotCoreReadinessAlert;
+  InlineRecoveryBanner: typeof import("../src/components/ui/inline-recovery-banner").InlineRecoveryBanner;
+  ErrorCard: typeof import("../src/components/ui/skyglass").ErrorCard;
+  CrashRecoveryCard: typeof import("../src/components/crash-recovery-card").CrashRecoveryCard;
+  ScopedErrorBoundary: typeof import("../src/components/crash-recovery-card").ScopedErrorBoundary;
+  WorkspaceSetupBanner: typeof import("../src/components/layout/workspace-setup-banner").WorkspaceSetupBanner;
+  resetSetupPromptMemoryForTests: typeof import("../src/components/layout/workspace-setup-banner").resetSetupPromptMemoryForTests;
+  ConfirmRow: typeof import("../src/components/approvals/confirm-row").ConfirmRow;
+  SettingsRow: typeof import("../src/components/settings/settings-primitives").SettingsRow;
+  Button: typeof import("../src/components/ui/button").Button;
+  TooltipProvider: typeof import("../src/components/ui/tooltip").TooltipProvider;
+};
+
+let mods: Modules;
+let registeredHere = false;
+const activeClients: QueryClient[] = [];
+const realFetch = globalThis.fetch;
+let fetchHandler: ((url: string, init?: RequestInit) => Response) | null = null;
+
+function createTestClient() {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        staleTime: Number.POSITIVE_INFINITY,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+    },
+  });
+  activeClients.push(client);
+  return client;
+}
+
+function isFollowingInDom(before: Node | null, after: Node | null): boolean {
+  if (!before || !after) return false;
+  return Boolean(
+    before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+}
+
+function installClipboardMock(): string[] {
+  const copied: string[] = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text: string) => {
+        copied.push(text);
+      },
+    },
+  });
+  return copied;
+}
+
+async function renderWithRouter(
+  element: ReactNode,
+  client = createTestClient(),
+) {
+  const rootRoute = createRootRoute({
+    component: () => h(Outlet),
+  });
+  const indexRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/",
+    component: () => element,
+  });
+  const quotaRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/quota",
+    component: () =>
+      h("div", { "data-testid": "quota-settings-page" }, "Quota"),
+  });
+  const adminModelsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/admin/models",
+    component: () =>
+      h("div", { "data-testid": "admin-models-page" }, "AdminModels"),
+  });
+  const agentProvidersRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings/agent-providers",
+    component: () =>
+      h("div", { "data-testid": "agent-providers-page" }, "AgentProviders"),
+  });
+
+  const routeTree = rootRoute.addChildren([
+    indexRoute,
+    quotaRoute,
+    adminModelsRoute,
+    agentProvidersRoute,
+  ]);
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+
+  const view = render(
+    h(
+      QueryClientProvider,
+      { client },
+      h(mods.TooltipProvider, { delay: 0 }, h(RouterProvider, { router })),
+    ),
+  );
+  return { view, router, client };
+}
+
+function makeUnavailableCoreState(
+  overrides: Partial<BotCoreEngineStateView> = {},
+): BotCoreEngineStateView {
+  return {
+    agentId: "bot-portrait-1",
+    available: true,
+    canManageBot: true,
+    canSetPersonalOverride: true,
+    configuredTarget: "instance:codex-local",
+    resolvedSource: "bot_default",
+    effectiveTarget: "instance:codex-local",
+    effectiveName: "本地 Codex 核心",
+    effectiveDriver: "codex",
+    modelMode: "provider_managed",
+    providerModelLabel: "gpt-5.4",
+    workspaceRoot: null,
+    workspaceEnvironmentId: "env-local-1",
+    canConfigureWorkspace: true,
+    canProbeDsh: false,
+    profileOverride: null,
+    readiness: {
+      status: "unavailable",
+      ready: false,
+      code: "core_workspace_required",
+      message:
+        "尚未为运行环境 env-local-1 授权任何可用沙箱工作区目录，请授权默认工作区或前往提供方设置手动添加。",
+      action: "configure_workspace",
+    },
+    options: [
+      {
+        target: "instance:codex-local",
+        canonicalId: "instance:codex-local",
+        kind: "instance",
+        driver: "codex",
+        name: "本地 Codex 核心",
+        description: "本地 Codex 实例",
+        instanceId: "inst-1",
+        slug: "codex-local",
+        environmentId: "env-local-1",
+        environmentName: "本机桌面环境",
+        environmentOnline: true,
+        version: "1.0.0",
+        enabled: true,
+        allowAsCore: true,
+        allowAsSubagent: true,
+        exposeAsTool: false,
+        toolName: null,
+        isDefaultCore: false,
+        boundBotCount: 1,
+        modelMode: "provider_managed",
+        providerModelLabel: "gpt-5.4",
+        canConfigureWorkspace: true,
+        readiness: {
+          status: "unavailable",
+          ready: false,
+          code: "core_workspace_required",
+          message: "尚未授权工作区目录",
+          action: "configure_workspace",
+        },
+      },
+    ],
+    ...overrides,
+  };
+}
+
+beforeAll(async () => {
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
+    registeredHere = true;
+  }
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    if (fetchHandler) {
+      return fetchHandler(url, init);
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+
+  const [
+    authKeysMod,
+    agentCoreQueriesMod,
+    modelSettingsQueriesMod,
+    transcriptMod,
+    botCoreSelectorMod,
+    inlineBannerMod,
+    skyglassMod,
+    crashCardMod,
+    workspaceSetupMod,
+    confirmRowMod,
+    settingsPrimitivesMod,
+    buttonMod,
+    tooltipMod,
+  ] = await Promise.all([
+    import("../src/lib/auth/keys"),
+    import("../src/lib/agent-core/queries"),
+    import("../src/lib/model-settings/queries"),
+    import("../src/components/channels/chat-transcript"),
+    import("../src/components/agents/bot-core-selector"),
+    import("../src/components/ui/inline-recovery-banner"),
+    import("../src/components/ui/skyglass"),
+    import("../src/components/crash-recovery-card"),
+    import("../src/components/layout/workspace-setup-banner"),
+    import("../src/components/approvals/confirm-row"),
+    import("../src/components/settings/settings-primitives"),
+    import("../src/components/ui/button"),
+    import("../src/components/ui/tooltip"),
+  ]);
+
+  mods = {
+    authKeys: authKeysMod.authKeys,
+    agentCoreKeys: agentCoreQueriesMod.agentCoreKeys,
+    modelSettingsKeys: modelSettingsQueriesMod.modelSettingsKeys,
+    Stopped: transcriptMod.Stopped,
+    ChatTranscript: transcriptMod.ChatTranscript,
+    BotCoreReadinessAlert: botCoreSelectorMod.BotCoreReadinessAlert,
+    InlineRecoveryBanner: inlineBannerMod.InlineRecoveryBanner,
+    ErrorCard: skyglassMod.ErrorCard,
+    CrashRecoveryCard: crashCardMod.CrashRecoveryCard,
+    ScopedErrorBoundary: crashCardMod.ScopedErrorBoundary,
+    WorkspaceSetupBanner: workspaceSetupMod.WorkspaceSetupBanner,
+    resetSetupPromptMemoryForTests:
+      workspaceSetupMod.resetSetupPromptMemoryForTests,
+    ConfirmRow: confirmRowMod.ConfirmRow,
+    SettingsRow: settingsPrimitivesMod.SettingsRow,
+    Button: buttonMod.Button,
+    TooltipProvider: tooltipMod.TooltipProvider,
+  };
+}, 20_000);
+
+afterEach(async () => {
+  fetchHandler = null;
+  mods?.resetSetupPromptMemoryForTests();
+  try {
+    window.sessionStorage.clear();
+  } catch {
+    // Ignore storage unavailability in non-browser environments.
+  }
+  cleanup();
+  await act(async () => {});
+  while (activeClients.length > 0) {
+    activeClients.pop()?.clear();
+  }
+});
+
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await act(async () => {});
+  if (registeredHere) {
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
+  }
+});
+
+describe("Stopped & ChatTranscript error bubble layout and interactions", () => {
+  test("HTTP 400 invalid_request stacks .chat-error-actions inside .chat-error-body after prose, meta, and expanded detail", async () => {
+    let retried = 0;
+    let withdrawn = 0;
+    const rawReason =
+      "HTTP 400 invalid_request: unsupported_attachment_format_in_portrait_mode";
+
+    const { view } = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        onRetry: () => {
+          retried += 1;
+        },
+        onWithdraw: () => {
+          withdrawn += 1;
+        },
+        reason: rawReason,
+      }),
+    );
+
+    const card = view.getByTestId("transcript-stopped");
+    expect(card.getAttribute("role")).toBe("alert");
+    expect(card.classList.contains("chat-error-card")).toBe(true);
+    expect(card.classList.contains("is-embedded")).toBe(true);
+
+    const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const title = card.querySelector<HTMLElement>(".chat-error-title");
+    const hint = card.querySelector<HTMLElement>(".chat-error-hint");
+    const meta = card.querySelector<HTMLElement>(".chat-error-meta-actions");
+    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+
+    expect(body).not.toBeNull();
+    expect(title?.textContent).toBe("请求被主模型拒绝");
+    expect(hint?.textContent).toContain("换个模型或换种问法再试");
+    expect(actions?.parentElement).toBe(body);
+    expect(isFollowingInDom(title, hint)).toBe(true);
+    expect(isFollowingInDom(hint, meta)).toBe(true);
+    expect(isFollowingInDom(meta, actions)).toBe(true);
+
+    const toggleBtn = view.getByRole("button", { name: "查看详情" });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggleBtn);
+
+    await waitFor(() => {
+      const detail = card.querySelector<HTMLElement>(".chat-error-detail");
+      expect(detail).not.toBeNull();
+      expect(detail?.textContent).toContain(rawReason);
+      expect(body?.contains(detail)).toBe(true);
+      expect(isFollowingInDom(meta, detail)).toBe(true);
+      expect(isFollowingInDom(detail, actions)).toBe(true);
+    });
+
+    const switchBtn = view.getByTestId("transcript-switch-model");
+    const withdrawBtn = view.getByTestId("transcript-withdraw");
+    const retryBtn = view.getByRole("button", { name: "重试" });
+    expect(actions?.contains(switchBtn)).toBe(true);
+    expect(actions?.contains(withdrawBtn)).toBe(true);
+    expect(actions?.contains(retryBtn)).toBe(true);
+
+    fireEvent.click(switchBtn);
+    fireEvent.click(withdrawBtn);
+    fireEvent.click(retryBtn);
+    expect(withdrawn).toBe(1);
+    expect(retried).toBe(1);
+  });
+
+  test("upstream 402 & 403 admin errors keep all buttons inside .chat-error-actions and support navigation and callbacks", async () => {
+    const adminUser = {
+      id: "admin-portrait-1",
+      email: "admin@example.com",
+      name: "管理员",
+      role: "admin" as const,
+      needsOnboarding: false,
+      onboardingCompletedAt: "2026-12-01T00:00:00.000Z",
+    };
+
+    // 403 管理员同时包含 4 个操作按钮：模型设置 + 切换模型 + 撤回 + 重试
+    let retried = 0;
+    let withdrawn = 0;
+    const admin403Client = createTestClient();
+    admin403Client.setQueryData(mods.authKeys.currentUser(), adminUser);
+    const view403 = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        onRetry: () => {
+          retried += 1;
+        },
+        onWithdraw: () => {
+          withdrawn += 1;
+        },
+        reason: "Error 403: Forbidden permission_denied for model claude-opus",
+      }),
+      admin403Client,
+    );
+
+    const card403 = view403.view.getByTestId("transcript-stopped");
+    const body403 = card403.querySelector<HTMLElement>(".chat-error-body");
+    const actions403 =
+      card403.querySelector<HTMLElement>(".chat-error-actions");
+    expect(actions403?.parentElement).toBe(body403);
+
+    const settings403 = view403.view.getByTestId("transcript-settings-link");
+    const switch403 = view403.view.getByTestId("transcript-switch-model");
+    const withdraw403 = view403.view.getByTestId("transcript-withdraw");
+    const retry403 = view403.view.getByRole("button", { name: "重试" });
+    expect(actions403?.children.length).toBe(4);
+    expect(actions403?.contains(settings403)).toBe(true);
+    expect(actions403?.contains(switch403)).toBe(true);
+    expect(actions403?.contains(withdraw403)).toBe(true);
+    expect(actions403?.contains(retry403)).toBe(true);
+
+    fireEvent.click(withdraw403);
+    fireEvent.click(retry403);
+    expect(withdrawn).toBe(1);
+    expect(retried).toBe(1);
+
+    fireEvent.click(settings403);
+    await waitFor(() => {
+      expect(view403.router.state.location.pathname).toBe("/admin/models");
+    });
+
+    cleanup();
+
+    // 402 管理员：模型设置 + 切换模型 + 撤回这条消息（非重试）
+    const admin402Client = createTestClient();
+    admin402Client.setQueryData(mods.authKeys.currentUser(), adminUser);
+    const view402 = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        onRetry: () => {},
+        onWithdraw: () => {},
+        reason: "Error 402: insufficient credit balance on upstream provider",
+      }),
+      admin402Client,
+    );
+    const card402 = view402.view.getByTestId("transcript-stopped");
+    const body402 = card402.querySelector<HTMLElement>(".chat-error-body");
+    const actions402 =
+      card402.querySelector<HTMLElement>(".chat-error-actions");
+    expect(actions402?.parentElement).toBe(body402);
+    expect(view402.view.getByTestId("transcript-settings-link").textContent).toContain(
+      "模型设置",
+    );
+    expect(view402.view.getByTestId("transcript-switch-model")).toBeTruthy();
+    expect(view402.view.getByTestId("transcript-withdraw").textContent).toContain(
+      "撤回这条消息",
+    );
+    expect(view402.view.queryByRole("button", { name: "重试" })).toBeNull();
+  });
+
+  test("account quota error hides retry/switch-model, stacks /settings/quota and withdraw inside .chat-error-body", async () => {
+    const rawReason =
+      "已达到每日 Token 配额上限（100,000 / 100,000），将在 UTC 00:00 重置";
+    let withdrawn = 0;
+
+    const { view, router } = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        onRetry: () => {},
+        onWithdraw: () => {
+          withdrawn += 1;
+        },
+        reason: rawReason,
+      }),
+    );
+
+    const card = view.getByTestId("transcript-stopped");
+    const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+    expect(actions?.parentElement).toBe(body);
+
+    expect(view.queryByTestId("transcript-switch-model")).toBeNull();
+    expect(view.queryByRole("button", { name: "重试" })).toBeNull();
+
+    fireEvent.click(view.getByRole("button", { name: "查看详情" }));
+    await waitFor(() => {
+      const detail = card.querySelector<HTMLElement>(".chat-error-detail");
+      expect(detail?.textContent).toContain(rawReason);
+      expect(isFollowingInDom(detail, actions)).toBe(true);
+    });
+
+    fireEvent.click(view.getByTestId("transcript-withdraw"));
+    expect(withdrawn).toBe(1);
+
+    const quotaLink = view.getByTestId("transcript-settings-link");
+    expect(quotaLink.textContent).toContain("查看配额与用量");
+    fireEvent.click(quotaLink);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/quota");
+    });
+  });
+
+  test("long unspaced error detail toggles expand/collapse cleanly and copies verbatim text", async () => {
+    const copied = installClipboardMock();
+    const longUnspacedReason =
+      "Error 502 Bad Gateway: https://upstream-gateway.internal.example.com/v1/responses/trace_id=9f8e7d6c5b4a32109f8e7d6c5b4a3210&payload=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    const { view } = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        onRetry: () => {},
+        onWithdraw: () => {},
+        reason: longUnspacedReason,
+      }),
+    );
+
+    const card = view.getByTestId("transcript-stopped");
+    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+    const toggle = view.getByRole("button", { name: "查看详情" });
+
+    expect(card.querySelector(".chat-error-detail")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.textContent).toBe("收起详情");
+      const detail = card.querySelector<HTMLElement>(".chat-error-detail");
+      expect(detail?.textContent).toBe(longUnspacedReason);
+      expect(isFollowingInDom(detail, actions)).toBe(true);
+    });
+
+    const copyBtn = view.getByTestId("transcript-copy-error");
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(copied).toEqual([longUnspacedReason]);
+      expect(copyBtn.dataset.copied).toBe("true");
+      expect(copyBtn.textContent).toContain("已复制");
+    });
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(toggle.textContent).toBe("查看详情");
+    });
+  });
+
+  test("ChatTranscript renders embedded Stopped bubble with .chat-error-actions inside .chat-error-body", async () => {
+    let retried = 0;
+    let withdrawn = 0;
+    const { view } = await renderWithRouter(
+      h(mods.ChatTranscript, {
+        messages: [
+          {
+            id: "u-1",
+            role: "user",
+            content: "帮我检查一下竖屏报错样式",
+          },
+        ],
+        onRetry: () => {
+          retried += 1;
+        },
+        onWithdraw: () => {
+          withdrawn += 1;
+        },
+        stopped: "HTTP 400 invalid_request: invalid_parameter_portrait_check",
+      }),
+    );
+
+    const card = await view.findByTestId("transcript-stopped");
+    const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+    expect(card.classList.contains("is-embedded")).toBe(true);
+    expect(actions?.parentElement).toBe(body);
+
+    fireEvent.click(view.getByRole("button", { name: "重试" }));
+    fireEvent.click(view.getByTestId("transcript-withdraw"));
+    expect(retried).toBe(1);
+    expect(withdrawn).toBe(1);
+  });
+});
+
+describe("BotCoreReadinessAlert layout and interactive recovery", () => {
+  test("expands technical detail, triggers one-click workspace authorization, and navigates to provider settings", async () => {
+    const authRequests: string[] = [];
+    fetchHandler = (url, init) => {
+      if (
+        url.includes("/api/local-agents/environments/env-local-1/default-workspace") &&
+        init?.method === "POST"
+      ) {
+        authRequests.push(url);
+        return new Response(
+          JSON.stringify({
+            workspaceRoot: "C:/Users/tester/.chisabot/workspaces/default",
+            settings: {
+              profile: "workspace",
+              isolation: "none",
+              network: "default",
+              workspaceRoots: ["C:/Users/tester/.chisabot/workspaces/default"],
+            },
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const client = createTestClient();
+    client.setQueryData(
+      mods.agentCoreKeys.bot("bot-portrait-1"),
+      makeUnavailableCoreState(),
+    );
+    let navigatedAway = 0;
+
+    const { view, router } = await renderWithRouter(
+      h(mods.BotCoreReadinessAlert, {
+        agentId: "bot-portrait-1",
+        onNavigateAway: () => {
+          navigatedAway += 1;
+        },
+      }),
+      client,
+    );
+
+    const alert = view.getByTestId("bot-core-readiness-alert");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.className).toContain("flex-wrap");
+    expect(alert.textContent).toContain("本地 Codex 核心");
+    const textCol = alert.firstElementChild as HTMLElement | null;
+    const actionsCol = alert.lastElementChild as HTMLElement | null;
+    expect(textCol?.className).toContain("flex-[1_1_16rem]");
+    expect(actionsCol?.className).toContain("flex-wrap");
+
+    const toggle = view.getByTestId("bot-core-readiness-detail-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      const detail = view.getByTestId("bot-core-readiness-detail");
+      expect(detail.textContent).toContain("core_workspace_required");
+      expect(detail.textContent).toContain("env-local-1");
+    });
+
+    const authorizeBtn = view.getByTestId("bot-core-authorize-workspace");
+    expect(authorizeBtn.textContent).toContain("一键授权默认工作区");
+    fireEvent.click(authorizeBtn);
+    await waitFor(() => {
+      expect(authRequests.length).toBe(1);
+    });
+
+    const providerLink = view.getByRole("button", { name: "提供方设置" });
+    expect(providerLink.getAttribute("href")).toBe("/settings/agent-providers");
+    fireEvent.click(providerLink);
+    await waitFor(() => {
+      expect(navigatedAway).toBe(1);
+      expect(router.state.location.pathname).toBe("/settings/agent-providers");
+    });
+  });
+
+  test("read-only user sees guidance text and provider link without one-click workspace button", async () => {
+    const client = createTestClient();
+    client.setQueryData(
+      mods.agentCoreKeys.bot("bot-portrait-readonly"),
+      makeUnavailableCoreState({
+        agentId: "bot-portrait-readonly",
+        workspaceEnvironmentId: "server",
+        canConfigureWorkspace: false,
+      }),
+    );
+
+    const { view } = await renderWithRouter(
+      h(mods.BotCoreReadinessAlert, {
+        agentId: "bot-portrait-readonly",
+      }),
+      client,
+    );
+
+    expect(view.queryByTestId("bot-core-authorize-workspace")).toBeNull();
+    expect(view.getByTestId("bot-core-workspace-readonly").textContent).toContain(
+      "仅管理员可授权工作区目录",
+    );
+    const providerLink = view.getByRole("button", { name: "前往提供方修复 →" });
+    expect(providerLink.getAttribute("href")).toBe("/settings/agent-providers");
+  });
+});
+
+describe("InlineRecoveryBanner, ErrorCard, and CrashRecoveryCard", () => {
+  test("InlineRecoveryBanner supports danger and neutral tones with retry and dismiss actions", () => {
+    let dangerRetried = 0;
+    let dangerDismissed = 0;
+
+    const dangerView = render(
+      h(mods.InlineRecoveryBanner, {
+        title: "完整日志加载失败",
+        message:
+          "无法连接到 https://log-collector.internal.example.com/v2/stream?id=0123456789abcdef0123456789abcdef",
+        tone: "danger",
+        testId: "inline-recovery-danger",
+        onRetry: () => {
+          dangerRetried += 1;
+        },
+        onDismiss: () => {
+          dangerDismissed += 1;
+        },
+      }),
+    );
+
+    const dangerBanner = dangerView.getByTestId("inline-recovery-danger");
+    expect(dangerBanner.getAttribute("role")).toBe("alert");
+    expect(dangerBanner.dataset.tone).toBe("danger");
+    expect(dangerBanner.dataset.surface).toBe("inset");
+    expect(dangerBanner.className).toContain("flex-wrap");
+    const dangerTextCol = dangerBanner.firstElementChild as HTMLElement | null;
+    const dangerActionsCol = dangerBanner.lastElementChild as HTMLElement | null;
+    expect(dangerTextCol?.className).toContain("flex-[1_1_13rem]");
+    expect(dangerActionsCol?.className).toContain("flex-wrap");
+    expect(dangerActionsCol?.className).toContain("ml-auto");
+    const dangerTitle = dangerView.getByText("完整日志加载失败");
+    expect(dangerTitle.className).toContain("[overflow-wrap:anywhere]");
+    expect(dangerTitle.className).not.toContain("truncate");
+
+    fireEvent.click(dangerView.getByRole("button", { name: "重试" }));
+    fireEvent.click(dangerView.getByRole("button", { name: "关闭提示" }));
+    expect(dangerRetried).toBe(1);
+    expect(dangerDismissed).toBe(1);
+
+    cleanup();
+
+    let neutralRetried = 0;
+    const neutralView = render(
+      h(mods.InlineRecoveryBanner, {
+        title: "正在恢复任务上下文",
+        message: "网络波动已触发自动重试。",
+        tone: "neutral",
+        role: "status",
+        retrying: true,
+        retryLabel: "重新拉取",
+        testId: "inline-recovery-neutral",
+        onRetry: () => {
+          neutralRetried += 1;
+        },
+      }),
+    );
+
+    const neutralBanner = neutralView.getByTestId("inline-recovery-neutral");
+    expect(neutralBanner.getAttribute("role")).toBe("status");
+    expect(neutralBanner.dataset.tone).toBe("neutral");
+    const retryBtn = neutralView.getByRole("button", { name: "重新拉取" });
+    expect((retryBtn as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(retryBtn);
+    expect(neutralRetried).toBe(0);
+  });
+
+  test("ErrorCard (.sg-errcard) toggles technical detail and triggers retry", async () => {
+    let retried = 0;
+    const longDetail =
+      "UpstreamError: https://api.provider.example.com/v1/sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    const view = render(
+      h(mods.ErrorCard, {
+        title: "无法加载连接诊断",
+        description: "网关暂时没有响应，请稍后重试。",
+        detail: longDetail,
+        onRetry: () => {
+          retried += 1;
+        },
+      }),
+    );
+
+    const card = view.getByRole("alert");
+    expect(card.classList.contains("sg-errcard")).toBe(true);
+    const icon = card.querySelector<SVGElement>(".sg-errcard-ic");
+    const heading = card.querySelector("h4");
+    const desc = card.querySelector("p");
+    expect(icon?.getAttribute("class")).toContain("shrink-0");
+    expect(heading?.className).toContain("[overflow-wrap:anywhere]");
+    expect(desc?.className).toContain("[overflow-wrap:anywhere]");
+
+    const retryBtn = view.getByRole("button", { name: "重试" });
+    fireEvent.click(retryBtn);
+    expect(retried).toBe(1);
+
+    const toggleBtn = view.getByRole("button", { name: "查看详情" });
+    expect(toggleBtn.className).toContain("whitespace-nowrap");
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggleBtn);
+
+    await waitFor(() => {
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+      const pre = card.querySelector("pre");
+      expect(pre?.textContent).toBe(longDetail);
+      expect(pre?.className).toContain("[overflow-wrap:anywhere]");
+    });
+
+    fireEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    });
+  });
+
+  test("CrashRecoveryCard expands/collapses technical details, copies diagnostics, and runs retry/dismiss/home actions", async () => {
+    const copied = installClipboardMock();
+    let retried = 0;
+    let dismissed = 0;
+    let wentHome = 0;
+
+    const crashError = new Error(
+      "ChunkLoadError: https://cdn.example.com/assets/channel-view-9f8e7d6c5b4a32109f8e7d6c.js",
+    );
+    crashError.name = "TypeError";
+
+    const { view, router } = await renderWithRouter(
+      h(mods.CrashRecoveryCard, {
+        error: crashError,
+        scope: "channel",
+        routePath: "/channels/ch-portrait-1",
+        componentStack: "\n    at Stopped (chat-transcript.tsx:1036:1)",
+        skipRecord: true,
+        onRetry: () => {
+          retried += 1;
+        },
+        onDismiss: () => {
+          dismissed += 1;
+        },
+        onGoHome: () => {
+          wentHome += 1;
+        },
+      }),
+    );
+
+    const card = view.getByTestId("crash-recovery-card");
+    expect(card.getAttribute("role")).toBe("alert");
+    expect(card.classList.contains("sg-errcard")).toBe(true);
+    expect(view.getByTestId("crash-summary-line").textContent).toContain(
+      "TypeError",
+    );
+    expect(view.queryByTestId("crash-details-panel")).toBeNull();
+
+    const toggleBtn = view.getByTestId("crash-details-toggle");
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggleBtn);
+
+    await waitFor(() => {
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(view.getByTestId("crash-details-panel")).toBeTruthy();
+      expect(view.getByTestId("crash-detail-name").textContent).toBe(
+        "TypeError",
+      );
+      expect(view.getByTestId("crash-detail-message").textContent).toContain(
+        "channel-view-9f8e7d6c5b4a32109f8e7d6c.js",
+      );
+      expect(view.getByTestId("crash-detail-route").textContent).toBe(
+        "/channels/ch-portrait-1",
+      );
+      expect(view.getByTestId("crash-detail-stack").textContent).toContain(
+        "chat-transcript.tsx",
+      );
+    });
+
+    const copyBtn = view.getByTestId("crash-copy-btn");
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(copied.length).toBe(1);
+      expect(copied[0]).toContain("channel-view-9f8e7d6c5b4a32109f8e7d6c.js");
+      expect(copyBtn.textContent).toContain("已复制");
+    });
+
+    fireEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(view.queryByTestId("crash-details-panel")).toBeNull();
+    });
+
+    fireEvent.click(view.getByTestId("crash-retry-btn"));
+    fireEvent.click(view.getByTestId("crash-dismiss-btn"));
+    fireEvent.click(view.getByTestId("crash-home-link"));
+
+    await waitFor(() => {
+      expect(retried).toBe(1);
+      expect(dismissed).toBe(1);
+      expect(wentHome).toBe(1);
+      expect(router.state.location.pathname).toBe("/");
+    });
+  });
+
+  test("ScopedErrorBoundary overlay constrains narrow viewport bounds and supports retry and dismiss", () => {
+    const origConsoleError = console.error;
+    console.error = () => {};
+    let shouldThrow = true;
+    let dismissed = 0;
+
+    function FlakyPanel() {
+      if (shouldThrow) {
+        throw new Error(
+          "OverlayRenderError: https://host.example.com/very-long-unspaced-segment-0123456789abcdef",
+        );
+      }
+      return h("div", { "data-testid": "recovered-overlay-child" }, "已恢复");
+    }
+
+    try {
+      const ScopedErrorBoundary = mods.ScopedErrorBoundary;
+      const view = render(
+        <ScopedErrorBoundary
+          onDismiss={() => {
+            dismissed += 1;
+          }}
+          region="quick-panel"
+          variant="overlay"
+        >
+          <FlakyPanel />
+        </ScopedErrorBoundary>,
+      );
+
+      const overlay = view.getByTestId("scoped-error-overlay");
+      expect(overlay.className).toContain("inset-x-3");
+      expect(overlay.className).toContain("max-w-sm");
+      expect(overlay.querySelector(".sg-errcard")).not.toBeNull();
+
+      shouldThrow = false;
+      fireEvent.click(view.getByTestId("crash-retry-btn"));
+      expect(view.getByTestId("recovered-overlay-child").textContent).toBe(
+        "已恢复",
+      );
+
+      cleanup();
+
+      shouldThrow = true;
+      const dismissView = render(
+        <ScopedErrorBoundary
+          onDismiss={() => {
+            dismissed += 1;
+          }}
+          region="quick-panel"
+          variant="overlay"
+        >
+          <FlakyPanel />
+        </ScopedErrorBoundary>,
+      );
+      fireEvent.click(dismissView.getByTestId("crash-dismiss-btn"));
+      expect(dismissed).toBe(1);
+      expect(dismissView.queryByTestId("scoped-error-overlay")).toBeNull();
+    } finally {
+      console.error = origConsoleError;
+    }
+  });
+});
+
+describe("Narrow portrait layout fixes across WorkspaceSetupBanner, ConfirmRow, and SettingsRow", () => {
+  test("WorkspaceSetupBanner wraps cleanly without truncating prompt copy and supports navigate and dismiss", async () => {
+    const client = createTestClient();
+    client.setQueryData(mods.authKeys.currentUser(), {
+      id: "admin-banner-1",
+      email: "admin@example.com",
+      name: "管理员",
+      role: "admin" as const,
+      needsOnboarding: false,
+      profileNeedsSetup: false,
+      onboardingCompletedAt: "2026-12-01T00:00:00.000Z",
+    });
+    client.setQueryData(mods.modelSettingsKeys.current, {
+      model: "",
+      baseUrl: "",
+      useApiKey: true,
+      hasApiKey: false,
+    });
+
+    const { view, router } = await renderWithRouter(
+      h(mods.WorkspaceSetupBanner, { scope: "app" }),
+      client,
+    );
+
+    const banner = view.getByTestId("workspace-setup-banner");
+    const surface = banner.firstElementChild as HTMLElement | null;
+    const textCol = surface?.firstElementChild as HTMLElement | null;
+    const copy = banner.querySelector("p");
+    expect(surface?.className).toContain("flex-wrap");
+    expect(textCol?.className).toContain("flex-[1_1_13rem]");
+    expect(copy?.className).not.toContain("truncate");
+    expect(copy?.textContent).toContain("尚未配置模型服务商");
+
+    fireEvent.click(view.getByTestId("workspace-setup-action"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/admin/models");
+    });
+
+    cleanup();
+
+    const dismissView = await renderWithRouter(
+      h(mods.WorkspaceSetupBanner, { scope: "app" }),
+      client,
+    );
+    fireEvent.click(dismissView.view.getByTestId("workspace-setup-dismiss"));
+    await waitFor(() => {
+      expect(
+        dismissView.view.queryByTestId("workspace-setup-banner"),
+      ).toBeNull();
+    });
+  });
+
+  test("ConfirmRow uses non-zero flex basis, wrapping actions, and sends approve/deny decisions", async () => {
+    const decisions: Array<{ url: string; decision: string }> = [];
+    fetchHandler = (url, init) => {
+      if (url.includes("/api/confirmations/requests/") && init?.method === "POST") {
+        const parsed =
+          typeof init.body === "string"
+            ? (JSON.parse(init.body) as { decision?: string })
+            : {};
+        decisions.push({ url, decision: parsed.decision ?? "" });
+        return new Response(
+          JSON.stringify({
+            request: {
+              id: "req-portrait-1",
+              status: parsed.decision === "approve" ? "approved" : "denied",
+            },
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const request: ConfirmRequestView = {
+      id: "req-portrait-1",
+      agentId: "bot-star",
+      threadId: "th-1",
+      toolCallId: "tc-1",
+      category: "device",
+      tool: "run_shell",
+      title: "在本地终端执行构建脚本",
+      target:
+        "https://ci.internal.example.com/jobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      details: [],
+      status: "pending",
+      decidedVia: null,
+      createdAt: "2026-12-11T06:00:00.000Z",
+      decidedAt: null,
+      expiresAt: "2026-12-11T07:00:00.000Z",
+    };
+
+    let decidedCount = 0;
+    const { view } = await renderWithRouter(
+      h(mods.ConfirmRow, {
+        request,
+        botName: "星灵",
+        onDecided: async () => {
+          decidedCount += 1;
+        },
+      }),
+    );
+
+    const row = view.getByTestId("confirm-recent");
+    const content = row.querySelector<HTMLElement>('[data-slot="item-content"]');
+    const actions = row.querySelector<HTMLElement>('[data-slot="item-actions"]');
+    expect(content?.className).toContain("flex-[1_1_11rem]");
+    expect(actions?.className).toContain("flex-wrap");
+    expect(row.textContent).toContain("在本地终端执行构建脚本");
+
+    fireEvent.click(view.getByRole("button", { name: "确认" }));
+    await waitFor(() => {
+      expect(decisions).toEqual([
+        {
+          url: "/api/confirmations/requests/req-portrait-1",
+          decision: "approve",
+        },
+      ]);
+      expect(decidedCount).toBe(1);
+    });
+  });
+
+  test("SettingsRow control kind keeps flex-[1_1_13rem] content and wrapping actions", async () => {
+    let clicked = 0;
+    const { view } = await renderWithRouter(
+      h(mods.SettingsRow, {
+        kind: "control",
+        testId: "settings-row-control",
+        title: "自定义模型服务网关地址",
+        description:
+          "用于覆盖默认请求端点，支持窄屏下多按钮自动折行而不挤压左侧说明文字。",
+        actions: h(
+          "div",
+          { className: "flex flex-wrap gap-2" },
+          h(
+            mods.Button,
+            {
+              onClick: () => {
+                clicked += 1;
+              },
+              size: "sm",
+              type: "button",
+              variant: "outline",
+            },
+            "测试连接",
+          ),
+          h(
+            mods.Button,
+            {
+              size: "sm",
+              type: "button",
+              variant: "ghost",
+            },
+            "恢复默认",
+          ),
+        ),
+      }),
+    );
+
+    const row = view.getByTestId("settings-row-control");
+    const content = row.querySelector<HTMLElement>('[data-slot="item-content"]');
+    const actions = row.querySelector<HTMLElement>('[data-slot="item-actions"]');
+    expect(content?.className).toContain("flex-[1_1_13rem]");
+    expect(actions?.className).toContain("flex-wrap");
+    expect(actions?.className).toContain("max-w-full");
+
+    fireEvent.click(view.getByRole("button", { name: "测试连接" }));
+    expect(clicked).toBe(1);
+  });
+});

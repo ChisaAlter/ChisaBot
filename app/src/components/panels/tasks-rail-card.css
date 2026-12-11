@@ -454,6 +454,7 @@
 
 .task-rail-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -464,6 +465,9 @@
 }
 .task-rail-notice p {
   margin: 0;
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--task-card-muted);
   font-size: 13px;
 }
@@ -716,31 +720,48 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--line-strong));
   background: color-mix(in srgb, var(--danger) 7%, var(--glass-1));
 }
 
+.task-rail-modal-error-card > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .task-rail-modal-error-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
+.task-rail-modal-error-head > strong {
+  min-width: 0;
+  flex: 1 1 11rem;
+  overflow-wrap: anywhere;
+}
+
 .task-rail-modal-error-title {
   display: inline-flex;
+  min-width: 0;
+  flex: 1 1 11rem;
   align-items: center;
   gap: 6px;
   color: color-mix(in srgb, var(--danger) 55%, var(--ink-1));
   font-size: 13.5px;
+  overflow-wrap: anywhere;
 }
 
 .task-rail-modal-error-hint {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
   color: color-mix(in srgb, var(--ink-1) 86%, transparent);
 }
 
@@ -749,6 +770,8 @@
   align-items: center;
   gap: 4px;
   align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
   padding: 3px;
   border-radius: 11px;
   border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
@@ -811,6 +834,7 @@
 
 .task-rail-modal-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1080,6 +1104,7 @@
 
 .task-rail-modal-event-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

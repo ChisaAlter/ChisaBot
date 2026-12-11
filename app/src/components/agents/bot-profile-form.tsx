@@ -9,9 +9,9 @@ import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import { type AvatarDraft, colorFor, saveAvatarDraft } from "@/lib/agents/avatars";
 import {
+  agentInputFrom,
   DEFAULT_BOT_TITLE,
   DEFAULT_PURPOSE,
-  agentInputFrom,
   normalizeStarterPrompts,
   profileFormSchema,
   titleFromPurpose,
@@ -429,8 +429,10 @@ export function BotProfileForm({
         </div>
       </div>
       {failure ? (
-        <div className="bot-form-error" data-testid="bot-profile-error" role="alert">
-          <span>{avatarFailed ? `资料已保存，但${failure.replace(/。$/, "")}。` : failure}</span>
+        <div className="bot-form-error flex-wrap" data-testid="bot-profile-error" role="alert">
+          <span className="min-w-0 flex-[1_1_14rem] break-words [overflow-wrap:anywhere]">
+            {avatarFailed ? `资料已保存，但${failure.replace(/。$/, "")}。` : failure}
+          </span>
           {avatarFailed ? (
             <Button
               data-testid="bot-profile-retry-avatar"

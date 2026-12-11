@@ -89,3 +89,5 @@ HANDOFF.md
 CLAUDE.md
 GEMINI.md
 .cursor/
+.stitch/
+.stitch.json

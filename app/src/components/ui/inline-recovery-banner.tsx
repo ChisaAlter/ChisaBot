@@ -53,7 +53,7 @@ export function InlineRecoveryBanner({
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs",
+        "flex flex-wrap items-center justify-between gap-x-2.5 gap-y-2 rounded-xl border px-3 py-2 text-xs",
         isDanger
           ? "border-[color-mix(in_srgb,var(--sem-danger)_30%,transparent)] bg-[var(--sem-danger-soft)] text-[var(--ink-1)]"
           : "border-[var(--inset-border)] bg-[var(--inset-bg)] text-[var(--ink-2)]",
@@ -65,7 +65,7 @@ export function InlineRecoveryBanner({
       data-tone={tone}
       role={role}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex min-w-0 flex-[1_1_13rem] items-start gap-2">
         <Icon
           aria-hidden="true"
           className={cn(
@@ -75,13 +75,13 @@ export function InlineRecoveryBanner({
         />
         <div className="min-w-0 flex-1">
           {title ? (
-            <div className="truncate text-xs font-medium text-[var(--ink-1)]">
+            <div className="break-words [overflow-wrap:anywhere] text-xs font-medium leading-snug text-[var(--ink-1)]">
               {title}
             </div>
           ) : null}
           <div
             className={cn(
-              "break-words text-xs leading-relaxed",
+              "break-words [overflow-wrap:anywhere] text-xs leading-relaxed",
               isDanger ? "text-[var(--sem-danger)]" : "text-[var(--ink-2)]",
               title && "mt-0.5",
             )}
@@ -92,7 +92,7 @@ export function InlineRecoveryBanner({
       </div>
 
       {onRetry || onDismiss ? (
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
           {onRetry ? (
             <Button
               aria-label={retryAriaLabel ?? retryLabel}
@@ -106,7 +106,7 @@ export function InlineRecoveryBanner({
               type="button"
               variant="outline"
             >
-              <IconRefresh aria-hidden="true" className="size-3" />
+              <IconRefresh aria-hidden="true" className="size-3 shrink-0" />
               {retryLabel}
             </Button>
           ) : null}
@@ -122,7 +122,7 @@ export function InlineRecoveryBanner({
               type="button"
               variant="ghost"
             >
-              <IconX aria-hidden="true" className="size-3.5" />
+              <IconX aria-hidden="true" className="size-3.5 shrink-0" />
             </Button>
           ) : null}
         </div>

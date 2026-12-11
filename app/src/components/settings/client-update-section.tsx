@@ -130,9 +130,9 @@ export function ClientUpdateSection() {
 
   const webUiModeText =
     local?.webUi?.mode === "local"
-      ? "本地内置前端"
+      ? "内置界面资源（仅本地前端包，数据与对话仍连接当前运行环境）"
       : local?.webUi?.mode === "remote"
-        ? "服务端前端"
+        ? "服务端界面资源"
         : "";
 
   return (

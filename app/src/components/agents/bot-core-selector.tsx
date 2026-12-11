@@ -42,6 +42,7 @@ import {
 } from "@/lib/agent-core/selectors";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { SERVER_ENVIRONMENT_ID } from "@/lib/local-agents/keys";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
@@ -118,13 +119,13 @@ export function BotCoreReadinessAlert({
       data-testid="bot-core-readiness-alert"
       role="alert"
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex min-w-0 flex-[1_1_16rem] items-start gap-2">
         <IconAlertTriangle
           aria-hidden="true"
           className="mt-0.5 size-4 shrink-0 text-[var(--sem-danger)]"
         />
         <div className="min-w-0 flex-1">
-          <p className="font-medium text-[var(--sem-danger)]">
+          <p className="break-words font-medium text-[var(--sem-danger)] [overflow-wrap:anywhere]">
             {`当前核心引擎「${data.effectiveName}」暂时不可用，消息发送已暂停以保护对话一致性。`}
           </p>
           {hasTechnicalDetail ? (
@@ -147,7 +148,7 @@ export function BotCoreReadinessAlert({
               </button>
               <SmoothCollapse open={detailOpen}>
                 <div
-                  className="mt-1.5 rounded-lg border border-[var(--line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11.5px] text-[var(--ink-2)]"
+                  className="mt-1.5 break-words rounded-lg border border-[var(--line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11.5px] text-[var(--ink-2)] [overflow-wrap:anywhere]"
                   data-testid="bot-core-readiness-detail"
                 >
                   {data.readiness.message ? (
@@ -175,7 +176,7 @@ export function BotCoreReadinessAlert({
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
         {canOneClickWorkspace ? (
           <Button
             data-testid="bot-core-authorize-workspace"
@@ -233,6 +234,9 @@ function BotCoreSelectorImpl({
   );
 
   const coreQuery = useQuery(botCoreQueryOptions(agentId));
+  const capabilitiesQuery = useQuery(deploymentCapabilitiesQueryOptions());
+  const isDesktopLocal =
+    capabilitiesQuery.data?.deploymentMode === "desktop-local";
   const saveMutation = useMutation(
     saveBotCoreMutationOptions(queryClient, agentId),
   );
@@ -362,7 +366,7 @@ function BotCoreSelectorImpl({
               </span>
             </SelectValue>
           </SelectTrigger>
-          <SelectContent align="end" className="min-w-[270px]">
+          <SelectContent align="end" className="min-w-[270px] max-w-[calc(100vw-24px)]">
             <SelectItem value="default">
               <span className="flex min-w-0 items-center gap-2">
                 <DriverIcon
@@ -428,12 +432,14 @@ function BotCoreSelectorImpl({
         )}
         <span className="text-[11px] text-[var(--ink-4)]">
           {coreResolutionSourceLabel(data.resolvedSource)}
-          {activeOption ? ` · ${hostLabelOf(activeOption)}` : ""}
+          {activeOption
+            ? ` · ${hostLabelOf(activeOption, { desktopLocal: isDesktopLocal })}`
+            : ""}
         </span>
       </div>
 
       {saveMutation.error ? (
-        <p className="text-xs text-destructive" role="alert">
+        <p className="break-words text-xs text-destructive [overflow-wrap:anywhere]" role="alert">
           {formatUserError(saveMutation.error, "切换核心引擎失败，请重试。")}
         </p>
       ) : null}

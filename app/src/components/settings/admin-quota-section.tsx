@@ -132,7 +132,7 @@ export function AdminQuotaSection({ gatewayAccounts }: AdminQuotaSectionProps) {
                   {index > 0 ? <Separator /> : null}
                   <div className="p-4 space-y-3.5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
+                      <div className="min-w-0 flex-[1_1_13rem] space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-sm truncate">
                             {displayName}
@@ -156,7 +156,7 @@ export function AdminQuotaSection({ gatewayAccounts }: AdminQuotaSectionProps) {
                             </StatusPill>
                           )}
                         </div>
-                        <p className="text-muted-foreground text-xs">
+                        <p className="break-words text-muted-foreground text-xs [overflow-wrap:anywhere]">
                           {subtitleParts.join(" · ")}
                         </p>
                       </div>

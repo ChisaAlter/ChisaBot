@@ -4,14 +4,14 @@ import {
 } from "@/lib/preference-storage";
 
 /**
- * 长对话虚拟化（jank P3-3）的开关 `virtualTranscript`，默认关。
+ * 长对话虚拟化（jank P3-3）的开关 `virtualTranscript`，默认开启（Wave 4A 转正）。
  *
- * 打开方式（任选其一，刷新后生效）：
- * - 地址栏加 `?virtualTranscript=1`（`=0` 关掉），会记进 localStorage，之后不用再带；
- * - 控制台 `localStorage.setItem("chisabot.virtual-transcript", "on")`；
- * - 构建时 `VITE_VIRTUAL_TRANSCRIPT=1`（只改默认值，给 perf harness 对比用；localStorage 里写了 off 仍然关）。
+ * 排障覆盖方式（任选其一，刷新后生效）：
+ * - 地址栏加 `?virtualTranscript=0`（`=1` 重新打开），会记进 localStorage，之后不用再带；
+ * - 控制台 `localStorage.setItem("chisabot.virtual-transcript", "off")`；
+ * - 构建时 `VITE_VIRTUAL_TRANSCRIPT=0`（只改默认值，给 perf harness 对比用；localStorage 显式值优先）。
  *
- * 关着的时候 transcript 走原来的 tail-first 路径，一行都不变。
+ * 关着的时候 transcript 回退走原来的 tail-first 路径。
  */
 export const VIRTUAL_TRANSCRIPT_STORAGE_KEY = "chisabot.virtual-transcript";
 export const VIRTUAL_TRANSCRIPT_URL_PARAM = "virtualTranscript";
@@ -26,7 +26,7 @@ function parse(raw: string | null | undefined): boolean | null {
   return null;
 }
 
-/** 纯函数：URL 参数 > localStorage > 构建默认。 */
+/** 纯函数：URL 参数 > localStorage > 构建默认 > true（默认开启）。 */
 export function resolveVirtualTranscript(input: {
   url?: string | null;
   stored?: string | null;
@@ -36,7 +36,7 @@ export function resolveVirtualTranscript(input: {
     parse(input.url) ??
     parse(input.stored) ??
     parse(input.buildDefault) ??
-    false
+    true
   );
 }
 

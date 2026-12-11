@@ -272,7 +272,7 @@ describe("BotCorePill inline recovery actions", () => {
     fireEvent.click(pill);
 
     const notice = await waitFor(() => getByTestId("bot-core-pill-dsh-readonly"));
-    expect(notice.textContent).toContain("仅管理员或桌面本机模式");
+    expect(notice.textContent).toContain("仅管理员或桌面本地模式");
     expect(queryByTestId("bot-core-pill-probe-dsh")).toBeNull();
   });
 

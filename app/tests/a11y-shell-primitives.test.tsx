@@ -141,10 +141,24 @@ function renderWithRouter(
     head: routes?.settingsHead ?? (() => pageHead("通用设置")),
     component: () => <>{renderChild()}</>,
   });
+  const botsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/bots",
+    head: () => pageHead("机器人"),
+    component: () => <>{renderChild()}</>,
+  });
+  const adminConsoleRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/admin/magpie/console",
+    head: () => pageHead("Magpie 管理"),
+    component: () => <>{renderChild()}</>,
+  });
   const routeTree = rootRoute.addChildren([
     homeRoute,
     channelRoute,
     settingsRoute,
+    botsRoute,
+    adminConsoleRoute,
   ]);
   const router = createRouter({
     routeTree,
@@ -424,6 +438,38 @@ describe("PageShell asMain prop", () => {
       const shell = second.container.querySelector('[data-slot="page-shell"]');
       expect(shell?.tagName).toBe("DIV");
     });
+    second.unmount();
+  });
+
+  test("supports fullHeight variant preserving data-slot and unifies prose alignment across _app and settings", async () => {
+    const full = renderWithRouter("/admin/magpie/console", () => (
+      <ui.PageShell fullHeight title="Magpie 管理" width="wide">
+        <div data-testid="embedded-frame">frame</div>
+      </ui.PageShell>
+    ));
+    await waitFor(() => {
+      const shell = full.container.querySelector('[data-slot="page-shell"]');
+      expect(shell).toBeTruthy();
+      expect(shell?.getAttribute("data-full-height")).toBe("true");
+      expect(shell?.className).toContain("overflow-hidden");
+      const inner = shell?.querySelector(".page");
+      expect(inner?.className).toContain("page-full-height");
+    });
+    full.unmount();
+
+    const appProse = renderWithRouter("/bots", () => (
+      <ui.PageShell title="机器人">
+        <p>列表</p>
+      </ui.PageShell>
+    ));
+    await waitFor(() => {
+      const inner = appProse.container.querySelector<HTMLElement>(
+        '[data-slot="page-shell"] .page',
+      );
+      expect(inner?.getAttribute("data-prose-align")).toBe("shared");
+      expect(inner?.style.marginRight).toBe("auto");
+    });
+    appProse.unmount();
   });
 });
 

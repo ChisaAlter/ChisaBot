@@ -104,6 +104,7 @@ export function PageShell({
   className,
   description,
   eyebrow,
+  fullHeight = false,
   media,
   title,
   width,
@@ -111,6 +112,8 @@ export function PageShell({
 }: {
   /** Render the outer scroll container as a semantic `<main>` landmark for standalone routes. */
   asMain?: boolean;
+  /** Render as a full-height flex container without outer scroll (e.g. embedded console iframe). */
+  fullHeight?: boolean;
   /** 标题左边的头像 / 图标。 */
   media?: React.ReactNode;
   /** Sits at the header's right. For the page's one primary verb, if it has one. */
@@ -174,8 +177,6 @@ export function PageShell({
   const area = areaOf(pathname);
   const resolvedWidth: ShellWidth =
     width ?? (pathname.startsWith("/admin") ? "wide" : "prose");
-  const sharedRail =
-    pathname.startsWith("/settings") || pathname.startsWith("/admin");
 
   /*
    * The back link is a breadcrumb now, not a band of chrome above the page: "管理后台 / 插件 /"
@@ -202,20 +203,21 @@ export function PageShell({
     ) : null);
   // Top-level pages carry no eyebrow: the left column already names the area (偏好设置 / 管理后台).
 
+  const alignProse = !asMain && resolvedWidth === "prose";
   const content = (
     <div
       className={cn(
         "page mx-auto flex w-full flex-col",
+        fullHeight && "page-full-height min-h-0 flex-1",
         WIDTHS[resolvedWidth],
         className,
       )}
+      data-prose-align={alignProse ? "shared" : undefined}
       /*
-       * 设置和管理后台共用一条左栏（DESIGN.md §34.2）：880 宽的页和 1080 宽的页左边必须在同一条线上，
-       * 否则在左栏里切换分区时标题和卡片会左右跳。窄页按 1080 的左边对齐，右边留空。
+       * 所有登录壳内 PageShell 统一共享左锚定基线（Wave 3A）：880 宽的 prose 页与 1080 宽的 wide 页
+       * 左边对齐在同一条线上，跨 /_app、/settings、/admin 切换不左右跳动；仅无侧栏独立页（asMain）居中。
        */
-      style={
-        sharedRail && resolvedWidth === "prose" ? SHARED_PROSE_STYLE : undefined
-      }
+      style={alignProse ? SHARED_PROSE_STYLE : undefined}
     >
       <PageHeader
         action={action}
@@ -229,12 +231,17 @@ export function PageShell({
     </div>
   );
 
+  const containerClass = fullHeight
+    ? "page-scroll flex min-h-0 flex-1 flex-col overflow-hidden"
+    : "page-scroll min-h-0 flex-1 overflow-y-auto";
+
   if (asMain) {
     return (
       <>
         <SkipToMainLink />
         <main
-          className="page-scroll min-h-0 flex-1 overflow-y-auto outline-none"
+          className={cn(containerClass, "outline-none")}
+          data-full-height={fullHeight ? "true" : undefined}
           data-slot="page-shell"
           id={MAIN_CONTENT_ID}
           ref={scrollRef as React.RefObject<HTMLElement | null>}
@@ -253,7 +260,8 @@ export function PageShell({
      * `min-height: auto` would otherwise grow this past the pane and clip the page.
      */
     <div
-      className="page-scroll min-h-0 flex-1 overflow-y-auto"
+      className={containerClass}
+      data-full-height={fullHeight ? "true" : undefined}
       data-slot="page-shell"
       ref={scrollRef}
     >

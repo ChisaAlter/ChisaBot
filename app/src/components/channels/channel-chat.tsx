@@ -2,13 +2,6 @@ import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BotCorePill } from "@/components/agents/bot-core-pill";
-import {
-  type BotCoreAdmissionHandle,
-  beginBotCoreAdmission,
-  takeSeedBotCoreAdmission,
-  useBotCoreSaving,
-  waitForBotCoreSave,
-} from "@/lib/agent-core/core-admission";
 import { ContextMeter } from "@/components/agents/context-meter";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";
@@ -17,13 +10,13 @@ import {
   uploadedAttachment,
 } from "@/components/channels/attachment-parts";
 import { ChannelAvatar } from "@/components/channels/avatar";
+import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
 import {
   type CommandOption,
   type ComposerDraft,
   toAgentOptions,
 } from "@/components/channels/composer";
 import { requestComposerExpand } from "@/components/channels/composer/composer";
-import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
 import { ConversationView } from "@/components/channels/conversation-view";
 import { ToolOutcomeNotice } from "@/components/channels/tool-outcome-notice";
 import {
@@ -40,6 +33,13 @@ import { toast } from "@/components/ui/toast";
 import { VoiceCallTriggerButton } from "@/components/voice/voice-call-trigger";
 import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { useReportBusy } from "@/lib/activity";
+import {
+  type BotCoreAdmissionHandle,
+  beginBotCoreAdmission,
+  takeSeedBotCoreAdmission,
+  useBotCoreSaving,
+  waitForBotCoreSave,
+} from "@/lib/agent-core/core-admission";
 import {
   activityOf,
   deriveBotLiveTelemetry,
@@ -93,6 +93,9 @@ function interruptWaitingKind(
     : undefined;
 }
 
+import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
+import { tryClient } from "@/lib/client";
+import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import type { ThreadActivity } from "@/lib/conversations/bot-thread";
 import { readSync } from "@/lib/conversations/bot-thread";
 import { reportChatRunning } from "@/lib/conversations/computer-activity";
@@ -145,12 +148,12 @@ import {
 } from "@/lib/conversations/thread-activity";
 import {
   consumePrefetchedInboxState,
+  type QueuedMessage as InboxQueuedMessage,
   type InboxTriagePayload,
   inboxLive,
   inboxState,
   normalizeInboxTriage,
   type QueueMessageResponse,
-  type QueuedMessage as InboxQueuedMessage,
   queuedFor,
   queueMessage,
   type RestoredInboxTriage,
@@ -160,7 +163,6 @@ import {
   useRestoredInboxTriage,
   withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
-import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import {
   consumePrefetchedThreadMessages,
   HISTORY_PAGE_MESSAGES,
@@ -186,6 +188,13 @@ import {
   useConversationSync,
 } from "@/lib/conversations/use-conversation-sync";
 import { useThreadInbox } from "@/lib/conversations/use-thread-inbox";
+import {
+  ACTIVE_WORKER,
+  useThreadWorkers,
+  useWorkerAction,
+  type WorkerView,
+  workerKeys,
+} from "@/lib/conversations/workers";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
@@ -193,18 +202,10 @@ import {
   agentModelQueryOptions,
   modelCatalogQueryOptions,
 } from "@/lib/model-selection/queries";
+import { newId } from "@/lib/new-id";
 import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
-import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { queryClient } from "@/query-client";
-import {
-  useThreadWorkers,
-  useWorkerAction,
-  ACTIVE_WORKER,
-  type WorkerView,
-  workerKeys,
-} from "@/lib/conversations/workers";
-import { tryClient } from "@/lib/client";
 import type {
   MidTurnTriageInfo,
   ParallelTaskSummary,
@@ -222,7 +223,6 @@ import {
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
 import { modelMissingFromCatalog } from "../../../../shared/model-selection";
-import { newId } from "@/lib/new-id";
 
 const VoiceCallSheet = lazyDialog(() =>
   import("@/components/voice/voice-call-sheet").then((m) => m.VoiceCallSheet),
@@ -3626,7 +3626,7 @@ export function ChannelChat({
   const channelThreadId = channel.threadId;
   const modelControl = useMemo(
     () => (
-      <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+      <span className="glass-composer-model-pills inline-flex min-w-0 shrink-0 items-center gap-1.5">
         <BotCorePill agentId={runtimeAgentId} disabled={!channelActive} />
         <ModelPicker agentId={runtimeAgentId} disabled={!channelActive} />
       </span>
@@ -3637,7 +3637,7 @@ export function ChannelChat({
   const voiceCallPresence = usePresenceMount(voiceCallOpen, DURATION_MS.exit);
   const leadingControl = useMemo(
     () => (
-      <span className="inline-flex items-center gap-1">
+      <span className="glass-composer-leading-pills inline-flex items-center gap-1">
         <PermissionChip agentId={runtimeAgentId} disabled={!channelActive} />
         <VoiceCallTriggerButton
           disabled={!channelActive}
@@ -3741,7 +3741,7 @@ export function ChannelChat({
           onResolved={handleToolOutcomeResolved}
         />
         {channelActive ? null : (
-          <p className="pb-2 text-sm text-muted-foreground" role="status">
+          <p className="pb-2 text-sm text-muted-foreground break-words" role="status">
             {"这个机器人已被删除。对话还能看，但它不会再回复。"}
           </p>
         )}
@@ -4047,7 +4047,7 @@ function HistoryNotice({
       data-surface="bubble"
       role="status"
     >
-      <span>{text}</span>
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{text}</span>
       {onRetry ? (
         <Button
           feedback={{

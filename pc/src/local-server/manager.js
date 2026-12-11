@@ -40,6 +40,128 @@ const BLOCKED_SECRET_ENV_NAMES = new Set([
   "CHISABOT_DESKTOP_LOCAL_TOKEN",
 ]);
 
+const STRIPPED_HOST_ENV_EXACT = new Set([
+  ...BLOCKED_SECRET_ENV_NAMES,
+  "DATABASE_URL",
+  "DIRECT_URL",
+  "SHADOW_DATABASE_URL",
+  "BOT_PROVIDER",
+  "BOT_MODEL",
+  "MODEL_PROVIDER",
+  "DEFAULT_MODEL",
+  "DEFAULT_PROVIDER",
+  "TRUSTED_ORIGINS",
+  "PROFILES_DIR",
+  "TENANT_PACKAGE_DIR",
+  "APP_DIST_DIR",
+  "PORT",
+  "SERVER_PORT",
+  "NODE_ENV",
+  "ELECTRON_RUN_AS_NODE",
+  "BETTER_AUTH_SECRET",
+  "BETTER_AUTH_URL",
+  "AUTH_SECRET",
+  "SESSION_SECRET",
+  "GATEWAY_SECRET",
+  "BASE_URL",
+  "API_KEY",
+  "NO_PROXY",
+]);
+
+const STRIPPED_HOST_ENV_PREFIXES = [
+  "OPENAI_",
+  "ANTHROPIC_",
+  "DEEPSEEK_",
+  "GEMINI_",
+  "GOOGLE_",
+  "AZURE_OPENAI_",
+  "OPENROUTER_",
+  "XAI_",
+  "GROQ_",
+  "MISTRAL_",
+  "COHERE_",
+  "BEDROCK_",
+  "VERTEX_",
+  "OLLAMA_",
+  "LLM_",
+  "BOT_",
+  "PG",
+  "CHISABOT_",
+  "MAGPIE_",
+  "AGENT_COMPUTER_",
+  "DSH_",
+  "BETTER_AUTH_",
+];
+
+const LOOPBACK_NO_PROXY_HOSTS = ["127.0.0.1", "localhost", "::1"];
+
+function shouldStripHostEnvKey(envKey, overrideUpperKeys) {
+  const upper = String(envKey || "").toUpperCase();
+  if (!upper) return true;
+  if (overrideUpperKeys?.has(upper)) return true;
+  if (STRIPPED_HOST_ENV_EXACT.has(upper)) return true;
+  for (const prefix of STRIPPED_HOST_ENV_PREFIXES) {
+    if (upper.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+/** 合并宿主 NO_PROXY / no_proxy，并强制确保 127.0.0.1、localhost、::1 始终直连不走代理。 */
+function mergeNoProxyLoopback(baseEnv = {}) {
+  const entries = [];
+  const seen = new Set();
+  const pushToken = (raw) => {
+    const token = String(raw || "").trim();
+    if (!token) return;
+    const key = token.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(token);
+  };
+  if (baseEnv && typeof baseEnv === "object") {
+    for (const [k, v] of Object.entries(baseEnv)) {
+      if (String(k).toUpperCase() === "NO_PROXY" && typeof v === "string") {
+        for (const part of v.split(",")) pushToken(part);
+      }
+    }
+  }
+  for (const host of LOOPBACK_NO_PROXY_HOSTS) {
+    pushToken(host);
+  }
+  return entries.join(",");
+}
+
+/**
+ * 构造本地内置服务端隔离环境变量：
+ * 1. 按大小写不敏感剥离宿主的云端/模型/DB/网关/密钥变量，并消除 Windows 异大小写键冲突；
+ * 2. 注入本地模式专用覆盖项；
+ * 3. 合并 NO_PROXY / no_proxy 确保本地回环（127.0.0.1 / localhost / ::1）不被系统代理劫持；
+ * 4. 绝不放行密钥/本地会话令牌环境变量（仅走 IPC init 下发）。
+ */
+function buildLocalServerChildEnv(baseEnv = process.env, overrides = {}) {
+  const safeOverrides = overrides && typeof overrides === "object" ? overrides : {};
+  const overrideUpperKeys = new Set(
+    Object.keys(safeOverrides).map((k) => k.toUpperCase()),
+  );
+  const childEnv = {};
+  if (baseEnv && typeof baseEnv === "object") {
+    for (const [envKey, val] of Object.entries(baseEnv)) {
+      if (val === undefined) continue;
+      if (shouldStripHostEnvKey(envKey, overrideUpperKeys)) continue;
+      childEnv[envKey] = val;
+    }
+  }
+  for (const [key, val] of Object.entries(safeOverrides)) {
+    if (val === undefined) continue;
+    if (BLOCKED_SECRET_ENV_NAMES.has(key.toUpperCase())) continue;
+    childEnv[key] = val;
+  }
+  const mergedNoProxy = mergeNoProxyLoopback(baseEnv);
+  childEnv.NO_PROXY = mergedNoProxy;
+  childEnv.no_proxy = mergedNoProxy;
+  return childEnv;
+}
+
 function isInsideNormalized(childPath, rootPath) {
   const rc = path.resolve(childPath);
   const rr = path.resolve(rootPath);
@@ -688,8 +810,7 @@ function createLocalServerManager({
         : "正在启动本地服务…",
     });
 
-    const childEnv = {
-      ...process.env,
+    const childEnv = buildLocalServerChildEnv(process.env, {
       ELECTRON_RUN_AS_NODE: "1",
       NODE_ENV: "production",
       PORT: String(port),
@@ -708,13 +829,7 @@ function createLocalServerManager({
       CHISABOT_OPS_METRICS_PATH: opsMetricsPath,
       ...(paths.appDistDir ? { APP_DIST_DIR: paths.appDistDir } : {}),
       TRUSTED_ORIGINS: `http://127.0.0.1:${port},http://localhost:${port}`,
-    };
-    // 绝不从父进程继承旧密钥或令牌环境变量（按大小写不敏感过滤，兼容 Windows 环境变量大小写规则），秘密只走 IPC init。
-    for (const envKey of Object.keys(childEnv)) {
-      if (BLOCKED_SECRET_ENV_NAMES.has(envKey.toUpperCase())) {
-        delete childEnv[envKey];
-      }
-    }
+    });
 
     const proc = forkImpl(paths.entryPath, [], {
       execPath,
@@ -1014,5 +1129,7 @@ module.exports = {
   formatPgliteUrl,
   computeDirectoryBytes,
   ensureLocalKeyEncryptionKey,
+  mergeNoProxyLoopback,
+  buildLocalServerChildEnv,
   createLocalServerManager,
 };

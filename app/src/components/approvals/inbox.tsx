@@ -529,6 +529,7 @@ export function PendingInbox() {
         <section
           aria-label="批量审批操作栏"
           className="pending-bulk-bar"
+          data-surface="elevated"
           data-testid="bulk-action-bar"
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink-1)]">
@@ -692,7 +693,7 @@ function HandOffCard({
             </Button>
           )}
           <Button
-            className={handOff ? undefined : "ml-auto"}
+            className={handOff ? undefined : "sm:ml-auto"}
             disabled={busy && deny.state !== "pending"}
             feedback="cancel"
             onClick={() => {
@@ -741,7 +742,7 @@ function HandOffCard({
                 key={row.label}
               >
                 <dt className="text-[var(--ink-4)]">{row.label}</dt>
-                <dd className="min-w-0 whitespace-pre-wrap break-words text-[var(--ink-1)]">
+                <dd className="min-w-0 whitespace-pre-wrap break-words text-[var(--ink-1)] [overflow-wrap:anywhere]">
                   {row.value}
                 </dd>
               </div>
@@ -752,7 +753,7 @@ function HandOffCard({
           <summary className="cursor-pointer font-medium text-[var(--ink-3)]">
             {"查看详情"}
           </summary>
-          <pre className="tl-inset-output mt-2">
+          <pre className="tl-inset-output mt-2 overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
             {JSON.stringify(request.action.args, null, 2)}
           </pre>
         </details>

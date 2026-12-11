@@ -11,6 +11,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
@@ -139,98 +146,138 @@ function CreateTaskForm({
             />
           </label>
           <div className="tc-form-grid">
-            <label className="tc-field">
-              分类
-              <select
-                className="tc-select"
+            <div className="tc-field">
+              <span>分类</span>
+              <Select
+                disabled={Boolean(createdId)}
+                onValueChange={(next) => {
+                  if (next) setCategory(next as TaskCategory);
+                }}
                 value={category}
-                disabled={Boolean(createdId)}
-                onChange={(event) =>
-                  setCategory(event.target.value as TaskCategory)
-                }
               >
-                {TASK_CATEGORIES.map((value) => (
-                  <option key={value} value={value}>
-                    {CATEGORY_LABELS[value]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="tc-field">
-              执行方式
-              <select
-                className="tc-select"
+                <SelectTrigger aria-label="分类" className="w-full">
+                  <SelectValue>{CATEGORY_LABELS[category]}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {TASK_CATEGORIES.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {CATEGORY_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="tc-field">
+              <span>执行方式</span>
+              <Select
+                disabled={Boolean(createdId)}
+                onValueChange={(next) => {
+                  if (next) setExecutor(next);
+                }}
                 value={executor}
-                disabled={Boolean(createdId)}
-                onChange={(event) => setExecutor(event.target.value)}
               >
-                <option value="bot">ChisaBot 机器人</option>
-                {executors
-                  .filter((entry) => entry.id !== "bot")
-                  .map((entry) => (
-                    <option
-                      key={entry.id}
-                      value={entry.id}
-                      disabled={!entry.available}
-                    >
-                      {entry.name}
-                      {entry.available ? "" : "（待配置）"}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="tc-field">
-              负责机器人
-              <select
-                className="tc-select"
-                value={agentId}
+                <SelectTrigger aria-label="执行方式" className="w-full">
+                  <SelectValue>
+                    {executor === "bot"
+                      ? "ChisaBot 机器人"
+                      : (executors.find((entry) => entry.id === executor)
+                          ?.name ?? executor)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="bot">ChisaBot 机器人</SelectItem>
+                  {executors
+                    .filter((entry) => entry.id !== "bot")
+                    .map((entry) => (
+                      <SelectItem
+                        disabled={!entry.available}
+                        key={entry.id}
+                        value={entry.id}
+                      >
+                        {entry.name}
+                        {entry.available ? "" : "（待配置）"}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="tc-field">
+              <span>负责机器人</span>
+              <Select
                 disabled={Boolean(createdId) || agents.isPending}
-                onChange={(event) => setAgentId(event.target.value)}
+                onValueChange={(next) =>
+                  setAgentId(!next || next === "__default__" ? "" : next)
+                }
+                value={agentId || "__default__"}
               >
-                <option value="">使用默认机器人</option>
-                {agents.data
-                  ?.filter((agent) => !agent.hidden)
-                  .map((agent) => (
-                    <option key={agent.id} value={agent.id}>
-                      {agent.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="tc-field">
-              自主程度
-              <select
-                className="tc-select"
-                value={level}
+                <SelectTrigger aria-label="负责机器人" className="w-full">
+                  <SelectValue>
+                    {agentId
+                      ? (agents.data?.find((agent) => agent.id === agentId)
+                          ?.name ?? agentId)
+                      : "使用默认机器人"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__default__">使用默认机器人</SelectItem>
+                  {agents.data
+                    ?.filter((agent) => !agent.hidden)
+                    .map((agent) => (
+                      <SelectItem key={agent.id} value={agent.id}>
+                        {agent.name}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="tc-field">
+              <span>自主程度</span>
+              <Select
                 disabled={Boolean(createdId)}
-                onChange={(event) => setLevel(Number(event.target.value))}
+                onValueChange={(next) => {
+                  if (next) setLevel(Number(next));
+                }}
+                value={String(level)}
               >
-                {TASK_LEVELS.map((value) => (
-                  <option key={value} value={value}>
-                    L{value} · {TASK_LEVEL_LABELS[value]}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger aria-label="自主程度" className="w-full">
+                  <SelectValue>
+                    {`L${level} · ${TASK_LEVEL_LABELS[level as keyof typeof TASK_LEVEL_LABELS] ?? ""}`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {TASK_LEVELS.map((value) => (
+                    <SelectItem key={value} value={String(value)}>
+                      L{value} · {TASK_LEVEL_LABELS[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
-          <label className="tc-field">
-            操作范围
-            <select
-              className="tc-select"
-              value={risk}
+          <div className="tc-field">
+            <span>操作范围</span>
+            <Select
               disabled={Boolean(createdId)}
-              onChange={(event) => setRisk(event.target.value as TaskRisk)}
+              onValueChange={(next) => {
+                if (next) setRisk(next as TaskRisk);
+              }}
+              value={risk}
             >
-              {TASK_RISKS.map((value) => (
-                <option key={value} value={value}>
-                  {RISK_LABELS[value]}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger aria-label="操作范围" className="w-full">
+                <SelectValue>{RISK_LABELS[risk]}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {TASK_RISKS.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {RISK_LABELS[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <span className="tc-muted">
               对外沟通、发布与敏感操作会进入 Outbox，等待你确认。
             </span>
-          </label>
+          </div>
           <label className="tc-checkbox">
             <input
               type="checkbox"
@@ -240,17 +287,26 @@ function CreateTaskForm({
             创建后开始规划与执行
           </label>
           {agents.error ? (
-            <p className="tc-error" role="alert">
+            <p
+              className="rounded-xl bg-destructive/10 px-3 py-2 text-destructive text-sm"
+              role="alert"
+            >
               {agents.error.message}
             </p>
           ) : null}
           {capabilities.error ? (
-            <p className="tc-error" role="alert">
+            <p
+              className="rounded-xl bg-destructive/10 px-3 py-2 text-destructive text-sm"
+              role="alert"
+            >
               执行能力加载失败：{capabilities.error.message}
             </p>
           ) : null}
           {save.error ? (
-            <p className="tc-error" role="alert">
+            <p
+              className="rounded-xl bg-destructive/10 px-3 py-2 text-destructive text-sm"
+              role="alert"
+            >
               {createdId ? "任务已保存，但未能开始。" : ""}
               {save.error.message}
             </p>

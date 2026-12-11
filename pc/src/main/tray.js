@@ -11,6 +11,42 @@ function deploymentKindLabel(kind) {
   return "";
 }
 
+function extractHostLabel(rawUrl, fallback = "") {
+  if (typeof rawUrl === "string" && rawUrl.trim()) {
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.host) return parsed.host;
+    } catch {}
+  }
+  return String(fallback || "").trim();
+}
+
+function formatEnvironmentLabel(activeProfile, { localPort = 0, serverUrl = "", serverOrigin = "" } = {}) {
+  if (activeProfile?.kind === "local") {
+    let port = Number.isInteger(localPort) && localPort > 0 ? localPort : 0;
+    if (!port && serverOrigin) {
+      try {
+        const parsed = new URL(serverOrigin);
+        const parsedPort = Number(parsed.port);
+        if (Number.isInteger(parsedPort) && parsedPort > 0) port = parsedPort;
+      } catch {}
+    }
+    return port > 0 ? `本地模式 (127.0.0.1:${port})` : "本地模式";
+  }
+  if (activeProfile?.kind === "cloud-ssh") {
+    const host = String(activeProfile.ssh?.host || activeProfile.name || "").trim();
+    return host ? `SSH 隧道 (${host})` : "SSH 隧道";
+  }
+  if (activeProfile?.kind === "cloud-https" || serverUrl) {
+    const host = extractHostLabel(
+      activeProfile?.serverUrl || serverUrl,
+      activeProfile?.name || serverUrl,
+    );
+    return host ? `云端 (${host})` : "云端";
+  }
+  return "未选择";
+}
+
 function sanitizeProfileForUi(profile, activeId) {
   if (!profile) return null;
   return {
@@ -32,10 +68,69 @@ function sanitizeProfileForUi(profile, activeId) {
 }
 
 function createTrayController(ctx) {
-  const { app, Tray, Menu, nativeImage } = ctx.electron;
+  const { app, Tray, Menu, nativeImage, Notification, dialog } = ctx.electron;
   const trayIconCache = new Map();
   let lastTrayIconKind = "";
   let lastTrayKey = "";
+
+  function notifySwitchFailure(title, detail) {
+    try {
+      if (Notification?.isSupported?.()) {
+        new Notification({ title, body: detail }).show();
+      }
+    } catch {}
+    try {
+      if (typeof dialog?.showMessageBox === "function") {
+        void Promise.resolve(
+          dialog.showMessageBox({
+            type: "error",
+            title: "ChisaBot",
+            message: title,
+            detail,
+            buttons: ["知道了"],
+          }),
+        ).catch(() => {});
+        return;
+      }
+      if (typeof dialog?.showErrorBox === "function") {
+        dialog.showErrorBox(title, detail);
+      }
+    } catch {}
+  }
+
+  async function handleTraySwitchProfile(profile) {
+    let result;
+    try {
+      result = await ctx.profileOrchestrator.switchProfile(profile.id);
+    } catch (error) {
+      result = {
+        ok: false,
+        error: error?.message
+          ? error.message
+          : String(error || "切换运行环境失败。"),
+      };
+    }
+    if (result && result.ok === true) return result;
+    refreshTray({ forceBroadcast: true, forceRebuild: true });
+    const targetTitle =
+      profile.kind === "local"
+        ? "本地模式"
+        : profile.name || deploymentKindLabel(profile.kind) || "目标环境";
+    const reason =
+      String(result?.error || "").trim() ||
+      "未能切换到目标运行环境，已保留当前环境。";
+    const title = `切换到${targetTitle}失败`;
+    const detail = `${reason}\n\n当前仍保留原运行环境，未发生切换。`;
+    ctx.diagnosticsLog?.record?.({
+      category: "system",
+      level: "error",
+      event: "tray_switch_profile_failed",
+      message: `${title}：${reason}`,
+      detail: { profileId: profile.id, kind: profile.kind },
+    });
+    notifySwitchFailure(title, detail);
+    return { ok: false, error: reason };
+  }
 
   function trayIcon(kind) {
     let cached = trayIconCache.get(kind);
@@ -123,17 +218,24 @@ function createTrayController(ctx) {
     };
   }
 
-  function refreshTray({ forceBroadcast = false } = {}) {
+  function refreshTray({ forceBroadcast = false, forceRebuild = false } = {}) {
     if (!ctx.tray) return;
     const kind = statusKind();
     const text = statusText();
     const local = ctx.config.peek();
     const activeProfile = ctx.config.getActiveProfile?.();
-    const envName = activeProfile?.name || "";
-    const envKindLabel = deploymentKindLabel(activeProfile?.kind);
-    const envLabel = envName
-      ? `${envName}${envKindLabel ? ` · ${envKindLabel}` : ""}`
-      : "未选择";
+    const localSt = ctx.localServerManager?.status?.() || null;
+    const sshSt =
+      activeProfile?.kind === "cloud-ssh"
+        ? ctx.sshTunnelManager?.status?.(activeProfile.id) || null
+        : null;
+    const currentOrigin =
+      typeof ctx.serverOrigin === "function" ? ctx.serverOrigin() : "";
+    const envLabel = formatEnvironmentLabel(activeProfile, {
+      localPort: localSt?.port || 0,
+      serverUrl: local.serverUrl || "",
+      serverOrigin: currentOrigin,
+    });
     const paused = Boolean(local.localPaused);
     const hasServer = ctx.hasConfiguredEnvironment();
     const isCloudHttps =
@@ -148,18 +250,24 @@ function createTrayController(ctx) {
     const profilesKey = uiProfiles.profiles
       .map((p) => `${p.id}:${p.name}:${p.isActive ? 1 : 0}`)
       .join(",");
-    const nextTrayKey = `${kind}|${text}|${envLabel}|${profilesKey}|${paused ? 1 : 0}|${hasServer ? 1 : 0}|${isCloudHttps ? 1 : 0}|${enroll ? 1 : 0}|${fullAccess ? 1 : 0}|${updStatus}|${updVersion}|${updManual ? 1 : 0}`;
+    const localServerKey = localSt
+      ? `${localSt.status || ""}:${localSt.port || 0}:${localSt.error || ""}`
+      : "";
+    const sshTunnelKey = sshSt
+      ? `${sshSt.state || ""}:${sshSt.localPort || 0}:${sshSt.error || ""}`
+      : "";
+    const nextTrayKey = `${kind}|${text}|${uiProfiles.activeProfileId}|${envLabel}|${localServerKey}|${sshTunnelKey}|${profilesKey}|${paused ? 1 : 0}|${hasServer ? 1 : 0}|${isCloudHttps ? 1 : 0}|${enroll ? 1 : 0}|${fullAccess ? 1 : 0}|${updStatus}|${updVersion}|${updManual ? 1 : 0}`;
     const changed = nextTrayKey !== lastTrayKey;
-    if (changed) {
+    if (changed || forceRebuild) {
       lastTrayKey = nextTrayKey;
       if (kind !== lastTrayIconKind) {
         lastTrayIconKind = kind;
         ctx.tray.setImage(trayIcon(kind));
       }
-      ctx.tray.setToolTip(`ChisaBot（${envLabel}）· ${text}`);
+      ctx.tray.setToolTip(`ChisaBot · ${envLabel} · ${text}`);
       ctx.tray.setContextMenu(
         Menu.buildFromTemplate([
-          { label: `环境：${envLabel}`, enabled: false },
+          { label: `当前模式：${envLabel}`, enabled: false },
           { label: `状态：${text}`, enabled: false },
           { type: "separator" },
           {
@@ -254,7 +362,7 @@ function createTrayController(ctx) {
               checked: p.isActive,
               click: () => {
                 if (!p.isActive) {
-                  void ctx.profileOrchestrator.switchProfile(p.id);
+                  void handleTraySwitchProfile(p);
                 }
               },
             })),
@@ -306,9 +414,11 @@ function createTrayController(ctx) {
     trayIcon,
     statusKind,
     deploymentKindLabel,
+    formatEnvironmentLabel,
     statusText,
     sanitizeProfileForUi,
     listProfilesForUi,
+    handleTraySwitchProfile,
     refreshTray,
     initTray,
   };
@@ -316,6 +426,7 @@ function createTrayController(ctx) {
 
 module.exports = {
   deploymentKindLabel,
+  formatEnvironmentLabel,
   sanitizeProfileForUi,
   createTrayController,
 };

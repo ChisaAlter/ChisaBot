@@ -7,14 +7,9 @@ import {
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { useExternalConnection } from "@/hooks";
-import { monogramOf } from "../../../../shared/bot-avatars";
 import { BotAvatar } from "@/components/agents/bot-avatar";
 import { ShapeAvatar, type ShapeMood } from "@/components/agents/shape-avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { ContentEnter } from "@/components/ui/motion-primitives";
-import { useSegmentedKeys } from "@/components/ui/segmented";
 import {
   Dialog,
   DialogBody,
@@ -24,30 +19,36 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { GlassTabs } from "@/components/ui/liquid-glass";
+import { ContentEnter } from "@/components/ui/motion-primitives";
+import { useSegmentedKeys } from "@/components/ui/segmented";
+import { useExternalConnection } from "@/hooks";
+import {
+  SHAPE_COLOR_HEX,
+  SHAPE_COLOR_LABEL,
+  SHAPE_LABEL,
+} from "@/lib/agents/avatar-shapes";
 import {
   ACCEPTED_AVATAR_HINT,
   ACCEPTED_AVATAR_TYPES,
   AVATAR_COLORS,
   AVATAR_EMOJIS,
   AVATAR_SHAPES,
-  announceAvatarChange,
-  avatarKeys,
   type AvatarColor,
   type AvatarDraft,
   type AvatarShape,
+  announceAvatarChange,
+  avatarKeys,
   loadAvatarSource,
   renderAvatar,
   SHAPE_COLORS,
-  smallSourceHint,
   type ShapeColor,
+  smallSourceHint,
 } from "@/lib/agents/avatars";
-import {
-  SHAPE_COLOR_HEX,
-  SHAPE_COLOR_LABEL,
-  SHAPE_LABEL,
-} from "@/lib/agents/avatar-shapes";
 import { generateBotAvatar } from "@/lib/media-pool";
 import { cn } from "@/lib/utils";
+import { monogramOf } from "../../../../shared/bot-avatars";
 
 const COLOR_LABEL: Record<AvatarColor, string> = {
   sky: "天蓝",
@@ -355,12 +356,7 @@ function AvatarDialogBody({
     if (next === "shape")
       setChoice({ kind: "shape", shape, color: shapeColor });
   };
-  // 三处分段选择（来源 / 表情 / 底色）都走共用的键盘约定（2026-10-20）：roving tabindex + 方向键。
-  const tabKeys = useSegmentedKeys<Tab>({
-    value: tab,
-    values: ["shape", "upload", "emoji", "monogram"],
-    onChange: pick,
-  });
+  // 表情与底色网格继续走共用键盘约定（2026-10-20）：roving tabindex + 方向键。
   const emojiKeys = useSegmentedKeys<string>({
     value: emoji,
     values: AVATAR_EMOJIS,
@@ -433,36 +429,20 @@ function AvatarDialogBody({
         </DialogDescription>
       </DialogHeader>
       <DialogBody>
-        <div
-          aria-label={"头像来源"}
-          className="sg-segmented bot-ava-seg"
-          {...tabKeys.groupProps}
-          ref={tabKeys.groupRef}
+        <GlassTabs<Tab>
+          ariaLabel={"头像来源"}
+          className="bot-ava-seg"
+          items={[
+            { value: "shape", label: "形象", testId: "ava-tab-shape" },
+            { value: "upload", label: "上传图片", testId: "ava-tab-upload" },
+            { value: "emoji", label: "表情", testId: "ava-tab-emoji" },
+            { value: "monogram", label: "首字", testId: "ava-tab-monogram" },
+          ]}
+          onValueChange={pick}
           role="radiogroup"
-        >
-          {(
-            [
-              ["shape", "形象"],
-              ["upload", "上传图片"],
-              ["emoji", "表情"],
-              ["monogram", "首字"],
-            ] as const
-          ).map(([id, label]) => (
-            // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-            <button
-              aria-checked={tab === id}
-              className="sg-segmented-item"
-              data-testid={`ava-tab-${id}`}
-              key={id}
-              onClick={() => pick(id)}
-              role="radio"
-              tabIndex={tabKeys.itemTabIndex(id)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+          size="default"
+          value={tab}
+        />
 
         <ContentEnter className="bot-ava-stage" key={tab}>
           {tab === "shape" ? (

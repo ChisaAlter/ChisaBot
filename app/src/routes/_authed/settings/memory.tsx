@@ -1,22 +1,18 @@
-import { pageHead } from "@/lib/page-title";
 import { IconArrowBackUp, IconBook, IconDots, IconPlus, IconSparkles, IconWorld } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
-import { MEMORY_KIND_LABELS, MEMORY_KINDS, type MemoryKind, type MemoryNoteView } from "../../../../../shared/memory-notes";
 import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import {
   confirmBulkDelete,
   confirmNoteDelete,
   deleteWithUndo,
   initialNoteForm,
-  matches,
   MemoryBots,
+  matches,
+  NoteDialog,
   type NoteForm,
   type NotePreset,
-  NoteDialog,
   NoteRow,
   pendingMemoryDeletes,
   SearchBox,
@@ -27,17 +23,21 @@ import { SettingsRow } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, T } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { ContentEnter } from "@/components/ui/motion-primitives";
-import { useSegmentedKeys } from "@/components/ui/segmented";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard, Toolbar } from "@/components/ui/skyglass";
+import { useExternalConnection } from "@/hooks";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { objectConnectionKey } from "@/lib/connection-key";
 import {
   memoryNoteKeys,
   memoryNotesQueryOptions,
   memoryTidyLastQueryOptions,
 } from "@/lib/memory-notes";
+import { pageHead } from "@/lib/page-title";
+import { MEMORY_KIND_LABELS, MEMORY_KINDS, type MemoryKind, type MemoryNoteView } from "../../../../../shared/memory-notes";
 
 export const Route = createFileRoute("/_authed/settings/memory")({
   head: () => pageHead("记忆"),
@@ -114,11 +114,6 @@ function MemoryPage() {
       ),
     [counts],
   );
-  const filterKeys = useSegmentedKeys<MemoryKind | "all">({
-    value: filter,
-    values: kindOptions,
-    onChange: setFilter,
-  });
 
   /*
    * 整理记忆（审计 12-settings 必修 1 / 可选 7）：收进「更多」菜单，不和「添加」并排；点了先预览、确认，整理后可撤销。
@@ -259,18 +254,26 @@ function MemoryPage() {
         ) : (
           <>
             <Toolbar className="mem-toolbar">
-              <div aria-label={"按种类筛选"} className="sg-segmented mem-seg" {...filterKeys.groupProps} ref={filterKeys.groupRef} role="radiogroup">
-                {kindOptions.map((kind) => {
+              <GlassTabs<MemoryKind | "all">
+                ariaLabel={"按种类筛选"}
+                className="mem-seg"
+                items={kindOptions.map((kind) => {
                   const count = kind === "all" ? notes.length : (counts.get(kind) ?? 0);
-                  return (
-                    // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-                    <button aria-checked={filter === kind} className="sg-segmented-item" key={kind} onClick={() => setFilter(kind)} role="radio" tabIndex={filterKeys.itemTabIndex(kind)} type="button">
-                      <T>{kind === "all" ? "全部" : MEMORY_KIND_LABELS[kind]}</T>
-                      <span className="mem-count"><T>{count}</T></span>
-                    </button>
-                  );
+                  return {
+                    value: kind,
+                    label: (
+                      <>
+                        <T>{kind === "all" ? "全部" : MEMORY_KIND_LABELS[kind]}</T>
+                        <span className="mem-count"><T>{count}</T></span>
+                      </>
+                    ),
+                  };
                 })}
-              </div>
+                onValueChange={setFilter}
+                role="radiogroup"
+                size="default"
+                value={filter}
+              />
               <SearchBox onChange={setQuery} value={query} />
             </Toolbar>
             {query.trim() && shown.length ? (

@@ -54,8 +54,8 @@ export function DeviceErrorCard({
     <div className="sg-errcard" data-testid="device-error-card" role="alert">
       <IconAlertTriangle className="sg-errcard-ic size-[18px]" />
       <div className="min-w-0 flex-1">
-        <h2 className="m-0 text-sm font-semibold">{title}</h2>
-        {description ? <p>{description}</p> : null}
+        <h2 className="m-0 break-words text-sm font-semibold [overflow-wrap:anywhere]">{title}</h2>
+        {description ? <p className="break-words [overflow-wrap:anywhere]">{description}</p> : null}
         {action}
       </div>
     </div>

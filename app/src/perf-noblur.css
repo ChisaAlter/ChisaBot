@@ -8,7 +8,8 @@
  *
  * 设计守则：
  * - 使用 :not(#chisabot-no-blur) 借 ID 特异度压过所有类 / 属性 / Tailwind 工具类，整文件 0 个 !important；
- * - 全站 *, *::before, *::after 统一 --surface-blur: none; backdrop-filter: none; 确保 0 个模糊层；
+ * - 严禁使用祖先通配符（html[...] * / *::before / *::after），改在根选择器置空 --mat-*-blur / --filter-*
+ *   并仅对显式表面选择器置 --surface-blur: none; backdrop-filter: none; 确保 0 个模糊层且零样式重算退化；
  * - 所有原玻璃面（[data-surface] 与过渡期兼容类）全部落到清晰不透明 --surface-bg-solid / --glass-bg-opaque，
  *   绝不出现「无模糊又无底」的透明块；bare 表面保持 transparent。
  * ========================================================================================== */
@@ -19,17 +20,15 @@
   html:not(#chisabot-no-blur) {
     --glass-filter: none;
     --glass-pop-filter: none;
+    --mat-panel-blur: none;
+    --mat-elevated-blur: none;
+    --mat-bubble-blur: none;
+    --surface-blur: none;
+    --island-blur: none;
     --filter-pill: none;
     --filter-card: none;
     --filter-btn: none;
     --filter-lens: none;
-  }
-
-  html:not(#chisabot-no-blur) *,
-  html:not(#chisabot-no-blur) *::before,
-  html:not(#chisabot-no-blur) *::after {
-    --surface-blur: none;
-    backdrop-filter: none;
   }
 
   /* 全部原玻璃面（[data-surface] + 兼容选择器）落到清晰不透明 --surface-bg-solid */
@@ -43,7 +42,6 @@
       .glass-side-card,
       .acct-card,
       .acct-mini-card,
-      .glass-mini-card,
       .rail-card,
       .hk-drawer,
       [data-slot="dropdown-menu-content"],
@@ -77,8 +75,6 @@
       .glass-pill,
       .glass-newchat,
       .glass-icon-btn,
-      .glass-mini-new,
-      .rail-tab,
       .page-rows,
       .sg-card,
       [data-slot="bubble-content"],
@@ -104,12 +100,16 @@
       .to-card,
       .hr-card,
       .rp-media-card,
-      .parallel-task-strip
+      .parallel-task-strip,
+      .pending-bulk-bar,
+      .portal-menu
     ) {
     --surface-bg: var(--surface-bg-solid);
+    --surface-blur: none;
     --surface-border: var(--line-strong);
     --surface-highlight: none;
     background: var(--surface-bg-solid);
+    backdrop-filter: none;
   }
 
   /* 已决定 ConfirmCard 走更轻退后的 inset 实底，避免与待确认高权重卡片同级 */
@@ -145,9 +145,11 @@
     ) {
     --surface-bg: var(--lg-solid-bg);
     --surface-bg-solid: var(--lg-solid-bg);
+    --surface-blur: none;
     --surface-border: var(--line-strong);
     --surface-highlight: none;
     background: var(--lg-solid-bg);
+    backdrop-filter: none;
   }
 
   /* bare 表面与群聊嵌入态保持无底透明，非嵌入态 AI 短聊/文档/状态气泡坚持实心气泡面 */
@@ -201,6 +203,7 @@
       [class*="supports-[backdrop-filter]:bg-"]
     ) {
     background: var(--glass-bg-opaque);
+    backdrop-filter: none;
   }
   html:not(#chisabot-no-blur)
     .a-monolith[data-mobile="true"]
@@ -381,19 +384,15 @@
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur) {
   --glass-filter: none;
   --glass-pop-filter: none;
+  --mat-panel-blur: none;
+  --mat-elevated-blur: none;
+  --mat-bubble-blur: none;
+  --surface-blur: none;
+  --island-blur: none;
   --filter-pill: none;
   --filter-card: none;
   --filter-btn: none;
   --filter-lens: none;
-}
-
-html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur) *,
-html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  *::before,
-html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  *::after {
-  --surface-blur: none;
-  backdrop-filter: none;
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
@@ -406,7 +405,6 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .glass-side-card,
     .acct-card,
     .acct-mini-card,
-    .glass-mini-card,
     .rail-card,
     .hk-drawer,
     [data-slot="dropdown-menu-content"],
@@ -440,8 +438,6 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .glass-pill,
     .glass-newchat,
     .glass-icon-btn,
-    .glass-mini-new,
-    .rail-tab,
     .page-rows,
     .sg-card,
     [data-slot="bubble-content"],
@@ -458,12 +454,16 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .to-card,
     .hr-card,
     .rp-media-card,
-    .parallel-task-strip
+    .parallel-task-strip,
+    .pending-bulk-bar,
+    .portal-menu
   ) {
   --surface-bg: var(--surface-bg-solid);
+  --surface-blur: none;
   --surface-border: var(--line-strong);
   --surface-highlight: none;
   background: var(--surface-bg-solid);
+  backdrop-filter: none;
 }
 
 /* 已决定 ConfirmCard 走更轻退后的 inset 实底 */
@@ -500,9 +500,11 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   ) {
   --surface-bg: var(--lg-solid-bg);
   --surface-bg-solid: var(--lg-solid-bg);
+  --surface-blur: none;
   --surface-border: var(--line-strong);
   --surface-highlight: none;
   background: var(--lg-solid-bg);
+  backdrop-filter: none;
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
@@ -576,6 +578,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     [class*="supports-[backdrop-filter]:bg-"]
   ) {
   background: var(--glass-bg-opaque);
+  backdrop-filter: none;
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .a-monolith[data-mobile="true"]

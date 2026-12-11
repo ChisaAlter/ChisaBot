@@ -6,6 +6,10 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
+const {
+  QUICK_ASK_PROMPTS,
+  findQuickAskAction,
+} = require("../ui/quick-ask-actions");
 
 function registerIpc(ctx) {
   const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } =
@@ -388,26 +392,19 @@ function registerIpc(ctx) {
     const data = input && typeof input === "object" ? input : {};
     const actionId = typeof data.actionId === "string" ? data.actionId : "";
     const rawText = typeof data.text === "string" ? data.text.trim() : "";
+    const action = actionId ? findQuickAskAction(actionId) : undefined;
 
-    if (actionId === "brief") {
-      return wm.deliverQuickAskPrompt({
-        text: "请帮我生成今日晨报，汇总实时天气、今日日程、重要未读邮件与待办",
-        mode: "prefill",
-      });
+    if (
+      action?.submitMode === "navigate" &&
+      typeof action.targetPath === "string" &&
+      action.targetPath.startsWith("/")
+    ) {
+      wm.hideQuickAsk();
+      void wm.openApp(action.targetPath);
+      return true;
     }
-    if (actionId === "updates") {
-      return wm.deliverQuickAskPrompt({
-        text: "帮我巡检一下接下来两小时的临近会议、重要未读邮件和最新动态",
-        mode: "prefill",
-      });
-    }
-    if (actionId === "calendar") {
-      return wm.deliverQuickAskPrompt({
-        text: "帮我查看未来 7 天的日程安排",
-        mode: "prefill",
-      });
-    }
-    if (actionId === "clipboard" || data.attachClipboard === true) {
+
+    if (action?.submitMode === "clipboard" || data.attachClipboard === true) {
       let clip = "";
       try {
         clip = String(clipboard?.readText?.() || "").trim();
@@ -422,28 +419,40 @@ function registerIpc(ctx) {
         }
         return wm.deliverQuickAskPrompt({
           text: snippet,
-          sourceLabel: "剪贴板上下文",
+          sourceLabel: action?.sourceLabel || "剪贴板上下文",
           mode: "quote",
         });
       }
       return wm.deliverQuickAskPrompt({
-        text: rawText || "帮我查看我电脑当前的剪贴板内容并分析",
+        text:
+          rawText ||
+          action?.fallbackPrompt ||
+          QUICK_ASK_PROMPTS.clipboardFallback,
         mode: "prefill",
       });
     }
-    if (actionId === "quote") {
+
+    if (action?.submitMode === "quote") {
       if (rawText) {
         return wm.deliverQuickAskPrompt({
           text: rawText,
-          sourceLabel: "快捷追问",
+          sourceLabel: action.sourceLabel || "快捷追问",
           mode: "quote",
         });
       }
       return wm.deliverQuickAskPrompt({
-        text: "请帮我针对刚才的内容做进一步拆解与总结",
+        text: action.fallbackPrompt || QUICK_ASK_PROMPTS.quoteEmpty,
         mode: "prefill",
       });
     }
+
+    if (action && typeof action.prompt === "string" && action.prompt.trim()) {
+      return wm.deliverQuickAskPrompt({
+        text: action.prompt,
+        mode: "prefill",
+      });
+    }
+
     if (!rawText) return false;
     return wm.deliverQuickAskPrompt({
       text: rawText,
@@ -455,10 +464,6 @@ function registerIpc(ctx) {
 
   // ---------- 网页本机桥（web-preload.js → window.chisabotPC） ----------
 
-  ipcMain.on("pc:origin", (event) => {
-    event.returnValue =
-      event.sender === ctx.windows.chat?.webContents ? ctx.serverOrigin() : "";
-  });
   handleWeb("pc:state", () => po.webLocalState());
   const chatWin = (event) =>
     fromServerPage(event) || fromChatLocalPage(event) ? ctx.windows.chat : null;
@@ -614,7 +619,7 @@ function registerIpc(ctx) {
         typeof value?.canvas === "string" &&
         wm.APPEARANCE_VALID_CANVASES.has(value.canvas)
           ? value.canvas
-          : prev.canvas || "sky",
+          : prev.canvas || "pure",
       sky: value?.sky !== false,
     };
     if (

@@ -13,6 +13,10 @@
   align-items: flex-start;
   gap: 14px;
 }
+.magpie-install-head > div {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
 .magpie-install-ic {
   flex: none;
   display: grid;
@@ -130,6 +134,7 @@
 }
 .magpie-install-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -156,6 +161,7 @@
 }
 .magpie-next-endpoint {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
@@ -164,6 +170,7 @@
   background: var(--surface-bg, var(--inset-bg));
   border: 1px solid var(--surface-border, var(--inset-border, var(--line)));
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .magpie-operator-details {
   margin-top: 8px;
@@ -218,5 +225,6 @@
   .magpie-next-actions {
     width: 100%;
     flex-direction: row;
+    flex-wrap: wrap;
   }
 }

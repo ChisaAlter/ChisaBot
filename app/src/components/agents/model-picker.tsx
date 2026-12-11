@@ -361,7 +361,7 @@ function ModelPickerImpl({
         title="此外部机器人的模型由其服务管理。"
       >
         <ProviderMark provider="" />
-        <span className="truncate">外部机器人</span>
+        <span className="model-pill-name truncate">外部机器人</span>
       </span>
     );
   }

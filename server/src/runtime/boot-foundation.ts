@@ -85,7 +85,10 @@ export async function bootCoreFoundation(deps: {
     config.managedAgent?.endpoint,
     agentVault,
   );
-  const tenantPackage = await loadTenantPackage(config.tenantPackageDirectory);
+  const tenantPackage = await loadTenantPackage(
+    config.tenantPackageDirectory,
+    config.environment,
+  );
   const threadIdentity = createThreadIdentity(
     config.deploymentId ?? tenantPackage.tenantId,
   );

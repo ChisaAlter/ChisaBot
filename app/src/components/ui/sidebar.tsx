@@ -25,7 +25,6 @@ import { keyOf } from "@/lib/hotkeys/hotkeys";
 import { useBackDismiss } from "@/lib/overlay-back";
 import { usePresenceFlag } from "@/lib/presence-flag";
 import { cn } from "@/lib/utils";
-import "./sidebar-desktop-drawer.css";
 
 const SIDEBAR_WIDTH = "16rem";
 // 手机尺寸抽屉（Hark 手机端）：85% 视口宽，最多 320px。
@@ -33,30 +32,52 @@ const SIDEBAR_WIDTH_MOBILE = "min(85vw, 320px)";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
-type SidebarContextProps = {
+type SidebarStateContextProps = {
   state: "expanded" | "collapsed";
   open: boolean;
-  setOpen: (open: boolean) => void;
   openMobile: boolean;
-  setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   sidebarWidth: string;
+};
+
+type SidebarActionsContextProps = {
+  setOpen: (open: boolean | ((value: boolean) => boolean)) => void;
+  setOpenMobile: React.Dispatch<React.SetStateAction<boolean>>;
   toggleSidebar: () => void;
 };
+
+type SidebarContextProps = SidebarStateContextProps & SidebarActionsContextProps;
 
 type SidebarStyle = React.CSSProperties & {
   "--sidebar-width"?: string;
 };
 
-const SidebarContext = React.createContext<SidebarContextProps | null>(null);
+const SidebarStateContext = React.createContext<SidebarStateContextProps | null>(
+  null,
+);
+const SidebarActionsContext =
+  React.createContext<SidebarActionsContextProps | null>(null);
 
-function useSidebar() {
-  const context = React.useContext(SidebarContext);
-  if (!context) {
+function useSidebarActions() {
+  const actions = React.useContext(SidebarActionsContext);
+  if (!actions) {
+    throw new Error("必须在 SidebarProvider 内部使用 useSidebarActions。");
+  }
+  return actions;
+}
+
+function useOptionalSidebarActions() {
+  return React.useContext(SidebarActionsContext);
+}
+
+function useSidebar(): SidebarContextProps {
+  const state = React.useContext(SidebarStateContext);
+  const actions = React.useContext(SidebarActionsContext);
+  if (!state || !actions) {
     throw new Error("必须在 SidebarProvider 内部使用 useSidebar。");
   }
 
-  return context;
+  return React.useMemo(() => ({ ...state, ...actions }), [state, actions]);
 }
 
 /**
@@ -67,8 +88,13 @@ function useSidebar() {
  * shells today, and a screen that renders it outside one is a layout choice rather than a defect.
  * Throwing there would take a whole screen down over a button that should simply not be drawn.
  */
-function useOptionalSidebar() {
-  return React.useContext(SidebarContext);
+function useOptionalSidebar(): SidebarContextProps | null {
+  const state = React.useContext(SidebarStateContext);
+  const actions = React.useContext(SidebarActionsContext);
+  return React.useMemo(
+    () => (state && actions ? { ...state, ...actions } : null),
+    [state, actions],
+  );
 }
 
 /**
@@ -117,22 +143,34 @@ function SidebarProvider({
   // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen);
   const open = openProp ?? _open;
+  const openRef = React.useRef(open);
+  openRef.current = open;
+  const isMobileRef = React.useRef(isMobile);
+  isMobileRef.current = isMobile;
+  const setOpenPropRef = React.useRef(setOpenProp);
+  setOpenPropRef.current = setOpenProp;
+
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
-      const openState = typeof value === "function" ? value(open) : value;
-      if (setOpenProp) {
-        setOpenProp(openState);
+      const openState =
+        typeof value === "function" ? value(openRef.current) : value;
+      if (setOpenPropRef.current) {
+        setOpenPropRef.current(openState);
       } else {
         _setOpen(openState);
       }
     },
-    [setOpenProp, open],
+    [],
   );
 
-  // Helper to toggle the sidebar.
+  // Helper to toggle the sidebar (stable reference across open/mobile flips).
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
-  }, [isMobile, setOpen]);
+    if (isMobileRef.current) {
+      setOpenMobile((prev) => !prev);
+    } else {
+      setOpen((prev) => !prev);
+    }
+  }, [setOpen]);
 
   // Adds a keyboard shortcut to toggle the sidebar.
   useWindowEvent("keydown", (event: KeyboardEvent) => {
@@ -154,45 +192,45 @@ function SidebarProvider({
   // This makes it easier to style the sidebar with Tailwind classes.
   const state = open ? "expanded" : "collapsed";
 
-  const contextValue = React.useMemo<SidebarContextProps>(
+  const stateValue = React.useMemo<SidebarStateContextProps>(
     () => ({
       state,
       open,
-      setOpen,
       isMobile,
       openMobile,
-      setOpenMobile,
       sidebarWidth,
+    }),
+    [state, open, isMobile, openMobile, sidebarWidth],
+  );
+
+  const actionsValue = React.useMemo<SidebarActionsContextProps>(
+    () => ({
+      setOpen,
+      setOpenMobile,
       toggleSidebar,
     }),
-    [
-      state,
-      open,
-      setOpen,
-      isMobile,
-      openMobile,
-      sidebarWidth,
-      toggleSidebar,
-    ],
+    [setOpen, toggleSidebar],
   );
 
   return (
-    <SidebarContext value={contextValue}>
-      <div
-        data-slot="sidebar-wrapper"
-        style={
-          {
-            "--sidebar-width": SIDEBAR_WIDTH,
-            "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
-            ...style,
-          } as React.CSSProperties
-        }
-        className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
-        {...props}
-      >
-        {children}
-      </div>
-    </SidebarContext>
+    <SidebarActionsContext value={actionsValue}>
+      <SidebarStateContext value={stateValue}>
+        <div
+          data-slot="sidebar-wrapper"
+          style={
+            {
+              "--sidebar-width": SIDEBAR_WIDTH,
+              "--sidebar-width-icon": SIDEBAR_WIDTH_ICON,
+              ...style,
+            } as React.CSSProperties
+          }
+          className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
+          {...props}
+        >
+          {children}
+        </div>
+      </SidebarStateContext>
+    </SidebarActionsContext>
   );
 }
 
@@ -279,16 +317,11 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          data-surface={phone ? "elevated" : "bare"}
-          // 宽度只在这里定（CB-098）：Sheet 基础样式的 `w-3/4` 会盖掉 `w-(--sidebar-width)`，
-          // 内容却按固定宽度排，PC 竖屏右边被裁。里面一律跟着容器走。
-          // 手机保留 hk-drawer 的单层全高面板；窄桌面把同一个 Sheet 收成宽屏左栏的透明浮层外壳，
-          // 真正的一层玻璃仍由里面的 glass-side-card / acct-card 自己画。
+          data-surface="elevated"
+          // 统一抽屉表面与拓扑：手机沿用 hk-drawer 全高右圆角抽屉；窄桌面/小窗采用 top: var(--topbar-h) 贴边 .sidebar-drawer。
           className={cn(
             "sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 p-0 text-sidebar-foreground",
-            phone
-              ? "glass hk-drawer bg-sidebar"
-              : "sidebar-desktop-drawer",
+            phone ? "glass hk-drawer bg-sidebar" : "sidebar-drawer",
           )}
           overlayClassName="hk-drawer-overlay"
           showCloseButton={false}
@@ -305,18 +338,16 @@ function Sidebar({
             <SheetTitle>{"侧边栏"}</SheetTitle>
             <SheetDescription>{"显示移动侧边栏。"}</SheetDescription>
           </SheetHeader>
-          {phone ? (
-            <div className="sidebar-mobile-head">
-              <SheetClose
-                aria-label={"关闭侧栏"}
-                className="sidebar-mobile-close"
-                data-testid="sidebar-drawer-close"
-                title={"关闭侧栏"}
-              >
-                <IconX aria-hidden className="size-[18px]" />
-              </SheetClose>
-            </div>
-          ) : null}
+          <div className="sidebar-mobile-head">
+            <SheetClose
+              aria-label={"关闭侧栏"}
+              className="sidebar-mobile-close"
+              data-testid="sidebar-drawer-close"
+              title={"关闭侧栏"}
+            >
+              <IconX aria-hidden className="size-[18px]" />
+            </SheetClose>
+          </div>
           <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col *:min-w-0 *:max-w-full">
             {children}
           </div>
@@ -338,7 +369,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear",
+          "relative w-(--sidebar-width) bg-transparent",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           variant === "floating" || variant === "inset"
@@ -350,7 +381,7 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
+          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -584,5 +615,7 @@ export {
   SidebarTrigger,
   useCloseMobileDrawer,
   useOptionalSidebar,
+  useOptionalSidebarActions,
   useSidebar,
+  useSidebarActions,
 };

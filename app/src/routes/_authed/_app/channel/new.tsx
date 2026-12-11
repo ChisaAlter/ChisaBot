@@ -11,18 +11,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { pageHead } from "@/lib/page-title";
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { StarterPrompt } from "../../../../../../shared/starter-templates";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { BotCorePill } from "@/components/agents/bot-core-pill";
-import {
-  beginBotCoreAdmission,
-  stashSeedBotCoreAdmission,
-  takeSeedBotCoreAdmission,
-  useBotCoreSaving,
-  waitForBotCoreSave,
-} from "@/lib/agent-core/core-admission";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { ChannelAvatar } from "@/components/channels/avatar";
@@ -40,6 +31,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useExternalConnection } from "@/hooks";
+import {
+  beginBotCoreAdmission,
+  stashSeedBotCoreAdmission,
+  takeSeedBotCoreAdmission,
+  useBotCoreSaving,
+  waitForBotCoreSave,
+} from "@/lib/agent-core/core-admission";
 import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { agentListQueryOptions, agentQueryOptions } from "@/lib/agents/queries";
 import { setBotPausedMutationOptions } from "@/lib/bot-lifecycle/mutations";
@@ -65,14 +63,16 @@ import {
 } from "@/lib/chat/ui-memory";
 import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import { ClientError } from "@/lib/client";
+import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
+import { newId } from "@/lib/new-id";
 import { restampOverlayMarker } from "@/lib/overlay-back";
-import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
+import { pageHead } from "@/lib/page-title";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { useMainBot } from "@/lib/settings/message-list";
-import { newId } from "@/lib/new-id";
+import type { StarterPrompt } from "../../../../../../shared/starter-templates";
 
 /**
  * A Bot's chat before its first conversation exists. There is no "new chat" any more: without
@@ -290,7 +290,7 @@ function BotChat({
   const modelControl = useMemo(
     () =>
       chosenId ? (
-        <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+        <span className="glass-composer-model-pills inline-flex min-w-0 shrink-0 items-center gap-1.5">
           <BotCorePill agentId={chosenId} />
           <ModelPicker agentId={chosenId} />
         </span>
@@ -595,7 +595,10 @@ function BotChat({
         busy={sent !== null}
         notice={
           loadError || error ? (
-            <p className="pb-2 text-sm text-destructive" role="alert">
+            <p
+              className="pb-2 text-sm text-destructive break-words [overflow-wrap:anywhere]"
+              role="alert"
+            >
               {loadError ?? error}
             </p>
           ) : showPausedGuide ? (
@@ -604,12 +607,13 @@ function BotChat({
               data-testid="paused-agent-banner"
               role="alert"
             >
-              <span className="text-foreground">
+              <span className="min-w-0 flex-[1_1_14rem] break-words [overflow-wrap:anywhere] text-foreground">
                 {pausedAgentError ??
                   `${chosen?.name ?? "当前机器人"}已暂停运行，请先恢复或切换其他机器人，已输入的草稿将保留。`}
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex max-w-full flex-wrap items-center gap-2">
                 <Button
+                  className="shrink-0 whitespace-nowrap"
                   data-testid="paused-agent-resume"
                   disabled={resumeBot.isPending}
                   onClick={() => void handleResume()}
@@ -617,11 +621,12 @@ function BotChat({
                   type="button"
                   variant="secondary"
                 >
-                  <IconPlayerPlay className="size-3.5" />
+                  <IconPlayerPlay className="size-3.5 shrink-0" />
                   {resumeBot.isPending ? "恢复中…" : "恢复运行"}
                 </Button>
                 {fallbackCandidate ? (
                   <Button
+                    className="max-w-full shrink-0 whitespace-nowrap"
                     data-testid="paused-agent-switch"
                     onClick={() =>
                       void handleSwitchRecipient(fallbackCandidate.id)
@@ -630,8 +635,8 @@ function BotChat({
                     type="button"
                     variant="outline"
                   >
-                    <IconArrowsExchange className="size-3.5" />
-                    {`切换到 ${fallbackCandidate.name}`}
+                    <IconArrowsExchange className="size-3.5 shrink-0" />
+                    <span className="truncate">{`切换到 ${fallbackCandidate.name}`}</span>
                   </Button>
                 ) : null}
               </div>

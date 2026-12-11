@@ -90,11 +90,28 @@ const PanelRail = lazyPart(() =>
  * 聊天由 `KeptChat` 画在主区里，离开时不卸载，只是藏起来（不可见、不可点、尺寸冻住不重排），回来时原样出现。
  * 没有外壳的页面（引导、登录授权）照旧直接画。
  */
+function isStandaloneShellPath(pathname: string): boolean {
+  return pathname === "/onboarding" || pathname.startsWith("/sign-in");
+}
+
+/** 任务中心 / 工作流 / 待处理自带全屏主工作台，隐藏右侧 PanelRail 避免双份任务中心重影并释放宽度。 */
+export function isWorkspaceHubPath(pathname: string): boolean {
+  return (
+    pathname === "/tasks" ||
+    pathname.startsWith("/tasks/") ||
+    pathname === "/workflows" ||
+    pathname.startsWith("/workflows/") ||
+    pathname === "/approvals" ||
+    pathname.startsWith("/approvals/")
+  );
+}
+
 export function AuthedShell() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  if (pathname === "/onboarding" || pathname.startsWith("/sign-in"))
-    return <Outlet />;
-  return <ShellFrame pathname={pathname} />;
+  const standalone = useRouterState({
+    select: (s) => isStandaloneShellPath(s.location.pathname),
+  });
+  if (standalone) return <Outlet />;
+  return <ShellFrame />;
 }
 
 /*
@@ -161,11 +178,20 @@ function useAutoCompleteOnboarding() {
   });
 }
 
-function ShellFrame({ pathname }: { pathname: string }) {
+function ShellFrame() {
   useChannelEvents();
   useReplyNotifications();
   useAutoCompleteOnboarding();
-  const scope = scopeOfPath(pathname);
+  // 外壳仅订阅粗粒度 scope 与 rightHidden，隔离 pathname 变化避免每次切会话/切设置子页都重渲整壳。
+  const scope = useRouterState({
+    select: (s) => scopeOfPath(s.location.pathname),
+  });
+  const rightHidden = useRouterState({
+    select: (s) => {
+      const p = s.location.pathname;
+      return scopeOfPath(p) !== "app" || isWorkspaceHubPath(p);
+    },
+  });
   useIdleSettingsPrefetch(scope);
   // 进过一次聊天就保持会话上下文挂载（见上面 ChatConversation）。
   const [conversationMounted, setConversationMounted] = useState(
@@ -180,22 +206,30 @@ function ShellFrame({ pathname }: { pathname: string }) {
     void ChannelPage.preload();
   }
   const sidebar = useMemo(() => <ShellSidebar scope={scope} />, [scope]);
+  const stageContent = useMemo(
+    () => (
+      <>
+        <WorkspaceSetupBanner scope={scope} />
+        {conversationMounted ? (
+          <ChatConversation>
+            <KeptChatStage />
+          </ChatConversation>
+        ) : (
+          <KeptChatStage />
+        )}
+      </>
+    ),
+    [conversationMounted, scope],
+  );
   return (
     <GlassShell
-      // 右栏面板卡只属于机器人；在设置 / 管理里藏起来而不是卸载，切回不重载且同步停掉轮询。
+      // 右栏面板卡只属于对话页；在设置 / 管理 / 任务中心 / 工作流 / 待处理里藏起来而不是卸载，切回不重载且同步停掉轮询。
       right={KEPT_PANEL_RAIL}
-      rightHidden={scope !== "app"}
+      rightHidden={rightHidden}
       scope={scope}
       sidebar={sidebar}
     >
-      <WorkspaceSetupBanner scope={scope} />
-      {conversationMounted ? (
-        <ChatConversation>
-          <KeptChatStage pathname={pathname} />
-        </ChatConversation>
-      ) : (
-        <KeptChatStage pathname={pathname} />
-      )}
+      {stageContent}
     </GlassShell>
   );
 }
@@ -338,7 +372,8 @@ function LandingChannelProbe({
 }
 
 /** 主区：留着的聊天 + 当前路由（`KeepAliveStage`，DESIGN.md §98）。`/` 正在跳到聊天时，留着的聊天照样露着。 */
-function ChatStage({ pathname }: { pathname: string }) {
+function ChatStage() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const handleGoHome = useCallback(() => {
     void navigate({ to: "/" });

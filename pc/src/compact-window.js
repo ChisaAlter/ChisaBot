@@ -24,6 +24,8 @@ const COMPACT_ANIMATE_MS = 240;
  * 屏蔽刚 unmaximize / setBounds 时异步晚到的旧宽度 resize 事件，避免误判「用户拉宽离开小窗」。
  */
 const COMPACT_SETTLE_MS = 120;
+/** 小窗 resize 监听节流间隔（毫秒）：避免 60Hz 拖拽期高频调用 getBounds。 */
+const RESIZE_THROTTLE_MS = 60;
 
 function lerpBounds(from, to, t) {
   return {
@@ -290,17 +292,48 @@ function createCompactController({ screen, onChange, animate }) {
 
   /** 主窗口创建后调用一次：用户在小窗里自己最大化 / 全屏 / 拉宽 = 离开小窗（不恢复）。 */
   function watch(win) {
+    let lastResizeCheckAt = 0;
+    let resizeThrottleTimer = null;
+    const clearResizeThrottle = () => {
+      if (resizeThrottleTimer) {
+        clearTimeout(resizeThrottleTimer);
+        resizeThrottleTimer = null;
+      }
+    };
     const bail = () => {
+      clearResizeThrottle();
       if (isCompact(win)) leave(win, { restore: false });
+    };
+    const checkCompactWidth = () => {
+      lastResizeCheckAt = Date.now();
+      const state = states.get(win);
+      if (!state || state.applying || win.isDestroyed?.()) return;
+      if (win.getBounds().width > LEAVE_WIDTH) {
+        clearResizeThrottle();
+        leave(win, { restore: false });
+      }
     };
     win.on("maximize", bail);
     win.on("enter-full-screen", bail);
     win.on("resize", () => {
       const state = states.get(win);
       if (!state || state.applying) return;
-      if (win.getBounds().width > LEAVE_WIDTH) leave(win, { restore: false });
+      const elapsed = Date.now() - lastResizeCheckAt;
+      if (elapsed >= RESIZE_THROTTLE_MS) {
+        clearResizeThrottle();
+        checkCompactWidth();
+        return;
+      }
+      if (!resizeThrottleTimer) {
+        resizeThrottleTimer = setTimeout(() => {
+          resizeThrottleTimer = null;
+          checkCompactWidth();
+        }, RESIZE_THROTTLE_MS - elapsed);
+        resizeThrottleTimer.unref?.();
+      }
     });
     win.on("closed", () => {
+      clearResizeThrottle();
       cancelAnim(win);
       transitioning.delete(win);
       restoring.delete(win);

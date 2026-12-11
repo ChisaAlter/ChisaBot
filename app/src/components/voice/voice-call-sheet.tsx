@@ -139,7 +139,7 @@ export function VoiceCallSheet({
   return (
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogContent
-        className="max-w-md gap-5 border-border/70 p-6"
+        className="max-w-md gap-5 border-border/70 p-4 sm:p-6"
         data-testid="voice-call-sheet"
       >
         <DialogHeader className="gap-1">
@@ -274,7 +274,7 @@ export function VoiceCallSheet({
         <SmoothCollapse open={Boolean(call.error)} unmountOnExit>
           {shownError ? (
             <div
-              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              className="break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive [overflow-wrap:anywhere]"
               role={call.error ? "alert" : undefined}
             >
               {shownError}
@@ -283,7 +283,7 @@ export function VoiceCallSheet({
         </SmoothCollapse>
 
         {/* 底部控制栏 */}
-        <div className="flex items-center justify-center gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1 sm:gap-3">
           <Button
             aria-label={call.muted ? "已静音，点击取消静音" : "静音麦克风"}
             aria-pressed={call.muted}

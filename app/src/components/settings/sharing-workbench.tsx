@@ -333,7 +333,7 @@ export function SharingWorkbench() {
           {mode === "export" ? (
             <>
               <div className="flex flex-wrap items-end gap-3">
-                <div className="flex min-w-[220px] flex-1 flex-col gap-1.5">
+                <div className="flex w-full min-w-0 flex-1 flex-col gap-1.5 sm:min-w-[220px]">
                   <label
                     className="font-medium text-xs text-muted-foreground"
                     htmlFor="sharing-export-bot-select"
@@ -708,7 +708,7 @@ export function SharingWorkbench() {
                             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
                             key={dep.pluginId}
                           >
-                            <div className="min-w-0 flex-1">
+                            <div className="min-w-0 flex-[1_1_12rem] break-words [overflow-wrap:anywhere]">
                               <span className="font-medium">{dep.name}</span>
                               <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
                                 {dep.pluginId}
@@ -831,7 +831,10 @@ export function SharingWorkbench() {
                   ) : null}
 
                   {commitFailed ? (
-                    <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs">
+                    <div
+                      className="break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs [overflow-wrap:anywhere]"
+                      role="alert"
+                    >
                       {`上次导入中途中断：${commitFailed}。同一导入会话（${importId.slice(0, 8)}）已保存断点，点击下方按钮可安全续导且不重复创建已成功项。`}
                     </div>
                   ) : null}

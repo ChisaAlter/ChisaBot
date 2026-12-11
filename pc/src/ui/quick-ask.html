@@ -40,72 +40,7 @@
 
       <hr class="qa-divider" />
 
-      <div id="qaList" class="qa-list" role="listbox" aria-label="快捷动作列表">
-        <button type="button" class="qa-item is-active" role="option" aria-selected="true" data-action="brief">
-          <span class="qa-item-icon" aria-hidden="true">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-            </svg>
-          </span>
-          <span class="qa-item-body">
-            <span class="qa-item-title">立即生成今日晨报</span>
-            <span class="qa-item-sub">汇总实时天气、今日日程、重要未读邮件与待办</span>
-          </span>
-        </button>
-
-        <button type="button" class="qa-item" role="option" aria-selected="false" data-action="updates">
-          <span class="qa-item-icon" aria-hidden="true">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-            </svg>
-          </span>
-          <span class="qa-item-body">
-            <span class="qa-item-title">主动巡检今日动态</span>
-            <span class="qa-item-sub">一键检查 2 小时内临近会议、未读邮件与外部通知</span>
-          </span>
-        </button>
-
-        <button type="button" class="qa-item" role="option" aria-selected="false" data-action="clipboard">
-          <span class="qa-item-icon" aria-hidden="true">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-            </svg>
-          </span>
-          <span class="qa-item-body">
-            <span class="qa-item-title">附带剪贴板 / 桌面上下文追问</span>
-            <span id="qaClipboardSub" class="qa-item-sub">一键读取当前复制的报错、代码或段落挂入聊天框分析</span>
-          </span>
-        </button>
-
-        <button type="button" class="qa-item" role="option" aria-selected="false" data-action="calendar">
-          <span class="qa-item-icon" aria-hidden="true">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-              <line x1="16" y1="2" x2="16" y2="6" />
-              <line x1="8" y1="2" x2="8" y2="6" />
-              <line x1="3" y1="10" x2="21" y2="10" />
-            </svg>
-          </span>
-          <span class="qa-item-body">
-            <span class="qa-item-title">询问未来 7 天日历安排</span>
-            <span class="qa-item-sub">读取已连接的个人日历日程</span>
-          </span>
-        </button>
-
-        <button type="button" class="qa-item" role="option" aria-selected="false" data-action="quote">
-          <span class="qa-item-icon" aria-hidden="true">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
-          </span>
-          <span class="qa-item-body">
-            <span class="qa-item-title">作为引用追问带入聊天框</span>
-            <span class="qa-item-sub">将上方输入内容挂为引用胶囊，发给当前机器人</span>
-          </span>
-        </button>
-      </div>
+      <div id="qaList" class="qa-list" role="listbox" aria-label="快捷动作列表"></div>
 
       <footer class="qa-footer">
         <span>Enter 发送到聊天 · ↑↓ 选择 · Esc 隐藏</span>
@@ -113,6 +48,7 @@
     </section>
   </main>
 <script src="ui.js"></script>
+<script src="quick-ask-actions.js"></script>
 <script src="quick-ask.js"></script>
 </body>
 </html>

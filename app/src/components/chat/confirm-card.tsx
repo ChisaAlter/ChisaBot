@@ -269,7 +269,7 @@ export function ConfirmCardView({
               </Button>
             ) : info.locked ? (
               <span className="cf-lock inline-flex items-center gap-1 text-xs text-[var(--ink-4)]">
-                <IconShieldCheck aria-hidden="true" className="size-3.5" />
+                <IconShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
                 {`${info.label}一律先问你`}
               </span>
             ) : null}
@@ -329,7 +329,7 @@ export function ConfirmCardView({
                 ) : (
                   <dd
                     className={cn(
-                      "min-w-0 break-words text-[var(--ink-1)]",
+                      "min-w-0 break-words [overflow-wrap:anywhere] text-[var(--ink-1)]",
                       detail.code && "is-code font-mono",
                     )}
                   >
@@ -593,8 +593,8 @@ export function ConfirmResumeRow({ text }: { text: string }): ReactNode {
   const title = /用户确认了「([^」]*)」/.exec(text)?.[1] ?? "";
   return (
     <div className="cf-resume" data-testid="confirm-resume-row">
-      <IconCheck aria-hidden="true" className="size-3.5" />
-      <span>
+      <IconCheck aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="min-w-0 break-words">
         {title
           ? `你确认了「${title}」，机器人接着做`
           : "你确认了，机器人接着做"}

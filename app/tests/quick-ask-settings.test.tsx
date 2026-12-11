@@ -312,4 +312,89 @@ describe("QuickSpotlight dynamic shortcut & IPC prompt handoff", () => {
       });
     }
   });
+
+  test("suppresses in-window keyboard shortcut when Electron global shortcut is registered, and renders all 9 shared actions without Emoji", async () => {
+    const {
+      createMemoryHistory,
+      createRootRoute,
+      createRoute,
+      createRouter,
+      RouterProvider,
+    } = await import("@tanstack/react-router");
+    const { QUICK_ASK_ACTIONS } = await import(
+      "../../shared/quick-ask-actions"
+    );
+    const quoteMod = await import("@/lib/chat/quote-event");
+    const { QuickSpotlight } = await import(
+      "@/components/chat/quick-spotlight"
+    );
+
+    const registeredState = makeLocalState({
+      quickAskShortcut: "CommandOrControl+Alt+K",
+      quickAskShortcutLabel: "Ctrl+Alt+K",
+      quickAskShortcutStatus: {
+        enabled: true,
+        shortcut: "CommandOrControl+Alt+K",
+        shortcutLabel: "Ctrl+Alt+K",
+        registeredShortcut: "CommandOrControl+Alt+K",
+        status: "registered",
+        conflict: false,
+        error: "",
+      },
+    });
+
+    window.chisabotPC = {
+      state: async () => registeredState,
+      setLocal: async () => registeredState,
+      pickFolders: async () => [],
+      logout: async () => false,
+      onChange: () => () => {},
+      consumeQuickAskPrompt: async () => null,
+      onQuickAskPrompt: () => () => {},
+    };
+
+    const rootRoute = createRootRoute({
+      component: () => <QuickSpotlight />,
+    });
+    const indexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: () => null,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([indexRoute]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await router.load();
+
+    const view = render(<RouterProvider router={router} />);
+    await act(async () => {});
+
+    // Electron 全局热键已注册时，主窗内按快捷键不双触发 Web QuickSpotlight
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "k",
+          code: "KeyK",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(view.queryByTestId("quick-spotlight")).toBeNull();
+
+    // 显式事件仍可唤起，且完整渲染共享单信源的 9 项无 Emoji 动作
+    act(() => {
+      quoteMod.openQuickSpotlight();
+    });
+    expect(view.getByTestId("quick-spotlight")).toBeTruthy();
+    expect(QUICK_ASK_ACTIONS.length).toBe(9);
+    for (const action of QUICK_ASK_ACTIONS) {
+      const btn = view.getByTestId(`spotlight-action-${action.id}`);
+      expect(btn.textContent).toContain(action.title);
+      expect(btn.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
+    }
+  });
 });

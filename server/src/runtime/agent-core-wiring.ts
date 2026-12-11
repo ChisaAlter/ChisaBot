@@ -14,10 +14,6 @@ import { createDshSubagentRunner } from "../agents/dsh-subagent-runner";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
 import type { AuditInitiator, AuditStore } from "../audit";
-import type {
-  DesktopBrowserBridgeService,
-  TurnRunnerFn,
-} from "./service-types";
 import type { DeploymentConfig } from "../config";
 import {
   currentAgentCoreRuntime,
@@ -48,6 +44,38 @@ import type { LocalConversationBackend } from "../local-conversations";
 import type { ModelCatalogService } from "../model-catalog";
 import type { GrantedTool } from "../plugins/tools";
 import { restrictToolsForWorkflow } from "../workflows/policy";
+import type {
+  DesktopBrowserBridgeService,
+  TurnRunnerFn,
+} from "./service-types";
+
+/**
+ * Resolves the managed DSH runtime root directory:
+ * - Explicit `dshKernel.root` / `CHISABOT_DSH_ROOT` wins when provided;
+ * - When `desktopLocal` is true and no explicit root is set, anchors to `<dirname(pgdataDir)>/dsh`
+ *   for file-backed PGlite databases and never falls back to relative `process.cwd()/.data/dsh`;
+ * - Standard server mode keeps `.data/dsh` when neither `targetsFile` nor test runtime is active.
+ */
+export function resolveDshRoot(
+  config: Pick<
+    DeploymentConfig,
+    "desktopLocal" | "databaseUrl" | "dshKernel" | "isTestRuntime" | "environment"
+  >,
+  dshTargetsFile?: string,
+): string | undefined {
+  const explicit =
+    config.dshKernel?.root?.trim() ||
+    config.environment.CHISABOT_DSH_ROOT?.trim();
+  if (explicit) return explicit;
+  if (dshTargetsFile || config.isTestRuntime) return undefined;
+  if (config.desktopLocal) {
+    if (!isPgliteUrl(config.databaseUrl)) return undefined;
+    const dataDir = parsePgliteDataDir(config.databaseUrl);
+    if (dataDir === "memory://") return undefined;
+    return path.join(path.dirname(path.resolve(dataDir)), "dsh");
+  }
+  return ".data/dsh";
+}
 
 /**
  * Initializes the DSH runtime infrastructure (lazy managed or static targets), core engine store,
@@ -63,10 +91,7 @@ export async function createDshCoreInfrastructure(deps: {
   const dshTargetsFile =
     config.dshKernel?.targetsFile ??
     (config.environment.CHISABOT_DSH_TARGETS_FILE?.trim() || undefined);
-  const dshRoot =
-    config.dshKernel?.root ??
-    (config.environment.CHISABOT_DSH_ROOT?.trim() ||
-      (!dshTargetsFile && !config.isTestRuntime ? ".data/dsh" : undefined));
+  const dshRoot = resolveDshRoot(config, dshTargetsFile);
   const dshGatewayUrl = runtimeToolBinding.toolGatewayUrl;
 
   let dshToolGateway: ReturnType<typeof createDshToolGateway> | undefined;
@@ -109,6 +134,7 @@ export async function createDshCoreInfrastructure(deps: {
       ).createManagedDshRuntimes({
         root: dshRoot,
         gatewayUrl: dshGatewayUrl,
+        environment: config.environment,
       });
       dshTargetFor = managedDsh.targetFor;
     }

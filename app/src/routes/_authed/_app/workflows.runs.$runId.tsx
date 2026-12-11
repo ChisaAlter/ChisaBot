@@ -1,5 +1,3 @@
-import { pageHead } from "@/lib/page-title";
-import { requireExtra } from "@/lib/deployment/extras";
 import {
   IconAlertTriangle,
   IconArrowRight,
@@ -19,16 +17,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Streamdown } from "streamdown";
-import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
-import {
-  ACTIVE_RUN_STATUSES,
-  TOOL_GROUP_INFO,
-  type WorkflowRunView,
-  type WorkflowStepState,
-} from "../../../../../shared/workflows";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
+import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { RunStatusBadge, StepStatusBadge } from "@/components/workflows/run-status";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -42,11 +33,20 @@ import {
 import { Input } from "@/components/ui/input";
 import { Card, ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
+import { RunStatusBadge, StepStatusBadge } from "@/components/workflows/run-status";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { requireExtra } from "@/lib/deployment/extras";
 import { markdownComponents } from "@/lib/markdown";
+import { pageHead } from "@/lib/page-title";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { durationText, tokensText, workflowKeys, workflowRunQueryOptions, workflowsApi } from "@/lib/workflows";
+import {
+  ACTIVE_RUN_STATUSES,
+  TOOL_GROUP_INFO,
+  type WorkflowRunView,
+  type WorkflowStepState,
+} from "../../../../../shared/workflows";
 
 export const Route = createFileRoute("/_authed/_app/workflows/runs/$runId")({
   head: () => pageHead("工作流运行"),
@@ -142,7 +142,7 @@ function RunPage() {
   return (
     <PageShell
       action={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {active ? (
             <Button
               feedback={{ pending: "停止中…", success: "已停止", error: "停止失败" }}

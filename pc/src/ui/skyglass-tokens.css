@@ -361,12 +361,12 @@
   );
   --mat-glass-bubble-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.54) 97%,
+    rgb(var(--surface-tint-rgb) / 0.62) 97%,
     var(--accent) 3%
   );
   --mat-glass-bubble-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.46) 98%,
+    rgb(var(--surface-tint-rgb) / 0.54) 98%,
     var(--accent) 2%
   );
   --mat-glass-control: color-mix(
@@ -396,12 +396,12 @@
   );
   --mat-clear-bubble-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.4) 97%,
+    rgb(var(--surface-tint-rgb) / 0.48) 97%,
     var(--accent) 3%
   );
   --mat-clear-bubble-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.32) 98%,
+    rgb(var(--surface-tint-rgb) / 0.4) 98%,
     var(--accent) 2%
   );
   --mat-clear-control: color-mix(
@@ -495,7 +495,7 @@
     rgba(247, 250, 255, 0.96) 100%
   );
   --island-bg-solid: #ffffff;
-  --island-blur: blur(20px) saturate(175%);
+  --island-blur: blur(16px) saturate(160%);
   --island-border: rgba(15, 23, 42, 0.1);
   --island-border-hover: rgba(37, 99, 235, 0.28);
   --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.98);
@@ -668,11 +668,11 @@
   --comp-grid-line: rgba(0, 0, 0, 0.032);
   --comp-grid-bg: #ffffff;
 
-  /* Vaso 超椭圆 SDF 清透微折射滤镜（默认 crisp: depth=0.95, dispersion=0） */
-  --filter-pill: url(#vaso-pill) blur(4px) saturate(135%);
-  --filter-card: url(#vaso-card) blur(8px) saturate(130%);
-  --filter-btn: url(#vaso-btn) blur(3px) saturate(140%);
-  --filter-lens: url(#vaso-lens) blur(1.5px) saturate(145%);
+  /* 表面模糊令牌（默认纯 CSS 零 SVG 折射；仅 html[data-optics="crisp"|"vivid"] Opt-in 启用 Vaso 位移） */
+  --filter-pill: blur(12px) saturate(140%);
+  --filter-card: blur(16px) saturate(140%);
+  --filter-btn: none;
+  --filter-lens: none;
 
   --bubble-user-bg: rgba(255, 255, 255, 0.72);
   --bubble-agent-bg: rgba(255, 255, 255, 0.76);
@@ -809,12 +809,12 @@ html.dark {
   );
   --mat-glass-bubble-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.58) 96%,
+    rgb(var(--surface-tint-rgb) / 0.66) 96%,
     var(--accent) 4%
   );
   --mat-glass-bubble-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.5) 98%,
+    rgb(var(--surface-tint-rgb) / 0.58) 98%,
     var(--accent) 2%
   );
   --mat-glass-control: color-mix(
@@ -844,12 +844,12 @@ html.dark {
   );
   --mat-clear-bubble-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.44) 96%,
+    rgb(var(--surface-tint-rgb) / 0.52) 96%,
     var(--accent) 4%
   );
   --mat-clear-bubble-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.36) 98%,
+    rgb(var(--surface-tint-rgb) / 0.44) 98%,
     var(--accent) 2%
   );
   --mat-clear-control: color-mix(
@@ -904,8 +904,8 @@ html.dark {
   --control-border: rgba(248, 250, 252, 0.42);
   --prompt-area-placeholder: var(--ink-4);
   --hover: rgba(248, 250, 252, 0.06);
-  --active-row: rgba(255, 255, 255, 0.08);
-  --active-row-border: rgba(148, 185, 255, 0.14);
+  --active-row: rgba(255, 255, 255, 0.1);
+  --active-row-border: rgba(148, 185, 255, 0.2);
   --active-row-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
   --lg-primary: #eef4fc;
   --lg-primary-hover: #ffffff;
@@ -944,8 +944,8 @@ html.dark {
   );
   --glass-lens-bg: linear-gradient(
     180deg,
-    rgba(40, 56, 88, 0.92) 0%,
-    rgba(26, 39, 64, 0.84) 100%
+    rgba(54, 76, 118, 0.94) 0%,
+    rgba(36, 52, 86, 0.88) 100%
   );
   --glass-border: rgba(226, 238, 255, 0.12);
   --glass-border-strong: rgba(226, 238, 255, 0.2);
@@ -955,9 +955,9 @@ html.dark {
   --glass-rim-mid: rgba(255, 255, 255, 0.03);
   --glass-rim-end: rgba(180, 210, 255, 0.14);
   --glass-sweep-glint: rgba(255, 255, 255, 0.28);
-  --glass-tabs-bg: rgba(255, 255, 255, 0.06);
-  --glass-tabs-border: rgba(255, 255, 255, 0.07);
-  --glass-lens-border: rgba(226, 238, 255, 0.16);
+  --glass-tabs-bg: rgba(255, 255, 255, 0.07);
+  --glass-tabs-border: rgba(255, 255, 255, 0.11);
+  --glass-lens-border: rgba(226, 238, 255, 0.24);
   --glass-lens-shadow:
     0 4px 14px -2px rgba(0, 0, 0, 0.42), 0 1px 3px rgba(0, 0, 0, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
@@ -2294,12 +2294,12 @@ html[data-canvas="wallpaper"] {
   );
   --mat-glass-bubble-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.74) 95%,
+    rgb(var(--surface-tint-rgb) / 0.8) 95%,
     var(--accent) 5%
   );
   --mat-glass-bubble-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.68) 97%,
+    rgb(var(--surface-tint-rgb) / 0.74) 97%,
     var(--accent) 3%
   );
   --mat-glass-control: color-mix(
@@ -2329,12 +2329,12 @@ html[data-canvas="wallpaper"] {
   );
   --mat-clear-bubble-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.66) 95%,
+    rgb(var(--surface-tint-rgb) / 0.72) 95%,
     var(--accent) 5%
   );
   --mat-clear-bubble-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.6) 97%,
+    rgb(var(--surface-tint-rgb) / 0.66) 97%,
     var(--accent) 3%
   );
   --mat-clear-control: color-mix(
@@ -2488,11 +2488,17 @@ html.dark[data-perf="on"] {
   --control-bg: var(--surface-solid-control);
 }
 
-/* Vaso 光学模式覆写（纯磨砂 flat / 无折射实色 none）与减动效自动降级 */
+/* Vaso 光学模式覆写（仅显式 Opt-in crisp/vivid 启用 SVG 折射；默认 flat 与减动效按钮零模糊） */
+html:is([data-optics="crisp"], [data-optics="vivid"]) {
+  --filter-pill: url(#vaso-pill) blur(4px) saturate(135%);
+  --filter-card: url(#vaso-card) blur(8px) saturate(130%);
+  --filter-btn: url(#vaso-btn) blur(3px) saturate(140%);
+  --filter-lens: url(#vaso-lens) blur(1.5px) saturate(145%);
+}
 html[data-optics="flat"] {
-  --filter-pill: blur(12px);
-  --filter-card: blur(16px);
-  --filter-btn: blur(10px);
+  --filter-pill: blur(12px) saturate(140%);
+  --filter-card: blur(16px) saturate(140%);
+  --filter-btn: none;
   --filter-lens: none;
 }
 html[data-optics="none"] {
@@ -2510,9 +2516,9 @@ html[data-optics="none"] {
 }
 @media (prefers-reduced-motion: reduce) {
   html {
-    --filter-pill: blur(12px);
-    --filter-card: blur(16px);
-    --filter-btn: blur(10px);
+    --filter-pill: blur(12px) saturate(140%);
+    --filter-card: blur(16px) saturate(140%);
+    --filter-btn: none;
     --filter-lens: none;
   }
 }
@@ -2957,7 +2963,6 @@ html[data-sky-ease] #sky-root #skyph {
 .glass-shell,
 [data-slot="sidebar-wrapper"],
 .glass-side-full,
-.glass-mini,
 .page,
 .jr-el,
 .live-panel {

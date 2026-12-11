@@ -26,6 +26,10 @@ function prefersReducedMotion(): boolean {
  * ============================================================================ */
 
 export type GlassTabsOrientation = "horizontal" | "vertical";
+export type GlassTabsSize = "sm" | "default";
+export type GlassTabTone = "default" | "ok" | "warn" | "danger";
+
+const LENS_BASE_WIDTH_PX = 100;
 
 export interface GlassLensProps {
   orientation?: GlassTabsOrientation;
@@ -43,9 +47,9 @@ export interface GlassLensProps {
 
 /**
  * 弹性折射透镜指示器：
- * - 水平态配合 `.lg-tabs`（右栏「面板/任务/计算机」、灵动岛伙伴切换、设置模型分类）；
+ * - 水平态固定 100px 基准宽 + 纯 GPU `translateX(...) scaleX(...)`（零 width 布局过渡，仅 `will-change: transform`）；
  * - 纵向态配合 B 方案 58px 水晶微轨（`.mini-bot-track` / `.mini-lens`）；
- * - 挂 `data-surface="elevated"` 复用 `materials.css` 单通道 `backdrop-filter: var(--surface-blur)`，零额外模糊规则。
+ * - 挂 `data-surface="control"` 保持零额外 `backdrop-filter` 预算开销。
  */
 export function GlassLens({
   orientation = "horizontal",
@@ -57,18 +61,16 @@ export function GlassLens({
   style,
 }: GlassLensProps) {
   const isVertical = orientation === "vertical";
+  const scaleX =
+    !isVertical && size !== undefined && size > 0
+      ? size / LENS_BASE_WIDTH_PX
+      : 1;
   const lensStyle: CSSProperties = {
     ...style,
     transform: isVertical
       ? `translateY(${offset}px)`
-      : `translateX(${offset}px)`,
-    ...(isVertical
-      ? size !== undefined
-        ? { height: `${size}px` }
-        : undefined
-      : size !== undefined
-        ? { width: `${size}px` }
-        : undefined),
+      : `translateX(${offset}px) scaleX(${scaleX})`,
+    ...(isVertical && size !== undefined ? { height: `${size}px` } : undefined),
     ...(!animate || prefersReducedMotion() ? { transition: "none" } : undefined),
     ...(!visible ? { opacity: 0 } : undefined),
   };
@@ -82,7 +84,7 @@ export function GlassLens({
         className,
       )}
       data-orientation={orientation}
-      data-surface="elevated"
+      data-surface="control"
       style={lensStyle}
     />
   );
@@ -91,6 +93,8 @@ export function GlassLens({
 export interface GlassTabItem<T extends string = string> {
   readonly value: T;
   readonly label: ReactNode;
+  readonly badge?: ReactNode;
+  readonly tone?: GlassTabTone;
   readonly title?: string;
   readonly ariaLabel?: string;
   readonly disabled?: boolean;
@@ -112,11 +116,15 @@ export interface GlassTabsProps<T extends string = string> {
   onValueChange: (value: T) => void;
   items: readonly GlassTabItem<T>[];
   orientation?: GlassTabsOrientation;
+  /** 控件高度档位：`sm`（27px，微轨/工具条/弹层），`default`（32px，页面主分段/设置页签）。 */
+  size?: GlassTabsSize;
   role?: "tablist" | "radiogroup";
   ariaLabel?: string;
+  disabled?: boolean;
   className?: string;
   lensClassName?: string;
   tabClassName?: string;
+  testId?: string;
   /** 透镜相对激活项坐标的内缩偏移（水平默认 0，纵向默认 3px 匹配原型 offsetTop - 3）。 */
   lensInset?: number;
   /** 可选自定义每一项渲染（例如 B 方案微轨含头像、运行绿点与右侧黑胶囊提示）。 */
@@ -140,11 +148,14 @@ export function GlassTabs<T extends string = string>({
   onValueChange,
   items,
   orientation = "horizontal",
+  size = "sm",
   role = "tablist",
   ariaLabel,
+  disabled = false,
   className,
   lensClassName,
   tabClassName,
+  testId,
   lensInset,
   renderTab,
   id,
@@ -245,6 +256,7 @@ export function GlassTabs<T extends string = string>({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      if (disabled) return;
       const enabledItems = items.filter((item) => !item.disabled);
       if (enabledItems.length === 0) return;
 
@@ -290,13 +302,13 @@ export function GlassTabs<T extends string = string>({
       }
       buttonRefs.current.get(target.value)?.focus();
     },
-    [isVertical, items, onValueChange, value],
+    [disabled, isVertical, items, onValueChange, value],
   );
 
   const itemRole = role === "radiogroup" ? "radio" : "tab";
-  const activeFallback = items.some((i) => i.value === value && !i.disabled)
+  const activeFallback = items.some((i) => i.value === value && !disabled && !i.disabled)
     ? value
-    : items.find((i) => !i.disabled)?.value;
+    : items.find((i) => !disabled && !i.disabled)?.value;
 
   const content = (
     <>
@@ -310,7 +322,8 @@ export function GlassTabs<T extends string = string>({
       />
       {items.map((item) => {
         const active = item.value === value;
-        const tabIndex: 0 | -1 = item.disabled
+        const itemDisabled = disabled || Boolean(item.disabled);
+        const tabIndex: 0 | -1 = itemDisabled
           ? -1
           : item.value === activeFallback
             ? 0
@@ -333,13 +346,13 @@ export function GlassTabs<T extends string = string>({
             : { "aria-checked": active }),
           "aria-label": item.ariaLabel,
           title: item.title,
-          disabled: item.disabled,
+          disabled: itemDisabled,
           tabIndex,
           "data-glass-tab": item.value,
           "data-active": active ? "true" : undefined,
           className: cn("lg-tab", active && "on", tabClassName, item.className),
           onClick: () => {
-            if (!item.disabled && item.value !== value) {
+            if (!itemDisabled && item.value !== value) {
               onValueChange(item.value);
             }
           },
@@ -358,8 +371,14 @@ export function GlassTabs<T extends string = string>({
         }
 
         return (
-          <button data-testid={item.testId} key={item.value} {...tabProps}>
+          <button
+            data-testid={item.testId}
+            data-tone={item.tone && item.tone !== "default" ? item.tone : undefined}
+            key={item.value}
+            {...tabProps}
+          >
             {item.label}
+            {item.badge !== undefined ? item.badge : null}
           </button>
         );
       })}
@@ -376,6 +395,8 @@ export function GlassTabs<T extends string = string>({
         className={sharedClass}
         data-glass-tabs=""
         data-orientation={orientation}
+        data-size={size}
+        data-testid={testId}
         id={id}
         onKeyDown={handleKeyDown}
         ref={containerRef}
@@ -394,6 +415,8 @@ export function GlassTabs<T extends string = string>({
       className={sharedClass}
       data-glass-tabs=""
       data-orientation={orientation}
+      data-size={size}
+      data-testid={testId}
       id={id}
       onKeyDown={handleKeyDown}
       ref={containerRef}

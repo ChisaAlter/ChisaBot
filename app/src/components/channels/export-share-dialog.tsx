@@ -10,11 +10,6 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import type {
-  ChannelExportFormat,
-  ChannelShareView,
-  ShareExpiryOption,
-} from "../../../../shared/channel-export";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,6 +31,11 @@ import {
   triggerTextFileDownload,
 } from "@/lib/channels/export-api";
 import { cn } from "@/lib/utils";
+import type {
+  ChannelExportFormat,
+  ChannelShareView,
+  ShareExpiryOption,
+} from "../../../../shared/channel-export";
 
 export type ExportShareDialogProps = {
   channelId: string;
@@ -470,7 +470,7 @@ export function ExportShareDialog({
                   data-testid="share-secret-warning"
                 >
                   <IconAlertTriangle className="mt-0.5 size-[18px] shrink-0 text-amber-600 dark:text-amber-400" />
-                  <p className="text-[13px] leading-5">
+                  <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
                     {`检测到可能的敏感信息（${secretFindings.map((f) => `${f.label} ×${f.count}`).join("、")}）· 请确认后再创建公开链接；链接内容在创建时冻结，后续新消息不会同步`}
                   </p>
                 </div>
@@ -480,15 +480,15 @@ export function ExportShareDialog({
                   data-testid="share-privacy-callout"
                 >
                   <IconShieldCheck className="mt-0.5 size-[18px] shrink-0 text-amber-700 dark:text-amber-400" />
-                  <p className="text-[13px] leading-5">
+                  <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
                     {"敏感信息检查已通过 · 链接内容在创建时冻结，后续新消息不会同步"}
                   </p>
                 </div>
               )}
 
               {/* 2. Compact Inline Row: Expiry Dropdown + Create Primary Button */}
-              <div className="flex items-center gap-3">
-                <div className="relative flex-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative min-w-[10rem] flex-1">
                   <select
                     aria-label="链接有效期"
                     className="w-full appearance-none rounded-lg border border-border bg-background px-3.5 py-2 pr-9 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
@@ -540,11 +540,11 @@ export function ExportShareDialog({
                       const isRevoking = revokingId === share.id;
                       return (
                         <div
-                          className="flex items-center justify-between gap-3 rounded-lg border border-border/80 bg-muted/40 px-3.5 py-3"
+                          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-border/80 bg-muted/40 px-3.5 py-3"
                           data-testid={`share-row-${share.slug}`}
                           key={share.id}
                         >
-                          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex min-w-0 flex-[1_1_11rem] flex-col gap-0.5">
                             <a
                               className="truncate font-mono text-[13px] text-foreground hover:underline"
                               href={share.path}
@@ -557,7 +557,7 @@ export function ExportShareDialog({
                               {formatShareMeta(share)}
                             </div>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
                             <Button
                               onClick={() => void handleCopyLink(share)}
                               size="sm"

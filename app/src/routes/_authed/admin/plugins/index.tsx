@@ -229,7 +229,10 @@ function RouteComponent() {
         {plugins.isPending ? (
           <PageSkeleton />
         ) : plugins.error ? (
-          <p className="mt-12 text-destructive text-sm" role="alert">
+          <p
+            className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+            role="alert"
+          >
             {"插件无法加载。"}
           </p>
         ) : (

@@ -3,6 +3,7 @@ import { USER_TIME_ZONE } from "../agents/current-date";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
 import { createDeviceToolsLoader } from "../agents/turn-tool-assembly";
+import type { DeliveryNotificationSender } from "../approvals/runtime-hooks";
 import { shrinkAvatarImageToJpeg } from "../audio/ffmpeg-transcode";
 import { createSpeechService } from "../audio/speech-service";
 import { createSpeechSettingsStore } from "../audio/speech-settings";
@@ -20,12 +21,7 @@ import { createChatFiles, fileView } from "../chat-files/service";
 import { createDesktopBrowserBridge } from "../computer/desktop-browser-bridge";
 import type { ComputerGateway } from "../computer/gateway";
 import type { DeploymentConfig } from "../config";
-import type {
-  ConfirmationsService,
-  ConversationInteractionsService,
-} from "./service-types";
 import type { Database } from "../db/client";
-import type { DeliveryNotificationSender } from "../approvals/runtime-hooks";
 import { createHostNotifications } from "../delivery/host-notifications";
 import { createPersonalNotifications } from "../delivery/personal-notifications";
 import type { ReplyNotifier } from "../delivery/reply-notifier";
@@ -51,6 +47,10 @@ import { createVault } from "../vault/service";
 import { createWebSearchSettingsStore } from "../web/search-settings";
 import { searchWeb } from "../web/tools";
 import type { ModelRuntimeStack } from "./model-stack";
+import type {
+  ConfirmationsService,
+  ConversationInteractionsService,
+} from "./service-types";
 
 /**
  * Bootstraps device hub, browser companion, personal sources, pages, chat files, media pool,
@@ -119,6 +119,8 @@ export async function createMediaAndToolsServices(deps: {
   const deviceHub = createDeviceHub({
     store: deviceStore,
     confirm: confirmations.deviceHook,
+    desktopLocal: Boolean(config.desktopLocal),
+    environment: config.environment,
   });
   const browserCompanion = createBrowserCompanionService({
     store: deviceStore,
@@ -154,7 +156,7 @@ export async function createMediaAndToolsServices(deps: {
   deviceHub.setLatestClientVersionProvider(() =>
     pcReleaseWatcher.getKnownLatestVersion(),
   );
-  if (!config.isTestRuntime) pcReleaseWatcher.start();
+  if (!config.isTestRuntime && !config.desktopLocal) pcReleaseWatcher.start();
 
   confirmations.setDeviceDecider((approvalId, approved) =>
     deviceHub.decide(approvalId, approved, "web"),
@@ -306,6 +308,7 @@ export async function createMediaAndToolsServices(deps: {
 
   const chatFiles = createChatFiles(database, {
     encryptionKey: config.keyEncryptionKey,
+    env: config.environment,
     scenarioVision: async () => {
       const routes = await modelStack.scenarioRouting.config().catch(() => null);
       const route = routes ? resolveScenarioRoute(routes, "vision") : null;

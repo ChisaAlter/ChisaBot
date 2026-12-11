@@ -62,12 +62,11 @@ export function canCompact(bridge: DesktopWindowBridge | null): boolean {
 }
 
 /*
- * 模块级单例外部存储：DesktopStrip（__root.tsx）与 GlassTopBar 共用同一份 IPC 订阅、
- * 同一个 resize 监听、同一个 250ms 边缘裁切轮询与一次 <html> 属性同步，彻底消除双份定时器和双写 DOM。
- * 最后一个消费方卸载时自动拆除全部监听与定时器并清理 --edge-clip-r。
+ * 模块级单例外部存储：DesktopStrip（__root.tsx）与 GlassTopBar 共用同一份 IPC 订阅与一次 <html> 属性同步，
+ * 彻底消除双份监听与双写 DOM。最后一个消费方卸载时自动拆除全部订阅。
  */
-/** 小窗切换期间暂缓 --edge-clip-r 写入的结算窗口（ms），避免 unmaximize/setBounds 中间态在 <html> 上反复触发布局样式重算。 */
-const COMPACT_CLIP_SETTLE_MS = 220;
+/** 小窗切换期间的过渡抑制窗口（ms），确保单次原子 setBounds 首帧跨断点即享过渡与动画抑制。 */
+const COMPACT_TRANSITION_SETTLE_MS = 220;
 
 const subscribers = new Set<() => void>();
 let activeBridge: DesktopWindowBridge | null = null;
@@ -75,17 +74,14 @@ let activeSnapshot: DesktopWindowSnapshot | null = null;
 let fallbackBridge: DesktopWindowBridge | null = null;
 let fallbackSnapshot: DesktopWindowSnapshot | null = null;
 let teardownActive: (() => void) | null = null;
-let onCompactTransitionStart: (() => void) | null = null;
 let sessionSeq = 0;
 
 /**
  * 标记即将发生小窗竖屏↔横屏切换：
- * 1) 同步预挂 `html[data-resizing]`，令单次原子 `setBounds` 首帧跨断点即享过渡/动画抑制；
- * 2) 暂缓过渡期内的 `--edge-clip-r` 根属性写入，待落位稳定后一次结算，避免 160–290ms 全树 RecalcStyle 抖动。
+ * 同步预挂 `html[data-resizing]`，令单次原子 `setBounds` 首帧跨断点即享过渡/动画抑制。
  */
 export function beginCompactTransition() {
-  beginResizing(COMPACT_CLIP_SETTLE_MS);
-  onCompactTransitionStart?.();
+  beginResizing(COMPACT_TRANSITION_SETTLE_MS);
 }
 
 /** 点击顶栏小窗按钮时统一入口：先同步预挂过渡护栏，再通知主进程原子切窗。 */
@@ -121,7 +117,6 @@ function stopActiveBridge() {
   sessionSeq += 1;
   const teardown = teardownActive;
   teardownActive = null;
-  onCompactTransitionStart = null;
   activeBridge = null;
   activeSnapshot = null;
   teardown?.();
@@ -134,118 +129,22 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
   activeBridge = bridge;
   let maximizedNow = false;
   let compactNow = false;
-  let lastClip = "";
-  let compactSettling = false;
-  let compactSettleTimer = 0;
-  let resizeClipRaf = 0;
-  let clipTimer = 0;
   activeSnapshot = { bridge, maximized: false, compact: false };
 
   const root = document.documentElement;
   root.dataset.desktop = bridge.platform || "win32";
   writeDocumentFlags(root, maximizedNow, compactNow);
 
-  /*
-   * 把窗口右缘越出屏幕工作区多少写进 --edge-clip-r，右缘的「面板」把手按它让位（styles.css）。
-   * 恢复态窗口可以被拖得右缘出屏，这时把手跟着出屏被裁；最大化时客户区就是工作区，
-   * 越屏量恒为 0（outerWidth 是否含 thickFrame 进边各实现不一，按 0 收），把手维持贴可见边缘。
-   * 拖窗口不触发 resize、桥没有 bounds 回调，250ms 轮询比对越屏量（读 screenX/outerWidth
-   * 不引发布局，不变时不写样式）——0.1.161 的让位逻辑否则只在窗口改大小时生效，
-   * 把手跟着出屏被裁半条（用户 2026-11-18 截图实测）。浏览器没有这座桥，变量不设、恒回落 0。
-   */
-  const syncEdgeClip = (force = false) => {
-    if (compactSettling && !force) return;
-    const availLeft =
-      (window.screen as Screen & { availLeft?: number }).availLeft ?? 0;
-    const availWidth = window.screen.availWidth;
-    const availRight = availLeft + availWidth;
-    const rawOverhang = Math.max(
-      0,
-      Math.round(window.screenX + window.outerWidth - availRight),
-    );
-    const frameExcess = window.outerWidth - window.innerWidth;
-    const emulatedNarrowViewport =
-      frameExcess > 48 && availWidth <= window.innerWidth + 48;
-    const unclippedFullSpan =
-      window.screenX <= availLeft && window.innerWidth <= availWidth;
-    const maxOverhang = Math.max(0, window.innerWidth - 48);
-    const overhang =
-      availWidth <= 0 || emulatedNarrowViewport || unclippedFullSpan
-        ? 0
-        : Math.min(rawOverhang, maxOverhang);
-    const next = `${maximizedNow ? 0 : overhang}px`;
-    if (next !== lastClip) {
-      lastClip = next;
-      root.style.setProperty("--edge-clip-r", next);
-    }
-  };
-
-  const pauseClipForCompact = () => {
-    compactSettling = true;
-    window.clearTimeout(compactSettleTimer);
-    compactSettleTimer = window.setTimeout(() => {
-      compactSettleTimer = 0;
-      compactSettling = false;
-      syncEdgeClip(true);
-    }, COMPACT_CLIP_SETTLE_MS);
-  };
-  onCompactTransitionStart = pauseClipForCompact;
-
-  const onWindowResize = () => {
-    if (compactSettling) {
-      // 窗口实际 resize 已到达，刷新结算窗口以便落位后单次更新 --edge-clip-r。
-      pauseClipForCompact();
-      return;
-    }
-    if (resizeClipRaf) return;
-    resizeClipRaf = window.requestAnimationFrame(() => {
-      resizeClipRaf = 0;
-      syncEdgeClip();
-    });
-  };
-
-  const shouldPollClip = () =>
-    !maximizedNow &&
-    (typeof document === "undefined" || document.hidden !== true);
-
-  const syncClipTimer = () => {
-    if (shouldPollClip()) {
-      if (!clipTimer) {
-        clipTimer = window.setInterval(() => syncEdgeClip(), 250);
-      }
-    } else if (clipTimer) {
-      window.clearInterval(clipTimer);
-      clipTimer = 0;
-    }
-  };
-
-  const onVisibilityOrFocus = () => {
-    syncClipTimer();
-    if (shouldPollClip()) syncEdgeClip();
-  };
-
-  const updateState = (
-    nextMax: boolean,
-    nextCompact: boolean,
-    options?: { skipClip?: boolean },
-  ) => {
+  const updateState = (nextMax: boolean, nextCompact: boolean) => {
     const changed = nextMax !== maximizedNow || nextCompact !== compactNow;
     maximizedNow = nextMax;
     compactNow = nextCompact;
     writeDocumentFlags(root, maximizedNow, compactNow);
-    syncClipTimer();
-    if (!options?.skipClip) syncEdgeClip();
     if (changed) {
       activeSnapshot = { bridge, maximized: maximizedNow, compact: compactNow };
       notifySubscribers();
     }
   };
-
-  syncEdgeClip(true);
-  window.addEventListener("resize", onWindowResize, { passive: true });
-  window.addEventListener("focus", onVisibilityOrFocus);
-  document.addEventListener("visibilitychange", onVisibilityOrFocus);
-  syncClipTimer();
 
   void bridge
     .isMaximized()
@@ -281,7 +180,7 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
       if (isCompactToggle) {
         beginCompactTransition();
       }
-      updateState(nextMax, nextCompact, { skipClip: isCompactToggle });
+      updateState(nextMax, nextCompact);
     });
   } else {
     offMax = bridge.onMaximizedChange((value) => {
@@ -294,9 +193,7 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
           if (seq !== sessionSeq) return;
           const nextCompact = Boolean(value);
           if (nextCompact !== compactNow) beginCompactTransition();
-          updateState(maximizedNow, nextCompact, {
-            skipClip: nextCompact !== compactNow,
-          });
+          updateState(maximizedNow, nextCompact);
         }) ?? offCompact;
     }
   }
@@ -305,16 +202,6 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
     offState();
     offMax();
     offCompact();
-    window.removeEventListener("resize", onWindowResize);
-    window.removeEventListener("focus", onVisibilityOrFocus);
-    document.removeEventListener("visibilitychange", onVisibilityOrFocus);
-    if (clipTimer) {
-      window.clearInterval(clipTimer);
-      clipTimer = 0;
-    }
-    window.clearTimeout(compactSettleTimer);
-    if (resizeClipRaf) window.cancelAnimationFrame(resizeClipRaf);
-    root.style.removeProperty("--edge-clip-r");
   };
 }
 
@@ -333,7 +220,7 @@ function getSnapshotFor(
 /**
  * 在 PC 客户端里返回 { bridge, maximized, compact }，并把 `data-desktop` / `data-maximized` / `data-compact`
  * 写到 <html> 上，让样式表按窗口状态调整（小窗时标题按钮变窄等）；在浏览器里返回 null，什么都不改。
- * 多个组件同时调用时共享唯一一份 IPC 订阅、resize 监听与 250ms 边缘裁切轮询。
+ * 多个组件同时调用时共享唯一一份 IPC 订阅。
  */
 export function useDesktopWindow(): DesktopWindowSnapshot | null {
   const bridge = desktopWindow();

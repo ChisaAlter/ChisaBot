@@ -1,6 +1,32 @@
 import { IconCheck, IconFolder, IconFolderPlus, IconLock, IconLockOpen, IconRefresh, IconShieldHalf, IconTerminal2, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
+import { FullAccessCard } from "@/components/devices/full-access";
+import { PageRows, PageSkeleton } from "@/components/layout/page-shell";
+import { SettingsRow } from "@/components/settings/settings-primitives";
+import { useAsyncAction } from "@/components/ui/async-action";
+import { Button, T } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
+import { useSegmentedKeys } from "@/components/ui/segmented";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard, SaveBar } from "@/components/ui/skyglass";
+import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
+import { saveEnvironmentSettingsMutationOptions } from "@/lib/agent-core/mutations";
+import {
+  deviceAgentQueryOptions,
+  invalidateAgentProviderQueries,
+  redetectDeviceAgents,
+} from "@/lib/local-agents";
+import { smoothScrollIntoView } from "@/lib/motion";
+import { pcBridge } from "@/lib/pc-bridge";
+import { cn } from "@/lib/utils";
 import type { DeviceView } from "../../../../shared/devices";
 import {
   AGENT_PROFILES,
@@ -16,24 +42,6 @@ import {
   PROFILE_INFO,
   profileLine,
 } from "../../../../shared/local-agents";
-import { FullAccessCard } from "@/components/devices/full-access";
-import { PageSkeleton } from "@/components/layout/page-shell";
-import { useAsyncAction } from "@/components/ui/async-action";
-import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
-import { Button, T } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, ErrorCard, ListRow, SaveBar, SettingRow } from "@/components/ui/skyglass";
-import { useSegmentedKeys } from "@/components/ui/segmented";
-import { Switch } from "@/components/ui/switch";
-import { saveEnvironmentSettingsMutationOptions } from "@/lib/agent-core/mutations";
-import {
-  deviceAgentQueryOptions,
-  invalidateAgentProviderQueries,
-  redetectDeviceAgents,
-} from "@/lib/local-agents";
-import { smoothScrollIntoView } from "@/lib/motion";
-import { pcBridge } from "@/lib/pc-bridge";
-import { cn } from "@/lib/utils";
 
 type Draft = Pick<DeviceAgentSettings, "profile" | "workspaceRoots" | "network" | "isolation" | "defaultAgent" | "builtinModel" | "containerImage">;
 
@@ -210,19 +218,23 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
             ? "「工作区」档位下可以读写、运行命令的文件夹；本地 agent 默认在第一个文件夹里做。"
             : `没有单独设置时沿用「允许的文件夹」${data.effectiveRoots.length ? `（${data.effectiveRoots.join("、")}）` : "（还没有）"}。`}
         </p>
-        <Card>
-          {draft.workspaceRoots.map((root) => (
-            <ListRow
-              actions={
-                <Button aria-label={`移除 ${root}`} onClick={() => update((d) => ({ ...d, workspaceRoots: d.workspaceRoots.filter((r) => r !== root) }))} size="icon" variant="ghost">
-                  <IconTrash />
-                </Button>
-              }
-              icon={<IconFolder className="size-5" />}
-              key={root}
-              title={<code className="device-path">{root}</code>}
-            />
+        <PageRows>
+          {draft.workspaceRoots.map((root, index) => (
+            <Fragment key={root}>
+              {index > 0 ? <Separator /> : null}
+              <SettingsRow
+                actions={
+                  <Button aria-label={`移除 ${root}`} onClick={() => update((d) => ({ ...d, workspaceRoots: d.workspaceRoots.filter((r) => r !== root) }))} size="icon" variant="ghost">
+                    <IconTrash />
+                  </Button>
+                }
+                icon={IconFolder}
+                kind="control"
+                title={<code className="device-path">{root}</code>}
+              />
+            </Fragment>
           ))}
+          {draft.workspaceRoots.length > 0 ? <Separator /> : null}
           <form
             className="device-root-form"
             onSubmit={(event) => {
@@ -245,43 +257,74 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
               </Button>
             ) : null}
           </form>
-        </Card>
+        </PageRows>
       </section>
 
       <section className="device-section">
         <h2 className="device-section-t">{"沙盒与网络"}</h2>
         <p className="device-section-s">{"本地 agent 任务默认怎么隔离。一次性副本里的改动要你在任务卡片上点「应用改动」才回到原文件夹。灰色的是这台电脑上没检测到的。"}</p>
-        <Card {...isolationKeys.groupProps} aria-label="隔离方式" ref={isolationKeys.groupRef} role="radiogroup">
-          {isolationOptions.map((iso) => {
+        <PageRows>
+          <div {...isolationKeys.groupProps} aria-label="隔离方式" ref={isolationKeys.groupRef} role="radiogroup">
+            {isolationOptions.map((iso, index) => {
               const ok = available(iso);
               return (
-                <ListRow
-                  actions={draft.isolation === iso ? <IconCheck className="size-4 text-[var(--accent-blue)]" /> : !ok ? <span className="la-chip is-off">{"未检测到"}</span> : null}
-                  aria-checked={draft.isolation === iso}
-                  aria-disabled={!ok}
-                  className={cn("cursor-pointer", !ok && "opacity-55")}
-                  data-testid={`isolation-${iso}`}
-                  key={iso}
-                  onClick={() => ok && update((d) => ({ ...d, isolation: iso }))}
-                  role="radio"
-                  sub={ISOLATION_INFO[iso].description}
-                  tabIndex={isolationKeys.itemTabIndex(iso)}
-                  title={ISOLATION_INFO[iso].label}
-                />
+                <Fragment key={iso}>
+                  {index > 0 ? <Separator /> : null}
+                  <Item
+                    aria-checked={draft.isolation === iso}
+                    aria-disabled={!ok}
+                    className={cn("cursor-pointer", !ok && "opacity-55")}
+                    data-testid={`isolation-${iso}`}
+                    onClick={() => ok && update((d) => ({ ...d, isolation: iso }))}
+                    render={<button disabled={!ok} type="button" />}
+                    role="radio"
+                    size="sm"
+                    tabIndex={isolationKeys.itemTabIndex(iso)}
+                  >
+                    <ItemContent>
+                      <ItemTitle>{ISOLATION_INFO[iso].label}</ItemTitle>
+                      <ItemDescription>{ISOLATION_INFO[iso].description}</ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      {draft.isolation === iso ? (
+                        <IconCheck className="size-4 text-[var(--accent-blue)]" />
+                      ) : !ok ? (
+                        <span className="la-chip is-off">{"未检测到"}</span>
+                      ) : null}
+                    </ItemActions>
+                  </Item>
+                </Fragment>
               );
             })}
+          </div>
           {sandboxes["windows-sandbox"] ? (
-            <div className="device-empty-line">{"检测到 Windows 沙盒（Windows Sandbox）：这一版不自动使用，需要的话可以用 WSL 或临时副本。"}</div>
+            <>
+              <Separator />
+              <div className="device-empty-line">{"检测到 Windows 沙盒（Windows Sandbox）：这一版不自动使用，需要的话可以用 WSL 或临时副本。"}</div>
+            </>
           ) : null}
-          <SettingRow description="关闭后内置 agent 的命令不能联网（要靠 bubblewrap / macOS 沙盒 / 容器才做得到）。命令行 agent 要联网访问它自己的模型服务，断网时不能用。" title="允许联网">
-            <Switch checked={draft.network} onCheckedChange={(network: boolean) => update((d) => ({ ...d, network }))} />
-          </SettingRow>
+          <Separator />
+          <SettingsRow
+            checked={draft.network}
+            description="关闭后内置 agent 的命令不能联网（要靠 bubblewrap / macOS 沙盒 / 容器才做得到）。命令行 agent 要联网访问它自己的模型服务，断网时不能用。"
+            kind="toggle"
+            onCheckedChange={(network: boolean) => update((d) => ({ ...d, network }))}
+            title="允许联网"
+          />
           {draft.isolation === "docker" || draft.isolation === "podman" ? (
-            <SettingRow description="内置 agent 的命令在这个镜像的一次性容器里跑（只挂载工作文件夹）。" title="容器镜像">
-              <Input className="device-name-input" maxLength={200} onChange={(event) => update((d) => ({ ...d, containerImage: event.target.value }))} value={draft.containerImage} />
-            </SettingRow>
+            <>
+              <Separator />
+              <SettingsRow
+                actions={
+                  <Input className="device-name-input" maxLength={200} onChange={(event) => update((d) => ({ ...d, containerImage: event.target.value }))} value={draft.containerImage} />
+                }
+                description="内置 agent 的命令在这个镜像的一次性容器里跑（只挂载工作文件夹）。"
+                kind="control"
+                title="容器镜像"
+              />
+            </>
           ) : null}
-        </Card>
+        </PageRows>
       </section>
 
       <section className="device-section">
@@ -291,80 +334,106 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
             ? `在聊天里可以说「用 Claude Code 在我电脑上修这个 bug」；没说用哪个时用默认的。${detected ? `上次检测：${new Date(detected.checkedAt).toLocaleString("zh-CN")}` : "还没检测过。"}`
             : "电脑离线，显示的是上次检测的结果。"}
         </p>
-        <Card>
-          {agents.map((agent) => (
-            <ListRow
-              actions={
-                draft.defaultAgent === agent.kind ? (
-                  <span className="device-badge is-accent"><T>{"默认"}</T></span>
-                ) : (
-                  <Button onClick={() => update((d) => ({ ...d, defaultAgent: agent.kind }))} size="sm" variant="ghost">
-                    {"设为默认"}
-                  </Button>
-                )
-              }
-              data-testid={`agent-${agent.kind}`}
-              icon={<IconTerminal2 className="size-5" />}
-              key={agent.kind}
-              sub={LOCAL_AGENT_INFO[agent.kind]?.hint}
-              title={
-                <span className="la-agent-row">
-                  <span className="la-agent-name">{LOCAL_AGENT_INFO[agent.kind]?.label ?? agent.kind}</span>
-                  {agent.version ? <span className="la-agent-ver">{agent.version}</span> : null}
-                </span>
-              }
-            />
+        <PageRows>
+          {agents.map((agent, index) => (
+            <Fragment key={agent.kind}>
+              {index > 0 ? <Separator /> : null}
+              <SettingsRow
+                actions={
+                  draft.defaultAgent === agent.kind ? (
+                    <span className="device-badge is-accent"><T>{"默认"}</T></span>
+                  ) : (
+                    <Button onClick={() => update((d) => ({ ...d, defaultAgent: agent.kind }))} size="sm" variant="ghost">
+                      {"设为默认"}
+                    </Button>
+                  )
+                }
+                description={LOCAL_AGENT_INFO[agent.kind]?.hint}
+                icon={IconTerminal2}
+                kind="control"
+                testId={`agent-${agent.kind}`}
+                title={
+                  <span className="la-agent-row">
+                    <span className="la-agent-name">{LOCAL_AGENT_INFO[agent.kind]?.label ?? agent.kind}</span>
+                    {agent.version ? <span className="la-agent-ver">{agent.version}</span> : null}
+                  </span>
+                }
+              />
+            </Fragment>
           ))}
           {!agents.some((a) => a.kind === draft.defaultAgent) ? (
             <div className="device-field-error">{`默认 agent「${LOCAL_AGENT_INFO[draft.defaultAgent].label}」在这台电脑上没检测到。`}</div>
           ) : null}
-          <SettingRow description="服务器：用你给机器人配置的模型（密钥不离开服务器）。本地：直接调这台电脑上的 OpenAI 兼容模型（Ollama、LM Studio），对话不出这台电脑。" title="内置 agent 的模型">
-            <div className="la-chips">
-              {(["server", "local"] as const).map((kind) => (
-                <button
-                  className={cn("la-chip", builtin.kind === kind && "is-on")}
-                  key={kind}
-                  onClick={() =>
-                    update((d) => ({ ...d, builtinModel: kind === "server" ? { kind: "server" } : ({ kind: "local", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5-coder" } as BuiltinModel) }))
-                  }
-                  type="button"
-                >
-                  {kind === "server" ? "服务器" : "本地模型"}
-                </button>
-              ))}
-            </div>
-          </SettingRow>
-          {builtin.kind === "local" ? (
-            <SettingRow description="OpenAI 兼容地址（…/v1）和模型名。" title="本地模型">
-              <div className="flex flex-col gap-2">
-                <Input onChange={(event) => update((d) => ({ ...d, builtinModel: { kind: "local", baseUrl: event.target.value, model: builtin.model } }))} value={builtin.baseUrl} />
-                <Input onChange={(event) => update((d) => ({ ...d, builtinModel: { kind: "local", baseUrl: builtin.baseUrl, model: event.target.value } }))} value={builtin.model} />
+          {agents.length > 0 ? <Separator /> : null}
+          <SettingsRow
+            actions={
+              <div className="la-chips">
+                {(["server", "local"] as const).map((kind) => (
+                  <button
+                    className={cn("la-chip", builtin.kind === kind && "is-on")}
+                    key={kind}
+                    onClick={() =>
+                      update((d) => ({ ...d, builtinModel: kind === "server" ? { kind: "server" } : ({ kind: "local", baseUrl: "http://127.0.0.1:11434/v1", model: "qwen2.5-coder" } as BuiltinModel) }))
+                    }
+                    type="button"
+                  >
+                    {kind === "server" ? "服务器" : "本地模型"}
+                  </button>
+                ))}
               </div>
-            </SettingRow>
+            }
+            description="服务器：用你给机器人配置的模型（密钥不离开服务器）。本地：直接调这台电脑上的 OpenAI 兼容模型（Ollama、LM Studio），对话不出这台电脑。"
+            kind="control"
+            title="内置 agent 的模型"
+          />
+          {builtin.kind === "local" ? (
+            <>
+              <Separator />
+              <SettingsRow
+                actions={
+                  <div className="flex flex-col gap-2">
+                    <Input onChange={(event) => update((d) => ({ ...d, builtinModel: { kind: "local", baseUrl: event.target.value, model: builtin.model } }))} value={builtin.baseUrl} />
+                    <Input onChange={(event) => update((d) => ({ ...d, builtinModel: { kind: "local", baseUrl: builtin.baseUrl, model: event.target.value } }))} value={builtin.model} />
+                  </div>
+                }
+                description="OpenAI 兼容地址（…/v1）和模型名。"
+                kind="control"
+                title="本地模型"
+              />
+            </>
           ) : null}
-          <SettingRow description="装了新的命令行 agent 或沙盒工具后，点一下重新检测。" title="检测">
-            <Button disabled={!data.online} feedback={{ pending: "检测中…", success: "已更新", error: "检测失败" }} onClick={() => void detect.run()} size="sm" state={detect.state} variant="outline">
-              <IconRefresh />
-              {"重新检测"}
-            </Button>
-          </SettingRow>
-        </Card>
+          <Separator />
+          <SettingsRow
+            actions={
+              <Button disabled={!data.online} feedback={{ pending: "检测中…", success: "已更新", error: "检测失败" }} onClick={() => void detect.run()} size="sm" state={detect.state} variant="outline">
+                <IconRefresh />
+                {"重新检测"}
+              </Button>
+            }
+            description="装了新的命令行 agent 或沙盒工具后，点一下重新检测。"
+            kind="control"
+            title="检测"
+          />
+        </PageRows>
       </section>
 
       {data.tasks.length ? (
         <section className="device-section">
           <h2 className="device-section-t">{"最近的任务"}</h2>
-          <Card>
-            {data.tasks.slice(0, 8).map((task) => (
-              <ListRow
-                actions={<span className="device-badge"><T>{LOCAL_TASK_STATUS_ZH[task.status]}</T></span>}
-                icon={<IconTerminal2 className="size-5" />}
-                key={task.id}
-                sub={`${LOCAL_AGENT_INFO[task.agent]?.label ?? task.agent} · ${profileLine(task)} · ${new Date(task.createdAt).toLocaleString("zh-CN")}${task.diff?.files.length ? ` · ${task.diff.files.length} 个文件` : ""}`}
-                title={task.title}
-              />
+          <PageRows>
+            {data.tasks.slice(0, 8).map((task, index) => (
+              <Fragment key={task.id}>
+                {index > 0 ? <Separator /> : null}
+                <SettingsRow
+                  actions={<span className="device-badge"><T>{LOCAL_TASK_STATUS_ZH[task.status]}</T></span>}
+                  description={`${LOCAL_AGENT_INFO[task.agent]?.label ?? task.agent} · ${profileLine(task)} · ${new Date(task.createdAt).toLocaleString("zh-CN")}${task.diff?.files.length ? ` · ${task.diff.files.length} 个文件` : ""}`}
+                  icon={IconTerminal2}
+                  kind="control"
+                  title={task.title}
+                />
+              </Fragment>
             ))}
-          </Card>
+          </PageRows>
         </section>
       ) : null}
 

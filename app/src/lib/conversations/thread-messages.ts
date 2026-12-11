@@ -2,6 +2,7 @@ import type { Message } from "@ag-ui/core";
 import { MessageSchema } from "@ag-ui/core/schemas";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { tryClient } from "@/lib/client";
+import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
 import { applyStoredAnswer, type StoredSync } from "./thread-sync";
 
 /**
@@ -434,11 +435,16 @@ export function consumePrefetchedThreadMessages(
   return entry.promise;
 }
 
-/** 测试用：清理所有未消费的预取句柄与定时器。 */
+/** 清理所有未消费的预取句柄与定时器（测试与切换运行环境共用）。 */
 export function resetPrefetchedThreadMessages(): void {
   for (const entry of prefetchedReads.values()) clearTimeout(entry.timer);
   prefetchedReads.clear();
 }
+
+registerEnvironmentResetHook(() => {
+  resetStoredSyncs();
+  resetPrefetchedThreadMessages();
+});
 
 export type StoredThreadPage = StoredThread & {
   /** Server says there is still history before the page it returned. */

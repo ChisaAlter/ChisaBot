@@ -1,8 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { Fragment } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
-import { PageSection } from "@/components/layout/page-shell";
-import { Card } from "@/components/ui/skyglass";
-import { Switch } from "@/components/ui/switch";
+import { PageRows, PageSection } from "@/components/layout/page-shell";
+import { SettingsRow } from "@/components/settings/settings-primitives";
+import { Separator } from "@/components/ui/separator";
 import { handoffRoster } from "@/lib/agents/handoff-roster";
 import { setHandoffGrantMutationOptions } from "@/lib/agents/mutations";
 import {
@@ -48,7 +49,7 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
       }
       title={`可询问的机器人${total > 0 ? ` · ${granted}/${total}` : ""}`}
     >
-      <Card className="bp-card">
+      <PageRows>
         {!enabled ? (
           <p className="px-5 py-4 text-muted-foreground text-sm">
             {"此部署已关闭机器人互相询问；这些授权保留但不生效。"}
@@ -60,7 +61,7 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
           </p>
         ) : null}
         {setGrant.error ? (
-          <p className="px-5 py-4 text-destructive text-sm" role="alert">
+          <p className="break-words px-5 py-4 text-destructive text-sm [overflow-wrap:anywhere]" role="alert">
             {setGrant.error.message}
           </p>
         ) : null}
@@ -69,38 +70,33 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
             {"没有别的机器人可以问。"}
           </p>
         ) : (
-          candidates.map((candidate) => (
-            <div
-              className="bp-srow sg-srow is-inline justify-between gap-3"
-              key={candidate.id}
-            >
-              <span className="sg-srow-c flex min-w-0 flex-1 items-center gap-2.5">
-                <AbstractAvatar
-                  agentId={candidate.id}
-                  name={candidate.name}
-                  seed={candidate.avatarSeed}
-                  size={28}
-                />
-                <span className="min-w-0">
-                  <span className="block truncate font-medium text-sm">
-                    {candidate.name}
-                  </span>
-                  <span className="block truncate text-muted-foreground text-xs">
-                    {candidate.hidden
-                      ? `${candidate.title} · 已从你的名册隐藏`
-                      : candidate.title}
-                  </span>
-                </span>
-              </span>
-              <Switch
-                aria-label={`让这个机器人询问 ${candidate.name}`}
+          candidates.map((candidate, index) => (
+            <Fragment key={candidate.id}>
+              {index > 0 ? <Separator /> : null}
+              <SettingsRow
                 checked={reachable.includes(candidate.id)}
+                description={
+                  candidate.hidden
+                    ? `${candidate.title} · 已从你的名册隐藏`
+                    : candidate.title
+                }
                 disabled={!canGrant || setGrant.isPending}
+                kind="toggle"
+                media={
+                  <AbstractAvatar
+                    agentId={candidate.id}
+                    name={candidate.name}
+                    seed={candidate.avatarSeed}
+                    size={28}
+                  />
+                }
                 onCheckedChange={(next: boolean) =>
                   setGrant.mutate({ agentId, ref: candidate.id, granted: next })
                 }
+                switchLabel={`让这个机器人询问 ${candidate.name}`}
+                title={candidate.name}
               />
-            </div>
+            </Fragment>
           ))
         )}
         {!canGrant && candidates.length > 0 ? (
@@ -108,7 +104,7 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
             {"管理员决定哪些机器人可以被询问。"}
           </p>
         ) : null}
-      </Card>
+      </PageRows>
     </PageSection>
   );
 }

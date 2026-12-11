@@ -22,6 +22,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type * as React from "react";
 import {
   memo,
+  startTransition,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -43,7 +44,7 @@ import {
 } from "@/components/layout/account-menu";
 import { rosterIdForScope } from "@/components/layout/glass-topbar";
 import { RailSidebar, RailSidebarEdge } from "@/components/layout/rail-sidebar";
-import { RosterToggle } from "@/components/layout/roster-toggle";
+import { SidebarRuntimeModeBar } from "@/components/layout/runtime-mode-indicator";
 import { SidebarSearchField } from "@/components/layout/sidebar-search-field";
 import { Button } from "@/components/ui/button";
 import {
@@ -82,8 +83,8 @@ import {
   botAttentionQueryOptions,
 } from "@/lib/bot-lifecycle/queries";
 import {
-  botConversationTargetsFor,
   type BotConversationTarget,
+  botConversationTargetsFor,
   hasUnseenActivity,
   latestChannelFor,
 } from "@/lib/channels/latest";
@@ -100,7 +101,6 @@ import {
 } from "@/lib/channels/search";
 import { useChannelEvents } from "@/lib/channels/use-channel-events";
 import {
-  afterNextPaint,
   isPlainClick,
   markPendingBot,
   usePendingBot,
@@ -124,7 +124,6 @@ import {
   searchHitWhen,
 } from "@/lib/sidebar-search-nav";
 import { cn } from "@/lib/utils";
-import "../layout/mini-rail.css";
 import { queryClient } from "@/query-client";
 import {
   attentionSummary,
@@ -610,9 +609,9 @@ const BotRow = memo(function BotRow({
     event.preventDefault();
     markPendingBot(bot.id);
     const channelId = conversation.channelId;
-    afterNextPaint(
-      () => void navigate({ to: "/channel/$channelId", params: { channelId } }),
-    );
+    startTransition(() => {
+      void navigate({ to: "/channel/$channelId", params: { channelId } });
+    });
   };
   const content = (
     <>
@@ -817,7 +816,7 @@ function BotMenuContent({
   const anchor = useMemo(
     () =>
       snapAnchor(openTriggerByLabel(`${bot.name} 机器人菜单`), {
-        x: ".glass-side-card, .glass-mini-peek",
+        x: ".glass-side-card",
         y: ".glass-bot-row",
       }),
     [bot.name],
@@ -1244,8 +1243,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     );
   }
 
-  const isMobileDrawer = Boolean(sidebar?.isMobile);
-
   return (
     <RailSidebar collapsible="icon" variant="floating" {...props}>
       <SidebarContent
@@ -1255,15 +1252,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <section
           aria-label={searching ? "搜索结果" : "机器人"}
           className="glass-card glass-side-card a-sidebar-card min-h-0 flex-1"
-          data-surface={isMobileDrawer ? "panel" : "bare"}
+          data-surface="bare"
           ref={cardRef}
         >
           <div className="side-search-wrap side-search-row">
             <SidebarSearchField />
-            <RosterToggle
-              className="side-collapse-btn ico-btn"
-              scope="app"
-            />
           </div>
           {!searching ? (
             <div className="side-sec-label">
@@ -1714,6 +1707,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               </div>
             </div>
           )}
+          <SidebarRuntimeModeBar />
           <AccountDock anchorRef={cardRef} />
         </section>
       </SidebarContent>
@@ -1925,13 +1919,12 @@ function BotMiniRail({
                 event.preventDefault();
                 markPendingBot(bot.id);
                 const channelId = conversation.channelId;
-                afterNextPaint(
-                  () =>
-                    void navigate({
-                      to: "/channel/$channelId",
-                      params: { channelId },
-                    }),
-                );
+                startTransition(() => {
+                  void navigate({
+                    to: "/channel/$channelId",
+                    params: { channelId },
+                  });
+                });
               };
               const setItemRef = (el: HTMLAnchorElement | null) => {
                 if (el) itemRefs.current.set(bot.id, el);

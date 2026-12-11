@@ -160,28 +160,28 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
       data-testid="workspace-setup-banner"
     >
       <div
-        className="flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/80 px-3.5 py-2 shadow-xs backdrop-blur-md"
-        data-surface="elevated"
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-border/70 bg-card/80 px-3.5 py-2 shadow-xs"
+        data-surface="control"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-[1_1_13rem] items-start gap-2">
           {isModelPrompt ? (
             <IconBrain
               aria-hidden
-              className="size-[18px] shrink-0 text-primary"
+              className="mt-0.5 size-[18px] shrink-0 text-primary"
             />
           ) : (
             <IconInfoCircle
               aria-hidden
-              className="size-[18px] shrink-0 text-primary"
+              className="mt-0.5 size-[18px] shrink-0 text-primary"
             />
           )}
-          <p className="truncate text-[13px] text-muted-foreground leading-5">
+          <p className="min-w-0 break-words text-[13px] text-muted-foreground leading-5">
             {isModelPrompt
               ? "尚未配置模型服务商，配置后即可开始对话"
               : "欢迎来到 ChisaBot，随时设置你的显示名称与头像"}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {isModelPrompt ? (
             <Button
               className="h-7 px-2.5 text-xs"

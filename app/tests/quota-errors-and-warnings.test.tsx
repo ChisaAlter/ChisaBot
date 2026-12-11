@@ -459,6 +459,63 @@ describe("Stopped error card UI", () => {
     expect(memberResult.view.getByTestId("transcript-switch-model")).toBeTruthy();
     expect(memberResult.view.queryByTestId("transcript-settings-link")).toBeNull();
   });
+
+  test("stacks action buttons inside .chat-error-body below prose and collapsible detail", async () => {
+    let retried = 0;
+    let withdrawn = 0;
+    const rawReason = "HTTP 400 invalid_request: unsupported attachment format";
+    const { view } = await renderWithRouter(
+      h(mods.Stopped, {
+        embedded: true,
+        onRetry: () => {
+          retried += 1;
+        },
+        onWithdraw: () => {
+          withdrawn += 1;
+        },
+        reason: rawReason,
+      }),
+    );
+
+    const card = view.getByTestId("transcript-stopped");
+    const body = card.querySelector<HTMLElement>(".chat-error-body");
+    const title = card.querySelector<HTMLElement>(".chat-error-title");
+    const hint = card.querySelector<HTMLElement>(".chat-error-hint");
+    const meta = card.querySelector<HTMLElement>(".chat-error-meta-actions");
+    const actions = card.querySelector<HTMLElement>(".chat-error-actions");
+
+    expect(body).not.toBeNull();
+    expect(title?.textContent).toBe("请求被主模型拒绝");
+    expect(hint?.textContent).toContain("可能是附件或格式不被支持");
+    expect(body?.contains(title)).toBe(true);
+    expect(body?.contains(hint)).toBe(true);
+    expect(body?.contains(meta)).toBe(true);
+    expect(body?.contains(actions)).toBe(true);
+    expect(actions?.parentElement).toBe(body);
+
+    const toggle = view.getByRole("button", { name: "查看详情" });
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      const detail = card.querySelector<HTMLElement>(".chat-error-detail");
+      expect(detail).not.toBeNull();
+      expect(detail?.textContent).toContain(rawReason);
+      expect(body?.contains(detail)).toBe(true);
+      expect(
+        Boolean(
+          detail &&
+            actions &&
+            (detail.compareDocumentPosition(actions) &
+              Node.DOCUMENT_POSITION_FOLLOWING),
+        ),
+      ).toBe(true);
+    });
+
+    expect(view.getByTestId("transcript-switch-model")).toBeTruthy();
+    fireEvent.click(view.getByTestId("transcript-withdraw"));
+    fireEvent.click(view.getByRole("button", { name: "重试" }));
+    expect(withdrawn).toBe(1);
+    expect(retried).toBe(1);
+  });
 });
 
 describe("QuotaWarningStrip and ConversationView cache invalidation", () => {

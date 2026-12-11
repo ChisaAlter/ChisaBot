@@ -69,17 +69,19 @@ export function PromptTemplatePopover({
   return (
     <div
       aria-label={`填写模板变量 /${template.slug}`}
-      className="portal-menu mb-2.5 flex w-full max-w-[460px] flex-col gap-3.5 rounded-xl border border-[var(--line-strong)] p-4 text-[var(--ink-1)] shadow-[var(--elevated-shadow)] backdrop-blur-2xl"
+      className="portal-menu mb-2.5 flex w-full max-w-[460px] flex-col gap-3.5 rounded-xl border border-[var(--line-strong)] p-4 text-[var(--ink-1)] shadow-[var(--elevated-shadow)]"
       data-surface="elevated"
       data-testid="prompt-template-popover"
       onKeyDown={handleKeyDown}
       role="dialog"
     >
-      <div className="flex flex-col gap-0.5">
-        <h2 className="text-sm font-semibold text-[var(--ink-1)]">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h2 className="break-words [overflow-wrap:anywhere] text-sm font-semibold text-[var(--ink-1)]">
           {`填写模板变量 · /${template.slug}`}
         </h2>
-        <p className="text-xs text-[var(--ink-2)]">{template.title}</p>
+        <p className="break-words [overflow-wrap:anywhere] text-xs text-[var(--ink-2)]">
+          {template.title}
+        </p>
       </div>
 
       <div className="flex flex-col gap-2.5">
@@ -116,14 +118,14 @@ export function PromptTemplatePopover({
 
       <div className="rounded-lg border border-[var(--line)] bg-[var(--control-bg)] px-3 py-2">
         <p
-          className="line-clamp-2 whitespace-pre-wrap text-xs leading-relaxed text-[var(--ink-2)]"
+          className="line-clamp-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[var(--ink-2)]"
           data-testid="prompt-template-preview"
         >
           {previewText}
         </p>
       </div>
 
-      <div className="flex items-center justify-end gap-2 pt-0.5">
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
         <Button
           data-testid="prompt-template-cancel"
           onClick={onCancel}

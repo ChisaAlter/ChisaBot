@@ -121,7 +121,7 @@ export function ModelDiscoveryField({
 
       {discoveryStatus.kind === "error" ? (
         <p
-          className="text-destructive text-xs"
+          className="break-words text-destructive text-xs [overflow-wrap:anywhere]"
           data-testid={`${testIdPrefix}-error`}
           role="alert"
         >

@@ -1,5 +1,5 @@
-import { useNavigate, useRouter } from "@tanstack/react-router";
-import { type ReactNode, useRef } from "react";
+import { useRouter } from "@tanstack/react-router";
+import { memo, type ReactNode, useRef } from "react";
 import {
   GlassTopBar,
   type ShellScope,
@@ -11,8 +11,8 @@ import {
   MAIN_CONTENT_ID,
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
-import { TopBarOwnsSidebarToggle } from "@/components/layout/sidebar-toggle";
 import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
+import { requestSettingsSearchFocus } from "@/components/settings/settings-search";
 import { ShellBoundary } from "@/components/startup-status";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
@@ -34,7 +34,7 @@ const InstallHint = lazyPart(() =>
  * 中央舞台嵌入其中并带 14px 上内圆角与 1px 极细外轮廓（右栏收起或窄屏时右上角平滑平贴窗边）；
  * 顶部居中灵动伙伴岛直接挂载于 .a-monolith 顶层，永不被裁切且通过 ResizeObserver 严格共轴于中央舞台 50% 中点。
  */
-export function GlassShell({
+export const GlassShell = memo(function GlassShell({
   scope,
   sidebar,
   right,
@@ -44,33 +44,31 @@ export function GlassShell({
   scope: ShellScope;
   sidebar: ReactNode;
   right?: ReactNode;
-  /** 右栏留着但不显示（设置 / 管理里），回到聊天时不重新挂载（DESIGN.md §98）。 */
+  /** 右栏留着但不显示（设置 / 管理 / 任务中心等），回到聊天时不重新挂载（DESIGN.md §98）。 */
   rightHidden?: boolean;
   children: ReactNode;
 }) {
   // 鼠标设备上根元素 overflow:hidden（styles.css §41 ②）；以前是 `html:has(> body .glass-shell)`。
   usePresenceFlag("has-shell", "html");
   return (
-    <TopBarOwnsSidebarToggle value={true}>
-      <SidebarShell
-        className="glass-shell a-outer h-svh overflow-hidden"
-        iconWidth="58px"
-        width="248px"
+    <SidebarShell
+      className="glass-shell a-outer h-svh overflow-hidden"
+      iconWidth="58px"
+      width="248px"
+    >
+      <MonolithFrame
+        right={right}
+        rightHidden={rightHidden}
+        scope={scope}
+        sidebar={sidebar}
       >
-        <MonolithFrame
-          right={right}
-          rightHidden={rightHidden}
-          scope={scope}
-          sidebar={sidebar}
-        >
-          {children}
-        </MonolithFrame>
-      </SidebarShell>
-    </TopBarOwnsSidebarToggle>
+        {children}
+      </MonolithFrame>
+    </SidebarShell>
   );
-}
+});
 
-function MonolithFrame({
+const MonolithFrame = memo(function MonolithFrame({
   scope,
   sidebar,
   right,
@@ -103,13 +101,12 @@ function MonolithFrame({
       data-rail-closed={railClosed ? "true" : undefined}
       data-scope={scope}
       data-side-collapsed={sideCollapsed ? "true" : undefined}
-      data-surface="panel"
       data-testid="workspace-monolith"
     >
       <SkipToMainLink />
       <GlassTopBar scope={scope} />
-      {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后，确保桌面端 no-drag 区域覆盖在顶栏 drag 区域之上，永不被拖拽区吞点击；宽屏共轴于 .a-stage 水平 50% 中点，竖屏在安全距内优先居中于窗口 50%。 */}
-      {scope === "app" ? <WorkingCrewStrip /> : null}
+      {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后：对话区为 full，设置/管理区为 alert-only（空闲隐藏、有活跃任务/审批/报错时浮现）。 */}
+      <WorkingCrewStrip mode={scope === "app" ? "full" : "alert-only"} />
       <SearchHotkey scope={scope} />
       <DrawerCloser />
       <CloseDrawerOnScope scope={scope} />
@@ -152,7 +149,7 @@ function MonolithFrame({
       </div>
     </div>
   );
-}
+});
 
 /** 手机上新建机器人后抽屉自己收起，直接看到它的空聊天（成熟度扫查 F6；新建框挂在 _authed，够不着抽屉）。 */
 const CLOSE_DRAWER_EVENT = "chisabot-close-drawer";
@@ -193,25 +190,23 @@ function CloseDrawerOnScope({ scope }: { scope: ShellScope }) {
 }
 
 /**
- * Ctrl K / ⌘K：搜索会话在聊天左栏顶部。左栏收起就先展开，在设置 / 管理里就先回到聊天，
- * 然后把焦点交给搜索框（它挂载或收到请求时自己聚焦）。
+ * Ctrl K / ⌘K：按当前区域统一分发到当前左栏顶部搜索框（聊天 → 搜索会话，设置/管理 → 搜索设置）；
+ * 若左栏收起或窄屏抽屉未开，先展开再聚焦，消除设置页 capture 劫持冲突。
  */
 function SearchHotkey({ scope }: { scope: ShellScope }) {
   const sidebar = useOptionalSidebar();
-  const navigate = useNavigate();
   useWindowEvent("keydown", (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
       return;
     if (event.key.toLowerCase() !== "k") return;
     event.preventDefault();
-    if (scope !== "app") {
-      requestSidebarSearchFocus();
-      void navigate({ to: "/" });
-      return;
-    }
     if (sidebar?.isMobile) sidebar.setOpenMobile(true);
     else if (sidebar && !sidebar.open) sidebar.setOpen(true);
-    requestSidebarSearchFocus();
+    if (scope === "app") {
+      requestSidebarSearchFocus();
+    } else {
+      requestSettingsSearchFocus();
+    }
   });
   return null;
 }

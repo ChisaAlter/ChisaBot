@@ -28,7 +28,13 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { useInterval } from "@/hooks";
+import { PageRows } from "@/components/layout/page-shell";
+import {
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+  type StatusTone,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -50,22 +56,15 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import { useSegmentedKeys } from "@/components/ui/segmented";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { Separator } from "@/components/ui/separator";
 import {
   EmptyState,
-  ListRow,
   SaveBar,
 } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
-import { PageRows } from "@/components/layout/page-shell";
-import {
-  SettingsDialog,
-  SettingsRow,
-  StatusPill,
-  type StatusTone,
-} from "@/components/settings/settings-primitives";
+import { useInterval } from "@/hooks";
 import {
   ACTION_LABEL,
   bytesText,
@@ -282,7 +281,7 @@ export function DeviceRow({
         params={{ deviceId: device.id }}
         to="/settings/devices/$deviceId"
       >
-        <ListRow
+        <SettingsRow
           actions={
             <span className="device-row-actions">
               {isThisPc ? <ThisPcBadge /> : null}
@@ -299,8 +298,7 @@ export function DeviceRow({
               )}
             </span>
           }
-          icon={<DeviceIcon device={device} />}
-          sub={
+          description={
             <>
               <span className="device-row-facts">{facts}</span>
               <span className="device-row-meta">
@@ -346,6 +344,12 @@ export function DeviceRow({
                 ) : null}
               </span>
             </>
+          }
+          kind="control"
+          media={
+            <ItemMedia variant="icon">
+              <DeviceIcon device={device} />
+            </ItemMedia>
           }
           title={device.name}
         />
@@ -1052,37 +1056,26 @@ function PolicySegmented({
   label: string;
   disabled?: boolean;
 }) {
-  // 分段选择的键盘约定（2026-10-20）：roving tabindex + 方向键换档。
-  const keys = useSegmentedKeys<CapabilityPolicy>({
-    value,
-    values: POLICIES.map((policy) => policy.value),
-    onChange,
-    disabled,
-  });
   return (
-    <div
-      aria-label={label}
-      className="sg-segmented device-seg"
-      {...keys.groupProps}
-      ref={keys.groupRef}
+    <GlassTabs<CapabilityPolicy>
+      ariaLabel={label}
+      className="device-seg"
+      disabled={disabled}
+      items={POLICIES.map((policy) => ({
+        value: policy.value,
+        label: policy.label,
+        tone:
+          policy.value === "ask"
+            ? "warn"
+            : policy.value === "allow"
+              ? "ok"
+              : "default",
+      }))}
+      onValueChange={onChange}
       role="radiogroup"
-    >
-      {POLICIES.map((policy) => (
-        // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-        <button
-          aria-checked={value === policy.value}
-          className={cn("sg-segmented-item", `is-${policy.value}`)}
-          disabled={disabled}
-          key={policy.value}
-          onClick={() => onChange(policy.value)}
-          role="radio"
-          tabIndex={keys.itemTabIndex(policy.value)}
-          type="button"
-        >
-          {policy.label}
-        </button>
-      ))}
-    </div>
+      size="sm"
+      value={value}
+    />
   );
 }
 
@@ -1224,7 +1217,7 @@ export function DevicePermissions({
             draft.allowedRoots.map((root, index) => (
               <div key={root}>
                 {index > 0 ? <Separator /> : null}
-                <ListRow
+                <SettingsRow
                   actions={
                     <Button
                       aria-label={`移除 ${root}`}
@@ -1243,7 +1236,8 @@ export function DevicePermissions({
                       <IconTrash />
                     </Button>
                   }
-                  icon={<IconFolder className="size-5" />}
+                  icon={IconFolder}
+                  kind="control"
                   title={<code className="device-path">{root}</code>}
                 />
               </div>
@@ -1840,7 +1834,7 @@ export function ThisPcPanel({
             description={
               shortcutError ? (
                 <span
-                  className="text-[var(--danger)]"
+                  className="break-words text-[var(--danger)] [overflow-wrap:anywhere]"
                   data-testid="quick-ask-shortcut-conflict"
                   role="alert"
                 >

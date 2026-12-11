@@ -11,13 +11,35 @@ import { cn } from "@/lib/utils";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
+let settingsSearchFocusPending = false;
+const settingsSearchFocusListeners = new Set<() => void>();
+
+/** 由 GlassShell 的 Ctrl/⌘+K 统一入口请求聚焦设置搜索框。 */
+export function requestSettingsSearchFocus() {
+  settingsSearchFocusPending = true;
+  for (const listener of settingsSearchFocusListeners) listener();
+}
+
+function takeSettingsSearchFocus(): boolean {
+  const pending = settingsSearchFocusPending;
+  settingsSearchFocusPending = false;
+  return pending;
+}
+
+function onSettingsSearchFocusRequest(listener: () => void) {
+  settingsSearchFocusListeners.add(listener);
+  return () => {
+    settingsSearchFocusListeners.delete(listener);
+  };
+}
+
 function typingIn(target: EventTarget | null) {
   const el = target as HTMLElement | null;
   if (!el) return false;
   return el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
 }
 
-/** 设置搜索的状态（DESIGN.md §97）：输入、命中、键盘选中的那一条、跳转。Ctrl/⌘ K 或 / 聚焦。 */
+/** 设置搜索的状态（DESIGN.md §97）：输入、命中、键盘选中的那一条、跳转。Ctrl/⌘ K 由 GlassShell 统一分发，本钩子保留 `/` 单键聚焦。 */
 export function useSettingsSearch(viewer: SettingsViewer) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -30,29 +52,39 @@ export function useSettingsSearch(viewer: SettingsViewer) {
     setActive(0);
   };
 
-  useWindowEvent(
-    "keydown",
-    (event) => {
-      const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      const modK = mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
-      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !typingIn(event.target);
-      if (!modK && !slash) return;
-      // 在设置里 Ctrl K 是「搜索设置」，不是顶栏的「搜索会话」。
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (sidebar?.isMobile) sidebar.setOpenMobile(true);
-      else if (sidebar && sidebar.state === "collapsed") sidebar.setOpen(true);
-      const focus = (tries = 0) => {
-        const input = inputRef.current;
-        if (input) {
-          input.focus();
-          input.select();
-        } else if (tries < 10) requestAnimationFrame(() => focus(tries + 1));
-      };
-      focus();
-    },
-    true,
-  );
+  const focusInput = (tries = 0) => {
+    const input = inputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    } else if (tries < 10) {
+      requestAnimationFrame(() => focusInput(tries + 1));
+    }
+  };
+
+  useExternalConnection(true, () => {
+    const handleFocus = () => {
+      if (!takeSettingsSearchFocus()) return;
+      focusInput();
+    };
+    handleFocus();
+    return onSettingsSearchFocusRequest(handleFocus);
+  });
+
+  // 显式保留 `/` 单键聚焦（气泡阶段即可，Ctrl/⌘+K 已收口至 GlassShell 单一分发）。
+  useWindowEvent("keydown", (event) => {
+    const slash =
+      event.key === "/" &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !typingIn(event.target);
+    if (!slash) return;
+    event.preventDefault();
+    if (sidebar?.isMobile) sidebar.setOpenMobile(true);
+    else if (sidebar && sidebar.state === "collapsed") sidebar.setOpen(true);
+    focusInput();
+  });
 
   function go(hit: SettingsHit) {
     const hash = hitHash(hit);

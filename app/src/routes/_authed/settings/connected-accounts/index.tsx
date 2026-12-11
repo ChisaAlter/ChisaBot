@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconBrandGoogleDrive,
   IconBrandNotion,
@@ -19,17 +18,13 @@ import * as React from "react";
 import {
   PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { RowMark } from "@/components/layout/row-mark";
+import { PluginLogo } from "@/components/plugins/plugin-logo";
 import { GithubConnectionSection } from "@/components/settings/github-connection";
 import { PersonalSourcesSection } from "@/components/settings/personal-sources";
 import { SavedLoginsSection } from "@/components/settings/saved-logins";
 import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { VaultSection } from "@/components/settings/vault-section";
-import { PluginLogo } from "@/components/plugins/plugin-logo";
-import { currentUserQueryOptions } from "@/lib/auth/queries";
-import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import { Button } from "@/components/ui/button";
-import { ContentEnter } from "@/components/ui/motion-primitives";
-import { ErrorCard } from "@/components/ui/skyglass";
 import {
   InputGroup,
   InputGroupAddon,
@@ -42,6 +37,11 @@ import {
   ItemDescription,
   ItemTitle,
 } from "@/components/ui/item";
+import { ContentEnter } from "@/components/ui/motion-primitives";
+import { ErrorCard } from "@/components/ui/skyglass";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { pageHead } from "@/lib/page-title";
+import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import {
   connectionsQueryOptions,
   type PluginServer,
@@ -397,8 +397,8 @@ function RouteComponent() {
               ) : null}
 
               <section className="mt-8" aria-label="插件与官方连接器">
-                <div className="mb-3 flex items-center justify-between gap-3 px-2">
-                  <div className="min-w-0">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-2">
+                  <div className="min-w-0 flex-[1_1_14rem]">
                     <h2 className="text-sm font-medium">
                       {"外部服务与 MCP 连接器"}
                     </h2>

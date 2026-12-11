@@ -106,7 +106,6 @@ import {
   useTimeout,
   useWindowEvent,
 } from "@/hooks";
-import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { approvalInboxOptions } from "@/lib/approvals";
 import { speechStatusQueryOptions } from "@/lib/audio/speech";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
@@ -125,10 +124,6 @@ import {
   UNANSWERED_TURN_REASON,
 } from "@/lib/chat/friendly-error";
 import { supersededPageCalls } from "@/lib/chat/page-cards";
-import {
-  type MessageBranchInfo,
-  sameMessageBranch,
-} from "../../../../shared/message-branch";
 import {
   dispatchComposerQuote,
   tryOpenActiveModelPicker,
@@ -156,17 +151,17 @@ import {
 } from "@/lib/chat/tail-first-paint";
 import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
+import type { TranscriptDataLayer } from "@/lib/chat/transcript-data-layer";
+import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
+import { useTailFirstMount } from "@/lib/chat/use-tail-first-mount";
+import { splitVirtualTail } from "@/lib/chat/virtual-transcript";
+import { useVirtualTranscript } from "@/lib/chat/virtual-transcript-flag";
 import {
   nextWaitingCopyIndex,
   pickWaitingCopyIndex,
   WAITING_COPY_POOL,
   WAITING_COPY_ROTATE_MS,
 } from "@/lib/chat/waiting-copy";
-import type { TranscriptDataLayer } from "@/lib/chat/transcript-data-layer";
-import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
-import { useTailFirstMount } from "@/lib/chat/use-tail-first-mount";
-import { splitVirtualTail } from "@/lib/chat/virtual-transcript";
-import { useVirtualTranscript } from "@/lib/chat/virtual-transcript-flag";
 import {
   isBlankNote,
   isWorkCall,
@@ -190,8 +185,8 @@ import {
   getCardCheck,
   isLineOnlyRender,
   pickToolRenderer,
-  registeredCardChecks,
   ReportBrokenChatImageContext,
+  registeredCardChecks,
   SuppressedChatFileUrlsContext,
   ToolTurnEndedContext,
   unfinishedToolText,
@@ -199,6 +194,7 @@ import {
   useToolRenderers,
 } from "@/lib/conversations/tool-renderers";
 import { WORKER_RESULT_MARKER } from "@/lib/conversations/workers";
+import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
 import { forgetMemoryNote } from "@/lib/memory-notes";
@@ -232,6 +228,10 @@ import type {
   TriageOverrideAction,
 } from "../../../../shared/interaction-protocol";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../../shared/local-agents";
+import {
+  type MessageBranchInfo,
+  sameMessageBranch,
+} from "../../../../shared/message-branch";
 import { SCHEDULE_MARKER } from "../../../../shared/schedules";
 import { isStoppedEmptyReplyId } from "../../../../shared/stopped-reply";
 import {
@@ -463,11 +463,11 @@ function DirectDeliveryHint({ delivery }: { delivery: DirectDeliveryState }) {
       role="status"
     >
       <span aria-hidden="true" className={dotClass} />
-      <span>{label}</span>
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{label}</span>
       {delivery.onRetry ? (
         <button
           aria-label={delivery.retryAriaLabel}
-          className="triage-switch-pill"
+          className="triage-switch-pill shrink-0 whitespace-nowrap"
           onClick={delivery.onRetry}
           type="button"
         >
@@ -478,7 +478,7 @@ function DirectDeliveryHint({ delivery }: { delivery: DirectDeliveryState }) {
       {delivery.onWithdraw ? (
         <button
           aria-label={delivery.withdrawAriaLabel}
-          className="triage-switch-pill"
+          className="triage-switch-pill shrink-0 whitespace-nowrap"
           onClick={delivery.onWithdraw}
           type="button"
         >
@@ -542,10 +542,10 @@ function UserTriageHint({
       role="status"
     >
       <span aria-hidden="true" className={dotClass} />
-      <span>{label}</span>
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{label}</span>
       {override && overrideLabel && onOverride ? (
         <button
-          className="triage-switch-pill"
+          className="triage-switch-pill shrink-0 whitespace-nowrap"
           data-testid="triage-switch-pill"
           disabled={switchAction.state === "pending"}
           onClick={() => void switchAction.run(override)}
@@ -985,7 +985,7 @@ function AssistantNoAnswerBubble({
             ) : null}
             {!stoppedOnly ? (
               <div className="chat-noanswer-inline" data-testid="turn-no-answer">
-                <span className="chat-noanswer-text">
+                <span className="chat-noanswer-text min-w-0 break-words">
                   {stopped
                     ? explained
                       ? "◼ 已停止"
@@ -998,7 +998,7 @@ function AssistantNoAnswerBubble({
                     onClick={onRetry}
                     type="button"
                   >
-                    <IconRefresh aria-hidden="true" className="size-3.5" />
+                    <IconRefresh aria-hidden="true" className="size-3.5 shrink-0" />
                     {"重试"}
                   </button>
                 ) : null}
@@ -1092,7 +1092,7 @@ export function Stopped({
       <span aria-hidden="true" className="chat-error-icon">
         <IconAlertTriangle className="size-4" />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="chat-error-body min-w-0 flex-1">
         <p className="chat-error-title">{friendly.title}</p>
         {friendly.hint ? (
           <p className="chat-error-hint">{friendly.hint}</p>
@@ -1120,9 +1120,9 @@ export function Stopped({
                   type="button"
                 >
                   {copied ? (
-                    <IconCheck aria-hidden="true" className="size-3.5" />
+                    <IconCheck aria-hidden="true" className="size-3.5 shrink-0" />
                   ) : (
-                    <IconCopy aria-hidden="true" className="size-3.5" />
+                    <IconCopy aria-hidden="true" className="size-3.5 shrink-0" />
                   )}
                   {copied ? "已复制" : "复制错误详情"}
                 </button>
@@ -1135,56 +1135,65 @@ export function Stopped({
             ) : null}
           </>
         ) : null}
+        {allowedSettingsLink || onWithdraw || showRetry || showSwitchModel ? (
+          <div className="chat-error-actions">
+            {allowedSettingsLink ? (
+              <Link
+                className={
+                  showRetry ? "chat-error-withdraw" : "chat-error-retry"
+                }
+                data-testid="transcript-settings-link"
+                to={allowedSettingsLink.to}
+              >
+                <IconExternalLink
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0"
+                />
+                {allowedSettingsLink.label}
+              </Link>
+            ) : null}
+            {showSwitchModel ? (
+              <button
+                className="chat-error-withdraw"
+                data-testid="transcript-switch-model"
+                onClick={tryOpenActiveModelPicker}
+                type="button"
+              >
+                <IconSparkles className="size-3.5 shrink-0" />
+                {"切换模型"}
+              </button>
+            ) : null}
+            {onWithdraw ? (
+              <button
+                className={
+                  withdrawPrimary ? "chat-error-retry" : "chat-error-withdraw"
+                }
+                data-testid="transcript-withdraw"
+                disabled={withdrawing}
+                onClick={handleWithdraw}
+                type="button"
+              >
+                <IconArrowBackUp className="size-3.5 shrink-0" />
+                {withdrawing
+                  ? "撤回中…"
+                  : showRetry
+                    ? "撤回"
+                    : "撤回这条消息"}
+              </button>
+            ) : null}
+            {showRetry ? (
+              <button
+                className="chat-error-retry"
+                onClick={onRetry}
+                type="button"
+              >
+                <IconRefresh className="size-3.5 shrink-0" />
+                {"重试"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      {allowedSettingsLink || onWithdraw || showRetry || showSwitchModel ? (
-        <div className="chat-error-actions">
-          {allowedSettingsLink ? (
-            <Link
-              className={showRetry ? "chat-error-withdraw" : "chat-error-retry"}
-              data-testid="transcript-settings-link"
-              to={allowedSettingsLink.to}
-            >
-              <IconExternalLink aria-hidden="true" className="size-3.5" />
-              {allowedSettingsLink.label}
-            </Link>
-          ) : null}
-          {showSwitchModel ? (
-            <button
-              className="chat-error-withdraw"
-              data-testid="transcript-switch-model"
-              onClick={tryOpenActiveModelPicker}
-              type="button"
-            >
-              <IconSparkles className="size-3.5" />
-              {"切换模型"}
-            </button>
-          ) : null}
-          {onWithdraw ? (
-            <button
-              className={
-                withdrawPrimary ? "chat-error-retry" : "chat-error-withdraw"
-              }
-              data-testid="transcript-withdraw"
-              disabled={withdrawing}
-              onClick={handleWithdraw}
-              type="button"
-            >
-              <IconArrowBackUp className="size-3.5" />
-              {withdrawing ? "撤回中…" : showRetry ? "撤回" : "撤回这条消息"}
-            </button>
-          ) : null}
-          {showRetry ? (
-            <button
-              className="chat-error-retry"
-              onClick={onRetry}
-              type="button"
-            >
-              <IconRefresh className="size-3.5" />
-              {"重试"}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -2189,10 +2198,10 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                   </span>
                 ) : null}
               </div>
-              <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 leading-relaxed text-foreground">
+              <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 leading-relaxed text-foreground break-words [overflow-wrap:anywhere]">
                 {shownActive.summary}
               </div>
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 {/*
                  * 用路由内跳转，并先关掉弹窗（CB-106）。原来是 <a href>：在打开的模态弹窗里整页重载，
                  * 整个应用（对话、会话客户端 连接、几千条记忆）从头再来一遍，s2 里这一下把标签页拖崩过。
@@ -2214,20 +2223,20 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                   </span>
                 ) : (
                   <button
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition hover:bg-destructive/20 disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition hover:bg-destructive/20 disabled:opacity-50"
                     data-testid="memory-undo-btn"
                     disabled={undoBusy}
                     onClick={() => void handleUndo(shownActive)}
                     type="button"
                   >
-                    <IconTrash className="size-3.5" />
+                    <IconTrash className="size-3.5 shrink-0" />
                     <span>{undoBusy ? "正在撤销…" : "撤销此记忆"}</span>
                   </button>
                 )}
               </div>
               {undoError ? (
                 <p
-                  className="text-xs text-destructive"
+                  className="break-words [overflow-wrap:anywhere] text-xs text-destructive"
                   data-testid="memory-undo-error"
                   role="alert"
                 >

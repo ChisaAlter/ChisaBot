@@ -114,8 +114,17 @@ export function createModelRuntimeStack(deps: {
     hermeticReplay,
   } = deps;
 
-  normalizeModelBaseUrls();
-  const baseRuntimeModel = runtimeModelForEnvironment(tenantPackage.model);
+  const modelEnv: Record<string, string | undefined> = {
+    ...config.environment,
+  };
+  normalizeModelBaseUrls(modelEnv);
+  if (!config.desktopLocal) {
+    normalizeModelBaseUrls();
+  }
+  const baseRuntimeModel = runtimeModelForEnvironment(
+    tenantPackage.model,
+    modelEnv,
+  );
   const runtimeModel = hermeticReplay
     ? {
         provider: "openai" as const,
@@ -133,9 +142,10 @@ export function createModelRuntimeStack(deps: {
           reader: credentialStore,
           provider: runtimeModel.provider,
           keyId: tenantPackage.model.credentialSecretRef,
-          environment: config.environment,
+          environment: modelEnv,
         });
 
+  const modelEnvDefaults = readConversationRuntimeEnvDefaults(modelEnv);
   const modelKeyPool = createModelKeyPool();
   const baseModelSettings = createModelSettingsService({
     store: createModelSettingsStore(database),
@@ -146,10 +156,8 @@ export function createModelRuntimeStack(deps: {
       baseUrl: hermeticReplay
         ? hermeticReplay.baseUrl
         : runtimeModel.provider === "anthropic"
-          ? readConversationRuntimeEnvDefaults().anthropicBaseUrl ||
-            "https://api.anthropic.com/v1"
-          : readConversationRuntimeEnvDefaults().openaiBaseUrl ||
-            "https://api.openai.com/v1",
+          ? modelEnvDefaults.anthropicBaseUrl || "https://api.anthropic.com/v1"
+          : modelEnvDefaults.openaiBaseUrl || "https://api.openai.com/v1",
     },
     fallbackApiKey: resolveRuntimeModelApiKey,
     keyPool: modelKeyPool,
@@ -285,6 +293,7 @@ export function createModelRuntimeStack(deps: {
       responseFormat: "text",
       resolveConnection,
       resolveApiKey: resolveRuntimeModelApiKey,
+      environment: modelEnv,
     });
 
   const composerSuggestModel = createScenarioCompleter({
@@ -441,6 +450,7 @@ export function createModelRuntimeStack(deps: {
     model: runtimeModel,
     resolveConnection: resolveRuntimeConnection,
     resolveApiKey: resolveRuntimeModelApiKey,
+    environment: modelEnv,
   });
 
   const reviewModel = createScenarioCompleter({
@@ -452,6 +462,7 @@ export function createModelRuntimeStack(deps: {
         model: runtimeModel,
         resolveConnection,
         resolveApiKey: resolveRuntimeModelApiKey,
+        environment: modelEnv,
       }),
     log: logScenarioRouteEvent,
   });

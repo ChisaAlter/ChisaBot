@@ -360,15 +360,14 @@ describe("TaskCenter full-page workspace", () => {
       "/tasks",
     );
 
-    const nav = view.getByRole("navigation", { name: "任务中心分区" });
-    const tabButtons = nav.querySelectorAll("button");
+    const tablist = view.getByRole("tablist", { name: "任务中心分区" });
+    const tabButtons = tablist.querySelectorAll('[role="tab"]');
     expect(tabButtons.length).toBe(4);
-    expect([...tabButtons].map((btn) => btn.querySelector("span")?.textContent)).toEqual([
-      "收件箱",
-      "看板",
-      "进行中",
-      "历史",
-    ]);
+    expect(
+      [...tabButtons].map(
+        (btn) => btn.querySelector("[data-tab-label]")?.textContent,
+      ),
+    ).toEqual(["收件箱", "看板", "进行中", "历史"]);
 
     const settingsLink = view.getByRole("link", { name: "任务设置" });
     expect(settingsLink.getAttribute("href")).toContain("/settings/tasks");
@@ -442,9 +441,9 @@ describe("TaskCenter full-page workspace", () => {
       client,
       "/tasks?view=board",
     );
-    const nav = tcView.view.getByRole("navigation", { name: "任务中心分区" });
-    const tabLabels = [...nav.querySelectorAll("button")].map(
-      (btn) => btn.querySelector("span")?.textContent,
+    const tablist = tcView.view.getByRole("tablist", { name: "任务中心分区" });
+    const tabLabels = [...tablist.querySelectorAll('[role="tab"]')].map(
+      (btn) => btn.querySelector("[data-tab-label]")?.textContent,
     );
     expect(tabLabels).toEqual(["收件箱", "进行中", "历史"]);
     expect(tcView.view.queryByText("个人任务看板")).toBeNull();

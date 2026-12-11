@@ -18,7 +18,9 @@ import {
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { DetailPanel } from "@/components/layout/detail-panel";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,9 +28,16 @@ import {
   ContentEnter,
   SmoothCollapse,
 } from "@/components/ui/motion-primitives";
-import { useExternalConnection, useResizeObserver } from "@/hooks";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Card, EmptyState, ErrorCard } from "@/components/ui/skyglass";
+import { useExternalConnection } from "@/hooks";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
-import { smoothScrollIntoView } from "@/lib/motion";
 import {
   taskCenterApi,
   taskCenterKeys,
@@ -116,19 +125,10 @@ export function TaskCenter({
   const activeWatchItems = (watchItemsQuery.data?.watchItems ?? []).filter(
     (item) => item.status === "watching",
   );
-  const navigation = useRef<HTMLElement>(null);
-  const revealSelection = () => {
-    const nav = navigation.current;
-    if (!nav) return;
-    const selected = nav.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!selected || nav.scrollWidth <= nav.clientWidth) return;
-    smoothScrollIntoView(selected, { inline: "center", block: "nearest" });
-  };
+  const pageAnchorRef = useRef<HTMLDivElement>(null);
   useExternalConnection(effectiveView, () => {
-    navigation.current?.closest(".page-scroll")?.scrollTo({ top: 0 });
-    revealSelection();
+    pageAnchorRef.current?.closest(".page-scroll")?.scrollTo({ top: 0 });
   });
-  useResizeObserver(navigation, revealSelection, true, effectiveView);
   const data = snapshot.data;
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: taskCenterKeys.all });
@@ -149,126 +149,146 @@ export function TaskCenter({
   const tasksFailed =
     tasks.isError || (!tasks.data && tasks.errorUpdateCount > 0);
   return (
-    <PageShell
-      title="任务中心"
-      width="wide"
-      className="tc-page"
-      description="把目标交给机器人，在这里掌握进展与关键决策。"
-      action={
-        <div className="tc-header-actions">
-          <Link
-            className={buttonVariants({ variant: "ghost" })}
-            search={{ tab: "sources" }}
-            to="/settings/tasks"
-          >
-            任务设置
-          </Link>
-          <Button ref={createTrigger} onClick={() => setCreateOpen(true)}>
-            <IconPlus />
-            新建任务
-          </Button>
-        </div>
+    <DetailPanel
+      detail={
+        data && taskId ? (
+          <div className="px-4 pb-6">
+            <ContentEnter key={taskId}>
+              <TaskDetail
+                allTasks={[...data.tasks, ...displayed]}
+                id={taskId}
+                onClose={() => onNavigate(effectiveView)}
+                onSelect={(id) => onNavigate(effectiveView, id)}
+              />
+            </ContentEnter>
+          </div>
+        ) : null
       }
+      detailWidth={440}
+      onClose={() => onNavigate(effectiveView)}
+      open={Boolean(data && taskId)}
+      title="任务详情"
     >
-      <div className="tc-service-bar">
-        <Popover.Root>
-          <Popover.Trigger
-            className="tc-service-state"
-            data-running={data?.running ?? false}
-            type="button"
-          >
-            <span aria-hidden />
-            {data
-              ? data.running
-                ? "后台巡检运行中"
-                : "后台巡检已停止"
-              : "正在连接任务中心"}
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Positioner
-              align="start"
-              className="isolate z-popover"
-              sideOffset={8}
+      <PageShell
+        title="任务中心"
+        width="wide"
+        className="tc-page"
+        description="把目标交给机器人，在这里掌握进展与关键决策。"
+        action={
+          <div className="tc-header-actions">
+            <Link
+              className={buttonVariants({ variant: "ghost" })}
+              search={{ tab: "sources" }}
+              to="/settings/tasks"
             >
-              <Popover.Popup
-                className="tc-service-note"
-                data-slot="popover-content"
-              >
-                {data?.running
-                  ? "后台正在按信息源设置检查待办，任务进展会显示在这里。"
-                  : "保存的任务会保留，服务恢复后继续检查。"}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
-        {data ? (
-          <span className="tc-muted">
-            每人最多并行 {data.concurrency} 个任务
-          </span>
-        ) : null}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={refresh}
-          state={snapshot.isFetching ? "pending" : "idle"}
-          feedback={{
-            pending: "刷新中…",
-            success: "已刷新",
-            error: "刷新失败",
-          }}
-        >
-          <IconRefresh />
-          刷新
-        </Button>
-      </div>
-      <nav ref={navigation} className="tc-nav" aria-label="任务中心分区">
-        {visibleViews.map(({ id, label, icon: Icon }) => {
-          const count =
-            id === "inbox"
-              ? (data?.counts.inbox ?? 0)
-              : id === "active"
-                ? activeCount
-                : 0;
-          return (
-            <button
-              key={id}
+              任务设置
+            </Link>
+            <Button ref={createTrigger} onClick={() => setCreateOpen(true)}>
+              <IconPlus />
+              新建任务
+            </Button>
+          </div>
+        }
+      >
+        <div className="tc-service-bar" ref={pageAnchorRef}>
+          <Popover.Root>
+            <Popover.Trigger
+              className="tc-service-state"
+              data-running={data?.running ?? false}
               type="button"
-              aria-current={effectiveView === id ? "page" : undefined}
-              aria-label={count ? `${label}，${count} 项` : label}
-              className={cn("tc-nav-item", effectiveView === id && "is-active")}
-              onClick={() => onNavigate(id)}
             >
-              <Icon size={17} aria-hidden />
-              <span>{label}</span>
-              {id === "inbox" || id === "active" ? (
-                <span
-                  className="tc-nav-count"
-                  aria-hidden="true"
-                  data-empty={!count}
+              <span aria-hidden />
+              {data
+                ? data.running
+                  ? "后台巡检运行中"
+                  : "后台巡检已停止"
+                : "正在连接任务中心"}
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner
+                align="start"
+                className="isolate z-popover"
+                sideOffset={8}
+              >
+                <Popover.Popup
+                  className="tc-service-note"
+                  data-slot="popover-content"
                 >
-                  {count > 99 ? "99+" : count || "0"}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </nav>
-      {snapshot.error ? (
-        <div className="tc-error" role="alert">
-          <strong>任务中心暂时无法加载</strong>
-          <p>{snapshot.error.message}</p>
+                  {data?.running
+                    ? "后台正在按信息源设置检查待办，任务进展会显示在这里。"
+                    : "保存的任务会保留，服务恢复后继续检查。"}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+          {data ? (
+            <span className="tc-muted">
+              每人最多并行 {data.concurrency} 个任务
+            </span>
+          ) : null}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
-            onClick={() => void snapshot.refetch()}
+            onClick={refresh}
+            state={snapshot.isFetching ? "pending" : "idle"}
+            feedback={{
+              pending: "刷新中…",
+              success: "已刷新",
+              error: "刷新失败",
+            }}
           >
-            重新连接
+            <IconRefresh />
+            刷新
           </Button>
         </div>
-      ) : null}
-      {snapshot.isPending ? <PageSkeleton rows={4} /> : null}
-      {data ? (
-        <div className={cn("tc-workspace", taskId && "has-detail")}>
+        <SettingsTabs<TaskCenterView>
+          ariaLabel="任务中心分区"
+          className="mb-6"
+          items={visibleViews.map(({ id, label, icon: Icon }) => {
+            const count =
+              id === "inbox"
+                ? (data?.counts.inbox ?? 0)
+                : id === "active"
+                  ? activeCount
+                  : 0;
+            return {
+              id,
+              label: (
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon aria-hidden size={15} />
+                  <span data-tab-label="">{label}</span>
+                </span>
+              ),
+              badge:
+                (id === "inbox" || id === "active") && count > 0 ? (
+                  <span className="ml-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground">
+                    {count > 99 ? "99+" : count}
+                  </span>
+                ) : undefined,
+            };
+          })}
+          onChange={(next) => onNavigate(next)}
+          value={effectiveView}
+        />
+        {snapshot.error ? (
+          <ErrorCard
+            action={
+              <Button
+                className="mt-2"
+                onClick={() => void snapshot.refetch()}
+                size="sm"
+                variant="outline"
+              >
+                重新连接
+              </Button>
+            }
+            className="mb-4"
+            description={snapshot.error.message}
+            title="任务中心暂时无法加载"
+          />
+        ) : null}
+        {snapshot.isPending ? <PageSkeleton rows={4} /> : null}
+        {data ? (
           <ContentEnter className="tc-main" key={effectiveView}>
             <div className="tc-section-heading">
               <h2>{titles[effectiveView]}</h2>
@@ -296,19 +316,31 @@ export function TaskCenter({
                       maxLength={500}
                     />
                   </label>
-                  <select
-                    className="tc-select"
-                    aria-label="按分类筛选任务"
-                    value={category}
-                    onChange={(event) => setCategory(event.target.value)}
+                  <Select
+                    onValueChange={(next) =>
+                      setCategory(!next || next === "__all__" ? "" : next)
+                    }
+                    value={category || "__all__"}
                   >
-                    <option value="">全部分类</option>
-                    {TASK_CATEGORIES.map((value) => (
-                      <option key={value} value={value}>
-                        {CATEGORY_LABELS[value]}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger
+                      aria-label="按分类筛选任务"
+                      className="w-[140px] shrink-0"
+                    >
+                      <SelectValue>
+                        {category
+                          ? CATEGORY_LABELS[category as TaskCategory]
+                          : "全部分类"}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">全部分类</SelectItem>
+                      {TASK_CATEGORIES.map((value) => (
+                        <SelectItem key={value} value={value}>
+                          {CATEGORY_LABELS[value]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 {tasksFailed ? (
                   <ListError
@@ -330,36 +362,39 @@ export function TaskCenter({
                     ))}
                   </ul>
                 ) : !tasksFailed ? (
-                  <div className="tc-empty">
-                    <IconInbox size={30} aria-hidden />
-                    <h3>
-                      {search || category
-                        ? "没有匹配的任务"
-                        : effectiveView === "inbox"
-                          ? "Inbox 暂时没有待办"
-                          : effectiveView === "active"
-                            ? "当前没有进行中的任务"
-                            : "尚无历史记录"}
-                    </h3>
-                    <p>
-                      {search || category
+                  <EmptyState
+                    action={
+                      effectiveView === "inbox" && !search && !category ? (
+                        <Button
+                          onClick={() => openTaskSettings("sources")}
+                          size="sm"
+                          variant="outline"
+                        >
+                          配置信息源
+                          <IconArrowUpRight />
+                        </Button>
+                      ) : undefined
+                    }
+                    description={
+                      search || category
                         ? "换个关键词，或查看全部分类。"
                         : effectiveView === "inbox"
                           ? "添加信息源，让机器人定期发现值得推进的事项。也可以直接交付一个目标。"
                           : effectiveView === "active"
                             ? "从 Inbox 选一项开始，计划与进度会出现在这里。"
-                            : "任务完成后，可以在这里重新打开成果与执行记录。"}
-                    </p>
-                    {effectiveView === "inbox" && !search && !category ? (
-                      <Button
-                        variant="outline"
-                        onClick={() => openTaskSettings("sources")}
-                      >
-                        配置信息源
-                        <IconArrowUpRight />
-                      </Button>
-                    ) : null}
-                  </div>
+                            : "任务完成后，可以在这里重新打开成果与执行记录。"
+                    }
+                    icon={<IconInbox className="size-6" />}
+                    title={
+                      search || category
+                        ? "没有匹配的任务"
+                        : effectiveView === "inbox"
+                          ? "Inbox 暂时没有待办"
+                          : effectiveView === "active"
+                            ? "当前没有进行中的任务"
+                            : "尚无历史记录"
+                    }
+                  />
                 ) : null}
                 {tasks.data ? (
                   <ListMore
@@ -381,29 +416,19 @@ export function TaskCenter({
               />
             ) : null}
           </ContentEnter>
-          {taskId ? (
-            <ContentEnter key={taskId}>
-              <TaskDetail
-                id={taskId}
-                allTasks={[...data.tasks, ...displayed]}
-                onClose={() => onNavigate(effectiveView)}
-                onSelect={(id) => onNavigate(effectiveView, id)}
-              />
-            </ContentEnter>
-          ) : null}
-        </div>
-      ) : null}
-      <CreateTask
-        finalFocus={createTrigger}
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(id) => {
-          setCreateOpen(false);
-          refresh();
-          onNavigate("active", id);
-        }}
-      />
-    </PageShell>
+        ) : null}
+        <CreateTask
+          finalFocus={createTrigger}
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onCreated={(id) => {
+            setCreateOpen(false);
+            refresh();
+            onNavigate("active", id);
+          }}
+        />
+      </PageShell>
+    </DetailPanel>
   );
 }
 
@@ -436,9 +461,10 @@ function InboxWatchSummary({
   const remainingCount = items.length - previewItems.length;
 
   return (
-    <section
+    <Card
       aria-label="暂缓观察摘要"
-      className="mb-4 rounded-2xl border border-border bg-[var(--glass-1)] px-4 py-3"
+      className="mt-0 mb-4 px-4 py-3"
+      role="region"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
@@ -466,7 +492,7 @@ function InboxWatchSummary({
       <SmoothCollapse open={open}>
         <div className="mt-2 space-y-2 border-t border-border/70 pt-2">
           {promoteMutation.error ? (
-            <p className="text-xs text-destructive" role="alert">
+            <p className="break-words text-xs text-destructive [overflow-wrap:anywhere]" role="alert">
               {promoteMutation.error.message}
             </p>
           ) : null}
@@ -480,7 +506,7 @@ function InboxWatchSummary({
                   className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
                   key={item.id}
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="min-w-0 flex-[1_1_12rem] space-y-0.5">
                     <p className="truncate text-sm font-medium">{item.title}</p>
                     <p className="truncate text-xs text-muted-foreground">
                       {item.reason} · 已核实 {item.checkCount} 次
@@ -507,7 +533,7 @@ function InboxWatchSummary({
           ) : null}
         </div>
       </SmoothCollapse>
-    </section>
+    </Card>
   );
 }
 
@@ -522,17 +548,23 @@ function ListError({
   if (error) lastError.current = error;
   const reload = useAsyncAction(retry, { errorToast: false });
   return (
-    <div className="tc-error" role="alert">
-      <p>{lastError.current?.message ?? "列表暂时无法加载。"}</p>
-      <Button
-        variant="ghost"
-        state={reload.state}
-        feedback="refresh"
-        onClick={() => void reload.run()}
-      >
-        重新加载
-      </Button>
-    </div>
+    <ErrorCard
+      action={
+        <Button
+          className="mt-2"
+          feedback="refresh"
+          onClick={() => void reload.run()}
+          size="sm"
+          state={reload.state}
+          variant="outline"
+        >
+          重新加载
+        </Button>
+      }
+      className="mb-4"
+      description={lastError.current?.message ?? "列表暂时无法加载。"}
+      title="列表暂时无法加载"
+    />
   );
 }
 function ListMore({

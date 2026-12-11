@@ -27,12 +27,12 @@ import {
   providerName,
   signInWith,
 } from "@/lib/auth/client";
-import { appConfig } from "@/lib/generated/application-config";
 import {
   type AuthProviderId,
   authProvidersQueryOptions,
   currentUserQueryOptions,
 } from "@/lib/auth/queries";
+import { appConfig } from "@/lib/generated/application-config";
 
 import { EASE_OUT } from "@/lib/motion";
 import { pageHead } from "@/lib/page-title";
@@ -315,7 +315,7 @@ function SignScreen({
       >
         <motion.div
           animate="shown"
-          className="auth-card flex w-full max-w-[420px] flex-col items-center px-8 py-10"
+          className="auth-card flex w-full max-w-[420px] flex-col items-center px-5 py-8 sm:px-8 sm:py-10"
           data-surface="elevated"
           initial="hidden"
           variants={{
@@ -377,7 +377,7 @@ function SignScreen({
             )}
             {activeError ? (
               <p
-                className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-center text-sm text-destructive"
+                className="mt-3 break-words [overflow-wrap:anywhere] rounded-lg bg-destructive/10 px-3 py-2 text-center text-sm text-destructive"
                 data-testid="sign-error-alert"
                 role="alert"
               >

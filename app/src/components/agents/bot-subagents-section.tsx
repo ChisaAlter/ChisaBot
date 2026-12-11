@@ -7,7 +7,9 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { DriverIcon } from "@/components/agent-providers/driver-icon";
+import { PageRows } from "@/components/layout/page-shell";
 import {
+  SettingsRow,
   StatusPill,
   type StatusTone,
 } from "@/components/settings/settings-primitives";
@@ -32,8 +34,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Card, SettingRow } from "@/components/ui/skyglass";
+import { Card } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
@@ -386,7 +389,11 @@ export function BotSubagentsSection({
     >
       <SelectTrigger
         aria-label={"子代理调用范围"}
-        className={variant === "card" ? "bp-select w-full" : "min-w-[195px]"}
+        className={
+          variant === "card"
+            ? "bp-select w-full"
+            : "w-full min-w-0 sm:w-auto sm:min-w-[195px]"
+        }
         size={variant === "card" ? "default" : "sm"}
       >
         <SelectValue>{MODE_LABELS[grant.mode]}</SelectValue>
@@ -434,55 +441,55 @@ export function BotSubagentsSection({
 
   if (variant === "card") {
     return (
-      <Card className="bp-card" data-testid="bot-subagents-section">
-        <SettingRow
+      <PageRows className="bp-card" data-testid="bot-subagents-section">
+        <SettingsRow
+          actions={<div className="bp-model">{modeSelectNode}</div>}
           className="bp-srow"
           description={"控制该机器人能否向内置 DSH 或外部智能体实例派发任务。"}
+          kind="control"
           title={"子代理调用范围"}
-        >
-          <div className="bp-model">{modeSelectNode}</div>
-        </SettingRow>
+        />
 
         {grant.mode !== "none" ? (
           <>
-            <SettingRow
+            <Separator />
+            <SettingsRow
+              checked={grant.exposeNamedTools}
               className="bp-srow is-inline"
               description={
                 "除通用 subagent_run 外，还将每个可用子代理暴露为独立工具（如 agent_dsh、agent_codex），方便精准选型。"
               }
+              disabled={!canManage || saving}
+              kind="toggle"
+              onCheckedChange={(v) =>
+                void applyPatch({ exposeNamedTools: Boolean(v) })
+              }
+              switchLabel={"挂载为独立具名工具"}
               title={"挂载为独立具名工具"}
-            >
-              <Switch
-                aria-label={"挂载为独立具名工具"}
-                checked={grant.exposeNamedTools}
-                disabled={!canManage || saving}
-                onCheckedChange={(v) =>
-                  void applyPatch({ exposeNamedTools: Boolean(v) })
-                }
-              />
-            </SettingRow>
+            />
 
-            <SettingRow
+            <Separator />
+            <SettingsRow
+              actions={depthControlNode}
               className="bp-srow is-inline"
               description={
                 "开启后，正在运行的子代理可通过本地 MCP 工具桥协同调用其他子代理（自动防循环与深度限流）。"
               }
+              kind="control"
               title={"允许子代理之间嵌套互调"}
-            >
-              {depthControlNode}
-            </SettingRow>
+            />
 
             <div className="border-t border-[var(--line)]">{targetListNode}</div>
           </>
         ) : null}
-      </Card>
+      </PageRows>
     );
   }
 
   return (
     <div className="flex flex-col gap-4" data-testid="bot-subagents-section">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="max-w-[440px] text-sm text-muted-foreground">
+        <p className="min-w-0 flex-[1_1_14rem] max-w-[440px] text-sm text-muted-foreground">
           {
             "将已配置的智能体提供方（DSH、Codex、Claude Code、Antigravity、Codebuddy、Devin 等）挂载给这个机器人作为工具去派发任务，支持同步拿回结果或后台并行执行。"
           }
@@ -503,13 +510,13 @@ export function BotSubagentsSection({
 
       <div className="flex flex-col gap-2">
         <Item variant="muted">
-          <ItemContent>
+          <ItemContent className="flex-[1_1_12rem]">
             <ItemTitle>{"子代理调用范围"}</ItemTitle>
             <ItemDescription>
               {"控制该机器人能否把编码、分析或自动化任务委派给内置或外部子代理。"}
             </ItemDescription>
           </ItemContent>
-          <ItemActions>{modeSelectNode}</ItemActions>
+          <ItemActions className="w-full sm:w-auto">{modeSelectNode}</ItemActions>
         </Item>
 
         {grant.mode !== "none" ? (

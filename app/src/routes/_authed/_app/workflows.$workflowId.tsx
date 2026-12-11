@@ -1,22 +1,16 @@
-import { pageHead } from "@/lib/page-title";
-import { requireExtra } from "@/lib/deployment/extras";
 import { IconCopy, IconDownload, IconLock, IconPlayerPlayFilled, IconPlus } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import {
-  emptyWorkflow,
-  type WorkflowDefinition,
-  workflowDefinitionSchema,
-  workflowProblems,
-} from "../../../../../shared/workflows";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { WorkflowEditor } from "@/components/workflows/editor";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Card, ErrorCard, SaveBar } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
+import { WorkflowEditor } from "@/components/workflows/editor";
+import { requireExtra } from "@/lib/deployment/extras";
+import { pageHead } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 import {
   downloadWorkflow,
@@ -25,6 +19,12 @@ import {
   workflowKeys,
   workflowsApi,
 } from "@/lib/workflows";
+import {
+  emptyWorkflow,
+  type WorkflowDefinition,
+  workflowDefinitionSchema,
+  workflowProblems,
+} from "../../../../../shared/workflows";
 
 export const Route = createFileRoute("/_authed/_app/workflows/$workflowId")({
   head: () => pageHead("工作流详情"),
@@ -258,7 +258,12 @@ function SourceView({ def }: { def: WorkflowDefinition }) {
       ) : result?.ok ? (
         <pre className="wf-pre">{result.markdown}</pre>
       ) : (
-        <p className="p-4 text-sm text-destructive">{result?.error ?? "无法生成"}</p>
+        <p
+          className="p-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
+          {result?.error ?? "无法生成"}
+        </p>
       )}
     </Card>
   );

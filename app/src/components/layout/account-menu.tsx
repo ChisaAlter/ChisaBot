@@ -18,6 +18,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type RefObject,
+  startTransition,
   useCallback,
   useMemo,
   useRef,
@@ -188,7 +189,9 @@ export function AccountMenu({
     setMenuOpen(false);
     if (sidebar?.isMobile) sidebar.setOpenMobile(false);
     onNavigate?.();
-    requestAnimationFrame(() => setTimeout(() => void navigate({ to }), 0));
+    startTransition(() => {
+      void navigate({ to });
+    });
   };
 
   const handleSignOut = async () => {

@@ -43,6 +43,7 @@ import {
 import { agentQueryOptions } from "@/lib/agents/queries";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import {
   botAgentGrantQueryOptions,
   SERVER_ENVIRONMENT_ID,
@@ -74,6 +75,9 @@ function BotCorePillImpl({
 
   const coreQuery = useQuery(botCoreQueryOptions(agentId));
   const agentQuery = useQuery(agentQueryOptions(agentId));
+  const capabilitiesQuery = useQuery(deploymentCapabilitiesQueryOptions());
+  const isDesktopLocal =
+    capabilitiesQuery.data?.deploymentMode === "desktop-local";
   const grantQuery = useQuery({
     ...botAgentGrantQueryOptions(agentId),
     enabled: Boolean(agentId) && open,
@@ -417,7 +421,7 @@ function BotCorePillImpl({
                     aria-hidden="true"
                     className="mt-0.5 size-3.5 shrink-0 text-[var(--sem-warn)]"
                   />
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                     {freshCoreData.readiness.message}
                   </span>
                 </div>
@@ -475,13 +479,13 @@ function BotCorePillImpl({
                     data-testid="bot-core-pill-dsh-readonly"
                   >
                     {
-                      "仅管理员或桌面本机模式可主动探测并启动 DSH 运行时，请联系管理员或前往提供方设置查看。"
+                      "仅管理员或桌面本地模式可主动探测并启动 DSH 运行时，请联系管理员或前往提供方设置查看。"
                     }
                   </p>
                 ) : recoveryAction.kind === "open_settings" ? (
-                  <div className="mt-1.5 flex items-center gap-1.5">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <Button
-                      className="h-7 flex-1 text-xs"
+                      className="h-7 min-w-[7.5rem] flex-1 text-xs"
                       data-testid="bot-core-pill-recheck-status"
                       disabled={coreQuery.isFetching}
                       onClick={() => void coreQuery.refetch()}
@@ -497,7 +501,7 @@ function BotCorePillImpl({
                       {coreQuery.isFetching ? "检测中…" : "重新检测状态"}
                     </Button>
                     <Button
-                      className="h-7 flex-1 text-xs"
+                      className="h-7 min-w-[7.5rem] flex-1 text-xs"
                       data-testid="bot-core-pill-open-settings"
                       render={
                         <Link
@@ -536,7 +540,7 @@ function BotCorePillImpl({
                     aria-hidden="true"
                     className="mt-0.5 size-3.5 shrink-0 text-[var(--sem-warn)]"
                   />
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                     {coreData
                       ? "核心引擎状态刷新失败，当前缓存可能已过期，请重试后再切换。"
                       : coreQuery.error instanceof Error
@@ -645,7 +649,7 @@ function BotCorePillImpl({
                           />
                         </span>
                         <span className="core-pop-item-sub">
-                          {`${hostLabelOf(opt)} · ${opt.readiness.message}`}
+                          {`${hostLabelOf(opt, { desktopLocal: isDesktopLocal })} · ${opt.readiness.message}`}
                         </span>
                       </span>
                       {switchingTarget === opt.target ? (
@@ -690,13 +694,15 @@ function BotCorePillImpl({
                 </span>
               ) : grantLoadFailed ? (
                 <div
-                  className="core-pop-inline-error"
+                  className="core-pop-inline-error flex-wrap"
                   data-testid="core-pop-subagents-error"
                   role="alert"
                 >
-                  <span>{"子代理授权加载失败"}</span>
+                  <span className="min-w-0 flex-[1_1_10rem] break-words [overflow-wrap:anywhere]">
+                    {"子代理授权加载失败"}
+                  </span>
                   <Button
-                    className="h-6 px-2 text-[11px]"
+                    className="h-6 shrink-0 px-2 text-[11px]"
                     disabled={grantQuery.isFetching}
                     onClick={() => void grantQuery.refetch()}
                     size="xs"

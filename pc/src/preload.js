@@ -80,4 +80,9 @@ contextBridge.exposeInMainWorld("chisa", {
     ipcRenderer.on("quick-ask:open", listener);
     return () => ipcRenderer.removeListener("quick-ask:open", listener);
   },
+  onQuickAskClipboard(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("quick-ask:clipboard", listener);
+    return () => ipcRenderer.removeListener("quick-ask:clipboard", listener);
+  },
 });

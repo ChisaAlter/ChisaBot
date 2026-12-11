@@ -1,6 +1,6 @@
-import { useExternalConnection } from "@/hooks";
 import { IconDeviceDesktop } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { useExternalConnection } from "@/hooks";
 import { controlHandoffHint } from "@/lib/computers/control";
 import { useComputerControl } from "@/lib/computers/use-control";
 
@@ -36,12 +36,15 @@ export function ComputerControlButton({
         </span>
       ) : null}
       {!control?.transitioning && !problem && handoffHint ? (
-        <span className="max-w-64 text-xs text-muted-foreground">
+        <span className="max-w-[min(16rem,100%)] break-words [overflow-wrap:anywhere] text-xs text-muted-foreground">
           {handoffHint}
         </span>
       ) : null}
       {problem ? (
-        <span className="max-w-64 text-xs text-destructive" role="alert">
+        <span
+          className="max-w-[min(16rem,100%)] break-words [overflow-wrap:anywhere] text-xs text-destructive"
+          role="alert"
+        >
           {problem}
         </span>
       ) : null}

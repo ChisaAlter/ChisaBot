@@ -250,13 +250,18 @@ export function ChatHistoryImportWorkbench({
           role="alert"
         >
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{errorMessage}</span>
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+            {errorMessage}
+          </span>
         </div>
       ) : null}
 
       {/* 状态三：提交完成摘要 */}
       {commitResult ? (
-        <section className="flex flex-col gap-5 rounded-xl border border-border/80 bg-card/80 p-6 backdrop-blur-md">
+        <section
+          className="flex flex-col gap-5 rounded-xl border border-border/80 bg-card/80 p-6"
+          data-surface="control"
+        >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3.5">
               <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
@@ -277,7 +282,7 @@ export function ChatHistoryImportWorkbench({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button onClick={resetWorkbench} size="sm" variant="outline">
                 {"继续导入其他文件"}
               </Button>
@@ -330,7 +335,7 @@ export function ChatHistoryImportWorkbench({
           ) : null}
 
           {commitResult.failed.length > 0 ? (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive text-xs">
+            <div className="break-words rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive text-xs [overflow-wrap:anywhere]">
               <p className="font-medium">{"以下对话导入失败："}</p>
               <ul className="mt-1 list-disc pl-4">
                 {commitResult.failed.map((fail) => (
@@ -346,11 +351,12 @@ export function ChatHistoryImportWorkbench({
         /* 状态一：空态拖放上传区 */
         <button
           className={cn(
-            "flex w-full cursor-pointer flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed bg-card/80 px-6 py-12 text-center backdrop-blur-md transition-colors disabled:cursor-not-allowed disabled:opacity-70",
+            "flex w-full cursor-pointer flex-col items-center justify-center gap-4 rounded-xl border-2 border-dashed bg-card/80 px-6 py-12 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-70",
             dragActive
               ? "border-primary bg-primary/5"
               : "border-border/80 hover:border-border",
           )}
+          data-surface="control"
           data-testid="chat-history-import-dropzone"
           disabled={previewLoading}
           onClick={() => fileInputRef.current?.click()}
@@ -407,8 +413,11 @@ export function ChatHistoryImportWorkbench({
         /* 状态二：解析完成预览与勾选工作台（对齐锁定原型布局） */
         <>
           {/* 1. Top File Summary Card */}
-          <section className="flex flex-col justify-between gap-4 rounded-xl border border-border/80 bg-card/80 p-5 backdrop-blur-md sm:flex-row sm:items-center">
-            <div className="flex items-center gap-4">
+          <section
+            className="flex flex-col justify-between gap-4 rounded-xl border border-border/80 bg-card/80 p-5 sm:flex-row sm:items-center"
+            data-surface="control"
+          >
+            <div className="flex min-w-0 items-center gap-4">
               <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted/60 text-primary">
                 {preview.fileName.toLowerCase().endsWith(".zip") ? (
                   <IconFileZip className="size-5" />
@@ -444,7 +453,10 @@ export function ChatHistoryImportWorkbench({
           </section>
 
           {/* 2. Compact Configuration Row */}
-          <section className="flex flex-col justify-between gap-4 rounded-xl border border-border/80 bg-card/80 p-4 backdrop-blur-md md:flex-row md:items-center">
+          <section
+            className="flex flex-col justify-between gap-4 rounded-xl border border-border/80 bg-card/80 p-4 md:flex-row md:items-center"
+            data-surface="control"
+          >
             <div className="flex flex-1 flex-wrap items-center gap-4">
               <div className="flex items-center gap-2.5">
                 <span className="whitespace-nowrap font-medium text-foreground text-sm">
@@ -471,7 +483,7 @@ export function ChatHistoryImportWorkbench({
                 </Select>
               </div>
 
-              <div className="relative min-w-[200px] max-w-xs flex-1">
+              <div className="relative w-full min-w-0 flex-1 sm:min-w-[200px] sm:max-w-xs">
                 <IconSearch
                   aria-hidden
                   className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-3 size-4 text-muted-foreground"
@@ -499,7 +511,10 @@ export function ChatHistoryImportWorkbench({
           </section>
 
           {/* 3. Clean Bordered List of Parsed Conversations */}
-          <section className="overflow-hidden rounded-xl border border-border/80 bg-card/80 backdrop-blur-md">
+          <section
+            className="overflow-hidden rounded-xl border border-border/80 bg-card/80"
+            data-surface="control"
+          >
             {filteredConversations.length === 0 ? (
               <div className="px-6 py-10 text-center text-muted-foreground text-sm">
                 {"没有符合当前筛选条件的对话。"}
@@ -510,10 +525,10 @@ export function ChatHistoryImportWorkbench({
                   const checked = selectedIndices.has(conv.index);
                   return (
                     <label
-                      className="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-muted/40"
+                      className="flex cursor-pointer flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-3.5 transition-colors hover:bg-muted/40 sm:px-5"
                       key={conv.sourceDigest}
                     >
-                      <div className="flex min-w-0 items-center gap-3.5">
+                      <div className="flex min-w-0 flex-[1_1_11rem] items-center gap-3.5">
                         <Checkbox
                           checked={checked}
                           onCheckedChange={(val) =>
@@ -555,7 +570,7 @@ export function ChatHistoryImportWorkbench({
             <span className="text-muted-foreground text-xs tabular-nums sm:mr-auto">
               {`已选 ${selectionSummary.count} 段对话（${selectionSummary.messages} 条消息）`}
             </span>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Button
                 disabled={committing}
                 onClick={resetWorkbench}

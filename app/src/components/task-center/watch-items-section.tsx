@@ -99,7 +99,7 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
   return (
     <section aria-label="暂缓观察项" className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 flex-[1_1_14rem] space-y-1">
           <h3 className="text-base font-medium">
             暂缓观察项{watchItems.length ? `（${watchItems.length}）` : ""}
           </h3>
@@ -165,7 +165,7 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
             />
           </div>
           {createMutation.error ? (
-            <p className="text-sm text-destructive" role="alert">
+            <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
               {createMutation.error.message}
             </p>
           ) : null}
@@ -197,7 +197,7 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
       </SmoothCollapse>
 
       {activeError && !addOpen ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {activeError.message}
         </p>
       ) : null}
@@ -218,14 +218,14 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
 
             return (
               <div
-                className="flex flex-wrap items-start justify-between gap-3 px-5 py-3"
+                className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 sm:px-5"
                 key={item.id}
               >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="break-words text-sm font-medium">
+                <div className="min-w-0 flex-[1_1_14rem] space-y-1">
+                  <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">
                     {item.title}
                   </p>
-                  <p className="break-words text-xs leading-relaxed text-muted-foreground">
+                  <p className="break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                     {item.reason}
                   </p>
                   <p className="text-xs text-muted-foreground">

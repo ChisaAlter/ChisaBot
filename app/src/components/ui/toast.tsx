@@ -171,15 +171,15 @@ export function Toaster() {
             role={item.kind === "error" ? "alert" : "status"}
           >
             <Icon className="glass-toast-icon size-4 shrink-0" />
-            <span className="min-w-0 flex-1">{item.text}</span>
+            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{item.text}</span>
             {item.action ? (
-              <button className="glass-toast-action" onClick={item.action.onClick} type="button">
+              <button className="glass-toast-action shrink-0 whitespace-nowrap" onClick={item.action.onClick} type="button">
                 {item.action.label}
               </button>
             ) : null}
             <button
               aria-label={"关闭通知"}
-              className="glass-toast-close"
+              className="glass-toast-close shrink-0"
               onClick={() => dismiss(item.id)}
               type="button"
             >

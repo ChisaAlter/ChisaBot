@@ -820,7 +820,9 @@ export function CustomMcpDialog({
                 role="alert"
               >
                 <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                <span>{parsedJson.error}</span>
+                <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                  {parsedJson.error}
+                </span>
               </div>
             ) : null}
 
@@ -933,13 +935,13 @@ export function CustomMcpDialog({
 
                             {rowStatus.status === "error" ? (
                               <div
-                                className="flex items-start justify-between gap-2 pt-1 text-xs text-destructive"
+                                className="flex flex-wrap items-start justify-between gap-2 pt-1 text-xs text-destructive"
                                 data-testid={`custom-mcp-remote-error-${entry.id}`}
                                 role="alert"
                               >
-                                <div className="flex items-start gap-1.5 min-w-0">
+                                <div className="flex min-w-0 flex-[1_1_10rem] items-start gap-1.5">
                                   <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                                  <span className="break-words">
+                                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                                     {rowStatus.message}
                                   </span>
                                 </div>
@@ -989,7 +991,7 @@ export function CustomMcpDialog({
                       value={selectedDeviceId}
                     >
                       <SelectTrigger
-                        className="h-7 w-[180px] bg-background text-xs"
+                        className="h-7 w-full bg-background text-xs sm:w-[180px]"
                         data-testid="custom-mcp-stdio-device-select"
                       >
                         <SelectValue>
@@ -1033,7 +1035,7 @@ export function CustomMcpDialog({
                             <span className="font-medium text-foreground">
                               {entry.sourceKey}
                             </span>
-                            <code className="truncate font-mono text-[11px] text-muted-foreground">
+                            <code className="max-w-full break-all font-mono text-[11px] text-muted-foreground">
                               {commandLine}
                             </code>
                           </div>
@@ -1054,7 +1056,7 @@ export function CustomMcpDialog({
                           ) : null}
                           {stdioState.status === "error" ? (
                             <p
-                              className="text-destructive text-[11px]"
+                              className="break-words text-destructive text-[11px] [overflow-wrap:anywhere]"
                               role="alert"
                             >
                               {stdioState.message}
@@ -1292,7 +1294,7 @@ export function CustomMcpDialog({
 
               {headerError ? (
                 <p
-                  className="text-xs text-destructive"
+                  className="break-words text-xs text-destructive [overflow-wrap:anywhere]"
                   data-testid="custom-mcp-header-error"
                   role="alert"
                 >
@@ -1339,11 +1341,11 @@ export function CustomMcpDialog({
                   role="alert"
                 >
                   <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                  <div className="space-y-0.5">
+                  <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="font-medium">
                       {`连接测试失败${testResult.latencyMs > 0 ? ` · ${testResult.latencyMs} ms` : ""}`}
                     </div>
-                    <div className="break-words">
+                    <div className="break-words [overflow-wrap:anywhere]">
                       {testResult.error || "无法连接到该 MCP 服务器。"}
                     </div>
                   </div>

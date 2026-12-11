@@ -7,6 +7,7 @@ import {
   expect,
   test,
 } from "bun:test";
+import type { Message } from "@ag-ui/core";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -17,7 +18,6 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { Message } from "@ag-ui/core";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   deriveBotLiveTelemetry,
@@ -871,7 +871,7 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
     }
   });
 
-  test("done 态悬停冻结不闪退，移出 1200ms 缓冲后归位；error 态常驻支持重试", async () => {
+  test("done 态悬停冻结不闪退，移出 400ms 缓冲后归位；error 态常驻支持重试", async () => {
     const origDateNow = Date.now;
     const origSetTimeout = window.setTimeout;
     const origClearTimeout = window.clearTimeout;
@@ -882,7 +882,7 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
     Date.now = () => origDateNow() + clockOffsetMs;
     window.setTimeout = ((fn: TimerHandler, delay = 0, ...args: unknown[]) => {
       const ms = Number(delay) || 0;
-      if (ms < 500 || typeof fn !== "function") {
+      if (ms < 200 || typeof fn !== "function") {
         return origSetTimeout(fn, delay, ...args);
       }
       const id = ++nextTimerId;
@@ -988,17 +988,17 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
       });
       expect(shell.getAttribute("data-state")).toBe("done");
 
-      // 鼠标移出：保留 1200ms 缓冲，前 1000ms 仍在，满 1200ms 后归位 idle
+      // 鼠标移出：保留 400ms 缓冲，前 300ms 仍在，满 400ms 后归位 idle
       act(() => {
         fireEvent.mouseLeave(strip);
       });
       act(() => {
-        advanceTime(1000);
+        advanceTime(300);
       });
       expect(shell.getAttribute("data-state")).toBe("done");
 
       act(() => {
-        advanceTime(300);
+        advanceTime(150);
       });
       await waitFor(() => {
         expect(shell.getAttribute("data-state")).toBe("idle");
@@ -1033,6 +1033,105 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
       Date.now = origDateNow;
       window.setTimeout = origSetTimeout;
       window.clearTimeout = origClearTimeout;
+    }
+  });
+
+  test("IslandElapsedTimer 叶子计时器仅在展开态每秒独立刷新，收起态零定时器且 tick 零回流", async () => {
+    const origDateNow = Date.now;
+    const origSetInterval = window.setInterval;
+    const origClearInterval = window.clearInterval;
+    const origGetBoundingClientRect =
+      HTMLElement.prototype.getBoundingClientRect;
+
+    let clockOffsetMs = 0;
+    let nextIntervalId = 200_000;
+    const activeIntervals = new Map<number, { ms: number; fn: () => void }>();
+    let rectCallsDuringTicks = 0;
+    let trackingRectCalls = false;
+
+    Date.now = () => origDateNow() + clockOffsetMs;
+    window.setInterval = ((fn: TimerHandler, delay = 0, ...args: unknown[]) => {
+      const ms = Number(delay) || 0;
+      if (ms === 1000 && typeof fn === "function") {
+        const id = ++nextIntervalId;
+        activeIntervals.set(id, {
+          ms,
+          fn: () => (fn as (...a: unknown[]) => void)(...args),
+        });
+        return id;
+      }
+      return origSetInterval(fn, delay, ...args);
+    }) as typeof window.setInterval;
+    window.clearInterval = ((id?: number) => {
+      if (typeof id === "number" && activeIntervals.has(id)) {
+        activeIntervals.delete(id);
+        return;
+      }
+      origClearInterval(id);
+    }) as typeof window.clearInterval;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (trackingRectCalls) rectCallsDuringTicks += 1;
+      return origGetBoundingClientRect.call(this);
+    };
+
+    try {
+      const stopActivity = publishBotActivity("bot-xingling", "working");
+      cleanups.push(stopActivity);
+      const stopTelemetry = publishBotTelemetry("bot-xingling", {
+        ...deriveBotLiveTelemetry({
+          messages: [{ id: "u", role: "user", content: "持续分析" }],
+          busy: true,
+        }),
+        startedAt: Date.now() - 1000,
+      });
+      cleanups.push(stopTelemetry);
+
+      const qc = createTestQueryClient();
+      const view = await renderIslandShell(qc);
+      const shell = view.getByTestId("living-island-shell");
+
+      // 收起态不挂载计时器叶子，不注册 1000ms 定时器
+      expect(view.queryByTestId("living-island-elapsed")).toBeNull();
+      expect(activeIntervals.size).toBe(0);
+
+      // 展开后挂载 IslandElapsedTimer，注册 1 个 1000ms 定时器
+      fireEvent.click(view.getByTestId("working-crew-chip-bot-xingling"));
+      const elapsedEl = await waitFor(() =>
+        view.getByTestId("living-island-elapsed"),
+      );
+      expect(elapsedEl.textContent).toBe("1 秒");
+      expect(activeIntervals.size).toBe(1);
+
+      // 推进 2 次 1s tick：仅更新计时器文本，零布局测量回流，零内联宽高写入
+      trackingRectCalls = true;
+      act(() => {
+        clockOffsetMs += 1000;
+        for (const entry of activeIntervals.values()) entry.fn();
+      });
+      expect(elapsedEl.textContent).toBe("2 秒");
+
+      act(() => {
+        clockOffsetMs += 1000;
+        for (const entry of activeIntervals.values()) entry.fn();
+      });
+      trackingRectCalls = false;
+
+      expect(elapsedEl.textContent).toBe("3 秒");
+      expect(rectCallsDuringTicks).toBe(0);
+      expect(shell.style.width).toBe("");
+      expect(shell.style.height).toBe("");
+
+      // 收起后立即清理定时器并卸载计时器叶子
+      fireEvent.keyDown(document, { key: "Escape" });
+      await waitFor(() => {
+        expect(view.queryByTestId("living-island-elapsed")).toBeNull();
+      });
+      expect(activeIntervals.size).toBe(0);
+    } finally {
+      Date.now = origDateNow;
+      window.setInterval = origSetInterval;
+      window.clearInterval = origClearInterval;
+      HTMLElement.prototype.getBoundingClientRect = origGetBoundingClientRect;
     }
   });
 });

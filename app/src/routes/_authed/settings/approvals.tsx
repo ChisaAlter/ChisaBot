@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconChevronRight,
   IconCreditCard,
@@ -52,6 +51,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import {
   Select,
   SelectContent,
@@ -63,7 +63,6 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   addConfirmRule,
@@ -73,6 +72,7 @@ import {
   setConfirmPref,
 } from "@/lib/confirmations";
 import { agoText } from "@/lib/im";
+import { pageHead } from "@/lib/page-title";
 import {
   CONFIRM_CATEGORIES,
   CONFIRM_CATEGORY_INFO,
@@ -360,31 +360,23 @@ function PrefRow({
         </ItemDescription>
       </ItemContent>
       <ItemActions className="shrink-0">
-        {/* biome-ignore lint/a11y/useSemanticElements: .sg-segmented 内联分段按钮组不使用 fieldset 默认边框与块级布局 */}
-        <div
-          aria-label={`${pref.label}：先问我还是直接做`}
-          className="sg-segmented"
-          role="group"
-        >
-          {(["ask", "auto"] as const).map((value) => (
-            <button
-              aria-pressed={mode === value}
-              className={cn("sg-segmented-item", mode === value && "is-selected")}
-              data-testid={`pref-${pref.category}-${value}`}
-              disabled={pref.locked && value === "auto"}
-              key={value}
-              onClick={() => void choose(value)}
-              title={
-                pref.locked && value === "auto"
-                  ? `${pref.label}一律先问你`
-                  : undefined
-              }
-              type="button"
-            >
-              {CONFIRM_MODE_LABEL[value]}
-            </button>
-          ))}
-        </div>
+        <GlassTabs<"ask" | "auto">
+          ariaLabel={`${pref.label}：先问我还是直接做`}
+          items={(["ask", "auto"] as const).map((value) => ({
+            value,
+            label: CONFIRM_MODE_LABEL[value],
+            disabled: pref.locked && value === "auto",
+            testId: `pref-${pref.category}-${value}`,
+            title:
+              pref.locked && value === "auto"
+                ? `${pref.label}一律先问你`
+                : undefined,
+          }))}
+          onValueChange={(next) => void choose(next)}
+          role="radiogroup"
+          size="default"
+          value={mode}
+        />
       </ItemActions>
     </Item>
   );

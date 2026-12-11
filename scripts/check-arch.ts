@@ -1250,6 +1250,1289 @@ function checkNoDeprecatedZodV3(): void {
   }
 }
 
+// ============================================================================
+// Rules 10–17: Frontend Canonical Layout, Design System, GPU Budget & IPC Guards
+// ============================================================================
+
+const JS_EXTS = new Set([".js", ".mjs", ".cjs"]);
+
+const isVendorFile = (rel: string): boolean =>
+  rel.startsWith("app/src/vendor/") || rel.includes("/vendor/");
+
+const RULE10_PAGE_SHELL_EXEMPT_ROUTES = new Set([
+  "app/src/routes/_authed/_app.tsx",
+  "app/src/routes/_authed/admin/route.tsx",
+  "app/src/routes/_authed/settings/route.tsx",
+  "app/src/routes/_authed/_app/index.tsx",
+  "app/src/routes/_authed/_app/bot.tsx",
+  "app/src/routes/_authed/onboarding.tsx",
+]);
+
+function isRule10ExemptRoute(rel: string): boolean {
+  if (RULE10_PAGE_SHELL_EXEMPT_ROUTES.has(rel)) return true;
+  if (rel.startsWith("app/src/routes/_authed/_app/channel/")) return true;
+  return false;
+}
+
+function collectJsxTagNames(sf: ts.SourceFile): Set<string> {
+  const tags = new Set<string>();
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      if (ts.isIdentifier(node.tagName)) tags.add(node.tagName.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return tags;
+}
+
+function getRouteCreateOptions(
+  sf: ts.SourceFile,
+): ts.ObjectLiteralExpression | null {
+  let found: ts.ObjectLiteralExpression | null = null;
+  const visit = (node: ts.Node) => {
+    if (found) return;
+    if (
+      ts.isCallExpression(node) &&
+      ts.isCallExpression(node.expression) &&
+      node.arguments.length >= 1
+    ) {
+      const outer = node.expression.expression;
+      const isCreate =
+        (ts.isIdentifier(outer) && outer.text === "createFileRoute") ||
+        (ts.isPropertyAccessExpression(outer) &&
+          outer.name.text === "createFileRoute");
+      if (isCreate) {
+        const arg0 = node.arguments[0];
+        if (arg0 && ts.isObjectLiteralExpression(arg0)) {
+          found = arg0;
+          return;
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function routeOptionsHasComponent(opt: ts.ObjectLiteralExpression): boolean {
+  for (const prop of opt.properties) {
+    if (
+      (ts.isPropertyAssignment(prop) ||
+        ts.isShorthandPropertyAssignment(prop) ||
+        ts.isMethodDeclaration(prop)) &&
+      getPropertyNameText(prop.name) === "component"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPureRedirectOrOutletRoute(tags: ReadonlySet<string>): boolean {
+  if (tags.size === 0) return true;
+  for (const tag of tags) {
+    if (tag !== "Outlet" && tag !== "Navigate") return false;
+  }
+  return true;
+}
+
+function resolveAppModuleFile(fromAbs: string, spec: string): string | null {
+  let base: string | null = null;
+  if (spec.startsWith("@/")) {
+    base = path.join(ROOT, "app", "src", spec.slice(2));
+  } else if (spec.startsWith(".")) {
+    base = path.resolve(path.dirname(fromAbs), spec);
+  } else {
+    return null;
+  }
+  const candidates = [
+    base,
+    `${base}.tsx`,
+    `${base}.ts`,
+    path.join(base, "index.tsx"),
+    path.join(base, "index.ts"),
+  ];
+  for (const cand of candidates) {
+    if (existsSync(cand) && statSync(cand).isFile()) return cand;
+  }
+  return null;
+}
+
+export type ModuleLookup = (
+  fromRel: string,
+  specifier: string,
+) => { rel: string; sf: ts.SourceFile } | null;
+
+function sourceRendersPageShell(
+  rel: string,
+  sf: ts.SourceFile,
+  lookup: ModuleLookup,
+  visited = new Set<string>(),
+  depth = 0,
+): boolean {
+  if (visited.has(rel) || depth > 3) return false;
+  visited.add(rel);
+  const tags = collectJsxTagNames(sf);
+  if (tags.has("PageShell")) return true;
+
+  for (const stmt of sf.statements) {
+    if (
+      ts.isImportDeclaration(stmt) &&
+      ts.isStringLiteral(stmt.moduleSpecifier) &&
+      !stmt.importClause?.isTypeOnly
+    ) {
+      const spec = stmt.moduleSpecifier.text;
+      const target = lookup(rel, spec);
+      if (
+        target &&
+        (target.rel.startsWith("app/src/components/") ||
+          target.rel.startsWith("app/src/routes/"))
+      ) {
+        if (
+          sourceRendersPageShell(
+            target.rel,
+            target.sf,
+            lookup,
+            visited,
+            depth + 1,
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export function findCanonicalPageShellViolations(
+  rel: string,
+  sf: ts.SourceFile,
+  lookup: ModuleLookup,
+): Violation[] {
+  if (
+    !rel.startsWith("app/src/routes/_authed/") ||
+    isRule10ExemptRoute(rel)
+  ) {
+    return [];
+  }
+  const options = getRouteCreateOptions(sf);
+  if (!options) return [];
+  if (!routeOptionsHasComponent(options)) return [];
+
+  const tags = collectJsxTagNames(sf);
+  if (isPureRedirectOrOutletRoute(tags)) return [];
+
+  if (!sourceRendersPageShell(rel, sf, lookup)) {
+    return [
+      {
+        rule: "Rule 10 (ui-canonical-page-shell)",
+        file: rel,
+        line: lineOf(sf, options),
+        message:
+          "Authenticated non-exempt page route must render <PageShell> (directly or via its imported page component)",
+      },
+    ];
+  }
+  return [];
+}
+
+function checkCanonicalPageShell(): void {
+  const authedDir = path.join(ROOT, "app", "src", "routes", "_authed");
+  const cache = new Map<string, ts.SourceFile>();
+  const getParsed = (abs: string): ts.SourceFile => {
+    const cached = cache.get(abs);
+    if (cached) return cached;
+    const { sf } = parseSource(abs);
+    cache.set(abs, sf);
+    return sf;
+  };
+  const lookup: ModuleLookup = (fromRel, specifier) => {
+    const fromAbs = path.join(ROOT, fromRel);
+    const resolved = resolveAppModuleFile(fromAbs, specifier);
+    if (!resolved) return null;
+    return { rel: relPath(resolved), sf: getParsed(resolved) };
+  };
+
+  for (const file of collectFiles(authedDir, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    for (const v of findCanonicalPageShellViolations(
+      rel,
+      getParsed(file),
+      lookup,
+    )) {
+      violations.push(v);
+    }
+  }
+}
+
+const BANNED_SKYGLASS_IMPORTS = new Set(["SettingRow", "ListRow"]);
+const BANNED_LEGACY_CLASSNAMES = new Set([
+  "sg-segmented",
+  "sg-segmented-item",
+  "sg-srow",
+  "sg-lrow",
+  "tc-nav",
+  "tc-nav-item",
+  "tc-workspace",
+  "tc-error",
+  "tc-empty",
+  "tc-select",
+  "glass-mini-island",
+  "glass-mini-peek",
+]);
+
+function collectClassNameTextNodes(
+  attr: ts.JsxAttribute,
+): Array<{ text: string; node: ts.Node }> {
+  const out: Array<{ text: string; node: ts.Node }> = [];
+  if (!attr.initializer) return out;
+  const visit = (node: ts.Node) => {
+    if (isTextNode(node)) {
+      out.push({ text: node.text, node });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(attr.initializer);
+  return out;
+}
+
+function isSkyglassSpecifier(specifier: string, fromRel: string): boolean {
+  const norm = toPosix(specifier).replace(/\.(tsx?|mts|cts)$/, "");
+  if (norm === "@/components/ui/skyglass" || norm.endsWith("/ui/skyglass")) {
+    return true;
+  }
+  if (norm.startsWith(".")) {
+    const resolved = toPosix(
+      path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), norm)),
+    );
+    return resolved === "app/src/components/ui/skyglass";
+  }
+  return false;
+}
+
+function isMiniRailCssSpecifier(specifier: string, fromRel: string): boolean {
+  const norm = toPosix(specifier);
+  if (
+    norm === "@/components/layout/mini-rail.css" ||
+    norm.endsWith("/mini-rail.css") ||
+    norm === "mini-rail.css"
+  ) {
+    return true;
+  }
+  if (norm.startsWith(".")) {
+    const resolved = toPosix(
+      path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), norm)),
+    );
+    return resolved === "app/src/components/layout/mini-rail.css";
+  }
+  return false;
+}
+
+export function findLegacyDialectViolations(
+  sf: ts.SourceFile,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const spec = node.moduleSpecifier.text;
+      if (isMiniRailCssSpecifier(spec, rel)) {
+        found.push({
+          rule: "Rule 11 (ui-no-legacy-dialect)",
+          file: rel,
+          line: lineOf(sf, node.moduleSpecifier),
+          message: `Legacy stylesheet import "${spec}" is forbidden; mini-rail styles live in app/src/styles.css`,
+        });
+      }
+      if (
+        isSkyglassSpecifier(spec, rel) &&
+        node.importClause?.namedBindings &&
+        ts.isNamedImports(node.importClause.namedBindings)
+      ) {
+        for (const el of node.importClause.namedBindings.elements) {
+          const importedName = el.propertyName?.text ?? el.name.text;
+          if (BANNED_SKYGLASS_IMPORTS.has(importedName)) {
+            found.push({
+              rule: "Rule 11 (ui-no-legacy-dialect)",
+              file: rel,
+              line: lineOf(sf, el),
+              message: `Deprecated skyglass export "${importedName}" is forbidden; use SettingsRow from "@/components/settings/settings-primitives"`,
+            });
+          }
+        }
+      }
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      isSkyglassSpecifier(node.moduleSpecifier.text, rel) &&
+      node.exportClause &&
+      ts.isNamedExports(node.exportClause)
+    ) {
+      for (const el of node.exportClause.elements) {
+        const exportedName = el.propertyName?.text ?? el.name.text;
+        if (BANNED_SKYGLASS_IMPORTS.has(exportedName)) {
+          found.push({
+            rule: "Rule 11 (ui-no-legacy-dialect)",
+            file: rel,
+            line: lineOf(sf, el),
+            message: `Re-exporting deprecated skyglass symbol "${exportedName}" is forbidden`,
+          });
+        }
+      }
+    } else if (
+      ts.isJsxAttribute(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "className"
+    ) {
+      for (const { text, node: txtNode } of collectClassNameTextNodes(node)) {
+        for (const token of text.split(/\s+/)) {
+          if (!token) continue;
+          if (BANNED_LEGACY_CLASSNAMES.has(token)) {
+            found.push({
+              rule: "Rule 11 (ui-no-legacy-dialect)",
+              file: rel,
+              line: lineOf(sf, txtNode),
+              message: `Legacy dialect className "${token}" is forbidden; use canonical UI primitives`,
+            });
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function checkNoLegacyDialect(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    if (isVendorFile(rel)) continue;
+    const { sf } = parseSource(file);
+    for (const v of findLegacyDialectViolations(sf, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
+export const STYLES_CSS_MAX_LINES = 13911;
+
+const ALLOWED_COMPONENT_CSS_FILES = new Set([
+  "app/src/components/agents/orb/agent-orb.css",
+  "app/src/components/chat/turn-timeline.css",
+  "app/src/components/magpie/magpie-install.css",
+  "app/src/components/panels/tasks-rail-card.css",
+  "app/src/components/rich-previews/link-card.css",
+  "app/src/components/settings/wallpaper-crop-dialog.css",
+  "app/src/components/task-center/task-center.css",
+]);
+
+const CSS_OVERRIDE_LAYER_ALLOWLIST = new Set([
+  "app/src/styles/materials.css",
+  "app/src/perf-noblur.css",
+  "app/src/a11y-modes.css",
+]);
+
+const LG_CANONICAL_OWNER = "app/src/styles/composer-rail-v93.css";
+const SHELL_CARD_CANONICAL_OWNERS = new Set([
+  "app/src/styles.css",
+  "app/src/styles/composer-rail-v93.css",
+]);
+const SHELL_CARD_CLASSES = new Set(["page-rows", "sg-card", "a-monolith"]);
+
+function isReducedMotionMedia(atrule: csstree.Atrule): boolean {
+  if (atrule.name.toLowerCase() !== "media" || !atrule.prelude) return false;
+  return csstree
+    .generate(atrule.prelude)
+    .toLowerCase()
+    .includes("prefers-reduced-motion");
+}
+
+function collectSelectorClasses(selector: csstree.CssNode): string[] {
+  const classes: string[] = [];
+  csstree.walk(selector, {
+    visit: "ClassSelector",
+    enter(cls) {
+      classes.push(cls.name);
+    },
+  });
+  return classes;
+}
+
+export function findCssSingleOwnerViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  if (CSS_OVERRIDE_LAYER_ALLOWLIST.has(rel)) return [];
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+  let reducedMotionDepth = 0;
+
+  csstree.walk(ast, {
+    enter(node: csstree.CssNode) {
+      if (node.type === "Atrule" && isReducedMotionMedia(node)) {
+        reducedMotionDepth++;
+        return;
+      }
+      if (node.type !== "Rule") return;
+      if (reducedMotionDepth > 0) return;
+
+      const selectors: csstree.Selector[] = [];
+      csstree.walk(node.prelude, {
+        visit: "Selector",
+        enter(sel) {
+          selectors.push(sel);
+        },
+      });
+
+      for (const sel of selectors) {
+        const classes = collectSelectorClasses(sel);
+        const lgClasses = classes.filter((c) => c.startsWith("lg-"));
+        if (lgClasses.length > 0 && rel !== LG_CANONICAL_OWNER) {
+          const hasMiniLens = classes.includes("mini-lens");
+          const hasNonLgScope = classes.some((c) => !c.startsWith("lg-"));
+          if (!hasMiniLens && !hasNonLgScope) {
+            found.push({
+              rule: "Rule 12 (css-single-owner-and-ratchet)",
+              file: rel,
+              line: sel.loc?.start.line ?? node.loc?.start.line,
+              message: `Standalone ".lg-*" primitive selector "${csstree.generate(sel)}" must only be defined in ${LG_CANONICAL_OWNER}`,
+            });
+          }
+        }
+
+        if (!SHELL_CARD_CANONICAL_OWNERS.has(rel)) {
+          const hit = classes.find((c) => SHELL_CARD_CLASSES.has(c));
+          if (hit) {
+            found.push({
+              rule: "Rule 12 (css-single-owner-and-ratchet)",
+              file: rel,
+              line: sel.loc?.start.line ?? node.loc?.start.line,
+              message: `Canonical shell/card primitive ".${hit}" must not be redefined outside styles.css / composer-rail-v93.css`,
+            });
+          }
+        }
+      }
+    },
+    leave(node: csstree.CssNode) {
+      if (node.type === "Atrule" && isReducedMotionMedia(node)) {
+        reducedMotionDepth--;
+      }
+    },
+  });
+
+  return found;
+}
+
+export function findComponentCssAllowlistViolations(
+  cssRelPaths: readonly string[],
+): Violation[] {
+  const found: Violation[] = [];
+  for (const rel of cssRelPaths) {
+    if (
+      rel.startsWith("app/src/components/") &&
+      !ALLOWED_COMPONENT_CSS_FILES.has(rel)
+    ) {
+      found.push({
+        rule: "Rule 12 (css-single-owner-and-ratchet)",
+        file: rel,
+        message:
+          "Adding new standalone CSS files under app/src/components/** is forbidden; reuse canonical design tokens and styles",
+      });
+    }
+  }
+  return found;
+}
+
+export function findStylesCssRatchetViolations(
+  cssText: string,
+  maxLines = STYLES_CSS_MAX_LINES,
+): Violation[] {
+  const lineCount =
+    cssText.length === 0
+      ? 0
+      : cssText.split("\n").length - (cssText.endsWith("\n") ? 1 : 0);
+  if (lineCount > maxLines) {
+    return [
+      {
+        rule: "Rule 12 (css-single-owner-and-ratchet)",
+        file: "app/src/styles.css",
+        message: `app/src/styles.css has ${lineCount} lines (ratchet limit: ${maxLines}); remove dead rules instead of growing styles.css`,
+      },
+    ];
+  }
+  return [];
+}
+
+function checkCssSingleOwnerAndRatchet(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+  const cssFiles = collectFiles(appSrc, (n) => n.endsWith(".css")).filter(
+    (f) => !isVendorFile(relPath(f)),
+  );
+  const cssRelPaths = cssFiles.map(relPath);
+
+  for (const v of findComponentCssAllowlistViolations(cssRelPaths)) {
+    violations.push(v);
+  }
+  for (const file of cssFiles) {
+    const rel = relPath(file);
+    const text = readFileSync(file, "utf8");
+    for (const v of findCssSingleOwnerViolations(text, rel)) {
+      violations.push(v);
+    }
+    if (rel === "app/src/styles.css") {
+      for (const v of findStylesCssRatchetViolations(text)) {
+        violations.push(v);
+      }
+    }
+  }
+}
+
+const PC_UI_TOKEN_CARD_CLASSES = new Set(["qa-panel", "auth-card", "sg-card"]);
+const COLOR_BG_BORDER_PROPS = new Set([
+  "background",
+  "background-color",
+  "border",
+  "border-color",
+  "border-top",
+  "border-right",
+  "border-bottom",
+  "border-left",
+  "border-top-color",
+  "border-right-color",
+  "border-bottom-color",
+  "border-left-color",
+]);
+
+export function findPcUiTokenSyncViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  if (rel === "pc/src/ui/skyglass-tokens.css") return [];
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      const classes = collectSelectorClasses(rule.prelude);
+      const targetClass = classes.find((c) => PC_UI_TOKEN_CARD_CLASSES.has(c));
+      if (!targetClass) return;
+
+      csstree.walk(rule.block, {
+        visit: "Declaration",
+        enter(decl) {
+          const prop = decl.property.toLowerCase();
+          if (!COLOR_BG_BORDER_PROPS.has(prop)) return;
+          let hasRgba = false;
+          csstree.walk(decl.value, {
+            visit: "Function",
+            enter(fn) {
+              if (fn.name.toLowerCase() === "rgba") hasRgba = true;
+            },
+          });
+          if (hasRgba) {
+            found.push({
+              rule: "Rule 13 (pc-ui-token-sync)",
+              file: rel,
+              line: decl.loc?.start.line,
+              message: `Hardcoded rgba(...) on ".${targetClass}" (${prop}) is forbidden; consume skyglass-tokens.css variables`,
+            });
+          }
+        },
+      });
+    },
+  });
+
+  return found;
+}
+
+function checkPcUiTokenSync(): void {
+  const pcUiDir = path.join(ROOT, "pc", "src", "ui");
+  for (const file of collectFiles(pcUiDir, (n) => n.endsWith(".css"))) {
+    const rel = relPath(file);
+    const text = readFileSync(file, "utf8");
+    for (const v of findPcUiTokenSyncViolations(text, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
+const BACKDROP_FILTER_ALLOWLIST = new Set([
+  "app/src/styles/materials.css",
+  "app/src/perf-noblur.css",
+  "pc/src/ui/login.css",
+]);
+const MAX_BACKDROP_BLUR_PX = 16;
+
+function selectorIsOpticsOptIn(sel: csstree.Selector): boolean {
+  let matched = false;
+  csstree.walk(sel, {
+    visit: "AttributeSelector",
+    enter(attr) {
+      if (attr.name.name.toLowerCase() !== "data-optics" || !attr.value) return;
+      const raw =
+        attr.value.type === "String"
+          ? attr.value.value
+          : attr.value.type === "Identifier"
+            ? attr.value.name
+            : "";
+      if (raw === "crisp" || raw === "vivid") matched = true;
+    },
+  });
+  return matched;
+}
+
+function ruleIsOpticsOptIn(prelude: csstree.CssNode): boolean {
+  const selectors: csstree.Selector[] = [];
+  csstree.walk(prelude, {
+    visit: "Selector",
+    enter(sel) {
+      selectors.push(sel);
+    },
+  });
+  return selectors.length > 0 && selectors.every(selectorIsOpticsOptIn);
+}
+
+export function findCssGpuBackdropBudgetViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      const optInOptics = ruleIsOpticsOptIn(rule.prelude);
+      csstree.walk(rule.block, {
+        visit: "Declaration",
+        enter(decl) {
+          const prop = decl.property.toLowerCase();
+          if (prop === "-webkit-backdrop-filter") {
+            found.push({
+              rule: "Rule 14 (css-gpu-backdrop-budget)",
+              file: rel,
+              line: decl.loc?.start.line,
+              message:
+                "Prefixed -webkit-backdrop-filter is forbidden; use unprefixed backdrop-filter within the allowlist",
+            });
+            return;
+          }
+
+          if (prop !== "backdrop-filter" && prop !== "--surface-blur") return;
+
+          const val = csstree.generate(decl.value).trim();
+          const valLower = val.toLowerCase();
+
+          if (
+            prop === "backdrop-filter" &&
+            valLower !== "none" &&
+            !BACKDROP_FILTER_ALLOWLIST.has(rel)
+          ) {
+            found.push({
+              rule: "Rule 14 (css-gpu-backdrop-budget)",
+              file: rel,
+              line: decl.loc?.start.line,
+              message: `Non-none backdrop-filter ("${val}") is forbidden outside the controlled material allowlist`,
+            });
+          }
+
+          csstree.walk(decl.value, {
+            enter(node: csstree.CssNode) {
+              if (
+                node.type === "Function" &&
+                node.name.toLowerCase() === "blur"
+              ) {
+                csstree.walk(node, {
+                  visit: "Dimension",
+                  enter(dim) {
+                    if (
+                      dim.unit.toLowerCase() === "px" &&
+                      Number(dim.value) > MAX_BACKDROP_BLUR_PX
+                    ) {
+                      found.push({
+                        rule: "Rule 14 (css-gpu-backdrop-budget)",
+                        file: rel,
+                        line: decl.loc?.start.line,
+                        message: `Backdrop blur(${dim.value}px) exceeds GPU budget limit (${MAX_BACKDROP_BLUR_PX}px)`,
+                      });
+                    }
+                  },
+                });
+              } else if (node.type === "Url") {
+                const rawUrl = node.value.trim().replace(/^["']|["']$/g, "");
+                if (rawUrl.startsWith("#") && !optInOptics) {
+                  found.push({
+                    rule: "Rule 14 (css-gpu-backdrop-budget)",
+                    file: rel,
+                    line: decl.loc?.start.line,
+                    message: `SVG backdrop filter url(${rawUrl}) is forbidden on default selectors; scope to [data-optics="crisp"] or [data-optics="vivid"]`,
+                  });
+                }
+              }
+            },
+          });
+        },
+      });
+    },
+  });
+
+  return found;
+}
+
+function checkCssGpuBackdropBudget(): void {
+  const roots = [
+    path.join(ROOT, "app", "src"),
+    path.join(ROOT, "pc", "src", "ui"),
+  ];
+  for (const dir of roots) {
+    for (const file of collectFiles(dir, (n) => n.endsWith(".css"))) {
+      const rel = relPath(file);
+      if (isVendorFile(rel)) continue;
+      const text = readFileSync(file, "utf8");
+      for (const v of findCssGpuBackdropBudgetViolations(text, rel)) {
+        violations.push(v);
+      }
+    }
+  }
+}
+
+const BANNED_WILL_CHANGE_LAYOUT_PROPS = new Set([
+  "width",
+  "height",
+  "top",
+  "left",
+  "right",
+  "bottom",
+  "margin",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "padding",
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
+  "border-radius",
+]);
+
+const TOP_LEVEL_SHELL_CLASSES = new Set([
+  "a-monolith",
+  "a-top-brand-slot",
+  "dyn-shell",
+  "island-mount",
+]);
+
+const BANNED_SHELL_TRANSITION_PROPS = new Set([
+  "width",
+  "height",
+  "left",
+  "top",
+  "padding",
+  "padding-left",
+  "padding-right",
+  "padding-top",
+  "padding-bottom",
+]);
+
+function selectorTargetsTopLevelShell(sel: csstree.Selector): boolean {
+  // Inspect only the rightmost compound selector (the element actually styled by the rule).
+  const nodes: csstree.CssNode[] = [];
+  sel.children.forEach((child) => {
+    nodes.push(child);
+  });
+  let start = 0;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i]?.type === "Combinator") {
+      start = i + 1;
+      break;
+    }
+  }
+  for (let i = start; i < nodes.length; i++) {
+    const part = nodes[i];
+    if (!part) continue;
+    if (
+      part.type === "ClassSelector" &&
+      TOP_LEVEL_SHELL_CLASSES.has(part.name)
+    ) {
+      return true;
+    }
+    if (
+      part.type === "AttributeSelector" &&
+      part.name.name.toLowerCase() === "data-slot" &&
+      part.value
+    ) {
+      const val =
+        part.value.type === "String"
+          ? part.value.value
+          : part.value.type === "Identifier"
+            ? part.value.name
+            : "";
+      if (val === "sidebar") return true;
+    }
+  }
+  return false;
+}
+
+export function findCssNoLayoutAnimationViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      let targetsShell = false;
+      csstree.walk(rule.prelude, {
+        visit: "Selector",
+        enter(sel) {
+          if (selectorTargetsTopLevelShell(sel)) targetsShell = true;
+        },
+      });
+
+      csstree.walk(rule.block, {
+        visit: "Declaration",
+        enter(decl) {
+          const prop = decl.property.toLowerCase();
+          if (prop === "will-change") {
+            csstree.walk(decl.value, {
+              visit: "Identifier",
+              enter(id) {
+                const name = id.name.toLowerCase();
+                if (BANNED_WILL_CHANGE_LAYOUT_PROPS.has(name)) {
+                  found.push({
+                    rule: "Rule 15 (css-no-layout-animation)",
+                    file: rel,
+                    line: decl.loc?.start.line,
+                    message: `will-change layout property "${name}" is forbidden; promote only GPU compositor properties (transform, opacity)`,
+                  });
+                }
+              },
+            });
+          } else if (prop === "transition" || prop === "transition-property") {
+            csstree.walk(decl.value, {
+              visit: "Identifier",
+              enter(id) {
+                const name = id.name.toLowerCase();
+                if (name === "all") {
+                  found.push({
+                    rule: "Rule 15 (css-no-layout-animation)",
+                    file: rel,
+                    line: decl.loc?.start.line,
+                    message: `"${prop}: all" is forbidden; list explicit non-layout transition properties`,
+                  });
+                } else if (
+                  targetsShell &&
+                  BANNED_SHELL_TRANSITION_PROPS.has(name)
+                ) {
+                  found.push({
+                    rule: "Rule 15 (css-no-layout-animation)",
+                    file: rel,
+                    line: decl.loc?.start.line,
+                    message: `Shell layout transition on "${name}" is forbidden; animate transform/opacity instead`,
+                  });
+                }
+              },
+            });
+          }
+        },
+      });
+    },
+  });
+
+  return found;
+}
+
+function getJsxStaticStringAttr(
+  attrs: ts.JsxAttributes,
+  attrName: string,
+): { value: string; node: ts.Node } | null {
+  for (const prop of attrs.properties) {
+    if (!ts.isJsxAttribute(prop) || prop.name.getText() !== attrName) continue;
+    if (!prop.initializer) return null;
+    if (ts.isStringLiteral(prop.initializer)) {
+      return { value: prop.initializer.text, node: prop.initializer };
+    }
+    if (
+      ts.isJsxExpression(prop.initializer) &&
+      prop.initializer.expression &&
+      ts.isStringLiteralLike(prop.initializer.expression)
+    ) {
+      return {
+        value: prop.initializer.expression.text,
+        node: prop.initializer.expression,
+      };
+    }
+  }
+  return null;
+}
+
+export function findTsxNoLayoutAnimationViolations(
+  sf: ts.SourceFile,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      let hasMonolithClass = false;
+      for (const prop of node.attributes.properties) {
+        if (
+          ts.isJsxAttribute(prop) &&
+          ts.isIdentifier(prop.name) &&
+          prop.name.text === "className"
+        ) {
+          for (const { text, node: txtNode } of collectClassNameTextNodes(
+            prop,
+          )) {
+            for (const rawToken of text.split(/\s+/)) {
+              if (!rawToken) continue;
+              const base = (rawToken.split(":").pop() ?? rawToken).replace(
+                /^!/,
+                "",
+              );
+              if (base === "a-monolith") hasMonolithClass = true;
+              if (base === "transition-all") {
+                found.push({
+                  rule: "Rule 15 (css-no-layout-animation)",
+                  file: rel,
+                  line: lineOf(sf, txtNode),
+                  message: `Tailwind class "${rawToken}" is forbidden; list explicit GPU transition utilities`,
+                });
+              } else if (
+                base === "backdrop-blur" ||
+                (base.startsWith("backdrop-blur-") &&
+                  base !== "backdrop-blur-none")
+              ) {
+                found.push({
+                  rule: "Rule 15 (css-no-layout-animation)",
+                  file: rel,
+                  line: lineOf(sf, txtNode),
+                  message: `Raw Tailwind "${rawToken}" is forbidden; use canonical data-surface tokens`,
+                });
+              }
+            }
+          }
+        }
+      }
+      if (hasMonolithClass) {
+        const surface = getJsxStaticStringAttr(node.attributes, "data-surface");
+        if (surface && surface.value === "panel") {
+          found.push({
+            rule: "Rule 15 (css-no-layout-animation)",
+            file: rel,
+            line: lineOf(sf, surface.node),
+            message:
+              'Element with "a-monolith" must not set data-surface="panel" (avoids full-viewport backdrop-filter root)',
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function checkNoLayoutAnimation(): void {
+  for (const dir of [
+    path.join(ROOT, "app", "src"),
+    path.join(ROOT, "pc", "src", "ui"),
+  ]) {
+    for (const file of collectFiles(dir, (n) => n.endsWith(".css"))) {
+      const rel = relPath(file);
+      if (isVendorFile(rel)) continue;
+      for (const v of findCssNoLayoutAnimationViolations(
+        readFileSync(file, "utf8"),
+        rel,
+      )) {
+        violations.push(v);
+      }
+    }
+  }
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    if (isVendorFile(rel)) continue;
+    const { sf } = parseSource(file);
+    for (const v of findTsxNoLayoutAnimationViolations(sf, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
+function compoundSegmentInfo(segment: readonly csstree.CssNode[]): {
+  isRootAncestor: boolean;
+  isThemeSwitchFreeze: boolean;
+  hasUniversal: boolean;
+} {
+  let isRootAncestor = false;
+  let isThemeSwitchFreeze = false;
+  let hasUniversal = false;
+
+  for (const part of segment) {
+    if (part.type === "TypeSelector") {
+      const lower = part.name.toLowerCase();
+      if (lower === "html" || lower === "body") isRootAncestor = true;
+      if (lower === "*") hasUniversal = true;
+    } else if (
+      part.type === "PseudoClassSelector" &&
+      part.name.toLowerCase() === "root"
+    ) {
+      isRootAncestor = true;
+    } else if (
+      part.type === "AttributeSelector" &&
+      part.name.name.toLowerCase() === "data-theme-switching"
+    ) {
+      isThemeSwitchFreeze = true;
+    }
+  }
+  return { isRootAncestor, isThemeSwitchFreeze, hasUniversal };
+}
+
+export function findCssUniversalAncestorViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      if (rule.prelude.type !== "SelectorList") return;
+      rule.prelude.children.forEach((selNode) => {
+        if (selNode.type !== "Selector") return;
+        const segments: csstree.CssNode[][] = [[]];
+        const combinators: string[] = [];
+
+        selNode.children.forEach((child) => {
+          if (child.type === "Combinator") {
+            combinators.push(child.name);
+            segments.push([]);
+          } else {
+            segments[segments.length - 1]?.push(child);
+          }
+        });
+
+        for (let i = 1; i < segments.length; i++) {
+          const comb = combinators[i - 1];
+          const prev = segments[i - 1];
+          const curr = segments[i];
+          if (!prev || !curr) continue;
+          if (comb !== " ") continue;
+          const currInfo = compoundSegmentInfo(curr);
+          if (!currInfo.hasUniversal) continue;
+          const prevInfo = compoundSegmentInfo(prev);
+          if (prevInfo.isRootAncestor && !prevInfo.isThemeSwitchFreeze) {
+            found.push({
+              rule: "Rule 16 (css-no-universal-ancestor-selector)",
+              file: rel,
+              line: selNode.loc?.start.line ?? rule.loc?.start.line,
+              message: `Root-ancestor universal descendant selector "${csstree.generate(selNode)}" triggers full-DOM style invalidation; target explicit selectors instead`,
+            });
+          }
+        }
+      });
+    },
+  });
+
+  return found;
+}
+
+function checkCssUniversalAncestorSelector(): void {
+  for (const dir of [
+    path.join(ROOT, "app", "src"),
+    path.join(ROOT, "pc", "src", "ui"),
+  ]) {
+    for (const file of collectFiles(dir, (n) => n.endsWith(".css"))) {
+      const rel = relPath(file);
+      if (isVendorFile(rel)) continue;
+      for (const v of findCssUniversalAncestorViolations(
+        readFileSync(file, "utf8"),
+        rel,
+      )) {
+        violations.push(v);
+      }
+    }
+  }
+}
+
+function isDocumentRootTargetExpr(
+  expr: ts.Expression,
+  rootVars: ReadonlySet<string>,
+): boolean {
+  const u = unwrapExpr(expr);
+  if (ts.isIdentifier(u) && rootVars.has(u.text)) return true;
+  if (ts.isPropertyAccessExpression(u)) {
+    const prop = u.name.text;
+    if (prop !== "body" && prop !== "documentElement") return false;
+    const obj = unwrapExpr(u.expression);
+    if (ts.isIdentifier(obj) && obj.text === "document") return true;
+    if (
+      ts.isPropertyAccessExpression(obj) &&
+      ts.isIdentifier(obj.expression) &&
+      (obj.expression.text === "window" ||
+        obj.expression.text === "globalThis") &&
+      obj.name.text === "document"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function optionsEnablesSubtreeOrChildList(
+  expr: ts.Expression,
+  objVars: ReadonlyMap<string, ts.ObjectLiteralExpression>,
+): boolean {
+  const u = unwrapExpr(expr);
+  const obj = ts.isObjectLiteralExpression(u)
+    ? u
+    : ts.isIdentifier(u)
+      ? objVars.get(u.text)
+      : undefined;
+  if (!obj) return false;
+  for (const prop of obj.properties) {
+    if (!ts.isPropertyAssignment(prop)) continue;
+    const key = getPropertyNameText(prop.name);
+    if (key === "childList" || key === "subtree") {
+      if (unwrapExpr(prop.initializer).kind === ts.SyntaxKind.TrueKeyword) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function findGlobalMutationObserverViolations(
+  sf: ts.SourceFile,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const rootVars = new Set<string>();
+  const objVars = new Map<string, ts.ObjectLiteralExpression>();
+
+  const collectBindings = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer
+    ) {
+      const init = unwrapExpr(node.initializer);
+      if (isDocumentRootTargetExpr(init, rootVars)) {
+        rootVars.add(node.name.text);
+      } else if (ts.isObjectLiteralExpression(init)) {
+        objVars.set(node.name.text, init);
+      }
+    }
+    ts.forEachChild(node, collectBindings);
+  };
+  collectBindings(sf);
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "observe" &&
+      node.arguments.length >= 2
+    ) {
+      const target = node.arguments[0];
+      const opts = node.arguments[1];
+      if (
+        target &&
+        opts &&
+        isDocumentRootTargetExpr(target, rootVars) &&
+        optionsEnablesSubtreeOrChildList(opts, objVars)
+      ) {
+        found.push({
+          rule: "Rule 17 (runtime-no-global-mo-or-sync-ipc)",
+          file: rel,
+          line: lineOf(sf, node),
+          message:
+            "Global MutationObserver on document.body/documentElement with childList/subtree is forbidden (attributes-only observation is allowed)",
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+export function findPcSyncIpcViolations(
+  sf: ts.SourceFile,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "sendSync"
+    ) {
+      found.push({
+        rule: "Rule 17 (runtime-no-global-mo-or-sync-ipc)",
+        file: rel,
+        line: lineOf(sf, node.expression.name),
+        message:
+          "Synchronous Electron IPC (.sendSync) is forbidden; pass boot data via additionalArguments or async invoke/on",
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function checkRuntimeNoGlobalMoOrSyncIpc(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    if (isVendorFile(rel)) continue;
+    const { sf } = parseSource(file);
+    for (const v of findGlobalMutationObserverViolations(sf, rel)) {
+      violations.push(v);
+    }
+  }
+  const pcSrc = path.join(ROOT, "pc", "src");
+  for (const file of collectFiles(pcSrc, (n) =>
+    JS_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    const text = readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    for (const v of findPcSyncIpcViolations(sf, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
 if (import.meta.main) {
   checkCrossBoundaryImports();
   checkDomainRedLines();
@@ -1260,6 +2543,14 @@ if (import.meta.main) {
   checkRouteCodeSplittingGuards();
   checkCanonicalZIndexTokens();
   checkNoDeprecatedZodV3();
+  checkCanonicalPageShell();
+  checkNoLegacyDialect();
+  checkCssSingleOwnerAndRatchet();
+  checkPcUiTokenSync();
+  checkCssGpuBackdropBudget();
+  checkNoLayoutAnimation();
+  checkCssUniversalAncestorSelector();
+  checkRuntimeNoGlobalMoOrSyncIpc();
 
   if (violations.length > 0) {
     console.error(
@@ -1272,5 +2563,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 9 rules clean).");
+  console.log("OK: AST architecture guard passed (all 17 rules clean).");
 }

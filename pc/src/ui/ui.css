@@ -20,15 +20,13 @@ button, input { font: inherit; color: inherit; }
 .center { text-align: center; }
 .hidden { display: none !important; }
 
-/* ---------- 玻璃面（与网页 .auth-card / .sg-card 同值）---------- */
+/* ---------- 实色提升面板（与网页单通道设计令牌同值，零无条件 backdrop-filter 模糊）---------- */
 .auth-card {
-  border-radius: var(--r-xl); border: 1px solid var(--stroke); background: var(--glass-1);
-  backdrop-filter: saturate(150%) blur(var(--blur-2));
+  border-radius: var(--r-xl); border: 1px solid var(--line-strong); background: var(--surface-solid-elevated);
   box-shadow: var(--shadow-2), var(--inset-hl);
 }
 .sg-card {
-  border-radius: var(--r-lg); border: 1px solid var(--stroke); background: var(--glass-1);
-  backdrop-filter: saturate(140%) blur(var(--blur-2));
+  border-radius: var(--r-bubble, 16px); border: 1px solid var(--line-strong); background: var(--surface-solid-elevated);
   box-shadow: var(--shadow-1), var(--inset-hl);
 }
 .sg-srow { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 14px 20px; }
@@ -57,9 +55,9 @@ button, input { font: inherit; color: inherit; }
 .btn:active { translate: 0 1px; }
 .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
 .btn:disabled { opacity: .5; pointer-events: none; }
-.btn.outline { color: var(--ink-1); background: var(--glass-2); border-color: var(--line-strong); box-shadow: none; }
-.btn.outline:hover { background: var(--glass-3); }
-.dark .btn.outline { background: rgba(255, 255, 255, .05); border-color: var(--line-strong); }
+.btn.outline { color: var(--ink-1); background: var(--surface-solid-control); border-color: var(--line-strong); box-shadow: none; }
+.btn.outline:hover { background: var(--hover-wash); }
+.dark .btn.outline { background: var(--surface-solid-control); border-color: var(--line-strong); }
 .btn.ghost { color: var(--ink-2); background: transparent; box-shadow: none; }
 .btn.ghost:hover { background: var(--glass-hover); color: var(--ink-1); }
 .btn.destructive { color: var(--danger); background: var(--danger-soft); box-shadow: none; }
@@ -86,10 +84,10 @@ button, input { font: inherit; color: inherit; }
 .field label { font-size: var(--fs-13); font-weight: 500; color: var(--ink-2); }
 .input {
   height: var(--ctl-md); width: 100%; padding: 0 12px; border-radius: var(--r-md); outline: none;
-  border: 1px solid var(--line-strong); background: var(--glass-2); font-size: var(--fs-14); color: var(--ink-1);
+  border: 1px solid var(--line-strong); background: var(--surface-solid-control); font-size: var(--fs-14); color: var(--ink-1);
   transition: border-color var(--dur-1), box-shadow var(--dur-1), background var(--dur-1);
 }
-.dark .input { background: rgba(255, 255, 255, .05); }
+.dark .input { background: var(--surface-solid-control); }
 .input::placeholder { color: var(--ink-4); }
 .input:focus { outline: none; border-color: var(--focus-line, var(--line-strong)); box-shadow: none; background: var(--glass-3); }
 .hint { font-size: var(--fs-12); color: var(--ink-3); }

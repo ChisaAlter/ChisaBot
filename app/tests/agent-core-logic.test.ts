@@ -244,7 +244,10 @@ describe("agent-core selectors", () => {
         message: "",
       }),
     ).toBe("未认证");
-    expect(hostLabelOf(makeOption({ driver: "dsh" }))).toBe("本机运行时");
+    expect(hostLabelOf(makeOption({ driver: "dsh" }))).toBe("服务端运行时");
+    expect(
+      hostLabelOf(makeOption({ driver: "dsh" }), { desktopLocal: true }),
+    ).toBe("本机运行时");
     expect(hostLabelOf(makeOption({ environmentName: "Office PC" }))).toBe(
       "Office PC",
     );

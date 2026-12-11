@@ -6,8 +6,19 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
 
 const desktopPrefs = require("../src/desktop-prefs");
+const {
+  createCompactController,
+} = require("../src/compact-window");
+const {
+  attachChatWindowBoundsTracker,
+} = require("../src/window-bounds");
+const {
+  QUICK_ASK_ACTIONS,
+  findQuickAskAction,
+} = require("../src/ui/quick-ask-actions");
 const {
   createQuickAskShortcutController,
 } = require("../src/main/quick-ask-shortcut");
@@ -185,9 +196,13 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
         this.listeners = new Map();
         this.sent = [];
         this.loadedFile = null;
+        this.loadedUrls = [];
         this.webContents = {
           send: (channel, payload) => this.sent.push({ channel, payload }),
           getURL: () => "https://chisa.example/",
+          on: () => {},
+          once: () => {},
+          setWindowOpenHandler: () => {},
         };
         createdWindows.push(this);
       }
@@ -195,17 +210,28 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
         if (!this.listeners.has(event)) this.listeners.set(event, []);
         this.listeners.get(event).push(fn);
       }
+      once(event, fn) {
+        this.on(event, fn);
+      }
       emit(event, ...args) {
         for (const fn of this.listeners.get(event) || []) fn(...args);
       }
       loadFile(filePath) {
         this.loadedFile = filePath;
       }
+      loadURL(url) {
+        this.loadedUrls.push(url);
+      }
       setMenu() {}
+      setTitle() {}
+      setMinimumSize() {}
       setAlwaysOnTop() {}
       setVisibleOnAllWorkspaces() {}
       setBounds(bounds) {
         this.bounds = { ...bounds };
+      }
+      destroy() {
+        this.destroyed = true;
       }
       isDestroyed() {
         return this.destroyed;
@@ -229,8 +255,10 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
     }
 
     const ipcHandlers = new Map();
+    const ipcListeners = new Map();
     const uiDir = path.resolve(__dirname, "../src/ui");
     let clipboardText = "TypeError: cannot read properties of undefined";
+    let clipboardReads = 0;
 
     const ctx = {
       electron: {
@@ -238,11 +266,16 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
         BrowserWindow: FakeBrowserWindow,
         Menu: {},
         Notification: { isSupported: () => false },
-        clipboard: { readText: () => clipboardText },
+        clipboard: {
+          readText: () => {
+            clipboardReads += 1;
+            return clipboardText;
+          },
+        },
         dialog: {},
         ipcMain: {
           handle: (ch, fn) => ipcHandlers.set(ch, fn),
-          on: () => {},
+          on: (ch, fn) => ipcListeners.set(ch, fn),
         },
         nativeTheme: { shouldUseDarkColors: false },
         screen: {
@@ -250,6 +283,9 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
           getDisplayNearestPoint: () => ({
             workArea: { x: 1920, y: 0, width: 1920, height: 1040 },
           }),
+          getAllDisplays: () => [
+            { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } },
+          ],
         },
         shell: {},
         systemPreferences: {},
@@ -257,9 +293,28 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       deps: {
         desktopPrefs,
         windowChrome: {},
-        windowBounds: {},
+        windowBounds: {
+          resolveInitialChatBounds: () => ({
+            width: 1280,
+            height: 840,
+            minWidth: 380,
+            minHeight: 560,
+            maximized: false,
+            restored: false,
+          }),
+          attachChatWindowBoundsTracker: () => ({
+            markRevealed: () => {},
+            refreshSnapshot: () => {},
+            flushNow: () => {},
+            dispose: () => {},
+          }),
+        },
         animateWindowBounds: () => {},
-        createCompactController: () => ({}),
+        createCompactController: () => ({
+          watch: () => {},
+          isCompact: () => false,
+          isTransitioning: () => false,
+        }),
         auth: {},
         voiceAudio: { registerVoiceAudioIpc: () => {} },
       },
@@ -269,11 +324,13 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       WINDOW_ICON: "",
       FRAME: "native",
       quitting: false,
-      config: createFakeConfig(),
+      config: createFakeConfig({ serverUrl: "https://chisa.example" }),
       windows: { login: null, chat: null, vpsWizard: null, quickAsk: null },
       pendingQuickAskPrompt: null,
       chatDomReady: false,
       chatOffline: false,
+      activePartition: () => "persist:test",
+      ensureSessionConfigured: () => {},
       serverOrigin: () => "https://chisa.example",
       isServerUrl: (url) => String(url).startsWith("https://chisa.example"),
       trayController: {
@@ -296,6 +353,8 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       wm,
       createdWindows,
       ipcHandlers,
+      ipcListeners,
+      getClipboardReads: () => clipboardReads,
       setClipboard: (next) => {
         clipboardText = next;
       },
@@ -377,5 +436,227 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       "TypeError: cannot read properties of undefined",
     );
     assert.equal(chatWin.sent[0].payload.sourceLabel, "剪贴板上下文");
+
+    // Shared table actions: prefill (email) & navigate (skills)
+    assert.equal(QUICK_ASK_ACTIONS.length, 9);
+    for (const action of QUICK_ASK_ACTIONS) {
+      assert.doesNotMatch(action.title, /\p{Extended_Pictographic}/u);
+    }
+    const emailOk = submitHandler(
+      { senderFrame: { parent: null, url: localUrl } },
+      { actionId: "email" },
+    );
+    assert.equal(emailOk, true);
+    assert.equal(
+      chatWin.sent[1].payload.text,
+      findQuickAskAction("email").prompt,
+    );
+
+    const navOk = submitHandler(
+      { senderFrame: { parent: null, url: localUrl } },
+      { actionId: "skills" },
+    );
+    assert.equal(navOk, true);
+    assert.equal(chatWin.loadedUrls.at(-1), "https://chisa.example/settings/skills");
+  });
+
+  it("shows Quick Ask immediately without blocking on clipboard, then pushes quick-ask:clipboard via setImmediate", async () => {
+    const { wm, getClipboardReads } = createMockEnv();
+    const qaWin = wm.showQuickAsk();
+    assert.ok(qaWin);
+    assert.equal(qaWin.visible, true);
+    // Sync path must not block on clipboard.readText()
+    assert.equal(getClipboardReads(), 0);
+    assert.equal(qaWin.sent[0].channel, "quick-ask:open");
+    assert.equal(qaWin.sent[0].payload.clipboardPreview, "");
+
+    // Deferred clipboard push runs on setImmediate
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(getClipboardReads(), 1);
+    assert.equal(qaWin.sent[1].channel, "quick-ask:clipboard");
+    assert.match(qaWin.sent[1].payload.clipboardPreview, /TypeError/);
+  });
+
+  it("replaces sync pc:origin IPC with --chisabot-origin additionalArguments and validates prewarm origin", () => {
+    const { ctx, wm, ipcListeners } = createMockEnv();
+    assert.equal(ipcListeners.has("pc:origin"), false);
+
+    // Prewarmed window gets --chisabot-origin and __chisabotOrigin
+    const prewarmed = wm.openChat(null, { prewarmOnly: true });
+    assert.equal(prewarmed.__chisabotOrigin, "https://chisa.example");
+    assert.ok(
+      prewarmed.opts.webPreferences.additionalArguments.includes(
+        "--chisabot-origin=https://chisa.example",
+      ),
+    );
+
+    // Mismatched origin forces prewarmed window to be destroyed and rebuilt
+    ctx.serverOrigin = () => "http://127.0.0.1:18431";
+    ctx.isServerUrl = (u) => String(u).startsWith("http://127.0.0.1:18431");
+    const live = wm.openChat("/", { prewarmedWin: prewarmed });
+    assert.equal(prewarmed.isDestroyed(), true);
+    assert.notEqual(live, prewarmed);
+    assert.equal(live.__chisabotOrigin, "http://127.0.0.1:18431");
+    assert.ok(
+      live.opts.webPreferences.additionalArguments.includes(
+        "--chisabot-origin=http://127.0.0.1:18431",
+      ),
+    );
+
+    // web-preload.js reads --chisabot-origin from process.argv with zero sendSync calls
+    const exposed = {};
+    let sendSyncCalls = 0;
+    const fakeElectron = {
+      contextBridge: {
+        exposeInMainWorld(name, api) {
+          exposed[name] = api;
+        },
+      },
+      ipcRenderer: {
+        sendSync() {
+          sendSyncCalls += 1;
+          throw new Error("sendSync must not be called");
+        },
+        invoke: () => Promise.resolve(null),
+        send: () => {},
+        on: () => {},
+        removeListener: () => {},
+      },
+    };
+    const preloadPath = path.resolve(__dirname, "../src/web-preload.js");
+    const fn = vm.runInThisContext(
+      `(function(require, module, exports, process, location, window, document) {\n${fs.readFileSync(preloadPath, "utf8")}\n})`,
+      { filename: preloadPath },
+    );
+    const fakeWindow = { addEventListener() {} };
+    fakeWindow.top = fakeWindow;
+    fn(
+      (id) => (id === "electron" ? fakeElectron : require(id)),
+      { exports: {} },
+      {},
+      {
+        platform: "win32",
+        argv: ["electron", "--chisabot-origin=http://127.0.0.1:18431"],
+      },
+      { protocol: "http:", origin: "http://127.0.0.1:18431" },
+      fakeWindow,
+      { documentElement: { classList: { contains: () => false }, getAttribute: () => null } },
+    );
+    assert.equal(sendSyncCalls, 0);
+    assert.ok(exposed.chisabotPC);
+    assert.ok(exposed.chisabotWindow);
+  });
+});
+
+describe("window-bounds debounce & compact-window resize throttle", () => {
+  it("defers getNormalBounds snapshot until debounce settles or close fires", async () => {
+    let normalBoundsReads = 0;
+    const listeners = new Map();
+    const saved = [];
+    const fakeWin = {
+      on: (evt, fn) => listeners.set(evt, fn),
+      removeListener: (evt) => listeners.delete(evt),
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isMaximized: () => false,
+      getNormalBounds: () => {
+        normalBoundsReads += 1;
+        return { x: 100, y: 100, width: 1200, height: 800 };
+      },
+    };
+    const tracker = attachChatWindowBoundsTracker(fakeWin, {
+      config: {
+        peek: () => ({}),
+        set: (patch) => saved.push(patch),
+      },
+      screen: {
+        getDisplayMatching: () => ({
+          id: 1,
+          workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        }),
+      },
+      debounceMs: 40,
+    });
+
+    tracker.markRevealed();
+    assert.equal(normalBoundsReads, 1);
+
+    // Burst of 10 resize/move events triggers 0 immediate getNormalBounds calls
+    for (let i = 0; i < 10; i++) {
+      listeners.get("resize")();
+      listeners.get("move")();
+    }
+    assert.equal(normalBoundsReads, 1);
+
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(normalBoundsReads, 2);
+    assert.equal(saved.length, 1);
+    tracker.dispose();
+  });
+
+  it("throttles compact window resize bursts and skips checks while applying", async () => {
+    let boundsReads = 0;
+    let width = 1280;
+    const listeners = new Map();
+    const changes = [];
+    const fakeWin = {
+      on: (evt, fn) => listeners.set(evt, fn),
+      isDestroyed: () => false,
+      isMaximized: () => false,
+      isFullScreen: () => false,
+      getMinimumSize: () => [380, 560],
+      getNormalBounds: () => ({ x: 100, y: 100, width: 1280, height: 840 }),
+      getBounds: () => {
+        boundsReads += 1;
+        return { x: 100, y: 100, width, height: 840 };
+      },
+      setBounds: (b) => {
+        width = b.width;
+      },
+    };
+    let finishEnter = null;
+    const ctrl = createCompactController({
+      screen: {
+        getDisplayMatching: () => ({
+          id: 1,
+          workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        }),
+        getAllDisplays: () => [
+          { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } },
+        ],
+      },
+      onChange: (_win, compact) => changes.push(compact),
+      animate: (win, target, done) => {
+        win.setBounds(target);
+        finishEnter = done;
+        return () => {};
+      },
+    });
+    ctrl.watch(fakeWin);
+    ctrl.toggle(fakeWin);
+    assert.equal(ctrl.isCompact(fakeWin), true);
+
+    // While applying=true, resize events are skipped completely
+    const readsAfterEnter = boundsReads;
+    width = 900;
+    listeners.get("resize")();
+    assert.equal(boundsReads, readsAfterEnter);
+    assert.equal(ctrl.isCompact(fakeWin), true);
+
+    // After applying settles, rapid burst within 60ms triggers leading check only once
+    width = 420;
+    finishEnter();
+    const readsBeforeBurst = boundsReads;
+    for (let i = 0; i < 8; i++) {
+      listeners.get("resize")();
+    }
+    assert.equal(boundsReads - readsBeforeBurst, 1);
+
+    // Widening past LEAVE_WIDTH is picked up by trailing throttle within 60ms
+    width = 760;
+    listeners.get("resize")();
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(ctrl.isCompact(fakeWin), false);
+    assert.deepEqual(changes, [true, false]);
   });
 });

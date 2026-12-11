@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PageSkeleton } from "@/components/layout/page-shell";
 import { AgentsRailCard } from "@/components/panels/agents-rail-card";
 import { Button } from "@/components/ui/button";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { taskCenterCapabilityOptions } from "@/lib/task-center-api";
 import "./task-center.css";
 
@@ -11,12 +12,20 @@ export function CapabilitiesSettings() {
   if (query.isPending) return <PageSkeleton rows={3} />;
   if (query.error) {
     return (
-      <div className="tc-error" role="alert">
-        {query.error.message}
-        <Button variant="ghost" onClick={() => void query.refetch()}>
-          重试
-        </Button>
-      </div>
+      <ErrorCard
+        action={
+          <Button
+            className="mt-2"
+            onClick={() => void query.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            重试
+          </Button>
+        }
+        description={query.error.message}
+        title="能力列表暂时无法加载"
+      />
     );
   }
   const capabilities = query.data?.capabilities ?? [];

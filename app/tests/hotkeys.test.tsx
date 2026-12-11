@@ -524,3 +524,81 @@ describe("useHotkey KeepAlive hidden/inert & enabled guard", () => {
     expect(okEvt.defaultPrevented).toBe(true);
   });
 });
+
+describe("settings search shortcut & unified Ctrl/Cmd+K dispatch", () => {
+  test("preserves bare '/' focus shortcut and responds to requestSettingsSearchFocus without capture-hijacking Ctrl+K", async () => {
+    const {
+      createMemoryHistory,
+      createRootRoute,
+      createRoute,
+      createRouter,
+      Outlet,
+      RouterProvider,
+    } = await import("@tanstack/react-router");
+    const { requestSettingsSearchFocus, useSettingsSearch } = await import(
+      "@/components/settings/settings-search"
+    );
+
+    function SettingsSearchInput() {
+      const { inputRef, query, setQuery } = useSettingsSearch({
+        admin: false,
+        extras: [],
+        accountsUi: true,
+      });
+      return (
+        <input
+          aria-label="搜索设置"
+          onChange={(e) => setQuery(e.target.value)}
+          ref={inputRef}
+          value={query}
+        />
+      );
+    }
+
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const indexRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: SettingsSearchInput,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([indexRoute]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await router.load();
+    const view = render(<RouterProvider router={router} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const input = view.getByLabelText("搜索设置") as HTMLInputElement;
+
+    // Bare '/' focuses settings search input when not typing in an editable element.
+    const slashEvt = makeKeyEvent("/");
+    window.dispatchEvent(slashEvt);
+    expect(document.activeElement).toBe(input);
+    expect(slashEvt.defaultPrevented).toBe(true);
+
+    // Blur and verify Ctrl+K is NOT capture-hijacked by useSettingsSearch itself.
+    input.blur();
+    let bubbleSawCtrlK = false;
+    const bubbleListener = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey)) {
+        bubbleSawCtrlK = true;
+      }
+    };
+    window.addEventListener("keydown", bubbleListener);
+    try {
+      window.dispatchEvent(makeKeyEvent("k", { ctrlKey: true }));
+      expect(bubbleSawCtrlK).toBe(true);
+      expect(document.activeElement).not.toBe(input);
+    } finally {
+      window.removeEventListener("keydown", bubbleListener);
+    }
+
+    // Unified SearchHotkey calls requestSettingsSearchFocus() to focus settings search.
+    act(() => {
+      requestSettingsSearchFocus();
+    });
+    expect(document.activeElement).toBe(input);
+  });
+});

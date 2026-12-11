@@ -174,8 +174,11 @@ function PromptRoleEditor({
       {conflictMessage ? (
         <Card className="border-destructive/50 p-4 text-sm" role="alert">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-destructive">{conflictMessage}</span>
+            <span className="min-w-0 flex-[1_1_14rem] break-words text-destructive [overflow-wrap:anywhere]">
+              {conflictMessage}
+            </span>
             <Button
+              className="shrink-0"
               onClick={() => void refreshAll()}
               size="sm"
               type="button"
@@ -210,7 +213,7 @@ function PromptRoleEditor({
               }}
               value={effectiveCompareTarget}
             >
-              <SelectTrigger className="w-44" id="prompt-compare-target">
+              <SelectTrigger className="w-full sm:w-44" id="prompt-compare-target">
                 <SelectValue>
                   {COMPARE_LABELS[effectiveCompareTarget]}
                 </SelectValue>
@@ -224,7 +227,7 @@ function PromptRoleEditor({
               </SelectContent>
             </Select>
           </div>
-          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed">
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">
             {comparisonText}
           </pre>
         </Card>

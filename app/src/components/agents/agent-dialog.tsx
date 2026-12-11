@@ -10,7 +10,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
 import { BotCoreSelector } from "@/components/agents/bot-core-selector";
-import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { BotSubagentsSection } from "@/components/agents/bot-subagents-section";
 import { DeleteBotDialog } from "@/components/agents/delete-bot-dialog";
@@ -44,6 +43,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { botCoreQueryOptions } from "@/lib/agent-core/queries";
+import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import {
   duplicateAgentMutationOptions,
   setAgentHiddenMutationOptions,
@@ -170,7 +170,7 @@ function AgentDialogBody({
             </SidebarGroup>
           </SidebarContent>
         </Sidebar>
-        <main className="flex h-[640px] max-h-[80svh] flex-1 flex-col overflow-hidden">
+        <main className="flex h-[640px] max-h-[80svh] min-w-0 flex-1 flex-col overflow-hidden">
           {/*
            * The sidebar hides below md, and without this strip that left the sections unreachable
            * on a phone: the dialog opened on General and nothing could leave it. A scrollable row
@@ -204,10 +204,10 @@ function AgentDialogBody({
               ))}
             </div>
           </div>
-          <header className="flex h-14 shrink-0 items-center gap-2 px-6">
+          <header className="flex h-12 shrink-0 items-center gap-2 px-4 sm:h-14 sm:px-6">
             <h2 className="text-sm font-medium">{active?.name}</h2>
           </header>
-          <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 pb-6">
+          <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-4 pb-6 sm:px-6">
             {section === "general" ? (
               <GeneralSection
                 agentId={agentId}
@@ -304,11 +304,11 @@ function GeneralSection({
                 className="mt-1 flex flex-wrap items-center justify-between gap-2"
                 data-testid="agent-dialog-model-provider-managed"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusPill className="font-mono text-[11.5px]" tone="neutral">
+                <div className="flex min-w-0 flex-[1_1_12rem] flex-wrap items-center gap-2">
+                  <StatusPill className="max-w-full font-mono text-[11.5px] [overflow-wrap:anywhere]" tone="neutral">
                     {modelMode.providerModelLabel || "由提供方管理"}
                   </StatusPill>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     {`由「${modelMode.effectiveName}」管理`}
                   </span>
                 </div>
@@ -646,7 +646,7 @@ function ManageSection({
       </div>
 
       {actionError ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {actionError.message}
         </p>
       ) : null}

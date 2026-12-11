@@ -30,7 +30,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import { useSegmentedKeys } from "@/components/ui/segmented";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { useGuardedOpenChange } from "@/components/ui/unsaved-guard";
@@ -72,7 +72,7 @@ export type SettingsTabItem<T extends string> = {
   testId?: string;
 };
 
-/** 基于 `.sg-segmented` + `useSegmentedKeys` 的标准分段切换控件，支持完整方向键与窄屏横滑不溢出。 */
+/** 基于唯一 `GlassTabs` 原语的标准分段切换薄适配层，支持完整方向键、badge 与窄屏横滑不溢出。 */
 export function SettingsTabs<T extends string>({
   value,
   onChange,
@@ -88,44 +88,23 @@ export function SettingsTabs<T extends string>({
   className?: string;
   disabled?: boolean;
 }) {
-  const values = items.map((item) => item.id);
-  const keys = useSegmentedKeys({
-    value,
-    values,
-    onChange,
-    disabled,
-  });
-
   return (
     <div className={cn("settings-tabs-bar", className)}>
-      <div
-        aria-label={ariaLabel}
-        className="sg-segmented"
-        data-surface="inset"
-        ref={keys.groupRef}
+      <GlassTabs<T>
+        ariaLabel={ariaLabel}
+        disabled={disabled}
+        items={items.map((item) => ({
+          value: item.id,
+          label: <span>{item.label}</span>,
+          badge: item.badge,
+          disabled: item.disabled,
+          testId: item.testId,
+        }))}
+        onValueChange={onChange}
         role="tablist"
-        {...keys.groupProps}
-      >
-        {items.map((item) => {
-          const active = item.id === value;
-          return (
-            <button
-              aria-selected={active}
-              className="sg-segmented-item"
-              data-testid={item.testId}
-              disabled={disabled || item.disabled}
-              key={item.id}
-              onClick={() => onChange(item.id)}
-              role="tab"
-              tabIndex={keys.itemTabIndex(item.id)}
-              type="button"
-            >
-              <span>{item.label}</span>
-              {item.badge !== undefined ? item.badge : null}
-            </button>
-          );
-        })}
-      </div>
+        size="default"
+        value={value}
+      />
     </div>
   );
 }
@@ -271,7 +250,9 @@ export function SettingsRow(props: SettingsRowProps) {
     ) : null;
   } else if (props.kind === "control") {
     actionsNode = props.actions ? (
-      <ItemActions className="shrink-0">{props.actions}</ItemActions>
+      <ItemActions className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+        {props.actions}
+      </ItemActions>
     ) : null;
   }
 
@@ -286,7 +267,9 @@ export function SettingsRow(props: SettingsRowProps) {
       variant={variant}
     >
       {mediaNode}
-      <ItemContent>
+      <ItemContent
+        className={props.kind === "control" ? "flex-[1_1_13rem]" : undefined}
+      >
         <ItemTitle>
           {badge ? (
             <>
@@ -346,7 +329,7 @@ export function SettingsDialog({
       <DialogBody className="mt-4">
         {error ? (
           <p
-            className="rounded-lg bg-destructive/10 px-3 py-2 text-destructive text-sm"
+            className="break-words rounded-lg bg-destructive/10 px-3 py-2 text-destructive text-sm [overflow-wrap:anywhere]"
             role="alert"
           >
             {error}

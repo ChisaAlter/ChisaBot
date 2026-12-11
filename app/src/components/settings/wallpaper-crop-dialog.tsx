@@ -12,7 +12,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useElementEvent, useExternalConnection, useResizeObserver, useWindowEvent } from "@/hooks";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,7 +22,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useSegmentedKeys } from "@/components/ui/segmented";
+import { GlassTabs } from "@/components/ui/liquid-glass";
+import { useElementEvent, useExternalConnection, useResizeObserver, useWindowEvent } from "@/hooks";
 import { useRetainedValue } from "@/lib/motion";
 import {
   applyCropZoom,
@@ -63,9 +63,6 @@ type WallpaperCropDialogProps = {
     preset: WallpaperAspectPresetId;
   }) => Promise<void>;
 };
-
-const PRESET_VALUES: readonly WallpaperAspectPresetId[] =
-  WALLPAPER_ASPECT_PRESETS.map((item) => item.id);
 
 const CROP_HANDLES: readonly CropHandle[] = [
   "nw",
@@ -251,13 +248,6 @@ function WallpaperCropEditor({
     );
   };
 
-  const presetKeys = useSegmentedKeys<WallpaperAspectPresetId>({
-    value: preset,
-    values: PRESET_VALUES,
-    onChange: handlePresetChange,
-    disabled: saving,
-  });
-
   const imageBox = computeContainedImageBox({
     stageWidth: stageSize.width,
     stageHeight: stageSize.height,
@@ -433,30 +423,20 @@ function WallpaperCropEditor({
   return (
     <>
       <DialogBody className="mt-1 gap-3">
-        <div
-          aria-label="壁纸裁剪比例预设"
-          className="sg-segmented wallpaper-crop-presets"
-          {...presetKeys.groupProps}
-          ref={presetKeys.groupRef}
+        <GlassTabs<WallpaperAspectPresetId>
+          ariaLabel="壁纸裁剪比例预设"
+          className="wallpaper-crop-presets"
+          disabled={saving}
+          items={WALLPAPER_ASPECT_PRESETS.map((item) => ({
+            value: item.id,
+            label: item.label,
+            testId: `wallpaper-crop-preset-${item.id}`,
+          }))}
+          onValueChange={handlePresetChange}
           role="radiogroup"
-        >
-          {WALLPAPER_ASPECT_PRESETS.map((item) => (
-            // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 分段单选控件，样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生 radio 无法替换
-            <button
-              aria-checked={preset === item.id}
-              className="sg-segmented-item"
-              data-testid={`wallpaper-crop-preset-${item.id}`}
-              disabled={saving}
-              key={item.id}
-              onClick={() => handlePresetChange(item.id)}
-              role="radio"
-              tabIndex={presetKeys.itemTabIndex(item.id)}
-              type="button"
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+          size="sm"
+          value={preset}
+        />
 
         <div
           aria-label="壁纸裁剪区域：拖动选框或边缘手柄调整范围，支持方向键微调与滚轮缩放"

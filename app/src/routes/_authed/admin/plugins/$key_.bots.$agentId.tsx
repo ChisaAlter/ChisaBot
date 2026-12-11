@@ -196,7 +196,10 @@ function RouteComponent() {
         backButton={{ label: "插件", linkProps: { to: "/admin/plugins" } }}
         title={"插件"}
       >
-        <p className="mt-12 text-destructive text-sm" role="alert">
+        <p
+          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {"插件无法加载。"}
         </p>
       </PageShell>
@@ -324,7 +327,10 @@ function RouteComponent() {
       title={`${botName} 和 ${appTitle}`}
     >
       {error ? (
-        <p className="mt-4 text-destructive text-sm" role="alert">
+        <p
+          className="mt-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}
@@ -354,7 +360,7 @@ function RouteComponent() {
            */}
           {ungranted.length > 0 ? (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-muted-foreground text-xs">
+              <p className="min-w-0 flex-[1_1_12rem] break-words text-muted-foreground text-xs">
                 {`此机器人将从此应用中持有 ${wouldHold} 个工具。`}
               </p>
               <Button

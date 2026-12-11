@@ -16,8 +16,12 @@
  * 1. 水晶液态玻璃原语（.lg-*，对齐 visual_params_v93.md §4.8）
  * ========================================================================================== */
 
-.lg-surface {
+/* 降权默认定位，避免晚加载的 .lg-surface 覆盖其他样式表中显式声明的 position: absolute / fixed */
+:where(.lg-surface) {
   position: relative;
+}
+
+.lg-surface {
   isolation: isolate;
   --mx: 50%;
   --my: 0%;
@@ -280,22 +284,26 @@ html:is(
   border: 1px solid var(--mini-track-border);
 }
 
-.lg-lens {
+html .lg-lens {
   position: absolute;
   top: 3px;
   bottom: 3px;
   left: 0;
+  width: 100px;
+  transform-origin: left center;
   border-radius: 999px;
+  --surface-bg: var(--glass-lens-bg);
+  --surface-border: var(--glass-lens-border);
+  --surface-shadow: var(--glass-lens-shadow);
+  --surface-highlight: none;
   background: var(--glass-lens-bg);
   --surface-blur: var(--filter-lens);
   border: 1px solid var(--glass-lens-border);
   box-shadow: var(--glass-lens-shadow);
   pointer-events: none;
   z-index: 1;
-  transition:
-    transform 350ms var(--ease-gel),
-    width 330ms var(--ease-gel);
-  will-change: transform, width;
+  transition: transform 200ms var(--ease-out);
+  will-change: transform;
 }
 
 .lg-lens.lg-lens-vertical {
@@ -303,9 +311,11 @@ html:is(
   right: 3px;
   top: 3px;
   bottom: auto;
+  width: auto;
   height: 36px;
+  transform-origin: center;
   border-radius: 50%;
-  transition: transform 340ms var(--ease-gel);
+  transition: transform 200ms var(--ease-out);
   will-change: transform;
 }
 
@@ -329,6 +339,17 @@ html:is(
   white-space: nowrap;
 }
 
+.lg-tabs[data-size="default"] .lg-tab {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.lg-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .lg-tab:hover:not(:disabled) {
   color: var(--ink-1);
 }
@@ -343,6 +364,18 @@ html:is(
 .lg-tab[aria-checked="true"] {
   color: var(--ink-1);
   font-weight: 640;
+}
+
+.lg-tab[data-tone="ok"]:is(.on, [aria-selected="true"], [aria-checked="true"]) {
+  color: var(--sem-ok, var(--sem-success));
+}
+
+.lg-tab[data-tone="warn"]:is(.on, [aria-selected="true"], [aria-checked="true"]) {
+  color: var(--sem-warn);
+}
+
+.lg-tab[data-tone="danger"]:is(.on, [aria-selected="true"], [aria-checked="true"]) {
+  color: var(--sem-danger);
 }
 
 /* GlassBadge */
@@ -374,6 +407,13 @@ html:is(
   background: var(--sem-warn-soft);
   color: var(--sem-warn);
   border-color: color-mix(in srgb, var(--sem-warn) 22%, transparent);
+}
+
+.lg-badge.danger {
+  background: var(--sem-danger-soft);
+  color: var(--sem-danger);
+  border-color: var(--sem-danger-border);
+  box-shadow: none;
 }
 
 /* GlassCard */
@@ -966,10 +1006,14 @@ html.dark[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
   align-items: center;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .a-monolith .glass-composer .glass-composer-toolbar-end {
   margin-left: auto;
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 /* 输入框无框图标钮（悬停才浮现极轻水晶底，克制不喧宾） */
@@ -1111,18 +1155,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   transform: none;
 }
 
-@media (max-width: 480px) {
-  .a-monolith .glass-composer .model-pill {
-    max-width: 148px;
-  }
-}
-
-@media (max-width: 440px) {
-  .a-monolith .glass-composer .model-pill {
-    max-width: 124px;
-  }
-}
-
 /* ==========================================================================================
  * 2b. 聊天输入框 Bot 核心引擎快切胶囊与磨砂弹层（对齐 visual-spec.md §2.3，零裸 backdrop-filter）
  * ========================================================================================== */
@@ -1238,15 +1270,144 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   transform: rotate(180deg);
 }
 
-@media (max-width: 480px) {
-  .core-pill {
+/* 中窄容器（481px–600px，如半屏桌面窗或窄停靠栏）：先收折权限文案与上下文数字、限宽引擎/模型胶囊，保持工具栏单行不折行 */
+@container (max-width: 600px) {
+  .glass-composer .perm-chip {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .glass-composer .perm-chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .glass-composer .context-meter-text {
+    display: none;
+  }
+
+  .glass-composer .context-meter {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 4px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .glass-composer .core-pill {
     max-width: 112px;
+  }
+
+  .a-monolith .glass-composer .model-pill {
+    max-width: 132px;
+    padding: 0 8px 0 5px;
   }
 }
 
-@media (max-width: 440px) {
-  .core-pill {
+/* 竖屏 / 窄窗 / 窄停靠框（.composer-frame <= 480px）：引擎与模型胶囊对称收折为 28px 图标胶囊，统一图标高度与紧间距，根治双行阶梯错位 */
+@container (max-width: 480px) {
+  .a-monolith .glass-composer .glass-composer-toolbar {
+    gap: 6px 4px;
+    padding-top: 6px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-toolbar-start,
+  .a-monolith .glass-composer .glass-composer-toolbar-end {
+    gap: 2px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-leading-pills {
+    gap: 2px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-model-pills {
+    gap: 3px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon,
+  .a-monolith
+    .glass-composer
+    .glass-composer-toolbar
+    .glass-composer-icon.cmp-tool-icon,
+  .a-monolith
+    .glass-composer
+    .glass-composer-toolbar
+    .glass-composer-icon.cmp-attach-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .glass-composer .core-pill {
+    height: 28px;
+    min-width: 28px;
+    max-width: none;
+    padding: 0 5px 0 4px;
+    gap: 2px;
+    justify-content: center;
+  }
+
+  .glass-composer .core-pill.core-pill-loading,
+  .glass-composer .core-pill[data-testid="bot-core-pill-error"] {
+    width: 28px;
+    padding: 0;
+  }
+
+  .glass-composer .core-pill-name {
+    display: none;
+  }
+
+  .glass-composer .core-pill-chev {
+    width: 11px;
+    height: 11px;
+  }
+
+  .a-monolith .glass-composer .model-pill {
+    height: 28px;
+    max-width: none;
+    padding: 0 5px 0 4px;
+    gap: 2px;
+  }
+
+  .a-monolith .glass-composer .model-pill > .model-provider-mark {
+    width: 18px;
+    height: 18px;
+    font-size: 9.5px;
+  }
+
+  .a-monolith .glass-composer .model-pill-chevron {
+    width: 11px;
+    height: 11px;
+  }
+
+  .a-monolith .glass-composer .model-pill.model-pill-loading {
+    width: 40px;
+    padding: 0;
+  }
+
+  .a-monolith .glass-composer .model-pill.model-pill-warn {
     max-width: 96px;
+    padding: 0 7px;
+  }
+
+  .glass-composer .context-meter {
+    min-width: 26px;
+    height: 28px;
+    padding: 0 3px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-send {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
   }
 }
 
@@ -1315,6 +1476,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--ink-1);
+  overflow-wrap: anywhere;
 }
 
 .core-pop-alert-row {
@@ -1434,6 +1596,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
 .core-pop-inline-error {
   display: flex;
+  flex-wrap: wrap;
   width: 100%;
   align-items: center;
   justify-content: space-between;
@@ -1444,6 +1607,12 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   background: var(--sem-warn-soft);
   font-size: 11.5px;
   color: var(--ink-1);
+  overflow-wrap: anywhere;
+}
+
+.core-pop-inline-error > :first-child {
+  min-width: 0;
+  flex: 1 1 min(100%, 10rem);
 }
 
 .core-pop-foot {
@@ -1498,6 +1667,16 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   }
 
   .subagent-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .subagent-row > :first-child {
+    flex: 1 1 min(100%, 13rem);
+  }
+
+  .subagent-row > :last-child {
+    max-width: 100%;
     flex-wrap: wrap;
   }
 }
@@ -1574,6 +1753,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 :is(.a-monolith .a-rail, .rail-sheet)
   .rail-tabs.lg-tabs
   .lg-tab.rail-tabs-item[aria-checked="true"],
+:is(.a-monolith .a-rail, .rail-sheet)
+  .rail-tabs.lg-tabs
+  .lg-tab.rail-tabs-item[aria-selected="true"],
 :is(.a-monolith .a-rail, .rail-sheet)
   .rail-tabs.lg-tabs
   .lg-tab.rail-tabs-item.on {
@@ -1965,10 +2147,13 @@ html.dark .computer-files-banner.is-info {
   display: flex;
   align-items: flex-start;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .computer-files-banner-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   justify-content: flex-end;
@@ -1984,6 +2169,8 @@ html.dark .computer-files-banner.is-info {
   color: var(--ink-1);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -2254,9 +2441,10 @@ html.dark .computer-files-empty.is-error {
 
 .computer-files-preview-truncated {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 7px 12px;
   border-bottom: 1px solid rgba(245, 158, 11, 0.25);
   background: rgba(245, 158, 11, 0.1);
@@ -2293,6 +2481,7 @@ html.dark .computer-files-preview-truncated a {
   color: var(--ink-2);
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .computer-files-preview-state {
@@ -2478,21 +2667,19 @@ html.dark .computer-files-preview-state.is-error {
  * 6. 设置页 / 模型页液态玻璃卡、Switch、Slider、Dialog 与光学微调面板
  * ========================================================================================== */
 
-.a-monolith .page-rows {
+.page-rows,
+.sg-card {
   border-radius: 16px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow-sm);
 }
 
-.a-monolith .sg-card {
-  border-radius: 16px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
+.sg-card.is-table {
+  padding: 0;
 }
 
-html[data-theme="deepseek"] .a-monolith :is(.page-rows, .sg-card) {
+html[data-theme="deepseek"] :is(.page-rows, .sg-card) {
   border-width: 0.5px;
 }
 
@@ -2615,6 +2802,18 @@ html.dark
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .optics-setting-row:not(.is-stack) {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .optics-setting-row:not(.is-stack) > :first-child {
+    min-width: 0;
+    flex: 1 1 min(100%, 12rem);
+  }
 }
 
 .optics-kbd {

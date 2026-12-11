@@ -92,10 +92,15 @@ export function TaskCenterDecisionCard({
         </p>
       </DecisionDisclosure>
       {decision.notificationError ? (
-        <p className="tc-error">通知未送达：{decision.notificationError}</p>
+        <p className="my-2 break-words rounded-xl bg-destructive/10 px-3 py-2 text-destructive text-sm [overflow-wrap:anywhere]">
+          通知未送达：{decision.notificationError}
+        </p>
       ) : null}
       {decide.error ? (
-        <p className="tc-error" role="alert">
+        <p
+          className="my-2 break-words rounded-xl bg-destructive/10 px-3 py-2 text-destructive text-sm [overflow-wrap:anywhere]"
+          role="alert"
+        >
           {decide.error.message}
         </p>
       ) : null}
