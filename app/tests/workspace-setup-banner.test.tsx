@@ -125,7 +125,7 @@ function renderWithProviders(
     modelSettings,
     initialPath = "/",
   }: {
-    user: AuthenticatedUser;
+    user?: AuthenticatedUser;
     deploymentMode?: "server" | "desktop-local";
     modelSettings?: ModelSettingsCurrent;
     initialPath?: string;
@@ -143,7 +143,9 @@ function renderWithProviders(
     },
   });
   activeClients.push(queryClient);
-  queryClient.setQueryData(authKeys.currentUser(), user);
+  if (user !== undefined) {
+    queryClient.setQueryData(authKeys.currentUser(), user);
+  }
   queryClient.setQueryData(deploymentKeys.capabilities(), {
     deploymentMode,
     generativeUi: true,
@@ -445,7 +447,7 @@ describe("WorkspaceSetupBanner", () => {
     const user = makeUser({ id: "u-menu-1", name: "千咲", profileNeedsSetup: false });
     const { view, router } = renderWithProviders(<AccountMenu />, { user });
 
-    const trigger = await view.findByRole("button", { name: "账号与设置" });
+    const trigger = await view.findByRole("button", { name: "千咲" });
     fireEvent.click(trigger);
 
     const wizardItem = await view.findByText("设置向导");
@@ -454,5 +456,45 @@ describe("WorkspaceSetupBanner", () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe("/onboarding");
     });
+  });
+
+  test("AccountMenu expanded trigger uses visible name without decorative avatar initials", async () => {
+    const user = makeUser({
+      id: "u-menu-a11y-1",
+      name: "Alex Chen",
+      email: "alex.chen@example.com",
+      profileNeedsSetup: false,
+    });
+    const { view } = renderWithProviders(<AccountMenu />, { user });
+
+    const trigger = await view.findByRole("button", { name: "Alex Chen" });
+    expect(trigger.getAttribute("aria-label")).toBeNull();
+    const avatar = trigger.querySelector(".glass-avatar");
+    expect(avatar?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  test("AccountMenu expanded trigger keeps fallback aria-label while user is loading and hides avatar placeholder", async () => {
+    globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+    const { view } = renderWithProviders(<AccountMenu />, {});
+
+    const trigger = await view.findByRole("button", { name: "账号与设置" });
+    expect(trigger.getAttribute("aria-label")).toBe("账号与设置");
+    const avatar = trigger.querySelector(".glass-avatar");
+    expect(avatar?.getAttribute("aria-hidden")).toBe("true");
+    expect(avatar?.textContent).toBe("?");
+  });
+
+  test("AccountMenu compact trigger keeps aria-label and hides decorative avatar", async () => {
+    const user = makeUser({
+      id: "u-menu-a11y-2",
+      name: "千咲",
+      profileNeedsSetup: false,
+    });
+    const { view } = renderWithProviders(<AccountMenu compact />, { user });
+
+    const trigger = await view.findByRole("button", { name: "账号与设置" });
+    expect(trigger.getAttribute("aria-label")).toBe("账号与设置");
+    const avatar = trigger.querySelector(".glass-avatar");
+    expect(avatar?.getAttribute("aria-hidden")).toBe("true");
   });
 });

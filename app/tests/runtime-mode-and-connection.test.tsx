@@ -544,7 +544,7 @@ describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", ()
     expect(view.container.textContent).not.toContain("设置 · 任务中心 · 外观");
 
     // 打开账号菜单 → 进入内嵌「运行环境」子面板 → 点击云端配置完成切换与清缓存
-    const trigger = await view.findByRole("button", { name: "账号与设置" });
+    const trigger = await view.findByRole("button", { name: "本地" });
     fireEvent.click(trigger);
 
     const envTrigger = await view.findByTestId("account-runtime-env-trigger");
