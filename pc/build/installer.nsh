@@ -15,6 +15,7 @@
 !include "getProcessInfo.nsh"
 Var pid
 Var chisabotIcon
+Var chisabotDidPrune
 !endif
 
 ; 使用 Windows 扩展长路径前缀（\\?\）调用 cmd rd /s /q，绕过默认关闭 LongPathsEnabled 时的
@@ -50,11 +51,19 @@ Var chisabotIcon
 
 !ifndef BUILD_UNINSTALLER
 ; 升级自 v0.1.219 / v0.1.220 等历史版本时，旧版卸载程序仍会运行 electron-builder 默认的
-; un.atomicRMDir（把 resources\local-server 下数万个文件逐一 Rename 到 %TEMP%\nsXXXX.tmp\old-install），
-; 一旦其中存在超长路径就会触发 MAX_PATH 失败并报「Failed to uninstall old application files...: 2」。
-; 在主进程关闭确认后、调用旧版卸载程序前，先验证核心 exe 未被占用，再用 \\?\ 极速清理旧 local-server 目录。
-!macro chisabotPreCleanLocalServerAt TARGET_DIR
+; un.atomicRMDir（把所有文件逐一 Rename 到 %TEMP%\nsXXXX.tmp\old-install），
+; 其中无头 DSH 永不加载的 @deepseek-ai\dsh-experimental-inspector\lib\devtools 相对路径达 210 字符，
+; 会触发 Windows MAX_PATH 失败并报「Failed to uninstall old application files...: 2」。
+;
+; 仅在同时确认 ChisaBot.exe 与 resources\app.asar 均未被占用后，才用 \\?\ 裁剪上述无用 devtools 静态目录：
+;  - 绝不删除 server.mjs 或其它运行时文件，即使后续步骤因锁定中止，旧安装的本地模式仍可完整启动；
+;  - 同步覆盖普通安装（customCheckAppRunning）、UAC 提权全用户子进程（customInit）及卸载后兜底重试
+;    （customUnInstallCheck / customUnInstallCheckCurrentUser），确保所有提权与非提权路径均不跳过。
+!macro chisabotPruneLegacyDevtoolsAt TARGET_DIR
+  Push $0
+  Push $1
   Push $R8
+  StrCpy $chisabotDidPrune "0"
   StrCpy $R8 "${TARGET_DIR}"
   ${Do}
     StrCpy $0 $R8 1 -1
@@ -66,35 +75,100 @@ Var chisabotIcon
   ${if} $R8 != ""
   ${andIf} ${FileExists} "$R8\${APP_EXECUTABLE_FILENAME}"
   ${andIf} ${FileExists} "$R8\resources\local-server\server.mjs"
+  ${andIf} ${FileExists} "$R8\resources\local-server\runtime\dsh\node_modules\@deepseek-ai\dsh-experimental-inspector\lib\devtools\*.*"
+    StrCpy $1 "0"
     Delete "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating"
     ClearErrors
     Rename "$R8\${APP_EXECUTABLE_FILENAME}" "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating"
     ${ifNot} ${Errors}
+      ${if} ${FileExists} "$R8\resources\app.asar"
+        Delete "$R8\resources\app.asar.chisabot-updating"
+        ClearErrors
+        Rename "$R8\resources\app.asar" "$R8\resources\app.asar.chisabot-updating"
+        ${ifNot} ${Errors}
+          Rename "$R8\resources\app.asar.chisabot-updating" "$R8\resources\app.asar"
+          StrCpy $1 "1"
+        ${endIf}
+      ${else}
+        StrCpy $1 "1"
+      ${endIf}
       Rename "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating" "$R8\${APP_EXECUTABLE_FILENAME}"
-      !insertmacro chisabotRemoveLongDir "$R8\resources\local-server"
+    ${endIf}
+    ${if} $1 == "1"
+      !insertmacro chisabotRemoveLongDir "$R8\resources\local-server\runtime\dsh\node_modules\@deepseek-ai\dsh-experimental-inspector\lib\devtools"
+      ${ifNot} ${FileExists} "$R8\resources\local-server\runtime\dsh\node_modules\@deepseek-ai\dsh-experimental-inspector\lib\devtools\*.*"
+        StrCpy $chisabotDidPrune "1"
+      ${endIf}
     ${endIf}
   ${endIf}
+  ClearErrors
+  Pop $R8
+  Pop $1
+  Pop $0
+!macroend
+
+!macro chisabotPruneAllInstalledLegacyDevtools
+  Push $R8
+  ReadRegStr $R8 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${if} $R8 != ""
+    !insertmacro chisabotPruneLegacyDevtoolsAt "$R8"
+  ${endIf}
+  ${if} $installMode == "all"
+  ${orIf} ${UAC_IsAdmin}
+    ReadRegStr $R8 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${if} $R8 != ""
+      !insertmacro chisabotPruneLegacyDevtoolsAt "$R8"
+    ${endIf}
+  ${endIf}
+  !insertmacro chisabotPruneLegacyDevtoolsAt "$INSTDIR"
   Pop $R8
 !macroend
 
 !macro customCheckAppRunning
   !insertmacro IS_POWERSHELL_AVAILABLE
   !insertmacro _CHECK_APP_RUNNING
-  Push $0
-  Push $R8
-  ReadRegStr $R8 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
-  ${if} $R8 != ""
-    !insertmacro chisabotPreCleanLocalServerAt "$R8"
+  !insertmacro chisabotPruneAllInstalledLegacyDevtools
+!macroend
+
+!macro chisabotHandleUninstallResult ROOT_KEY
+  ${if} ${Errors}
+    DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`
+    Return
   ${endIf}
-  ${if} $installMode == "all"
-    ReadRegStr $R8 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+
+  ${if} $R0 != 0
+    Push $R8
+    !insertmacro readReg $R8 "${ROOT_KEY}" "${INSTALL_REGISTRY_KEY}" InstallLocation
     ${if} $R8 != ""
-      !insertmacro chisabotPreCleanLocalServerAt "$R8"
+      !insertmacro chisabotPruneLegacyDevtoolsAt "$R8"
+    ${else}
+      !insertmacro chisabotPruneLegacyDevtoolsAt "$INSTDIR"
+    ${endIf}
+    Pop $R8
+    ${if} $chisabotDidPrune == "1"
+      Push "${ROOT_KEY}"
+      Call uninstallOldVersion
+      ${if} ${Errors}
+        DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`
+        Return
+      ${endIf}
     ${endIf}
   ${endIf}
-  !insertmacro chisabotPreCleanLocalServerAt "$INSTDIR"
-  Pop $R8
-  Pop $0
+
+  ${if} $R0 != 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
+    DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`
+    SetErrorLevel 2
+    Quit
+  ${endIf}
+!macroend
+
+!macro customUnInstallCheck
+  !insertmacro chisabotHandleUninstallResult SHELL_CONTEXT
+!macroend
+
+!macro customUnInstallCheckCurrentUser
+  !insertmacro chisabotHandleUninstallResult HKEY_CURRENT_USER
 !macroend
 !endif
 
@@ -160,6 +234,14 @@ Var chisabotIcon
   ${if} $0 != ""
     ExecWait '$0 /S'
   ${endIf}
+  ; UAC 提权后的全用户安装子进程会跳过 installSection.nsh 中的 CHECK_APP_RUNNING，
+  ; 在此处提前清理历史遗留的无用 devtools 超长目录（仅在 exe 与 app.asar 均未占用时执行）。
+  !ifndef BUILD_UNINSTALLER
+    ${if} ${UAC_IsInnerInstance}
+    ${andIf} ${UAC_IsAdmin}
+      !insertmacro chisabotPruneAllInstalledLegacyDevtools
+    ${endIf}
+  !endif
 !macroend
 
 !macro chisabotFindIcon
