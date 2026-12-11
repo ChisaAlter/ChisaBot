@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Avatar from "boring-avatars";
 import { memo, useState } from "react";
-import { useExternalConnection } from "@/hooks";
 import { ShapeAvatar } from "@/components/agents/shape-avatar";
+import { useExternalConnection } from "@/hooks";
 import type {
   BusyExpression,
   SignAvatarMood,
@@ -93,15 +93,16 @@ export const BotAvatar = memo(function BotAvatar({
   });
   const label =
     name ?? roster.data?.find((agent) => agent.id === agentId)?.name ?? "";
+  const accessibleLabel = decorative ? undefined : label.trim() || undefined;
   return (
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: role 是动态表达式，静态分析看不出；运行时一定带有支持 aria-label 的 role
     <span
       aria-hidden={decorative || undefined}
       aria-busy={shown.kind === "loading" || undefined}
-      aria-label={decorative ? undefined : label || undefined}
+      aria-label={accessibleLabel}
       className={cn("bot-ava", className)}
       data-avatar={shown.kind}
-      role={decorative ? undefined : "img"}
+      role={accessibleLabel ? "img" : undefined}
       style={{
         width: size,
         height: size,
@@ -212,5 +213,13 @@ function AvatarFace({
       </span>
     );
   // size-full：不让祖先的图标选择器（[&_svg:not([class*='size-'])]:size-4）把它缩小。
-  return <Avatar className="size-full" name={seed} size={size} />;
+  return (
+    <Avatar
+      aria-hidden="true"
+      className="size-full"
+      name={seed}
+      role="presentation"
+      size={size}
+    />
+  );
 }
