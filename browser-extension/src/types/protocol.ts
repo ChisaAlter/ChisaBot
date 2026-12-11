@@ -18,7 +18,6 @@ export {
   BROWSER_COMPANION_OPERATIONS,
   BROWSER_PERMISSION_INFO,
   BROWSER_PERMISSION_TIERS,
-  MAX_COMPANION_CONTROLLED_TABS,
   type BrowserActionRiskAssessment,
   type BrowserActionRiskInput,
   type BrowserCompanionEvent,
@@ -35,6 +34,7 @@ export {
   type CompanionServerCommand,
   type CompanionStateReport,
   type CompanionThemeId,
+  MAX_COMPANION_CONTROLLED_TABS,
 } from "../../../shared/browser-companion";
 
 export {
@@ -186,6 +186,8 @@ export interface ChatMessageItem {
   liveCard?: BrowserLiveCardState;
   attachments?: ComposerAttachment[];
   error?: string;
+  retryText?: string;
+  retryAttachments?: ComposerAttachment[];
 }
 
 export interface CompanionRuntimeState {

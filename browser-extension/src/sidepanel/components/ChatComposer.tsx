@@ -520,7 +520,7 @@ export function ChatComposer({
               className="sp-composer-icon-btn"
               aria-label="上传图片或文件"
               title="上传图片或文件"
-              disabled={disabled || running}
+              disabled={disabled || running || submitting}
               onClick={() => fileInputRef.current?.click()}
             >
               <svg
@@ -580,7 +580,9 @@ export function ChatComposer({
                   aria-haspopup="menu"
                   aria-expanded={captureMenuOpen}
                   title={capturingMode ? "正在截取页面…" : "截取当前网页"}
-                  disabled={disabled || running || Boolean(capturingMode)}
+                  disabled={
+                    disabled || running || submitting || Boolean(capturingMode)
+                  }
                   onClick={() => setCaptureMenuOpen((prev) => !prev)}
                 >
                   <svg
@@ -602,16 +604,22 @@ export function ChatComposer({
             ) : null}
           </div>
 
-          {running ? (
+          {submitting ? (
+            <button
+              type="submit"
+              className="sp-send-btn"
+              data-sending="true"
+              aria-busy="true"
+              disabled
+            >
+              发送中…
+            </button>
+          ) : running ? (
             <button type="button" className="sp-stop-btn" onClick={onStop}>
               停止
             </button>
           ) : (
-            <button
-              type="submit"
-              className="sp-send-btn"
-              disabled={!canSubmit}
-            >
+            <button type="submit" className="sp-send-btn" disabled={!canSubmit}>
               发送
             </button>
           )}

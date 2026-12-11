@@ -43,7 +43,9 @@ afterEach(() => {
   delete (globalThis as { chrome?: unknown }).chrome;
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await act(async () => {});
+  await new Promise((resolve) => setTimeout(resolve, 0));
   if (registeredHere) {
     GlobalRegistrator.unregister();
   }
@@ -914,6 +916,155 @@ describe("Sidepanel state guards, draft preservation, and recovery banners", () 
           (m) => m.type === "PANEL_SEND_MESSAGE" && m.text === "总结当前网页",
         ),
       ).toBe(true);
+    });
+  });
+
+  test("ChatComposer displays distinct sending state while onSend is pending and only clears draft after acceptance", async () => {
+    let resolveSend: ((ok: boolean) => void) | null = null;
+    const { getByLabelText, getByRole } = render(
+      <ChatComposer
+        attached={true}
+        activeTab={null}
+        running={false}
+        liveStepLabel={null}
+        disabled={false}
+        canSend={true}
+        onToggleAttached={() => {}}
+        onSend={async () =>
+          await new Promise<boolean>((resolve) => {
+            resolveSend = resolve;
+          })
+        }
+        onStop={() => {}}
+      />,
+    );
+
+    const textarea = getByLabelText("输入消息") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "等待服务端接受" } });
+    fireEvent.click(getByRole("button", { name: "发送" }));
+
+    await waitFor(() => {
+      const sendingBtn = getByRole("button", {
+        name: "发送中…",
+      }) as HTMLButtonElement;
+      expect(sendingBtn.disabled).toBe(true);
+      expect(sendingBtn.getAttribute("aria-busy")).toBe("true");
+      expect(sendingBtn.getAttribute("data-sending")).toBe("true");
+    });
+
+    // Draft is still preserved while waiting for acceptance
+    expect(textarea.value).toBe("等待服务端接受");
+
+    await act(async () => {
+      resolveSend?.(true);
+    });
+
+    await waitFor(() => {
+      expect(textarea.value).toBe("");
+      expect(getByRole("button", { name: "发送" })).toBeTruthy();
+    });
+  });
+
+  test("mid-stream RUN_ERROR unlocks composer and renders inline retry button that resends the failed prompt", async () => {
+    let sendCount = 0;
+    const sentTexts: string[] = [];
+    const mock = installChromeMock(async (msg) => {
+      if (msg.type === "PANEL_GET_STATE") {
+        return { ok: true, state: makeRuntime() };
+      }
+      if (msg.type === "PANEL_BOOTSTRAP") {
+        return {
+          ok: true,
+          data: {
+            user: { id: "u1", name: "Alice" },
+            bots: [BOT_A],
+            defaultBotId: BOT_A.id,
+          },
+        };
+      }
+      if (msg.type === "PANEL_SELECT_BOT") {
+        return { ok: true };
+      }
+      if (msg.type === "PANEL_OPEN_THREAD") {
+        return {
+          ok: true,
+          thread: {
+            threadId: "t-1",
+            channelId: "t-1",
+            botId: BOT_A.id,
+            messages: [],
+            history: [],
+            running: false,
+          },
+        };
+      }
+      if (msg.type === "PANEL_SEND_MESSAGE") {
+        sendCount += 1;
+        sentTexts.push(msg.text);
+        return { ok: true };
+      }
+      return { ok: true };
+    });
+
+    const { container, getByLabelText, getByRole, getByText, queryByRole } =
+      render(<App />);
+
+    await waitFor(() => {
+      expect(getByText("你好，我是 小千")).toBeTruthy();
+    });
+
+    const textarea = getByLabelText("输入消息") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "帮我总结页面告警" } });
+    fireEvent.click(getByRole("button", { name: "发送" }));
+
+    await waitFor(() => {
+      expect(sendCount).toBe(1);
+      expect(getByRole("button", { name: "停止" })).toBeTruthy();
+    });
+
+    // Simulate mid-stream partial content followed by RUN_ERROR
+    act(() => {
+      mock.pushToPanel({
+        type: "CHAT_STREAM_EVENT",
+        channelId: "t-1",
+        event: {
+          type: "TEXT_MESSAGE_CONTENT",
+          messageId: "assistant-1",
+          delta: "正在分析告警…",
+        },
+      });
+      mock.pushToPanel({
+        type: "CHAT_STREAM_EVENT",
+        channelId: "t-1",
+        event: {
+          type: "RUN_ERROR",
+          message: "响应流意外中断，未收到结束信号，请重试。",
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        getByText("响应流意外中断，未收到结束信号，请重试。"),
+      ).toBeTruthy();
+      expect(queryByRole("button", { name: "停止" })).toBeNull();
+    });
+
+    // Error bubble contains an inline Retry button and composer controls are unlocked
+    const uploadBtn = getByLabelText("上传图片或文件") as HTMLButtonElement;
+    expect(uploadBtn.disabled).toBe(false);
+    const errorBubble = container.querySelector(".sp-bubble-error");
+    expect(errorBubble).not.toBeNull();
+    const retryBtn = errorBubble?.querySelector("button") as HTMLButtonElement;
+    expect(retryBtn?.textContent).toBe("重试");
+    expect(retryBtn.disabled).toBe(false);
+
+    // Clicking inline Retry resends the original prompt
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(sendCount).toBe(2);
+      expect(sentTexts).toEqual(["帮我总结页面告警", "帮我总结页面告警"]);
     });
   });
 });

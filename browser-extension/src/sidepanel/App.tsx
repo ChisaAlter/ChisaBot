@@ -212,6 +212,10 @@ export function App() {
   selectedBotIdRef.current = runtime.settings.selectedBotId;
   const prevWsStateRef = useRef(runtime.wsState);
   const handledActionIdsRef = useRef<Set<string>>(new Set());
+  const lastSubmittedPromptRef = useRef<{
+    text: string;
+    attachments?: ComposerAttachment[];
+  } | null>(null);
 
   const refreshDetectedTabs = useCallback(async () => {
     setDetecting(true);
@@ -235,6 +239,7 @@ export function App() {
       setThreadStatus("loading");
       setThreadError(null);
       setSendError(null);
+      lastSubmittedPromptRef.current = null;
       setMessages([]);
       setActiveThreadId(null);
       setRunning(false);
@@ -376,16 +381,29 @@ export function App() {
     if (type === "RUN_ERROR") {
       setRunning(false);
       const errMsg = String(event.message ?? "执行出错，请稍后重试。");
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: "assistant",
-          content: errMsg,
-          createdAt: new Date().toISOString(),
-          error: errMsg,
-        },
-      ]);
+      const lastPrompt = lastSubmittedPromptRef.current;
+      setMessages((prev) => {
+        const fallbackUserMsg = !lastPrompt
+          ? [...prev].reverse().find((m) => m.role === "user")
+          : undefined;
+        const retryText = lastPrompt?.text ?? fallbackUserMsg?.content;
+        const retryAttachments =
+          lastPrompt?.attachments ?? fallbackUserMsg?.attachments;
+        return [
+          ...prev.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
+          {
+            id: `err-${Date.now()}`,
+            role: "assistant",
+            content: errMsg,
+            createdAt: new Date().toISOString(),
+            error: errMsg,
+            ...(retryText ? { retryText } : {}),
+            ...(retryAttachments && retryAttachments.length > 0
+              ? { retryAttachments }
+              : {}),
+          },
+        ];
+      });
     }
   }, []);
 
@@ -462,6 +480,7 @@ export function App() {
       setThreadStatus("idle");
       setThreadError(null);
       setSendError(null);
+      lastSubmittedPromptRef.current = null;
       setBots([]);
       setSelectedBot(null);
       setThreads([]);
@@ -524,6 +543,7 @@ export function App() {
     setMessages([]);
     setLiveCard(null);
     setSendError(null);
+    lastSubmittedPromptRef.current = null;
     void rpc({ type: "PANEL_LOGOUT" });
   }, []);
 
@@ -582,6 +602,10 @@ export function App() {
           });
           return false;
         }
+        lastSubmittedPromptRef.current = {
+          text: clean,
+          ...(hasAttachments ? { attachments } : {}),
+        };
         setMessages((prev) => [
           ...prev,
           {
@@ -621,6 +645,21 @@ export function App() {
       }));
     }
   }, [sendError, handleSend]);
+
+  const handleRetryErrorBubble = useCallback(
+    async (msg: ChatMessageItem) => {
+      const retryText = msg.retryText ?? "";
+      const retryAttachments = msg.retryAttachments;
+      if (
+        !retryText.trim() &&
+        (!retryAttachments || retryAttachments.length === 0)
+      ) {
+        return;
+      }
+      await handleSend(retryText, retryAttachments);
+    },
+    [handleSend],
+  );
 
   // 消费后台挂起的快捷动作（右键菜单 / 快捷键 / 划词工具栏）
   useEffect(() => {
@@ -944,6 +983,22 @@ export function App() {
                 data-surface="bubble"
               >
                 <SimpleMarkdown content={msg.content} />
+                {msg.error &&
+                (msg.retryText ||
+                  (msg.retryAttachments && msg.retryAttachments.length > 0)) ? (
+                  <div className="sp-bubble-error-actions">
+                    <button
+                      type="button"
+                      className="sp-btn sp-btn-sm"
+                      disabled={
+                        running || !canSend || runtime.wsState === "revoked"
+                      }
+                      onClick={() => void handleRetryErrorBubble(msg)}
+                    >
+                      重试
+                    </button>
+                  </div>
+                ) : null}
               </div>
             )}
           </div>

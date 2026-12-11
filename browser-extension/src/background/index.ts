@@ -1984,16 +1984,15 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           activeChatAbort?.abort();
           const controller = new AbortController();
           activeChatAbort = controller;
-          currentPhaseBadge =
-            msg.text.slice(0, 14) ||
-            (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
-          liveCard = null;
           const snap = tabGroups.snapshot();
           const targetThreadId = msg.channelId || activeThreadId || undefined;
           const channelKey = targetThreadId || msg.botId;
 
-          void companionApi
-            .sendMessageStream(
+          let accepted: Awaited<
+            ReturnType<typeof companionApi.openMessageStream>
+          >;
+          try {
+            accepted = await companionApi.openMessageStream(
               auth,
               {
                 botId: msg.botId,
@@ -2005,31 +2004,74 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
                   ? { attachments: msg.attachments }
                   : {}),
               },
-              (event) => {
-                if (typeof event.threadId === "string" && event.threadId) {
-                  activeThreadId = event.threadId;
-                }
-                broadcastToPanels({
-                  type: "CHAT_STREAM_EVENT",
-                  channelId: channelKey,
-                  event,
-                });
-              },
               controller.signal,
-            )
-            .catch((error) => {
-              if (controller.signal.aborted) return;
+            );
+          } catch (error) {
+            if (activeChatAbort === controller) {
+              activeChatAbort = null;
+            }
+            return {
+              ok: false,
+              error: controller.signal.aborted
+                ? "已取消发送。"
+                : error instanceof Error && error.message
+                  ? error.message
+                  : "发送消息失败。",
+            };
+          }
+
+          if (accepted.threadId) {
+            activeThreadId = accepted.threadId;
+          }
+          const resolvedChannelKey = accepted.threadId || channelKey;
+          currentPhaseBadge =
+            msg.text.slice(0, 14) ||
+            (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
+          liveCard = null;
+
+          let sawTerminalEvent = false;
+          void accepted
+            .consume((event) => {
+              if (typeof event.threadId === "string" && event.threadId) {
+                activeThreadId = event.threadId;
+              }
+              const eventType =
+                typeof event.type === "string" ? event.type : "";
+              if (eventType === "RUN_FINISHED" || eventType === "RUN_ERROR") {
+                sawTerminalEvent = true;
+              }
               broadcastToPanels({
                 type: "CHAT_STREAM_EVENT",
-                channelId: channelKey,
+                channelId: resolvedChannelKey,
+                event,
+              });
+            })
+            .catch((error) => {
+              if (controller.signal.aborted) return;
+              sawTerminalEvent = true;
+              broadcastToPanels({
+                type: "CHAT_STREAM_EVENT",
+                channelId: resolvedChannelKey,
                 event: {
                   type: "RUN_ERROR",
                   message:
-                    error instanceof Error ? error.message : "发送消息失败。",
+                    error instanceof Error && error.message
+                      ? error.message
+                      : "发送消息失败。",
                 },
               });
             })
             .finally(() => {
+              if (!sawTerminalEvent && !controller.signal.aborted) {
+                broadcastToPanels({
+                  type: "CHAT_STREAM_EVENT",
+                  channelId: resolvedChannelKey,
+                  event: {
+                    type: "RUN_ERROR",
+                    message: "响应流意外中断，未收到结束信号，请重试。",
+                  },
+                });
+              }
               if (activeChatAbort === controller) {
                 activeChatAbort = null;
               }

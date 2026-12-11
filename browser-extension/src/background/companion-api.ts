@@ -47,6 +47,23 @@ export interface CompanionApiOptions {
   fetchImpl?: typeof fetch;
 }
 
+export interface SendMessageStreamInput {
+  botId: string;
+  threadId?: string;
+  text: string;
+  messageId?: string;
+  attached: boolean;
+  attachedTab: TabContextSummary | null;
+  attachments?: ComposerAttachmentInput[];
+}
+
+export interface AcceptedMessageStream {
+  commandId?: string;
+  runId?: string;
+  threadId?: string;
+  consume: (onEvent: (event: Record<string, unknown>) => void) => Promise<void>;
+}
+
 function parseSseBlock(block: string): Record<string, unknown> | null {
   const dataLines: string[] = [];
   for (const rawLine of block.split(/\r?\n/)) {
@@ -263,20 +280,11 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
       };
     },
 
-    async sendMessageStream(
+    async openMessageStream(
       auth: CompanionAuthRecord,
-      input: {
-        botId: string;
-        threadId?: string;
-        text: string;
-        messageId?: string;
-        attached: boolean;
-        attachedTab: TabContextSummary | null;
-        attachments?: ComposerAttachmentInput[];
-      },
-      onEvent: (event: Record<string, unknown>) => void,
+      input: SendMessageStreamInput,
       signal?: AbortSignal,
-    ): Promise<{ commandId?: string; runId?: string; threadId?: string }> {
+    ): Promise<AcceptedMessageStream> {
       const resp = await fetchImpl(
         `${auth.serverUrl}/api/devices/agent/companion/send`,
         {
@@ -332,8 +340,12 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
       const runId = resp.headers.get("x-chisabot-run-id") ?? undefined;
 
       if (contentType.includes("text/event-stream")) {
-        await consumeSseStream(resp, onEvent, signal);
-        return { commandId, runId, threadId: input.threadId };
+        return {
+          commandId,
+          runId,
+          threadId: input.threadId,
+          consume: (onEvent) => consumeSseStream(resp, onEvent, signal),
+        };
       }
 
       const accepted = (await resp.json().catch(() => ({}))) as {
@@ -341,7 +353,11 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
         runId?: string;
         threadId?: string;
       };
-      if (accepted.threadId || input.threadId) {
+      const resolvedThreadId = accepted.threadId ?? input.threadId;
+      const resolvedCommandId = accepted.commandId ?? commandId;
+      const resolvedRunId = accepted.runId ?? runId;
+
+      if (resolvedThreadId) {
         const eventsResp = await fetchImpl(
           `${auth.serverUrl}/api/devices/agent/companion/events`,
           {
@@ -352,21 +368,52 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
               Accept: "text/event-stream",
             },
             body: JSON.stringify({
-              threadId: accepted.threadId ?? input.threadId,
+              threadId: resolvedThreadId,
               botId: input.botId,
               ...(accepted.commandId ? { commandId: accepted.commandId } : {}),
             }),
             signal,
           },
         );
-        if (eventsResp.ok) {
-          await consumeSseStream(eventsResp, onEvent, signal);
+        if (eventsResp.status === 401) {
+          throw new Error("设备令牌已失效或已被撤销，请重新登录。");
         }
+        if (!eventsResp.ok) {
+          const errBody = (await eventsResp.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          throw new Error(
+            errBody?.error || `建立事件流失败（HTTP ${eventsResp.status}）。`,
+          );
+        }
+        return {
+          commandId: resolvedCommandId,
+          runId: resolvedRunId,
+          threadId: resolvedThreadId,
+          consume: (onEvent) => consumeSseStream(eventsResp, onEvent, signal),
+        };
       }
+
       return {
-        commandId: accepted.commandId ?? commandId,
-        runId: accepted.runId ?? runId,
-        threadId: accepted.threadId ?? input.threadId,
+        commandId: resolvedCommandId,
+        runId: resolvedRunId,
+        threadId: resolvedThreadId,
+        consume: async () => {},
+      };
+    },
+
+    async sendMessageStream(
+      auth: CompanionAuthRecord,
+      input: SendMessageStreamInput,
+      onEvent: (event: Record<string, unknown>) => void,
+      signal?: AbortSignal,
+    ): Promise<{ commandId?: string; runId?: string; threadId?: string }> {
+      const accepted = await this.openMessageStream(auth, input, signal);
+      await accepted.consume(onEvent);
+      return {
+        commandId: accepted.commandId,
+        runId: accepted.runId,
+        threadId: accepted.threadId,
       };
     },
 

@@ -1086,6 +1086,13 @@ select {
   color: var(--ink-1);
 }
 
+.sp-bubble-error-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 /* ── Markdown 排版 ── */
 
 .sp-md p {
@@ -1724,6 +1731,11 @@ select {
 .sp-send-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.sp-send-btn[data-sending="true"]:disabled {
+  opacity: 0.85;
+  cursor: progress;
 }
 
 .sp-stop-btn {
