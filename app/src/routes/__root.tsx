@@ -10,7 +10,6 @@ import { SkyBackground } from "@/components/sky-background";
 import { DesktopStrip } from "@/components/layout/desktop-strip";
 import { RouteAnnouncer } from "@/components/layout/route-announcer";
 import { ThemeProvider } from "@/components/theme-provider";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { LiveAnnouncer } from "@/components/ui/live-announcer";
 import { PageLoaderHost } from "@/components/ui/page-loader";
@@ -146,18 +145,16 @@ function RootComponent() {
       <ThemeProvider>
         <SkyBackground />
         <DesktopStrip />
-        <TooltipProvider>
-          {/* Standalone pages and 404s need the same foreground layer as the app shell. */}
-          <div className="relative z-10"><Outlet /></div>
-          <LiveAnnouncer />
-          <PageLoaderHost />
-          <Toaster />
-          <AfterIdle>
-            <ConfirmHost />
-            <UpdateBanner />
-            <PcLinkHint />
-          </AfterIdle>
-        </TooltipProvider>
+        {/* Standalone pages and 404s need the same foreground layer as the app shell. */}
+        <div className="relative z-10"><Outlet /></div>
+        <LiveAnnouncer />
+        <PageLoaderHost />
+        <Toaster />
+        <AfterIdle>
+          <ConfirmHost />
+          <UpdateBanner />
+          <PcLinkHint />
+        </AfterIdle>
       </ThemeProvider>
     </div>
   );

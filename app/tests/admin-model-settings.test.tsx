@@ -22,7 +22,7 @@ import { modelSettingsKeys } from "@/lib/model-settings/queries";
 import type { ModelCatalog } from "../../shared/model-selection";
 
 type LoadedModules = {
-  ChatModelSection: typeof import("@/routes/_authed/admin/models").ChatModelSection;
+  ChatModelSection: typeof import("@/components/settings/chat-model-section").ChatModelSection;
   FallbackModelsCard: typeof import("@/components/settings/fallback-models").FallbackModelsCard;
 };
 
@@ -69,7 +69,7 @@ beforeAll(async () => {
     registeredHere = true;
   }
   const [modelsMod, fallbackMod] = await Promise.all([
-    import("@/routes/_authed/admin/models"),
+    import("@/components/settings/chat-model-section"),
     import("@/components/settings/fallback-models"),
   ]);
   mods = {

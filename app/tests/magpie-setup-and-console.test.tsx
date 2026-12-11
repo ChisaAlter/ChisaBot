@@ -33,7 +33,7 @@ type LoadedModules = {
   MagpieConsoleRoute: typeof import("@/routes/_authed/admin/magpie/console").Route;
   MAGPIE_CONSOLE_LOAD_TIMEOUT_MS: typeof import("@/routes/_authed/admin/magpie/console").MAGPIE_CONSOLE_LOAD_TIMEOUT_MS;
   MagpieRoute: typeof import("@/routes/_authed/admin/magpie/index").Route;
-  GatewayUpdateSection: typeof import("@/routes/_authed/admin/magpie/index").GatewayUpdateSection;
+  GatewayUpdateSection: typeof import("@/components/magpie/gateway-update-section").GatewayUpdateSection;
   magpiePageDescription: typeof import("@/routes/_authed/admin/magpie/index").magpiePageDescription;
   magpieInstallView: typeof import("@/components/magpie/magpie-install").magpieInstallView;
   MagpieInstallCard: typeof import("@/components/magpie/magpie-install").MagpieInstallCard;
@@ -158,16 +158,18 @@ beforeAll(async () => {
     registeredHere = true;
   }
 
-  const [consoleMod, indexMod, installMod] = await Promise.all([
-    import("@/routes/_authed/admin/magpie/console"),
-    import("@/routes/_authed/admin/magpie/index"),
-    import("@/components/magpie/magpie-install"),
-  ]);
+  const [consoleMod, indexMod, gatewayUpdateMod, installMod] =
+    await Promise.all([
+      import("@/routes/_authed/admin/magpie/console"),
+      import("@/routes/_authed/admin/magpie/index"),
+      import("@/components/magpie/gateway-update-section"),
+      import("@/components/magpie/magpie-install"),
+    ]);
   mods = {
     MagpieConsoleRoute: consoleMod.Route,
     MAGPIE_CONSOLE_LOAD_TIMEOUT_MS: consoleMod.MAGPIE_CONSOLE_LOAD_TIMEOUT_MS,
     MagpieRoute: indexMod.Route,
-    GatewayUpdateSection: indexMod.GatewayUpdateSection,
+    GatewayUpdateSection: gatewayUpdateMod.GatewayUpdateSection,
     magpiePageDescription: indexMod.magpiePageDescription,
     magpieInstallView: installMod.magpieInstallView,
     MagpieInstallCard: installMod.MagpieInstallCard,

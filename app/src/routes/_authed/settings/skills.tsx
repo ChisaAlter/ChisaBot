@@ -578,7 +578,7 @@ export const SKILL_IMPORT_DEMO_MARKDOWN = [
   "2. 按「昨日完成 · 今日计划 · 风险与阻塞」三段式生成精炼的站会发言卡片。",
 ].join("\n");
 
-export function SkillImportDialog({
+function SkillImportDialog({
   open,
   isAdmin = false,
   onOpenChange,
