@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "moduleDetection": "force",
+    "allowImportingTsExtensions": true
+  },
+  "include": ["deploy/**/*.ts", "scripts/**/*.ts"]
+}

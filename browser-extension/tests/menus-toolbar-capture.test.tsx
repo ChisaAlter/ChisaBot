@@ -81,7 +81,7 @@ function createMockEvent<T extends (...args: never[]) => void>() {
     },
     emit(...args: Parameters<T>) {
       for (const cb of [...listeners]) {
-        (cb as (...a: unknown[]) => void)(...args);
+        Reflect.apply(cb, undefined, args);
       }
     },
     size() {

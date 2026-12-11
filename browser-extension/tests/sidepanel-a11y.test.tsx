@@ -49,19 +49,21 @@ afterAll(() => {
 const BASE_RUNTIME: CompanionRuntimeState = {
   auth: {
     serverUrl: "https://chisabot.example.com",
+    deviceToken: "tok",
     deviceId: "dev-1",
     deviceName: "Chrome Dev",
-    token: "tok",
-    pairedAt: "2026-01-01T00:00:00Z",
+    enrolledAt: "2026-01-01T00:00:00Z",
   },
-  wsState: "connected",
+  wsState: "online",
   wsError: null,
   sessionState: "idle",
   attached: true,
   activeTab: {
     tabId: 1,
+    windowId: 1,
     url: "https://example.com",
     title: "Example Page",
+    inBotGroup: false,
   },
   controlledTabIds: [],
   tabGroupId: null,
@@ -321,7 +323,10 @@ describe("ChatComposer and LoginView ARIA semantics", () => {
         onToggleAttached={() => {
           attached = !attached;
         }}
-        onSend={(text) => sent.push(text)}
+        onSend={(text) => {
+          sent.push(text);
+          return true;
+        }}
         onStop={() => {}}
       />,
     );
@@ -344,7 +349,10 @@ describe("ChatComposer and LoginView ARIA semantics", () => {
         liveStepLabel={null}
         disabled={false}
         onToggleAttached={() => {}}
-        onSend={(text) => sent.push(text)}
+        onSend={(text) => {
+          sent.push(text);
+          return true;
+        }}
         onStop={() => {}}
       />,
     );
