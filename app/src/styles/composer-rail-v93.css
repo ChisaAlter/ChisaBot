@@ -869,7 +869,8 @@ html[data-canvas="wallpaper"]
     calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-left-w, 0px));
 }
 
-/* 输入框外框：单行 48px/r24 同心圆角 Pill ⇄ 多行/引用/附件/展开 20px 圆角卡（15px + 1px 边框 = 16px 光学齐平） */
+/* 输入框外框：单行 48px/r24 同心圆角 Pill ⇄ 多行/引用/附件/展开 20px 圆角卡（15px + 1px 边框 = 16px 光学齐平）；
+   聚焦时保持静息位置、边框与投影，不触发整框位移或投影闪烁 */
 html .a-monolith .glass-composer {
   position: relative;
   border-radius: var(--composer-radius-expanded, 20px);
@@ -879,11 +880,8 @@ html .a-monolith .glass-composer {
   box-shadow: var(--glass-shadow-lg);
   --surface-blur: var(--filter-card);
   transition:
-    transform 200ms var(--ease-out),
     border-radius 220ms var(--ease-out),
-    padding 180ms var(--ease-out),
-    border-color 160ms,
-    box-shadow 220ms var(--ease-out);
+    padding 180ms var(--ease-out);
 }
 
 html .a-monolith .glass-composer.glass-composer-pill {
@@ -893,41 +891,9 @@ html .a-monolith .glass-composer.glass-composer-pill {
   --surface-blur: var(--filter-pill);
 }
 
-/* 仅对话输入框在聚焦时呈现柔和上浮阴影，不使用外圈高亮边框 */
-html .a-monolith .glass-composer:focus-within {
-  outline: none;
-  border-color: var(--glass-border-strong);
-  transform: translateY(-2px);
-  box-shadow:
-    0 22px 48px -10px rgba(15, 23, 42, 0.18),
-    0 8px 20px -4px rgba(15, 23, 42, 0.1);
-}
-
-html.dark .a-monolith .glass-composer:focus-within {
-  box-shadow:
-    0 24px 52px -10px rgba(0, 0, 0, 0.62),
-    0 8px 22px -4px rgba(0, 0, 0, 0.42);
-}
-
-/* DeepSeek 0.5px 发丝边保底，聚焦沿用柔和上浮阴影 */
+/* DeepSeek 0.5px 发丝边保底 */
 html[data-theme="deepseek"] .a-monolith .glass-composer {
   border-width: 0.5px;
-}
-
-html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
-  border-width: 0.5px;
-  border-color: var(--glass-border-strong);
-  outline: none;
-  transform: translateY(-2px);
-  box-shadow:
-    0 22px 48px -10px rgba(15, 23, 42, 0.18),
-    0 8px 20px -4px rgba(15, 23, 42, 0.1);
-}
-
-html.dark[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
-  box-shadow:
-    0 24px 52px -10px rgba(0, 0, 0, 0.62),
-    0 8px 22px -4px rgba(0, 0, 0, 0.42);
 }
 
 @media (max-width: 480px) {
@@ -1093,7 +1059,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     transform 180ms var(--ease-gel);
 }
 
-.a-monolith .glass-composer .model-pill:hover:not(:disabled) {
+.a-monolith .glass-composer .model-pill:hover:not(:disabled),
+.a-monolith .glass-composer .model-pill[data-popup-open]:not(:disabled) {
   background: var(--glass-bg-hover);
   border-color: var(--glass-border-strong);
 }
@@ -1155,122 +1122,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   transform: none;
 }
 
-/* ==========================================================================================
- * 2b. 聊天输入框 Bot 核心引擎快切胶囊与磨砂弹层（对齐 visual-spec.md §2.3，零裸 backdrop-filter）
- * ========================================================================================== */
-
-.core-pill {
-  height: 30px;
-  padding: 0 9px 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.035),
-    inset 0 1px 0 var(--glass-rim);
-  color: var(--ink-1);
-  font-size: 12px;
-  font-weight: 520;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  max-width: 170px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background 140ms,
-    border-color 140ms,
-    transform 180ms var(--ease-gel);
-}
-
-.core-pill:hover:not(:disabled),
-.core-pill[data-popup-open],
-.core-pill[aria-expanded="true"] {
-  background: var(--glass-bg-hover);
-  border-color: var(--glass-border-strong);
-}
-
-.core-pill:active:not(:disabled) {
-  transform: scale(0.96);
-}
-
-.core-pill:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.core-pill:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.core-pill.is-warn {
-  border-color: color-mix(in srgb, var(--sem-warn) 45%, transparent);
-}
-
-.core-pill.is-danger {
-  border-color: color-mix(in srgb, var(--sem-danger) 45%, transparent);
-}
-
-.core-pill-loading {
-  cursor: default;
-  opacity: 0.78;
-}
-
-.core-pill-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.core-pill-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  flex: none;
-  background: var(--ink-4);
-}
-
-.core-pill-dot.is-ok {
-  background: var(--sem-success);
-}
-
-.core-pill-dot.is-warn {
-  background: var(--sem-warn);
-}
-
-.core-pill-dot.is-danger {
-  background: var(--sem-danger);
-}
-
-.core-pill-dot.is-neutral {
-  background: var(--ink-4);
-}
-
-.core-pill-spinner {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  color: var(--accent);
-}
-
-.core-pill-chev {
-  width: 12px;
-  height: 12px;
-  flex: none;
-  opacity: 0.6;
-  transition: transform 180ms var(--ease-out);
-}
-
-.core-pill:hover:not(:disabled) .core-pill-chev,
-.core-pill:is([data-popup-open], [aria-expanded="true"]) .core-pill-chev {
-  transform: rotate(180deg);
-}
-
-/* 中窄容器（481px–600px，如半屏桌面窗或窄停靠栏）：先收折权限文案与上下文数字、限宽引擎/模型胶囊，保持工具栏单行不折行 */
+/* 中窄容器（481px–600px，如半屏桌面窗或窄停靠栏）：先收折权限文案与上下文数字、限宽模型胶囊，保持工具栏单行不折行 */
 @container (max-width: 600px) {
   .glass-composer .perm-chip {
     width: 28px;
@@ -1303,17 +1155,13 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     height: 30px;
   }
 
-  .glass-composer .core-pill {
-    max-width: 112px;
-  }
-
   .a-monolith .glass-composer .model-pill {
     max-width: 132px;
     padding: 0 8px 0 5px;
   }
 }
 
-/* 竖屏 / 窄窗 / 窄停靠框（.composer-frame <= 480px）：引擎与模型胶囊对称收折为 28px 图标胶囊，统一图标高度与紧间距，根治双行阶梯错位 */
+/* 竖屏 / 窄窗 / 窄停靠框（.composer-frame <= 480px）：模型胶囊收折为 28px 图标胶囊，统一图标高度与紧间距，根治双行阶梯错位 */
 @container (max-width: 480px) {
   .a-monolith .glass-composer .glass-composer-toolbar {
     gap: 6px 4px;
@@ -1344,30 +1192,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     .glass-composer-icon.cmp-attach-btn {
     width: 28px;
     height: 28px;
-  }
-
-  .glass-composer .core-pill {
-    height: 28px;
-    min-width: 28px;
-    max-width: none;
-    padding: 0 5px 0 4px;
-    gap: 2px;
-    justify-content: center;
-  }
-
-  .glass-composer .core-pill.core-pill-loading,
-  .glass-composer .core-pill[data-testid="bot-core-pill-error"] {
-    width: 28px;
-    padding: 0;
-  }
-
-  .glass-composer .core-pill-name {
-    display: none;
-  }
-
-  .glass-composer .core-pill-chev {
-    width: 11px;
-    height: 11px;
   }
 
   .a-monolith .glass-composer .model-pill {
@@ -1409,219 +1233,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     height: 32px;
     min-width: 32px;
   }
-}
-
-/* 弹层表面由 data-surface="elevated" 在 materials.css 中统一接管三档材质与模糊 */
-.core-popover {
-  width: min(364px, calc(100vw - 24px));
-  padding: 8px;
-  border-radius: 20px;
-  color: var(--ink-1);
-  transform-origin: var(--transform-origin);
-  transition:
-    opacity 160ms var(--ease-out),
-    transform 160ms var(--ease-out);
-}
-
-.core-popover[data-starting-style],
-.core-popover[data-ending-style] {
-  opacity: 0;
-  transform: translateY(4px) scale(0.98);
-}
-
-.core-pop-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px 9px;
-  border-bottom: 1px solid var(--line);
-}
-
-.core-pop-title {
-  min-width: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.core-pop-link {
-  flex: none;
-  font-size: 12px;
-  color: var(--accent-ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  transition: opacity 140ms;
-}
-
-.core-pop-link:hover {
-  opacity: 0.8;
-}
-
-.core-pop-link:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-.core-pop-alert {
-  margin: 6px 2px 2px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--sem-warn) 34%, transparent);
-  background: var(--sem-warn-soft);
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--ink-1);
-  overflow-wrap: anywhere;
-}
-
-.core-pop-alert-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-.core-pop-sec {
-  padding: 8px 10px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-4);
-  letter-spacing: 0.02em;
-}
-
-.core-pop-sec-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.core-pop-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 280px;
-  overflow-y: auto;
-}
-
-.core-pop-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  color: var(--ink-1);
-  cursor: pointer;
-  transition: background 140ms;
-}
-
-.core-pop-item:hover:not(:disabled),
-.core-pop-item:focus-visible {
-  background: var(--hover-wash);
-  outline: none;
-}
-
-.core-pop-item:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-
-.core-pop-item.is-selected {
-  background: var(--accent-soft);
-}
-
-.core-pop-item:disabled {
-  opacity: 0.56;
-  cursor: not-allowed;
-}
-
-.core-pop-item-body {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.core-pop-item-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.core-pop-item-title {
-  font-size: 13px;
-  font-weight: 560;
-  color: var(--ink-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.core-pop-item-sub {
-  font-size: 11.5px;
-  color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.core-pop-check {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--accent);
-}
-
-.core-pop-substrip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px 8px;
-}
-
-.core-pop-empty {
-  font-size: 11.5px;
-  color: var(--ink-4);
-}
-
-.core-pop-inline-error {
-  display: flex;
-  flex-wrap: wrap;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--sem-warn) 34%, transparent);
-  background: var(--sem-warn-soft);
-  font-size: 11.5px;
-  color: var(--ink-1);
-  overflow-wrap: anywhere;
-}
-
-.core-pop-inline-error > :first-child {
-  min-width: 0;
-  flex: 1 1 min(100%, 10rem);
-}
-
-.core-pop-foot {
-  margin: 4px 0 0;
-  padding: 8px 10px 4px;
-  border-top: 1px solid var(--line);
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--ink-3);
 }
 
 /* ==========================================================================================
@@ -2840,19 +2451,12 @@ html.dark
   .lg-card,
   .lg-switch-thumb,
   .lg-slider-thumb,
-  .core-pill,
-  .core-pill-chev,
-  .core-popover,
-  .core-pop-item,
   .a-monolith .glass-composer,
   .a-monolith .glass-composer .glass-composer-icon,
+  .a-monolith .glass-composer .model-pill,
   .a-monolith .glass-composer .glass-composer-send,
   .a-monolith .chat-intro-try.lg-card {
     transition: none;
-  }
-
-  .a-monolith .glass-composer:focus-within {
-    transform: none;
   }
 
   .lg-sweep-overlay {
