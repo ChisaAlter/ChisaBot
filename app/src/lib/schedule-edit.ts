@@ -1,4 +1,8 @@
 import {
+  type ConditionMode,
+  isValidTimeZone,
+  normalizeConditionMode,
+  normalizeCooldownMs,
   partsIn,
   SCHEDULE_DEFAULT_TZ,
   type ScheduleView,
@@ -56,6 +60,29 @@ export type SchedulePresetInitial =
   | { repeat: "hourly"; minute: string }
   | { repeat: "every_minutes"; every: number };
 
+export const CONDITION_MODE_OPTIONS = [
+  { value: "becomes_met" as const, label: "仅首次满足时触发" },
+  { value: "each_time_met" as const, label: "每次满足都触发" },
+] as const;
+
+export const COOLDOWN_OPTIONS = [
+  { value: 0, label: "不冷却" },
+  { value: 30 * 60_000, label: "30 分钟" },
+  { value: 60 * 60_000, label: "1 小时" },
+  { value: 6 * 60 * 60_000, label: "6 小时" },
+  { value: 24 * 60 * 60_000, label: "24 小时" },
+] as const;
+
+export function detectLocalTimeZone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && isValidTimeZone(tz)) return tz;
+  } catch {
+    // 浏览器环境不支持时区探测时回退默认时区。
+  }
+  return SCHEDULE_DEFAULT_TZ;
+}
+
 export type ScheduleEditForm = {
   title: string;
   instruction: string;
@@ -75,6 +102,14 @@ export type ScheduleEditForm = {
   /** every_minutes：间隔分钟数（15/20/30/60/120/180/240/360/480/720）。 */
   every: number;
   cron: string;
+  /** IANA 时区（如 Asia/Shanghai、America/New_York）。 */
+  timezone: string;
+  /** 可选：触发条件描述；空串表示无条件触发。 */
+  conditionPrompt: string;
+  /** 条件触发模式。 */
+  conditionMode: ConditionMode;
+  /** 条件触发冷却时长（毫秒）。 */
+  cooldownMs: number;
   /** 绑定的智能体实例 ID；空串代表交由原对话机器人执行。 */
   agentInstanceId: string;
 };
@@ -82,6 +117,10 @@ export type ScheduleEditForm = {
 export type ScheduleEditPatch = {
   title?: string;
   instruction?: string;
+  timezone?: string;
+  conditionPrompt?: string | null;
+  conditionMode?: ConditionMode;
+  cooldownMs?: number;
   agentInstanceId?: string | null;
   when?: ScheduleWhenInput;
 };
@@ -93,6 +132,9 @@ export type ScheduleCreatePayload = {
   agentInstanceId?: string | null;
   when: ScheduleWhenInput;
   timezone: string;
+  conditionPrompt?: string | null;
+  conditionMode?: ConditionMode;
+  cooldownMs?: number;
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -152,6 +194,10 @@ export function scheduleFormDirty(
     original.day !== current.day ||
     original.every !== current.every ||
     original.cron !== current.cron ||
+    original.timezone !== current.timezone ||
+    original.conditionPrompt !== current.conditionPrompt ||
+    original.conditionMode !== current.conditionMode ||
+    original.cooldownMs !== current.cooldownMs ||
     original.agentInstanceId !== current.agentInstanceId
   );
 }
@@ -163,7 +209,13 @@ export function defaultCreateForm(options?: {
   now?: Date;
   timeZone?: string;
 }): ScheduleEditForm {
-  const tz = options?.timeZone ?? SCHEDULE_DEFAULT_TZ;
+  const rawTz = options?.timeZone?.trim();
+  const tz =
+    rawTz !== undefined
+      ? isValidTimeZone(rawTz)
+        ? rawTz
+        : SCHEDULE_DEFAULT_TZ
+      : detectLocalTimeZone();
   const now = options?.now ?? new Date();
   const base: ScheduleEditForm = {
     title: "",
@@ -175,6 +227,10 @@ export function defaultCreateForm(options?: {
     day: 1,
     every: 30,
     cron: "0 9 * * *",
+    timezone: tz,
+    conditionPrompt: "",
+    conditionMode: "becomes_met",
+    cooldownMs: 0,
     agentInstanceId: "",
   };
   const preset = options?.preset;
@@ -215,8 +271,17 @@ export function editFormOf(
   s: Pick<
     ScheduleView,
     "title" | "instruction" | "kind" | "cron" | "runAt" | "timezone"
-  > & { agentInstanceId?: string | null },
+  > & {
+    agentInstanceId?: string | null;
+    conditionPrompt?: string | null;
+    conditionMode?: ConditionMode;
+    cooldownMs?: number;
+  },
 ): ScheduleEditForm {
+  const timezone =
+    s.timezone && isValidTimeZone(s.timezone)
+      ? s.timezone
+      : SCHEDULE_DEFAULT_TZ;
   const base = {
     title: s.title,
     instruction: s.instruction,
@@ -225,6 +290,10 @@ export function editFormOf(
     day: 1,
     every: 30,
     cron: s.cron ?? "",
+    timezone,
+    conditionPrompt: s.conditionPrompt ?? "",
+    conditionMode: normalizeConditionMode(s.conditionMode),
+    cooldownMs: normalizeCooldownMs(s.cooldownMs),
     agentInstanceId: s.agentInstanceId ?? "",
   };
   if (s.kind === "once" && s.runAt) {
@@ -352,6 +421,7 @@ export function scheduleTimeChanged(
   original: ScheduleEditForm,
   form: ScheduleEditForm,
 ): boolean {
+  if (form.timezone !== original.timezone) return true;
   if (form.repeat !== original.repeat) return true;
   switch (form.repeat) {
     case "cron":
@@ -370,7 +440,7 @@ export function scheduleTimeChanged(
 /** 新建表单 → POST /api/schedules 载荷。 */
 export function createPayloadOf(
   form: ScheduleEditForm,
-  timezone = SCHEDULE_DEFAULT_TZ,
+  timezone?: string,
 ): { payload: ScheduleCreatePayload } | { error: string } {
   const title = form.title.trim();
   const instruction = form.instruction.trim();
@@ -380,15 +450,25 @@ export function createPayloadOf(
   if (!instruction) return { error: "到点时做什么不能为空" };
   const whenResult = whenOf(form);
   if ("error" in whenResult) return whenResult;
+  const rawTz = (timezone ?? form.timezone).trim();
+  const resolvedTz = isValidTimeZone(rawTz) ? rawTz : SCHEDULE_DEFAULT_TZ;
+  const conditionPrompt = form.conditionPrompt.trim();
   return {
     payload: {
       agentId,
       title,
       instruction,
       when: whenResult.when,
-      timezone,
+      timezone: resolvedTz,
       ...(form.agentInstanceId
         ? { agentInstanceId: form.agentInstanceId }
+        : {}),
+      ...(conditionPrompt
+        ? {
+            conditionPrompt,
+            conditionMode: normalizeConditionMode(form.conditionMode),
+            cooldownMs: normalizeCooldownMs(form.cooldownMs),
+          }
         : {}),
     },
   };
@@ -409,6 +489,20 @@ export function editPatchOf(
     patch.instruction = instruction;
   if (form.agentInstanceId !== original.agentInstanceId) {
     patch.agentInstanceId = form.agentInstanceId || null;
+  }
+  if (form.timezone !== original.timezone) {
+    patch.timezone = form.timezone;
+  }
+  const conditionPrompt = form.conditionPrompt.trim();
+  const originalConditionPrompt = original.conditionPrompt.trim();
+  if (conditionPrompt !== originalConditionPrompt) {
+    patch.conditionPrompt = conditionPrompt || null;
+  }
+  if (form.conditionMode !== original.conditionMode) {
+    patch.conditionMode = normalizeConditionMode(form.conditionMode);
+  }
+  if (form.cooldownMs !== original.cooldownMs) {
+    patch.cooldownMs = normalizeCooldownMs(form.cooldownMs);
   }
   if (scheduleTimeChanged(original, form)) {
     const whenResult = whenOf(form);

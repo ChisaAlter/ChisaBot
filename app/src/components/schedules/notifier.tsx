@@ -33,6 +33,38 @@ export function ScheduleNotifier() {
         for (const event of events) {
           if (seen.current.has(event.runId)) continue;
           seen.current.add(event.runId);
+          if (event.autoPaused) {
+            const detail = event.result ? `：${event.result.slice(0, 60)}` : "";
+            const text = `⚠️ 定时任务「${event.title}」连续失败已自动暂停${detail}`;
+            toast.error(
+              text,
+              {
+                label: "查看",
+                onClick: () => void openThread(event.agentId, event.threadId),
+              },
+              10_000,
+            );
+            try {
+              if (
+                document.visibilityState === "hidden" &&
+                typeof Notification !== "undefined" &&
+                Notification.permission === "granted"
+              ) {
+                const body = `连续失败已自动暂停，请检查后手动恢复。${event.result ? event.result.slice(0, 90) : ""}`;
+                const n = new Notification(`定时任务「${event.title}」已自动暂停`, {
+                  body: body.slice(0, 120),
+                  tag: `chisabot-schedule-autopause-${event.runId}`,
+                });
+                n.onclick = () => {
+                  window.focus();
+                  void openThread(event.agentId, event.threadId);
+                };
+              }
+            } catch {
+              // 浏览器不让发系统通知时，页面里的提示照样在。
+            }
+            continue;
+          }
           const verb = event.status === "failed" ? "没有完成" : event.status === "waiting" ? "在等你确认" : event.status === "skipped" ? "跳过了" : event.manual ? "运行完了" : "到点了";
           const text = `⏰ 定时任务「${event.title}」${verb}${event.result && event.status !== "ok" && event.status !== "queued" ? `：${event.result.slice(0, 60)}` : ""}`;
           toast.action(text, "查看", () => void openThread(event.agentId, event.threadId));

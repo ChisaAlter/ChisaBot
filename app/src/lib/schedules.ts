@@ -88,12 +88,8 @@ export function previewSchedule(
 
 export function patchSchedule(
   id: string,
-  body: {
+  body: ScheduleEditPatch & {
     paused?: boolean;
-    title?: string;
-    instruction?: string;
-    agentInstanceId?: string | null;
-    when?: ScheduleEditPatch["when"];
   },
 ): Promise<ScheduleView> {
   return client(`/api/schedules/${encodeURIComponent(id)}`, "schedule", {
