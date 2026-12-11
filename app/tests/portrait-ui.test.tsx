@@ -393,9 +393,6 @@ describe("portrait-mode UI & narrow pill composer", () => {
           toolbarEnd={
             <div className="glass-composer-model-group flex min-w-0 items-center">
               <span className="glass-composer-model-pills inline-flex min-w-0 shrink-0 items-center gap-1.5">
-                <button className="core-pill" type="button">
-                  <span className="core-pill-name">{"DSH"}</span>
-                </button>
                 <button className="model-pill" type="button">
                   <span className="model-pill-name">{"DeepSeek"}</span>
                 </button>

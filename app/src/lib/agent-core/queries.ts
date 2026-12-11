@@ -333,21 +333,6 @@ export function coreReadinessTone(
   return "neutral";
 }
 
-/** 将引擎名称压缩为适合聊天输入框 30px 胶囊的短名称。 */
-export function shortCoreEngineName(
-  name: string,
-  driver: UnifiedEngineDriver,
-): string {
-  const trimmed = name.trim();
-  if (driver === "dsh") return "DSH";
-  if (driver === "classic" || driver === "builtin") return "内置";
-  if (trimmed.length <= 12) return trimmed;
-  if (driver === "claude") return "Claude";
-  if (driver === "codex") return "Codex";
-  if (driver === "antigravity") return "Antigravity";
-  return trimmed.slice(0, 12);
-}
-
 export function coreResolutionSourceLabel(
   source: CoreResolutionSource,
 ): string {

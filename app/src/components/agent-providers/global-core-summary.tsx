@@ -1,13 +1,24 @@
-import { IconCheck, IconLoader2, IconRefresh } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconChevronRight,
+  IconLoader2,
+  IconRefresh,
+} from "@tabler/icons-react";
+import { useState } from "react";
 import { DriverIcon } from "@/components/agent-providers/driver-icon";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   coreReadinessTone,
   type GlobalAgentCoreSettingsView,
   type UnifiedEngineCatalogItem,
 } from "@/lib/agent-core/queries";
-import { hostLabelOf } from "@/lib/agent-core/selectors";
+import {
+  hostLabelOf,
+  resolveGlobalCoreCatalogView,
+  UNIFIED_NATIVE_CORE_LABEL,
+} from "@/lib/agent-core/selectors";
 import { cn } from "@/lib/utils";
 
 function dotToneClass(status: UnifiedEngineCatalogItem["readiness"]["status"]) {
@@ -16,6 +27,12 @@ function dotToneClass(status: UnifiedEngineCatalogItem["readiness"]["status"]) {
   if (tone === "warn") return "bg-[var(--sem-warn)]";
   if (tone === "danger") return "bg-[var(--sem-danger)]";
   return "bg-[var(--ink-4)]";
+}
+
+function nativeRuntimeSummary(engine: UnifiedEngineCatalogItem): string {
+  return engine.target === "dsh"
+    ? "持久化子进程会话，支持原生上下文压缩与崩溃恢复"
+    : "轻量进程内对话循环，始终可用、无外部 Node 依赖";
 }
 
 export function GlobalCoreSummary({
@@ -39,11 +56,19 @@ export function GlobalCoreSummary({
   onInspectEngine: (engine: UnifiedEngineCatalogItem) => void;
   onClearPersonalDefault?: () => void;
 }) {
-  const activeEngine = data
-    ? (data.engines.find((item) => item.target === data.defaultCore) ??
-      data.engines.find((item) => item.isDefaultCore) ??
-      data.engines[0])
-    : undefined;
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
+
+  const catalog = resolveGlobalCoreCatalogView(data);
+  const {
+    nativeEngines,
+    hasMultipleNativeLoops,
+    primaryNative,
+    nativeBoundBotCount,
+    isNativeDefault,
+    visibleCards,
+    activeEngine,
+    activeDisplayName,
+  } = catalog;
   const activeTone = activeEngine
     ? coreReadinessTone(activeEngine.readiness.status)
     : "neutral";
@@ -99,7 +124,7 @@ export function GlobalCoreSummary({
                 <span>{"全局默认 Bot 核心"}</span>
                 {activeEngine ? (
                   <StatusPill dot tone={activeTone}>
-                    {activeEngine.name}
+                    {activeDisplayName}
                   </StatusPill>
                 ) : null}
                 {isSwitching ? (
@@ -125,7 +150,7 @@ export function GlobalCoreSummary({
               </div>
               <p className="mt-0.5 text-[12.5px] text-[var(--ink-3)]">
                 {
-                  "新建机器人及选择「跟随全局默认」的机器人使用此核心执行；可在各机器人资料页或聊天输入框按 Bot 独立热切。"
+                  "新建机器人及选择「跟随全局默认」的机器人使用此核心执行；可在各机器人资料页按 Bot 单独调整。"
                 }
               </p>
             </div>
@@ -150,8 +175,12 @@ export function GlobalCoreSummary({
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(172px,1fr))]">
-            {data.engines.map((engine) => {
-              const isSelected = engine.target === data.defaultCore;
+            {visibleCards.map((engine) => {
+              const isCollapsedNative =
+                hasMultipleNativeLoops && engine.kind === "native";
+              const isSelected = isCollapsedNative
+                ? isNativeDefault
+                : engine.target === data.defaultCore;
               const isCoreEligible =
                 engine.kind === "native" ||
                 (engine.enabled && engine.allowAsCore && engine.readiness.ready);
@@ -159,6 +188,12 @@ export function GlobalCoreSummary({
                 isSwitching && switchingTarget === engine.target;
               const canSwitchDirect =
                 isCoreEligible && engine.readiness.ready && !isSelected;
+              const cardTitle = isCollapsedNative
+                ? UNIFIED_NATIVE_CORE_LABEL
+                : engine.name;
+              const botCount = isCollapsedNative
+                ? nativeBoundBotCount
+                : engine.boundBotCount;
 
               return (
                 <button
@@ -215,9 +250,9 @@ export function GlobalCoreSummary({
 
                   <div
                     className="truncate text-[13px] font-semibold text-[var(--ink-1)]"
-                    title={engine.name}
+                    title={cardTitle}
                   >
-                    {engine.name}
+                    {cardTitle}
                   </div>
 
                   <div
@@ -240,12 +275,116 @@ export function GlobalCoreSummary({
                         desktopLocal: Boolean(data.desktopLocal),
                       })}
                     </span>
-                    <span className="shrink-0">{`${engine.boundBotCount} 个 Bot`}</span>
+                    <span className="shrink-0">{`${botCount} 个 Bot`}</span>
                   </div>
                 </button>
               );
             })}
           </div>
+
+          {hasMultipleNativeLoops && primaryNative ? (
+            <div className="border-t border-[var(--line)] pt-2.5">
+              <button
+                aria-expanded={runtimeOpen}
+                className="inline-flex cursor-pointer items-center gap-1 text-xs text-[var(--ink-3)] transition-colors duration-150 hover:text-[var(--ink-1)]"
+                data-testid="global-core-native-runtime-toggle"
+                onClick={() => setRuntimeOpen((prev) => !prev)}
+                type="button"
+              >
+                <IconChevronRight
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    runtimeOpen && "rotate-90",
+                  )}
+                />
+                {`高级：内置运行循环（${isNativeDefault ? `当前：${primaryNative.name}` : `内置默认：${primaryNative.name}`}）`}
+              </button>
+              <SmoothCollapse open={runtimeOpen}>
+                <div
+                  className="mt-2 flex flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--inset-soft)] p-3"
+                  data-testid="global-core-native-runtime-panel"
+                >
+                  <p className="text-[11.5px] text-[var(--ink-3)]">
+                    {
+                      "两者同为 ChisaBot 原生引擎，共用同一套模型目录与工具，仅底层会话运行循环不同。"
+                    }
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {nativeEngines.map((engine) => {
+                      const isSelected = engine.target === data.defaultCore;
+                      const isThisSwitching =
+                        isSwitching && switchingTarget === engine.target;
+                      const canSwitchDirect =
+                        engine.readiness.ready && !isSelected;
+                      return (
+                        <button
+                          aria-pressed={isSelected}
+                          className={cn(
+                            "flex min-w-0 cursor-pointer items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                            isSelected
+                              ? "border-[var(--accent)] bg-[var(--stage-bg)]"
+                              : "border-[var(--line)] bg-[var(--stage-bg)] hover:border-[var(--glass-border-strong)]",
+                          )}
+                          data-native-loop-target={engine.target}
+                          disabled={isSwitching}
+                          key={engine.target}
+                          onClick={() => {
+                            if (canSwitchDirect) {
+                              onSelectDefaultCore(engine);
+                            } else {
+                              onInspectEngine(engine);
+                            }
+                          }}
+                          type="button"
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                            <DriverIcon
+                              className="mt-0.5"
+                              driver={engine.driver}
+                              framed
+                              size="xs"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-semibold text-[var(--ink-1)]">
+                                {engine.name}
+                              </div>
+                              <div className="mt-0.5 text-[11px] leading-snug text-[var(--ink-3)]">
+                                {nativeRuntimeSummary(engine)}
+                              </div>
+                              <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-[var(--ink-4)]">
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "size-1.5 shrink-0 rounded-full",
+                                    dotToneClass(engine.readiness.status),
+                                  )}
+                                />
+                                <span className="truncate">
+                                  {`${hostLabelOf(engine, { desktopLocal: Boolean(data.desktopLocal) })} · ${engine.readiness.message}`}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          {isThisSwitching ? (
+                            <StatusPill tone="accent">
+                              <IconLoader2 className="size-2.5 animate-spin" />
+                            </StatusPill>
+                          ) : isSelected ? (
+                            <StatusPill tone="accent">{"当前默认"}</StatusPill>
+                          ) : (
+                            <StatusPill tone="neutral">
+                              {engine.readiness.ready ? "切换" : "查看"}
+                            </StatusPill>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </SmoothCollapse>
+            </div>
+          ) : null}
         </>
       ) : null}
     </section>

@@ -19,9 +19,11 @@ import {
 import type { Database } from "./db/client";
 import { credentials, enterpriseSettings } from "./db/schema";
 import {
+  catalogHeadersFor,
+  fetchOllamaTags,
+  isLikelyOllamaEndpoint,
   ModelCatalogError,
   projectCatalogModels,
-  projectOllamaTags,
   readCatalogJson,
 } from "./model-catalog";
 import { createModelProviderFetch } from "./net/model-provider-fetch";
@@ -773,15 +775,6 @@ function discoveryHttpFailure(status: number): string {
   return "无法从该接口获取模型列表，请检查接口地址和协议，或直接手动输入模型 ID。";
 }
 
-function isLikelyOllamaEndpoint(baseUrl: string, useApiKey: boolean): boolean {
-  try {
-    const url = new URL(baseUrl);
-    return !useApiKey || url.port === "11434";
-  } catch {
-    return false;
-  }
-}
-
 function probeFailure(status: number, body?: unknown) {
   // Classify only documented error codes; upstream prose may contain request secrets.
   if (
@@ -1239,37 +1232,14 @@ export function createModelSettingsService(options: {
         ...(message ? { message } : {}),
         latencyMs: Math.round(performance.now() - start),
       });
-      const headers: Record<string, string> = {
-        Accept: "application/json",
-      };
-      if (input.useApiKey && apiKey) {
-        if (input.provider === "anthropic") {
-          headers["x-api-key"] = apiKey;
-          headers["anthropic-version"] = "2023-06-01";
-        } else {
-          headers.Authorization = `Bearer ${apiKey}`;
-        }
-      }
+      const headers = catalogHeadersFor(
+        input.provider,
+        input.useApiKey ? apiKey : null,
+      );
       const canFallbackOllama =
         input.provider === "openai" &&
         isLikelyOllamaEndpoint(input.baseUrl, input.useApiKey);
-      const tryOllamaTags = async (
-        signal: AbortSignal,
-      ): Promise<ModelCatalogEntry[] | null> => {
-        const origin = new URL(input.baseUrl).origin;
-        const response = await request(`${origin}/api/tags`, {
-          method: "GET",
-          headers: { Accept: "application/json" },
-          redirect: "error",
-          signal,
-        });
-        if (!response.ok) {
-          await response.body?.cancel().catch(() => {});
-          return null;
-        }
-        const body = await readCatalogJson(response, signal);
-        return projectOllamaTags(body);
-      };
+      const origin = new URL(input.baseUrl).origin;
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), discoverTimeoutMs);
@@ -1283,12 +1253,14 @@ export function createModelSettingsService(options: {
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
           if (response.status === 404 && canFallbackOllama) {
-            const ollamaModels = await tryOllamaTags(controller.signal).catch(
-              (err) => {
-                if (err instanceof BlockedUrlError) throw err;
-                return null;
-              },
-            );
+            const ollamaModels = await fetchOllamaTags(
+              request,
+              origin,
+              controller.signal,
+            ).catch((err) => {
+              if (err instanceof BlockedUrlError) throw err;
+              return null;
+            });
             if (ollamaModels) return finish(true, ollamaModels);
           }
           return finish(false, [], discoveryHttpFailure(response.status));
@@ -1296,12 +1268,14 @@ export function createModelSettingsService(options: {
         const body = await readCatalogJson(response, controller.signal);
         const models = projectCatalogModels(body, { allowPartial: true });
         if (models.length === 0 && canFallbackOllama) {
-          const ollamaModels = await tryOllamaTags(controller.signal).catch(
-            (err) => {
-              if (err instanceof BlockedUrlError) throw err;
-              return null;
-            },
-          );
+          const ollamaModels = await fetchOllamaTags(
+            request,
+            origin,
+            controller.signal,
+          ).catch((err) => {
+            if (err instanceof BlockedUrlError) throw err;
+            return null;
+          });
           if (ollamaModels && ollamaModels.length > 0) {
             return finish(true, ollamaModels);
           }
