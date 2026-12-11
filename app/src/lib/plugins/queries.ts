@@ -220,9 +220,14 @@ export type GrantedPlugins = {
   }[];
 };
 
+export type PluginSkillsScope = "shared";
+
 export const pluginKeys = {
   all: ["plugins"] as const,
-  page: () => ["plugins", "page"] as const,
+  page: (scope?: PluginSkillsScope) =>
+    scope
+      ? (["plugins", "page", scope] as const)
+      : (["plugins", "page"] as const),
   forAgent: (agentId: string) => ["plugins", "for-agent", agentId] as const,
   connections: () => ["plugins", "connections"] as const,
   composioApps: (query: string) =>
@@ -331,11 +336,16 @@ export function connectionsQueryOptions() {
   });
 }
 
-export function pluginsPageQueryOptions() {
+export function pluginsPageQueryOptions(options?: {
+  scope?: PluginSkillsScope;
+}) {
+  const scope = options?.scope;
+  const url =
+    scope === "shared" ? "/api/plugins?scope=shared" : "/api/plugins";
   return queryOptions({
-    queryKey: pluginKeys.page(),
+    queryKey: pluginKeys.page(scope),
     queryFn: async (): Promise<PluginsPage> => {
-      const response = await client("/api/plugins", {
+      const response = await client(url, {
         fallback: "插件无法加载。",
       });
       return response.json();

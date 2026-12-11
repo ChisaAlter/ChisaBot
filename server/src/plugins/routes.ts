@@ -294,8 +294,14 @@ export function createPluginRoutes(
        */
       composioConfigured: Boolean(composio),
       servers: await store.listServers(),
-      // Scoped: the deployment's skills plus this person's own. An administrator sees them all.
-      skills: await store.listSkills(skillActor(context)),
+      // Scoped: the deployment's skills plus this person's own. An administrator sees them all
+      // unless requesting `scope=shared` (e.g. from /admin/skills).
+      skills: await store.listSkills(
+        skillActor(context),
+        context.req.query("scope") === "shared"
+          ? { scope: "shared" }
+          : undefined,
+      ),
       /*
        * What an administrator has to register with the vendor, character for character.
        *
@@ -2786,6 +2792,30 @@ export function createPluginRoutes(
     const slug = context.req.param("slug");
     const refusal = await skillRefusal(context, slug);
     if (refusal) return context.json({ error: refusal }, 403);
+
+    const queryScope = context.req.query("expectedScope");
+    const body =
+      queryScope !== undefined
+        ? null
+        : ((await context.req.json().catch(() => null)) as {
+            expectedScope?: unknown;
+          } | null);
+    const expectedScope =
+      queryScope ??
+      (typeof body?.expectedScope === "string"
+        ? body.expectedScope
+        : undefined);
+    if (expectedScope === "shared") {
+      const owner = await store.skillOwner(slug);
+      if (owner !== undefined && owner !== null) {
+        return context.json(
+          {
+            error: `${slug} is a private member skill and cannot be removed from shared skills management.`,
+          },
+          409,
+        );
+      }
+    }
 
     await store.uninstallSkill(slug, actorEmail(context));
     return context.json({ ok: true });
