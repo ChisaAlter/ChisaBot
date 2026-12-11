@@ -1,4 +1,4 @@
-import { type RefObject, useState } from "react";
+import { type RefObject, useCallback, useEffect, useState } from "react";
 import { normalizeDomainEntry } from "../../background/storage";
 import {
   BROWSER_PERMISSION_INFO,
@@ -45,9 +45,12 @@ interface SettingsPopoverProps {
   open: boolean;
   auth: CompanionAuthRecord | null;
   settings: CompanionLocalSettings;
+  syncError?: string | null;
+  syncing?: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<CompanionLocalSettings>) => void;
+  onRetrySync?: () => void;
   onLogout: () => void;
 }
 
@@ -55,14 +58,34 @@ export function SettingsPopover({
   open,
   auth,
   settings,
+  syncError,
+  syncing = false,
   returnFocusRef,
   onClose,
   onUpdateSettings,
+  onRetrySync,
   onLogout,
 }: SettingsPopoverProps) {
   const [domainInput, setDomainInput] = useState("");
   const [domainError, setDomainError] = useState<string | null>(null);
-  const dialogRef = useModalDialog({ open, onClose, returnFocusRef });
+  const [confirmingLogout, setConfirmingLogout] = useState(false);
+
+  const handleClose = useCallback(() => {
+    setConfirmingLogout(false);
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmingLogout(false);
+    }
+  }, [open]);
+
+  const dialogRef = useModalDialog({
+    open,
+    onClose: handleClose,
+    returnFocusRef,
+  });
 
   if (!open) return null;
 
@@ -96,13 +119,13 @@ export function SettingsPopover({
       aria-modal="true"
       aria-label="浏览器伴侣设置"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleClose();
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          onClose();
+          handleClose();
         }
       }}
     >
@@ -114,11 +137,27 @@ export function SettingsPopover({
             className="sp-icon-btn"
             data-surface="control"
             aria-label="关闭设置"
-            onClick={onClose}
+            onClick={handleClose}
           >
             ×
           </button>
         </div>
+
+        {syncError ? (
+          <div className="sp-settings-sync-warn" role="alert">
+            <span className="sp-recovery-text">{syncError}</span>
+            {onRetrySync ? (
+              <button
+                type="button"
+                className="sp-btn sp-btn-sm"
+                disabled={syncing}
+                onClick={onRetrySync}
+              >
+                {syncing ? "同步中…" : "重试同步"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* 三档权限 */}
         <section>
@@ -334,13 +373,40 @@ export function SettingsPopover({
             <div className="sp-tier-desc">
               已连接：{auth.serverUrl}（{auth.deviceName}）
             </div>
-            <button
-              type="button"
-              className="sp-btn sp-btn-danger"
-              onClick={onLogout}
-            >
-              退出登录并注销此设备令牌
-            </button>
+            {confirmingLogout ? (
+              <div className="sp-logout-confirm">
+                <div className="sp-logout-confirm-text" role="alert">
+                  确认注销当前设备令牌并退出登录？退出后需重新登录或配对。
+                </div>
+                <div className="sp-logout-confirm-actions">
+                  <button
+                    type="button"
+                    className="sp-btn sp-btn-sm"
+                    onClick={() => setConfirmingLogout(false)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="sp-btn sp-btn-danger sp-btn-sm"
+                    onClick={() => {
+                      setConfirmingLogout(false);
+                      onLogout();
+                    }}
+                  >
+                    确认退出
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="sp-btn sp-btn-danger"
+                onClick={() => setConfirmingLogout(true)}
+              >
+                退出登录并注销此设备令牌
+              </button>
+            )}
           </section>
         ) : null}
       </div>

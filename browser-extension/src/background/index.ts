@@ -1362,6 +1362,26 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     );
   }
 
+  function formatUserFacingError(
+    error: unknown,
+    fallback: string,
+    prefix?: string,
+  ): string {
+    const raw = error instanceof Error ? error.message.trim() : "";
+    const isCleanChinese =
+      raw.length > 0 &&
+      raw.length <= 200 &&
+      /[\u4e00-\u9fff]/.test(raw) &&
+      !raw.includes("\n") &&
+      !/^请求失败（HTTP \d+）。?$/.test(raw) &&
+      !/\bat\s+\S+\s*\(/.test(raw);
+    if (!isCleanChinese) return fallback;
+    if (prefix && !raw.startsWith(prefix)) {
+      return `${prefix}${raw}`;
+    }
+    return raw;
+  }
+
   function enqueueQuickAction(action: PendingQuickAction): void {
     pruneExpiredQuickActions();
     pendingQuickActions = [
@@ -1457,17 +1477,29 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       input.pageUrl ?? resolvedTab?.url ?? resolvedTab?.pendingUrl ?? "";
     const tabTitle = input.pageTitle ?? resolvedTab?.title ?? "";
 
+    const actionId = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
     if (tabUrl) {
       const blockedReason = getBlockedUrlReason(
         tabUrl,
         settings.blockedDomains,
       );
       if (blockedReason) {
+        if (kind === "capture_screenshot") {
+          enqueueQuickAction({
+            id: actionId,
+            kind: "capture_screenshot",
+            prompt: "",
+            autoSend: false,
+            tabUrl,
+            tabTitle,
+            error: blockedReason,
+            createdAt: Date.now(),
+          });
+        }
         return;
       }
     }
-
-    const actionId = `qa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     if (
       kind === "summarize_selection" ||
@@ -1521,8 +1553,20 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           attachments: [attachment],
           createdAt: Date.now(),
         });
-      } catch {
-        // 无法截图（例如 chrome:// 或黑名单域名）时静默忽略，仅打开侧边栏
+      } catch (err) {
+        enqueueQuickAction({
+          id: actionId,
+          kind: "capture_screenshot",
+          prompt: "",
+          autoSend: false,
+          tabUrl,
+          tabTitle,
+          error: formatUserFacingError(
+            err,
+            "当前页面不支持截图，请切换到普通网页。",
+          ),
+          createdAt: Date.now(),
+        });
       }
     }
   }
@@ -1832,18 +1876,27 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             allowRemoteDispatch: settings.allowRemoteDispatch,
           });
           pushStateSnapshot();
+          let syncError: string | undefined;
           if (auth) {
-            await companionApi
-              .updateSettings(auth, {
+            try {
+              await companionApi.updateSettings(auth, {
                 tier: settings.tier,
                 blockedDomains: settings.blockedDomains,
                 allowRemoteDispatch: settings.allowRemoteDispatch,
                 attachedTabId: tabGroups.snapshot().activeTab?.tabId ?? null,
                 tabGroupId: tabGroups.snapshot().tabGroupId,
-              })
-              .catch(() => {});
+              });
+            } catch (err) {
+              syncError = formatUserFacingError(
+                err,
+                "设置已在本地生效，但同步到服务器失败，请重试。",
+                "设置已在本地生效，但同步到服务器失败：",
+              );
+            }
           }
-          return { ok: true, settings };
+          return syncError
+            ? { ok: true, settings, syncError }
+            : { ok: true, settings };
         }
         case "PANEL_SELECT_BOT": {
           activeBotAvatarUrl = msg.botAvatarUrl ?? null;
@@ -1863,12 +1916,29 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         case "PANEL_DECIDE_APPROVAL": {
           const target = pendingApprovals.find((a) => a.id === msg.id);
           if (target?.source === "ws") {
-            wsClient.sendApprovalDecision(msg.id, msg.decision);
+            const sent = wsClient.sendApprovalDecision(msg.id, msg.decision);
+            if (!sent) {
+              return {
+                ok: false,
+                error: "实时连接已断开，无法提交审批，请重试。",
+              };
+            }
           }
           if (auth) {
-            await companionApi
-              .decideApproval(auth, msg.id, msg.decision)
-              .catch(() => {});
+            try {
+              await companionApi.decideApproval(auth, msg.id, msg.decision);
+            } catch (err) {
+              return {
+                ok: false,
+                error: formatUserFacingError(
+                  err,
+                  "提交审批失败：无法连接到服务器，请重试。",
+                  "提交审批失败：",
+                ),
+              };
+            }
+          } else if (target?.source !== "ws") {
+            return { ok: false, error: "尚未登录，无法提交审批。" };
           }
           pendingApprovals = pendingApprovals.filter((a) => a.id !== msg.id);
           if (session.state === "awaiting_approval") {
