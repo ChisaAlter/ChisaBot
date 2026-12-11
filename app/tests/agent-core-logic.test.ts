@@ -14,16 +14,22 @@ import type {
   BotCoreEngineStateView,
   BotCoreSummaryView,
   CoreEngineReadiness,
+  GlobalAgentCoreSettingsView,
   UnifiedEngineCatalogItem,
 } from "../src/lib/agent-core/queries";
 import {
   hostLabelOf,
+  partitionCoreEngines,
   readinessShortLabel,
   resolveActiveOption,
+  resolveBotCoreSelectorView,
   resolveBotModelMode,
   resolveCoreRecoveryAction,
   resolveCoreWorkspaceAuthorization,
   resolveDefaultOption,
+  resolveGlobalCoreCatalogView,
+  selectPrimaryNativeEngine,
+  UNIFIED_NATIVE_CORE_LABEL,
 } from "../src/lib/agent-core/selectors";
 import type { AuthenticatedUser } from "../src/lib/auth/keys";
 import {
@@ -437,6 +443,306 @@ describe("agent-core selectors", () => {
         action,
       });
     }
+  });
+
+  test("selectPrimaryNativeEngine & resolveGlobalCoreCatalogView follow canonical priority and collapse dual native loops", () => {
+    const dshReady = makeOption({
+      target: "dsh",
+      canonicalId: "native:dsh",
+      driver: "dsh",
+      name: "DSH 执行内核",
+      isDefaultCore: false,
+      boundBotCount: 1,
+      readiness: { status: "standby", ready: true, message: "按需就绪" },
+    });
+    const dshDown = makeOption({
+      ...dshReady,
+      readiness: {
+        status: "unavailable",
+        ready: false,
+        code: "core_dsh_unavailable",
+        message: "DSH 不可用",
+        action: "probe_dsh",
+      },
+    });
+    const builtinReady = makeOption({
+      target: "builtin",
+      canonicalId: "native:builtin",
+      driver: "classic",
+      name: UNIFIED_NATIVE_CORE_LABEL,
+      isDefaultCore: true,
+      boundBotCount: 2,
+    });
+    const builtinDown = makeOption({
+      ...builtinReady,
+      readiness: { status: "unavailable", ready: false, message: "不可用" },
+    });
+    const claude = makeOption({
+      target: "instance:claude-1",
+      canonicalId: "instance:claude-1",
+      kind: "instance",
+      driver: "claude",
+      name: "Claude Code",
+      isDefaultCore: false,
+      boundBotCount: 3,
+    });
+
+    expect(partitionCoreEngines([dshReady, builtinReady, claude])).toEqual({
+      nativeEngines: [dshReady, builtinReady],
+      externalEngines: [claude],
+    });
+    expect(selectPrimaryNativeEngine([])).toBeUndefined();
+    // 1) 命中当前默认原生（即使暂不可用，也保留 fail-closed 状态可见）
+    expect(
+      selectPrimaryNativeEngine([dshDown, builtinReady], {
+        preferredTarget: "dsh",
+        deploymentDefaultTarget: "builtin",
+      })?.target,
+    ).toBe("dsh");
+    // 2) 默认为外部时：优先就绪的部署默认原生
+    expect(
+      selectPrimaryNativeEngine([dshReady, builtinReady], {
+        preferredTarget: "instance:claude-1",
+        deploymentDefaultTarget: "dsh",
+      })?.target,
+    ).toBe("dsh");
+    // 3) 部署默认 DSH 不可用时：回退到就绪 builtin
+    expect(
+      selectPrimaryNativeEngine([dshDown, builtinReady], {
+        preferredTarget: "instance:claude-1",
+        deploymentDefaultTarget: "dsh",
+      })?.target,
+    ).toBe("builtin");
+    // 4) builtin 不可用时：任一就绪原生
+    expect(
+      selectPrimaryNativeEngine([dshReady, builtinDown], {
+        preferredTarget: "instance:claude-1",
+      })?.target,
+    ).toBe("dsh");
+    // 5) 均不可用时：依次回退部署默认 → builtin → 首项
+    expect(
+      selectPrimaryNativeEngine([dshDown, builtinDown], {
+        deploymentDefaultTarget: "dsh",
+      })?.target,
+    ).toBe("dsh");
+    expect(selectPrimaryNativeEngine([dshDown, builtinDown])?.target).toBe(
+      "builtin",
+    );
+
+    const makeGlobal = (
+      over: Partial<GlobalAgentCoreSettingsView>,
+    ): GlobalAgentCoreSettingsView => ({
+      defaultCore: "builtin",
+      personalDefaultCore: null,
+      deploymentDefaultCore: "builtin",
+      failurePolicy: "fail_closed",
+      canManageDeployment: true,
+      desktopLocal: true,
+      dshHealth: {
+        status: "standby",
+        nodeVersion: null,
+        nodeSupported: true,
+        runtimeEntryFound: true,
+        running: false,
+        checkedAt: null,
+      },
+      dshSubagent: {
+        enabled: true,
+        exposeAsTool: false,
+        description: "DSH",
+        maxDepth: 2,
+      },
+      engines: [dshReady, builtinReady, claude],
+      ...over,
+    });
+
+    const collapsed = resolveGlobalCoreCatalogView(makeGlobal({}));
+    expect(collapsed.hasMultipleNativeLoops).toBe(true);
+    expect(collapsed.isNativeDefault).toBe(true);
+    expect(collapsed.nativeBoundBotCount).toBe(3);
+    expect(collapsed.activeDisplayName).toBe(UNIFIED_NATIVE_CORE_LABEL);
+    expect(collapsed.visibleCards.map((c) => c.target)).toEqual([
+      "builtin",
+      "instance:claude-1",
+    ]);
+
+    const externalFallback = resolveGlobalCoreCatalogView(
+      makeGlobal({
+        defaultCore: "instance:claude-1",
+        deploymentDefaultCore: "dsh",
+        engines: [dshDown, builtinReady, { ...claude, isDefaultCore: true }],
+      }),
+    );
+    expect(externalFallback.isNativeDefault).toBe(false);
+    expect(externalFallback.primaryNative?.target).toBe("builtin");
+    expect(externalFallback.activeDisplayName).toBe("Claude Code");
+
+    const singleNative = resolveGlobalCoreCatalogView(
+      makeGlobal({ defaultCore: "dsh", engines: [dshReady] }),
+    );
+    expect(singleNative.hasMultipleNativeLoops).toBe(false);
+    expect(singleNative.activeDisplayName).toBe("DSH 执行内核");
+  });
+
+  test("resolveBotCoreSelectorView covers all 6 states and never exposes duplicate builtin/dsh options", () => {
+    const dsh = makeOption({
+      target: "dsh",
+      canonicalId: "native:dsh",
+      driver: "dsh",
+      name: "DSH 执行内核",
+      isDefaultCore: false,
+      readiness: { status: "standby", ready: true, message: "按需就绪" },
+    });
+    const dshDown = makeOption({
+      ...dsh,
+      readiness: { status: "unavailable", ready: false, message: "不可用" },
+    });
+    const builtin = makeOption({
+      target: "builtin",
+      canonicalId: "native:builtin",
+      driver: "classic",
+      name: UNIFIED_NATIVE_CORE_LABEL,
+      isDefaultCore: true,
+    });
+    const claude = makeOption({
+      target: "instance:claude-1",
+      canonicalId: "instance:claude-1",
+      kind: "instance",
+      driver: "claude",
+      name: "Claude Code",
+      isDefaultCore: false,
+    });
+
+    const assertNoDuplicateNative = (
+      view: ReturnType<typeof resolveBotCoreSelectorView>,
+    ) => {
+      const nativeInSelect = view.selectOptions.filter(
+        (opt) => opt.kind === "native",
+      );
+      expect(nativeInSelect.length).toBeLessThanOrEqual(1);
+      for (const label of Object.values(view.labelMap)) {
+        expect(label).not.toContain("DSH 执行内核");
+      }
+    };
+
+    // 状态 1：无外部、跟随默认
+    const s1 = resolveBotCoreSelectorView(
+      makeState({ options: [dsh, builtin] }),
+    );
+    assertNoDuplicateNative(s1);
+    expect(s1.hasExternalOptions).toBe(false);
+    expect(s1.summaryLabel).toBe(UNIFIED_NATIVE_CORE_LABEL);
+    expect(s1.canResetSummaryToDefault).toBe(false);
+
+    // 状态 2：无外部、显式覆写 DSH
+    const s2 = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "dsh",
+        effectiveTarget: "dsh",
+        effectiveName: "DSH 执行内核",
+        effectiveDriver: "dsh",
+        options: [dsh, builtin],
+      }),
+    );
+    assertNoDuplicateNative(s2);
+    expect(s2.hasNonDefaultNativeOverride).toBe(true);
+    expect(s2.summaryLabel).toBe("DSH 执行内核");
+    expect(s2.canResetSummaryToDefault).toBe(true);
+
+    // 状态 3：无外部、指向已删外部实例
+    const s3 = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "instance:deleted-1",
+        effectiveTarget: "instance:deleted-1",
+        effectiveName: "已失效的智能体实例",
+        effectiveDriver: "custom",
+        options: [dsh, builtin],
+      }),
+    );
+    assertNoDuplicateNative(s3);
+    expect(s3.isEffectiveNative).toBe(false);
+    expect(s3.summaryLabel).toBe("已失效的智能体实例");
+    expect(s3.canResetSummaryToDefault).toBe(true);
+
+    // 状态 4：有外部且默认原生（含 Bot 固定 DSH）
+    const s4 = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "dsh",
+        effectiveTarget: "dsh",
+        effectiveName: "DSH 执行内核",
+        effectiveDriver: "dsh",
+        options: [dsh, builtin, claude],
+      }),
+    );
+    assertNoDuplicateNative(s4);
+    expect(s4.hasExternalOptions).toBe(true);
+    expect(s4.selectValue).toBe("default");
+    expect(s4.triggerLabel).toBe(UNIFIED_NATIVE_CORE_LABEL);
+    expect(s4.selectOptions.map((o) => o.target)).toEqual([
+      "instance:claude-1",
+    ]);
+
+    // 状态 5a：有外部且默认外部、Bot 跟随默认（DSH 不可用时主下拉原生项回退就绪 builtin）
+    const s5a = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "default",
+        effectiveTarget: "instance:claude-1",
+        effectiveName: "Claude Code",
+        effectiveDriver: "claude",
+        options: [
+          dshDown,
+          { ...builtin, isDefaultCore: false },
+          { ...claude, isDefaultCore: true },
+        ],
+      }),
+    );
+    assertNoDuplicateNative(s5a);
+    expect(s5a.selectValue).toBe("default");
+    expect(s5a.triggerLabel).toBe("跟随全局默认（Claude Code）");
+    expect(s5a.selectOptions.map((o) => o.target)).toEqual([
+      "builtin",
+      "instance:claude-1",
+    ]);
+
+    // 状态 5b：有外部且默认外部、Bot 固定 DSH
+    const s5b = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "dsh",
+        effectiveTarget: "dsh",
+        effectiveName: "DSH 执行内核",
+        effectiveDriver: "dsh",
+        options: [
+          dsh,
+          { ...builtin, isDefaultCore: false },
+          { ...claude, isDefaultCore: true },
+        ],
+      }),
+    );
+    assertNoDuplicateNative(s5b);
+    expect(s5b.selectValue).toBe("dsh");
+    expect(s5b.triggerLabel).toBe(UNIFIED_NATIVE_CORE_LABEL);
+    expect(s5b.selectOptions.map((o) => o.target)).toEqual([
+      "dsh",
+      "instance:claude-1",
+    ]);
+
+    // 状态 6：有外部且指向已删外部实例
+    const s6 = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "instance:deleted-1",
+        effectiveTarget: "instance:deleted-1",
+        effectiveName: "已失效的智能体实例",
+        effectiveDriver: "custom",
+        options: [dsh, builtin, claude],
+      }),
+    );
+    assertNoDuplicateNative(s6);
+    expect(s6.selectValue).toBe("instance:deleted-1");
+    expect(s6.triggerLabel).toBe("已失效的智能体实例");
+    expect(s6.labelMap["instance:deleted-1"]).toBe("已失效的智能体实例");
+    expect(s6.selectOptions.map((o) => o.target)).toEqual([
+      "instance:claude-1",
+    ]);
   });
 });
 

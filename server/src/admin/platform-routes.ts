@@ -304,9 +304,9 @@ export function createPlatformAdminRoutes(options: {
             return context.json(await modelSettings.test(body));
           if (action === "discover")
             return context.json(await modelSettings.discover(body));
-          return context.json({
-            config: await modelSettings.save(body, context.var.actor.id),
-          });
+          const config = await modelSettings.save(body, context.var.actor.id);
+          modelCatalog?.invalidate();
+          return context.json({ config });
         } catch (error) {
           if (error instanceof ModelSettingsValidationError)
             return context.json({ error: error.message }, 400);

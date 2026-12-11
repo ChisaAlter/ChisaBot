@@ -3,6 +3,7 @@ import {
   IconArrowRight,
   IconCheck,
   IconChevronDown,
+  IconChevronRight,
   IconChevronUp,
   IconDeviceDesktop,
   IconEye,
@@ -50,7 +51,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { GlassTabs } from "@/components/ui/liquid-glass";
-import { ContentEnter } from "@/components/ui/motion-primitives";
+import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Select,
   SelectContent,
@@ -81,6 +82,11 @@ import {
   type NativeCoreKind,
   type UnifiedEngineCatalogItem,
 } from "@/lib/agent-core/queries";
+import {
+  type GlobalCoreCatalogView,
+  resolveGlobalCoreCatalogView,
+  UNIFIED_NATIVE_CORE_LABEL,
+} from "@/lib/agent-core/selectors";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { agoText } from "@/lib/im";
@@ -133,7 +139,7 @@ import { GlobalCoreSummary } from "./global-core-summary";
 type RailRoleFilter = "all" | "core" | "subagent";
 
 type SelectedWorkbenchTarget =
-  | { kind: "native"; target: NativeCoreKind }
+  | { kind: "native"; target: NativeCoreKind; openAdvanced?: boolean }
   | { kind: "instance"; id: string };
 
 type DraftEnvRow = {
@@ -501,18 +507,28 @@ export function AgentProvidersPage() {
     return map;
   }, [globalCore?.engines]);
 
-  const nativeEngines = useMemo(
-    () => (globalCore?.engines ?? []).filter((item) => item.kind === "native"),
-    [globalCore?.engines],
+  const coreCatalog = useMemo(
+    () => resolveGlobalCoreCatalogView(globalCore),
+    [globalCore],
   );
+  const {
+    nativeEngines,
+    primaryNative: primaryNativeEngine,
+    hasMultipleNativeLoops: hasUnifiedNativeEntry,
+  } = coreCatalog;
 
   const [railFilter, setRailFilter] = useState<RailRoleFilter>("all");
   const [switchingTarget, setSwitchingTarget] = useState<string | null>(null);
 
   const filteredNativeEngines = useMemo(() => {
-    if (railFilter === "all" || railFilter === "core") return nativeEngines;
-    return nativeEngines.filter((item) => item.driver === "dsh");
-  }, [nativeEngines, railFilter]);
+    if (railFilter === "subagent") {
+      return nativeEngines.filter((item) => item.driver === "dsh");
+    }
+    if (hasUnifiedNativeEntry && primaryNativeEngine) {
+      return [primaryNativeEngine];
+    }
+    return nativeEngines;
+  }, [hasUnifiedNativeEntry, nativeEngines, primaryNativeEngine, railFilter]);
 
   const filteredInstances = useMemo(() => {
     if (railFilter === "all") return instances;
@@ -566,11 +582,11 @@ export function AgentProvidersPage() {
     if (instances.length > 0) {
       return { nativeEngine: null, instance: instances[0] ?? null };
     }
-    if (nativeEngines.length > 0) {
-      return { nativeEngine: nativeEngines[0] ?? null, instance: null };
+    if (primaryNativeEngine) {
+      return { nativeEngine: primaryNativeEngine, instance: null };
     }
     return { nativeEngine: null, instance: null };
-  }, [instances, nativeEngines, selectedTarget]);
+  }, [instances, nativeEngines, primaryNativeEngine, selectedTarget]);
 
   const selectedNativeEngine = resolvedSelection.nativeEngine;
   const selectedInstance = resolvedSelection.instance;
@@ -651,7 +667,11 @@ export function AgentProvidersPage() {
   const handleInspectCatalogEngine = (engine: UnifiedEngineCatalogItem) => {
     if (engine.kind === "native") {
       if (engine.target === "dsh" || engine.target === "builtin") {
-        selectTargetByUser({ kind: "native", target: engine.target });
+        selectTargetByUser({
+          kind: "native",
+          target: engine.target,
+          openAdvanced: engine.target === "dsh" || !engine.readiness.ready,
+        });
       }
     } else if (engine.instanceId) {
       if (engine.environmentId && engine.environmentId !== activeEnvId) {
@@ -805,9 +825,10 @@ export function AgentProvidersPage() {
     }
   };
 
+  const nativeCount = nativeEngines.length > 0 ? 1 : 0;
   const enabledEngineCount =
-    nativeEngines.length + instances.filter((i) => i.enabled).length;
-  const totalEngineCount = nativeEngines.length + instances.length;
+    nativeCount + instances.filter((i) => i.enabled).length;
+  const totalEngineCount = nativeCount + instances.length;
 
   return (
     <PageShell
@@ -1037,11 +1058,25 @@ export function AgentProvidersPage() {
                     </div>
                     <div className="flex flex-col divide-y divide-[color-mix(in_srgb,var(--line)_65%,transparent)]">
                       {filteredNativeEngines.map((eng) => {
-                        const active =
-                          resolvedSelection.nativeEngine?.target === eng.target;
-                        const isDefault = globalCore?.defaultCore === eng.target;
+                        const isUnifiedRow =
+                          hasUnifiedNativeEntry && railFilter !== "subagent";
+                        const active = isUnifiedRow
+                          ? Boolean(resolvedSelection.nativeEngine)
+                          : resolvedSelection.nativeEngine?.target ===
+                            eng.target;
+                        const isDefault = isUnifiedRow
+                          ? coreCatalog.isNativeDefault
+                          : globalCore?.defaultCore === eng.target;
                         const tone = coreReadinessTone(eng.readiness.status);
-                        const version = formatVersionTag(eng.version);
+                        const version = isUnifiedRow
+                          ? null
+                          : formatVersionTag(eng.version);
+                        const rowTitle = isUnifiedRow
+                          ? UNIFIED_NATIVE_CORE_LABEL
+                          : eng.name;
+                        const showSubagentBadge = isUnifiedRow
+                          ? Boolean(globalCore?.dshSubagent.enabled)
+                          : eng.allowAsSubagent;
                         return (
                           <div
                             className={cn(
@@ -1062,6 +1097,7 @@ export function AgentProvidersPage() {
                                   selectTargetByUser({
                                     kind: "native",
                                     target: eng.target,
+                                    openAdvanced: !isUnifiedRow,
                                   });
                                 }
                               }}
@@ -1076,7 +1112,7 @@ export function AgentProvidersPage() {
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-baseline gap-1.5">
                                   <span className="truncate text-[13.5px] font-medium text-[var(--ink-1)]">
-                                    {eng.name}
+                                    {rowTitle}
                                   </span>
                                   {version ? (
                                     <span className="shrink-0 font-mono text-[10.5px] text-[var(--ink-4)]">
@@ -1124,7 +1160,7 @@ export function AgentProvidersPage() {
                                       {"核心"}
                                     </span>
                                   )}
-                                  {eng.allowAsSubagent ? (
+                                  {showSubagentBadge ? (
                                     <span
                                       className={cn(
                                         "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
@@ -1372,21 +1408,30 @@ export function AgentProvidersPage() {
               className="flex min-w-0 flex-col bg-[var(--stage-bg)]"
               key={
                 selectedNativeEngine
-                  ? `native-${selectedNativeEngine.target}`
+                  ? hasUnifiedNativeEntry
+                    ? "native-unified"
+                    : `native-${selectedNativeEngine.target}`
                   : (selectedInstance?.id ?? "empty")
               }
             >
               {selectedNativeEngine && globalCore ? (
                 <NativeEngineDetailPane
+                  autoOpenAdvanced={
+                    railFilter === "subagent" ||
+                    Boolean(
+                      selectedTarget?.kind === "native" &&
+                        selectedTarget.openAdvanced,
+                    ) ||
+                    globalCore.dshHealth.status === "unavailable"
+                  }
                   canManageDshSubagent={
                     globalCore.canManageDeployment || globalCore.desktopLocal
                   }
+                  coreCatalog={coreCatalog}
+                  defaultCore={globalCore.defaultCore}
                   dshHealth={globalCore.dshHealth}
                   dshSubagent={globalCore.dshSubagent}
                   engine={selectedNativeEngine}
-                  isDefaultCore={
-                    globalCore.defaultCore === selectedNativeEngine.target
-                  }
                   isProbingDsh={probeDshMutation.isPending}
                   isSavingCore={saveGlobalCoreMutation.isPending}
                   onProbeDsh={async () => {
@@ -1421,11 +1466,8 @@ export function AgentProvidersPage() {
                       return false;
                     }
                   }}
-                  onSetDefaultCore={() =>
-                    void handleSelectDefaultCore(
-                      selectedNativeEngine.target,
-                      selectedNativeEngine.name,
-                    )
+                  onSelectNativeDefault={(target, name) =>
+                    void handleSelectDefaultCore(target, name)
                   }
                 />
               ) : selectedInstance ? (
@@ -1653,31 +1695,56 @@ export function AgentProvidersPage() {
 
 function NativeEngineDetailPane({
   engine,
-  isDefaultCore,
+  coreCatalog,
+  defaultCore,
+  autoOpenAdvanced,
   dshHealth,
   dshSubagent,
   canManageDshSubagent,
   isProbingDsh,
   isSavingCore,
-  onSetDefaultCore,
+  onSelectNativeDefault,
   onProbeDsh,
   onSaveDshSubagent,
 }: {
   engine: UnifiedEngineCatalogItem;
-  isDefaultCore: boolean;
+  coreCatalog: GlobalCoreCatalogView;
+  defaultCore: string;
+  autoOpenAdvanced: boolean;
   dshHealth: DshPassiveHealthView;
   dshSubagent: DshSubagentConfig;
   canManageDshSubagent: boolean;
   isProbingDsh: boolean;
   isSavingCore: boolean;
-  onSetDefaultCore: () => void;
+  onSelectNativeDefault: (target: NativeCoreKind, name: string) => void;
   onProbeDsh: () => Promise<void>;
   onSaveDshSubagent: (patch: Partial<DshSubagentConfig>) => Promise<boolean>;
 }) {
-  const isDsh = engine.driver === "dsh";
-  const tone = coreReadinessTone(engine.readiness.status);
+  const [advancedOpen, setAdvancedOpen] = useState(autoOpenAdvanced);
+  const [prevAutoOpen, setPrevAutoOpen] = useState(autoOpenAdvanced);
+  if (autoOpenAdvanced !== prevAutoOpen) {
+    setPrevAutoOpen(autoOpenAdvanced);
+    if (autoOpenAdvanced) {
+      setAdvancedOpen(true);
+    }
+  }
+  const {
+    nativeEngines,
+    hasMultipleNativeLoops: hasMultipleNative,
+    primaryNative,
+    dshEngine,
+    nativeBoundBotCount: totalNativeBoundBots,
+    isNativeDefault,
+  } = coreCatalog;
+  const activeNativeEngine = primaryNative ?? engine;
+  const isDsh = activeNativeEngine.driver === "dsh";
+  const hasDshSupport = Boolean(dshEngine);
+  const showAdvancedSection = hasMultipleNative || hasDshSupport;
+  const tone = coreReadinessTone(activeNativeEngine.readiness.status);
   const version = formatVersionTag(
-    isDsh ? (engine.version ?? dshHealth.version) : engine.version,
+    isDsh
+      ? (activeNativeEngine.version ?? dshHealth.version)
+      : activeNativeEngine.version,
   );
 
   const serverDshDesc =
@@ -1708,20 +1775,26 @@ function NativeEngineDetailPane({
   return (
     <div
       className="flex h-full flex-col justify-between"
-      data-testid={`native-engine-detail-${engine.target}`}
+      data-testid={`native-engine-detail-${activeNativeEngine.target}`}
     >
       <div className="flex flex-col gap-4 px-[14px] py-4 sm:px-[22px] sm:py-[18px]">
         {/* 段 1：头部与状态（<640px 垂直堆叠防挤压） */}
         <div className="flex min-w-0 flex-col gap-2.5 border-b border-[var(--line)] pb-3.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:basis-64">
-            <DriverIcon driver={engine.driver} framed size="md" />
+            <DriverIcon
+              driver={activeNativeEngine.driver}
+              framed
+              size="md"
+            />
             <div className="min-w-0 flex-1">
               <h3 className="text-base font-semibold text-[var(--ink-1)] [overflow-wrap:anywhere]">
-                {engine.name}
+                {hasMultipleNative
+                  ? UNIFIED_NATIVE_CORE_LABEL
+                  : activeNativeEngine.name}
               </h3>
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <StatusPill tone="neutral">
-                  {isDsh ? "内置内核" : "内置循环"}
+                  {isDsh ? "DSH 持久化内核" : "标准内置循环"}
                 </StatusPill>
                 {version ? (
                   <StatusPill className="font-mono" tone="neutral">
@@ -1729,14 +1802,14 @@ function NativeEngineDetailPane({
                   </StatusPill>
                 ) : null}
                 <StatusPill dot tone={tone}>
-                  {engine.readiness.message}
+                  {activeNativeEngine.readiness.message}
                 </StatusPill>
               </div>
             </div>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            {isDsh ? (
+            {hasDshSupport ? (
               <Button
                 disabled={isProbingDsh || !canManageDshSubagent}
                 onClick={() => void onProbeDsh()}
@@ -1750,15 +1823,19 @@ function NativeEngineDetailPane({
                 {isProbingDsh ? "探活中…" : "重新检测"}
               </Button>
             ) : null}
-            {isDefaultCore ? (
+            {isNativeDefault ? (
               <StatusPill tone="accent">
                 <IconCheck className="size-3" />
                 {"全局默认核心"}
               </StatusPill>
             ) : (
               <Button
-                disabled={isSavingCore || !engine.readiness.ready}
-                onClick={onSetDefaultCore}
+                disabled={isSavingCore || !activeNativeEngine.readiness.ready}
+                onClick={() => {
+                  const target: NativeCoreKind =
+                    activeNativeEngine.target === "dsh" ? "dsh" : "builtin";
+                  onSelectNativeDefault(target, activeNativeEngine.name);
+                }}
                 size="xs"
                 type="button"
                 variant="outline"
@@ -1783,20 +1860,20 @@ function NativeEngineDetailPane({
                   </div>
                   <div className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">
                     {
-                      "允许任意机器人在资料页或聊天框中选择此内置内核驱动主对话回合。"
+                      "直接使用你在「设置 → 模型」中配置的模型网关，无需安装外部 CLI，可在各机器人资料页选择驱动主对话。"
                     }
                   </div>
                 </div>
                 <Switch
-                  aria-label={`允许 ${engine.name} 作为 Bot 核心`}
+                  aria-label="允许 ChisaBot 内置作为 Bot 核心"
                   checked
                   disabled
                 />
               </div>
               <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs text-[var(--ink-3)]">
-                <span>{`当前绑定 ${engine.boundBotCount} 个机器人`}</span>
+                <span>{`当前绑定 ${totalNativeBoundBots} 个机器人`}</span>
                 <span className="font-medium text-[var(--accent-ink)]">
-                  {isDefaultCore ? "已设为全局默认" : "可按 Bot 单独选用"}
+                  {isNativeDefault ? "已设为全局默认" : "可按 Bot 单独选用"}
                 </span>
               </div>
             </div>
@@ -1808,26 +1885,26 @@ function NativeEngineDetailPane({
                     {"作为派任务子代理"}
                   </div>
                   <div className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">
-                    {isDsh
+                    {hasDshSupport
                       ? "允许其他核心引擎（如 Codex、Claude Code、Antigravity）通过独立子任务会话委派工作给内置深度助手。"
-                      : "ChisaBot 内置循环仅用作机器人核心引擎，不作为委派子代理工具提供。"}
+                      : "当前部署未启用 DSH 子代理能力，仅用作机器人核心引擎。"}
                   </div>
                 </div>
                 <Switch
                   aria-label={
-                    isDsh
+                    hasDshSupport
                       ? "允许内置深度助手作为派任务子代理"
-                      : "ChisaBot 内置不作为派任务子代理"
+                      : "当前部署不支持内置派任务子代理"
                   }
-                  checked={isDsh ? dshSubagent.enabled : false}
-                  disabled={!isDsh || !canManageDshSubagent || isSavingCore}
+                  checked={hasDshSupport ? dshSubagent.enabled : false}
+                  disabled={!hasDshSupport || !canManageDshSubagent || isSavingCore}
                   onCheckedChange={(checked) =>
                     void onSaveDshSubagent({ enabled: Boolean(checked) })
                   }
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs text-[var(--ink-3)]">
-                {isDsh ? (
+                {hasDshSupport ? (
                   <>
                     <span>{"专用协作工具"}</span>
                     <label className="inline-flex cursor-pointer items-center gap-1.5">
@@ -1863,23 +1940,31 @@ function NativeEngineDetailPane({
           </div>
         </div>
 
-        {/* 段 3：DSH 运行时健康卡 或 内置循环说明卡 */}
-        {isDsh ? (
-          <div className="flex flex-col divide-y divide-[var(--line)] overflow-hidden rounded-[14px] border border-[var(--glass-border)] bg-[var(--inset-soft)]">
-            <div className="flex flex-col gap-3 p-4">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13.5px] font-semibold text-[var(--ink-1)]">
-                    {"DSH 运行时健康状态（桌面本地与云端统一管理）"}
-                  </div>
-                  <p className="mt-0.5 text-xs text-[var(--ink-3)]">
-                    {
-                      "采用按需懒启动策略：空闲时不常驻子进程，首次 DSH 对话、子代理调用或手动探活时自动拉起，支持同线程跨核心无损衔接。"
-                    }
-                  </p>
-                </div>
+        {/* 段 3：高级运行循环与 DSH 诊断（默认收起，避免向普通用户重复暴露内部循环） */}
+        {showAdvancedSection ? (
+          <div className="rounded-[14px] border border-[var(--glass-border)] bg-[var(--inset-soft)]">
+            <button
+              aria-expanded={advancedOpen}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              data-testid="native-engine-advanced-runtime-toggle"
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+              type="button"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <IconChevronRight
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 shrink-0 text-[var(--ink-3)] transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    advancedOpen && "rotate-90",
+                  )}
+                />
+                <span className="truncate text-[13px] font-semibold text-[var(--ink-1)]">
+                  {`高级：底层运行循环与 DSH 诊断（${isNativeDefault ? `当前：${activeNativeEngine.name}` : `内置默认：${activeNativeEngine.name}`}）`}
+                </span>
+              </div>
+              {hasDshSupport ? (
                 <StatusPill
-                  className="self-start"
+                  className="shrink-0"
                   dot
                   tone={
                     dshHealth.status === "unavailable"
@@ -1890,131 +1975,232 @@ function NativeEngineDetailPane({
                   }
                 >
                   {dshHealth.status === "unavailable"
-                    ? "不可用"
+                    ? "DSH 不可用"
                     : dshHealth.running
                       ? "DSH 已连接"
-                      : "懒启动待命"}
+                      : "DSH 待命"}
                 </StatusPill>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div className="rounded-lg bg-[var(--stage-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink-2)]">
-                  {`Node 运行时：${dshHealth.nodeVersion ?? "未检测"}${dshHealth.nodeSupported ? "（满足 ≥ 24.9.0）" : "（需 ≥ 24.9.0）"}`}
-                </div>
-                <div className="rounded-lg bg-[var(--stage-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink-2)]">
-                  {dshHealth.running
-                    ? `活动会话：${dshHealth.sessions ?? 0} · 运行中：${dshHealth.runningTurns ?? 0}`
-                    : `入口就绪：${dshHealth.runtimeEntryFound ? "已定位 runtime/dsh" : "未找到入口"}`}
-                </div>
-              </div>
-
-              {dshHealth.error ? (
-                <div
-                  className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--sem-danger)_32%,transparent)] bg-[var(--sem-danger-soft)] px-3 py-2 text-xs text-[var(--sem-danger)]"
-                  role="alert"
-                >
-                  <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">
-                    {dshHealth.error}
-                  </span>
-                </div>
               ) : null}
-            </div>
+            </button>
 
-            <div className="flex flex-col gap-3 p-4">
-              <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
-                <div>
-                  <div className="text-[13px] font-medium text-[var(--ink-1)]">
-                    {"DSH 子代理职责说明"}
+            <SmoothCollapse open={advancedOpen}>
+              <div
+                className="flex flex-col divide-y divide-[var(--line)] border-t border-[var(--line)]"
+                data-testid="native-engine-advanced-runtime-panel"
+              >
+                {hasMultipleNative ? (
+                  <div className="flex flex-col gap-2.5 p-4">
+                    <div>
+                      <div className="text-[13px] font-semibold text-[var(--ink-1)]">
+                        {"原生底层运行循环"}
+                      </div>
+                      <p className="mt-0.5 text-xs text-[var(--ink-3)]">
+                        {
+                          "两者共享同一套模型目录与工具，仅底层会话执行方式不同。普通使用保持默认即可。"
+                        }
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {nativeEngines.map((nativeOpt) => {
+                        const selected = defaultCore === nativeOpt.target;
+                        const nativeTarget: NativeCoreKind =
+                          nativeOpt.target === "dsh" ? "dsh" : "builtin";
+                        return (
+                          <div
+                            className={cn(
+                              "flex items-start justify-between gap-2.5 rounded-xl border bg-[var(--stage-bg)] p-3",
+                              selected
+                                ? "border-[var(--accent)]"
+                                : "border-[var(--line)]",
+                            )}
+                            data-native-loop-target={nativeOpt.target}
+                            key={nativeOpt.target}
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2">
+                              <DriverIcon
+                                className="mt-0.5"
+                                driver={nativeOpt.driver}
+                                framed
+                                size="xs"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-semibold text-[var(--ink-1)]">
+                                  {nativeOpt.name}
+                                </div>
+                                <p className="mt-0.5 text-[11px] leading-snug text-[var(--ink-3)]">
+                                  {nativeOpt.description}
+                                </p>
+                              </div>
+                            </div>
+                            {selected ? (
+                              <StatusPill tone="accent">{"当前"}</StatusPill>
+                            ) : (
+                              <Button
+                                disabled={
+                                  isSavingCore || !nativeOpt.readiness.ready
+                                }
+                                onClick={() =>
+                                  onSelectNativeDefault(
+                                    nativeTarget,
+                                    nativeOpt.name,
+                                  )
+                                }
+                                size="xs"
+                                type="button"
+                                variant="outline"
+                              >
+                                {"使用"}
+                              </Button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="text-xs text-[var(--ink-3)]">
-                    {"当 Codex / Claude / Antigravity 需要委派任务给 DSH 时展示。"}
-                  </div>
-                </div>
-                <Input
-                  disabled={!canManageDshSubagent || isSavingCore}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    setDshEditor((prev) => ({
-                      ...prev,
-                      desc: value,
-                      dirtyDesc: true,
-                    }));
-                  }}
-                  placeholder={DEFAULT_DSH_SUBAGENT_DESCRIPTION}
-                  value={dshDesc}
-                />
-              </div>
+                ) : null}
 
-              <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
-                <div>
-                  <div className="text-[13px] font-medium text-[var(--ink-1)]">
-                    {"最大嵌套委派深度"}
-                  </div>
-                  <div className="text-xs text-[var(--ink-3)]">
-                    {"服务端强制校验祖先链，自动防止 dsh → codex → dsh 循环。"}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Select
-                    disabled={!canManageDshSubagent || isSavingCore}
-                    onValueChange={(v) => {
-                      if (!v) return;
-                      const nextDepth = Number(v);
-                      setDshEditor((prev) => ({
-                        ...prev,
-                        maxDepth: nextDepth,
-                        dirtyMaxDepth: true,
-                      }));
-                    }}
-                    value={String(dshMaxDepth)}
-                  >
-                    <SelectTrigger className="w-full" size="sm">
-                      <SelectValue>{`最多 ${dshMaxDepth} 层`}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {[1, 2, 3, 4].map((depth) => (
-                        <SelectItem key={depth} value={String(depth)}>
-                          {`最多 ${depth} 层`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {canManageDshSubagent ? (
-                    <Button
-                      disabled={isSavingCore}
-                      onClick={() => {
-                        const patch: Partial<DshSubagentConfig> = {};
-                        if (dshEditor.dirtyDesc) {
-                          patch.description =
-                            dshDesc.trim() || DEFAULT_DSH_SUBAGENT_DESCRIPTION;
-                        }
-                        if (dshEditor.dirtyMaxDepth) {
-                          patch.maxDepth = dshMaxDepth;
-                        }
-                        if (Object.keys(patch).length === 0) {
-                          toast.info("没有需要保存的修改");
-                          return;
-                        }
-                        void onSaveDshSubagent(patch).then((saved) => {
-                          if (!saved) return;
-                          setDshEditor((prev) => ({
-                            ...prev,
-                            dirtyDesc: patch.description !== undefined ? false : prev.dirtyDesc,
-                            dirtyMaxDepth:
-                              patch.maxDepth !== undefined ? false : prev.dirtyMaxDepth,
-                          }));
-                        });
-                      }}
-                      size="sm"
-                      type="button"
-                    >
-                      {"保存"}
-                    </Button>
-                  ) : null}
-                </div>
+                {hasDshSupport ? (
+                  <>
+                    <div className="flex flex-col gap-3 p-4">
+                      <div>
+                        <div className="text-[13px] font-semibold text-[var(--ink-1)]">
+                          {"DSH 运行时健康状态"}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[var(--ink-3)]">
+                          {
+                            "采用按需懒启动策略：空闲时不常驻子进程，首次 DSH 对话、子代理调用或手动探活时自动拉起。"
+                          }
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="rounded-lg bg-[var(--stage-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink-2)]">
+                          {`Node 运行时：${dshHealth.nodeVersion ?? "未检测"}${dshHealth.nodeSupported ? "（满足 ≥ 24.9.0）" : "（需 ≥ 24.9.0）"}`}
+                        </div>
+                        <div className="rounded-lg bg-[var(--stage-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink-2)]">
+                          {dshHealth.running
+                            ? `活动会话：${dshHealth.sessions ?? 0} · 运行中：${dshHealth.runningTurns ?? 0}`
+                            : `入口就绪：${dshHealth.runtimeEntryFound ? "已定位 runtime/dsh" : "未找到入口"}`}
+                        </div>
+                      </div>
+
+                      {dshHealth.error ? (
+                        <div
+                          className="flex items-start gap-2 rounded-lg border border-[color-mix(in_srgb,var(--sem-danger)_32%,transparent)] bg-[var(--sem-danger-soft)] px-3 py-2 text-xs text-[var(--sem-danger)]"
+                          role="alert"
+                        >
+                          <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            {dshHealth.error}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-col gap-3 p-4">
+                      <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
+                        <div>
+                          <div className="text-[13px] font-medium text-[var(--ink-1)]">
+                            {"DSH 子代理职责说明"}
+                          </div>
+                          <div className="text-xs text-[var(--ink-3)]">
+                            {"当 Codex / Claude / Antigravity 需要委派任务给 DSH 时展示。"}
+                          </div>
+                        </div>
+                        <Input
+                          disabled={!canManageDshSubagent || isSavingCore}
+                          onChange={(e) => {
+                            const value = e.target.value;
+                            setDshEditor((prev) => ({
+                              ...prev,
+                              desc: value,
+                              dirtyDesc: true,
+                            }));
+                          }}
+                          placeholder={DEFAULT_DSH_SUBAGENT_DESCRIPTION}
+                          value={dshDesc}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
+                        <div>
+                          <div className="text-[13px] font-medium text-[var(--ink-1)]">
+                            {"最大嵌套委派深度"}
+                          </div>
+                          <div className="text-xs text-[var(--ink-3)]">
+                            {"服务端强制校验祖先链，自动防止 dsh → codex → dsh 循环。"}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Select
+                            disabled={!canManageDshSubagent || isSavingCore}
+                            onValueChange={(v) => {
+                              if (!v) return;
+                              const nextDepth = Number(v);
+                              setDshEditor((prev) => ({
+                                ...prev,
+                                maxDepth: nextDepth,
+                                dirtyMaxDepth: true,
+                              }));
+                            }}
+                            value={String(dshMaxDepth)}
+                          >
+                            <SelectTrigger className="w-full" size="sm">
+                              <SelectValue>{`最多 ${dshMaxDepth} 层`}</SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {[1, 2, 3, 4].map((depth) => (
+                                <SelectItem key={depth} value={String(depth)}>
+                                  {`最多 ${depth} 层`}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          {canManageDshSubagent ? (
+                            <Button
+                              disabled={isSavingCore}
+                              onClick={() => {
+                                const patch: Partial<DshSubagentConfig> = {};
+                                if (dshEditor.dirtyDesc) {
+                                  patch.description =
+                                    dshDesc.trim() ||
+                                    DEFAULT_DSH_SUBAGENT_DESCRIPTION;
+                                }
+                                if (dshEditor.dirtyMaxDepth) {
+                                  patch.maxDepth = dshMaxDepth;
+                                }
+                                if (Object.keys(patch).length === 0) {
+                                  toast.info("没有需要保存的修改");
+                                  return;
+                                }
+                                void onSaveDshSubagent(patch).then((saved) => {
+                                  if (!saved) return;
+                                  setDshEditor((prev) => ({
+                                    ...prev,
+                                    dirtyDesc:
+                                      patch.description !== undefined
+                                        ? false
+                                        : prev.dirtyDesc,
+                                    dirtyMaxDepth:
+                                      patch.maxDepth !== undefined
+                                        ? false
+                                        : prev.dirtyMaxDepth,
+                                  }));
+                                });
+                              }}
+                              size="sm"
+                              type="button"
+                            >
+                              {"保存"}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                ) : null}
               </div>
-            </div>
+            </SmoothCollapse>
           </div>
         ) : (
           <div className="rounded-[14px] border border-[var(--glass-border)] bg-[var(--inset-soft)] p-4">
@@ -2513,7 +2699,7 @@ export function InstanceDetailPane({
     const ok = await confirmDialog({
       title: `删除「${instance.name}」？`,
       description:
-        "删除后，机器人与聊天框将无法再调用这个提供方实例；正在运行的任务不会立即中断。",
+        "删除后，机器人将无法再调用这个提供方实例；正在运行的任务不会立即中断。",
       confirmLabel: "删除实例",
       destructive: true,
     });
@@ -2915,7 +3101,7 @@ export function InstanceDetailPane({
                   </div>
                   <div className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">
                     {
-                      "允许任意机器人在资料页或聊天框中选择此提供方驱动主对话回合。"
+                      "允许任意机器人在资料页中选择此提供方驱动主对话回合。"
                     }
                   </div>
                 </div>

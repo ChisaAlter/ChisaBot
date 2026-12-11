@@ -35,8 +35,89 @@ export class ModelCatalogError extends Error {
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_MODELS = 10000;
+const MAX_CATALOG_PAGES = 5;
+const CATALOG_TIMEOUT_MS = 15_000;
 // The list is also refreshed in the background (startAutoRefresh), so reads rarely wait on it.
 const CACHE_MS = 10 * 60_000;
+
+/** Heuristic for local/unauthenticated Ollama OpenAI-compat endpoints that may only expose `/api/tags`. */
+export function isLikelyOllamaEndpoint(
+  baseUrl: string,
+  useApiKey: boolean,
+): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return !useApiKey || url.port === "11434";
+  } catch {
+    return false;
+  }
+}
+
+function resolveCatalogApiKeys(
+  connection: Pick<ModelConnectionRuntime, "useApiKey" | "apiKey" | "pooledKeys">,
+): string[] {
+  if (!connection.useApiKey) return [];
+  const keys: string[] = [];
+  const push = (value: string | null | undefined) => {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    if (trimmed.length > 0 && !keys.includes(trimmed)) {
+      keys.push(trimmed);
+    }
+  };
+  push(connection.apiKey);
+  for (const entry of connection.pooledKeys ?? []) {
+    push(entry.apiKey);
+  }
+  return keys;
+}
+
+export function catalogHeadersFor(
+  provider: ModelConnectionRuntime["provider"],
+  apiKey: string | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (provider === "anthropic") {
+    headers["anthropic-version"] = "2023-06-01";
+    if (apiKey) headers["x-api-key"] = apiKey;
+  } else if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+const RETRYABLE_CATALOG_KEY_STATUSES = new Set([401, 402, 403, 429]);
+
+function orderCatalogKeyCandidates(
+  apiKeys: readonly string[],
+  preferredKey: string | null | undefined,
+): readonly (string | null)[] {
+  if (apiKeys.length === 0) return [null];
+  if (!preferredKey || !apiKeys.includes(preferredKey)) return apiKeys;
+  return [preferredKey, ...apiKeys.filter((item) => item !== preferredKey)];
+}
+
+function catalogHttpErrorMessage(status: number): string | undefined {
+  if (status === 401 || status === 403) {
+    return "模型列表访问被拒绝，请检查网关密钥及模型权限。";
+  }
+  if (status === 402) {
+    return "模型列表访问受限或账户额度不足，请检查网关密钥及账户额度。";
+  }
+  if (status === 429) {
+    return "模型列表请求触发限流，请稍后重试。";
+  }
+  return undefined;
+}
+
+function nextCatalogCursor(body: unknown): string | undefined {
+  return object(body) &&
+    body.has_more === true &&
+    safeText(body.last_id, 200)
+    ? body.last_id
+    : undefined;
+}
 const NON_CHAT = new Set([
   "image",
   "video",
@@ -370,6 +451,26 @@ export async function readCatalogJson(
   }
 }
 
+/** Fetch Ollama `/api/tags` models for local OpenAI-compatible endpoints without `/v1/models`. */
+export async function fetchOllamaTags(
+  request: typeof fetch,
+  origin: string,
+  signal: AbortSignal,
+): Promise<ModelCatalogEntry[] | null> {
+  const response = await request(`${origin}/api/tags`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    redirect: "error",
+    signal,
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  const body = await readCatalogJson(response, signal);
+  return projectOllamaTags(body);
+}
+
 /** Query only the saved private gateway; callers never supply a URL or credentials. */
 export function createModelCatalogService(options: {
   resolveConnection: () => Promise<ModelConnectionRuntime>;
@@ -386,8 +487,11 @@ export function createModelCatalogService(options: {
   isModelUnavailable?: (modelId: string) => boolean;
   /** 可选：目录失效或手动刷新时重置运行期不可用标记。 */
   onInvalidate?: () => void;
+  /** 可选：上游目录拉取超时（毫秒，默认 15000）。 */
+  timeoutMs?: number;
 }): ModelCatalogService {
   const request = options.fetch ?? fetch;
+  const timeoutMs = options.timeoutMs ?? CATALOG_TIMEOUT_MS;
   async function projectCatalogView(
     catalog: ModelCatalog,
     refresh = false,
@@ -437,15 +541,21 @@ export function createModelCatalogService(options: {
   }
   type Cache = {
     key: string;
+    generation: number;
     value?: ModelCatalog;
     pending?: Promise<ModelCatalog>;
     expired?: boolean;
+    preferredKey?: string | null;
   };
   let current: Cache | undefined;
   const state: ModelCatalogSyncState = {};
   const service: ModelCatalogService = {
     invalidate() {
-      if (current) current.expired = true;
+      if (current) {
+        current.expired = true;
+        current.pending = undefined;
+        current.generation += 1;
+      }
       options.onInvalidate?.();
     },
     sync() {
@@ -466,9 +576,12 @@ export function createModelCatalogService(options: {
     },
     async list(input = {}) {
       let stale: ModelCatalog | undefined;
+      let activeCache: Cache | undefined;
+      let activeGeneration = 0;
       try {
         const connection = await options.resolveConnection();
-        if (connection.useApiKey && !connection.apiKey)
+        const apiKeys = resolveCatalogApiKeys(connection);
+        if (connection.useApiKey && apiKeys.length === 0)
           throw new ModelCatalogError(
             "模型密钥尚未配置，请先在管理中保存模型接口。",
           );
@@ -492,12 +605,14 @@ export function createModelCatalogService(options: {
               connection.provider,
               baseUrl,
               connection.useApiKey,
-              connection.apiKey,
+              apiKeys,
             ]),
           )
           .digest("hex");
-        if (current?.key !== key) current = { key };
+        if (current?.key !== key) current = { key, generation: 0 };
         const cache = current;
+        activeCache = cache;
+        activeGeneration = cache.generation;
         stale = cache.value;
         if (input.refresh) options.onInvalidate?.();
         if (
@@ -508,49 +623,169 @@ export function createModelCatalogService(options: {
         )
           return projectCatalogView(structuredClone(cache.value), false);
         if (!cache.pending) {
+          const generation = cache.generation;
           state.lastAttemptAt = Date.now();
-          cache.pending = (async () => {
-            const headers: Record<string, string> = {
-              Accept: "application/json",
+          const pending: Promise<ModelCatalog> = (async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            const canFallbackOllama =
+              connection.provider === "openai" &&
+              isLikelyOllamaEndpoint(baseUrl, connection.useApiKey);
+            const fetchPageWithKey = async (
+              url: string,
+              keyCandidates: readonly (string | null)[],
+            ): Promise<{ response: Response; matchedKey: string | null }> => {
+              for (let idx = 0; idx < keyCandidates.length; idx += 1) {
+                const candidate = keyCandidates[idx] ?? null;
+                const response = await request(url, {
+                  method: "GET",
+                  headers: catalogHeadersFor(connection.provider, candidate),
+                  redirect: "error",
+                  signal: controller.signal,
+                });
+                if (
+                  RETRYABLE_CATALOG_KEY_STATUSES.has(response.status) &&
+                  idx < keyCandidates.length - 1
+                ) {
+                  await response.body?.cancel().catch(() => {});
+                  continue;
+                }
+                return { response, matchedKey: candidate };
+              }
+              throw new ModelCatalogError();
             };
-            if (connection.useApiKey && connection.apiKey) {
-              if (connection.provider === "anthropic") {
-                headers["x-api-key"] = connection.apiKey;
-                headers["anthropic-version"] = "2023-06-01";
-              } else headers.Authorization = `Bearer ${connection.apiKey}`;
-            }
-            const signal = AbortSignal.timeout(15000);
-            const response = await request(`${baseUrl}/models`, {
-              method: "GET",
-              headers,
-              redirect: "error",
-              signal,
-            });
-            if (!response.ok) {
-              await response.body?.cancel().catch(() => {});
-              throw new ModelCatalogError(
-                response.status === 401 || response.status === 403
-                  ? "模型列表访问被拒绝，请检查网关密钥及模型权限。"
-                  : undefined,
+            try {
+              const firstAttempt = await fetchPageWithKey(
+                `${baseUrl}/models`,
+                orderCatalogKeyCandidates(apiKeys, cache.preferredKey),
               );
+              const firstResponse = firstAttempt.response;
+              let models: ModelCatalogEntry[];
+              let magpieSource = false;
+              let healthyKey: string | null | undefined;
+
+              if (!firstResponse.ok) {
+                await firstResponse.body?.cancel().catch(() => {});
+                if (firstResponse.status === 404 && canFallbackOllama) {
+                  const ollamaModels = await fetchOllamaTags(
+                    request,
+                    address.origin,
+                    controller.signal,
+                  ).catch(() => null);
+                  if (controller.signal.aborted) {
+                    throw new ModelCatalogError(
+                      "模型列表请求超时，请稍后重试。",
+                    );
+                  }
+                  if (!ollamaModels) throw new ModelCatalogError();
+                  models = ollamaModels;
+                } else {
+                  throw new ModelCatalogError(
+                    catalogHttpErrorMessage(firstResponse.status),
+                  );
+                }
+              } else {
+                const firstBody = await readCatalogJson(
+                  firstResponse,
+                  controller.signal,
+                );
+                magpieSource = isMagpie(firstBody);
+                models = projectCatalogModels(firstBody, {
+                  allowPartial: true,
+                });
+                healthyKey = firstAttempt.matchedKey;
+
+                // 兼容分页目录（如 Anthropic `/v1/models` 默认每页 20 条并返回 has_more + last_id）：
+                // 跟随 after_id 继续拉取至上限页数；若中转代理不支持 after_id，则保留已解析结果不整批报错。
+                let cursor = nextCatalogCursor(firstBody);
+                if (cursor && models.length < MAX_MODELS) {
+                  const seenIds = new Set(models.map((entry) => entry.id));
+                  const seenCursors = new Set<string>();
+                  let activeKey = firstAttempt.matchedKey;
+                  for (
+                    let page = 1;
+                    page < MAX_CATALOG_PAGES &&
+                    cursor &&
+                    !seenCursors.has(cursor) &&
+                    models.length < MAX_MODELS;
+                    page += 1
+                  ) {
+                    seenCursors.add(cursor);
+                    try {
+                      const nextAttempt = await fetchPageWithKey(
+                        `${baseUrl}/models?after_id=${encodeURIComponent(cursor)}`,
+                        orderCatalogKeyCandidates(apiKeys, activeKey),
+                      );
+                      const nextResponse = nextAttempt.response;
+                      if (!nextResponse.ok) {
+                        await nextResponse.body?.cancel().catch(() => {});
+                        break;
+                      }
+                      const nextBody = await readCatalogJson(
+                        nextResponse,
+                        controller.signal,
+                      );
+                      if (isMagpie(nextBody)) magpieSource = true;
+                      const nextModels = projectCatalogModels(nextBody, {
+                        allowPartial: true,
+                      });
+                      activeKey = nextAttempt.matchedKey;
+                      healthyKey = activeKey;
+                      for (const entry of nextModels) {
+                        if (models.length >= MAX_MODELS) break;
+                        if (seenIds.has(entry.id)) continue;
+                        seenIds.add(entry.id);
+                        models.push(entry);
+                      }
+                      cursor = nextCatalogCursor(nextBody);
+                    } catch {
+                      break;
+                    }
+                  }
+                }
+
+                if (models.length === 0 && canFallbackOllama) {
+                  const ollamaModels = await fetchOllamaTags(
+                    request,
+                    address.origin,
+                    controller.signal,
+                  ).catch(() => null);
+                  if (ollamaModels && ollamaModels.length > 0) {
+                    models = ollamaModels;
+                  }
+                }
+              }
+
+              const value: ModelCatalog = {
+                models,
+                fetchedAt: Date.now(),
+                source: magpieSource ? "magpie" : "gateway",
+              };
+              if (current === cache && cache.generation === generation) {
+                if (healthyKey !== undefined) cache.preferredKey = healthyKey;
+                cache.value = value;
+                cache.expired = false;
+                state.fetchedAt = value.fetchedAt;
+                state.count = models.length;
+                state.source = value.source;
+                state.lastError = undefined;
+              }
+              return value;
+            } catch (error) {
+              if (
+                controller.signal.aborted &&
+                !(error instanceof ModelCatalogError)
+              ) {
+                throw new ModelCatalogError("模型列表请求超时，请稍后重试。");
+              }
+              throw error;
+            } finally {
+              clearTimeout(timer);
             }
-            const body = await readCatalogJson(response, signal);
-            const models = projectCatalogModels(body);
-            const value: ModelCatalog = {
-              models,
-              fetchedAt: Date.now(),
-              source: isMagpie(body) ? "magpie" : "gateway",
-            };
-            cache.value = value;
-            cache.expired = false;
-            state.fetchedAt = value.fetchedAt;
-            state.count = models.length;
-            state.source = value.source;
-            state.lastError = undefined;
-            return value;
           })().finally(() => {
-            cache.pending = undefined;
+            if (cache.pending === pending) cache.pending = undefined;
           });
+          cache.pending = pending;
         }
         return projectCatalogView(
           structuredClone(await cache.pending),
@@ -560,7 +795,13 @@ export function createModelCatalogService(options: {
         // Fetch, parsing and storage exceptions can contain keys or arbitrary upstream prose.
         const safe =
           error instanceof ModelCatalogError ? error : new ModelCatalogError();
-        state.lastError = safe.message;
+        if (
+          !activeCache ||
+          (current === activeCache &&
+            activeCache.generation === activeGeneration)
+        ) {
+          state.lastError = safe.message;
+        }
         // A passive read keeps working on the last good list while the gateway is down; an
         // explicit 刷新 reports the failure so its button lands on ✕.
         if (!input.refresh && stale?.models.length)

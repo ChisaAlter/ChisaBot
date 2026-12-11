@@ -4,6 +4,7 @@ import type {
   BotCoreEngineStateView,
   BotCoreSummaryView,
   CoreEngineReadiness,
+  GlobalAgentCoreSettingsView,
   UnifiedEngineCatalogItem,
 } from "./queries";
 
@@ -274,4 +275,279 @@ export function resolveActiveOption(
   state: BotCoreEngineStateView,
 ): UnifiedEngineCatalogItem | undefined {
   return state.options.find((opt) => opt.target === state.effectiveTarget);
+}
+
+/** 面向顶层选择器/卡片/左栏的统一原生核心展示名（折叠 builtin 与 dsh 底层循环差异）。 */
+export const UNIFIED_NATIVE_CORE_LABEL = "ChisaBot 内置";
+
+export function partitionCoreEngines(
+  engines: readonly UnifiedEngineCatalogItem[],
+): {
+  nativeEngines: UnifiedEngineCatalogItem[];
+  externalEngines: UnifiedEngineCatalogItem[];
+} {
+  const nativeEngines: UnifiedEngineCatalogItem[] = [];
+  const externalEngines: UnifiedEngineCatalogItem[] = [];
+  for (const item of engines) {
+    if (item.kind === "native") {
+      nativeEngines.push(item);
+    } else if (item.kind === "instance") {
+      externalEngines.push(item);
+    }
+  }
+  return { nativeEngines, externalEngines };
+}
+
+/**
+ * 选取代表统一「ChisaBot 内置」入口的优先原生引擎：
+ * 命中默认原生 → 就绪部署默认 → 就绪 builtin → 任一就绪原生 → 回退（部署默认 → builtin → 首项）。
+ */
+export function selectPrimaryNativeEngine(
+  nativeEngines: readonly UnifiedEngineCatalogItem[],
+  options?: {
+    preferredTarget?: string | null;
+    deploymentDefaultTarget?: string | null;
+  },
+): UnifiedEngineCatalogItem | undefined {
+  if (nativeEngines.length === 0) return undefined;
+  const preferred = options?.preferredTarget;
+  const deploymentDefault = options?.deploymentDefaultTarget;
+  return (
+    (preferred
+      ? nativeEngines.find((item) => item.target === preferred)
+      : undefined) ??
+    (deploymentDefault
+      ? nativeEngines.find(
+          (item) => item.target === deploymentDefault && item.readiness.ready,
+        )
+      : undefined) ??
+    nativeEngines.find(
+      (item) => item.target === "builtin" && item.readiness.ready,
+    ) ??
+    nativeEngines.find((item) => item.readiness.ready) ??
+    (deploymentDefault
+      ? nativeEngines.find((item) => item.target === deploymentDefault)
+      : undefined) ??
+    nativeEngines.find((item) => item.target === "builtin") ??
+    nativeEngines[0]
+  );
+}
+
+export type GlobalCoreCatalogView = {
+  nativeEngines: UnifiedEngineCatalogItem[];
+  externalEngines: UnifiedEngineCatalogItem[];
+  hasMultipleNativeLoops: boolean;
+  primaryNative: UnifiedEngineCatalogItem | undefined;
+  dshEngine: UnifiedEngineCatalogItem | undefined;
+  nativeBoundBotCount: number;
+  isNativeDefault: boolean;
+  visibleCards: UnifiedEngineCatalogItem[];
+  activeEngine: UnifiedEngineCatalogItem | undefined;
+  activeDisplayName: string;
+};
+
+/**
+ * 统一解析全局核心目录的折叠展示视图，供 `GlobalCoreSummary` 与 `AgentProvidersPage` 共享，
+ * 保证主卡片、左栏与原生详情面板对主原生引擎、绑定计数和折叠名称的判定完全同源。
+ */
+export function resolveGlobalCoreCatalogView(
+  data: GlobalAgentCoreSettingsView | undefined,
+): GlobalCoreCatalogView {
+  if (!data) {
+    return {
+      nativeEngines: [],
+      externalEngines: [],
+      hasMultipleNativeLoops: false,
+      primaryNative: undefined,
+      dshEngine: undefined,
+      nativeBoundBotCount: 0,
+      isNativeDefault: false,
+      visibleCards: [],
+      activeEngine: undefined,
+      activeDisplayName: "",
+    };
+  }
+  const { nativeEngines, externalEngines } = partitionCoreEngines(data.engines);
+  const hasMultipleNativeLoops = nativeEngines.length > 1;
+  const primaryNative = selectPrimaryNativeEngine(nativeEngines, {
+    preferredTarget: data.defaultCore,
+    deploymentDefaultTarget: data.deploymentDefaultCore,
+  });
+  const dshEngine = nativeEngines.find((item) => item.driver === "dsh");
+  const nativeBoundBotCount = nativeEngines.reduce(
+    (sum, item) => sum + item.boundBotCount,
+    0,
+  );
+  const isNativeDefault = nativeEngines.some(
+    (item) => item.target === data.defaultCore,
+  );
+  const visibleCards =
+    hasMultipleNativeLoops && primaryNative
+      ? [primaryNative, ...externalEngines]
+      : data.engines;
+  const activeEngine =
+    data.engines.find((item) => item.target === data.defaultCore) ??
+    data.engines.find((item) => item.isDefaultCore) ??
+    data.engines[0];
+  const activeDisplayName = activeEngine
+    ? hasMultipleNativeLoops && activeEngine.kind === "native"
+      ? UNIFIED_NATIVE_CORE_LABEL
+      : activeEngine.name
+    : "";
+
+  return {
+    nativeEngines,
+    externalEngines,
+    hasMultipleNativeLoops,
+    primaryNative,
+    dshEngine,
+    nativeBoundBotCount,
+    isNativeDefault,
+    visibleCards,
+    activeEngine,
+    activeDisplayName,
+  };
+}
+
+export type BotCoreSelectorView = {
+  defaultOption: UnifiedEngineCatalogItem | undefined;
+  activeOption: UnifiedEngineCatalogItem | undefined;
+  nativeOptions: UnifiedEngineCatalogItem[];
+  externalOptions: UnifiedEngineCatalogItem[];
+  primaryNative: UnifiedEngineCatalogItem | undefined;
+  configuredNativeOption: UnifiedEngineCatalogItem | undefined;
+  selectOptions: UnifiedEngineCatalogItem[];
+  defaultIsNative: boolean;
+  hasExternalOptions: boolean;
+  hasMultipleNativeLoops: boolean;
+  isEffectiveNative: boolean;
+  hasNonDefaultNativeOverride: boolean;
+  selectValue: string;
+  triggerLabel: string;
+  summaryLabel: string;
+  canResetSummaryToDefault: boolean;
+  labelMap: Record<string, string>;
+};
+
+/**
+ * 构建 Bot 资料页/设置弹窗核心选择器的主下拉收敛视图：
+ * - 保证主下拉绝对不同时出现 `builtin` 与 `dsh`，也不暴露「DSH 执行内核」为顶层平行选项；
+ * - 全局默认为原生核心时，由「跟随全局默认（ChisaBot 内置）」代表原生入口，主下拉仅列外部实例；
+ * - 全局默认为外部核心时，主下拉提供单一「ChisaBot 内置」入口（若 Bot 已固定原生循环则复用该 target，否则取优先就绪原生引擎）。
+ */
+export function resolveBotCoreSelectorView(
+  state: BotCoreEngineStateView | undefined,
+): BotCoreSelectorView {
+  if (!state) {
+    return {
+      defaultOption: undefined,
+      activeOption: undefined,
+      nativeOptions: [],
+      externalOptions: [],
+      primaryNative: undefined,
+      configuredNativeOption: undefined,
+      selectOptions: [],
+      defaultIsNative: true,
+      hasExternalOptions: false,
+      hasMultipleNativeLoops: false,
+      isEffectiveNative: false,
+      hasNonDefaultNativeOverride: false,
+      selectValue: "default",
+      triggerLabel: "跟随全局默认",
+      summaryLabel: UNIFIED_NATIVE_CORE_LABEL,
+      canResetSummaryToDefault: false,
+      labelMap: {},
+    };
+  }
+
+  const defaultOption = resolveDefaultOption(state);
+  const activeOption = resolveActiveOption(state);
+  const { nativeEngines: nativeOptions, externalEngines: externalOptions } =
+    partitionCoreEngines(state.options);
+  const defaultIsNative = !defaultOption || defaultOption.kind === "native";
+  const primaryNative = selectPrimaryNativeEngine(nativeOptions, {
+    preferredTarget:
+      defaultOption?.kind === "native" ? defaultOption.target : undefined,
+  });
+  const configuredNativeOption =
+    state.configuredTarget !== "default"
+      ? nativeOptions.find((opt) => opt.target === state.configuredTarget)
+      : undefined;
+
+  const selectOptions: UnifiedEngineCatalogItem[] = [];
+  const seenTargets = new Set<string>();
+  const pushUnique = (item: UnifiedEngineCatalogItem | undefined) => {
+    if (!item || seenTargets.has(item.target)) return;
+    seenTargets.add(item.target);
+    selectOptions.push(item);
+  };
+
+  if (!defaultIsNative) {
+    pushUnique(configuredNativeOption ?? primaryNative);
+  }
+  for (const ext of externalOptions) {
+    pushUnique(ext);
+  }
+
+  const defaultLabel = defaultOption
+    ? `跟随全局默认（${defaultIsNative ? UNIFIED_NATIVE_CORE_LABEL : defaultOption.name}）`
+    : "跟随全局默认";
+  const labelMap: Record<string, string> = { default: defaultLabel };
+  for (const opt of selectOptions) {
+    const displayName =
+      opt.kind === "native" ? UNIFIED_NATIVE_CORE_LABEL : opt.name;
+    labelMap[opt.target] = `${displayName} · ${readinessShortLabel(opt.readiness)}`;
+  }
+  if (
+    state.configuredTarget !== "default" &&
+    !configuredNativeOption &&
+    !labelMap[state.configuredTarget]
+  ) {
+    labelMap[state.configuredTarget] = state.effectiveName;
+  }
+
+  const isEffectiveNative =
+    activeOption?.kind === "native" ||
+    state.effectiveTarget === "builtin" ||
+    state.effectiveTarget === "dsh";
+  const hasNonDefaultNativeOverride =
+    Boolean(configuredNativeOption) &&
+    configuredNativeOption?.target !== primaryNative?.target;
+  const selectValue =
+    defaultIsNative && configuredNativeOption
+      ? "default"
+      : state.configuredTarget;
+  const triggerLabel =
+    state.configuredTarget === "default"
+      ? defaultLabel
+      : configuredNativeOption
+        ? UNIFIED_NATIVE_CORE_LABEL
+        : state.effectiveName;
+  const summaryLabel =
+    !isEffectiveNative || hasNonDefaultNativeOverride
+      ? state.effectiveName
+      : UNIFIED_NATIVE_CORE_LABEL;
+  const canResetSummaryToDefault =
+    state.configuredTarget !== "default" &&
+    (!isEffectiveNative || hasNonDefaultNativeOverride);
+
+  return {
+    defaultOption,
+    activeOption,
+    nativeOptions,
+    externalOptions,
+    primaryNative,
+    configuredNativeOption,
+    selectOptions,
+    defaultIsNative,
+    hasExternalOptions: externalOptions.length > 0,
+    hasMultipleNativeLoops: nativeOptions.length > 1,
+    isEffectiveNative,
+    hasNonDefaultNativeOverride,
+    selectValue,
+    triggerLabel,
+    summaryLabel,
+    canResetSummaryToDefault,
+    labelMap,
+  };
 }

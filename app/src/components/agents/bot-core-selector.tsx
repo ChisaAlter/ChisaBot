@@ -1,9 +1,11 @@
 import {
   IconAlertTriangle,
+  IconCheck,
   IconChevronRight,
   IconExternalLink,
   IconFolderCheck,
   IconLoader2,
+  IconRefresh,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -24,6 +26,7 @@ import { useExternalConnection } from "@/hooks";
 import { trackBotCoreSave } from "@/lib/agent-core/core-admission";
 import {
   authorizeDefaultWorkspaceMutationOptions,
+  probeDshRuntimeMutationOptions,
   saveBotCoreMutationOptions,
 } from "@/lib/agent-core/mutations";
 import {
@@ -37,8 +40,9 @@ import {
   hostLabelOf,
   readinessShortLabel,
   resolveActiveOption,
-  resolveCoreWorkspaceAuthorization,
-  resolveDefaultOption,
+  resolveBotCoreSelectorView,
+  resolveCoreRecoveryAction,
+  UNIFIED_NATIVE_CORE_LABEL,
 } from "@/lib/agent-core/selectors";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { objectConnectionKey } from "@/lib/connection-key";
@@ -48,7 +52,7 @@ import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 
 /**
- * Fail-closed 核心引擎不可用拦截提示横幅（支持一键授权默认工作区或跳转提供方设置修复）。
+ * Fail-closed 核心引擎不可用拦截提示横幅（支持一键授权默认工作区、主动探测 DSH 或跳转提供方设置修复）。
  * 在 `/bots/$agentId` 顶栏下方与 `BotCoreSelector` 内复用。
  */
 export function BotCoreReadinessAlert({
@@ -66,6 +70,9 @@ export function BotCoreReadinessAlert({
   const authorizeWorkspace = useMutation(
     authorizeDefaultWorkspaceMutationOptions(queryClient),
   );
+  const probeDshMutation = useMutation(
+    probeDshRuntimeMutationOptions(queryClient),
+  );
 
   const data = coreQuery.data;
   if (!data?.available || data.readiness.ready) {
@@ -76,25 +83,35 @@ export function BotCoreReadinessAlert({
   const currentUser = queryClient.getQueryData<AuthenticatedUser | null>(
     authKeys.currentUser(),
   );
-  const workspaceAuth = resolveCoreWorkspaceAuthorization(
+  const recoveryAction = resolveCoreRecoveryAction(
     data,
     activeOption,
     currentUser,
   );
   const canOneClickWorkspace =
-    workspaceAuth.canAuthorize && Boolean(workspaceAuth.environmentId);
+    recoveryAction.kind === "configure_workspace" &&
+    recoveryAction.canAuthorize &&
+    Boolean(recoveryAction.environmentId);
+  const workspaceReadOnly =
+    recoveryAction.kind === "configure_workspace" && recoveryAction.readOnly;
+  const canProbeDsh =
+    recoveryAction.kind === "probe_dsh" && recoveryAction.canProbe;
+  const dshReadOnly =
+    recoveryAction.kind === "probe_dsh" && recoveryAction.readOnly;
+  const hasPrimaryAction = canOneClickWorkspace || canProbeDsh;
 
   const handleAuthorizeWorkspace = async () => {
     if (
-      !workspaceAuth.canAuthorize ||
-      !workspaceAuth.environmentId ||
+      recoveryAction.kind !== "configure_workspace" ||
+      !recoveryAction.canAuthorize ||
+      !recoveryAction.environmentId ||
       authorizeWorkspace.isPending
     ) {
       return;
     }
     try {
       const result = await authorizeWorkspace.mutateAsync(
-        workspaceAuth.environmentId,
+        recoveryAction.environmentId,
       );
       toast.success(
         `已创建并授权默认沙箱工作区${result.workspaceRoot ? `：${result.workspaceRoot}` : ""}`,
@@ -103,6 +120,28 @@ export function BotCoreReadinessAlert({
       toast.fromError(error, {
         fallback: "无法授权默认沙箱工作区，请前往智能体提供方页手动配置。",
       });
+    }
+  };
+
+  const handleProbeDsh = async () => {
+    if (
+      recoveryAction.kind !== "probe_dsh" ||
+      !recoveryAction.canProbe ||
+      probeDshMutation.isPending
+    ) {
+      return;
+    }
+    try {
+      const next = await probeDshMutation.mutateAsync();
+      if (next.status === "unavailable") {
+        toast.error(next.error || "DSH 运行时不可用");
+      } else {
+        toast.success(
+          `DSH 探活成功${next.version ? `（${next.version}）` : ""}`,
+        );
+      }
+    } catch (error) {
+      toast.fromError(error, { fallback: "DSH 探活失败，请重试。" });
     }
   };
 
@@ -163,14 +202,24 @@ export function BotCoreReadinessAlert({
               </SmoothCollapse>
             </div>
           ) : null}
-          {workspaceAuth.readOnly ? (
+          {workspaceReadOnly ? (
             <p
               className="mt-1 text-[11.5px] text-[var(--ink-3)]"
               data-testid="bot-core-workspace-readonly"
             >
-              {workspaceAuth.environmentId === SERVER_ENVIRONMENT_ID
+              {recoveryAction.environmentId === SERVER_ENVIRONMENT_ID
                 ? "该核心运行在服务器本机环境，仅管理员可授权工作区目录，请联系管理员或在提供方设置中查看。"
                 : "当前账号无权直接授权该环境的工作区目录，请联系环境所有者或在提供方设置中查看。"}
+            </p>
+          ) : null}
+          {dshReadOnly ? (
+            <p
+              className="mt-1 text-[11.5px] text-[var(--ink-3)]"
+              data-testid="bot-core-dsh-readonly"
+            >
+              {
+                "仅管理员或桌面本地模式可主动探测并启动 DSH 运行时，请联系管理员或在提供方设置中查看。"
+              }
             </p>
           ) : null}
         </div>
@@ -195,15 +244,33 @@ export function BotCoreReadinessAlert({
               : "一键授权默认工作区"}
           </Button>
         ) : null}
+        {canProbeDsh ? (
+          <Button
+            data-testid="bot-core-probe-dsh"
+            disabled={probeDshMutation.isPending}
+            onClick={() => void handleProbeDsh()}
+            size="sm"
+            type="button"
+          >
+            {probeDshMutation.isPending ? (
+              <IconLoader2 className="size-3.5 animate-spin" />
+            ) : (
+              <IconRefresh className="size-3.5" />
+            )}
+            {probeDshMutation.isPending
+              ? "正在探测 DSH…"
+              : "重新探测并启动 DSH"}
+          </Button>
+        ) : null}
         <Button
           nativeButton={false}
           onClick={() => onNavigateAway?.()}
           render={<Link to="/settings/agent-providers" />}
           size="sm"
-          variant={canOneClickWorkspace ? "outline" : "secondary"}
+          variant={hasPrimaryAction ? "outline" : "secondary"}
         >
           <IconExternalLink className="size-3.5" />
-          {canOneClickWorkspace ? "提供方设置" : "前往提供方修复 →"}
+          {hasPrimaryAction ? "提供方设置" : "前往提供方修复 →"}
         </Button>
       </div>
     </div>
@@ -212,6 +279,11 @@ export function BotCoreReadinessAlert({
 
 /**
  * 按机器人配置核心执行引擎的选择器，供 `/bots/$agentId` 的 `RunCard` 与 `AgentDialog` 共用。
+ *
+ * 为避免将底层的 `builtin` / `dsh` 两种原生运行循环并列暴露成重复选项：
+ * - 未启用任何外部智能体提供方（Codex / Claude / Antigravity 等）时，直接展示单一「ChisaBot 内置」状态与提供方设置入口；
+ * - 已启用外部提供方时，主下拉只呈现「跟随全局默认」、外部提供方与单一原生内置项（若已显式覆盖则保留以便切回）；
+ * - `builtin` ↔ `dsh` 底层运行循环切换统一收敛在默认折叠的高级面板内。
  */
 function BotCoreSelectorImpl({
   agentId,
@@ -222,7 +294,7 @@ function BotCoreSelectorImpl({
 }: {
   agentId: string;
   disabled?: boolean;
-  /** 资料页 `SettingRow` 已有标题和说明时只展示控件与精简状态。 */
+  /** 资料页 `SettingsRow` 已有标题和说明时只展示控件与精简状态。 */
   bare?: boolean;
   /** 当绑定的核心不可用时，是否在本组件内部渲染 `role="alert"` fail-closed 拦截条。 */
   showAlert?: boolean;
@@ -233,6 +305,7 @@ function BotCoreSelectorImpl({
     installAgentCoreSync(queryClient),
   );
 
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const coreQuery = useQuery(botCoreQueryOptions(agentId));
   const capabilitiesQuery = useQuery(deploymentCapabilitiesQueryOptions());
   const isDesktopLocal =
@@ -242,31 +315,7 @@ function BotCoreSelectorImpl({
   );
 
   const data = coreQuery.data;
-
-  const { defaultOption, activeOption, labelMap } = useMemo(() => {
-    if (!data) {
-      return {
-        defaultOption: undefined,
-        activeOption: undefined,
-        labelMap: {} as Record<string, string>,
-      };
-    }
-    const defOpt = resolveDefaultOption(data);
-    const actOpt = resolveActiveOption(data);
-    const map: Record<string, string> = {
-      default: defOpt
-        ? `跟随全局默认（${defOpt.name}）`
-        : "跟随全局默认",
-    };
-    for (const opt of data.options) {
-      map[opt.target] = `${opt.name} · ${readinessShortLabel(opt.readiness)}`;
-    }
-    return {
-      defaultOption: defOpt,
-      activeOption: actOpt,
-      labelMap: map,
-    };
-  }, [data]);
+  const view = useMemo(() => resolveBotCoreSelectorView(data), [data]);
 
   if (coreQuery.isPending) {
     return (
@@ -312,10 +361,22 @@ function BotCoreSelectorImpl({
   const canEdit =
     !disabled && (data.canManageBot || data.canSetPersonalOverride);
   const tone = coreReadinessTone(data.readiness.status);
-  const triggerLabel =
-    data.configuredTarget === "default"
-      ? (labelMap.default ?? "跟随全局默认")
-      : data.effectiveName;
+  const {
+    defaultOption,
+    activeOption,
+    nativeOptions,
+    selectOptions,
+    hasExternalOptions,
+    hasMultipleNativeLoops,
+    isEffectiveNative,
+    selectValue,
+    triggerLabel,
+    summaryLabel,
+    canResetSummaryToDefault,
+    labelMap,
+  } = view;
+  const showAdvancedRuntime =
+    canEdit && hasMultipleNativeLoops && isEffectiveNative;
 
   const handleSelectChange = async (next: string | null) => {
     if (!next || next === data.configuredTarget || saveMutation.isPending) {
@@ -342,77 +403,128 @@ function BotCoreSelectorImpl({
       className="flex min-w-0 flex-col gap-2"
       data-testid="bot-core-selector"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <Select
-          disabled={!canEdit || saveMutation.isPending}
-          items={labelMap}
-          onValueChange={(next) => void handleSelectChange(next)}
-          value={data.configuredTarget}
-        >
-          <SelectTrigger
-            aria-label={"核心引擎"}
-            className="h-[34px] w-full text-[12.5px]"
-            data-testid="bot-core-select-trigger"
+      {hasExternalOptions ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <Select
+            disabled={!canEdit || saveMutation.isPending}
+            items={labelMap}
+            onValueChange={(next) => void handleSelectChange(next)}
+            value={selectValue}
           >
-            <SelectValue>
-              <span className="flex min-w-0 items-center gap-2">
-                <DriverIcon
-                  driver={data.effectiveDriver}
-                  framed
-                  size="xs"
-                  slug={activeOption?.slug}
-                />
-                <span className="truncate">{triggerLabel}</span>
-              </span>
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="end" className="min-w-[270px] max-w-[calc(100vw-24px)]">
-            <SelectItem value="default">
-              <span className="flex min-w-0 items-center gap-2">
-                <DriverIcon
-                  driver={defaultOption?.driver ?? "dsh"}
-                  framed
-                  size="xs"
-                  slug={defaultOption?.slug}
-                />
-                <span className="truncate">
-                  {labelMap.default ?? "跟随全局默认"}
+            <SelectTrigger
+              aria-label={"核心引擎"}
+              className="h-[34px] w-full text-[12.5px]"
+              data-testid="bot-core-select-trigger"
+            >
+              <SelectValue>
+                <span className="flex min-w-0 items-center gap-2">
+                  <DriverIcon
+                    driver={data.effectiveDriver}
+                    framed
+                    size="xs"
+                    slug={activeOption?.slug}
+                  />
+                  <span className="truncate">{triggerLabel}</span>
                 </span>
-              </span>
-            </SelectItem>
-            {data.options.map((opt) => {
-              const optTone = coreReadinessTone(opt.readiness.status);
-              return (
-                <SelectItem key={opt.target} value={opt.target}>
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                    <DriverIcon
-                      driver={opt.driver}
-                      framed
-                      size="xs"
-                      slug={opt.slug}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{opt.name}</span>
-                    <span
-                      className={cn(
-                        "shrink-0 text-[11px]",
-                        optTone === "ok"
-                          ? "text-[var(--sem-success)]"
-                          : optTone === "warn"
-                            ? "text-[var(--sem-warn)]"
-                            : optTone === "danger"
-                              ? "text-[var(--sem-danger)]"
-                              : "text-muted-foreground",
-                      )}
-                    >
-                      {readinessShortLabel(opt.readiness)}
-                    </span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent
+              align="end"
+              className="min-w-[270px] max-w-[calc(100vw-24px)]"
+            >
+              <SelectItem value="default">
+                <span className="flex min-w-0 items-center gap-2">
+                  <DriverIcon
+                    driver={defaultOption?.driver ?? "classic"}
+                    framed
+                    size="xs"
+                    slug={defaultOption?.slug}
+                  />
+                  <span className="truncate">
+                    {labelMap.default ?? "跟随全局默认"}
                   </span>
-                </SelectItem>
-              );
-            })}
-          </SelectContent>
-        </Select>
-      </div>
+                </span>
+              </SelectItem>
+              {selectOptions.map((opt) => {
+                const optTone = coreReadinessTone(opt.readiness.status);
+                const optDisplayName =
+                  opt.kind === "native" ? UNIFIED_NATIVE_CORE_LABEL : opt.name;
+                return (
+                  <SelectItem key={opt.target} value={opt.target}>
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      <DriverIcon
+                        driver={opt.driver}
+                        framed
+                        size="xs"
+                        slug={opt.slug}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {optDisplayName}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 text-[11px]",
+                          optTone === "ok"
+                            ? "text-[var(--sem-success)]"
+                            : optTone === "warn"
+                              ? "text-[var(--sem-warn)]"
+                              : optTone === "danger"
+                                ? "text-[var(--sem-danger)]"
+                                : "text-muted-foreground",
+                        )}
+                      >
+                        {readinessShortLabel(opt.readiness)}
+                      </span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--stage-bg)] px-3 py-2"
+          data-testid="bot-core-native-summary"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <DriverIcon
+              driver={data.effectiveDriver}
+              framed
+              size="xs"
+              slug={activeOption?.slug}
+            />
+            <span className="truncate text-[12.5px] font-medium text-[var(--ink-1)]">
+              {summaryLabel}
+            </span>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {canEdit && canResetSummaryToDefault ? (
+              <Button
+                data-testid="bot-core-reset-default"
+                disabled={saveMutation.isPending}
+                onClick={() => void handleSelectChange("default")}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                {"恢复默认"}
+              </Button>
+            ) : null}
+            <Button
+              data-testid="bot-core-add-external"
+              nativeButton={false}
+              onClick={() => onNavigateAway?.()}
+              render={<Link to="/settings/agent-providers" />}
+              size="xs"
+              variant="ghost"
+            >
+              <IconExternalLink className="size-3" />
+              {"添加外部智能体"}
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--ink-3)]">
         {saveMutation.isPending ? (
@@ -437,6 +549,104 @@ function BotCoreSelectorImpl({
             : ""}
         </span>
       </div>
+
+      {!hasExternalOptions && !bare && isEffectiveNative ? (
+        <p className="text-[11.5px] text-[var(--ink-4)]">
+          {
+            "当前使用 ChisaBot 内置执行引擎；如需改用 Codex、Claude Code、Antigravity 等外部智能体，请前往「设置 → 智能体提供方」添加。"
+          }
+        </p>
+      ) : null}
+
+      {showAdvancedRuntime ? (
+        <div className="pt-0.5">
+          <button
+            aria-expanded={advancedOpen}
+            className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] text-[var(--ink-3)] transition-colors duration-150 hover:text-[var(--ink-1)]"
+            data-testid="bot-core-advanced-runtime-toggle"
+            onClick={() => setAdvancedOpen((prev) => !prev)}
+            type="button"
+          >
+            <IconChevronRight
+              aria-hidden
+              className={cn(
+                "size-3 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                advancedOpen && "rotate-90",
+              )}
+            />
+            {`高级：底层运行循环（当前：${data.effectiveName}）`}
+          </button>
+          <SmoothCollapse open={advancedOpen}>
+            <div
+              className="mt-1.5 flex flex-col gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--inset-soft)] p-2"
+              data-testid="bot-core-advanced-runtime-panel"
+            >
+              <p className="px-1 text-[11px] text-[var(--ink-3)]">
+                {
+                  "两者共享同一模型目录与工具，仅底层会话循环不同。一般保持跟随全局默认即可。"
+                }
+              </p>
+              <div className="flex flex-col gap-1">
+                {nativeOptions.map((opt) => {
+                  const isActive = data.effectiveTarget === opt.target;
+                  const isExplicit = data.configuredTarget === opt.target;
+                  const optDisabled =
+                    saveMutation.isPending || !opt.readiness.ready;
+                  return (
+                    <button
+                      aria-pressed={isActive}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-55",
+                        isActive
+                          ? "border-[var(--accent)] bg-[var(--stage-bg)] text-[var(--ink-1)]"
+                          : "border-transparent bg-transparent text-[var(--ink-2)] hover:border-[var(--line)] hover:bg-[var(--stage-bg)]",
+                      )}
+                      data-core-target={opt.target}
+                      disabled={optDisabled}
+                      key={opt.target}
+                      onClick={() => void handleSelectChange(opt.target)}
+                      type="button"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <DriverIcon driver={opt.driver} framed size="xs" />
+                        <span className="min-w-0 truncate font-medium">
+                          {opt.name}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--ink-3)]">
+                        <span>{readinessShortLabel(opt.readiness)}</span>
+                        {isActive ? (
+                          <IconCheck
+                            aria-hidden="true"
+                            className="size-3.5 text-[var(--accent)]"
+                          />
+                        ) : null}
+                        {isExplicit ? (
+                          <span className="text-[10.5px] text-[var(--accent-ink)]">
+                            {"已固定"}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {data.configuredTarget !== "default" ? (
+                <Button
+                  className="self-start text-[11px]"
+                  disabled={saveMutation.isPending}
+                  onClick={() => void handleSelectChange("default")}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  {"恢复跟随全局默认"}
+                </Button>
+              ) : null}
+            </div>
+          </SmoothCollapse>
+        </div>
+      ) : null}
 
       {saveMutation.error ? (
         <p className="break-words text-xs text-destructive [overflow-wrap:anywhere]" role="alert">

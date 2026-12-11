@@ -1,7 +1,6 @@
 import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BotCorePill } from "@/components/agents/bot-core-pill";
 import { ContextMeter } from "@/components/agents/context-meter";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";
@@ -3627,7 +3626,6 @@ export function ChannelChat({
   const modelControl = useMemo(
     () => (
       <span className="glass-composer-model-pills inline-flex min-w-0 shrink-0 items-center gap-1.5">
-        <BotCorePill agentId={runtimeAgentId} disabled={!channelActive} />
         <ModelPicker agentId={runtimeAgentId} disabled={!channelActive} />
       </span>
     ),

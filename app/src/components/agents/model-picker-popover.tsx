@@ -1,14 +1,11 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { IconCheck, IconRefresh, IconSearch } from "@tabler/icons-react";
-import {
-  useIsMutating,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import {
   HealthDot,
   healthOf,
+  ModelCatalogBanner,
   type ModelGroup,
   type ModelOption,
   ModelPillContent,
@@ -21,10 +18,8 @@ import {
 } from "@/components/ui/async-action";
 import { AsyncContent } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import {
-  refreshModelsMutationOptions,
-  saveAgentModelMutationOptions,
-} from "@/lib/model-selection/mutations";
+import { useModelCatalogRefresh } from "@/lib/model-selection/hooks";
+import { saveAgentModelMutationOptions } from "@/lib/model-selection/mutations";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
 import type {
   AgentModelState,
@@ -36,7 +31,9 @@ export type ModelPickerPopoverProps = {
   agentId: string;
   stateData: AgentModelState;
   catalogData: ModelCatalog | undefined;
+  catalogDataUpdatedAt: number;
   catalogError: Error | null;
+  catalogFetching: boolean;
   models: readonly ModelCatalogEntry[];
   locked: boolean;
   saving: boolean;
@@ -53,7 +50,9 @@ export function ModelPickerPopover({
   agentId,
   stateData,
   catalogData,
+  catalogDataUpdatedAt,
   catalogError,
+  catalogFetching,
   models,
   locked,
   saving,
@@ -67,10 +66,14 @@ export function ModelPickerPopover({
 }: ModelPickerPopoverProps) {
   const queryClient = useQueryClient();
   const save = useMutation(saveAgentModelMutationOptions(queryClient, agentId));
-  const refresh = useMutation(refreshModelsMutationOptions(queryClient));
+  const { isAdmin, refresh, refreshing, activeRefreshError, catalogBanner } =
+    useModelCatalogRefresh({
+      data: catalogData,
+      dataUpdatedAt: catalogDataUpdatedAt,
+      error: catalogError,
+      isFetching: catalogFetching,
+    });
   const refreshState = useMutationFeedback(refresh);
-  const refreshing =
-    useIsMutating({ mutationKey: modelSelectionKeys.refresh }) > 0;
 
   const groups = useMemo((): ModelGroup[] => {
     const result: ModelGroup[] = [];
@@ -85,7 +88,7 @@ export function ModelPickerPopover({
         id: stateData.overrideModel,
         label: stateData.overrideModel,
         provider: "",
-        missing: true,
+        ...(catalogData ? { missing: true } : {}),
       });
     }
     result.push({ value: "__default", label: "默认", items: head });
@@ -121,8 +124,11 @@ export function ModelPickerPopover({
     allOptions.find((item) => item.id === (stateData.overrideModel ?? "")) ??
     null;
 
-  const error =
-    save.error?.message ?? refresh.error?.message ?? catalogError?.message;
+  const footerError =
+    save.error?.message ??
+    (catalogData
+      ? (activeRefreshError?.message ?? catalogError?.message)
+      : undefined);
 
   return (
     <ComboboxPrimitive.Root
@@ -196,6 +202,14 @@ export function ModelPickerPopover({
                 placeholder="搜索模型或提供方…"
               />
             </div>
+            {catalogBanner ? (
+              <ModelCatalogBanner
+                banner={catalogBanner}
+                className="mx-2.5 mb-1.5 rounded-xl"
+                isAdmin={isAdmin}
+                onNavigate={() => onOpenChange(false)}
+              />
+            ) : null}
             <ComboboxPrimitive.Empty className="model-popover-empty">
               没有匹配的模型
             </ComboboxPrimitive.Empty>
@@ -272,18 +286,20 @@ export function ModelPickerPopover({
               )}
             </ComboboxPrimitive.List>
             <div className="model-popover-footer flex-wrap">
-              {error ? (
+              {footerError ? (
                 <span
                   className="min-w-0 flex-[1_1_11rem] break-words text-destructive [overflow-wrap:anywhere]"
                   role="alert"
                 >
-                  {error}
+                  {footerError}
                 </span>
               ) : (
                 <span className="min-w-0 flex-1 truncate">
                   {catalogData
                     ? `${catalogData.source === "magpie" ? "Magpie · " : ""}共 ${models.length} 个模型${catalogData.stale ? " · 网关暂不可用，显示上次列表" : " · 下一轮生效"}`
-                    : "正在加载模型列表…"}
+                    : catalogFetching || refreshing
+                      ? "正在加载模型列表…"
+                      : "模型列表暂不可用 · 点刷新重试"}
                 </span>
               )}
               <button
@@ -292,7 +308,7 @@ export function ModelPickerPopover({
                 data-btn-state={refreshState}
                 disabled={saving || refreshing}
                 onClick={() => refresh.mutate()}
-                title="刷新 Magpie 模型列表"
+                title="刷新模型列表"
                 type="button"
               >
                 <AsyncContent
