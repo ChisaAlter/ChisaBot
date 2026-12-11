@@ -242,4 +242,32 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+}
+
+.qa-offline-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--warn);
+  font-weight: 500;
+}
+
+.qa-offline-note.hidden {
+  display: none;
+}
+
+.qa-offline-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--warn);
+}
+
+.qa-footer-hint {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
 }

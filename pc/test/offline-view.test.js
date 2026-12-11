@@ -251,9 +251,10 @@ describe("web-preload.js and ipc-router.js launcher:open wiring", () => {
 
     await chisa.invoke("launcher:open");
     await chisa.invoke("chat:retry");
+    await chisa.invoke("quick-ask:clear-pending");
     assert.deepEqual(
       invokeCalls.map((c) => c.channel),
-      ["launcher:open", "chat:retry"],
+      ["launcher:open", "chat:retry", "quick-ask:clear-pending"],
     );
 
     await assert.rejects(
@@ -514,5 +515,85 @@ describe("offline.js rendering and launcher action", () => {
       invokes.filter((c) => c.channel === "launcher:open"),
       [{ channel: "launcher:open", payload: undefined }],
     );
+  });
+
+  it("renders queued-prompt notice banner without raw text and discards via quick-ask:clear-pending", async () => {
+    const classes = new Set(["hidden"]);
+    const banner = {
+      ...createFakeButton({}, "pendingQuickAskBanner"),
+      classList: {
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+          return Boolean(force);
+        },
+        contains: (name) => classes.has(name),
+      },
+    };
+    const elements = new Map([
+      ["server", createFakeButton({}, "server")],
+      ["status", createFakeButton({}, "status")],
+      ["pause", createFakeButton({}, "pause")],
+      ["pauseText", createFakeButton({}, "pauseText")],
+      ["detail", createFakeButton({}, "detail")],
+      ["retry", createFakeButton({}, "retry")],
+      ["openLauncher", createFakeButton({}, "openLauncher")],
+      ["pendingQuickAskBanner", banner],
+      ["pendingQuickAskTitle", createFakeButton({}, "pendingQuickAskTitle")],
+      ["pendingQuickAskSub", createFakeButton({}, "pendingQuickAskSub")],
+      ["clearPendingQuickAsk", createFakeButton({}, "clearPendingQuickAsk")],
+    ]);
+    let pending = { count: 1, mode: "quote" };
+    const invokes = [];
+    const sandbox = {
+      document: {
+        getElementById: (id) => elements.get(id) || null,
+      },
+      location: { search: "" },
+      URLSearchParams,
+      asyncButton: () => (fn) => fn(),
+      window: {
+        chisa: {
+          invoke(channel, payload) {
+            invokes.push({ channel, payload });
+            if (channel === "state:get") {
+              return Promise.resolve({
+                serverUrl: "https://bot.example.com",
+                status: "offline",
+                statusText: "离线",
+                local: { localPaused: false },
+                pendingQuickAsk: pending,
+              });
+            }
+            if (channel === "quick-ask:clear-pending") {
+              pending = null;
+              return Promise.resolve(true);
+            }
+            return Promise.resolve(true);
+          },
+          onState() {},
+        },
+      },
+      console,
+    };
+    sandbox.globalThis = sandbox;
+
+    const offlineJsPath = path.join(UI_DIR, "offline.js");
+    vm.runInNewContext(fs.readFileSync(offlineJsPath, "utf8"), sandbox, {
+      filename: offlineJsPath,
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(banner.classList.contains("hidden"), false);
+    assert.match(elements.get("pendingQuickAskTitle").textContent, /1 条待发送.*引用追问/);
+
+    elements.get("clearPendingQuickAsk").click();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(
+      invokes.filter((c) => c.channel === "quick-ask:clear-pending").length,
+      1,
+    );
+    assert.equal(banner.classList.contains("hidden"), true);
   });
 });

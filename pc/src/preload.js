@@ -37,6 +37,7 @@ const CHANNELS = new Set([
   "quick-ask:state",
   "quick-ask:hide",
   "quick-ask:submit",
+  "quick-ask:clear-pending",
 ]);
 
 contextBridge.exposeInMainWorld("chisa", {
@@ -79,10 +80,5 @@ contextBridge.exposeInMainWorld("chisa", {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on("quick-ask:open", listener);
     return () => ipcRenderer.removeListener("quick-ask:open", listener);
-  },
-  onQuickAskClipboard(callback) {
-    const listener = (_event, payload) => callback(payload);
-    ipcRenderer.on("quick-ask:clipboard", listener);
-    return () => ipcRenderer.removeListener("quick-ask:clipboard", listener);
   },
 });

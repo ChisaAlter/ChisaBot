@@ -56,6 +56,17 @@ body.login-page { overflow: hidden; }
 .offline-banner-actions .btn.xs {
   height: 28px; padding: 0 11px; font-size: var(--fs-12);
 }
+.qa-pending-banner {
+  width: 100%; margin-top: 12px; padding: 11px 12px; border-radius: var(--r-md);
+  border: 1px solid color-mix(in oklch, var(--accent-blue) 28%, transparent);
+  background: color-mix(in oklch, var(--accent-blue) 8%, var(--glass-2));
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  animation: enter var(--dur-2) var(--ease-out) both;
+}
+.qa-pending-body { flex: 1; min-width: 0; }
+.qa-pending-title { font-size: var(--fs-13); font-weight: 600; color: var(--ink-1); line-height: 1.35; }
+.qa-pending-sub { margin-top: 2px; font-size: var(--fs-12); color: var(--ink-3); line-height: 1.4; }
+.qa-pending-banner .btn.xs { height: 28px; padding: 0 11px; font-size: var(--fs-12); }
 .login-card.has-offline-banner { padding: 42px 26px 38px; }
 .login-card.has-offline-banner .mark { width: 56px; height: 56px; }
 .login-card.has-offline-banner .t-h1 { margin-top: 12px; font-size: 22px; }

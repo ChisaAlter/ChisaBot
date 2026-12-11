@@ -72,6 +72,7 @@ if (isLocalPage) {
     "paused:set",
     "chat:retry",
     "launcher:open",
+    "quick-ask:clear-pending",
   ]);
   contextBridge.exposeInMainWorld("chisa", {
     invoke(channel, payload) {

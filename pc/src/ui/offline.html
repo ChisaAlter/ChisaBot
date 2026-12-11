@@ -17,6 +17,13 @@
     <img class="orb enter" src="../../assets/icon.png" alt="" width="52" height="52" />
     <h1 class="t-h1 center enter enter-2">暂时连不上 ChisaBot</h1>
     <p class="t-sub center enter enter-2" id="detail">网络断开或服务器暂时不可用。恢复后会自动重新载入。</p>
+    <div id="pendingQuickAskBanner" class="qa-pending-banner hidden enter enter-2" role="status" aria-live="polite">
+      <div class="qa-pending-body">
+        <div class="qa-pending-title" id="pendingQuickAskTitle">有 1 条待发送的随手问</div>
+        <div class="qa-pending-sub" id="pendingQuickAskSub">恢复连接后将自动带入聊天框</div>
+      </div>
+      <button id="clearPendingQuickAsk" class="btn sm outline" type="button">丢弃</button>
+    </div>
     <div class="sg-card offline-rows enter enter-3">
       <div class="sg-srow">
         <div class="grow"><div class="sg-srow-t">服务器</div><div class="sg-srow-s mono" id="server"></div></div>

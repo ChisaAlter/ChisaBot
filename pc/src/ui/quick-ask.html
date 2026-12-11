@@ -22,6 +22,10 @@
           id="qaInput"
           class="qa-input"
           type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-autocomplete="list"
+          aria-controls="qaList"
           autocomplete="off"
           spellcheck="false"
           aria-label="随手问输入框"
@@ -43,7 +47,11 @@
       <div id="qaList" class="qa-list" role="listbox" aria-label="快捷动作列表"></div>
 
       <footer class="qa-footer">
-        <span>Enter 发送到聊天 · ↑↓ 选择 · Esc 隐藏</span>
+        <span id="qaOfflineNote" class="qa-offline-note hidden" role="status" aria-live="polite">
+          <span class="qa-offline-dot" aria-hidden="true"></span>
+          <span>当前未连接 · 提交后将暂存等待恢复</span>
+        </span>
+        <span class="qa-footer-hint">Enter 执行当前焦点 · ↑↓ 选择 · Esc 隐藏</span>
       </footer>
     </section>
   </main>
