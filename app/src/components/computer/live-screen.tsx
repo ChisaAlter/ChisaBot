@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import {
+  useAutoFocus,
   useElementSync,
   useExternalConnection,
   useTimeout,
@@ -25,11 +26,11 @@ import {
   parseDemonstrationActionMessage,
   type RecordedDemonstrationAction,
 } from "@/lib/computers/demonstration";
-import { setTabsView } from "@/lib/computers/tabs";
 import {
   connectScreen,
   type ScreenSocket,
 } from "@/lib/computers/screen-connection";
+import { setTabsView } from "@/lib/computers/tabs";
 import { keyOf } from "@/lib/hotkeys/hotkeys";
 import { socketUrl } from "@/lib/socket-url";
 import { currentPageVisible } from "./preview-visibility";
@@ -99,7 +100,11 @@ function isPasteShortcut(event: KeyboardEvent): boolean {
  * select or contenteditable is someone typing into this page while driving: the recorder's
  * workflow name, the secret box under the screen. Taking those keys left the fields dead.
  */
-function isLocalField(target: EventTarget | null): boolean {
+function isLocalField(
+  target: EventTarget | null,
+  imeInput: HTMLTextAreaElement | null = null,
+): boolean {
+  if (imeInput && target === imeInput) return false;
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable ||
@@ -245,6 +250,9 @@ export function LiveScreen({
   watchOnly = false,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imeInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const isComposingRef = useRef(false);
+  const [imePosition, setImePosition] = useState({ x: 0, y: 0 });
   const socketRef = useRef<WebSocket | null>(null);
   /** Keydowns handled locally whose matching keyup must not leak to the remote browser. */
   const localKeyUps = useRef(new Set<string>());
@@ -628,6 +636,22 @@ export function LiveScreen({
   const onMouse = useCallback(
     (kind: "pressed" | "released" | "moved") =>
       (event: React.MouseEvent<HTMLCanvasElement>) => {
+        if (kind === "pressed") {
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const x = Math.max(
+              0,
+              Math.min(rect.width, event.clientX - rect.left),
+            );
+            const y = Math.max(
+              0,
+              Math.min(rect.height, event.clientY - rect.top),
+            );
+            setImePosition({ x, y });
+          }
+          imeInputRef.current?.focus({ preventScroll: true });
+        }
         const point = at(event);
         if (!point) return;
         send({
@@ -680,13 +704,33 @@ export function LiveScreen({
    * the sidebar here. Escape and the paste shortcut are not stopped, because both are meant for this
    * page, and neither is a keystroke typed into one of this page's own fields.
    */
+  useAutoFocus(imeInputRef, driving, { preventScroll: true });
   useWindowEvent(
     "keydown",
     driving
       ? (event) => {
+          if (isLocalField(event.target, imeInputRef.current)) {
+            if (event.code) localKeyUps.current.add(event.code);
+            return;
+          }
+          const isCompositionKey =
+            event.isComposing ||
+            isComposingRef.current ||
+            event.key === "Process" ||
+            event.keyCode === 229;
+          if (isCompositionKey) {
+            if (event.key === "Escape") {
+              isComposingRef.current = false;
+              if (imeInputRef.current) {
+                imeInputRef.current.value = "";
+              }
+            }
+            if (event.code) localKeyUps.current.add(event.code);
+            return;
+          }
           if (event.key === "Escape") return; // Escape still closes the view.
-          if (isPasteShortcut(event) || isLocalField(event.target)) {
-            localKeyUps.current.add(event.code);
+          if (isPasteShortcut(event)) {
+            if (event.code) localKeyUps.current.add(event.code);
             return;
           }
           event.preventDefault();
@@ -709,7 +753,14 @@ export function LiveScreen({
     driving
       ? (event) => {
           if (event.key === "Escape") return;
-          if (localKeyUps.current.delete(event.code) || isPasteShortcut(event)) {
+          if (
+            localKeyUps.current.delete(event.code) ||
+            isPasteShortcut(event) ||
+            event.isComposing ||
+            isComposingRef.current ||
+            event.key === "Process" ||
+            event.keyCode === 229
+          ) {
             return;
           }
           event.preventDefault();
@@ -727,7 +778,7 @@ export function LiveScreen({
     "paste",
     driving
       ? (event) => {
-          if (isLocalField(event.target)) return;
+          if (isLocalField(event.target, imeInputRef.current)) return;
           const text = event.clipboardData?.getData("text");
           if (!text) return;
           event.preventDefault();
@@ -737,6 +788,14 @@ export function LiveScreen({
   );
   useExternalConnection(driving, () => () => {
     localKeyUps.current.clear();
+    isComposingRef.current = false;
+    const ime = imeInputRef.current;
+    if (ime) {
+      ime.value = "";
+      if (document.activeElement === ime) {
+        ime.blur();
+      }
+    }
   });
 
   /**
@@ -915,6 +974,45 @@ export function LiveScreen({
         className="computer-screen relative w-full overflow-hidden rounded-xl"
         style={{ aspectRatio }}
       >
+        <textarea
+          ref={imeInputRef}
+          aria-hidden="true"
+          autoCapitalize="off"
+          autoComplete="off"
+          autoCorrect="off"
+          className="pointer-events-none absolute m-0 h-px w-px resize-none overflow-hidden border-0 bg-transparent p-0 opacity-0 outline-none"
+          data-ime-bridge="true"
+          onCompositionEnd={(event) => {
+            isComposingRef.current = false;
+            const text = event.data || event.currentTarget.value;
+            event.currentTarget.value = "";
+            if (text) {
+              send({ type: "text", text });
+            }
+          }}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onInput={(event) => {
+            const nativeEvent = event.nativeEvent as InputEvent;
+            if (isComposingRef.current || nativeEvent.isComposing) return;
+            if (nativeEvent.inputType === "insertFromComposition") {
+              event.currentTarget.value = "";
+              return;
+            }
+            const text = event.currentTarget.value;
+            event.currentTarget.value = "";
+            if (text) {
+              send({ type: "text", text });
+            }
+          }}
+          spellCheck={false}
+          style={{
+            left: `${imePosition.x}px`,
+            top: `${imePosition.y}px`,
+          }}
+          tabIndex={-1}
+        />
     <canvas
       ref={canvasRef}
       className={`block h-auto w-full ${driving ? "cursor-crosshair" : canAutoTakeover ? "cursor-pointer" : ""}`}
