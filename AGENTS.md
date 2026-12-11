@@ -10,6 +10,7 @@
 - **分端测试**：`bun run test:server`（仅运行非 `formal-*.test.ts` 的服务端测试；完整服务端验证请配合 `bun run test:formal` 或直接运行 `bun run check:full`）、`bun run test:app`、`bun run test:pc`。
 - **前端构建**：`bun run --filter app build`（依次执行 `generate:app-config` 与 Vite 生产构建）。
 - **浏览器扩展构建**：`bun run build:extension`（打包 MV3 扩展产物并校验 `browser-extension/manifest.json`，输出至 `browser-extension/dist/`）。
+- **DSH 与桌面内置服务端暂存校验**：先执行 `npm --prefix runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund` 安装 DSH 运行时生产依赖，再运行 `bun run verify:desktop-staging`（按序校验 `deploy/dsh/compatibility.mjs`、`runtime/dsh/src/` ESM 导入与 `pc/scripts/stage-local-server.js` 暂存及 `--verify-dir` 布局，与 CI 并行任务 `dsh-and-desktop-staging` 保持一致）。
 - **数据库迁移**：`DATABASE_URL=<url> bun server/scripts/migrate.ts`（PostgreSQL + `pgvector`，同步执行 `ensureAllRuntimeTables`）。
 
 ## 运行时陷阱（Runtime Traps）

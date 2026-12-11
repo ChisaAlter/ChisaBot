@@ -30,6 +30,7 @@
     "test:app": "bun test --preload ./app/tests/preload-dom.ts app/tests",
     "test:pc": "node --test pc/test/*.test.js",
     "test:perf-budget": "bun scripts/run-render-budget.ts",
+    "verify:desktop-staging": "node scripts/verify-desktop-staging.mjs",
     "check:full": "bun run check && bun run test:formal && bun run test:server && bun run test:app && bun run test:pc",
     "composio:smoke": "bun scripts/composio-smoke.ts",
     "stitch:sync": "bun --env-file=.env scripts/stitch-sync.ts",
