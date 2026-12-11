@@ -15,6 +15,7 @@ import {
 import * as tls from "node:tls";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { guardedFetch, resolvePublic } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl, isBlockedHostname } from "../../../shared/net/ssrf";
@@ -66,6 +67,15 @@ export type MorningBriefProactiveDigest = {
   todaySilentDrops: number;
   todaySuppressedHits: number;
 };
+
+const INBOUND_WEBHOOK_BODY_LIMIT_BYTES = 64 * 1024;
+const INBOUND_WEBHOOK_TOKEN_RE = /^whk_[a-zA-Z0-9_-]{8,64}$/;
+
+function isValidInboundWebhookToken(
+  token: string | undefined,
+): token is string {
+  return Boolean(token && INBOUND_WEBHOOK_TOKEN_RE.test(token));
+}
 
 function cleanBriefLine(value: string | null | undefined, maxLen = 80): string {
   return String(value ?? "")
@@ -1702,7 +1712,7 @@ export function createPersonalSources(
       event?: string;
     },
   ): Promise<{ ok: boolean; summary: string } | null> {
-    if (!token || !/^whk_[a-zA-Z0-9_-]{8,64}$/.test(token)) return null;
+    if (!isValidInboundWebhookToken(token)) return null;
     const nowMs = Date.now();
     if (webhookRateLimits.size > 5000) webhookRateLimits.clear();
     const bucket = webhookRateLimits.get(token);
@@ -2077,26 +2087,37 @@ export function createPersonalSources(
     const app = new Hono<{ Variables: AppVariables }>();
 
     // 公开入站 Webhook（凭专属 whk_... token 鉴权，不走登录 Cookie）
-    app.post("/webhook/:token", async (c) => {
-      const token = c.req.param("token");
-      const body = (await c.req.json().catch(() => ({}))) as {
-        title?: string;
-        message?: string;
-        text?: string;
-        source?: string;
-        event?: string;
-      };
-      try {
-        const res = await triggerInboundWebhook(token, body);
-        if (!res) return c.json({ error: "Webhook token 无效或已失效。" }, 404);
-        return c.json(res);
-      } catch (err) {
-        if (err instanceof WebhookRateLimitError) {
-          return c.json({ error: err.message }, 429);
+    app.post(
+      "/webhook/:token",
+      bodyLimit({
+        maxSize: INBOUND_WEBHOOK_BODY_LIMIT_BYTES,
+        onError: (c) => c.json({ error: "请求体过大。" }, 413),
+      }),
+      async (c) => {
+        const token = c.req.param("token");
+        if (!isValidInboundWebhookToken(token)) {
+          return c.json({ error: "Webhook token 无效或已失效。" }, 404);
         }
-        throw err;
-      }
-    });
+        const body = (await c.req.json().catch(() => ({}))) as {
+          title?: string;
+          message?: string;
+          text?: string;
+          source?: string;
+          event?: string;
+        };
+        try {
+          const res = await triggerInboundWebhook(token, body);
+          if (!res)
+            return c.json({ error: "Webhook token 无效或已失效。" }, 404);
+          return c.json(res);
+        } catch (err) {
+          if (err instanceof WebhookRateLimitError) {
+            return c.json({ error: err.message }, 429);
+          }
+          throw err;
+        }
+      },
+    );
 
     app.use("*", requireUser);
 
