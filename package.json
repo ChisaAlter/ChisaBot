@@ -24,6 +24,7 @@
     "typecheck": "bun run --cwd server typecheck && bun run --cwd agent-computer typecheck && bun run --cwd app typecheck && bun run typecheck:extension",
     "typecheck:extension": "bunx tsc --noEmit -p browser-extension/tsconfig.json",
     "check:arch": "bun scripts/check-arch.ts",
+    "check:versions": "node scripts/check-version-parity.mjs",
     "check": "bun run typecheck && bun run lint && bun run check:arch",
     "test:formal": "bun scripts/run-formal-tests.ts",
     "test:server": "bun scripts/run-server-tests.ts",

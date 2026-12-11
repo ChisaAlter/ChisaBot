@@ -53,6 +53,8 @@ jobs:
         run: bunx playwright-core install chromium --with-deps
       - name: Real-browser render budget E2E
         run: bun run test:perf-budget
+      - name: Release version parity check
+        run: bun run check:versions
       - name: Browser extension build and manifest validation
         run: bun run build:extension
       - name: Typecheck and AST architecture guard
