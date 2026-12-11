@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+## 0.1.220 — 2026-12-11
+
+全端版本 `0.1.220`，Android `versionCode 400`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包；`0.1.219` 为未打标的中间开发里程碑，本次为继 `v0.1.218` 后的正式全端发布）。包含 2 项新增 Drizzle SQL 迁移（`0076_channel_search_messages.sql`、`0077_approval_session_grants.sql`）；PC 安装外壳指纹维持 `7f58ec8417a5c081`，客户端代码指纹更新为 `d6f33a6810ab886c`。
+
+- **全站 v9.3 布局原语统一、顶部灵动岛 v7 与渲染预算门禁**：登录态全站统一收敛至 `AuthedShell → GlassShell / MonolithFrame → PageShell` 三层壳与 6 个规范交互原语，统一全仓 `z-index` 语义令牌并由 `scripts/check-arch.ts` AST 门禁（Rule 10–17）与实机 Chromium 渲染预算 E2E（`test:perf-budget`）双重锁死；重构顶部灵动岛为双层居中与高一维状态架构并修复左侧拖拽死区；将非文本流式状态隔离至叶子 store、收紧 memo 边界并在路由加载器预取关键会话数据。
+- **全文/会话内检索、同帖多分支树、提示词模板与导入导出**：新增 `channel_search_messages` CJK 双字（bigram）GIN 索引检索表（迁移 `0076`），支持服务端会话内搜索、多条件过滤全局搜索与锚点窗口直达跳转；支持同帖兄弟分支树与内联 `< 2 / 2 >` 版本切换、个人斜杠提示词模板（支持变量填充）、统一开场模板、等待气泡趣味轮播文案、1:1 对话服务端导出与只读快照分享链接、ChisaBot 往返导出、Claude 历史导入工作台与群聊导出。
+- **会话高可用恢复、任务中心、会话级审批与 MCP 管理升级**：完善私聊、群聊与侧边抽屉断线轮询恢复、乐观进度与中止控制、草稿记忆、分层错误边界（`ScopedErrorBoundary`）、通俗化错误文案及聊天弹窗内联 DSH 探针与一键核心恢复；任务中心晋升为独立 `/tasks` 路由（宿主机资源读取收紧为管理员权限），审批统一收口至 `/approvals` 并新增会话级授权表 `approval_session_grants`（迁移 `0077`，支持 `allow_session`）与批量审批决策栏；MCP 支持原地更新 API、双模式/批量 JSON 导入、创建请求头与保存前探测、配对 PC `stdio` 路由、内置更新保护与短事务 PostgreSQL OAuth 租约加密令牌缓存；电脑面板新增「文件」标签页与工作区上传接口，日程重构为带服务端校验预览的统一新建/编辑弹窗，合并通知/Webhook 中心并精简通用设置，IM 新增可选流式会话钩子。
+- **桌面端快捷提问、Android 自动回退恢复与 MV3 浏览器伴侣扩展**：PC 桌面端新增原生悬浮快捷提问栏（Quick Ask）、全局快捷键设置与速查自定义面板，修复离线启动窗框、启动器退出与直白错误提示；Android 新增统一聊天恢复覆盖层与 NSH 原生层异常自动回退 WebView 机制，消除主框架 4xx、缺失源站与登录续期期间白屏；正式上线 Chrome / Edge MV3 浏览器伴侣扩展（支持侧边栏实时对话、右键菜单、快捷键、Closed Shadow DOM 划词工具栏、整页截图、多模态附件与侧边栏状态自愈）并接入全量类型检查与构建门禁。
+- **发布构建溯源、无障碍（A11y）、安全与底层性能加固**：发布流水线新增确定性 `SHA256SUMS.txt` 与 GitHub SLSA 构建溯源证明（`actions/attest-build-provenance`）；全仓升级 Zod v4、React 19 Context/ref 语法、`.nvmrc` Node 24 单信源与 `.githooks/pre-commit` 原生提交钩子；管理端模型接口与个人媒体模型请求全面接入云元数据 SSRF 守卫，加固 WebSocket 握手头与 IM 密钥控制字符校验；新增会话前缀哈希缓存、带水位校验的记忆 LRU 缓存与 `/dream/last` 端点、收件箱附件元数据批量查询及 `agent-computer` 异步队列；全面补齐语义焦点/边框令牌、WCAG 对比度、焦点陷阱、屏幕阅读器播报与 `prefers-reduced-motion` 全局动效降级。
+
 ## 0.1.219 — 2026-12-09
 
 全端版本 `0.1.219`，Android `versionCode 399`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）。零新增 Drizzle SQL 迁移；PC 安装外壳指纹维持 `7f58ec8417a5c081`，客户端代码指纹更新为 `c7ccabcc0b29bc61`。
