@@ -6,7 +6,9 @@ import {
   PageEmpty,
   PageRows,
   PageSection,
-  PageShell, PageSkeleton } from "@/components/layout/page-shell";
+  PageShell,
+} from "@/components/layout/page-shell";
+import { PluginQueryState } from "@/components/plugins/plugin-query-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -155,81 +157,79 @@ function RouteComponent() {
         />
 
         {/* Pending, error, empty, rows — pending first, so no sentence asserts anything mid-fetch. */}
-        {apps.isPending ? <PageSkeleton /> : apps.error ? (
-          <p
-            className="mt-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
-            role="alert"
-          >
-            {/*
-             * The server's own sentence, as the enable failure above already does. A keyless
-             * deployment is refused with one naming COMPOSIO_API_KEY, and that name is the single
-             * thing an operator who reached this URL needs to read; the hardcoded line stays as
-             * the fallback for a failure that arrived carrying no message of its own.
-             */}
-            {apps.error.message || "无法读取 Composio 的应用目录。"}
-          </p>
-        ) : listed.length === 0 ? (
-          <PageEmpty>
-            {query
-              ? `Composio 的目录中没有匹配 "${query}" 的内容。`
-              : "Composio 未返回任何应用。"}
-          </PageEmpty>
-        ) : (
-          <PageRows>
-            {listed.map((entry, index) => {
-              // One mutation serves every row, so which rows are mid-request is tracked beside it
-              // rather than read off it. See `adding` above.
-              const isAdding = adding.has(entry.slug);
+        <PluginQueryState
+          className="mt-4"
+          error={apps.error}
+          fallbackDescription="无法读取 Composio 的应用目录。"
+          hasData={Boolean(apps.data)}
+          isFetching={apps.isFetching}
+          isPending={apps.isPending}
+          onRetry={() => void apps.refetch()}
+          title="Composio 目录读取失败"
+        >
+          {listed.length === 0 ? (
+            <PageEmpty>
+              {query
+                ? `Composio 的目录中没有匹配 "${query}" 的内容。`
+                : "Composio 未返回任何应用。"}
+            </PageEmpty>
+          ) : (
+            <PageRows>
+              {listed.map((entry, index) => {
+                // One mutation serves every row, so which rows are mid-request is tracked beside it
+                // rather than read off it. See `adding` above.
+                const isAdding = adding.has(entry.slug);
 
-              return (
-                <React.Fragment key={entry.slug}>
-                  <Item data-testid={`composio-${entry.slug}`} size="sm">
-                    {/* The vendor's own mark where Composio supplies one, and a plug where it does
+                return (
+                  <React.Fragment key={entry.slug}>
+                    <Item data-testid={`composio-${entry.slug}`} size="sm">
+                      {/* The vendor's own mark where Composio supplies one, and a plug where it does
                         not, so a list of third parties still has a fixed left edge. */}
-                    <ItemMedia variant={entry.logo ? "image" : "icon"}>
-                      {entry.logo ? (
-                        <img alt="" src={entry.logo} />
-                      ) : (
-                        <IconPlug />
-                      )}
-                    </ItemMedia>
-                    <ItemContent>
-                      <ItemTitle>{entry.name}</ItemTitle>
-                      <ItemDescription>{entry.description}</ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      {/* The size of the decision, stated before it is made: an app is not one
+                      <ItemMedia variant={entry.logo ? "image" : "icon"}>
+                        {entry.logo ? (
+                          <img alt="" src={entry.logo} />
+                        ) : (
+                          <IconPlug />
+                        )}
+                      </ItemMedia>
+                      <ItemContent>
+                        <ItemTitle>{entry.name}</ItemTitle>
+                        <ItemDescription>{entry.description}</ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        {/* The size of the decision, stated before it is made: an app is not one
                           tool, and "167 actions" is what says so. */}
-                      <span className="text-muted-foreground text-xs">
-                        {entry.actionCount} {"动作"}
-                      </span>
-                      {/*
-                       * An app this deployment already has says so rather than offering Add again.
-                       * A second Add would ask the server to record a connector it already holds,
-                       * and there is nothing on the row to suggest that would be harmless.
-                       */}
-                      {entry.enabled ? (
                         <span className="text-muted-foreground text-xs">
-                          {"已添加"}
+                          {entry.actionCount} {"动作"}
                         </span>
-                      ) : (
-                        <Button
-                          disabled={isAdding}
-                          onClick={() => enable.mutate({ slug: entry.slug })}
-                          size="sm"
-                          variant="outline"
-                        >
-                          {isAdding ? "正在添加…" : "添加"}
-                        </Button>
-                      )}
-                    </ItemActions>
-                  </Item>
-                  {index !== listed.length - 1 && <Separator />}
-                </React.Fragment>
-              );
-            })}
-          </PageRows>
-        )}
+                        {/*
+                         * An app this deployment already has says so rather than offering Add again.
+                         * A second Add would ask the server to record a connector it already holds,
+                         * and there is nothing on the row to suggest that would be harmless.
+                         */}
+                        {entry.enabled ? (
+                          <span className="text-muted-foreground text-xs">
+                            {"已添加"}
+                          </span>
+                        ) : (
+                          <Button
+                            disabled={isAdding}
+                            onClick={() => enable.mutate({ slug: entry.slug })}
+                            size="sm"
+                            variant="outline"
+                          >
+                            {isAdding ? "正在添加…" : "添加"}
+                          </Button>
+                        )}
+                      </ItemActions>
+                    </Item>
+                    {index !== listed.length - 1 && <Separator />}
+                  </React.Fragment>
+                );
+              })}
+            </PageRows>
+          )}
+        </PluginQueryState>
       </PageSection>
     </PageShell>
   );

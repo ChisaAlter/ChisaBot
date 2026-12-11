@@ -8,6 +8,7 @@ import {
   PageSection,
   PageShell,
 } from "@/components/layout/page-shell";
+import { PluginQueryState } from "@/components/plugins/plugin-query-state";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -159,8 +160,23 @@ function RouteComponent() {
   };
 
   /* Nothing rather than a placeholder, so no sentence asserts anything while a fetch is open. */
-  if (plugins.isPending || agents.isPending || hiddenAgents.isPending) {
-    return <PageShell title={"机器人"}>{null}</PageShell>;
+  if (
+    plugins.isPending ||
+    (!plugins.error && (agents.isPending || hiddenAgents.isPending))
+  ) {
+    return (
+      <PageShell backButton={back} title={"机器人"}>
+        <PluginQueryState
+          className="mt-12"
+          error={null}
+          fallbackDescription="插件无法加载。"
+          hasData={false}
+          isPending
+          onRetry={() => void plugins.refetch()}
+          title="插件读取失败"
+        />
+      </PageShell>
+    );
   }
 
   /*
@@ -196,12 +212,16 @@ function RouteComponent() {
         backButton={{ label: "插件", linkProps: { to: "/admin/plugins" } }}
         title={"插件"}
       >
-        <p
-          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
-          role="alert"
-        >
-          {"插件无法加载。"}
-        </p>
+        <PluginQueryState
+          className="mt-12"
+          error={plugins.error}
+          fallbackDescription="插件无法加载。"
+          hasData={false}
+          isFetching={plugins.isFetching}
+          isPending={false}
+          onRetry={() => void plugins.refetch()}
+          title="插件读取失败"
+        />
       </PageShell>
     );
   }
@@ -222,9 +242,7 @@ function RouteComponent() {
     return (
       <PageShell
         backButton={back}
-        description={
-          "此部署未找到该机器人，因此无法为其授予这些操作。"
-        }
+        description={"此部署未找到该机器人，因此无法为其授予这些操作。"}
         title={"未找到机器人"}
       >
         <PageEmpty>{"它可能在此页面打开后已被删除。"}</PageEmpty>
