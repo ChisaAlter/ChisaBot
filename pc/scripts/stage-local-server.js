@@ -27,9 +27,18 @@ const STAGE_DSH_DEPS_DIR = "dsh-deps";
 /**
  * Windows 默认关闭 LongPathsEnabled 时 Win32 API 路径上限为 259 字符（MAX_PATH=260 含 NUL）。
  * NSIS 在线更新与 7z 解压阶段会先落到 `%LOCALAPPDATA%\Temp\nsXXXX.tmp\7z-out` / `old-install`（约 55–72 字符），
- * 因此所有打包到 `$INSTDIR\resources\local-server\...` 下的相对路径（含前导分隔符）不得超过 185 字符。
+ * 因此 Windows（及共享预暂存阶段）打包到 `$INSTDIR\resources\local-server\...` 下的相对路径（含前导分隔符）不得超过 185 字符。
+ * macOS（APFS/HFS+ `PATH_MAX=1024`，无 NSIS）原生可选包（如 `@deepseek-ai/libreoffice-kit-darwin-*` 的 `.app` 目录树）
+ * 合法相对路径可达 207+ 字符，单独按 POSIX 路径上限校验，避免将 Windows MAX_PATH 误套用到 darwin 构建。
  */
 const MAX_PACKAGED_RELATIVE_PATH_LEN = 185;
+const MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN = 512;
+
+function resolvePackagedPathBudget(targetPlatform) {
+  return targetPlatform === "darwin"
+    ? MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN
+    : MAX_PACKAGED_RELATIVE_PATH_LEN;
+}
 /**
  * ChisaBot 内置 DSH 采用无头 `hostProfile`（`bundles: []`），永不加载实验性 Web Inspector 的
  * Chrome DevTools 静态前端资源（其中 `issues_manager/descriptions/*.md` 相对路径长达 210 字符，
@@ -714,7 +723,10 @@ function stageDshRuntimeOnly({
  */
 function assertPackagedPathBudget(
   resolvedLayout,
-  { maxRelLen = MAX_PACKAGED_RELATIVE_PATH_LEN } = {},
+  {
+    maxRelLen = MAX_PACKAGED_RELATIVE_PATH_LEN,
+    targetPlatform = "win32",
+  } = {},
 ) {
   let maxLen = 0;
   let longestRel = "";
@@ -749,6 +761,14 @@ function assertPackagedPathBudget(
   );
 
   if (maxLen > maxRelLen) {
+    if (
+      targetPlatform === "darwin" &&
+      maxRelLen > MAX_PACKAGED_RELATIVE_PATH_LEN
+    ) {
+      throw new Error(
+        `打包相对路径超出目标平台（${targetPlatform}）路径安全预算（${maxLen} > ${maxRelLen} 字符）：${longestRel}`,
+      );
+    }
     throw new Error(
       `打包相对路径超出 Windows MAX_PATH 安全预算（${maxLen} > ${maxRelLen} 字符）：${longestRel}`,
     );
@@ -763,7 +783,7 @@ function verifyLocalServerDir(
     requireDshRuntime = false,
     targetPlatform = process.platform,
     targetArch = process.arch,
-    maxPackagedRelativePathLen = MAX_PACKAGED_RELATIVE_PATH_LEN,
+    maxPackagedRelativePathLen,
   } = {},
 ) {
   const root = path.resolve(dirPath);
@@ -918,9 +938,25 @@ function verifyLocalServerDir(
     ).trim();
   }
 
+  const effectiveMaxRelLen =
+    typeof maxPackagedRelativePathLen === "number"
+      ? maxPackagedRelativePathLen
+      : resolvePackagedPathBudget(targetPlatform);
   const pathBudget = assertPackagedPathBudget(resolved, {
-    maxRelLen: maxPackagedRelativePathLen,
+    maxRelLen: effectiveMaxRelLen,
+    targetPlatform,
   });
+
+  if (hasDshRuntime) {
+    for (const prunedRel of PRUNED_DSH_SUBTREES) {
+      const prunedAbs = path.join(dshDepsDir, ...prunedRel.split("/"));
+      if (fs.existsSync(prunedAbs)) {
+        throw new Error(
+          `暂存的 DSH 运行时包含应裁剪的无用目录 ${prunedRel}：${prunedAbs}`,
+        );
+      }
+    }
+  }
 
   return {
     dir: root,
@@ -999,6 +1035,7 @@ module.exports = {
   STAGE_SERVER_DEPS_DIR,
   STAGE_DSH_DEPS_DIR,
   MAX_PACKAGED_RELATIVE_PATH_LEN,
+  MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN,
   PRUNED_DSH_SUBTREES,
   EXTERNAL_PACKAGES,
   assertPackagedPathBudget,
@@ -1007,6 +1044,7 @@ module.exports = {
   getStagedLayout,
   resolveBunCommand,
   resolveInspectLayout,
+  resolvePackagedPathBudget,
   shouldPruneDshSubtree,
   stageDshRuntimeOnly,
   stageLocalServer,
