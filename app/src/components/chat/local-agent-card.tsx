@@ -37,7 +37,6 @@ import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useBoundedLookup } from "@/hooks";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { formatElapsed } from "@/lib/conversations/workers";
-import { formatUserError } from "@/lib/user-error";
 import {
   decideDeviceApproval,
   localTaskQueryOptions,
@@ -48,6 +47,7 @@ import {
   useThreadLocalTasks,
 } from "@/lib/local-agents";
 import { useNow } from "@/lib/use-now";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import {
   ACTIVE_LOCAL_TASK,
@@ -538,7 +538,7 @@ function PendingInputForm({
                 ) : null}
                 <input
                   aria-label={question.header || question.question}
-                  className="h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  className="h-8 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
                   data-testid={`local-agent-input-field-${question.id}`}
                   disabled={submit.state === "pending"}
                   onChange={(event) => {
@@ -638,7 +638,7 @@ function ContinueBar({
     >
       <textarea
         aria-label="继续追问指令"
-        className="min-h-8 flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+        className="min-h-8 flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none"
         data-testid="local-agent-continue-input"
         disabled={submit.state === "pending"}
         onChange={(event) => setPrompt(event.currentTarget.value)}

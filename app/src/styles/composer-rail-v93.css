@@ -839,10 +839,11 @@ html .a-monolith .glass-composer {
   box-shadow: var(--glass-shadow-lg);
   --surface-blur: var(--filter-card);
   transition:
+    transform 200ms var(--ease-out),
     border-radius 220ms var(--ease-out),
     padding 180ms var(--ease-out),
     border-color 160ms,
-    box-shadow 180ms;
+    box-shadow 220ms var(--ease-out);
 }
 
 html .a-monolith .glass-composer.glass-composer-pill {
@@ -852,25 +853,41 @@ html .a-monolith .glass-composer.glass-composer-pill {
   --surface-blur: var(--filter-pill);
 }
 
+/* 仅对话输入框在聚焦时呈现柔和上浮阴影，不使用外圈高亮边框 */
 html .a-monolith .glass-composer:focus-within {
-  border-color: var(--accent);
+  outline: none;
+  border-color: var(--glass-border-strong);
+  transform: translateY(-2px);
   box-shadow:
-    0 0 0 3px var(--focus),
-    var(--glass-shadow-lg);
+    0 22px 48px -10px rgba(15, 23, 42, 0.18),
+    0 8px 20px -4px rgba(15, 23, 42, 0.1);
 }
 
-/* DeepSeek 0.5px 发丝边与发丝聚焦环优先级保底 */
+html.dark .a-monolith .glass-composer:focus-within {
+  box-shadow:
+    0 24px 52px -10px rgba(0, 0, 0, 0.62),
+    0 8px 22px -4px rgba(0, 0, 0, 0.42);
+}
+
+/* DeepSeek 0.5px 发丝边保底，聚焦沿用柔和上浮阴影 */
 html[data-theme="deepseek"] .a-monolith .glass-composer {
   border-width: 0.5px;
 }
 
 html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
   border-width: 0.5px;
-  border-color: var(--accent);
+  border-color: var(--glass-border-strong);
+  outline: none;
+  transform: translateY(-2px);
   box-shadow:
-    0 0 0 0.5px var(--accent),
-    0 0 0 3.5px var(--focus),
-    var(--card-shadow);
+    0 22px 48px -10px rgba(15, 23, 42, 0.18),
+    0 8px 20px -4px rgba(15, 23, 42, 0.1);
+}
+
+html.dark[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
+  box-shadow:
+    0 24px 52px -10px rgba(0, 0, 0, 0.62),
+    0 8px 22px -4px rgba(0, 0, 0, 0.42);
 }
 
 @media (max-width: 480px) {
@@ -2633,6 +2650,10 @@ html.dark
   .a-monolith .glass-composer .glass-composer-send,
   .a-monolith .chat-intro-try.lg-card {
     transition: none;
+  }
+
+  .a-monolith .glass-composer:focus-within {
+    transform: none;
   }
 
   .lg-sweep-overlay {
