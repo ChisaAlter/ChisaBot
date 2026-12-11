@@ -90,7 +90,7 @@ import {
 import { useKeptVisible } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
 import { newId } from "@/lib/new-id";
-import { relativeTime, useRelativeNow } from "@/lib/relative-time";
+import { formatMessageTime, useRelativeNow } from "@/lib/relative-time";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import {
@@ -434,6 +434,7 @@ function GroupFailedReply({ reason }: { reason: string }) {
 
 function GroupMessageFooter({
   align,
+  createdAt,
   text,
   label = "复制",
   ariaLabel,
@@ -442,6 +443,7 @@ function GroupMessageFooter({
   pinned = false,
 }: {
   align: "end" | "start";
+  createdAt?: string;
   text?: string;
   label?: string;
   ariaLabel?: string;
@@ -470,7 +472,11 @@ function GroupMessageFooter({
       }
       align={align}
       pinned={copyActive || pinned}
-      timestamp={timestamp ? <MessageTimestamp label={timestamp} /> : null}
+      timestamp={
+        timestamp ? (
+          <MessageTimestamp createdAt={createdAt} label={timestamp} />
+        ) : null
+      }
     />
   );
 }
@@ -500,7 +506,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
   retryPrompt?: string | null;
   retryDisabled?: boolean;
 }) {
-  const timestamp = relativeTime(message.createdAt, now);
+  const timestamp = formatMessageTime(message.createdAt, now);
 
   if (message.agentId === null) {
     return (
@@ -526,6 +532,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
           <GroupMessageFooter
             align="end"
             ariaLabel="复制消息"
+            createdAt={message.createdAt}
             text={message.text}
             timestamp={timestamp}
           />
@@ -632,6 +639,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
           <GroupMessageFooter
             align="start"
             ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
+            createdAt={message.createdAt}
             extra={
               showRetry || onMentionBot ? (
                 <>

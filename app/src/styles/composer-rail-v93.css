@@ -90,8 +90,9 @@ html:is(
   z-index: 4;
 }
 
+/* 仅在 .is-sweeping 期间生成扫光伪元素，避免静息态 translateX(-140%) 继承 no-drag 污染顶栏灵动岛左侧拖动区。 */
 .lg-sweep-overlay::before {
-  content: "";
+  content: none;
   position: absolute;
   top: -20%;
   bottom: -20%;
@@ -106,6 +107,7 @@ html:is(
 }
 
 .is-sweeping > .lg-sweep-overlay::before {
+  content: "";
   animation: glassSweep 650ms var(--ease-out);
 }
 

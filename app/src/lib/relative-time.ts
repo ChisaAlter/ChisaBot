@@ -4,13 +4,7 @@ import {
   type VisibilityClock,
 } from "@/lib/visibility-clock";
 
-const RELATIVE_UNITS = [
-  { limit: 60_000, divisor: 1_000, unit: "second" },
-  { limit: 3_600_000, divisor: 60_000, unit: "minute" },
-  { limit: 86_400_000, divisor: 3_600_000, unit: "hour" },
-  { limit: 604_800_000, divisor: 86_400_000, unit: "day" },
-  { limit: Number.POSITIVE_INFINITY, divisor: 604_800_000, unit: "week" },
-] as const;
+const DAY_MS = 86_400_000;
 
 const relativeFormat = new Intl.RelativeTimeFormat("zh-CN", {
   numeric: "auto",
@@ -26,6 +20,24 @@ const absoluteFormat = new Intl.DateTimeFormat(undefined, {
   hour12: false,
 });
 
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+function formatClockTime(date: Date): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function calendarDayDiff(from: Date, to: Date): number {
+  const fromStart = Date.UTC(
+    from.getFullYear(),
+    from.getMonth(),
+    from.getDate(),
+  );
+  const toStart = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
+  return Math.round((toStart - fromStart) / DAY_MS);
+}
+
 /** 完整本地绝对时间（hover title / aria-label）；非法时间返回空串。 */
 export function formatAbsoluteTime(iso: string): string {
   const time = Date.parse(iso);
@@ -33,30 +45,90 @@ export function formatAbsoluteTime(iso: string): string {
   return absoluteFormat.format(new Date(time));
 }
 
+/**
+ * 聊天消息时间展示（按本地自然日分段，始终带具体时刻，避免「现在 / 前天」缺少可读时间）：
+ * - 1 分钟内（含轻微时钟偏差）：`刚刚`
+ * - 今天：`HH:mm`（如 `11:04`）
+ * - 昨天：`昨天 HH:mm`
+ * - 前天：`前天 HH:mm`
+ * - 同年更早：`M月D日 HH:mm`
+ * - 跨年：`YYYY年M月D日 HH:mm`
+ */
+export function formatMessageTime(
+  iso: string,
+  now: number = Date.now(),
+): string {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return iso;
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  const rawElapsed = safeNow - time;
+  const date = new Date(time);
+  const nowDate = new Date(safeNow);
+  const dayDiff = calendarDayDiff(date, nowDate);
+  const clock = formatClockTime(date);
+
+  if (dayDiff === 0 && rawElapsed >= -60_000 && rawElapsed < 60_000) {
+    return "刚刚";
+  }
+  if (dayDiff === 0) return clock;
+  if (dayDiff === 1) return `昨天 ${clock}`;
+  if (dayDiff === 2) return `前天 ${clock}`;
+  if (date.getFullYear() === nowDate.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+  }
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+}
+
 export type RelativeTimeOptions = {
-  /** 是否允许输出未来相对时间（如「5秒钟后」）；默认 false，消息等过去时间下限夹取到「现在」。 */
+  /** 是否允许输出未来相对时间（如「5秒钟后」）；默认 false，消息等过去时间下限夹取到「刚刚」。 */
   allowFuture?: boolean;
 };
 
-/** Locale-aware relative timestamp, e.g. "2 minutes ago". Pass `now` so UI can tick. */
+/** 面向会话列表与活动流的紧凑中文相对时间（按自然日分段，避免「现在」与跨天错算）。Pass `now` so UI can tick. */
 export function relativeTime(
   iso: string,
   now: number = Date.now(),
   options?: RelativeTimeOptions,
 ): string {
-  const time = new Date(iso).getTime();
+  const time = Date.parse(iso);
   // An invalid date used to flow into `Math.abs(NaN)` comparisons and `format(-NaN)`, which
   // answers "NaN weeks ago" or throws depending on ICU. Return the input unchanged instead.
   if (!Number.isFinite(time)) return iso;
   const safeNow = Number.isFinite(now) ? now : Date.now();
   const rawElapsed = safeNow - time;
-  const elapsed = options?.allowFuture ? rawElapsed : Math.max(0, rawElapsed);
-  const scale =
-    RELATIVE_UNITS.find(({ limit }) => Math.abs(elapsed) < limit) ??
-    RELATIVE_UNITS[RELATIVE_UNITS.length - 1];
-  const rounded = Math.round(elapsed / scale.divisor);
-  const offset = rounded === 0 ? 0 : -rounded;
-  return relativeFormat.format(offset, scale.unit);
+  if (options?.allowFuture && rawElapsed < 0) {
+    const ahead = -rawElapsed;
+    if (ahead < 60_000) {
+      const secs = Math.round(ahead / 1_000);
+      return secs <= 0 ? "刚刚" : relativeFormat.format(secs, "second");
+    }
+    if (ahead < 3_600_000) {
+      return relativeFormat.format(Math.round(ahead / 60_000), "minute");
+    }
+    if (ahead < DAY_MS) {
+      return relativeFormat.format(Math.round(ahead / 3_600_000), "hour");
+    }
+    if (ahead < 7 * DAY_MS) {
+      return relativeFormat.format(Math.round(ahead / DAY_MS), "day");
+    }
+    return relativeFormat.format(Math.round(ahead / (7 * DAY_MS)), "week");
+  }
+
+  const elapsed = Math.max(0, rawElapsed);
+  if (elapsed < 60_000) return "刚刚";
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`;
+
+  const date = new Date(time);
+  const nowDate = new Date(safeNow);
+  const dayDiff = calendarDayDiff(date, nowDate);
+  if (dayDiff === 0) return `${Math.floor(elapsed / 3_600_000)} 小时前`;
+  if (dayDiff === 1) return "昨天";
+  if (dayDiff === 2) return "前天";
+  if (dayDiff > 2 && dayDiff < 7) return `${dayDiff} 天前`;
+  if (date.getFullYear() === nowDate.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
 }
 
 /*

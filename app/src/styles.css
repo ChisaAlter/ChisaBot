@@ -11060,8 +11060,10 @@ html:is([data-optics="none"], [data-theme="claude"], [data-material="solid"]) .l
   pointer-events: none;
   z-index: 4;
 }
+/* 仅在 .is-sweeping 期间生成扫光伪元素：静息时若挂在 -140% 左侧，Electron/Chromium 的
+   -webkit-app-region 几何收集不裁剪 overflow:hidden，会在顶栏灵动岛左侧挖出一块不可拖动死区。 */
 .lg-sweep-overlay::before {
-  content: "";
+  content: none;
   position: absolute;
   top: -20%;
   bottom: -20%;
@@ -11070,6 +11072,7 @@ html:is([data-optics="none"], [data-theme="claude"], [data-material="solid"]) .l
   transform: translateX(-140%) skewX(-22deg);
 }
 .is-sweeping > .lg-sweep-overlay::before {
+  content: "";
   animation: glassSweep 650ms var(--ease-out);
 }
 

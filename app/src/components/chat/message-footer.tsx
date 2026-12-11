@@ -12,7 +12,7 @@ import { useExternalConnection, useTimeout } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   formatAbsoluteTime,
-  relativeTime,
+  formatMessageTime,
   useRelativeNow,
 } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
@@ -37,7 +37,7 @@ function MessageTimestampText({
   const now = useRelativeNow();
   return (
     <time className="chat-msg-time" dateTime={createdAt} title={absolute}>
-      {relativeTime(createdAt, now)}
+      {formatMessageTime(createdAt, now)}
     </time>
   );
 }
@@ -45,7 +45,7 @@ function MessageTimestampText({
 /**
  * 统一消息时间戳叶子组件：
  * - 传 `createdAt` 时内部订阅全局 60s 时钟 `useRelativeNow()`，时钟推进仅刷新本叶子；
- * - 传 `label` 时直接渲染外部计算好的文案（如群聊预计算相对时间）；
+ * - 传 `label` 时直接渲染外部计算好的文案（如群聊预计算消息时间；同时传 `createdAt` 则保留 `<time>` 语义与悬停完整时间）；
  * - 无合法时间时返回 `null`。
  */
 export const MessageTimestamp = memo(function MessageTimestamp({
@@ -56,7 +56,18 @@ export const MessageTimestamp = memo(function MessageTimestamp({
   label?: string | undefined;
 }) {
   if (label !== undefined) {
-    return label ? <span className="chat-msg-time">{label}</span> : null;
+    if (!label) return null;
+    if (createdAt) {
+      const absolute = formatAbsoluteTime(createdAt);
+      if (absolute) {
+        return (
+          <time className="chat-msg-time" dateTime={createdAt} title={absolute}>
+            {label}
+          </time>
+        );
+      }
+    }
+    return <span className="chat-msg-time">{label}</span>;
   }
   if (!createdAt) return null;
   const absolute = formatAbsoluteTime(createdAt);
