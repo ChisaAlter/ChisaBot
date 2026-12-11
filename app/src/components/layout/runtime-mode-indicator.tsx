@@ -1,44 +1,14 @@
-import {
-  IconAlertTriangle,
-  IconChevronRight,
-  IconCloud,
-  IconDeviceDesktop,
-  IconShieldLock,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconChevronRight } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
 import { memo } from "react";
 import { useCloseMobileDrawer } from "@/components/ui/sidebar";
-import {
-  type RuntimeModeKind,
-  useRuntimeMode,
-} from "@/lib/deployment/runtime-mode";
+import { useRuntimeMode } from "@/lib/deployment/runtime-mode";
 import { cn } from "@/lib/utils";
 
-function ModeIcon({
-  kind,
-  className,
-}: {
-  kind: RuntimeModeKind;
-  className?: string;
-}) {
-  if (kind === "local") {
-    return <IconDeviceDesktop aria-hidden="true" className={className} />;
-  }
-  if (kind === "mismatch") {
-    return <IconAlertTriangle aria-hidden="true" className={className} />;
-  }
-  if (kind === "cloud-ssh") {
-    return <IconShieldLock aria-hidden="true" className={className} />;
-  }
-  return <IconCloud aria-hidden="true" className={className} />;
-}
-
 /**
- * 顶栏常驻运行模式药丸（宽屏与竖屏小窗均可见）：
- * - 本地模式：青绿色「本地」+ 设备图标；
- * - 云端模式：中性/蓝色「云端」+ 云朵/隧道图标；
- * - 状态冲突：琥珀警告态「模式异常」；
- * - 本身作为 button 严格 no-drag，不扩大顶栏拖拽死区，点击直达「设置 → 运行模式与云端」。
+ * 顶栏运行模式告警胶囊（方案 A · 仅异常显示）：
+ * - 正常本地 / 云端运行态不占顶栏常驻空间（零噪点），低频环境切换已收口至底栏账号菜单与「设置 → 运行环境」；
+ * - 仅在桌面壳与服务端模式冲突（`mismatch`）时主动浮现克制暖色告警胶囊，严格 no-drag，点击直达核查。
  */
 export const TopBarRuntimeModeBadge = memo(function TopBarRuntimeModeBadge({
   compact = false,
@@ -51,21 +21,13 @@ export const TopBarRuntimeModeBadge = memo(function TopBarRuntimeModeBadge({
   const navigate = useNavigate();
   const closeDrawer = useCloseMobileDrawer();
 
-  if (!mode.visible) return null;
-
-  const toneClass =
-    mode.kind === "local"
-      ? "is-local"
-      : mode.kind === "mismatch"
-        ? "is-mismatch"
-        : "is-cloud";
+  if (!mode.visible || !mode.isMismatch) return null;
 
   return (
     <button
-      aria-label={`${mode.fullLabel}，点击前往运行模式与云端设置`}
+      aria-label={`${mode.fullLabel}，点击前往运行环境设置核查`}
       className={cn(
-        "runtime-mode-pill",
-        toneClass,
+        "runtime-mode-pill is-mismatch",
         compact && "is-compact",
         className,
       )}
@@ -75,18 +37,23 @@ export const TopBarRuntimeModeBadge = memo(function TopBarRuntimeModeBadge({
         closeDrawer();
         void navigate({ to: "/settings/connection" });
       }}
-      title={`${mode.tooltip}（点击管理或切换运行模式）`}
+      title={`${mode.tooltip}（点击核查或切换运行环境）`}
       type="button"
     >
-      <ModeIcon className="runtime-mode-pill-ico" kind={mode.kind} />
+      <IconAlertTriangle
+        aria-hidden="true"
+        className="runtime-mode-pill-ico"
+        stroke={2}
+      />
       <span className="runtime-mode-pill-label">{mode.shortLabel}</span>
     </button>
   );
 });
 
 /**
- * 侧边栏底部（账号停靠区上方）简洁运行环境状态条：
- * 在宽屏展开与竖屏抽屉展开态均可一眼确认当前是「本地模式」还是具体云端地址，并一键直达切换。
+ * 侧边栏底部（账号停靠区上方）异常提醒条（方案 A · 仅异常显示）：
+ * - 正常态不再常驻抢占侧栏底部黄金位，静默微标与环境快切已融入下方账号入口及弹出菜单；
+ * - 仅在 `mismatch` 冲突异常时浮现克制暖色单行提醒，一键直达核查。
  */
 export const SidebarRuntimeModeBar = memo(function SidebarRuntimeModeBar({
   className,
@@ -97,39 +64,39 @@ export const SidebarRuntimeModeBar = memo(function SidebarRuntimeModeBar({
   const navigate = useNavigate();
   const closeDrawer = useCloseMobileDrawer();
 
-  if (!mode.visible) return null;
-
-  const toneClass =
-    mode.kind === "local"
-      ? "is-local"
-      : mode.kind === "mismatch"
-        ? "is-mismatch"
-        : "is-cloud";
+  if (!mode.visible || !mode.isMismatch) return null;
 
   return (
     <div className={cn("side-env-wrap", className)}>
       <button
-        aria-label={`${mode.sidebarLabel}，点击切换运行模式`}
-        className={cn("side-env-bar", toneClass)}
+        aria-label={`${mode.sidebarLabel}，点击前往运行环境设置核查`}
+        className="side-env-bar is-mismatch"
         data-runtime-mode={mode.kind}
         data-testid="sidebar-runtime-mode"
         onClick={() => {
           closeDrawer();
           void navigate({ to: "/settings/connection" });
         }}
-        title={`${mode.tooltip}（点击管理或切换运行模式）`}
+        title={`${mode.tooltip}（点击核查或切换运行环境）`}
         type="button"
       >
-        <span className="side-env-lead">
-          <ModeIcon className="side-env-ico" kind={mode.kind} />
-          <span aria-hidden="true" className="side-env-dot" />
+        <span aria-hidden="true" className="side-env-lead">
+          <IconAlertTriangle
+            aria-hidden="true"
+            className="side-env-ico"
+            stroke={1.95}
+          />
         </span>
         <span className="side-env-text" data-private="">
           {mode.sidebarLabel}
         </span>
         <span className="side-env-action">
-          <span>{mode.isMismatch ? "核查" : "切换"}</span>
-          <IconChevronRight aria-hidden="true" className="size-3" />
+          <span className="side-env-action-label">{"核查"}</span>
+          <IconChevronRight
+            aria-hidden="true"
+            className="side-env-chevron"
+            stroke={1.8}
+          />
         </span>
       </button>
     </div>

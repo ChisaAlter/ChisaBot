@@ -12,7 +12,135 @@
 ; 任务栏固定的快捷方式由客户端启动时更新（src/shell-refresh.js），安装程序不碰它。
 
 !ifndef BUILD_UNINSTALLER
+!include "getProcessInfo.nsh"
+Var pid
 Var chisabotIcon
+!endif
+
+; 使用 Windows 扩展长路径前缀（\\?\）调用 cmd rd /s /q，绕过默认关闭 LongPathsEnabled 时的
+; MAX_PATH（260 字符）限制，并以 RMDir /r 兜底。调用前必须已校验目标为合法非根目录。
+!macro chisabotRemoveLongDir DIR_PATH
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $0 "${DIR_PATH}"
+  ${Do}
+    StrCpy $1 $0 1 -1
+    ${If} $1 != "\"
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $0 $0 -1
+  ${Loop}
+  StrLen $1 $0
+  ${If} $1 > 3
+    StrCpy $1 $0 1 1
+    ${If} $1 == ":"
+      StrCpy $2 "\\?\$0"
+    ${Else}
+      StrCpy $2 "$0"
+    ${EndIf}
+    nsExec::Exec '"$SYSDIR\cmd.exe" /d /c "rd /s /q "$2""'
+    Pop $1
+    RMDir /r "$0"
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+!ifndef BUILD_UNINSTALLER
+; 升级自 v0.1.219 / v0.1.220 等历史版本时，旧版卸载程序仍会运行 electron-builder 默认的
+; un.atomicRMDir（把 resources\local-server 下数万个文件逐一 Rename 到 %TEMP%\nsXXXX.tmp\old-install），
+; 一旦其中存在超长路径就会触发 MAX_PATH 失败并报「Failed to uninstall old application files...: 2」。
+; 在主进程关闭确认后、调用旧版卸载程序前，先验证核心 exe 未被占用，再用 \\?\ 极速清理旧 local-server 目录。
+!macro chisabotPreCleanLocalServerAt TARGET_DIR
+  Push $R8
+  StrCpy $R8 "${TARGET_DIR}"
+  ${Do}
+    StrCpy $0 $R8 1 -1
+    ${If} $0 != "\"
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $R8 $R8 -1
+  ${Loop}
+  ${if} $R8 != ""
+  ${andIf} ${FileExists} "$R8\${APP_EXECUTABLE_FILENAME}"
+  ${andIf} ${FileExists} "$R8\resources\local-server\server.mjs"
+    Delete "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating"
+    ClearErrors
+    Rename "$R8\${APP_EXECUTABLE_FILENAME}" "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating"
+    ${ifNot} ${Errors}
+      Rename "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating" "$R8\${APP_EXECUTABLE_FILENAME}"
+      !insertmacro chisabotRemoveLongDir "$R8\resources\local-server"
+    ${endIf}
+  ${endIf}
+  Pop $R8
+!macroend
+
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  !insertmacro _CHECK_APP_RUNNING
+  Push $0
+  Push $R8
+  ReadRegStr $R8 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${if} $R8 != ""
+    !insertmacro chisabotPreCleanLocalServerAt "$R8"
+  ${endIf}
+  ${if} $installMode == "all"
+    ReadRegStr $R8 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${if} $R8 != ""
+      !insertmacro chisabotPreCleanLocalServerAt "$R8"
+    ${endIf}
+  ${endIf}
+  !insertmacro chisabotPreCleanLocalServerAt "$INSTDIR"
+  Pop $R8
+  Pop $0
+!macroend
+!endif
+
+!ifdef BUILD_UNINSTALLER
+; 新版卸载程序（含静默更新 --updated 与常规卸载）接管目录清理：
+;  - --updated 时仅对核心二进制/asar 做 O(1) 原地重命名探活，避免跨目录搬运数万小文件导致 MAX_PATH 失败与分钟级卡顿；
+;  - 确认无进程占用后切出 $INSTDIR 并使用 \\?\ 长路径整目录删除。
+!macro customRemoveFiles
+  Push $R8
+  StrCpy $R8 "$INSTDIR"
+  ${if} $R8 != ""
+    ${if} ${isUpdated}
+      ${if} ${FileExists} "$R8\${APP_EXECUTABLE_FILENAME}"
+        Delete "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating"
+        ClearErrors
+        Rename "$R8\${APP_EXECUTABLE_FILENAME}" "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating"
+        ${if} ${Errors}
+          DetailPrint "File is busy, aborting: $R8\${APP_EXECUTABLE_FILENAME}"
+          Pop $R8
+          Abort `Can't rename "$R8\${APP_EXECUTABLE_FILENAME}".`
+        ${endIf}
+        ${if} ${FileExists} "$R8\resources\app.asar"
+          Delete "$R8\resources\app.asar.chisabot-updating"
+          ClearErrors
+          Rename "$R8\resources\app.asar" "$R8\resources\app.asar.chisabot-updating"
+          ${if} ${Errors}
+            Rename "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating" "$R8\${APP_EXECUTABLE_FILENAME}"
+            DetailPrint "File is busy, aborting: $R8\resources\app.asar"
+            Pop $R8
+            Abort `Can't rename "$R8\resources\app.asar".`
+          ${endIf}
+          Rename "$R8\resources\app.asar.chisabot-updating" "$R8\resources\app.asar"
+        ${endIf}
+        Rename "$R8\${APP_EXECUTABLE_FILENAME}.chisabot-updating" "$R8\${APP_EXECUTABLE_FILENAME}"
+      ${endIf}
+    ${endIf}
+    SetOutPath $TEMP
+    ${if} ${FileExists} "$R8\${APP_EXECUTABLE_FILENAME}"
+    ${orIf} ${FileExists} "$R8\${UNINSTALL_FILENAME}"
+      !insertmacro chisabotRemoveLongDir "$R8"
+    ${else}
+      RMDir /r "$R8"
+    ${endIf}
+  ${endIf}
+  Pop $R8
+!macroend
 !endif
 
 ; 改名迁移（ChisaBot PC → ChisaBot，0.1.129）：productName 换了以后默认安装目录变成 Programs\ChisaBot，

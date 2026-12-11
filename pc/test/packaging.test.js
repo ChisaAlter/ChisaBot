@@ -166,6 +166,94 @@ describe("stage-local-server verifyLocalServerDir layouts & regression guard", (
       /css-tree/,
     );
   });
+
+  test("prunes dsh-experimental-inspector/lib/devtools during staging and enforces Windows MAX_PATH budget", () => {
+    const repo = makeTempDir("chisabot-dsh-prune-repo-");
+    const stageRoot = path.join(makeTempDir("chisabot-dsh-prune-out-"), "local-server");
+    populateLocalServerFixture(stageRoot, { layout: "staged-flat" });
+
+    // Construct a minimal runtime/dsh source tree containing the 210-char DevTools description file.
+    const dshRoot = path.join(repo, "runtime", "dsh");
+    writeFile(path.join(dshRoot, "src", "start.mjs"), "console.log('dsh');\n");
+    writeFile(
+      path.join(dshRoot, "package.json"),
+      JSON.stringify({
+        name: "@chisabot/dsh-runtime",
+        version: "0.1.0",
+        dependencies: { "@deepseek-ai/dsh": "0.2.2-rc.1" },
+      }),
+    );
+    writeFile(
+      path.join(dshRoot, "node_modules", "@deepseek-ai", "dsh", "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.1" }),
+    );
+    const inspectorRoot = path.join(
+      dshRoot,
+      "node_modules",
+      "@deepseek-ai",
+      "dsh-experimental-inspector",
+    );
+    writeFile(
+      path.join(inspectorRoot, "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh-experimental-inspector", version: "0.2.2-rc.1" }),
+    );
+    writeFile(path.join(inspectorRoot, "lib", "index.js"), "export default {};\n");
+    writeFile(
+      path.join(
+        inspectorRoot,
+        "lib",
+        "devtools",
+        "models",
+        "issues_manager",
+        "descriptions",
+        "selectElementAccessibilityInteractiveContentAttributesSelectDescendant.md",
+      ),
+      "# long devtools description\n",
+    );
+
+    const verified = stageLocalServer.stageDshRuntimeOnly({
+      repoRoot: repo,
+      targetDir: stageRoot,
+      targetPlatform: "win32",
+      targetArch: "x64",
+    });
+    assert.equal(verified.hasDshRuntime, true);
+    assert.equal(
+      verified.maxPackagedRelativePathLength <= stageLocalServer.MAX_PACKAGED_RELATIVE_PATH_LEN,
+      true,
+    );
+
+    const stagedInspector = path.join(
+      stageRoot,
+      "dsh-deps",
+      "@deepseek-ai",
+      "dsh-experimental-inspector",
+    );
+    assert.equal(fs.existsSync(path.join(stagedInspector, "package.json")), true);
+    assert.equal(fs.existsSync(path.join(stagedInspector, "lib", "index.js")), true);
+    assert.equal(fs.existsSync(path.join(stagedInspector, "lib", "devtools")), false);
+
+    // Re-injecting a >185-char packaged relative path must be rejected by verifyLocalServerDir.
+    writeFile(
+      path.join(
+        stagedInspector,
+        "lib",
+        "devtools",
+        "models",
+        "issues_manager",
+        "descriptions",
+        "selectElementAccessibilityInteractiveContentAttributesSelectDescendant.md",
+      ),
+      "# regression\n",
+    );
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(stageRoot, {
+          requireDshRuntime: true,
+        }),
+      /MAX_PATH/,
+    );
+  });
 });
 
 describe("prepare-release-build --configure --dry-run", () => {

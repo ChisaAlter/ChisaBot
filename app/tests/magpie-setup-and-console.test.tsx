@@ -613,7 +613,7 @@ describe("MagpiePage header copy, plain-language copy, collapsible commands, and
 });
 
 describe("settings sidebar navigation includes Magpie for admins", () => {
-  test("displays Magpie 模型网关 under models group for admins only", () => {
+  test("displays Magpie 网关 under models group for admins only", () => {
     const adminViewer: SettingsViewer = {
       admin: true,
       extras: [],
@@ -632,7 +632,7 @@ describe("settings sidebar navigation includes Magpie for admins", () => {
       adminModels?.pages.some(
         (page) =>
           page.id === "magpie" &&
-          page.title === "Magpie 模型网关" &&
+          page.title === "Magpie 网关" &&
           page.to === "/admin/magpie",
       ),
     ).toBe(true);

@@ -1,14 +1,14 @@
 import { IconMessageCircle } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import type { LinkOptions } from "@tanstack/react-router";
-import { useMemo } from "react";
 import type * as React from "react";
+import { useMemo } from "react";
 import { type RailGroup, SectionRail } from "@/components/layout/section-rail";
 import { SettingsFind, SettingsSearchBox, SettingsSearchResults, useSettingsSearch } from "@/components/settings/settings-search";
 import type { Sidebar } from "@/components/ui/sidebar";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
-import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { botsTarget } from "@/lib/bots-location";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { navGroups, type SettingsViewer } from "@/lib/settings/registry";
 
 /**
@@ -39,7 +39,6 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
           : {}),
         items: pages.map((page) => ({
           title: page.title,
-          sub: page.sub,
           icon: page.icon,
           ...(page.exact ? { exact: true } : {}),
           linkOptions: { to: page.to } as LinkOptions,
