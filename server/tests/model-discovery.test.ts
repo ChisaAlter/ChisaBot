@@ -446,4 +446,235 @@ describe("model settings draft discovery", () => {
     expect(payload.ok).toBe(true);
     expect(payload.models.map((m) => m.id)).toEqual(["deepseek-chat"]);
   });
+
+  test("rejects cloud metadata and link-local URLs in discover, test, and save before invoking fetch while allowing loopback", async () => {
+    const fetchedUrls: string[] = [];
+    const service = createService({
+      fetch: mockFetch(async (url) => {
+        fetchedUrls.push(String(url));
+        if (String(url).endsWith("/chat/completions")) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: "OK" } }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ data: [{ id: "qwen2.5:14b" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    });
+
+    for (const blockedUrl of [
+      "http://metadata.google.internal",
+      "http://169.254.169.254/latest",
+      "http://169.254.169.254/v1",
+      "http://100.100.100.200",
+      "http://[fd00:ec2::254]",
+    ]) {
+      await expect(
+        service.discover({
+          provider: "openai",
+          baseUrl: blockedUrl,
+          useApiKey: false,
+        }),
+      ).rejects.toBeInstanceOf(ModelSettingsValidationError);
+
+      await expect(
+        service.test({
+          provider: "openai",
+          baseUrl: blockedUrl,
+          model: "probe-model",
+          useApiKey: false,
+        }),
+      ).rejects.toBeInstanceOf(ModelSettingsValidationError);
+
+      await expect(
+        service.save({
+          provider: "openai",
+          baseUrl: blockedUrl,
+          model: "probe-model",
+          useApiKey: false,
+        }),
+      ).rejects.toBeInstanceOf(ModelSettingsValidationError);
+    }
+    expect(fetchedUrls).toEqual([]);
+
+    const routes = createPlatformAdminRoutes({
+      requireUser: async (context, next) => {
+        context.set("actor", {
+          id: "u1",
+          email: "admin@example.com",
+          name: "Admin",
+          role: "admin",
+        });
+        await next();
+      },
+      jsonWriteBodyLimit: async (_context, next) => {
+        await next();
+      },
+      modelSettings: service,
+    });
+
+    const postJson = (path: string, body: unknown, method = "POST") =>
+      routes.request(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    const discoverRes = await postJson("/api/admin/model-settings/discover", {
+      provider: "openai",
+      baseUrl: "http://metadata.google.internal",
+      useApiKey: false,
+    });
+    const testRes = await postJson("/api/admin/model-settings/test", {
+      provider: "openai",
+      baseUrl: "http://169.254.169.254/latest",
+      model: "probe-model",
+      useApiKey: false,
+    });
+    const saveRes = await postJson(
+      "/api/admin/model-settings",
+      {
+        provider: "openai",
+        baseUrl: "http://169.254.169.254/v1",
+        model: "probe-model",
+        useApiKey: false,
+      },
+      "PUT",
+    );
+
+    expect(discoverRes.status).toBe(400);
+    expect(testRes.status).toBe(400);
+    expect(saveRes.status).toBe(400);
+    expect(fetchedUrls).toEqual([]);
+
+    // Self-hosted loopback endpoint remains allowed across save, discover, and test.
+    const saved = await service.save({
+      provider: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:14b",
+      useApiKey: false,
+    });
+    expect(saved.baseUrl).toBe("http://127.0.0.1:11434/v1");
+
+    const discovered = await service.discover({
+      provider: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      useApiKey: false,
+    });
+    expect(discovered.ok).toBe(true);
+    expect(discovered.models.map((m) => m.id)).toEqual(["qwen2.5:14b"]);
+
+    const tested = await service.test({
+      provider: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:14b",
+      useApiKey: false,
+    });
+    expect(tested.ok).toBe(true);
+    expect(fetchedUrls).toEqual([
+      "http://127.0.0.1:11434/v1/models",
+      "http://127.0.0.1:11434/v1/chat/completions",
+    ]);
+  });
+
+  test("blocks DNS rebinding to metadata IPs via createModelProviderFetch and maps BlockedUrlError to HTTP 400", async () => {
+    for (const metadataIp of [
+      "169.254.169.254",
+      "100.100.100.200",
+      "fd00:ec2::254",
+    ]) {
+      const family = metadataIp.includes(":") ? 6 : 4;
+      const service = createModelSettingsService({
+        store: createMemoryStore(),
+        encryptionKey: ENCRYPTION_KEY,
+        fallback: {
+          provider: "openai",
+          model: "gpt-4o",
+          baseUrl: "https://api.openai.com/v1",
+          useApiKey: true,
+        },
+        fallbackApiKey: async () => null,
+        resolve: async () => [{ address: metadataIp, family }],
+      });
+
+      const routes = createPlatformAdminRoutes({
+        requireUser: async (context, next) => {
+          context.set("actor", {
+            id: "u1",
+            email: "admin@example.com",
+            name: "Admin",
+            role: "admin",
+          });
+          await next();
+        },
+        jsonWriteBodyLimit: async (_context, next) => {
+          await next();
+        },
+        modelSettings: service,
+      });
+
+      const discoverRes = await routes.request(
+        "/api/admin/model-settings/discover",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: "openai",
+            baseUrl: "http://rebind.example.com/v1",
+            useApiKey: false,
+          }),
+        },
+      );
+      expect(discoverRes.status).toBe(400);
+
+      const testRes = await routes.request("/api/admin/model-settings/test", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "openai",
+          baseUrl: "http://rebind.example.com/v1",
+          model: "probe-model",
+          useApiKey: false,
+        }),
+      });
+      expect(testRes.status).toBe(400);
+    }
+  });
+
+  test("refuses 3xx redirects in discover and test", async () => {
+    const requestedUrls: string[] = [];
+    const service = createService({
+      fetch: mockFetch(async (url) => {
+        requestedUrls.push(String(url));
+        return new Response("redirecting", {
+          status: 302,
+          headers: { location: "http://169.254.169.254/latest/meta-data" },
+        });
+      }),
+    });
+
+    const discoverRes = await service.discover({
+      provider: "openai",
+      baseUrl: "https://gateway.example.com/v1",
+      useApiKey: false,
+    });
+    expect(discoverRes.ok).toBe(false);
+
+    const testRes = await service.test({
+      provider: "openai",
+      baseUrl: "https://gateway.example.com/v1",
+      model: "probe-model",
+      useApiKey: false,
+    });
+    expect(testRes.ok).toBe(false);
+    expect(requestedUrls).toEqual([
+      "https://gateway.example.com/v1/models",
+      "https://gateway.example.com/v1/chat/completions",
+    ]);
+  });
 });
