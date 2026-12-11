@@ -2482,8 +2482,9 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
   white-space: nowrap;
   transform: translate(-50%, 140%);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2);
+  transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2), visibility 0s linear var(--dur-3);
 }
 @media (max-width: 480px) {
   .sg-savebar {
@@ -2495,7 +2496,13 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
     white-space: normal;
   }
 }
-.sg-savebar.is-shown { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.sg-savebar.is-shown {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform var(--dur-3) var(--ease-out), opacity var(--dur-2), visibility 0s linear 0s;
+}
 .sg-savebar-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); animation: sg-pulse 1.6s ease-in-out infinite; }
 .sg-savebar-msg { font-size: 14px; font-weight: 500; color: var(--ink-1); }
 @keyframes sg-pulse { 50% { opacity: 0.45; } }
@@ -2565,7 +2572,8 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 
 @media (prefers-reduced-motion: reduce) {
   .page { animation: sky-fade-in var(--dur-2) ease-out; }
-  .sg-savebar { transition: opacity var(--dur-2); transform: translate(-50%, 0); }
+  .sg-savebar { transition: opacity var(--dur-2), visibility 0s linear var(--dur-2); transform: translate(-50%, 0); }
+  .sg-savebar.is-shown { transition: opacity var(--dur-2), visibility 0s linear 0s; }
   .sg-savebar-pulse { animation: none; }
 }
 @media (max-width: 640px) {
