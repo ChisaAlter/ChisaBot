@@ -22,7 +22,10 @@ import type {
   ScenarioRoute,
   ScenarioRouteEventInput,
 } from "../../shared/model-scenario-routing";
-import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../shared/turn-context";
 import type { AdaptiveRouter } from "./agents/adaptive-router";
 import {
   type ActorAgentResolver,
@@ -46,12 +49,6 @@ import type {
   RuntimeToolBinding,
 } from "./agents/dsh-runtime";
 import { guaranteeFinalAnswer } from "./agents/final-answer-guard";
-import {
-  type HistorySummaryStore,
-  type MeasuredUsage,
-  type Summarize,
-  summaryPrompt,
-} from "./agents/history-budget";
 import { sanitizeSeededHistory } from "./agents/history-sanitize";
 import {
   type FallbackCatalog,
@@ -510,53 +507,6 @@ export async function resolveModelFileSupport(
   } catch {
     return undefined;
   }
-}
-
-/**
- * 长对话压缩前文用的摘要缓存和「摘要模型」（设置 → 模型；index.ts 接上）。
- * 摘要模型没配置（null）就用这一轮的主模型，不在代码里写死。
- */
-let historySummaryModel: () => Promise<string | null> = async () => null;
-export function setHistorySummaries(options: {
-  store?: HistorySummaryStore;
-  model?: () => Promise<string | null>;
-}): void {
-  if (options.model) historySummaryModel = options.model;
-}
-export function setPreviousRunUsageResolver(
-  _resolver: (threadId: string) => Promise<MeasuredUsage | null>,
-): void {}
-
-/** 用同一个连接上的摘要模型（没配置就是主模型）写较早对话的摘要。 */
-export function connectionSummarizer(
-  model: RuntimeModel,
-  apiKey: string | null,
-): Summarize {
-  return async ({ previousSummary, messages, signal }) => {
-    const id =
-      (await historySummaryModel().catch(() => null)) || model.defaultModel;
-    const result = await connectionLanguageModel(
-      { ...model, defaultModel: id },
-      apiKey,
-    ).doGenerate({
-      prompt: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: summaryPrompt(previousSummary, messages) },
-          ],
-        },
-      ],
-      // 会先「思考」的模型要留够余量，不然思考用完了正文是空的。
-      maxOutputTokens: 1500,
-      abortSignal: signal,
-    });
-    const summary = result.content
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("")
-      .trim();
-    return { summary, model: id };
-  };
 }
 
 export function outputLimitLanguageModel<T>(model: T, modelId: string): T {
@@ -2138,7 +2088,8 @@ function remoteAgentWithStandingRole(
           ]),
         ).pipe(switchMap((offered) => runWith(offered, input, next))),
       );
-      const runtimeEnvDefaults = readConversationRuntimeEnvDefaults(environment);
+      const runtimeEnvDefaults =
+        readConversationRuntimeEnvDefaults(environment);
       const owned =
         !!runtimeEnvDefaults.managedAgentToken &&
         new Headers(agent.headers).get("x-chisabot-agent-token") ===
