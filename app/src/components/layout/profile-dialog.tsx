@@ -303,7 +303,7 @@ function ProfileForm({
         type="file"
       />
       {pickError ? (
-        <p className="text-center text-destructive text-xs" role="alert">
+        <p className="break-words [overflow-wrap:anywhere] text-center text-destructive text-xs" role="alert">
           {pickError}
         </p>
       ) : null}
@@ -318,7 +318,7 @@ function ProfileForm({
         />
       </label>
       {save.isError ? (
-        <p className="text-destructive text-xs" role="alert">
+        <p className="break-words [overflow-wrap:anywhere] text-destructive text-xs" role="alert">
           {save.error instanceof Error ? save.error.message : "保存失败"}
         </p>
       ) : null}

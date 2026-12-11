@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconCheck,
   IconDots,
@@ -63,6 +62,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard, Toolbar } from "@/components/ui/skyglass";
@@ -83,6 +83,7 @@ import {
   saveChisaSkill,
 } from "@/lib/chisa-skills";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { pageHead } from "@/lib/page-title";
 import { sharingKeys } from "@/lib/sharing";
 import {
   normalizeSlugInput,
@@ -90,7 +91,6 @@ import {
   slugFromTitle,
 } from "@/lib/skill-slug";
 import { formDirty } from "@/lib/unsaved";
-import { cn } from "@/lib/utils";
 
 type SkillsSearch = {
   new?: boolean;
@@ -871,7 +871,7 @@ function SkillDialog({
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0 flex-[1_1_14rem]">
               <DialogTitle>
                 {readOnly && skill
                   ? skill.title
@@ -886,32 +886,25 @@ function SkillDialog({
               </DialogDescription>
             </div>
             {skill ? (
-              <div
-                aria-label="技能编辑与治理视图"
-                className="sg-segmented"
+              <GlassTabs<"editor" | "governance">
+                ariaLabel="技能编辑与治理视图"
+                items={[
+                  {
+                    value: "editor",
+                    label: "编辑内容",
+                    testId: "skill-tab-editor",
+                  },
+                  {
+                    value: "governance",
+                    label: "版本与多文件",
+                    testId: "skill-tab-governance",
+                  },
+                ]}
+                onValueChange={setTab}
                 role="tablist"
-              >
-                <button
-                  aria-selected={tab === "editor"}
-                  className={cn(tab === "editor" && "is-on")}
-                  data-testid="skill-tab-editor"
-                  onClick={() => setTab("editor")}
-                  role="tab"
-                  type="button"
-                >
-                  {"编辑内容"}
-                </button>
-                <button
-                  aria-selected={tab === "governance"}
-                  className={cn(tab === "governance" && "is-on")}
-                  data-testid="skill-tab-governance"
-                  onClick={() => setTab("governance")}
-                  role="tab"
-                  type="button"
-                >
-                  {"版本与多文件"}
-                </button>
-              </div>
+                size="sm"
+                value={tab}
+              />
             ) : null}
           </div>
         </DialogHeader>

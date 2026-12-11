@@ -5,16 +5,16 @@
  *   glass（默认磨砂） / clear（通透） / solid（实色，零模糊）
  *
  * 表面维度（[data-surface]）：
- *   panel    — 左/右栏、收起列、聊天输入框、顶栏搜索/分段（glass 20px / clear 16px / solid none）
+ *   panel    — 左/右栏、收起列、聊天输入框、顶栏搜索/分段（glass 16px / clear 16px / solid none）
  *   elevated — 全部 Base UI 弹窗、菜单、抽屉、Spotlight、Toast、浮层（glass 12px / clear 12px / solid none）
- *   bubble   — 普通 AI/用户气泡、对话卡片（glass 8px / clear 6px / solid none）
+ *   bubble   — 普通 AI/用户气泡、对话卡片（零模糊半透明实底，杜绝滚动区几十个并发模糊层）
  *   inset    — 侧栏行衬底、内嵌任务卡、分段槽、左栏搜索槽（零模糊，纯半透明衬底 + 1px 描边）
- *   control  — 顶栏小按钮、药丸、右栏把手 .rail-tab、设置卡 .sg-card/.page-rows（零模糊，轻填充 + 描边）
+ *   control  — 顶栏小按钮、药丸、设置卡 .sg-card/.page-rows（零模糊，轻填充 + 描边）
  *   bare     — 裸代码块气泡、透明灯箱、PC .win-ctrls（透明无底无模糊）
  *
  * 性能与门禁红线：
  * - 零 !important、零 :has() 祖先查询、零 -webkit-backdrop-filter；
- * - 全部模糊半径 <= 20px，气泡内禁止嵌套模糊，全屏遮罩 0 模糊；
+ * - 全部模糊半径 <= 16px，聊天气泡与根壳零模糊，气泡内禁止嵌套模糊，全屏遮罩 0 模糊；
  * - 表面变量（--surface-*）全为 @property { inherits: false } 且仅在表面节点自身声明，
  *   严禁挂在 <html> 上；
  * - 材质色标（--mat-glass-* / --mat-clear-*）在 tokens.css 经 @property <color> 于 <html> 一次求值，
@@ -33,7 +33,7 @@
       var(--mat-glass-panel-2) 100%
     );
     --mat-panel-bg-hold: var(--mat-glass-panel-hold);
-    --mat-panel-blur: blur(20px) saturate(165%);
+    --mat-panel-blur: blur(16px) saturate(160%);
     --mat-panel-border: transparent;
     --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.54);
     --mat-panel-shadow: var(--card-shadow);
@@ -54,7 +54,7 @@
       var(--mat-glass-bubble-1) 0%,
       var(--mat-glass-bubble-2) 100%
     );
-    --mat-bubble-blur: blur(8px) saturate(155%);
+    --mat-bubble-blur: none;
     --mat-bubble-border: transparent;
     --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.46);
     --mat-bubble-shadow: var(--shadow-1);
@@ -116,7 +116,7 @@
       var(--mat-clear-bubble-1) 0%,
       var(--mat-clear-bubble-2) 100%
     );
-    --mat-bubble-blur: blur(6px) saturate(170%);
+    --mat-bubble-blur: none;
     --mat-bubble-border: transparent;
     --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.48);
     --mat-bubble-shadow: 0 6px 20px rgba(15, 23, 42, 0.065);
@@ -306,7 +306,6 @@
     .glass-side-card,
     .acct-card,
     .acct-mini-card,
-    .glass-mini-card,
     .rail-card,
     .glass-composer
   ) {
@@ -388,7 +387,6 @@
 
   :where(
     .rail-card .glass-card,
-    .sg-segmented,
     .rail-tabs,
     .side-search,
     .glass-list-add,
@@ -411,8 +409,6 @@
     .glass-pill,
     .glass-newchat,
     .glass-icon-btn,
-    .glass-mini-new,
-    .rail-tab,
     .page-rows,
     .sg-card,
     .rp-file,
@@ -445,7 +441,7 @@
     );
     --surface-bg-solid: var(--surface-solid-panel);
     --surface-bg-hold: var(--mat-glass-panel-hold);
-    --surface-blur: blur(20px) saturate(160%);
+    --surface-blur: blur(16px) saturate(160%);
     --surface-border: var(--mat-panel-border);
     --surface-highlight: var(--mat-panel-hl);
     --surface-shadow: var(--mat-panel-shadow);
@@ -478,7 +474,7 @@
       var(--mat-glass-bubble-2) 100%
     );
     --surface-bg-solid: var(--surface-solid-bubble);
-    --surface-blur: blur(8px) saturate(155%);
+    --surface-blur: none;
     --surface-border: var(--mat-bubble-border);
     --surface-highlight: var(--mat-bubble-hl);
     --surface-shadow: var(--mat-bubble-shadow);
@@ -520,7 +516,7 @@
     );
     --surface-bg-solid: var(--surface-solid-panel);
     --surface-bg-hold: var(--mat-glass-panel-hold);
-    --surface-blur: blur(20px) saturate(160%);
+    --surface-blur: blur(16px) saturate(160%);
     --surface-border: var(--mat-panel-border);
     --surface-highlight: var(--mat-panel-hl);
     --surface-shadow: var(--mat-panel-shadow);
@@ -553,7 +549,7 @@
       var(--mat-glass-bubble-2) 100%
     );
     --surface-bg-solid: var(--surface-solid-bubble);
-    --surface-blur: blur(8px) saturate(155%);
+    --surface-blur: none;
     --surface-border: var(--mat-bubble-border);
     --surface-highlight: var(--mat-bubble-hl);
     --surface-shadow: var(--mat-bubble-shadow);
@@ -625,7 +621,7 @@
       var(--mat-clear-bubble-2) 100%
     );
     --surface-bg-solid: var(--surface-solid-bubble);
-    --surface-blur: blur(6px) saturate(170%);
+    --surface-blur: none;
     --surface-border: var(--mat-bubble-border);
     --surface-highlight: var(--mat-bubble-hl);
     --surface-shadow: var(--mat-bubble-shadow);
@@ -695,7 +691,7 @@
       var(--mat-clear-bubble-2) 100%
     );
     --surface-bg-solid: var(--surface-solid-bubble);
-    --surface-blur: blur(6px) saturate(170%);
+    --surface-blur: none;
     --surface-border: var(--mat-bubble-border);
     --surface-highlight: var(--mat-bubble-hl);
     --surface-shadow: var(--mat-bubble-shadow);
@@ -813,7 +809,6 @@ html
     .glass-side-card,
     .acct-card,
     .acct-mini-card,
-    .glass-mini-card,
     .rail-card,
     .glass-composer
   ) {
@@ -860,7 +855,7 @@ html
   color: var(--surface-ink);
 }
 
-/* bubble：聊天气泡（BubbleContent 已直标 data-surface="bubble"）、对话卡、状态胶囊 */
+/* bubble：聊天气泡（BubbleContent 已直标 data-surface="bubble"）、对话卡、状态胶囊（零模糊） */
 html
   :is(
     [data-surface="bubble"],
@@ -882,7 +877,7 @@ html
     .parallel-task-strip
   ) {
   background: var(--surface-bg);
-  backdrop-filter: var(--surface-blur);
+  backdrop-filter: none;
   border: 1px solid var(--surface-border);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
   color: var(--surface-ink);
@@ -893,7 +888,6 @@ html
   :is(
     [data-surface="inset"],
     .rail-card .glass-card,
-    .sg-segmented,
     .rail-tabs,
     .side-search,
     .glass-list-add,
@@ -915,8 +909,6 @@ html
     .glass-pill,
     .glass-newchat,
     .glass-icon-btn,
-    .glass-mini-new,
-    .rail-tab,
     .page-rows,
     .sg-card,
     .rp-file,
@@ -944,7 +936,6 @@ html[data-theme="deepseek"]
     .glass-side-card,
     .acct-card,
     .acct-mini-card,
-    .glass-mini-card,
     .rail-card,
     .glass-composer,
     .sg-card,
@@ -975,7 +966,6 @@ html[data-theme="deepseek"]
       .glass-side-card,
       .acct-card,
       .acct-mini-card,
-      .glass-mini-card,
       .rail-card,
       .glass-composer,
       .sg-card,
@@ -1141,7 +1131,7 @@ html.dark:not([data-material="solid"])
     .rail-sheet,
     [data-surface="elevated"],
     .hk-drawer,
-    .sidebar-desktop-drawer
+    .sidebar-drawer
   ) {
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.34);
 }
@@ -1151,7 +1141,7 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
     .rail-sheet,
     [data-surface="elevated"],
     .hk-drawer,
-    .sidebar-desktop-drawer
+    .sidebar-drawer
   ) {
   text-shadow: 0 1px 1px rgba(255, 255, 255, 0.44);
 }
@@ -1197,7 +1187,6 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
     .glass-side-card,
     .acct-card,
     .acct-mini-card,
-    .glass-mini-card,
     .rail-card,
     .glass-composer,
     .hk-drawer,

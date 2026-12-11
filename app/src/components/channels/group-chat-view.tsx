@@ -405,7 +405,7 @@ function GroupFailedReply({ reason }: { reason: string }) {
       <span aria-hidden="true" className="chat-error-icon">
         <IconAlertTriangle className="size-4" />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="chat-error-body min-w-0 flex-1">
         <p className="chat-error-title">{friendly.title}</p>
         {friendly.hint ? (
           <p className="chat-error-hint">{friendly.hint}</p>
@@ -629,7 +629,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
 
           {isWaiting && message.reason ? (
             <p
-              className="rounded-xl px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+              className="break-words [overflow-wrap:anywhere] rounded-xl px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
               data-surface="inset"
             >
               {message.reason}
@@ -1137,16 +1137,16 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
           data-surface="bubble"
         >
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-base font-semibold text-[var(--ink-1)]">
+          <div className="flex min-w-0 flex-[1_1_13rem] flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="min-w-0 truncate text-base font-semibold text-[var(--ink-1)]">
                 {channel.name || "多 Bot 群聊"}
               </h2>
               <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[var(--ink-3)]"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs text-[var(--ink-3)]"
                 data-surface="inset"
               >
-                <IconUsers className="size-3.5" />
+                <IconUsers className="size-3.5 shrink-0" />
                 {`${bots.length} Bot · ${peopleCount} 成员`}
               </span>
             </div>
@@ -1435,8 +1435,11 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
             role="alert"
           >
-            <span>{reconcileState.message}</span>
+            <span className="min-w-0 flex-[1_1_13rem] break-words [overflow-wrap:anywhere]">
+              {reconcileState.message}
+            </span>
             <Button
+              className="ml-auto shrink-0"
               disabled={!canSend}
               onClick={submitMessage}
               size="xs"
@@ -1447,7 +1450,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             </Button>
           </div>
         ) : sendMutation.error ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="break-words [overflow-wrap:anywhere] text-xs text-destructive" role="alert">
             {formatUserError(sendMutation.error, "消息发送失败，请稍后重试。")}
           </p>
         ) : null}

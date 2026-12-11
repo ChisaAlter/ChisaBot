@@ -119,7 +119,7 @@ export function LocalAgentCard({
       data-surface="inset"
       data-testid="local-agent-card"
     >
-      <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-2)]">
         <IconLoader2
           aria-hidden="true"
           className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
@@ -629,7 +629,7 @@ function ContinueBar({
 
   return (
     <form
-      className="flex items-center gap-2 border-t border-[var(--line)] pt-2"
+      className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-2"
       data-testid="local-agent-continue-form"
       onSubmit={(event) => {
         event.preventDefault();
@@ -638,7 +638,7 @@ function ContinueBar({
     >
       <textarea
         aria-label="继续追问指令"
-        className="min-h-8 flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none"
+        className="min-h-8 min-w-[10rem] flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none"
         data-testid="local-agent-continue-input"
         disabled={submit.state === "pending"}
         onChange={(event) => setPrompt(event.currentTarget.value)}
@@ -855,13 +855,13 @@ function LocalAgentCardBody({
               <span>{"·"}</span>
               <IconTerminal2 aria-hidden="true" className="size-3.5 shrink-0" />
               <span>{agentLabel}</span>
-              <span className="font-mono" data-testid="local-agent-profile">
+              <span className="min-w-0 break-all font-mono" data-testid="local-agent-profile">
                 {profileLine(task)}
               </span>
             </div>
 
             <div
-              className="text-xs text-[var(--ink-2)]"
+              className="break-words [overflow-wrap:anywhere] text-xs text-[var(--ink-2)]"
               data-testid="local-agent-step"
               key={task.step ?? task.status}
             >
@@ -873,7 +873,7 @@ function LocalAgentCardBody({
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   aria-expanded={outputOpen}
                   className="tl-inline-btn"
@@ -928,7 +928,7 @@ function LocalAgentCardBody({
             </div>
 
             {!active && task.summary && ok ? (
-              <div className="whitespace-pre-wrap text-xs text-[var(--ink-2)]">
+              <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs text-[var(--ink-2)]">
                 {task.summary}
               </div>
             ) : null}

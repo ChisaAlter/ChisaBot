@@ -13,18 +13,30 @@ import { cn } from "@/lib/utils";
  * reach for these when a page needs a card with a header, a grid of tiles, or a save bar.
  */
 
-/** L1 glass card, radius 20. `interactive` lifts on hover; `dashed` is the empty-state variant. */
+/** Unified card container (16px radius). `interactive` lifts on hover; `dashed` is empty-state; `table` wraps tables cleanly. */
 export function Card({
   className,
   interactive,
   dashed,
+  variant = "default",
   ...props
-}: React.ComponentProps<"div"> & { interactive?: boolean; dashed?: boolean }) {
+}: React.ComponentProps<"div"> & {
+  interactive?: boolean;
+  dashed?: boolean;
+  variant?: "default" | "table";
+}) {
   return (
     <div
-      className={cn("sg-card", interactive && "is-interactive", dashed && "is-dashed", className)}
+      className={cn(
+        "sg-card",
+        variant === "table" && "is-table",
+        interactive && "is-interactive",
+        dashed && "is-dashed",
+        className,
+      )}
       data-slot="sg-card"
       data-surface="control"
+      data-variant={variant !== "default" ? variant : undefined}
       {...props}
     />
   );
@@ -46,9 +58,11 @@ export function CardHeader({
   return (
     <div className={cn("sg-card-h", className)}>
       {icon ? <span className="sg-ico">{icon}</span> : null}
-      <div className="min-w-0 flex-1">
-        <h3>{title}</h3>
-        {description ? <p>{description}</p> : null}
+      <div className="min-w-0 flex-[1_1_12rem]">
+        <h3 className="break-words [overflow-wrap:anywhere]">{title}</h3>
+        {description ? (
+          <p className="break-words [overflow-wrap:anywhere]">{description}</p>
+        ) : null}
       </div>
       {action}
     </div>
@@ -57,55 +71,6 @@ export function CardHeader({
 
 export function CardBody({ className, ...props }: React.ComponentProps<"div">) {
   return <div className={cn("sg-card-b", className)} {...props} />;
-}
-
-/** A 64px row inside a card: 40px icon/avatar · title (14/500) + subtitle (13) · trailing actions. */
-export function ListRow({
-  icon,
-  title,
-  sub,
-  actions,
-  className,
-  ...props
-}: {
-  icon?: React.ReactNode;
-  title: React.ReactNode;
-  sub?: React.ReactNode;
-  actions?: React.ReactNode;
-} & Omit<React.ComponentProps<"div">, "title">) {
-  return (
-    <div className={cn("sg-lrow", className)} {...props}>
-      {icon ? <span className="sg-lrow-ico">{icon}</span> : null}
-      <div className="min-w-0 flex-1">
-        <div className="sg-lrow-t">{title}</div>
-        {sub ? <div className="sg-lrow-s">{sub}</div> : null}
-      </div>
-      {actions ? <div className="sg-lrow-a">{actions}</div> : null}
-    </div>
-  );
-}
-
-/** A settings row: title + description on the left, the control on the right (wraps on a phone). */
-export function SettingRow({
-  title,
-  description,
-  children,
-  className,
-}: {
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  children?: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn("sg-srow", className)}>
-      <div className="min-w-0 flex-1">
-        <div className="sg-srow-t">{title}</div>
-        {description ? <div className="sg-srow-s">{description}</div> : null}
-      </div>
-      {children ? <div className="sg-srow-c">{children}</div> : null}
-    </div>
-  );
 }
 
 /** Segmented filter on the left, search on the right; 16 below. */
@@ -197,10 +162,14 @@ export function ErrorCard({
   const resolvedDetail = detail ?? presented?.detail;
   return (
     <div className={cn("sg-errcard", className)} role="alert">
-      <IconAlertTriangle className="sg-errcard-ic size-[18px]" />
+      <IconAlertTriangle className="sg-errcard-ic size-[18px] shrink-0" />
       <div className="min-w-0 flex-1">
-        <h4>{title}</h4>
-        {resolvedDescription ? <p>{resolvedDescription}</p> : null}
+        <h4 className="break-words [overflow-wrap:anywhere]">{title}</h4>
+        {resolvedDescription ? (
+          <p className="break-words [overflow-wrap:anywhere]">
+            {resolvedDescription}
+          </p>
+        ) : null}
         {onRetry ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button
@@ -217,24 +186,26 @@ export function ErrorCard({
           action
         )}
         {resolvedDetail ? (
-          <div className="mt-1.5 text-xs text-[var(--ink-3)]">
+          <div className="mt-1.5 min-w-0 text-xs text-[var(--ink-3)]">
             <button
               aria-expanded={detailOpen}
-              className="inline-flex cursor-pointer items-center gap-1 transition-colors duration-150 hover:text-[var(--ink-1)]"
+              className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors duration-150 hover:text-[var(--ink-1)]"
               onClick={() => setDetailOpen((prev) => !prev)}
               type="button"
             >
               <IconChevronRight
                 aria-hidden
                 className={cn(
-                  "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                  "size-3.5 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
                   detailOpen && "rotate-90",
                 )}
               />
               {"查看详情"}
             </button>
             <SmoothCollapse open={detailOpen}>
-              <pre>{resolvedDetail}</pre>
+              <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                {resolvedDetail}
+              </pre>
             </SmoothCollapse>
           </div>
         ) : null}
@@ -266,9 +237,9 @@ export function SaveBar({
       data-surface="elevated"
       role="region"
     >
-      <span aria-hidden className="sg-savebar-pulse" />
-      <span className="sg-savebar-msg">{message}</span>
-      <span className="flex items-center gap-2">{children}</span>
+      <span aria-hidden className="sg-savebar-pulse shrink-0" />
+      <span className="sg-savebar-msg min-w-0">{message}</span>
+      <span className="flex shrink-0 flex-wrap items-center gap-2">{children}</span>
     </div>
   );
   return host ? createPortal(bar, host) : bar;

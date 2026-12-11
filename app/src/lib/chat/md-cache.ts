@@ -25,6 +25,7 @@
  * 代码块本身的 hast 随块一起缓存。
  */
 import { createContext } from "react";
+import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
 
 /** 缓存格式版本：hast 形状或插件行为有变时加一，旧条目自动失效。 */
 const VERSION = "1";
@@ -96,6 +97,7 @@ export class LruCache {
 
 /** 模块级：跨挂载、跨会话共享。 */
 export const mdCache = new LruCache(MD_CACHE_MAX_ENTRIES, MD_CACHE_MAX_CHARS);
+registerEnvironmentResetHook(() => mdCache.clear());
 
 const HIT = "__chisabotMdCacheHit";
 

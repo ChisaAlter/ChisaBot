@@ -271,16 +271,21 @@ export function ModelPickerPopover({
                 </ComboboxPrimitive.Group>
               )}
             </ComboboxPrimitive.List>
-            <div className="model-popover-footer">
-              <span className="truncate">
-                {error ? (
-                  <span className="text-destructive">{error}</span>
-                ) : catalogData ? (
-                  `${catalogData.source === "magpie" ? "Magpie · " : ""}共 ${models.length} 个模型${catalogData.stale ? " · 网关暂不可用，显示上次列表" : " · 下一轮生效"}`
-                ) : (
-                  "正在加载模型列表…"
-                )}
-              </span>
+            <div className="model-popover-footer flex-wrap">
+              {error ? (
+                <span
+                  className="min-w-0 flex-[1_1_11rem] break-words text-destructive [overflow-wrap:anywhere]"
+                  role="alert"
+                >
+                  {error}
+                </span>
+              ) : (
+                <span className="min-w-0 flex-1 truncate">
+                  {catalogData
+                    ? `${catalogData.source === "magpie" ? "Magpie · " : ""}共 ${models.length} 个模型${catalogData.stale ? " · 网关暂不可用，显示上次列表" : " · 下一轮生效"}`
+                    : "正在加载模型列表…"}
+                </span>
+              )}
               <button
                 aria-busy={refreshState === "pending" || undefined}
                 className="model-popover-refresh async-raw"

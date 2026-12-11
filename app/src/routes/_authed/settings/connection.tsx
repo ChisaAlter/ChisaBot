@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconArrowsExchange,
   IconCheck,
@@ -15,7 +14,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -60,6 +59,9 @@ import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
+import { resetEnvironmentClientState } from "@/lib/deployment/reset-environment-state";
+import { useRuntimeMode } from "@/lib/deployment/runtime-mode";
+import { pageHead } from "@/lib/page-title";
 import {
   type LocalMigrationProgressEvent,
   type LocalMigrationResult,
@@ -164,11 +166,70 @@ function progressEventKey(ev: LocalMigrationProgressEvent): string {
   return `${ev.phase}:${ev.itemId ?? ev.label}`;
 }
 
+/**
+ * 即使桌面端 `listProfiles()` 尚未包含 `local` 条目（例如旧云端配置），也在前端兜底提供
+ * 「本地模式（本机运行）」入口，确保用户始终可一键切换至本地模式。
+ */
+export function mergeWithLocalFallbackProfile(
+  profiles: readonly PcEnvironmentProfile[],
+  deploymentKind: DeploymentKind | undefined,
+  canSwitch: boolean,
+): PcEnvironmentProfile[] {
+  if (!canSwitch) return [...profiles];
+  const hasLocal = profiles.some(
+    (item) => item.id === "local" || item.kind === "local",
+  );
+  if (hasLocal) return [...profiles];
+  return [
+    {
+      id: "local",
+      kind: "local",
+      name: "本地模式（本机运行）",
+      isActive: deploymentKind === "local",
+    },
+    ...profiles,
+  ];
+}
+
+/**
+ * 仅在当前处于本地模式，或本机确有本地模式历史记录/数据占用时展示「本地数据迁移到云端」区块，
+ * 避免纯云端用户误以为自己当前在运行本地模式或存在本地待迁移数据。
+ */
+export function shouldShowLocalMigrationSection(input: {
+  hasBridge: boolean;
+  cloudProfilesCount: number;
+  deploymentKind: DeploymentKind | undefined;
+  profiles: readonly PcEnvironmentProfile[];
+  localDiskBytes?: number;
+}): boolean {
+  if (!input.hasBridge || input.cloudProfilesCount === 0) return false;
+  if (input.deploymentKind === "local") return true;
+  if (typeof input.localDiskBytes === "number" && input.localDiskBytes > 0) {
+    return true;
+  }
+  return input.profiles.some(
+    (profile) =>
+      profile.kind === "local" &&
+      (profile.isActive || Boolean(profile.lastUsedAt)),
+  );
+}
+
 function ConnectionSettingsPage() {
   const bridge = pcBridge();
   const [pcLocal] = usePcLocal();
   const queryClient = useQueryClient();
   const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
+  const runtimeMode = useRuntimeMode();
+
+  const lastActiveProfileIdRef = useRef<string | null>(null);
+  const observedProfileId = pcLocal?.activeProfileId?.trim() || "";
+  useExternalConnection(observedProfileId || false, (nextProfileId) => {
+    const prev = lastActiveProfileIdRef.current;
+    lastActiveProfileIdRef.current = nextProfileId;
+    if (prev && prev !== nextProfileId) {
+      resetEnvironmentClientState(queryClient);
+    }
+  });
 
   const profilesQuery = useQuery({
     ...pcProfilesQueryOptions(bridge, pcLocal?.activeProfileId ?? ""),
@@ -199,10 +260,22 @@ function ConnectionSettingsPage() {
       ? "local"
       : undefined);
 
-  const profiles = profilesQuery.data?.profiles ?? [];
+  const rawProfiles = profilesQuery.data?.profiles ?? [];
   const activeProfileId =
     profilesQuery.data?.activeProfileId || pcLocal?.activeProfileId || "";
-  const cloudProfiles = profiles.filter((p) => p.kind !== "local");
+  const profiles = mergeWithLocalFallbackProfile(
+    rawProfiles,
+    deploymentKind,
+    Boolean(bridge?.switchProfile),
+  );
+  const cloudProfiles = rawProfiles.filter((p) => p.kind !== "local");
+  const showLocalMigration = shouldShowLocalMigrationSection({
+    hasBridge: Boolean(bridge),
+    cloudProfilesCount: cloudProfiles.length,
+    deploymentKind,
+    profiles: rawProfiles,
+    localDiskBytes: pcLocal?.localServer?.diskBytes,
+  });
 
   const handleOpenDataDir = async () => {
     if (!bridge?.openLocalDataDir) return;
@@ -250,8 +323,11 @@ function ConnectionSettingsPage() {
         setActionError(result.error || "切换运行环境失败，请重试。");
         return;
       }
+      resetEnvironmentClientState(queryClient);
       toast.success("正在切换运行环境…");
-      await queryClient.invalidateQueries({ queryKey: ["pc", "profiles"] });
+      await queryClient.invalidateQueries({
+        queryKey: pcBridgeKeys.profilesAll(),
+      });
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : "切换运行环境失败，请重试。",
@@ -423,6 +499,19 @@ function ConnectionSettingsPage() {
                 ) : null}
               </PageRows>
 
+              {runtimeMode.isMismatch && runtimeMode.mismatchDetail ? (
+                <ErrorCard
+                  className="mt-3"
+                  data-testid="runtime-mode-mismatch-card"
+                  description={runtimeMode.mismatchDetail}
+                  onRetry={() => {
+                    void capabilities.refetch();
+                    void profilesQuery.refetch();
+                  }}
+                  title="运行模式状态不一致"
+                />
+              ) : null}
+
               {deploymentKind === "local" && pcLocal.localServer?.error ? (
                 <ErrorCard
                   className="mt-3"
@@ -495,13 +584,14 @@ function ConnectionSettingsPage() {
           action={
             bridge.openLauncher ? (
               <Button
-                onClick={() => void handleOpenLauncher("cloud")}
+                data-testid="connection-open-launcher"
+                onClick={() => void handleOpenLauncher("choose")}
                 size="sm"
                 type="button"
                 variant="outline"
               >
                 <IconPlugConnected />
-                {"连接已有服务器"}
+                {"选择 / 添加环境"}
               </Button>
             ) : undefined
           }
@@ -614,7 +704,7 @@ function ConnectionSettingsPage() {
         </PageSection>
       ) : null}
 
-      {bridge && cloudProfiles.length > 0 ? (
+      {bridge && showLocalMigration ? (
         <PageSection
           description="将本地保存的模型配置、个人常驻指令与机器人（含设定、技能与定时任务；私有记忆默认不迁移）复制到云端 VPS，不会删除本地数据。"
           settingItem="connection.migrate-local"
@@ -1023,7 +1113,7 @@ function LocalMigrationDialog({
                   <ItemContent>
                     <ItemTitle>{ev.label}</ItemTitle>
                     {ev.error ? (
-                      <ItemDescription className="line-clamp-none text-destructive">
+                      <ItemDescription className="line-clamp-none break-words [overflow-wrap:anywhere] text-destructive">
                         {ev.error}
                       </ItemDescription>
                     ) : null}

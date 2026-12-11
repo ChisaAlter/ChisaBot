@@ -40,7 +40,7 @@ export class ToolRenderBoundary extends Component<
             aria-hidden="true"
             className="mt-0.5 size-4 shrink-0"
           />
-          <p className="min-w-0">
+          <p className="min-w-0 break-words [overflow-wrap:anywhere]">
             <span className="font-medium">{this.props.name}</span>{" "}
             {"无法绘制。对话的其余部分不受影响。"}
           </p>

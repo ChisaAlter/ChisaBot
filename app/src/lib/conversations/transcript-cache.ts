@@ -3,6 +3,7 @@ import {
   HISTORY_PAGE_MESSAGES,
   readThreadMessages,
 } from "@/lib/conversations/thread-messages";
+import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
 
 /**
  * 打开对话 / 切换机器人时先画的那一份（DESIGN.md §83）。
@@ -77,8 +78,10 @@ export function prefetchTranscript(
   return read;
 }
 
-/** Tests only. */
+/** 清空内存会话快照缓存（测试与切换运行环境共用）。 */
 export function clearTranscriptCache(): void {
   cache.clear();
   inflight.clear();
 }
+
+registerEnvironmentResetHook(clearTranscriptCache);

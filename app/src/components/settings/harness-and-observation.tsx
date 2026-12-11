@@ -16,8 +16,8 @@ import {
 } from "@/components/layout/page-shell";
 import {
   SettingsRow,
-  SettingsTabs,
   type SettingsTabItem,
+  SettingsTabs,
   StatusPill,
 } from "@/components/settings/settings-primitives";
 import { UsageAnalyticsCard } from "@/components/settings/usage-analytics-card";
@@ -379,21 +379,23 @@ export function HarnessAndObservationPanel() {
           {/* 按需脱敏抓包观测器 */}
           <Card className="space-y-4 p-5" data-testid="model-observation-card">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 font-medium text-sm">
-                  <IconActivity className="size-4" />
-                  {"按需脱敏模型请求观测器"}
+              <div className="min-w-0 flex-[1_1_14rem] space-y-1">
+                <div className="flex flex-wrap items-center gap-2 font-medium text-sm">
+                  <IconActivity className="size-4 shrink-0" />
+                  <span>{"按需脱敏模型请求观测器"}</span>
                   <StatusPill tone="neutral">
                     <span className="font-mono">
                       {`${observationQuery.data?.count ?? 0} / ${observationQuery.data?.capacity ?? 100}`}
                     </span>
                   </StatusPill>
                 </div>
-                <p className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
-                  <IconShieldCheck className="size-3.5 shrink-0" />
-                  {
-                    "绝不记录 API Key、Authorization 或思维链原文；入参图片仅记录 SHA-256 摘要，环形缓冲最多保留 100 条。"
-                  }
+                <p className="flex items-start gap-1.5 text-muted-foreground text-xs">
+                  <IconShieldCheck className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    {
+                      "绝不记录 API Key、Authorization 或思维链原文；入参图片仅记录 SHA-256 摘要，环形缓冲最多保留 100 条。"
+                    }
+                  </span>
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

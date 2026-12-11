@@ -446,6 +446,8 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .tl-steps-list {
@@ -514,6 +516,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px;
   border-top: 1px solid var(--line);
@@ -525,6 +528,8 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 3px 8px;
   border-radius: var(--r-8, 8px);
   border: 1px solid var(--control-border);
@@ -583,12 +588,16 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   color: var(--ink-2);
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .tl-inline-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 3px 8px;
   border-radius: var(--r-8, 8px);
   border: 1px solid transparent;
@@ -707,6 +716,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
 }
@@ -716,7 +726,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 13rem;
 }
 
 .decision-icon {
@@ -788,6 +798,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   font-weight: 600;
   color: var(--ink-1);
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .decision-sub {
@@ -795,11 +806,14 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   line-height: 1.45;
   color: var(--ink-3);
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .decision-trailing {
+  margin-left: auto;
   flex-shrink: 0;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -836,6 +850,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   font-size: 12.5px;
   line-height: 1.45;
@@ -853,7 +868,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 11rem;
 }
 
 .decision-settled-ico {
@@ -902,6 +917,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 }
 
 .pq-pill {
+  max-width: 100%;
   min-height: 34px;
   padding: 5px 13px 5px 10px;
   border-radius: var(--r-pill, 999px);
@@ -912,6 +928,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1.35;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -994,6 +1011,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   border-radius: var(--r-bubble, 16px);
   padding: 14px 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   border: 1px solid var(--card-border, var(--line));

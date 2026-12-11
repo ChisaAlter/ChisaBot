@@ -99,7 +99,7 @@ export function ContextSettings() {
         <PageSkeleton rows={3} tall />
       ) : stored.error && !value ? (
         <div className="space-y-3">
-          <p className="text-sm text-destructive" role="alert">
+          <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
             {stored.error.message}
           </p>
           <Button variant="outline" onClick={() => void stored.refetch()}>
@@ -146,7 +146,7 @@ export function ContextSettings() {
             ))}
           </div>
           {save.error ? (
-            <p className="text-sm text-destructive" role="alert">
+            <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
               {save.error.message}
             </p>
           ) : null}

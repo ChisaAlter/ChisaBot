@@ -416,7 +416,7 @@ export function AttachmentStrip({
               dataSurface="control"
               key={upload.id}
             >
-              <div className="flex items-center gap-1 pr-5">
+              <div className="flex min-w-0 items-center gap-1 pr-5">
                 <IconAlertTriangle className="size-4 shrink-0 text-destructive" />
                 <p className="truncate font-medium text-xs" title={upload.name}>
                   {upload.name}
@@ -432,14 +432,14 @@ export function AttachmentStrip({
                 </p>
                 <button
                   aria-label={`重试上传 ${upload.name}`}
-                  className="touch-target relative flex shrink-0 items-center gap-0.5 rounded px-1 text-xs text-foreground hover:bg-muted"
+                  className="touch-target relative flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 text-xs text-foreground hover:bg-muted"
                   onClick={(event) => {
                     event.stopPropagation();
                     onRetry?.(upload.id);
                   }}
                   type="button"
                 >
-                  <IconRefresh className="size-3" />
+                  <IconRefresh className="size-3 shrink-0" />
                   {"重试"}
                 </button>
               </div>

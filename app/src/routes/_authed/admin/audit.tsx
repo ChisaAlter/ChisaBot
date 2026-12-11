@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -11,7 +10,7 @@ import {
 import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { RefreshButton } from "@/components/ui/refresh-button";
-import { ErrorCard } from "@/components/ui/skyglass";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
 import {
   Table,
   TableBody,
@@ -34,6 +33,7 @@ import {
 } from "@/lib/audit/outcome";
 import { auditEventsQueryOptions } from "@/lib/audit/queries";
 import { silenceOf } from "@/lib/audit/silence";
+import { pageHead } from "@/lib/page-title";
 
 /**
  * Read surface for policy, computer, component, MCP, and credential audit events.
@@ -129,38 +129,37 @@ function AuditPage() {
             <PageEmpty>{"这一类还没有记录。"}</PageEmpty>
           </ContentEnter>
         ) : (
-          <ContentEnter
-            className="mt-4 overflow-x-auto rounded-lg border border-border bg-card"
-            key={search}
-          >
-            <Table className="audit-table w-full min-w-[1020px] table-fixed text-left text-sm">
-              <TableCaption>{"活动审计日志"}</TableCaption>
-              <TableHeader className="text-muted-foreground text-xs uppercase">
-                <TableRow className="border-border border-b">
-                  <TableHead className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">
-                    {"时间"}
-                  </TableHead>
-                  <TableHead className="w-[128px] px-4 py-2 font-medium">
-                    {"操作"}
-                  </TableHead>
-                  <TableHead className="w-[280px] px-4 py-2 font-medium">
-                    {"对象"}
-                  </TableHead>
-                  <TableHead className="w-[104px] px-4 py-2 font-medium">
-                    {"机器人"}
-                  </TableHead>
-                  <TableHead className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">
-                    {"谁发起"}
-                  </TableHead>
-                  <TableHead className="px-4 py-2 font-medium">{"结果"}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((event) => (
-                  <Row event={event} key={event.id} nameFor={nameFor} />
-                ))}
-              </TableBody>
-            </Table>
+          <ContentEnter key={search}>
+            <Card className="mt-4 overflow-x-auto" variant="table">
+              <Table className="audit-table w-full min-w-[1020px] table-fixed text-left text-sm">
+                <TableCaption>{"活动审计日志"}</TableCaption>
+                <TableHeader className="text-muted-foreground text-xs uppercase">
+                  <TableRow className="border-border border-b">
+                    <TableHead className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">
+                      {"时间"}
+                    </TableHead>
+                    <TableHead className="w-[128px] px-4 py-2 font-medium">
+                      {"操作"}
+                    </TableHead>
+                    <TableHead className="w-[280px] px-4 py-2 font-medium">
+                      {"对象"}
+                    </TableHead>
+                    <TableHead className="w-[104px] px-4 py-2 font-medium">
+                      {"机器人"}
+                    </TableHead>
+                    <TableHead className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">
+                      {"谁发起"}
+                    </TableHead>
+                    <TableHead className="px-4 py-2 font-medium">{"结果"}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((event) => (
+                    <Row event={event} key={event.id} nameFor={nameFor} />
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
           </ContentEnter>
         )}
       </PageSection>

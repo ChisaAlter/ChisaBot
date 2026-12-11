@@ -197,7 +197,7 @@ export function DeleteBotDialog({
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-foreground">
                   <IconStarFilled className="size-4" />
                 </span>
-                <span className="min-w-0 break-words">{`「${bot.name}」是你的主机器人`}</span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{`「${bot.name}」是你的主机器人`}</span>
               </DialogTitle>
               <DialogDescription>
                 {choosing
@@ -248,7 +248,7 @@ export function DeleteBotDialog({
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-destructive/12 text-destructive">
                   <IconTrash className="size-4" />
                 </span>
-                <span className="min-w-0 break-words">{`删除机器人「${bot.name}」？`}</span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{`删除机器人「${bot.name}」？`}</span>
               </DialogTitle>
               <DialogDescription>
                 {
@@ -296,7 +296,7 @@ export function DeleteBotDialog({
             </div>
 
             {remove.error ? (
-              <p className="mt-3 text-sm text-destructive" role="alert">
+              <p className="mt-3 break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
                 {remove.error.message}
               </p>
             ) : null}

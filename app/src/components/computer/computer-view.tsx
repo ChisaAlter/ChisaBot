@@ -815,13 +815,15 @@ export function ComputerView({
       <div className="flex flex-col gap-1.5 border-t bg-muted/40 px-3 py-2 text-xs">
         {demoProblem ? (
           <div
-            className="flex items-center justify-between gap-2 text-destructive"
+            className="flex flex-wrap items-center justify-between gap-2 text-destructive"
             role="alert"
           >
-            <span className="min-w-0 truncate">{demoProblem}</span>
+            <span className="min-w-0 flex-[1_1_12rem] break-words [overflow-wrap:anywhere]">
+              {demoProblem}
+            </span>
             <button
               type="button"
-              className="shrink-0 underline"
+              className="ml-auto shrink-0 whitespace-nowrap underline"
               onClick={() => setDemoProblem(null)}
             >
               {"忽略"}
@@ -831,7 +833,7 @@ export function ComputerView({
         {!recordingId && completedDemo ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-foreground">
+              <span className="min-w-0 flex-[1_1_12rem] font-medium text-foreground">
                 {`已录制 ${completedDemo.steps.length} 步示教（敏感输入已脱敏）`}
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1056,7 +1058,7 @@ export function ComputerView({
         {/* The request reason appears above the always-available ownership controls. */}
         {!driving && !settled && control?.requested ? (
           <div className="flex items-start justify-between gap-3 border-t bg-amber-500/10 px-3 py-2 text-sm">
-            <span>
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               <strong className="font-medium">{"机器人需要你。"}</strong>{" "}
               {control.reason}
             </span>
@@ -1110,7 +1112,7 @@ export function ComputerView({
               <span className="font-medium">{"助手需要"}</span>
               <span>{control.secretWanted}</span>
             </label>
-            <div className="mt-1.5 flex gap-2">
+            <div className="mt-1.5 flex flex-wrap gap-2">
               <input
                 id="chisabot-secret"
                 type="password"
@@ -1120,12 +1122,12 @@ export function ComputerView({
                 autoCorrect="off"
                 spellCheck={false}
                 placeholder={"在此键入，从不显示给助手"}
-                className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm"
+                className="min-w-[10rem] flex-1 rounded-md border bg-background px-2 py-1 text-sm"
               />
               <button
                 type="submit"
                 disabled={!secret || sendingSecret}
-                className="shrink-0 rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                className="shrink-0 whitespace-nowrap rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50"
               >
                 {sendingSecret ? "发送中…" : "发送到页面"}
               </button>
@@ -1134,7 +1136,12 @@ export function ComputerView({
               {"此直接跳转到页面。它不会在会话中显示，助手也不会收到。"}
             </p>
             {secretProblem ? (
-              <p className="mt-1 text-xs text-destructive">{secretProblem}</p>
+              <p
+                className="mt-1 break-words [overflow-wrap:anywhere] text-xs text-destructive"
+                role="alert"
+              >
+                {secretProblem}
+              </p>
             ) : null}
           </form>
         ) : null}

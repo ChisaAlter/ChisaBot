@@ -10,7 +10,7 @@
  */
 
 const TEXT_CANDIDATES =
-  "main h2, main h3, main [data-slot=item-title], main .sg-srow-t, main label, main legend, [data-slot=page-section] h2";
+  "main h2, main h3, main [data-slot=item-title], main label, main legend, [data-slot=page-section] h2";
 
 function byAnchor(root: ParentNode, value: string): HTMLElement | null {
   const quoted = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -38,7 +38,7 @@ export function settingTarget(found: HTMLElement): HTMLElement {
   if (found.hasAttribute("data-setting-item")) return found;
   return (
     found.closest<HTMLElement>(
-      "[data-slot=item], .sg-srow, .sg-card, [data-slot=page-section], section",
+      "[data-slot=item], .sg-card, [data-slot=page-section], section",
     ) ?? found
   );
 }

@@ -1,9 +1,7 @@
-import { pageHead } from "@/lib/page-title";
 import { IconPlug } from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import * as React from "react";
-import { useTimeout } from "@/hooks";
 import {
   PageEmpty,
   PageRows,
@@ -20,6 +18,8 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { useTimeout } from "@/hooks";
+import { pageHead } from "@/lib/page-title";
 import {
   enableComposioAppMutationOptions,
   invalidatePlugins,
@@ -138,7 +138,10 @@ function RouteComponent() {
         title={"应用"}
       >
         {enableError ? (
-          <p className="mt-4 text-destructive text-sm" role="alert">
+          <p
+            className="mt-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+            role="alert"
+          >
             {enableError}
           </p>
         ) : null}
@@ -153,7 +156,10 @@ function RouteComponent() {
 
         {/* Pending, error, empty, rows — pending first, so no sentence asserts anything mid-fetch. */}
         {apps.isPending ? <PageSkeleton /> : apps.error ? (
-          <p className="mt-4 text-destructive text-sm" role="alert">
+          <p
+            className="mt-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+            role="alert"
+          >
             {/*
              * The server's own sentence, as the enable failure above already does. A keyless
              * deployment is refused with one naming COMPOSIO_API_KEY, and that name is the single

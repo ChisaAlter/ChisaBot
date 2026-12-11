@@ -7,6 +7,7 @@ import {
   type GlobalAgentCoreSettingsView,
   type UnifiedEngineCatalogItem,
 } from "@/lib/agent-core/queries";
+import { hostLabelOf } from "@/lib/agent-core/selectors";
 import { cn } from "@/lib/utils";
 
 function dotToneClass(status: UnifiedEngineCatalogItem["readiness"]["status"]) {
@@ -15,15 +16,6 @@ function dotToneClass(status: UnifiedEngineCatalogItem["readiness"]["status"]) {
   if (tone === "warn") return "bg-[var(--sem-warn)]";
   if (tone === "danger") return "bg-[var(--sem-danger)]";
   return "bg-[var(--ink-4)]";
-}
-
-function hostLabelOf(engine: UnifiedEngineCatalogItem): string {
-  if (engine.environmentName) return engine.environmentName;
-  if (engine.driver === "dsh") return "本机运行时";
-  if (engine.driver === "classic" || engine.driver === "builtin") {
-    return "始终可用";
-  }
-  return "未绑定环境";
 }
 
 export function GlobalCoreSummary({
@@ -139,7 +131,7 @@ export function GlobalCoreSummary({
             </div>
 
             <span
-              className="inline-flex h-[26px] shrink-0 cursor-help items-center gap-1.5 self-start whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--inset-soft)] px-2.5 text-[11.5px] font-medium text-[var(--ink-2)]"
+              className="inline-flex min-h-[26px] max-w-full shrink-0 cursor-help flex-wrap items-center gap-1.5 self-start rounded-full border border-[var(--line)] bg-[var(--inset-soft)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--ink-2)]"
               data-testid="core-failure-policy-badge"
               title="遵循 fail-closed 原则：当目标引擎离线、未认证或缺少授权工作区时，系统会返回明确结构化错误并引导修复，绝不静默回退到其他引擎。"
             >
@@ -243,7 +235,11 @@ export function GlobalCoreSummary({
                   </div>
 
                   <div className="flex items-center justify-between gap-1 border-t border-[var(--line)] pt-1 text-[11px] text-[var(--ink-4)]">
-                    <span className="truncate">{hostLabelOf(engine)}</span>
+                    <span className="truncate">
+                      {hostLabelOf(engine, {
+                        desktopLocal: Boolean(data.desktopLocal),
+                      })}
+                    </span>
                     <span className="shrink-0">{`${engine.boundBotCount} 个 Bot`}</span>
                   </div>
                 </button>

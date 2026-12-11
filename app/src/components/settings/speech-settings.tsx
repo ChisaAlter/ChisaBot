@@ -880,7 +880,7 @@ function VoiceBrowserDialog({
         <div className="flex flex-wrap items-center gap-2">
           <Input
             aria-label="搜索音色"
-            className="min-w-[180px] flex-1"
+            className="min-w-0 flex-[1_1_11rem]"
             data-testid="speech-voice-search"
             onChange={(event) => setVoiceInput(event.target.value)}
             onKeyDown={(event) => {

@@ -1,5 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
 import {
   IconCheck,
   IconCode,
@@ -10,8 +8,9 @@ import {
   IconPlus,
   IconRobot,
 } from "@tabler/icons-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { useRetainedValue } from "@/lib/motion";
 import {
   Dialog,
   DialogBody,
@@ -22,9 +21,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { ClientError } from "@/lib/client";
+import { useRetainedValue } from "@/lib/motion";
 import {
   taskCenterApi,
   taskCenterCapabilityOptions,
@@ -379,71 +386,99 @@ function BoardCardDetailContent({
                 <p className="text-sm">{card.linkedTask.summary}</p>
               ) : null}
               {card.linkedTask.error ? (
-                <p className="tc-error text-xs">{card.linkedTask.error}</p>
+                <p className="rounded-lg bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
+                  {card.linkedTask.error}
+                </p>
               ) : null}
             </div>
           ) : null}
 
           <div className="tc-board-dispatch-grid">
-            <label className="tc-field">
-              {"执行方式"}
-              <select
-                className="tc-select"
-                onChange={(e) => setExecutor(e.target.value)}
+            <div className="tc-field">
+              <span>{"执行方式"}</span>
+              <Select
+                onValueChange={(next) => {
+                  if (next) setExecutor(next);
+                }}
                 value={executor}
               >
-                <option value="bot">{"ChisaBot 机器人"}</option>
-                {executors
-                  .filter((entry) => entry.id !== "bot")
-                  .map((entry) => (
-                    <option
-                      disabled={!entry.available}
-                      key={entry.id}
-                      value={entry.id}
-                    >
-                      {entry.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
+                <SelectTrigger aria-label="执行方式" className="w-full">
+                  <SelectValue>
+                    {executor === "bot"
+                      ? "ChisaBot 机器人"
+                      : (executors.find((entry) => entry.id === executor)
+                          ?.name ?? executor)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="bot">{"ChisaBot 机器人"}</SelectItem>
+                  {executors
+                    .filter((entry) => entry.id !== "bot")
+                    .map((entry) => (
+                      <SelectItem
+                        disabled={!entry.available}
+                        key={entry.id}
+                        value={entry.id}
+                      >
+                        {entry.name}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
 
             {executor === "bot" && (agents.data?.length ?? 0) > 0 ? (
-              <label className="tc-field">
-                {"指定机器人"}
-                <select
-                  className="tc-select"
-                  onChange={(e) => setAgentId(e.target.value)}
-                  value={agentId}
+              <div className="tc-field">
+                <span>{"指定机器人"}</span>
+                <Select
+                  onValueChange={(next) =>
+                    setAgentId(!next || next === "__main__" ? "" : next)
+                  }
+                  value={agentId || "__main__"}
                 >
-                  <option value="">{"使用主智能体"}</option>
-                  {agents.data?.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  <SelectTrigger aria-label="指定机器人" className="w-full">
+                    <SelectValue>
+                      {agentId
+                        ? (agents.data?.find((a) => a.id === agentId)?.name ??
+                          agentId)
+                        : "使用主智能体"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__main__">{"使用主智能体"}</SelectItem>
+                    {agents.data?.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             ) : null}
 
-            <label className="tc-field">
-              {"自主级别"}
-              <select
-                className="tc-select"
-                onChange={(e) => {
-                  const nextLevel = Number(e.target.value);
+            <div className="tc-field">
+              <span>{"自主级别"}</span>
+              <Select
+                onValueChange={(next) => {
+                  const nextLevel = Number(next);
                   if (TASK_LEVELS.includes(nextLevel as TaskLevel)) {
                     setLevel(nextLevel as TaskLevel);
                   }
                 }}
-                value={level}
+                value={String(level)}
               >
-                {TASK_LEVELS.map((n) => (
-                  <option key={n} value={n}>
-                    {TASK_LEVEL_LABELS[n]}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger aria-label="自主级别" className="w-full">
+                  <SelectValue>{TASK_LEVEL_LABELS[level]}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {TASK_LEVELS.map((n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {TASK_LEVEL_LABELS[n]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <p className="text-xs text-muted-foreground">
             {
@@ -631,20 +666,26 @@ function CreateBoardCardForm({
             />
           </label>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="tc-field">
-              {"归属泳道"}
-              <select
-                className="tc-select"
-                onChange={(e) => setLane(e.target.value as TaskHorizonLane)}
+            <div className="tc-field">
+              <span>{"归属泳道"}</span>
+              <Select
+                onValueChange={(next) => {
+                  if (next) setLane(next as TaskHorizonLane);
+                }}
                 value={lane}
               >
-                {TASK_HORIZON_LANES.map((item) => (
-                  <option key={item} value={item}>
-                    {TASK_HORIZON_LABELS[item]}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger aria-label="归属泳道" className="w-full">
+                  <SelectValue>{TASK_HORIZON_LABELS[lane]}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {TASK_HORIZON_LANES.map((item) => (
+                    <SelectItem key={item} value={item}>
+                      {TASK_HORIZON_LABELS[item]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <label className="tc-field">
               {"体量（可选）"}
               <Input

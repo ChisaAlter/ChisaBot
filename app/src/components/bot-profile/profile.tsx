@@ -15,20 +15,22 @@ import {
   BotCoreReadinessAlert,
   BotCoreSelector,
 } from "@/components/agents/bot-core-selector";
-import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { BotProfileForm } from "@/components/agents/bot-profile-form";
 import { BotSubagentsSection } from "@/components/agents/bot-subagents-section";
 import { DeleteBotDialog } from "@/components/agents/delete-bot-dialog";
 import {
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
-import { StatusPill } from "@/components/settings/settings-primitives";
+import {
+  SettingsRow,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
-import { ContentEnter } from "@/components/ui/motion-primitives";
 import {
   Dialog,
   DialogBody,
@@ -38,8 +40,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ContentEnter } from "@/components/ui/motion-primitives";
 import { runWithPageLoader } from "@/components/ui/page-loader";
-import { StatusBadge } from "@/components/ui/status-badge";
 import {
   Select,
   SelectContent,
@@ -47,12 +49,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, ErrorCard, SettingRow } from "@/components/ui/skyglass";
-import { Switch } from "@/components/ui/switch";
+import { Separator } from "@/components/ui/separator";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
+import { StatusBadge } from "@/components/ui/status-badge";
 import {
   botCoreQueryOptions,
   coreReadinessTone,
 } from "@/lib/agent-core/queries";
+import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import { type AgentProfile, agentKeys } from "@/lib/agents/queries";
 import {
   resetBotMutationOptions,
@@ -183,7 +187,7 @@ function ResetDialog({
             </div>
           )}
           {reset.error ? (
-            <p className="mt-2 text-destructive text-sm" role="alert">
+            <p className="mt-2 break-words text-destructive text-sm [overflow-wrap:anywhere]" role="alert">
               {reset.error.message}
             </p>
           ) : null}
@@ -432,88 +436,101 @@ function RunCard({ agent }: { agent: AgentProfile }) {
     summaryUpdatedAt,
   );
   return (
-    <Card className="bp-card">
+    <PageRows className="bp-card">
       {isLocalManagedBot ? (
-        <SettingRow
-          className="bp-srow"
-          description={
-            "决定驱动此机器人对话的主执行引擎；切换后下一轮生效，历史对话与记忆自动衔接。"
-          }
-          title={"核心引擎"}
-        >
-          <div className="bp-model">
-            <BotCoreSelector agentId={agent.id} bare showAlert={false} />
-          </div>
-        </SettingRow>
+        <>
+          <SettingsRow
+            actions={
+              <div className="bp-model">
+                <BotCoreSelector agentId={agent.id} bare showAlert={false} />
+              </div>
+            }
+            className="bp-srow"
+            description={
+              "决定驱动此机器人对话的主执行引擎；切换后下一轮生效，历史对话与记忆自动衔接。"
+            }
+            kind="control"
+            title={"核心引擎"}
+          />
+          <Separator />
+        </>
       ) : null}
       {modelMode.kind === "provider_managed" ? (
-        <SettingRow
+        <SettingsRow
+          actions={
+            <div
+              className="flex flex-wrap items-center justify-end gap-2"
+              data-testid="bot-model-provider-managed"
+            >
+              <StatusPill className="font-mono text-[11.5px]" tone="neutral">
+                {modelMode.providerModelLabel || "由提供方管理"}
+              </StatusPill>
+              <Button
+                nativeButton={false}
+                render={<Link to="/settings/agent-providers" />}
+                size="sm"
+                variant="ghost"
+              >
+                {"去提供方配置 →"}
+              </Button>
+            </div>
+          }
           className="bp-srow"
           description={`由当前核心引擎「${modelMode.effectiveName}」的配置管理，可在智能体提供方页覆盖。`}
+          kind="control"
           title={"模型"}
-        >
-          <div
-            className="flex flex-wrap items-center justify-end gap-2"
-            data-testid="bot-model-provider-managed"
-          >
-            <StatusPill className="font-mono text-[11.5px]" tone="neutral">
-              {modelMode.providerModelLabel || "由提供方管理"}
-            </StatusPill>
-            <Button
-              nativeButton={false}
-              render={<Link to="/settings/agent-providers" />}
-              size="sm"
-              variant="ghost"
-            >
-              {"去提供方配置 →"}
-            </Button>
-          </div>
-        </SettingRow>
+        />
       ) : modelMode.kind === "loading" ? (
-        <SettingRow
+        <SettingsRow
+          actions={
+            <div className="bp-model" data-testid="bot-model-mode-loading">
+              <p className="py-1 text-xs text-muted-foreground" role="status">
+                {"加载模型配置…"}
+              </p>
+            </div>
+          }
           className="bp-srow"
           description={"正在确认当前核心引擎的模型管理方式…"}
+          kind="control"
           title={"模型"}
-        >
-          <div className="bp-model" data-testid="bot-model-mode-loading">
-            <p className="py-1 text-xs text-muted-foreground" role="status">
-              {"加载模型配置…"}
-            </p>
-          </div>
-        </SettingRow>
+        />
       ) : modelMode.kind === "error" ? (
-        <SettingRow
+        <SettingsRow
+          actions={
+            <div
+              className="flex flex-wrap items-center justify-end gap-2"
+              data-testid="bot-model-mode-error"
+            >
+              <p className="text-xs text-muted-foreground">
+                {"暂无法确认模型配置。"}
+              </p>
+              <Button
+                onClick={() => void core.refetch()}
+                size="xs"
+                type="button"
+                variant="ghost"
+              >
+                {"重新加载"}
+              </Button>
+            </div>
+          }
           className="bp-srow"
           description={"核心引擎状态加载失败，暂无法确认模型是否由提供方管理。"}
+          kind="control"
           title={"模型"}
-        >
-          <div
-            className="flex flex-wrap items-center justify-end gap-2"
-            data-testid="bot-model-mode-error"
-          >
-            <p className="text-xs text-muted-foreground">
-              {"暂无法确认模型配置。"}
-            </p>
-            <Button
-              onClick={() => void core.refetch()}
-              size="xs"
-              type="button"
-              variant="ghost"
-            >
-              {"重新加载"}
-            </Button>
-          </div>
-        </SettingRow>
+        />
       ) : (
-        <SettingRow
+        <SettingsRow
+          actions={
+            <div className="bp-model">
+              <BotModelSelector agentId={agent.id} bare />
+            </div>
+          }
           className="bp-srow"
           description={"与聊天输入框同步，下一轮使用所选模型。"}
+          kind="control"
           title={"模型"}
-        >
-          <div className="bp-model">
-            <BotModelSelector agentId={agent.id} bare />
-          </div>
-        </SettingRow>
+        />
       )}
       {lifecycle.isPending ? (
         <div className="bp-srow-skel">
@@ -545,69 +562,79 @@ function RunCard({ agent }: { agent: AgentProfile }) {
         </div>
       ) : (
         <>
-          <SettingRow
+          <Separator />
+          <SettingsRow
+            checked={lifecycle.data.paused}
             className="bp-srow is-inline"
             description={"暂停后，定时任务、长期任务和后台工作都不再运行。"}
+            disabled={pause.isPending}
+            kind="toggle"
+            onCheckedChange={(paused) =>
+              pause.mutate({ agentId: agent.id, paused })
+            }
+            switchLabel={"暂停"}
             title={"暂停"}
-          >
-            <Switch
-              aria-label={"暂停"}
-              checked={lifecycle.data.paused}
-              disabled={pause.isPending}
-              onCheckedChange={(paused) =>
-                pause.mutate({ agentId: agent.id, paused })
-              }
-            />
-          </SettingRow>
-          <SettingRow
+          />
+          <Separator />
+          <SettingsRow
+            actions={
+              <Select
+                disabled={notify.isPending}
+                items={NOTIFY_LABEL}
+                onValueChange={(next) =>
+                  next &&
+                  notify.mutate({
+                    agentId: agent.id,
+                    notify: next as BotNotify,
+                  })
+                }
+                value={lifecycle.data.notify}
+              >
+                <SelectTrigger aria-label={"通知"} className="bp-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(NOTIFY_LABEL) as BotNotify[]).map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {NOTIFY_LABEL[value]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            }
             className="bp-srow"
             description={"左栏的角标始终显示。"}
+            kind="control"
             title={"通知"}
-          >
-            <Select
-              disabled={notify.isPending}
-              items={NOTIFY_LABEL}
-              onValueChange={(next) =>
-                next &&
-                notify.mutate({ agentId: agent.id, notify: next as BotNotify })
-              }
-              value={lifecycle.data.notify}
-            >
-              <SelectTrigger aria-label={"通知"} className="bp-select">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(Object.keys(NOTIFY_LABEL) as BotNotify[]).map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {NOTIFY_LABEL[value]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </SettingRow>
+          />
           {permission === "default" && lifecycle.data.notify !== "none" ? (
-            <SettingRow
-              className="bp-srow is-inline"
-              description={"这个浏览器还没允许通知。"}
-              title={"浏览器通知"}
-            >
-              <Button
-                onClick={async () => {
-                  try {
-                    setPermission(await Notification.requestPermission());
-                  } catch {
-                    setPermission("unsupported");
-                  }
-                }}
-                size="sm"
-                variant="outline"
-              >
-                {"允许"}
-              </Button>
-            </SettingRow>
+            <>
+              <Separator />
+              <SettingsRow
+                actions={
+                  <Button
+                    onClick={async () => {
+                      try {
+                        setPermission(await Notification.requestPermission());
+                      } catch {
+                        setPermission("unsupported");
+                      }
+                    }}
+                    size="sm"
+                    variant="outline"
+                  >
+                    {"允许"}
+                  </Button>
+                }
+                className="bp-srow is-inline"
+                description={"这个浏览器还没允许通知。"}
+                kind="control"
+                title={"浏览器通知"}
+              />
+            </>
           ) : null}
           {pause.error || notify.error ? (
-            <p className="bp-error px-5 pb-4 text-xs" role="alert">
+            <p className="bp-error break-words px-5 pb-4 text-xs [overflow-wrap:anywhere]" role="alert">
               {(pause.error ?? notify.error) instanceof Error
                 ? (pause.error ?? notify.error)?.message
                 : "操作失败，请稍后重试。"}
@@ -615,7 +642,7 @@ function RunCard({ agent }: { agent: AgentProfile }) {
           ) : null}
         </>
       )}
-    </Card>
+    </PageRows>
   );
 }
 

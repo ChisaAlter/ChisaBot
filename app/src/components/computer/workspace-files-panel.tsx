@@ -809,7 +809,9 @@ export function WorkspaceFilesPanel({
         >
           <div className="computer-files-banner-body">
             <IconAlertTriangle aria-hidden className="size-4 shrink-0" />
-            <span>{uploadError}</span>
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+              {uploadError}
+            </span>
           </div>
           <button
             className="computer-files-banner-btn"
@@ -858,8 +860,10 @@ export function WorkspaceFilesPanel({
             data-testid="workspace-list-error"
             role="alert"
           >
-            <IconAlertTriangle aria-hidden className="size-5" />
-            <p>{listError}</p>
+            <IconAlertTriangle aria-hidden className="size-5 shrink-0" />
+            <p className="min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
+              {listError}
+            </p>
             <button
               className="computer-files-retry-btn"
               onClick={() => void loadFiles(scopePath, false)}

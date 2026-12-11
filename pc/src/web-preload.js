@@ -89,9 +89,19 @@ if (isLocalPage) {
   (() => {
     if (window.top !== window) return;
     let origin = "";
-    try {
-      origin = ipcRenderer.sendSync("pc:origin");
-    } catch {}
+    if (Array.isArray(process.argv)) {
+      const prefix = "--chisabot-origin=";
+      const arg = process.argv.find(
+        (item) => typeof item === "string" && item.startsWith(prefix),
+      );
+      if (arg) {
+        try {
+          origin = new URL(arg.slice(prefix.length)).origin;
+        } catch {
+          origin = "";
+        }
+      }
+    }
     if (origin && location.origin === origin && window.top === window) {
       exposeWindowControls();
       const bool = (v) => (typeof v === "boolean" ? v : undefined);
@@ -211,7 +221,7 @@ if (isLocalPage) {
             dark: root.classList.contains("dark"),
             theme: root.getAttribute("data-theme") || "sky",
             material: root.getAttribute("data-material") || "glass",
-            canvas: canvasAttr || "sky",
+            canvas: canvasAttr || "pure",
             sky,
           })
           .catch(() => {});

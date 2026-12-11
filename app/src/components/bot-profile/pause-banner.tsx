@@ -17,12 +17,12 @@ export function BotPausedBanner({ agentId }: { agentId: string }) {
   if (!lifecycle.data?.paused) return null;
   return (
     <div
-      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
+      className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
       data-surface="bubble"
       data-tone="warn"
       role="status"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-[1_1_11rem] items-center gap-2">
         <IconPlayerPause
           aria-hidden="true"
           className="size-4 shrink-0 text-[var(--sem-warn)]"

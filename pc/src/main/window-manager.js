@@ -202,6 +202,7 @@ function createWindowManager(ctx) {
     clipboard,
     nativeTheme,
     screen,
+    session,
     shell,
     systemPreferences,
   } = ctx.electron;
@@ -214,6 +215,7 @@ function createWindowManager(ctx) {
   } = ctx.deps;
 
   let entering = null;
+  let enteringEnv = null;
   let compactController = null;
   const lastSentWindowState = new WeakMap();
   const pendingShow = new WeakMap();
@@ -714,6 +716,51 @@ function createWindowManager(ctx) {
     return true;
   }
 
+  function chatWindowTitle() {
+    const activeProfile = ctx.config?.getActiveProfile?.();
+    if (activeProfile?.kind === "local") {
+      return "ChisaBot · 本地模式";
+    }
+    if (activeProfile?.kind === "cloud-ssh") {
+      const host = String(
+        activeProfile.ssh?.host || activeProfile.name || "",
+      ).trim();
+      return host ? `ChisaBot · ${host}（SSH）` : "ChisaBot · SSH 隧道";
+    }
+    const rawOrigin =
+      ctx.serverOrigin() ||
+      activeProfile?.serverUrl ||
+      ctx.config?.peek?.()?.serverUrl ||
+      "";
+    if (rawOrigin) {
+      try {
+        const host = new URL(rawOrigin).host;
+        if (host) return `ChisaBot · ${host}`;
+      } catch {}
+    }
+    const name = String(activeProfile?.name || "").trim();
+    return name ? `ChisaBot · ${name}` : "ChisaBot";
+  }
+
+  function snapshotEnvironment() {
+    const active = ctx.config?.getActiveProfile?.();
+    return {
+      epoch: ctx.profileSwitchEpoch || 0,
+      activeProfileId: ctx.config?.peek?.()?.activeProfileId || "",
+      activeKind: active?.kind || "",
+    };
+  }
+
+  function isEnvironmentStillCurrent(snap) {
+    if (!snap) return true;
+    const active = ctx.config?.getActiveProfile?.();
+    return (
+      (ctx.profileSwitchEpoch || 0) === snap.epoch &&
+      (ctx.config?.peek?.()?.activeProfileId || "") === snap.activeProfileId &&
+      (active?.kind || "") === snap.activeKind
+    );
+  }
+
   function openChat(pathname, options) {
     const disposeUnusedPrewarm = () => {
       if (
@@ -732,22 +779,72 @@ function createWindowManager(ctx) {
       disposeUnusedPrewarm();
       return openLogin();
     }
+    let expectedOrigin = "";
+    try {
+      expectedOrigin = new URL(serverUrl).origin;
+    } catch {
+      disposeUnusedPrewarm();
+      return openLogin();
+    }
+    const partition = ctx.activePartition();
+    const expectedSession =
+      typeof session?.fromPartition === "function"
+        ? session.fromPartition(partition)
+        : null;
+    const matchesActiveSession = (win) => {
+      if (!win || win.isDestroyed()) return false;
+      if (
+        expectedSession &&
+        win.webContents?.session &&
+        win.webContents.session !== expectedSession
+      ) {
+        return false;
+      }
+      return true;
+    };
+    const matchesActiveOrigin = (win) => {
+      if (!win || win.isDestroyed()) return false;
+      if (win.__chisabotOrigin && win.__chisabotOrigin !== expectedOrigin) {
+        return false;
+      }
+      if (ctx.chatOffline) return true;
+      const rawUrl =
+        typeof win.webContents?.getURL === "function"
+          ? win.webContents.getURL()
+          : "";
+      if (!rawUrl) return false;
+      try {
+        return new URL(rawUrl).origin === expectedOrigin;
+      } catch {
+        return false;
+      }
+    };
     if (
       !options?.prewarmOnly &&
       ctx.windows.chat &&
       !ctx.windows.chat.isDestroyed()
     ) {
-      disposeUnusedPrewarm();
-      const effectivePath = pathname || ctx.pendingDeepLink?.pathname || null;
-      const target = effectivePath
-        ? `${ctx.serverOrigin()}${effectivePath}`
-        : null;
-      if (target && !ctx.chatOffline) ctx.windows.chat.loadURL(target);
-      else if (effectivePath) ctx.lastWebPath = effectivePath;
-      focusMainWindow(ctx.windows.chat);
-      return ctx.windows.chat;
+      if (
+        matchesActiveSession(ctx.windows.chat) &&
+        matchesActiveOrigin(ctx.windows.chat)
+      ) {
+        disposeUnusedPrewarm();
+        ctx.windows.chat.setTitle?.(chatWindowTitle());
+        const effectivePath = pathname || ctx.pendingDeepLink?.pathname || null;
+        const target = effectivePath
+          ? `${ctx.serverOrigin()}${effectivePath}`
+          : null;
+        if (target && !ctx.chatOffline) ctx.windows.chat.loadURL(target);
+        else if (effectivePath) ctx.lastWebPath = effectivePath;
+        focusMainWindow(ctx.windows.chat);
+        return ctx.windows.chat;
+      }
+      persistActiveChatWindowBoundsNow();
+      try {
+        ctx.windows.chat.destroy();
+      } catch {}
+      ctx.windows.chat = null;
     }
-    const partition = ctx.activePartition();
     ctx.ensureSessionConfigured(partition);
     const initialChatBounds = windowBounds.resolveInitialChatBounds(
       ctx.config.get().chatWindowBounds,
@@ -755,35 +852,53 @@ function createWindowManager(ctx) {
         ? screen.getAllDisplays()
         : [],
     );
-    const win =
+    let reusablePrewarm =
       options?.prewarmedWin && !options.prewarmedWin.isDestroyed()
         ? options.prewarmedWin
-        : new BrowserWindow({
-            ...boundsOptionsOf(initialChatBounds),
-            minWidth: initialChatBounds.minWidth,
-            minHeight: initialChatBounds.minHeight,
-            show: false,
-            title: "ChisaBot",
-            icon: ctx.WINDOW_ICON,
-            autoHideMenuBar: true,
-            frame: false,
-            titleBarStyle: "hiddenInset",
-            thickFrame: true,
-            backgroundColor: windowBackground(),
-            webPreferences: {
-              partition,
-              preload: path.join(ctx.ROOT_DIR, "web-preload.js"),
-              contextIsolation: true,
-              sandbox: true,
-              nodeIntegration: false,
-              spellcheck: cfgSnapshot.spellcheck !== false,
-            },
-          });
+        : null;
+    if (
+      reusablePrewarm &&
+      (!matchesActiveSession(reusablePrewarm) ||
+        !expectedOrigin ||
+        reusablePrewarm.__chisabotOrigin !== expectedOrigin)
+    ) {
+      try {
+        reusablePrewarm.destroy();
+      } catch {}
+      reusablePrewarm = null;
+    }
+    const nativeTitle = chatWindowTitle();
+    const win =
+      reusablePrewarm ||
+      new BrowserWindow({
+        ...boundsOptionsOf(initialChatBounds),
+        minWidth: initialChatBounds.minWidth,
+        minHeight: initialChatBounds.minHeight,
+        show: false,
+        title: nativeTitle,
+        icon: ctx.WINDOW_ICON,
+        autoHideMenuBar: true,
+        frame: false,
+        titleBarStyle: "hiddenInset",
+        thickFrame: true,
+        backgroundColor: windowBackground(),
+        webPreferences: {
+          partition,
+          preload: path.join(ctx.ROOT_DIR, "web-preload.js"),
+          additionalArguments: [`--chisabot-origin=${expectedOrigin}`],
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          spellcheck: cfgSnapshot.spellcheck !== false,
+        },
+      });
+    win.__chisabotOrigin = expectedOrigin;
     let boundsTracker = null;
     try {
       win.setMenu(null);
+      win.setTitle?.(nativeTitle);
       if (
-        options?.prewarmedWin &&
+        reusablePrewarm &&
         typeof win.setBackgroundColor === "function"
       ) {
         win.setBackgroundColor(windowBackground());
@@ -896,7 +1011,16 @@ function createWindowManager(ctx) {
         event.preventDefault();
         if (/^https?:/i.test(url)) shell.openExternal(url);
       });
+      win.on?.("page-title-updated", (event) => {
+        event?.preventDefault?.();
+        if (!win.isDestroyed()) {
+          win.setTitle?.(chatWindowTitle());
+        }
+      });
       win.webContents.on("did-finish-load", () => {
+        if (!win.isDestroyed()) {
+          win.setTitle?.(chatWindowTitle());
+        }
         if (ctx.isServerUrl(win.webContents.getURL())) {
           ctx.chatDomReady = true;
           flushPendingDeepLink();
@@ -1103,56 +1227,86 @@ function createWindowManager(ctx) {
       return openChat(pathname);
     }
     if (!ctx.hasConfiguredEnvironment()) return openLogin({ mode: "choose" });
+    if (entering && enteringEnv && !isEnvironmentStillCurrent(enteringEnv)) {
+      entering = null;
+      enteringEnv = null;
+    }
     const active = ctx.config?.getActiveProfile?.();
     if (active?.kind === "local") {
       if (!entering) {
-        entering = ctx.profileOrchestrator
+        const envSnap = snapshotEnvironment();
+        enteringEnv = envSnap;
+        const currentPromise = ctx.profileOrchestrator
           .startLocalMode({ openWindow: false })
           .then(() => {
+            if (!isEnvironmentStillCurrent(envSnap)) {
+              return ctx.windows.chat || null;
+            }
             clearOfflineInfo();
             if (ctx.windows.login && !ctx.windows.login.isDestroyed()) {
               ctx.windows.login.close();
             }
             return openChat(pathname);
           })
-          .catch((error) =>
-            openOfflineLauncher({
+          .catch((error) => {
+            if (!isEnvironmentStillCurrent(envSnap)) {
+              return ctx.windows.chat || null;
+            }
+            return openOfflineLauncher({
               targetName: "本地模式",
               reason: error?.message || "内置本地服务启动失败。",
-            }),
-          )
+            });
+          })
           .finally(() => {
-            entering = null;
+            if (entering === currentPromise) {
+              entering = null;
+              enteringEnv = null;
+            }
           });
+        entering = currentPromise;
       }
       return entering;
     }
     if (active?.kind === "cloud-ssh" && !ctx.serverOrigin()) {
       if (!entering) {
-        entering = ctx.profileOrchestrator
+        const envSnap = snapshotEnvironment();
+        enteringEnv = envSnap;
+        const currentPromise = ctx.profileOrchestrator
           .activateSshProfile(active)
           .then(() => {
+            if (!isEnvironmentStillCurrent(envSnap)) {
+              return ctx.windows.chat || null;
+            }
             clearOfflineInfo();
             if (ctx.windows.login && !ctx.windows.login.isDestroyed()) {
               ctx.windows.login.close();
             }
             return openChat(pathname);
           })
-          .catch((error) =>
-            openOfflineLauncher({
+          .catch((error) => {
+            if (!isEnvironmentStillCurrent(envSnap)) {
+              return ctx.windows.chat || null;
+            }
+            return openOfflineLauncher({
               targetName: active.name || active.ssh?.host || "SSH 隧道",
               reason: error?.message
                 ? `SSH 隧道连接失败：${error.message}`
                 : "SSH 隧道连接失败。",
-            }),
-          )
+            });
+          })
           .finally(() => {
-            entering = null;
+            if (entering === currentPromise) {
+              entering = null;
+              enteringEnv = null;
+            }
           });
+        entering = currentPromise;
       }
       return entering;
     }
     if (!entering) {
+      const envSnap = snapshotEnvironment();
+      enteringEnv = envSnap;
       if (!ctx.prewarmedChatWindow || ctx.prewarmedChatWindow.isDestroyed()) {
         try {
           ctx.prewarmedChatWindow = openChat(null, { prewarmOnly: true });
@@ -1160,11 +1314,15 @@ function createWindowManager(ctx) {
           ctx.prewarmedChatWindow = null;
         }
       }
-      entering = ctx
+      const currentPromise = ctx
         .probeSessionDetail()
         .then((detail) => {
           const prewarmed = ctx.prewarmedChatWindow;
           ctx.prewarmedChatWindow = null;
+          if (!isEnvironmentStillCurrent(envSnap)) {
+            if (prewarmed && !prewarmed.isDestroyed()) prewarmed.destroy();
+            return ctx.windows.chat || null;
+          }
           if (detail.status === "login") {
             clearOfflineInfo();
             if (prewarmed && !prewarmed.isDestroyed()) prewarmed.destroy();
@@ -1185,9 +1343,13 @@ function createWindowManager(ctx) {
           });
         })
         .finally(() => {
-          entering = null;
-          disposePrewarmedChatWindow();
+          if (entering === currentPromise) {
+            entering = null;
+            enteringEnv = null;
+            disposePrewarmedChatWindow();
+          }
         });
+      entering = currentPromise;
     }
     return entering;
   }
@@ -1337,7 +1499,7 @@ function createWindowManager(ctx) {
   }
 
   const QUICK_ASK_WIDTH = 640;
-  const QUICK_ASK_HEIGHT = 468;
+  const QUICK_ASK_HEIGHT = 580;
   let quickAskBlurSuppressUntil = 0;
 
   function computeQuickAskBounds(
@@ -1390,7 +1552,7 @@ function createWindowManager(ctx) {
     }
   }
 
-  function quickAskUiState() {
+  function quickAskUiState({ includeClipboard = true } = {}) {
     const shortcutStatus = ctx.quickAskShortcut?.getStatus?.() || null;
     const cfg = ctx.config?.peek ? ctx.config.peek() : {};
     const shortcut =
@@ -1406,7 +1568,7 @@ function createWindowManager(ctx) {
       shortcutLabel:
         shortcutStatus?.shortcutLabel ||
         desktopPrefs.formatQuickAskShortcutLabel(shortcut),
-      clipboardPreview: readQuickAskClipboardPreview(),
+      clipboardPreview: includeClipboard ? readQuickAskClipboardPreview() : "",
     };
   }
 
@@ -1498,13 +1660,21 @@ function createWindowManager(ctx) {
     if (!win || win.isDestroyed()) return null;
     positionQuickAskWindow(win);
     quickAskBlurSuppressUntil = Date.now() + 180;
-    const state = quickAskUiState();
+    const state = quickAskUiState({ includeClipboard: false });
     try {
       win.webContents?.send?.("quick-ask:open", state);
     } catch {}
     win.show();
     if (typeof win.moveTop === "function") win.moveTop();
     win.focus();
+    setImmediate(() => {
+      if (!win || win.isDestroyed() || !win.isVisible()) return;
+      const clipboardPreview = readQuickAskClipboardPreview();
+      if (!clipboardPreview) return;
+      try {
+        win.webContents?.send?.("quick-ask:clipboard", { clipboardPreview });
+      } catch {}
+    });
     return win;
   }
 
@@ -1596,6 +1766,7 @@ function createWindowManager(ctx) {
     retryFromLauncher,
     flushPendingDeepLink,
     handleDeepLinkUrl,
+    chatWindowTitle,
     openChat,
     openApp,
     openDeviceSettings,

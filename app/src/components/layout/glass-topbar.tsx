@@ -8,8 +8,8 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   cloneElement,
   type FocusEvent,
-  memo,
   type MouseEvent,
+  memo,
   type PointerEvent,
   type ReactElement,
   startTransition,
@@ -19,6 +19,7 @@ import {
 } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { RosterToggle } from "@/components/layout/roster-toggle";
+import { TopBarRuntimeModeBadge } from "@/components/layout/runtime-mode-indicator";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import {
   Tooltip,
@@ -222,7 +223,11 @@ export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton()
   );
 });
 
-export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
+export const GlassTopBar = memo(function GlassTopBar({
+  scope = "app",
+}: {
+  scope?: ShellScope;
+}) {
   const sidebar = useOptionalSidebar();
   const mobile = Boolean(sidebar?.isMobile);
   const collapsed = Boolean(sidebar && !mobile && sidebar.state === "collapsed");
@@ -280,10 +285,12 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
             {bridge && !isMacDesktop && scope === "app" ? (
               <TopBarWorkbenchToggle />
             ) : null}
+            {!isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
           </div>
           <div className="glass-topbar-end">
             {bridge ? (
               <>
+                {isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
                 {isMacDesktop && scope === "app" ? (
                   <TopBarWorkbenchToggle />
                 ) : null}
@@ -291,6 +298,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
               </>
             ) : (
               <>
+                {isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
                 <MobileSearchButton scope={scope} />
                 {scope === "app" ? <TopBarWorkbenchToggle /> : null}
               </>
@@ -313,7 +321,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
                 </span>
               ) : null}
             </span>
-            {sidebar && !collapsed && scope !== "app" ? (
+            {sidebar && !collapsed ? (
               <RosterToggle
                 className="a-top-collapse-btn ico-btn"
                 scope={scope}
@@ -323,6 +331,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
           <div className="a-top-stage-bar">
             <div className="a-top-stage-left" />
             <div className="a-top-right glass-topbar-end">
+              <TopBarRuntimeModeBadge />
               {bridge ? <TopBarWindowControls /> : null}
             </div>
           </div>
@@ -330,7 +339,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
       )}
     </header>
   );
-}
+});
 
 /** 手机顶栏左上角 `☰` 抽屉按钮上的待处理红点：仅在手机模式挂载，避免桌面端多出一份轮询订阅。 */
 function MobileDrawerPendingDot() {

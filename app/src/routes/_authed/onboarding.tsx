@@ -161,7 +161,7 @@ function LocalModelSetupStep({
         testIdPrefix="onboarding-preset"
       />
 
-      <div className="mt-5 w-full max-w-lg rounded-2xl border border-border bg-card p-6">
+      <div className="mt-5 w-full max-w-lg rounded-2xl border border-border bg-card p-4 sm:p-6">
         <ChatModelFormFields
           form={form}
           idPrefix="onboarding"
@@ -173,7 +173,7 @@ function LocalModelSetupStep({
 
         {feedback ? (
           <p
-            className={`mt-4 flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm ${
+            className={`mt-4 flex items-start gap-2 rounded-lg px-3 py-2.5 text-sm ${
               feedback.ok
                 ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                 : "bg-destructive/10 text-destructive"
@@ -182,9 +182,11 @@ function LocalModelSetupStep({
             role={feedback.ok ? "status" : "alert"}
           >
             {feedback.ok ? (
-              <IconCircleCheck className="size-4 shrink-0" />
+              <IconCircleCheck className="mt-0.5 size-4 shrink-0" />
             ) : null}
-            <span>{feedback.message}</span>
+            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+              {feedback.message}
+            </span>
           </p>
         ) : null}
 
@@ -289,7 +291,7 @@ function RosterStep({
             <button
               aria-pressed={selected}
               className={cn(
-                "bg-card p-4 rounded-xl border text-left flex flex-row gap-3.5 items-center transition-all cursor-pointer",
+                "bg-card p-4 rounded-xl border text-left flex flex-row gap-3.5 items-center transition-colors cursor-pointer",
                 selected
                   ? "border-primary ring-2 ring-primary/30 shadow-sm"
                   : "border-border hover:border-primary/50 hover:bg-card/90",
@@ -496,7 +498,7 @@ function OnboardingPage() {
               {steps.map((stepKind, index) => (
                 <span
                   className={cn(
-                    "h-1.5 rounded-full transition-all duration-300",
+                    "h-1.5 rounded-full transition-colors duration-300",
                     index === safeStep
                       ? "w-6 bg-primary"
                       : index < safeStep
@@ -553,7 +555,10 @@ function OnboardingPage() {
               </AnimatePresence>
 
               {exitError ? (
-                <p className="mt-4 text-destructive text-sm text-center" role="alert">
+                <p
+                  className="mt-4 break-words [overflow-wrap:anywhere] text-center text-destructive text-sm"
+                  role="alert"
+                >
                   {exitError.message}
                 </p>
               ) : null}

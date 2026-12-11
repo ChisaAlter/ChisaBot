@@ -7,10 +7,11 @@
  *
  * 产物：src/ui/skyglass-tokens.css（:root / .dark 令牌、@property、天空背景与星星，逐字取自 app/src/styles.css）
  *       src/ui/sky.js（computeSky，逐字取自 app/src/lib/sky.ts，只去掉 TypeScript 类型）
+ *       src/ui/quick-ask-actions.js（双端随手问快捷动作单信源，取自 shared/quick-ask-actions.ts）
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.resolve(here, "../../app/src");
@@ -86,4 +87,43 @@ ${fn}
 if (typeof module !== "undefined") module.exports = { computeSky };
 `,
 );
-console.log("skyglass-tokens.css + sky.js 已更新");
+
+const sharedQuickAskPath = path.resolve(
+  here,
+  "../../shared/quick-ask-actions.ts",
+);
+if (!fs.existsSync(sharedQuickAskPath)) {
+  throw new Error(`找不到随手问共享动作源文件：${sharedQuickAskPath}`);
+}
+const quickAskMod = await import(pathToFileURL(sharedQuickAskPath).href);
+const serializedPrompts = JSON.stringify(quickAskMod.QUICK_ASK_PROMPTS, null, 2);
+const serializedActions = JSON.stringify(quickAskMod.QUICK_ASK_ACTIONS, null, 2);
+fs.writeFileSync(
+  path.join(out, "quick-ask-actions.js"),
+  `"use strict";
+/* 由 pc/scripts/sync-skyglass.mjs 从 shared/quick-ask-actions.ts 生成，请勿手改。 */
+const QUICK_ASK_PROMPTS = Object.freeze(${serializedPrompts});
+
+const QUICK_ASK_ACTIONS = Object.freeze(
+  ${serializedActions}.map((item) => Object.freeze(item)),
+);
+
+function findQuickAskAction(id) {
+  return QUICK_ASK_ACTIONS.find((item) => item.id === id);
+}
+
+if (typeof window !== "undefined") {
+  window.QUICK_ASK_PROMPTS = QUICK_ASK_PROMPTS;
+  window.QUICK_ASK_ACTIONS = QUICK_ASK_ACTIONS;
+  window.findQuickAskAction = findQuickAskAction;
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    QUICK_ASK_PROMPTS,
+    QUICK_ASK_ACTIONS,
+    findQuickAskAction,
+  };
+}
+`,
+);
+console.log("skyglass-tokens.css + sky.js + quick-ask-actions.js 已更新");

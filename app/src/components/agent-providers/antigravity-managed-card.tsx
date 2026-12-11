@@ -398,9 +398,9 @@ export function AntigravityManagedCard({
       data-testid="antigravity-managed-card"
     >
       {writeDisabled ? (
-        <div className="flex items-center gap-2 bg-[var(--sem-warn-soft)] px-4 py-2 text-xs text-[var(--sem-warn)]">
-          <IconAlertCircle className="size-3.5 shrink-0" />
-          <span>
+        <div className="flex items-start gap-2 bg-[var(--sem-warn-soft)] px-4 py-2 text-xs text-[var(--sem-warn)]">
+          <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
             {readOnly
               ? "当前为只读视图（仅管理员可修改服务器本机运行时与账号）。"
               : "所在运行环境当前离线，上线后才可安装运行时或执行账号登录。"}
@@ -521,7 +521,7 @@ export function AntigravityManagedCard({
         ) : null}
 
         {runtimeUnsupported ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <div className="break-words rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 [overflow-wrap:anywhere] dark:text-amber-300">
             {runtime.unsupportedReason ||
               "当前宿主平台暂不支持自动托管安装，请在下方手动指定可执行文件路径。"}
           </div>
@@ -575,7 +575,7 @@ export function AntigravityManagedCard({
               />
             </div>
             {installJob.message ? (
-              <div className="text-[11px] text-muted-foreground">
+              <div className="min-w-0 break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
                 {installJob.message}
               </div>
             ) : null}
@@ -584,15 +584,19 @@ export function AntigravityManagedCard({
 
         {/* 安装失败提示与重试 */}
         {installJob?.status === "failed" ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            <div className="flex min-w-0 flex-1 items-start gap-2">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            role="alert"
+          >
+            <div className="flex min-w-0 flex-[1_1_14rem] items-start gap-2">
               <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="min-w-0 [overflow-wrap:anywhere]">
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                 {installJob.error ||
                   "安装失败，请检查网络连接或代理配置后重试。"}
               </span>
             </div>
             <Button
+              className="shrink-0"
               disabled={
                 writeDisabled ||
                 runtimeUnsupported ||
@@ -625,7 +629,7 @@ export function AntigravityManagedCard({
               </span>
               <span
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+                  "inline-flex max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
                   isAuthenticated
                     ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                     : "bg-muted text-muted-foreground",
@@ -633,10 +637,12 @@ export function AntigravityManagedCard({
               >
                 {isAuthenticated ? (
                   <>
-                    <IconCircleCheck className="size-3" />
-                    {authDisplayLabel
-                      ? `已登录 · ${authDisplayLabel}`
-                      : "已登录"}
+                    <IconCircleCheck className="size-3 shrink-0" />
+                    <span className="min-w-0 truncate">
+                      {authDisplayLabel
+                        ? `已登录 · ${authDisplayLabel}`
+                        : "已登录"}
+                    </span>
                   </>
                 ) : (
                   "未登录"
@@ -720,21 +726,24 @@ export function AntigravityManagedCard({
 
         {/* 登录进行中（启动 / 提交 / 验证） */}
         {isLoginRunning && loginSession ? (
-          <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--stage-bg)] px-3 py-2.5 text-xs">
-            <div className="flex items-center gap-2 text-[var(--ink-3)]">
-              <IconLoader2 className="size-3.5 animate-spin text-[var(--accent)]" />
-              <span>
-                {loginSession.stage
-                  ? LOGIN_STAGE_LABELS[loginSession.stage]
-                  : "正在处理 Google 登录…"}
-              </span>
-              {loginSession.message ? (
-                <span className="text-[11px] opacity-80">
-                  {`· ${loginSession.message}`}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--stage-bg)] px-3 py-2.5 text-xs">
+            <div className="flex min-w-0 flex-[1_1_12rem] items-start gap-2 text-[var(--ink-3)]">
+              <IconLoader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                <span>
+                  {loginSession.stage
+                    ? LOGIN_STAGE_LABELS[loginSession.stage]
+                    : "正在处理 Google 登录…"}
                 </span>
-              ) : null}
+                {loginSession.message ? (
+                  <span className="ml-1 text-[11px] opacity-80">
+                    {`· ${loginSession.message}`}
+                  </span>
+                ) : null}
+              </span>
             </div>
             <Button
+              className="shrink-0"
               disabled={writeDisabled || cancelLoginMutation.isPending}
               onClick={() => void handleCancelLogin()}
               size="xs"
@@ -808,7 +817,7 @@ export function AntigravityManagedCard({
               <div className="flex flex-wrap items-center gap-2">
                 <Input
                   aria-label="Google 授权码或回调链接"
-                  className="min-w-0 flex-1 font-mono text-xs"
+                  className="min-w-0 flex-[1_1_13rem] font-mono text-xs"
                   disabled={writeDisabled || submitLoginMutation.isPending}
                   id={`ag-auth-code-${instance.id}`}
                   onChange={(e) => setAuthCode(e.target.value)}
@@ -850,9 +859,12 @@ export function AntigravityManagedCard({
         ) : null}
 
         {loginSession?.status === "failed" ? (
-          <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <div
+            className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            role="alert"
+          >
             <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
+            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
               {loginSession.error || "登录失败，请重新尝试。"}
             </span>
           </div>

@@ -1,5 +1,6 @@
 import { IconCheck } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/skyglass";
 import type { MarkdownBoardDocPayload } from "../../../../shared/task-board-core";
 import { MarkdownOverlayEditor } from "./markdown-overlay-editor";
 import type { DocDraftState } from "./use-board-mutations";
@@ -47,7 +48,9 @@ export function TaskBoardDocPanel({
   return (
     <section className="tc-board-doc-panel" data-board-id={boardId}>
       {isLoading ? (
-        <div className="tc-empty">{`正在读取 ${activeDocRelFile}…`}</div>
+        <p className="py-8 text-center text-muted-foreground text-sm" role="status">
+          {`正在读取 ${activeDocRelFile}…`}
+        </p>
       ) : docPayload ? (
         <>
           <div className="tc-board-doc-bar">
@@ -124,7 +127,7 @@ export function TaskBoardDocPanel({
           />
         </>
       ) : (
-        <div className="tc-empty">{"无法读取该文档内容。"}</div>
+        <EmptyState title="无法读取该文档内容。" />
       )}
     </section>
   );

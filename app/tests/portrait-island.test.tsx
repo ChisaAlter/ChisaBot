@@ -37,6 +37,7 @@ import { takeSidebarSearchFocus } from "@/lib/sidebar-search";
 let GlassShell: typeof import("@/components/layout/glass-shell").GlassShell;
 let GlassTopBar: typeof import("@/components/layout/glass-topbar").GlassTopBar;
 let resetToggleTipKeyboardForTest: typeof import("@/components/layout/glass-topbar").resetToggleTipKeyboardForTest;
+let WorkingCrewStrip: typeof import("@/components/layout/working-crew-strip").WorkingCrewStrip;
 let computePortraitIslandCenter: typeof import("@/components/layout/working-crew-strip").computePortraitIslandCenter;
 let computePortraitMaxCompactWidth: typeof import("@/components/layout/working-crew-strip").computePortraitMaxCompactWidth;
 let resolvePortraitIslandMinGap: typeof import("@/components/layout/working-crew-strip").resolvePortraitIslandMinGap;
@@ -269,6 +270,36 @@ async function renderWithAppProviders(
 let activeQueryClients: QueryClient[] = [];
 let botChatCleanups: (() => void)[] = [];
 let registeredHere = false;
+let originalInnerWidthDesc: PropertyDescriptor | undefined;
+let originalOuterWidthDesc: PropertyDescriptor | undefined;
+let originalInnerWidth = 1024;
+let originalOuterWidth = 1024;
+let originalMatchMedia: typeof window.matchMedia | undefined;
+
+function restoreViewport() {
+  if (typeof window === "undefined") return;
+  if (originalInnerWidthDesc) {
+    Object.defineProperty(window, "innerWidth", originalInnerWidthDesc);
+  } else {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: originalInnerWidth,
+    });
+  }
+  if (originalOuterWidthDesc) {
+    Object.defineProperty(window, "outerWidth", originalOuterWidthDesc);
+  } else {
+    Object.defineProperty(window, "outerWidth", {
+      configurable: true,
+      writable: true,
+      value: originalOuterWidth,
+    });
+  }
+  if (originalMatchMedia) {
+    window.matchMedia = originalMatchMedia;
+  }
+}
 
 beforeAll(async () => {
   if (
@@ -278,6 +309,17 @@ beforeAll(async () => {
     GlobalRegistrator.register();
     registeredHere = true;
   }
+  originalInnerWidthDesc = Object.getOwnPropertyDescriptor(
+    window,
+    "innerWidth",
+  );
+  originalOuterWidthDesc = Object.getOwnPropertyDescriptor(
+    window,
+    "outerWidth",
+  );
+  originalInnerWidth = window.innerWidth;
+  originalOuterWidth = window.outerWidth;
+  originalMatchMedia = window.matchMedia;
   const [glassShellMod, glassTopBarMod, crewStripMod, sidebarMod, tooltipMod] =
     await Promise.all([
       import("@/components/layout/glass-shell"),
@@ -289,6 +331,7 @@ beforeAll(async () => {
   GlassShell = glassShellMod.GlassShell;
   GlassTopBar = glassTopBarMod.GlassTopBar;
   resetToggleTipKeyboardForTest = glassTopBarMod.resetToggleTipKeyboardForTest;
+  WorkingCrewStrip = crewStripMod.WorkingCrewStrip;
   computePortraitIslandCenter = crewStripMod.computePortraitIslandCenter;
   computePortraitMaxCompactWidth = crewStripMod.computePortraitMaxCompactWidth;
   resolvePortraitIslandMinGap = crewStripMod.resolvePortraitIslandMinGap;
@@ -302,6 +345,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  restoreViewport();
   await act(async () => {});
   if (registeredHere) {
     await GlobalRegistrator.unregister();
@@ -336,6 +380,7 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-compact");
   document.documentElement.removeAttribute("data-maximized");
   document.documentElement.removeAttribute("data-resizing");
+  restoreViewport();
 });
 
 describe("computePortraitIslandCenter 竖屏防碰撞居中与拖拽热区算法", () => {
@@ -754,7 +799,7 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
     const compactBtn = view.getByTestId("working-crew-chip-bot-xingling");
     expect(compactBtn.textContent).toContain("星灵");
 
-    // 点击紧缩胶囊展开：宽度按 min(392, 390 - 24) = 366px 夹紧，水平居中于 50%
+    // 点击紧缩胶囊展开：纯 CSS 展开卡渲染，不写入 shell 内联宽度，水平居中于 50%
     fireEvent.click(compactBtn);
     await waitFor(() => {
       expect(strip.getAttribute("data-expanded")).toBe("true");
@@ -766,8 +811,10 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
       390 - PORTRAIT_EXPANDED_MARGIN_PX,
     );
     expect(expectedW).toBe(366);
-    expect(shell.style.width).toBe(`${expectedW}px`);
+    expect(shell.style.width).toBe("");
+    expect(shell.style.height).toBe("");
     expect(strip.style.left).toBe("50%");
+    expect(strip.style.getPropertyValue("--island-center-x")).toBe("50%");
 
     const expandedView = view.getByTestId("living-island-expanded");
     expect(expandedView.getAttribute("aria-hidden")).toBeNull();
@@ -781,7 +828,7 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
     });
   });
 
-  test("idleBot.name 从长 UUID 异步回填为短名后，.dyn-shell 宽度自动收敛且响应紧缩内容 ResizeObserver", async () => {
+  test("idleBot.name 从长 UUID 异步回填为短名时零内联宽高回流，且 ResizeObserver 不自观察灵动岛节点", async () => {
     const longBotId = "0194f1c2-8a7b-7e12-b3d4-998877665544";
     const unpublish = publishBotChat({
       agentId: longBotId,
@@ -799,7 +846,14 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
     botChatCleanups.push(unpublish);
 
     const prevResizeObserver = globalThis.ResizeObserver;
+    const prevRaf = window.requestAnimationFrame;
+    const prevCancelRaf = window.cancelAnimationFrame;
+    const prevGetBoundingClientRect =
+      HTMLElement.prototype.getBoundingClientRect;
     const observedCallbacks = new Map<Element, ResizeObserverCallback>();
+    const pendingRafs = new Map<number, FrameRequestCallback>();
+    let rafSeq = 0;
+
     class FakeResizeObserver {
       private cb: ResizeObserverCallback;
       constructor(cb: ResizeObserverCallback) {
@@ -819,25 +873,53 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
     }
     globalThis.ResizeObserver =
       FakeResizeObserver as unknown as typeof ResizeObserver;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = ++rafSeq;
+      pendingRafs.set(id, cb);
+      return id;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      pendingRafs.delete(id);
+    }) as typeof window.cancelAnimationFrame;
 
-    const prevScrollWidthDesc = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "scrollWidth",
-    );
-    let fontLoadedExtraWidth = 0;
-    Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
-      configurable: true,
-      get(this: HTMLElement) {
-        if (this.classList.contains("dyn-compact-view")) {
-          const text = this.textContent?.trim() ?? "";
-          return (text.length > 8 ? 148 : 81) + fontLoadedExtraWidth;
-        }
-        return 0;
-      },
-    });
+    const flushRaf = () => {
+      const callbacks = [...pendingRafs.values()];
+      pendingRafs.clear();
+      for (const cb of callbacks) cb(performance.now());
+    };
+
+    let currentViewportW = 420;
+    const makeRect = (left: number, width: number): DOMRect =>
+      ({
+        left,
+        right: left + width,
+        top: 0,
+        bottom: 44,
+        width,
+        height: 44,
+        x: left,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.classList.contains("a-monolith")) {
+        return makeRect(0, currentViewportW);
+      }
+      if (this.classList.contains("glass-topbar-start")) {
+        return makeRect(10, 62);
+      }
+      if (this.classList.contains("glass-topbar-end")) {
+        return makeRect(currentViewportW - 123, 115);
+      }
+      if (this.classList.contains("dyn-compact-shell")) {
+        return makeRect(0, 112);
+      }
+      return prevGetBoundingClientRect.call(this);
+    };
 
     try {
-      installViewport(420);
+      installViewport(currentViewportW);
       const qc = createTestQueryClient();
       // 模拟冷加载：首次挂载时 agents 列表尚未返回，名称先回退为长 UUID
       qc.setQueryData(agentKeys.list(false), []);
@@ -850,12 +932,25 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
         { queryClient: qc },
       );
 
+      const monolith = view.getByTestId("workspace-monolith");
+      const strip = view.getByTestId("working-crew-strip");
       const shell = view.getByTestId("living-island-shell");
       const compactBtn = view.getByTestId(`working-crew-chip-${longBotId}`);
       expect(compactBtn.textContent).toContain(longBotId);
-      expect(shell.style.width).toBe("150px");
+      // 零内联宽高写入：尺寸完全交给 CSS fit-content + --island-compact-max-w
+      expect(shell.style.width).toBe("");
+      expect(shell.style.height).toBe("");
+      expect(compactBtn.style.width).toBe("");
+      expect(strip.style.getPropertyValue("--island-compact-max-w")).toBe(
+        "189px",
+      );
 
-      // 模拟 /api/agents 异步返回真实短名「星灵」，不需任何手动点击即自动收敛宽度
+      // ResizeObserver 仅观察外框与顶栏左右槽，绝不观察灵动岛自身或按钮（彻底打破反馈环）
+      expect(observedCallbacks.has(monolith)).toBe(true);
+      expect(observedCallbacks.has(shell)).toBe(false);
+      expect(observedCallbacks.has(compactBtn)).toBe(false);
+
+      // 模拟 /api/agents 异步返回真实短名「星灵」，文案更新且仍无内联宽高写入
       act(() => {
         qc.setQueryData(agentKeys.list(false), [
           {
@@ -880,33 +975,32 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
 
       await waitFor(() => {
         expect(compactBtn.textContent).toContain("星灵");
-        expect(shell.style.width).toBe("83px");
       });
+      expect(shell.style.width).toBe("");
+      expect(compactBtn.style.width).toBe("");
 
-      // 模拟字体异步加载引起紧缩按钮 ResizeObserver 尺寸变化，胶囊宽度同步跟随
-      const compactCallback = observedCallbacks.get(compactBtn);
-      expect(compactCallback).toBeDefined();
-      fontLoadedExtraWidth = 5;
-      compactCallback?.(
-        [{ target: compactBtn } as unknown as ResizeObserverEntry],
+      // 外框尺寸变化经单一 rAF 合帧 ResizeObserver 更新 --island-compact-max-w
+      currentViewportW = 500;
+      const monolithCb = observedCallbacks.get(monolith);
+      expect(monolithCb).toBeDefined();
+      monolithCb?.(
+        [{ target: monolith } as unknown as ResizeObserverEntry],
         {} as ResizeObserver,
       );
-      expect(shell.style.width).toBe("88px");
+      flushRaf();
+      expect(strip.style.getPropertyValue("--island-compact-max-w")).toBe(
+        "269px",
+      );
+      expect(shell.style.width).toBe("");
     } finally {
       globalThis.ResizeObserver = prevResizeObserver;
-      if (prevScrollWidthDesc) {
-        Object.defineProperty(
-          HTMLElement.prototype,
-          "scrollWidth",
-          prevScrollWidthDesc,
-        );
-      } else {
-        delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
-      }
+      window.requestAnimationFrame = prevRaf;
+      window.cancelAnimationFrame = prevCancelRaf;
+      HTMLElement.prototype.getBoundingClientRect = prevGetBoundingClientRect;
     }
   });
 
-  test("380px 竖屏左 [≡][◨] + 右 4 窗控下，超长名 + 并行任务严格夹紧在拖拽安全距内且拉宽后自动恢复", async () => {
+  test("380px 竖屏左 [≡][◨] + 右 4 窗控下，超长名 + 并行任务通过 --island-compact-max-w 严格夹紧在拖拽安全距内且拉宽后自动恢复", async () => {
     const { bridge } = createFakeBridge({
       platform: "win32",
       compact: true,
@@ -917,13 +1011,10 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
     let currentViewportW = 380;
     const leftOccupiedRight = 72; // 10px + [≡ 30] + 2 + [◨ 30]
     const rightWidthFromEdge = 123; // 4×28 + 3×1 + 8px 右留白
+    const compactNaturalW = 285;
 
     const prevGetBoundingClientRect =
       HTMLElement.prototype.getBoundingClientRect;
-    const prevScrollWidthDesc = Object.getOwnPropertyDescriptor(
-      HTMLElement.prototype,
-      "scrollWidth",
-    );
 
     const makeRect = (left: number, width: number): DOMRect =>
       ({
@@ -949,22 +1040,20 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
         const rightLeft = currentViewportW - rightWidthFromEdge;
         return makeRect(rightLeft, rightWidthFromEdge - 8);
       }
-      if (this.classList.contains("dyn-shell")) {
-        const styledW = Number.parseFloat(this.style.width || "0");
-        return makeRect(0, Number.isFinite(styledW) ? styledW : 0);
+      if (this.classList.contains("dyn-compact-shell")) {
+        // 模拟 CSS width: fit-content; max-width: var(--island-compact-max-w)
+        const nav = this.closest<HTMLElement>(".working-crew-strip");
+        const cssMaxW = Number.parseFloat(
+          nav?.style.getPropertyValue("--island-compact-max-w") || "",
+        );
+        const clamped =
+          Number.isFinite(cssMaxW) && cssMaxW > 0
+            ? Math.min(compactNaturalW, cssMaxW)
+            : compactNaturalW;
+        return makeRect(0, clamped);
       }
       return prevGetBoundingClientRect.call(this);
     };
-
-    Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
-      configurable: true,
-      get(this: HTMLElement) {
-        if (this.classList.contains("dyn-compact-view")) {
-          return 283;
-        }
-        return 0;
-      },
-    });
 
     try {
       installViewport(currentViewportW);
@@ -1075,55 +1164,101 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
         containerWidth: currentViewportW,
       });
       expect(maxCompactW380).toBe(149);
+      expect(shell.style.width).toBe("");
+      expect(strip.style.getPropertyValue("--island-compact-max-w")).toBe(
+        "149px",
+      );
 
-      const renderedW380 = Number.parseFloat(shell.style.width);
+      const effectiveW380 = Math.min(compactNaturalW, maxCompactW380);
       const renderedCenter380 = Number.parseFloat(strip.style.left);
-      expect(renderedW380).toBeLessThanOrEqual(maxCompactW380);
-      expect(renderedW380).toBe(149);
-      expect(shell.style.maxWidth).toBe("149px");
       // 严格断言渲染后左右边界零侵入，各自保留 ≥ 18px 可拖拽安全热区
-      expect(renderedCenter380 - renderedW380 / 2).toBeGreaterThanOrEqual(
+      expect(renderedCenter380 - effectiveW380 / 2).toBeGreaterThanOrEqual(
         leftOccupiedRight + PORTRAIT_ISLAND_MIN_GAP_PX,
       );
-      expect(renderedCenter380 + renderedW380 / 2).toBeLessThanOrEqual(
+      expect(renderedCenter380 + effectiveW380 / 2).toBeLessThanOrEqual(
         rightOccupiedLeft380 - PORTRAIT_ISLAND_MIN_GAP_PX,
       );
 
-      // 窗口拉宽至 540px 后，净宽增至 309px，胶囊自动放宽回完整自然宽度 285px 且仍保留拖拽安全距
+      // 窗口拉宽至 540px 后，--island-compact-max-w 放宽至 309px，自然宽度 285px 仍保留拖拽安全距
       currentViewportW = 540;
       installViewport(currentViewportW);
       act(() => {
         window.dispatchEvent(new Event("resize"));
       });
       const rightOccupiedLeft540 = currentViewportW - rightWidthFromEdge; // 417
-      const renderedW540 = Number.parseFloat(shell.style.width);
+      const maxCompactW540 = 309;
+      expect(strip.style.getPropertyValue("--island-compact-max-w")).toBe(
+        `${maxCompactW540}px`,
+      );
+      expect(shell.style.width).toBe("");
+      const effectiveW540 = Math.min(compactNaturalW, maxCompactW540);
       const renderedCenter540 = Number.parseFloat(strip.style.left);
-      expect(renderedW540).toBe(285);
-      expect(shell.style.maxWidth).toBe("309px");
-      expect(renderedCenter540 - renderedW540 / 2).toBeGreaterThanOrEqual(
+      expect(renderedCenter540 - effectiveW540 / 2).toBeGreaterThanOrEqual(
         leftOccupiedRight + PORTRAIT_ISLAND_MIN_GAP_PX,
       );
-      expect(renderedCenter540 + renderedW540 / 2).toBeLessThanOrEqual(
+      expect(renderedCenter540 + effectiveW540 / 2).toBeLessThanOrEqual(
         rightOccupiedLeft540 - PORTRAIT_ISLAND_MIN_GAP_PX,
       );
     } finally {
       HTMLElement.prototype.getBoundingClientRect = prevGetBoundingClientRect;
-      if (prevScrollWidthDesc) {
-        Object.defineProperty(
-          HTMLElement.prototype,
-          "scrollWidth",
-          prevScrollWidthDesc,
-        );
-      } else {
-        delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
-      }
     }
   });
 
-  test("scope='settings' 竖屏不挂载灵动岛，仅保留融入顶带与 data-mobile='true'", async () => {
+  test("scope='settings' 竖屏不挂载常驻灵动岛，仅保留融入顶带与 data-mobile='true'", async () => {
     const view = await renderShell("settings", 420);
     const monolith = view.getByTestId("workspace-monolith");
     expect(monolith.getAttribute("data-mobile")).toBe("true");
     expect(view.queryByTestId("working-crew-strip")).toBeNull();
+  });
+
+  test("WorkingCrewStrip mode='alert-only'：空闲时返回 null，有待审批或运行态时按 alert-only 浮现并可展开", async () => {
+    const unpublish = publishBotChat({
+      agentId: "bot-xingling",
+      settingsOpen: false,
+      computerOpen: false,
+      needsYou: false,
+      freshTopic: true,
+      canSettings: true,
+      canComputer: false,
+      canNewTopic: true,
+      toggleSettings: () => {},
+      toggleComputer: () => {},
+      newTopic: () => {},
+    });
+    botChatCleanups.push(unpublish);
+
+    // 1. 空闲态（即使已发布当前对话伙伴）在 alert-only 模式下不渲染
+    const idleQc = createTestQueryClient(EMPTY_APPROVALS);
+    activeQueryClients.push(idleQc);
+    const idleView = await renderWithAppProviders(
+      <div className="a-monolith" data-mobile="false">
+        <div className="a-stage" />
+        <WorkingCrewStrip mode="alert-only" />
+      </div>,
+      { queryClient: idleQc },
+    );
+    expect(idleView.queryByTestId("working-crew-strip")).toBeNull();
+    cleanup();
+
+    // 2. 存在待审批项时立即浮现，带 data-mode="alert-only" 且可点击展开
+    const alertQc = createTestQueryClient(PENDING_APPROVALS);
+    activeQueryClients.push(alertQc);
+    const alertView = await renderWithAppProviders(
+      <div className="a-monolith" data-mobile="false">
+        <div className="a-stage" />
+        <WorkingCrewStrip mode="alert-only" />
+      </div>,
+      { queryClient: alertQc },
+    );
+    const strip = alertView.getByTestId("working-crew-strip");
+    expect(strip.getAttribute("data-mode")).toBe("alert-only");
+    expect(strip.getAttribute("data-island-state")).toBe("attention");
+
+    const trigger = alertView.getByTestId("working-crew-chip-bot-xingling");
+    fireEvent.click(trigger);
+    await waitFor(() => {
+      expect(strip.getAttribute("data-expanded")).toBe("true");
+    });
+    expect(alertView.getByTestId("living-island-approval-bar")).toBeTruthy();
   });
 });

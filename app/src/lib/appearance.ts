@@ -133,9 +133,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfigV2 = {
   customAccent: null,
   material: "glass",
   canvas: {
-    kind: "sky",
-    scene: "auto",
-    weather: { enabled: false, city: null },
+    kind: "pure",
   },
   staticBackground: false,
 };
@@ -551,11 +549,7 @@ function normalizeWallpaperSource(
 
 function normalizeCanvasConfig(raw: unknown): CanvasConfig {
   if (!raw || typeof raw !== "object") {
-    return {
-      kind: "sky",
-      scene: "auto",
-      weather: { enabled: false, city: null },
-    };
+    return { kind: "pure" };
   }
   const c = raw as Record<string, unknown>;
   if (c.kind === "pure") {
@@ -579,6 +573,9 @@ function normalizeCanvasConfig(raw: unknown): CanvasConfig {
         DEFAULT_WALLPAPER_SCRIM,
       ),
     };
+  }
+  if (c.kind !== "sky") {
+    return { kind: "pure" };
   }
   const scene: SkySceneId =
     typeof c.scene === "string" && VALID_SKY_SCENES.has(c.scene as SkySceneId)
@@ -846,12 +843,7 @@ export function isDefaultAppearance(config: AppearanceConfigV2): boolean {
   if (config.material !== DEFAULT_APPEARANCE_CONFIG.material) return false;
   if (config.staticBackground !== DEFAULT_APPEARANCE_CONFIG.staticBackground)
     return false;
-  if (config.canvas.kind !== "sky") return false;
-  return (
-    config.canvas.scene === "auto" &&
-    config.canvas.weather.enabled === false &&
-    config.canvas.weather.city === null
-  );
+  return config.canvas.kind === "pure";
 }
 
 /**

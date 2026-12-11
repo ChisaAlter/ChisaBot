@@ -1,12 +1,12 @@
 import { IconRefresh } from "@tabler/icons-react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
-import type { ModelCatalogEntry } from "../../../../shared/model-selection";
 import { Button } from "@/components/ui/button";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList, ComboboxTrigger } from "@/components/ui/combobox";
 import { useModelSelectionSaving, useModelSelectionSync } from "@/lib/model-selection/hooks";
 import { refreshModelsMutationOptions, saveAgentModelMutationOptions } from "@/lib/model-selection/mutations";
 import { agentModelQueryOptions, modelCatalogQueryOptions, modelSelectionKeys } from "@/lib/model-selection/queries";
+import type { ModelCatalogEntry } from "../../../../shared/model-selection";
 
 type ModelOption = ModelCatalogEntry & { missing?: boolean };
 const labelOf = (option: ModelOption) => !option.id ? option.label : option.label === option.id ? option.id : `${option.label} · ${option.id}`;
@@ -44,7 +44,7 @@ function BotModelSettingsRow({ agentId, disabled = false, bare = false }: { agen
   const modelMissing = state.data?.available && catalog.data && !catalog.data.models.some((item) => item.id === state.data?.model);
 
   if (state.isPending) return <p className="py-1 text-xs text-muted-foreground" role="status">加载模型设置…</p>;
-  if (!state.data) return <div className="flex items-center gap-2"><p className="text-xs text-destructive" role="alert">{state.error?.message ?? "无法加载模型设置。"}</p><Button type="button" variant="ghost" size="xs" onClick={() => void state.refetch()}>重试</Button></div>;
+  if (!state.data) return <div className="flex flex-wrap items-center justify-between gap-2"><p className="min-w-0 flex-[1_1_12rem] break-words text-xs text-destructive [overflow-wrap:anywhere]" role="alert">{state.error?.message ?? "无法加载模型设置。"}</p><Button className="shrink-0" type="button" variant="ghost" size="xs" onClick={() => void state.refetch()}>重试</Button></div>;
 
   return (
     <div className="min-w-0">
@@ -76,8 +76,8 @@ function BotModelSettingsRow({ agentId, disabled = false, bare = false }: { agen
         {catalog.data && !bare ? <span className="shrink-0 text-xs text-muted-foreground">{catalog.data.models.length} 个模型</span> : null}
       </div>
       {saving ? <p className="pt-1 text-xs text-muted-foreground" role="status">正在保存模型…</p> : null}
-      {modelMissing ? <p className="pt-1 text-xs text-destructive" role="alert">当前模型 {state.data.model} 已不可用，请重新选择。</p> : null}
-      {save.error || refresh.error || catalog.error || state.error ? <p className="pt-1 text-xs text-destructive" role="alert">{save.error?.message ?? refresh.error?.message ?? catalog.error?.message ?? state.error?.message}</p> : null}
+      {modelMissing ? <p className="pt-1 break-words text-xs text-destructive [overflow-wrap:anywhere]" role="alert">当前模型 {state.data.model} 已不可用，请重新选择。</p> : null}
+      {save.error || refresh.error || catalog.error || state.error ? <p className="pt-1 break-words text-xs text-destructive [overflow-wrap:anywhere]" role="alert">{save.error?.message ?? refresh.error?.message ?? catalog.error?.message ?? state.error?.message}</p> : null}
       {!state.data.available ? <p className="pt-1 text-xs text-muted-foreground">此外部机器人的模型由其服务管理。</p>   : !saving && !bare ? <p className="pt-1 text-xs text-muted-foreground">{state.data.canManage ? "与聊天输入框同步，下一轮使用所选模型。" : "只有此机器人的拥有者或管理员可以更改模型。"}</p> : null}
     </div>
   );

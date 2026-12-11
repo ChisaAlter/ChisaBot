@@ -236,30 +236,94 @@ function createProfileOrchestrator(ctx) {
     return ctx.sshTunnelManager;
   }
 
+  function bumpProfileSwitchEpoch() {
+    ctx.profileSwitchEpoch = (ctx.profileSwitchEpoch || 0) + 1;
+  }
+
+  function isWindowMatchingPartitionAndOrigin(
+    win,
+    expectedPartition,
+    expectedOrigin,
+  ) {
+    if (!win || win.isDestroyed?.()) return false;
+    try {
+      if (
+        typeof session?.fromPartition === "function" &&
+        win.webContents?.session &&
+        win.webContents.session !== session.fromPartition(expectedPartition)
+      ) {
+        return false;
+      }
+    } catch {}
+    try {
+      const rawUrl = win.webContents?.getURL?.() || "";
+      if (!rawUrl || !expectedOrigin) return false;
+      return new URL(rawUrl).origin === new URL(expectedOrigin).origin;
+    } catch {
+      return false;
+    }
+  }
+
   async function startLocalMode({ openWindow = true } = {}) {
     const mgr = ensureLocalServerManager();
     const started = await mgr.start();
     lastReadyLocalOrigin = started.origin;
     lastReadyLocalToken = started.sessionToken;
 
+    const prevProfile = ctx.config.getActiveProfile();
+    const switchingIntoLocal = prevProfile?.id !== "local";
+
+    clearInterval(ctx.chatRetryTimer);
+    ctx.chatRetryTimer = null;
+    ctx.windowManager.cancelChatRetry();
+
     ctx.config.upsertProfile({
       id: "local",
       kind: "local",
       name: "本机运行",
     });
-    const prevProfile = ctx.config.getActiveProfile();
-    if (prevProfile && prevProfile.id !== "local") {
+
+    if (switchingIntoLocal) {
+      ctx.lastWebPath = "/";
       ctx.agent?.stop();
       ctx.agent = null;
       ctx.activeAgentRuntime = null;
       clearTimeout(ctx.enrollRetryTimer);
+      ctx.enrollIssue = "";
+      ctx.agentDetail = "";
       await ctx.sshTunnelManager?.disconnect?.().catch(() => {});
-      ctx.windowManager.persistActiveChatWindowBoundsNow();
-      if (ctx.windows.chat && !ctx.windows.chat.isDestroyed()) {
-        ctx.windows.chat.destroy();
-      }
-      ctx.windows.chat = null;
+    }
+
+    const localPartition = "persist:chisabot-local";
+    if (
+      ctx.prewarmedChatWindow &&
+      !ctx.prewarmedChatWindow.isDestroyed?.() &&
+      (switchingIntoLocal ||
+        !isWindowMatchingPartitionAndOrigin(
+          ctx.prewarmedChatWindow,
+          localPartition,
+          started.origin,
+        ))
+    ) {
       ctx.windowManager.disposePrewarmedChatWindow();
+    }
+    if (
+      ctx.windows.chat &&
+      !ctx.windows.chat.isDestroyed?.() &&
+      (switchingIntoLocal ||
+        !isWindowMatchingPartitionAndOrigin(
+          ctx.windows.chat,
+          localPartition,
+          started.origin,
+        ))
+    ) {
+      ctx.windowManager.persistActiveChatWindowBoundsNow();
+      ctx.windows.chat.destroy();
+      ctx.windows.chat = null;
+    }
+
+    if (switchingIntoLocal) {
+      bumpProfileSwitchEpoch();
     }
     ctx.config.setActiveProfile("local");
     ctx.windowManager.clearOfflineInfo();
@@ -336,7 +400,9 @@ function createProfileOrchestrator(ctx) {
     }
     try {
       clearInterval(ctx.chatRetryTimer);
+      ctx.chatRetryTimer = null;
       ctx.windowManager.cancelChatRetry();
+      ctx.lastWebPath = "/";
       clearTimeout(ctx.enrollRetryTimer);
       ctx.enrollIssue = "";
       ctx.agentDetail = "";
@@ -355,6 +421,7 @@ function createProfileOrchestrator(ctx) {
         await ctx.localServerManager.stop().catch(() => {});
       }
 
+      bumpProfileSwitchEpoch();
       ctx.config.setActiveProfile(target.id);
       ctx.windowManager.clearOfflineInfo();
       ctx.ensureSessionConfigured(ctx.partitionForProfile(target));
@@ -979,7 +1046,10 @@ function createProfileOrchestrator(ctx) {
 
   async function logout() {
     clearInterval(ctx.chatRetryTimer);
+    ctx.chatRetryTimer = null;
     ctx.windowManager.cancelChatRetry();
+    ctx.lastWebPath = "/";
+    bumpProfileSwitchEpoch();
     const local = ctx.config.peek();
     const activeProfile = ctx.config.getActiveProfile?.();
     const origin = ctx.serverOrigin() || local.serverUrl;
@@ -1069,6 +1139,10 @@ function createProfileOrchestrator(ctx) {
         prevProfile && prevProfile.id !== savedProfile.id,
       );
       if (switchedProfile) {
+        clearInterval(ctx.chatRetryTimer);
+        ctx.chatRetryTimer = null;
+        ctx.windowManager.cancelChatRetry();
+        ctx.lastWebPath = "/";
         if (ctx.agent) {
           ctx.agent.stop();
           ctx.agent = null;
@@ -1081,10 +1155,14 @@ function createProfileOrchestrator(ctx) {
           await ctx.sshTunnelManager.disconnect().catch(() => {});
         }
         ctx.windowManager.persistActiveChatWindowBoundsNow();
+        ctx.windowManager.disposePrewarmedChatWindow();
         if (ctx.windows.chat && !ctx.windows.chat.isDestroyed()) {
           ctx.windows.chat.destroy();
         }
         ctx.windows.chat = null;
+      }
+      if (switchedProfile) {
+        bumpProfileSwitchEpoch();
       }
       ctx.config.setActiveProfile(savedProfile.id);
       ctx.ensureSessionConfigured(ctx.activePartition());

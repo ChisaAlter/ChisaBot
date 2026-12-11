@@ -145,7 +145,7 @@ export function SourceSettings({
     <>
       <section className="space-y-5" aria-label="信息来源">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl space-y-2">
+          <div className="min-w-0 flex-[1_1_16rem] max-w-2xl space-y-2">
             <h2 className="text-lg font-semibold">发现值得推进的事情</h2>
             <p className="text-sm leading-relaxed text-muted-foreground">
               按来源巡检，发现的事项统一进入 Inbox。邮件、日历与 GitHub
@@ -353,7 +353,7 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
       </div>
 
       {budgetQuery.error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {budgetQuery.error.message}
         </p>
       ) : null}
@@ -459,7 +459,7 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
           </div>
 
           {saveBudget.error ? (
-            <p className="text-sm text-destructive" role="alert">
+            <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
               {saveBudget.error.message}
             </p>
           ) : null}
@@ -482,7 +482,7 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
       <div className="space-y-3">
         <h3 className="text-base font-medium">已静音与反馈规则</h3>
         {suppressionsQuery.error || removeSuppression.error ? (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
             {suppressionsQuery.error?.message ??
               removeSuppression.error?.message}
           </p>
@@ -491,10 +491,10 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
           <div className="divide-y divide-border rounded-2xl border border-border">
             {suppressions.map((item) => (
               <div
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5"
                 key={item.id}
               >
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-[1_1_13rem] space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">{item.label}</span>
                     <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
@@ -618,12 +618,12 @@ function RootsSection({ onChanged }: { onChanged: () => void }) {
         </Button>
       </form>
       {add.error || remove.error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {add.error?.message ?? remove.error?.message}
         </p>
       ) : null}
       {roots.isPending ? null : roots.error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {roots.error.message}
         </p>
       ) : roots.data?.roots.length ? (
@@ -766,7 +766,7 @@ function SourceRow({
         </div>
       </div>
       {source.lastError || scan.error || toggle.error ? (
-        <p className="break-words text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {scan.error?.message ?? toggle.error?.message ?? source.lastError}
         </p>
       ) : null}
@@ -1103,7 +1103,7 @@ function SourceEditor({
           </Field>
         </div>
         {agents.error || capabilities.error ? (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
             {agents.error?.message ?? capabilities.error?.message}
           </p>
         ) : null}
@@ -1122,7 +1122,7 @@ function SourceEditor({
         />
       </fieldset>
       {save.error ? (
-        <p className="text-sm text-destructive" role="alert">
+        <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
           {save.error.message}
         </p>
       ) : null}

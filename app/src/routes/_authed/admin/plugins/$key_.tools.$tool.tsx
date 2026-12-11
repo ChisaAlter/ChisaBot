@@ -97,7 +97,10 @@ function RouteComponent() {
   if (!plugins.data) {
     return (
       <PageShell backButton={back} title={toolName}>
-        <p className="mt-12 text-destructive text-sm" role="alert">
+        <p
+          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {"插件无法加载。"}
         </p>
       </PageShell>
@@ -146,7 +149,10 @@ function RouteComponent() {
       title={toolName}
     >
       {error ? (
-        <p className="text-destructive text-sm" role="alert">
+        <p
+          className="break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}

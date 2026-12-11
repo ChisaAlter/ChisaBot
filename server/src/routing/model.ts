@@ -17,6 +17,7 @@ export function createModelCompleter(deps: {
   model: RuntimeModel;
   resolveApiKey: () => Promise<string | null>;
   resolveConnection?: RuntimeModelResolver;
+  environment?: Readonly<Record<string, string | undefined>>;
   /**
    * 默认 "json"：路由/工具选择这类结构化判决消费方，请求带 response_format json_object。
    * 自由文本消费方（composer 的 AI 建议/行内补全）必须传 "text"——强制 JSON 化会让
@@ -34,7 +35,7 @@ export function createModelCompleter(deps: {
     const anthropic = model.provider === "anthropic";
     const response = await trustedEndpointFetch(
       "model-provider",
-      runtimeModelEndpoint(model),
+      runtimeModelEndpoint(model, deps.environment),
       {
         method: "POST",
         headers: {

@@ -253,7 +253,7 @@ export function ShortcutsDialog({
                 <button
                   aria-selected={active}
                   className={cn(
-                    "flex-1 rounded-md px-3 py-1.5 font-medium text-sm transition-all duration-150",
+                    "flex-1 rounded-md px-3 py-1.5 font-medium text-sm transition-colors duration-150",
                     active
                       ? "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -322,8 +322,8 @@ export function ShortcutsDialog({
                         data-testid={`shortcut-row-${hotkey.id}`}
                         key={hotkey.id}
                       >
-                        <div className="flex items-center justify-between gap-4">
-                          <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                          <div className="min-w-0 flex-[1_1_11rem]">
                             <div className="flex flex-wrap items-center gap-2 font-medium text-foreground text-sm">
                               <span>{hotkey.label}</span>
                               {disabledBySingleKey ? (
@@ -404,7 +404,7 @@ export function ShortcutsDialog({
 
                         {rowError ? (
                           <p
-                            className="text-destructive text-xs"
+                            className="break-words text-destructive text-xs [overflow-wrap:anywhere]"
                             data-testid={`shortcut-error-${hotkey.id}`}
                             role="alert"
                           >

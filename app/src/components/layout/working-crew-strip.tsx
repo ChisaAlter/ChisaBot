@@ -38,7 +38,6 @@ import { toast } from "@/components/ui/toast";
 import {
   useDocumentEvent,
   useExternalConnection,
-  useWindowEvent,
 } from "@/hooks";
 import {
   assignDistinctBusyExpressions,
@@ -100,17 +99,11 @@ export const PORTRAIT_ISLAND_MIN_GAP_PX = 18;
 /** 极窄视口（<380px）下的降级安全距（px），兼顾拖拽净空与伙伴名可读性。 */
 export const PORTRAIT_ISLAND_NARROW_MIN_GAP_PX = 12;
 
-const IDLE_HEIGHT = 32;
-const LIVE_HEIGHT_DESKTOP = 38;
-const LIVE_HEIGHT_PORTRAIT = 36;
-const SINGLE_DESKTOP_MIN_WIDTH = 96;
-const DUAL_DESKTOP_MIN_WIDTH = 128;
-const DUAL_DESKTOP_MAX_WIDTH = 440;
-const EXPANDED_MAX_WIDTH = 440;
-const EXPANDED_MAX_HEIGHT = 520;
 const DONE_RESIDENCY_MS = 3000;
 const INTERRUPTED_RESIDENCY_MS = 4000;
-const LEAVE_GRACE_MS = 1200;
+const LEAVE_GRACE_MS = 400;
+const DUAL_DESKTOP_MIN_WIDTH = 128;
+const DUAL_DESKTOP_MAX_WIDTH = 440;
 
 export function resolvePortraitIslandMinGap(containerWidth: number): number {
   return containerWidth < 380
@@ -210,24 +203,23 @@ function measurePortraitTopbarBounds(
   };
 }
 
-function measureCompactNaturalWidth(compact: HTMLElement): number {
-  const prevWidth = compact.style.width;
-  const prevMinWidth = compact.style.minWidth;
-  const prevMaxWidth = compact.style.maxWidth;
-  const prevPosition = compact.style.position;
-  compact.style.width = "max-content";
-  compact.style.minWidth = "0";
-  compact.style.maxWidth = "none";
-  compact.style.position = "static";
-  const measuredW = Math.ceil(
-    Math.max(compact.getBoundingClientRect().width, compact.scrollWidth),
+/** 展开运行态独立 1Hz 计时叶子：隔离每秒状态刷新，避免整棵 WorkingCrewStrip 重渲。 */
+const IslandElapsedTimer = memo(function IslandElapsedTimer({
+  startedAt,
+}: {
+  startedAt: number;
+}) {
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <span className="dyn-intent-elapsed" data-testid="living-island-elapsed">
+      {formatElapsed(Math.max(0, nowTick - startedAt))}
+    </span>
   );
-  compact.style.width = prevWidth;
-  compact.style.minWidth = prevMinWidth;
-  compact.style.maxWidth = prevMaxWidth;
-  compact.style.position = prevPosition;
-  return measuredW;
-}
+});
 
 const ISLAND_AURAS = [
   "#60a5fa",
@@ -489,25 +481,28 @@ function CompactIslandContent({
   );
 }
 
+export type WorkingCrewStripMode = "full" | "alert-only";
+
 /**
- * 顶部居中流态灵动伙伴岛（v7 G1 轻盈尺度 · 名字 + 高一维一句话 + 3 层展开增量披露）：
- * - 直接挂载于 `.a-monolith` 顶层（z-index: 65），永不被 `.a-stage { overflow: hidden }` 裁切；
- * - 紧缩态：`idle` 为 32px 单层胶囊，其余全部活跃/待确认/完成/中止/出错态为 38px 桌面 / 36px 竖屏轻盈双层（上行名字 0.0px 居中，下行 6–10 字高一维人话，底缘 1.5px 温和光丝）；
- * - 展开态：原地弹性放至桌面 `min(440px, 100vw - 32px)` / 竖屏 `min(392px, 100vw - 24px)` 三层控制卡。
+ * 顶部居中流态灵动伙伴岛（v7 G1 轻盈尺度 · 零强制回流双层架构）：
+ * - 直接挂载于 `.a-monolith` 顶层，紧缩胶囊（`.dyn-compact-shell`）采用纯 CSS `fit-content` 固有宽度 + `--island-compact-max-w` 夹紧；
+ * - 展开卡（`.dyn-expanded-card`）作为独立定位浮层仅通过 GPU 合成 `opacity + transform` 展开，彻底消除 `width/height` 布局过渡与同步样式强回流；
+ * - `mode="alert-only"`（设置/管理页）：空闲返回 `null`，仅在有活跃运行/待审批/报错时显示精简状态胶囊。
  */
 export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   className,
+  mode = "full",
 }: {
   className?: string;
+  mode?: WorkingCrewStripMode;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const sidebar = useOptionalSidebar();
   const isMobile = Boolean(sidebar?.isMobile);
   const rootRef = useRef<HTMLElement | null>(null);
-  const shellRef = useRef<HTMLElement | null>(null);
+  const compactShellRef = useRef<HTMLDivElement | null>(null);
   const compactRef = useRef<HTMLButtonElement | null>(null);
-  const expandedRef = useRef<HTMLDivElement | null>(null);
   const activeBotIds = useActiveBotIds();
   const currentBotChat = useCurrentBotChat();
   const pendingData = usePendingActionsData();
@@ -533,7 +528,6 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const [isFocusWithin, setIsFocusWithin] = useState(false);
   const [approvalIdx, setApprovalIdx] = useState(0);
   const [armedSingleStop, setArmedSingleStop] = useState(false);
-  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const residencyDeadlineRef = useRef(0);
   const wasPinnedRef = useRef(false);
@@ -746,14 +740,6 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     return () => window.clearTimeout(timer);
   }, [armedSingleStop]);
 
-  // 展开运行态每秒刷新一次展开卡顶部已耗时显示，不触及紧缩胶囊重排
-  useEffect(() => {
-    if (!expanded || !primaryBusy) return;
-    setNowTick(Date.now());
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [expanded, primaryBusy]);
-
   const pendingItems = pendingData.items;
   const safeApprovalIdx =
     pendingItems.length > 0
@@ -819,13 +805,15 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const canStopFocused = useCanStopBot(focusedBusy?.botId);
   const canRetryHero = useCanRetryBot(heroBot?.botId);
 
+  const hasActiveAlert =
+    entries.length > 0 || hasLiveError || pendingCount > 0;
   const hasIsland =
-    entries.length > 0 ||
-    hasLiveError ||
-    doneEntry !== null ||
-    interruptedEntry !== null ||
-    idleBot !== null ||
-    pendingCount > 0;
+    mode === "alert-only"
+      ? hasActiveAlert
+      : hasActiveAlert ||
+        doneEntry !== null ||
+        interruptedEntry !== null ||
+        idleBot !== null;
 
   useEffect(() => {
     if (!hasIsland && expanded) {
@@ -960,248 +948,147 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     ],
   );
 
-  const measureAndMorph = useCallback(() => {
-    const shell = shellRef.current;
-    const compact = compactRef.current;
-    const expandedEl = expandedRef.current;
-    if (!shell || !compact || !expandedEl) return;
-    const monolith = rootRef.current?.closest<HTMLElement>(".a-monolith");
-    const isPortrait = monolith?.dataset.mobile === "true";
+  const lastAxisRef = useRef<{ left: string; maxW: string }>({
+    left: "",
+    maxW: "",
+  });
 
-    if (expanded) {
-      const maxW = isPortrait
-        ? PORTRAIT_EXPANDED_MAX_WIDTH
-        : EXPANDED_MAX_WIDTH;
-      const margin = isPortrait ? PORTRAIT_EXPANDED_MARGIN_PX : 32;
-      const vw =
-        typeof window !== "undefined" ? window.innerWidth : maxW + margin;
-      const targetW = Math.min(maxW, Math.max(260, vw - margin));
-      const nextExpandedW = `${targetW}px`;
-      if (expandedEl.style.width !== nextExpandedW) {
-        expandedEl.style.width = nextExpandedW;
-      }
-      expandedEl.style.maxHeight = "none";
-      const measuredH = Math.ceil(expandedEl.scrollHeight);
-      const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-      const rootTop = rootRef.current
-        ? Number.parseFloat(getComputedStyle(rootRef.current).top) || 0
-        : 0;
-      const maxExpandedH = Math.max(
-        240,
-        Math.min(EXPANDED_MAX_HEIGHT, vh - rootTop - 72),
-      );
-      expandedEl.style.maxHeight = `${maxExpandedH - 2}px`;
-      const nextShellH =
-        measuredH > 0
-          ? `${Math.min(measuredH + 2, maxExpandedH)}px`
-          : "auto";
-      if (shell.style.maxWidth !== "") {
-        shell.style.maxWidth = "";
-      }
-      if (shell.style.width !== nextExpandedW) {
-        shell.style.width = nextExpandedW;
-      }
-      if (shell.style.height !== nextShellH) {
-        shell.style.height = nextShellH;
-      }
-    } else {
-      const h =
-        layoutMode === "single"
-          ? IDLE_HEIGHT
-          : isPortrait
-            ? LIVE_HEIGHT_PORTRAIT
-            : LIVE_HEIGHT_DESKTOP;
-      const measuredW = measureCompactNaturalWidth(compact);
-      const naturalShellW = measuredW > 0 ? measuredW + 2 : 0;
-
-      if (isPortrait) {
-        const portraitBounds = monolith
-          ? measurePortraitTopbarBounds(monolith)
-          : null;
-        const maxCompactW =
-          portraitBounds && portraitBounds.maxCompactWidth > 0
-            ? portraitBounds.maxCompactWidth
-            : null;
-        const clampedW =
-          naturalShellW > 0
-            ? maxCompactW !== null
-              ? Math.min(naturalShellW, maxCompactW)
-              : naturalShellW
-            : 0;
-        const nextShellW = clampedW > 0 ? `${clampedW}px` : "auto";
-        const nextMaxW = maxCompactW !== null ? `${maxCompactW}px` : "";
-        if (shell.style.maxWidth !== nextMaxW) shell.style.maxWidth = nextMaxW;
-        if (shell.style.width !== nextShellW) shell.style.width = nextShellW;
-      } else {
-        const desktopMinW =
-          layoutMode === "single"
-            ? SINGLE_DESKTOP_MIN_WIDTH
-            : DUAL_DESKTOP_MIN_WIDTH;
-        const stage = monolith?.querySelector<HTMLElement>(".a-stage");
-        const stageW = stage?.getBoundingClientRect().width || 0;
-        const desktopMaxW =
-          stageW > 0
-            ? Math.max(
-                desktopMinW,
-                Math.min(DUAL_DESKTOP_MAX_WIDTH, Math.floor(stageW - 96)),
-              )
-            : DUAL_DESKTOP_MAX_WIDTH;
-        const clampedW =
-          naturalShellW > 0
-            ? Math.min(Math.max(naturalShellW, desktopMinW), desktopMaxW)
-            : desktopMinW;
-        const nextMaxW = `${desktopMaxW}px`;
-        const nextShellW = `${clampedW}px`;
-        if (shell.style.maxWidth !== nextMaxW) shell.style.maxWidth = nextMaxW;
-        if (shell.style.width !== nextShellW) shell.style.width = nextShellW;
-      }
-
-      const nextShellH = `${h}px`;
-      if (shell.style.height !== nextShellH) {
-        shell.style.height = nextShellH;
-      }
-    }
-    if (shell.scrollLeft !== 0) {
-      shell.scrollLeft = 0;
-    }
-  }, [expanded, layoutMode]);
-
-  // 宽屏共轴于中央舞台 .a-stage 水平 50% 中点；竖屏实测顶带左右控件边界，先按净宽夹紧再居中，展开态恒居窗口 50%。
+  // 单一几何同步函数（纯只读 + 写 CSS 变量，严禁修改/强读紧缩按钮内联 style 触发同步回流）：
+  // 宽屏共轴于中央舞台 .a-stage 水平 50% 中点；竖屏实测顶带左右控件边界写入 --island-compact-max-w，展开态恒居 50%。
   const syncIslandAxis = useCallback(() => {
     const root = rootRef.current;
     if (!root) return;
     const monolith = root.closest<HTMLElement>(".a-monolith");
     if (!monolith) return;
     const isPortrait = monolith.dataset.mobile === "true";
+
+    const commit = (nextLeft: string, nextMaxW: string) => {
+      if (lastAxisRef.current.left !== nextLeft) {
+        lastAxisRef.current.left = nextLeft;
+        root.style.left = nextLeft;
+        root.style.setProperty("--island-center-x", nextLeft);
+      }
+      if (lastAxisRef.current.maxW !== nextMaxW) {
+        lastAxisRef.current.maxW = nextMaxW;
+        if (nextMaxW) {
+          root.style.setProperty("--island-compact-max-w", nextMaxW);
+        } else {
+          root.style.removeProperty("--island-compact-max-w");
+        }
+      }
+    };
+
     if (isPortrait) {
+      const bounds = measurePortraitTopbarBounds(monolith);
+      const nextMaxW =
+        bounds && bounds.maxCompactWidth > 0
+          ? `${bounds.maxCompactWidth}px`
+          : "";
       if (expanded) {
-        root.style.left = "50%";
+        commit("50%", nextMaxW);
         return;
       }
-      const bounds = measurePortraitTopbarBounds(monolith);
-      if (!bounds) return;
-      const styledW = Number.parseFloat(shellRef.current?.style.width ?? "");
-      const rawIslandW =
-        Number.isFinite(styledW) && styledW > 0
-          ? styledW
-          : compactRef.current
-            ? (() => {
-                const w = measureCompactNaturalWidth(compactRef.current);
-                return w > 0 ? w + 2 : 0;
-              })()
-            : shellRef.current?.getBoundingClientRect().width || 0;
-      const islandW =
-        bounds.maxCompactWidth > 0
-          ? Math.min(rawIslandW, bounds.maxCompactWidth)
-          : rawIslandW;
+      if (!bounds) {
+        commit("50%", nextMaxW);
+        return;
+      }
+      const measuredPillW =
+        compactShellRef.current?.getBoundingClientRect().width || 0;
+      const prevMaxW = Number.parseFloat(lastAxisRef.current.maxW || "");
+      const wasClampedAndWidening =
+        Number.isFinite(prevMaxW) &&
+        prevMaxW > 0 &&
+        measuredPillW >= prevMaxW - 1 &&
+        bounds.maxCompactWidth > prevMaxW;
+      const effectiveW =
+        wasClampedAndWidening || measuredPillW <= 0
+          ? bounds.maxCompactWidth
+          : bounds.maxCompactWidth > 0
+            ? Math.min(measuredPillW, bounds.maxCompactWidth)
+            : measuredPillW;
       const centerX = computePortraitIslandCenter({
         containerWidth: bounds.containerWidth,
         leftOccupiedRight: bounds.leftOccupiedRight,
         rightOccupiedLeft: bounds.rightOccupiedLeft,
-        islandWidth: islandW,
+        islandWidth: effectiveW,
         minGap: bounds.minGap,
       });
-      root.style.left = `${centerX.toFixed(1)}px`;
+      commit(`${centerX.toFixed(1)}px`, nextMaxW);
       return;
     }
+
     const stage = monolith.querySelector<HTMLElement>(".a-stage");
     if (!stage) return;
     const mRect = monolith.getBoundingClientRect();
     const sRect = stage.getBoundingClientRect();
     if (!mRect.width || !sRect.width) return;
     const centerX = sRect.left - mRect.left + sRect.width / 2;
-    root.style.left = `${centerX.toFixed(1)}px`;
+    const desktopMaxW = Math.max(
+      DUAL_DESKTOP_MIN_WIDTH,
+      Math.min(DUAL_DESKTOP_MAX_WIDTH, Math.floor(sRect.width - 96)),
+    );
+    commit(`${centerX.toFixed(1)}px`, `${desktopMaxW}px`);
   }, [expanded]);
 
-  const measureAndMorphRef = useRef(measureAndMorph);
-  measureAndMorphRef.current = measureAndMorph;
   const syncIslandAxisRef = useRef(syncIslandAxis);
   syncIslandAxisRef.current = syncIslandAxis;
-  const expandedStateRef = useRef(expanded);
-  expandedStateRef.current = expanded;
 
+  // 合并为 1 个 rAF 合帧 ResizeObserver：仅监听外框/舞台（桌面）或外框/顶栏左右槽（竖屏），绝不观察灵动岛自身。
   useExternalConnection(
     hasIsland ? (isMobile ? "mobile" : "desktop") : false,
     () => {
       const root = rootRef.current;
       const monolith = root?.closest<HTMLElement>(".a-monolith");
       const stage = monolith?.querySelector<HTMLElement>(".a-stage");
-      if (!monolith || !stage) return;
+      if (!monolith || (!isMobile && !stage)) return;
       const topbarStart = monolith.querySelector<HTMLElement>(
         ".a-topbar .glass-topbar-start",
       );
       const topbarEnd = monolith.querySelector<HTMLElement>(
         ".a-topbar .glass-topbar-end",
       );
-      const compactEl = compactRef.current;
-      const runSync = () => syncIslandAxisRef.current();
-      const runRemeasureAndSync = () => {
-        if (!expandedStateRef.current) {
-          measureAndMorphRef.current();
-        }
-        syncIslandAxisRef.current();
+
+      let rafId = 0;
+      const scheduleSync = () => {
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          syncIslandAxisRef.current();
+        });
       };
 
-      runRemeasureAndSync();
-      const rafId = window.requestAnimationFrame(runRemeasureAndSync);
+      syncIslandAxisRef.current();
+      scheduleSync();
 
-      let layoutRo: ResizeObserver | null = null;
-      let shellRo: ResizeObserver | null = null;
+      let ro: ResizeObserver | null = null;
       if (typeof ResizeObserver !== "undefined") {
-        layoutRo = new ResizeObserver(runRemeasureAndSync);
-        layoutRo.observe(monolith);
-        layoutRo.observe(stage);
-        if (topbarStart) layoutRo.observe(topbarStart);
-        if (topbarEnd) layoutRo.observe(topbarEnd);
-        if (compactEl) layoutRo.observe(compactEl);
-        if (shellRef.current) {
-          shellRo = new ResizeObserver(runSync);
-          shellRo.observe(shellRef.current);
+        ro = new ResizeObserver(scheduleSync);
+        ro.observe(monolith);
+        if (isMobile) {
+          if (topbarStart) ro.observe(topbarStart);
+          if (topbarEnd) ro.observe(topbarEnd);
+        } else if (stage) {
+          ro.observe(stage);
         }
       }
 
-      const onTransitionEnd = (event: TransitionEvent) => {
-        if (
-          event.propertyName === "width" ||
-          event.propertyName === "flex-basis"
-        ) {
-          runSync();
-        }
+      const onWindowResize = () => {
+        syncIslandAxisRef.current();
       };
-      monolith.addEventListener("transitionend", onTransitionEnd);
-      window.addEventListener("resize", runRemeasureAndSync);
+      window.addEventListener("resize", onWindowResize, { passive: true });
 
       return () => {
-        window.cancelAnimationFrame(rafId);
-        layoutRo?.disconnect();
-        shellRo?.disconnect();
-        monolith.removeEventListener("transitionend", onTransitionEnd);
-        window.removeEventListener("resize", runRemeasureAndSync);
+        if (rafId) window.cancelAnimationFrame(rafId);
+        ro?.disconnect();
+        window.removeEventListener("resize", onWindowResize);
       };
     },
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖内容信号变化时重新测量目标宽高，驱动单容器平滑形变与中轴同步
   useLayoutEffect(() => {
-    measureAndMorph();
+    if (!hasIsland) return;
     syncIslandAxis();
-  }, [
-    measureAndMorph,
-    syncIslandAxis,
-    isMobile,
-    islandState,
-    heroBot?.botId,
-    heroBot?.name,
-    compactSummary.compactLine,
-    expandedSummary.expandedLine,
-    focusedWorkers.length,
-    entries.length,
-    pendingCount,
-    safeApprovalIdx,
-    armedSingleStop,
-  ]);
-
-  useWindowEvent("resize", hasIsland ? measureAndMorph : null);
+  }, [hasIsland, syncIslandAxis]);
 
   const collapseExpanded = useCallback((restoreFocus = false) => {
     setExpanded(false);
@@ -1425,14 +1312,11 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
 
   const hasMultiTaskControl =
     entries.length > 1 || focusedWorkers.length >= 2;
-  const elapsedMs =
+  const elapsedStartedAt =
     isBusyState && focusedTelemetry?.startedAt
-      ? Math.max(0, nowTick - focusedTelemetry.startedAt)
+      ? focusedTelemetry.startedAt
       : focusedWorkers[0]?.startedAt
-        ? Math.max(
-            0,
-            nowTick - new Date(focusedWorkers[0].startedAt).getTime(),
-          )
+        ? new Date(focusedWorkers[0].startedAt).getTime()
         : null;
   const visibleSteps = focusedTelemetry?.recentSteps ?? [];
 
@@ -1458,6 +1342,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       )}
       data-expanded={expanded ? "true" : "false"}
       data-island-state={islandState}
+      data-mode={mode}
       data-surface="bare"
       data-testid="working-crew-strip"
       onBlurCapture={handleHeroBlur}
@@ -1469,7 +1354,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       <section
         aria-label="实时活动灵动岛"
         className={cn(
-          "dyn-shell living-island-main lg-surface",
+          "dyn-shell living-island-main",
           expanded && "expanded",
           sweeping && "is-sweeping",
           islandState === "done" && !expanded && "is-done-sweep",
@@ -1479,55 +1364,60 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         data-expanded={expanded ? "true" : "false"}
         data-layout={layoutMode}
         data-state={islandState}
-        data-surface="elevated"
+        data-surface="bare"
         data-testid="living-island-shell"
-        ref={shellRef}
         style={islandStyle}
       >
-        <GlassSweepOverlay />
-
-        <button
-          aria-expanded={expanded}
-          aria-label={compactAriaLabel}
-          className="dyn-compact-view working-crew-chip"
-          data-bot-id={heroBot?.botId}
-          data-expression={
-            focusedBusy
-              ? focusedBusy.expression
-              : islandState === "done"
-                ? "happy-squint"
-                : undefined
-          }
-          data-testid={
-            heroBot
-              ? `working-crew-chip-${heroBot.botId}`
-              : "living-island-compact"
-          }
-          onClick={handleCompactClick}
-          ref={compactRef}
-          tabIndex={expanded ? -1 : 0}
-          type="button"
+        <div
+          className="dyn-compact-shell lg-surface"
+          data-surface={expanded ? "bare" : "elevated"}
+          ref={compactShellRef}
         >
-          <CompactIslandContent
-            compactLine={compactSummary.compactLine}
-            extraCount={extraCount}
-            heroBot={heroBot}
-            islandState={islandState}
-            isBusyState={isBusyState}
-            layoutMode={layoutMode}
-            pendingCount={pendingCount}
-          />
-        </button>
+          <GlassSweepOverlay />
 
-        <span aria-hidden className="dyn-edge-glow" />
+          <button
+            aria-expanded={expanded}
+            aria-label={compactAriaLabel}
+            className="dyn-compact-view working-crew-chip"
+            data-bot-id={heroBot?.botId}
+            data-expression={
+              focusedBusy
+                ? focusedBusy.expression
+                : islandState === "done"
+                  ? "happy-squint"
+                  : undefined
+            }
+            data-testid={
+              heroBot
+                ? `working-crew-chip-${heroBot.botId}`
+                : "living-island-compact"
+            }
+            onClick={handleCompactClick}
+            ref={compactRef}
+            tabIndex={expanded ? -1 : 0}
+            type="button"
+          >
+            <CompactIslandContent
+              compactLine={compactSummary.compactLine}
+              extraCount={extraCount}
+              heroBot={heroBot}
+              islandState={islandState}
+              isBusyState={isBusyState}
+              layoutMode={layoutMode}
+              pendingCount={pendingCount}
+            />
+          </button>
 
-        {/* 原地弹性放大 3 层递增控制卡 */}
+          <span aria-hidden className="dyn-edge-glow" />
+        </div>
+
+        {/* 独立定位 GPU 合成 3 层控制卡（opacity + transform 展开，零 width/height 回流） */}
         <div
           aria-hidden={!expanded || undefined}
-          className="dyn-expanded-view"
+          className="dyn-expanded-card dyn-expanded-view lg-surface"
+          data-surface={expanded ? "elevated" : "bare"}
           data-testid="living-island-expanded"
           inert={!expanded ? true : undefined}
-          ref={expandedRef}
         >
           {/* 第 1 层：完整身份、那句话的全貌与轻量单任务停止 */}
           <div className="dyn-layer-1">
@@ -1599,7 +1489,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 ) : null}
                 <button
                   className="lg-btn sm lg-surface"
-                  data-surface="elevated"
+                  data-surface="control"
                   data-testid="living-island-collapse"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -1618,10 +1508,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   <span className="dyn-intent-label">
                     {compactSummary.compactLine}
                   </span>
-                  {elapsedMs !== null ? (
-                    <span className="dyn-intent-elapsed">
-                      {formatElapsed(elapsedMs)}
-                    </span>
+                  {expanded &&
+                  elapsedStartedAt !== null &&
+                  Number.isFinite(elapsedStartedAt) ? (
+                    <IslandElapsedTimer startedAt={elapsedStartedAt} />
                   ) : null}
                 </div>
                 <div className="dyn-intent-text">
@@ -1631,7 +1521,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   <div className="dyn-intent-actions">
                     <button
                       className="lg-btn sm lg-surface"
-                      data-surface="elevated"
+                      data-surface="control"
                       onClick={(event) => {
                         event.stopPropagation();
                         navigateToEntry(heroBot);
@@ -1661,7 +1551,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   canRetryHero ? (
                     <button
                       className="lg-btn sm lg-surface"
-                      data-surface="elevated"
+                      data-surface="control"
                       data-testid="living-island-retry"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -1693,7 +1583,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   {heroBot ? (
                     <button
                       className="lg-btn sm lg-surface"
-                      data-surface="elevated"
+                      data-surface="control"
                       onClick={(event) => {
                         event.stopPropagation();
                         navigateToEntry(heroBot);
@@ -1718,7 +1608,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 <div className="dyn-idle-btns">
                   <button
                     className="lg-btn sm lg-surface"
-                    data-surface="elevated"
+                    data-surface="control"
                     data-testid="living-island-enter-chat"
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1730,7 +1620,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   </button>
                   <button
                     className="lg-btn sm lg-surface"
-                    data-surface="elevated"
+                    data-surface="control"
                     data-testid="living-island-new-topic"
                     onClick={(event) => {
                       event.stopPropagation();

@@ -25,6 +25,7 @@ import {
   registerAgentSessionAborter,
 } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
 
@@ -1649,7 +1650,20 @@ export function abortSessionsForAgent(agentId: string): void {
   }
 }
 
+/** 切换运行环境时断开并回收全部会话长连接与流式缓存。 */
+export function abortAllSessions(): void {
+  for (const [key, entry] of sessions) {
+    sessions.delete(key);
+    clearLiveMessageText(entry.agent.threadId);
+    clearLiveReasoningText(entry.agent.threadId);
+    clearLiveToolCallArgs(entry.agent.threadId);
+    clearLiveStreamActivity(entry.agent.threadId);
+    void entry.agent.detachActiveRun();
+  }
+}
+
 registerAgentSessionAborter(abortSessionsForAgent);
+registerEnvironmentResetHook(abortAllSessions);
 
 function retainSession(key: string, entry: SessionEntry) {
   entry.consumers++;

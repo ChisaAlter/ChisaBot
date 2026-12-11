@@ -7,7 +7,6 @@ import { buildResponsibilityTurn } from "../../../shared/responsibility-turn";
 import { workOwner } from "../../../shared/work-owner";
 import { readRunAssertion } from "../agents/callback-token";
 import { canUseComputer } from "../agents/computer-access";
-import { startChannelSearchBackfill } from "../channels/search-index";
 import type { AgentCoreStore } from "../agents/core-store";
 import { HANDOFF_KIND } from "../agents/handoff";
 import { createHandoffDelivery } from "../agents/handoff-delivery";
@@ -41,6 +40,7 @@ import {
   createGroupStore,
 } from "../channels/group";
 import type { ChannelStore } from "../channels/routes";
+import { startChannelSearchBackfill } from "../channels/search-index";
 import {
   forgetSettledSummaries,
   offerChannelsAwaitingSummary,
@@ -66,7 +66,6 @@ import { createSideThreadStore } from "../conversations/side-threads";
 import type { createDshToolGateway } from "../conversations/tool-gateway";
 import type { Database } from "../db/client";
 import type { DatabaseNotificationDriver } from "../db/listener";
-import type { TurnRunnerFn } from "./service-types";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { chisabotChannelMappings } from "../db/schema";
 import type { LocalAgentService } from "../local-agents/service";
@@ -92,6 +91,7 @@ import {
   type WorkOfferedListener,
   type WorkQueue,
 } from "../work/queue";
+import type { TurnRunnerFn } from "./service-types";
 
 /**
  * Starts and manages all background work loops: DSH recovery, responsibility dispatch,
@@ -787,6 +787,7 @@ export async function startBackgroundSweeps(deps: {
     title: createChannelTitler({
       model: runtimeModel.defaultModel,
       resolveApiKey: resolveRuntimeModelApiKey,
+      environment: config.environment,
       resolveConnection: scenarioConnectionResolver(
         "title",
         resolveRuntimeConnection,

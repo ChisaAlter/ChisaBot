@@ -32,7 +32,7 @@ export function CommandOutput({
         </p>
       ) : null}
       {output ? (
-        <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">
+        <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-xs leading-relaxed">
           {output}
         </pre>
       ) : (

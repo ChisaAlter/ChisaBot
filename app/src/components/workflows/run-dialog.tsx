@@ -2,12 +2,6 @@ import { IconClock, IconCoins, IconListNumbers, IconPlayerPlayFilled, IconShield
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import {
-  effectiveConstraints,
-  TOOL_GROUP_INFO,
-  type WorkflowDefinition,
-  type WorkflowInput,
-} from "../../../../shared/workflows";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
@@ -27,6 +21,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { useMainBot } from "@/lib/settings/message-list";
 import { tokensText, workflowDetailQueryOptions, workflowKeys, workflowsApi } from "@/lib/workflows";
+import {
+  effectiveConstraints,
+  TOOL_GROUP_INFO,
+  type WorkflowDefinition,
+  type WorkflowInput,
+} from "../../../../shared/workflows";
 
 type Value = string | boolean;
 
@@ -189,17 +189,17 @@ export function RunWorkflowDialog({
                 <p className="text-sm text-muted-foreground">{agents.isPending ? "正在加载机器人…" : "还没有可用的机器人。"}</p>
               ) : (
                 def.bots.map((role) => (
-                  <div className="wf-role-row" key={role.key}>
-                    <div className="min-w-0 flex-1">
-                      <div className="wf-role-name">{role.name}</div>
-                      {role.description ? <div className="wf-role-desc">{role.description}</div> : null}
+                  <div className="wf-role-row flex-wrap justify-between gap-2" key={role.key}>
+                    <div className="min-w-0 flex-[1_1_11rem]">
+                      <div className="wf-role-name break-words [overflow-wrap:anywhere]">{role.name}</div>
+                      {role.description ? <div className="wf-role-desc break-words [overflow-wrap:anywhere]">{role.description}</div> : null}
                     </div>
                     <Select
                       items={Object.fromEntries(roster.map((b) => [b.id, b.name]))}
                       onValueChange={(next) => setBindingsOverride((prev) => ({ ...prev, [role.key]: String(next) }))}
                       value={bindings[role.key] ?? ""}
                     >
-                      <SelectTrigger aria-label={`由谁担任${role.name}`} className="w-44">
+                      <SelectTrigger aria-label={`由谁担任${role.name}`} className="w-full sm:w-44">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -246,7 +246,7 @@ export function RunWorkflowDialog({
               </div>
             ) : null}
             {failure ? (
-              <p className="text-sm text-destructive" role="alert">
+              <p className="break-words text-sm text-destructive [overflow-wrap:anywhere]" role="alert">
                 {failure}
               </p>
             ) : null}
@@ -292,7 +292,7 @@ function InputField({
     </label>
   );
   const help = error ? (
-    <p className="wf-help is-error" role="alert">
+    <p className="wf-help is-error break-words [overflow-wrap:anywhere]" role="alert">
       {error}
     </p>
   ) : input.help ? (

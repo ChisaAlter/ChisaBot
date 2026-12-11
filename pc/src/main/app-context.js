@@ -136,6 +136,7 @@ function createAppContext({
     chatRetryTimer: null,
     chatRetry: null,
     lastWebPath: "/",
+    profileSwitchEpoch: 0,
     lastOfflineInfo: null,
     prewarmedChatWindow: null,
     activeChatBoundsTracker: null,

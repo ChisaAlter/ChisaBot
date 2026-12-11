@@ -36,7 +36,19 @@
     "rules": {
       "style": {
         "noNonNullAssertion": "error",
-        "useTemplate": "error"
+        "useTemplate": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "@/components/ui/skyglass": {
+                "importNames": ["SettingRow", "ListRow"],
+                "message": "SettingRow / ListRow 已废弃，请改用 @/components/settings/settings-primitives 的 SettingsRow。"
+              },
+              "@/components/layout/mini-rail.css": "mini-rail.css 已合并进 app/src/styles.css，禁止再引入。"
+            }
+          }
+        }
       },
       "complexity": {
         "noUselessFragments": "error"

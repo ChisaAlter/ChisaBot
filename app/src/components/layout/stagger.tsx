@@ -18,8 +18,8 @@ import { EASE_OUT, ENTRANCE_SECONDS } from "@/lib/motion";
  * before the final one starts; a list of forty would leave the bottom half sitting blank for two
  * seconds while somebody is already trying to read it. Past the cap everything arrives together.
  */
-const STAGGER_SECONDS = 0.04;
-const STAGGER_CAP = 12;
+const STAGGER_SECONDS = 0.02;
+const STAGGER_CAP = 6;
 
 /**
  * ONLY ON MOUNT, AND THIS IS THE LOAD-BEARING PART. `initial`/`animate` run when the element

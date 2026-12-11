@@ -15,8 +15,8 @@ import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, T } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { CopyButton } from "@/components/ui/copy-button";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useSegmentedKeys } from "@/components/ui/segmented";
 import { Separator } from "@/components/ui/separator";
 import { useAbortScope } from "@/hooks";
 import {
@@ -91,13 +91,6 @@ export function FullAccessCard({ device }: { device: DeviceView }) {
   const offline = !device.online && !device.revoked;
   const disabled = device.revoked || device.paused || offline;
   const noteId = useId();
-  // 分段选择的键盘约定（2026-10-20）：Tab 停在当前时长，方向键换时长、焦点跟随。
-  const durationKeys = useSegmentedKeys<Duration>({
-    value: duration,
-    values: DURATIONS.map((item) => item.value),
-    onChange: setDuration,
-    disabled,
-  });
   return (
     <section className="device-section">
       <h2 className="device-section-t">{"完全访问"}</h2>
@@ -150,29 +143,18 @@ export function FullAccessCard({ device }: { device: DeviceView }) {
             </Button>
           ) : (
             <>
-              <div
-                aria-label="完全访问时长"
-                className="sg-segmented"
-                {...durationKeys.groupProps}
-                ref={durationKeys.groupRef}
+              <GlassTabs<Duration>
+                ariaLabel="完全访问时长"
+                disabled={disabled}
+                items={DURATIONS.map((item) => ({
+                  value: item.value,
+                  label: <T>{item.label}</T>,
+                }))}
+                onValueChange={setDuration}
                 role="radiogroup"
-              >
-                {DURATIONS.map((item) => (
-                  // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-                  <button
-                    aria-checked={duration === item.value}
-                    className="sg-segmented-item"
-                    disabled={disabled}
-                    key={item.value}
-                    onClick={() => setDuration(item.value)}
-                    role="radio"
-                    tabIndex={durationKeys.itemTabIndex(item.value)}
-                    type="button"
-                  >
-                    <T>{item.label}</T>
-                  </button>
-                ))}
-              </div>
+                size="default"
+                value={duration}
+              />
               <Button
                 aria-describedby={
                   (device.paused || offline) && !device.revoked

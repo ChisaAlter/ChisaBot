@@ -33,7 +33,7 @@
       html.dark .boot { --g: rgba(255,255,255,.07); --gl: rgba(255,255,255,.05); --s1: rgba(255,255,255,.03); --s2: rgba(255,255,255,.09); }
       .boot i { display: block; font-style: normal; }
       .boot .sh { background: linear-gradient(90deg, var(--s1) 0%, var(--s2) 50%, var(--s1) 100%); background-size: 200% 100%; animation: boot-sh 1.6s ease-in-out infinite; border-radius: 999px; }
-      .boot .gl { background: var(--g); border: 1px solid var(--gl); -webkit-backdrop-filter: saturate(160%) blur(22px); backdrop-filter: saturate(160%) blur(22px); }
+      .boot .gl { background: var(--g); border: 1px solid var(--gl); backdrop-filter: saturate(160%) blur(16px); }
       .boot-top { position: absolute; inset: 14px 16px auto 16px; height: 48px; display: flex; align-items: center; justify-content: space-between; }
       /* biome-ignore lint/complexity/noImportantStyles: 启动屏在全局样式前就要定型，不能被覆盖 */
       .boot-dot { width: 48px; height: 48px; border-radius: 50% !important; }

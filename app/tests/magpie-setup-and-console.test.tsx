@@ -23,11 +23,11 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import type { MagpieOverview } from "../../shared/model-selection";
-import type { SystemUpdateOverview } from "../../shared/system-update";
 import { MAGPIE_CONSOLE_PATH } from "@/lib/magpie";
 import { navGroups, type SettingsViewer } from "@/lib/settings/registry";
 import { systemUpdateKeys } from "@/lib/system-update";
+import type { MagpieOverview } from "../../shared/model-selection";
+import type { SystemUpdateOverview } from "../../shared/system-update";
 
 type LoadedModules = {
   MagpieConsoleRoute: typeof import("@/routes/_authed/admin/magpie/console").Route;
@@ -350,6 +350,7 @@ describe("MagpieConsolePage error handling and iframe fallback", () => {
       );
 
       await waitFor(() => {
+        expect(container.querySelector('[data-slot="page-shell"]')).toBeTruthy();
         expect(container.querySelector("iframe")).toBeTruthy();
         expect(capturedTimeouts.length).toBeGreaterThanOrEqual(1);
       });

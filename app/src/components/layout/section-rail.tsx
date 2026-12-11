@@ -3,6 +3,7 @@ import {
   IconChevronRight,
   IconExternalLink,
   IconLayoutSidebarLeftExpand,
+  IconX,
 } from "@tabler/icons-react";
 import {
   Link,
@@ -26,7 +27,6 @@ import {
   type MiniTipState,
 } from "@/components/layout/account-menu";
 import { rosterIdForScope } from "@/components/layout/glass-topbar";
-import { RosterToggle } from "@/components/layout/roster-toggle";
 import { GlassLens } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
@@ -43,7 +43,6 @@ import {
 } from "@/hooks";
 import { scrollIntoViewWithinAsync } from "@/lib/scroll-within";
 import { cn } from "@/lib/utils";
-import "./mini-rail.css";
 
 /**
  * The left column for settings and admin (DESIGN.md §11 左栏行 / §13).
@@ -160,6 +159,7 @@ export function SectionRail({
   }
 
   const isMobileDrawer = Boolean(sidebar?.isMobile);
+  const inlineDrawerClose = isMobileDrawer && props.collapsible === "none";
 
   return (
     <Sidebar collapsible="icon" variant="floating" {...props}>
@@ -170,13 +170,24 @@ export function SectionRail({
         <nav
           aria-label={ariaLabel}
           className="glass-card glass-side-card a-sidebar-card min-h-0 flex-1"
-          data-surface={isMobileDrawer ? "panel" : "bare"}
+          data-surface={inlineDrawerClose ? "elevated" : "bare"}
           ref={cardRef}
         >
           {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名；竖屏抽屉不显示品牌头。 */}
           <div className={cn("rail-title", isMobileDrawer && "rail-title-row")}>
             <span className="rail-title-text">{title}</span>
-            {isMobileDrawer ? <RosterToggle scope={scope} /> : null}
+            {inlineDrawerClose ? (
+              <button
+                aria-label={"关闭侧栏"}
+                className="sidebar-mobile-close ico-btn"
+                data-testid="sidebar-drawer-close"
+                onClick={() => sidebar?.setOpenMobile(false)}
+                title={"关闭侧栏"}
+                type="button"
+              >
+                <IconX aria-hidden className="size-[18px]" />
+              </button>
+            ) : null}
           </div>
           {header}
           <div className="glass-side-scroll rail-scroll" ref={scrollRef}>

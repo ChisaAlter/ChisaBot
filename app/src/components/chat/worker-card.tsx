@@ -318,7 +318,7 @@ export function WorkerCardBody({
         >
           <div className="tl-inset-node" data-surface="inset">
             <div
-              className="text-xs text-[var(--ink-2)]"
+              className="break-words [overflow-wrap:anywhere] text-xs text-[var(--ink-2)]"
               data-testid="worker-step"
               key={worker.step ?? worker.status}
             >
@@ -372,7 +372,7 @@ export function WorkerCardBody({
                           <span className="size-1.5 rounded-full bg-[var(--line-strong)]" />
                         )}
                       </span>
-                      <span className="min-w-0 break-words">{step.text}</span>
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{step.text}</span>
                     </li>
                   ))}
                 </ol>
@@ -382,12 +382,12 @@ export function WorkerCardBody({
             {active ? (
               <div className="flex items-center gap-2 pt-0.5">
                 <ContentEnter
-                  className="flex w-full items-center gap-2"
+                  className="flex w-full flex-wrap items-center gap-2"
                   key={steering ? "steer" : "idle"}
                 >
                   {steering ? (
                     <form
-                      className="flex w-full items-center gap-2"
+                      className="flex w-full flex-wrap items-center gap-2"
                       onSubmit={(event) => {
                         event.preventDefault();
                         if (note.trim() && !busy) void run("steer");
@@ -395,7 +395,7 @@ export function WorkerCardBody({
                     >
                       <input
                         aria-label="给这个后台任务补充说明"
-                        className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
+                        className="h-8 min-w-[9rem] flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
                         maxLength={2000}
                         onChange={(event) => setNote(event.target.value)}
                         onKeyDown={(event) => {
@@ -466,7 +466,10 @@ export function WorkerCardBody({
 
             <SmoothCollapse open={Boolean(error)} unmountOnExit>
               {retainedError ? (
-                <div className="text-xs text-[var(--sem-danger)]">
+                <div
+                  className="break-words [overflow-wrap:anywhere] text-xs text-[var(--sem-danger)]"
+                  role="alert"
+                >
                   {retainedError}
                 </div>
               ) : null}

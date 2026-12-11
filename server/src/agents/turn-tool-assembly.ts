@@ -16,44 +16,11 @@ import {
   resolveTurnContext,
   type TurnContext,
 } from "../../../shared/turn-context";
-import type { AdaptiveRouter } from "./adaptive-router";
-import {
-  CoworkerUnavailableError,
-  createActorAgentResolver,
-} from "./agent-resolver";
-import { createBotFactory, createBotFactoryQueries } from "./bot-factory";
-import {
-  mintRunAssertion,
-  type RunAssertion,
-  readRunAssertion,
-} from "./callback-token";
-import { canUseComputer } from "./computer-access";
-import { currentDateContext } from "./current-date";
-import type { RuntimeToolBinding } from "./dsh-runtime";
-import { createAgentFetch } from "./endpoint";
-import type { HandoffDesk } from "./handoff";
-import { bindHandoffExecution } from "./handoff-signing";
-import {
-  authoriseCoordinationRun,
-  createCoordinationTools,
-  readCoordinationHandoffClaim,
-} from "./handoff-tool";
-import { historyRecoverTools } from "./history-recover";
-import type { BotLifecycleStore } from "./lifecycle";
-import type { ModelObservationService } from "./model-observation";
-import type { ScenarioRoutingService } from "./model-scenario-routing";
-import type { AgentModelService } from "./model-selection";
-import type { AgentProfileStore } from "./profile-store";
-import type { AgentActor } from "./profile-types";
-import type { AgentPurge } from "./purge";
-import type { CoworkerService } from "./service";
-import type { DeploymentToolCaller } from "./tool-call-route";
-import { type WakeUpStore, wakeUpTools } from "./wake-up";
+import { PERSON_QUESTION_WAITING } from "../approvals/question-resume";
 import type { ApprovalQuestions } from "../approvals/questions";
 import type { DeliveryNotificationSender } from "../approvals/runtime-hooks";
 import type { ApprovalService } from "../approvals/service";
 import { ApprovalRefusedError, currentApprovalContext } from "../approvals/types";
-import { PERSON_QUESTION_WAITING } from "../approvals/question-resume";
 import type { SpeechService } from "../audio/speech-service";
 import {
   type AuditInitiator,
@@ -69,22 +36,6 @@ import {
 import { groupSourceForRun } from "../channels/group";
 import type { ChannelStore } from "../channels/routes";
 import type { StallGuard } from "../channels/stall-guard";
-import type {
-  BotLibraryService,
-  ChatFilesService,
-  ChatShotsService,
-  ChisaSkillsService,
-  ConfirmationsService,
-  ConversationInteractionsService,
-  FleetAuditService,
-  GithubService,
-  LivePanelService,
-  MediaPoolService,
-  MemoryNotesService,
-  PagesService,
-  SchedulesService,
-  VaultService,
-} from "../runtime/service-types";
 import { turnAttachmentLoader } from "../chat-files/turn-attachments";
 import { createHeadlessComponentTools } from "../components/headless";
 import type { SandboxedStore } from "../components/sandboxed";
@@ -153,6 +104,22 @@ import { createPrivateShareCheck } from "../proactive/private-share";
 import type { PromptWorkbenchStore } from "../prompts/workbench-store";
 import type { QuotaService } from "../quotas/service";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
+import type {
+  BotLibraryService,
+  ChatFilesService,
+  ChatShotsService,
+  ChisaSkillsService,
+  ConfirmationsService,
+  ConversationInteractionsService,
+  FleetAuditService,
+  GithubService,
+  LivePanelService,
+  MediaPoolService,
+  MemoryNotesService,
+  PagesService,
+  SchedulesService,
+  VaultService,
+} from "../runtime/service-types";
 import type { SharingService } from "../sharing/service";
 import type { UserInstructionsStore } from "../user-instructions";
 import { VAULT_GUIDANCE } from "../vault/service";
@@ -174,6 +141,39 @@ import {
   createInspectToolSchemaTool,
   workflowChatTools,
 } from "../workflows/tools";
+import type { AdaptiveRouter } from "./adaptive-router";
+import {
+  CoworkerUnavailableError,
+  createActorAgentResolver,
+} from "./agent-resolver";
+import { createBotFactory, createBotFactoryQueries } from "./bot-factory";
+import {
+  mintRunAssertion,
+  type RunAssertion,
+  readRunAssertion,
+} from "./callback-token";
+import { canUseComputer } from "./computer-access";
+import { currentDateContext } from "./current-date";
+import type { RuntimeToolBinding } from "./dsh-runtime";
+import { createAgentFetch } from "./endpoint";
+import type { HandoffDesk } from "./handoff";
+import { bindHandoffExecution } from "./handoff-signing";
+import {
+  authoriseCoordinationRun,
+  createCoordinationTools,
+  readCoordinationHandoffClaim,
+} from "./handoff-tool";
+import { historyRecoverTools } from "./history-recover";
+import type { BotLifecycleStore } from "./lifecycle";
+import type { ModelObservationService } from "./model-observation";
+import type { ScenarioRoutingService } from "./model-scenario-routing";
+import type { AgentModelService } from "./model-selection";
+import type { AgentProfileStore } from "./profile-store";
+import type { AgentActor } from "./profile-types";
+import type { AgentPurge } from "./purge";
+import type { CoworkerService } from "./service";
+import type { DeploymentToolCaller } from "./tool-call-route";
+import { type WakeUpStore, wakeUpTools } from "./wake-up";
 
 export const isUntrustedImThread = (
   threadId: string | undefined | null,
@@ -1311,6 +1311,7 @@ export function createTurnToolAndResolverAssembly(deps: {
     modelObserver: modelObservationService,
     usageBreakdown: usageBreakdownService,
     promptWorkbench: promptWorkbenchStore,
+    environment: config.environment,
     describeImageForActor: (actorId) => async (agentId, part) => {
       const vision = await chatFiles.media
         .visionFor(actorId, agentId)

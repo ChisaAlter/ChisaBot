@@ -111,14 +111,14 @@ export function PooledApiKeysSection({
                 variant="muted"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <ItemContent>
+                  <ItemContent className="flex-[1_1_13rem]">
                     <ItemTitle className="flex-wrap">
                       <IconKey aria-hidden className="size-4 text-muted-foreground" />
                       {entry.kind === "existing" ? (
                         <>
                           <span>{entry.label.trim() || "未命名备选 Key"}</span>
                           <span
-                            className="font-mono text-muted-foreground text-xs"
+                            className="break-all font-mono text-muted-foreground text-xs"
                             data-private=""
                           >
                             {entry.id}

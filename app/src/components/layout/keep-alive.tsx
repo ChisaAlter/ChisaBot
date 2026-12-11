@@ -10,6 +10,11 @@ import {
   useState,
 } from "react";
 import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
+import {
+  createKeptVisibility,
+  KeptVisibilityContext,
+  KeptVisibleContext,
+} from "@/lib/kept-visible";
 
 class PreCommitHideSnapshot extends Component<{
   visible: boolean;
@@ -35,11 +40,6 @@ class PreCommitHideSnapshot extends Component<{
     return this.props.children;
   }
 }
-import {
-  createKeptVisibility,
-  KeptVisibilityContext,
-  KeptVisibleContext,
-} from "@/lib/kept-visible";
 
 /** 藏着的聊天留多久（之后卸载，回来走正常的打开：先画上次的样子，再接入）。按每一段分别计时。 */
 export const KEPT_TTL_MS = 10 * 60_000;
@@ -96,9 +96,36 @@ type Entry<T> = {
   id: number;
   key: string;
   value: T;
-  hiddenAt: number | null;
   nodes: number;
 };
+
+/** 隐藏态保活页的轻量节点权重估算：避免同步全树 `getElementsByTagName("*")` 扫描。 */
+function estimateKeptNodeWeight(el: HTMLElement): number {
+  const mountedMessages = el.querySelectorAll("[data-message-id]").length;
+  if (mountedMessages > 0) {
+    return 200 + mountedMessages * 40;
+  }
+  return Math.max(1, el.childElementCount * 16);
+}
+
+function trimToNodeBudget<T>(
+  list: Entry<T>[],
+  shown: boolean,
+  nodeBudget: number,
+): Entry<T>[] {
+  let totalNodes = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (!(i === 0 && shown)) totalNodes += list[i].nodes;
+  }
+  if (totalNodes <= nodeBudget) return list;
+  const keep = list.slice();
+  for (let i = keep.length - 1; i >= 0 && totalNodes > nodeBudget; i--) {
+    if (i === 0 && shown) break;
+    totalNodes -= keep[i].nodes;
+    keep.splice(i, 1);
+  }
+  return keep.length < list.length ? keep : list;
+}
 
 let nextEntryId = 1;
 const evictListeners = new Set<(keys: ReadonlySet<string>) => void>();
@@ -172,82 +199,96 @@ export function KeepAliveStage<T>({
       evictListeners.delete(onEvict);
     };
   });
-  const liveEntries = evicted
+  const headIdle = (e: Entry<T>) =>
+    typeof idleVisible === "function" ? idleVisible(e.value) : idleVisible;
+
+  const filteredEntries = evicted
     ? entries.filter((e) => !evicted(e.value))
     : entries;
-  if (liveEntries.length < entries.length) setEntries(liveEntries);
-  const head = liveEntries[0] ?? null;
-  if (address !== null && !evicted?.(address)) {
-    const index = liveEntries.findIndex((e) =>
-      keyOf ? e.key === keyOf(address) : same(e.value, address),
-    );
-    if (
-      index !== 0 ||
-      !same(liveEntries[0].value, address) ||
-      liveEntries[0].hiddenAt !== null
-    ) {
-      setEntries(touch(liveEntries, index, address, keyOf, max));
-    }
-  } else if (head && head.hiddenAt === null && !headIdle(head)) {
-    // 离开聊天：最近那段也藏起来，开始计时。
-    setEntries([{ ...head, hiddenAt: Date.now() }, ...liveEntries.slice(1)]);
-  }
-  function headIdle(e: Entry<T>) {
-    return typeof idleVisible === "function"
-      ? idleVisible(e.value)
-      : idleVisible;
-  }
-  const idle = address === null && head !== null && headIdle(head);
-  const shown = (address !== null && !evicted?.(address)) || idle;
+  let nextEntries =
+    filteredEntries.length === entries.length ? entries : filteredEntries;
+  const activeAddress =
+    address !== null && !evicted?.(address) ? address : null;
 
-  // 元素预算：藏起来那一刻每段报一次自己的元素数；藏着的合计超了，从最久没看的开始放。
-  let totalNodes = 0;
-  for (let i = 0; i < liveEntries.length; i++)
-    if (!(i === 0 && shown)) totalNodes += liveEntries[i].nodes;
-  if (totalNodes > nodeBudget) {
-    const keep = liveEntries.slice();
-    for (let i = keep.length - 1; i >= 0 && totalNodes > nodeBudget; i--) {
-      if (i === 0 && shown) break;
-      totalNodes -= keep[i].nodes;
-      keep.splice(i, 1);
+  if (activeAddress !== null) {
+    const index = nextEntries.findIndex((e) =>
+      keyOf ? e.key === keyOf(activeAddress) : same(e.value, activeAddress),
+    );
+    const front = nextEntries[0];
+    // 同 key 切入且地址参数未变（含从设置页回到原对话）不再触发渲染期同步 setEntries。
+    if (index !== 0 || !front || !same(front.value, activeAddress)) {
+      nextEntries = touch(nextEntries, index, activeAddress, keyOf, max);
     }
-    if (keep.length < liveEntries.length) setEntries(keep);
   }
+
+  const head = nextEntries[0] ?? null;
+  const idle = address === null && head !== null && headIdle(head);
+  const shown = activeAddress !== null || idle;
+
+  // 元素预算：藏起来后在空闲期异步估算节点权重；藏着的合计超了，从最久没看的开始放。
+  nextEntries = trimToNodeBudget(nextEntries, shown, nodeBudget);
+  if (nextEntries !== entries) setEntries(nextEntries);
+
+  // 用独立 Ref 记录每段进入隐藏态的时间戳，避免离开/回到同一对话时在渲染期多余调用 setEntries。
+  const hiddenSinceRef = useRef(new Map<number, number>());
+  const renderNow = Date.now();
+  const visibleEntryId = shown && head ? head.id : null;
+  useLayoutEffect(() => {
+    const map = hiddenSinceRef.current;
+    const activeIds = new Set<number>();
+    for (let i = 0; i < nextEntries.length; i++) {
+      const id = nextEntries[i].id;
+      activeIds.add(id);
+      if (id === visibleEntryId) {
+        map.delete(id);
+      } else if (!map.has(id)) {
+        map.set(id, renderNow);
+      }
+    }
+    for (const id of map.keys()) {
+      if (!activeIds.has(id)) map.delete(id);
+    }
+  });
 
   // TTL：到点放掉藏着的那几段（每段自己计时）。
   const getTtl = (e: Entry<T>) =>
     typeof ttlMs === "function" ? ttlMs(e.value) : ttlMs;
   let nextDue: number | null = null;
-  for (let i = 0; i < liveEntries.length; i++) {
+  for (let i = 0; i < nextEntries.length; i++) {
     if (i === 0 && shown) continue;
-    const entry = liveEntries[i];
-    if (entry.hiddenAt === null) continue;
-    const due = entry.hiddenAt + getTtl(entry);
+    const entry = nextEntries[i];
+    const hiddenAt = hiddenSinceRef.current.get(entry.id) ?? renderNow;
+    const due = hiddenAt + getTtl(entry);
     if (nextDue === null || due < nextDue) nextDue = due;
   }
   useTimeout(
     () => {
       const now = Date.now();
-      setEntries((list) =>
-        list.filter(
-          (e, i) =>
-            (i === 0 && shown) ||
-            e.hiddenAt === null ||
-            e.hiddenAt + getTtl(e) > now,
-        ),
-      );
+      setEntries((list) => {
+        const filtered = list.filter((e, i) => {
+          if (i === 0 && shown) return true;
+          const hiddenAt = hiddenSinceRef.current.get(e.id);
+          if (hiddenAt === undefined) return true;
+          return hiddenAt + getTtl(e) > now;
+        });
+        return filtered.length === list.length ? list : filtered;
+      });
     },
-    nextDue === null ? null : Math.max(0, nextDue - Date.now()),
+    nextDue === null ? null : Math.max(0, nextDue - renderNow),
     nextDue,
   );
 
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const nodeBudgetRef = useRef(nodeBudget);
+  nodeBudgetRef.current = nodeBudget;
   const report = useRef((id: number, nodes: number) => {
     setEntries((list) => {
       const at = list.findIndex((e) => e.id === id);
       if (at < 0 || list[at].nodes === nodes) return list;
       const next = list.slice();
       next[at] = { ...list[at], nodes };
-      return next;
+      return trimToNodeBudget(next, shownRef.current, nodeBudgetRef.current);
     });
   });
 
@@ -259,7 +300,7 @@ export function KeepAliveStage<T>({
       className="keep-stage relative flex min-h-0 min-w-0 flex-1 flex-col"
       data-kept-visible={shown && head ? "true" : "false"}
     >
-      {liveEntries.map((e, i) => (
+      {nextEntries.map((e, i) => (
         <KeptSlotView
           entryId={e.id}
           key={e.id}
@@ -291,12 +332,11 @@ function makeEntry<T>(value: T, keyOf?: (a: T) => string): Entry<T> {
     id,
     key: keyOf ? keyOf(value) : `kept-${id}`,
     value,
-    hiddenAt: null,
     nodes: 0,
   };
 }
 
-/** 把 `address` 那段移到最前面（没有就新建），其余的都标成藏着；超过 `max` 放掉最后面的。 */
+/** 把 `address` 那段移到最前面（没有就新建）；超过 `max` 放掉最后面的。 */
 function touch<T>(
   list: Entry<T>[],
   index: number,
@@ -304,14 +344,11 @@ function touch<T>(
   keyOf: ((a: T) => string) | undefined,
   max: number,
 ): Entry<T>[] {
-  const now = Date.now();
   const front: Entry<T> =
     index >= 0
-      ? { ...list[index], value: address, hiddenAt: null }
+      ? { ...list[index], value: address }
       : makeEntry(address, keyOf);
-  const rest = list
-    .filter((_, i) => i !== index)
-    .map((e) => (e.hiddenAt === null ? { ...e, hiddenAt: now } : e));
+  const rest = list.filter((_, i) => i !== index);
   return [front, ...rest].slice(0, Math.max(1, max));
 }
 
@@ -425,9 +462,8 @@ function KeptSlotInner<T>({
   );
 
   // 藏起来前（React getSnapshotBeforeUpdate，提交 content-visibility 与新路由 DOM 之前）：
-  // 零强排地读取 save()/scrollers 位置与节点数；提交后 useLayoutEffect 只做 report，切回可见时还原滚动位置。
+  // 仅零强排地读取 save()/scrollers 滚动位置；节点权重估算移交浏览器空闲期异步采样，避免阻塞切页帧。
   const savedScroll = useRef(new Map<KeptScrollHandler, unknown>());
-  const pendingNodesRef = useRef(0);
   const snapshotBeforeHide = () => {
     const el = box.current;
     if (!el) return;
@@ -450,21 +486,29 @@ function KeptSlotInner<T>({
         pinned.current.add(s);
       else pinned.current.delete(s);
     }
-    pendingNodesRef.current = el.getElementsByTagName("*").length;
   };
+  useExternalConnection(
+    visible ? false : `sample-nodes:${entryId}`,
+    () => {
+      const sample = () => {
+        const el = box.current;
+        if (!el?.isConnected) return;
+        report.current(entryId, estimateKeptNodeWeight(el));
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        const idleId = window.requestIdleCallback(sample, { timeout: 500 });
+        return () => window.cancelIdleCallback(idleId);
+      }
+      const timerId = window.setTimeout(sample, 0);
+      return () => window.clearTimeout(timerId);
+    },
+  );
   const firstLayout = useRef(true);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: report 和 entryId 是稳定标识，只在 visible 切换时执行
   useLayoutEffect(() => {
     const el = box.current;
     const first = firstLayout.current;
     firstLayout.current = false;
-    if (!el) return;
-    if (!visible) {
-      if (first) return;
-      report.current(entryId, pendingNodesRef.current);
-      return;
-    }
-    if (first) return;
+    if (!el || !visible || first) return;
     // 变回看得见（绘制前）：页面自己接管的交给它；同页内未被 SettleAtEnd 接管的其余通用滚动容器照常还原。
     if (scrollHandlers.current.size > 0) {
       for (const [h, saved] of savedScroll.current)

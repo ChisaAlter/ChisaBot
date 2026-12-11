@@ -1028,7 +1028,7 @@ export function BrokeredAccountRow({
             {account.fieldsError ? (
               // `role="alert"` and the destructive colour for the reason the submission refusal
               // has them: this is the server refusing, not the dialog waiting.
-              <p className="text-destructive text-sm" role="alert">
+              <p className="break-words text-destructive text-sm [overflow-wrap:anywhere]" role="alert">
                 {account.fieldsError}
               </p>
             ) : account.fields ? (
@@ -1064,7 +1064,7 @@ export function BrokeredAccountRow({
              * form stays up holding what was typed — a key is corrected, not retyped.
              */}
             {account.submissionError ? (
-              <p className="mt-3 text-destructive text-sm" role="alert">
+              <p className="mt-3 break-words text-destructive text-sm [overflow-wrap:anywhere]" role="alert">
                 {account.submissionError}
               </p>
             ) : null}

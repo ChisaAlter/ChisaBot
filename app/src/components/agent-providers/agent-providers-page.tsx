@@ -59,7 +59,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { ErrorCard } from "@/components/ui/skyglass";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -937,7 +937,7 @@ export function AgentProvidersPage() {
               </Button>
             </div>
 
-            <div className="flex items-center gap-2.5 text-xs text-[var(--ink-3)]">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-[var(--ink-3)]">
               {latestCheckedAt ? (
                 <span>{`已检查 ${agoText(latestCheckedAt)}`}</span>
               ) : null}
@@ -958,11 +958,11 @@ export function AgentProvidersPage() {
 
           {readOnlyServer ? (
             <div
-              className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--sem-warn)_32%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2 text-xs text-[var(--sem-warn)]"
+              className="flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--sem-warn)_32%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2 text-xs text-[var(--sem-warn)]"
               role="alert"
             >
-              <IconAlertCircle className="size-4 shrink-0" />
-              <span>
+              <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                 {
                   "当前查看的是「服务器本机」环境，仅管理员可修改本机提供方配置与受控工作目录；你可以在自己的已配对电脑上自由添加和管理提供方。"
                 }
@@ -1014,10 +1014,9 @@ export function AgentProvidersPage() {
             </span>
           </div>
 
-          <div
-            className="grid min-h-[580px] grid-cols-1 overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-[var(--glass-shadow-sm)] md:grid-cols-[296px_minmax(0,1fr)]"
+          <Card
+            className="mt-0 grid min-h-[580px] grid-cols-1 overflow-hidden md:grid-cols-[296px_minmax(0,1fr)]"
             data-setting-item="agent-providers.agent-provider-instances"
-            data-surface="control"
           >
             {/* 左栏：角色筛选 + 内置内核 + 当前环境外部实例 */}
             <div className="flex flex-col justify-between border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--inset-soft)_62%,transparent)] md:border-r md:border-b-0">
@@ -1179,7 +1178,7 @@ export function AgentProvidersPage() {
                       role="alert"
                     >
                       <span>{"无法加载提供方实例列表"}</span>
-                      <span className="text-[11px] text-[var(--ink-3)]">
+                      <span className="min-w-0 break-words text-[11px] text-[var(--ink-3)] [overflow-wrap:anywhere]">
                         {instancesQuery.error.message}
                       </span>
                       <Button
@@ -1573,7 +1572,7 @@ export function AgentProvidersPage() {
                 </div>
               )}
             </ContentEnter>
-          </div>
+          </Card>
 
           {/* D. 底部未配置检测区块（完整保留 CB-153 契约） */}
           {!envsQuery.isError && currentEnv && detectedOnlyAgents.length > 0 ? (
@@ -2117,8 +2116,8 @@ function EnvironmentBoundaryPanel({
   return (
     <div className="flex flex-col gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-4 shadow-[var(--glass-shadow-sm)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-sm font-semibold text-[var(--ink-1)]">
+        <div className="min-w-0 flex-[1_1_14rem]">
+          <div className="break-words text-sm font-semibold text-[var(--ink-1)] [overflow-wrap:anywhere]">
             {`「${env.name}」受控工作区与默认沙盒边界`}
           </div>
           <div className="text-xs text-[var(--ink-3)]">
@@ -2873,9 +2872,10 @@ export function InstanceDetailPane({
                   }
                 </p>
               </div>
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
                 {onlineDeviceEnvironments.slice(0, 2).map((targetEnv) => (
                   <Button
+                    className="max-w-full"
                     disabled={rebinding}
                     key={targetEnv.id}
                     onClick={async () => {
@@ -2890,8 +2890,10 @@ export function InstanceDetailPane({
                     size="sm"
                     type="button"
                   >
-                    <IconArrowRight className="size-3.5" />
-                    {rebinding ? "迁移中…" : `迁移到「${targetEnv.name}」`}
+                    <IconArrowRight className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {rebinding ? "迁移中…" : `迁移到「${targetEnv.name}」`}
+                    </span>
                   </Button>
                 ))}
               </div>
@@ -2960,9 +2962,9 @@ export function InstanceDetailPane({
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs text-[var(--ink-3)]">
-                <span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">
                   {"具名工具 "}
-                  <code className="rounded bg-[var(--inset-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-1)]">
+                  <code className="rounded bg-[var(--inset-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-1)] [overflow-wrap:anywhere]">
                     {previewToolName}
                   </code>
                 </span>
@@ -3482,7 +3484,7 @@ export function InstanceDetailPane({
           data-setting-item="agent-providers.agent-provider-env"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0 flex-[1_1_14rem]">
               <h4 className="text-[13.5px] font-semibold text-[var(--ink-1)]">
                 {"环境"}
               </h4>

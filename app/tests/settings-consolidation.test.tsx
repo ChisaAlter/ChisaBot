@@ -224,7 +224,7 @@ describe("AppearancePreferences optics disclosure", () => {
     fireEvent.click(resetBtn);
 
     await waitFor(() => {
-      expect(document.body.textContent).toContain("已恢复默认清透微折射参数");
+      expect(document.body.textContent).toContain("已恢复默认流畅光学参数");
     });
   });
 });

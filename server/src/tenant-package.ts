@@ -5,7 +5,6 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { parse } from "yaml";
 import { DEPLOYMENT_ROUTES } from "./computer/deployment-routes";
 import { defaultRuntimeEnvironment } from "./config";
-import { sweepPackageOrphans } from "./package-orphans";
 import type { Database } from "./db/client";
 import {
   agentProfiles,
@@ -17,6 +16,7 @@ import {
   skills as skillTable,
   skillTools,
 } from "./db/schema";
+import { sweepPackageOrphans } from "./package-orphans";
 
 const approvedThemeVariables = new Set([
   "--background",
@@ -682,7 +682,10 @@ function parseTenantSkills(value: unknown): TenantSkill[] {
  * `${NAME}` is expanded here exactly as it is in `agents.yaml`: these are the clone's own files,
  * written by whoever wrote the rest of the package.
  */
-async function readAgentFiles(sourcePath: string): Promise<PackageAgentFile[]> {
+async function readAgentFiles(
+  sourcePath: string,
+  environment: Record<string, string | undefined> = defaultRuntimeEnvironment(),
+): Promise<PackageAgentFile[]> {
   const directory = join(sourcePath, "agents");
   const entries = await readdir(directory).catch(
     (error: NodeJS.ErrnoException) => {
@@ -699,6 +702,7 @@ async function readAgentFiles(sourcePath: string): Promise<PackageAgentFile[]> {
       contents: expandEnvironment(
         await readFile(join(directory, filename), "utf8"),
         `agents/${filename}`,
+        environment,
       ),
     })),
   );
@@ -706,6 +710,7 @@ async function readAgentFiles(sourcePath: string): Promise<PackageAgentFile[]> {
 
 export async function loadTenantPackage(
   sourcePath: string,
+  environment: Record<string, string | undefined> = defaultRuntimeEnvironment(),
 ): Promise<LoadedTenantPackage> {
   const filenames = [
     "brand.yaml",
@@ -719,6 +724,7 @@ export async function loadTenantPackage(
       expandEnvironment(
         await readFile(join(sourcePath, filename), "utf8"),
         filename,
+        environment,
       ),
     ),
   );
@@ -737,12 +743,12 @@ export async function loadTenantPackage(
    * refused.
    */
   const skills = await readFile(join(sourcePath, "skills.yaml"), "utf8")
-    .then((file) => expandEnvironment(file, "skills.yaml"))
+    .then((file) => expandEnvironment(file, "skills.yaml", environment))
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "";
       throw error;
     });
-  const agentFiles = await readAgentFiles(sourcePath);
+  const agentFiles = await readAgentFiles(sourcePath, environment);
   const tenantPackage = validateTenantPackage({
     brand,
     agents,

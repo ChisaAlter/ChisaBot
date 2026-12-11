@@ -391,7 +391,7 @@ export function Lightbox({
             role="alert"
           >
             <IconPhotoOff aria-hidden className="size-7 opacity-85" />
-            <p className="m-0">
+            <p className="m-0 max-w-full break-words [overflow-wrap:anywhere]">
               {imageUnavailableMessage([image.name], 1, unavailableFallback)}
             </p>
           </div>

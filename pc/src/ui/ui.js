@@ -18,8 +18,8 @@ const Appearance = (() => {
     dark: null,
     theme: "sky",
     material: "glass",
-    canvas: "sky",
-    sky: true,
+    canvas: "pure",
+    sky: false,
   };
   function apply() {
     const dark =

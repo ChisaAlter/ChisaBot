@@ -1,4 +1,15 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act, cleanup, render } from "@testing-library/react";
+import * as React from "react";
 import {
   applyDockDrag,
   clampDockRect,
@@ -357,5 +368,119 @@ describe("measureViewportScrollbarGutters cross-browser safety", () => {
       left: 10,
       right: 10,
     });
+  });
+});
+
+describe("ComposerDock MutationObserver scope & message insert isolation", () => {
+  let registeredHere = false;
+  let ComposerDock: typeof import("../src/components/channels/composer/dock").ComposerDock;
+
+  beforeAll(async () => {
+    if (
+      typeof window === "undefined" ||
+      typeof globalThis.getComputedStyle !== "function"
+    ) {
+      GlobalRegistrator.register({ url: "http://localhost/" });
+      registeredHere = true;
+    }
+    ({ ComposerDock } = await import(
+      "../src/components/channels/composer/dock"
+    ));
+  });
+
+  afterAll(async () => {
+    await act(async () => {});
+    if (registeredHere) {
+      await GlobalRegistrator.unregister();
+      registeredHere = false;
+    }
+  });
+
+  test("inserting 50 message nodes into pane does not trigger syncInset or dock measurement", async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame;
+
+    try {
+      const view = render(
+        React.createElement(
+          "div",
+          { className: "chat-pane" },
+          React.createElement(
+            "div",
+            { "data-slot": "message-scroller-viewport" },
+            React.createElement("div", { className: "msg-list" }),
+            React.createElement("div", { className: "chat-scroll-pad" }),
+          ),
+          React.createElement(
+            ComposerDock,
+            null,
+            React.createElement(
+              "div",
+              { className: "composer-frame" },
+              React.createElement("div", { className: "glass-composer" }),
+            ),
+          ),
+        ),
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const pane = view.container.querySelector<HTMLElement>(".chat-pane");
+      const msgList = view.container.querySelector<HTMLElement>(".msg-list");
+      const composer =
+        view.container.querySelector<HTMLElement>(".glass-composer");
+      if (!pane || !msgList || !composer) {
+        throw new Error("Expected dock DOM fixtures to be mounted");
+      }
+
+      let syncCount = 0;
+      const origRect = composer.getBoundingClientRect.bind(composer);
+      composer.getBoundingClientRect = () => {
+        syncCount += 1;
+        return origRect();
+      };
+
+      // Insert 50 message nodes into the chat message list inside pane.
+      for (let i = 0; i < 50; i += 1) {
+        const msg = document.createElement("div");
+        msg.className = "msg-bubble";
+        msg.textContent = `message-${i}`;
+        msgList.appendChild(msg);
+      }
+
+      // Flush MutationObserver microtasks and any scheduled ticks.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(syncCount).toBe(0);
+
+      // Mutating a direct child of ComposerDock still schedules syncInset.
+      const box =
+        view.container.querySelector<HTMLElement>(".chat-composer-box");
+      if (!box) {
+        throw new Error("Expected .chat-composer-box to be mounted");
+      }
+      const strip = document.createElement("div");
+      strip.className = "parallel-task-strip";
+      box.appendChild(strip);
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(syncCount).toBeGreaterThan(0);
+    } finally {
+      cleanup();
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
   });
 });

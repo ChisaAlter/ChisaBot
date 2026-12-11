@@ -275,11 +275,23 @@ export function ComposerDock({
     const nextInset = hasContentRect
       ? Math.max(0, Math.round(paneRect.bottom - top))
       : 0;
-    const scrollPad = pane.querySelector<HTMLElement>(".chat-scroll-pad");
-    const bottomPill = pane.querySelector<HTMLElement>(".chat-bottom-pill");
-    const viewport = pane.querySelector<HTMLElement>(
-      '[data-slot="message-scroller-viewport"]',
-    );
+    const scrollPad =
+      appliedScrollPadRef.current?.isConnected &&
+      pane.contains(appliedScrollPadRef.current)
+        ? appliedScrollPadRef.current
+        : pane.querySelector<HTMLElement>(".chat-scroll-pad");
+    const bottomPill =
+      appliedBottomPillRef.current?.isConnected &&
+      pane.contains(appliedBottomPillRef.current)
+        ? appliedBottomPillRef.current
+        : pane.querySelector<HTMLElement>(".chat-bottom-pill");
+    const viewport =
+      appliedViewportRef.current?.isConnected &&
+      pane.contains(appliedViewportRef.current)
+        ? appliedViewportRef.current
+        : pane.querySelector<HTMLElement>(
+            '[data-slot="message-scroller-viewport"]',
+          );
     const { left: scrollbarLeftW, right: scrollbarRightW } =
       measureViewportScrollbarGutters(viewport);
     const pillOriginLeft =
@@ -380,9 +392,11 @@ export function ComposerDock({
     const observeContent = (ro: ResizeObserver | null) => {
       if (!ro) return;
       const targets = new Set<Element>([box, pane]);
-      const viewport = pane.querySelector(
-        '[data-slot="message-scroller-viewport"]',
-      );
+      const viewport =
+        appliedViewportRef.current?.isConnected &&
+        pane.contains(appliedViewportRef.current)
+          ? appliedViewportRef.current
+          : pane.querySelector('[data-slot="message-scroller-viewport"]');
       if (viewport) targets.add(viewport);
       for (const child of Array.from(box.children)) {
         if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
@@ -468,35 +482,19 @@ export function ComposerDock({
         ? null
         : new ResizeObserver(() => {
             if (isKeptHidden()) return;
-            syncInset();
             scheduleSync();
           });
 
-    // 聊天列表从骨架屏切到正文或 ParallelTaskStrip 挂载/展开时同步补齐监听与高度。
+    // 仅观察 box 直接子节点（如 ParallelTaskStrip / 提示卡挂载与卸载），不观察整棵消息 pane，
+    // 避免流式输出或批量消息插入触发全子树 MutationObserver 与多余 syncInset。
     const mo =
       typeof MutationObserver === "undefined"
         ? null
-        : new MutationObserver((records) => {
+        : new MutationObserver(() => {
             if (isKeptHidden()) return;
-            const touchedBox = records.some((record) =>
-              box.contains(record.target),
-            );
-            const nextPad = pane.querySelector<HTMLElement>(".chat-scroll-pad");
-            const nextPill =
-              pane.querySelector<HTMLElement>(".chat-bottom-pill");
-            const nextVp = pane.querySelector<HTMLElement>(
-              '[data-slot="message-scroller-viewport"]',
-            );
-            if (
-              touchedBox ||
-              nextPad !== appliedScrollPadRef.current ||
-              nextPill !== appliedBottomPillRef.current ||
-              nextVp !== appliedViewportRef.current
-            ) {
-              scheduleSync();
-            }
+            scheduleSync();
           });
-    mo?.observe(pane, { childList: true, subtree: true });
+    mo?.observe(box, { childList: true, subtree: false });
 
     const onBoxClick = () => scheduleSync();
     box.addEventListener("click", onBoxClick);

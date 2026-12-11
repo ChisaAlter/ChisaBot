@@ -43,6 +43,7 @@ type UiModules = {
 
 let ui: UiModules;
 let resolveComposerPlaceholder: typeof import("@/components/channels/composer/composer").resolveComposerPlaceholder;
+let ComposerShell: typeof import("@/components/channels/composer/composer").ComposerShell;
 let registeredHere = false;
 const activeClients: QueryClient[] = [];
 const realFetch = globalThis.fetch;
@@ -220,6 +221,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
       ]);
 
     resolveComposerPlaceholder = composerMod.resolveComposerPlaceholder;
+    ComposerShell = composerMod.ComposerShell;
     ui = {
       GlassShell: glassShellMod.GlassShell,
       SectionRail: sectionRailMod.SectionRail,
@@ -341,10 +343,98 @@ describe("portrait-mode UI & narrow pill composer", () => {
       );
       expect(container.querySelector(".prompt-area-placeholder")).toBeNull();
     });
+
+    test("ComposerShell in card shape renders shrinkable toolbar-end inside container-query composer-frame", () => {
+      const containerRef = { current: null };
+      const dictation = {
+        available: false,
+        supported: false,
+        busy: false,
+        state: { phase: "idle" as const },
+        session: {
+          start: async () => {},
+          stop: async () => {},
+          cancel: () => {},
+          send: async () => {},
+          dismissError: () => {},
+        },
+      };
+      const { container } = render(
+        <ComposerShell
+          attachmentsNode={null}
+          candidateStrip={null}
+          canSendRecording={false}
+          compact={true}
+          containerRef={containerRef}
+          dictation={
+            dictation as unknown as Parameters<
+              typeof ComposerShell
+            >[0]["dictation"]
+          }
+          dragOver={false}
+          dropZone={{
+            onDragOver: () => {},
+            onDrop: () => {},
+          }}
+          editorNode={<div>{"你好啊"}</div>}
+          filePicker={null}
+          formRef={null}
+          inlineCompletion={null}
+          isBusy={false}
+          morphing={false}
+          onFormKeyDown={() => {}}
+          onFormSubmit={(event) => event.preventDefault()}
+          pillLeading={null}
+          pillTrailing={null}
+          rejectedNotice={null}
+          replyQuoteBar={null}
+          shape="card"
+          sweeping={false}
+          toolbarEnd={
+            <div className="glass-composer-model-group flex min-w-0 items-center">
+              <span className="glass-composer-model-pills inline-flex min-w-0 shrink-0 items-center gap-1.5">
+                <button className="core-pill" type="button">
+                  <span className="core-pill-name">{"DSH"}</span>
+                </button>
+                <button className="model-pill" type="button">
+                  <span className="model-pill-name">{"DeepSeek"}</span>
+                </button>
+              </span>
+            </div>
+          }
+          toolbarStart={
+            <span className="glass-composer-leading-pills inline-flex items-center gap-1">
+              <button className="perm-chip" type="button">
+                <span className="perm-chip-label">{"完全访问"}</span>
+              </button>
+            </span>
+          }
+        />,
+      );
+
+      const frame = container.querySelector<HTMLElement>(".composer-frame");
+      const toolbar = container.querySelector<HTMLElement>(
+        ".glass-composer-toolbar",
+      );
+      const toolbarEnd = container.querySelector<HTMLElement>(
+        ".glass-composer-toolbar-end",
+      );
+
+      expect(frame?.dataset.shape).toBe("card");
+      expect(toolbar).not.toBeNull();
+      expect(toolbarEnd).not.toBeNull();
+      expect(toolbarEnd?.className.split(/\s+/)).not.toContain("shrink-0");
+      expect(
+        toolbar?.querySelector(".glass-composer-leading-pills"),
+      ).not.toBeNull();
+      expect(
+        toolbar?.querySelector(".glass-composer-model-pills"),
+      ).not.toBeNull();
+    });
   });
 
-  describe("Requirement 4: SectionRail in portrait mode hides BrandMark and keeps title row + RosterToggle in drawer body", () => {
-    test("SectionRail in portrait mode hides BrandMark and keeps title row + RosterToggle in drawer body", async () => {
+  describe("Requirement 4: SectionRail in portrait mode hides BrandMark and keeps title row + unified close button", () => {
+    test("SectionRail in portrait mode hides BrandMark and keeps title row + unified × close button in drawer body", async () => {
       const { GlassShell, SectionRail } = ui;
       setNarrowViewport(true);
       const view = await renderWithRouter(
@@ -379,14 +469,72 @@ describe("portrait-mode UI & narrow pill composer", () => {
       });
 
       const nav = view.getByRole("navigation", { name: "设置导航" });
-      expect(nav.dataset.surface).toBe("panel");
+      expect(nav.dataset.surface).toBe("elevated");
       expect(nav.querySelector(".side-brand-head")).toBeNull();
       expect(nav.querySelector(".brand-mark-btn")).toBeNull();
       expect(nav.querySelector(".brand-avatar")).toBeNull();
       expect(nav.querySelector(".brand-mark")).toBeNull();
       expect(nav.querySelector(".rail-title.rail-title-row")).not.toBeNull();
       expect(nav.textContent).toContain("偏好设置");
-      expect(nav.querySelector('button[aria-label="收起设置分区"]')).not.toBeNull();
+      const closeBtn = nav.querySelector(
+        'button[data-testid="sidebar-drawer-close"]',
+      );
+      expect(closeBtn).not.toBeNull();
+      expect(closeBtn?.getAttribute("aria-label")).toBe("关闭侧栏");
+    });
+
+    test("desktop GlassTopBar keeps sidebar collapse toggle anchored in .a-top-brand-slot across app and settings scopes", async () => {
+      const { GlassShell, SectionRail } = ui;
+      setNarrowViewport(false);
+
+      const appView = await renderWithRouter(
+        <GlassShell scope="app" sidebar={<div>{"bots"}</div>}>
+          <div>{"chat"}</div>
+        </GlassShell>,
+        "/",
+      );
+      await waitFor(() => {
+        expect(appView.getByTestId("workspace-monolith")).not.toBeNull();
+      });
+      const appBrandSlot = appView.container.querySelector(".a-top-brand-slot");
+      expect(
+        appBrandSlot?.querySelector('button[aria-label="收起机器人列表"]'),
+      ).not.toBeNull();
+      cleanup();
+
+      const settingsView = await renderWithRouter(
+        <GlassShell
+          scope="settings"
+          sidebar={
+            <SectionRail
+              ariaLabel="设置导航"
+              groups={[
+                {
+                  items: [
+                    {
+                      href: "/settings",
+                      title: "通用",
+                      icon: () => null,
+                    },
+                  ],
+                },
+              ]}
+              title="偏好设置"
+            />
+          }
+        >
+          <div>{"settings"}</div>
+        </GlassShell>,
+        "/settings",
+      );
+      await waitFor(() => {
+        expect(settingsView.getByTestId("workspace-monolith")).not.toBeNull();
+      });
+      const settingsBrandSlot =
+        settingsView.container.querySelector(".a-top-brand-slot");
+      expect(
+        settingsBrandSlot?.querySelector('button[aria-label="收起设置分区"]'),
+      ).not.toBeNull();
     });
   });
 });

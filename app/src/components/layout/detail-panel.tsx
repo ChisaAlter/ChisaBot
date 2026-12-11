@@ -1,5 +1,5 @@
 import { IconX } from "@tabler/icons-react";
-import { motion, useReducedMotion } from "motion/react";
+import { useReducedMotion } from "motion/react";
 import {
   type ReactNode,
   useCallback,
@@ -10,7 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useTimeout } from "@/hooks";
-import { EASE_OUT, useRetainedValue } from "@/lib/motion";
+import { useRetainedValue } from "@/lib/motion";
 
 /**
  * A main pane with details beside it when there is room, or in a sheet on narrow windows.
@@ -18,23 +18,13 @@ import { EASE_OUT, useRetainedValue } from "@/lib/motion";
  * The open/closed state belongs to the caller, in practice a search parameter, so opening a detail
  * is a real navigation: it survives a reload, it can be linked to, and Back closes it.
  *
- * The pane is animated by width and the content inside it is given that width outright, so the
- * content is laid out once and the pane reveals it.
+ * The desktop pane commits its final layout width once (zero width-transition reflow) and animates
+ * via GPU transform (`detail-panel-enter` / `detail-panel-exit`).
  */
 
-const ANIMATION_DURATION_SECONDS = 0.3;
-const CLOSE_CLEANUP_MS = 360;
+const CLOSE_CLEANUP_MS = 200;
 const DEFAULT_DETAIL_WIDTH = 400;
 const MIN_MAIN_WIDTH = 400;
-
-/**
- * The content overlaps the tail of the pane rather than following it.
- *
- * Delaying content slightly but ending with the pane keeps the reveal as one motion.
- */
-const CONTENT_ENTRANCE_SECONDS = 0.18;
-const CONTENT_ENTRANCE_DELAY_SECONDS = 0.12;
-const CONTENT_ENTRANCE_OFFSET_PX = 8;
 
 function DetailPanelPane({
   overlay,
@@ -55,7 +45,7 @@ function DetailPanelPane({
   detail?: ReactNode;
   detailWidth: number;
 }) {
-  // Reduced motion keeps the fade, which explains the change, and drops the movement.
+  // Reduced motion drops slide motion and cleans up promptly on close.
   const shouldReduceMotion = useReducedMotion();
   const retainedDetail = useRetainedValue(open ? detail : null);
   const openRef = useRef(open);
@@ -65,8 +55,12 @@ function DetailPanelPane({
     if (!openRef.current) onExited();
   }, [onExited]);
 
-  // 兜底卸载：在无 CSS/Motion 过渡（如 reduced-motion 或测试环境）下，收起后及时拆除 ResizeObserver。
-  useTimeout(finishClose, open ? null : CLOSE_CLEANUP_MS, overlay ? "o" : "s");
+  // 兜底卸载：在无 CSS 动画（如 reduced-motion 或测试环境）下，收起后及时拆除 ResizeObserver。
+  useTimeout(
+    finishClose,
+    open ? null : shouldReduceMotion && !overlay ? 0 : CLOSE_CLEANUP_MS,
+    overlay ? "o" : "s",
+  );
 
   if (overlay) {
     return (
@@ -80,7 +74,8 @@ function DetailPanelPane({
         }}
       >
         <SheetContent
-          className="gap-0"
+          className="detail-sheet gap-0"
+          data-surface="elevated"
           style={{ width: `min(${detailWidth}px, 100vw)`, maxWidth: "100vw" }}
         >
           <SheetTitle className="h-12 shrink-0 px-4 pr-12 flex items-center">
@@ -94,22 +89,26 @@ function DetailPanelPane({
     );
   }
 
+  const motionState = !open
+    ? "closing"
+    : initialAnimate && !shouldReduceMotion
+      ? "opening"
+      : undefined;
+
   return (
-    <motion.div
-      animate={{ width: open ? detailWidth : 0 }}
-      className="shrink-0 overflow-hidden"
-      // No entry animation on first paint: URL-opened panels should appear as initial state.
-      initial={
-        initialAnimate && !shouldReduceMotion ? { width: 0 } : false
-      }
-      onAnimationComplete={finishClose}
-      transition={{
-        duration: shouldReduceMotion ? 0 : ANIMATION_DURATION_SECONDS,
-        ease: EASE_OUT,
-      }}
+    <div
+      className="h-full shrink-0 overflow-hidden"
+      data-detail-motion={motionState}
+      data-slot="detail-panel"
+      style={{ width: detailWidth }}
     >
       <div
-        className="flex h-full flex-col bg-sidebar border-l border-border"
+        className="detail-panel-inner flex h-full flex-col bg-[var(--chrome-bg)] border-l border-[var(--stage-border)]"
+        onAnimationEnd={(event) => {
+          if (event.target === event.currentTarget && !openRef.current) {
+            finishClose();
+          }
+        }}
         style={{ width: detailWidth }}
       >
         {/* Rendered for the whole animation, so the way out is available immediately. */}
@@ -128,31 +127,11 @@ function DetailPanelPane({
             </Button>
           </div>
         </div>
-        {/*
-         * 退场期间保留内容直到 onExited 整块卸载，避免关闭第 0 帧空壳收缩；
-         * 使用数值 y: 0 确保动画结束自动归零 transform: none，不留永久合成层。
-         */}
         {retainedDetail ? (
-          <motion.div
-            animate={{ opacity: 1, y: 0 }}
-            className="flex-1 min-h-0 overflow-y-auto"
-            initial={{
-              opacity: 0,
-              y: shouldReduceMotion ? 0 : CONTENT_ENTRANCE_OFFSET_PX,
-            }}
-            transition={{
-              delay: shouldReduceMotion
-                ? 0
-                : CONTENT_ENTRANCE_DELAY_SECONDS,
-              duration: CONTENT_ENTRANCE_SECONDS,
-              ease: EASE_OUT,
-            }}
-          >
-            {retainedDetail}
-          </motion.div>
+          <div className="flex-1 min-h-0 overflow-y-auto">{retainedDetail}</div>
         ) : null}
       </div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -175,7 +154,7 @@ export function DetailPanel({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const openedOnMount = useRef(open);
-  // 关闭态零开销：未展开或退出动画完成后不挂 ResizeObserver、useReducedMotion、Sheet 与 motion.div。
+  // 关闭态零开销：未展开或退出动画完成后不挂 ResizeObserver、useReducedMotion、Sheet。
   const [paneMounted, setPaneMounted] = useState(open);
   if (open && !paneMounted) setPaneMounted(true);
   const [overlay, setOverlay] = useState(true);
@@ -195,11 +174,12 @@ export function DetailPanel({
   }, [paneMounted, detailWidth]);
 
   const handleExited = useCallback(() => {
+    openedOnMount.current = false;
     setPaneMounted(false);
   }, []);
 
   return (
-    <div ref={container} className="flex h-full min-h-0">
+    <div ref={container} className="relative flex h-full min-h-0">
       <div className="flex flex-1 min-w-0 flex-col">{children}</div>
       {paneMounted ? (
         <DetailPanelPane

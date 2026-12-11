@@ -7,8 +7,8 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useSegmentedKeys } from "@/components/ui/segmented";
 import { toast } from "@/components/ui/toast";
 import { deviceListQueryOptions, fullAccessUntilText } from "@/lib/devices";
 import {
@@ -165,11 +165,6 @@ function DeviceAgentBlock({ device }: { device: DeviceView }) {
     if (profile !== storedProfile)
       save.mutate({ deviceId: device.id, patch: { profile } });
   };
-  const profileKeys = useSegmentedKeys<AgentProfile>({
-    value: activeProfile,
-    values: AGENT_PROFILES,
-    onChange: chooseProfile,
-  });
   const detected = settings?.detected ?? null;
   const installed = new Map(
     (detected?.agents ?? []).map((agent) => [agent.kind, agent]),
@@ -211,35 +206,25 @@ function DeviceAgentBlock({ device }: { device: DeviceView }) {
         </p>
       ) : (
         <>
-          <div
-            aria-label={`「${device.name}」的权限档位`}
-            className="sg-segmented device-seg self-start"
-            {...profileKeys.groupProps}
-            ref={profileKeys.groupRef}
+          <GlassTabs<AgentProfile>
+            ariaLabel={`「${device.name}」的权限档位`}
+            className="device-seg self-start"
+            disabled={save.isPending}
+            items={AGENT_PROFILES.map((profile) => ({
+              value: profile,
+              label: PROFILE_INFO[profile].label,
+              testId: `agents-rail-profile-${profile}`,
+              title:
+                profile === "full"
+                  ? "有时限的总开关，在 设置 → 设备 → 权限 里打开。"
+                  : PROFILE_INFO[profile].description,
+              tone: profile === "full" ? "warn" : "default",
+            }))}
+            onValueChange={chooseProfile}
             role="radiogroup"
-          >
-            {AGENT_PROFILES.map((profile) => (
-              // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-              <button
-                aria-checked={activeProfile === profile}
-                className="sg-segmented-item"
-                data-testid={`agents-rail-profile-${profile}`}
-                disabled={save.isPending}
-                key={profile}
-                onClick={() => chooseProfile(profile)}
-                role="radio"
-                tabIndex={profileKeys.itemTabIndex(profile)}
-                title={
-                  profile === "full"
-                    ? "有时限的总开关，在 设置 → 设备 → 权限 里打开。"
-                    : PROFILE_INFO[profile].description
-                }
-                type="button"
-              >
-                {PROFILE_INFO[profile].label}
-              </button>
-            ))}
-          </div>
+            size="sm"
+            value={activeProfile}
+          />
           {fullOn ? (
             <p className="live-panel-note">
               {`完全访问开启中${device.fullAccessUntil ? `（${fullAccessUntilText(device.fullAccessUntil)}）` : ""}，到期或关闭后回到「${PROFILE_INFO[storedProfile].label}」。`}

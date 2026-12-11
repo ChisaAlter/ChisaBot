@@ -29,12 +29,14 @@ import {
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
+import {
+  type GlassTabItem,
+  GlassTabs,
+} from "@/components/ui/liquid-glass";
 import {
   ContentEnter,
   SmoothCollapse,
 } from "@/components/ui/motion-primitives";
-import { useSegmentedKeys } from "@/components/ui/segmented";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
@@ -99,7 +101,6 @@ const MODE_OPTIONS: readonly {
   { value: "light", label: "浅色", Icon: IconSun },
   { value: "dark", label: "深色", Icon: IconMoon },
 ];
-const MODE_VALUES: readonly AppearanceMode[] = ["system", "light", "dark"];
 
 type CanvasKind = CanvasConfig["kind"];
 const CANVAS_OPTIONS: readonly { value: CanvasKind; label: string }[] = [
@@ -107,10 +108,6 @@ const CANVAS_OPTIONS: readonly { value: CanvasKind; label: string }[] = [
   { value: "sky", label: "动态天空" },
   { value: "wallpaper", label: "壁纸" },
 ];
-const CANVAS_VALUES: readonly CanvasKind[] = ["pure", "sky", "wallpaper"];
-
-const WALLPAPER_CATEGORY_VALUES: readonly WallpaperCategoryId[] =
-  WALLPAPER_CATEGORIES.map((c) => c.id);
 
 const rangeFillStyle = (
   value: number,
@@ -239,7 +236,7 @@ function OpticsTuningDisclosure({
           className={cn("lg-badge ml-1 shrink-0", opticsActive && "ok")}
           data-testid="optics-active-badge"
         >
-          {opticsActive ? "折射已激活" : "已自动降级"}
+          {opticsActive ? "实验折射已激活" : "已关闭（流畅默认）"}
         </span>
       </Button>
 
@@ -252,19 +249,19 @@ function OpticsTuningDisclosure({
           <div className="optics-setting-row">
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-foreground">
-                {"折射光学预设"}
+                {"折射光学预设（实验性 · 高 GPU 开销）"}
               </div>
               <div className="text-xs text-muted-foreground">
                 {opticsActive
-                  ? "当前启用 Vaso 超椭圆 SDF 边缘折射（中央零畸变）。"
-                  : "当前由实色材质 / Claude 暖纸 / 性能模式或无障碍偏好自动关闭折射。"}
+                  ? "当前启用 Vaso 超椭圆 SDF 边缘折射（高 GPU 开销，低配设备建议保持纯磨砂）。"
+                  : "默认关闭 SVG 位移折射以保证全站高帧率；如需玻璃边缘折射可手动切换清透/灵动档。"}
               </div>
             </div>
             <Button
               data-testid="optics-reset-btn"
               onClick={() => {
                 resetVasoOpticsState();
-                toast.success("已恢复默认清透微折射参数");
+                toast.success("已恢复默认流畅光学参数");
               }}
               size="sm"
               type="button"
@@ -287,10 +284,10 @@ function OpticsTuningDisclosure({
           <div className="optics-setting-row">
             <div className="min-w-0">
               <div className="text-[13px] font-semibold text-foreground">
-                {"指针追光镜面边"}
+                {"指针追光镜面边（实验性 · 高 GPU 开销）"}
               </div>
               <div className="text-xs text-muted-foreground">
-                {"玻璃边缘随光标位置呈现柔和镜面高光"}
+                {"玻璃边缘随光标位置呈现镜面高光，默认关闭以减少悬停重绘"}
               </div>
             </div>
             <Switch
@@ -472,12 +469,6 @@ export function AppearancePreferences({
     },
   );
 
-  const modeKeys = useSegmentedKeys<AppearanceMode>({
-    value: mode,
-    values: MODE_VALUES,
-    onChange: (next) => setMode(next),
-  });
-
   const handleSelectCanvasKind = (kind: CanvasKind) => {
     if (kind === config.canvas.kind) return;
     if (kind === "pure") {
@@ -495,18 +486,6 @@ export function AppearancePreferences({
         : remembered;
     setWallpaperSource(target);
   };
-
-  const canvasKeys = useSegmentedKeys<CanvasKind>({
-    value: config.canvas.kind,
-    values: CANVAS_VALUES,
-    onChange: handleSelectCanvasKind,
-  });
-
-  const categoryKeys = useSegmentedKeys<WallpaperCategoryId>({
-    value: wallpaperCategory,
-    values: WALLPAPER_CATEGORY_VALUES,
-    onChange: (next) => setWallpaperCategory(next),
-  });
 
   const busy = uploading || cropSaving;
   const isDefault = isDefaultAppearance(config);
@@ -767,31 +746,23 @@ export function AppearancePreferences({
                   {"跟随系统自动切换，或固定为浅色 / 深色（与账号菜单同步）。"}
                 </div>
               </div>
-              <div
-                aria-label="外观模式"
-                className="sg-segmented"
-                data-surface="inset"
-                {...modeKeys.groupProps}
-                ref={modeKeys.groupRef}
+              <GlassTabs<AppearanceMode>
+                ariaLabel="外观模式"
+                items={MODE_OPTIONS.map(({ value, label, Icon }) => ({
+                  value,
+                  label: (
+                    <>
+                      <Icon className="size-3.5" />
+                      {label}
+                    </>
+                  ),
+                  testId: `appearance-mode-${value}`,
+                }))}
+                onValueChange={setMode}
                 role="radiogroup"
-              >
-                {MODE_OPTIONS.map(({ value, label, Icon }) => (
-                  // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 分段单选控件，配合 ui/segmented.tsx 的 roving-tabindex 与方向键约定，原生 radio 无法替代
-                  <button
-                    aria-checked={mode === value}
-                    className="sg-segmented-item"
-                    data-testid={`appearance-mode-${value}`}
-                    key={value}
-                    onClick={() => setMode(value)}
-                    role="radio"
-                    tabIndex={modeKeys.itemTabIndex(value)}
-                    type="button"
-                  >
-                    <Icon className="size-3.5" />
-                    {label}
-                  </button>
-                ))}
-              </div>
+                size="default"
+                value={mode}
+              />
             </div>
           </div>
 
@@ -942,30 +913,18 @@ export function AppearancePreferences({
                 </div>
               </div>
               <div className="ap-actions">
-                <div
-                  aria-label="背景画布类型"
-                  className="sg-segmented"
-                  data-surface="inset"
-                  {...canvasKeys.groupProps}
-                  ref={canvasKeys.groupRef}
+                <GlassTabs<CanvasKind>
+                  ariaLabel="背景画布类型"
+                  items={CANVAS_OPTIONS.map(({ value, label }) => ({
+                    value,
+                    label,
+                    testId: `canvas-kind-${value}`,
+                  }))}
+                  onValueChange={handleSelectCanvasKind}
                   role="radiogroup"
-                >
-                  {CANVAS_OPTIONS.map(({ value, label }) => (
-                    // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 分段单选控件，配合 ui/segmented.tsx 的 roving-tabindex 与方向键约定，原生 radio 无法替代
-                    <button
-                      aria-checked={config.canvas.kind === value}
-                      className="sg-segmented-item"
-                      data-testid={`canvas-kind-${value}`}
-                      key={value}
-                      onClick={() => handleSelectCanvasKind(value)}
-                      role="radio"
-                      tabIndex={canvasKeys.itemTabIndex(value)}
-                      type="button"
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                  size="default"
+                  value={config.canvas.kind}
+                />
               </div>
             </div>
 
@@ -1105,30 +1064,18 @@ export function AppearancePreferences({
               >
                 <div className="ap-row">
                   <div className="ap-subhead m-0">{"精选艺术壁纸"}</div>
-                  <div
-                    aria-label="艺术壁纸分类"
-                    className="sg-segmented"
-                    data-surface="inset"
-                    {...categoryKeys.groupProps}
-                    ref={categoryKeys.groupRef}
+                  <GlassTabs<WallpaperCategoryId>
+                    ariaLabel="艺术壁纸分类"
+                    items={WALLPAPER_CATEGORIES.map(({ id, label }) => ({
+                      value: id,
+                      label,
+                      testId: `wallpaper-cat-${id}`,
+                    }))}
+                    onValueChange={setWallpaperCategory}
                     role="radiogroup"
-                  >
-                    {WALLPAPER_CATEGORIES.map(({ id, label }) => (
-                      // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 分段单选控件，配合 ui/segmented.tsx 的 roving-tabindex 与方向键约定，原生 radio 无法替代
-                      <button
-                        aria-checked={wallpaperCategory === id}
-                        className="sg-segmented-item"
-                        data-testid={`wallpaper-cat-${id}`}
-                        key={id}
-                        onClick={() => setWallpaperCategory(id)}
-                        role="radio"
-                        tabIndex={categoryKeys.itemTabIndex(id)}
-                        type="button"
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                    size="sm"
+                    value={wallpaperCategory}
+                  />
                 </div>
 
                 <ContentEnter

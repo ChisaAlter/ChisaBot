@@ -180,3 +180,24 @@ describe("BookmarksBar portaled menus above takeover modal", () => {
     expect(opened).toEqual([{ url: "https://github.com", inNewTab: false }]);
   });
 });
+
+describe("DetailPanel surface & sheet alignment", () => {
+  test("narrow DetailPanel uses .detail-sheet with data-surface=elevated and z-sheet", async () => {
+    const { DetailPanel } = await import("@/components/layout/detail-panel");
+    render(
+      <DetailPanel detail={<div>{"Detail content"}</div>} onClose={() => {}} open title="详情">
+        <div>{"Main body"}</div>
+      </DetailPanel>,
+    );
+
+    await waitFor(() => {
+      const sheet = document.querySelector<HTMLElement>(
+        '[data-slot="sheet-content"]',
+      );
+      expect(sheet).not.toBeNull();
+      expect(sheet?.className).toContain("detail-sheet");
+      expect(sheet?.className).toContain("z-sheet");
+      expect(sheet?.dataset.surface).toBe("elevated");
+    });
+  });
+});

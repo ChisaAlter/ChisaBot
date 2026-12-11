@@ -242,6 +242,12 @@ function createConfig({
     !data.profiles.some((p) => p.id === data.activeProfileId)
   ) {
     data.activeProfileId = "";
+  } else if (data.activeProfileId) {
+    const bootActive = data.profiles.find((p) => p.id === data.activeProfileId);
+    if (bootActive && bootActive.kind !== "cloud-https") {
+      data.serverUrl = "";
+      data.username = "";
+    }
   }
 
   /** 内存解密缓存：仅随当前加密密文命中，不落盘，令牌变更或清空时即时失效。 */
@@ -651,6 +657,7 @@ function createConfig({
   function syncTopLevelFromProfile(profile) {
     if (!profile) {
       data.serverUrl = "";
+      data.username = "";
       data.deviceId = "";
       data.deviceName = "";
       data.tokenEnc = "";
@@ -663,6 +670,8 @@ function createConfig({
     if (profile.kind === "cloud-https") {
       data.username = profile.username || "";
       data.remember = profile.remember !== false;
+    } else {
+      data.username = "";
     }
     data.deviceId = profile.deviceId || "";
     data.deviceName = profile.deviceName || "";

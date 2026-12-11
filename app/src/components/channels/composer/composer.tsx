@@ -3514,7 +3514,7 @@ function ComposerImpl({
       toolbarEnd={
         <>
           {modelControl ? (
-            <div className="flex shrink-0 items-center">
+            <div className="glass-composer-model-group flex min-w-0 items-center">
               <ModelPickerOpenRequestContext value={modelPickerOpenRequest}>
                 {modelControl}
               </ModelPickerOpenRequestContext>
@@ -3660,7 +3660,7 @@ export function ComposerShell({
                 <div className="glass-composer-toolbar-start flex items-center gap-1">
                   {toolbarStart}
                 </div>
-                <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1">
+                <div className="glass-composer-toolbar-end flex items-center gap-1">
                   {toolbarEnd}
                 </div>
               </div>

@@ -571,7 +571,10 @@ function RouteComponent() {
         backButton={{ label: "插件", linkProps: { to: "/admin/plugins" } }}
         title={"插件"}
       >
-        <p className="mt-12 text-destructive text-sm" role="alert">
+        <p
+          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {"插件无法加载。"}
         </p>
       </PageShell>
@@ -606,7 +609,10 @@ function RouteComponent() {
       title={title}
     >
       {error ? (
-        <p className="text-destructive text-sm" role="alert">
+        <p
+          className="break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {error}
         </p>
       ) : null}
@@ -1020,7 +1026,10 @@ function RouteComponent() {
                 </p>
               )}
               {!plugins.data?.redirectUri ? (
-                <p className="mt-3 text-destructive text-sm" role="alert">
+                <p
+                  className="mt-3 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+                  role="alert"
+                >
                   {
                     "此部署尚未配置公网访问地址，因此暂时无法完成授权流程。请先为部署配置公网访问 URL。"
                   }
@@ -1300,7 +1309,7 @@ function RouteComponent() {
           <DialogBody className="mt-4 space-y-4">
             {dialogError ? (
               <p
-                className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive text-xs"
+                className="break-words [overflow-wrap:anywhere] rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive text-xs"
                 data-testid="plugin-edit-dialog-error"
                 role="alert"
               >
@@ -1401,7 +1410,7 @@ function RouteComponent() {
                       >
                         <div className="flex items-start gap-2">
                           <IconAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <div className="space-y-1">
+                          <div className="min-w-0 flex-1 space-y-1 break-words [overflow-wrap:anywhere]">
                             <p className="font-medium">
                               {"检测到远程域名（Origin）变更"}
                             </p>

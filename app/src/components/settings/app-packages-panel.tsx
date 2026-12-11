@@ -394,12 +394,12 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                     key={app.id}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0">
+                      <div className="min-w-0 flex-[1_1_14rem] space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-sm">
                             {displayName}
                           </span>
-                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                          <span className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
                             {`${app.id}@${app.version}`}
                           </span>
                           <span className="rounded bg-muted px-1.5 py-0.5 text-xs">
@@ -438,7 +438,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                           <span className="font-mono">
                             {`SHA-256: ${app.currentDigest.slice(0, 16)}…`}
                           </span>
-                          <span>
+                          <span className="break-words [overflow-wrap:anywhere]">
                             {`网络白名单: ${app.permissions.network.length > 0 ? app.permissions.network.join(", ") : "无外网声明"}`}
                           </span>
                           {app.oauth ? (

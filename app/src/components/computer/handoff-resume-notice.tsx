@@ -130,31 +130,31 @@ export function HandoffResumeNotice({
       data-tone={isError ? "danger" : "warn"}
       role={isError ? "alert" : "status"}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-[1_1_13rem] items-start gap-2">
         {isError ? (
           <IconAlertCircle
             aria-hidden="true"
-            className="size-4 shrink-0 text-[var(--sem-danger)]"
+            className="mt-0.5 size-4 shrink-0 text-[var(--sem-danger)]"
           />
         ) : busy ? (
           <IconLoader2
             aria-hidden="true"
-            className="size-4 shrink-0 animate-spin text-[var(--sem-warn)]"
+            className="mt-0.5 size-4 shrink-0 animate-spin text-[var(--sem-warn)]"
           />
         ) : (
           <IconAlertTriangle
             aria-hidden="true"
-            className="size-4 shrink-0 text-[var(--sem-warn)]"
+            className="mt-0.5 size-4 shrink-0 text-[var(--sem-warn)]"
           />
         )}
-        <span className="min-w-0 leading-5">
+        <span className="min-w-0 break-words [overflow-wrap:anywhere] leading-5">
           {problem ??
             (busy ? "等待此浏览器切换完成。" : "此会话中浏览器任务已暂停。")}
         </span>
       </div>
       {busy ? (
         <Button
-          className="shrink-0"
+          className="ml-auto shrink-0"
           onClick={() => controller.current?.abort()}
           size="sm"
           type="button"
@@ -164,7 +164,7 @@ export function HandoffResumeNotice({
         </Button>
       ) : (
         <Button
-          className="shrink-0"
+          className="ml-auto shrink-0"
           disabled={!pending || agent.isRunning}
           onClick={() => void resume()}
           size="sm"

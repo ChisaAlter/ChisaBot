@@ -436,6 +436,90 @@ export function hasDesktopLocalSecretsInEnv(
   );
 }
 
+const DESKTOP_LOCAL_PRESERVED_OS_ENV_KEYS = new Set([
+  "PATH",
+  "PATHEXT",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "OS",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_RUNTIME_DIR",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "NODE_ENV",
+  "ELECTRON_RUN_AS_NODE",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+]);
+
+const DESKTOP_LOCAL_CANONICAL_APP_ENV_KEYS = new Set([
+  "PORT",
+  "KEY_ENCRYPTION_KEY",
+  "CHISABOT_DESKTOP_LOCAL_TOKEN",
+  "PROFILES_DIR",
+  "TENANT_PACKAGE_DIR",
+  "APP_DIST_DIR",
+  "CHISABOT_MIGRATIONS_DIR",
+  "CHISABOT_OPS_METRICS_PATH",
+  "CHISABOT_HERMETIC_REPLAY",
+]);
+
+/**
+ * Sanitizes host `process.env` for embedded Desktop Local Mode using a strict allowlist
+ * (case-insensitive to defend against Windows mixed-case collisions).
+ *
+ * Strips all cloud/model/provider/DB/gateway/auth/DSH host variables (`OPENAI_*`, `ANTHROPIC_*`,
+ * `DEEPSEEK_*`, `GEMINI_*`, `GOOGLE_*`, `AZURE_OPENAI_*`, `BOT_PROVIDER`, `BOT_MODEL`,
+ * `MAGPIE_*`, `CHISABOT_PUBLIC_URL`, `CHISABOT_APP_URL`, `TRUSTED_ORIGINS`, `AGENT_COMPUTER_*`,
+ * `CHISABOT_GATEWAY_SECRET`, `CHISABOT_DSH_*`, `CHISABOT_AGENT_KERNEL`, `PG*`, etc.).
+ * Inherited `DATABASE_URL` is kept ONLY when it uses the embedded `pglite://` scheme.
+ */
+export function sanitizeDesktopLocalEnvironment(
+  baseEnv: Environment = process.env,
+): Environment {
+  const sanitized: Environment = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    if (upper === "DATABASE_URL") {
+      if (isPgliteUrl(value)) {
+        sanitized.DATABASE_URL = value;
+      }
+      continue;
+    }
+    if (DESKTOP_LOCAL_CANONICAL_APP_ENV_KEYS.has(upper)) {
+      sanitized[upper] = value;
+      continue;
+    }
+    if (DESKTOP_LOCAL_PRESERVED_OS_ENV_KEYS.has(upper)) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
 export function buildDesktopLocalConfig(
   overrides: {
     keyEncryptionKey?: string;
@@ -444,15 +528,17 @@ export function buildDesktopLocalConfig(
     databaseUrl?: string;
     migrationsDir?: string;
     opsMetricsPath?: string;
+    dshRoot?: string;
+    agentKernel?: "builtin" | "dsh";
   } = {},
   baseEnv: Environment = process.env,
 ): DeploymentConfig {
   const merged: Environment = {
-    ...baseEnv,
+    ...sanitizeDesktopLocalEnvironment(baseEnv),
     CHISABOT_DESKTOP_LOCAL: "true",
-    CHISABOT_SINGLE_USER: baseEnv.CHISABOT_SINGLE_USER ?? "true",
-    CHISABOT_BIND_HOST: baseEnv.CHISABOT_BIND_HOST ?? "127.0.0.1",
-    CHISABOT_AGENT_KERNEL: baseEnv.CHISABOT_AGENT_KERNEL ?? "builtin",
+    CHISABOT_SINGLE_USER: "true",
+    CHISABOT_BIND_HOST: "127.0.0.1",
+    CHISABOT_AGENT_KERNEL: overrides.agentKernel ?? "builtin",
   };
   if (overrides.keyEncryptionKey !== undefined) {
     merged.KEY_ENCRYPTION_KEY = overrides.keyEncryptionKey;
@@ -472,6 +558,9 @@ export function buildDesktopLocalConfig(
   }
   if (overrides.opsMetricsPath !== undefined) {
     merged.CHISABOT_OPS_METRICS_PATH = overrides.opsMetricsPath;
+  }
+  if (overrides.dshRoot !== undefined) {
+    merged.CHISABOT_DSH_ROOT = overrides.dshRoot;
   }
   return loadConfig(merged);
 }

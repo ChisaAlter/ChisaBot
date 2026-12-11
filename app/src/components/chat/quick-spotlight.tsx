@@ -35,19 +35,62 @@ import {
   matchesQuickAskAccelerator,
 } from "@/lib/quick-ask-shortcut";
 import { cn } from "@/lib/utils";
+import {
+  QUICK_ASK_ACTIONS,
+  QUICK_ASK_PROMPTS,
+  type QuickAskAction,
+  type QuickAskIconKey,
+} from "../../../../shared/quick-ask-actions";
 
 export { CHISABOT_SPOTLIGHT_EVENT, openQuickSpotlight, sendPromptToChat };
 
-/** 快捷浮窗写入输入框的纯中文起手句（DESIGN.md §69.3 / §75.2，走可编辑 prefill，不暴露内部工具名）。 */
-export const SPOTLIGHT_PROMPTS = {
-  briefFollowup: "请根据今日晨报帮我梳理今天最重要的 3 件事并安排优先级",
-  updates: "帮我巡检一下接下来两小时的临近会议、重要未读邮件和最新动态",
-  quoteEmpty: "请帮我针对刚才的内容做进一步拆解与总结",
-  clipboardFallback: "帮我查看我电脑当前的剪贴板内容并分析",
-  calendar: "帮我查看未来 7 天的日程安排",
-  email: "帮我查看最近的收件箱邮件并总结重点",
-  connectors: "帮我看看目前连接了哪些账号和插件，以及它们的连接状态",
-} as const;
+/** 快捷浮窗写入输入框的纯中文起手句（共享单信源 shared/quick-ask-actions.ts，不暴露内部工具名）。 */
+export const SPOTLIGHT_PROMPTS = QUICK_ASK_PROMPTS;
+
+function renderSpotlightIcon(iconKey: QuickAskIconKey): React.ReactNode {
+  switch (iconKey) {
+    case "sun":
+      return <IconSun aria-hidden="true" className="size-4 text-amber-500" />;
+    case "bolt":
+      return <IconBolt aria-hidden="true" className="size-4 text-orange-500" />;
+    case "message-reply":
+      return (
+        <IconMessageReply aria-hidden="true" className="size-4 text-sky-500" />
+      );
+    case "clipboard":
+      return (
+        <IconClipboardText
+          aria-hidden="true"
+          className="size-4 text-cyan-500"
+        />
+      );
+    case "calendar":
+      return (
+        <IconCalendarEvent
+          aria-hidden="true"
+          className="size-4 text-emerald-500"
+        />
+      );
+    case "mail":
+      return <IconMail aria-hidden="true" className="size-4 text-violet-500" />;
+    case "plug":
+      return (
+        <IconPlugConnected
+          aria-hidden="true"
+          className="size-4 text-indigo-500"
+        />
+      );
+    case "wand":
+      return <IconWand aria-hidden="true" className="size-4 text-pink-500" />;
+    case "command":
+      return (
+        <IconCommand
+          aria-hidden="true"
+          className="size-4 text-muted-foreground"
+        />
+      );
+  }
+}
 
 type SpotlightActionItem = {
   id: string;
@@ -71,6 +114,8 @@ export function QuickSpotlight() {
   const [pcLocal] = usePcLocal();
 
   const quickAskEnabled = pcLocal ? pcLocal.quickAskEnabled !== false : true;
+  const nativeGlobalShortcutActive =
+    pcLocal?.quickAskShortcutStatus?.status === "registered";
   const activeAccelerator =
     pcLocal?.quickAskShortcut || DEFAULT_QUICK_ASK_SHORTCUT;
   const activeShortcutLabel = quickAskEnabled
@@ -87,7 +132,7 @@ export function QuickSpotlight() {
   }, []);
 
   useWindowEvent("keydown", (e) => {
-    if (!quickAskEnabled) return;
+    if (!quickAskEnabled || nativeGlobalShortcutActive) return;
     if (matchesQuickAskAccelerator(e, activeAccelerator, pcLocal?.platform)) {
       e.preventDefault();
       handleOpenChange(!open);
@@ -170,127 +215,75 @@ export function QuickSpotlight() {
     }
   }, [loadingBrief]);
 
-  const actions: SpotlightActionItem[] = [
-    {
-      id: "brief",
-      testId: "spotlight-action-brief",
-      icon: <IconSun aria-hidden="true" className="size-4 text-amber-500" />,
-      title: loadingBrief ? "正在生成今日晨报…" : "🌅 立即生成今日晨报",
-      sub: "汇总实时天气、今日日程、重要未读邮件与待办",
-      disabled: loadingBrief,
-      onSelect: handlePreviewMorningBrief,
-    },
-    {
-      id: "updates",
-      testId: "spotlight-action-updates",
-      icon: <IconBolt aria-hidden="true" className="size-4 text-orange-500" />,
-      title: "⚡ 主动巡检今日动态",
-      sub: "一键检查 2 小时内临近会议、未读邮件与外部通知",
-      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.updates),
-    },
-    {
-      id: "quote",
-      testId: "spotlight-action-quote",
-      icon: (
-        <IconMessageReply aria-hidden="true" className="size-4 text-sky-500" />
-      ),
-      title: "💬 作为引用追问带入聊天框",
-      sub: "将上方输入内容挂为引用胶囊，发给当前机器人",
-      onSelect: () => {
-        const trimmed = query.trim();
-        if (trimmed) {
-          submitToComposer(trimmed, "快捷追问");
-        } else {
-          submitToComposer(SPOTLIGHT_PROMPTS.quoteEmpty);
-        }
-      },
-    },
-    {
-      id: "clipboard",
-      testId: "spotlight-action-clipboard",
-      icon: (
-        <IconClipboardText
-          aria-hidden="true"
-          className="size-4 text-cyan-500"
-        />
-      ),
-      title: "📋 附带剪贴板 / 桌面上下文追问",
-      sub: "一键读取当前复制的报错、代码或段落挂入聊天框分析",
-      onSelect: async () => {
-        try {
-          const clip = (await navigator.clipboard.readText())?.trim();
-          if (clip) {
-            submitToComposer(clip.slice(0, 2000), "剪贴板上下文");
+  const handleSelectSharedAction = useCallback(
+    async (action: QuickAskAction) => {
+      switch (action.submitMode) {
+        case "brief":
+          await handlePreviewMorningBrief();
+          return;
+        case "quote": {
+          const trimmed = query.trim();
+          if (trimmed) {
+            submitToComposer(trimmed, action.sourceLabel || "快捷追问");
           } else {
-            submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
+            submitToComposer(
+              action.fallbackPrompt || SPOTLIGHT_PROMPTS.quoteEmpty,
+            );
           }
-        } catch {
-          submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
+          return;
         }
-      },
+        case "clipboard": {
+          const fallback =
+            action.fallbackPrompt || SPOTLIGHT_PROMPTS.clipboardFallback;
+          try {
+            const clip = (await navigator.clipboard.readText())?.trim();
+            if (clip) {
+              submitToComposer(
+                clip.slice(0, 2000),
+                action.sourceLabel || "剪贴板上下文",
+              );
+            } else {
+              submitToComposer(fallback);
+            }
+          } catch {
+            submitToComposer(fallback);
+          }
+          return;
+        }
+        case "navigate":
+          handleOpenChange(false);
+          if (action.targetPath) {
+            void navigate({ to: action.targetPath as never });
+          }
+          return;
+        case "prefill":
+          if (action.prompt) {
+            submitToComposer(action.prompt, action.sourceLabel);
+          }
+          return;
+      }
     },
-    {
-      id: "calendar",
-      testId: "spotlight-action-calendar",
-      icon: (
-        <IconCalendarEvent
-          aria-hidden="true"
-          className="size-4 text-emerald-500"
-        />
-      ),
-      title: "📅 询问未来 7 天日历安排",
-      sub: "读取已连接的个人日历日程",
-      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.calendar),
-    },
-    {
-      id: "email",
-      testId: "spotlight-action-email",
-      icon: <IconMail aria-hidden="true" className="size-4 text-violet-500" />,
-      title: "📬 检查收件箱重要未读邮件",
-      sub: "汇总近期重要邮件与发件人，支持确认后回复",
-      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.email),
-    },
-    {
-      id: "connectors",
-      testId: "spotlight-action-connectors",
-      icon: (
-        <IconPlugConnected
-          aria-hidden="true"
-          className="size-4 text-indigo-500"
-        />
-      ),
-      title: "🔌 查看已连接账号与扩展工具",
-      sub: "检查邮箱、日历、通知推送与扩展服务状态",
-      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.connectors),
-    },
-    {
-      id: "skills",
-      testId: "spotlight-action-skills",
-      icon: <IconWand aria-hidden="true" className="size-4 text-pink-500" />,
-      title: "✨ 精选技能库与技能导入",
-      sub: "前往设置 → 技能，安装个人助理技能或导入新技能",
-      onSelect: () => {
-        handleOpenChange(false);
-        void navigate({ to: "/settings/skills" });
-      },
-    },
-    {
-      id: "settings",
-      testId: "spotlight-action-settings",
-      icon: (
-        <IconCommand
-          aria-hidden="true"
-          className="size-4 text-muted-foreground"
-        />
-      ),
-      title: "⚙️ 配置日历、收件箱与账号连接",
-      sub: "前往偏好设置 → 账号连接",
-      onSelect: () => {
-        handleOpenChange(false);
-        void navigate({ to: "/settings/connected-accounts" });
-      },
-    },
-  ];
+    [
+      handleOpenChange,
+      handlePreviewMorningBrief,
+      navigate,
+      query,
+      submitToComposer,
+    ],
+  );
+
+  const actions: SpotlightActionItem[] = QUICK_ASK_ACTIONS.map((action) => ({
+    id: action.id,
+    testId: `spotlight-action-${action.id}`,
+    icon: renderSpotlightIcon(action.iconKey),
+    title:
+      action.id === "brief" && loadingBrief
+        ? "正在生成今日晨报…"
+        : action.title,
+    sub: action.sub,
+    disabled: action.id === "brief" ? loadingBrief : undefined,
+    onSelect: () => handleSelectSharedAction(action),
+  }));
 
   const focusAction = (index: number) => {
     const count = actions.length;
@@ -411,25 +404,25 @@ export function QuickSpotlight() {
               className="chat-spotlight-brief min-h-0 flex-1 overflow-y-auto overscroll-contain"
               data-testid="quick-spotlight-brief"
             >
-              <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/50 pb-2">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
                 <button
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
                   data-testid="spotlight-brief-back-btn"
                   onClick={() => setBriefMarkdown(null)}
                   type="button"
                 >
-                  <IconArrowLeft aria-hidden="true" className="size-3.5" />
+                  <IconArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
                   {"返回快捷指令列表"}
                 </button>
                 <button
-                  className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
                   data-testid="spotlight-brief-quote-btn"
                   onClick={() =>
                     submitToComposer(SPOTLIGHT_PROMPTS.briefFollowup)
                   }
                   type="button"
                 >
-                  <IconMessageReply aria-hidden="true" className="size-3.5" />
+                  <IconMessageReply aria-hidden="true" className="size-3.5 shrink-0" />
                   {"带入聊天继续追问"}
                 </button>
               </div>

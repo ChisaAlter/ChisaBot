@@ -13,6 +13,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
 import {
   type TaskControl,
@@ -122,12 +123,21 @@ export function TaskDetail({
       </div>
       {query.isPending ? <PageSkeleton rows={3} /> : null}
       {query.error ? (
-        <div className="tc-error" role="alert">
-          {query.error.message}
-          <Button variant="ghost" onClick={() => void query.refetch()}>
-            重新加载
-          </Button>
-        </div>
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => void query.refetch()}
+              size="sm"
+              variant="outline"
+            >
+              重新加载
+            </Button>
+          }
+          className="my-3"
+          description={query.error.message}
+          title="任务详情暂时无法加载"
+        />
       ) : null}
       {task ? (
         <>
@@ -219,18 +229,23 @@ export function TaskDetail({
             </div>
           ) : null}
           {control.error || dismiss.error ? (
-            <p className="tc-error" role="alert">
+            <p
+              className="my-2 rounded-xl bg-destructive/10 px-3 py-2 text-destructive text-sm"
+              role="alert"
+            >
               {control.error?.message ?? dismiss.error?.message}
             </p>
           ) : null}
           {task.error ? (
-            <div className="tc-error" role="status">
-              <strong>需要处理</strong>
-              <p>{task.error}</p>
-              {task.status === "queued" ? (
-                <p>下次尝试：{taskDate(task.nextAttemptAt)}</p>
-              ) : null}
-            </div>
+            <ErrorCard
+              className="my-3"
+              description={
+                task.status === "queued"
+                  ? `${task.error}（下次尝试：${taskDate(task.nextAttemptAt)}）`
+                  : task.error
+              }
+              title="需要处理"
+            />
           ) : null}
           <div
             className="tc-detail-tabs"
@@ -575,12 +590,21 @@ function TaskTracePanel({ task }: { task: TaskCenterTask }) {
       </div>
       {trace.isPending ? <PageSkeleton rows={3} /> : null}
       {trace.error ? (
-        <div className="tc-error" role="alert">
-          {trace.error.message}
-          <Button variant="ghost" onClick={() => void trace.refetch()}>
-            重新加载
-          </Button>
-        </div>
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => void trace.refetch()}
+              size="sm"
+              variant="outline"
+            >
+              重新加载
+            </Button>
+          }
+          className="my-3"
+          description={trace.error.message}
+          title="执行轨迹暂时无法加载"
+        />
       ) : null}
       {trace.data && !threads.length ? (
         <p className="tc-muted">

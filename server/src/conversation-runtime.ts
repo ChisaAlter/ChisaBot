@@ -17,12 +17,12 @@ import {
   parseBotPersonaConfig,
 } from "../../shared/bot-persona";
 import { PROVENANCE_GUIDANCE } from "../../shared/bot-prompt";
-import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
 import type {
   ModelScenario,
   ScenarioRoute,
   ScenarioRouteEventInput,
 } from "../../shared/model-scenario-routing";
+import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
 import type { AdaptiveRouter } from "./agents/adaptive-router";
 import {
   type ActorAgentResolver,
@@ -107,6 +107,7 @@ import { runAssertionValue } from "./conversations/protocol";
 import { createConversationRoutes } from "./conversations/routes";
 import type { ToolImagePart } from "./conversations/tool-images";
 import { observeModelConnection } from "./desktop-connection-failure";
+import { wrapImportedMessagesForModel } from "./imported-history";
 import { mapWithConcurrency } from "./lib/concurrency";
 import { LIVE_PANEL_GUIDANCE } from "./live-panels/service";
 import type { LocalConversationBackend } from "./local-conversations";
@@ -132,7 +133,6 @@ import {
 import type { PromptWorkbenchStore } from "./prompts/workbench-store";
 import type { UsageBreakdownService } from "./quotas/usage-breakdown";
 import { steerLanguageModel } from "./thread-inbox";
-import { wrapImportedMessagesForModel } from "./imported-history";
 import { UNTRUSTED_GUIDANCE } from "./untrusted-content";
 import { WEB_GUIDANCE } from "./web/tools";
 
@@ -251,6 +251,7 @@ export type RuntimeModelPolicy = {
   modelObserver?: Pick<ModelObservationService, "isEnabled" | "record">;
   usageBreakdown?: Pick<UsageBreakdownService, "record">;
   promptWorkbench?: PromptWorkbenchStore;
+  environment?: Readonly<Record<string, string | undefined>>;
 };
 
 export type RuntimeModelConnection = {
@@ -343,6 +344,9 @@ export function fallbackConnectionModel(
   apiKey: string | null,
   /** How a request is rewritten for the model a fallback switches to (see `LoadAttachment.promptForModel`). */
   adapt?: (modelId: string, callOptions: unknown) => Promise<unknown>,
+  environment: Readonly<
+    Record<string, string | undefined>
+  > = defaultRuntimeEnvironment(),
 ) {
   return fallbackLanguageModel(
     connectionLanguageModel(model, apiKey),
@@ -351,7 +355,7 @@ export function fallbackConnectionModel(
       ...(adapt ? { adapt } : {}),
       candidates: fallbackCandidates(
         () => fallbackCatalog(),
-        defaultRuntimeEnvironment(),
+        environment,
         () => fallbackConfigured(),
       ),
       build: (id) =>
@@ -792,6 +796,7 @@ export function builtInAgentConfiguration(
   /** Who is asking, for the self-map. Appended last for the usual positional reason. */
   audience?: BotAudience,
   targetCore: CompileTargetCore = "native",
+  environment?: Readonly<Record<string, string | undefined>>,
 ): BuiltInAgentConfiguration {
   if (!apiKey && !planModel && model.useApiKey !== false) {
     return {
@@ -851,7 +856,12 @@ export function builtInAgentConfiguration(
         ? // 每一步的用量记到当前运行的计量器（输入框的「上下文」读数，context-usage.ts）。
           steerLanguageModel(
             meterLanguageModel(
-              fallbackConnectionModel(model, apiKey, adaptForFallback),
+              fallbackConnectionModel(
+                model,
+                apiKey,
+                adaptForFallback,
+                environment,
+              ),
             ),
           )
         : `${model.provider}/${model.defaultModel}`,
@@ -1091,7 +1101,8 @@ export async function buildAgents(
         runtimePolicy?.adaptiveRouter ||
         runtimePolicy?.modelObserver ||
         runtimePolicy?.usageBreakdown ||
-        runtimePolicy?.promptWorkbench
+        runtimePolicy?.promptWorkbench ||
+        runtimePolicy?.environment
           ? {
               ...(agentPooledKeys ? { pooledKeys: agentPooledKeys } : {}),
               ...(agentKeyPool ? { keyPool: agentKeyPool } : {}),
@@ -1113,6 +1124,9 @@ export async function buildAgents(
                 : {}),
               ...(runtimePolicy?.promptWorkbench
                 ? { promptWorkbench: runtimePolicy.promptWorkbench }
+                : {}),
+              ...(runtimePolicy?.environment
+                ? { environment: runtimePolicy.environment }
                 : {}),
             }
           : undefined;
@@ -1506,6 +1520,8 @@ async function buildAgent(
     return chosen.offered;
   };
 
+  const runtimeEnv = runtimePolicy?.environment ?? defaultRuntimeEnvironment();
+
   if (agent.type === "remote_ag_ui") {
     /*
      * The remote path narrows inside its own middleware rather than by being wrapped.
@@ -1535,6 +1551,7 @@ async function buildAgent(
       markAttachmentsSent,
       handoff,
       initiator,
+      runtimeEnv,
     );
   }
 
@@ -1613,9 +1630,9 @@ async function buildAgent(
         baseUrl:
           model.baseUrl ??
           (model.provider === "anthropic"
-            ? (readConversationRuntimeEnvDefaults().anthropicBaseUrl ??
-              "https://api.anthropic.com")
-            : (readConversationRuntimeEnvDefaults().openaiBaseUrl ??
+            ? (readConversationRuntimeEnvDefaults(runtimeEnv)
+                .anthropicBaseUrl ?? "https://api.anthropic.com")
+            : (readConversationRuntimeEnvDefaults(runtimeEnv).openaiBaseUrl ??
               "https://api.openai.com/v1")),
         apiKey,
         useApiKey: model.useApiKey,
@@ -1683,7 +1700,7 @@ async function buildAgent(
       fallbacks: () =>
         fallbackCandidates(
           () => fallbackCatalog(),
-          defaultRuntimeEnvironment(),
+          runtimeEnv,
           () => fallbackConfigured(),
         )(model.defaultModel),
     });
@@ -1724,6 +1741,8 @@ async function buildAgent(
           : undefined,
         promptForFallback,
         audience,
+        "native",
+        runtimeEnv,
       ),
       loadAttachment,
       markAttachmentsSent,
@@ -1920,6 +1939,9 @@ function remoteAgentWithStandingRole(
   markAttachmentsSent?: MarkAttachmentsSent,
   coordination?: HandoffForRun,
   initiator?: AuditInitiator,
+  environment: Readonly<
+    Record<string, string | undefined>
+  > = defaultRuntimeEnvironment(),
 ) {
   /*
    * What this Bot holds, as a second standing message.
@@ -2116,7 +2138,7 @@ function remoteAgentWithStandingRole(
           ]),
         ).pipe(switchMap((offered) => runWith(offered, input, next))),
       );
-      const runtimeEnvDefaults = readConversationRuntimeEnvDefaults();
+      const runtimeEnvDefaults = readConversationRuntimeEnvDefaults(environment);
       const owned =
         !!runtimeEnvDefaults.managedAgentToken &&
         new Headers(agent.headers).get("x-chisabot-agent-token") ===

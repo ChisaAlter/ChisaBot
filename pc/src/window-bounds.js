@@ -291,7 +291,6 @@ function attachChatWindowBoundsTracker(
 
   const scheduleSave = () => {
     if (isBlocked()) return;
-    refreshSnapshot();
     clearTimer();
     if (debounceMs > 0 && typeof setTimeout === "function") {
       saveTimer = setTimeout(flushNow, debounceMs);

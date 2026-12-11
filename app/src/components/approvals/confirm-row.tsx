@@ -130,13 +130,13 @@ export function ConfirmRow({
       <ItemMedia variant="icon">
         <Icon className="size-4" />
       </ItemMedia>
-      <ItemContent>
+      <ItemContent className="flex-[1_1_11rem]">
         <ItemTitle>{request.title}</ItemTitle>
         <ItemDescription
           className={request.continuation ? "min-h-[2lh]" : undefined}
         >
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <span>
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
               {failure ??
                 `${originTaskTitle ? `来自后台任务「${originTaskTitle}」 · ` : ""}${botName} · ${categoryInfo.label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
             </span>
@@ -152,9 +152,9 @@ export function ConfirmRow({
           </span>
         </ItemDescription>
       </ItemContent>
-      <ItemActions className="shrink-0">
+      <ItemActions className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
         {request.status === "pending" ? (
-          <div className="flex flex-none gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               disabled={busy && approve.state !== "pending"}
               feedback={{

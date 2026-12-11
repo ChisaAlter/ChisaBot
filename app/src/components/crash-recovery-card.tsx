@@ -255,35 +255,36 @@ export function CrashRecoveryCard({
     <section
       aria-labelledby="crash-recovery-heading"
       className={cn(
-        "sg-errcard glass-card w-full max-w-[540px] flex-col rounded-3xl p-6 text-left text-card-foreground shadow-lg backdrop-blur-xl sm:p-7",
+        "sg-errcard glass-card w-full min-w-0 max-w-[540px] flex-col rounded-3xl p-5 text-left text-card-foreground shadow-lg sm:p-7",
         className,
       )}
       data-crash-kind={summary.kind}
       data-crash-scope={scope}
+      data-surface="elevated"
       data-testid="crash-recovery-card"
       role="alert"
     >
-      <div className="flex flex-col items-start">
-        <div className="mb-4 flex size-10 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--danger)_28%,transparent)] bg-[color-mix(in_srgb,var(--danger-soft)_85%,transparent)] text-[var(--danger)]">
+      <div className="flex w-full min-w-0 flex-col items-start">
+        <div className="mb-4 flex size-10 shrink-0 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--danger)_28%,transparent)] bg-[color-mix(in_srgb,var(--danger-soft)_85%,transparent)] text-[var(--danger)]">
           <CrashKindIcon kind={summary.kind} />
         </div>
         <h2
-          className="font-heading text-lg font-semibold tracking-tight text-foreground"
+          className="max-w-full font-heading text-lg font-semibold tracking-tight text-foreground break-words [overflow-wrap:anywhere]"
           id="crash-recovery-heading"
         >
           {heading}
         </h2>
-        <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+        <p className="mt-1.5 max-w-full text-sm leading-relaxed text-muted-foreground break-words [overflow-wrap:anywhere]">
           {lead}
         </p>
       </div>
 
-      <div className="mt-5 rounded-2xl border border-border/60 bg-background/60 px-3.5 py-2.5">
-        <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+      <div className="mt-5 w-full min-w-0 max-w-full rounded-2xl border border-border/60 bg-background/60 px-3.5 py-2.5">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground/85">{"技术详情"}</span>
           <button
             aria-expanded={detailsOpen}
-            className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground"
             data-testid="crash-details-toggle"
             onClick={() => setDetailsOpen((open) => !open)}
             type="button"
@@ -292,7 +293,7 @@ export function CrashRecoveryCard({
             <IconChevronDown
               aria-hidden="true"
               className={cn(
-                "size-3.5 transition-transform duration-150",
+                "size-3.5 shrink-0 transition-transform duration-150",
                 detailsOpen && "rotate-180",
               )}
             />
@@ -307,19 +308,19 @@ export function CrashRecoveryCard({
           </p>
         ) : (
           <dl
-            className="mt-2 space-y-1.5 font-mono text-xs text-foreground/85"
+            className="mt-2 min-w-0 space-y-1.5 font-mono text-xs text-foreground/85"
             data-testid="crash-details-panel"
           >
             <div className="flex flex-wrap gap-x-2">
               <dt className="shrink-0 text-muted-foreground">{"错误类型:"}</dt>
-              <dd className="min-w-0 break-all" data-testid="crash-detail-name">
+              <dd className="min-w-0 break-all [overflow-wrap:anywhere]" data-testid="crash-detail-name">
                 {summary.name}
               </dd>
             </div>
             <div className="flex flex-wrap gap-x-2">
               <dt className="shrink-0 text-muted-foreground">{"错误信息:"}</dt>
               <dd
-                className="min-w-0 break-all"
+                className="min-w-0 break-all [overflow-wrap:anywhere]"
                 data-testid="crash-detail-message"
               >
                 {summary.message}
@@ -328,7 +329,7 @@ export function CrashRecoveryCard({
             <div className="flex flex-wrap gap-x-2">
               <dt className="shrink-0 text-muted-foreground">{"路由路径:"}</dt>
               <dd
-                className="min-w-0 break-all"
+                className="min-w-0 break-all [overflow-wrap:anywhere]"
                 data-testid="crash-detail-route"
               >
                 {summary.routePath}
@@ -337,9 +338,9 @@ export function CrashRecoveryCard({
             {summary.componentStack ? (
               <div className="pt-1">
                 <dt className="mb-1 text-muted-foreground">{"组件调用栈:"}</dt>
-                <dd>
+                <dd className="min-w-0">
                   <pre
-                    className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-muted/60 p-2.5 text-[11px] leading-relaxed text-foreground/80"
+                    className="max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-all [overflow-wrap:anywhere] rounded-xl bg-muted/60 p-2.5 text-[11px] leading-relaxed text-foreground/80"
                     data-testid="crash-detail-stack"
                   >
                     {summary.componentStack}
@@ -629,7 +630,7 @@ export class ScopedErrorBoundary extends Component<
       return (
         <div
           className={cn(
-            "fixed right-4 bottom-4 w-full max-w-sm",
+            "fixed inset-x-3 bottom-3 max-w-sm sm:inset-x-auto sm:right-4 sm:bottom-4 sm:w-full",
             this.props.className,
           )}
           data-region={this.props.region}
@@ -638,7 +639,7 @@ export class ScopedErrorBoundary extends Component<
         >
           <ErrorCard
             action={actions}
-            className="shadow-lg backdrop-blur-xl"
+            className="shadow-lg"
             description={description}
             detail={detail}
             title={title}

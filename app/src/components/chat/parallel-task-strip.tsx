@@ -198,7 +198,7 @@ function ParallelTaskStripImpl({
                   {originMessageId && onJumpToMessage ? (
                     <button
                       aria-label={`定位「${task.title}」对应的原话`}
-                      className="touch-target relative inline-flex h-6 items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--control-bg)] px-2 text-[11.5px] font-medium text-[var(--ink-2)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--ink-1)] focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-1"
+                      className="touch-target relative inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--line)] bg-[var(--control-bg)] px-2 text-[11.5px] font-medium text-[var(--ink-2)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--ink-1)] focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-1"
                       data-testid={`parallel-task-jump-${task.id}`}
                       onClick={() => onJumpToMessage(originMessageId)}
                       title={
@@ -218,7 +218,7 @@ function ParallelTaskStripImpl({
                   {onStopTask && task.canStop !== false ? (
                     <button
                       aria-label={`停止并行任务「${task.title}」`}
-                      className="touch-target relative inline-flex h-6 items-center gap-1 rounded-md border border-[color-mix(in_srgb,var(--sem-danger)_36%,transparent)] bg-[var(--sem-danger-soft)] px-2 text-[11.5px] font-medium text-[var(--sem-danger)] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-1 disabled:cursor-default disabled:opacity-55"
+                      className="touch-target relative inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[color-mix(in_srgb,var(--sem-danger)_36%,transparent)] bg-[var(--sem-danger-soft)] px-2 text-[11.5px] font-medium text-[var(--sem-danger)] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-1 disabled:cursor-default disabled:opacity-55"
                       data-testid={`parallel-task-stop-${task.id}`}
                       disabled={isStopping}
                       onClick={() => void handleStop(task.id)}

@@ -64,6 +64,9 @@ function refKey(value: object): number {
 }
 
 const DETACH_PIN_EVENT = "chisabot:scroll-detach-pin";
+const ZERO_VIEWPORT_REVEAL_EVENT = "chisabot:virtual-zero-reveal";
+/** 无布局引擎（如 Happy DOM / 0px 视口）下的有界尾窗兜底行数，保证长对话仍虚拟裁剪且最近消息立即可见。 */
+export const ZERO_VIEWPORT_FALLBACK_ROWS = 24;
 
 /**
  * 长对话虚拟化的渲染层（jank P3-3，flag `virtualTranscript` 后面）。
@@ -136,6 +139,73 @@ export function VirtualTranscriptRows({
     const next = Math.max(0, Math.round(top));
     setStartMargin((m) => (m === next ? m : next));
   }, [viewportRef, layoutKey]);
+
+  // 视口零高兜底（Happy DOM / 无布局引擎或初始 0px 容器）：
+  // 真实浏览器 clientHeight > 0 保持原生 virtua 零额外挂载；零高环境下切换为有界可见尾窗并监听高度恢复。
+  const [hasViewportLayout, setHasViewportLayout] = useState(true);
+  const [revealedId, setRevealedId] = useState<string | null>(null);
+  const resolveViewport = useCallback(
+    () =>
+      viewportRef.current ??
+      boxRef.current?.closest<HTMLElement>(
+        '[data-slot="message-scroller-viewport"]',
+      ) ??
+      null,
+    [viewportRef],
+  );
+  useLayoutEffect(() => {
+    const vp = resolveViewport();
+    if (!vp) return;
+    if (vp.clientHeight > 0 || (handleRef.current?.viewportSize ?? 0) > 0) {
+      setHasViewportLayout(true);
+      return;
+    }
+    setHasViewportLayout(false);
+  }, [resolveViewport, handleRef]);
+
+  useExternalConnection(
+    hasViewportLayout ? false : `zero-vp:${refKey(viewportRef)}`,
+    () => {
+      const vp = resolveViewport();
+      if (!vp) return;
+      const onReveal = (event: Event) => {
+        const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+        if (typeof id === "string" && id) setRevealedId(id);
+      };
+      vp.addEventListener(ZERO_VIEWPORT_REVEAL_EVENT, onReveal);
+      let ro: ResizeObserver | null = null;
+      if (typeof ResizeObserver === "function") {
+        ro = new ResizeObserver((entries) => {
+          const entry = entries[entries.length - 1];
+          const h =
+            entry?.contentRect?.height ??
+            entry?.borderBoxSize?.[0]?.blockSize ??
+            vp.clientHeight;
+          if (h > 0 || vp.clientHeight > 0) {
+            setHasViewportLayout(true);
+          }
+        });
+        ro.observe(vp);
+      }
+      return () => {
+        vp.removeEventListener(ZERO_VIEWPORT_REVEAL_EVENT, onReveal);
+        ro?.disconnect();
+      };
+    },
+  );
+
+  const fallbackCells = useMemo(() => {
+    if (hasViewportLayout || cells.length === 0) return null;
+    const start = Math.max(0, cells.length - ZERO_VIEWPORT_FALLBACK_ROWS);
+    const slice = cells.slice(start);
+    if (revealedId) {
+      const revealedIndex = cells.findIndex((c) => c.id === revealedId);
+      if (revealedIndex >= 0 && revealedIndex < start) {
+        return [cells[revealedIndex] as VirtualCell, ...slice];
+      }
+    }
+    return slice;
+  }, [hasViewportLayout, cells, revealedId]);
 
   const syncPinnedBottom = useCallback(() => {
     const vp = viewportRef.current;
@@ -224,22 +294,32 @@ export function VirtualTranscriptRows({
       data-testid="virtual-transcript"
       data-virtual-rows={cells.length}
     >
-      <Virtualizer
-        bufferSize={VIRTUAL_BUFFER_PX}
-        cache={cache}
-        data={cells as VirtualCell[]}
-        onResize={syncPinnedBottom}
-        ref={handleRef}
-        scrollRef={viewportRef}
-        shift={shift}
-        startMargin={startMargin}
-      >
-        {(cell) => (
-          <div className={CELL_CLASS} data-virtual-cell={cell.id} key={cell.id}>
-            {cell.node}
-          </div>
-        )}
-      </Virtualizer>
+      {hasViewportLayout ? (
+        <Virtualizer
+          bufferSize={VIRTUAL_BUFFER_PX}
+          cache={cache}
+          data={cells as VirtualCell[]}
+          onResize={syncPinnedBottom}
+          ref={handleRef}
+          scrollRef={viewportRef}
+          shift={shift}
+          startMargin={startMargin}
+        >
+          {(cell) => (
+            <div className={CELL_CLASS} data-virtual-cell={cell.id} key={cell.id}>
+              {cell.node}
+            </div>
+          )}
+        </Virtualizer>
+      ) : (
+        <div data-virtual-fallback="zero-viewport">
+          {fallbackCells?.map((cell) => (
+            <div className={CELL_CLASS} data-virtual-cell={cell.id} key={cell.id}>
+              {cell.node}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -285,6 +365,14 @@ export function useVirtuaDataLayer<Row extends { id: string }>(
             smooth:
               preferredScrollBehavior(options?.behavior ?? "auto") === "smooth",
           });
+          return true;
+        }
+        if (index !== undefined && viewportRef?.current) {
+          viewportRef.current.dispatchEvent(
+            new CustomEvent(ZERO_VIEWPORT_REVEAL_EVENT, {
+              detail: { id, index },
+            }),
+          );
           return true;
         }
         return scrollToMessage(id, options);

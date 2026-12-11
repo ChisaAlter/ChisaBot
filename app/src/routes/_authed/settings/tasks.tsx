@@ -7,17 +7,18 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { CapabilitiesSettings } from "@/components/task-center/capabilities-settings";
 import { ContextSettings } from "@/components/task-center/context-settings";
 import { SourceSettings } from "@/components/task-center/source-settings";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { pageHead } from "@/lib/page-title";
 import {
   taskCenterKeys,
   taskCenterSnapshotOptions,
 } from "@/lib/task-center-api";
-import { cn } from "@/lib/utils";
 import "@/components/task-center/task-center.css";
 
 export type TaskSettingsTab = "sources" | "context" | "capabilities";
@@ -75,47 +76,47 @@ function TaskSettingsPage() {
       title="任务设置"
       width="wide"
     >
-      <nav aria-label="任务设置分区" className="tc-nav">
-        {TABS.map(({ id, label, icon: Icon }) => {
+      <SettingsTabs<TaskSettingsTab>
+        ariaLabel="任务设置分区"
+        className="mb-6"
+        items={TABS.map(({ id, label, icon: Icon }) => {
           const count = id === "sources" ? sourceErrors : 0;
-          return (
-            <button
-              aria-current={tab === id ? "page" : undefined}
-              aria-label={count ? `${label}，${count} 项异常` : label}
-              className={cn("tc-nav-item", tab === id && "is-active")}
-              key={id}
-              onClick={() => void navigate({ search: { tab: id } })}
-              type="button"
-            >
-              <Icon aria-hidden size={17} />
-              <span>{label}</span>
-              {id === "sources" ? (
-                <span
-                  aria-hidden="true"
-                  className="tc-nav-count"
-                  data-empty={!count}
-                >
-                  {count > 99 ? "99+" : count || "0"}
+          return {
+            id,
+            label: (
+              <span className="inline-flex items-center gap-1.5">
+                <Icon aria-hidden size={15} />
+                <span>{label}</span>
+              </span>
+            ),
+            badge:
+              id === "sources" && count > 0 ? (
+                <span className="text-[11px] font-semibold tabular-nums text-destructive">
+                  {count > 99 ? "99+" : count}
                 </span>
-              ) : null}
-            </button>
-          );
+              ) : undefined,
+          };
         })}
-      </nav>
+        onChange={(next) => void navigate({ search: { tab: next } })}
+        value={tab}
+      />
       <ContentEnter key={tab}>
         {tab === "sources" ? (
           snapshot.error ? (
-            <div className="tc-error" role="alert">
-              <strong>任务中心暂时无法加载</strong>
-              <p>{snapshot.error.message}</p>
-              <Button
-                onClick={() => void snapshot.refetch()}
-                size="sm"
-                variant="outline"
-              >
-                重新连接
-              </Button>
-            </div>
+            <ErrorCard
+              action={
+                <Button
+                  className="mt-2"
+                  onClick={() => void snapshot.refetch()}
+                  size="sm"
+                  variant="outline"
+                >
+                  重新连接
+                </Button>
+              }
+              description={snapshot.error.message}
+              title="任务中心暂时无法加载"
+            />
           ) : snapshot.isPending || !snapshot.data ? (
             <PageSkeleton rows={4} />
           ) : (

@@ -243,7 +243,7 @@ describe("BotCoreReadinessAlert plain language & collapsed technical detail", ()
 });
 
 describe("QuickSpotlight jargon-free actions", () => {
-  test("displays zero occurrences of Webhook, ICS / WebCal, IMAP, MCP, or SKILL.md", async () => {
+  test("displays all 9 shared pure-Chinese actions with zero Emoji and zero jargon", async () => {
     const {
       RouterProvider,
       createMemoryHistory,
@@ -251,6 +251,9 @@ describe("QuickSpotlight jargon-free actions", () => {
       createRoute,
       createRouter,
     } = await import("@tanstack/react-router");
+    const { QUICK_ASK_ACTIONS } = await import(
+      "../../shared/quick-ask-actions"
+    );
     const { QuickSpotlight, openQuickSpotlight } = await import(
       "../src/components/chat/quick-spotlight"
     );
@@ -277,8 +280,11 @@ describe("QuickSpotlight jargon-free actions", () => {
     const spotlight = document.querySelector('[data-testid="quick-spotlight"]');
     expect(spotlight).not.toBeNull();
     const text = spotlight?.textContent ?? "";
-    expect(text).toContain("立即生成今日晨报");
-    expect(text).toContain("主动巡检今日动态");
+    expect(QUICK_ASK_ACTIONS.length).toBe(9);
+    for (const action of QUICK_ASK_ACTIONS) {
+      expect(text).toContain(action.title);
+    }
+    expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(text).not.toContain("Webhook");
     expect(text).not.toContain("ICS / WebCal");
     expect(text).not.toContain("IMAP");

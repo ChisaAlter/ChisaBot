@@ -192,7 +192,10 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
   if (connections.error) {
     return (
       <PageShell backButton={back} title={server?.title ?? key}>
-        <p className="mt-12 text-destructive text-sm" role="alert">
+        <p
+          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {
             "账户连接状态无法加载，因此未显示任何内容。可能存在问题。重新加载页面，如果仍然存在，请告诉管理员。"
           }
@@ -209,7 +212,10 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
   if (!plugins.data) {
     return (
       <PageShell backButton={back} title={key}>
-        <p className="mt-12 text-destructive text-sm" role="alert">
+        <p
+          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {
             "此连接器无法加载，因此这里不显示任何关于它的内容，而是可能出错的内容。重新加载页面，如果持续存在，请告诉管理员。"
           }
@@ -240,7 +246,10 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
         title={server.title}
       >
         {notice ? (
-          <p className="text-destructive text-sm" role="alert">
+          <p
+            className="break-words [overflow-wrap:anywhere] text-destructive text-sm"
+            role="alert"
+          >
             {notice}
           </p>
         ) : null}
@@ -327,7 +336,10 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
       title={localizedTitle}
     >
       {notice ? (
-        <p className="text-destructive text-sm" role="alert">
+        <p
+          className="break-words [overflow-wrap:anywhere] text-destructive text-sm"
+          role="alert"
+        >
           {notice}
         </p>
       ) : null}

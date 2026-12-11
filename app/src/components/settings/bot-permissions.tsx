@@ -1,6 +1,5 @@
 import { IconAlertCircle, IconHandStop, IconShieldCheck } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { BOT_PERMISSION_INFO, BOT_PERMISSION_MODES, type BotPermissionMode } from "../../../../shared/bot-permission";
 import { BotAvatar } from "@/components/agents/bot-avatar";
 import { PageEmpty, PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
@@ -12,13 +11,13 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import { useSegmentedKeys } from "@/components/ui/segmented";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { type AgentProfile, agentListQueryOptions } from "@/lib/agents/queries";
 import { botPermissionQueryOptions, useSetBotPermission } from "@/lib/bot-permission";
-import { cn } from "@/lib/utils";
+import { BOT_PERMISSION_INFO, BOT_PERMISSION_MODES, type BotPermissionMode } from "../../../../shared/bot-permission";
 
 const ICON: Record<BotPermissionMode, typeof IconHandStop> = { ask: IconHandStop, full: IconAlertCircle };
 
@@ -67,13 +66,6 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
   const state = useQuery(botPermissionQueryOptions(bot.id));
   const { choose, mutation } = useSetBotPermission(bot.id, bot.name);
   const mode = state.data?.mode ?? "ask";
-  // 分段选择的键盘约定（2026-10-20）：Tab 停在选中档，方向键换档、焦点跟随。
-  const keys = useSegmentedKeys<BotPermissionMode>({
-    value: mode,
-    values: BOT_PERMISSION_MODES,
-    onChange: (next) => void pick(next),
-    disabled: !state.data || mutation.isPending,
-  });
   async function pick(next: BotPermissionMode) {
     if (next === mode && state.data?.stored) return;
     try {
@@ -98,27 +90,29 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
         </ItemDescription>
       </ItemContent>
       <ItemActions className="shrink-0">
-        <div aria-label={`「${bot.name}」的权限`} className="sg-segmented perm-seg" data-testid="bot-permission-seg" {...keys.groupProps} ref={keys.groupRef} role="radiogroup">
-          {BOT_PERMISSION_MODES.map((option) => {
+        <GlassTabs<BotPermissionMode>
+          ariaLabel={`「${bot.name}」的权限`}
+          className="perm-seg"
+          disabled={!state.data || mutation.isPending}
+          items={BOT_PERMISSION_MODES.map((option) => {
             const Icon = ICON[option];
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-              <button
-                aria-checked={state.data ? mode === option : false}
-                className={cn("sg-segmented-item", `is-${option}`)}
-                disabled={!state.data || mutation.isPending}
-                key={option}
-                onClick={() => void pick(option)}
-                role="radio"
-                tabIndex={keys.itemTabIndex(option)}
-                type="button"
-              >
-                <Icon className="size-3.5" />
-                {BOT_PERMISSION_INFO[option].label}
-              </button>
-            );
+            return {
+              value: option,
+              label: (
+                <>
+                  <Icon className="size-3.5" />
+                  {BOT_PERMISSION_INFO[option].label}
+                </>
+              ),
+              tone: option === "full" ? "warn" : "default",
+            };
           })}
-        </div>
+          onValueChange={(next) => void pick(next)}
+          role="radiogroup"
+          size="default"
+          testId="bot-permission-seg"
+          value={(state.data ? mode : "") as BotPermissionMode}
+        />
       </ItemActions>
     </Item>
   );

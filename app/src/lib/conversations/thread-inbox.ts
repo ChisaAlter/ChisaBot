@@ -9,6 +9,7 @@ import {
 } from "../../../../shared/interaction-protocol";
 import { draftFilesAccepted, draftFilesSubmitting } from "../chat/ui-memory";
 import { type ClientOptions, tryClient } from "../client";
+import { registerEnvironmentResetHook } from "../deployment/reset-environment-state";
 
 export type InboxMessage = Message & {
   metadata?: {
@@ -1048,11 +1049,22 @@ export function consumePrefetchedInboxState(
   return entry.promise;
 }
 
-/** 测试用：清理所有未消费的收件箱预取句柄与定时器。 */
+/** 清理所有未消费的收件箱预取句柄与定时器。 */
 export function resetPrefetchedInboxState(): void {
   for (const entry of prefetchedInboxStates.values()) clearTimeout(entry.timer);
   prefetchedInboxStates.clear();
 }
+
+/** 切换运行环境时清空全部内存收件箱队列、分诊恢复与预取状态。 */
+export function resetQueuedMessages(): void {
+  queues.clear();
+  restoredTriage.clear();
+  readAt.clear();
+  resetPrefetchedInboxState();
+  emit();
+}
+
+registerEnvironmentResetHook(resetQueuedMessages);
 
 /** UI sends a request to the mounted channel; it owns full-turn guards and model settings. */
 export function sendPausedMessage(threadId: string, id: string): Promise<void> {
