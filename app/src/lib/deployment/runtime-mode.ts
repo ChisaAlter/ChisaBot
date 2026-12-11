@@ -4,7 +4,39 @@ import {
   type DeploymentCapabilities,
   deploymentCapabilitiesQueryOptions,
 } from "@/lib/deployment/queries";
-import { type PcLocalState, pcBridge, usePcLocal } from "@/lib/pc-bridge";
+import {
+  type PcEnvironmentProfile,
+  type PcLocalState,
+  pcBridge,
+  usePcLocal,
+} from "@/lib/pc-bridge";
+
+export type DeploymentKind = "local" | "cloud-https" | "cloud-ssh";
+
+/**
+ * 即使桌面端 `listProfiles()` 尚未包含 `local` 条目（例如旧云端配置），也在前端兜底提供
+ * 「本地模式」入口，确保用户始终可一键切换至本地模式。
+ */
+export function mergeWithLocalFallbackProfile(
+  profiles: readonly PcEnvironmentProfile[],
+  deploymentKind: DeploymentKind | undefined,
+  canSwitch: boolean,
+): PcEnvironmentProfile[] {
+  if (!canSwitch) return [...profiles];
+  const hasLocal = profiles.some(
+    (item) => item.id === "local" || item.kind === "local",
+  );
+  if (hasLocal) return [...profiles];
+  return [
+    {
+      id: "local",
+      kind: "local",
+      name: "本地模式",
+      isActive: deploymentKind === "local",
+    },
+    ...profiles,
+  ];
+}
 
 export type RuntimeModeKind =
   | "local"
@@ -32,6 +64,8 @@ export type ResolvedRuntimeMode = {
   endpointLabel: string;
   /** 侧边栏状态条主标题。 */
   sidebarLabel: string;
+  /** 底栏账号静默微标与菜单右侧简短提示（如 本地 / ayase.cn:8443 / SSH · vps.example / 模式异常）。 */
+  tinyLabel: string;
   /** 悬停完整说明与冲突诊断。 */
   tooltip: string;
   /** 仅在 isMismatch === true 时提供的冲突原因说明。 */
@@ -93,8 +127,8 @@ export function resolveRuntimeMode(input: {
         pcLocal?.sshTunnel?.host?.trim() ||
         locationHost;
       const mismatchDetail = shellIsLocal
-        ? `桌面端显示为「${shellKindLabel(shellKind)}」，但当前实际连接的是「${backendModeLabel(serverMode)}」${host ? `（${host}）` : ""}。请前往「运行模式与云端」核查并重新切换。`
-        : `桌面端显示为「${shellKindLabel(shellKind)}」，但当前实际连接的是「${backendModeLabel(serverMode)}」。请前往「运行模式与云端」核查并重新切换。`;
+        ? `桌面端显示为「${shellKindLabel(shellKind)}」，但当前实际连接的是「${backendModeLabel(serverMode)}」${host ? `（${host}）` : ""}。请前往「运行环境」核查并重新切换。`
+        : `桌面端显示为「${shellKindLabel(shellKind)}」，但当前实际连接的是「${backendModeLabel(serverMode)}」。请前往「运行环境」核查并重新切换。`;
       return {
         kind: "mismatch",
         tone: "warn",
@@ -106,6 +140,7 @@ export function resolveRuntimeMode(input: {
         fullLabel: "运行模式异常",
         endpointLabel: host || "状态不一致",
         sidebarLabel: "运行模式异常",
+        tinyLabel: "模式异常",
         tooltip: mismatchDetail,
         mismatchDetail,
       };
@@ -134,6 +169,7 @@ export function resolveRuntimeMode(input: {
       fullLabel: "",
       endpointLabel: "",
       sidebarLabel: "",
+      tinyLabel: "",
       tooltip: "",
     };
   }
@@ -157,6 +193,7 @@ export function resolveRuntimeMode(input: {
       fullLabel: "本地模式",
       endpointLabel,
       sidebarLabel: "本地模式",
+      tinyLabel: "本地",
       tooltip: localAddress
         ? `本地模式 · 本机数据与服务（${localAddress}）`
         : "本地模式 · 本机数据与服务",
@@ -182,6 +219,7 @@ export function resolveRuntimeMode(input: {
       fullLabel: "云端模式 · SSH 隧道",
       endpointLabel: host,
       sidebarLabel: `云端 · ${host}`,
+      tinyLabel: `SSH · ${host}`,
       tooltip: `云端模式 · SSH 隧道 ${host}${localPort}`,
     };
   }
@@ -205,6 +243,7 @@ export function resolveRuntimeMode(input: {
     fullLabel: "云端模式",
     endpointLabel: host,
     sidebarLabel: `云端 · ${host}`,
+    tinyLabel: host,
     tooltip: `云端模式 · ${targetDetail}`,
   };
 }

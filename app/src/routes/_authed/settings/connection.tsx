@@ -4,7 +4,6 @@ import {
   IconCloud,
   IconCloudUpload,
   IconDeviceDesktop,
-  IconDownload,
   IconFolder,
   IconLoader2,
   IconPlugConnected,
@@ -60,7 +59,11 @@ import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { resetEnvironmentClientState } from "@/lib/deployment/reset-environment-state";
-import { useRuntimeMode } from "@/lib/deployment/runtime-mode";
+import {
+  type DeploymentKind,
+  mergeWithLocalFallbackProfile,
+  useRuntimeMode,
+} from "@/lib/deployment/runtime-mode";
 import { pageHead } from "@/lib/page-title";
 import {
   type LocalMigrationProgressEvent,
@@ -76,38 +79,17 @@ import {
   usePcLocal,
 } from "@/lib/pc-bridge";
 
+export { mergeWithLocalFallbackProfile };
+
 export const Route = createFileRoute("/_authed/settings/connection")({
-  head: () => pageHead("运行模式与云端"),
+  head: () => pageHead("运行环境"),
   component: ConnectionSettingsPage,
 });
 
-type DeploymentKind = "local" | "cloud-https" | "cloud-ssh";
-
-function deploymentBadge(kind: DeploymentKind | undefined): {
-  label: string;
-  tone: StatusTone;
-} {
-  if (kind === "local") return { label: "本地模式", tone: "ok" };
-  if (kind === "cloud-ssh")
-    return { label: "云端 VPS · SSH 隧道", tone: "accent" };
-  return { label: "云端 VPS · HTTPS", tone: "accent" };
-}
-
-function localServerBadge(
-  status: NonNullable<PcLocalState["localServer"]>["status"] | undefined,
-): { label: string; tone: StatusTone } {
-  switch (status) {
-    case "ready":
-      return { label: "运行中", tone: "ok" };
-    case "starting":
-      return { label: "启动中", tone: "accent" };
-    case "migrating":
-      return { label: "数据库迁移中", tone: "accent" };
-    case "error":
-      return { label: "启动异常", tone: "danger" };
-    default:
-      return { label: "已停止", tone: "neutral" };
-  }
+function deploymentKindLabel(kind: DeploymentKind | undefined): string {
+  if (kind === "local") return "本地模式";
+  if (kind === "cloud-ssh") return "SSH 隧道";
+  return "HTTPS";
 }
 
 function sshTunnelBadge(
@@ -139,21 +121,23 @@ function formatDiskBytes(bytes: number | undefined): string | null {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function profileSubtitle(profile: PcEnvironmentProfile): string {
+function profileSubtitle(
+  profile: PcEnvironmentProfile,
+  localPort?: number,
+): string {
   if (profile.kind === "local") {
-    return "本机嵌入式服务 · 数据保存在本机";
+    return localPort ? `127.0.0.1:${localPort}` : "本机服务";
   }
   if (profile.kind === "cloud-ssh") {
-    const sshUser = profile.sshUsername ? `${profile.sshUsername}@` : "";
     const sshHost = profile.sshHost || "未配置主机";
     const sshPort =
       profile.sshPort && profile.sshPort !== 22 ? `:${profile.sshPort}` : "";
-    const account = profile.username ? ` · 账号 ${profile.username}` : "";
-    return `SSH ${sshUser}${sshHost}${sshPort}${account}`;
+    const account = profile.username ? ` · ${profile.username}` : "";
+    return `SSH · ${sshHost}${sshPort}${account}`;
   }
-  const url = profile.serverUrl || "未配置地址";
-  const account = profile.username ? ` · 账号 ${profile.username}` : "";
-  return `${url}${account}`;
+  const url = (profile.serverUrl || "未配置地址").replace(/^https?:\/\//i, "");
+  const account = profile.username ? ` · ${profile.username}` : "";
+  return `HTTPS · ${url}${account}`;
 }
 
 function ProfileKindIcon({ kind }: { kind: DeploymentKind }) {
@@ -164,31 +148,6 @@ function ProfileKindIcon({ kind }: { kind: DeploymentKind }) {
 
 function progressEventKey(ev: LocalMigrationProgressEvent): string {
   return `${ev.phase}:${ev.itemId ?? ev.label}`;
-}
-
-/**
- * 即使桌面端 `listProfiles()` 尚未包含 `local` 条目（例如旧云端配置），也在前端兜底提供
- * 「本地模式（本机运行）」入口，确保用户始终可一键切换至本地模式。
- */
-export function mergeWithLocalFallbackProfile(
-  profiles: readonly PcEnvironmentProfile[],
-  deploymentKind: DeploymentKind | undefined,
-  canSwitch: boolean,
-): PcEnvironmentProfile[] {
-  if (!canSwitch) return [...profiles];
-  const hasLocal = profiles.some(
-    (item) => item.id === "local" || item.kind === "local",
-  );
-  if (hasLocal) return [...profiles];
-  return [
-    {
-      id: "local",
-      kind: "local",
-      name: "本地模式（本机运行）",
-      isActive: deploymentKind === "local",
-    },
-    ...profiles,
-  ];
 }
 
 /**
@@ -359,30 +318,8 @@ function ConnectionSettingsPage() {
     }
   };
 
-  const currentBadge = deploymentBadge(deploymentKind);
   const localDiskText = formatDiskBytes(pcLocal?.localServer?.diskBytes);
-  const localStatus = localServerBadge(pcLocal?.localServer?.status);
   const sshStatus = sshTunnelBadge(pcLocal?.sshTunnel?.state);
-
-  const currentEndpointSummary = (() => {
-    if (!pcLocal) return "";
-    if (deploymentKind === "local") {
-      const address = pcLocal.localServer?.port
-        ? `http://127.0.0.1:${pcLocal.localServer.port}`
-        : pcLocal.serverUrl || "http://127.0.0.1";
-      return `本机地址 ${address}`;
-    }
-    if (deploymentKind === "cloud-ssh") {
-      const host = pcLocal.sshTunnel?.host || "未报告主机";
-      const localPort = pcLocal.sshTunnel?.localPort
-        ? ` · 本机转发 127.0.0.1:${pcLocal.sshTunnel.localPort}`
-        : "";
-      return `SSH 主机 ${host}${localPort}`;
-    }
-    return pcLocal.serverUrl
-      ? `服务器地址 ${pcLocal.serverUrl}`
-      : "已连接云端服务器";
-  })();
 
   return (
     <PageShell
@@ -394,138 +331,263 @@ function ConnectionSettingsPage() {
             type="button"
           >
             <IconCloudUpload />
-            {"一键部署新 VPS"}
+            {"部署 VPS"}
           </Button>
         ) : undefined
       }
-      description="管理当前运行模式，在本地模式与云端 VPS 之间切换，一键部署新 VPS 或迁移本地配置与机器人。"
-      title="运行模式与云端"
+      description="本地服务与云端连接"
+      title="运行环境"
     >
-      <PageSection settingItem="connection.current-env" title="当前运行环境">
-        {bridge ? (
-          !pcLocal ? (
-            <PageSkeleton rows={2} />
-          ) : (
-            <>
+      {bridge ? (
+        <>
+          {runtimeMode.isMismatch && runtimeMode.mismatchDetail ? (
+            <ErrorCard
+              data-testid="runtime-mode-mismatch-card"
+              description={runtimeMode.mismatchDetail}
+              onRetry={() => {
+                void capabilities.refetch();
+                void profilesQuery.refetch();
+              }}
+              title="运行模式状态不一致"
+            />
+          ) : null}
+
+          {deploymentKind === "local" && pcLocal?.localServer?.error ? (
+            <ErrorCard
+              description={pcLocal.localServer.error}
+              onRetry={() => {
+                void capabilities.refetch();
+                void profilesQuery.refetch();
+              }}
+              title="本地服务异常"
+            />
+          ) : null}
+
+          <PageSection
+            action={
+              bridge.openLauncher ? (
+                <Button
+                  data-testid="connection-open-launcher"
+                  onClick={() => void handleOpenLauncher("choose")}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <IconPlugConnected />
+                  {"添加环境"}
+                </Button>
+              ) : undefined
+            }
+            settingItem="connection.current-env connection.env-switch connection.deploy-vps"
+            title="已保存环境"
+          >
+            {actionError ? (
+              <ErrorCard
+                className="mb-3"
+                description={actionError}
+                onRetry={() => {
+                  setActionError(null);
+                  void profilesQuery.refetch();
+                }}
+                title="环境操作失败"
+              />
+            ) : null}
+
+            {profilesQuery.isPending ? (
+              <PageSkeleton rows={2} />
+            ) : profilesQuery.error ? (
+              <ErrorCard
+                action={
+                  <Button
+                    className="mt-2"
+                    onClick={() => void profilesQuery.refetch()}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    {"重试"}
+                  </Button>
+                }
+                description={profilesQuery.error.message}
+                title="无法加载运行环境列表"
+              />
+            ) : profiles.length === 0 ? (
+              <PageEmpty>{"暂无已保存环境，点击右上角添加或部署。"}</PageEmpty>
+            ) : (
+              <PageRows>
+                {profiles.map((profile, index) => {
+                  const isActive =
+                    profile.isActive ||
+                    (activeProfileId !== "" && profile.id === activeProfileId);
+                  const canDelete = profile.id !== "local" && !isActive;
+                  const busy = switchingId !== null || deletingId !== null;
+                  return (
+                    <Fragment key={profile.id}>
+                      <Item
+                        data-active={isActive ? "true" : undefined}
+                        data-testid={`env-profile-${profile.id}`}
+                        size="sm"
+                      >
+                        <ItemMedia variant="icon">
+                          <ProfileKindIcon kind={profile.kind} />
+                        </ItemMedia>
+                        <ItemContent>
+                          <ItemTitle>
+                            <span>{profile.name}</span>
+                          </ItemTitle>
+                          <ItemDescription
+                            className={
+                              profile.kind === "local"
+                                ? "line-clamp-none font-mono text-xs"
+                                : "line-clamp-none"
+                            }
+                          >
+                            {profileSubtitle(
+                              profile,
+                              profile.kind === "local"
+                                ? pcLocal?.localServer?.port
+                                : undefined,
+                            )}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          {isActive ? (
+                            <StatusPill dot tone="ok">
+                              {"当前"}
+                            </StatusPill>
+                          ) : null}
+                          {!isActive && bridge.switchProfile ? (
+                            <Button
+                              disabled={busy}
+                              onClick={() =>
+                                void handleSwitchProfile(profile.id)
+                              }
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              {switchingId === profile.id ? "切换中…" : "切换"}
+                            </Button>
+                          ) : null}
+                          {canDelete && bridge.deleteProfile ? (
+                            <Button
+                              aria-label={`删除 ${profile.name}`}
+                              disabled={busy}
+                              onClick={() => setConfirmDelete(profile)}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              <IconTrash className="size-3.5" />
+                              {"删除"}
+                            </Button>
+                          ) : null}
+                        </ItemActions>
+                      </Item>
+                      {index !== profiles.length - 1 ? <Separator /> : null}
+                    </Fragment>
+                  );
+                })}
+              </PageRows>
+            )}
+          </PageSection>
+
+          {deploymentKind === "cloud-ssh" && pcLocal?.sshTunnel ? (
+            <PageSection title="SSH 隧道">
               <PageRows>
                 <Item size="sm">
                   <ItemMedia variant="icon">
-                    <ProfileKindIcon kind={deploymentKind ?? "cloud-https"} />
+                    <IconShieldLock className="size-4" />
                   </ItemMedia>
                   <ItemContent>
                     <ItemTitle>
-                      <span>
-                        {pcLocal.profileName ||
-                          (deploymentKind === "local"
-                            ? "本地模式"
-                            : "云端服务器")}
-                      </span>
-                      <StatusPill dot tone={currentBadge.tone}>
-                        {currentBadge.label}
-                      </StatusPill>
+                      <span>{pcLocal.sshTunnel.host || "SSH 隧道"}</span>
                     </ItemTitle>
-                    <ItemDescription className="line-clamp-none">
-                      {currentEndpointSummary}
+                    <ItemDescription className="line-clamp-none font-mono text-xs">
+                      {pcLocal.sshTunnel.error ||
+                        (pcLocal.sshTunnel.localPort
+                          ? `本机转发 127.0.0.1:${pcLocal.sshTunnel.localPort}`
+                          : "已加密连接")}
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    {deploymentKind === "local" && pcLocal.localServer ? (
-                      <StatusPill dot tone={localStatus.tone}>
-                        {localStatus.label}
-                      </StatusPill>
-                    ) : deploymentKind === "cloud-ssh" && pcLocal.sshTunnel ? (
-                      <StatusPill dot tone={sshStatus.tone}>
-                        {sshStatus.label}
-                      </StatusPill>
-                    ) : null}
+                    <StatusPill dot tone={sshStatus.tone}>
+                      {sshStatus.label}
+                    </StatusPill>
                   </ItemActions>
                 </Item>
+              </PageRows>
+            </PageSection>
+          ) : null}
 
+          {deploymentKind === "local" || showLocalMigration ? (
+            <PageSection
+              settingItem="connection.migrate-local"
+              title="本地数据"
+            >
+              <PageRows>
                 {deploymentKind === "local" ? (
-                  <>
-                    <Separator />
-                    <Item size="sm">
-                      <ItemMedia variant="icon">
-                        <IconFolder className="size-4" />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>{"本地数据目录"}</ItemTitle>
-                        <ItemDescription className="line-clamp-none font-mono text-xs">
-                          {pcLocal.localServer?.dataDir ||
-                            "默认桌面应用数据目录"}
-                          {localDiskText ? ` · 已占用 ${localDiskText}` : ""}
-                        </ItemDescription>
-                      </ItemContent>
-                      {bridge.openLocalDataDir ? (
-                        <ItemActions>
-                          <Button
-                            onClick={() => void handleOpenDataDir()}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            {"打开数据目录"}
-                          </Button>
-                        </ItemActions>
-                      ) : null}
-                    </Item>
-                  </>
+                  <Item size="sm">
+                    <ItemMedia variant="icon">
+                      <IconFolder className="size-4" />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle>{"数据目录"}</ItemTitle>
+                      <ItemDescription className="line-clamp-none font-mono text-xs">
+                        {pcLocal?.localServer?.dataDir ||
+                          "默认桌面应用数据目录"}
+                        {localDiskText ? ` · ${localDiskText}` : ""}
+                      </ItemDescription>
+                    </ItemContent>
+                    {bridge.openLocalDataDir ? (
+                      <ItemActions>
+                        <Button
+                          onClick={() => void handleOpenDataDir()}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          {"打开"}
+                        </Button>
+                      </ItemActions>
+                    ) : null}
+                  </Item>
                 ) : null}
-
-                {deploymentKind === "cloud-ssh" ? (
-                  <>
-                    <Separator />
-                    <Item size="sm">
-                      <ItemMedia variant="icon">
-                        <IconShieldLock className="size-4" />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>
-                          <span>{"SSH 安全隧道状态"}</span>
-                          <StatusPill dot tone={sshStatus.tone}>
-                            {sshStatus.label}
-                          </StatusPill>
-                        </ItemTitle>
-                        <ItemDescription className="line-clamp-none">
-                          {pcLocal.sshTunnel?.error
-                            ? pcLocal.sshTunnel.error
-                            : pcLocal.sshTunnel?.host
-                              ? `已通过本机 SSH 加密隧道访问 ${pcLocal.sshTunnel.host}${pcLocal.sshTunnel.localPort ? `（本地端口 ${pcLocal.sshTunnel.localPort}）` : ""}`
-                              : "通过本机加密 SSH 隧道安全连接无公网域名的云端 VPS。"}
-                        </ItemDescription>
-                      </ItemContent>
-                    </Item>
-                  </>
+                {deploymentKind === "local" && showLocalMigration ? (
+                  <Separator />
+                ) : null}
+                {showLocalMigration ? (
+                  <Item size="sm">
+                    <ItemMedia variant="icon">
+                      <IconArrowsExchange className="size-4" />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle>{"迁移到云端"}</ItemTitle>
+                      <ItemDescription className="line-clamp-none">
+                        {"复制模型、指令与机器人到云端（保留本地数据）"}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      <Button
+                        disabled={
+                          !bridge.migrationSummary || !bridge.runMigration
+                        }
+                        onClick={() => setMigrationOpen(true)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        {"开始迁移"}
+                      </Button>
+                    </ItemActions>
+                  </Item>
                 ) : null}
               </PageRows>
-
-              {runtimeMode.isMismatch && runtimeMode.mismatchDetail ? (
-                <ErrorCard
-                  className="mt-3"
-                  data-testid="runtime-mode-mismatch-card"
-                  description={runtimeMode.mismatchDetail}
-                  onRetry={() => {
-                    void capabilities.refetch();
-                    void profilesQuery.refetch();
-                  }}
-                  title="运行模式状态不一致"
-                />
-              ) : null}
-
-              {deploymentKind === "local" && pcLocal.localServer?.error ? (
-                <ErrorCard
-                  className="mt-3"
-                  description={pcLocal.localServer.error}
-                  onRetry={() => {
-                    void capabilities.refetch();
-                    void profilesQuery.refetch();
-                  }}
-                  title="本地服务异常"
-                />
-              ) : null}
-            </>
-          )
-        ) : (
+            </PageSection>
+          ) : null}
+        </>
+      ) : (
+        <PageSection settingItem="connection.current-env" title="当前连接">
           <PageRows>
             <Item size="sm">
               <ItemMedia variant="icon">
@@ -537,31 +599,14 @@ function ConnectionSettingsPage() {
               </ItemMedia>
               <ItemContent>
                 <ItemTitle>
-                  <span>{"网页访问模式"}</span>
-                  <StatusPill dot tone="accent">
+                  <span>
                     {capabilities.data?.deploymentMode === "desktop-local"
-                      ? "本地模式（浏览器访问）"
-                      : "云端服务器（网页端）"}
-                  </StatusPill>
+                      ? "本机服务（网页访问）"
+                      : "云端服务（网页访问）"}
+                  </span>
                 </ItemTitle>
                 <ItemDescription className="line-clamp-none">
-                  {
-                    "当前正通过普通浏览器访问 ChisaBot。多环境切换、本机嵌入式本地模式、免域名 SSH 安全隧道与 VPS 一键部署需在 ChisaBot 桌面客户端（PC）中使用。"
-                  }
-                </ItemDescription>
-              </ItemContent>
-            </Item>
-            <Separator />
-            <Item size="sm">
-              <ItemMedia variant="icon">
-                <IconDownload className="size-4" />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>{"下载 ChisaBot 桌面客户端"}</ItemTitle>
-                <ItemDescription className="line-clamp-none">
-                  {
-                    "安装 PC 客户端即可零服务器开箱体验本地模式，并在需要时一键部署自己的云端 VPS 或使用 SSH 安全隧道连接。"
-                  }
+                  {"多环境切换、本地模式与 VPS 部署需在桌面端中使用。"}
                 </ItemDescription>
               </ItemContent>
               <ItemActions>
@@ -571,173 +616,13 @@ function ConnectionSettingsPage() {
                   size="sm"
                   variant="outline"
                 >
-                  {"前往下载"}
-                </Button>
-              </ItemActions>
-            </Item>
-          </PageRows>
-        )}
-      </PageSection>
-
-      {bridge ? (
-        <PageSection
-          action={
-            bridge.openLauncher ? (
-              <Button
-                data-testid="connection-open-launcher"
-                onClick={() => void handleOpenLauncher("choose")}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <IconPlugConnected />
-                {"选择 / 添加环境"}
-              </Button>
-            ) : undefined
-          }
-          description="本地模式与已保存的云端 VPS 环境，随时一键切换。"
-          settingItem="connection.env-switch connection.deploy-vps"
-          title="运行环境列表"
-        >
-          {actionError ? (
-            <ErrorCard
-              className="mb-3"
-              description={actionError}
-              onRetry={() => {
-                setActionError(null);
-                void profilesQuery.refetch();
-              }}
-              title="环境操作失败"
-            />
-          ) : null}
-
-          {profilesQuery.isPending ? (
-            <PageSkeleton rows={2} />
-          ) : profilesQuery.error ? (
-            <ErrorCard
-              action={
-                <Button
-                  className="mt-2"
-                  onClick={() => void profilesQuery.refetch()}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {"重试"}
-                </Button>
-              }
-              description={profilesQuery.error.message}
-              title="无法加载运行环境列表"
-            />
-          ) : profiles.length === 0 ? (
-            <PageEmpty>
-              {"暂无已保存的环境配置。可连接已有服务器或一键部署新 VPS。"}
-            </PageEmpty>
-          ) : (
-            <PageRows>
-              {profiles.map((profile, index) => {
-                const isActive =
-                  profile.isActive ||
-                  (activeProfileId !== "" && profile.id === activeProfileId);
-                const canDelete = profile.id !== "local" && !isActive;
-                const badge = deploymentBadge(profile.kind);
-                const busy = switchingId !== null || deletingId !== null;
-                return (
-                  <Fragment key={profile.id}>
-                    <Item
-                      data-active={isActive ? "true" : undefined}
-                      data-testid={`env-profile-${profile.id}`}
-                      size="sm"
-                    >
-                      <ItemMedia variant="icon">
-                        <ProfileKindIcon kind={profile.kind} />
-                      </ItemMedia>
-                      <ItemContent>
-                        <ItemTitle>
-                          <span>{profile.name}</span>
-                          <StatusPill tone={badge.tone}>
-                            {badge.label}
-                          </StatusPill>
-                          {isActive ? (
-                            <StatusPill dot tone="ok">
-                              {"当前使用"}
-                            </StatusPill>
-                          ) : null}
-                        </ItemTitle>
-                        <ItemDescription className="line-clamp-none">
-                          {profileSubtitle(profile)}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemActions>
-                        {!isActive && bridge.switchProfile ? (
-                          <Button
-                            disabled={busy}
-                            onClick={() => void handleSwitchProfile(profile.id)}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            {switchingId === profile.id ? "切换中…" : "切换"}
-                          </Button>
-                        ) : null}
-                        {canDelete && bridge.deleteProfile ? (
-                          <Button
-                            aria-label={`删除 ${profile.name}`}
-                            disabled={busy}
-                            onClick={() => setConfirmDelete(profile)}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            <IconTrash className="size-3.5" />
-                            {"删除"}
-                          </Button>
-                        ) : null}
-                      </ItemActions>
-                    </Item>
-                    {index !== profiles.length - 1 ? <Separator /> : null}
-                  </Fragment>
-                );
-              })}
-            </PageRows>
-          )}
-        </PageSection>
-      ) : null}
-
-      {bridge && showLocalMigration ? (
-        <PageSection
-          description="将本地保存的模型配置、个人常驻指令与机器人（含设定、技能与定时任务；私有记忆默认不迁移）复制到云端 VPS，不会删除本地数据。"
-          settingItem="connection.migrate-local"
-          title="本地数据迁移到云端"
-        >
-          <PageRows>
-            <Item size="sm">
-              <ItemMedia variant="icon">
-                <IconArrowsExchange className="size-4" />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle>{"迁移本地配置与机器人"}</ItemTitle>
-                <ItemDescription className="line-clamp-none">
-                  {
-                    "可自由勾选要同步的主模型配置、常驻指令与单个机器人；如包含 API 密钥，桌面端将先弹出本机确认窗。"
-                  }
-                </ItemDescription>
-              </ItemContent>
-              <ItemActions>
-                <Button
-                  disabled={!bridge.migrationSummary || !bridge.runMigration}
-                  onClick={() => setMigrationOpen(true)}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {"迁移本地配置与机器人到云端…"}
+                  {"下载桌面端"}
                 </Button>
               </ItemActions>
             </Item>
           </PageRows>
         </PageSection>
-      ) : null}
+      )}
 
       <Dialog
         onOpenChange={(open) => {
@@ -963,14 +848,14 @@ function LocalMigrationDialog({
               >
                 <SelectValue>
                   {selectedTarget
-                    ? `${selectedTarget.name}（${deploymentBadge(selectedTarget.kind).label}）`
+                    ? `${selectedTarget.name}（${deploymentKindLabel(selectedTarget.kind)}）`
                     : "请选择目标 VPS"}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {cloudProfiles.map((profile) => (
                   <SelectItem key={profile.id} value={profile.id}>
-                    {`${profile.name}（${deploymentBadge(profile.kind).label}）`}
+                    {`${profile.name}（${deploymentKindLabel(profile.kind)}）`}
                   </SelectItem>
                 ))}
               </SelectContent>

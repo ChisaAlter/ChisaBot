@@ -43,8 +43,10 @@ import {
 } from "@/routes/_authed/settings/connection";
 
 let GlassTopBar: typeof import("@/components/layout/glass-topbar").GlassTopBar;
+let AccountMenu: typeof import("@/components/layout/account-menu").AccountMenu;
 let SidebarRuntimeModeBar: typeof import("@/components/layout/runtime-mode-indicator").SidebarRuntimeModeBar;
 let SidebarProvider: typeof import("@/components/ui/sidebar").SidebarProvider;
+let ThemeProvider: typeof import("@/components/theme-provider").ThemeProvider;
 let TooltipProvider: typeof import("@/components/ui/tooltip").TooltipProvider;
 let ConnectionSettingsPage: ComponentType;
 let GlobalCoreSummary: typeof import("@/components/agent-providers/global-core-summary").GlobalCoreSummary;
@@ -174,9 +176,11 @@ async function renderWithRouter(
   await router.load();
   const view = render(
     <QueryClientProvider client={options.queryClient}>
-      <TooltipProvider>
-        <RouterProvider router={router} />
-      </TooltipProvider>
+      <ThemeProvider>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </ThemeProvider>
     </QueryClientProvider>,
   );
   return { ...view, router };
@@ -192,24 +196,30 @@ beforeAll(async () => {
   }
   const [
     topbarMod,
+    accountMod,
     indicatorMod,
     sidebarMod,
+    themeMod,
     tooltipMod,
     connectionMod,
     coreSummaryMod,
     clientUpdateMod,
   ] = await Promise.all([
     import("@/components/layout/glass-topbar"),
+    import("@/components/layout/account-menu"),
     import("@/components/layout/runtime-mode-indicator"),
     import("@/components/ui/sidebar"),
+    import("@/components/theme-provider"),
     import("@/components/ui/tooltip"),
     import("@/routes/_authed/settings/connection"),
     import("@/components/agent-providers/global-core-summary"),
     import("@/components/settings/client-update-section"),
   ]);
   GlassTopBar = topbarMod.GlassTopBar;
+  AccountMenu = accountMod.AccountMenu;
   SidebarRuntimeModeBar = indicatorMod.SidebarRuntimeModeBar;
   SidebarProvider = sidebarMod.SidebarProvider;
+  ThemeProvider = themeMod.ThemeProvider;
   TooltipProvider = tooltipMod.TooltipProvider;
   ConnectionSettingsPage = connectionMod.Route.options
     .component as ComponentType;
@@ -270,6 +280,7 @@ describe("resolveRuntimeMode 纯逻辑", () => {
     expect(local.visible).toBe(true);
     expect(local.shortLabel).toBe("本地");
     expect(local.sidebarLabel).toBe("本地模式");
+    expect(local.tinyLabel).toBe("本地");
     expect(local.tooltip).toContain("本地模式 · 本机数据与服务");
 
     const cloud = resolveRuntimeMode({
@@ -289,6 +300,7 @@ describe("resolveRuntimeMode 纯逻辑", () => {
     expect(cloud.visible).toBe(true);
     expect(cloud.shortLabel).toBe("云端");
     expect(cloud.sidebarLabel).toBe("云端 · ayase.cn:8443");
+    expect(cloud.tinyLabel).toBe("ayase.cn:8443");
     expect(cloud.tooltip).toContain("https://ayase.cn:8443");
 
     const ssh = resolveRuntimeMode({
@@ -306,6 +318,7 @@ describe("resolveRuntimeMode 纯逻辑", () => {
     expect(ssh.kind).toBe("cloud-ssh");
     expect(ssh.shortLabel).toBe("云端");
     expect(ssh.sidebarLabel).toBe("云端 · vps.example");
+    expect(ssh.tinyLabel).toBe("SSH · vps.example");
 
     const mismatch = resolveRuntimeMode({
       hasPcBridge: true,
@@ -353,8 +366,8 @@ describe("resolveRuntimeMode 纯逻辑", () => {
   });
 });
 
-describe("顶栏与侧边栏运行模式指示器", () => {
-  test("宽屏顶栏展示云端药丸（不侵入左侧拖拽区）且点击直达 /settings/connection", async () => {
+describe("顶栏、侧边栏与账号菜单运行环境收口（方案 A）", () => {
+  test("正常云端与本地态下顶栏和侧栏上方均不显示常驻模式条（零噪点）", async () => {
     window.chisabotWindow = makeDesktopWindowBridge("win32");
     window.chisabotPC = makePcBridge({
       state: makePcState({
@@ -372,28 +385,20 @@ describe("顶栏与侧边栏运行模式指示器", () => {
     const view = await renderWithRouter(
       <SidebarProvider>
         <GlassTopBar scope="app" />
+        <SidebarRuntimeModeBar />
       </SidebarProvider>,
       { queryClient: qc },
     );
 
-    const badge = await view.findByTestId("topbar-runtime-mode");
-    expect(badge.textContent).toBe("云端");
-    expect(badge.getAttribute("data-runtime-mode")).toBe("cloud-https");
-    expect(badge.getAttribute("title")).toContain("https://ayase.cn:8443");
-
-    // 宽屏下在右侧 .glass-topbar-end，左侧拖拽区 .a-top-stage-left 保持为空
+    await waitFor(() => {
+      expect(view.queryByTestId("topbar-runtime-mode")).toBeNull();
+      expect(view.queryByTestId("sidebar-runtime-mode")).toBeNull();
+    });
     const leftDragZone = view.container.querySelector(".a-top-stage-left");
     expect(leftDragZone?.children.length).toBe(0);
-    const endCluster = view.container.querySelector(".glass-topbar-end");
-    expect(endCluster?.contains(badge)).toBe(true);
-
-    fireEvent.click(badge);
-    await waitFor(() => {
-      expect(view.router.state.location.pathname).toBe("/settings/connection");
-    });
   });
 
-  test("模式冲突时顶栏与侧栏均显示「模式异常」告警态", async () => {
+  test("模式冲突时顶栏与侧栏均主动显示「模式异常」告警态并直达 /settings/connection", async () => {
     window.chisabotWindow = makeDesktopWindowBridge("win32");
     window.chisabotPC = makePcBridge({
       state: makePcState({
@@ -419,6 +424,8 @@ describe("顶栏与侧边栏运行模式指示器", () => {
     const topBadge = await view.findByTestId("topbar-runtime-mode");
     expect(topBadge.textContent).toBe("模式异常");
     expect(topBadge.getAttribute("data-runtime-mode")).toBe("mismatch");
+    const endCluster = view.container.querySelector(".glass-topbar-end");
+    expect(endCluster?.contains(topBadge)).toBe(true);
 
     const sideBar = await view.findByTestId("sidebar-runtime-mode");
     expect(sideBar.textContent).toContain("运行模式异常");
@@ -430,7 +437,7 @@ describe("顶栏与侧边栏运行模式指示器", () => {
     });
   });
 
-  test("竖屏小窗（Windows compact）顶栏也能一眼看见本地模式药丸，并位于左安全区", async () => {
+  test("竖屏小窗（Windows compact）仅在模式冲突时于左安全区显示紧凑告警胶囊", async () => {
     const prevInnerWidth = window.innerWidth;
     const prevMatchMedia = window.matchMedia;
     Object.defineProperty(window, "innerWidth", {
@@ -455,13 +462,12 @@ describe("顶栏与侧边栏运行模式指示器", () => {
         state: makePcState({
           deploymentKind: "local",
           activeProfileId: "local",
-          serverUrl: "http://127.0.0.1:18431",
-          localServer: { status: "ready", port: 18431 },
+          serverUrl: "https://ayase.cn:8443",
         }),
       });
       const qc = createTestClient();
       qc.setQueryData(deploymentKeys.capabilities(), {
-        deploymentMode: "desktop-local",
+        deploymentMode: "server",
         generativeUi: true,
         extras: [],
       });
@@ -474,8 +480,8 @@ describe("顶栏与侧边栏运行模式指示器", () => {
       );
 
       const badge = await view.findByTestId("topbar-runtime-mode");
-      expect(badge.textContent).toBe("本地");
-      expect(badge.getAttribute("data-runtime-mode")).toBe("local");
+      expect(badge.textContent).toBe("模式异常");
+      expect(badge.getAttribute("data-runtime-mode")).toBe("mismatch");
       expect(badge.classList.contains("is-compact")).toBe(true);
       const startCluster = view.container.querySelector(".glass-topbar-start");
       expect(startCluster?.contains(badge)).toBe(true);
@@ -487,6 +493,73 @@ describe("顶栏与侧边栏运行模式指示器", () => {
       });
       window.matchMedia = prevMatchMedia;
     }
+  });
+
+  test("AccountMenu 去冗长副标题改为静默环境微标，并在弹出菜单内支持内嵌切换运行环境", async () => {
+    const switchedIds: string[] = [];
+    window.chisabotPC = makePcBridge({
+      state: makePcState({
+        deploymentKind: "local",
+        activeProfileId: "local",
+        serverUrl: "http://127.0.0.1:18431",
+        localServer: { status: "ready", port: 18431 },
+      }),
+      profiles: [
+        {
+          id: "local",
+          kind: "local",
+          name: "本地模式",
+          isActive: true,
+        },
+        {
+          id: "vps:default",
+          kind: "cloud-https",
+          name: "ayase.cn:8443",
+          serverUrl: "https://ayase.cn:8443",
+          isActive: false,
+        },
+      ],
+      onSwitch: async (id) => {
+        switchedIds.push(id);
+        return { ok: true };
+      },
+    });
+    const qc = createTestClient();
+    qc.setQueryData(deploymentKeys.capabilities(), {
+      deploymentMode: "desktop-local",
+      generativeUi: true,
+      extras: [],
+    });
+    qc.setQueryData(["stale-key"], { v: 1 });
+
+    const view = await renderWithRouter(
+      <SidebarProvider>
+        <AccountMenu />
+      </SidebarProvider>,
+      { queryClient: qc },
+    );
+
+    const envSub = await view.findByTestId("account-env-sub");
+    expect(envSub.textContent).toBe("本地");
+    expect(view.container.textContent).not.toContain("设置 · 任务中心 · 外观");
+
+    // 打开账号菜单 → 进入内嵌「运行环境」子面板 → 点击云端配置完成切换与清缓存
+    const trigger = await view.findByRole("button", { name: "账号与设置" });
+    fireEvent.click(trigger);
+
+    const envTrigger = await view.findByTestId("account-runtime-env-trigger");
+    expect(envTrigger.textContent).toContain("运行环境");
+    expect(envTrigger.textContent).toContain("本地");
+    fireEvent.click(envTrigger);
+
+    const cloudOption = await view.findByTestId("account-env-option-vps:default");
+    expect(await view.findByTestId("account-env-back")).toBeTruthy();
+    fireEvent.click(cloudOption);
+
+    await waitFor(() => {
+      expect(switchedIds).toEqual(["vps:default"]);
+    });
+    expect(qc.getQueryData(["stale-key"])).toBeUndefined();
   });
 });
 
@@ -570,8 +643,8 @@ describe("连接设置页兜底入口、迁移门控与切环境缓存清理", (
 
     const localRow = await view.findByTestId("env-profile-local");
     expect(localRow.textContent).toContain("本地模式");
-    // 纯云端未启用过本地模式，不应渲染误导性的「本地数据迁移到云端」
-    expect(view.queryByText("本地数据迁移到云端")).toBeNull();
+    // 纯云端未启用过本地模式，不应渲染误导性的「迁移到云端」
+    expect(view.queryByText("迁移到云端")).toBeNull();
 
     // 「选择 / 添加环境」调用 openLauncher("choose")
     const launcherBtn = await view.findByTestId("connection-open-launcher");

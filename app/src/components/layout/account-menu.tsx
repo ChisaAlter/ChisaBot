@@ -1,5 +1,10 @@
 import {
   IconAlarm,
+  IconAlertTriangle,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconCloud,
   IconCompass,
   IconDeviceDesktop,
   IconDots,
@@ -8,7 +13,9 @@ import {
   IconLogout,
   IconMoon,
   IconQrcode,
+  IconServer,
   IconSettings,
+  IconShieldLock,
   IconSun,
   IconUserCircle,
 } from "@tabler/icons-react";
@@ -43,6 +50,20 @@ import { useExternalConnection } from "@/hooks";
 import { displayNameOf } from "@/lib/auth/keys";
 import { signOutMutationOptions } from "@/lib/auth/mutations";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { resetEnvironmentClientState } from "@/lib/deployment/reset-environment-state";
+import {
+  type DeploymentKind,
+  mergeWithLocalFallbackProfile,
+  type ResolvedRuntimeMode,
+  useRuntimeMode,
+} from "@/lib/deployment/runtime-mode";
+import {
+  type PcEnvironmentProfile,
+  pcBridge,
+  pcBridgeKeys,
+  pcProfilesQueryOptions,
+  usePcLocal,
+} from "@/lib/pc-bridge";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import type { AppearanceMode } from "@/lib/theme";
@@ -147,8 +168,37 @@ export function AccountMenu({
   const sidebar = useOptionalSidebar();
   const signOut = useMutation(signOutMutationOptions(queryClient));
   const pending = usePendingActionCount();
+  const runtimeMode = useRuntimeMode();
+  const bridge = pcBridge();
+  const [pcLocal] = usePcLocal();
   const [open, setOpen] = useState(false);
+  const [menuView, setMenuView] = useState<"main" | "env">("main");
+  const [switchingEnvId, setSwitchingEnvId] = useState<string | null>(null);
   const resolvedSide = side ?? (compact ? "right" : "top");
+
+  const canQuickSwitchEnv = Boolean(bridge?.switchProfile);
+  const profilesQuery = useQuery({
+    ...pcProfilesQueryOptions(bridge, pcLocal?.activeProfileId ?? ""),
+    enabled: open && menuView === "env" && Boolean(bridge?.listProfiles),
+  });
+  const envProfiles = useMemo(() => {
+    const raw = profilesQuery.data?.profiles ?? [];
+    const kind: DeploymentKind | undefined =
+      pcLocal?.deploymentKind ??
+      (runtimeMode.kind === "local" ||
+      runtimeMode.kind === "cloud-https" ||
+      runtimeMode.kind === "cloud-ssh"
+        ? runtimeMode.kind
+        : undefined);
+    return mergeWithLocalFallbackProfile(raw, kind, canQuickSwitchEnv);
+  }, [
+    profilesQuery.data?.profiles,
+    pcLocal?.deploymentKind,
+    runtimeMode.kind,
+    canQuickSwitchEnv,
+  ]);
+  const activeProfileId =
+    profilesQuery.data?.activeProfileId || pcLocal?.activeProfileId || "";
 
   /*
    * 点菜单项去别的页（jank P1-6）：菜单立刻收起、不播退出动画，收起那一帧画出来后马上切页——
@@ -162,12 +212,15 @@ export function AccountMenu({
     (next: boolean) => {
       if (next) {
         setLeaving(false);
+        setMenuView("main");
         // 菜单打开时只预取最高频的设置主入口与设置左栏；其余菜单项在悬停/聚焦/按压时按需预取，
         // 避免一开头像菜单就并发拉起审批/定时任务/弹窗等十余个无关分包拖垮主线程与连接池。
         void router.preloadRoute({ to: "/settings" }).catch(() => undefined);
         void import("@/components/settings/settings-sidebar").catch(
           () => undefined,
         );
+      } else {
+        setMenuView("main");
       }
       if (openRef.current !== next) {
         openRef.current = next;
@@ -209,7 +262,33 @@ export function AccountMenu({
     }
   };
 
-  // 只显示头像 + 名称；版本号与升级入口统一收束在「设置 → 版本与更新」。
+  const handleSwitchEnvProfile = async (profile: PcEnvironmentProfile) => {
+    if (!bridge?.switchProfile || switchingEnvId) return;
+    setSwitchingEnvId(profile.id);
+    try {
+      const result = await bridge.switchProfile(profile.id);
+      if (!result.ok) {
+        toast.error(result.error || "切换运行环境失败，请重试。");
+        return;
+      }
+      resetEnvironmentClientState(queryClient);
+      toast.success(`正在切换至 ${profile.name}…`);
+      setMenuOpen(false);
+      if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+      onNavigate?.();
+      await queryClient.invalidateQueries({
+        queryKey: pcBridgeKeys.profilesAll(),
+      });
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "切换运行环境失败，请重试。",
+      );
+    } finally {
+      setSwitchingEnvId(null);
+    }
+  };
+
+  // 只显示头像 + 名称；桌面端额外展示静默单行环境微标，版本号与升级入口统一收束在「设置 → 版本与更新」。
   const name = displayNameOf(user);
   const icon = "size-[18px] shrink-0";
   const [compactTip, setCompactTip] = useState<MiniTipState | null>(null);
@@ -251,7 +330,7 @@ export function AccountMenu({
         <span className="acct-name" data-private="">
           {name}
         </span>
-        <span className="acct-sub">{"设置 · 任务中心 · 外观"}</span>
+        {runtimeMode.visible ? <AccountEnvSub mode={runtimeMode} /> : null}
       </span>
       <IconDots aria-hidden className="acct-more-ico size-[15px] shrink-0" />
     </>
@@ -276,7 +355,7 @@ export function AccountMenu({
         className={cn(
           "glass-pop acct-pop acct-popover lg-surface",
           leaving && "is-leaving",
-          resolvedSide === "right" ? "w-[236px]" : "w-[224px]",
+          resolvedSide === "right" ? "w-[236px]" : "w-[228px]",
         )}
         collisionPadding={
           resolvedSide === "right"
@@ -286,147 +365,325 @@ export function AccountMenu({
         side={resolvedSide}
         sideOffset={8}
       >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="acct-pop-head">
-            <span className="mi-lead">
-              <GlassAvatar ring={false} size={32} />
-            </span>
-            <span className="acct-text">
-              <span className="acct-name" data-private="">
-                {name}
-              </span>
-            </span>
-          </DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator className="glass-sep" />
-        <DropdownMenuGroup className="py-1">
-          <Row
-            icon={<IconUserCircle className={icon} />}
-            label={"个人资料"}
-            onClick={() => {
-              setMenuOpen(false);
-              if (sidebar?.isMobile) sidebar.setOpenMobile(false);
-              onNavigate?.();
-              openAccountDialog("profile");
-            }}
-            onPrefetch={() => preloadAccountDialog("profile")}
-          />
-          <Row
-            icon={<IconSettings className={icon} />}
-            label={"设置"}
-            onClick={() => go("/settings")}
-            onPrefetch={() => {
-              void router
-                .preloadRoute({ to: "/settings" })
-                .catch(() => undefined);
-              void import("@/components/settings/settings-sidebar").catch(
-                () => undefined,
-              );
-            }}
-          />
-          <Row
-            icon={<IconListCheck className={icon} />}
-            label={"任务中心"}
-            onClick={() => go("/tasks")}
-            onPrefetch={() =>
-              void router
-                .preloadRoute({ to: "/tasks" })
-                .catch(() => undefined)
-            }
-          />
-          <Row
-            icon={<IconAlarm className={icon} />}
-            label={"定时任务"}
-            onClick={() => go("/settings/schedules")}
-            onPrefetch={() =>
-              void router
-                .preloadRoute({ to: "/settings/schedules" })
-                .catch(() => undefined)
-            }
-          />
-          <Row
-            hint={pending > 0 ? `${pending} 项` : undefined}
-            icon={<IconInbox className={icon} />}
-            label={"待处理"}
-            onClick={() => go("/approvals")}
-            onPrefetch={() =>
-              void router
-                .preloadRoute({ to: "/approvals" })
-                .catch(() => undefined)
-            }
-          />
-          <Row
-            icon={<IconCompass className={icon} />}
-            label={"设置向导"}
-            onClick={() => go("/onboarding")}
-            onPrefetch={() =>
-              void router
-                .preloadRoute({ to: "/onboarding" })
-                .catch(() => undefined)
-            }
-          />
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator className="glass-sep" />
-        <DropdownMenuGroup className="py-1">
-          {/* 扫码绑定手机：直接弹出二维码（网页和 PC 客户端里都一样，DESIGN.md §33）。 */}
-          <Row
-            icon={<IconQrcode className={icon} />}
-            label={"绑定手机"}
-            onClick={() => {
-              setMenuOpen(false);
-              if (sidebar?.isMobile) sidebar.setOpenMobile(false);
-              onNavigate?.();
-              openAccountDialog("pair-phone");
-            }}
-            onPrefetch={() => preloadAccountDialog("pair-phone")}
-          />
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator className="glass-sep" />
-        <DropdownMenuGroup className="py-1">
-          <DropdownMenuItem
-            className="glass-mi"
-            closeOnClick={false}
-            data-testid="account-mode-row"
-            onClick={() => setMode(nextAppearanceMode(mode))}
-          >
-            <span className="mi-lead">
-              {mode === "system" ? (
-                <IconDeviceDesktop className={icon} />
-              ) : mode === "light" ? (
-                <IconSun className={icon} />
-              ) : (
-                <IconMoon className={icon} />
-              )}
-            </span>
-            <span className="t-line min-w-0 flex-1">{"外观"}</span>
-            {/* biome-ignore lint/a11y/noStaticElementInteractions: 容器仅阻止冒泡到外层菜单项，交互控件在内部 GlassTabs */}
-            <div
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-            >
-              <GlassTabs
-                ariaLabel={"外观模式"}
-                className="acct-mode-tabs"
-                items={ACCOUNT_MODE_TAB_ITEMS}
-                onValueChange={setMode}
-                tabClassName="acct-mode-tab"
-                value={mode}
-              />
+        {menuView === "env" ? (
+          <>
+            <div className="acct-env-subhead">
+              <button
+                aria-label={"返回账号菜单"}
+                className="acct-env-back"
+                data-testid="account-env-back"
+                onClick={() => setMenuView("main")}
+                type="button"
+              >
+                <IconChevronLeft aria-hidden className="size-3.5" />
+              </button>
+              <span className="acct-env-subhead-title">{"运行环境"}</span>
             </div>
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator className="glass-sep" />
-        <DropdownMenuGroup className="py-1">
-          <Row
-            danger
-            icon={<IconLogout className={icon} />}
-            label={signOut.isPending ? "正在退出…" : "退出登录"}
-            onClick={handleSignOut}
-          />
-        </DropdownMenuGroup>
+            <DropdownMenuSeparator className="glass-sep" />
+            <DropdownMenuGroup className="py-1">
+              {envProfiles.map((profile) => {
+                const isActive =
+                  profile.isActive ||
+                  (activeProfileId !== "" && profile.id === activeProfileId);
+                const switching = switchingEnvId === profile.id;
+                const kindLabel =
+                  profile.kind === "local"
+                    ? "本机"
+                    : profile.kind === "cloud-ssh"
+                      ? "SSH"
+                      : "云端";
+                return (
+                  <DropdownMenuItem
+                    className="glass-mi"
+                    closeOnClick={false}
+                    data-testid={`account-env-option-${profile.id}`}
+                    disabled={switchingEnvId !== null}
+                    key={profile.id}
+                    onClick={() => {
+                      if (isActive) {
+                        setMenuOpen(false);
+                        return;
+                      }
+                      void handleSwitchEnvProfile(profile);
+                    }}
+                  >
+                    <span className="mi-lead">
+                      <ProfileIcon className={icon} kind={profile.kind} />
+                    </span>
+                    <span className="t-line min-w-0 flex-1" data-private="">
+                      {profile.name}
+                    </span>
+                    <span className="acct-env-opt-hint">
+                      {switching ? (
+                        "切换中…"
+                      ) : isActive ? (
+                        <IconCheck
+                          aria-label={"当前环境"}
+                          className="acct-env-check size-3.5"
+                        />
+                      ) : (
+                        kindLabel
+                      )}
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator className="glass-sep" />
+            <DropdownMenuGroup className="py-1">
+              <Row
+                hint={<IconChevronRight aria-hidden className="size-3" />}
+                icon={<IconSettings className={icon} />}
+                label={"管理环境与部署…"}
+                onClick={() => go("/settings/connection")}
+                onPrefetch={() =>
+                  void router
+                    .preloadRoute({ to: "/settings/connection" })
+                    .catch(() => undefined)
+                }
+              />
+            </DropdownMenuGroup>
+          </>
+        ) : (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="acct-pop-head">
+                <span className="mi-lead">
+                  <GlassAvatar ring={false} size={32} />
+                </span>
+                <span className="acct-text">
+                  <span className="acct-name" data-private="">
+                    {name}
+                  </span>
+                  {runtimeMode.visible ? (
+                    <AccountEnvSub mode={runtimeMode} />
+                  ) : null}
+                </span>
+              </DropdownMenuLabel>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator className="glass-sep" />
+            <DropdownMenuGroup className="py-1">
+              <Row
+                icon={<IconUserCircle className={icon} />}
+                label={"个人资料"}
+                onClick={() => {
+                  setMenuOpen(false);
+                  if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+                  onNavigate?.();
+                  openAccountDialog("profile");
+                }}
+                onPrefetch={() => preloadAccountDialog("profile")}
+              />
+              <Row
+                icon={<IconSettings className={icon} />}
+                label={"设置"}
+                onClick={() => go("/settings")}
+                onPrefetch={() => {
+                  void router
+                    .preloadRoute({ to: "/settings" })
+                    .catch(() => undefined);
+                  void import("@/components/settings/settings-sidebar").catch(
+                    () => undefined,
+                  );
+                }}
+              />
+              <Row
+                icon={<IconListCheck className={icon} />}
+                label={"任务中心"}
+                onClick={() => go("/tasks")}
+                onPrefetch={() =>
+                  void router
+                    .preloadRoute({ to: "/tasks" })
+                    .catch(() => undefined)
+                }
+              />
+              <Row
+                icon={<IconAlarm className={icon} />}
+                label={"定时任务"}
+                onClick={() => go("/settings/schedules")}
+                onPrefetch={() =>
+                  void router
+                    .preloadRoute({ to: "/settings/schedules" })
+                    .catch(() => undefined)
+                }
+              />
+              <Row
+                hint={pending > 0 ? `${pending} 项` : undefined}
+                icon={<IconInbox className={icon} />}
+                label={"待处理"}
+                onClick={() => go("/approvals")}
+                onPrefetch={() =>
+                  void router
+                    .preloadRoute({ to: "/approvals" })
+                    .catch(() => undefined)
+                }
+              />
+              <Row
+                icon={<IconCompass className={icon} />}
+                label={"设置向导"}
+                onClick={() => go("/onboarding")}
+                onPrefetch={() =>
+                  void router
+                    .preloadRoute({ to: "/onboarding" })
+                    .catch(() => undefined)
+                }
+              />
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator className="glass-sep" />
+            <DropdownMenuGroup className="py-1">
+              {/* 扫码绑定手机：直接弹出二维码（网页和 PC 客户端里都一样，DESIGN.md §33）。 */}
+              <Row
+                icon={<IconQrcode className={icon} />}
+                label={"绑定手机"}
+                onClick={() => {
+                  setMenuOpen(false);
+                  if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+                  onNavigate?.();
+                  openAccountDialog("pair-phone");
+                }}
+                onPrefetch={() => preloadAccountDialog("pair-phone")}
+              />
+              <DropdownMenuItem
+                className="glass-mi"
+                closeOnClick={false}
+                data-testid="account-mode-row"
+                onClick={() => setMode(nextAppearanceMode(mode))}
+              >
+                <span className="mi-lead">
+                  {mode === "system" ? (
+                    <IconDeviceDesktop className={icon} />
+                  ) : mode === "light" ? (
+                    <IconSun className={icon} />
+                  ) : (
+                    <IconMoon className={icon} />
+                  )}
+                </span>
+                <span className="t-line min-w-0 flex-1">{"外观"}</span>
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: 容器仅阻止冒泡到外层菜单项，交互控件在内部 GlassTabs */}
+                <div
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <GlassTabs
+                    ariaLabel={"外观模式"}
+                    className="acct-mode-tabs"
+                    items={ACCOUNT_MODE_TAB_ITEMS}
+                    onValueChange={setMode}
+                    tabClassName="acct-mode-tab"
+                    value={mode}
+                  />
+                </div>
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            {runtimeMode.visible ? (
+              <>
+                <DropdownMenuSeparator className="glass-sep" />
+                <DropdownMenuGroup className="py-1">
+                  <DropdownMenuItem
+                    className="glass-mi"
+                    closeOnClick={!canQuickSwitchEnv}
+                    data-testid="account-runtime-env-trigger"
+                    onClick={() => {
+                      if (canQuickSwitchEnv) {
+                        setMenuView("env");
+                      } else {
+                        go("/settings/connection");
+                      }
+                    }}
+                    onFocus={() =>
+                      void router
+                        .preloadRoute({ to: "/settings/connection" })
+                        .catch(() => undefined)
+                    }
+                    onPointerEnter={() =>
+                      void router
+                        .preloadRoute({ to: "/settings/connection" })
+                        .catch(() => undefined)
+                    }
+                  >
+                    <span className="mi-lead">
+                      <IconServer className={icon} />
+                    </span>
+                    <span className="t-line min-w-0 flex-1">{"运行环境"}</span>
+                    <span
+                      className={cn(
+                        "acct-env-trigger-hint",
+                        runtimeMode.isMismatch && "is-warn",
+                      )}
+                      data-private=""
+                    >
+                      <span className="acct-env-trigger-label">
+                        {runtimeMode.isMismatch
+                          ? "异常"
+                          : runtimeMode.tinyLabel}
+                      </span>
+                      <IconChevronRight aria-hidden className="size-3 shrink-0" />
+                    </span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </>
+            ) : null}
+            <DropdownMenuSeparator className="glass-sep" />
+            <DropdownMenuGroup className="py-1">
+              <Row
+                danger
+                icon={<IconLogout className={icon} />}
+                label={signOut.isPending ? "正在退出…" : "退出登录"}
+                onClick={handleSignOut}
+              />
+            </DropdownMenuGroup>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+function AccountEnvSub({ mode }: { mode: ResolvedRuntimeMode }) {
+  const toneClass =
+    mode.kind === "local"
+      ? "is-local"
+      : mode.kind === "mismatch"
+        ? "is-mismatch"
+        : "is-cloud";
+  return (
+    <span
+      className={cn("acct-env-sub", toneClass)}
+      data-runtime-mode={mode.kind}
+      data-testid="account-env-sub"
+    >
+      {mode.kind === "mismatch" ? (
+        <IconAlertTriangle
+          aria-hidden="true"
+          className="acct-env-sub-ico"
+          stroke={2}
+        />
+      ) : mode.kind === "cloud-ssh" ? (
+        <IconShieldLock
+          aria-hidden="true"
+          className="acct-env-sub-ico"
+          stroke={1.9}
+        />
+      ) : (
+        <span aria-hidden="true" className="acct-env-sub-dot" />
+      )}
+      <span className="acct-env-sub-text" data-private="">
+        {mode.tinyLabel}
+      </span>
+    </span>
+  );
+}
+
+function ProfileIcon({
+  kind,
+  className,
+}: {
+  kind: DeploymentKind;
+  className?: string;
+}) {
+  if (kind === "local") return <IconDeviceDesktop className={className} />;
+  if (kind === "cloud-ssh") return <IconShieldLock className={className} />;
+  return <IconCloud className={className} />;
 }
 
 function Row({
@@ -439,7 +696,7 @@ function Row({
 }: {
   icon: ReactNode;
   label: string;
-  hint?: string;
+  hint?: ReactNode;
   onClick: () => void;
   onPrefetch?: () => void;
   danger?: boolean;

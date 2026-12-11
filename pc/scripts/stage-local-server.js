@@ -24,6 +24,20 @@ const META_NAME = "chisabot-local-server-meta.json";
 const STAGE_CORE_DIR = "core";
 const STAGE_SERVER_DEPS_DIR = "server-deps";
 const STAGE_DSH_DEPS_DIR = "dsh-deps";
+/**
+ * Windows 默认关闭 LongPathsEnabled 时 Win32 API 路径上限为 259 字符（MAX_PATH=260 含 NUL）。
+ * NSIS 在线更新与 7z 解压阶段会先落到 `%LOCALAPPDATA%\Temp\nsXXXX.tmp\7z-out` / `old-install`（约 55–72 字符），
+ * 因此所有打包到 `$INSTDIR\resources\local-server\...` 下的相对路径（含前导分隔符）不得超过 185 字符。
+ */
+const MAX_PACKAGED_RELATIVE_PATH_LEN = 185;
+/**
+ * ChisaBot 内置 DSH 采用无头 `hostProfile`（`bundles: []`），永不加载实验性 Web Inspector 的
+ * Chrome DevTools 静态前端资源（其中 `issues_manager/descriptions/*.md` 相对路径长达 210 字符，
+ * 直接导致 Windows NSIS 更新阶段触发 MAX_PATH 溢出并报错误码 2）。
+ */
+const PRUNED_DSH_SUBTREES = new Set([
+  "@deepseek-ai/dsh-experimental-inspector/lib/devtools",
+]);
 
 /** 构造平铺暂存布局路径（core / server-deps / dsh-deps 三者物理零重叠）。 */
 function getStagedLayout(stageRoot) {
@@ -165,6 +179,13 @@ function inspectDshRuntimeSource(resolvedRepo) {
   };
 }
 
+function shouldPruneDshSubtree(entryName, currentDir, dshNodeModulesRoot) {
+  const rel = path
+    .relative(dshNodeModulesRoot, path.join(currentDir, entryName))
+    .replace(/\\/g, "/");
+  return PRUNED_DSH_SUBTREES.has(rel);
+}
+
 function stageDshRuntimeTree(source, layout) {
   fs.mkdirSync(layout.dshCoreDir, { recursive: true });
   copyTree(source.dshSrc, path.join(layout.dshCoreDir, "src"), {
@@ -184,7 +205,8 @@ function stageDshRuntimeTree(source, layout) {
         name === "test" ||
         name === "tests" ||
         name === "__tests__" ||
-        shouldSkipDistFile(name)
+        shouldSkipDistFile(name) ||
+        shouldPruneDshSubtree(name, currentDir, source.dshNodeModules)
       ) {
         return true;
       }
@@ -686,6 +708,54 @@ function stageDshRuntimeOnly({
   return verified;
 }
 
+/**
+ * 校验暂存或已打包 `local-server` 映射到 `$INSTDIR\resources\local-server\...` 后的最长相对路径，
+ * 防止再次引入超长文件导致 Windows NSIS 安装/更新在 `LongPathsEnabled=0` 下触碰 MAX_PATH 失败。
+ */
+function assertPackagedPathBudget(
+  resolvedLayout,
+  { maxRelLen = MAX_PACKAGED_RELATIVE_PATH_LEN } = {},
+) {
+  let maxLen = 0;
+  let longestRel = "";
+  const scan = (dir, packagedPrefix, skipAbsSet = null) => {
+    if (!fs.existsSync(dir)) return;
+    const walk = (cur, relPrefix) => {
+      for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+        const full = path.join(cur, entry.name);
+        if (skipAbsSet?.has(full)) continue;
+        const packagedRel = `${relPrefix}/${entry.name}`;
+        if (packagedRel.length > maxLen) {
+          maxLen = packagedRel.length;
+          longestRel = packagedRel;
+        }
+        if (entry.isDirectory()) {
+          walk(full, packagedRel);
+        }
+      }
+    };
+    walk(dir, packagedPrefix);
+  };
+
+  const skipInsideCore =
+    resolvedLayout.layout === "packaged"
+      ? new Set([resolvedLayout.serverDepsDir, resolvedLayout.dshDepsDir])
+      : null;
+  scan(resolvedLayout.coreDir, "/resources/local-server", skipInsideCore);
+  scan(resolvedLayout.serverDepsDir, "/resources/local-server/node_modules");
+  scan(
+    resolvedLayout.dshDepsDir,
+    "/resources/local-server/runtime/dsh/node_modules",
+  );
+
+  if (maxLen > maxRelLen) {
+    throw new Error(
+      `打包相对路径超出 Windows MAX_PATH 安全预算（${maxLen} > ${maxRelLen} 字符）：${longestRel}`,
+    );
+  }
+  return { maxLen, longestRel };
+}
+
 /** 校验暂存目录（平铺布局）或已打包 resources/local-server 目录的完整性。 */
 function verifyLocalServerDir(
   dirPath,
@@ -693,6 +763,7 @@ function verifyLocalServerDir(
     requireDshRuntime = false,
     targetPlatform = process.platform,
     targetArch = process.arch,
+    maxPackagedRelativePathLen = MAX_PACKAGED_RELATIVE_PATH_LEN,
   } = {},
 ) {
   const root = path.resolve(dirPath);
@@ -847,6 +918,10 @@ function verifyLocalServerDir(
     ).trim();
   }
 
+  const pathBudget = assertPackagedPathBudget(resolved, {
+    maxRelLen: maxPackagedRelativePathLen,
+  });
+
   return {
     dir: root,
     layout: resolved.layout,
@@ -854,6 +929,7 @@ function verifyLocalServerDir(
     migrationCount: sqlFiles.length,
     pgliteLayout: hasNewPglite ? "pglite-0.6" : "pglite-legacy",
     hasDshRuntime,
+    maxPackagedRelativePathLength: pathBudget.maxLen,
     ...(dshVersion ? { dshVersion } : {}),
   };
 }
@@ -922,12 +998,16 @@ module.exports = {
   STAGE_CORE_DIR,
   STAGE_SERVER_DEPS_DIR,
   STAGE_DSH_DEPS_DIR,
+  MAX_PACKAGED_RELATIVE_PATH_LEN,
+  PRUNED_DSH_SUBTREES,
   EXTERNAL_PACKAGES,
+  assertPackagedPathBudget,
   buildWinCmdInvocation,
   collectRequiredNativeOptionalDeps,
   getStagedLayout,
   resolveBunCommand,
   resolveInspectLayout,
+  shouldPruneDshSubtree,
   stageDshRuntimeOnly,
   stageLocalServer,
   verifyLocalServerDir,

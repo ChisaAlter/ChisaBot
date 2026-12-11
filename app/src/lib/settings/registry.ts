@@ -48,10 +48,10 @@ export type SettingsGroup = { id: SettingsGroupId; label: string | null };
 
 export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
   { id: "general", label: null },
-  { id: "bots", label: "助手能力" },
-  { id: "connections", label: "设备与连接" },
-  { id: "models", label: "模型与用量" },
-  { id: "system", label: "系统管理" },
+  { id: "bots", label: "助手" },
+  { id: "connections", label: "连接" },
+  { id: "models", label: "模型" },
+  { id: "system", label: "系统" },
 ];
 
 export type SettingsItem = {
@@ -491,7 +491,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "admin-skills",
     group: "bots",
-    title: "共享技能管理",
+    title: "共享技能",
     sub: "全员共享技能与机器人授权",
     icon: IconSparkles,
     to: "/admin/skills",
@@ -540,7 +540,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "permissions",
     group: "bots",
-    title: "权限与审批",
+    title: "权限",
     sub: "每个机器人的权限、哪些事先问你",
     icon: IconShieldCheck,
     to: "/settings/approvals",
@@ -652,7 +652,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "import-history",
     group: "connections",
-    title: "导入聊天记录",
+    title: "导入记录",
     sub: "从 ChatGPT、Open WebUI、LobeChat 或 Cherry Studio 导入历史对话",
     icon: IconUpload,
     to: "/settings/import-history",
@@ -696,7 +696,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "connection",
     group: "connections",
-    title: "运行模式与云端",
+    title: "运行环境",
     sub: "本地模式、VPS 一键部署与多环境切换",
     icon: IconServer,
     to: "/settings/connection",
@@ -916,7 +916,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "notifications",
     group: "connections",
-    title: "通知与 Webhook",
+    title: "通知",
     sub: "推送设备与入站规则",
     icon: IconBell,
     to: "/settings/notifications",
@@ -1074,7 +1074,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "agent-providers",
     group: "connections",
-    title: "智能体提供方",
+    title: "智能体",
     sub: "DSH、Codex、Claude、Antigravity 与子代理",
     icon: IconRobot,
     to: "/settings/agent-providers",
@@ -1433,7 +1433,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "quota",
     group: "models",
-    title: "配额与用量",
+    title: "用量",
     sub: "Token 与请求消耗统计",
     icon: IconListDetails,
     to: "/settings/quota",
@@ -1451,7 +1451,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "workbench",
     group: "models",
-    title: "白盒调优工作台",
+    title: "调优工作台",
     sub: "路由、提示词与 Harness 观测",
     icon: IconRoute,
     to: "/admin/enterprise",
@@ -1557,7 +1557,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "magpie",
     group: "models",
-    title: "Magpie 模型网关",
+    title: "Magpie 网关",
     sub: "多通道网关状态、目录同步与控制台",
     icon: IconRoute,
     to: "/admin/magpie",
