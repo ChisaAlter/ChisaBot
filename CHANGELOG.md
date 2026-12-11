@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## 0.1.221 — 2026-12-12
+
+全端版本 `0.1.221`，Android `versionCode 401`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）。零新增 Drizzle SQL 迁移；PC 安装外壳指纹更新为 `26d62710390c9592`（因 NSIS 升级脚本加固，Windows 从 `v0.1.220` 升级将自动执行干净重装并完整保留个人数据），客户端代码指纹更新为 `2e14c2eb51e277e3`。
+
+- **Windows NSIS 更新 MAX_PATH 根治与 UAC / `app.asar` 占用加固（PR #785、#786）**：`pc/build/installer.nsh` 新增 `\\?\` 扩展长路径整目录清理宏，在确认 `ChisaBot.exe` 与 `resources\app.asar` 均未占用后预先裁剪历史版本遗留的无用 `dsh-experimental-inspector/lib/devtools` 目录，覆盖常规安装、UAC 提权全用户子进程与卸载失败兜底重试路径，新版卸载接管 `customRemoveFiles` 消除搬运数万小文件触发的错误码 2；`stage-local-server.js` 打包阶段默认裁剪上述无用目录并新增 185 字符相对路径硬门禁。
+- **左栏运行环境展示收口与连接设置优化（PR #785）**：顶栏运行模式胶囊与左栏环境条仅在模式冲突（mismatch）时主动提示并直达 `/settings/connection`，正常态零多余占位；左栏底部 `AccountMenu` 收口为单行名称 + 桌面端静默环境微标并在弹层内嵌环境切换。
+- **智能体核心设置交互重构与模型目录多池容错加固（PR #787）**：移除聊天区 `bot-core-pill` 悬浮胶囊，统一收口核心切换、就绪告警与一键恢复至设置页与 `BotCoreSelector` / `GlobalCoreSummary` / `BotCoreReadinessAlert`，并优化 `BotModelSelector` 与 `ModelPicker` 刷新与同步；服务端 `model-catalog.ts` 支持多 Key 池 401/403/429/402 自动故障切换与健康 Key 优先、Anthropic `has_more`/`after_id` 分页续拉、无密钥本地端点与 Ollama `/api/tags` 回退，管理端保存模型配置后立即失效模型目录缓存。
+
 ## 0.1.220 — 2026-12-11
 
 全端版本 `0.1.220`，Android `versionCode 400`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包；`0.1.219` 为未打标的中间开发里程碑，本次为继 `v0.1.218` 后的正式全端发布）。包含 2 项新增 Drizzle SQL 迁移（`0076_channel_search_messages.sql`、`0077_approval_session_grants.sql`）；PC 安装外壳指纹维持 `7f58ec8417a5c081`，客户端代码指纹更新为 `d6f33a6810ab886c`。
