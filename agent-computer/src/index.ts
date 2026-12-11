@@ -2,6 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { serve } from "bun";
 import type { BrowserContext, Page } from "playwright";
+import { isHandoffSource } from "../../shared/computer-control";
 import { downloadHeaders } from "../../shared/file-download";
 import type { Release } from "./action-barrier";
 import {
@@ -16,7 +17,6 @@ import {
   mutatesBrowser,
   offeredToken,
 } from "./authorisation";
-import { isHandoffSource } from "../../shared/computer-control";
 import { isPlainBotId } from "./bot-id";
 import { browserRuntimeFromEnv } from "./browser-runtime";
 import { CaptureBusyError } from "./capture-gate";
@@ -30,6 +30,7 @@ import {
 } from "./control";
 import { forgetControlState } from "./control-store";
 import { describeHumanGesture } from "./demonstration";
+import { type BrowserDownload, DOWNLOAD_SETTLE_WAIT_MS } from "./downloads";
 import { handleEgressPolicyRequest, startEgressFilter } from "./egress";
 import { identity } from "./identity";
 import {
@@ -310,18 +311,15 @@ async function assertWritable(label: string, directory: string) {
   }
 }
 
-await assertWritable(
-  "The workspace",
-  process.env.WORKSPACE_DIR?.trim() || "/workspace",
-);
+const WORKSPACE_DIR = process.env.WORKSPACE_DIR?.trim() || "/workspace";
+
+await assertWritable("The workspace", WORKSPACE_DIR);
 await assertWritable(
   "The browser profiles directory",
   process.env.PROFILES_DIR?.trim() || "/profiles",
 );
 
-const workspace = createWorkspace(
-  process.env.WORKSPACE_DIR?.trim() || "/workspace",
-);
+const workspace = createWorkspace(WORKSPACE_DIR);
 
 /**
  * Who has the wheel, as a state machine in its own module.
@@ -366,6 +364,10 @@ const profiles = createProfiles(
     await sessions.get(botId)?.viewer.releaseAll(COMPUTER_STOPPED);
   },
   (botId) => kick(botId),
+  {
+    downloadsDir: join(WORKSPACE_DIR, "downloads"),
+    workspace,
+  },
 );
 
 /**
@@ -1507,14 +1509,46 @@ serve<StreamData>({
           // 以前这里传 true：浏览器重启/部署后 BOT 的第一次打开网页必定失败（"Take a fresh browser
           // snapshot after handback"），用户看到的就是计算机一直停在起始页。
           session.control.assertBotMayAct(false);
-          const response = await whileNavigating(target, () =>
-            navigateWebPage(
-              target,
-              parsed.url,
-              RUNTIME.backend,
-              NAVIGATION_TIMEOUT_MS,
-            ),
+          const downloadCursor = profiles.downloadCursor(botId);
+          let response: Awaited<ReturnType<typeof navigateWebPage>> | null =
+            null;
+          let triggeredDownloadOnly = false;
+          try {
+            response = await whileNavigating(target, () =>
+              navigateWebPage(
+                target,
+                parsed.url,
+                RUNTIME.backend,
+                NAVIGATION_TIMEOUT_MS,
+              ),
+            );
+          } catch (navError) {
+            const navMessage =
+              navError instanceof Error ? navError.message : String(navError);
+            if (!/Download is starting/i.test(navMessage)) {
+              throw navError;
+            }
+            triggeredDownloadOnly = true;
+          }
+          const downloads = await profiles.waitForDownloads(
+            botId,
+            downloadCursor,
+            DOWNLOAD_SETTLE_WAIT_MS,
+            request.signal,
           );
+          if (triggeredDownloadOnly) {
+            if (downloads.length === 0) {
+              throw new Error("Download is starting");
+            }
+            return json({
+              url: target.url(),
+              title: await target.title().catch(() => ""),
+              text: "",
+              truncated: false,
+              elapsedMs: Date.now() - startedAt,
+              downloads,
+            });
+          }
           // A new document wipes every stamp, so every ref handed out before now is meaningless.
           // Bumping the generation makes an action carrying one fail with "take a new snapshot" rather
           // than fall through to a selector that matches nothing and read as a missing element.
@@ -1531,6 +1565,7 @@ serve<StreamData>({
             elapsedMs: Date.now() - startedAt,
             ...(siteBlock ? { siteBlock } : {}),
             ...(riskControl ? { riskControl } : {}),
+            ...(downloads.length > 0 ? { downloads } : {}),
             challenge: await detectChallenge(target, session.control, {
               cfMitigated: response
                 ? await response.headerValue("cf-mitigated")
@@ -1858,6 +1893,11 @@ serve<StreamData>({
             // aborts the one it made to this computer, and Bun aborts this one in turn.
             request.signal,
             () => profiles.recentRisk(botId),
+            {
+              cursor: () => profiles.downloadCursor(botId),
+              collect: (sinceCursor, waitMs, abortSignal) =>
+                profiles.waitForDownloads(botId, sinceCursor, waitMs, abortSignal),
+            },
           );
           const challenge =
             url.pathname === "/click" || url.pathname === "/type"
@@ -2075,6 +2115,15 @@ async function probeActionSignals(target: Page): Promise<ActionProbe> {
  * pressing Stop ended the run in the transcript while the click it was meant to prevent carried on
  * landing on a live page. Stop must reach the browser before a high-impact click lands.
  */
+type ActionDownloadTracker = {
+  cursor: () => number;
+  collect: (
+    sinceCursor: number,
+    waitMs: number,
+    signal?: AbortSignal,
+  ) => Promise<BrowserDownload[]>;
+};
+
 async function performAction(
   session: BotSession,
   target: Page,
@@ -2082,7 +2131,10 @@ async function performAction(
   body: ActionBody,
   signal?: AbortSignal,
   getRiskControl?: () => { url: string; reason: string } | undefined,
+  downloadTracker?: ActionDownloadTracker,
 ): Promise<Record<string, unknown>> {
+  const actionStartedAt = Date.now();
+  const downloadCursor = downloadTracker?.cursor() ?? 0;
   const before = await probeActionSignals(target);
   const result = await executeAction(session, target, action, body, signal);
   const after = await probeActionSignals(target);
@@ -2094,12 +2146,24 @@ async function performAction(
       ? diffNewLimitNotice(before.notices, after.notices)
       : undefined;
   const riskControl = getRiskControl?.();
+  const remainingBudgetMs = Math.max(
+    0,
+    ACTION_TIMEOUT_MS - (Date.now() - actionStartedAt),
+  );
+  const downloads = downloadTracker
+    ? await downloadTracker.collect(
+        downloadCursor,
+        Math.min(DOWNLOAD_SETTLE_WAIT_MS, remainingBudgetMs),
+        signal,
+      )
+    : [];
   return {
     ...result,
     urlChanged,
     titleChanged,
     ...(limitReached ? { limitReached } : {}),
     ...(riskControl ? { riskControl } : {}),
+    ...(downloads.length > 0 ? { downloads } : {}),
   };
 }
 

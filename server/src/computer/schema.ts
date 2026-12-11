@@ -35,6 +35,21 @@ export const COMPUTER_TOOLS = [
   "computer_list_files",
 ] as const;
 
+export type BrowserDownload = {
+  /** Relative path inside `/workspace` (e.g. `downloads/monthly-report.csv`). */
+  path: string;
+  /** Sanitized filename inside `downloads/`. */
+  filename: string;
+  /** Source URL that initiated the download. */
+  url: string;
+  /** Lifecycle status when reported (`started` if a slow download is still saving). */
+  status: "started" | "saved" | "failed";
+  /** Saved file size in bytes when `status === "saved"`. */
+  bytes?: number;
+  /** Failure or cancellation reason when `status === "failed"`. */
+  error?: string;
+};
+
 export type NavigateResult = {
   /** The untrusted-content notice for the page's own fields. See untrusted-content.ts. */
   untrusted?: string;
@@ -60,6 +75,8 @@ export type NavigateResult = {
   truncated: boolean;
   /** Wall-clock ms the navigation took, for the progress line in the transcript. */
   elapsedMs: number;
+  /** Browser downloads started or completed during this navigation. */
+  downloads?: BrowserDownload[];
 };
 
 export type ScreenshotResult = {
@@ -163,6 +180,8 @@ export type ActionResult = {
   url: string;
   elapsedMs: number;
   challenge?: BrowserChallenge;
+  /** Browser downloads started or completed during this action. */
+  downloads?: BrowserDownload[];
 };
 
 /** Absent path means the whole workspace. */

@@ -310,14 +310,19 @@ export function WorkspaceFilesPanel({
     [],
   );
 
-  // Auto-refresh when a /files/write computer activity completes for this bot.
+  // Auto-refresh when a file write, browser click, or navigation activity completes for this bot.
   useEffect(() => {
     return onComputerStatus((status) => {
       if (
         !status ||
         status.botId !== agentId ||
         status.pending ||
-        !status.label.startsWith("正在写文件")
+        !(
+          status.label.startsWith("正在写文件") ||
+          status.label.startsWith("正在点击") ||
+          status.label.startsWith("正在打开") ||
+          status.label.startsWith("正在新标签页打开")
+        )
       ) {
         return;
       }
