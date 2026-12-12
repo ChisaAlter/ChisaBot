@@ -7,10 +7,6 @@ import {
 import { createAdaptiveRouter } from "../agents/adaptive-router";
 import { createContextPolicyStore } from "../agents/context-policy-store";
 import {
-  createPgHistorySummaryStore,
-  lastMeasuredUsage,
-} from "../agents/history-budget";
-import {
   createHistorySummaryModelService,
   createHistorySummaryModelStore,
 } from "../agents/history-summary-settings";
@@ -45,7 +41,6 @@ import {
   normalizeModelBaseUrls,
   type RuntimeModelResolver,
   runtimeModelForEnvironment,
-  setHistorySummaries,
   setModelContextWindowResolver,
   setModelFallbackCatalog,
   setModelFallbackList,
@@ -53,7 +48,6 @@ import {
   setModelOutputLimitResolver,
   setModelSummaryThresholdResolver,
   setModelVisionResolver,
-  setPreviousRunUsageResolver,
 } from "../conversation-runtime";
 import { createModelKeyPool } from "../conversations/key-pool";
 import { createMidTurnTriageClassifier } from "../conversations/mid-turn-triage";
@@ -362,13 +356,6 @@ export function createModelRuntimeStack(deps: {
   const historySummaryModel = createHistorySummaryModelService({
     store: createHistorySummaryModelStore(database),
   });
-  setHistorySummaries({
-    store: createPgHistorySummaryStore(database),
-    model: () => historySummaryModel.model(),
-  });
-  setPreviousRunUsageResolver((threadId) =>
-    lastMeasuredUsage(database, threadId),
-  );
 
   const systemUpdate = createSystemUpdateService({
     dir: config.updaterDir,
