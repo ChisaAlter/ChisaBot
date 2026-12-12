@@ -101,7 +101,6 @@ const VALID_USAGE_KINDS = new Set<UsageKind>([
 const VALID_EFFORTS = new Set<ResolvedReasoningEffort>([
   "default",
   "none",
-  "minimal",
   "low",
   "medium",
   "high",
