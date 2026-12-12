@@ -22,6 +22,11 @@ import type {
   ImStreamSession,
   TestResult,
 } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+  isImWindowExpiredError,
+} from "../window-expiry";
 import { dataBytes, LoopAdapter } from "./base";
 
 /**
@@ -338,6 +343,59 @@ export class FeishuAdapter extends LoopAdapter {
     });
   }
 
+  private async parseSendResponse(
+    response: Response,
+    what: string,
+  ): Promise<JsonRecord> {
+    const rawBody = await response.text();
+    let body: JsonRecord = {};
+    let jsonValid = true;
+    try {
+      body = parseJsonRecord(rawBody);
+    } catch {
+      jsonValid = false;
+    }
+    if (!response.ok) {
+      const codeStr = body.code != null ? String(body.code) : "";
+      const msgStr = asString(body.msg) ?? rawBody.slice(0, 200);
+      const combined = `${codeStr} ${msgStr}`.trim();
+      if (detectPlatformWindowExpired("feishu", response.status, combined)) {
+        throw new ImWindowExpiredError(
+          `${what}被拒（回复窗口已过期或不可达）：${combined || response.status}`,
+          "feishu",
+          codeStr || response.status,
+        );
+      }
+      if (!jsonValid) {
+        throw new Error(
+          `${what}：HTTP ${response.status}，返回的不是 JSON（Upstream returned invalid JSON）`,
+        );
+      }
+      throw new Error(
+        `${what}：HTTP ${response.status} ${rawBody.slice(0, 200)}`,
+      );
+    }
+    if (!jsonValid) {
+      throw new Error(
+        `${what}：HTTP ${response.status}，返回的不是 JSON（Upstream returned invalid JSON）`,
+      );
+    }
+    if (body.code !== 0) {
+      const codeStr = String(body.code ?? "");
+      const msgStr = String(body.msg ?? "");
+      const combined = `${codeStr} ${msgStr}`.trim();
+      if (detectPlatformWindowExpired("feishu", response.status, combined)) {
+        throw new ImWindowExpiredError(
+          `${what}被拒（回复窗口已过期或不可达）：${combined}`,
+          "feishu",
+          codeStr || response.status,
+        );
+      }
+      throw new Error(`${what}失败：${combined}`.trim());
+    }
+    return body;
+  }
+
   private async reply(
     messageId: string,
     msgType: string,
@@ -357,11 +415,7 @@ export class FeishuAdapter extends LoopAdapter {
         }),
       },
     );
-    const body = await readJson(response, "飞书回复");
-    if (body.code !== 0)
-      throw new Error(
-        `飞书回复失败：${String(body.code ?? "")} ${String(body.msg ?? "")}`.trim(),
-      );
+    const body = await this.parseSendResponse(response, "飞书回复");
     return asString(readJsonField(body.data, "message_id"));
   }
 
@@ -384,11 +438,7 @@ export class FeishuAdapter extends LoopAdapter {
         }),
       },
     );
-    const body = await readJson(response, "飞书更新消息");
-    if (body.code !== 0)
-      throw new Error(
-        `飞书更新消息失败：${String(body.code ?? "")} ${String(body.msg ?? "")}`.trim(),
-      );
+    await this.parseSendResponse(response, "飞书更新消息");
   }
 
   private async sendPostOrText(
@@ -401,6 +451,7 @@ export class FeishuAdapter extends LoopAdapter {
       });
       return { messageId, msgType: "post" };
     } catch (error) {
+      if (isImWindowExpiredError(error)) throw error;
       this.ctx.log(
         "warn",
         `Markdown 回复失败（${errorText(error)}），改用纯文本`,
@@ -425,7 +476,8 @@ export class FeishuAdapter extends LoopAdapter {
       await this.updateMessage(messageId, "post", {
         zh_cn: { content: [[{ tag: "md", text: chunk }]] },
       });
-    } catch {
+    } catch (error) {
+      if (isImWindowExpiredError(error)) throw error;
       await this.updateMessage(messageId, "text", { text: chunk });
     }
   }

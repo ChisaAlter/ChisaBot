@@ -4,6 +4,7 @@ import {
   asString,
   errorText,
   type JsonRecord,
+  parseJsonRecord,
   readJson,
   readJsonField,
 } from "../text";
@@ -15,6 +16,10 @@ import type {
   ImStreamSession,
   TestResult,
 } from "../types";
+import {
+  detectPlatformWindowExpired,
+  ImWindowExpiredError,
+} from "../window-expiry";
 import { LoopAdapter } from "./base";
 
 /**
@@ -109,13 +114,33 @@ export class TelegramAdapter extends LoopAdapter {
         body: JSON.stringify(body),
         signal: controller.signal,
       });
-      const parsed =
-        asJsonRecord(await response.json().catch(() => ({}))) ?? {};
-      if (!parsed.ok) {
+      const rawBody = await response.text();
+      let parsed: JsonRecord = {};
+      try {
+        parsed = parseJsonRecord(rawBody);
+      } catch {}
+      if (!response.ok || !parsed.ok) {
         if (response.status === 409)
           throw new Error(
             "另一个程序正在用这个 Token 收消息（或设置了 webhook）：同一个 Token 只能有一个地方收消息",
           );
+        const codeStr =
+          parsed.error_code != null ? String(parsed.error_code) : "";
+        const descStr = asString(parsed.description) ?? rawBody.slice(0, 200);
+        const combined = `${codeStr} ${descStr}`.trim();
+        const effectiveStatus =
+          typeof parsed.error_code === "number"
+            ? parsed.error_code
+            : response.status;
+        if (
+          detectPlatformWindowExpired("telegram", effectiveStatus, combined)
+        ) {
+          throw new ImWindowExpiredError(
+            `Telegram ${method} 被拒（用户已屏蔽或会话不可达）：${combined || effectiveStatus}`,
+            "telegram",
+            codeStr || effectiveStatus,
+          );
+        }
         throw new Error(
           `Telegram ${method} 失败：${String(parsed.error_code ?? response.status)} ${String(parsed.description ?? "")}`.trim(),
         );
@@ -231,7 +256,8 @@ export class TelegramAdapter extends LoopAdapter {
             content,
             replyToMessageId,
           );
-          if (!sentId) throw new Error("Telegram sendMessage 未返回 message_id");
+          if (!sentId)
+            throw new Error("Telegram sendMessage 未返回 message_id");
           draftMessageId = sentId;
           lastText = content;
           return;
