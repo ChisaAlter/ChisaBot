@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { scanContentSafety } from "../../../shared/content-safety-scanner";
 import {
   canModifyMemoryNote,
   canReadMemoryRowFields,
@@ -25,7 +26,6 @@ import {
   tidyItems,
   tidyUndoHref,
 } from "../../../shared/memory-notes";
-import { scanContentSafety } from "../../../shared/content-safety-scanner";
 import type { AppVariables } from "../auth/guards";
 import { isTurnTainted } from "../confirmations/context";
 import type { Database } from "../db/client";
@@ -135,7 +135,7 @@ export function detectSensitiveMemorySecret(text: string): string | null {
   return null;
 }
 
-function assertSafeMemoryInput(fields: {
+export function assertSafeMemoryInput(fields: {
   subject: string | null;
   content: string;
   context: string | null;
@@ -165,14 +165,77 @@ function assertSafeMemoryInput(fields: {
   }
 }
 
-function withTaintedMarker(contextValue: string | null): string | null {
-  if (!isTurnTainted()) return contextValue;
+export function appendTaintedMarker(contextValue: string | null): string {
   if (!contextValue) return TAINTED_MEMORY_MARKER;
   if (contextValue.includes(TAINTED_MEMORY_MARKER)) return contextValue;
   const suffix = ` ${TAINTED_MEMORY_MARKER}`;
   const maxPrefix = MEMORY_LIMITS.context - suffix.length;
   const prefix = contextValue.slice(0, Math.max(0, maxPrefix)).trimEnd();
   return prefix ? `${prefix}${suffix}` : TAINTED_MEMORY_MARKER;
+}
+
+function withTaintedMarker(contextValue: string | null): string | null {
+  if (!isTurnTainted()) return contextValue;
+  return appendTaintedMarker(contextValue);
+}
+
+/**
+ * 外部来源（如入站 Webhook）写入每日日志的统一安全入口：
+ * 先执行内容安全与密钥校验，再强制附加 TAINTED_MEMORY_MARKER，避免绕过记忆安全检查直接写库。
+ */
+export async function appendTaintedDailyMemoryNote(
+  sql: Database["$client"],
+  input: {
+    ownerUserId: string;
+    subject: string;
+    entryLine: string;
+    context?: string | null;
+    maxNotes?: number;
+  },
+): Promise<void> {
+  const subject = clean(input.subject, MEMORY_LIMITS.subject);
+  const entryLine = clean(input.entryLine, MEMORY_LIMITS.content);
+  if (!subject || !entryLine) return;
+  const rawContext = clean(input.context, MEMORY_LIMITS.context);
+  assertSafeMemoryInput({ subject, content: entryLine, context: rawContext });
+  const taintedContext = appendTaintedMarker(rawContext);
+
+  const [same] = await sql.unsafe<
+    { id: string; content: string; context: string | null }[]
+  >(
+    "SELECT id, content, context FROM chisabot_memory_notes WHERE owner_user_id = $1 AND kind = 'daily' AND lower(subject) = lower($2) AND shared = false LIMIT 1",
+    [input.ownerUserId, subject],
+  );
+  if (same) {
+    const merged = `${same.content}\n${entryLine}`.slice(
+      -MEMORY_LIMITS.content,
+    );
+    const mergedContext = appendTaintedMarker(same.context ?? rawContext);
+    await sql.unsafe(
+      "UPDATE chisabot_memory_notes SET content = $2, context = $3, updated_at = now() WHERE id = $1 AND owner_user_id = $4",
+      [same.id, merged, mergedContext, input.ownerUserId],
+    );
+    return;
+  }
+
+  const maxNotes = input.maxNotes ?? 180;
+  const [{ n }] = await sql.unsafe<{ n: number }[]>(
+    "SELECT count(*)::int AS n FROM chisabot_memory_notes WHERE owner_user_id = $1",
+    [input.ownerUserId],
+  );
+  if (n < maxNotes) {
+    await sql.unsafe(
+      `INSERT INTO chisabot_memory_notes (id, owner_user_id, kind, subject, content, context)
+       VALUES ($1, $2, 'daily', $3, $4, $5)`,
+      [
+        `mem_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+        input.ownerUserId,
+        subject,
+        entryLine,
+        taintedContext,
+      ],
+    );
+  }
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString();
