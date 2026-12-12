@@ -58,6 +58,8 @@ function resolveAppearanceTheme(raw) {
 }
 
 const DEFAULT_OFFLINE_REASON = "网络断开或服务器暂时不可用，恢复后会自动重新载入。";
+const OFFLINE_RETRY_BASE_MS = 15_000;
+const OFFLINE_RETRY_MAX_MS = 120_000;
 
 const CHROMIUM_LOAD_ERROR_MAP = Object.freeze({
   ERR_INTERNET_DISCONNECTED: "本机网络已断开，请检查网络连接。",
@@ -217,6 +219,9 @@ function createWindowManager(ctx) {
   let entering = null;
   let enteringEnv = null;
   let compactController = null;
+  let chatRetryFailures = 0;
+  let chatRetryNextAt = 0;
+  let chatRetryDelayMs = OFFLINE_RETRY_BASE_MS;
   const lastSentWindowState = new WeakMap();
   const pendingShow = new WeakMap();
   const dialogWidth = new WeakMap();
@@ -266,7 +271,29 @@ function createWindowManager(ctx) {
     }
   }
 
-  function setOfflineInfo({ targetName = "", serverUrl = "", reason = "" } = {}) {
+  function resolveOfflineTargetName(active, serverUrl = "") {
+    if (active?.kind === "local") {
+      return active.name || "本机运行";
+    }
+    if (active?.kind === "cloud-ssh") {
+      return active.name || active.ssh?.host || "SSH 隧道";
+    }
+    if (active?.name) return active.name;
+    const cleanUrl = String(serverUrl || "").trim();
+    if (cleanUrl) return cleanUrl.replace(/^https?:\/\//i, "");
+    return "当前服务器";
+  }
+
+  function setOfflineInfo({
+    targetName = "",
+    serverUrl = "",
+    reason = "",
+    nextRetryAt,
+    retryDelayMs,
+    retrying,
+    failureCount,
+  } = {}) {
+    const prev = ctx.lastOfflineInfo || {};
     const cleanReason = String(reason || "").trim().slice(0, 180);
     const cleanTarget = String(targetName || "").trim();
     const cleanUrl = String(serverUrl || "").trim();
@@ -274,14 +301,85 @@ function createWindowManager(ctx) {
       targetName:
         cleanTarget ||
         (cleanUrl ? cleanUrl.replace(/^https?:\/\//i, "") : "") ||
+        prev.targetName ||
         "当前服务器",
       serverUrl: cleanUrl,
       reason: cleanReason || "网络连接超时或服务器暂时不可用。",
+      nextRetryAt:
+        typeof nextRetryAt === "number"
+          ? nextRetryAt
+          : typeof prev.nextRetryAt === "number"
+            ? prev.nextRetryAt
+            : chatRetryNextAt,
+      retryDelayMs:
+        typeof retryDelayMs === "number"
+          ? retryDelayMs
+          : typeof prev.retryDelayMs === "number"
+            ? prev.retryDelayMs
+            : chatRetryDelayMs,
+      retrying:
+        typeof retrying === "boolean" ? retrying : Boolean(prev.retrying),
+      failureCount:
+        typeof failureCount === "number"
+          ? failureCount
+          : typeof prev.failureCount === "number"
+            ? prev.failureCount
+            : chatRetryFailures,
     };
   }
 
   function clearOfflineInfo() {
     ctx.lastOfflineInfo = null;
+  }
+
+  function stopChatRetryTimer({ resetBackoff = false } = {}) {
+    if (ctx.chatRetryTimer) {
+      clearTimeout(ctx.chatRetryTimer);
+      ctx.chatRetryTimer = null;
+    }
+    chatRetryNextAt = 0;
+    if (resetBackoff) {
+      chatRetryFailures = 0;
+      chatRetryDelayMs = OFFLINE_RETRY_BASE_MS;
+    }
+    if (ctx.lastOfflineInfo) {
+      ctx.lastOfflineInfo = {
+        ...ctx.lastOfflineInfo,
+        nextRetryAt: 0,
+        retryDelayMs: chatRetryDelayMs,
+        failureCount: chatRetryFailures,
+      };
+    }
+  }
+
+  function computeRetryDelayMs(failures) {
+    const step = Math.max(0, Math.min(6, Number(failures) || 0));
+    return Math.min(OFFLINE_RETRY_MAX_MS, OFFLINE_RETRY_BASE_MS * 2 ** step);
+  }
+
+  function scheduleChatRetry(failures = chatRetryFailures) {
+    stopChatRetryTimer();
+    const win = ctx.windows.chat;
+    if (!ctx.chatOffline || !win || win.isDestroyed()) return 0;
+    chatRetryFailures = Math.max(0, Number(failures) || 0);
+    chatRetryDelayMs = computeRetryDelayMs(chatRetryFailures);
+    chatRetryNextAt = Date.now() + chatRetryDelayMs;
+    if (ctx.lastOfflineInfo) {
+      ctx.lastOfflineInfo = {
+        ...ctx.lastOfflineInfo,
+        nextRetryAt: chatRetryNextAt,
+        retryDelayMs: chatRetryDelayMs,
+        retrying: false,
+        failureCount: chatRetryFailures,
+      };
+    }
+    ctx.chatRetryTimer = setTimeout(() => {
+      ctx.chatRetryTimer = null;
+      chatRetryNextAt = 0;
+      void retryChat({ manual: false }).catch(() => {});
+    }, chatRetryDelayMs);
+    ctx.chatRetryTimer.unref?.();
+    return chatRetryDelayMs;
   }
 
   function broadcast(kind = "state") {
@@ -549,84 +647,200 @@ function createWindowManager(ctx) {
   function showOffline(win, reason) {
     if (win.isDestroyed()) return;
     cancelChatRetry();
+    stopChatRetryTimer({ resetBackoff: true });
     ctx.chatOffline = true;
     const plainReason = formatOfflineReason(reason);
     const active = ctx.config?.getActiveProfile?.();
     const origin =
       ctx.serverOrigin() || ctx.config?.peek?.()?.serverUrl || "";
     setOfflineInfo({
-      targetName: active?.name || "",
+      targetName: resolveOfflineTargetName(active, origin),
       serverUrl: origin,
       reason: plainReason,
+      retrying: false,
+      failureCount: 0,
     });
     win.loadFile(path.join(ctx.UI, "offline.html"), {
       query: { error: plainReason.slice(0, 120) },
     });
-    clearInterval(ctx.chatRetryTimer);
-    ctx.chatRetryTimer = setInterval(() => {
-      void retryChat().catch(() => {});
-    }, 15000);
+    scheduleChatRetry(0);
+    broadcast("offline");
   }
 
-  function retryChat() {
+  function recoverOfflineChatWindow(origin, pathname) {
+    const win = ctx.windows.chat;
+    if (!win || win.isDestroyed() || !ctx.chatOffline) return false;
+    const resolvedOrigin = String(origin || ctx.serverOrigin() || "").trim();
+    if (!resolvedOrigin) return false;
+    ctx.chatOffline = false;
+    stopChatRetryTimer({ resetBackoff: true });
+    cancelChatRetry();
+    clearOfflineInfo();
+    const targetPath = pathname || ctx.lastWebPath || "/";
+    if (win.__chisabotOrigin && win.__chisabotOrigin !== resolvedOrigin) {
+      openChat(targetPath);
+      return true;
+    }
+    void win.loadURL(`${resolvedOrigin}${targetPath}`);
+    return true;
+  }
+
+  function retryChat({ manual = false } = {}) {
     const win = ctx.windows.chat;
     if (!win || win.isDestroyed() || !ctx.chatOffline) {
       return Promise.resolve(true);
     }
     if (ctx.chatRetry) return ctx.chatRetry.promise;
+    const envSnap = snapshotEnvironment();
     const request = {
-      origin: ctx.serverOrigin(),
+      envSnap,
       controller: new AbortController(),
       promise: null,
     };
     ctx.chatRetry = request;
+    stopChatRetryTimer();
+    if (ctx.lastOfflineInfo) {
+      ctx.lastOfflineInfo = {
+        ...ctx.lastOfflineInfo,
+        retrying: true,
+        nextRetryAt: 0,
+      };
+      broadcast("offline");
+    }
     request.promise = (async () => {
-      const signal = AbortSignal.any([
+      const probeSignal = AbortSignal.any([
         request.controller.signal,
         AbortSignal.timeout(8000),
       ]);
-      const probe = await ctx
-        .probeOrigin({ origin: request.origin, mode: "reachability", signal })
-        .catch(() => ({ reachable: false }));
+      let recoveredOrigin = "";
+      if (typeof ctx.profileOrchestrator?.recoverActiveProfile === "function") {
+        const result = await ctx.profileOrchestrator.recoverActiveProfile({
+          source: manual ? "manual" : "auto",
+          signal: probeSignal,
+          mode: "reachability",
+        });
+        if (!result || result.stale || !result.ok) {
+          return false;
+        }
+        recoveredOrigin = result.origin || ctx.serverOrigin();
+      } else {
+        const origin = ctx.serverOrigin();
+        const probe = await ctx
+          .probeOrigin({ origin, mode: "reachability", signal: probeSignal })
+          .catch(() => ({ reachable: false }));
+        if (!probe.reachable) throw new Error("仍然连不上服务器。");
+        await ctx.localWeb
+          ?.probeVersion?.({
+            origin,
+            fetchImpl: ctx.netFetch,
+            cookieHeader: await ctx.cookieHeaderFor(origin).catch(() => ""),
+            timeoutMs: 2500,
+          })
+          .catch(() => null);
+        recoveredOrigin = origin;
+      }
       if (
         ctx.chatRetry !== request ||
         win.isDestroyed() ||
         ctx.windows.chat !== win ||
-        request.origin !== ctx.serverOrigin()
+        !isEnvironmentStillCurrent(envSnap)
       ) {
         return false;
       }
-      if (!probe.reachable) throw new Error("仍然连不上服务器。");
-      await ctx.localWeb
-        .probeVersion({
-          origin: request.origin,
-          fetchImpl: ctx.netFetch,
-          cookieHeader: await ctx
-            .cookieHeaderFor(request.origin)
-            .catch(() => ""),
-          timeoutMs: 2500,
-        })
-        .catch(() => null);
-      if (
-        ctx.chatRetry !== request ||
-        win.isDestroyed() ||
-        ctx.windows.chat !== win ||
-        request.origin !== ctx.serverOrigin()
-      ) {
-        return false;
+      if (!recoveredOrigin) {
+        throw new Error("仍然连不上服务器。");
       }
       ctx.chatOffline = false;
-      clearInterval(ctx.chatRetryTimer);
-      await win.loadURL(`${request.origin}${ctx.lastWebPath || "/"}`);
+      stopChatRetryTimer({ resetBackoff: true });
+      clearOfflineInfo();
+      const targetPath = ctx.lastWebPath || "/";
+      if (win.__chisabotOrigin && win.__chisabotOrigin !== recoveredOrigin) {
+        openChat(targetPath);
+      } else {
+        await win.loadURL(`${recoveredOrigin}${targetPath}`);
+      }
       return true;
-    })().finally(() => {
-      if (ctx.chatRetry === request) ctx.chatRetry = null;
-    });
+    })()
+      .catch((error) => {
+        if (
+          ctx.chatRetry === request &&
+          !win.isDestroyed() &&
+          ctx.windows.chat === win &&
+          ctx.chatOffline &&
+          isEnvironmentStillCurrent(envSnap)
+        ) {
+          const active = ctx.config?.getActiveProfile?.();
+          const origin =
+            ctx.serverOrigin() || ctx.config?.peek?.()?.serverUrl || "";
+          const reason =
+            error?.message && String(error.message).trim()
+              ? String(error.message).trim()
+              : "仍然连不上服务器。";
+          setOfflineInfo({
+            targetName: resolveOfflineTargetName(active, origin),
+            serverUrl: origin,
+            reason,
+            retrying: false,
+            failureCount: chatRetryFailures + 1,
+          });
+          scheduleChatRetry(chatRetryFailures + 1);
+          broadcast("offline");
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (ctx.chatRetry === request) ctx.chatRetry = null;
+      });
     return request.promise;
   }
 
   async function retryFromLauncher() {
     const active = ctx.config?.getActiveProfile?.();
+    if (typeof ctx.profileOrchestrator?.recoverActiveProfile === "function") {
+      try {
+        const result = await ctx.profileOrchestrator.recoverActiveProfile({
+          source: "launcher",
+          mode:
+            active?.kind === "local" || active?.kind === "cloud-ssh"
+              ? "reachability"
+              : "session",
+        });
+        if (result?.expired) {
+          clearOfflineInfo();
+          openLogin("expired");
+          return { ok: false, expired: true };
+        }
+        if (!result?.ok) {
+          throw new Error(result?.reason || "仍然连不上服务器。");
+        }
+        clearOfflineInfo();
+        stopChatRetryTimer({ resetBackoff: true });
+        if (ctx.windows.login && !ctx.windows.login.isDestroyed()) {
+          ctx.windows.login.close();
+        }
+        openChat();
+        return { ok: true };
+      } catch (error) {
+        const rawMsg = error?.message ? String(error.message).trim() : "";
+        const reason =
+          active?.kind === "cloud-ssh"
+            ? rawMsg
+              ? rawMsg.startsWith("SSH")
+                ? rawMsg
+                : `SSH 隧道连接失败：${rawMsg}`
+              : "SSH 隧道连接失败，请检查网络或配置。"
+            : rawMsg || "仍然连不上服务器。";
+        const origin =
+          ctx.serverOrigin() || ctx.config?.peek?.()?.serverUrl || "";
+        setOfflineInfo({
+          targetName: resolveOfflineTargetName(active, origin),
+          serverUrl: origin,
+          reason,
+        });
+        broadcast();
+        throw new Error(reason);
+      }
+    }
     if (active?.kind === "local") {
       await ctx.profileOrchestrator.startLocalMode({ openWindow: true });
       return { ok: true };
@@ -831,11 +1045,20 @@ function createWindowManager(ctx) {
         disposeUnusedPrewarm();
         ctx.windows.chat.setTitle?.(chatWindowTitle());
         const effectivePath = pathname || ctx.pendingDeepLink?.pathname || null;
-        const target = effectivePath
-          ? `${ctx.serverOrigin()}${effectivePath}`
-          : null;
-        if (target && !ctx.chatOffline) ctx.windows.chat.loadURL(target);
-        else if (effectivePath) ctx.lastWebPath = effectivePath;
+        if (ctx.chatOffline) {
+          ctx.chatOffline = false;
+          stopChatRetryTimer({ resetBackoff: true });
+          cancelChatRetry();
+          clearOfflineInfo();
+          ctx.windows.chat.loadURL(
+            `${expectedOrigin}${effectivePath || ctx.lastWebPath || "/"}`,
+          );
+        } else {
+          const target = effectivePath
+            ? `${expectedOrigin}${effectivePath}`
+            : null;
+          if (target) ctx.windows.chat.loadURL(target);
+        }
         focusMainWindow(ctx.windows.chat);
         return ctx.windows.chat;
       }
@@ -981,6 +1204,7 @@ function createWindowManager(ctx) {
         if (pathname) ctx.lastWebPath = pathname;
         showOffline(win, "连不上服务器");
       } else {
+        stopChatRetryTimer({ resetBackoff: true });
         win.loadURL(target || serverUrl);
       }
       win.webContents.setWindowOpenHandler(({ url }) => {
@@ -1032,8 +1256,9 @@ function createWindowManager(ctx) {
         if (ctx.isServerUrl(url)) {
           rememberWebPath(url);
           ctx.chatOffline = false;
-          clearInterval(ctx.chatRetryTimer);
+          stopChatRetryTimer({ resetBackoff: true });
           cancelChatRetry();
+          clearOfflineInfo();
           ctx.agent?.reconnectNow();
         }
       });
@@ -1756,6 +1981,7 @@ function createWindowManager(ctx) {
     openVpsWizard,
     openOfflineLauncher,
     showOffline,
+    recoverOfflineChatWindow,
     retryChat,
     retryFromLauncher,
     flushPendingDeepLink,
