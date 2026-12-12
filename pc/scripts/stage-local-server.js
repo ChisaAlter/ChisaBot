@@ -21,6 +21,7 @@ const REPO_ROOT = path.resolve(PC_ROOT, "..");
 const DEFAULT_ENTRY = path.join(REPO_ROOT, "server", "src", "desktop-entry.ts");
 const DEFAULT_TARGET = path.join(PC_ROOT, "build-stage", "local-server");
 const META_NAME = "chisabot-local-server-meta.json";
+const EXTENSION_ZIP = "chisabot-chrome-extension.zip";
 const STAGE_CORE_DIR = "core";
 const STAGE_SERVER_DEPS_DIR = "server-deps";
 const STAGE_DSH_DEPS_DIR = "dsh-deps";
@@ -458,12 +459,23 @@ function defaultBuildServerBundle({ entryPath, outfile, cwd }) {
   });
 }
 
+/** Accept only the paired manifest and ZIP from this build, not a developer's old dist. */
+function verifyExtensionPair(dir, version) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+  if (manifest.manifest_version !== 3 || manifest.version !== version) {
+    throw new Error("浏览器扩展清单版本与当前桌面版本不一致。");
+  }
+  const zip = fs.statSync(path.join(dir, EXTENSION_ZIP));
+  if (!zip.isFile() || !zip.size) throw new Error("浏览器扩展安装包为空。");
+}
+
 /** 暂存本地内置服务端产物到 targetDir，并写入 chisabot-local-server-meta.json。 */
 function stageLocalServer({
   repoRoot = REPO_ROOT,
   entryPath = DEFAULT_ENTRY,
   targetDir = DEFAULT_TARGET,
   version,
+  extensionDir,
   includeDshRuntime,
   buildImpl = defaultBuildServerBundle,
 } = {}) {
@@ -506,6 +518,7 @@ function stageLocalServer({
   if (!effectiveVersion) {
     throw new Error("缺少有效的桌面端版本号，无法写入元数据。");
   }
+  if (extensionDir) verifyExtensionPair(extensionDir, effectiveVersion);
 
   fs.rmSync(destRoot, { recursive: true, force: true });
   const layout = getStagedLayout(destRoot);
@@ -552,6 +565,13 @@ function stageLocalServer({
   }
 
   copyTree(drizzleSrc, path.join(layout.coreDir, "drizzle"));
+  if (extensionDir) {
+    const destination = path.join(layout.coreDir, "extension");
+    fs.mkdirSync(destination, { recursive: true });
+    for (const file of ["manifest.json", EXTENSION_ZIP]) {
+      fs.copyFileSync(path.join(extensionDir, file), path.join(destination, file));
+    }
+  }
   copyTree(tenantSrc, path.join(layout.coreDir, "examples", "zh-CN"));
   fs.mkdirSync(path.join(layout.coreDir, "deploy"), { recursive: true });
   fs.copyFileSync(
@@ -575,6 +595,7 @@ function stageLocalServer({
     cssTreeVersion,
     migrationCount,
     hasBootstrapScript: true,
+    ...(extensionDir ? { hasBrowserExtension: true } : {}),
     ...(dshRuntimeMeta ? { dshRuntime: dshRuntimeMeta } : {}),
   };
   fs.writeFileSync(
@@ -805,6 +826,7 @@ function verifyLocalServerDir(
   if (typeof meta?.version !== "string" || !meta.version.trim()) {
     throw new Error(`${META_NAME} 缺少 version 字段。`);
   }
+  if (meta.hasBrowserExtension) verifyExtensionPair(path.join(coreDir, "extension"), meta.version);
 
   // 平铺暂存布局下 core/ 绝不允许出现任何嵌套 node_modules（守住 Windows EBUSY 零复发）。
   if (resolved.layout === "staged-flat") {
@@ -1008,10 +1030,13 @@ function main(argv) {
   const entryPath = argValue(argv, "--entry") || DEFAULT_ENTRY;
   const targetDir = argValue(argv, "--target") || DEFAULT_TARGET;
   const version = argValue(argv, "--version") || undefined;
+  const extensionDir = argValue(argv, "--extension-dir");
+  if (argv.includes("--extension-dir") && !extensionDir) throw new Error("缺少扩展产物目录。");
   const res = stageLocalServer({
     entryPath,
     targetDir,
     version,
+    extensionDir,
     includeDshRuntime: true,
   });
   console.log(

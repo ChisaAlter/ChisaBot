@@ -371,6 +371,11 @@ export function createModelRuntimeStack(deps: {
     profiles: agentProfileStore,
     resolveDefaultModel: async () =>
       (await resolveRuntimeConnection()).model.defaultModel,
+    missingCredential: async () => {
+      const connection = await resolveRuntimeConnection();
+      return connection.model.useApiKey !== false && !connection.model.plan &&
+        !connection.apiKey && !connection.pooledKeys?.some((entry) => entry.apiKey);
+    },
     catalog: modelCatalog,
   });
 

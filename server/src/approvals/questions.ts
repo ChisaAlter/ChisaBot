@@ -73,8 +73,7 @@ export function createApprovalQuestions(
         .select()
         .from(workItems)
         .where(and(owned(owner), isNull(workItems.finishedAt)))
-        .orderBy(desc(workItems.createdAt))
-        .limit(100);
+        .orderBy(desc(workItems.createdAt), desc(workItems.key));
       return rows
         .map((row) => {
           const value = questionSchema.safeParse(row.payload);

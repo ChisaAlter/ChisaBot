@@ -17,7 +17,7 @@
 #   完整：prepare → deps → backup → build → load → swap → health → done
 # 先打印 "::mode:: code|full"；最后一行一定是 "::result:: succeeded|failed|rolled_back"（被中断时由 trap 写 failed）。
 #
-# 快速更新：FROM 底座（BASE_IMAGE），只覆盖 app/dist、server/{src,drizzle,scripts}、shared、examples/zh-CN、
+# 快速更新：FROM 底座（BASE_IMAGE），只覆盖 app/dist、browser-extension/dist、server/{src,drizzle,scripts}、shared、examples/zh-CN、
 # agent-computer/src 和 build-info.json，层数固定（127 层上限）。依赖（bun.lock、package.json）、Dockerfile、docker/
 # 有变化时做不了 —— 自动转为完整构建。
 # 完整构建：docker buildx 的 docker-container 构建器（chisabot-builder，内存上限 FULL_BUILD_MEMORY，有层缓存），
@@ -70,13 +70,13 @@ done
 RESULT=failed
 PROTO_STOPPED=""
 DSH_ADMISSION_HELD=0
-DSH_RELEASE_ALLOWED=1
-SWAP_STARTED=0
+SWAP_PHASE=preparing
 FULL_BUILDER_USED=0
 BK=""
 BK_STATE=""
 RB=""
-B="$U/build"
+RB_TMP=""
+B=""
 resume_proto() {
   if [ -n "$PROTO_STOPPED" ]; then
     for c in $PROTO_STOPPED; do docker start "$c" >/dev/null 2>&1 && echo "原型沙箱 $c 已恢复"; done
@@ -91,21 +91,27 @@ pause_proto() {
   done
 }
 finish() {
+  if [ "$SWAP_PHASE" = configured ]; then
+    restore || echo "::error:: 旧配置恢复失败，正在运行的容器未切换"
+  fi
   resume_proto
   if [ "$FULL_BUILDER_USED" = 1 ]; then
     docker buildx stop "$FULL_BUILDER" >/dev/null 2>&1 || true
   fi
-  if [ "$DSH_ADMISSION_HELD" = 1 ] && [ "$DSH_RELEASE_ALLOWED" = 1 ]; then
+  if [ "$DSH_ADMISSION_HELD" = 1 ] && [ "$SWAP_PHASE" != switching ]; then
     dsh_release_admission "$JOB" || echo "::error:: DSH 接纳仍暂停，请检查持久卷中的 .maintenance 后恢复"
   elif [ "$DSH_ADMISSION_HELD" = 1 ]; then
     echo "::error:: 应用或账号运行时切换未确认，保留 .maintenance；核对镜像和账号容器后恢复"
   fi
-  if [ -n "${BK:-}" ] && [ "$BK_STATE" = pending ] && [ "$SWAP_STARTED" = 0 ]; then
+  if [ -n "${BK:-}" ] && [ "$BK_STATE" = pending ] && [ "$SWAP_PHASE" = preparing ]; then
     backup_state fail "$BK" "aborted-before-swap" >/dev/null 2>&1 || true
     backup_state prune "$U/backups" update "$KEEP_BACKUPS" >/dev/null 2>&1 || true
   fi
-  [ -z "${B:-}" ] || [ ! -d "$B" ] || rm -rf "$B"
-  [ "$RESULT" = succeeded ] || [ ! -d "$U/deps-$TAG.partial" ] || rm -rf "$U/deps-$TAG.partial"
+  [ -z "$RB_TMP" ] || rm -f -- "$RB_TMP"
+  if [ -n "$B" ]; then
+    [ ! -d "$B" ] || rm -rf "$B"
+    [ "$RESULT" = succeeded ] || [ ! -d "$U/deps-$TAG.partial" ] || rm -rf "$U/deps-$TAG.partial"
+  fi
   echo "::result:: $RESULT"
 }
 trap finish EXIT
@@ -119,7 +125,7 @@ case "$JOB" in ''|*[!A-Za-z0-9_-]*) fail "任务 id 无效" ;; esac
 case "$TARGET" in *[!0-9a-f]*|'') fail "目标提交无效" ;; esac
 [ ${#TARGET} -eq 40 ] || fail "目标提交必须是 40 位"
 
-exec 9>"$U/update.lock"
+exec 9>"$U/update.lock" || fail "无法打开更新锁"
 flock -n 9 || fail "已经有一个更新或回滚在进行"
 START_TS=$(date +%s)
 
@@ -137,6 +143,7 @@ CUR_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null) || f
 CUR_TAG=${CUR_IMAGE##*:}
 [ -n "$TAG" ] || TAG="auto-$(date -u +%Y%m%d%H%M)-${TARGET:0:7}"
 case "$TAG" in *[!A-Za-z0-9._-]*) fail "镜像标签无效" ;; esac
+B="$U/build" # Only the lock owner can remove the shared build directory.
 NEW_IMAGE="$IMAGE_REPO:$TAG"
 [ "$NEW_IMAGE" != "$CUR_IMAGE" ] || fail "新镜像标签和当前一样"
 echo "当前 $CUR_IMAGE → 新 $NEW_IMAGE"
@@ -292,9 +299,13 @@ else
   docker run --rm --memory "$BUILD_MEMORY" --memory-swap "$BUILD_MEMORY" --network none \
     -v "$B/src:/src" -e VITE_CHISABOT_BUILD_ID="$TAG" -e VITE_MAGPIE_MANAGEMENT_URL="${VITE_MAGPIE_MANAGEMENT_URL:-}" \
     --entrypoint sh "$CUR_IMAGE" -c '
-cd /src && bun scripts/generate-app-config.ts >/dev/null 2>&1 || echo "（generate-app-config 未成功，使用仓库里的配置）"
+cd /src || exit 1
+bun browser-extension/scripts/build.mjs || exit 1
+bun scripts/generate-app-config.ts || exit 1
 # routeTree.gen.ts 由 vite 的 TanStack Router 插件在构建时重新生成。
-V=node_modules/vite/bin/vite.js; cd app && rm -rf dist && { [ -f "$V" ] || V=../$V; }
+cd app && rm -rf dist || exit 1
+V=node_modules/vite/bin/vite.js
+[ -f "$V" ] || V=../$V
 NODE_OPTIONS=--max-old-space-size=2800 node "$V" build > /tmp/vite.log 2>&1
 code=$?
 grep -v "^dist\|^ *dist" /tmp/vite.log | tail -n 12
@@ -302,6 +313,8 @@ exit $code
 ' || fail "前端构建失败"
   resume_proto
   [ -f "$B/src/app/dist/index.html" ] || fail "前端构建没有产出 index.html"
+  [ -s "$B/src/browser-extension/dist/chisabot-chrome-extension.zip" ] &&
+    [ -s "$B/src/browser-extension/dist/manifest.json" ] || fail "浏览器扩展安装包或清单未生成"
   grep -rqF "$TAG" "$B/src/app/dist/assets" || fail "前端产物里没有构建号 $TAG"
   echo "前端构建完成"
 
@@ -310,6 +323,8 @@ exit $code
   C="$B/ctx"
   mkdir -p "$C/app" "$C/server" "$C/examples" "$C/agent-computer"
   cp -a "$B/src/app/dist" "$C/app/dist"
+  mkdir -p "$C/browser-extension"
+  cp -a "$B/src/browser-extension/dist" "$C/browser-extension/dist" || fail "复制浏览器扩展失败"
   cp -a "$B/src/server/src" "$B/src/server/drizzle" "$B/src/server/scripts" "$C/server/"
   cp -a "$B/src/shared" "$C/shared"
   cp -a "$B/src/examples/zh-CN" "$C/examples/zh-CN"
@@ -398,45 +413,51 @@ BK_STATE=complete
 
 # ---------- swap ----------
 step swap "切换到 $NEW_IMAGE"
-SWAP_STARTED=1
-DSH_RELEASE_ALLOWED=0
 RB="$COMPOSE_DIR/rollback-to-$CUR_TAG.sh"
+RB_TMP=$(mktemp "$RB.XXXXXX") || fail "无法创建回滚脚本"
 sed -e "s#@NEW@#$NEW_IMAGE#g" -e "s#@NEW_TAG@#$TAG#g" -e "s#@PREV@#$CUR_IMAGE#g" -e "s#@JOB@#$JOB#g" \
   -e "s#@UPDATER_HOME@#$U#g" \
   -e "s#@COMPOSE_DIR@#$COMPOSE_DIR#g" -e "s#@COMPOSE_FILE@#$COMPOSE_FILE#g" -e "s#@PROJECT@#$PROJECT#g" \
   -e "s#@SERVICE@#$SERVICE#g" -e "s#@CONTAINER@#$CONTAINER#g" \
-  -e "s#@LOCAL_URL@#${LOCAL_URL:-http://127.0.0.1:3001}#g" -e "s#@PUBLIC_HEALTH_URL@#${PUBLIC_HEALTH_URL:-}#g" "$U/rollback.template.sh" > "$RB.tmp" && chmod 755 "$RB.tmp" && mv "$RB.tmp" "$RB" \
+  -e "s#@LOCAL_URL@#${LOCAL_URL:-http://127.0.0.1:3001}#g" -e "s#@PUBLIC_HEALTH_URL@#${PUBLIC_HEALTH_URL:-}#g" "$U/rollback.template.sh" > "$RB_TMP" &&
+  [ -s "$RB_TMP" ] && sh -n "$RB_TMP" && chmod 755 "$RB_TMP" && mv -fT "$RB_TMP" "$RB" \
   || fail "写回滚脚本失败"
+RB_TMP=""
 echo "回滚脚本 $RB"
 echo "::rollback:: $RB"
-(
-  cd "$COMPOSE_DIR" || exit 1
-  exec 8>.deploy.lock
-  flock -w 60 8 || { echo "拿不到 $COMPOSE_DIR/.deploy.lock"; exit 1; }
+swap_image() {
+  local -a RECREATE=()
+  local DRIFT
+  flock -w 60 8 || fail "拿不到 $COMPOSE_DIR/.deploy.lock"
   if [ "$IMAGE_MODE" = env ]; then
-    printf '%s\n' "$CUR_IMAGE" > ".image.before-$TAG" || exit 1
-  fi
-  if [ "$IMAGE_MODE" = env ]; then
+    printf '%s\n' "$CUR_IMAGE" > ".image.before-$TAG" || fail "保存旧镜像信息失败"
     # 仓库自带的 compose.yaml 不改，镜像写进同目录 .env 的 CHISABOT_IMAGE。
     restore() { set_image "$CUR_IMAGE"; }
-    set_image "$NEW_IMAGE" || { restore; echo "无法把 CHISABOT_IMAGE 写进 $COMPOSE_DIR/.env"; exit 1; }
   else
-    cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.before-$TAG"
+    cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.before-$TAG" || fail "保存旧 compose 失败"
     restore() { cp -p "$COMPOSE_FILE.before-$TAG" "$COMPOSE_FILE"; }
-    set_image "$NEW_IMAGE" || { restore; echo "compose 里没有找到镜像行"; exit 1; }
   fi
-  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" config --quiet || { restore; exit 1; }
+  # EXIT also restores the prior config on INT/TERM while the deploy lock is held.
+  SWAP_PHASE=configured
+  set_image "$NEW_IMAGE" || fail "无法写入新镜像配置"
+  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" config --quiet || fail "新镜像配置校验失败"
   # CB-100：默认网络（名字 / 子网）和正在运行的容器不一致时强制重建，否则 up 会失败或把容器留在旧网络上。
-  RECREATE=()
   if DRIFT=$(compose_network_drift); then
     echo "网络配置变了（$DRIFT）：使用 --force-recreate"
     RECREATE=(--force-recreate)
   fi
-  dsh_prepare_candidate_reader "$NEW_IMAGE" || { echo "无法持久保存候选读取器要求，未启动候选"; exit 1; }
-  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]}" --wait --wait-timeout 240 "$SERVICE" || exit 10
-  if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_replace "$NEW_IMAGE" || exit 11; fi
-)
+  dsh_prepare_candidate_reader "$NEW_IMAGE" || fail "无法持久保存候选读取器要求，未启动候选"
+  # Set in the parent shell, immediately before the first command that can change running containers.
+  SWAP_PHASE=switching
+  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]}" --wait --wait-timeout 240 "$SERVICE" || return 10
+  if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_replace "$NEW_IMAGE" || return 11; fi
+  return 0
+}
+pushd "$COMPOSE_DIR" >/dev/null || fail "无法打开 compose 目录"
+swap_image 8>.deploy.lock
 SWAP=$?
+popd >/dev/null || fail "无法返回更新目录"
+[ "$SWAP_PHASE" = switching ] || fail "尚未启动候选容器"
 
 # ---------- health ----------
 step health "健康检查"
@@ -454,7 +475,7 @@ if [ "$OK" != 1 ]; then
   fi
   docker logs --tail 15 "$CONTAINER" 2>&1 | cut -c1-240 | sed 's/^/  容器日志 | /'
   if sh "$RB" && bash "$U/health.sh" "$CUR_IMAGE" ""; then
-    DSH_RELEASE_ALLOWED=1
+    SWAP_PHASE=healthy
     echo "已回滚到 $CUR_IMAGE"
     RESULT=rolled_back
     exit 3
@@ -468,7 +489,7 @@ if [ -f "$U/isolate-sidecar-app.sh" ]; then
     || echo "警告：侧车隔离规则重刷失败，请手动执行 sh $U/isolate-sidecar-app.sh --apply" >&2
 fi
 
-DSH_RELEASE_ALLOWED=1
+SWAP_PHASE=healthy
 
 # ---------- done ----------
 if [ "$MODE" = full ]; then

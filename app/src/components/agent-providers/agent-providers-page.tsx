@@ -21,6 +21,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Fragment, useMemo, useRef, useState } from "react";
 import {
   PageRows,
@@ -484,6 +485,7 @@ export function AgentProvidersPage() {
   );
   const activeEnvId = currentEnv?.id ?? "";
   const readOnlyServer = activeEnvId === SERVER_ENVIRONMENT_ID && !isAdmin;
+  const canAddProvider = Boolean(currentEnv) && !readOnlyServer;
 
   const onlineDeviceEnvironments = useMemo(
     () =>
@@ -871,6 +873,22 @@ export function AgentProvidersPage() {
             description={envsQuery.error.message}
             title="无法加载智能体运行环境"
           />
+        ) : !currentEnv ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
+            <IconDeviceDesktop aria-hidden className="size-5 shrink-0 text-primary" />
+            <div className="min-w-0 flex-[1_1_16rem]">
+              <h2 className="text-sm font-medium">{"先连接一台运行智能体的电脑"}</h2>
+              <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
+                {"内置引擎无需配对。要使用外部提供方，请先在「设备」中配对电脑，再回来添加。"}
+              </p>
+            </div>
+            <Button className="max-sm:min-h-11" nativeButton={false} render={<Link to="/settings/devices" />} size="sm">
+              {"去配对设备"}<IconArrowRight className="size-4" />
+            </Button>
+            <Button className="max-sm:min-h-11" disabled={envsQuery.isFetching} onClick={() => void envsQuery.refetch()} size="sm" variant="outline">
+              {"刷新环境"}
+            </Button>
+          </div>
         ) : (
           <>
             <div
@@ -1018,17 +1036,17 @@ export function AgentProvidersPage() {
               <h2 className="text-base font-semibold tracking-tight text-[var(--ink-1)]">
                 {"提供方与执行引擎"}
               </h2>
+              {canAddProvider ? (
               <Button
                 aria-label="添加提供方"
                 className="size-6 rounded-md p-0 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                disabled={!activeEnvId || readOnlyServer}
                 onClick={() => setAddOpen(true)}
                 size="xs"
                 type="button"
                 variant="ghost"
               >
                 <IconPlus className="size-4" />
-              </Button>
+              </Button>) : null}
             </div>
             <span className="text-xs text-[var(--ink-3)]">
               {`已启用 ${enabledEngineCount} / ${totalEngineCount} 个引擎`}
@@ -1204,6 +1222,10 @@ export function AgentProvidersPage() {
                         {"重试加载环境"}
                       </Button>
                     </div>
+                  ) : !currentEnv && !envsQuery.isPending ? (
+                    <p className="px-3.5 py-4 text-[13px] leading-5 text-muted-foreground">
+                      {"连接电脑后，外部提供方会列在这里。"}
+                    </p>
                   ) : envsQuery.isPending || instancesQuery.isPending ? (
                     <div className="p-3">
                       <PageSkeleton rows={3} />
@@ -1230,7 +1252,9 @@ export function AgentProvidersPage() {
                   ) : instances.length === 0 ? (
                     <div className="px-3.5 py-4 text-xs text-[var(--ink-3)]">
                       {
-                        "当前环境还没有智能体实例，点击下方「+ 添加提供方」开始配置。"
+                        readOnlyServer ? "该服务器暂无提供方。请联系管理员添加，或切换到自己的电脑。"
+                          : !currentEnv?.online ? "这台电脑已离线。连接后可以检测已安装的提供方。"
+                          : "当前环境还没有智能体实例，点击下方「添加提供方」开始配置。"
                       }
                     </div>
                   ) : filteredInstances.length === 0 ? (
@@ -1388,10 +1412,9 @@ export function AgentProvidersPage() {
                 </div>
               </div>
 
-              <div className="border-t border-[var(--line)] p-2.5">
+              {canAddProvider ? <div className="border-t border-[var(--line)] p-2.5">
                 <Button
                   className="w-full justify-start gap-2 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                  disabled={!activeEnvId || readOnlyServer}
                   onClick={() => setAddOpen(true)}
                   size="sm"
                   type="button"
@@ -1400,7 +1423,7 @@ export function AgentProvidersPage() {
                   <IconPlus className="size-4" />
                   {"添加提供方"}
                 </Button>
-              </div>
+              </div> : null}
             </div>
 
             {/* 右栏：内置内核详情 或 选中外部实例详情 */}
@@ -1598,10 +1621,10 @@ export function AgentProvidersPage() {
                   </div>
                   <p className="max-w-sm text-xs text-[var(--ink-3)]">
                     {
-                      "在左侧选择一个内置内核或智能体实例查看与配置角色能力、路径、影子 Home 与加密环境变量，或点击「添加提供方」新增实例。"
+                      "选择一个引擎，查看它可以承担的任务和工作目录。"
                     }
                   </p>
-                  {!readOnlyServer && activeEnvId ? (
+                  {canAddProvider ? (
                     <Button
                       onClick={() => setAddOpen(true)}
                       size="sm"

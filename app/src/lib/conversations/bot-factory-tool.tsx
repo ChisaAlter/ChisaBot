@@ -1,8 +1,9 @@
 import { IconRobot } from "@tabler/icons-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useRef } from "react";
+import { type ReactNode, useId, useRef } from "react";
 import { z } from "zod";
+import { InlineApproval } from "@/components/approvals/inline-approval";
 import { ToolLine } from "@/components/channels/tool-line";
 import {
   TurnTimeline,
@@ -14,7 +15,7 @@ import { agentListQueryOptions } from "@/lib/agents/queries";
 import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
 import { botConversationTargetFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
-import { useRenderTool } from "@/lib/chat/renderers";
+import { type ToolRenderProps, useRenderTool } from "@/lib/chat/renderers";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
 import { asText } from "@/lib/plugins/tool-result";
 import { queryClient as sharedQueryClient } from "@/query-client";
@@ -25,8 +26,7 @@ import { queryClient as sharedQueryClient } from "@/query-client";
  *
  * RENDER ONLY，和旁边的 message_bot 同理：工具在服务器上跑，授权、上限、审批卡都在那边。
  * 步骤抽屉里画成单行 ToolLine；主对话流里画成和往来卡同一副面孔的锚点卡——建出来的机器人
- * 直接附「去和这个 bot 聊天」链接。审批卡在「待处理」里由服务器给的 target 画出名字、职责、
- * 完整提示词和模型（inbox.tsx 的 HandOffCard 调本文件的 botFactoryApprovalSpec）。
+ * 直接附「去和这个 bot 聊天」链接。挂起时显示和待处理页相同的操作详情。
  */
 const createParameters = z.object({
   name: z.string().optional(),
@@ -148,75 +148,7 @@ export function managedBotsFrom(
   }
 }
 
-/**
- * 「待处理」里 bot/ 审批卡的规格行：服务器把要建的东西放在 `action.target`，
- * 卡片据此画出名字、职责、完整提示词和模型（千咲 §9 的要求），不是一坨 args JSON。
- */
-export function botFactoryApprovalSpec(
-  toolRef: string,
-  target: unknown,
-): { verb: string; rows: { label: string; value: string }[] } | null {
-  const spec =
-    target && typeof target === "object"
-      ? (target as Record<string, unknown>)
-      : {};
-  const s = (value: unknown): string | undefined =>
-    typeof value === "string" && value.trim() ? value : undefined;
-  const who = s(spec.name) ?? s(spec.bot) ?? "";
-  switch (toolRef) {
-    case "bot/create_bot":
-      return {
-        verb: "创建机器人",
-        rows: [
-          { label: "名字", value: who },
-          { label: "职责", value: s(spec.title) ?? "" },
-          {
-            label: "提示词",
-            value: s(spec.roleDescription) ?? s(spec.prompt) ?? "",
-          },
-          { label: "模型", value: s(spec.model) ?? "部署默认" },
-        ],
-      };
-    case "bot/update_bot":
-      return {
-        verb: "修改机器人",
-        rows: [
-          ...(who ? [{ label: "机器人", value: who }] : []),
-          ...(s(spec.title)
-            ? [{ label: "职责", value: s(spec.title) ?? "" }]
-            : []),
-          ...(s(spec.prompt)
-            ? [{ label: "提示词", value: s(spec.prompt) ?? "" }]
-            : []),
-          ...(s(spec.promptDiff)
-            ? [{ label: "提示词差异", value: s(spec.promptDiff) ?? "" }]
-            : []),
-          ...(s(spec.model)
-            ? [{ label: "模型", value: s(spec.model) ?? "" }]
-            : []),
-        ],
-      };
-    case "bot/delete_bot":
-      return {
-        verb: "删除机器人",
-        rows: [
-          ...(who ? [{ label: "机器人", value: who }] : []),
-          {
-            label: "后果",
-            value:
-              "不可撤销；私有对话、记忆、定时任务、授权和浏览器档案会被清除",
-          },
-        ],
-      };
-    case "bot/disable_bot":
-      return {
-        verb: "停用机器人",
-        rows: who ? [{ label: "机器人", value: who }] : [],
-      };
-    default:
-      return null;
-  }
-}
+export { botFactoryApprovalSpec } from "@/lib/approvals";
 
 /** 建 / 改 / 停成真后让机器人列表重读：只在实时运行态过渡到完成时触发，历史卡片挂载不触发重拉风暴。 */
 function useAgentsInvalidated(active: boolean) {
@@ -270,7 +202,6 @@ export function FactoryCard({
   note,
   rows,
   linkBot,
-  refreshAgents = true,
 }: {
   state: FactoryCardState;
   title: string;
@@ -282,11 +213,8 @@ export function FactoryCard({
   rows?: readonly { label: string; value: string }[] | undefined;
   /** 有它就在展开区画「去和『X』聊天」。 */
   linkBot?: { id: string; name: string } | undefined;
-  /** 只读列表卡不会改变机器人名册，设为 false 避免无效刷新。 */
-  refreshAgents?: boolean | undefined;
 }) {
   const instanceId = useId();
-  useAgentsInvalidated(refreshAgents && state === "done");
   const running = state === "running";
   return (
     <div
@@ -441,7 +369,6 @@ export function ManagedBotsCard({
         label: bot.paused ? "已暂停" : "机器人",
         value: bot.name,
       }))}
-      refreshAgents={false}
       state={running ? "running" : "done"}
       title={"查看了它创建的机器人"}
     />
@@ -558,10 +485,50 @@ export function DisableBotCard({
   );
 }
 
+type MutationName = Exclude<FactoryToolName, "list_managed_bots">;
+
+/** Keep the roster refresh mounted while the decision replaces the tool readout. */
+function FactoryMutation({
+  name,
+  toolCallId,
+  result,
+  children,
+}: {
+  name: MutationName;
+  toolCallId: string;
+  result: string | undefined;
+  children: ReactNode;
+}) {
+  useAgentsInvalidated(result !== undefined && factorySucceeded(name, result));
+  return result === undefined ? (
+    <InlineApproval toolCallId={toolCallId} fallback={children} />
+  ) : children;
+}
+
+function useFactoryMutation<S extends z.ZodType>({
+  name,
+  parameters,
+  render,
+}: {
+  name: MutationName;
+  parameters: S;
+  render: (props: ToolRenderProps<z.infer<S>>) => ReactNode;
+}) {
+  useRenderTool({
+    name,
+    parameters,
+    render: (props) => (
+      <FactoryMutation name={name} result={props.result} toolCallId={props.toolCallId}>
+        {render(props)}
+      </FactoryMutation>
+    ),
+  });
+}
+
 export function BotFactoryTool() {
   const inStepDrawer = useToolActivityVisible();
 
-  useRenderTool({
+  useFactoryMutation({
     name: "create_bot",
     parameters: createParameters,
     render: ({ parameters: given, result, status }) => {
@@ -614,7 +581,7 @@ export function BotFactoryTool() {
     },
   });
 
-  useRenderTool({
+  useFactoryMutation({
     name: "update_bot",
     parameters: updateParameters,
     render: ({ parameters: given, result, status }) => {
@@ -657,7 +624,7 @@ export function BotFactoryTool() {
     },
   });
 
-  useRenderTool({
+  useFactoryMutation({
     name: "delete_bot",
     parameters: deleteParameters,
     render: ({ parameters: given, result, status }) => {
@@ -676,7 +643,7 @@ export function BotFactoryTool() {
     },
   });
 
-  useRenderTool({
+  useFactoryMutation({
     name: "disable_bot",
     parameters: disableParameters,
     render: ({ parameters: given, result, status }) => {

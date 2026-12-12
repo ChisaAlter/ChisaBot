@@ -39,6 +39,8 @@ export interface CompanionThreadResponse {
   botId: string;
   botName?: string;
   running: boolean;
+  runId?: string;
+  streamId?: string;
   messages: Array<Record<string, unknown>>;
   history: ThreadSummary[];
 }
@@ -93,6 +95,8 @@ export async function consumeSseStream(
   if (!reader) return;
   const decoder = new TextDecoder();
   let buffer = "";
+  const onAbort = () => void reader.cancel().catch(() => {});
+  signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
     while (!signal?.aborted) {
@@ -111,6 +115,7 @@ export async function consumeSseStream(
       if (parsed) onEvent(parsed);
     }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     try {
       await reader.cancel();
     } catch {
@@ -241,7 +246,7 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
 
     async openThread(
       auth: CompanionAuthRecord,
-      input: { botId: string; threadId?: string; fresh?: boolean },
+      input: { botId: string; threadId?: string; fresh?: boolean; refreshOnly?: boolean },
     ): Promise<CompanionThreadResponse> {
       const raw = await requestJson<Record<string, unknown>>(
         auth,
@@ -273,6 +278,7 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
         botId: String(raw.botId ?? input.botId),
         botName: typeof raw.botName === "string" ? raw.botName : undefined,
         running: raw.running === true,
+        runId: typeof raw.runId === "string" ? raw.runId : undefined,
         messages: Array.isArray(raw.messages)
           ? (raw.messages as Array<Record<string, unknown>>)
           : [],
@@ -349,6 +355,7 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
       }
 
       const accepted = (await resp.json().catch(() => ({}))) as {
+        accepted?: boolean;
         commandId?: string;
         runId?: string;
         threadId?: string;
@@ -358,39 +365,46 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
       const resolvedRunId = accepted.runId ?? runId;
 
       if (resolvedThreadId) {
-        const eventsResp = await fetchImpl(
-          `${auth.serverUrl}/api/devices/agent/companion/events`,
-          {
-            method: "POST",
-            headers: {
-              "X-Device-Token": auth.deviceToken,
-              "Content-Type": "application/json",
-              Accept: "text/event-stream",
+        const subscribe = async () => {
+          const eventsResp = await fetchImpl(
+            `${auth.serverUrl}/api/devices/agent/companion/events`,
+            {
+              method: "POST",
+              headers: {
+                "X-Device-Token": auth.deviceToken,
+                "Content-Type": "application/json",
+                Accept: "text/event-stream",
+              },
+              body: JSON.stringify({
+                threadId: resolvedThreadId,
+                botId: input.botId,
+                ...(resolvedCommandId ? { commandId: resolvedCommandId } : {}),
+              }),
+              signal,
             },
-            body: JSON.stringify({
-              threadId: resolvedThreadId,
-              botId: input.botId,
-              ...(accepted.commandId ? { commandId: accepted.commandId } : {}),
-            }),
-            signal,
-          },
-        );
-        if (eventsResp.status === 401) {
-          throw new Error("设备令牌已失效或已被撤销，请重新登录。");
-        }
-        if (!eventsResp.ok) {
-          const errBody = (await eventsResp.json().catch(() => null)) as {
-            error?: string;
-          } | null;
-          throw new Error(
-            errBody?.error || `建立事件流失败（HTTP ${eventsResp.status}）。`,
           );
-        }
+          if (eventsResp.status === 401) {
+            throw new Error("设备令牌已失效或已被撤销，请重新登录。");
+          }
+          if (!eventsResp.ok) {
+            const errBody = (await eventsResp.json().catch(() => null)) as {
+              error?: string;
+            } | null;
+            throw new Error(
+              errBody?.error || `建立事件流失败（HTTP ${eventsResp.status}）。`,
+            );
+          }
+          return eventsResp;
+        };
+        // A positive admission is durable even if opening the follow-up events request fails.
+        // Older servers returning only a redirect to /events have not acknowledged the send.
+        const events = accepted.accepted === true ? undefined : await subscribe();
         return {
           commandId: resolvedCommandId,
           runId: resolvedRunId,
           threadId: resolvedThreadId,
-          consume: (onEvent) => consumeSseStream(eventsResp, onEvent, signal),
+          consume: async (onEvent) =>
+            consumeSseStream(events ?? (await subscribe()), onEvent, signal),
         };
       }
 
@@ -419,12 +433,12 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
 
     async stopRun(
       auth: CompanionAuthRecord,
-      input: { threadId?: string; runId?: string; detach?: boolean },
-    ): Promise<void> {
-      await requestJson(auth, "/api/devices/agent/companion/stop", {
+      input: { threadId?: string; runId?: string; commandId?: string; detach?: boolean },
+    ) {
+      return requestJson<{stopped?: boolean}>(auth, "/api/devices/agent/companion/stop", {
         method: "POST",
         body: input,
-      }).catch(() => {});
+      });
     },
 
     async decideApproval(

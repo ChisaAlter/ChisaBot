@@ -7,6 +7,7 @@ interface BotDrawerProps {
   bots: BotSummary[];
   selectedBotId: string | null;
   threads: ThreadSummary[];
+  drafts?: ThreadSummary[];
   activeThreadId: string | null;
   returnFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -20,6 +21,7 @@ export function BotDrawer({
   bots,
   selectedBotId,
   threads,
+  drafts = [],
   activeThreadId,
   returnFocusRef,
   onClose,
@@ -31,6 +33,7 @@ export function BotDrawer({
 
   if (!open) return null;
 
+  const local = drafts.filter((draft) => draft.botId === selectedBotId && !threads.some((thread) => thread.id === draft.id));
   return (
     <div
       ref={dialogRef}
@@ -110,39 +113,36 @@ export function BotDrawer({
           </div>
         </div>
 
-        <div>
-          <div className="sp-section-label">历史会话（全端同步）</div>
-          {threads.length === 0 ? (
-            <p className="sp-tier-desc" style={{ margin: "4px 2px" }}>
-              当前助手暂无其他历史对话
-            </p>
-          ) : (
-            <div className="sp-list">
-              {threads.map((thread) => (
-                <button
-                  key={thread.id}
-                  type="button"
-                  className="sp-list-item"
-                  data-active={thread.id === activeThreadId}
-                  onClick={() => {
-                    onSelectThread(thread.id);
-                    onClose();
-                  }}
-                >
-                  <span
-                    style={{
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
+        {[{ title: "本面板草稿", rows: local }, { title: "历史会话（全端同步）", rows: threads }].map(({title, rows}) =>
+          rows === local && !rows.length ? null : (
+          <div key={title}>
+            <div className="sp-section-label">{title}</div>
+            {rows.length === 0 ? (
+              <p className="sp-tier-desc" style={{ margin: "4px 2px" }}>
+                当前助手暂无其他历史对话
+              </p>
+            ) : (
+              <div className="sp-list">
+                {rows.map((thread) => (
+                  <button
+                    key={thread.id}
+                    type="button"
+                    className="sp-list-item"
+                    data-active={thread.id === activeThreadId}
+                    onClick={() => {
+                      onSelectThread(thread.id);
+                      onClose();
                     }}
                   >
-                    {thread.title}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {thread.title}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
       </aside>
     </div>
   );

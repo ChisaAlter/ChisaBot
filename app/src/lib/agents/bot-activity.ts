@@ -67,6 +67,7 @@ export type IslandSummaryKind =
 
 export type IslandAttentionSummary = {
   kind: "request" | "confirm" | "question";
+  handOff?: boolean;
   categoryLabel?: string | null;
   originTaskTitle?: string | null;
   question?: string | null;
@@ -812,10 +813,16 @@ export function resolveIslandSummary(
       }
       if (topAttention?.kind === "request") {
         const origin = topAttention.originTaskTitle?.trim();
+        const detail = topAttention.target?.trim();
+        if (topAttention.handOff) {
+          return {
+            compactLine: origin ? `请亲自完成「${clipText(origin, 7)}」` : "需要你亲自完成",
+            expandedLine: detail ? `请亲自完成：${clipText(detail, 28)}` : "完成后请标记，也可以拒绝这项操作。",
+          };
+        }
         const compactLine = origin
           ? `等你审批「${clipText(origin, 7)}」`
           : "等你审批关键操作";
-        const detail = topAttention.target?.trim();
         return {
           compactLine,
           expandedLine: detail

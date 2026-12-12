@@ -31,13 +31,19 @@ import {
   questionForThread,
 } from "./src/approvals";
 import {
+  type Admission,
+  deliver,
+  includeAccepted,
+  prepareSubmission,
+  type Submission,
+} from "./src/delivery";
+import {
   applyStreamEvent,
   type ChatAttachment,
   type ChatMessage,
   canRetryStoppedNotice,
   historyNewestFirst,
   mergeOlderHistory,
-  messageInputShape,
   retryPromptForStoppedNotice,
   STOPPED_EMPTY_REPLY_TEXT,
   uuid,
@@ -79,7 +85,7 @@ type RosterRow =
 type RunPhase = "idle" | "sending" | "running" | "stopping";
 type StreamContext =
   | { source: "run" }
-  | { source: "connect"; startedDuringRun: boolean; startedRunGen: number };
+  | { source: "connect"; startedRunGen: number };
 
 type RestoredChat = {
   agentId?: unknown;
@@ -540,6 +546,12 @@ function ChatPage(props: {
 }) {
   const messages = signal<ChatMessage[]>([]);
   const draft = signal("");
+  let draftRevision = 0;
+  let composer: { setSelection(start: number, end: number): void; insertText(text: string): void } | undefined;
+  const unresolved = signal<{
+    submission: Submission;
+    status: "unknown" | "notFound";
+  } | null>(null);
   const channelId = signal(props.channelId ?? "");
   const threadId = signal(props.threadId ?? "");
   const olderCursor = signal("");
@@ -560,7 +572,8 @@ function ChatPage(props: {
   let stopFallbackTimer: number | undefined;
   let stopRequested = false;
   let runGeneration = 0;
-  let pendingUserMessage: ChatMessage | null = null;
+  let admittedUser: Submission["user"] | null = null;
+  let loadingInbox = false;
   let activeRunId = "";
   let initialHistoryRequested = false;
 
@@ -633,20 +646,28 @@ function ChatPage(props: {
   };
 
   const loadInbox = async () => {
-    if (disposed) return;
+    if (disposed || loadingInbox) return;
+    loadingInbox = true;
     try {
-      const body = await apiJson("/api/approvals");
-      if (disposed) return;
-      inbox.set({
-        requests: Array.isArray(body.requests)
-          ? (body.requests as ApprovalInbox["requests"])
-          : [],
-        questions: Array.isArray(body.questions)
-          ? (body.questions as ApprovalInbox["questions"])
-          : [],
-      });
+      const requests = new Map<string, ApprovalInbox["requests"][number]>();
+      let questions: ApprovalInbox["questions"] = [];
+      let cursor = "";
+      do {
+        const body = await apiJson(`/api/approvals?view=pending&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        if (disposed) return;
+        if (!cursor && Array.isArray(body.questions)) questions = body.questions as ApprovalInbox["questions"];
+        if (Array.isArray(body.requests)) {
+          for (const item of body.requests as ApprovalInbox["requests"]) {
+            if (item.status === "pending") requests.set(item.id, item);
+          }
+        }
+        cursor = typeof body.nextCursor === "string" ? body.nextCursor : "";
+      } while (cursor);
+      inbox.set({ requests: [...requests.values()], questions });
     } catch {
       // Approval state is supplemental to the transcript; the next poll retries without replacing the chat with an error.
+    } finally {
+      loadingInbox = false;
     }
   };
 
@@ -654,16 +675,7 @@ function ChatPage(props: {
     if (disposed) return;
     // While a foreground `/commands` run stream owns this turn, ignore duplicate frames or stale
     // snapshots emitted by a concurrent `/connect` sync stream.
-    if (context.source === "connect" && abortRun !== null) {
-      return;
-    }
-    if (
-      context.source === "connect" &&
-      event.type === "MESSAGES_SNAPSHOT" &&
-      (context.startedDuringRun || context.startedRunGen !== runGeneration)
-    ) {
-      return;
-    }
+    if (context.source === "connect" && (abortRun !== null || context.startedRunGen !== runGeneration)) return;
 
     if (
       event.type === "RUN_STARTED" &&
@@ -693,12 +705,8 @@ function ChatPage(props: {
         return current;
       }
       const next = applyStreamEvent(current, event);
-      if (
-        event.type === "MESSAGES_SNAPSHOT" &&
-        pendingUserMessage &&
-        !next.some((item) => item.id === pendingUserMessage?.id)
-      ) {
-        return [pendingUserMessage, ...next];
+      if (event.type === "MESSAGES_SNAPSHOT" && admittedUser) {
+        return includeAccepted(next, admittedUser);
       }
       return next;
     });
@@ -706,7 +714,7 @@ function ChatPage(props: {
       clearStopFallbackTimer();
       const wasStopping = stopRequested || phase() === "stopping";
       stopRequested = false;
-      phase.set("idle");
+      if (context.source === "connect") phase.set("idle");
       if (
         channelId() &&
         shouldPollInbox({
@@ -740,6 +748,7 @@ function ChatPage(props: {
     let terminal = false;
     const events = (list: readonly SseEvent[]) => {
       for (const event of list) {
+        if (abort.signal.aborted || terminal) return;
         if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
           terminal = true;
         }
@@ -770,7 +779,6 @@ function ChatPage(props: {
     abortConnect = abort;
     const context: StreamContext = {
       source: "connect",
-      startedDuringRun: abortRun !== null,
       startedRunGen: runGeneration,
     };
     try {
@@ -817,47 +825,7 @@ function ChatPage(props: {
     channelId.set(channel.id);
     threadId.set(channel.threadId);
     void markChannelRead(channel.id);
-    void connectLive();
     return channel.threadId;
-  };
-
-  type Admission = { commandId: string; runId: string };
-
-  const deliveryUnknown = () =>
-    new Error(
-      "发送状态未知：服务器可能已经接纳这条消息。不要立即重发，等待会话同步恢复。",
-    );
-
-  const admissionFromReceipt = (
-    value: unknown,
-    expectedCommandId: string,
-  ): Admission | null => {
-    if (!value || typeof value !== "object") return null;
-    const receipt = value as Record<string, unknown>;
-    const commandId =
-      typeof receipt.commandId === "string" ? receipt.commandId : "";
-    const runId = typeof receipt.runId === "string" ? receipt.runId : "";
-    return commandId === expectedCommandId && runId
-      ? { commandId, runId }
-      : null;
-  };
-
-  const lookupAdmission = async (
-    tid: string,
-    commandId: string,
-  ): Promise<Admission | null> => {
-    let response: Response;
-    try {
-      response = await apiFetch(
-        `/api/conversations/${encodeURIComponent(tid)}/commands/${encodeURIComponent(commandId)}`,
-      );
-    } catch {
-      throw deliveryUnknown();
-    }
-    if (response.status === 404) return null;
-    if (!response.ok) throw deliveryUnknown();
-    const body = await response.json().catch(() => ({}));
-    return admissionFromReceipt(body, commandId);
   };
 
   const subscribeCommandEvents = async (
@@ -900,135 +868,87 @@ function ChatPage(props: {
         lastError = cause;
       }
     }
-    if (!disposed && !abort.signal.aborted) {
-      void connectLive();
-    }
     throw new Error(
       `连接中断，正在从会话快照恢复；这条消息已被服务器接纳，不要重发。${lastError instanceof Error ? ` ${lastError.message}` : ""}`,
     );
   };
 
-  const send = async (overrideText?: string) => {
-    if (disposed) return;
-    const fromDraft = overrideText === undefined;
-    const text = (fromDraft ? draft() : overrideText).trim();
-    if (!text || phase() !== "idle") return;
+  const send = async (
+    overrideText?: string,
+    mode: "send" | "check" | "retry" = "send",
+  ) => {
+    if (disposed || loading() || phase() !== "idle") return;
+    const pending = unresolved();
+    if (mode === "send" ? pending !== null : !pending) return;
+    const text = (overrideText ?? draft()).trim();
+    if (mode === "send" && !text) return;
+    const revision = overrideText === undefined ? draftRevision : null;
     clearStopFallbackTimer();
     stopRequested = false;
+    activeRunId = "";
     runGeneration += 1;
     phase.set("sending");
     error.set("");
     notice.set("");
-    const user: ChatMessage = {
-      kind: "user",
-      id: uuid(),
-      role: "user",
-      text,
-      mine: true,
-      createdAt: new Date().toISOString(),
-    };
-    pendingUserMessage = user;
-    messages.update((current) => [user, ...current]);
-    if (fromDraft) draft.set("");
-    const inputMessages = [...messages()]
-      .reverse()
-      .map(messageInputShape)
-      .filter((message) => message !== null);
+    abortConnect?.abort();
+    abortConnect = null;
     const abort = new AbortController();
     abortRun = abort;
     try {
       const tid = await ensureChannel(abort.signal);
       if (disposed || abort.signal.aborted) return;
-      const body = {
-        agentId: props.agentId,
-        input: {
-          threadId: tid,
-          runId: uuid(),
-          messages: inputMessages,
-          tools: [],
-          context: [],
-        },
-      };
-      let response: Response | undefined;
-      try {
-        response = await apiFetch(
-          `/api/conversations/${encodeURIComponent(tid)}/commands`,
-          {
-            method: "POST",
-            signal: abort.signal,
-            headers: {
-              "content-type": "application/json",
-              accept: "text/event-stream, application/json",
-            },
-            body: JSON.stringify(body),
-          },
-        );
-      } catch (cause) {
-        if (abort.signal.aborted) throw cause;
+      const submission = pending?.submission ??
+        prepareSubmission(props.agentId, tid, messages(), text, revision);
+      const result = await deliver(submission, mode, apiFetch, abort.signal);
+      if (disposed || abort.signal.aborted || abortRun !== abort) return;
+      if (result.kind === "rejected") {
+        unresolved.set(null);
+        error.set(result.message);
+        return;
       }
-
-      if (!response) {
-        const admission = await lookupAdmission(tid, user.id);
-        if (!admission) throw deliveryUnknown();
-        await recoverAdmittedRun(tid, admission, abort);
+      if (result.kind !== "accepted") {
+        unresolved.set({ submission, status: result.kind });
         return;
       }
 
-      if (!response.ok) {
-        if (response.status >= 500) {
-          const admission = await lookupAdmission(tid, user.id);
-          if (admission) {
-            await recoverAdmittedRun(tid, admission, abort);
-            return;
-          }
-          throw deliveryUnknown();
-        }
-        const failure = await response.json().catch(() => ({}));
-        throw new Error(
-          typeof failure.error === "string"
-            ? failure.error
-            : response.status === 401
-              ? "登录已过期，请重新登录。"
-              : `HTTP ${response.status}`,
-        );
+      // Only the matching receipt promotes this message to history. Never clear
+      // edits made while opening a channel, sending or checking a lost receipt.
+      unresolved.set(null);
+      admittedUser = submission.user;
+      activeRunId = result.admission.runId;
+      messages.update((current) => includeAccepted(current, submission.user));
+      if (submission.draftRevision === draftRevision) {
+        // A composing IME defers controlled value changes. Clear the accepted
+        // selection as a native edit too, so the next word starts a new message.
+        composer?.setSelection(0, draft().length);
+        composer?.insertText("");
+        draft.set("");
       }
-
-      if (phase() !== "stopping") phase.set("running");
-      const contentType = response.headers.get("content-type") ?? "";
-      if (contentType.includes("text/event-stream")) {
-        const headerCommandId = response.headers.get("x-chisabot-command-id");
-        const headerRunId = response.headers.get("x-chisabot-run-id");
-        const admission =
-          headerCommandId === user.id && headerRunId
-            ? { commandId: headerCommandId, runId: headerRunId }
-            : null;
-        if (admission) activeRunId = admission.runId;
+      phase.set("running");
+      if (result.stream) {
         try {
-          await consumeSse(response, abort, { source: "run" });
+          await consumeSse(result.stream, abort, { source: "run" });
+          return;
         } catch (cause) {
           if (abort.signal.aborted) throw cause;
-          const recovered = admission ?? (await lookupAdmission(tid, user.id));
-          if (!recovered) throw deliveryUnknown();
-          await recoverAdmittedRun(tid, recovered, abort);
         }
-      } else {
-        const receiptBody = await response.json().catch(() => ({}));
-        const admission =
-          admissionFromReceipt(receiptBody, user.id) ??
-          (await lookupAdmission(tid, user.id));
-        if (!admission) throw deliveryUnknown();
-        await recoverAdmittedRun(tid, admission, abort);
       }
+      await recoverAdmittedRun(tid, result.admission, abort);
     } catch (cause) {
       if (!disposed && !abort.signal.aborted) {
         error.set(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
-      clearStopFallbackTimer();
-      stopRequested = false;
-      pendingUserMessage = null;
-      if (!disposed) phase.set("idle");
-      if (abortRun === abort) abortRun = null;
+      if (abortRun === abort) {
+        clearStopFallbackTimer();
+        stopRequested = false;
+        admittedUser = null;
+        abortRun = null;
+        if (!disposed) {
+          phase.set("idle");
+          void connectLive();
+        }
+      }
     }
   };
 
@@ -1041,7 +961,7 @@ function ChatPage(props: {
     try {
       await apiJson(
         `/api/conversations/agent/${encodeURIComponent(props.agentId)}/stop/${encodeURIComponent(threadId())}`,
-        { method: "POST", body: { runId: activeRunId } },
+        { method: "POST", body: admittedUser ? { commandId: admittedUser.id } : { runId: activeRunId } },
       );
       // CB-150: keep the SSE stream open so the server can flush `stopped-empty-reply:<runId>`
       // and the terminal event; only arm a safety timeout to release a wedged stream.
@@ -1101,7 +1021,7 @@ function ChatPage(props: {
   };
 
   const retryStoppedNotice = (noticeId: string) => {
-    if (disposed || phase() !== "idle") return;
+    if (disposed || phase() !== "idle" || unresolved()) return;
     const prompt = retryPromptForStoppedNotice(messages(), noticeId);
     if (!prompt) return;
     void send(prompt);
@@ -1215,7 +1135,8 @@ function ChatPage(props: {
   const composerLabel = () => {
     if (phase() === "stopping") return "停止中…";
     if (phase() === "running") return "停止";
-    if (phase() === "sending") return "发送中…";
+    if (phase() === "sending") return unresolved() ? "核对中…" : "发送中…";
+    if (unresolved()) return "核对状态";
     return "发送";
   };
 
@@ -1244,8 +1165,10 @@ function ChatPage(props: {
           </View>
         ) : (
           <List
-            each={messages()}
-            inverted
+            each={[...messages()].reverse()}
+            alignment="bottom"
+            initialScrollAtEnd
+            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 72 }}
             estimatedItemSize={88}
             keyExtractor={(message) => message.id}
             style={{ flex: 1 }}
@@ -1255,8 +1178,8 @@ function ChatPage(props: {
               rowGap: 10,
             }}
             keyboardDismissMode="interactive"
-            onLoadMore={() => void loadOlder()}
-            loadMoreThreshold={0.5}
+            onLoadMoreAtStart={() => void loadOlder()}
+            loadMoreAtStartThreshold={0.5}
             empty={
               <View class="items-center justify-center p-8">
                 <Text class="text-center text-base text-muted-foreground">
@@ -1301,7 +1224,7 @@ function ChatPage(props: {
                   </If>
                   <If when={message().kind === "tool"}>
                     <If
-                      when={pendingApprovalFor(inbox().requests, tool().callId)}
+                      when={pendingApprovalFor(inbox().requests, tool().callId, threadId())}
                       else={
                         <View class="w-full flex-row justify-center">
                           <View class="max-w-[92%] rounded-full border border-border bg-muted px-3 py-1.5">
@@ -1319,6 +1242,11 @@ function ChatPage(props: {
                             <Text class="text-sm font-semibold text-foreground">
                               {approvalTitle(request())}
                             </Text>
+                            <If when={preview(request().action.target)}>
+                              <Text class="pt-1 text-sm text-foreground">
+                                {preview(request().action.target)}
+                              </Text>
+                            </If>
                             <If when={request().action.scope}>
                               <Text class="pt-1 text-sm text-muted-foreground">
                                 {request().action.scope}
@@ -1378,7 +1306,7 @@ function ChatPage(props: {
                                 <Text class="text-xs font-semibold text-primary-foreground">
                                   {approvalIsHandOff(request())
                                     ? "我已自己完成"
-                                    : "确认"}
+                                    : "允许一次"}
                                 </Text>
                               </Button>
                             </View>
@@ -1457,7 +1385,7 @@ function ChatPage(props: {
                             >
                               <Button
                                 testID={`retry:${assistant().id}`}
-                                disabled={phase() !== "idle"}
+                                disabled={phase() !== "idle" || Boolean(unresolved())}
                                 onPress={() =>
                                   retryStoppedNotice(assistant().id)
                                 }
@@ -1551,6 +1479,30 @@ function ChatPage(props: {
           )}
         </If>
         <View class="border-t border-border bg-background px-3 pb-[env(safe-area-inset-bottom)] pt-2">
+          <If when={unresolved()}>
+            {(pending) => (
+              <View class="pb-2 px-2 gap-1">
+                <Text class="text-sm text-foreground">
+                  {pending().status === "notFound"
+                    ? "服务器暂未查到这条消息。重试只会发送原文，保留新编辑。"
+                    : "尚未确认送达。核对状态不会再次发送。"}
+                </Text>
+                <Text class="text-xs text-muted-foreground">
+                  {preview(pending().submission.user.text, 80)}
+                </Text>
+                <If when={pending().status === "notFound"}>
+                  <Button
+                    testID="retry-original"
+                    disabled={phase() !== "idle"}
+                    onPress={() => void send(undefined, "retry")}
+                    class="self-start min-h-11 items-center justify-center px-2 disabled:opacity-35"
+                  >
+                    <Text class="text-sm font-semibold text-primary">重试原文</Text>
+                  </Button>
+                </If>
+              </View>
+            )}
+          </If>
           <View class="flex-row items-end gap-2 rounded-3xl border border-border bg-card px-2 py-1.5">
             <Button
               testID="open-webchat"
@@ -1561,9 +1513,13 @@ function ChatPage(props: {
             </Button>
             <Input
               testID="composer-input"
+              ref={(input) => { composer = input; }}
               value={draft()}
-              onChange={({ value }) => draft.set(value)}
-              onSubmit={() => void send()}
+              onChange={({ value }) => {
+                draftRevision += 1;
+                draft.set(value);
+              }}
+              onSubmit={() => void send(undefined, unresolved() ? "check" : "send")}
               multiline
               submitBehavior="submit"
               returnKeyType="send"
@@ -1579,12 +1535,13 @@ function ChatPage(props: {
             <Button
               testID="composer-action"
               disabled={
-                (phase() === "idle" && !draft().trim()) ||
+                loading() ||
+                (phase() === "idle" && !unresolved() && !draft().trim()) ||
                 phase() === "sending" ||
                 phase() === "stopping"
               }
               onPress={() =>
-                phase() === "running" ? void stop() : void send()
+                phase() === "running" ? void stop() : void send(undefined, unresolved() ? "check" : "send")
               }
               class="h-10 min-w-14 items-center justify-center rounded-full bg-primary px-3 disabled:opacity-35"
             >

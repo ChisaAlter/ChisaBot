@@ -39,6 +39,7 @@ import {
 } from "../conversations/continuation-work";
 import { createDshRunJournal } from "../conversations/run-journal";
 import type { Database } from "../db/client";
+import { ensureConfirmationTables } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceConfirmLink } from "../devices/hub";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
@@ -431,59 +432,7 @@ export function createConfirmations(
     } catch {}
   }
 
-  async function ensure() {
-    await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_confirm_prefs (
-      owner_user_id text NOT NULL, category text NOT NULL, mode text NOT NULL,
-      note text, updated_at timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY (owner_user_id, category)
-    )`);
-    await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_confirm_rules (
-      id text PRIMARY KEY, owner_user_id text NOT NULL, text text NOT NULL, category text NOT NULL,
-      mode text NOT NULL, keywords jsonb NOT NULL DEFAULT '[]'::jsonb, source text NOT NULL DEFAULT 'user',
-      agent_id text, created_at timestamptz NOT NULL DEFAULT now()
-    )`);
-    await sql.unsafe(
-      "CREATE INDEX IF NOT EXISTS chisabot_confirm_rules_owner ON chisabot_confirm_rules(owner_user_id, created_at)",
-    );
-    await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_confirm_requests (
-      id text PRIMARY KEY, owner_user_id text NOT NULL, agent_id text NOT NULL,
-      thread_id text, tool_call_id text, category text NOT NULL, tool text NOT NULL,
-      title text NOT NULL, target text, details jsonb NOT NULL DEFAULT '[]'::jsonb, digest text NOT NULL DEFAULT '',
-      status text NOT NULL DEFAULT 'pending', decided_via text, external text, consumed_at timestamptz,
-      created_at timestamptz NOT NULL DEFAULT clock_timestamp(), decided_at timestamptz,
-      expires_at timestamptz NOT NULL
-    )`);
-    await sql.unsafe(
-      "CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_thread ON chisabot_confirm_requests(owner_user_id, thread_id, created_at)",
-    );
-    await sql.unsafe(
-      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS continuation jsonb",
-    );
-    await sql.unsafe(
-      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS origin_task_id text",
-    );
-    await sql.unsafe(
-      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS origin_task_title text",
-    );
-    await sql.unsafe(
-      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS reply_to_message_id text",
-    );
-    await sql.unsafe(
-      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS reply_to_excerpt text",
-    );
-    await sql.unsafe(
-      "CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_owner ON chisabot_confirm_requests(owner_user_id, created_at)",
-    );
-    await sql.unsafe(
-      "CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_external ON chisabot_confirm_requests(external) WHERE external IS NOT NULL",
-    );
-    // 机器人权限（§97）：每人每个机器人一行，只加表，回滚安全（旧镜像不读它 = 回到审批偏好）。
-    await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_bot_permissions (
-      owner_user_id text NOT NULL, agent_id text NOT NULL, mode text NOT NULL,
-      updated_at timestamptz NOT NULL DEFAULT now(), updated_by text,
-      PRIMARY KEY (owner_user_id, agent_id)
-    )`);
-  }
+  const ensure = () => ensureConfirmationTables(sql);
 
   // ── 机器人权限（请求批准 / 完全访问）─────────────────────────────
   async function storedBotMode(

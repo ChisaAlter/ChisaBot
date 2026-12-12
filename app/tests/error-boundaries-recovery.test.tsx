@@ -473,7 +473,7 @@ describe("Scoped shell error boundaries & unified recovery kit", () => {
     expect(await findByTestId("upstream-approval-card")).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(getByRole("button", { name: "确认" }));
+      fireEvent.click(getByRole("button", { name: "允许一次" }));
     });
 
     expect(await findByText("审批提交失败，已恢复待处理状态")).toBeTruthy();

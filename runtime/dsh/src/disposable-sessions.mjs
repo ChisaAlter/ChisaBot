@@ -82,34 +82,36 @@ export async function verifySafeSessionDir(candidatePath, sessionsRootPath) {
 export function createDisposableSessionRegistry(ctx, config) {
   const registryFile = join(config.home, "disposable-sessions.json");
   const registry = new Map();
-  let loaded = false;
+  let loading;
   let persistQueue = Promise.resolve();
 
-  const ensureLoaded = async () => {
-    if (loaded) return;
-    loaded = true;
+  const load = async () => {
     try {
       const raw = JSON.parse(await readFile(registryFile, "utf8"));
-      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-        for (const [sid, entry] of Object.entries(raw)) {
-          if (
-            entry &&
-            typeof entry === "object" &&
-            entry.purpose === "disposable" &&
-            typeof entry.runId === "string" &&
-            typeof entry.ownerUserId === "string"
-          ) {
-            registry.set(sid, entry);
-          }
+      if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        throw new Error("Invalid disposable session registry.");
+      for (const entry of Object.values(raw)) {
+        if (
+          entry?.purpose !== "disposable" ||
+          typeof entry.runId !== "string" ||
+          typeof entry.ownerUserId !== "string"
+        ) {
+          throw new Error("Invalid disposable session binding.");
         }
       }
+      for (const [sid, entry] of Object.entries(raw)) registry.set(sid, entry);
     } catch (error) {
-      if (error?.code !== "ENOENT") {
-        // 损坏或无法读取时重置加载标志，避免静默忽略 I/O 错误
-        loaded = false;
-        throw error;
-      }
+      if (error?.code !== "ENOENT") throw error;
     }
+  };
+
+  // The first read is a barrier shared by all session IDs, not an optimistic ready flag.
+  const ensureLoaded = () => {
+    loading ??= load().catch((error) => {
+      loading = undefined;
+      throw error;
+    });
+    return loading;
   };
 
   const persist = () => {
@@ -118,11 +120,15 @@ export function createDisposableSessionRegistry(ctx, config) {
       .then(async () => {
         const snapshot = Object.fromEntries(registry.entries());
         const tmpFile = `${registryFile}.${process.pid}.${randomUUID()}.tmp`;
-        await writeFile(tmpFile, JSON.stringify(snapshot, null, 2), {
-          encoding: "utf8",
-          mode: 0o600,
-        });
-        await rename(tmpFile, registryFile);
+        try {
+          await writeFile(tmpFile, JSON.stringify(snapshot, null, 2), {
+            encoding: "utf8",
+            mode: 0o600,
+          });
+          await rename(tmpFile, registryFile);
+        } finally {
+          await rm(tmpFile, { force: true });
+        }
       });
     persistQueue = run;
     return run;
@@ -357,7 +363,12 @@ export function createDisposableSessionRegistry(ctx, config) {
 
     if (regEntry) {
       registry.delete(sessionId);
-      await persist();
+      try {
+        await persist();
+      } catch (error) {
+        if (!registry.has(sessionId)) registry.set(sessionId, regEntry);
+        throw error;
+      }
     }
     return { disposed: true, released: true, removedDisk };
   };

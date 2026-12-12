@@ -1,8 +1,8 @@
 (() => {
-  // The app marks that it draws its own account control, so the gateway does not float a second
-  // sign-out button over the app.
+  // Cached clients and older gateways still use the pre-rename marker and 401 flag.
   const appDrawsAccountControl = () =>
-    !!document.getElementById("chisabot-account-control");
+    document.getElementById("chisabot-account-control") ||
+    document.getElementById("openbot-account-control");
   if (
     window.location.pathname === "/login" ||
     window.location.pathname.startsWith("/auth/") ||
@@ -61,7 +61,11 @@
         .clone()
         .json()
         .catch(() => null);
-      if (data?.chisabotAuthRequired === true) goToLogin();
+      if (
+        data?.chisabotAuthRequired === true ||
+        data?.openbotAuthRequired === true
+      )
+        goToLogin();
     }
     return response;
   };

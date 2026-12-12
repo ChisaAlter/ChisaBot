@@ -235,12 +235,23 @@ export type ApprovalPermit = {
 export type ApprovalGate = (
   candidate: ApprovalCandidate,
 ) => Promise<ApprovalPermit | undefined>;
+export type ApprovalPage = {
+  view: "pending" | "history";
+  limit: number;
+  cursor?: string;
+};
+
 export type ApprovalStore = {
   enabled(ownerUserId: string): Promise<boolean>;
   setEnabled(ownerUserId: string, enabled: boolean): Promise<void>;
   open(action: ApprovalAction): Promise<ApprovalRecord>;
   get(ownerUserId: string, id: string): Promise<ApprovalRecord>;
   list(ownerUserId: string): Promise<ApprovalRecord[]>;
+  listPage(ownerUserId: string, page: ApprovalPage): Promise<{
+    requests: ApprovalRecord[];
+    total: number;
+    nextCursor: string | null;
+  }>;
   decide(
     ownerUserId: string,
     id: string,

@@ -83,8 +83,8 @@ import { friendlyError } from "@/lib/chat/friendly-error";
 import type { TranscriptDataLayer } from "@/lib/chat/transcript-data-layer";
 import {
   markDraftSent,
+  rememberedDraft,
   setThreadUi,
-  threadUi,
   wasJustSent,
 } from "@/lib/chat/ui-memory";
 import { useKeptVisible } from "@/lib/kept-visible";
@@ -345,7 +345,7 @@ function createGroupMarkdownComponents(
 }
 
 function readSavedGroupDraft(channelId: string): string {
-  const saved = threadUi(channelId)?.draft;
+  const saved = rememberedDraft(channelId, (s): s is string => typeof s === "string");
   if (
     !Array.isArray(saved) ||
     saved.length !== 1 ||
@@ -702,7 +702,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const composerWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const pendingMessageIdRef = useRef<string | null>(null);
+  const pendingMessageRef = useRef<{id: string; text: string; goalMode: boolean} | null>(null);
   const isComposingRef = useRef(false);
 
   const [draft, setDraft] = useState(() => readSavedGroupDraft(channel.id));
@@ -715,7 +715,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
       prevChannelIdRef.current = channel.id;
       const restored = readSavedGroupDraft(channel.id);
       lastWrittenDraftRef.current = restored;
-      pendingMessageIdRef.current = null;
+      pendingMessageRef.current = null;
       setDraft(restored);
       setCursorPos(restored.length);
       setDismissedMentionStart(null);
@@ -842,7 +842,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
       setDraft(nextDraft);
       setCursorPos(nextCursor);
       if (!nextDraft.trim()) {
-        pendingMessageIdRef.current = null;
+        pendingMessageRef.current = null;
         setReconcileState(null);
       } else {
         setReconcileState((prev) =>
@@ -907,11 +907,22 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
 
   const submitMessage = () => {
     if (!canSend) return;
-    if (!pendingMessageIdRef.current) {
-      pendingMessageIdRef.current = newId();
+    if (pendingMessageRef.current?.text !== draft || pendingMessageRef.current.goalMode !== goalMode) {
+      pendingMessageRef.current = { id: newId(), text: draft, goalMode };
     }
-    const messageId = pendingMessageIdRef.current;
-    const submittedText = draft;
+    const submission = pendingMessageRef.current;
+    const {id: messageId, text: submittedText} = submission;
+    const stillCurrent = () => prevChannelIdRef.current === channel.id && pendingMessageRef.current === submission;
+    const accept = () => {
+      pendingMessageRef.current = null;
+      if (lastWrittenDraftRef.current !== submittedText) return;
+      markDraftSent(channel.id, submittedText);
+      lastWrittenDraftRef.current = "";
+      setDraft("");
+      setCursorPos(0);
+      setDismissedMentionStart(null);
+      setActiveMentionIndex(0);
+    };
     setReconcileState(null);
 
     sendMutation.mutate(
@@ -923,30 +934,21 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
       },
       {
         onSuccess: () => {
-          pendingMessageIdRef.current = null;
-          markDraftSent(channel.id, submittedText);
-          lastWrittenDraftRef.current = "";
-          setDraft("");
-          setCursorPos(0);
-          setDismissedMentionStart(null);
-          setActiveMentionIndex(0);
+          if (!stillCurrent()) return;
+          accept();
           setReconcileState(null);
         },
         onError: async (error) => {
+          if (prevChannelIdRef.current !== channel.id) return;
           setIsReconciling(true);
           try {
             const refetched = await groupQuery.refetch();
+            if (!stillCurrent()) return;
             const landed =
               refetched.data?.messages.some((msg) => msg.id === messageId) ??
               false;
             if (landed) {
-              pendingMessageIdRef.current = null;
-              markDraftSent(channel.id, submittedText);
-              lastWrittenDraftRef.current = "";
-              setDraft("");
-              setCursorPos(0);
-              setDismissedMentionStart(null);
-              setActiveMentionIndex(0);
+              accept();
               sendMutation.reset();
               setReconcileState({ kind: "reconciled" });
             } else {

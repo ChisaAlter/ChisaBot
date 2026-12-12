@@ -211,7 +211,7 @@ button:focus-visible, a:focus-visible {
  * ChisaBot 登录页（login.html 的 <body class="chisabot">）：DESIGN.md 的蓝天 + 磨砂玻璃，亮色 / 暗色。
  * 只作用于 body.chisabot，Magpie 登录页（magpie-login.html，同一个样式表）保持原样；结构和 login.js 不变。
  * =================================================================== */
-html.chisabot-login { background: #e4ecf3; }
+html.chisabot-login { background: #e4ecf3; scroll-padding-block: 16px; }
 body.chisabot {
   --ink-1: #16181d; --ink-2: #3b3f48; --ink-3: #5f6673; --ink-4: #9aa1ad;
   --glass-1: rgba(255, 255, 255, .5); --glass-2: rgba(255, 255, 255, .62); --glass-3: rgba(255, 255, 255, .82);
@@ -237,7 +237,7 @@ body.chisabot {
     --glow: radial-gradient(560px 480px at 80% 10%, rgba(170, 190, 240, .16), transparent 62%);
   }
 }
-body.chisabot :focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+body.chisabot :focus-visible { outline: 2px solid var(--ink-2); outline-offset: 3px; }
 body.chisabot .login-page { max-width: 1440px; border: 0 !important; }
 
 /* 左：品牌，直接放在天空上 */
@@ -278,7 +278,6 @@ body.chisabot .login-section { padding: 48px 40px 96px; }
 body.chisabot .login-content {
   max-width: 420px; padding: 36px 36px 30px; border-radius: 28px;
   background: var(--glass-1); border: 1px solid var(--stroke); box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .45);
-  -webkit-backdrop-filter: saturate(150%) blur(24px); backdrop-filter: saturate(150%) blur(24px);
   animation: enter .28s ease-out both;
 }
 @media (prefers-color-scheme: dark) { body.chisabot .login-content { box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .06); } }
@@ -292,11 +291,13 @@ body.chisabot .field input {
   transition: border-color .18s ease-out, box-shadow .18s ease-out, background .18s ease-out;
 }
 body.chisabot .field input:hover { border-color: var(--focus-line); }
-body.chisabot .field input:focus { outline: none; border-color: var(--focus-line); box-shadow: none; background: var(--glass-3); }
+body.chisabot .field input:focus { border-color: var(--focus-line); box-shadow: 0 0 0 3px var(--focus); background: var(--glass-3); }
 body.chisabot .field input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
-body.chisabot .password-toggle { top: 5px; height: 36px; border-radius: 999px; color: var(--ink-3); font-size: 13px; transition: background .15s, color .15s; }
+body.chisabot .password-toggle { top: 1px; height: 44px; border-radius: 12px; color: var(--ink-3); font-size: 13px; transition: background .15s, color .15s; }
+body.chisabot .password-toggle:focus-visible { outline-offset: -3px; }
 body.chisabot .password-toggle:hover { background: var(--glass-3); color: var(--ink-1); }
-body.chisabot .remember { color: var(--ink-2); font-size: 14px; }
+body.chisabot .remember { min-height: 44px; color: var(--ink-2); font-size: 14px; }
+body.chisabot .login-options { margin-block: -9px -8px; }
 body.chisabot .remember input { width: 18px; height: 18px; accent-color: var(--accent); }
 body.chisabot .login-error { color: var(--danger); padding: 9px 12px; border-radius: 10px; background: var(--danger-soft); animation: enter .2s ease-out both; }
 body.chisabot .login-submit {
@@ -309,14 +310,38 @@ body.chisabot .submit-spinner { border-color: color-mix(in srgb, var(--on-primar
 body.chisabot .login-note { color: var(--ink-3); }
 body.chisabot .login-footer { color: var(--ink-3); }
 body.chisabot .noscript-message { color: var(--danger); }
+@media (min-width: 681px) and (max-width: 900px) {
+  body.chisabot .login-page { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); }
+  body.chisabot .brand { padding-inline: 28px; }
+  body.chisabot .brand h1 { font-size: 7vw; }
+  body.chisabot .orbit { width: 100%; right: 0; bottom: 10svh; }
+  body.chisabot .login-section { padding-inline: 24px; }
+  body.chisabot .login-content { padding-inline: 28px; }
+}
 @media (max-width: 680px) {
-  body.chisabot .brand { border: 0; padding-bottom: 8px; }
-  body.chisabot .orbit { opacity: .5; }
-  body.chisabot .login-section { padding: 16px 16px 72px; }
+  body.chisabot .brand { max-width: 452px; margin-inline: auto; padding-block: 24px 8px; }
+  body.chisabot .brand-content { margin-top: 20px; }
+  body.chisabot .brand h1 { font-size: 48px; margin-block: 8px; }
+  body.chisabot .orbit { display: none; }
+  body.chisabot .login-section { padding: 16px 16px calc(60px + env(safe-area-inset-bottom)); }
   body.chisabot .login-content { padding: 28px 22px 24px; border-radius: 24px; }
-  body.chisabot .remember { min-height: 44px; font-size: 16px; }
+  body.chisabot .remember { font-size: 16px; }
   body.chisabot .remember input { width: 20px; height: 20px; font-size: 16px; }
   body.chisabot .field input { font-size: 16px; }
+}
+@media (max-width: 680px) and (max-height: 740px) {
+  body.chisabot .brand { padding-block: 20px 4px; }
+  body.chisabot .brand-content { display: none; }
+  body.chisabot .login-content { padding-block: 22px; }
+  body.chisabot .login-description { margin-bottom: 20px; }
+  body.chisabot .login-note { margin-top: 18px; }
+}
+@media (min-width: 681px) and (max-height: 520px) {
+  body.chisabot .login-section { align-items: flex-start; padding-top: 12px; }
+  body.chisabot .login-content { padding-block: 16px; }
+  body.chisabot .section-label { display: none; }
+  body.chisabot .login-content h2 { margin-block: 0 4px; }
+  body.chisabot .login-description { margin-bottom: 12px; }
 }
 
 /* 邀请 / 重置密码表单（CB-040）：hidden 必须真的隐藏（.field 等有自己的 display）。 */

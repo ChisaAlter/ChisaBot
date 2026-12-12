@@ -282,10 +282,11 @@ describe("FallbackModelsCard empty-selector guidance", () => {
   function openFallbackDialog(
     queryClient: QueryClient,
     mainModel = "gpt-4o",
+    catalogReady = true,
   ) {
     const view = render(
       <QueryClientProvider client={queryClient}>
-        <mods.FallbackModelsCard mainModel={mainModel} />
+        <mods.FallbackModelsCard mainModel={mainModel} catalogReady={catalogReady} />
       </QueryClientProvider>,
     );
     const rowButton = view.container.querySelector("button");
@@ -295,6 +296,15 @@ describe("FallbackModelsCard empty-selector guidance", () => {
     fireEvent.click(rowButton);
     return view;
   }
+
+  test("a missing model connection does not query the catalog or offer stale candidates", () => {
+    const queryClient = createClient();
+    queryClient.setQueryData(modelSettingsKeys.fallbacks, {models: []});
+    queryClient.setQueryData(modelSelectionKeys.catalog, {models: [{id: "previous"}]});
+    const { getByTestId } = openFallbackDialog(queryClient, "main", false);
+    expect(getByTestId("fallback-add-hint").textContent).toContain("编辑主模型");
+    expect(queryClient.isFetching({queryKey: modelSelectionKeys.catalog})).toBe(0);
+  });
 
   test("shows loading guidance when catalog is pending", () => {
     globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;

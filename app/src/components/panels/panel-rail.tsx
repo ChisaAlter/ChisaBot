@@ -8,12 +8,12 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  type AnimationEvent as ReactAnimationEvent,
   Component,
   type ErrorInfo,
   memo,
-  type PointerEvent as ReactPointerEvent,
+  type AnimationEvent as ReactAnimationEvent,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useLayoutEffect,
   useRef,
@@ -97,7 +97,7 @@ export type PanelPreset = {
   prompt: string;
 };
 
-/** 右栏面板推荐预设（CB-094，DESIGN.md §114）：空态和栏头「＋」共用，支持按页轮换。 */
+/** 右栏「新建面板」中的推荐预设，支持按页轮换。 */
 export const PANEL_PRESETS: readonly PanelPreset[] = [
   {
     label: "☀️ 今日晨报看板",
@@ -744,28 +744,10 @@ const PanelRailBody = memo(function PanelRailBody({
                   <span aria-hidden className="rail-empty-emblem">
                     <IconLayoutGrid className="size-5" stroke={1.65} />
                   </span>
-                  <div className="rail-empty-title">{"实时工作台空闲中"}</div>
+                  <div className="rail-empty-title">{"还没有面板"}</div>
                   <p className="rail-empty-desc">
-                    {
-                      "在对话里说一句，比如「帮我做一个比特币价格面板」，机器人会做好放在这里并按时刷新。"
-                    }
+                    {"点右上角「＋」选择模板，或在聊天里告诉助手你想持续关注什么。"}
                   </p>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
-                    {panelPresetBatch(0).map((preset) => (
-                      <button
-                        className="rail-empty-preset ch-press"
-                        data-testid={`rail-empty-preset-${preset.label.slice(0, 2)}`}
-                        key={preset.label}
-                        onClick={() => {
-                          dispatchComposerPrefill(preset.prompt);
-                          if (drawer) onCollapse();
-                        }}
-                        type="button"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               ) : null}
             </>
@@ -1034,7 +1016,7 @@ function RailAddPanelMenu({
       </ToggleTip>
       <DropdownMenuContent align="end" className="glass-pop w-[256px] p-1.5">
         <div className="flex items-center justify-between px-2.5 py-1 text-xs text-muted-foreground">
-          <span>{"新建右侧面板（填入输入框）"}</span>
+          <span>{"选择模板，填入聊天框"}</span>
           <button
             aria-label={"换一批预设"}
             className="ch-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground/80 transition-colors duration-100 hover:bg-muted"

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { createAuditStore, recordAuditEvent } from "../audit";
 import type { Database } from "../db/client";
 import {
@@ -77,12 +77,41 @@ export function createApprovalStore(database: Database): ApprovalStore {
     },
     get,
     async list(owner) {
+      // Legacy callers receive every open request plus a separate recent-history window.
+      const ownedBy = eq(approvalRequests.ownerUserId, owner);
+      const history = database
+        .select({ id: approvalRequests.id })
+        .from(approvalRequests)
+        .where(and(ownedBy, ne(approvalRequests.status, "pending")))
+        .orderBy(desc(approvalRequests.createdAt), desc(approvalRequests.id))
+        .limit(100);
       return database
         .select()
         .from(approvalRequests)
-        .where(eq(approvalRequests.ownerUserId, owner))
-        .orderBy(desc(approvalRequests.createdAt))
-        .limit(100);
+        .where(and(ownedBy, or(eq(approvalRequests.status, "pending"), inArray(approvalRequests.id, history))))
+        .orderBy(desc(approvalRequests.createdAt), desc(approvalRequests.id));
+    },
+    async listPage(owner, { view, limit, cursor }) {
+      const filter = and(
+        eq(approvalRequests.ownerUserId, owner),
+        view === "pending" ? eq(approvalRequests.status, "pending") : ne(approvalRequests.status, "pending"),
+      );
+      // Read the cursor's original timestamp in SQL (microseconds). It remains a valid anchor
+      // even if another device has decided the request since the previous page.
+      const after = cursor
+        ? sql`(${approvalRequests.createdAt},${approvalRequests.id}) < (
+            SELECT created_at, id FROM approval_requests WHERE owner_user_id=${owner} AND id=${cursor}
+          )`
+        : undefined;
+      const [rows, [summary]] = await Promise.all([
+        database.select().from(approvalRequests)
+          .where(and(filter, after))
+          .orderBy(desc(approvalRequests.createdAt), desc(approvalRequests.id))
+          .limit(limit + 1),
+        database.select({ total: count() }).from(approvalRequests).where(filter),
+      ]);
+      const requests = rows.slice(0, limit);
+      return { requests, total: summary?.total ?? 0, nextCursor: rows.length > limit ? requests.at(-1)?.id ?? null : null };
     },
     async open(action) {
       return database.transaction(async (tx) => {

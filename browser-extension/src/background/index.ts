@@ -233,8 +233,50 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
   let latestScreenshotTitle: string | null = null;
   let yieldNotice: string | null = null;
   let pendingApprovals: PendingApprovalItem[] = [];
-  let activeChatAbort: AbortController | null = null;
-  let activeThreadId: string | null = null;
+  type ChatStream = {
+    threadId: string;
+    botId: string;
+    streamId: string;
+    runId?: string;
+    controller: AbortController;
+  };
+  // A view selection is local to a side panel. It never rebinds a running stream or the HUD.
+  const chats = new Map<string, ChatStream>();
+  let controllingChat: ChatStream | null = null;
+  function cardOwner() {
+    return controllingChat
+      ? { channelId: controllingChat.threadId, streamId: controllingChat.streamId }
+      : {};
+  }
+
+  function remoteTarget(chat: ChatStream) {
+    return { threadId: chat.threadId,
+      ...(chat.runId ? { runId: chat.runId } : { commandId: chat.streamId }),
+    };
+  }
+  function forgetChats() {
+    for (const chat of chats.values()) chat.controller.abort();
+    chats.clear();
+    controllingChat = null;
+    liveCard = null;
+  }
+  async function activateAccount(next: CompanionAuthRecord) {
+    if (auth && (auth.deviceId !== next.deviceId || auth.serverUrl !== next.serverUrl)) {
+      pendingApprovals = [];
+      pendingQuickActions = [];
+    }
+    forgetChats();
+    auth = next;
+    await storage.saveAuth(next);
+    dispatchSession({
+      type: "attach",
+      deviceId: next.deviceId,
+      allowRemoteDispatch: settings.allowRemoteDispatch,
+    });
+    wsClient.start();
+    pushStateSnapshot();
+    return { ok: true, auth: next };
+  }
   let liveCard: BrowserLiveCardState | null = null;
 
   const panelPorts = new Set<ChromePort>();
@@ -429,6 +471,8 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
   async function detachAllAndClearHud(
     options: { stopRemoteRun?: boolean; event?: BrowserCompanionEvent } = {},
   ) {
+    const target = controllingChat;
+    const owner = auth;
     wakeYieldWaiters(false);
     const controlled = tabGroups.snapshot().controlledTabIds;
     await Promise.all(
@@ -440,13 +484,11 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       options.event ?? { type: "detach", reason: "user_close_hud" },
     );
 
-    if (options.stopRemoteRun && auth) {
-      activeChatAbort?.abort();
-      activeChatAbort = null;
-      await companionApi.stopRun(auth, {
-        ...(activeThreadId ? { threadId: activeThreadId } : {}),
+    if (options.stopRemoteRun && owner) {
+      await companionApi.stopRun(owner, {
+        ...(target ? remoteTarget(target) : {}),
         detach: true,
-      });
+      }).catch(() => {});
     }
   }
 
@@ -486,9 +528,9 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       }
       if (reason === "canceled_by_user" && auth) {
         void companionApi.stopRun(auth, {
-          ...(activeThreadId ? { threadId: activeThreadId } : {}),
+          ...(controllingChat ? remoteTarget(controllingChat) : {}),
           detach: true,
-        });
+        }).catch(() => {});
       }
     },
   });
@@ -575,7 +617,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       latestScreenshotUrl = patch.url ?? latestScreenshotUrl;
       latestScreenshotTitle = patch.title ?? latestScreenshotTitle;
     }
-    broadcastToPanels({ type: "LIVE_CARD_UPDATE", card: liveCard });
+    broadcastToPanels({ type: "LIVE_CARD_UPDATE", ...cardOwner(), card: liveCard });
   }
 
   async function captureSilentPreview(
@@ -1343,6 +1385,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       }
     },
     onRevoked: () => {
+      forgetChats();
       void detachAllAndClearHud({
         stopRemoteRun: false,
         event: { type: "remote_disconnect" },
@@ -1693,6 +1736,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         if (liveCard) {
           port.postMessage({
             type: "LIVE_CARD_UPDATE",
+            ...cardOwner(),
             card: liveCard,
           } satisfies PanelPushMessage);
         }
@@ -1772,16 +1816,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             msg.tabId,
             msg.origin,
           );
-          auth = nextAuth;
-          await storage.saveAuth(nextAuth);
-          dispatchSession({
-            type: "attach",
-            deviceId: nextAuth.deviceId,
-            allowRemoteDispatch: settings.allowRemoteDispatch,
-          });
-          wsClient.start();
-          pushStateSnapshot();
-          return { ok: true, auth: nextAuth };
+          return activateAccount(nextAuth);
         }
         case "PANEL_LOGIN_PASSWORD": {
           const nextAuth = await authService.loginWithPassword({
@@ -1790,32 +1825,14 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             password: msg.password,
             remember: msg.remember,
           });
-          auth = nextAuth;
-          await storage.saveAuth(nextAuth);
-          dispatchSession({
-            type: "attach",
-            deviceId: nextAuth.deviceId,
-            allowRemoteDispatch: settings.allowRemoteDispatch,
-          });
-          wsClient.start();
-          pushStateSnapshot();
-          return { ok: true, auth: nextAuth };
+          return activateAccount(nextAuth);
         }
         case "PANEL_LOGIN_PAIRING": {
           const nextAuth = await authService.loginWithPairingCode({
             serverUrl: msg.serverUrl,
             code: msg.code,
           });
-          auth = nextAuth;
-          await storage.saveAuth(nextAuth);
-          dispatchSession({
-            type: "attach",
-            deviceId: nextAuth.deviceId,
-            allowRemoteDispatch: settings.allowRemoteDispatch,
-          });
-          wsClient.start();
-          pushStateSnapshot();
-          return { ok: true, auth: nextAuth };
+          return activateAccount(nextAuth);
         }
         case "PANEL_LOGOUT": {
           const old = auth;
@@ -1825,9 +1842,9 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           });
           wsClient.stop();
           auth = null;
-          activeThreadId = null;
+          forgetChats();
+          pendingQuickActions = [];
           pendingApprovals = [];
-          liveCard = null;
           await storage.saveAuth(null);
           if (old) {
             await authService.unenroll(old);
@@ -1997,18 +2014,20 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         }
         case "PANEL_OPEN_THREAD": {
           if (!auth) return { ok: false, error: "尚未登录。" };
-          if (msg.fresh === true) {
-            activeThreadId = null;
-            liveCard = null;
-          }
           const thread = await companionApi.openThread(auth, {
             botId: msg.botId,
             ...(msg.channelId && msg.fresh !== true
               ? { threadId: msg.channelId }
               : {}),
             ...(msg.fresh === true ? { fresh: true } : {}),
+            ...(msg.refreshOnly ? { refreshOnly: true } : {}),
           });
-          activeThreadId = thread.threadId || thread.channelId || null;
+          const chat = chats.get(thread.threadId);
+          if (chat && chat.botId === msg.botId && (!thread.runId || chat.runId === thread.runId)) {
+            thread.streamId = chat.streamId;
+            thread.runId = chat.runId;
+            thread.running = true;
+          }
           return { ok: true, thread };
         }
         case "SELECTION_TOOLBAR_ACTION": {
@@ -2051,124 +2070,81 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         }
         case "PANEL_SEND_MESSAGE": {
           if (!auth) return { ok: false, error: "尚未登录。" };
-          activeChatAbort?.abort();
+          const threadId = msg.channelId || msg.botId;
+          if (chats.has(threadId)) return { ok: false, error: "这段对话还在回复，请稍后发送。" };
           const controller = new AbortController();
-          activeChatAbort = controller;
+          const chat: ChatStream = { threadId, botId: msg.botId, streamId: msg.streamId || crypto.randomUUID(), controller };
+          chats.set(threadId, chat);
           const snap = tabGroups.snapshot();
-          const targetThreadId = msg.channelId || activeThreadId || undefined;
-          const channelKey = targetThreadId || msg.botId;
-
-          let accepted: Awaited<
-            ReturnType<typeof companionApi.openMessageStream>
-          >;
+          const attached = snap.attached && session.attached;
+          let accepted: Awaited<ReturnType<typeof companionApi.openMessageStream>>;
           try {
-            accepted = await companionApi.openMessageStream(
-              auth,
-              {
-                botId: msg.botId,
-                threadId: targetThreadId,
-                text: msg.text,
-                attached: snap.attached && session.attached,
-                attachedTab: snap.activeTab,
-                ...(msg.attachments && msg.attachments.length > 0
-                  ? { attachments: msg.attachments }
-                  : {}),
-              },
-              controller.signal,
-            );
+            accepted = await companionApi.openMessageStream(auth, {
+              botId: msg.botId,
+              threadId: msg.channelId,
+              messageId: chat.streamId,
+              text: msg.text,
+              attached,
+              attachedTab: snap.activeTab,
+              ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+            }, controller.signal);
           } catch (error) {
-            if (activeChatAbort === controller) {
-              activeChatAbort = null;
+            if (chats.get(threadId) === chat) chats.delete(threadId);
+            return { ok: false, error: controller.signal.aborted ? "已取消发送。"
+              : error instanceof Error && error.message ? error.message : "发送消息失败。" };
+          }
+          if (chats.get(threadId) !== chat) return { ok: false, error: "会话已切换。" };
+          chat.runId = accepted.runId;
+          if (attached) {
+            controllingChat = chat;
+            currentPhaseBadge = msg.text.slice(0, 14) || (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
+            liveCard = null;
+          }
+          const channelId = accepted.threadId || threadId;
+          let terminal = false;
+          const publish = (event: Record<string, unknown>) => {
+            if (terminal || controller.signal.aborted || chats.get(threadId) !== chat) return;
+            if (event.threadId && event.threadId !== channelId) return;
+            if (event.type === "CUSTOM" && event.name === "chisabot.execution") {
+              const execution = (event.value as { runId?: unknown } | undefined)?.runId;
+              if (typeof execution === "string" && execution) chat.runId = execution;
             }
-            return {
-              ok: false,
-              error: controller.signal.aborted
-                ? "已取消发送。"
-                : error instanceof Error && error.message
-                  ? error.message
-                  : "发送消息失败。",
-            };
-          }
-
-          if (accepted.threadId) {
-            activeThreadId = accepted.threadId;
-          }
-          const resolvedChannelKey = accepted.threadId || channelKey;
-          currentPhaseBadge =
-            msg.text.slice(0, 14) ||
-            (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
-          liveCard = null;
-
-          let sawTerminalEvent = false;
-          void accepted
-            .consume((event) => {
-              if (typeof event.threadId === "string" && event.threadId) {
-                activeThreadId = event.threadId;
-              }
-              const eventType =
-                typeof event.type === "string" ? event.type : "";
-              if (eventType === "RUN_FINISHED" || eventType === "RUN_ERROR") {
-                sawTerminalEvent = true;
-              }
-              broadcastToPanels({
-                type: "CHAT_STREAM_EVENT",
-                channelId: resolvedChannelKey,
-                event,
-              });
-            })
-            .catch((error) => {
-              if (controller.signal.aborted) return;
-              sawTerminalEvent = true;
-              broadcastToPanels({
-                type: "CHAT_STREAM_EVENT",
-                channelId: resolvedChannelKey,
-                event: {
-                  type: "RUN_ERROR",
-                  message:
-                    error instanceof Error && error.message
-                      ? error.message
-                      : "发送消息失败。",
-                },
-              });
-            })
-            .finally(() => {
-              if (!sawTerminalEvent && !controller.signal.aborted) {
-                broadcastToPanels({
-                  type: "CHAT_STREAM_EVENT",
-                  channelId: resolvedChannelKey,
-                  event: {
-                    type: "RUN_ERROR",
-                    message: "响应流意外中断，未收到结束信号，请重试。",
-                  },
-                });
-              }
-              if (activeChatAbort === controller) {
-                activeChatAbort = null;
-              }
-              if (liveCard) {
-                liveCard = { ...liveCard, running: false };
-                broadcastToPanels({ type: "LIVE_CARD_UPDATE", card: liveCard });
-              }
-              if (session.state === "controlling") {
-                dispatchSession({ type: "turn_complete" });
-                void syncHudOnTabs();
-              }
-            });
-
-          return { ok: true };
+            terminal = event.type === "RUN_FINISHED" || event.type === "RUN_ERROR";
+            broadcastToPanels({ type: "CHAT_STREAM_EVENT", channelId, streamId: chat.streamId, runId: chat.runId, event });
+          };
+          void accepted.consume(publish).catch((error) => {
+            publish({ type: "RUN_ERROR", interrupted: true, message: error instanceof Error && error.message ? error.message : "响应流中断。" });
+          }).finally(() => {
+            if (chats.get(threadId) !== chat) return;
+            publish({ type: "RUN_ERROR", interrupted: true, message: "消息已接收，正在同步回复。" });
+            chats.delete(threadId);
+            if (controllingChat !== chat) return;
+            if (liveCard) {
+              liveCard = { ...liveCard, running: false };
+              broadcastToPanels({ type: "LIVE_CARD_UPDATE", ...cardOwner(), card: liveCard });
+            }
+            controllingChat = null;
+            if (session.state === "controlling") {
+              dispatchSession({ type: "turn_complete" });
+              void syncHudOnTabs();
+            }
+          });
+          return { ok: true, streamId: chat.streamId, runId: chat.runId, channelId };
         }
         case "PANEL_STOP_RUN": {
-          activeChatAbort?.abort();
-          activeChatAbort = null;
-          if (auth) {
-            await companionApi.stopRun(auth, {
-              threadId: msg.channelId || activeThreadId || undefined,
-              detach: false,
-            });
-          }
-          if (liveCard) {
-            liveCard = { ...liveCard, running: false };
-            broadcastToPanels({ type: "LIVE_CARD_UPDATE", card: liveCard });
+          if (!auth || !msg.channelId) return { ok: false, error: "没有可停止的回合。" };
+          const chat = chats.get(msg.channelId);
+          if (chat && (chat.botId !== msg.botId || (msg.streamId && msg.streamId !== chat.streamId)
+              || (msg.runId && msg.runId !== chat.runId))) return { ok: true, stopped: false };
+          if (!chat && !msg.runId) return { ok: false, error: "请重新打开这段对话，确认当前回合。" };
+          const outcome = await companionApi.stopRun(auth, {
+            ...(chat ? remoteTarget(chat) : { threadId: msg.channelId, runId: msg.runId }),
+            detach: false,
+          });
+          if (outcome?.stopped === false) return { ok: true, stopped: false };
+          if (chat && chats.get(msg.channelId) === chat) {
+            chat.controller.abort();
+            broadcastToPanels({ type: "CHAT_STREAM_EVENT", channelId: msg.channelId, streamId: chat.streamId, runId: chat.runId, event: { type: "RUN_FINISHED" } });
           }
           return { ok: true };
         }
@@ -2252,7 +2228,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     readyPromise,
     dispose,
     getRuntimeState: buildRuntimeState,
-    getActiveThreadId: () => activeThreadId,
+    getActiveThreadId: () => controllingChat?.threadId ?? null,
     getPendingQuickActions: () => [...pendingQuickActions],
   };
 }

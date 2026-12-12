@@ -93,6 +93,14 @@ const RULES: Array<{
   copyable?: boolean;
 }> = [
   {
+    test: /model credential is not configured|模型密钥尚未配置/i,
+    title: "还没有配置模型密钥",
+    hint: "请在模型设置中添加密钥，或联系管理员配置后再发送。",
+    retryable: false,
+    suggestModelSwitch: false,
+    settingsLink: { to: "/admin/models", label: "配置模型" },
+  },
+  {
     test: /\bprivacy-gate:|cannot be masked locally|本地隐私脱敏/i,
     title: "当前模型网关开启了本地隐私脱敏，不能直接发送图片",
     hint: "本地隐私脱敏仅处理文字，这张图片没有发出去。请点「撤回这条消息」移除图片后再继续对话，或在网关设置（Settings → Privacy）中调整隐私策略。",

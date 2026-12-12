@@ -3,6 +3,8 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type SetStateAction,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -21,6 +23,7 @@ import type {
   ComposerAttachment,
   PendingQuickAction,
   TabContextSummary,
+  ThreadSummary,
 } from "../../types/protocol";
 
 const FILE_INPUT_ACCEPT = [
@@ -33,6 +36,8 @@ const FILE_INPUT_ACCEPT = [
 ].join(",");
 
 interface ChatComposerProps {
+  draftThread?: Pick<ThreadSummary, "id" | "botId">;
+  onListDrafts?: (threads: ThreadSummary[]) => void;
   attached: boolean;
   activeTab: TabContextSummary | null;
   running: boolean;
@@ -154,7 +159,30 @@ async function readFileAsAttachment(
   };
 }
 
+// Each callback closes over the original key. Pending file reads, screenshots and receipts
+// therefore finish in their own editor even if the user has already opened another chat.
+function useDraftField<T>(key: string, initial: T) {
+  const [rows, setRows] = useState(() => new Map<string, T>());
+  const set = useCallback((update: SetStateAction<T>) => {
+    setRows((prev) => {
+      const value = prev.get(key) ?? initial;
+      const next = typeof update === "function" ? (update as (value: T) => T)(value) : update;
+      if (Object.is(value, next)) return prev;
+      const copy = new Map(prev);
+      if (next === initial || (Array.isArray(next) && !next.length)) copy.delete(key);
+      else copy.set(key, next);
+      return copy;
+    });
+  }, [key, initial]);
+  return [rows.get(key) ?? initial, set, rows] as const;
+}
+
+const EMPTY_ATTACHMENTS: ComposerAttachment[] = [];
+const EMPTY_TEXT = { text: "" };
+
 export function ChatComposer({
+  draftThread,
+  onListDrafts,
   attached,
   activeTab,
   running,
@@ -169,14 +197,38 @@ export function ChatComposer({
   onSend,
   onStop,
 }: ChatComposerProps) {
-  const [draft, setDraft] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  // Text entered before bootstrap belongs to the first successfully opened thread only.
+  const selectedKey = draftThread && JSON.stringify(draftThread);
+  const firstKey = useRef<string | undefined>(undefined);
+  if (selectedKey && !firstKey.current) firstKey.current = selectedKey;
+  const draftKey = !firstKey.current || firstKey.current === selectedKey
+    ? "initial"
+    : selectedKey ?? "switching";
+  const [revision, setRevision, texts] = useDraftField(draftKey, EMPTY_TEXT);
+  const draft = revision.text;
+  const [submitting, setSubmitting] = useDraftField(draftKey, false);
+  const [attachments, setAttachments, files] = useDraftField(draftKey, EMPTY_ATTACHMENTS);
+  const [attachmentError, setAttachmentError] = useDraftField<string | null>(draftKey, null);
+  const [reading, setReading, uploads] = useDraftField(draftKey, 0);
   const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
-  const [capturingMode, setCapturingMode] = useState<
+  const [capturingMode, setCapturingMode, captures] = useDraftField<
     "viewport" | "full_page" | null
-  >(null);
+  >(draftKey, null);
+
+  // The server lists only conversations with messages. Expose unsent drafts locally
+  // while the drawer is open, without putting their text or files in remote history.
+  useEffect(() => {
+    if (!onListDrafts) return;
+    const keys = new Set([...texts.keys(), ...files.keys(), ...uploads.keys(), ...captures.keys()]);
+    const drafts: ThreadSummary[] = [];
+    for (const key of keys) {
+      const scope = key === "initial" ? firstKey.current : key;
+      if (!scope || scope === "switching") continue;
+      const title = texts.get(key)?.text.trim() || files.get(key)?.[0]?.name || "正在添加附件";
+      drafts.push({ ...JSON.parse(scope), title: title.slice(0, 70) });
+    }
+    onListDrafts(drafts);
+  }, [onListDrafts, texts, files, uploads, captures]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const captureWrapRef = useRef<HTMLDivElement | null>(null);
@@ -184,7 +236,7 @@ export function ChatComposer({
 
   useEffect(() => {
     if (!clearDraftToken) return;
-    setDraft((prev) => (prev.trim() === clearDraftToken.text ? "" : prev));
+    setRevision((prev) => prev.text.trim() === clearDraftToken.text ? EMPTY_TEXT : prev);
     if (
       clearDraftToken.attachmentIds &&
       clearDraftToken.attachmentIds.length > 0
@@ -192,12 +244,13 @@ export function ChatComposer({
       const clearedIds = new Set(clearDraftToken.attachmentIds);
       setAttachments((prev) => prev.filter((att) => !clearedIds.has(att.id)));
     }
-  }, [clearDraftToken]);
+  }, [clearDraftToken, setRevision, setAttachments]);
 
   useEffect(() => {
     if (!prefillAction) return;
     if (prefillAction.prompt) {
-      setDraft(prefillAction.prompt);
+      const prompt = prefillAction.prompt;
+      setRevision((prev) => ({ text: prev.text ? `${prev.text}\n${prompt}` : prompt }));
     }
     const incomingAttachments = prefillAction.attachments;
     if (incomingAttachments && incomingAttachments.length > 0) {
@@ -215,7 +268,7 @@ export function ChatComposer({
     setAttachmentError(null);
     onPrefillConsumed?.(prefillAction.id);
     textareaRef.current?.focus();
-  }, [prefillAction, onPrefillConsumed]);
+  }, [prefillAction, onPrefillConsumed, setRevision, setAttachments, setAttachmentError]);
 
   useEffect(() => {
     if (!captureMenuOpen) return undefined;
@@ -258,13 +311,20 @@ export function ChatComposer({
       firstError = `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件，已保留前 ${remainingSlots} 个。`;
     }
 
-    for (const file of slice) {
-      const result = await readFileAsAttachment(file);
-      if (result.error) {
-        if (!firstError) firstError = result.error;
-      } else if (result.attachment) {
-        accepted.push(result.attachment);
+    setReading((n) => n + 1);
+    try {
+      for (const file of slice) {
+        const result = await readFileAsAttachment(file);
+        if (result.error) {
+          if (!firstError) firstError = result.error;
+        } else if (result.attachment) {
+          accepted.push(result.attachment);
+        }
       }
+    } catch {
+      firstError = "无法读取文件，请重新选择。";
+    } finally {
+      setReading((n) => n - 1);
     }
 
     if (accepted.length > 0) {
@@ -349,6 +409,7 @@ export function ChatComposer({
       running ||
       !canSend ||
       submitting ||
+      reading ||
       capturingMode
     ) {
       return;
@@ -359,9 +420,9 @@ export function ChatComposer({
     try {
       const ok = await onSend(clean, outgoingAttachments);
       if (ok !== false) {
-        setDraft("");
-        setAttachments([]);
-        setAttachmentError(null);
+        setRevision((current) => current === revision ? EMPTY_TEXT : current);
+        const sent = new Set(outgoingAttachments?.map((file) => file.id));
+        setAttachments((current) => current.filter((file) => !sent.has(file.id)));
       }
     } catch {
       // 发送异常时保留草稿与附件，避免用户输入丢失
@@ -391,6 +452,7 @@ export function ChatComposer({
     canSend &&
     !running &&
     !submitting &&
+    !reading &&
     !capturingMode &&
     (draft.trim().length > 0 || attachments.length > 0);
 
@@ -486,7 +548,7 @@ export function ChatComposer({
               : "输入消息与助手对话…（当前页未附着）"
           }
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => setRevision(e.target.value ? { text: e.target.value } : EMPTY_TEXT)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           rows={2}

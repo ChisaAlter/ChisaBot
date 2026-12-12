@@ -26,6 +26,7 @@ import {
 import type { ReactNode } from "react";
 import { agentKeys } from "@/lib/agents/queries";
 import { approvalInboxOptions } from "@/lib/approvals";
+import { ConversationScopeProvider } from "@/lib/chat/conversation-scope";
 import { confirmationPageQueryOptions } from "@/lib/confirmations";
 import { taskCenterKeys } from "@/lib/task-center-api";
 import type { ConfirmRequestView } from "../../shared/confirmations";
@@ -136,6 +137,48 @@ function makeConfirm(
 }
 
 describe("InlineApproval session allow action", () => {
+  test("bot mutations show the actual pending decision instead of a running-only tool line", async () => {
+    const { BotFactoryTool } = await import("@/lib/conversations/bot-factory-tool");
+    const { ToolRendererProvider, useRenderToolCall } = await import("@/lib/chat/renderers");
+    const client = createClient();
+    const names = ["create_bot", "update_bot", "delete_bot", "disable_bot"];
+    client.setQueryData(approvalInboxOptions().queryKey, {
+      enabled: true,
+      requests: names.map((name) => ({
+        id: `req-${name}`,
+        status: "pending",
+        createdAt: "2026-12-10T03:00:00.000Z",
+        action: {
+          botId: "bot-1", toolCallId: name, threadId: "th-1",
+          toolRef: `bot/${name}`, scope: "小舟", effect: "write", args: {},
+          target: { bot: "小舟", prompt: "只核对日程", model: "部署模型" },
+        },
+      })),
+      questions: [], rules: [], teamRules: [],
+    });
+    function Calls() {
+      const draw = useRenderToolCall();
+      return names.map((name) => draw({
+        toolCall: { type: "function", id: name, function: { name, arguments: "{}" } },
+      }));
+    }
+    const view = await renderInRouter(
+      <ConversationScopeProvider threadId="th-1" agentId="bot-1">
+        <ToolRendererProvider>
+          <BotFactoryTool />
+          <Calls />
+        </ToolRendererProvider>
+      </ConversationScopeProvider>,
+      client,
+    );
+    expect(await view.findAllByTestId("upstream-approval-card")).toHaveLength(4);
+    expect(view.getAllByText("需要你确认 · 管理机器人")).toHaveLength(3);
+    expect(view.getByText("需要你确认 · 删除")).toBeTruthy();
+    expect(view.getAllByText("只核对日程")).toHaveLength(2);
+    expect(view.getByText(/不可撤销；私有对话/)).toBeTruthy();
+    expect(view.queryByTestId("bot-factory-card")).toBeNull();
+  });
+
   test("shows 本次对话允许 for eligible requests and submits allow_session, hides for hand_off", async () => {
     const calls: { url: string; body: unknown }[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -144,7 +187,7 @@ describe("InlineApproval session allow action", () => {
         url,
         body: init?.body ? JSON.parse(String(init.body)) : null,
       });
-      if (url.endsWith("/api/approvals")) {
+      if (new URL(url, "http://localhost").pathname === "/api/approvals") {
         return new Response(
           JSON.stringify({
             enabled: true,
@@ -166,6 +209,21 @@ describe("InlineApproval session allow action", () => {
     client.setQueryData(approvalInboxOptions().queryKey, {
       enabled: true,
       requests: [
+        {
+          id: "other-thread",
+          status: "pending",
+          createdAt: "2026-12-10T04:00:00.000Z",
+          action: {
+            botId: "bot-1",
+            toolRef: "computer_write_file",
+            effect: "write",
+            scope: "/other",
+            threadId: "th-2",
+            toolCallId: "tc-eligible",
+            args: {},
+            target: "不属于本对话的文件",
+          },
+        },
         {
           id: "req-1",
           status: "pending",
@@ -214,11 +272,14 @@ describe("InlineApproval session allow action", () => {
 
     const view = render(
       <QueryClientProvider client={client}>
-        <InlineApproval fallback={null} toolCallId="tc-eligible" />
-        <InlineApproval fallback={null} toolCallId="tc-handoff" />
+        <ConversationScopeProvider threadId="th-1" agentId="bot-1">
+          <InlineApproval fallback={null} toolCallId="tc-eligible" />
+          <InlineApproval fallback={null} toolCallId="tc-handoff" />
+        </ConversationScopeProvider>
       </QueryClientProvider>,
     );
 
+    expect(view.queryByText("不属于本对话的文件")).toBeNull();
     const sessionButtons = view.getAllByTestId("confirm-allow-session");
     expect(sessionButtons.length).toBe(1);
     fireEvent.click(sessionButtons[0]);
@@ -275,7 +336,7 @@ describe("PendingInbox multi-select and bulk action bar", () => {
           { status: 200, headers: { "content-type": "application/json" } },
         );
       }
-      if (url.endsWith("/api/approvals")) {
+      if (new URL(url, "http://localhost").pathname === "/api/approvals") {
         return new Response(
           JSON.stringify({
             enabled: true,
@@ -315,7 +376,16 @@ describe("PendingInbox multi-select and bulk action bar", () => {
           makeConfirm({
             id: "cf-pay",
             category: "purchase",
-            title: "支付订单 ¥199",
+            title: "支付订单",
+            target: "同一商户",
+            details: [{ label: "金额", value: "¥199" }],
+          }),
+          makeConfirm({
+            id: "cf-pay-2",
+            category: "purchase",
+            title: "支付订单",
+            target: "同一商户",
+            details: [{ label: "金额", value: "¥19.90" }],
           }),
         ],
         nextCursor: null,
@@ -380,6 +450,9 @@ describe("PendingInbox multi-select and bulk action bar", () => {
 
     // Locked payment checkbox is disabled and shows lock badge
     const payCheckbox = view.getByTestId("confirm-select-cf-pay");
+    expect(view.getByText("¥199")).toBeTruthy();
+    expect(view.getByText("¥19.90")).toBeTruthy();
+    expect(view.getByTestId("confirm-select-cf-pay-2").hasAttribute("data-disabled")).toBe(true);
     expect(payCheckbox.hasAttribute("data-disabled")).toBe(true);
     expect(view.getByTestId("confirm-locked-badge-cf-pay").textContent).toContain(
       "付款购买一律先问你",

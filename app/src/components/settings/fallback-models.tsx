@@ -56,10 +56,11 @@ export function moveModel(
   return next;
 }
 
-export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
+export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainModel: string; catalogReady?: boolean }) {
   const queryClient = useQueryClient();
   const saved = useQuery(fallbackModelsQueryOptions());
-  const catalog = useQuery(modelCatalogQueryOptions());
+  const catalog = useQuery({ ...modelCatalogQueryOptions(), enabled: catalogReady });
+  const catalogData = catalogReady ? catalog.data : undefined;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [pick, setPick] = useState<string>("");
@@ -67,22 +68,24 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
   const list = draft ?? saved.data?.models ?? [];
   const labels = useMemo(
     () =>
-      new Map((catalog.data?.models ?? []).map((m) => [m.id, m.label || m.id])),
-    [catalog.data],
+      new Map((catalogData?.models ?? []).map((m) => [m.id, m.label || m.id])),
+    [catalogData],
   );
   const available = new Set(
-    (catalog.data?.models ?? [])
+    (catalogData?.models ?? [])
       .filter((m) => m.supportsTools !== false)
       .map((m) => m.id),
   );
-  const checked = Boolean(catalog.data?.models.length && !catalog.data.stale);
-  const eligible = (catalog.data?.models ?? []).filter(
+  const checked = Boolean(catalogData?.models.length && !catalogData.stale);
+  const eligible = (catalogData?.models ?? []).filter(
     (m) => m.supportsTools !== false && m.id !== mainModel,
   );
   const addable = eligible.filter((m) => !list.includes(m.id));
   const emptyAddHint =
     list.length < MAX_FALLBACK_MODELS && addable.length === 0
-      ? catalog.isPending
+      ? !catalogReady
+        ? "请先在「编辑主模型」中配置模型接口，再选择备用模型。"
+        : catalog.isPending
         ? "正在加载可用模型目录…"
         : catalog.isError
           ? "暂时无法加载模型目录，请稍后重试。"

@@ -133,6 +133,32 @@ sudo bash /opt/chisabot-updater/complete-backup.sh
 sudo bash /opt/chisabot-updater/complete-backup.sh --status --require-offsite
 ```
 
+#### 独立 Windows 恢复机拉取
+
+没有服务端 Restic 远端仓库时，可用 [pull-backup.ps1](../scripts/ops/pull-backup.ps1) 在另一台 Windows 电脑拉取。为每台源主机创建单独的本地私有目录，限制 ACL 仅允许运行任务的 Windows 用户访问。放入已验证的 `restic.exe`（0.20.0）与脚本。系统需有 OpenSSH、`tar.exe`，同一 Windows 用户已能通过 SSH 公钥和已核对的主机密钥访问备份主机。源端使用标准的 `/opt/chisabot-backups/full` 和 `/opt/chisabot-updater` 路径。
+
+```powershell
+# 在恢复机私有目录运行，$source 为已配置的 SSH 目标，$vault 是此目录的绝对路径。
+.\pull-backup.ps1 -Source $source -Vault $vault
+.\pull-backup.ps1 -Source $source -Vault $vault -Action Check
+.\pull-backup.ps1 -Source $source -Vault $vault -Action List
+```
+
+脚本只传输最新的完整批次。SSH 将二进制流直接送入 Restic。读回快照、检查 tar 及批次清单后写入源端回执。重复执行不重复上传，保留最近 3 份，空间不足时在拉取前失败。计划任务使用同一用户的交互登录身份，设为登录时运行、每 3 小时重复、错过时补跑、重叠时忽略新实例。电脑关机或该用户注销期间不会复制。服务端本地备份完成和恢复机确认新批次之间，`--require-offsite` 会报告新批次缺少回执。
+
+**恢复依赖**：`repo` 与 `key.dpapi` 一起保留。解密依赖首次初始化时的 Windows 用户 DPAPI 配置，不会把解密材料传到源主机。不要把仅有的副本迁移到另一个 Windows 账户。若要求能够同时丢失源服务器和当前 Windows 配置，需要另行保管独立的恢复密钥及仓库副本。
+
+```powershell
+# 仅在恢复时执行。$newDir 必须为尚不存在的私有路径，输出明文 instance.tar。
+.\pull-backup.ps1 -Source $source -Vault $vault -Action Restore -Snapshot $id -RestoreTo $newDir
+```
+
+#### 断网恢复演练与持续检查
+
+在有完整批次和现有 ChisaBot 镜像的 Docker 宿主机运行 `sudo bash scripts/ops/rehearse-restore.sh "$batch"`。脚本只读挂载该批次，隔离网络，不挂载线上卷。它检查清单、恢复工作区和账号归档的常规文件、流式读取配置归档、检查认证 SQLite 完整性，并向全新 PostgreSQL 16 恢复数据库后检查索引、迁移和消息。归档链接不跟随。容器在退出时删除，不会启动第二套对外服务。异地仓库的 `Check` 与这次数据库恢复是两项不同验证。
+
+私有实例的 [monitor-instance.mjs](../scripts/ops/monitor-instance.mjs) 复用宿主 `host-monitor.sh`，另查维护标记、上次已确认的异地副本和分类错误数。将脚本装到 `/opt/chisabot-ops/`，把同目录 `chisabot-observer.service` 和 `.timer` 装到 `/etc/systemd/system/`。在主机的 `chisabot-observer.service.d/certificate.conf` 中配置 `[Service]` 下的 `Environment=CHISABOT_MONITOR_CERT_FILE=/实际证书路径/fullchain.pem`，核对容器名后启用定时器。每 5 分钟执行，首次最多读取 36 小时，之后按上次结束时间增量读取。`/var/lib/chisabot-observer/health.json` 保留 14 天，不留原始请求或消息。`latestCopied=false` 表示最新批次尚未确认。上个已验证批次超过 30 小时会报告异地故障。回执代表当时验证成功，不替代定期在恢复机上执行 `Check`。容器在两次采样间被删除时，尚未采集的输出可能丢失。
+
 ### 5.2 串行在线发布（[scripts/ops/deploy-serial.sh](../scripts/ops/deploy-serial.sh)）
 
 宿主机在线更新统一经 `chisabot-updater` 队列执行，**禁止绕过队列直接调用 `update.sh`**：
@@ -143,6 +169,12 @@ sudo sh scripts/ops/deploy-serial.sh <commit-prefix> [operator-name]
 ```
 
 流程会获取 `/run/cb-deploy.lock`，等待队列空闲，通过 [deploy/updater/request.sh](../deploy/updater/request.sh) 触发 `check` 与 `update`；升级切换前自动在容器内执行静默排空（`POST /api/internal/quiesce`）与 `.maintenance` 门控，并在切换后执行 [deploy/updater/health.sh](../deploy/updater/health.sh) 与 [deploy/updater/post-deploy-smoke.sh](../deploy/updater/post-deploy-smoke.sh)。
+
+快速更新从目标提交构建网页和浏览器伴侣，并在镜像中整体替换两个 `dist`。若扩展 ZIP 或 `manifest.json` 未生成，构建会在暂停新对话前失败。更新器把 `Dockerfile.update` 计入底座指纹，模板变化后的首次自动更新走完整构建。
+
+更新和队列回滚以 `docker compose up` 为切换边界。准备回滚脚本、获取部署锁、校验配置或写入读取器要求失败时，旧服务继续接单；更新器恢复已暂存的镜像配置，只释放本任务持有的 `.maintenance`。一旦启动切换，只有新版本或回滚版本通过健康检查后才释放维护窗。
+
+可在开发机运行 `bash deploy/updater/tests/update-cutover.sh browser-extension/dist`，使用已构建的扩展做故障注入。省略目录时用合成文件。测试运行实际脚本，在临时目录模拟 Git、容器及主机命令，不访问部署环境。
 
 ### 5.3 紧急回滚
 

@@ -392,6 +392,90 @@ describe("Sidepanel state guards, draft preservation, and recovery banners", () 
     });
   });
 
+  test("an unsent draft outside server history is reachable only in this account and bot", async () => {
+    let session = makeRuntime();
+    let opened = 0;
+    const mock = installChromeMock(async (msg) => {
+      if (msg.type === "PANEL_GET_STATE") return { ok: true, state: session };
+      if (msg.type === "PANEL_BOOTSTRAP") return {
+        ok: true, data: { bots: [BOT_A], defaultBotId: BOT_A.id },
+      };
+      if (msg.type === "PANEL_OPEN_THREAD") {
+        opened++;
+        const id = msg.channelId ?? (msg.fresh ? "new" : "A");
+        return { ok: true, thread: {
+          botId: msg.botId, threadId: id, channelId: id, messages: [], history: [], running: false,
+        } };
+      }
+      return { ok: true };
+    });
+    const view=render(<App />);
+    const open = () => fireEvent.click(view.getByLabelText("切换助手与历史会话"));
+    await waitFor(() => expect(view.getByText("你好，我是 小千")).toBeTruthy());
+    const input = () => view.getByLabelText("输入消息") as HTMLTextAreaElement;
+    fireEvent.change(input(), {target:{value:"还没发过的对话"}});
+    open();
+    fireEvent.click(view.getByRole("button", { name: /开启新对话/ }));
+    await waitFor(() => expect(opened).toBe(2));
+    expect(input().value).toBe("");
+    open();
+    fireEvent.click(view.getByRole("button",{name:"还没发过的对话"}));
+    await waitFor(() => expect(input().value).toBe("还没发过的对话"));
+    session = makeRuntime({auth:{...AUTH_RECORD,deviceId:"another-device"}});
+    await act(async () => mock.pushToPanel({type:"STATE_SNAPSHOT",state:session}));
+    await waitFor(() => expect(opened).toBe(4));
+    expect(input().value).toBe("");
+    open();
+    expect(view.queryByText("还没发过的对话")).toBeNull();
+  });
+
+  test("late receipts and stream events cannot enter a different panel selection", async () => {
+    const ack = Promise.withResolvers<{ ok: boolean; runId: string }>();
+    const mock = installChromeMock(async (msg) => {
+      if (msg.type === "PANEL_GET_STATE") return { ok: true, state: makeRuntime() };
+      if (msg.type === "PANEL_BOOTSTRAP") return {
+        ok: true, data: { user: { id: "u1", name: "Alice" }, bots: [BOT_A, BOT_B], defaultBotId: BOT_A.id },
+      };
+      if (msg.type === "PANEL_OPEN_THREAD") return {
+        ok: true, thread: {
+          botId: msg.botId, threadId: msg.botId, channelId: msg.botId, messages: [], history: [], running: false,
+        },
+      };
+      if (msg.type === "PANEL_SEND_MESSAGE") return ack.promise;
+      return { ok: true };
+    });
+    const view = render(<App />);
+    await waitFor(() => expect(view.getByText("你好，我是 小千")).toBeTruthy());
+    const textarea = view.getByLabelText("输入消息") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "甲的提问" } });
+    fireEvent.click(view.getByRole("button", { name: "发送" }));
+    fireEvent.change(textarea, { target: { value: "甲的新草稿" } });
+    fireEvent.click(view.getByLabelText("切换助手与历史会话"));
+    fireEvent.click(view.getByRole("button", { name: /小爱/ }));
+    await waitFor(() => expect(view.getByText("你好，我是 小爱")).toBeTruthy());
+    expect(textarea.value).toBe("");
+    fireEvent.change(textarea, { target: { value: "乙的草稿" } });
+    await act(async () => {
+      ack.resolve({ ok: true, runId: "old" });
+      for (const channelId of [BOT_A.id, BOT_B.id]) {
+        for (const event of [
+          { type: "TEXT_MESSAGE_CONTENT", messageId: "old", delta: "滞留的回复" },
+          { type: "RUN_ERROR", message: "旧错误" },
+          { type: "RUN_FINISHED" },
+        ]) {
+          mock.pushToPanel({ type: "CHAT_STREAM_EVENT", channelId, streamId: "old-stream", runId: "old", event });
+        }
+      }
+    });
+    expect(textarea.value).toBe("乙的草稿");
+    expect(view.queryByText("甲的提问")).toBeNull();
+    expect(view.queryByText("滞留的回复")).toBeNull();
+    expect(view.queryByText("旧错误")).toBeNull();
+    fireEvent.click(view.getByLabelText("切换助手与历史会话"));
+    fireEvent.click(view.getByRole("button", { name: /小千/ }));
+    await waitFor(() => expect(textarea.value).toBe("甲的新草稿"));
+  });
+
   test("PANEL_SEND_MESSAGE failure preserves draft, resets running to false, avoids unconfirmed user bubble, and Retry recovers", async () => {
     let sendAttempts = 0;
     installChromeMock(async (msg) => {

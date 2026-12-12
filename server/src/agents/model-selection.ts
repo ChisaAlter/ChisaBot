@@ -102,6 +102,7 @@ export function createAgentModelService(options: {
   database: Database;
   profiles: AgentProfileStore;
   resolveDefaultModel: () => Promise<string>;
+  missingCredential?: () => Promise<boolean>;
   catalog: ModelCatalogService;
 }): AgentModelService {
   const { database, profiles } = options;
@@ -123,18 +124,19 @@ export function createAgentModelService(options: {
         .from(agents)
         .where(eq(agents.id, id));
       if (!row) throw new ModelSelectionError("找不到此 BOT。", 404);
-      const [configuredDefault, available] = await Promise.all([
+      const [configuredDefault, available, missing] = await Promise.all([
         options.resolveDefaultModel(),
         row.type === "built_in"
           ? options.catalog.list().catch(() => undefined)
           : undefined,
+        row.type === "built_in" && options.missingCredential?.(),
       ]);
       const defaultModel = selectActiveDefaultModel(
         configuredDefault,
         available,
       );
       // Capability is separate from catalog membership, so stale/removed IDs remain readable.
-      return state(
+      const current = state(
         id,
         row.override,
         defaultModel,
@@ -142,6 +144,7 @@ export function createAgentModelService(options: {
         profile,
         row.type === "built_in",
       );
+      return missing ? { ...current, missingCredential: true } : current;
     },
 
     async set(actor, id, selected) {
@@ -162,11 +165,12 @@ export function createAgentModelService(options: {
         .where(eq(agents.id, id));
       local(initialRow?.type);
       // No network requests or second pooled reads while holding mutation locks.
-      const [configuredDefault, available] = await Promise.all([
+      const [configuredDefault, available, missing] = await Promise.all([
         options.resolveDefaultModel(),
         model === null
           ? options.catalog.list().catch(() => undefined)
           : catalog(),
+        options.missingCredential?.(),
       ]);
       const defaultModel = selectActiveDefaultModel(
         configuredDefault,
@@ -210,7 +214,8 @@ export function createAgentModelService(options: {
           .update(agents)
           .set({ override, updatedAt: new Date() })
           .where(eq(agents.id, id));
-        return state(id, override, defaultModel, actor, profile);
+        const current = state(id, override, defaultModel, actor, profile);
+        return missing ? { ...current, missingCredential: true } : current;
       });
     },
 

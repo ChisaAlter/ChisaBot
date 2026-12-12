@@ -165,15 +165,21 @@ async function loadConfirmationPage(
   };
 }
 
-/** Chat/account previews read two bounded pages; the inbox/history owns explicit pagination. */
+/** Keep recent history bounded. Pending confirmations must be reachable even with a long queue. */
 async function loadConfirmations(
   options: { threadId?: string; limit: number },
   signal: AbortSignal,
 ): Promise<ConfirmRequestView[]> {
   const [recent, outstanding] = await Promise.all([
     loadConfirmationPage({ ...options, view: "recent" }, signal),
-    loadConfirmationPage({ ...options, view: "actionable" }, signal),
+    loadConfirmationPage({ ...options, view: "actionable", limit: 100 }, signal),
   ]);
+  let cursor = outstanding.nextCursor;
+  while (cursor) {
+    const page = await loadConfirmationPage({ ...options, view: "actionable", limit: 100, cursor }, signal);
+    outstanding.requests.push(...page.requests);
+    cursor = page.nextCursor;
+  }
   const merged = new Map(
     [...recent.requests, ...outstanding.requests].map((request) => [
       request.id,

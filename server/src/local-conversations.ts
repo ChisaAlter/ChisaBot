@@ -98,6 +98,7 @@ import {
   createEventLifecycles,
   createRunEventFinalizer,
 } from "./conversations/runner";
+import { resolveStopTarget } from "./conversations/stop-target";
 import {
   capMessagesSnapshotEvent,
   sanitizeWireEvent,
@@ -142,14 +143,12 @@ import {
   THREAD_MESSAGES_DELTA_HANDLED_HEADER,
 } from "./thread-messages-delta";
 import {
-  afterTruncate,
   dropTombstoned,
   ensureTruncationTable,
   revokeDshExecutionState,
   TruncateError,
   tombstones,
   truncateThread,
-  workersSince,
 } from "./thread-truncate";
 import {
   createTurnOriginContext,
@@ -1247,6 +1246,16 @@ export async function closeInterruptedRun(
   threadId: string,
   runId: string,
 ): Promise<boolean> {
+  return settleInterruptedRun(database, threadId, runId, "finalize");
+}
+
+/** Release and finalize under the same thread lock, before a successor can publish events. */
+async function settleInterruptedRun(
+  database: Database,
+  threadId: string,
+  runId: string,
+  mode: "finalize" | "release",
+): Promise<boolean> {
   // 在持锁事务外部先只读读取工具操作记录，绝不在行锁内增加额外等待。
   const opRows = await database.$client
     .unsafe<
@@ -1271,6 +1280,24 @@ export async function closeInterruptedRun(
   }));
 
   return database.$client.begin(async (tx) => {
+    if (mode === "release") {
+      // Same lock order as admission: thread first, then only the run whose lease we won.
+      const released = await tx.unsafe(
+        `UPDATE chisabot_local_threads SET run_id=NULL, lock_expires_at=NULL
+         WHERE id=$1 AND run_id=$2
+           AND NOT EXISTS (SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=$1
+             AND d.run_id=$2 AND d.status IN ('admitting','observing','projecting'))
+         RETURNING id`,
+        [threadId, runId],
+      );
+      if (!released.length) return false;
+      const interrupted = await tx.unsafe(
+        `UPDATE chisabot_local_runs SET status='interrupted', finished_at=now()
+         WHERE thread_id=$1 AND run_id=$2 AND status='running' RETURNING run_id`,
+        [threadId, runId],
+      );
+      if (!interrupted.length) return true;
+    }
     const [thread] = await tx.unsafe<ThreadRow[]>(
       "SELECT * FROM chisabot_local_threads WHERE id=$1 AND run_id IS NULL FOR UPDATE",
       [threadId],
@@ -1282,7 +1309,7 @@ export async function closeInterruptedRun(
       "SELECT sequence,event,created_at FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 ORDER BY sequence",
       [threadId, runId],
     );
-    if (!rows.length) return false;
+    if (!rows.length) return mode === "release";
     const interruptionMessage = buildStopSummary({
       baseMessage: RESTART_INTERRUPTED_MESSAGE,
       events: rows.map((row) => row.event),
@@ -1382,7 +1409,7 @@ export async function closeInterruptedRun(
         });
       }
     }
-    return appended.length > 0;
+    return mode === "release" || appended.length > 0;
   });
 }
 
@@ -1541,18 +1568,9 @@ export class LocalConversationClient {
     threadId: string,
     runId?: string,
   ): Promise<boolean> {
-    const rows = await this.store.database.$client.unsafe(
-      `UPDATE chisabot_local_threads SET run_id = NULL, lock_expires_at = NULL
-       WHERE id = $1 AND run_id IS NOT NULL AND ($2::text IS NULL OR run_id = $2) RETURNING run_id`,
-      [threadId, runId ?? null],
-    );
-    if (rows.length === 0) return false;
-    await this.store.database.$client.unsafe(
-      `UPDATE chisabot_local_runs SET status = 'interrupted', finished_at = now()
-       WHERE thread_id = $1 AND status = 'running'`,
-      [threadId],
-    );
-    return true;
+    const owner = runId ?? (await this.store.threadMeta(threadId)).run_id;
+    if (!owner) return false;
+    return settleInterruptedRun(this.store.database, threadId, owner, "release");
   }
 
   async releaseThreadLease(identity: LeaseIdentity): Promise<void> {
@@ -1979,6 +1997,10 @@ class PostgresAgentRunner implements ConversationRunner {
   /** Includes browser tools running between two server requests in the same logical turn. */
   isActive(threadId: string): boolean {
     return this.active.has(threadId) || this.frontend.has(threadId);
+  }
+
+  activeRunId(threadId: string) {
+    return this.active.get(threadId)?.runId ?? this.frontend.get(threadId)?.runId;
   }
 
   /** Stop was accepted for the running turn; it is only winding down (CB-104). */
@@ -4558,15 +4580,16 @@ class PostgresAgentRunner implements ConversationRunner {
     const entry = this.active.get(threadId);
     if (!entry) {
       if (persistent) {
-        await this.inbox.pause(threadId);
+        await this.inbox.pause(threadId, runId);
         // 在开事务锁前预计算规则停止摘要，避免持锁期间执行额外聚合查询。
         const candidateRuns = await this.store.database.$client
           .unsafe<{ run_id: string }[]>(
             `SELECT r.run_id
              FROM chisabot_local_runs r
              JOIN chisabot_dsh_runs d ON d.thread_id=r.thread_id AND d.run_id=r.run_id
-             WHERE d.thread_id=$1 AND d.stop_requested AND d.status='settled' AND r.status<>'stopped'`,
-            [threadId],
+             WHERE d.thread_id=$1 AND ($2::text IS NULL OR d.run_id=$2)
+               AND d.stop_requested AND d.status='settled' AND r.status<>'stopped'`,
+            [threadId, runId ?? null],
           )
           .catch(() => []);
         const summaryByRunId = new Map<string, string>();
@@ -4584,8 +4607,9 @@ class PostgresAgentRunner implements ConversationRunner {
           const stopped = await tx.unsafe<{ run_id: string }[]>(
             `UPDATE chisabot_local_runs r SET status='stopped',finished_at=now()
             FROM chisabot_dsh_runs d WHERE d.thread_id=$1 AND d.thread_id=r.thread_id AND d.run_id=r.run_id
+              AND ($2::text IS NULL OR d.run_id=$2)
               AND d.stop_requested AND d.status='settled' AND r.status<>'stopped' RETURNING r.run_id`,
-            [threadId],
+            [threadId, runId ?? null],
           );
           for (const run of stopped) {
             await tx.unsafe(
@@ -4622,7 +4646,7 @@ class PostgresAgentRunner implements ConversationRunner {
     if (!claimed || entry !== current) return queued;
     entry.abort.abort();
     entry.agent.abortRun();
-    await this.inbox.pause(threadId);
+    await this.inbox.pause(threadId, entry.runId);
     // Persistent kernels confirm their own termination. Keep the observer/lease until that fact.
     if (agentAcknowledgesStop(entry.agent)) return true;
     // A runtime that ignores the abort must not hold the Stop request open (CB-104).
@@ -4684,6 +4708,7 @@ export type ThreadWorkerRoutes = {
 /** 进程内能直接问运行器的事（后台任务用）。 */
 export type LocalRunControl = {
   isActive(threadId: string): boolean;
+  activeRunId?(threadId: string): string | undefined;
   observe(threadId: string, listener: (event: BaseEvent) => void): () => void;
   stop(request: AgentRunnerStopRequest): Promise<boolean>;
   steerActive?(
@@ -5275,17 +5300,21 @@ export async function createLocalConversations(
         const body = (await request.json()) as {
           fromMessageId?: unknown;
           mode?: unknown;
-        };
-        const fromMessageId =
-          typeof body.fromMessageId === "string" ? body.fromMessageId : "";
-        if (!fromMessageId || fromMessageId.length > 200)
+        } | null;
+        if (
+          typeof body?.fromMessageId !== "string" ||
+          !body.fromMessageId ||
+          body.fromMessageId.length > 200
+        )
           throw new LocalConversationError("Message id is required", 400);
-        const mode =
-          body.mode === "regenerate" ||
-          body.mode === "edit" ||
-          body.mode === "withdraw"
-            ? body.mode
-            : "resend";
+        const { fromMessageId, mode = "resend" } = body;
+        if (
+          mode !== "regenerate" &&
+          mode !== "edit" &&
+          mode !== "withdraw" &&
+          mode !== "resend"
+        )
+          throw new LocalConversationError("Invalid truncate mode", 400);
         if (runner.isActive(threadId))
           throw new LocalConversationError(
             "机器人正在回答，等它说完（或先停止）再重发",
@@ -5302,31 +5331,32 @@ export async function createLocalConversations(
         } catch (error) {
           if (error instanceof TruncateError)
             throw new LocalConversationError(error.message, error.status);
+          const driver = error as { errno?: unknown; code?: unknown } | null;
+          const code = driver?.errno ?? driver?.code;
+          console.error(
+            JSON.stringify({
+              type: "thread-truncate-failed",
+              mode,
+              code:
+                typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)
+                  ? code
+                  : "unknown",
+            }),
+          );
           throw error;
         }
         messagesCache.delete(threadId);
-        await afterTruncate(database, {
-          threadId,
-          ownerUserId: actorId,
-          removedToolCalls: result.removedToolCalls,
-        });
         // 压缩前文的摘要缓存里覆盖了被截掉消息的那些作废（agents/history-budget.ts）。
         await forgetHistorySummaries(database, threadId, result.removed);
-        // A regenerated thread must not retain paused supplements from its removed history.
-        await database.$client.unsafe(
-          "UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now() WHERE thread_id = $1 AND status IN ('paused', 'stopped')",
-          [threadId],
-        );
         if (workers) {
-          for (const workerId of await workersSince(
-            database,
-            threadId,
-            actorId,
-            result.cutAt,
-          ))
+          for (const workerId of result.workerIds)
             await workers
               .cancel(threadId, workerId, actorId, { quiet: true })
-              .catch(() => {});
+              .catch(() => {
+                console.warn(
+                  JSON.stringify({ type: "thread-worker-cancel-failed", mode }),
+                );
+              });
         }
         console.log(
           JSON.stringify({
@@ -5349,9 +5379,9 @@ export async function createLocalConversations(
         subOperation === "select" &&
         request.method === "POST"
       ) {
-        const body = (await request.json()) as { messageId?: unknown };
+        const body = (await request.json()) as { messageId?: unknown } | null;
         const messageId =
-          typeof body.messageId === "string" ? body.messageId : "";
+          typeof body?.messageId === "string" ? body.messageId : "";
         if (!messageId || messageId.length > 200)
           throw new LocalConversationError("Message id is required", 400);
         if (runner.isActive(threadId))
@@ -5372,11 +5402,6 @@ export async function createLocalConversations(
           throw error;
         }
         messagesCache.delete(threadId);
-        await afterTruncate(database, {
-          threadId,
-          ownerUserId: actorId,
-          removedToolCalls: result.removedToolCalls,
-        });
         if (result.inactiveMessageIds.length > 0) {
           await forgetHistorySummaries(
             database,
@@ -5384,19 +5409,11 @@ export async function createLocalConversations(
             result.inactiveMessageIds,
           );
         }
-        await database.$client.unsafe(
-          "UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now() WHERE thread_id = $1 AND status IN ('paused', 'stopped')",
-          [threadId],
-        );
         const dims = imageDimsFor(database);
         const timestamps = messageTimestampsFor(database);
-        const annotated = await annotateMessagesWithBranches(
-          database,
+        const annotated = await timestamps.annotateMessages(
           threadId,
-          await timestamps.annotateMessages(
-            threadId,
-            await dims.annotateMessages(result.messages),
-          ),
+          await dims.annotateMessages(result.messages),
         );
         console.log(
           JSON.stringify({
@@ -6055,10 +6072,12 @@ export async function createLocalConversations(
        * 会 stop 进行中的本进程回合，并释放孤儿锁，避免频道永久 busy。
        */
       if (operation === "unlock" && request.method === "POST") {
-        const stopped = await runner.stop({ threadId }).catch(() => false);
-        const released = stopped
-          ? true
-          : await client.releaseOrphanedLock(threadId);
+        const target = await resolveStopTarget(request, commands, actorId, threadId);
+        if (!target.ok)
+          throw new LocalConversationError(target.error, target.status);
+        // runner.stop already handles orphaned leases. A second unlock could release the next run.
+        const stopped = await runner.stop({ threadId, runId: target.runId });
+        const released = stopped;
         console.info(
           JSON.stringify({
             type: "conversation-force-unlock",
@@ -6093,6 +6112,7 @@ export async function createLocalConversations(
   };
   const control: LocalRunControl = {
     isActive: (threadId) => runner.isActive(threadId),
+    activeRunId: (threadId) => runner.activeRunId(threadId),
     observe: (threadId, listener) => runner.observe(threadId, listener),
     stop: (request) => runner.stop(request),
     steerActive: (threadId, message) => runner.steerActive(threadId, message),

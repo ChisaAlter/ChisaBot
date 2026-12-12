@@ -226,8 +226,10 @@ export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton()
 
 export const GlassTopBar = memo(function GlassTopBar({
   scope = "app",
+  workbenchAvailable = scope === "app",
 }: {
   scope?: ShellScope;
+  workbenchAvailable?: boolean;
 }) {
   const sidebar = useOptionalSidebar();
   const mobile = Boolean(sidebar?.isMobile);
@@ -283,7 +285,7 @@ export const GlassTopBar = memo(function GlassTopBar({
               <IconMenu2 aria-hidden className="portrait-menu-ico" stroke={1.8} />
               <MobileDrawerPendingDot />
             </button>
-            {bridge && !isMacDesktop && scope === "app" ? (
+            {bridge && !isMacDesktop && workbenchAvailable ? (
               <TopBarWorkbenchToggle />
             ) : null}
             {!isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
@@ -292,7 +294,7 @@ export const GlassTopBar = memo(function GlassTopBar({
             {bridge ? (
               <>
                 {isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
-                {isMacDesktop && scope === "app" ? (
+                {isMacDesktop && workbenchAvailable ? (
                   <TopBarWorkbenchToggle />
                 ) : null}
                 <TopBarWindowControls />
@@ -301,7 +303,7 @@ export const GlassTopBar = memo(function GlassTopBar({
               <>
                 {isMacDesktop ? <TopBarRuntimeModeBadge compact /> : null}
                 <MobileSearchButton scope={scope} />
-                {scope === "app" ? <TopBarWorkbenchToggle /> : null}
+                {workbenchAvailable ? <TopBarWorkbenchToggle /> : null}
               </>
             )}
           </div>

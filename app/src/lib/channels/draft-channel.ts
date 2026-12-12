@@ -3,10 +3,9 @@ import {
   transferComposerInputs,
 } from "@/lib/chat/quote-event";
 import {
-  setThreadUi,
+  moveRememberedText,
   stashDraftFiles,
   takeDraftFiles,
-  threadUi,
 } from "@/lib/chat/ui-memory";
 import { ClientError, tryClient } from "@/lib/client";
 
@@ -156,13 +155,7 @@ export function settleDraftChannel(channelId: string): void {
 }
 
 /** 把一个草稿键里写了一半的字挪到另一个键（新话题页 ↔ 草稿对话）。目标已经有字时不覆盖。 */
-export function moveTextDraft(from: string, to: string): void {
-  const draft = threadUi(from)?.draft;
-  setThreadUi(from, { draft: undefined });
-  if (!Array.isArray(draft) || draft.length === 0) return;
-  if (threadUi(to)?.draft) return;
-  setThreadUi(to, { draft });
-}
+export const moveTextDraft = moveRememberedText;
 
 /**
  * 在 `/channel/new` 切换目标 Agent（包括主 Agent 暂停提示一键切换或顶部轻量切换器）时，

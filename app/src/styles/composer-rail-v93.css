@@ -1427,35 +1427,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   box-shadow: var(--glass-shadow-sm);
 }
 
-:is(.a-monolith .a-rail, .rail-sheet) .rail-empty-preset {
-  height: 28px;
-  padding: 0 10.5px;
-  border-radius: 999px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
-  color: var(--ink-1);
-  font-size: 12px;
-  font-weight: 540;
-  transition:
-    transform 200ms var(--ease-gel),
-    background 150ms,
-    border-color 150ms,
-    box-shadow 180ms;
-}
-
-:is(.a-monolith .a-rail, .rail-sheet) .rail-empty-preset:hover {
-  background: var(--glass-bg-hover);
-  border-color: var(--glass-border-strong);
-  box-shadow: var(--glass-shadow-md);
-  transform: translateY(-1px);
-}
-
-:is(.a-monolith .a-rail, .rail-sheet) .rail-empty-preset:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 /* 窄窗水晶抽屉：严贴 48px 顶带下沿，左右对称留白 */
 .rail-sheet.lg-surface[data-slot="sheet-content"] {
   padding: 0;
@@ -2253,6 +2224,11 @@ html.dark .computer-files-preview-state.is-error {
     box-shadow 180ms,
     border-color 160ms,
     background 150ms;
+}
+
+@media (max-width: 767px), (max-height: 720px) {
+  .a-monolith .chat-intro-tries { gap: 8px; margin-top: 14px; }
+  .a-monolith .chat-intro-try.lg-card { padding: 11px 14px; gap: 4px; border-radius: 13px; }
 }
 
 .a-monolith .chat-intro-try.lg-card:hover:not(:disabled) {

@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { BotAvatar } from "@/components/agents/bot-avatar";
+import { DecisionDetails } from "@/components/approvals/decision-details";
 import {
   GlassSlideToConfirm,
   GlassSweepOverlay,
@@ -62,7 +63,7 @@ import {
 import { useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
-  type ApprovalDecision,
+  approvalReview,
   decideApproval,
   dismissPersonQuestion,
 } from "@/lib/approvals";
@@ -87,6 +88,7 @@ import {
   type PendingActionItem,
   usePendingActionsData,
 } from "@/lib/pending-actions";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 
 /** 单胶囊内展开横向伙伴轨时的推荐上限常量，保留导出以兼容历史引用。 */
@@ -237,43 +239,6 @@ function auraForSeed(seed: string): string {
   return ISLAND_AURAS[hash % ISLAND_AURAS.length] ?? ISLAND_AURAS[0];
 }
 
-function summarizeApprovalTarget(
-  action: {
-    toolRef: string;
-    effect: string;
-    scope: string;
-    target: unknown;
-    args: unknown;
-  },
-): string {
-  if (typeof action.target === "string" && action.target.trim()) {
-    return action.target.trim();
-  }
-  if (action.target && typeof action.target === "object") {
-    const record = action.target as Record<string, unknown>;
-    const candidate =
-      record.summary ??
-      record.command ??
-      record.url ??
-      record.path ??
-      record.label ??
-      record.title;
-    if (typeof candidate === "string" && candidate.trim()) {
-      return candidate.trim();
-    }
-  }
-  if (action.args && typeof action.args === "object") {
-    const record = action.args as Record<string, unknown>;
-    const candidate =
-      record.command ?? record.summary ?? record.url ?? record.path;
-    if (typeof candidate === "string" && candidate.trim()) {
-      return candidate.trim();
-    }
-  }
-  const parts = [action.toolRef, action.effect].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : "需要你的批准以继续执行";
-}
-
 function summarizePendingAction(
   item: PendingActionItem,
   agentNameById: Map<string, string>,
@@ -284,18 +249,19 @@ function summarizePendingAction(
   desc: string;
   attentionSummary: IslandAttentionSummary;
 } {
-  const botName = agentNameById.get(item.botId) ?? item.botId;
+  const botName = agentNameById.get(item.botId) ?? "助手";
   const originLabel = item.originTaskTitle?.trim() || null;
 
   if (item.kind === "request") {
-    const target = summarizeApprovalTarget(item.request.action);
+    const { target, handOff, what } = approvalReview(item.request);
     return {
       botName,
       originLabel,
-      title: `${botName} · 等待批准`,
+      title: handOff ? `${botName} · 需要你亲自完成` : `${botName} · 等待审批 · ${what}`,
       desc: target,
       attentionSummary: {
         kind: "request",
+        handOff,
         originTaskTitle: originLabel,
         target,
       },
@@ -307,8 +273,8 @@ function summarizePendingAction(
     return {
       botName,
       originLabel,
-      title: `${botName} · ${item.categoryLabel}`,
-      desc: target,
+      title: `${botName} · ${item.confirm.title}`,
+      desc: [item.categoryLabel, item.confirm.target].filter(Boolean).join(" · "),
       attentionSummary: {
         kind: "confirm",
         categoryLabel: item.categoryLabel,
@@ -746,6 +712,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       ? Math.min(approvalIdx, pendingItems.length - 1)
       : 0;
   const topPendingItem = pendingItems[safeApprovalIdx] ?? null;
+  const review = topPendingItem?.kind === "request" ? approvalReview(topPendingItem.request) : null;
 
   const fallbackAttentionBot = useMemo(() => {
     if (!topPendingItem) return null;
@@ -755,7 +722,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     const latest = latestChannelFor(topPendingItem.botId, channels);
     return {
       botId: topPendingItem.botId,
-      name: profile?.name ?? topPendingItem.botId,
+      name: profile?.name ?? "助手",
       seed: profile?.avatarSeed ?? topPendingItem.botId,
       channelId: latest?.id ?? null,
     };
@@ -1140,22 +1107,21 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const decideMutation = useMutation({
     mutationFn: async (vars: {
       item: PendingActionItem;
-      action: "approve" | "always" | "deny" | "retry";
+      action: "approve" | "session" | "always" | "deny" | "retry";
     }) => {
       const { item, action } = vars;
       if (item.kind === "request") {
-        const decision: ApprovalDecision =
-          action === "deny"
-            ? "deny"
-            : action === "always"
-              ? "allow_always"
-              : "allow_once";
+        const choice = approvalReview(item.request);
+        const decision = action === "deny" ? "deny"
+          : action === "always" && choice.canAllowAlways ? "allow_always"
+          : action === "session" && choice.canAllowSession ? "allow_session"
+          : action === "approve" ? choice.primary : null;
+        if (!decision) throw new Error("这项操作需要单独确认。");
         await decideApproval(item.id, decision);
-        return action === "deny"
-          ? "已拒绝本次操作"
-          : action === "always"
-            ? "已设总是允许"
-            : "已批准本次操作";
+        if (decision === "handled") return "已标记为本人完成";
+        if (decision === "allow_session") return "已允许本次对话";
+        if (decision === "allow_always") return "已允许此范围";
+        return decision === "deny" ? "已拒绝本次操作" : "已允许本次操作";
       }
       if (item.kind === "confirm") {
         if (action === "retry") {
@@ -1176,7 +1142,8 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       toast.success(msg);
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "操作失败，请重试");
+      toast.error(formatUserError(err, "决定未能保存，请刷新待处理列表。"));
+      invalidatePendingQueries();
     },
   });
 
@@ -1460,10 +1427,12 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                     </span>
                   </span>
                   <span className="dyn-ctrl-sub">
-                    {idleBot?.topicTitle
+                    {islandState === "attention"
+                      ? `第 ${safeApprovalIdx + 1} 项，共 ${pendingCount} 项待处理`
+                      : idleBot?.topicTitle
                       ? `当前话题：${idleBot.topicTitle}`
                       : heroBot
-                        ? "在线待命 · 随时开始对话"
+                        ? islandState === "idle" ? "在线待命 · 随时开始对话" : compactSummary.compactLine
                         : `${pendingCount} 项操作等待你的确认`}
                   </span>
                 </div>
@@ -1786,89 +1755,64 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       <span className="dyn-approval-desc">
                         {pendingCardSummary.desc}
                       </span>
+                      <DecisionDetails details={topPendingItem.kind === "confirm" ? topPendingItem.confirm.details : review?.details} />
                     </div>
 
                     <div className="dyn-approval-btns">
-                      {topPendingItem.kind === "request" ? (
+                      {topPendingItem.kind !== "question" ? (
                         <>
-                          <button
-                            className="dyn-act-reject"
-                            data-testid="living-island-reject"
-                            disabled={decideMutation.isPending}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              decideMutation.mutate({
-                                item: topPendingItem,
-                                action: "deny",
-                              });
-                            }}
-                            type="button"
-                          >
-                            {"拒绝"}
-                          </button>
-                          <button
-                            className="dyn-act-always"
-                            data-testid="living-island-allow-always"
-                            disabled={decideMutation.isPending}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              decideMutation.mutate({
-                                item: topPendingItem,
-                                action: "always",
-                              });
-                            }}
-                            type="button"
-                          >
-                            {"总是允许"}
-                          </button>
                           <button
                             className="dyn-act-approve"
                             data-testid="living-island-approve"
                             disabled={decideMutation.isPending}
                             onClick={(event) => {
                               event.stopPropagation();
-                              decideMutation.mutate({
-                                item: topPendingItem,
-                                action: "approve",
-                              });
+                              decideMutation.mutate({ item: topPendingItem, action: "approve" });
                             }}
                             type="button"
                           >
-                            {"批准"}
+                            {review?.primaryLabel ?? "确认"}
                           </button>
-                        </>
-                      ) : topPendingItem.kind === "confirm" ? (
-                        <>
+                          {review?.canAllowSession ? (
+                            <button
+                              className="dyn-act-always"
+                              data-testid="living-island-allow-session"
+                              disabled={decideMutation.isPending}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                decideMutation.mutate({ item: topPendingItem, action: "session" });
+                              }}
+                              type="button"
+                            >
+                              {"本次对话允许"}
+                            </button>
+                          ) : null}
                           <button
                             className="dyn-act-reject"
                             data-testid="living-island-reject"
                             disabled={decideMutation.isPending}
                             onClick={(event) => {
                               event.stopPropagation();
-                              decideMutation.mutate({
-                                item: topPendingItem,
-                                action: "deny",
-                              });
+                              decideMutation.mutate({ item: topPendingItem, action: "deny" });
                             }}
                             type="button"
                           >
-                            {"取消"}
+                            {review?.denyLabel ?? "取消"}
                           </button>
-                          <button
-                            className="dyn-act-approve"
-                            data-testid="living-island-approve"
-                            disabled={decideMutation.isPending}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              decideMutation.mutate({
-                                item: topPendingItem,
-                                action: "approve",
-                              });
-                            }}
-                            type="button"
-                          >
-                            {"确认"}
-                          </button>
+                          {review?.canAllowAlways ? (
+                            <button
+                              className="dyn-act-always"
+                              data-testid="living-island-allow-always"
+                              disabled={decideMutation.isPending}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                decideMutation.mutate({ item: topPendingItem, action: "always" });
+                              }}
+                              type="button"
+                            >
+                              {"始终允许此范围"}
+                            </button>
+                          ) : null}
                         </>
                       ) : (
                         <>

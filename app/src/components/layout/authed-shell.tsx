@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Outlet,
   useNavigate,
-  useRouter,
   useRouterState,
 } from "@tanstack/react-router";
 import {
@@ -24,7 +23,6 @@ import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
 import { lazyPart } from "@/components/ui/lazy-part";
 import {
   useExternalConnection,
-  useIdleTask,
   useReplyNotifications,
 } from "@/hooks";
 import { isChannelDeleted } from "@/lib/agents/deleted-guard";
@@ -121,42 +119,7 @@ export function AuthedShell() {
 const KeptPanelRail = memo(PanelRail);
 const KEPT_PANEL_RAIL = <KeptPanelRail />;
 
-const IDLE_PRELOAD_ROUTES = [
-  "/_authed/settings",
-  "/_authed/settings/",
-  "/_authed/settings/connection",
-  "/_authed/settings/connected-accounts/",
-  "/_authed/settings/devices/",
-  "/_authed/settings/agent-providers",
-  "/_authed/settings/skills",
-  "/_authed/settings/memory",
-  "/_authed/settings/media",
-  "/_authed/admin",
-] as const;
-
-/** 空闲时把设置各高频页与设置左栏代码块合并预取（jank P1-6）：设置路由无 loader，只拉 JS 分包、零接口请求。 */
-function useIdleSettingsPrefetch(scope: string) {
-  const router = useRouter();
-  useIdleTask(
-    () => {
-      const routes = router.routesById as unknown as Record<string, unknown>;
-      for (const id of IDLE_PRELOAD_ROUTES) {
-        const route = routes[id];
-        if (route) {
-          void router
-            .loadRouteChunk(
-              route as Parameters<typeof router.loadRouteChunk>[0],
-            )
-            ?.catch(() => undefined);
-        }
-      }
-      void SettingsSidebar.preload();
-    },
-    scope === "app",
-    4000,
-    scope,
-  );
-}
+// AccountMenu and SectionRail preload settings on intent, not during a chat's first render.
 
 /**
  * Automatically mark first-run onboarding complete when a new user lands directly in the
@@ -192,18 +155,15 @@ function ShellFrame() {
       return scopeOfPath(p) !== "app" || isWorkspaceHubPath(p);
     },
   });
-  useIdleSettingsPrefetch(scope);
+  const conversationRoute = scope === "app" && !rightHidden;
   // 进过一次聊天就保持会话上下文挂载（见上面 ChatConversation）。
-  const [conversationMounted, setConversationMounted] = useState(
-    scope === "app",
-  );
-  if (scope === "app" && !conversationMounted) setConversationMounted(true);
+  const [conversationMounted, setConversationMounted] = useState(conversationRoute);
+  if (conversationRoute && !conversationMounted) setConversationMounted(true);
   const conversationPreloadedRef = useRef(false);
   if (conversationMounted && !conversationPreloadedRef.current) {
-    // 两块一起下载，不排队（index.html 的首屏预加载在地址是聊天时已经提前拉了）。
+    // Existing conversations also preload the history chunk from the HTML route map.
     conversationPreloadedRef.current = true;
     void ChatConversation.preload();
-    void ChannelPage.preload();
   }
   const sidebar = useMemo(() => <ShellSidebar scope={scope} />, [scope]);
   const stageContent = useMemo(

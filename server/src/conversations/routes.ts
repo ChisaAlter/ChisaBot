@@ -7,6 +7,7 @@ import {
   connectSnapshotAnchors,
   DEFAULT_CONNECT_MAX_MESSAGES,
 } from "../../../shared/connect-snapshot";
+import { conversationCommandId } from "../../../shared/conversation-command";
 import { ToolOutcomeResolutionSchema } from "../../../shared/conversations";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { AgentCoreError } from "../agents/core-engine-service";
@@ -21,6 +22,7 @@ import { admitCommandWithCorePin } from "./admit-with-core-pin";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
 import { getVerifiedConversationContext } from "./request-context";
+import { resolveStopTarget } from "./stop-target";
 import type { ToolOperationStore } from "./tool-operations";
 import { sanitizeWireEvent } from "./wire-events";
 
@@ -272,7 +274,11 @@ export function createConversationRoutes(options: {
       !customAgent &&
       messageId &&
       (options.prepareAgent || options.prepareAdmissionPin)
-        ? await backend.commands.get(actor.id, input.threadId, messageId)
+        ? await backend.commands.get(
+            actor.id,
+            input.threadId,
+            conversationCommandId(messageId, input.forwardedProps),
+          )
         : undefined;
     if (options.prepareAgent && !customAgent) {
       // A retry of an accepted command keeps its receipt even if provisioning later changes.
@@ -651,11 +657,12 @@ export function createConversationRoutes(options: {
         if (thread.agentId !== agentId)
           return context.json({ error: "Thread not found." }, 404);
       }
-      const body = await context.req.json().catch(() => ({}));
+      const target = await resolveStopTarget(context.req.raw, backend.commands, actor.id, threadId);
+      if (!target.ok) return context.json({ error: target.error }, target.status);
       return context.json({
         stopped: await backend.runner.stop({
           threadId,
-          ...(typeof body.runId === "string" ? { runId: body.runId } : {}),
+          runId: target.runId,
         }),
       });
     },

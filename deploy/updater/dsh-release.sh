@@ -67,7 +67,10 @@ dsh_hold_admission() {
     root=${CHISABOT_DSH_ROOT:?}
     umask 077
     (set -C; printf "%s\n" "$1" > "$root/.maintenance") || exit 1
-    chown apiuser:apiuser "$root/.maintenance"
+    if ! chown apiuser:apiuser "$root/.maintenance"; then
+      [ "$(cat "$root/.maintenance")" != "$1" ] || rm "$root/.maintenance"
+      exit 1
+    fi
   ' -- "$owner"
 }
 

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDesktopLocalAllowedOrigins } from "./auth/desktop-local-guard";
@@ -48,28 +48,6 @@ function sendIpc(payload: DesktopParentEvent): void {
   } catch {
     // Parent IPC channel already closed during teardown.
   }
-}
-
-function readDesktopVersion(): string {
-  const buildVersion = readRunningBuild().version;
-  if (buildVersion && buildVersion !== "0.0.0") {
-    return buildVersion;
-  }
-  try {
-    const metaPath = join(
-      dirname(fileURLToPath(import.meta.url)),
-      "chisabot-local-server-meta.json",
-    );
-    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as {
-      version?: unknown;
-    };
-    if (typeof meta.version === "string" && meta.version.trim()) {
-      return meta.version.trim();
-    }
-  } catch {
-    // Ignore missing/invalid metadata file; fall back to build-info version.
-  }
-  return buildVersion;
 }
 
 export function resolveDesktopMigrationsDir(configured?: string): string {
@@ -179,7 +157,7 @@ export async function startDesktopLocalServer(
     },
   });
 
-  const version = readDesktopVersion();
+  const { version } = readRunningBuild();
   return { ...started, version };
 }
 

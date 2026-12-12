@@ -148,15 +148,23 @@ type DshTxExecutor = {
   unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
 };
 
+/** Commit execution invalidation, supplements and approvals with the same history revision. */
 export async function revokeDshExecutionState(
   transaction: DshTxExecutor,
   threadId: string,
   ownerUserId: string,
+  removedToolCalls: readonly string[],
 ): Promise<void> {
-  const [dsh] = await transaction.unsafe<{ present: boolean }[]>(
-    "SELECT to_regclass('public.chisabot_runtime_bindings') IS NOT NULL AS present",
+  // Standalone stores can omit these tables. A failed write to an existing table must roll back.
+  const [tables] = await transaction.unsafe<
+    { bindings: boolean; interactions: boolean; inbox: boolean; confirmations: boolean }[]
+  >(
+    `SELECT to_regclass('public.chisabot_runtime_bindings') IS NOT NULL AS bindings,
+            to_regclass('public.chisabot_conversation_interactions') IS NOT NULL AS interactions,
+            to_regclass('public.chisabot_thread_inbox') IS NOT NULL AS inbox,
+            to_regclass('public.chisabot_confirm_requests') IS NOT NULL AS confirmations`,
   );
-  if (dsh?.present) {
+  if (tables?.bindings) {
     // The edit / branch switch revokes the old execution branch. Waiting until the next send
     // would let an already-approved operation run against the edited/switched history in the meantime.
     await transaction.unsafe(
@@ -173,10 +181,27 @@ export async function revokeDshExecutionState(
       WHERE thread_id=$1 AND owner_user_id=$2 AND status IN ('accepted','dispatched','queued')`,
       [threadId, ownerUserId],
     );
+  }
+  if (tables?.interactions) {
     await transaction.unsafe(
       `UPDATE chisabot_conversation_interactions SET status='cancelled'
-      WHERE thread_id=$1 AND owner_user_id=$2 AND status='pending'`,
+       WHERE thread_id=$1 AND owner_user_id=$2 AND status='pending'`,
       [threadId, ownerUserId],
+    );
+  }
+  if (tables?.inbox) {
+    await transaction.unsafe(
+      `UPDATE chisabot_thread_inbox SET status='withdrawn', updated_at=now()
+       WHERE thread_id=$1 AND owner_user_id=$2 AND status IN ('queued','owed','paused','stopped')`,
+      [threadId, ownerUserId],
+    );
+  }
+  if (tables?.confirmations && removedToolCalls.length) {
+    await transaction.unsafe(
+      `UPDATE chisabot_confirm_requests SET status='cancelled', decided_at=coalesce(decided_at, now())
+       WHERE thread_id=$1 AND owner_user_id=$2 AND status='pending'
+         AND tool_call_id IN (SELECT jsonb_array_elements_text($3::text::jsonb))`,
+      [threadId, ownerUserId, JSON.stringify(removedToolCalls)],
     );
   }
 }
@@ -315,6 +340,7 @@ export async function truncateThread(
         transaction,
         input.threadId,
         input.ownerUserId,
+        removedToolCalls,
       );
 
       const revision = await transaction.unsafe<{ n: string }[]>(
@@ -327,6 +353,7 @@ export async function truncateThread(
         kept: keepCount,
         revision: revision[0]?.n ?? "1",
         cutAt: null as string | null,
+        workerIds: [] as string[],
       };
     }
 
@@ -395,7 +422,10 @@ export async function truncateThread(
       transaction,
       input.threadId,
       input.fromMessageId,
+      mappedStarts,
     );
+    // A stale device may still send an inactive descendant of the withdrawn turn.
+    const removed = [...new Set([...plan.removed, ...pruned.deletedMessageIds])];
     let cutAt: string | null = null;
     if (pruned.hasSurvivingOtherBranches) {
       // When other sibling branches exist, only delete events/runs exclusively belonging
@@ -464,7 +494,7 @@ export async function truncateThread(
         input.ownerUserId,
         input.fromMessageId,
         input.mode,
-        JSON.stringify(plan.removed),
+        JSON.stringify(removed),
         JSON.stringify(row.messages),
       ],
     );
@@ -472,82 +502,50 @@ export async function truncateThread(
       transaction,
       input.threadId,
       input.ownerUserId,
+      plan.removedToolCalls,
     );
     const revision = await transaction.unsafe<{ n: string }[]>(
       "SELECT count(*)::text AS n FROM chisabot_thread_truncations WHERE thread_id = $1",
       [input.threadId],
     );
+    // Capture the targets before the thread lock is released. A later turn
+    // or a surviving sibling must not lose its workers to this withdrawal.
+    const workerIds = await withdrawnWorkers(
+      transaction,
+      input.threadId,
+      input.ownerUserId,
+      removed,
+      pruned.hasSurvivingOtherBranches ? null : cutAt,
+    );
     return {
-      removed: plan.removed,
+      removed,
       removedToolCalls: plan.removedToolCalls,
       kept: plan.index,
       revision: revision[0]?.n ?? "1",
       cutAt,
+      workerIds,
     };
   });
 }
 
-/** 截断之后的收尾：撤回收件箱、作废确认卡片。每一项单独兜底（表可能没启用）。 */
-export async function afterTruncate(
-  database: Database,
-  input: {
-    threadId: string;
-    ownerUserId: string;
-    removedToolCalls: readonly string[];
-  },
-) {
-  const sql = database.$client;
-  try {
-    await sql.unsafe(
-      `UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now()
-       WHERE thread_id = $1 AND status IN ('queued', 'owed')`,
-      [input.threadId],
-    );
-  } catch {
-    /* 收件箱没启用 */
-  }
-  if (input.removedToolCalls.length) {
-    await sql.unsafe(
-      "UPDATE chisabot_conversation_interactions SET status='cancelled' WHERE owner_user_id=$1 AND thread_id=$2 AND status='pending' AND call_id IN (SELECT jsonb_array_elements_text($3::text::jsonb))",
-      [
-        input.ownerUserId,
-        input.threadId,
-        JSON.stringify(input.removedToolCalls),
-      ],
-    );
-    try {
-      await sql.unsafe(
-        `UPDATE chisabot_confirm_requests SET status = 'cancelled', decided_at = coalesce(decided_at, now())
-         WHERE owner_user_id = $1 AND thread_id = $2 AND status = 'pending'
-         AND tool_call_id IN (SELECT jsonb_array_elements_text($3::text::jsonb))`,
-        [
-          input.ownerUserId,
-          input.threadId,
-          JSON.stringify(input.removedToolCalls),
-        ],
-      );
-    } catch {
-      /* 确认卡片没启用 */
-    }
-  }
-}
-
-/** 被截那几轮里派出去、还在跑的后台任务（按创建时间）。 */
-export async function workersSince(
-  database: Database,
+/** Only legacy workers without an origin in a linear thread need the time boundary. */
+async function withdrawnWorkers(
+  transaction: DshTxExecutor,
   threadId: string,
   ownerUserId: string,
+  removed: readonly string[],
   since: string | null,
 ): Promise<string[]> {
-  if (!since) return [];
-  try {
-    const rows = await database.$client.unsafe<{ id: string }[]>(
-      `SELECT id FROM chisabot_workers WHERE parent_thread_id = $1 AND owner_user_id = $2
-       AND status IN ('queued', 'running', 'waiting') AND created_at >= $3::timestamptz`,
-      [threadId, ownerUserId, since],
-    );
-    return rows.map((row) => row.id);
-  } catch {
-    return [];
-  }
+  const [schema] = await transaction.unsafe<{ present: boolean }[]>(
+    "SELECT to_regclass('public.chisabot_workers') IS NOT NULL AS present",
+  );
+  if (!schema?.present) return [];
+  const rows = await transaction.unsafe<{ id: string }[]>(
+    `SELECT id FROM chisabot_workers WHERE parent_thread_id = $1 AND owner_user_id = $2
+     AND status IN ('queued', 'running', 'waiting')
+     AND (origin_message_id IN (SELECT jsonb_array_elements_text($3::text::jsonb))
+          OR (origin_message_id IS NULL AND created_at >= $4::timestamptz))`,
+    [threadId, ownerUserId, JSON.stringify(removed), since],
+  );
+  return rows.map((row) => row.id);
 }

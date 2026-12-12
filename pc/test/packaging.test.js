@@ -107,6 +107,24 @@ function populateLocalServerFixture(rootDir, { layout }) {
 }
 
 describe("stage-local-server verifyLocalServerDir layouts & regression guard", () => {
+  test("a declared companion extension must have a matching manifest and nonempty ZIP", () => {
+    const root = makeTempDir("cb-extension-");
+    populateLocalServerFixture(root, { layout: "staged-flat" });
+    const core = path.join(root, "core");
+    const metaPath = path.join(core, stageLocalServer.META_NAME);
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    writeFile(metaPath, JSON.stringify({ ...meta, hasBrowserExtension: true }));
+    const verify = () => stageLocalServer.verifyLocalServerDir(root, { targetPlatform: "win32", targetArch: "x64" });
+    const manifest = path.join(core, "extension", "manifest.json");
+    writeFile(manifest, JSON.stringify({ version: "0.0.1", manifest_version: 3 }));
+    assert.throws(verify, /扩展清单版本/);
+    writeFile(manifest, JSON.stringify({ version: meta.version, manifest_version: 3 }));
+    const zip = path.join(core, "extension", "chisabot-chrome-extension.zip");
+    writeFile(zip, "");
+    assert.throws(verify, /扩展安装包为空/);
+    writeFile(zip, "fixture");
+    assert.equal(verify().version, meta.version);
+  });
   test("verifies staged-flat layout and rejects nested core/node_modules regression", () => {
     const root = makeTempDir("chisabot-stage-flat-");
     const { coreDir, dshCoreDir } = populateLocalServerFixture(root, {

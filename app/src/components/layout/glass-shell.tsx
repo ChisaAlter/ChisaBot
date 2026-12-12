@@ -104,7 +104,7 @@ const MonolithFrame = memo(function MonolithFrame({
       data-testid="workspace-monolith"
     >
       <SkipToMainLink />
-      <GlassTopBar scope={scope} />
+      <GlassTopBar scope={scope} workbenchAvailable={Boolean(right) && !rightHidden} />
       {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后：对话区为 full，设置/管理区为 alert-only（空闲隐藏、有活跃任务/审批/报错时浮现）。 */}
       <WorkingCrewStrip mode={scope === "app" ? "full" : "alert-only"} />
       <SearchHotkey scope={scope} />

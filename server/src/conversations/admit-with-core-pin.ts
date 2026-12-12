@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AbstractAgent, RunAgentInput } from "@ag-ui/client";
+import { conversationCommandId } from "../../../shared/conversation-command";
 import type { LocalConversationBackend } from "../local-conversations";
 
 type SqlTx = {
@@ -47,7 +48,11 @@ export async function admitCommandWithCorePin<TPrepared>(input: {
     input.existingCommand !== undefined
       ? input.existingCommand
       : !skipCorePin && messageId && preparePin && commitPin
-        ? await commands.get(actorId, runInput.threadId, messageId)
+        ? await commands.get(
+            actorId,
+            runInput.threadId,
+            conversationCommandId(messageId, runInput.forwardedProps),
+          )
         : undefined;
 
   if (!skipCorePin && !accepted && preparePin && commitPin) {

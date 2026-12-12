@@ -47,10 +47,13 @@ export function emptyInbox(): ApprovalInbox {
 export function pendingApprovalFor(
   requests: readonly ApprovalRequest[],
   toolCallId: string,
+  threadId: string,
 ): ApprovalRequest | undefined {
   return requests.find(
     (request) =>
-      request.status === "pending" && request.action.toolCallId === toolCallId,
+      request.status === "pending" &&
+      request.action.threadId === threadId &&
+      request.action.toolCallId === toolCallId,
   );
 }
 
@@ -66,7 +69,13 @@ export function approvalIsHandOff(request: ApprovalRequest): boolean {
 }
 
 export function approvalCanAllowAlways(request: ApprovalRequest): boolean {
-  return !approvalIsHandOff(request) && request.action.scope.trim().length > 0;
+  const { toolRef, policy, scope } = request.action;
+  return (
+    !approvalIsHandOff(request) &&
+    policy?.source !== "team_rule" &&
+    scope.trim().length > 0 &&
+    !/pay|checkout|purchas|付款|支付|下单/i.test(`${policy?.reason ?? ""} ${scope} ${toolRef}`)
+  );
 }
 
 export function approvalTitle(request: ApprovalRequest): string {

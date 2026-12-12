@@ -90,6 +90,139 @@ export type ApprovalInboxData = {
     replyToExcerpt?: string | null;
   }[];
 };
+type ApprovalRequest = ApprovalInboxData["requests"][number];
+
+function approvalReason(reason?: string) {
+  if (!reason) return;
+  if (/[\u4e00-\u9fff]/.test(reason)) return reason;
+  if (/pay|purchas|money/i.test(reason)) return "付款、购买、转账要你亲自完成";
+  if (/password|passcode|credential|two-factor|recovery/i.test(reason))
+    return "改密码、验证码等登录凭据要你亲自完成";
+  if (/security|sharing|access settings/i.test(reason))
+    return "改安全、共享或权限设置要你亲自完成";
+  if (/rule asks/i.test(reason)) return "你的规则要求先问你";
+  if (/review changes|ask before changes/i.test(reason)) return "你设置了改动前先问你";
+  return "这一步需要你确认";
+}
+
+/**
+ * bot/ 审批卡的规格行：服务器把要建的东西放在 `action.target`，
+ * 卡片据此画出名字、职责、完整提示词和模型（千咲 §9 的要求），不是一坨 args JSON。
+ */
+export function botFactoryApprovalSpec(
+  toolRef: string,
+  target: unknown,
+) {
+  if (!toolRef.startsWith("bot/")) return null;
+  const spec =
+    target && typeof target === "object"
+      ? (target as Record<string, unknown>)
+      : {};
+  const s = (value: unknown): string | undefined =>
+    typeof value === "string" && value.trim() ? value : undefined;
+  const who = s(spec.name) ?? s(spec.bot) ?? "";
+  const subject = { label: toolRef === "bot/create_bot" ? "名字" : "机器人", value: who };
+  const warning = s(spec.secretWarning);
+  const warnings = warning ? [{ label: "提示词警告", value: warning }] : [];
+  switch (toolRef) {
+    case "bot/create_bot":
+      return {
+        verb: "创建机器人",
+        subject,
+        rows: [
+          subject,
+          ...warnings,
+          { label: "职责", value: s(spec.title) ?? "" },
+          {
+            label: "提示词",
+            value: s(spec.roleDescription) ?? s(spec.prompt) ?? "",
+          },
+          { label: "模型", value: s(spec.model) ?? "部署默认" },
+        ],
+      };
+    case "bot/update_bot":
+      return {
+        verb: "修改机器人",
+        subject,
+        rows: [
+          ...(who ? [subject] : []),
+          ...warnings,
+          ...(s(spec.title)
+            ? [{ label: "职责", value: s(spec.title) ?? "" }]
+            : []),
+          ...(s(spec.prompt)
+            ? [{ label: "提示词", value: s(spec.prompt) ?? "" }]
+            : []),
+          ...(s(spec.promptDiff)
+            ? [{ label: "提示词差异", value: s(spec.promptDiff) ?? "" }]
+            : []),
+          ...(s(spec.model)
+            ? [{ label: "模型", value: s(spec.model) ?? "" }]
+            : []),
+        ],
+      };
+    case "bot/delete_bot":
+      return {
+        verb: "删除机器人",
+        subject,
+        rows: [
+          ...(who ? [subject] : []),
+          {
+            label: "后果",
+            value:
+              "不可撤销；私有对话、记忆、定时任务、授权和浏览器档案会被清除",
+          },
+        ],
+      };
+    case "bot/disable_bot":
+      return {
+        verb: "停用机器人",
+        subject,
+        rows: who ? [subject] : [],
+      };
+    default:
+      return null;
+  }
+}
+
+function describeTarget(value: unknown) {
+  if (typeof value === "string") return value.trim();
+  if (!value || typeof value !== "object") return;
+  const record = value as Record<string, unknown>;
+  for (const key of ["summary", "command", "url", "path", "label", "title"]) {
+    const text = record[key];
+    if (typeof text === "string" && text.trim()) return text.trim();
+  }
+}
+
+/** Chat, inbox and island must ask about the same target and offer the same grant scopes. */
+export function approvalReview({ action }: ApprovalRequest) {
+  const handOff = action.policy?.behaviour === "hand_off";
+  const scope = action.scope.trim();
+  const payment = /pay|checkout|purchas|付款|支付|下单/i.test(
+    `${action.policy?.reason ?? ""} ${scope} ${action.toolRef}`,
+  );
+  const factory = botFactoryApprovalSpec(action.toolRef, action.target);
+  const what = factory?.verb ?? action.toolRef.replace(/^computer_|^host\//, "").replaceAll("_", " ");
+  const target = factory?.subject.value || describeTarget(action.target) || describeTarget(action.args) || scope || what;
+  const reason = approvalReason(action.policy?.reason);
+  const batchEligible = !handOff && !payment;
+  const canExtend = batchEligible && action.policy?.source !== "team_rule";
+  const primary: ApprovalDecision = handOff ? "handled" : "allow_once";
+  return {
+    handOff, payment, what, target, batchEligible, primary,
+    primaryLabel: handOff ? "我已自己完成" : "允许一次",
+    denyLabel: handOff ? "不要执行" : "拒绝",
+    canAllowAlways: canExtend && Boolean(scope),
+    canAllowSession: canExtend && Boolean(action.threadId?.trim()),
+    details: [
+      ...(factory?.rows.filter((row) => row !== factory.subject && row.value) ?? []),
+      ...(scope && scope !== target ? [{ label: "范围", value: scope }] : []),
+      ...(reason ? [{ label: "原因", value: reason }] : []),
+    ],
+  };
+}
+
 export const APPROVALS_ACTIVE_POLL_MS = 10_000;
 export const APPROVALS_IDLE_POLL_MS = 60_000;
 
@@ -110,11 +243,26 @@ export const approvalInboxOptions = (options?: {
   const poll = options?.poll ?? true;
   return queryOptions({
     queryKey: ["approvals"],
-    queryFn: async (): Promise<ApprovalInboxData> => {
-      const response = await client("/api/approvals", {
-        fallback: "您的审批无法加载。",
-      });
-      return response.json();
+    queryFn: async ({ signal }): Promise<ApprovalInboxData> => {
+      // One shared cache supplies the island, chat tools and the inbox. History never displaces
+      // a pending tool. Follow owner-scoped keyset cursors even if a page changes during fetch.
+      const requests = new Map<string, ApprovalRequest>();
+      let cursor: string | null = null;
+      let first: ApprovalInboxData | undefined;
+      do {
+        const params = new URLSearchParams({ view: "pending", limit: "100" });
+        if (cursor) params.set("cursor", cursor);
+        const response = await client(`/api/approvals?${params}`, {
+          fallback: "您的审批无法加载。", signal,
+        });
+        const page: ApprovalInboxData & { nextCursor?: string | null } = await response.json();
+        first ??= page;
+        for (const request of page.requests ?? []) {
+          if (request.status === "pending") requests.set(request.id, request);
+        }
+        cursor = page.nextCursor ?? null;
+      } while (cursor);
+      return { ...first, requests: [...requests.values()] };
     },
     refetchInterval:
       poll === false

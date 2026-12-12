@@ -262,6 +262,9 @@ export async function syncBranchNodesFromMessages(
   const seqEnd =
     runMeta?.eventSeqEnd != null ? String(runMeta.eventSeqEnd) : null;
 
+  // A new turn owns the appended nodes. Earlier messages imported on first
+  // edit have no run_id and cannot inherit the new turn just by being replayed.
+  const canBackfill = seqStart !== null && !messages.some((m) => !existingById.has(m.id));
   const pendingById = new Map<string, PendingBranchNodeRow>();
 
   for (let i = 0; i < messages.length; i += 1) {
@@ -277,9 +280,9 @@ export async function syncBranchNodesFromMessages(
       const messageChanged = !jsonValuesEqual(existing.message, message);
       const activeChildChanged =
         nextChildId !== null && existing.activeChildId !== nextChildId;
-      const runIdBackfilled = existing.runId === null && runId !== null;
+      const runIdBackfilled = canBackfill && existing.runId === null && runId !== null;
       const seqStartBackfilled =
-        existing.eventSeqStart === null && seqStart !== null;
+        canBackfill && existing.eventSeqStart === null;
 
       if (
         !messageChanged &&
@@ -302,9 +305,9 @@ export async function syncBranchNodesFromMessages(
         siblingOrder: existing.siblingOrder,
         role: String(message.role ?? "user"),
         messageJson: JSON.stringify(message),
-        runId,
-        eventSeqStart: seqStart,
-        eventSeqEnd: seqEnd,
+        runId: existing.runId,
+        eventSeqStart: existing.eventSeqStart,
+        eventSeqEnd: existing.runId === null ? null : seqEnd,
         activeChildId: nextChildId ?? prevPending?.activeChildId ?? null,
       });
     } else {
@@ -499,8 +502,14 @@ export async function annotateMessagesWithBranches<T>(
     "SELECT message_id, parent_message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
     [threadId],
   );
-  if (nodes.length === 0) return messages as T[];
-  const infoMap = buildBranchInfoMap(nodes);
+  return applyBranchInfo(messages, buildBranchInfoMap(nodes));
+}
+
+function applyBranchInfo<T>(
+  messages: readonly T[],
+  infoMap: ReadonlyMap<string, MessageBranchInfo>,
+): T[] {
+  if (infoMap.size === 0) return messages as T[];
   let changed = false;
   const annotated = messages.map((message) => {
     if (!message || typeof message !== "object") return message;
@@ -515,37 +524,18 @@ export async function annotateMessagesWithBranches<T>(
   return changed ? annotated : (messages as T[]);
 }
 
-/**
- * Removes a withdrawn message and all of its descendants from `chisabot_thread_branch_nodes`,
- * preserving surviving ancestor and sibling branch metadata cleanly.
- */
-export async function pruneWithdrawnBranchSubtree(
-  sql: SqlExecutor,
-  threadId: string,
+type PruneNode = Pick<
+  BranchNodeRow,
+  "message_id" | "parent_message_id" | "sibling_order" | "run_id"
+>;
+type BranchRunStart = { runId: string; ids: readonly string[] };
+
+/** Which messages and runs belong exclusively to the withdrawn subtree? */
+export function planBranchPrune(
+  nodes: readonly PruneNode[],
   withdrawnRootId: string,
-): Promise<{
-  deletedMessageIds: string[];
-  deletedRunIds: string[];
-  hasSurvivingOtherBranches: boolean;
-}> {
-  if (!(await hasBranchTree(sql, threadId))) {
-    return {
-      deletedMessageIds: [],
-      deletedRunIds: [],
-      hasSurvivingOtherBranches: false,
-    };
-  }
-  const nodes = await sql.unsafe<
-    {
-      message_id: string;
-      parent_message_id: string | null;
-      sibling_order: number;
-      run_id: string | null;
-    }[]
-  >(
-    "SELECT message_id, parent_message_id, sibling_order, run_id FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
-    [threadId],
-  );
+  starts: readonly BranchRunStart[],
+) {
   const byId = new Map(nodes.map((n) => [n.message_id, n]));
   const root = byId.get(withdrawnRootId);
   if (!root) {
@@ -565,40 +555,70 @@ export async function pruneWithdrawnBranchSubtree(
   }
 
   const toDelete = new Set<string>();
-  const queue = [withdrawnRootId];
-  while (queue.length > 0) {
-    const current = queue.shift();
-    if (!current || toDelete.has(current)) continue;
-    toDelete.add(current);
-    for (const childId of childrenMap.get(current) ?? []) {
-      queue.push(childId);
+  toDelete.add(withdrawnRootId);
+  for (const current of toDelete) {
+    for (const childId of childrenMap.get(current) ?? []) toDelete.add(childId);
+  }
+
+  // With two siblings, removing one leaves a linear tree. Any survivor outside
+  // the retained prefix still owns its replay, regardless of its sibling count.
+  const prefix = new Set<string>();
+  let parent = root.parent_message_id;
+  while (parent && !prefix.has(parent)) {
+    prefix.add(parent);
+    parent = byId.get(parent)?.parent_message_id ?? null;
+  }
+  let hasSurvivingOtherBranches = false;
+  // An imported path may lack run metadata. Conversely, older writers stamped
+  // a replacement run on the whole prefix. Its RUN_STARTED identifies the
+  // actual turn, but a run shared with another surviving branch is protected.
+  const startedInSubtree = new Set(
+    starts.filter((s) => s.ids.some((id) => toDelete.has(id))).map((s) => s.runId),
+  );
+  const deletedRunIds = new Set(startedInSubtree);
+  const survivingRunIds = new Set<string>();
+  for (const node of nodes) {
+    if (toDelete.has(node.message_id)) {
+      if (node.run_id) deletedRunIds.add(node.run_id);
+    } else {
+      const inPrefix = prefix.has(node.message_id);
+      if (!inPrefix) hasSurvivingOtherBranches = true;
+      if (node.run_id && !(inPrefix && startedInSubtree.has(node.run_id))) {
+        survivingRunIds.add(node.run_id);
+      }
     }
   }
 
-  const deletedMessageIds = [...toDelete];
-  const deletedRunIds = [
-    ...new Set(
-      nodes
-        .filter((n) => toDelete.has(n.message_id) && n.run_id)
-        .map((n) => n.run_id as string),
-    ),
-  ];
+  return {
+    deletedMessageIds: [...toDelete],
+    deletedRunIds: [...deletedRunIds].filter((id) => !survivingRunIds.has(id)),
+    hasSurvivingOtherBranches,
+  };
+}
 
-  // Surviving run IDs must never be deleted even if they shared an event window.
-  const survivingRunIds = new Set(
-    nodes
-      .filter((n) => !toDelete.has(n.message_id) && n.run_id)
-      .map((n) => n.run_id as string),
+/** Remove the subtree and repair active pointers and sibling ordering. */
+export async function pruneWithdrawnBranchSubtree(
+  sql: SqlExecutor,
+  threadId: string,
+  withdrawnRootId: string,
+  starts: readonly BranchRunStart[] = [],
+) {
+  if (!(await hasBranchTree(sql, threadId))) {
+    return { deletedMessageIds: [], deletedRunIds: [], hasSurvivingOtherBranches: false };
+  }
+  const nodes = await sql.unsafe<PruneNode[]>(
+    "SELECT message_id, parent_message_id, sibling_order, run_id FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+    [threadId],
   );
-  const exclusiveDeletedRunIds = deletedRunIds.filter(
-    (runId) => !survivingRunIds.has(runId),
-  );
+  const plan = planBranchPrune(nodes, withdrawnRootId, starts);
+  const root = nodes.find((node) => node.message_id === withdrawnRootId);
+  if (!root) return plan;
 
   await sql.unsafe(
     `DELETE FROM chisabot_thread_branch_nodes
      WHERE thread_id = $1
        AND message_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`,
-    [threadId, JSON.stringify(deletedMessageIds)],
+    [threadId, JSON.stringify(plan.deletedMessageIds)],
   );
 
   // Clear parent's active_child_id if it pointed to the withdrawn root.
@@ -622,7 +642,7 @@ export async function pruneWithdrawnBranchSubtree(
   const survivingSiblings = nodes
     .filter(
       (n) =>
-        !toDelete.has(n.message_id) &&
+        n.message_id !== withdrawnRootId &&
         n.parent_message_id === root.parent_message_id,
     )
     .sort((a, b) => Number(a.sibling_order) - Number(b.sibling_order));
@@ -637,22 +657,7 @@ export async function pruneWithdrawnBranchSubtree(
     );
   }
 
-  // Check if any non-linear (multi-sibling) branch still exists outside the active prefix.
-  const survivingNodes = nodes.filter((n) => !toDelete.has(n.message_id));
-  const survivingParentCounts = new Map<string, number>();
-  let hasSurvivingOtherBranches = false;
-  for (const n of survivingNodes) {
-    const key = n.parent_message_id ?? "__ROOT__";
-    const count = (survivingParentCounts.get(key) ?? 0) + 1;
-    survivingParentCounts.set(key, count);
-    if (count > 1) hasSurvivingOtherBranches = true;
-  }
-
-  return {
-    deletedMessageIds,
-    deletedRunIds: exclusiveDeletedRunIds,
-    hasSurvivingOtherBranches,
-  };
+  return plan;
 }
 
 type ThreadLockRow = {
@@ -678,6 +683,7 @@ export async function selectThreadBranch(
     tx: SqlExecutor,
     threadId: string,
     ownerUserId: string,
+    removedToolCalls: readonly string[],
   ) => Promise<void>,
 ): Promise<{
   revision: string;
@@ -780,7 +786,7 @@ export async function selectThreadBranch(
       ],
     );
 
-    await revokeDsh(transaction, input.threadId, input.ownerUserId);
+    await revokeDsh(transaction, input.threadId, input.ownerUserId, removedToolCalls);
 
     const revisionRows = await transaction.unsafe<{ n: string }[]>(
       "SELECT count(*)::text AS n FROM chisabot_thread_truncations WHERE thread_id = $1",
@@ -789,7 +795,8 @@ export async function selectThreadBranch(
 
     return {
       revision: revisionRows[0]?.n ?? "1",
-      messages: resolved.messages,
+      // Use the tree from this revision, without a second post-commit read.
+      messages: applyBranchInfo(resolved.messages, buildBranchInfoMap(nodes)),
       inactiveMessageIds,
       removedToolCalls,
     };

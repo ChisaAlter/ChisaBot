@@ -21,8 +21,9 @@ WORKDIR /app
 EXPOSE 3001
 ENTRYPOINT ["/init"]
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 CMD curl -fsS --max-time 3 http://127.0.0.1:3001/health >/dev/null
-RUN rm -rf /app/app/dist /app/server/src /app/server/drizzle /app/server/scripts /app/shared /app/examples/zh-CN /app/agent-computer/src /app/pc/src/agent-runtime /app/runtime/dsh/src /app/deploy/dsh
+RUN rm -rf /app/app/dist /app/browser-extension/dist /app/server/src /app/server/drizzle /app/server/scripts /app/shared /app/examples/zh-CN /app/agent-computer/src /app/pc/src/agent-runtime /app/runtime/dsh/src /app/deploy/dsh
 COPY --chown=apiuser:apiuser app/dist /app/app/dist
+COPY --chown=apiuser:apiuser browser-extension/dist /app/browser-extension/dist
 COPY --chown=apiuser:apiuser server /app/server
 COPY --chown=apiuser:apiuser shared /app/shared
 COPY --chown=apiuser:apiuser runtime/dsh/src /app/runtime/dsh/src

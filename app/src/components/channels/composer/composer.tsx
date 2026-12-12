@@ -22,6 +22,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   memo,
+  type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
   useCallback,
   useMemo,
@@ -655,7 +656,7 @@ function ComposerImpl({
   );
   /*
    * 草稿跟着打字记下来（§88）。第一次画出来的那一份不用写；发出去后输入框清空，记下的草稿也一起清掉。
-   * 写进内存是同步的，落到 localStorage 合并 150ms（ui-memory.ts）。
+   * 写进内存是同步的，落到 localStorage 合并 600ms（ui-memory.ts）。
    */
   const draftWritten = useRef<Segment[] | null>(value);
   useExternalConnection(
@@ -833,6 +834,7 @@ function ComposerImpl({
     },
   );
   const replyQuoteRef = useRef(replyQuote);
+  const savedQuoteRef = useRef(replyQuote);
   replyQuoteRef.current = replyQuote;
   const quoteRevision = useRef(0);
   const restoredQuotedSend = useRef<{
@@ -846,7 +848,8 @@ function ComposerImpl({
       ? `${draftKey}\0${replyQuote ? objectConnectionKey(replyQuote) : 0}`
       : false,
     () => {
-      if (!draftKey) return;
+      if (!draftKey || savedQuoteRef.current === replyQuote) return;
+      savedQuoteRef.current = replyQuote;
       const restored = restoredQuotedSend.current;
       const quote =
         uncertainDraft.current && restored?.quote === replyQuote
@@ -1742,9 +1745,18 @@ function ComposerImpl({
    */
   const pasteCount = useRef(0);
   const handleRawPaste = useCallback(
-    (event: { clipboardData: DataTransfer | null; preventDefault(): void }) => {
+    (event: ReactClipboardEvent<HTMLDivElement>) => {
+      const clipboard = event.clipboardData;
+      const pasted = clipboard.getData("text/plain");
+      if (pasted && (clipboard.files.length || Array.from(clipboard.items).some((item) => item.kind === "file"))) {
+        // PromptArea checks images before text. Give only its synthetic event a text payload:
+        // native clipboard stays untouched, and the editor keeps selection, chips and undo.
+        const textOnly = new DataTransfer();
+        textOnly.setData("text/plain", pasted);
+        event.clipboardData = textOnly;
+        event.stopPropagation();
+      }
       if (!canAttach) return;
-      const pasted = event.clipboardData?.getData("text/plain") ?? "";
       if (pasted.length <= LONG_PASTE_CHARS) return;
       /*
        * THE MODEL READS AT MOST MAX_EXTRACTED_CHARACTERS OF A TEXT ATTACHMENT, so a card made from a
@@ -1773,31 +1785,6 @@ function ComposerImpl({
     [canAttach, stageFiles],
   );
 
-  /**
-   * The image half of a paste that our own listener let through.
-   *
-   * `PromptArea` has its own rule for a clipboard carrying BOTH text and an image: if the
-   * `text/html` is Microsoft Office markup it inserts the TEXT and ignores the image, because a
-   * copied Excel cell or Word block is text that happens to ship a picture of itself. Anything else
-   * it treats as an image, calls this, and RETURNS — having already called `preventDefault` and
-   * inserted nothing.
-   *
-   * WHICH SOURCES LAND WHERE, SAID PLAINLY, BECAUSE THE SECOND GROUP IS NOT COVERED. Word and Excel
-   * write Office markup, so their text is typed. Google Sheets and Numbers do not, so they take the
-   * second branch: this prop attaches their image and THEIR TEXT IS NOT TYPED. Having the prop is
-   * still strictly better than not having it — without it that same paste calls nothing at all, so
-   * there is no text AND no attachment, which is the failure our own listener was written to avoid
-   * — but it does not make the spreadsheet case right, and this does not claim it does. See
-   * `shouldClaimPaste` in `shared/attachments.ts` for the rule and for why it is being kept.
-   *
-   * Routing it into `stageFiles` means the file arrives by the same door as the picker and the
-   * drop, so it is screened, capped and refused in the same words.
-   *
-   * EVERY BRANCH BELOW HAS TO PASS IT, WHICH IS THE WHOLE OF THIS PROP'S CORRECTNESS. It went on
-   * the compact one alone for a while, and the full-size branch — the shape the home screen draws
-   * — swallowed exactly this paste in silence. `composer-paste.test.tsx` renders that branch for
-   * no other reason.
-   */
   // Persist original files as soon as picked, then replace their upload references when ready.
   // A reload reuses a staged row; it never uploads another copy to discover whether Send landed.
   useExternalConnection(
@@ -2131,33 +2118,8 @@ function ComposerImpl({
     [stageFiles],
   );
 
-  /**
-   * THE THIRD DOOR, SHUT — AND SHUT AHEAD OF THE SDK'S OWN.
-   *
-   * `useAttachments` installs a bubble-phase `document` paste listener that pre-filters the
-   * clipboard with the same exact `file.type === filter` comparison `withMediaTypeOnly` exists to
-   * survive, and then calls `processFiles` directly. A pasted `text/plain;charset=utf-8` file —
-   * which is what a browser reports for some clipboard entries — fails that comparison, and the
-   * listener then returns having uploaded nothing, said nothing and called no `onUploadFailed`.
-   * Silent. Paste also skipped the per-message cap and `MAX_FILE_BYTES`, which our screen enforces
-   * and the SDK's does not.
-   *
-   * So this one listens in the CAPTURE phase, which runs before the hook's, and `stopPropagation`
-   * on a paste we claim means the hook's listener never runs at all. What we claim goes through
-   * `stageFiles`, the same path the `+` button and the drop already take, so screening, the cap and
-   * the wording of a refusal are identical whichever way the file arrived.
-   *
-   * `shouldClaimPaste` decides whether the paste is ours: text wins whenever the clipboard carries
-   * any, and a file is ours only when there is none. Copying a cell from a spreadsheet puts BOTH an
-   * image and text on the clipboard, and claiming that paste attached a screenshot of the cell and
-   * typed nothing.
-   *
-   * DECLINING IS NOT THE SAME AS THE TEXT BEING TYPED. What a declined paste does next is
-   * PromptArea's rule, and it types the text only when the `text/html` is Microsoft Office markup.
-   * So Word and Excel are handled; Google Sheets and Numbers are not — their image is attached
-   * through `stagePastedImage` below and their text is lost. That is a known defect being kept for
-   * now, and it is written out in full on `shouldClaimPaste` in `shared/attachments.ts`.
-   */
+  // File-only pastes are captured before the attachment hook. They go through the same
+  // size, type and count checks as the picker. Mixed text goes through handleRawPaste.
   const valueRef = useRef(value);
   valueRef.current = value;
   const handOff = useCallback(

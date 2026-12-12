@@ -1,0 +1,15 @@
+[Unit]
+Description=ChisaBot private instance health and anonymized request counts
+After=docker.service
+
+[Service]
+Type=oneshot
+# Set CHISABOT_MONITOR_CERT_FILE in a host-specific systemd drop-in.
+ExecStart=/usr/bin/node /opt/chisabot-ops/monitor-instance.mjs
+StateDirectory=chisabot-observer
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=150
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true

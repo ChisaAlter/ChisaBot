@@ -145,8 +145,8 @@ export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
   }
 
   const projections = config.pooledKeys ?? [];
-  const healthyPoolCount = projections.filter((k) => k.healthy).length;
-  const pooledCount = projections.length;
+  const healthyPoolCount = projections.filter((k) => k.hasApiKey && k.healthy).length;
+  const pooledCount = projections.filter((k) => k.hasApiKey).length;
 
   const chatDirty =
     draft.provider !== config.provider ||
@@ -203,11 +203,11 @@ export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
           <SettingsRow
             badge={
               <StatusPill
-                dot={config.useApiKey && config.hasApiKey}
+                dot={config.useApiKey && (config.hasApiKey || pooledCount > 0)}
                 tone={
                   !config.useApiKey
                     ? "neutral"
-                    : config.hasApiKey
+                    : config.hasApiKey || pooledCount > 0
                       ? "ok"
                       : "warn"
                 }
@@ -219,6 +219,8 @@ export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
                     <IconCheck className="size-3" />
                     {"API Key 已配置"}
                   </>
+                ) : pooledCount > 0 ? (
+                  "使用密钥池"
                 ) : (
                   "API Key 未配置"
                 )}

@@ -1,7 +1,7 @@
-import { pageHead } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { PendingInbox } from "@/components/approvals/inbox";
 import { PageShell } from "@/components/layout/page-shell";
+import { pageHead } from "@/lib/page-title";
 export const Route = createFileRoute("/_authed/_app/approvals")({
   head: () => pageHead("待处理"),
   component: ApprovalsPage,
@@ -11,9 +11,7 @@ function ApprovalsPage() {
   return (
     <PageShell
       title={"待处理"}
-      description={
-        "等你点头的事：机器人在聊天里问过、你还没回的确认，它在等你回答的问题，以及任务中心待确认的决定。"
-      }
+      description="在这里确认操作、回答助手的问题，也可以查看处理记录。"
     >
       <PendingInbox />
     </PageShell>

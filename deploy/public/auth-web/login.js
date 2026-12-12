@@ -62,6 +62,19 @@
     input.addEventListener("input", () => setError(""));
   }
 
+  // The keyboard can shrink the viewport after the browser has focused the field.
+  const viewport = window.visualViewport;
+  viewport?.addEventListener("resize", () => {
+    const field = document.activeElement;
+    if (!field?.matches("body.chisabot .field input")) return;
+    const { top, bottom } = field.getBoundingClientRect();
+    if (
+      top < viewport.offsetTop ||
+      bottom > viewport.offsetTop + viewport.height
+    )
+      field.scrollIntoView({ block: "center" });
+  });
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submitting) return;

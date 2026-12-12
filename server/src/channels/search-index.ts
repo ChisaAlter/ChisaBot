@@ -6,10 +6,11 @@
  *   diffing direct thread messages so unchanged turns incur zero bigram recomputation or DB writes.
  * - Provides an idempotent bounded-batch backfill routine for existing threads and group messages.
  */
-import { and, eq, sql as drizzleSql } from "drizzle-orm";
+import { and, sql as drizzleSql, eq } from "drizzle-orm";
+import { makePgArray } from "drizzle-orm/pg-core";
 import type { Database } from "../db/client";
-import { channelSearchMessages } from "../db/schema/conversations";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { channelSearchMessages } from "../db/schema/conversations";
 
 /** 只有用户与助手可见对话消息在聊天列表中有 [data-message-id] 锚点，tool / system / activity / reasoning 绝不暴露进搜索结果。 */
 export const SEARCHABLE_MESSAGE_ROLES = new Set(["user", "assistant"]);
@@ -183,7 +184,9 @@ function isUndefinedTableError(error: unknown): boolean {
 function sqlClientOf(
   target: Database | SearchIndexSqlClient,
 ): SearchIndexSqlClient {
-  return "unsafe" in target ? target : target.$client;
+  // The recovering Bun SQL proxy resolves `unsafe` through get, so testing
+  // membership on the callable target misses it. Drizzle owns $client.
+  return "$client" in target ? target.$client : target;
 }
 
 async function hasSearchIndexTables(
@@ -299,6 +302,8 @@ async function resolveDirectThreadTarget(
 
 const UPSERT_CHUNK_SIZE = 50;
 
+// Bun SQL's unsafe() stringifies a bare JS array as a comma-separated
+// string. Bind the same escaped text[] value as Drizzle's typed inserts.
 async function upsertDirectRowsChunked(
   sql: SearchIndexSqlClient,
   ownerUserId: string,
@@ -326,7 +331,7 @@ async function upsertDirectRowsChunked(
         row.messageOrd,
         row.messageCreatedAt.toISOString(),
         row.bodyText,
-        grams,
+        makePgArray(grams),
       );
       paramIndex += 10;
     }
@@ -484,7 +489,7 @@ export async function syncDirectThreadSearchMessages(
          AND channel_id = $1
          AND thread_id = $2
          AND message_id = ANY($3::text[])`,
-      [channelId, input.threadId, toDeleteIds],
+      [channelId, input.threadId, makePgArray(toDeleteIds)],
     );
     deletedCount += toDeleteIds.length;
   }
@@ -602,7 +607,7 @@ export async function upsertDirectSearchMessage(
       input.messageOrd ?? 0,
       messageCreatedAt.toISOString(),
       bodyText,
-      grams,
+      makePgArray(grams),
     ],
   );
 }
@@ -957,7 +962,7 @@ export async function backfillChannelSearchMessages(
         `DELETE FROM channel_search_messages
          WHERE source_kind = 'group' AND message_id = ANY($1::text[])
          RETURNING message_id`,
-        [toDeleteIds],
+        [makePgArray(toDeleteIds)],
       );
       result.groupMessagesDeleted += removed.length;
     }
@@ -982,7 +987,7 @@ export async function backfillChannelSearchMessages(
           item.agentId,
           item.messageCreatedAt.toISOString(),
           item.bodyText,
-          grams,
+          makePgArray(grams),
         );
         paramIndex += 9;
       }

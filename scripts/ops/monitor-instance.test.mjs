@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { countLine, evaluateHealth } from "./monitor-instance.mjs";
+
+test("only classified counts survive the input boundary", () => {
+  const counts = {};
+  for (const line of [
+    '192.0.2.1 "POST /api/threads/private/truncate?data=private HTTP/2.0" 500 21',
+    '192.0.2.1 "GET /auth/secret HTTP/1.1" 502 3',
+    '192.0.2.1 "GET /assets/a.js HTTP/1.1" 200 128',
+  ])
+    countLine(counts, "gateway", line);
+  countLine(
+    counts,
+    "app",
+    '{"type":"channel-summary-gave-up","channelId":"private","reason":"Thread not found"}',
+  );
+  countLine(
+    counts,
+    "app",
+    '{"type":"thread-truncate-failed","mode":"edit","code":"42P01"}',
+  );
+  countLine(
+    counts,
+    "app",
+    '{"type":"thread-truncate-failed","mode":"private","code":"sensitive"}',
+  );
+  assert.deepEqual(counts, {
+    "truncate.500": 1,
+    "auth.502": 1,
+    "summary.missing": 1,
+    "history.edit.42P01": 1,
+  });
+});
+
+test("a newly completed batch neither erases nor extends prior offsite coverage", () => {
+  const now = 1730000000;
+  const backup = {
+    ok: true,
+    details: {
+      local: "ready",
+      offsite: "ready",
+      completedAt: new Date(now * 1000).toISOString(),
+    },
+  };
+  const first = evaluateHealth({ backup }, null, now);
+  assert.equal(first.status.offsite, true);
+  backup.details.offsite = "missing";
+  const next = evaluateHealth({ backup }, first.copiedAt, now + 86400);
+  assert.equal(next.latestCopied, false);
+  assert.equal(next.status.offsite, true);
+  assert.equal(
+    evaluateHealth({ backup }, next.copiedAt, now + 31 * 3600).status.offsite,
+    false,
+  );
+  assert.equal(evaluateHealth({}, null, now).status.app, false);
+});

@@ -16,13 +16,13 @@ import {
   ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
   ACTIVE_CORE_PIN_STATES,
   CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
-  checkSettlementInvariants,
   type CoreRunPinState,
+  checkSettlementInvariants,
+  type DshJournalStatus,
   decideFinalSettlement,
   decideInboxPauseGate,
   decideRecoveredBindingGate,
   decideRecoveryAdmission,
-  type DshJournalStatus,
   EXECUTION_SETTLEMENT_PROTOCOL,
   type ExecutionSettlementParticipant,
   type ExecutionSettlementSnapshot,
@@ -47,6 +47,7 @@ type LeaseState = {
   lastReleasedEpoch: number;
   dshActiveRun: RunId | null;
   pendingStaleRelease: RunId | null;
+  pendingStop: RunId | null;
   stolenReleaseViolation: boolean;
 };
 
@@ -62,6 +63,7 @@ const initialLeaseState = (): LeaseState => ({
   lastReleasedEpoch: 0,
   dshActiveRun: null,
   pendingStaleRelease: null,
+  pendingStop: null,
   stolenReleaseViolation: false,
 });
 
@@ -154,6 +156,11 @@ function buildTransitions(): ModelTransition<LeaseState>[] {
         apply: (s) => ({ ...s, runs: { ...s.runs, [r]: "stopping" } }),
       },
       {
+        name: `defer_stop_${r}`,
+        guard: (s) => !s.pendingStop && s.lockOwner === r && s.runs[r] === "running",
+        apply: (s) => ({ ...s, pendingStop: r }),
+      },
+      {
         name: `dsh_confirm_exit_${r}`,
         guard: (s) => s.dshActiveRun === r,
         apply: (s) => ({ ...s, dshActiveRun: null }),
@@ -171,6 +178,18 @@ function buildTransitions(): ModelTransition<LeaseState>[] {
     );
   }
   list.push(
+    {
+      name: "deliver_delayed_stop_or_orphan_unlock",
+      guard: (s) => s.pendingStop !== null,
+      apply: (s) => {
+        const target = s.pendingStop;
+        const next = { ...s, pendingStop: null };
+        if (!target || s.lockOwner !== target) return next;
+        if (s.dshActiveRun === target)
+          return { ...next, runs: { ...s.runs, [target]: "stopping" } };
+        return applyOrphanOrSweepRecovery(next, false);
+      },
+    },
     { name: "lease_expire", guard: (s) => s.lockOwner !== null && s.leaseActive, apply: (s) => ({ ...s, leaseActive: false }) },
     {
       name: "sweep_expired_locks",
@@ -211,16 +230,23 @@ const leaseModel: StateModel<LeaseState> = {
     [
       s.runs.r1, s.runs.r2, s.heldEpoch.r1 ?? "_", s.heldEpoch.r2 ?? "_",
       s.lockOwner ?? "_", s.leaseActive ? 1 : 0, s.leaseEpoch, s.lastReleasedEpoch,
-      s.dshActiveRun ?? "_", s.pendingStaleRelease ?? "_", s.stolenReleaseViolation ? 1 : 0,
+      s.dshActiveRun ?? "_", s.pendingStaleRelease ?? "_", s.pendingStop ?? "_", s.stolenReleaseViolation ? 1 : 0,
     ].join("|"),
   transitions: buildTransitions(),
   isTerminal: (s) =>
     s.lockOwner === null &&
     s.dshActiveRun === null &&
     s.pendingStaleRelease === null &&
+    s.pendingStop === null &&
     RUN_IDS.every((r) => s.runs[r] !== "running" && s.runs[r] !== "stopping") &&
     (s.leaseEpoch >= MAX_EPOCH || RUN_IDS.every((r) => s.runs[r] === "completed" || s.runs[r] === "interrupted")),
   invariants: [
+    {
+      name: "an_owner_cannot_have_an_interrupted_run_record",
+      check: (s) => !s.lockOwner ||
+        s.runs[s.lockOwner] === "running" || s.runs[s.lockOwner] === "stopping" ||
+        "An interrupted run still has the successor's lease",
+    },
     {
       name: "single_active_lease_owner",
       check: (s) => {
@@ -267,7 +293,12 @@ describe("formal: conversation turn lease / stop / recovery", () => {
           for (const pick of picks) {
             const t = transitions[pick];
             if (!t?.guard(state)) continue;
+            const before = state;
             state = t.apply(state);
+            if (t.name === "deliver_delayed_stop_or_orphan_unlock" && before.pendingStop !== before.lockOwner) {
+              expect(state.runs).toEqual(before.runs);
+              expect(state.lockOwner).toBe(before.lockOwner);
+            }
             for (const inv of leaseModel.invariants) expect(inv.check(state)).toBe(true);
           }
           if (state.dshActiveRun) state = { ...state, dshActiveRun: null };

@@ -35,7 +35,7 @@
 ### 2.1 共享预构建（Linux 一次构建、双端复用）
 
 1. **`web-bundle` job**：运行 `bun install --frozen-lockfile --omit=peer --linker hoisted` → `bun run generate:app-config` → 注入 `VITE_CHISABOT_BUILD_ID="pc-$VERSION"` 构建 `app/dist`，上传 `web-bundle-dist`。
-2. **`local-server-bundle` job**：安装 `runtime/dsh` 生产依赖后执行 [pc/scripts/stage-local-server.js](../pc/scripts/stage-local-server.js) `--version "$VERSION"` 与 `--verify-dir`，生成零重叠平铺三目录（`core/`、`server-deps/`、`dsh-deps/`），上传 `local-server-bundle-dist`。
+2. **`local-server-bundle` job**：安装 `runtime/dsh` 生产依赖后执行 `bun run build:extension`，再执行 [pc/scripts/stage-local-server.js](../pc/scripts/stage-local-server.js) `--version "$VERSION" --extension-dir browser-extension/dist` 与 `--verify-dir`。`core/extension/` 随内置服务携带同版扩展清单和 ZIP。三个互不重叠的平铺目录（`core/`、`server-deps/`、`dsh-deps/`）上传为 `local-server-bundle-dist`。开发环境省略 `--extension-dir` 时允许不打包扩展。
 
 ### 2.2 Windows 与 macOS 目标平台装配
 

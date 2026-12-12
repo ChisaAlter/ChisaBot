@@ -1,4 +1,8 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
+import { useExternalConnection } from "@/hooks";
+import { objectConnectionKey } from "@/lib/connection-key";
+import { restoreQueue } from "./thread-inbox";
+import type { StopHandle } from "./turn-stop";
 
 /**
  * CB-104: follow-ups held by Stop are drawn once — as a held item above the composer with
@@ -56,74 +60,56 @@ export function shouldStopOnEscape(event: {
   );
 }
 
-/**
- * CB-104: the server half of Stop (POST …/unlock → runner.stop). Resolves false on a network error,
- * a timeout or any non-2xx, so the caller can say so instead of quietly flipping back to 「停止」.
- */
-export async function requestStop(
-  threadId: string,
-  fetchImpl: typeof fetch = fetch,
-  timeoutMs = 8_000,
-): Promise<boolean> {
-  if (!threadId) return false;
-  try {
-    const response = await fetchImpl(
-      `/api/conversations/threads/${encodeURIComponent(threadId)}/unlock`,
-      {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-        signal: AbortSignal.timeout(timeoutMs),
-      },
-    );
-    return response.ok;
-  } catch {
-    return false;
-  }
-}
-
-/** Turn statuses that mean the turn is over, so a failed stop request no longer matters. */
-export const ENDED_TURN_STATUSES: ReadonlySet<string> = new Set([
-  "done",
-  "stopped",
-  "error",
-]);
-
-export type StopRequestTurn = {
-  /** Whether this turn is still running; `undefined` while not known yet (never clears). */
-  running?: boolean;
-  /** This turn's status, when the caller has one (`done` / `stopped` / `error` end it). */
-  status?: string | null;
+type StopAttempt = {
+  handle: StopHandle;
+  phase: "sending" | "waiting" | "failed";
 };
 
-/**
- * Send the stop request; `failed` (prompting 「停止失败，重试」) stays true until a retry succeeds or
- * the turn ends: `running` reported false, or `status` entering done / stopped / error. A new turn
- * (`running` false → true) never inherits the previous turn's failure.
- */
-export function useStopRequest(
-  threadId: string,
-  fetchImpl?: typeof fetch,
-  turn: StopRequestTurn = {},
-) {
-  const [failed, setFailed] = useState(false);
-  const { running, status } = turn;
-  const [prevRunning, setPrevRunning] = useState(running);
-  const ended =
-    running === false || (status != null && ENDED_TURN_STATUSES.has(status));
-  if (prevRunning !== running) {
-    setPrevRunning(running);
-    if (ended || (running === true && prevRunning === false)) {
-      setFailed(false);
-    }
-  } else if (ended && failed) {
-    setFailed(false);
-  }
-  const send = useCallback(async () => {
-    const ok = await requestStop(threadId, fetchImpl ?? fetch);
-    setFailed(!ok);
-    return ok;
-  }, [threadId, fetchImpl]);
-  const clear = useCallback(() => setFailed(false), []);
-  return { failed: failed && !ended, send, clear };
+/** One click, including any retries and late replies, belongs to one observed turn. */
+export function useStopRequest(threadId: string) {
+  const [attempt, setAttempt] = useState<StopAttempt | null>(null);
+  const current = attempt?.handle.current() ? attempt : null;
+  const send = (handle: StopHandle | null) => {
+    if (!handle?.current()) return;
+    const next: StopAttempt = { handle, phase: "sending" };
+    setAttempt(next);
+    const settle = (phase: StopAttempt["phase"]) => {
+      setAttempt((prev) => prev === next ? { handle, phase } : prev);
+    };
+    void handle.send().then(() => settle("waiting"), () => settle("failed"));
+  };
+  // A failed request is retryable until the turn ends. Do not detach an admission in flight.
+  useExternalConnection(
+    current && current.phase !== "sending" ? objectConnectionKey(current) : false,
+    (_key, signal) => {
+      if (!current) return;
+      let inFlight = false;
+      const check = async () => {
+        if (inFlight || signal.aborted || document.hidden) return;
+        inFlight = true;
+        try {
+          const state = await restoreQueue(threadId, { signal });
+          if (!signal.aborted && state?.running === false) {
+            setAttempt((prev) => prev === current ? null : prev);
+            current.handle.detach();
+          }
+        } finally {
+          inFlight = false;
+        }
+      };
+      void check();
+      const timer = setInterval(check, 1_500);
+      document.addEventListener("visibilitychange", check);
+      return () => {
+        clearInterval(timer);
+        document.removeEventListener("visibilitychange", check);
+      };
+    },
+  );
+  return {
+    failed: current?.phase === "failed",
+    stopping: current?.phase === "sending" || current?.phase === "waiting",
+    send,
+    retry: () => send(current?.handle ?? null),
+  };
 }

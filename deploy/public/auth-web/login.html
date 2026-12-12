@@ -2,7 +2,7 @@
 <html lang="zh-CN" class="chisabot-login">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#9dbddc" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0c1730" media="(prefers-color-scheme: dark)">
@@ -49,13 +49,13 @@
           <form id="login-form" action="/auth/login" method="post">
             <div class="field">
               <label for="username">账号</label>
-              <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="" required maxlength="100">
+              <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="" required maxlength="100" aria-describedby="login-error">
             </div>
             <div class="field">
               <label for="password">密码</label>
               <div class="password-control">
-                <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024" aria-describedby="login-error">
-                <button id="password-toggle" class="password-toggle" type="button" aria-label="显示密码" aria-pressed="false">显示</button>
+                <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024" aria-describedby="login-error" enterkeyhint="go">
+                <button id="password-toggle" class="password-toggle" type="button" aria-label="显示密码" aria-controls="password" aria-pressed="false">显示</button>
               </div>
             </div>
             <div class="login-options">

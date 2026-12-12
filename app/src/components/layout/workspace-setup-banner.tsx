@@ -9,7 +9,7 @@ import {
 import type { ShellScope } from "@/components/layout/glass-topbar";
 import { Button } from "@/components/ui/button";
 import { type AuthenticatedUser, currentUserQueryOptions } from "@/lib/auth/queries";
-import type { ModelSettingsCurrent } from "@/lib/model-settings/form";
+import { canLoadModelCatalog, type ModelSettingsCurrent } from "@/lib/model-settings/form";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 
 export type SetupPromptKind = "model" | "profile";
@@ -62,12 +62,7 @@ export function isModelUnconfigured(
   config: ModelSettingsCurrent | undefined,
 ): boolean {
   if (!config) return false;
-  if (!config.model.trim() || !config.baseUrl.trim()) return true;
-  if (config.useApiKey) {
-    const hasPooledKey = config.pooledKeys?.some((entry) => entry.hasApiKey) ?? false;
-    return !config.hasApiKey && !hasPooledKey;
-  }
-  return false;
+  return !config.model.trim() || !canLoadModelCatalog(config);
 }
 
 export type WorkspaceSetupPromptSelection =
@@ -155,15 +150,15 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
   return (
     <section
       aria-label={isModelPrompt ? "模型配置提示" : "个人资料设置提示"}
-      className="mx-3 mt-2.5 shrink-0 sm:mx-4"
+      className="mx-3 mt-1 shrink-0 sm:mx-4 sm:mt-2.5"
       data-prompt-kind={prompt.kind}
       data-testid="workspace-setup-banner"
     >
       <div
-        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-border/70 bg-card/80 px-3.5 py-2 shadow-xs"
+        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border border-border/70 bg-card/80 py-1 pl-3 pr-1 sm:px-3.5 sm:py-2"
         data-surface="control"
       >
-        <div className="flex min-w-0 flex-[1_1_13rem] items-start gap-2">
+        <div className="flex min-w-0 flex-[1_1_13rem] items-start gap-2 max-sm:basis-36">
           {isModelPrompt ? (
             <IconBrain
               aria-hidden
@@ -177,25 +172,25 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
           )}
           <p className="min-w-0 break-words text-[13px] text-muted-foreground leading-5">
             {isModelPrompt
-              ? "尚未配置模型服务商，配置后即可开始对话"
-              : "欢迎来到 ChisaBot，随时设置你的显示名称与头像"}
+              ? "先配置聊天模型，即可开始对话。"
+              : "设置你的显示名称和头像。"}
           </p>
         </div>
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {isModelPrompt ? (
             <Button
-              className="h-7 px-2.5 text-xs"
+              className="h-8 px-2.5 text-[13px] max-sm:min-h-11"
               data-testid="workspace-setup-action"
               onClick={() => void navigate({ to: "/admin/models" })}
               size="sm"
               type="button"
-              variant="outline"
+              variant="default"
             >
               {"配置模型"}
             </Button>
           ) : (
             <Button
-              className="h-7 px-2.5 text-xs"
+              className="h-8 px-2.5 text-[13px] max-sm:min-h-11"
               data-testid="workspace-setup-action"
               onClick={() => openAccountDialog("profile")}
               onFocus={() => preloadAccountDialog("profile")}
@@ -209,7 +204,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
           )}
           <button
             aria-label="关闭提示"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:size-11"
             data-testid="workspace-setup-dismiss"
             onClick={handleDismiss}
             type="button"

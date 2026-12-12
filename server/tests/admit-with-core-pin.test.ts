@@ -11,6 +11,7 @@ import { admitCommandWithCorePin } from "../src/conversations/admit-with-core-pi
 import { createConversationCommands } from "../src/conversations/commands";
 import { createPgliteDatabase, type Database } from "../src/db/client";
 import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
+import { ensureTruncationTable } from "../src/thread-truncate";
 
 const ACTOR_ID = "user-admit-pin";
 const AGENT_ID = "bot-admit-pin";
@@ -71,6 +72,52 @@ describe("admitCommandWithCorePin PGlite transactional integration", () => {
 
   afterAll(async () => {
     await closeDb();
+  });
+
+  test("regeneration admits one fresh command per committed revision, never for a stale parent", async () => {
+    await ensureTruncationTable(database);
+    const threadId = nextThreadId();
+    const agent = new DummyAgent();
+    const input = makeRunInput(threadId, "question", "same question");
+    const sql = database.$client;
+    await sql.unsafe(
+      `INSERT INTO chisabot_local_threads(id, owner_user_id, agent_id, messages)
+       VALUES ($1,$2,$3,$4::text::jsonb)`,
+      [threadId, ACTOR_ID, AGENT_ID, JSON.stringify(input.messages)],
+    );
+    const original = await commands.accept(ACTOR_ID, AGENT_ID, input);
+    const revision = () =>
+      sql.unsafe(
+        `INSERT INTO chisabot_thread_truncations(thread_id,owner_user_id,from_message_id,mode)
+         VALUES ($1,$2,'question','regenerate')`,
+        [threadId, ACTOR_ID],
+      );
+    let commits = 0;
+    const send = (version: string, parent = "question") =>
+      admitCommandWithCorePin({
+        commands,
+        actorId: ACTOR_ID,
+        agentId: AGENT_ID,
+        agent,
+        runInput: makeRunInput(threadId, parent, "same question", {
+          forwardedProps: { chisabotRegenerateRevision: version },
+        }),
+        preparePin: async ({ runId }) => runId,
+        commitPin: async () => ++commits,
+      });
+    await revision();
+    await expect(send("1", "another")).rejects.toMatchObject({ status: 409 });
+    const [one, retry] = await Promise.all([send("1"), send("1")]);
+    expect(one.record.run_id).not.toBe(original.record.run_id);
+    expect(one.record.run_id).toBe(retry.record.run_id);
+    expect(one.record.command_id).toBe("regenerate:1:question");
+    await revision();
+    await revision();
+    await expect(send("2")).rejects.toMatchObject({ status: 409 });
+    const next = await send("3");
+    expect(next.record.run_id).not.toBe(one.record.run_id);
+    expect((await send("1")).record.run_id).toBe(one.record.run_id);
+    expect(commits).toBe(2);
   });
 
   test("generates a server runId and commits the core pin atomically inside commands.accept", async () => {

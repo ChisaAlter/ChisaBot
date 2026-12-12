@@ -158,19 +158,13 @@ export function GlobalCoreSummary({
             <span
               className="inline-flex min-h-[26px] max-w-full shrink-0 cursor-help flex-wrap items-center gap-1.5 self-start rounded-full border border-[var(--line)] bg-[var(--inset-soft)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--ink-2)]"
               data-testid="core-failure-policy-badge"
-              title="遵循 fail-closed 原则：当目标引擎离线、未认证或缺少授权工作区时，系统会返回明确结构化错误并引导修复，绝不静默回退到其他引擎。"
+              title="引擎离线、未登录或工作区未授权时，会提示具体原因，不会自动切换到其他引擎。"
             >
               <span
                 aria-hidden="true"
                 className="size-1.5 rounded-full bg-[var(--accent)]"
               />
-              <span>
-                {"异常策略："}
-                <code className="font-mono text-[11px] text-[var(--accent-ink)]">
-                  {"fail-closed"}
-                </code>
-                {" · 明确报错"}
-              </span>
+              <span>{"不可用时提示原因"}</span>
             </span>
           </div>
 

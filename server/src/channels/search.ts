@@ -4,6 +4,7 @@
  * 检索当前用户有权限访问的 1:1 对话可见消息（user / assistant）与群聊消息（group_messages），
  * 并以独立分支匹配会话元数据（标题 / 摘要 / 最近消息 / 参与机器人名），返回摘要、高亮区间与参与机器人。
  */
+import { makePgArray } from "drizzle-orm/pg-core";
 import type { AgentActor } from "../agents/profile-types";
 import type { Database } from "../db/client";
 import { DRAFT_AGENT_CHANNEL_DESCRIPTION } from "./drafts";
@@ -515,7 +516,7 @@ function buildFilteredGlobalMessageQuery(input: {
 }): { sql: string; params: unknown[] } {
   const params: unknown[] = [
     input.actorId,
-    input.queryGrams,
+    makePgArray(input.queryGrams),
     input.pattern,
     input.candidateLimit,
     input.draftDescription,
@@ -1020,7 +1021,12 @@ export async function searchChannelThreadMessages(
     return { hits: [], total: 0, hasMore: false, backfillComplete };
   }
 
-  const params: unknown[] = [actor.id, channelId, queryGrams, pattern];
+  const params: unknown[] = [
+    actor.id,
+    channelId,
+    makePgArray(queryGrams),
+    pattern,
+  ];
   const extraConditions: string[] = [];
   if (options.role) {
     params.push(options.role);

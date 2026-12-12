@@ -4,6 +4,7 @@ import {
   IconCreditCard,
   IconDeviceDesktop,
   IconPlugConnected,
+  IconRobot,
   IconSend2,
   IconShieldCheck,
   IconTrash,
@@ -11,6 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useRef, useState } from "react";
+import { DecisionDetails } from "@/components/approvals/decision-details";
 import { ContinuationStatus } from "@/components/chat/continuation-status";
 import {
   DecisionCard,
@@ -33,7 +35,6 @@ import {
 import { isChatRunning } from "@/lib/conversations/computer-activity";
 import { workerKeys } from "@/lib/conversations/workers";
 import { formatUserError } from "@/lib/user-error";
-import { cn } from "@/lib/utils";
 import {
   CONFIRM_CATEGORY_INFO,
   CONFIRM_RESUME_MARKER,
@@ -50,7 +51,10 @@ import {
  *   支持顶部多后台并行无彩条来源归属标头 `.decision-origin-row`；
  * - 已决定态：原地收起为显著更轻的单行 `data-surface="inset"`（`12px`）摘要。
  */
-const ICON: Record<ConfirmCategory, typeof IconSend2> = {
+// Bot management is an upstream approval, not a server confirmation preference.
+type CardCategory = ConfirmCategory | "bot";
+const ICON: Record<CardCategory, typeof IconSend2> = {
+  bot: IconRobot,
   message: IconSend2,
   delete: IconTrash,
   purchase: IconCreditCard,
@@ -66,7 +70,7 @@ const DECIDED_TEXT: Record<Exclude<ConfirmStatus, "pending">, string> = {
 };
 
 export type ConfirmCardModel = {
-  category: ConfirmCategory;
+  category: CardCategory;
   /** 卡片顶上那行小字，默认「需要你确认 · 类别」。 */
   eyebrow?: string;
   title: string;
@@ -83,7 +87,7 @@ export type ConfirmCardModel = {
 };
 
 function iconToneFor(
-  category: ConfirmCategory,
+  category: CardCategory,
   status: ConfirmStatus,
 ): DecisionTone {
   if (status === "approved") return "success";
@@ -173,10 +177,9 @@ export function ConfirmCardView({
     deny.state === "pending" ||
     always.state === "pending";
   const Icon = ICON[model.category] ?? IconShieldCheck;
-  const info = CONFIRM_CATEGORY_INFO[model.category] ?? {
-    label: "敏感操作",
-    locked: false,
-  };
+  const info = model.category === "bot"
+    ? { label: "管理机器人", locked: false }
+    : CONFIRM_CATEGORY_INFO[model.category] ?? { label: "敏感操作", locked: false };
   const details = Array.isArray(model.details) ? model.details : [];
   const failure = continuationError(model.continuation);
   const trimmedScopeHint = scopeHint?.trim();
@@ -314,31 +317,7 @@ export function ConfirmCardView({
     >
       {pending && details.length > 0 ? (
         <DecisionInsetSlot>
-          <dl className="cf-details flex flex-col gap-1.5">
-            {details.map((detail, index) => (
-              <div
-                className="cf-row grid grid-cols-[minmax(0,6.5rem)_1fr] gap-x-3 gap-y-0.5 text-xs"
-                // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
-                key={`${detail.label}-${index}`}
-              >
-                <dt className="truncate text-[var(--ink-4)]">{detail.label}</dt>
-                {detail.diff ? (
-                  <dd className="cf-diff min-w-0">
-                    <DiffLines diff={detail.value} />
-                  </dd>
-                ) : (
-                  <dd
-                    className={cn(
-                      "min-w-0 break-words [overflow-wrap:anywhere] text-[var(--ink-1)]",
-                      detail.code && "is-code font-mono",
-                    )}
-                  >
-                    {detail.value}
-                  </dd>
-                )}
-              </div>
-            ))}
-          </dl>
+          <DecisionDetails details={details} />
         </DecisionInsetSlot>
       ) : null}
     </DecisionCard>
@@ -604,31 +583,3 @@ export function ConfirmResumeRow({ text }: { text: string }): ReactNode {
 }
 export const isConfirmResume = (text: string) =>
   text.startsWith(CONFIRM_RESUME_MARKER);
-
-/** 设备改文件的 unified diff：加行绿、删行红、@@ 灰。 */
-function DiffLines({ diff }: { diff: string }) {
-  return (
-    <pre className="device-diff is-approval tl-inset-output">
-      {diff
-        .split("\n")
-        .slice(0, 300)
-        .map((line, index) => (
-          <span
-            className={cn(
-              line.startsWith("+") &&
-                !line.startsWith("+++") &&
-                "is-add text-[var(--sem-success)]",
-              line.startsWith("-") &&
-                !line.startsWith("---") &&
-                "is-del text-[var(--sem-danger)]",
-              line.startsWith("@@") && "is-hunk text-[var(--ink-4)]",
-            )}
-            // biome-ignore lint/suspicious/noArrayIndexKey: diff 行没有稳定 id，只渲染一次
-            key={index}
-          >
-            {`${line}\n`}
-          </span>
-        ))}
-    </pre>
-  );
-}

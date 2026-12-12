@@ -352,7 +352,7 @@ describe("WorkspaceSetupBanner", () => {
 
     const banner = await view.findByTestId("workspace-setup-banner");
     expect(banner.getAttribute("data-prompt-kind")).toBe("model");
-    expect(banner.textContent).toContain("尚未配置模型服务商，配置后即可开始对话");
+    expect(banner.textContent).toContain("先配置聊天模型，即可开始对话。");
     expect(banner.textContent).not.toContain("本地对话");
 
     await act(async () => {

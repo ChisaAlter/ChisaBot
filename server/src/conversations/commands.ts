@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { RunAgentInput } from "@ag-ui/client";
+import {
+  conversationCommandId,
+  regenerationRevision,
+} from "../../../shared/conversation-command";
 import type { Database } from "../db/client";
 
 export type ConversationCommandRecord = {
@@ -43,7 +47,8 @@ export function createConversationCommands(database: Database) {
         (message) => message.role === "user",
       );
       if (!latest) throw new Error("A user message is required.");
-      const commandId = latest.id;
+      const commandId = conversationCommandId(latest.id, input.forwardedProps);
+      const revision = regenerationRevision(input.forwardedProps);
       const payload = JSON.stringify({
         message: latest,
         forwardedProps: input.forwardedProps ?? null,
@@ -52,6 +57,13 @@ export function createConversationCommands(database: Database) {
       // The saved run input is replayable admission data, never a model credential or tool grant.
       const saved = { ...input, runId, tools: [] };
       const executeAccept = async (tx: Pick<Database["$client"], "unsafe">) => {
+        if (revision) {
+          // Serialize with edits and branch selection, not with unrelated threads.
+          await tx.unsafe(
+            "SELECT id FROM chisabot_local_threads WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",
+            [input.threadId, owner],
+          );
+        }
         const inserted = await tx.unsafe<ConversationCommandRecord[]>(
           `INSERT INTO chisabot_conversation_commands(thread_id,command_id,run_id,owner_user_id,bot_id,payload,input)
           VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb) ON CONFLICT(thread_id,command_id) DO NOTHING RETURNING *`,
@@ -66,6 +78,20 @@ export function createConversationCommands(database: Database) {
           ],
         );
         if (inserted[0]) {
+          if (revision) {
+            const [active] = await tx.unsafe<{ id: string }[]>(
+              `SELECT t.id FROM chisabot_local_threads t
+               WHERE t.id=$1 AND t.owner_user_id=$2 AND t.agent_id=$3
+                 AND t.messages->-1->>'role'='user' AND t.messages->-1->>'id'=$4
+                 AND (SELECT count(*) FROM chisabot_thread_truncations WHERE thread_id=t.id)=$5::bigint
+                 AND (SELECT mode FROM chisabot_thread_truncations WHERE thread_id=t.id ORDER BY id DESC LIMIT 1)='regenerate'`,
+              [input.threadId, owner, botId, latest.id, revision],
+            );
+            if (!active)
+              throw Object.assign(new Error("会话版本已变化，请刷新后重试。"), {
+                status: 409,
+              });
+          }
           if (options?.onAcceptedInTx) {
             await options.onAcceptedInTx(inserted[0], tx);
           }
@@ -87,7 +113,7 @@ export function createConversationCommands(database: Database) {
           );
         return { record: existing, alreadyAccepted: true };
       };
-      if (options?.onAcceptedInTx && typeof sql.begin === "function") {
+      if (revision || (options?.onAcceptedInTx && typeof sql.begin === "function")) {
         return sql.begin((tx) => executeAccept(tx));
       }
       return executeAccept(sql);

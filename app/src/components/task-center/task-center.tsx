@@ -389,7 +389,7 @@ export function TaskCenter({
                       search || category
                         ? "没有匹配的任务"
                         : effectiveView === "inbox"
-                          ? "Inbox 暂时没有待办"
+                          ? "收件箱暂无待办"
                           : effectiveView === "active"
                             ? "当前没有进行中的任务"
                             : "尚无历史记录"

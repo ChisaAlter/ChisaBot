@@ -9,8 +9,9 @@
  * 3. The main entry chunk (`assets/index-*.js`) stays within its raw (< 500 kB)
  *    and gzip (<= 150 kB) size budgets.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 
 export const MAX_ENTRY_RAW_BYTES = 500_000;
 export const MAX_ENTRY_GZIP_BYTES = 150_000;
@@ -167,12 +168,25 @@ export function verifyDistDirectory(distDir: string): BundleVerificationResult {
   const rawBuffer = readFileSync(entryPath);
   const gzipBuffer = Bun.gzipSync(rawBuffer);
 
-  return verifyBundleArtifacts({
+  const result = verifyBundleArtifacts({
     html,
     entryFileName: relativeEntry,
     entryRawBytes: rawBuffer.byteLength,
     entryGzipBytes: gzipBuffer.byteLength,
   });
+  const assets = path.join(distDir, "assets");
+  for (const name of readdirSync(assets)) {
+    if (!name.endsWith(".gz")) continue;
+    const file = path.join(assets, name);
+    try {
+      const raw = readFileSync(file.slice(0, -3));
+      if (gunzipSync(readFileSync(file)).equals(raw)) continue;
+    } catch {
+      // Corrupt, missing or stale originals are all invalid build outputs.
+    }
+    result.errors.push(`Compressed asset does not match the final output: ${name}`);
+  }
+  return { ...result, ok: !result.errors.length };
 }
 
 if (import.meta.main) {

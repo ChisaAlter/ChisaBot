@@ -9,7 +9,7 @@
  *   第一条看得见的消息和它离顶边多远；在底部时记「在底部」和底下留的空白）、这段对话属于哪个机器人。
  * - 按一轮（干活卡的 turnKey）：干活卡点开了没有、这一轮干了多少秒。
  *
- * 内存里一份（切换时同步读，第一帧就是对的，不闪），写的时候合并 150ms 再落到 localStorage（刷新、重开客户端
+ * 视图偏好按账号合并写入，文字草稿按账号和对话单独存放。内存同步读，写入合并 600ms（刷新、重开客户端
  * 还在）。过期：机器人 30 天、草稿 7 天、滚动位置 1 天、干活卡 30 天；条数也有上限，最旧的先丢。
  * 附件的路由交接先用内存，Composer 将已选文件按账号保存在 IndexedDB，不占 localStorage。
  *
@@ -19,11 +19,13 @@
 import { toast } from "@/components/ui/toast";
 import type { PanelLayout } from "@/lib/panels/panel-layout";
 import { DRAFT_TTL_MS, type DraftFileSubmission } from "./draft-constants";
-import type { ComposerQuotePayload } from "./quote-event";
+import { DraftMemory, type TextDraft } from "./text-draft-memory";
 
 export { DRAFT_TTL_MS, type DraftFileSubmission };
 
+/** Read-only upgrade source. Never write a new cross-account snapshot. */
 export const UI_MEMORY_KEY = "chisabot-ui-memory:v1";
+const viewKey = () => `chisabot-ui-memory:v2:${JSON.stringify(draftFileAccount)}`;
 
 const DAY = 24 * 60 * 60 * 1000;
 export const BOT_TTL_MS = 30 * DAY;
@@ -61,36 +63,25 @@ export type ScrollMemo = {
   at: number;
 };
 
-export type ThreadUi = {
-  /** 这段对话属于哪个机器人（刷新时对话详情还没读到，先用它把右栏画对）。 */
+type ThreadView = {
   agent?: string;
-  /** prompt-area 的分段（JSON 原样）；空草稿不存。 */
-  draft?: unknown[];
-  quote?: ComposerQuotePayload;
-  restoredSend?: {
-    fullText: string;
-    bodyText: string;
-    quote: ComposerQuotePayload | null;
-  };
-  draftAt?: number;
   scroll?: ScrollMemo;
-  /**
-   * 已提交或尚待核对的消息和时间。明确拒收时只撤销对应标记；实际接纳的消息不能作为草稿复活。
-   */
-  sent?: string;
-  sentAt?: number;
   at: number;
 };
+
+export type ThreadUi = ThreadView & Partial<TextDraft>;
 
 export type WorkUi = { open?: boolean; seconds?: number; at: number };
 
 type Store = {
   bots: Record<string, BotUi>;
-  threads: Record<string, ThreadUi>;
+  threads: Record<string, ThreadView>;
   work: Record<string, WorkUi>;
 };
 
 let store: Store | null = null;
+let drafts: DraftMemory | null = null;
+let patches = empty();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let listeningWindow: Window | null = null;
 
@@ -137,16 +128,7 @@ function prune(s: Store, at = now()): Store {
       Math.max(DRAFT_TTL_MS, BOT_TTL_MS),
       MAX_THREADS,
       (t) => {
-        const next: ThreadUi = { ...t };
-        if (
-          (next.draft || next.quote || next.restoredSend) &&
-          at - (next.draftAt ?? next.at) > DRAFT_TTL_MS
-        ) {
-          delete next.draft;
-          delete next.quote;
-          delete next.restoredSend;
-          delete next.draftAt;
-        }
+        const next: ThreadView = { ...t };
         if (next.scroll && at - next.scroll.at > SCROLL_TTL_MS)
           delete next.scroll;
         return next;
@@ -168,26 +150,41 @@ function flushPendingOnPageHide(): void {
   if (timer !== null) flushUiMemory();
 }
 
+function readViews(): Store {
+  try {
+    return prune(JSON.parse(storage()?.getItem(viewKey()) ?? "{}"));
+  } catch {
+    return empty();
+  }
+}
+
 function load(): Store {
   if (store) return store;
-  let parsed: Store = empty();
-  const raw = (() => {
+  const local = storage();
+  drafts = new DraftMemory(local, draftFileAccount, MAX_THREADS);
+  store = readViews();
+  if (local && draftFileAccount) {
     try {
-      return storage()?.getItem(UI_MEMORY_KEY) ?? null;
+      const old = local.getItem(UI_MEMORY_KEY);
+      if (old) {
+        const legacy = prune(JSON.parse(old));
+        for (const [id, row] of Object.entries(legacy.threads)) {
+          const { at, scroll, agent, ...draft } = row as ThreadUi;
+          legacy.threads[id] = { at, scroll, agent };
+          drafts.migrate(id, draft, at);
+        }
+        store = {
+          bots: { ...legacy.bots, ...store.bots },
+          threads: { ...legacy.threads, ...store.threads },
+          work: { ...legacy.work, ...store.work },
+        };
+        local.setItem(viewKey(), JSON.stringify(store));
+        local.removeItem(UI_MEMORY_KEY);
+      }
     } catch {
-      return null;
-    }
-  })();
-  if (raw) {
-    try {
-      const value = JSON.parse(raw) as Partial<Store>;
-      if (value && typeof value === "object")
-        parsed = { ...empty(), ...value } as Store;
-    } catch {
-      parsed = empty();
+      // Keep the v1 source intact on quota/storage failure.
     }
   }
-  store = prune(parsed);
   if (
     typeof window !== "undefined" &&
     typeof window.addEventListener === "function" &&
@@ -213,21 +210,33 @@ export function flushUiMemory(): void {
     timer = null;
   }
   if (!store) return;
+  drafts?.flush();
   if (needsPrune(store)) store = prune(store);
+  if (!Object.values(patches).some((rows) => Object.keys(rows).length)) return;
+  const latest = readViews();
+  // Merge only the fields edited here, never an entire stale tab's view of other threads.
+  for (const group of ["bots", "threads", "work"] as const) {
+    for (const [id, patch] of Object.entries(patches[group])) {
+      latest[group][id] = { ...latest[group][id], ...patch };
+    }
+  }
   try {
-    storage()?.setItem(UI_MEMORY_KEY, JSON.stringify(store));
+    storage()?.setItem(viewKey(), JSON.stringify(prune(latest)));
+    patches = empty();
   } catch {
-    // 无痕模式 / 存满：内存里那份照样管用到这次关掉为止。
+    // Keep the pending edits in memory if the browser has no space.
   }
 }
 
-/** Tests only：忘掉内存里的一份（下次从 localStorage 重新读）。 */
+/** Drop the current account cache. Call flushUiMemory first when switching accounts. */
 export function resetUiMemory(): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   listeningWindow?.removeEventListener?.("pagehide", flushPendingOnPageHide);
   listeningWindow = null;
   store = null;
+  drafts = null;
+  patches = empty();
   draftFiles.clear();
   draftFileListeners.clear();
 }
@@ -253,26 +262,21 @@ export function setBotUi(
   } else {
     s.bots[botId] = next;
   }
+  patches.bots[botId] = { ...patches.bots[botId], ...patch, at: next.at };
   schedule();
 }
 
 export function threadUi(threadKey: string | undefined): ThreadUi | undefined {
   if (!threadKey) return undefined;
-  const t = load().threads[threadKey];
-  if (!t) return undefined;
-  const at = now();
-  // 读的时候也按各自的有效期挡一下（内存里那份可能放了很久）。
-  if (
-    ((t.draft || t.quote || t.restoredSend) &&
-      at - (t.draftAt ?? t.at) > DRAFT_TTL_MS) ||
-    (t.scroll && at - t.scroll.at > SCROLL_TTL_MS)
-  ) {
-    const fixed = prune({ bots: {}, threads: { [threadKey]: t }, work: {} }, at)
-      .threads[threadKey];
-    if (fixed) load().threads[threadKey] = fixed;
-    return fixed;
-  }
-  return t;
+  const view = load().threads[threadKey];
+  const draft = drafts?.get(threadKey);
+  if (!draft && !view) return undefined;
+  const scroll = view?.scroll;
+  return {
+    ...view, ...draft,
+    at: Math.max(view?.at ?? 0, draft?.draftAt ?? 0),
+    scroll: scroll && now() - scroll.at <= SCROLL_TTL_MS ? scroll : undefined,
+  };
 }
 
 export function setThreadUi(
@@ -281,16 +285,17 @@ export function setThreadUi(
 ): void {
   if (!threadKey) return;
   const s = load();
-  const next: ThreadUi = { ...s.threads[threadKey], ...patch, at: now() };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === undefined) delete next[key as keyof ThreadUi];
+  const { agent, scroll, ...draft } = patch;
+  if ("agent" in patch || "scroll" in patch) {
+    const view = {
+      ...("agent" in patch ? { agent } : {}),
+      ...("scroll" in patch ? { scroll } : {}),
+      at: now(),
+    };
+    s.threads[threadKey] = { ...s.threads[threadKey], ...view };
+    patches.threads[threadKey] = { ...patches.threads[threadKey], ...view };
   }
-  if ("draft" in patch || "quote" in patch) {
-    if (next.draft === undefined && next.quote === undefined)
-      delete next.draftAt;
-    else next.draftAt = next.at;
-  }
-  s.threads[threadKey] = next;
+  if (Object.keys(draft).length) drafts?.patch(threadKey, draft);
   schedule();
 }
 
@@ -325,6 +330,7 @@ export function markDraftSent(
     sent: text.trim(),
     sentAt: now(),
   });
+  drafts?.flush();
 }
 
 /** A confirmed refusal revokes only the marker for that submitted draft. */
@@ -440,6 +446,9 @@ export function rememberedDraft<T>(
   isSegment: (value: unknown) => value is T,
   plain?: (segments: T[]) => string,
 ): T[] | null {
+  if (!threadKey) return null;
+  load();
+  drafts?.refresh(threadKey);
   const draft = threadUi(threadKey)?.draft;
   if (!Array.isArray(draft) || draft.length === 0) return null;
   if (!draft.every(isSegment)) return null;
@@ -448,6 +457,18 @@ export function rememberedDraft<T>(
     return null;
   }
   return draft as T[];
+}
+
+/** Only move this editor's source, and never overwrite a destination saved by another window. */
+export function moveRememberedText(from: string, to: string): void {
+  if (!from || !to || from === to) return;
+  load();
+  const draft = drafts?.transferable(from);
+  if (!Array.isArray(draft) || !draft.length) return;
+  drafts?.refresh(to);
+  if (drafts?.get(to)?.draft) return;
+  setThreadUi(to, { draft });
+  setThreadUi(from, { draft: undefined });
 }
 
 export function workUi(turnKey: string): WorkUi | undefined {
@@ -466,7 +487,9 @@ export function setWorkUi(
     Object.entries(patch).every(([k, v]) => prev[k as keyof WorkUi] === v)
   )
     return;
-  s.work[turnKey] = { ...prev, ...patch, at: now() };
+  const at = now();
+  s.work[turnKey] = { ...prev, ...patch, at };
+  patches.work[turnKey] = { ...patches.work[turnKey], ...patch, at };
   schedule();
 }
 
@@ -481,9 +504,9 @@ let draftFileAccount: string | null = null;
 /** The authenticated route establishes the account before any Composer mounts. */
 export function setDraftFileAccount(accountId: string | null): void {
   if (draftFileAccount === accountId) return;
+  flushUiMemory();
+  resetUiMemory();
   draftFileAccount = accountId;
-  draftFiles.clear();
-  draftFileListeners.clear();
 }
 
 export function currentDraftFileAccount(): string | null {

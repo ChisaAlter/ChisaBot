@@ -17,10 +17,18 @@ type OutputChunk = Rollup.OutputChunk;
  * 找出对应的块，再带上这些块的静态依赖。
  */
 export const ROUTE_PRELOAD_GROUPS: Record<string, string[]> = {
+  compose: [
+    "chunk:route-shell",
+    "chunk:route-chat-core",
+    "src/lib/conversations/provider.tsx",
+    "src/components/layout/left-rail.tsx",
+  ],
   chat: [
     "chunk:route-shell",
+    "chunk:route-chat-core",
     "src/routes/_authed/_app/channel/$channelId.tsx",
     "src/components/channels/channel-page.tsx",
+    "src/components/channels/chat-transcript.tsx",
     "src/lib/conversations/provider.tsx",
     "src/components/layout/left-rail.tsx",
     "src/components/panels/panel-rail.tsx",
@@ -41,11 +49,11 @@ export const ROUTE_PRELOAD_GROUPS: Record<string, string[]> = {
 
 /** 路径 → 组。只认这几个首屏；其余路径（登录页、分享页……）不预载任何东西。 */
 export function routePreloadGroup(pathname: string): string | null {
+  if (pathname === "/" || pathname === "/channel/new") return "compose";
   if (pathname === "/settings" || pathname.startsWith("/settings/"))
     return "settings";
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return "admin";
   if (
-    pathname === "/" ||
     pathname === "/channel" ||
     pathname.startsWith("/channel/")
   )
@@ -56,7 +64,7 @@ export function routePreloadGroup(pathname: string): string | null {
 /** 生成内联脚本。map：组 → 要预载的文件（相对站点根，例如 "assets/x.js"）。 */
 export function routePreloadScript(map: Record<string, string[]>): string {
   // 和 routePreloadGroup 同一套规则（测试里逐条对照）；手写成 ES5 是为了不依赖构建工具怎么序列化函数。
-  return `(function(){var m=${JSON.stringify(map)};var p=location.pathname;function u(b){return p===b||p.indexOf(b+"/")===0}var k=u("/settings")?"settings":u("/admin")?"admin":p==="/"||u("/channel")?"chat":"";var g=m[k];if(!g)return;for(var i=0;i<g.length;i++){var l=document.createElement("link");l.rel="modulepreload";l.href="/"+g[i];document.head.appendChild(l)}})();`;
+  return `(function(){var m=${JSON.stringify(map)};var p=location.pathname;function u(b){return p===b||p.indexOf(b+"/")===0}var k=u("/settings")?"settings":u("/admin")?"admin":p==="/"||p==="/channel/new"?"compose":u("/channel")?"chat":"";var g=m[k];if(!g)return;for(var i=0;i<g.length;i++){var l=document.createElement("link");l.rel="modulepreload";l.href="/"+g[i];document.head.appendChild(l)}})();`;
 }
 
 function normalize(id: string): string {

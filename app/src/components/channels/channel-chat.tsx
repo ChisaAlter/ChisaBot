@@ -82,6 +82,7 @@ import { objectConnectionKey } from "@/lib/connection-key";
 import { bindAgentBot, useActiveBot } from "@/lib/conversations/active-bot";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { splitChatOrigin } from "../../../../shared/chat-origin";
+import { conversationCommandId } from "../../../../shared/conversation-command";
 
 function interruptWaitingKind(
   metadata: Record<string, unknown> | undefined,
@@ -92,6 +93,7 @@ function interruptWaitingKind(
     : undefined;
 }
 
+import { ModelSetupHint } from "@/components/agents/model-setup-hint";
 import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import { tryClient } from "@/lib/client";
 import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
@@ -102,7 +104,6 @@ import { syncComputerMessages } from "@/lib/conversations/computer-tools";
 import {
   CONNECTION_LOST_REASON,
   decideSendWatchdogAction,
-  forceUnlockThread,
   isConnectionDrop,
   raceSendWatchdog,
   reportBudgetEvent,
@@ -221,7 +222,7 @@ import {
   readMessageCreatedAt,
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
-import { modelMissingFromCatalog } from "../../../../shared/model-selection";
+import { modelMissingFromCatalog, needsChatCredential } from "../../../../shared/model-selection";
 
 const VoiceCallSheet = lazyDialog(() =>
   import("@/components/voice/voice-call-sheet").then((m) => m.VoiceCallSheet),
@@ -630,6 +631,10 @@ export function ChannelChat({
   const { data: agentProfiles } = useQuery(agentListQueryOptions());
   const draftProfile = agentProfiles?.find(
     (profile) => profile.id === channel.agentIds[0],
+  );
+  const needsSetup = needsChatCredential(
+    modelState.data,
+    agentProfiles?.find((profile) => profile.id === runtimeAgentId)?.coreEngine,
   );
   const channelAgentId = `channel:${channel.id}`;
   const { agent, isReady, connectionStatus } = useConversationSession({
@@ -1599,7 +1604,7 @@ export function ChannelChat({
     inboxSourceId?: string,
     admission?: BotCoreAdmissionHandle,
     /** 非破坏性重新生成时复用已保留的父用户消息 ID，不重复插入第二条用户消息。 */
-    reuseUserMessageId?: string,
+    regeneration?: { parentId: string; revision: string },
   ) => {
     const admissionSeq = admission?.seq;
     // 模型已经不在列表里：这一轮必失败，先挡下来并弹出 toast + 展开工具栏露出模型选择器，别让消息静默回填（P1，2026-10-20）。
@@ -1684,8 +1689,12 @@ export function ChannelChat({
       });
     }
 
-    const userMessageId = reuseUserMessageId ?? newId();
-    if (!reuseUserMessageId) {
+    const userMessageId = regeneration?.parentId ?? newId();
+    const regenerationProps = regeneration
+      ? { chisabotRegenerateRevision: regeneration.revision }
+      : undefined;
+    const commandId = conversationCommandId(userMessageId, regenerationProps);
+    if (!regeneration) {
       target.addMessage({
         content: contentOverride ?? toMessageContent(trimmed, attachments),
         id: userMessageId,
@@ -1751,10 +1760,11 @@ export function ChannelChat({
       runEventSeenRef.current = false;
       const runPromise = conversationClient.runAgent({
         agent: target,
-        ...(panelAuthoring || inboxSourceId
+        ...(panelAuthoring || inboxSourceId || regenerationProps
           ? {
               forwardedProps: {
                 ...panelAuthoring,
+                ...regenerationProps,
                 ...(inboxSourceId
                   ? {
                       chisabotInboxResume: {
@@ -1767,8 +1777,9 @@ export function ChannelChat({
             }
           : {}),
       });
+      const stopTimedOutRun = target.watchdogStop();
       // 本轮已正式发包，立即释放接纳租约与重发截断标记，避免占用至长流式结束。
-      serverTruncatedIdRef.current = null;
+      serverTruncation.current = null;
       admission?.release();
       /**
        * 看门狗问的「最近一次有进展」的三类证词：这一轮的 run 事件（模型在写、工具结果在回来…）；
@@ -1790,8 +1801,12 @@ export function ChannelChat({
       });
       if (race === "timeout") {
         let persisted: boolean | null =
-          target.isCommandAccepted(userMessageId) || runEventSeenRef.current;
-        if (!persisted) {
+          target.isCommandAccepted(commandId) || runEventSeenRef.current;
+        if (!persisted && regeneration) {
+          // The parent existed before this click. Its presence cannot confirm
+          // admission of a new answer, even if both history and inbox are up.
+          persisted = await target.confirmCommand(commandId);
+        } else if (!persisted) {
           /*
            * 落库检查要两个证人都问：messages 表（普通回合）和服务端收件箱（正在回答时
            * 发来的消息走 join/排队路径，只进收件箱不进 messages）。单看 messages 会把
@@ -1834,37 +1849,15 @@ export function ChannelChat({
            * 落地变成没人知道的幽灵回合。unverified（证人瞎了，不能说没到）不停——可能正在落地或正在
            * 跑，一刀下去正好杀掉活回合；清理交给对账，证不出再动手（reconcileLandedSend 的 onGiveUp）。
            */
-          if (first.kind === "hang") {
-            try {
-              void conversationClient
-                .stopAgent({ agent: target })
-                .catch(() => {});
-            } catch {
-              /* stop best-effort */
-            }
-            void target.detachActiveRun().catch(() => {});
-            forceUnlockThread(channel.threadId);
-          }
+          if (first.kind === "hang") stopTimedOutRun();
           reportBudgetEvent(first.budget);
           failRef.current(first.reason);
           reconcileLandedSend(
             userMessageId,
             first.reason,
             trimmed,
-            false,
-            first.kind === "unverified"
-              ? () => {
-                  try {
-                    void conversationClient
-                      .stopAgent({ agent: target })
-                      .catch(() => {});
-                  } catch {
-                    /* stop best-effort */
-                  }
-                  void target.detachActiveRun().catch(() => {});
-                  forceUnlockThread(channel.threadId);
-                }
-              : undefined,
+            Boolean(regeneration),
+            first.kind === "unverified" ? stopTimedOutRun : undefined,
           );
           // Let runPromise settle so the session counters clear.
           void runPromise.catch(() => undefined);
@@ -1885,16 +1878,8 @@ export function ChannelChat({
           replyRace: raceReply,
         });
         if (second.kind === "reply_hang") {
-          try {
-            void conversationClient
-              .stopAgent({ agent: target })
-              .catch(() => {});
-          } catch {
-            /* stop best-effort */
-          }
-          void target.detachActiveRun().catch(() => {});
+          stopTimedOutRun();
           reportBudgetEvent(second.budget);
-          forceUnlockThread(channel.threadId);
           failRef.current(second.reason);
           reconcileLandedSend(userMessageId, second.reason, trimmed, true);
           void runPromise.catch(() => undefined);
@@ -1912,7 +1897,7 @@ export function ChannelChat({
         await runPromise;
       }
     } catch (error) {
-      if (!target.isCommandAccepted(userMessageId)) throw error;
+      if (!target.isCommandAccepted(commandId)) throw error;
       // The message is already in the server's command log. Keep a failed execution in the
       // transcript; restoring its draft would offer to send the accepted command a second time.
       if (!stopRequestedRef.current && !connectionDropped.current)
@@ -2027,7 +2012,7 @@ export function ChannelChat({
        * 什么都没回来就失败的，照旧把字放回去（重试 = 再发一次，先拿掉失败的那份）。
        */
       if (
-        !target.isCommandAccepted(userMessageId) &&
+        !target.isCommandAccepted(commandId) &&
         !turnAnswered(target.messages)
       )
         throw new Error(turnFailure.current);
@@ -2063,7 +2048,7 @@ export function ChannelChat({
     contentOverride?: Message["content"],
     inboxSourceId?: string,
     inheritedAdmission?: BotCoreAdmissionHandle,
-    reuseUserMessageId?: string,
+    regeneration?: { parentId: string; revision: string },
   ) => {
     const trimmed = text.trim();
     // A pasted screenshot with no caption is still a message to send: `canSendDraft` already
@@ -2119,7 +2104,7 @@ export function ChannelChat({
           contentOverride,
           inboxSourceId,
           activeAdmission,
-          reuseUserMessageId,
+          regeneration,
         );
       } finally {
         // 停止会把计数直接清零，这里无条件减会变成负数，导致 sendInFlight 永远卡住（CHAT-02）。
@@ -2308,46 +2293,8 @@ export function ChannelChat({
       ),
     [inboxQueue],
   );
-  // CB-104: 「停止中…」 from the click until the stopped turn has really ended.
-  const [stopping, setStopping] = useState(false);
-  // CB-104: a failed stop request says so at once (「停止失败，重试」) instead of reverting quietly.
-  // CB-104: while 「停止失败，重试」 shows, ask the server whether the turn is still running; once it
-  // is not (finished, stopped or errored on its own), the prompt goes away and Send comes back.
-  const [stopFailedServerRunning, setStopFailedServerRunning] = useState<
-    boolean | undefined
-  >(undefined);
-  const stopRequest = useStopRequest(channel.threadId, undefined, {
-    running: stopFailedServerRunning,
-  });
-  useExternalConnection(
-    `${stopRequest.failed ? 1 : 0}\0${channel.threadId}`,
-    (_key, signal) => {
-      if (!stopRequest.failed) {
-        setStopFailedServerRunning(undefined);
-        return;
-      }
-      const poll = () =>
-        void restoreQueue(channel.threadId).then((state) => {
-          if (!signal.aborted && state)
-            setStopFailedServerRunning(state.running);
-        });
-      poll();
-      const timer = setInterval(poll, 1_500);
-      return () => {
-        clearInterval(timer);
-      };
-    },
-  );
-  const sendStop = () => {
-    void stopRequest.send().then((ok) => {
-      if (!ok) setStopping(false);
-    });
-  };
-  const retryStop = () => {
-    stopRequest.clear();
-    setStopping(true);
-    sendStop();
-  };
+  const stopRequest = useStopRequest(channel.threadId);
+  const { stopping } = stopRequest;
   const stopRestoreTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(
     new Set(),
   );
@@ -2356,7 +2303,7 @@ export function ChannelChat({
     stopRestoreTimersRef.current.clear();
   });
   const stopTask = () => {
-    setStopping(true);
+    const handle = agentRef.current.captureStop();
     // The server pauses what the stopped turn read or had queued; pick that up promptly.
     const threadId = channel.threadId;
     for (const timerId of stopRestoreTimersRef.current) clearTimeout(timerId);
@@ -2371,14 +2318,18 @@ export function ChannelChat({
     // Also blocks inbox fallback after Stop during a frontend tool handoff.
     stopRequestedRef.current = true;
     awaitingReply.current = false;
-    sendStop();
+    stopRequest.send(handle);
   };
 
   /**
    * 若服务端已完成截断但随后的核心写入校验阻断了重发，记录已截断消息 ID：
    * 本地界面完整保留原始回合与重试入口，用户再次点击「重新生成」时跳过重复截断避免 404。
    */
-  const serverTruncatedIdRef = useRef<string | null>(null);
+  const serverTruncation = useRef<{
+    fromMessageId: string;
+    mode: TruncateMode;
+    revision: string;
+  } | null>(null);
 
   /*
    * 重新生成 / 编辑后重发（DESIGN.md §67，CB-042）：服务器先从那条用户消息起截掉（只认本人的对话、没在回答），
@@ -2429,10 +2380,18 @@ export function ChannelChat({
     admission: BotCoreAdmissionHandle,
     keepUserMessageId?: string,
   ) => {
-    if (serverTruncatedIdRef.current !== fromMessageId) {
-      await truncateConversation(channel.threadId, fromMessageId, mode);
-      serverTruncatedIdRef.current = fromMessageId;
+    if (
+      serverTruncation.current?.fromMessageId !== fromMessageId ||
+      serverTruncation.current.mode !== mode
+    ) {
+      const { revision } = await truncateConversation(
+        channel.threadId,
+        fromMessageId,
+        mode,
+      );
+      serverTruncation.current = { fromMessageId, mode, revision };
     }
+    const { revision } = serverTruncation.current;
     // 重发接纳与本地历史替换共享同一提交边界：截断期间若核心切换在途或已失败，
     // 先等待并校验通过再替换本地回合，失败时完整保留原用户消息与重试入口并明确提示原因。
     try {
@@ -2482,7 +2441,9 @@ export function ChannelChat({
         content,
         undefined,
         admission,
-        mode === "regenerate" ? keepUserMessageId : undefined,
+        mode === "regenerate" && keepUserMessageId
+          ? { parentId: keepUserMessageId, revision }
+          : undefined,
       );
     } catch (error) {
       if (!turnFailure.current && sliceEnd >= 0) {
@@ -2641,6 +2602,7 @@ export function ChannelChat({
       if (turnsRef.current > 0 || agentRef.current.isRunning)
         throw new Error("机器人正在回答，等它说完再试。");
       const result = await selectThreadBranch(channel.threadId, messageId);
+      serverTruncation.current = null;
       const target = agentRef.current;
       target.setMessages(result.messages as typeof target.messages);
       turnFailure.current = null;
@@ -3022,6 +2984,7 @@ export function ChannelChat({
       noteRunProgress.current();
       const target = options.agent;
       const runPromise = conversationClient.runAgent(options);
+      const stopTimedOutRun = target.watchdogStop();
       const lastProgressAt = () =>
         Math.max(
           runProgressAt.current,
@@ -3036,13 +2999,7 @@ export function ChannelChat({
         lastProgressAt,
       });
       if (race === "timeout") {
-        try {
-          void conversationClient.stopAgent({ agent: target }).catch(() => {});
-        } catch {
-          /* stop best-effort */
-        }
-        void target.detachActiveRun().catch(() => {});
-        forceUnlockThread(channel.threadId);
+        stopTimedOutRun();
         reportBudgetEvent("SEND_REPLY_HANG");
         void reconcileStoredTail();
         void runPromise.catch(() => undefined);
@@ -3050,7 +3007,7 @@ export function ChannelChat({
       }
       return await runPromise;
     },
-    [conversationClient, channel.threadId, reconcileStoredTail],
+    [conversationClient, reconcileStoredTail],
   );
   const runInboxTurn = useCallback(
     async (options: { agent: typeof agent }) => {
@@ -3208,50 +3165,6 @@ export function ChannelChat({
   const agentLive =
     (liveAgentRunning && !joining) || turnsInFlight > 0 || runsInFlight > 0;
   // CB-104: a new turn never carries the previous turn's 「停止失败，重试」.
-  const agentLiveBefore = useRef(agentLive);
-  useExternalConnection(
-    `${agentLive ? 1 : 0}\0${objectConnectionKey(stopRequest.clear)}`,
-    () => {
-      if (agentLive && !agentLiveBefore.current) stopRequest.clear();
-      agentLiveBefore.current = agentLive;
-    },
-  );
-  useExternalConnection(
-    stopping ? `${objectConnectionKey(agent)}\0${channel.threadId}` : false,
-    (_key, signal) => {
-      let inFlight = false;
-      const check = async () => {
-        if (inFlight || signal.aborted) return;
-        if (typeof document !== "undefined" && document.hidden) return;
-        inFlight = true;
-        try {
-          const state = await restoreQueue(channel.threadId);
-          if (!signal.aborted && state?.running === false) {
-            setStopping(false);
-            void agent.detachActiveRun();
-          }
-        } finally {
-          inFlight = false;
-        }
-      };
-      const onVisibilityChange = () => {
-        if (typeof document !== "undefined" && !document.hidden) {
-          void check();
-        }
-      };
-      void check();
-      const timer = setInterval(() => void check(), 1500);
-      if (typeof document !== "undefined") {
-        document.addEventListener("visibilitychange", onVisibilityChange);
-      }
-      return () => {
-        clearInterval(timer);
-        if (typeof document !== "undefined") {
-          document.removeEventListener("visibilitychange", onVisibilityChange);
-        }
-      };
-    },
-  );
   const chatBusy =
     seedSending ||
     turnsInFlight > 0 ||
@@ -3285,12 +3198,13 @@ export function ChannelChat({
         }
         probing = true;
         lastProbeAt = now;
+        const probedTurn = agentRef.current.captureStop();
         try {
           const reply = await Promise.race([
             readSync(runtimeAgentId, channel.threadId).catch(() => null),
             afterMs(QUIET_RUN_PROBE_TIMEOUT_MS).then(() => null),
           ]);
-          if (signal.aborted) return;
+          if (signal.aborted || !probedTurn?.current()) return;
           const running =
             reply === "unsupported"
               ? "unsupported"
@@ -3300,13 +3214,13 @@ export function ChannelChat({
           const decision = decideQuietRunProbeAction(running, unanswered);
           unanswered = decision.nextUnanswered;
           if (decision.kind === "finished") {
-            void agentRef.current.detachActiveRun().catch(() => {});
+            probedTurn.detach();
             void reconcileStoredTail();
             void restoreQueue(channel.threadId);
             return;
           }
           if (decision.kind === "unreachable") {
-            void agentRef.current.detachActiveRun().catch(() => {});
+            probedTurn.detach();
             reportBudgetEvent("SEND_UNREACHABLE");
             if (awaitingReply.current) {
               failRef.current(CONNECTION_LOST_REASON);
@@ -3581,7 +3495,7 @@ export function ChannelChat({
     chatBusy ? `stop:${runtimeAgentId}` : false,
     () => registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
   );
-  const canResend = !agentLive && channel.active && !restoring && !sendLocked;
+  const canResend = !agentLive && channel.active && !restoring && !sendLocked && !needsSetup;
   const retryTaskRef = useRef<() => void>(() => {});
   retryTaskRef.current = () => {
     setRunError(null);
@@ -3738,6 +3652,7 @@ export function ChannelChat({
           ready={noticeReady}
           onResolved={handleToolOutcomeResolved}
         />
+        {needsSetup && channelActive ? <ModelSetupHint /> : null}
         {channelActive ? null : (
           <p className="pb-2 text-sm text-muted-foreground break-words" role="status">
             {"这个机器人已被删除。对话还能看，但它不会再回复。"}
@@ -3752,6 +3667,7 @@ export function ChannelChat({
       handoffNoticeReady,
       noticeReady,
       channelActive,
+      needsSetup,
       handlePendingQuestionAnswer,
       handleHandoffResumeRun,
       handleToolOutcomeResolved,
@@ -3797,7 +3713,7 @@ export function ChannelChat({
               modelControl={modelControl}
               leadingControl={leadingControl}
               contextControl={contextControl}
-              sendBlocked={sendLocked}
+              sendBlocked={sendLocked || needsSetup}
               agents={agentOptions}
               channelId={channel.id}
               draftKey={channel.id}
@@ -3932,7 +3848,7 @@ export function ChannelChat({
               /*
                * The turn, not only the run. DOG-01：`/run` 被拖住时 runsInFlight 已加、但主线程可能来不及
                * 重绘；更要紧的是 joinGate / panelAuthoring 空档里还没有 run——这时也必须能按停止取消发送，
-               * 不能干等 watchdog。Stop 在无 abortController 时仍清 awaitingReply + stopAgent（best-effort）。
+               * 不能干等 watchdog。尚未发包时只撤销本地发送，不能停止其他设备的回合。
                *
                * `chatBusy` 而不是 `agent.isRunning`：打开 / 切换机器人时 connect 期间也是 true，那时按停止
                * 撤掉的是回放本身（见上面的 `joining`）。
@@ -3952,7 +3868,7 @@ export function ChannelChat({
               stoppedTurns={heldView.stops}
               stopping={stopping}
               stopFailed={stopRequest.failed}
-              onRetryStop={retryStop}
+              onRetryStop={stopRequest.retry}
               fallbacks={fallbackTurns}
               lastSentAt={lastSentAt}
               queueToServer={queueToServer}

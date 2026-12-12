@@ -2,7 +2,7 @@
  * 右栏面板的看板布局（2026-10-22，docs/live-panel-sources.md 第 2 节）。
  *
  * 服务端只记机器人建面板的先后（`position`）；「哪两张并排、中间分隔条在哪、每张多高、哪张折叠了」
- * 是这个人、这台设备的选择，存在 `chisabot-ui-memory:v1` 的 `bots.<id>.panelLayout`（DESIGN.md §88）。
+ * 是这个人、这台设备的选择，存在 按账号隔离的 `chisabot-ui-memory:v2` 的 `bots.<id>.panelLayout`（DESIGN.md §88）。
  *
  * 这里只有纯函数：行的合并 / 拆分、比例夹取、高度与折叠，以及读 / 写 ui-memory 的那两下。
  * 拖动期怎么不重排整栏在 `components/panels/panel-board.tsx`，不在这里。

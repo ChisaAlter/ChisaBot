@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import { GlassTabs } from "@/components/ui/liquid-glass";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { mediaAdminQueryOptions } from "@/lib/media-models";
+import { canLoadModelCatalog } from "@/lib/model-settings/form";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import { pageHead } from "@/lib/page-title";
 import { useRouteTab } from "@/lib/settings/tab-hash";
@@ -57,6 +58,7 @@ const MODEL_TAB_ANCHORS: Record<string, ModelTab> = {
 
 function ModelSettingsPage() {
   const settings = useQuery(modelSettingsQueryOptions());
+  const catalogReady = settings.data ? canLoadModelCatalog(settings.data) : false;
   const [activeTab, setActiveTab] = useRouteTab(MODEL_TAB_ANCHORS, "chat");
 
   return (
@@ -139,22 +141,20 @@ function ModelSettingsPage() {
           )}
 
           <PageSection
-            description="主模型额度用完或连接异常时按顺位依次切换。"
             id="fallback-models"
             settingItem="models.fallback-models"
-            title="备用模型"
           >
-            <FallbackModelsCard mainModel={settings.data?.model ?? ""} />
+            <FallbackModelsCard catalogReady={catalogReady} mainModel={settings.data?.model ?? ""} />
           </PageSection>
 
           <PageSection
             description="长对话压缩前文时使用的摘要模型，未指定时跟随主模型。"
             title="历史摘要"
           >
-            <HistorySummaryModelCard />
+            <HistorySummaryModelCard catalogReady={catalogReady} />
           </PageSection>
 
-          <ContextPolicyPanel />
+          <ContextPolicyPanel catalogReady={catalogReady} />
         </>
       ) : null}
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { EventType, type Message } from "@ag-ui/client";
+import { makePgArray } from "drizzle-orm/pg-core";
 import type { AgentActor } from "../src/agents/profile-types";
 import { DRAFT_AGENT_CHANNEL_DESCRIPTION } from "../src/channels/drafts";
 import { createGroupStore } from "../src/channels/group";
@@ -25,6 +26,7 @@ import {
   createPgliteDatabase,
   type PgliteDatabaseHandle,
 } from "../src/db/pglite-client";
+import { recoveringSql } from "../src/db/recovery";
 import {
   ConversationStore,
   closeInterruptedRun,
@@ -359,6 +361,11 @@ describe("channel_search_messages PGlite integration", () => {
     expect(await searchChannelMessages(db, aliceActor, "光子芯片")).toEqual([]);
 
     // 11. Thread truncation removes truncated messages from search index immediately.
+    const cut = {
+      id: 'msg,cut"\\{2}',
+      role: "user" as const,
+      content: '将被截断的关键词：陨铁剑，编码 "甲,乙"\\{2}',
+    };
     await db.$client.unsafe(
       `UPDATE chisabot_local_threads SET run_id = NULL, lock_expires_at = NULL WHERE id = 'thread-direct-1'`,
     );
@@ -368,7 +375,7 @@ describe("channel_search_messages PGlite integration", () => {
         "thread-direct-1",
         JSON.stringify([
           { id: "msg-keep", role: "user", content: "保留的关键词：青铜器" },
-          { id: "msg-cut", role: "user", content: "将被截断的关键词：陨铁剑" },
+          cut,
         ]),
       ],
     );
@@ -376,17 +383,19 @@ describe("channel_search_messages PGlite integration", () => {
       threadId: "thread-direct-1",
       messages: [
         { id: "msg-keep", role: "user", content: "保留的关键词：青铜器" },
-        { id: "msg-cut", role: "user", content: "将被截断的关键词：陨铁剑" },
+        cut,
       ],
     });
     expect(
-      (await searchChannelMessages(db, aliceActor, "陨铁剑")).length,
-    ).toBe(1);
+      (await searchChannelMessages(db, aliceActor, '"甲,乙"\\{2}')).map(
+        (hit) => hit.messageId,
+      ),
+    ).toEqual([cut.id]);
 
     await truncateThread(db, {
       threadId: "thread-direct-1",
       ownerUserId: "user-alice",
-      fromMessageId: "msg-cut",
+      fromMessageId: cut.id,
       mode: "edit",
     });
     expect(await searchChannelMessages(db, aliceActor, "陨铁剑")).toEqual([]);
@@ -571,7 +580,7 @@ describe("channel_search_messages PGlite integration", () => {
       `EXPLAIN (ANALYZE, FORMAT TEXT) ${CHANNEL_SEARCH_MESSAGES_SQL}`,
       [
         aliceActor.id,
-        buildQueryGrams("极光观测站"),
+        makePgArray(buildQueryGrams("极光观测站")),
         "%极光观测站%",
         75,
         DRAFT_AGENT_CHANNEL_DESCRIPTION,
@@ -665,12 +674,19 @@ describe("channel_search_messages PGlite integration", () => {
 
       let regclassCount = 0;
       const rawClient = isolated.db.$client;
+      // The production pool resolves methods via a callable proxy.
+      const pooled = recoveringSql(() => rawClient);
+      expect(await isChannelSearchBackfillComplete(pooled)).toBe(
+        await isChannelSearchBackfillComplete(isolated.db),
+      );
       const origUnsafe = rawClient.unsafe.bind(rawClient);
       const instrumentedClient = Object.assign(
         Object.create(Object.getPrototypeOf(rawClient)),
         rawClient,
         {
           unsafe: async (sqlText: string, params?: unknown[]) => {
+            // The Bun PostgreSQL driver does not bind JS arrays as text[].
+            expect(params?.some(Array.isArray) ?? false).toBe(false);
             if (sqlText.includes("to_regclass('public.channel_search_messages')")) {
               regclassCount += 1;
             }

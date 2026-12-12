@@ -25,6 +25,7 @@ import {
   tombstones,
   truncateThread,
 } from "../src/thread-truncate";
+import { createPgWorkerRepository } from "../src/workers/repository";
 
 const MIGRATIONS_DIR = resolve(import.meta.dir, "..", "drizzle");
 const OWNER_ID = "user-branch-test";
@@ -142,6 +143,185 @@ describe("In-thread sibling branch tree", () => {
     }
     return response;
   }
+
+  function postHistory(threadId: string, body: unknown, operation = "truncate") {
+    return mustHandle(
+      new Request(`http://localhost/api/conversations/threads/${threadId}/${operation}`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
+  test("invalid history requests cannot turn into destructive resends", async () => {
+    const threadId = "thread-invalid-history-request";
+    await seedThread(threadId, [userMsg("u1", "原文")]);
+    expect((await postHistory(threadId, null)).status).toBe(400);
+    expect((await postHistory(threadId, null, "branches/select")).status).toBe(400);
+    expect(
+      (await postHistory(threadId, { fromMessageId: "u1", mode: "unknown" })).status,
+    ).toBe(400);
+    expect(await tombstones(handle.db, threadId)).toEqual(new Set());
+    // Clients predating the mode field still use the original resend operation.
+    expect((await postHistory(threadId, { fromMessageId: "u1" })).status).toBe(200);
+    expect(await tombstones(handle.db, threadId)).toEqual(new Set(["u1"]));
+  });
+
+  test("failed inbox cleanup rolls back the revision, DSH state and message history before retry", async () => {
+    const threadId = "thread-edit-inbox-failure";
+    const sql = handle.db.$client;
+    const messages = [
+      userMsg("u1", "原文"),
+      {
+        ...assistantMsg("a1", "待确认"),
+        toolCalls: [{ id: "call1", type: "function", function: { name: "confirm", arguments: "{}" } }],
+      } as Message,
+    ];
+    await seedThread(threadId, messages, [{ runId: "r1", inputIds: ["u1"] }]);
+    await sql.unsafe(
+      `INSERT INTO chisabot_runtime_bindings (id,thread_id,revision,owner_user_id,bot_id,runtime_id,session_id)
+       VALUES ('binding-1',$1,1,$2,$3,'runtime-1','session-1')`,
+      [threadId, OWNER_ID, AGENT_ID],
+    );
+    await sql.unsafe(
+      `INSERT INTO chisabot_dsh_runs (thread_id,run_id,owner_user_id,bot_id,session_id,binding_revision,generation,baseline,input,status)
+       VALUES ($1,'r1',$2,$3,'session-1',1,'gen',0,'{}','waiting')`,
+      [threadId, OWNER_ID, AGENT_ID],
+    );
+    await sql.unsafe(
+      `INSERT INTO chisabot_conversation_interactions (call_id,owner_user_id,thread_id,run_id,tool_name,args,continuation)
+       VALUES ('call1',$2,$1,'r1','confirm','{}','{}')`,
+      [threadId, OWNER_ID],
+    );
+    await sql.unsafe(
+      `INSERT INTO chisabot_confirm_requests (id,owner_user_id,agent_id,thread_id,tool_call_id,category,tool,title,expires_at)
+       VALUES ('confirm1',$2,$3,$1,'call1','category','confirm','Confirm',now()+interval '1 day')`,
+      [threadId, OWNER_ID, AGENT_ID],
+    );
+    await sql.unsafe(
+      `INSERT INTO chisabot_thread_inbox (thread_id,owner_user_id,id,message,status)
+       SELECT $1,$2,v,'{}',v FROM unnest(ARRAY['paused','stopped','queued','owed','answered']) v`,
+      [threadId, OWNER_ID],
+    );
+    const inspect = async () => (await sql.unsafe(
+      `SELECT t.messages, b.active, d.status AS dsh, i.status AS interaction, c.status AS confirmation,
+       (SELECT count(*)::int FROM chisabot_thread_truncations WHERE thread_id=t.id) AS revision,
+       (SELECT jsonb_agg(status ORDER BY id) FROM chisabot_thread_inbox WHERE thread_id=t.id) AS inbox
+       FROM chisabot_local_threads t
+       JOIN chisabot_runtime_bindings b ON b.thread_id=t.id
+       JOIN chisabot_dsh_runs d ON d.thread_id=t.id
+       JOIN chisabot_conversation_interactions i ON i.thread_id=t.id
+       JOIN chisabot_confirm_requests c ON c.thread_id=t.id
+       WHERE t.id=$1`,
+      [threadId],
+    ))[0];
+    const before = await inspect();
+    const edit = { fromMessageId: "u1", mode: "edit" };
+    await sql.unsafe(
+      `ALTER TABLE chisabot_thread_inbox ADD CONSTRAINT fail_paused_cleanup
+       CHECK (thread_id <> 'thread-edit-inbox-failure' OR id <> 'paused' OR status <> 'withdrawn')`,
+    );
+    try {
+      await expect(postHistory(threadId, edit)).rejects.toThrow("fail_paused_cleanup");
+      expect(await inspect()).toEqual(before);
+    } finally {
+      await sql.unsafe("ALTER TABLE chisabot_thread_inbox DROP CONSTRAINT fail_paused_cleanup");
+    }
+    const response = await postHistory(threadId, edit);
+    expect(response.status).toBe(200);
+    expect(await inspect()).toEqual({
+      messages: [], active: false, dsh: "interrupted", interaction: "cancelled",
+      confirmation: "cancelled", revision: 1,
+      inbox: ["answered", "withdrawn", "withdrawn", "withdrawn", "withdrawn"],
+    });
+  });
+
+  test("withdrawing the older of two branches keeps the newer run and replayable events", async () => {
+    const threadId = "thread-withdraw-old-root";
+    await seedThread(threadId, [userMsg("u1", "原文"), assistantMsg("a1", "回答")], [
+      { runId: "r1", inputIds: ["u1"] },
+    ]);
+    await postHistory(threadId, { fromMessageId: "u1", mode: "edit" });
+    await persistNextTurn(threadId, [userMsg("u2", "新问"), assistantMsg("a2", "新回答")], "r2");
+    await postHistory(threadId, { messageId: "u1" }, "branches/select");
+    expect((await postHistory(threadId, { fromMessageId: "u1", mode: "withdraw" })).status).toBe(200);
+    const remaining = await handle.db.$client.unsafe(
+      `SELECT r.run_id AS run, e.run_id AS event FROM chisabot_local_runs r
+       FULL JOIN chisabot_local_events e USING (thread_id,run_id) WHERE thread_id=$1`,
+      [threadId],
+    );
+    expect([...remaining]).toEqual([{ run: "r2", event: "r2" }]);
+    expect((await postHistory(threadId, { messageId: "u2" }, "branches/select")).status).toBe(200);
+    expect((await postHistory(threadId, { fromMessageId: "u2", mode: "withdraw" })).status).toBe(200);
+  });
+
+  test("a shared prefix imported on first edit does not own the replacement turn", async () => {
+    const threadId = "thread-withdraw-new-child";
+    const first = [userMsg("u1", "第一轮"), assistantMsg("a1", "第一答")];
+    await seedThread(
+      threadId,
+      [...first, userMsg("u2", "第二轮"), assistantMsg("a2", "第二答")],
+      [{ runId: "r1", inputIds: ["u1"] }, { runId: "r2", inputIds: ["u2"] }],
+    );
+    await postHistory(threadId, { fromMessageId: "u2", mode: "edit" });
+    await persistNextTurn(threadId, [...first, userMsg("u3", "编辑"), assistantMsg("a3", "新回答")], "r3");
+    const sql = handle.db.$client;
+    const prefix = await sql.unsafe(
+      `SELECT message_id FROM chisabot_thread_branch_nodes
+       WHERE thread_id=$1 AND message_id IN ('u1','a1') AND run_id='r3'`,
+      [threadId],
+    );
+    expect(prefix).toHaveLength(0);
+    // Older servers have already backfilled the replacement run on the entire retained prefix.
+    await sql.unsafe(
+      `UPDATE chisabot_thread_branch_nodes SET run_id='r3'
+       WHERE thread_id=$1 AND message_id IN ('u1','a1')`,
+      [threadId],
+    );
+    expect((await postHistory(threadId, { fromMessageId: "u3", mode: "withdraw" })).status).toBe(200);
+    const runs = await sql.unsafe<{ run_id: string }[]>(
+      "SELECT run_id FROM chisabot_local_runs WHERE thread_id=$1 ORDER BY run_id",
+      [threadId],
+    );
+    expect(runs.map((row) => row.run_id)).toEqual(["r1", "r2"]);
+  });
+
+  test("switching branches rolls back on cleanup failure and withdrawal tombstones inactive replies", async () => {
+    const threadId = "thread-select-inbox-failure";
+    const sql = handle.db.$client;
+    const user = userMsg("u1", "问题");
+    await seedThread(threadId, [user, assistantMsg("a1", "原回答")], [
+      { runId: "r1", inputIds: ["u1"] },
+    ]);
+    await postHistory(threadId, { fromMessageId: "a1", mode: "regenerate" });
+    await persistNextTurn(threadId, [user, assistantMsg("a2", "新回答")], "r2");
+    await sql.unsafe(
+      `INSERT INTO chisabot_thread_inbox (thread_id,owner_user_id,id,message,status)
+       VALUES ($1,$2,'supplement','{}','queued')`,
+      [threadId, OWNER_ID],
+    );
+    await sql.unsafe(
+      `ALTER TABLE chisabot_thread_inbox ADD CONSTRAINT fail_queued_cleanup
+       CHECK (thread_id <> 'thread-select-inbox-failure' OR status <> 'withdrawn')`,
+    );
+    const select = () => postHistory(threadId, { messageId: "a1" }, "branches/select");
+    try {
+      await expect(select()).rejects.toThrow("fail_queued_cleanup");
+      const [row] = await sql.unsafe(
+        `SELECT t.messages->1->>'id' AS reply, n.active_child_id AS child,
+           (SELECT count(*)::int FROM chisabot_thread_truncations WHERE thread_id=t.id) AS revision
+         FROM chisabot_local_threads t JOIN chisabot_thread_branch_nodes n ON n.thread_id=t.id
+         WHERE t.id=$1 AND n.message_id='u1'`,
+        [threadId],
+      );
+      expect(row).toEqual({ reply: "a2", child: "a2", revision: 1 });
+    } finally {
+      await sql.unsafe("ALTER TABLE chisabot_thread_inbox DROP CONSTRAINT fail_queued_cleanup");
+    }
+    expect((await select()).status).toBe(200);
+    expect((await postHistory(threadId, { fromMessageId: "u1", mode: "withdraw" })).status).toBe(200);
+    expect(await tombstones(handle.db, threadId)).toEqual(new Set(["u1", "a1", "a2"]));
+  });
 
   test("legacy unbranched thread reads cleanly as single-branch linear thread", async () => {
     const threadId = "thread-legacy-linear";
@@ -376,6 +556,21 @@ describe("In-thread sibling branch tree", () => {
     await persistNextTurn(threadId, [u1, a1v2], "run-2");
     await persistNextTurn(threadId, [u1, a1v2, u2, a2], "run-3");
 
+    const workers = createPgWorkerRepository(handle.db);
+    await workers.ensureTables();
+    for (const origin of ["u1", "u2"]) {
+      await workers.insertQueued({
+        id: `child-${origin}`,
+        ownerUserId: OWNER_ID,
+        parentThreadId: threadId,
+        agentId: AGENT_ID,
+        threadId: `child-thread-${origin}`,
+        title: "queued",
+        task: "test",
+        plan: [],
+        originMessageId: origin,
+      });
+    }
     // Withdraw u2 (destructive).
     const withdrawn = await truncateThread(handle.db, {
       threadId,
@@ -384,6 +579,7 @@ describe("In-thread sibling branch tree", () => {
       mode: "withdraw",
     });
     expect(withdrawn.removed).toEqual(["u2", "a2"]);
+    expect(withdrawn.workerIds).toEqual(["child-u2"]);
 
     // u2 and a2 are tombstoned, while a1 / a1_v2 remain intact.
     const dead = await tombstones(handle.db, threadId);

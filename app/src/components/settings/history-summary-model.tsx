@@ -27,18 +27,18 @@ import { SettingsDialog, SettingsRow, StatusPill } from "./settings-primitives";
 /** Select 里「跟随主模型」那一项的值（不是模型 id）。 */
 export const FOLLOW_MAIN_MODEL = "__follow-main__";
 
-export function HistorySummaryModelCard() {
+export function HistorySummaryModelCard({ catalogReady = true }: { catalogReady?: boolean } = {}) {
   const queryClient = useQueryClient();
   const saved = useQuery(historySummaryModelQueryOptions());
-  const catalog = useQuery(modelCatalogQueryOptions());
+  const catalog = useQuery({ ...modelCatalogQueryOptions(), enabled: catalogReady });
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
 
-  const models = catalog.data?.models ?? [];
+  const models = catalogReady ? catalog.data?.models ?? [] : [];
   const current = saved.data?.model ?? FOLLOW_MAIN_MODEL;
   const value = draft ?? current;
   const known =
-    value === FOLLOW_MAIN_MODEL || models.some((m) => m.id === value);
+    !catalogReady || !catalog.data || value === FOLLOW_MAIN_MODEL || models.some((m) => m.id === value);
   const save = useMutation(saveHistorySummaryModelMutationOptions(queryClient));
   const saveState = useMutationFeedback(save);
 
@@ -87,7 +87,7 @@ export function HistorySummaryModelCard() {
           badge={
             !known ? <StatusPill tone="warn">{"不在目录"}</StatusPill> : undefined
           }
-          description="长对话触发上下文压缩时使用此模型生成前情摘要，默认跟随当前主模型。"
+          description={catalogReady ? "长对话触发上下文压缩时使用此模型生成前情摘要，默认跟随当前主模型。" : "配置聊天模型后，可以单独选择摘要模型。"}
           icon={IconSparkles}
           kind="action"
           onClick={() => setOpen(true)}

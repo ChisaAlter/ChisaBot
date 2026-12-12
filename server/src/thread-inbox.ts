@@ -164,8 +164,17 @@ export class ThreadInbox {
   }
 
   /** Stop/error holds unseen supplements, including enqueues that arrive after Stop. */
-  async pause(threadId: string) {
+  async pause(threadId: string, runId?: string) {
     await this.locked(threadId, async (sql) => {
+      // A successor may have claimed the thread while Stop was waiting on the journal.
+      // Serialize this check with startExplicitTurn, so it cannot re-pause that successor.
+      if (runId !== undefined) {
+        const [successor] = await sql.unsafe(
+          "SELECT 1 FROM chisabot_local_threads WHERE id=$1 AND run_id<>$2",
+          [threadId, runId],
+        );
+        if (successor) return;
+      }
       await sql.unsafe(
         "UPDATE chisabot_thread_inbox_control SET paused = true, updated_at = now() WHERE thread_id = $1",
         [threadId],

@@ -13,6 +13,7 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { ConfirmationPages } from "@/components/approvals/confirmation-pages";
+import { DecisionDetails } from "@/components/approvals/decision-details";
 import {
   TaskCenterDecisionCard,
   TaskCenterDecisionHistory,
@@ -41,6 +42,7 @@ import {
   type ApprovalInboxData,
   answerPersonQuestion,
   approvalInboxOptions,
+  approvalReview,
   bulkDecideApprovals,
   decideApproval,
   dismissPersonQuestion,
@@ -51,35 +53,12 @@ import {
   confirmKeys,
   useConfirmationPage,
 } from "@/lib/confirmations";
-import { botFactoryApprovalSpec } from "@/lib/conversations/bot-factory-tool";
 import { agoText } from "@/lib/im";
 import { decisionListOptions, taskCenterKeys } from "@/lib/task-center-api";
+import { formatUserError } from "@/lib/user-error";
 import { CONFIRM_CATEGORY_INFO } from "../../../../shared/confirmations";
 
-function isApprovalPaymentLike(request: ApprovalInboxData["requests"][number]) {
-  return /pay|checkout|purchase|付款|支付|下单/i.test(
-    `${request.action.policy?.reason ?? ""} ${request.action.scope}`,
-  );
-}
-
-function isApprovalBatchEligible(
-  request: ApprovalInboxData["requests"][number],
-) {
-  return (
-    request.action.policy?.behaviour !== "hand_off" &&
-    !isApprovalPaymentLike(request)
-  );
-}
-
-function canApprovalAllowSession(
-  request: ApprovalInboxData["requests"][number],
-) {
-  return (
-    isApprovalBatchEligible(request) &&
-    request.action.policy?.source !== "team_rule" &&
-    Boolean(request.action.threadId?.trim())
-  );
-}
+const APPROVAL_PAGE_SIZE = 50;
 
 /**
  * 「待处理」（`/approvals`）：
@@ -97,7 +76,7 @@ export function PendingInbox() {
   const bots = useQuery(agentListQueryOptions());
   const botName = useMemo(() => {
     const names = new Map((bots.data ?? []).map((bot) => [bot.id, bot.name]));
-    return (id: string) => names.get(id) ?? "机器人";
+    return (id: string) => names.get(id) ?? "助手";
   }, [bots.data]);
   const refresh = () =>
     Promise.all([
@@ -108,9 +87,12 @@ export function PendingInbox() {
     ]);
 
   const confirms = recent.data?.requests ?? [];
-  const requests = (upstream.data?.requests ?? []).filter(
-    (request) => request.status === "pending",
-  );
+  const allRequests = (upstream.data?.requests ?? []).filter((request) => request.status === "pending");
+  const [pageIndex, setPageIndex] = useState(0);
+  const approvalList = useRef<HTMLElement>(null);
+  const currentPage = Math.max(0, Math.min(pageIndex, Math.ceil(allRequests.length / APPROVAL_PAGE_SIZE) - 1));
+  const offset = currentPage * APPROVAL_PAGE_SIZE;
+  const requests = allRequests.slice(offset, offset + APPROVAL_PAGE_SIZE);
   const questions = upstream.data?.questions ?? [];
   const eligibleConfirmIds = useMemo(
     () =>
@@ -126,7 +108,7 @@ export function PendingInbox() {
   const eligibleRequestIds = useMemo(
     () =>
       requests
-        .filter((request) => isApprovalBatchEligible(request))
+        .filter((request) => approvalReview(request).batchEligible)
         .map((request) => request.id),
     [requests],
   );
@@ -153,6 +135,8 @@ export function PendingInbox() {
     return next;
   }, [eligibleRequestIds, rawSelectedApprovalIds]);
   const selectedCount = selectedConfirmIds.size + selectedApprovalIds.size;
+  const sessionAllowed = selectedApprovalIds.size > 0 &&
+    requests.every((request) => !selectedApprovalIds.has(request.id) || approvalReview(request).canAllowSession);
   const allConfirmsSelected =
     eligibleConfirmIds.length > 0 &&
     eligibleConfirmIds.every((id) => selectedConfirmIds.has(id));
@@ -188,6 +172,14 @@ export function PendingInbox() {
   const clearSelection = () => {
     setRawSelectedConfirmIds(new Set());
     setRawSelectedApprovalIds(new Set());
+  };
+  const changePage = async (index: number) => {
+    setRawSelectedApprovalIds(new Set());
+    setPageIndex(index);
+    requestAnimationFrame(() => {
+      approvalList.current?.focus({ preventScroll: true });
+      approvalList.current?.scrollIntoView({ block: "start" });
+    });
   };
   const bulkAction = useAsyncAction(
     async (mode: "approve" | "allow_session" | "deny") => {
@@ -261,7 +253,9 @@ export function PendingInbox() {
           mode === "deny"
             ? `已批量拒绝 ${succeeded} 项`
             : mode === "allow_session"
-              ? `已按本次对话允许 ${succeeded} 项`
+              ? confirmIds.length
+                ? `已允许 ${approvalIds.length} 项用于本次对话，另确认 ${confirmIds.length} 项一次性操作`
+                : `已按本次对话允许 ${succeeded} 项`
               : `已批量允许 ${succeeded} 项`;
         toast.success(label);
       } else if (failed > 0) {
@@ -299,7 +293,7 @@ export function PendingInbox() {
   const failed = recent.error || upstream.error;
   const total =
     confirms.length +
-    requests.length +
+    allRequests.length +
     questions.length +
     pendingDecisions.length;
   const reload = useAsyncAction(
@@ -348,7 +342,7 @@ export function PendingInbox() {
           detail={(recent.error ?? upstream.error)?.message}
           title="待处理的事暂时读不到"
         />
-      ) : total === 0 && !taskDecisionsFailed ? (
+      ) : total === 0 && !taskDecisionsFailed && !pages.previous ? (
         <EmptyState
           description="机器人要做有后果的事（对外发消息、删除、付款、操作你的电脑）或后台任务需要关键决策时，会集中留在这里等你确认。"
           icon={<IconChecks className="size-6" />}
@@ -356,7 +350,7 @@ export function PendingInbox() {
         />
       ) : (
         <>
-          {confirms.length ? (
+          {confirms.length || pages.previous ? (
             <PageSection
               action={
                 eligibleConfirmIds.length > 0 ? (
@@ -379,7 +373,7 @@ export function PendingInbox() {
                   </div>
                 ) : null
               }
-              title={`待跟进的确认 · ${confirms.length}`}
+              title={pages.next || pages.previous ? "待跟进的确认" : `待跟进的确认 · ${confirms.length}`}
             >
               <PageRows>
                 {confirms.map((request, index) => (
@@ -398,6 +392,10 @@ export function PendingInbox() {
                   </div>
                 ))}
               </PageRows>
+              {!confirms.length && pages.previous ? (
+                <p role="status" className="text-sm text-muted-foreground">本页已处理完，可以返回上一页。</p>
+              ) : null}
+              <ConfirmationPages {...pages} />
             </PageSection>
           ) : null}
           {requests.length ? (
@@ -423,9 +421,14 @@ export function PendingInbox() {
                   </div>
                 ) : null
               }
-              title={`要你处理 · ${requests.length}`}
+              title={`要你处理 · ${allRequests.length}`}
             >
-              <div className="space-y-3">
+              <section
+                aria-label={`待处理审批，第 ${currentPage + 1} 页，共 ${allRequests.length} 项`}
+                className="scroll-mt-16 space-y-3"
+                ref={approvalList}
+                tabIndex={-1}
+              >
                 {requests.map((request) => (
                   <HandOffCard
                     botName={botName(request.action.botId)}
@@ -438,7 +441,12 @@ export function PendingInbox() {
                     selected={selectedApprovalIds.has(request.id)}
                   />
                 ))}
-              </div>
+              </section>
+              <ConfirmationPages
+                pageNumber={currentPage + 1}
+                previous={currentPage ? () => changePage(currentPage - 1) : undefined}
+                next={offset + requests.length < allRequests.length ? () => changePage(currentPage + 1) : undefined}
+              />
             </PageSection>
           ) : null}
           {questions.length ? (
@@ -506,7 +514,6 @@ export function PendingInbox() {
           ) : null}
         </>
       )}
-      <ConfirmationPages {...pages} />
       <TaskCenterDecisionHistory
         handled={handledDecisions}
         hasMore={resolvedDecisions.hasNextPage}
@@ -548,7 +555,7 @@ export function PendingInbox() {
             >
               {"批量允许"}
             </Button>
-            {selectedApprovalIds.size > 0 ? (
+            {sessionAllowed ? (
               <Button
                 data-testid="bulk-session-btn"
                 disabled={bulkAction.state === "pending"}
@@ -556,7 +563,7 @@ export function PendingInbox() {
                 size="sm"
                 variant="outline"
               >
-                {"本次对话允许"}
+                {selectedConfirmIds.size ? "审批按本次对话，其他仅一次" : "本次对话允许"}
               </Button>
             ) : null}
             <Button
@@ -600,9 +607,8 @@ function HandOffCard({
   selected?: boolean;
   onSelectedChange?: (checked: boolean) => void;
 }) {
-  const handOff = request.action.policy?.behaviour === "hand_off";
-  const batchEligible = isApprovalBatchEligible(request);
-  const allowSession = canApprovalAllowSession(request);
+  const review = approvalReview(request);
+  const { handOff, batchEligible, canAllowSession: allowSession } = review;
   const decidingRef = useRef(false);
   const decide = async (choice: ApprovalDecision) => {
     if (decidingRef.current) return;
@@ -614,9 +620,9 @@ function HandOffCard({
       decidingRef.current = false;
     }
   };
-  const opts = { errorToast: (error: Error) => error.message };
+  const opts = { errorToast: (error: Error) => formatUserError(error, "决定未能保存，请刷新待处理列表。") };
   const first = useAsyncAction(
-    () => decide(handOff ? "handled" : "allow_once"),
+    () => decide(review.primary),
     opts,
   );
   const session = useAsyncAction(() => decide("allow_session"), opts);
@@ -627,18 +633,8 @@ function HandOffCard({
     session.state === "pending" ||
     always.state === "pending" ||
     deny.state === "pending";
-  const factorySpec = botFactoryApprovalSpec(
-    request.action.toolRef,
-    request.action.target,
-  );
-  const what =
-    factorySpec?.verb ??
-    request.action.toolRef
-      .replace(/^computer_|^host\//, "")
-      .replaceAll("_", " ");
-  const sub = [request.action.policy?.reason, agoText(request.createdAt)]
-    .filter(Boolean)
-    .join(" · ");
+  const { what } = review;
+  const sub = agoText(request.createdAt);
 
   return (
     <DecisionCard
@@ -657,7 +653,7 @@ function HandOffCard({
             size="sm"
             state={first.state}
           >
-            {handOff ? "我已自己完成" : "允许一次"}
+            {review.primaryLabel}
           </Button>
           {allowSession ? (
             <Button
@@ -678,22 +674,7 @@ function HandOffCard({
               {"本次对话允许"}
             </Button>
           ) : null}
-          {handOff ? null : (
-            <Button
-              disabled={busy && always.state !== "pending"}
-              feedback={{ pending: "处理中…", success: "已允许", error: "失败" }}
-              onClick={() => {
-                if (!decidingRef.current) void always.run();
-              }}
-              size="sm"
-              state={always.state}
-              variant="ghost"
-            >
-              {"以后都允许"}
-            </Button>
-          )}
           <Button
-            className={handOff ? undefined : "sm:ml-auto"}
             disabled={busy && deny.state !== "pending"}
             feedback="cancel"
             onClick={() => {
@@ -703,12 +684,27 @@ function HandOffCard({
             state={deny.state}
             variant="outline"
           >
-            {"不要执行"}
+            {review.denyLabel}
           </Button>
+          {review.canAllowAlways ? (
+            <Button
+              className="sm:ml-auto"
+              disabled={busy && always.state !== "pending"}
+              feedback={{ pending: "处理中…", success: "已允许", error: "失败" }}
+              onClick={() => {
+                if (!decidingRef.current) void always.run();
+              }}
+              size="sm"
+              state={always.state}
+              variant="ghost"
+            >
+              {"始终允许此范围"}
+            </Button>
+          ) : null}
         </>
       }
       className="pending-card"
-      eyebrow={handOff ? "这一步要你亲自完成" : "等待你审批"}
+      eyebrow={handOff ? `${botName} · 需要你亲自完成` : "等待你审批"}
       fullWidth
       icon={<IconShieldCheck className="size-4" />}
       leading={
@@ -726,32 +722,14 @@ function HandOffCard({
       replyToMessageId={request.replyToMessageId ?? null}
       subtitle={sub || undefined}
       testId="handoff-decision-card"
-      title={
-        handOff
-          ? `${botName}把这一步交给你亲自完成`
-          : `${botName}想执行「${what}」`
-      }
+      title={handOff ? review.target : `${botName}想执行「${what}」`}
       tone={handOff ? "warn" : "accent"}
     >
       <DecisionInsetSlot>
-        {factorySpec?.rows.length ? (
-          <dl className="pending-card-spec flex flex-col gap-1.5 text-xs">
-            {factorySpec.rows.map((row) => (
-              <div
-                className="pending-card-spec-row grid grid-cols-[minmax(0,6rem)_1fr] gap-2"
-                key={row.label}
-              >
-                <dt className="text-[var(--ink-4)]">{row.label}</dt>
-                <dd className="min-w-0 whitespace-pre-wrap break-words text-[var(--ink-1)] [overflow-wrap:anywhere]">
-                  {row.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
+        <DecisionDetails details={handOff ? review.details : [{ label: "对象", value: review.target }, ...review.details]} />
         <details className="pending-card-d text-xs">
           <summary className="cursor-pointer font-medium text-[var(--ink-3)]">
-            {"查看详情"}
+            {handOff ? `查看详情 · ${what}` : "查看详情"}
           </summary>
           <pre className="tl-inset-output mt-2 overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
             {JSON.stringify(request.action.args, null, 2)}

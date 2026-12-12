@@ -425,6 +425,11 @@ describe("灵动岛 v7 高维文案与遥测引擎", () => {
       }).compactLine,
     ).toBe("等你确认：操作你的电脑");
 
+    expect(resolveIslandSummary({
+      kind: "attention",
+      topAttention: { kind: "request", handOff: true, target: "签署文件" },
+    })).toEqual({compactLine: "需要你亲自完成", expandedLine: "请亲自完成：签署文件"});
+
     expect(
       resolveIslandSummary({
         kind: "done",
@@ -752,7 +757,7 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
         tool: "computer_run_command",
         title: "运行本地验证",
         target: "node verify.mjs",
-        details: [],
+        details: [{ label: "环境", value: "隔离工作区" }],
         status: "pending",
         originTaskTitle: "实机核验",
         decidedVia: null,
@@ -834,6 +839,8 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
       });
       expect(bar.textContent).toContain("操作你的电脑");
       expect(bar.textContent).toContain("node verify.mjs");
+      expect(bar.textContent).toContain("运行本地验证");
+      expect(bar.textContent).toContain("隔离工作区");
 
       // 先预览第 3 项（question）再退回第 2 项 confirm 并执行批准，验证真实 3 -> 2 递减
       fireEvent.click(view.getByTestId("living-island-approval-next"));

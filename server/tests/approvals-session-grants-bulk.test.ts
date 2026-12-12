@@ -435,6 +435,56 @@ describe("session grants and bulk decision endpoints (PGlite integration)", () =
     expect(overLimit.status).toBe(400);
   });
 
+  test("pending and history use independent windows and stable owner-scoped cursors", async () => {
+    const owner = "pagination";
+    await handle.db.insert(users).values({ id: owner, email: "pages@example.com", name: "Page Tester" });
+    const store = createApprovalStore(handle.db);
+    const service = createApprovalService(store);
+    const add = async (start: number, length: number, pending: boolean) => {
+      await handle.db.insert(approvalRequests).values(Array.from({ length }, (_, i) => {
+        const id = `page-${pending ? "p" : "h"}-${start+i}`;
+        return {
+          id, ownerUserId: owner, runId: id, toolCallId: id, actionDigest: id,
+          status: pending ? "pending" as const : "completed" as const,
+          createdAt: new Date(pending ? "2026-01-01" : "2026-02-01"),
+          action: { ...makeCandidate(owner, "thread", id), runId: id, threadId: "thread", toolCallId: id, actionDigest: id },
+        };
+      }));
+    };
+    await add(0, 1, true);
+    await add(0, 99, false);
+    for (const histories of [99, 100, 101]) {
+      if (histories > 99) await add(histories - 1, 1, false);
+      const inbox = await service.inbox(owner);
+      expect(inbox.requests.filter((r) => r.status === "pending").map((r) => r.id)).toEqual(["page-p-0"]);
+      expect(inbox.requests).toHaveLength(Math.min(histories, 100) + 1);
+    }
+    await add(1, 101, true);
+    const first = await store.listPage(owner, { view: "pending", limit: 50 });
+    expect(first.total).toBe(102);
+    if (!first.nextCursor) throw new Error("Expected a second page of pending approvals");
+    await store.decide(owner, first.nextCursor, "deny");
+    const second = await store.listPage(owner, { view: "pending", limit: 50, cursor: first.nextCursor });
+    if (!second.nextCursor) throw new Error("Expected a third page after deciding the cursor");
+    const last = await store.listPage(owner, { view: "pending", limit: 50, cursor: second.nextCursor });
+    expect(second.total).toBe(101);
+    expect(last.requests).toHaveLength(2);
+    expect(last.nextCursor).toBeNull();
+    expect(new Set([...first.requests, ...second.requests, ...last.requests].map((r) => r.id)).size).toBe(102);
+    expect((await store.listPage(owner, { view: "history", limit: 100 })).total).toBe(102);
+    expect((await store.listPage(userId, { view: "pending", limit: 50, cursor: first.nextCursor })).requests).toHaveLength(0);
+  });
+
+  test("the unified schema alone supports confirmation preferences, rules and origin fields on upgrade", async () => {
+    const sql = handle.db.$client;
+    await sql.unsafe("INSERT INTO chisabot_confirm_prefs(owner_user_id,category,mode) VALUES ('migrate','device','ask')");
+    await sql.unsafe("ALTER TABLE chisabot_confirm_requests DROP COLUMN reply_to_excerpt");
+    await ensureAllRuntimeTables(sql);
+    expect(await sql.unsafe("SELECT mode FROM chisabot_confirm_prefs WHERE owner_user_id='migrate'")).toEqual([{ mode: "ask" }]);
+    expect(await sql.unsafe("SELECT * FROM chisabot_confirm_rules WHERE owner_user_id='migrate'")).toHaveLength(0);
+    expect(await sql.unsafe("SELECT reply_to_excerpt FROM chisabot_confirm_requests WHERE owner_user_id='migrate'")).toHaveLength(0);
+  });
+
   test("POST /requests/bulk on confirmations refuses locked purchase category without blocking valid items and caps at 50", async () => {
     const compat = handle.db.$client as unknown as PgliteCompatClient;
     const confirmations = createConfirmations(handle.db);

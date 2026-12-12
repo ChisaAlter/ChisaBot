@@ -8,17 +8,13 @@ import { connectSnapshotAnchors } from "../../../shared/connect-snapshot";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { canUseComputer } from "../agents/computer-access";
 import {
-  AgentCoreError,
   type AgentCoreEngineService,
+  AgentCoreError,
 } from "../agents/core-engine-service";
 import type { PrimaryAgentService } from "../agents/primary-agent-service";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
 import { type AuditStore, PERSON_INITIATOR } from "../audit";
-import type {
-  BotThreadsService,
-  ConfirmationsService,
-} from "../runtime/service-types";
 import type { ChannelStore } from "../channels/routes";
 import type { ComputerGateway } from "../computer/gateway";
 import {
@@ -35,6 +31,10 @@ import { users } from "../db/schema";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SignInService } from "../passwords/service";
 import type { QuotaService } from "../quotas/service";
+import type {
+  BotThreadsService,
+  ConfirmationsService,
+} from "../runtime/service-types";
 import type { UserPreferencesStore } from "../user-preferences";
 import type { BrowserCompanionService } from "./browser-companion";
 import type { DeviceHub } from "./hub";
@@ -133,7 +133,7 @@ export function createCompanionRouteBridge(deps: {
 
   async function resolveCompanionChannel(
     actor: AgentActor,
-    input: { botId?: string; threadId?: string; fresh?: boolean },
+    input: { botId?: string; threadId?: string; fresh?: boolean; refreshOnly?: boolean },
   ) {
     let resolvedBotId = input.botId;
     if (!resolvedBotId && input.threadId) {
@@ -192,9 +192,11 @@ export function createCompanionRouteBridge(deps: {
           error: "找不到这段对话。",
         };
       }
-      await botThreads
-        .setCurrent(actor.id, profile.id, opened.threadId, false)
-        .catch(() => {});
+      if (!input.refreshOnly) {
+        await botThreads
+          .setCurrent(actor.id, profile.id, opened.threadId, false)
+          .catch(() => {});
+      }
       return { ok: true as const, profile, channel: opened };
     }
     const synced = await botThreads
@@ -304,6 +306,7 @@ export function createCompanionRouteBridge(deps: {
           botId: profile.id,
           botName: profile.name,
           running: localBackend.control.isActive(channel.threadId),
+          runId: localBackend.control.activeRunId?.(channel.threadId),
           messages: loaded.messages,
           history,
         },
@@ -594,9 +597,15 @@ export function createCompanionRouteBridge(deps: {
           error: "找不到这段对话。",
         };
       }
+      let runId = input.runId;
+      if (input.commandId) {
+        const command = await localBackend.commands.get(device.ownerUserId, input.threadId, input.commandId);
+        if (!command) return { ok: false, status: 404, error: "这条消息尚未接收。" };
+        runId = command.execution_run_id ?? command.run_id;
+      }
       const stopped = await localBackend.runner.stop({
         threadId: input.threadId,
-        ...(input.runId ? { runId: input.runId } : {}),
+        ...(runId ? { runId } : {}),
       });
       return { ok: true, stopped: Boolean(stopped) };
     },

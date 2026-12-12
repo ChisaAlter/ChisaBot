@@ -97,6 +97,8 @@ describe("stage-web-bundle commit metadata", () => {
     const targetDir = path.join(root, "web-bundle");
     writeFile(path.join(fromDir, "index.html"), "<html></html>");
     writeFile(path.join(fromDir, "assets", "main.js"), "console.log(1);");
+    writeFile(path.join(fromDir, "assets", "main.js.gz"), "transport-only");
+    writeFile(path.join(fromDir, "assets", "download.gz"), "ordinary asset");
 
     const res = stageWebBundleMod.stageWebBundle({
       fromDir,
@@ -108,6 +110,8 @@ describe("stage-web-bundle commit metadata", () => {
       },
     });
 
+    assert.deepEqual(res.files, ["/assets/download.gz", "/assets/main.js", "/index.html"]);
+    assert.equal(fs.existsSync(path.join(targetDir, "assets", "main.js.gz")), false);
     assert.deepEqual(res.meta, {
       version: "0.1.219",
       buildId: "pc-0.1.219",

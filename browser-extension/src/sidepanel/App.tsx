@@ -156,6 +156,15 @@ function normalizeHistoryMessages(
   return out;
 }
 
+type PanelTurn = {
+  threadId: string;
+  streamId?: string;
+  runId?: string;
+  /** Events can arrive on the port before the send RPC has returned its receipt. */
+  early?: Record<string, unknown>[];
+
+};
+
 export function App() {
   const [runtime, setRuntime] =
     useState<CompanionRuntimeState>(INITIAL_RUNTIME);
@@ -163,6 +172,7 @@ export function App() {
   const [detecting, setDetecting] = useState(false);
   const [bots, setBots] = useState<BotSummary[]>([]);
   const [selectedBot, setSelectedBot] = useState<BotSummary | null>(null);
+  const [draftThreads, setDraftThreads] = useState<ThreadSummary[]>([]);
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -208,6 +218,8 @@ export function App() {
   const bootstrappedRef = useRef<string | null>(null);
   const bootstrapReqRef = useRef(0);
   const threadReqRef = useRef(0);
+  const turnRef = useRef<PanelTurn | null>(null);
+  const [syncTurn, setSyncTurn] = useState<PanelTurn | null>(null);
   const settingsSyncReqRef = useRef(0);
   const lastThreadRequestRef = useRef<{
     bot: BotSummary;
@@ -243,6 +255,11 @@ export function App() {
     async (bot: BotSummary, channelId?: string, fresh = false) => {
       const reqId = ++threadReqRef.current;
       lastThreadRequestRef.current = { bot, channelId, fresh };
+      turnRef.current = null;
+      setSyncTurn(null);
+      setQuickActionNotice(null);
+      setClearDraftToken(null);
+      setPrefillAction(null);
       setSelectedBot(bot);
       setThreadStatus("loading");
       setThreadError(null);
@@ -276,7 +293,13 @@ export function App() {
           setThreadError(resp.error || "加载对话历史失败，请重试。");
           return;
         }
-        setActiveThreadId(resp.thread.threadId || resp.thread.channelId);
+        const threadId = resp.thread.threadId || resp.thread.channelId;
+        turnRef.current = {
+          threadId, runId: resp.thread.runId, streamId: resp.thread.streamId,
+        };
+        if (resp.thread.running) setSyncTurn(turnRef.current);
+        lastThreadRequestRef.current = {bot, channelId: threadId, fresh: false};
+        setActiveThreadId(threadId);
         setThreads(resp.thread.history ?? []);
         setMessages(normalizeHistoryMessages(resp.thread.messages ?? []));
         setRunning(resp.thread.running);
@@ -387,6 +410,10 @@ export function App() {
     }
 
     if (type === "RUN_ERROR") {
+      if (event.interrupted && turnRef.current) {
+        setSyncTurn(turnRef.current);
+        return;
+      }
       setRunning(false);
       const errMsg = String(event.message ?? "执行出错，请稍后重试。");
       const lastPrompt = lastSubmittedPromptRef.current;
@@ -415,6 +442,44 @@ export function App() {
     }
   }, []);
 
+  // Reopening a running thread may have missed its first chunks (or the entire original port).
+  // Replace that partial view only with the server's settled history for this exact selection.
+  useEffect(() => {
+    const turn = turnRef.current;
+    if (!turn || syncTurn !== turn || !selectedBot || !activeThreadId || threadStatus !== "ready") return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      const result = await rpc<{ ok: boolean; thread?: CompanionThreadResponse }>({
+        type: "PANEL_OPEN_THREAD", botId: selectedBot.id, channelId: activeThreadId, refreshOnly: true,
+      }).catch(() => null);
+      if (cancelled || turnRef.current !== turn) return;
+      if (!result?.thread || result.thread.threadId !== activeThreadId) {
+        setThreadError("消息已接收，暂时无法同步回复。请重新加载这段对话。");
+        setThreadStatus("error");
+        setSyncTurn(null);
+        return;
+      }
+      if (!result.thread.running) {
+        setSyncTurn(null);
+        setMessages(normalizeHistoryMessages(result.thread.messages ?? []));
+        setRunning(false);
+        return;
+      }
+      // Reconnection may have occurred between turns. A newly active turn
+      // must have its own visible history and stop target.
+      if (result.thread.runId && result.thread.runId !== turn.runId) {
+        turn.runId = result.thread.runId;
+        turn.streamId = result.thread.streamId;
+        setMessages(normalizeHistoryMessages(result.thread.messages ?? []));
+      }
+      if (!running) setRunning(true);
+      timer = setTimeout(refresh, 2500);
+    };
+    timer = setTimeout(refresh, running ? 2500 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [activeThreadId, selectedBot, running, threadStatus, syncTurn]);
+
   // 建立与 Service Worker 的长连接，接收状态同步与实时事件
   useEffect(() => {
     let port: ChromePort | null = null;
@@ -424,15 +489,26 @@ export function App() {
       return undefined;
     }
 
+    let snapshotReceived = false;
     const onMessage = (raw: unknown) => {
       const msg = raw as PanelPushMessage | null;
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "STATE_SNAPSHOT") {
+        snapshotReceived = true;
         setRuntime(msg.state);
-      } else if (msg.type === "LIVE_CARD_UPDATE") {
-        setLiveCard(msg.card);
-      } else if (msg.type === "CHAT_STREAM_EVENT") {
-        handleStreamEvent(msg.event);
+      } else if (msg.type === "LIVE_CARD_UPDATE" || msg.type === "CHAT_STREAM_EVENT") {
+        const turn = turnRef.current;
+        if (!turn || (msg.channelId && msg.channelId !== turn.threadId)) return;
+        if (msg.streamId && msg.streamId !== turn.streamId) return;
+        if (msg.type === "LIVE_CARD_UPDATE") {
+          if (msg.channelId || msg.card.botId === selectedBotIdRef.current) setLiveCard(msg.card);
+          return;
+        }
+        if (msg.runId && turn.runId && turn.runId !== msg.runId &&
+          !(msg.event.type === "CUSTOM" && msg.event.name === "chisabot.execution")) return;
+        if (msg.runId) turn.runId = msg.runId;
+        if (turn.early) turn.early.push(msg.event);
+        else handleStreamEvent(msg.event);
       } else if (msg.type === "PENDING_ACTION") {
         if (!handledActionIdsRef.current.has(msg.action.id)) {
           if (msg.action.error) {
@@ -457,7 +533,7 @@ export function App() {
     void rpc<{ ok: boolean; state?: CompanionRuntimeState }>({
       type: "PANEL_GET_STATE",
     }).then((res) => {
-      if (res.ok && res.state) setRuntime(res.state);
+      if (!snapshotReceived && res.ok && res.state) setRuntime(res.state);
     });
 
     return () => {
@@ -487,11 +563,22 @@ export function App() {
     const prevWsState = prevWsStateRef.current;
     prevWsStateRef.current = runtime.wsState;
 
-    if (!runtime.auth) {
+    const tokenKey = runtime.auth && `${runtime.auth.serverUrl}:${runtime.auth.deviceId}`;
+    const switched = Boolean(bootstrappedRef.current && bootstrappedRef.current !== tokenKey);
+    if (!tokenKey || switched) {
       bootstrappedRef.current = null;
+      setDraftThreads([]);
+      setDrawerOpen(false);
+      setSettingsOpen(false);
+      handledActionIdsRef.current.clear();
       bootstrapReqRef.current += 1;
       threadReqRef.current += 1;
+      turnRef.current = null;
+      setSyncTurn(null);
       lastThreadRequestRef.current = null;
+      setClearDraftToken(null);
+      setPrefillAction(null);
+      setPendingActions([]);
       setBootstrapStatus("idle");
       setBootstrapError(null);
       setThreadStatus("idle");
@@ -508,17 +595,18 @@ export function App() {
       setMessages([]);
       setLiveCard(null);
       setRunning(false);
-      void refreshDetectedTabs();
-      return;
+      if (!tokenKey) {
+        void refreshDetectedTabs();
+        return;
+      }
     }
 
-    const tokenKey = `${runtime.auth.serverUrl}:${runtime.auth.deviceId}`;
     const becameOnline =
       prevWsState !== "online" && runtime.wsState === "online";
 
     if (bootstrappedRef.current === tokenKey) return;
 
-    if (bootstrapStatus === "idle") {
+    if (switched || bootstrapStatus === "idle") {
       bootstrappedRef.current = tokenKey;
       void loadBootstrap();
       return;
@@ -597,13 +685,20 @@ export function App() {
         });
         return false;
       }
+      if (!activeThreadId || threadStatus !== "ready" || running || turnRef.current?.early) return false;
+      const streamId = crypto.randomUUID();
+      const turn: PanelTurn = { threadId: activeThreadId, streamId, early: [] };
+      turnRef.current = turn;
+      setSyncTurn(null);
       setSendError(null);
+      setLiveCard(null);
       setRunning(true);
       try {
-        const resp = await rpc<{ ok: boolean; error?: string }>({
+        const resp = await rpc<{ ok: boolean; error?: string; runId?: string; streamId?: string }>({
           type: "PANEL_SEND_MESSAGE",
           botId,
-          ...(activeThreadId ? { channelId: activeThreadId } : {}),
+          channelId: activeThreadId,
+          streamId,
           text: clean,
           ...(attachments && attachments.length > 0
             ? {
@@ -616,6 +711,9 @@ export function App() {
               }
             : {}),
         });
+        if (turnRef.current !== turn) return resp?.ok === true;
+        const early = turn.early ?? [];
+        turn.early = undefined;
         if (!resp?.ok) {
           setRunning(false);
           setSendError({
@@ -625,6 +723,7 @@ export function App() {
           });
           return false;
         }
+        turn.runId ??= resp.runId;
         lastSubmittedPromptRef.current = {
           text: clean,
           ...(hasAttachments ? { attachments } : {}),
@@ -632,15 +731,18 @@ export function App() {
         setMessages((prev) => [
           ...prev,
           {
-            id: `user-${Date.now()}`,
+            id: streamId,
             role: "user",
             content: clean,
             ...(hasAttachments ? { attachments } : {}),
             createdAt: new Date().toISOString(),
           },
         ]);
+        for (const event of early) handleStreamEvent(event);
         return true;
       } catch (err) {
+        if (turnRef.current !== turn) return false;
+        turn.early = undefined;
         setRunning(false);
         setSendError({
           message:
@@ -653,14 +755,15 @@ export function App() {
         return false;
       }
     },
-    [selectedBot, bots, activeThreadId],
+    [selectedBot, bots, activeThreadId, threadStatus, running, handleStreamEvent],
   );
 
   const handleRetrySend = useCallback(async () => {
     if (!sendError) return;
     const { retryText, retryAttachments } = sendError;
+    const selection = threadReqRef.current;
     const ok = await handleSend(retryText, retryAttachments);
-    if (ok) {
+    if (ok && selection === threadReqRef.current) {
       setClearDraftToken((prev) => ({
         seq: (prev?.seq ?? 0) + 1,
         text: retryText,
@@ -689,6 +792,7 @@ export function App() {
     if (
       !runtime.auth ||
       bootstrapStatus !== "ready" ||
+      threadStatus !== "ready" || !activeThreadId || running ||
       pendingActions.length === 0
     ) {
       return;
@@ -717,6 +821,9 @@ export function App() {
     runtime.auth,
     runtime.attached,
     bootstrapStatus,
+    threadStatus,
+    activeThreadId,
+    running,
     pendingActions,
     selectedBot,
     bots,
@@ -744,14 +851,27 @@ export function App() {
   );
 
   const handleStop = useCallback(async () => {
-    const botId = selectedBot?.id ?? bots[0]?.id ?? "";
-    setRunning(false);
-    await rpc({
+    const turn = turnRef.current;
+    if (!turn || !selectedBot || turn.early) return;
+    const resp = await rpc<{ok: boolean; error?: string; stopped?: boolean}>({
       type: "PANEL_STOP_RUN",
-      botId,
-      ...(activeThreadId ? { channelId: activeThreadId } : {}),
-    });
-  }, [selectedBot, bots, activeThreadId]);
+      botId: selectedBot.id,
+      channelId: turn.threadId,
+      streamId: turn.streamId,
+      runId: turn.runId,
+    }).catch(() => ({ ok: false, error: "停止失败，请重试。" }));
+    if (turnRef.current !== turn) return;
+    if (!resp.ok) {
+      setQuickActionNotice(resp.error || "停止失败，请重试。");
+      return;
+    }
+    if ("stopped" in resp && resp.stopped === false) {
+      setSyncTurn(turn);
+      return;
+    }
+    setRunning(false);
+    setMessages((prev) => prev.map((m) => m.streaming ? { ...m, streaming: false } : m));
+  }, [selectedBot]);
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<CompanionLocalSettings>) => {
@@ -859,9 +979,9 @@ export function App() {
 
   const botName = selectedBot?.name || runtime.activeBotName || "ChisaBot";
   const liveStripLabel =
-    runtime.currentStepLabel || (liveCard?.running ? liveCard.stepLabel : null);
+    liveCard?.running ? liveCard.stepLabel : null;
   const canSend =
-    bootstrapStatus === "ready" && Boolean(selectedBot?.id ?? bots[0]?.id);
+    bootstrapStatus === "ready" && threadStatus === "ready" && Boolean(activeThreadId && selectedBot?.id);
   const showRevokedBanner = runtime.wsState === "revoked";
   const showOfflineBanner = runtime.wsState === "offline";
 
@@ -1125,11 +1245,14 @@ export function App() {
       ) : null}
 
       <ChatComposer
+        key={JSON.stringify([runtime.auth.serverUrl, runtime.auth.deviceId])}
+        draftThread={activeThreadId && selectedBot ? { botId: selectedBot.id, id: activeThreadId } : undefined}
+        onListDrafts={drawerOpen ? setDraftThreads : undefined}
         attached={runtime.attached}
         activeTab={runtime.activeTab}
         running={running}
         liveStepLabel={liveStripLabel}
-        disabled={runtime.wsState === "revoked"}
+        disabled={runtime.wsState === "revoked" || threadStatus === "loading" || threadStatus === "error"}
         canSend={canSend}
         clearDraftToken={clearDraftToken}
         prefillAction={prefillAction}
@@ -1147,6 +1270,7 @@ export function App() {
         bots={bots}
         selectedBotId={selectedBot?.id ?? null}
         threads={threads}
+        drafts={draftThreads}
         activeThreadId={activeThreadId}
         returnFocusRef={drawerTriggerRef}
         onClose={() => setDrawerOpen(false)}

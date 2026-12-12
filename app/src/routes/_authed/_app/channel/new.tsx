@@ -15,6 +15,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ModelPicker } from "@/components/agents/model-picker";
+import { ModelSetupHint } from "@/components/agents/model-setup-hint";
 import { ChannelAvatar } from "@/components/channels/avatar";
 import { canSend, type Recipient } from "@/components/channels/compose-state";
 import { ConversationView } from "@/components/channels/conversation-view";
@@ -53,6 +54,7 @@ import { channelListQueryOptions } from "@/lib/channels/queries";
 import { useStartChannel } from "@/lib/channels/start";
 import {
   composerTargetPath,
+  dispatchComposerPrefill,
   transferComposerInputs,
 } from "@/lib/chat/quote-event";
 import {
@@ -66,11 +68,13 @@ import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-comman
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
+import { agentModelQueryOptions } from "@/lib/model-selection/queries";
 import { newId } from "@/lib/new-id";
 import { restampOverlayMarker } from "@/lib/overlay-back";
 import { pageHead } from "@/lib/page-title";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { useMainBot } from "@/lib/settings/message-list";
+import { needsChatCredential } from "../../../../../../shared/model-selection";
 import type { StarterPrompt } from "../../../../../../shared/starter-templates";
 
 /**
@@ -286,6 +290,8 @@ function BotChat({
   const coreSaving = useBotCoreSaving(chosen?.id ?? "");
   const sendLocked = modelSaving || coreSaving;
   const chosenId = chosen?.id;
+  const modelState = useQuery(agentModelQueryOptions(chosenId ?? ""));
+  const needsSetup = needsChatCredential(modelState.data, chosen?.coreEngine);
   const modelControl = useMemo(
     () =>
       chosenId ? (
@@ -296,11 +302,15 @@ function BotChat({
     [chosenId],
   );
 
-  const start = async (text: string) => {
+  const start = async (text: string, example = false) => {
     const recipient = recipients[0];
     // 正在建草稿对话（加了附件）：这段字会跟着草稿过去，不另建一段对话。
     if (attachingRef.current) return;
     if (!recipient || !canSend(recipients, text)) return;
+    if (needsSetup) {
+      if (example) dispatchComposerPrefill(text);
+      return;
+    }
     const admission = beginBotCoreAdmission(modelQueryClient, recipient.id);
     let handedOff = false;
     try {
@@ -542,12 +552,12 @@ function BotChat({
               {"新话题 · 之前的对话不会发给它"}
             </p>
           ) : null}
-          {/* 新朋友不知道能问什么（成熟度扫查 F2）：2×2 卡片开场，点了直接发。 */}
+          {needsSetup ? <ModelSetupHint /> : null}
           {/* biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了 */}
           <div
             className="chat-intro-tries"
             role="group"
-            aria-label="试试这样问"
+            aria-label={needsSetup ? "选择示例填入草稿" : "试试这样问"}
           >
             {resolveIntroPrompts(chosen?.starterPrompts).map((prompt) => (
               <button
@@ -560,7 +570,7 @@ function BotChat({
                   waitingForUrlAgent
                 }
                 key={`${prompt.tag}:${prompt.text}`}
-                onClick={() => void start(prompt.text).catch(() => undefined)}
+                onClick={() => void start(prompt.text, true).catch(() => undefined)}
                 type="button"
               >
                 <span className="chat-intro-try-tag">{prompt.tag}</span>
@@ -576,7 +586,7 @@ function BotChat({
         {...(chosen ? { agentId: chosen.id } : {})}
         modelControl={modelControl}
         leadingControl={chosen ? <PermissionChip agentId={chosen.id} /> : null}
-        sendBlocked={sendLocked}
+        sendBlocked={sendLocked || needsSetup}
         // Choosing a coworker answers the "To:" field, so the message is what remains: the caret
         // lands in the composer the moment a recipient exists, whether picked here or in the URL.
         autoFocus

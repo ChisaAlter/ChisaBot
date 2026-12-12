@@ -374,6 +374,21 @@ describe("background PANEL_SEND_MESSAGE two-phase acceptance and terminal stream
     ).toHaveLength(0);
   });
 
+  test("an acknowledged JSON send survives an unavailable events endpoint without inviting a resend", async () => {
+    const harness = createBackgroundTestHarness(async (input) =>
+      String(input).endsWith("/companion/send")
+        ? Response.json({accepted:true, threadId:"t-1", runId:"r1", commandId:"c1"}, { status:202 })
+        : new Response("", { status:503 })
+    );
+    const response = await harness.sendRpc({ type:"PANEL_SEND_MESSAGE", botId:"bot-1",channelId:"t-1",text:"仅发送一次" });
+    expect(response.ok).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(harness.pushedMessages).toContainEqual(expect.objectContaining({
+      type:"CHAT_STREAM_EVENT",channelId:"t-1",runId:"r1",
+      event:expect.objectContaining({type:"RUN_ERROR",interrupted:true}),
+    }));
+  });
+
   test("returns { ok: true } immediately after acceptance while stream stays open, and broadcasts fallback RUN_ERROR on EOF without terminal event", async () => {
     const sse = createSseResponse(
       [
@@ -429,6 +444,37 @@ describe("background PANEL_SEND_MESSAGE two-phase acceptance and terminal stream
       1,
     );
     expect(streamEvents.filter((e) => e.type === "RUN_ERROR")).toHaveLength(0);
+  });
+
+  test("different threads keep independent streams and late stops never select a newer stream", async () => {
+    const a = createSseResponse([], { holdOpen: true, headers: { "x-chisabot-run-id": "run-a" } });
+    const b = createSseResponse([], { holdOpen: true, headers: { "x-chisabot-run-id": "run-b" } });
+    const stops: unknown[] = [];
+    const harness = createBackgroundTestHarness(async (url, init) => {
+      const input = JSON.parse(String(init?.body));
+      if (String(url).endsWith("/companion/stop")) {
+        stops.push(input);
+        return Response.json({ ok: true, stopped: true });
+      }
+      return input.threadId === "one" ? a.response : b.response;
+    });
+    const send = (channelId: string) => harness.sendRpc({
+      type: "PANEL_SEND_MESSAGE", channelId, botId: "assistant", text: channelId, streamId: channelId,
+    });
+    expect((await send("one")).ok).toBe(true);
+    expect((await send("two")).ok).toBe(true);
+    await harness.sendRpc({ type: "PANEL_STOP_RUN", channelId: "one", botId: "assistant", streamId: "older" });
+    expect(stops).toHaveLength(0);
+    await harness.sendRpc({ type: "PANEL_STOP_RUN", channelId: "one", botId: "assistant", streamId: "one" });
+    expect(stops).toEqual([{ threadId: "one", runId: "run-a", detach: false }]);
+    b.push('data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"b","delta":"still here"}\n\n');
+    b.push('data: {"type":"RUN_FINISHED"}\n\n');
+    b.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(harness.pushedMessages).toContainEqual({
+      type: "CHAT_STREAM_EVENT", channelId: "two", streamId: "two", runId: "run-b",
+      event: { type: "TEXT_MESSAGE_CONTENT", messageId: "b", delta: "still here" },
+    });
   });
 
   test("PANEL_STOP_RUN abort does NOT produce a false RUN_ERROR bubble", async () => {

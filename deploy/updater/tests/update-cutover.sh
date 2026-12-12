@@ -1,0 +1,146 @@
+#!/bin/bash
+# Run with bash deploy/updater/tests/update-cutover.sh [browser-extension/dist].
+# Only the Docker/Git/host edges are replaced. The updater, compose writer, DSH fence
+# and generated rollback all run as shipped against a private deployment directory.
+set -euo pipefail
+HERE=$(cd -- "$(dirname -- "$0")" && pwd -P)
+UPDATER=$(cd "$HERE/.." && pwd -P)
+PARENT=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+ROOT=$(mktemp -d "$PARENT/chisabot-update-test.XXXXXXXX")
+cleanup() {
+  [[ "$ROOT" == "$PARENT"/chisabot-update-test.???????? && ! -L "$ROOT" && "$(cd "$ROOT" && pwd -P)" = "$ROOT" ]] || return 1
+  rm -rf -- "$ROOT"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+mkdir "$ROOT/bin" "$ROOT/extension"
+for cmd in docker git flock curl chown chmod mv node bun; do
+  cp "$HERE/fixture-command.sh" "$ROOT/bin/$cmd"
+  chmod +x "$ROOT/bin/$cmd"
+done
+ZIP=chisabot-chrome-extension.zip
+if [ "$#" = 1 ]; then
+  cp "$1/$ZIP" "$1/manifest.json" "$ROOT/extension/"
+else
+  printf 'target extension content\n' > "$ROOT/extension/$ZIP"
+  printf '{"manifest_version":3,"version":"1.2.3"}\n' > "$ROOT/extension/manifest.json"
+fi
+TARGET=0123456789012345678901234567890123456789
+fail() { cat "$U/log" >&2; echo "FAIL $scenario: $*" >&2; exit 1; }
+check() {
+  local scenario=$1 expected=$2 marker=$3 service=$4 result=$5 mode=${6:-compose} rc=0
+  local U="$ROOT/$scenario" S="$ROOT/$scenario/compose"
+  mkdir -p "$U"/{deps/node_modules,dsh,source,build,backups,jobs,volume,compose,image/browser-extension/dist}
+  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,rollback.template.sh,Dockerfile.update} "$U/"
+  printf 'prior\n' > "$U/image/browser-extension/dist/$ZIP"
+  touch "$U/image/browser-extension/dist/old-only.js" "$U/build/in-use"
+  echo 'local/fake:old' > "$U/running"
+  echo 'prior rollback' > "$S/rollback-to-old.sh"
+  case "$scenario" in
+    occupied) echo 'other-job' > "$U/dsh/.maintenance" ;;
+    generate) rm "$U/rollback.template.sh" ;;
+    invalid) echo 'if then' > "$U/rollback.template.sh" ;;
+  esac
+  mkdir -p "$U/source"/{app,server/{src,scripts,drizzle},pc/src/agent-runtime,deploy/dsh,shared,examples/zh-CN,agent-computer/src,runtime/dsh/src}
+  touch "$U/source/runtime/dsh"/{package,package-lock}.json
+  printf '{\n  "version": "1.2.3"\n}\n' > "$U/source/package.json"
+  if [ "$mode" = env ]; then
+    echo '    image: ${CHISABOT_IMAGE:-none}' > "$S/compose.yaml"
+    printf 'CHISABOT_IMAGE=local/fake:old\nEXTRA=untouched\n' > "$S/.env"
+    echo 'pin_existing_resources() { :; }' > "$U/source/deploy/pin-resources.sh"
+  else
+    echo '    image: local/fake:old' > "$S/compose.yaml"
+  fi
+  echo fingerprint > "$U/base-deps.sha256"
+  echo 'echo fingerprint' > "$U/deps-fingerprint.sh"
+  cat > "$U/config.env" <<'CONFIG'
+export UPDATER_PID=$$
+COMPOSE_DIR="$U/compose"
+COMPOSE_FILE=compose.yaml
+CONTAINER=fixture
+PROJECT=fixture
+SERVICE=app
+IMAGE_REPO=local/fake
+BASE_IMAGE=local/fake:base
+NODE_MODULES_BASE="$U/deps/node_modules"
+PROTO_CONTAINERS=''
+BUILD_MEMORY=1g
+DRAIN_SECONDS=0
+CONFIG
+  cat > "$U/health.sh" <<'HEALTH'
+set -eu
+[ "$(cat "$CHISABOT_UPDATER_HOME/running")" = "$1" ] || exit 1
+case "$SCENARIO:$1" in
+  health:local/fake:new|rollback:*|unhealthy:*) exit 1 ;;
+esac
+HEALTH
+  local -a command=(bash "$U/update.sh" --job job1 --target "$TARGET" --tag new --code-only)
+  if [[ $scenario = manual-* ]]; then
+    echo '    image: local/fake:previous' > "$S/compose.yaml.before-old"
+    command=(bash "$U/rollback.sh" --job job1)
+    rm "$U/build/in-use"; rmdir "$U/build"
+  fi
+  env -i PATH="$ROOT/bin:/usr/bin:/bin" TMPDIR="$ROOT" CHISABOT_UPDATER_HOME="$U" \
+    CHISABOT_DSH_ROOT="$U/dsh" CANDIDATE="$ROOT/extension" SCENARIO="$scenario" REVISION="$TARGET" \
+    "${command[@]}" > "$U/log" 2>&1 || rc=$?
+  if [[ $scenario = manual-* ]]; then [ -e "$U/held" ] || fail 'did not exercise held fence'; fi
+  [ "$rc" = "$expected" ] || fail "exit $rc, expected $expected"
+  [ "$(tail -n 1 "$U/log")" = "::result:: $result" ] || fail 'wrong final result'
+  [ "$(cat "$U/running")" = "local/fake:$service" ] || fail "wrong running image"
+  if [ "$marker" = none ]; then
+    [ ! -e "$U/dsh/.maintenance" ] || fail 'admission still fenced'
+  else
+    [ "$(cat "$U/dsh/.maintenance")" = "$marker" ] || fail 'wrong fence owner'
+  fi
+  if [ "$scenario" = locked ]; then
+    [ -f "$U/build/in-use" ] || fail 'removed the active job build'
+  else
+    [ ! -e "$U/build" ] || fail 'left build directory behind'
+  fi
+  if [[ $expected = 2 && $scenario != manual-up || $expected = 130 ]]; then
+    [ ! -e "$U/swapped" ] || fail 'swapped before preparation succeeded'
+    if [ "$mode" = env ]; then
+      grep -Fxq 'CHISABOT_IMAGE=local/fake:old' "$S/.env" && grep -Fxq EXTRA=untouched "$S/.env" || fail 'changed environment'
+    else
+      grep -Fxq '    image: local/fake:old' "$S/compose.yaml" || fail 'changed compose'
+    fi
+  fi
+  case "$scenario" in
+    config|reader|deploy-lock|replaced)
+      [ -e "$U/held" ] || fail 'did not exercise held fence' ;;
+    generate|invalid|chmod|publish)
+      [ -e "$U/held" ] || fail 'did not exercise held fence'
+      [ "$(cat "$S/rollback-to-old.sh")" = 'prior rollback' ] || fail 'replaced usable rollback'
+      if compgen -G "$S/rollback-to-old.sh.*" >/dev/null; then fail 'leaked partial rollback'; fi ;;
+    success)
+      cmp "$U/image/browser-extension/dist/$ZIP" "$ROOT/extension/$ZIP" || fail 'delivered stale ZIP'
+      cmp "$U/image/browser-extension/dist/manifest.json" "$ROOT/extension/manifest.json" || fail 'delivered stale manifest'
+      [ ! -e "$U/image/browser-extension/dist/old-only.js" ] || fail 'retained obsolete extension file'
+      if env -i PATH="$ROOT/bin:/usr/bin:/bin" TMPDIR="$ROOT" CHISABOT_UPDATER_HOME="$U" \
+        CHISABOT_DSH_ROOT="$U/dsh" SCENARIO="$scenario" FAIL_READER=yes \
+        sh "$S/rollback-to-old.sh" >> "$U/log" 2>&1; then fail 'accepted incompatible rollback reader'; fi
+      [ ! -e "$U/dsh/.maintenance" ] || fail 'generated rollback left admission paused'
+      grep -Fxq '    image: local/fake:new' "$S/compose.yaml" || fail 'generated rollback changed compose before checking reader'
+      ;;
+    health|up) grep -Fxq ROLLBACK_DONE "$U/log" || fail 'rollback did not run' ;;
+  esac
+  printf 'PASS %-12s exit=%s result=%s active=%s fence=%s\n' "$scenario" "$rc" "$result" "$service" "$marker"
+}
+check locked   2 none old failed
+check missing  2 none old failed
+check occupied 2 other-job old failed
+check replaced 2 other-job old failed
+check chown    2 none old failed
+for scenario in generate invalid chmod publish deploy-lock config reader; do
+  check "$scenario" 2 none old failed
+done
+check manual-lock 2 none old failed
+check manual-reader 2 none old failed
+check manual-up 2 job1 old failed
+check manual-ok 0 none previous succeeded
+check interrupt 130 none old failed env
+check up        3 none old rolled_back
+check health    3 none old rolled_back env
+check rollback  4 job1 new failed
+check unhealthy 4 job1 old failed
+check success   0 none new succeeded

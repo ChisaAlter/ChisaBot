@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
@@ -383,6 +384,30 @@ function chisabotNodeBundle(): Plugin {
   };
 }
 
+/** Leave immutable originals intact for the desktop protocol and proxies. The direct HTTP
+ * host can now negotiate gzip without blocking the chat event loop to compress responses. */
+function precompressWebAssets(): Plugin {
+  return {
+    name: "chisabot-precompress-assets",
+    apply: "build",
+    enforce: "post",
+    // Vite rewrites dynamic import preloads late in generateBundle. Compress the final
+    // output only, never intermediate code containing unresolved preload placeholders.
+    writeBundle(options, bundle) {
+      if (!options.dir) return;
+      for (const asset of Object.values(bundle)) {
+        if (!/^assets\/.*\.(?:css|m?js)$/.test(asset.fileName)) continue;
+        const file = path.join(options.dir, asset.fileName);
+        const source = readFileSync(file);
+        if (source.length < 1024) continue;
+        const compressed = gzipSync(source, { level: 6 });
+        if (compressed.length < source.length)
+          writeFileSync(`${file}.gz`, compressed);
+      }
+    },
+  };
+}
+
 const appViteConfig = {
   envDir: path.resolve(__dirname, ".."),
   plugins: [
@@ -396,6 +421,7 @@ const appViteConfig = {
     tailwindcss(),
     chisabotNodeBundle(),
     routePreload(),
+    precompressWebAssets(),
   ],
   resolve: {
     // 防止 Bun 嵌套依赖（shared / @json-render 等）把两份不同路径的 Zod 重复打进产物。

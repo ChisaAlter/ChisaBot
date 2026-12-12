@@ -267,6 +267,27 @@ describe("GroupChatView draft memory and data-unsent-watch", () => {
     expect(restoredTextarea.value).toBe("@策划助手 明天发版前再过一遍清单");
   });
 
+  test("an edited message does not reuse the command id of an unconfirmed send", async () => {
+    const ids: string[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        ids.push(JSON.parse(String(init.body)).id);
+        return jsonResponse({error:"offline"}, 503);
+      }
+      return jsonResponse({bots: DEFAULT_BOTS, people: DEFAULT_PEOPLE, messages: []});
+    }) as unknown as typeof fetch;
+    const view = renderGroupChat();
+    const input = view.getByLabelText("群聊消息输入框");
+    for (const text of ["first", "first", "edited"]) {
+      fireEvent.change(input, {target:{value:text}});
+      fireEvent.click(view.getByRole("button", {name:"发送"}));
+      await waitFor(() => expect(view.getByRole("alert")).toBeTruthy());
+    }
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).not.toBe(ids[1]);
+  });
+
   test("clears stored draft on confirmed send and on late reconciliation", async () => {
     let sentMessageId = "";
     let mode: "succeed" | "fail-but-landed" = "succeed";

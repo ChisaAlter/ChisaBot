@@ -982,7 +982,7 @@ describe("Narrow portrait layout fixes across WorkspaceSetupBanner, ConfirmRow, 
     expect(surface?.className).toContain("flex-wrap");
     expect(textCol?.className).toContain("flex-[1_1_13rem]");
     expect(copy?.className).not.toContain("truncate");
-    expect(copy?.textContent).toContain("尚未配置模型服务商");
+    expect(copy?.textContent).toContain("先配置聊天模型");
 
     fireEvent.click(view.getByTestId("workspace-setup-action"));
     await waitFor(() => {

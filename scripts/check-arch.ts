@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import * as csstree from "css-tree";
 import ts from "typescript";
+import { LEGACY_TASK_CLASSES } from "./legacy-task-classes";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts"]);
@@ -1635,15 +1636,28 @@ const BANNED_LEGACY_CLASSNAMES = new Set([
   "sg-segmented-item",
   "sg-srow",
   "sg-lrow",
-  "tc-nav",
-  "tc-nav-item",
-  "tc-workspace",
-  "tc-error",
-  "tc-empty",
-  "tc-select",
   "glass-mini-island",
   "glass-mini-peek",
 ]);
+
+// Existing task-center classes are a per-file ceiling, not a reusable vocabulary.
+function taskClassBudget(rel: string, found: Violation[]) {
+  const limits = LEGACY_TASK_CLASSES[rel];
+  const seen = new Map<string, number>();
+  return (token: string, line?: number) => {
+    const count = (seen.get(token) ?? 0) + 1;
+    seen.set(token, count);
+    const limit = limits?.[token] ?? 0;
+    if (count > limit) {
+      found.push({
+        rule: "Rule 11 (ui-no-legacy-dialect)",
+        file: rel,
+        line,
+        message: `Legacy class "${token}" exceeds its migration budget (${count}/${limit}); use canonical UI primitives`,
+      });
+    }
+  };
+}
 
 function collectClassNameTextNodes(
   attr: ts.JsxAttribute,
@@ -1697,6 +1711,7 @@ export function findLegacyDialectViolations(
   rel: string,
 ): Violation[] {
   const found: Violation[] = [];
+  const checkTaskClass = taskClassBudget(rel, found);
   const visit = (node: ts.Node) => {
     if (
       ts.isImportDeclaration(node) &&
@@ -1753,8 +1768,19 @@ export function findLegacyDialectViolations(
       node.name.text === "className"
     ) {
       for (const { text, node: txtNode } of collectClassNameTextNodes(node)) {
-        for (const token of text.split(/\s+/)) {
+        const tokens = text.split(/\s+/);
+        for (const [index, token] of tokens.entries()) {
           if (!token) continue;
+          if (token.startsWith("tc-")) {
+            // Only a complete registered template may generate a class dynamically.
+            const computed =
+              index === tokens.length - 1 &&
+              (ts.isTemplateHead(txtNode) || ts.isTemplateMiddle(txtNode));
+            checkTaskClass(
+              computed ? txtNode.parent.getText(sf) : token,
+              lineOf(sf, txtNode),
+            );
+          }
           if (BANNED_LEGACY_CLASSNAMES.has(token)) {
             found.push({
               rule: "Rule 11 (ui-no-legacy-dialect)",
@@ -1834,8 +1860,9 @@ export function findCssSingleOwnerViolations(
   cssText: string,
   rel: string,
 ): Violation[] {
-  if (CSS_OVERRIDE_LAYER_ALLOWLIST.has(rel)) return [];
+  const override = CSS_OVERRIDE_LAYER_ALLOWLIST.has(rel);
   const found: Violation[] = [];
+  const checkTaskClass = taskClassBudget(rel, found);
   const ast = csstree.parse(cssText, { positions: true });
   let reducedMotionDepth = 0;
 
@@ -1845,7 +1872,11 @@ export function findCssSingleOwnerViolations(
         reducedMotionDepth++;
         return;
       }
-      if (node.type !== "Rule") return;
+      if (node.type === "ClassSelector") {
+        const token = csstree.ident.decode(node.name);
+        if (token.startsWith("tc-")) checkTaskClass(token, node.loc?.start.line);
+      }
+      if (override || node.type !== "Rule") return;
       if (reducedMotionDepth > 0) return;
 
       const selectors: csstree.Selector[] = [];

@@ -346,27 +346,3 @@ export function reportBudgetEvent(
     /* ignore */
   }
 }
-
-/**
- * Track B：看门狗超时或用户点停止后，确保服务器端锁也放下。
- * 会话客户端 stopAgent 管本进程 active run；这条补「无内存条目却仍占锁」的孤儿，
- * 以及 stop 竞态下没走到 finally 的边角。失败忽略——可能已离线。
- */
-export function forceUnlockThread(
-  threadId: string,
-  fetchImpl: typeof fetch = fetch,
-): void {
-  if (!threadId) return;
-  try {
-    void fetchImpl(
-      `/api/conversations/threads/${encodeURIComponent(threadId)}/unlock`,
-      {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-      },
-    ).catch(() => {});
-  } catch {
-    /* ignore */
-  }
-}

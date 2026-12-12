@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Hono } from "hono";
 import {
@@ -37,6 +37,18 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   ".webm": "video/webm",
   ".pdf": "application/pdf",
 };
+
+function acceptsGzip(header?: string): boolean {
+  if (!header) return false;
+  let wildcard = false;
+  for (const token of header.toLowerCase().split(",")) {
+    const [name, weight] = token.trim().split(/\s*;\s*q\s*=\s*/);
+    const allowed = weight === undefined || Number(weight) > 0;
+    if (name === "gzip") return allowed;
+    if (name === "*") wildcard = allowed;
+  }
+  return wildcard;
+}
 
 /**
  * Mounts the built SPA frontend with immutable asset caching, CSP Report-Only headers,
@@ -122,24 +134,25 @@ export function mountStaticApp(
     const contentType =
       STATIC_MIME_TYPES[extname(filePath).toLowerCase()] ??
       "application/octet-stream";
-    if (method === "HEAD") {
-      return new Response(null, {
-        status: 200,
-        headers: {
-          "content-type": contentType,
-          "content-length": String(info.size),
-        },
-      });
+    const headers = new Headers({ "content-type": contentType });
+    let selected = realFile;
+    if (/^\/assets\/.*\.(?:css|m?js)$/.test(rawPath) && info.size >= 1024) {
+      headers.set("vary", "Accept-Encoding");
+      if (acceptsGzip(context.req.header("Accept-Encoding"))) {
+        // Only a regular sibling of the already resolved file can be a build-time variant.
+        const packed = await lstat(`${realFile}.gz`).catch(() => null);
+        if (packed?.isFile()) {
+          selected = `${realFile}.gz`;
+          info = packed;
+          headers.set("content-encoding", "gzip");
+        }
+      }
     }
-    const body = await readFile(realFile).catch(() => null);
+    headers.set("content-length", String(info.size));
+    if (method === "HEAD") return new Response(null, { headers });
+    const body = await readFile(selected).catch(() => null);
     if (!body) return context.notFound();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "content-type": contentType,
-        "content-length": String(body.byteLength),
-      },
-    });
+    return new Response(body, { headers });
   });
 
   app.get("*", async (context) => {

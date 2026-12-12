@@ -74,9 +74,15 @@ export function createApprovalRoutes(
               : 500,
         ),
   );
-  routes.get("/", async (context) =>
-    context.json(await service.inbox(context.var.actor.id)),
-  );
+  routes.get("/", async (context) => {
+    const query = context.req.query();
+    const page = query.view === undefined ? undefined : z.object({
+      view: z.enum(["pending", "history"]),
+      cursor: z.string().min(1).max(128).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(50),
+    }).parse(query);
+    return context.json(await service.inbox(context.var.actor.id, page));
+  });
   routes.post("/computer/:botId", async (context) => {
     const botId = context.req.param("botId");
     const input = await context.req.json();

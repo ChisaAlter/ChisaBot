@@ -319,16 +319,16 @@ function ContextPolicyDialog({
 }
 
 /** 挂载于 `/admin/models` 的「上下文容量与摘要阈值」管理区。 */
-export function ContextPolicyPanel() {
+export function ContextPolicyPanel({ catalogReady = true }: { catalogReady?: boolean } = {}) {
   const query = useQuery(contextPoliciesQueryOptions());
-  const catalog = useQuery(modelCatalogQueryOptions());
+  const catalog = useQuery({ ...modelCatalogQueryOptions(), enabled: catalogReady });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ModelContextPolicyOverride | null>(null);
   const [modelId, setModelId] = useState("");
   const [contextWindowRaw, setContextWindowRaw] = useState("200K");
   const [summaryThresholdRaw, setSummaryThresholdRaw] = useState("140K");
 
-  const catalogModels = catalog.data?.models ?? [];
+  const catalogModels = catalogReady ? catalog.data?.models ?? [] : [];
 
   function openCreate() {
     setEditing(null);

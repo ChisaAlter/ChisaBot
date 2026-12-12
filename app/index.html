@@ -141,6 +141,9 @@
         var note = document.getElementById("chisabot-startup-note");
         var failed = false;
         var mounted = false;
+        // The public gateway injects this script before boot; standalone and desktop do not
+        // have the reporting endpoint. Keep the local recovery UI active on every host.
+        var reportToGateway = !!document.querySelector('script[src="/auth/workspace.js"]');
         var stage = "shell";
         var id;
         try {
@@ -170,7 +173,7 @@
           if (typeof value === "number" && value >= 0 && value <= 10000000 && Math.floor(value) === value) return value;
         }
         function report(event, resource, category, info) {
-          if (mounted || typeof window.fetch !== "function") return;
+          if (!reportToGateway || mounted || typeof window.fetch !== "function") return;
           try {
             var payload = { id: id, event: event, stage: stage };
             if (resource) payload.resource = resource;

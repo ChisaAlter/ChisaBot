@@ -12,9 +12,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@ag-ui/client";
 import fc from "fast-check";
+import { conversationCommandId } from "../../shared/conversation-command";
+import { assertModelHolds } from "../../shared/verification/model-checker";
 import {
   type BranchNodeRow,
   buildBranchInfoMap,
+  planBranchPrune,
   pruneWithdrawnBranchSubtree,
   resolveActiveBranchPath,
 } from "../src/thread-branches";
@@ -554,6 +557,78 @@ describe("formal: thread branch path resolution and metadata invariants", () => 
 });
 
 describe("formal: pruneWithdrawnBranchSubtree invariants", () => {
+  test("repeated and delayed regeneration deliveries cannot reuse another revision's receipt", () => {
+    const key = (n: number) =>
+      conversationCommandId("parent", n ? { chisabotRegenerateRevision: String(n) } : {});
+    type State = { revision: number; receipts: string[] };
+    const model = assertModelHolds<State>({
+      name: "revision-scoped regeneration",
+      initial: () => ({ revision: 0, receipts: [key(0)] }),
+      canonicalize: (s) => JSON.stringify(s),
+      isTerminal: (s) => s.revision === 3 && s.receipts.includes(key(3)),
+      transitions: [
+        {
+          name: "change branch",
+          guard: (s) => s.revision < 3,
+          apply: (s) => ({ ...s, revision: s.revision + 1 }),
+        },
+        ...[1, 2, 3].map((revision) => ({
+          name: `admit or replay ${revision}`,
+          guard: (s: State) => revision <= s.revision,
+          apply: (s: State) =>
+            revision !== s.revision || s.receipts.includes(key(revision))
+              ? s
+              : { ...s, receipts: [...s.receipts, key(revision)] },
+        })),
+      ],
+      invariants: [{
+        name: "at most one receipt per revision and no future receipt",
+        check: (s) => s.receipts.length === new Set(s.receipts).size &&
+          s.receipts.every((id) => [0, 1, 2, 3].some((n) => n <= s.revision && key(n) === id)),
+      }],
+    });
+    expect(model.exploredStates).toBe(15);
+    fc.assert(fc.property(fc.array(fc.nat()), (versions) => {
+      expect(new Set(versions.map(key)).size).toBe(new Set(versions).size);
+    }));
+  });
+
+  test("BFS over every withdrawal order preserves the remaining sibling runs", () => {
+    const ids = ["original", "edit-1", "edit-2"];
+    const result = assertModelHolds<{ live: string[]; runs: string[] }>({
+      name: "withdraw sibling revisions in any order",
+      initial: () => ({ live: ids, runs: ids }),
+      canonicalize: (state) => JSON.stringify(state),
+      isTerminal: ({ live }) => live.length === 0,
+      transitions: ids.map((id) => ({
+        name: `withdraw ${id}`,
+        guard: ({ live }) => live.includes(id),
+        apply: ({ live, runs }) => {
+          const plan = planBranchPrune(
+            live.map((message_id, sibling_order) => ({
+              message_id, sibling_order, parent_message_id: null,
+              run_id: message_id === "original" ? null : message_id,
+            })),
+            id,
+            live.map((runId) => ({ runId, ids: [runId] })),
+          );
+          return {
+            live: live.filter((other) => other !== id),
+            runs: runs.filter((run) => plan.hasSurvivingOtherBranches
+              ? !plan.deletedRunIds.includes(run)
+              : ids.indexOf(run) < ids.indexOf(id)),
+          };
+        },
+      })),
+      invariants: [{
+        name: "only surviving branches have replayable runs",
+        check: ({ live, runs }) => live.length === runs.length && live.every((id) => runs.includes(id)),
+      }],
+    });
+    expect(result.exploredStates).toBe(8);
+    expect(result.deadTransitions).toEqual([]);
+  });
+
   test("handles missing branch state and unknown withdrawnRootId gracefully", async () => {
     const threadId = "thread-formal-edge";
     const noState = createInMemoryBranchSql({
@@ -721,16 +796,16 @@ describe("formal: pruneWithdrawnBranchSubtree invariants", () => {
             expectedSiblingOrder.map((_, idx) => idx),
           );
 
-          // 5. Accurate hasSurvivingOtherBranches (true iff any parent has > 1 surviving children).
-          const countsByParent = new Map<string, number>();
-          for (const n of surviving) {
-            const key = n.parent_message_id ?? "__ROOT__";
-            countsByParent.set(key, (countsByParent.get(key) ?? 0) + 1);
+          // 5. Only a prefix containing exactly the ancestors permits a range delete.
+          let depth = 0;
+          let ancestor = parentBefore;
+          while (ancestor) {
+            depth += 1;
+            ancestor = ancestor.parent_message_id
+              ? byId.get(ancestor.parent_message_id)
+              : undefined;
           }
-          const expectedHasBranches = [...countsByParent.values()].some(
-            (count) => count > 1,
-          );
-          expect(result.hasSurvivingOtherBranches).toBe(expectedHasBranches);
+          expect(result.hasSurvivingOtherBranches).toBe(surviving.length > depth);
         },
       ),
       { numRuns: 200 },

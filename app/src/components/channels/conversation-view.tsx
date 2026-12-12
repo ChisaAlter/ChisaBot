@@ -8,10 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  ChatTranscript,
-  type DirectDeliveryState,
-} from "@/components/channels/chat-transcript";
+import { toMessageContent } from "@/components/channels/attachment-parts";
+import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
 import {
   type AgentOption,
   type CommandOption,
@@ -28,9 +26,9 @@ import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
 import { QuotaWarningStrip } from "@/components/chat/quota-warning-strip";
 import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
 import { writeClipboard } from "@/components/ui/copy-button";
+import { lazyPart } from "@/components/ui/lazy-part";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
-import { toMessageContent } from "@/components/channels/attachment-parts";
 import { releaseStagedAttachment as releaseStagedAttachmentRow } from "@/lib/channels/staged-attachment";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
@@ -55,6 +53,11 @@ import {
 
 /** 默认值用同一个空数组：每次渲染新建 `[]` 会让 memo 过的 Composer 跟着每个 token 重渲。 */
 const NO_AGENTS: readonly AgentOption[] = [];
+
+// A new, empty composer does not need history virtualization, Markdown or tool output cards.
+const ChatTranscript = lazyPart(() =>
+  import("@/components/channels/chat-transcript").then((m) => m.ChatTranscript),
+);
 
 export function ConversationView({
   agentId,
@@ -847,6 +850,11 @@ export function ConversationView({
     [conversation],
   );
 
+  const showTranscript = Boolean(
+    channelId || displayMessages.length || transcriptNotice || busy || threadLive || joining ||
+    reconnecting || restoring || hydrating || stopped || hasEarlierHistory || earlierHistoryFailed,
+  );
+
   return (
     <InteractionRuntimeProvider
       observationSink={interactionObservationSink}
@@ -863,7 +871,7 @@ export function ConversationView({
          * array would give every message a new prop identity on each refetch and re-render the whole
          * conversation to change nothing.
          */}
-        <ChatTranscript
+        {showTranscript ? <ChatTranscript
           agentId={agentId}
           busy={busy}
           threadLive={threadLive}
@@ -890,7 +898,7 @@ export function ConversationView({
           {...(stopped ? { stopped, onRetry: retry } : {})}
           {...(onRetryUnanswered ? { onRetryUnanswered } : {})}
           {...(onWithdrawTurn ? { onWithdraw: withdrawTurn } : {})}
-        />
+        /> : null}
       </div>
       {/* 输入框悬浮在对话底边上：不占排版位，消息能滚到卡片上方（DESIGN.md §24 / §92，styles.css `.chat-composer-box`、`composer/dock.tsx`）。 */}
       <ComposerDock dockRef={composerBoxRef}>

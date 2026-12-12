@@ -5,24 +5,43 @@
  * message with 409 for the lock's TTL. `getThreadMessages` takes no lock, so this reads and asks.
  *
  * Offer then claim, like `work/culler.ts`. The offer is derived from the table rather than from an
- * event, so a missed sweep costs two seconds where a missed event would cost the name entirely.
+ * event, so a missed sweep only delays the title until the next pass.
  */
-import { and, asc, eq, isNull, notExists, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { readWakeUpTurn } from "../../../shared/follow-up-turn";
 import { readResponsibilityTurn } from "../../../shared/responsibility-turn";
 import { readFiring } from "../../../shared/routine-firing";
+import { historyOrEmpty } from "../conversation-runtime";
 import type { Database } from "../db/client";
 import {
+  channelAgents,
   channelMemberships,
   channels,
   chisabotChannelMappings,
+  groupMessages,
+  localThreads,
   workItems,
 } from "../db/schema";
+import { markUntrusted } from "../untrusted-content";
 import { DEFAULT_MAX_ATTEMPTS, type WorkQueue } from "../work/queue";
 import { CHANNEL_ACTIVITY_TOPIC, type ChannelActivityEvent } from "./events";
 import { oneLine } from "./text";
 
 export const CHANNEL_SUMMARY_KIND = "channel.summary";
+const NOT_READABLE = "the conversation is not readable yet";
 
 /** A title long enough to truncate says no more than the preview it replaced. */
 const MAX_SUMMARY_GRAPHEMES = 60;
@@ -59,54 +78,149 @@ export type SummaryReport = {
   skipped: { channelId: string; reason: string }[];
 };
 
+// A multi-Bot channel uses the shared transcript. Even if a Bot has since
+// left, a title visible to multiple people must not come from private history.
+const sharedChannel = sql<boolean>`(exists (
+  select 1 from ${channelAgents}
+  where ${channelAgents.channelId} = ${channels.id} offset 1
+) or exists (
+  select 1 from ${channelMemberships}
+  where ${channelMemberships.channelId} = ${channels.id} offset 1
+))`;
+
+function groupOpening(
+  database: Database,
+  channelId: string | typeof channels.id,
+  expectedId?: string,
+) {
+  return database
+    .select({ id: groupMessages.id, text: groupMessages.text })
+    .from(groupMessages)
+    .innerJoin(
+      channelMemberships,
+      and(
+        eq(channelMemberships.channelId, groupMessages.channelId),
+        eq(channelMemberships.userId, groupMessages.ownerUserId),
+      ),
+    )
+    .where(
+      and(
+        eq(groupMessages.channelId, channelId),
+        expectedId === undefined ? undefined : eq(groupMessages.id, expectedId),
+        isNull(groupMessages.agentId),
+        eq(groupMessages.status, "completed"),
+        sql`${groupMessages.details}->>'silent' is distinct from 'true'`,
+        sql`btrim(${groupMessages.text}) <> ''`,
+      ),
+    )
+    .orderBy(asc(groupMessages.createdAt), asc(groupMessages.id))
+    .limit(1);
+}
+
+function openingThread(
+  database: Database,
+  channelId: string | typeof channels.id,
+  expected?: { threadId: string; userId: string },
+) {
+  // A membership, its mapping and the persisted owner must all agree.
+  return database
+    .select({ userId: channelMemberships.userId, threadId: localThreads.id })
+    .from(channelMemberships)
+    .innerJoin(
+      chisabotChannelMappings,
+      and(
+        eq(chisabotChannelMappings.channelId, channelMemberships.channelId),
+        eq(chisabotChannelMappings.userId, channelMemberships.userId),
+      ),
+    )
+    .innerJoin(
+      localThreads,
+      and(
+        eq(localThreads.id, chisabotChannelMappings.threadId),
+        eq(localThreads.ownerUserId, channelMemberships.userId),
+      ),
+    )
+    .where(
+      and(
+        eq(channelMemberships.channelId, channelId),
+        expected && eq(localThreads.id, expected.threadId),
+        expected && eq(localThreads.ownerUserId, expected.userId),
+        sql`${localThreads.messages} @? '$[*] ? (@.role == "user" &&
+          (@.content like_regex "[^[:space:]]" || @.content[*].text like_regex "[^[:space:]]"))'`,
+      ),
+    );
+}
+
 /**
- * Offer every conversation that has been spoken in and has no name yet.
+ * Offer only conversations with an opening to read. A mapping can be minted
+ * long before the first message, and activity alone does not prove persistence.
  *
  * `channels_awaiting_summary_idx` keeps this off a full scan; `offer` is idempotent on (kind, key),
  * so every replica and every later pass collapse onto one row.
  */
 export async function offerChannelsAwaitingSummary(
-  options: Pick<ChannelSummaryOptions, "database" | "queue" | "limit">,
+  options: Pick<
+    ChannelSummaryOptions,
+    "database" | "queue" | "limit" | "maxAttempts"
+  >,
 ): Promise<{ offered: string[] }> {
+  // Old sweeps could exhaust all attempts before a history existed. Reopen only
+  // those stranded items once readable, leaving live leases and model backoff intact.
+  const stranded = and(
+    isNull(workItems.finishedAt),
+    isNull(workItems.claimedBy),
+    isNull(workItems.leaseUntil),
+    gte(workItems.attempts, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS),
+    lte(workItems.runAt, sql`now()`),
+    inArray(workItems.lastError, ["Thread not found", NOT_READABLE]),
+  );
   const rows = await options.database
-    .select({ id: channels.id })
+    .select({ id: channels.id, queued: workItems.key })
     .from(channels)
+    .leftJoin(
+      workItems,
+      and(
+        eq(workItems.kind, CHANNEL_SUMMARY_KIND),
+        eq(workItems.key, channels.id),
+      ),
+    )
     .where(
       and(
         isNull(channels.summary),
         isNull(channels.deletedAt),
-        sql`${channels.lastMessageAt} is not null`,
-        /*
-         * Not one the queue already holds a row for, pending or settled.
-         *
-         * Offering it again changes nothing, but it takes one of the `limit` places. A conversation
-         * this cannot name keeps no summary and so never leaves the set above, and enough of them
-         * ahead of a new conversation left the new one unoffered on every pass. Once its settled row
-         * is forgotten it is offered again, as before.
-         */
-        notExists(
-          options.database
-            .select({ key: workItems.key })
-            .from(workItems)
-            .where(
-              and(
-                eq(workItems.kind, CHANNEL_SUMMARY_KIND),
-                eq(workItems.key, channels.id),
-              ),
-            ),
-        ),
+        isNotNull(channels.lastMessageAt),
+        // Filter before LIMIT so stale mappings and settled rows cannot starve new work.
+        or(isNull(workItems.key), stranded),
+        sql`case when ${sharedChannel}
+          then ${exists(groupOpening(options.database, channels.id))}
+          else ${exists(openingThread(options.database, channels.id))} end`,
       ),
     )
     .limit(options.limit ?? 20);
 
   const offered: string[] = [];
   for (const row of rows) {
-    await options.queue.offer({
+    if (row.queued !== null) {
+      const [restored] = await options.database
+        .update(workItems)
+        .set({ attempts: 0, updatedAt: sql`now()`, lastError: null })
+        .where(
+          and(
+            eq(workItems.kind, CHANNEL_SUMMARY_KIND),
+            eq(workItems.key, row.id),
+            stranded,
+          ),
+        )
+        .returning({ key: workItems.key });
+      if (restored) offered.push(row.id);
+      continue;
+    }
+    const result = await options.queue.offer({
       kind: CHANNEL_SUMMARY_KIND,
       key: row.id,
       payload: { channelId: row.id },
     });
-    offered.push(row.id);
+    if (result === "queued") offered.push(row.id);
   }
   return { offered };
 }
@@ -158,7 +272,7 @@ export async function summariseClaimedChannels(
           key: item.key,
           owner: options.owner,
           delayMs: 15_000,
-          reason: "the conversation is not readable yet",
+          reason: NOT_READABLE,
         });
         report.skipped.push({ channelId, reason: "not readable yet" });
         continue;
@@ -211,39 +325,39 @@ async function summariseOne(
   channelId: string,
 ): Promise<Attempt> {
   /* A queue key is not a foreign key, so work outlives its channel. Gone is final, not not-yet. */
+  const live = and(
+    eq(channels.id, channelId),
+    isNull(channels.deletedAt),
+    isNull(channels.summary),
+  );
   const [existing] = await options.database
-    .select({ deletedAt: channels.deletedAt })
+    .select({ shared: sharedChannel })
     .from(channels)
-    .where(eq(channels.id, channelId));
-  if (!existing || existing.deletedAt !== null)
-    return "nothing to name it with";
+    .where(live);
+  if (!existing) return "nothing to name it with";
 
-  /* Threads are per person, so the one read must be chosen: the earliest member opened it. */
-  const [owner] = await options.database
-    .select({
-      userId: channelMemberships.userId,
-      threadId: chisabotChannelMappings.threadId,
-    })
-    .from(channelMemberships)
-    .innerJoin(
-      chisabotChannelMappings,
-      and(
-        eq(chisabotChannelMappings.channelId, channelMemberships.channelId),
-        eq(chisabotChannelMappings.userId, channelMemberships.userId),
-      ),
-    )
-    .where(eq(channelMemberships.channelId, channelId))
-    .orderBy(asc(channelMemberships.createdAt), asc(channelMemberships.userId))
-    .limit(1);
-
-  // No member holds a thread for this channel yet, so there is nothing to read — yet.
-  if (!owner) return "not yet";
-
-  const excerpt = await openingOf(options.transcript, owner);
+  // A model call can outlive a membership or a mapping. Bind publication to
+  // the same source and audience that supplied the opening.
+  let excerpt: string | null;
+  let sameSource: SQL;
+  if (existing.shared) {
+    const [message] = await groupOpening(options.database, channelId);
+    if (!message) return "not yet";
+    excerpt = oneLine(`Asked: ${message.text}`, MAX_EXCERPT_GRAPHEMES);
+    sameSource = exists(groupOpening(options.database, channelId, message.id));
+  } else {
+    const owners = await openingThread(options.database, channelId);
+    const [owner] = owners;
+    if (!owner || owners.length !== 1) return "not yet";
+    excerpt = await openingOf(options.transcript, owner);
+    sameSource = exists(openingThread(options.database, channelId, owner));
+  }
   if (!excerpt) return "not yet";
 
   // Final, unlike the two above: no key or nothing usable does not change a minute later.
-  const answer = await options.title(excerpt);
+  const answer = await options.title(
+    markUntrusted(excerpt, "conversation opening"),
+  );
   if (!answer) return "nothing to name it with";
 
   const title = oneLine(stripWrappingQuotes(answer), MAX_SUMMARY_GRAPHEMES);
@@ -255,11 +369,16 @@ async function summariseOne(
       const applied = await transaction
         .update(channels)
         .set({ summary: title, summaryAt: new Date(), updatedAt: new Date() })
-        .where(and(eq(channels.id, channelId), isNull(channels.summary)))
+        .where(and(live, eq(sharedChannel, existing.shared), sameSource))
         .returning({ id: channels.id });
-      // Somebody else named it between the claim and this write. Their title stands, and this work
-      // is done rather than still owed.
-      if (applied.length === 0) return "written";
+      if (applied.length === 0) {
+        // Deleted or already named is final. A changed mapping needs a fresh read.
+        const [pending] = await transaction
+          .select({ id: channels.id })
+          .from(channels)
+          .where(live);
+        return pending ? "not yet" : "nothing to name it with";
+      }
 
       const members = await transaction
         .select({ userId: channelMemberships.userId })
@@ -290,18 +409,19 @@ async function openingOf(
   transcript: ThreadTranscript,
   owner: { threadId: string; userId: string },
 ): Promise<string | null> {
-  const history = await transcript.getThreadMessages({
-    threadId: owner.threadId,
-    userId: owner.userId,
-  });
-  const question = history.messages.find((message) => message.role === "user");
-  if (!question) return null;
+  const history = await historyOrEmpty(
+    () => transcript.getThreadMessages(owner),
+    { messages: [] },
+  );
+  const question = history.messages.findIndex(
+    (message) => message.role === "user" && textOf(message.content),
+  );
+  if (question < 0) return null;
   const answer = history.messages.find(
-    (message) => message.role === "assistant",
+    (message, index) => index > question && message.role === "assistant",
   );
 
-  const rawAsked = textOf(question.content);
-  if (!rawAsked) return null;
+  const rawAsked = textOf(history.messages[question].content);
   // A channel a routine opened has the firing frame wrapped around its first message, not a
   // person's words. Unwrapped before it can become the title, same as the transcript unwraps it
   // before it can become what a person reads — and a responsibility's or follow-up's instruction

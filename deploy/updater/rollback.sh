@@ -12,9 +12,12 @@ JOB=""
 [ "${1:-}" = "--job" ] && JOB="${2:-}"
 RESULT=failed
 DSH_ADMISSION_HELD=0
-DSH_RELEASE_ALLOWED=1
+SWAP_PHASE=preparing
 finish() {
-  if [ "$DSH_ADMISSION_HELD" = 1 ] && [ "$DSH_RELEASE_ALLOWED" = 1 ]; then
+  if [ "$SWAP_PHASE" = configured ]; then
+    restore || echo "::error:: 旧配置恢复失败，正在运行的容器未切换"
+  fi
+  if [ "$DSH_ADMISSION_HELD" = 1 ] && [ "$SWAP_PHASE" != switching ]; then
     dsh_release_admission "$JOB" || echo "::error:: DSH 接纳仍暂停，请检查 .maintenance 后恢复"
   elif [ "$DSH_ADMISSION_HELD" = 1 ]; then
     echo "::error:: 回滚尚未确认应用和账号容器就绪，保留 .maintenance"
@@ -22,10 +25,11 @@ finish() {
   echo "::result:: $RESULT"
 }
 trap finish EXIT
+trap 'echo "::error:: 被中断"; exit 130' INT TERM
 step() { echo "::step:: $1"; echo "[$(date '+%H:%M:%S')] $2"; }
 fail() { echo "::error:: $*"; exit 2; }
 case "$JOB" in ''|*[!A-Za-z0-9_-]*) fail "任务 id 无效" ;; esac
-exec 9>"$U/update.lock"
+exec 9>"$U/update.lock" || fail "无法打开更新锁"
 flock -n 9 || fail "已经有一个更新或回滚在进行"
 
 step prepare "准备回滚"
@@ -48,28 +52,35 @@ if [ "$DSH_ENABLED" = 1 ]; then
 fi
 
 step swap "切换到 $PREV"
-DSH_RELEASE_ALLOWED=0
-(
-  cd "$COMPOSE_DIR" || exit 1
-  exec 8>.deploy.lock
-  flock -w 60 8 || exit 1
-  dsh_require_compatible_image "$PREV" || exit 1
+rollback_image() {
+  local -a RECREATE=()
+  local DRIFT
+  flock -w 60 8 || fail "拿不到 $COMPOSE_DIR/.deploy.lock"
+  dsh_require_compatible_image "$PREV" || fail "上一版不兼容，未切换"
   if [ "$(image_mode)" = env ]; then
-    set_image "$PREV" || exit 1
+    restore() { set_image "$CUR_IMAGE"; }
+    SWAP_PHASE=configured
+    set_image "$PREV" || fail "无法写入回滚镜像配置"
   else
-    cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.rolledback-$CUR_TAG-$(date -u +%Y%m%dT%H%M%SZ)"
-    cp -p "$BEFORE" "$COMPOSE_FILE"
-    grep -q "image: $PREV\$" "$COMPOSE_FILE" || exit 1
+    ORIGINAL="$COMPOSE_FILE.rolledback-$CUR_TAG-$(date -u +%Y%m%dT%H%M%SZ)"
+    cp -p "$COMPOSE_FILE" "$ORIGINAL" || fail "保存当前 compose 失败"
+    restore() { cp -p "$ORIGINAL" "$COMPOSE_FILE"; }
+    SWAP_PHASE=configured
+    cp -p "$BEFORE" "$COMPOSE_FILE" && grep -q "image: $PREV\$" "$COMPOSE_FILE" || fail "无法写入回滚配置"
   fi
-  RECREATE=()
+  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" config --quiet || fail "回滚配置校验失败"
   if DRIFT=$(compose_network_drift); then
     echo "网络配置变了（$DRIFT）：使用 --force-recreate"
     RECREATE=(--force-recreate)
   fi
-  dsh_prepare_candidate_reader "$PREV" || exit 1
-  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]}" --wait --wait-timeout 180 "$SERVICE" || exit 1
-  if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_replace "$PREV" || exit 1; fi
-) || fail "切换失败（compose 已改回上一版，请检查容器）"
+  dsh_prepare_candidate_reader "$PREV" || fail "无法保存回滚读取器要求，未切换"
+  SWAP_PHASE=switching
+  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]}" --wait --wait-timeout 180 "$SERVICE" || fail "回滚容器启动失败"
+  if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_replace "$PREV" || fail "回滚账号运行时失败"; fi
+}
+pushd "$COMPOSE_DIR" >/dev/null || fail "无法打开 compose 目录"
+rollback_image 8>.deploy.lock || fail "无法打开部署锁"
+popd >/dev/null || fail "无法返回更新目录"
 
 step health "健康检查"
 bash "$U/health.sh" "$PREV" "" || fail "回滚后健康检查没通过"
@@ -77,7 +88,7 @@ if [ -f "$U/isolate-sidecar-app.sh" ]; then
   CHISABOT_APP_CONTAINER="$CONTAINER" sh "$U/isolate-sidecar-app.sh" --apply \
     || echo "警告：回滚后侧车隔离规则重刷失败，请手动执行 sh $U/isolate-sidecar-app.sh --apply" >&2
 fi
-DSH_RELEASE_ALLOWED=1
+SWAP_PHASE=healthy
 step done "已回滚到 $PREV"
 RESULT=succeeded
 exit 0

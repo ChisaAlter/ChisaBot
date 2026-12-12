@@ -6,8 +6,10 @@ import { toast } from "@/components/ui/toast";
 import {
   type ApprovalDecision,
   approvalInboxOptions,
+  approvalReview,
   decideApproval,
 } from "@/lib/approvals";
+import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
 
@@ -32,6 +34,7 @@ export function InlineApproval({
   replyToMessageId?: string | null;
 }) {
   const cache = useQueryClient();
+  const threadId = useConversationScope()?.threadId;
   const visibility = useKeptVisibility();
   const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
   const [decidedStatus, setDecidedStatus] = useState<
@@ -39,7 +42,9 @@ export function InlineApproval({
   >(null);
   const request = toolCallId
     ? inbox.data?.requests.find(
-        (candidate) => candidate.action.toolCallId === toolCallId,
+        (candidate) =>
+          candidate.action.toolCallId === toolCallId &&
+          (!threadId || candidate.action.threadId === threadId),
       )
     : undefined;
   const pending = request?.status === "pending";
@@ -71,23 +76,9 @@ export function InlineApproval({
     shownRequest && (pending || (cardPresence.mounted && decidedStatus)),
   );
   if (!showingCard || !shownRequest) return <>{fallback}</>;
-  const handOff = shownRequest.action.policy?.behaviour === "hand_off";
-  // 上游审批（云端浏览器的安全规则、规则「先问」等）也用 ChisaBot 的确认卡片外观（DESIGN.md §58）。
-  const what = shownRequest.action.toolRef
-    .replace(/^computer_|^host\//, "")
-    .replaceAll("_", " ");
-  const payment = /pay|checkout|purchase|付款|支付|下单/i.test(
-    `${shownRequest.action.policy?.reason ?? ""} ${shownRequest.action.scope}`,
-  );
-  const reason = zhReason(shownRequest.action.policy?.reason);
+  const { handOff, payment, what, target, details, primary, primaryLabel, denyLabel, canAllowAlways, canAllowSession } = approvalReview(shownRequest);
+  const tool = shownRequest.action.toolRef;
   const trimmedScope = shownRequest.action.scope.trim();
-  const isTeamRule = shownRequest.action.policy?.source === "team_rule";
-  const canAllowAlways = !handOff && !payment && trimmedScope.length > 0;
-  const canAllowSession =
-    !handOff &&
-    !payment &&
-    !isTeamRule &&
-    Boolean(shownRequest.action.threadId?.trim());
   const scopeHint = canAllowAlways
     ? formatApprovalScopeHint(trimmedScope)
     : undefined;
@@ -96,16 +87,16 @@ export function InlineApproval({
       <ConfirmCardView
         actionBusy={decision.isPending}
         alwaysLabel={canAllowAlways ? "始终允许此范围" : undefined}
-        approveLabel={handOff ? "我已自己完成" : "确认"}
-        denyLabel={handOff ? "不要执行" : "取消"}
+        approveLabel={primaryLabel}
+        denyLabel={denyLabel}
         model={{
-          category: payment ? "purchase" : "device",
+          category: tool === "bot/delete_bot" ? "delete"
+            : tool.startsWith("bot/") ? "bot"
+            : payment ? "purchase" : "device",
           eyebrow: handOff ? "这一步要你亲自完成" : undefined,
-          title: handOff
-            ? (reason ?? `${what}：${shownRequest.action.scope}`)
-            : `云端浏览器：${what}`,
-          target: shownRequest.action.scope,
-          details: reason && !handOff ? [{ label: "原因", value: reason }] : [],
+          title: handOff ? `请亲自完成：${what}` : `申请执行：${what}`,
+          target,
+          details,
           status: pending ? "pending" : (decidedStatus ?? "approved"),
         }}
         onAllowAlways={
@@ -114,7 +105,7 @@ export function InlineApproval({
         onAllowSession={
           canAllowSession ? () => decide("allow_session") : undefined
         }
-        onApprove={() => decide(handOff ? "handled" : "allow_once")}
+        onApprove={() => decide(primary)}
         onDeny={() => decide("deny")}
         originTaskTitle={originTaskTitle}
         replyToExcerpt={replyToExcerpt}
@@ -286,20 +277,6 @@ export function formatApprovalScopeHint(scope: string): string {
   return `作用域「${raw}」：记住后该机器人对同范围操作不再询问，可在「设置 → 权限与审批」撤销`;
 }
 
-/** 上游的英文原因换成中文（界面文字一律简体中文）。 */
-function zhReason(reason: string | undefined): string | undefined {
-  if (!reason) return undefined;
-  if (/pay|purchas|money/i.test(reason)) return "付款、购买、转账要你亲自完成";
-  if (/password|passcode|credential|two-factor|recovery/i.test(reason))
-    return "改密码、验证码等登录凭据要你亲自完成";
-  if (/security|sharing|access settings/i.test(reason))
-    return "改安全、共享或权限设置要你亲自完成";
-  if (/rule asks/i.test(reason)) return "你的规则要求先问你";
-  if (/review changes/i.test(reason)) return "你设置了改动前先问你";
-  if (/[\u4e00-\u9fff]/.test(reason)) return reason;
-  return "这一步需要你确认";
-}
-
 /**
  * The pending approvals for a group of tool calls, for a transcript that draws those calls itself
  * rather than through each tool's renderer: the browser-activity group folds every click and field
@@ -317,11 +294,12 @@ export function PendingApprovals({
   replyToExcerpt?: string | null;
   replyToMessageId?: string | null;
 }) {
+  const threadId = useConversationScope()?.threadId;
   const visibility = useKeptVisibility();
   const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
   const waiting = new Set(
     (inbox.data?.requests ?? [])
-      .filter((request) => request.status === "pending")
+      .filter((request) => request.status === "pending" && (!threadId || request.action.threadId === threadId))
       .flatMap((request) =>
         request.action.toolCallId ? [request.action.toolCallId] : [],
       ),

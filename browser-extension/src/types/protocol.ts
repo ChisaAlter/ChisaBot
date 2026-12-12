@@ -313,15 +313,17 @@ export type PanelRequestMessage =
       botId: string;
       channelId?: string;
       fresh?: boolean;
+      refreshOnly?: boolean;
     }
   | {
       type: "PANEL_SEND_MESSAGE";
       botId: string;
       channelId?: string;
+      streamId?: string;
       text: string;
       attachments?: ComposerAttachmentInput[];
     }
-  | { type: "PANEL_STOP_RUN"; botId: string; channelId?: string }
+  | { type: "PANEL_STOP_RUN"; botId: string; channelId?: string; streamId?: string; runId?: string }
   | { type: "PANEL_OPEN_VOICE"; botId?: string }
   | {
       type: "PANEL_CAPTURE_SCREENSHOT";
@@ -338,10 +340,14 @@ export type PanelPushMessage =
   | {
       type: "CHAT_STREAM_EVENT";
       channelId: string;
+      streamId?: string;
+      runId?: string;
       event: Record<string, unknown>;
     }
   | {
       type: "LIVE_CARD_UPDATE";
+      channelId?: string;
+      streamId?: string;
       card: BrowserLiveCardState;
     }
   | {

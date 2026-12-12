@@ -66,13 +66,20 @@ export function readRunningBuild(
   environment: NodeJS.ProcessEnv = defaultRuntimeEnvironment(),
 ): RunningBuild {
   if (cached) return cached;
-  const file =
-    environment.CHISABOT_BUILD_INFO_FILE?.trim() || "/app/build-info.json";
+  const file = environment.CHISABOT_BUILD_INFO_FILE?.trim();
   let raw: unknown = null;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    raw = null;
+  // The desktop ESM entry and HTTP API run from a standalone resources directory.
+  // Resolve its build identity before looking for an unrelated parent package.json.
+  for (const candidate of file ? [file] : [
+    new URL("./chisabot-local-server-meta.json", import.meta.url),
+    "/app/build-info.json",
+  ]) {
+    try {
+      raw = JSON.parse(readFileSync(candidate, "utf8"));
+      break;
+    } catch {
+      // Not every target has a build manifest.
+    }
   }
   cached = parseBuildInfo(raw, packageVersion());
   return cached;

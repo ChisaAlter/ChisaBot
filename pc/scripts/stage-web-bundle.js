@@ -58,6 +58,8 @@ function copyTree(srcDir, destDir, posixPrefix = "", files = []) {
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     const nextPosix = `${posixPrefix}/${entry.name}`;
+    // These are HTTP negotiation variants, never requested by Electron's local file loader.
+    if (/^\/assets\/.+\.(?:m?js|css)\.gz$/.test(nextPosix) && fs.existsSync(srcPath.slice(0, -3))) continue;
     if (entry.isDirectory()) {
       copyTree(srcPath, destPath, nextPosix, files);
     } else if (entry.isFile() && !entry.name.endsWith(".map")) {

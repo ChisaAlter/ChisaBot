@@ -28,6 +28,7 @@ import {
   type ConfirmCategory,
   type ConfirmRequestView,
 } from "../../../../shared/confirmations";
+import { DecisionDetails } from "./decision-details";
 
 export const CONFIRM_ICON: Record<ConfirmCategory, typeof IconSend2> = {
   message: IconSend2,
@@ -127,13 +128,13 @@ export function ConfirmRow({
           title={locked ? `${categoryInfo.label}不支持批量勾选` : undefined}
         />
       ) : null}
-      <ItemMedia variant="icon">
+      <ItemMedia variant="icon" className="max-sm:hidden">
         <Icon className="size-4" />
       </ItemMedia>
       <ItemContent className="flex-[1_1_11rem]">
-        <ItemTitle>{request.title}</ItemTitle>
+        <ItemTitle className="line-clamp-none max-w-full [overflow-wrap:anywhere]">{request.title}</ItemTitle>
         <ItemDescription
-          className={request.continuation ? "min-h-[2lh]" : undefined}
+          className={request.status === "pending" ? "line-clamp-none" : request.continuation ? "min-h-[2lh]" : undefined}
         >
           <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">
@@ -151,8 +152,9 @@ export function ConfirmRow({
             ) : null}
           </span>
         </ItemDescription>
+        {request.status === "pending" ? <DecisionDetails details={request.details} /> : null}
       </ItemContent>
-      <ItemActions className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+      <ItemActions className="flex max-w-full shrink-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-end">
         {request.status === "pending" ? (
           <div className="flex flex-wrap gap-2">
             <Button
@@ -165,6 +167,7 @@ export function ConfirmRow({
               onClick={() => void approve.run()}
               size="sm"
               state={approve.state}
+              variant={request.category === "delete" ? "destructive" : "default"}
             >
               {"确认"}
             </Button>

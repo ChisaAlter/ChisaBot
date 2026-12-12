@@ -55,6 +55,14 @@ export type ModelSettingsCurrent = Omit<
   pooledKeys?: PooledApiKeyProjection[];
 };
 
+/** Whether the saved connection can request a catalog, independent of the selected model. */
+export function canLoadModelCatalog(config: ModelSettingsCurrent): boolean {
+  return Boolean(
+    config.baseUrl.trim() &&
+      (!config.useApiKey || config.hasApiKey || config.pooledKeys?.some((entry) => entry.hasApiKey)),
+  );
+}
+
 export type ModelSettingsErrors = Partial<
   Record<"provider" | "model" | "baseUrl" | "apiKey", string>
 > & {

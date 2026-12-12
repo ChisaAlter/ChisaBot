@@ -16,6 +16,7 @@ import {
   type ApprovalCandidate,
   type ApprovalContinuation,
   type ApprovalDecision,
+  type ApprovalPage,
   type ApprovalPermit,
   type ApprovalPolicyOutcome,
   type ApprovalPreferences,
@@ -25,10 +26,10 @@ import {
   type ApprovalRuleInput,
   type ApprovalStore,
   type ApprovalTeamSettings,
-  type BulkApprovalDecisionItem,
-  type BulkApprovalDecisionResult,
   approvalAction,
   approvalPreview,
+  type BulkApprovalDecisionItem,
+  type BulkApprovalDecisionResult,
   currentApprovalContext,
   type HostCommandPolicy,
   parseApprovalContinuation,
@@ -504,8 +505,14 @@ export function createApprovalService(
         );
       return questions.dismiss(ownerUserId, id);
     },
-    async inbox(ownerUserId: string) {
-      const requests = await store.list(ownerUserId);
+    async inbox(ownerUserId: string, page?: ApprovalPage) {
+      const [result, enabled, rules, openQuestions] = await Promise.all([
+        page ? store.listPage(ownerUserId, page) : store.list(ownerUserId),
+        store.enabled(ownerUserId),
+        store.rules(ownerUserId),
+        questions?.list(ownerUserId),
+      ]);
+      const requests = Array.isArray(result) ? result : result.requests;
       const policy = store.policy;
       const [preferences, team, teamRules] = policy
         ? await Promise.all([
@@ -515,9 +522,10 @@ export function createApprovalService(
           ])
         : [undefined, undefined, []];
       return {
-        enabled: await store.enabled(ownerUserId),
+        enabled,
+        ...(!Array.isArray(result) ? { total: result.total, nextCursor: result.nextCursor } : {}),
         requests: requests.map(publicApproval),
-        rules: await store.rules(ownerUserId),
+        rules,
         teamRules,
         ...(preferences && team
           ? {
@@ -529,7 +537,7 @@ export function createApprovalService(
               ),
             }
           : {}),
-        questions: (await questions?.list(ownerUserId)) ?? [],
+        questions: openQuestions ?? [],
       };
     },
     /** Commands on this person's own computer, after the team cap: the stricter setting applies. */

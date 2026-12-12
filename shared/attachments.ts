@@ -256,45 +256,8 @@ export function classifyAttachment(mimeType: string): AttachmentKind {
 }
 
 /**
- * Whether a paste is an attachment or an ordinary text paste.
- *
- * Text wins whenever the clipboard carries any. A file is ours only when there is no text to
- * prefer.
- *
- * This is the one rule here that is NOT T3 Code's. Theirs claims an image even when text came with
- * it, on the reasoning that an image is unambiguously what was meant. It is not: copying a cell
- * from a spreadsheet, or a block from a word processor, puts an `image/png` rendering of the
- * selection on the clipboard ALONGSIDE the text. Under "an image always wins" that paste attached a
- * screenshot of the cell and typed nothing — verified in Chrome against the real app, not
- * theorised.
- *
- * A screenshot carries no text at all, so the case this rule exists for is untouched.
- *
- * DECLINING A PASTE IS NOT THE SAME AS THE TEXT BEING TYPED, AND FOR SOME SOURCES IT IS NOT WHAT
- * HAPPENS. This function only says "not ours". What the paste then does is PromptArea's rule, and
- * that rule is: if the clipboard carries an image AND the `text/html` is Microsoft Office markup —
- * it looks for `urn:schemas-microsoft-com:office`, a `ProgId` name, a `Mso` class, or an `mso-*`
- * property — the text is inserted and the image ignored. Anything else with an image on the
- * clipboard calls `onImagePaste` and RETURNS, having already called `preventDefault` and inserted
- * nothing.
- *
- * So the two halves of the spreadsheet case land differently, and it is worth being exact about
- * which is which:
- *
- *   - Word and Excel put Office markup in the `text/html`. Their text is typed. Handled.
- *   - Google Sheets, Numbers, and every other source that behaves like Office without being it,
- *     take the second branch. Their IMAGE is attached and THEIR TEXT IS NOT TYPED — the same
- *     outcome "an image always wins" gave, arrived at by a different route.
- *
- * That second bullet is a known defect and is being kept for now rather than fixed, so this comment
- * says so instead of implying the spreadsheet case is covered. Fixing it means teaching this rule
- * or PromptArea's the difference between an image that IS the selection and an image that merely
- * accompanies it, which no clipboard flag reports.
- *
- * The other trade-off, stated because it is also real: copying an image from a web page can put the
- * image's URL in `text/plain`, and that pastes the URL rather than attaching the image. Drag or the
- * `+` button still attach it, and a URL landing in the box is visible and undoable — where a
- * swallowed paste is neither.
+ * Tables and rich text often include a PNG preview. Keep the editable text (including URLs)
+ * and only attach a file when there is no text. The editor must apply the same priority.
  */
 export function shouldClaimPaste(input: {
   kinds: readonly AttachmentKind[];

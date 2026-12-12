@@ -139,7 +139,18 @@ export type AgentModelState = {
   /** This deployment runs the BOT locally and can select its model; not catalog membership. */
   available: boolean;
   canManage: boolean;
+  /** Only set for a built-in connection known to need, and lack, a credential. */
+  missingCredential?: boolean;
 };
+
+/** An unavailable directory is not proof of a broken model; provider-managed cores need no platform key. */
+export function needsChatCredential(
+  state: Pick<AgentModelState, "available" | "missingCredential"> | undefined,
+  core: { modelMode: string; effectiveTarget: string } | undefined,
+) {
+  return state?.available === true && state.missingCredential === true &&
+    core?.modelMode === "chisabot_catalog" && core.effectiveTarget === "builtin";
+}
 
 /**
  * 选中的模型还在不在模型列表里（2026-10-20：space-bunny-free 被下线那天，发出去的每一条都失败）。

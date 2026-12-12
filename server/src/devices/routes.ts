@@ -3,6 +3,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -93,6 +94,7 @@ export type CompanionOpenThreadResult = {
   botId: string;
   botName: string;
   running: boolean;
+  runId?: string;
   messages: unknown[];
   history?: unknown[];
 };
@@ -107,7 +109,7 @@ export type CompanionRouteBridge = {
   >;
   openThread(
     device: DeviceRecord,
-    input: { botId?: string; threadId?: string; fresh?: boolean },
+    input: { botId?: string; threadId?: string; fresh?: boolean; refreshOnly?: boolean },
   ): Promise<
     | { ok: true; data: CompanionOpenThreadResult }
     | { ok: false; status: 400 | 403 | 404 | 409 | 500; error: string }
@@ -148,7 +150,7 @@ export type CompanionRouteBridge = {
   >;
   stop(
     device: DeviceRecord,
-    input: { threadId?: string; runId?: string; detach?: boolean },
+    input: { threadId?: string; runId?: string; commandId?: string; detach?: boolean },
   ): Promise<
     | { ok: true; stopped: boolean }
     | { ok: false; status: 400 | 403 | 404 | 500; error: string }
@@ -582,9 +584,10 @@ export function createDeviceRoutes(options: {
         ),
       );
     }
-    const repoRoot = resolve(import.meta.dir, "../../..");
+    const moduleDir = dirname(fileURLToPath(import.meta.url));
     candidates.push(
-      join(repoRoot, "browser-extension", "dist", EXTENSION_ZIP_FILENAME),
+      join(moduleDir, "extension", EXTENSION_ZIP_FILENAME),
+      resolve(moduleDir, "../../../browser-extension/dist", EXTENSION_ZIP_FILENAME),
       join(process.cwd(), "browser-extension", "dist", EXTENSION_ZIP_FILENAME),
     );
     for (const candidate of candidates) {
@@ -608,11 +611,6 @@ export function createDeviceRoutes(options: {
       ...(typeof options.sourceDir === "string" && options.sourceDir
         ? [join(options.sourceDir, "browser-extension", "manifest.json")]
         : []),
-      join(
-        resolve(import.meta.dir, "../../.."),
-        "browser-extension",
-        "manifest.json",
-      ),
     ];
     for (const candidate of manifestCandidates) {
       try {
@@ -937,6 +935,7 @@ export function createDeviceRoutes(options: {
       const outcome = await bridge.openThread(context.get("device"), {
         ...(botId ? { botId } : {}),
         ...(threadId ? { threadId } : {}),
+        ...(threadId && !fresh && body.refreshOnly === true ? {refreshOnly:true} : {}),
         fresh,
       });
       if (!outcome.ok) {
@@ -1082,6 +1081,10 @@ export function createDeviceRoutes(options: {
         typeof body.runId === "string" && body.runId.trim()
           ? body.runId.trim()
           : undefined;
+      const commandId = typeof body.commandId === "string" ? body.commandId.trim() : "";
+      if (("runId" in body && !runId) || ("commandId" in body && !commandId) || (runId && commandId)) {
+        return context.json({ error: "请指定要停止的回合。" }, 400);
+      }
       const detach = body.detach !== false;
       if (detach) {
         hub.cancelAllFor(device.id, "已在扩展侧栏停止当前回合。");
@@ -1095,6 +1098,7 @@ export function createDeviceRoutes(options: {
         const outcome = await options.companionBridge.stop(device, {
           ...(threadId ? { threadId } : {}),
           ...(runId ? { runId } : {}),
+          ...(commandId ? { commandId } : {}),
           detach,
         });
         if (!outcome.ok) {

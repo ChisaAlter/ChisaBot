@@ -26,7 +26,9 @@ import {
 } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
+import { conversationCommandId } from "../../../../shared/conversation-command";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
+import { TurnIdentity } from "../conversations/turn-stop";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
 
 const ConversationTransport = createContext<"commands">("commands");
@@ -947,7 +949,7 @@ export function isSyntheticConnectRunId(runId: string | undefined): boolean {
 
 /** An observer has no model or tool loop. The server owns every execution. */
 export class ConversationSession extends HttpAgent {
-  private observedRunId?: string;
+  private turn = new TurnIdentity();
   private syntheticConnectActive = false;
   private activeMode: "idle" | "run" | "connect" = "idle";
   private liveTurnObserved = false;
@@ -1082,7 +1084,7 @@ export class ConversationSession extends HttpAgent {
         } else {
           this.syntheticConnectActive = false;
           this.liveTurnObserved = true;
-          this.observedRunId = event.runId;
+          this.turn.observe(event.runId);
         }
         this.setConnection("online");
       },
@@ -1233,13 +1235,7 @@ export class ConversationSession extends HttpAgent {
         finishLiveReasoningText(this.threadId);
         finishLiveToolCallArgs(this.threadId);
         stopLiveStreamActivity(this.threadId);
-        if (
-          this.syntheticConnectActive ||
-          isSyntheticConnectRunId(this.observedRunId)
-        ) {
-          this.syntheticConnectActive = false;
-          this.observedRunId = undefined;
-        }
+        this.syntheticConnectActive = false;
         this.setConnection("online");
       },
       onMessagesSnapshotEvent: ({ event }) => {
@@ -1266,13 +1262,28 @@ export class ConversationSession extends HttpAgent {
         ) {
           this.syntheticConnectActive = false;
           this.liveTurnObserved = true;
-          this.observedRunId = event.value.runId;
+          this.turn.observe(event.value.runId);
         }
       },
     });
   }
   isCommandAccepted(commandId: string) {
     return this.acceptedCommands.has(commandId);
+  }
+  async confirmCommand(commandId: string): Promise<true | null> {
+    try {
+      const response = await fetch(
+        `/api/conversations/${encodeURIComponent(this.threadId)}/commands/${encodeURIComponent(commandId)}`,
+        { credentials: "include", signal: AbortSignal.timeout(8_000) },
+      );
+      if (response.ok && (await readAdmissionReceipt(response, commandId))) {
+        this.acceptedCommands.add(commandId);
+        return true;
+      }
+    } catch {
+      // A failed lookup, including a racing 404, cannot prove non-delivery.
+    }
+    return null;
   }
   protected override apply(
     input: RunAgentInput,
@@ -1297,33 +1308,44 @@ export class ConversationSession extends HttpAgent {
     parameters?: RunAgentParameters,
     subscriber?: AgentSubscriber,
   ) {
+    const parent = this.messages.findLast((m) => m.role === "user");
+    const turn = new TurnIdentity(
+      parent && conversationCommandId(parent.id, parameters?.forwardedProps),
+    );
+    this.turn = turn;
     this.activeMode = "run";
     this.liveTurnObserved = true;
     this.lastEventAt = Date.now();
     try {
       return await super.runAgent(parameters, subscriber);
     } finally {
-      this.activeMode = "idle";
-      this.liveTurnObserved = false;
-      stopLiveStreamActivity(this.threadId);
+      this.finishTurn(turn);
     }
   }
   override async connectAgent(
     parameters?: RunAgentParameters,
     subscriber?: AgentSubscriber,
   ) {
+    const turn = new TurnIdentity();
+    this.turn = turn;
     this.activeMode = "connect";
     this.liveTurnObserved = false;
     this.lastEventAt = Date.now();
     try {
       return await super.connectAgent(parameters, subscriber);
     } finally {
-      this.activeMode = "idle";
-      this.liveTurnObserved = false;
-      stopLiveStreamActivity(this.threadId);
+      this.finishTurn(turn);
     }
   }
+  private finishTurn(turn: TurnIdentity) {
+    turn.finish();
+    if (this.turn !== turn) return;
+    this.activeMode = "idle";
+    this.liveTurnObserved = false;
+    stopLiveStreamActivity(this.threadId);
+  }
   override async detachActiveRun(): Promise<void> {
+    const turn = this.turn;
     this.abortController?.abort();
     this.activeLiveMessageIds.clear();
     finishLiveMessageText(this.threadId);
@@ -1331,9 +1353,8 @@ export class ConversationSession extends HttpAgent {
     try {
       await super.detachActiveRun();
     } finally {
-      this.activeMode = "idle";
-      this.liveTurnObserved = false;
-      this.setConnection("online");
+      this.finishTurn(turn);
+      if (this.turn === turn) this.setConnection("online");
     }
   }
   override run(input: RunAgentInput): Observable<BaseEvent> {
@@ -1348,14 +1369,15 @@ export class ConversationSession extends HttpAgent {
       }
       let subscription: Subscription | undefined;
       const endpoint = `/api/conversations/${encodeURIComponent(this.threadId)}`;
-      const commandId = input.messages.findLast(
+      const turn = this.turn;
+      const parent = input.messages.findLast(
         (message) => message.role === "user",
-      )?.id;
+      );
+      const commandId =
+        parent && conversationCommandId(parent.id, input.forwardedProps);
       void (async () => {
         if (!commandId) throw new Error("这条消息没有可接纳的内容。");
-        const commandContent = input.messages.findLast(
-          (message) => message.id === commandId,
-        )?.content;
+        const commandContent = parent?.content;
         await draftFilesSubmitting(commandContent, this.threadId, commandId);
         let response: Response | undefined;
         let receipt: { runId: string; commandId: string } | undefined;
@@ -1390,7 +1412,7 @@ export class ConversationSession extends HttpAgent {
             draftFilesAccepted(commandContent);
             this.syntheticConnectActive = false;
             this.liveTurnObserved = true;
-            this.observedRunId = headerRunId;
+            turn.observe(headerRunId);
             this.noteInboundActivity(false);
           }
           const reader = response.body?.getReader();
@@ -1438,7 +1460,7 @@ export class ConversationSession extends HttpAgent {
               draftFilesAccepted(commandContent);
               this.syntheticConnectActive = false;
               this.liveTurnObserved = true;
-              this.observedRunId = event.value.runId;
+              if (!turn.runId) turn.observe(event.value.runId);
             }
             observer.next(event);
           };
@@ -1521,7 +1543,7 @@ export class ConversationSession extends HttpAgent {
         draftFilesAccepted(commandContent);
         this.syntheticConnectActive = false;
         this.liveTurnObserved = true;
-        this.observedRunId = admitted.runId;
+        turn.observe(admitted.runId);
         abort.signal.throwIfAborted();
         const events = new HttpAgent({
           url: `${endpoint}/events`,
@@ -1612,20 +1634,31 @@ export class ConversationSession extends HttpAgent {
     });
     return observer.run(input);
   }
-  async stop() {
-    const runId = this.observedRunId;
-    const response = await fetch(
-      `/api/conversations/agent/${encodeURIComponent(this.runtimeAgentId)}/stop/${encodeURIComponent(this.threadId)}`,
-      {
-        method: "POST",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ runId }),
-      },
+  captureStop() {
+    if (this.activeMode === "idle" || this.syntheticConnectActive) return null;
+    const turn = this.turn;
+    return turn.capture(
+      this.threadId,
+      () => this.turn === turn && this.activeMode !== "idle",
+      () => void this.detachActiveRun().catch(() => {}),
     );
-    if (!response.ok) throw new Error("停止请求尚未确认，请重试。");
-    const result = (await response.json()) as { stopped: boolean };
-    void this.detachActiveRun();
+  }
+  /** Capture at submission, not when a delayed watchdog or reconciliation callback fires. */
+  watchdogStop() {
+    const turn = this.turn;
+    return () => {
+      if (this.turn !== turn) return;
+      const handle = this.captureStop();
+      if (!handle) return;
+      void handle.send().catch(() => {});
+      handle.detach();
+    };
+  }
+  async stop() {
+    const handle = this.captureStop();
+    if (!handle) return { stopped: false };
+    const result = await handle.send();
+    handle.detach();
     return result;
   }
 }
