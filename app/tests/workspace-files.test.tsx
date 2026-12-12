@@ -268,6 +268,37 @@ describe("WorkspaceFilesPanel", () => {
     await waitFor(() => {
       expect(listCount).toBeGreaterThan(beforeWriteCount);
     });
+
+    // 4. Auto-refresh when browser click or navigation completes (for saved downloads)
+    const beforeClickCount = listCount;
+    act(() => {
+      activityMod.reportComputerStatus("bot-upload", "正在点击", true);
+    });
+    expect(listCount).toBe(beforeClickCount);
+    act(() => {
+      activityMod.reportComputerStatus("bot-upload", "正在点击", false);
+    });
+    await waitFor(() => {
+      expect(listCount).toBeGreaterThan(beforeClickCount);
+    });
+
+    const beforeNavCount = listCount;
+    act(() => {
+      activityMod.reportComputerStatus(
+        "bot-upload",
+        "正在打开 billing.example.com",
+        false,
+      );
+    });
+    await waitFor(() => {
+      expect(listCount).toBeGreaterThan(beforeNavCount);
+    });
+
+    const beforeScrollCount = listCount;
+    act(() => {
+      activityMod.reportComputerStatus("bot-upload", "正在滚动页面", false);
+    });
+    expect(listCount).toBe(beforeScrollCount);
   });
 
   test("displays actionable error with retry on HTTP 403 policy refusal", async () => {

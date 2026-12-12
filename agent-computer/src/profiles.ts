@@ -34,7 +34,7 @@
  */
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type BrowserContext, chromium, type Page } from "playwright";
 import {
   type ApiRiskBuffer,
@@ -46,6 +46,14 @@ import {
 import { profileDirectoryFor } from "./bot-id";
 import { chooseIdle, createCapEnforcer } from "./browser-eviction";
 import { browserRuntimeFromEnv } from "./browser-runtime";
+import {
+  type BrowserDownload,
+  capturePlaywrightDownload,
+  createDownloadBuffer,
+  DOWNLOAD_SETTLE_WAIT_MS,
+  type DownloadBuffer,
+  resolveDownloadsSubdir,
+} from "./downloads";
 import { egressFor, egressLabel } from "./egress";
 import { numberFromEnv, settleWithin, withDeadline } from "./env";
 import { chooseLivePage } from "./live-page";
@@ -74,6 +82,7 @@ import {
   within,
   writeSavedTabs,
 } from "./tabs";
+import { createWorkspace, type Workspace } from "./workspace";
 
 // Re-exported so callers that already import it from here do not change, while the test imports it
 // from the playwright-free `./env` instead of pulling this module's browser driver in with it.
@@ -330,12 +339,37 @@ const IDLE_SWEEP_MS = 60_000;
  */
 export type BrowserClosed = (botId: string) => void | Promise<void>;
 export type TabsChanged = (botId: string) => void;
+export type ProfileDownloadsConfig =
+  | string
+  | {
+      downloadsDir: string;
+      workspace?: Pick<Workspace, "rootPath" | "resolvePath">;
+      maxDownloadBytes?: number;
+    };
 
 export function createProfiles(
   root: string,
   onClosed: BrowserClosed,
   onTabsChanged?: TabsChanged,
+  downloads?: ProfileDownloadsConfig,
 ) {
+  const downloadConfig = (() => {
+    if (!downloads) return undefined;
+    const downloadsDir =
+      typeof downloads === "string" ? downloads : downloads.downloadsDir;
+    const workspace =
+      typeof downloads === "string" || !downloads.workspace
+        ? createWorkspace(dirname(downloadsDir))
+        : downloads.workspace;
+    return {
+      workspace,
+      subdir: resolveDownloadsSubdir(workspace.rootPath, downloadsDir),
+      maxBytes:
+        typeof downloads === "string" ? undefined : downloads.maxDownloadBytes,
+    };
+  })();
+  const reservedDownloads = new Set<string>();
+
   type LiveBrowser = {
     context: BrowserContext;
     page: Page;
@@ -359,6 +393,8 @@ export function createProfiles(
     sessionCookies?: SessionCookieKeeper;
     /** 最近 10 秒内接口返回的轻量化风控提示缓冲。 */
     riskBuffer: ApiRiskBuffer;
+    /** Bounded buffer of recent Playwright downloads captured into `/workspace/downloads/`. */
+    downloadBuffer: DownloadBuffer;
   };
 
   /**
@@ -700,8 +736,12 @@ export function createProfiles(
         // anonymous fallback (allow_all when every Bot is allow_all; ALWAYS_DENIED still applies).
         // Shell commands still carry the per-Bot key via HTTP(S)_PROXY.
         const browserProxy = proxy ? { server: proxy.server } : null;
+        const customExecutable =
+          process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim() || undefined;
         const context = await chromium.launchPersistentContext(dir, {
-          channel: BROWSER_RUNTIME.channel,
+          ...(customExecutable
+            ? { executablePath: customExecutable }
+            : { channel: BROWSER_RUNTIME.channel }),
           headless: BROWSER_RUNTIME.mode === "headless",
           args: LAUNCH_ARGS,
           // Playwright launches with `--enable-automation`, which sets `navigator.webdriver` and the
@@ -714,6 +754,7 @@ export function createProfiles(
           // not get one. Verified by reading the launched process arguments, not by trusting either.
           chromiumSandbox: SANDBOX_ENABLED,
           viewport: VIEWPORT,
+          acceptDownloads: true,
           // This process owns shutdown. Playwright's signal handlers kill Chromium immediately on
           // SIGTERM, before pending cookie writes have time to flush.
           handleSIGTERM: false,
@@ -760,6 +801,7 @@ export function createProfiles(
           retarget: () => {},
           tabsChanged: () => {},
           riskBuffer: createApiRiskBuffer(),
+          downloadBuffer: createDownloadBuffer(),
           ...(sessionCookies ? { sessionCookies } : {}),
         };
         record.bumpTabs = () => {
@@ -785,6 +827,19 @@ export function createProfiles(
             void writeSavedTabs(dir, saved).catch(() => undefined);
           }, 800);
         };
+        const responseContentLengths = new Map<string, number>();
+        const rememberContentLength = (url: string, raw: string | undefined) => {
+          if (!raw) return;
+          const trimmed = raw.trim();
+          if (!/^\d+$/.test(trimmed)) return;
+          const bytes = Number.parseInt(trimmed, 10);
+          if (!Number.isFinite(bytes) || bytes < 0) return;
+          if (responseContentLengths.size >= 50) {
+            const oldest = responseContentLengths.keys().next().value;
+            if (oldest !== undefined) responseContentLengths.delete(oldest);
+          }
+          responseContentLengths.set(url, bytes);
+        };
         const watchPage = (watched: Page) => {
           watched.on("framenavigated", (frame) => {
             if (frame === watched.mainFrame()) {
@@ -801,17 +856,19 @@ export function createProfiles(
             record.bumpTabs();
           });
           watched.on("response", (response) => {
+            const headers = response.headers();
+            const responseUrl = response.url();
+            rememberContentLength(responseUrl, headers["content-length"]);
             // 仅检查小体积 JSON 响应，避免读取大包阻塞或拖慢页面。
             if (
               !isInspectableJsonResponse(
-                response.headers(),
+                headers,
                 response.status(),
                 response.request().resourceType(),
               )
             ) {
               return;
             }
-            const responseUrl = response.url();
             void within(response.text(), 500, "")
               .then((body) => {
                 if (!body) return;
@@ -820,6 +877,26 @@ export function createProfiles(
               })
               .catch(() => undefined);
           });
+          if (downloadConfig) {
+            watched.on("download", (download) => {
+              const knownContentLength = responseContentLengths.get(
+                download.url(),
+              );
+              void capturePlaywrightDownload(download, {
+                workspace: downloadConfig.workspace,
+                subdir: downloadConfig.subdir,
+                buffer: record.downloadBuffer,
+                reserved: reservedDownloads,
+                ...(downloadConfig.maxBytes !== undefined
+                  ? { maxBytes: downloadConfig.maxBytes }
+                  : {}),
+                ...(knownContentLength !== undefined
+                  ? { knownContentLength }
+                  : {}),
+                botId,
+              });
+            });
+          }
         };
         watchPage(page);
         record.retarget = () => {
@@ -1033,6 +1110,28 @@ export function createProfiles(
     /** 最近 10 秒内该会话捕获到的接口风控/限流提示（未命中或已过期返回 undefined）。 */
     recentRisk(botId: string): ApiRiskHit | undefined {
       return live.get(botId)?.riskBuffer.latest();
+    },
+
+    /** Current monotonic download cursor for this Bot's browser (0 when not running). */
+    downloadCursor(botId: string): number {
+      return live.get(botId)?.downloadBuffer.cursor() ?? 0;
+    },
+
+    /** Recent downloads started after `sinceCursor` for this Bot's browser. */
+    recentDownloads(botId: string, sinceCursor = 0): BrowserDownload[] {
+      return live.get(botId)?.downloadBuffer.since(sinceCursor) ?? [];
+    },
+
+    /** Wait up to `waitMs` for downloads started after `sinceCursor` to finish saving. */
+    async waitForDownloads(
+      botId: string,
+      sinceCursor: number,
+      waitMs = DOWNLOAD_SETTLE_WAIT_MS,
+      signal?: AbortSignal,
+    ): Promise<BrowserDownload[]> {
+      const record = live.get(botId);
+      if (!record) return [];
+      return record.downloadBuffer.waitForSettled(sinceCursor, waitMs, signal);
     },
 
     /**
