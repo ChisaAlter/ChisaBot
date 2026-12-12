@@ -512,10 +512,22 @@ export function disconnectBrokeredMutationOptions(queryClient: QueryClient) {
   });
 }
 
+export type RemoveSkillInput =
+  | string
+  | {
+      slug: string;
+      expectedScope?: "shared";
+    };
+
 export function removeSkillMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
-    mutationFn: async (slug: string) => {
-      await client(`/api/plugins/skills/${encodeURIComponent(slug)}`, {
+    mutationFn: async (input: RemoveSkillInput) => {
+      const slug = typeof input === "string" ? input : input.slug;
+      const expectedScope =
+        typeof input === "string" ? undefined : input.expectedScope;
+      const query =
+        expectedScope === "shared" ? "?expectedScope=shared" : "";
+      await client(`/api/plugins/skills/${encodeURIComponent(slug)}${query}`, {
         method: "DELETE",
         fallback: FALLBACK,
       });

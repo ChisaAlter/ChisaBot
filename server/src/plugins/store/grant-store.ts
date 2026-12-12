@@ -162,11 +162,16 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
     globalAutoGrantServers,
     mcpGrantsForServers,
 
-    async listSkills(actor?: SkillActor): Promise<SkillRecord[]> {
+    async listSkills(
+      actor?: SkillActor,
+      options?: { scope?: "shared" },
+    ): Promise<SkillRecord[]> {
       const visible =
-        !actor || actor.isAdmin
-          ? undefined
-          : or(isNull(skills.ownerUserId), eq(skills.ownerUserId, actor.id));
+        options?.scope === "shared"
+          ? isNull(skills.ownerUserId)
+          : !actor || actor.isAdmin
+            ? undefined
+            : or(isNull(skills.ownerUserId), eq(skills.ownerUserId, actor.id));
       const rows = await database
         .select()
         .from(skills)
