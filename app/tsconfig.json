@@ -12,6 +12,7 @@
     "src",
     "tests",
     "vite.config.ts",
+    "../shared/group-mentions.ts",
     "../shared/handoff-markers.ts",
     "../shared/listen-port.ts",
     "../shared/verification/model-checker.ts"

@@ -3,6 +3,10 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
+import {
+  findGroupMentionHits,
+  maskNonProseMentions,
+} from "../../../../shared/group-mentions";
 import { client } from "@/lib/client";
 
 export type GroupMessageStatus =
@@ -205,146 +209,7 @@ export type MentionCompletionResult = {
 
 const GOAL_COMMAND_RE = /^\/goal(?:\s*[:：]\s*|\s+)([\s\S]+)$/i;
 
-function maskSpanWithSpaces(chars: string[], start: number, end: number): void {
-  for (let index = start; index < end; index++) {
-    if (chars[index] !== "\n" && chars[index] !== "\r") {
-      chars[index] = " ";
-    }
-  }
-}
-
-/**
- * Mask non-prose spans (fenced code blocks including unclosed fences, blockquotes,
- * inline code spans, Markdown link targets, absolute URLs, and path fragments
- * containing `@`/`＠`) with equal-length spaces, aligned with `server/src/channels/group.ts`.
- */
-export function maskNonProseMentions(text: string): string {
-  const chars = text.split("");
-  let offset = 0;
-  let fence: { char: "`" | "~"; length: number } | null = null;
-  const lines = text.split("\n");
-  for (const line of lines) {
-    const lineLen = line.length;
-    const stripped = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (fence) {
-      maskSpanWithSpaces(chars, offset, offset + lineLen);
-      const closeMatch = stripped.match(/^[ \t]*(`{3,}|~{3,})[ \t]*$/);
-      const closeRun = closeMatch?.[1];
-      if (
-        closeRun &&
-        closeRun[0] === fence.char &&
-        closeRun.length >= fence.length
-      ) {
-        fence = null;
-      }
-    } else {
-      const openTick = stripped.match(/^[ \t]*(`{3,})([^`]*)$/);
-      const openTilde = stripped.match(/^[ \t]*(~{3,})(.*)$/);
-      const tickRun = openTick?.[1];
-      const tildeRun = openTilde?.[1];
-      if (tickRun) {
-        fence = { char: "`", length: tickRun.length };
-        maskSpanWithSpaces(chars, offset, offset + lineLen);
-      } else if (tildeRun) {
-        fence = { char: "~", length: tildeRun.length };
-        maskSpanWithSpaces(chars, offset, offset + lineLen);
-      } else if (/^[ \t]*>/.test(stripped)) {
-        maskSpanWithSpaces(chars, offset, offset + lineLen);
-      }
-    }
-    offset += lineLen + 1;
-  }
-
-  let current = chars.join("");
-  let pos = 0;
-  while (pos < current.length) {
-    if (current[pos] !== "`") {
-      pos += 1;
-      continue;
-    }
-    let runEnd = pos + 1;
-    while (runEnd < current.length && current[runEnd] === "`") runEnd += 1;
-    const tickCount = runEnd - pos;
-    let scan = runEnd;
-    let closeEnd = -1;
-    while (scan < current.length) {
-      if (current[scan] !== "`") {
-        scan += 1;
-        continue;
-      }
-      let scanEnd = scan + 1;
-      while (scanEnd < current.length && current[scanEnd] === "`") scanEnd += 1;
-      if (scanEnd - scan === tickCount) {
-        closeEnd = scanEnd;
-        break;
-      }
-      scan = scanEnd;
-    }
-    if (closeEnd !== -1) {
-      maskSpanWithSpaces(chars, pos, closeEnd);
-      pos = closeEnd;
-    } else {
-      pos = runEnd;
-    }
-  }
-
-  current = chars.join("");
-  pos = 0;
-  while (pos < current.length - 1) {
-    const start = current.indexOf("](", pos);
-    if (start === -1) break;
-    let scan = start + 2;
-    let depth = 1;
-    let closed = false;
-    while (scan < current.length) {
-      const ch = current[scan];
-      if (ch === "\\" && scan + 1 < current.length) {
-        scan += 2;
-        continue;
-      }
-      if (ch === "\n") {
-        const rest = current.slice(scan + 1);
-        if (/^[ \t]*\r?\n/.test(rest)) break;
-      }
-      if (ch === "(") depth += 1;
-      else if (ch === ")") {
-        depth -= 1;
-        if (depth === 0) {
-          scan += 1;
-          closed = true;
-          break;
-        }
-      }
-      scan += 1;
-    }
-    if (closed) {
-      maskSpanWithSpaces(chars, start, scan);
-      pos = scan;
-    } else {
-      pos = start + 2;
-    }
-  }
-
-  current = chars.join("");
-  for (const match of current.matchAll(/https?:\/\/[^\s<>"'`()[\]{}]+/gi)) {
-    const idx = match.index;
-    maskSpanWithSpaces(chars, idx, idx + match[0].length);
-  }
-
-  current = chars.join("");
-  const pathPatterns = [
-    /(?:[^\s"'`<>()[\]{}]*[\\/])+[@＠][^\s"'`<>()[\]{}]*/gu,
-    /(?<![\p{L}\p{N}_./\\-])[@＠][\p{L}\p{N}._-]+(?:[\\/][^\s"'`<>()[\]{}]+)+/gu,
-  ];
-  for (const pattern of pathPatterns) {
-    for (const match of current.matchAll(pattern)) {
-      const idx = match.index;
-      maskSpanWithSpaces(chars, idx, idx + match[0].length);
-    }
-  }
-
-  return chars.join("");
-}
+export { maskNonProseMentions };
 
 /**
  * Split message text into plain-text and valid `@BotName` highlight segments,
@@ -361,36 +226,7 @@ export function splitGroupMentionSegments(
     return [{ kind: "text", text: normalizedText, key: "0:text" }];
   }
 
-  const prose = maskNonProseMentions(normalizedText);
-  const hits: Array<{
-    bot: GroupBotMember;
-    start: number;
-    end: number;
-    length: number;
-    rosterIndex: number;
-  }> = [];
-
-  for (const [rosterIndex, bot] of bots.entries()) {
-    const normalizedName = bot.name.normalize("NFC").trim();
-    if (!normalizedName) continue;
-    const escaped = normalizedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pattern = new RegExp(
-      `(?<![\\p{L}\\p{N}_])[@＠]${escaped}(?![\\p{L}\\p{N}_])`,
-      "giu",
-    );
-    for (const match of prose.matchAll(pattern)) {
-      const start = match.index;
-      const length = match[0].length;
-      hits.push({
-        bot,
-        start,
-        end: start + length,
-        length,
-        rosterIndex,
-      });
-    }
-  }
-
+  const hits = findGroupMentionHits(normalizedText, bots);
   if (hits.length === 0) {
     return [{ kind: "text", text: normalizedText, key: "0:text" }];
   }
