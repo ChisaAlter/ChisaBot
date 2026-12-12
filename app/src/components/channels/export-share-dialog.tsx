@@ -6,11 +6,13 @@ import {
   IconDownload,
   IconFileCode,
   IconFileText,
+  IconLoader2,
   IconShieldCheck,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
   DialogBody,
@@ -30,6 +32,7 @@ import {
   revokeChannelShare,
   triggerTextFileDownload,
 } from "@/lib/channels/export-api";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import type {
   ChannelExportFormat,
@@ -137,6 +140,7 @@ export function ExportShareDialog({
   });
 
   const summary = summaryQuery.data;
+  const isSummaryReady = summaryQuery.isSuccess && summary !== undefined;
   const resolvedTitle = summary?.title || channelTitle || "当前会话";
   const messageCount = summary?.messageCount ?? (isEmpty ? 0 : undefined);
   const hasNoMessages = isEmpty || (summary !== undefined && summary.messageCount === 0);
@@ -162,7 +166,7 @@ export function ExportShareDialog({
         format === "json" ? "已下载 JSON 对话记录" : "已下载 Markdown 对话记录",
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "导出对话记录失败");
+      toast.error(formatUserError(error, "导出对话记录失败"));
     } finally {
       setDownloading(false);
     }
@@ -193,7 +197,7 @@ export function ExportShareDialog({
       toast.success("已复制完整 Markdown 到剪贴板");
       window.setTimeout(() => setCopiedMd(false), 1800);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "复制 Markdown 失败");
+      toast.error(formatUserError(error, "复制 Markdown 失败"));
     } finally {
       setCopyingMd(false);
     }
@@ -224,12 +228,24 @@ export function ExportShareDialog({
       }
     },
     onError: (error) => {
-      toast.error(error instanceof Error ? error.message : "创建只读链接失败");
+      toast.error(formatUserError(error, "创建只读链接失败"));
     },
   });
 
+  const shareCreateDisabled =
+    !isSummaryReady || hasNoMessages || createShareMutation.isPending;
+
   const handleRevoke = useCallback(
     async (shareId: string) => {
+      const confirmed = await confirmDialog({
+        title: "撤销只读链接？",
+        description:
+          "撤销后该链接将立即失效，已收到链接的人将无法继续访问此会话快照。",
+        confirmLabel: "确认撤销",
+        cancelLabel: "取消",
+        destructive: true,
+      });
+      if (!confirmed) return;
       setRevokingId(shareId);
       try {
         await revokeChannelShare(channelId, shareId);
@@ -238,9 +254,7 @@ export function ExportShareDialog({
         });
         toast.success("已撤销只读链接，该地址将立即失效");
       } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : "撤销只读链接失败",
-        );
+        toast.error(formatUserError(error, "撤销只读链接失败"));
       } finally {
         setRevokingId((prev) => (prev === shareId ? null : prev));
       }
@@ -329,11 +343,28 @@ export function ExportShareDialog({
           ) : null}
 
           {summaryQuery.isError ? (
-            <p className="text-xs text-destructive" role="alert">
-              {summaryQuery.error instanceof Error
-                ? summaryQuery.error.message
-                : "加载会话信息失败，请稍后重试。"}
-            </p>
+            <div
+              className="flex items-center justify-between gap-3 rounded-lg border border-[var(--sem-danger-border)] bg-[var(--sem-danger-soft)] px-3.5 py-2.5 text-xs text-[color:var(--sem-danger)]"
+              data-testid="export-share-summary-error"
+              role="alert"
+            >
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                {formatUserError(
+                  summaryQuery.error,
+                  "加载会话信息失败，请稍后重试。",
+                )}
+              </span>
+              <Button
+                className="shrink-0"
+                data-testid="export-share-retry-btn"
+                disabled={summaryQuery.isFetching}
+                onClick={() => void summaryQuery.refetch()}
+                size="xs"
+                variant="outline"
+              >
+                {summaryQuery.isFetching ? "重试中…" : "重试"}
+              </Button>
+            </div>
           ) : null}
 
           {tab === "export" ? (
@@ -464,22 +495,42 @@ export function ExportShareDialog({
           ) : (
             <div className="flex flex-col gap-4" role="tabpanel">
               {/* 1. Privacy & Secret Check Callout Strip */}
-              {secretFindings.length > 0 ? (
+              {summaryQuery.isError ? (
                 <div
-                  className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-amber-950 dark:text-amber-200"
+                  className="flex items-start gap-2.5 rounded-lg border border-[var(--sem-danger-border)] bg-[var(--sem-danger-soft)] px-3.5 py-2.5 text-[color:var(--sem-danger)]"
+                  data-testid="share-privacy-error"
+                >
+                  <IconAlertTriangle className="mt-0.5 size-[18px] shrink-0 text-[var(--sem-danger)]" />
+                  <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
+                    {"敏感信息检查未完成，请先重试加载会话信息后再创建公开链接"}
+                  </p>
+                </div>
+              ) : summaryQuery.isPending || !isSummaryReady ? (
+                <div
+                  className="flex items-start gap-2.5 rounded-lg border border-border/70 bg-muted/40 px-3.5 py-2.5 text-muted-foreground"
+                  data-testid="share-privacy-loading"
+                >
+                  <IconLoader2 className="mt-0.5 size-[18px] shrink-0 animate-spin text-muted-foreground" />
+                  <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
+                    {"正在检查会话敏感信息… 检查完成后即可创建只读链接"}
+                  </p>
+                </div>
+              ) : secretFindings.length > 0 ? (
+                <div
+                  className="flex items-start gap-2.5 rounded-lg border border-[var(--sem-warn-border)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[color:var(--sem-warn)]"
                   data-testid="share-secret-warning"
                 >
-                  <IconAlertTriangle className="mt-0.5 size-[18px] shrink-0 text-amber-600 dark:text-amber-400" />
+                  <IconAlertTriangle className="mt-0.5 size-[18px] shrink-0 text-[var(--sem-warn)]" />
                   <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
                     {`检测到可能的敏感信息（${secretFindings.map((f) => `${f.label} ×${f.count}`).join("、")}）· 请确认后再创建公开链接；链接内容在创建时冻结，后续新消息不会同步`}
                   </p>
                 </div>
               ) : (
                 <div
-                  className="flex items-start gap-2.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3.5 py-2.5 text-amber-950 dark:text-amber-100"
+                  className="flex items-start gap-2.5 rounded-lg border border-[var(--sem-success-border)] bg-[var(--sem-success-soft)] px-3.5 py-2.5 text-[color:var(--sem-success)]"
                   data-testid="share-privacy-callout"
                 >
-                  <IconShieldCheck className="mt-0.5 size-[18px] shrink-0 text-amber-700 dark:text-amber-400" />
+                  <IconShieldCheck className="mt-0.5 size-[18px] shrink-0 text-[var(--sem-success)]" />
                   <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
                     {"敏感信息检查已通过 · 链接内容在创建时冻结，后续新消息不会同步"}
                   </p>
@@ -492,7 +543,7 @@ export function ExportShareDialog({
                   <select
                     aria-label="链接有效期"
                     className="w-full appearance-none rounded-lg border border-border bg-background px-3.5 py-2 pr-9 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={hasNoMessages || createShareMutation.isPending}
+                    disabled={shareCreateDisabled}
                     onChange={(event) =>
                       setExpiresIn(event.target.value as ShareExpiryOption)
                     }
@@ -510,7 +561,7 @@ export function ExportShareDialog({
                 <Button
                   className="shrink-0"
                   data-testid="create-share-link-btn"
-                  disabled={hasNoMessages || createShareMutation.isPending}
+                  disabled={shareCreateDisabled}
                   onClick={() => createShareMutation.mutate()}
                 >
                   {createShareMutation.isPending
