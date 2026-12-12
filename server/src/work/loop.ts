@@ -17,6 +17,27 @@ export type Repeating = {
   stop: () => void;
 };
 
+export type WakeableRepeating = Repeating & {
+  /** Reset backoff and schedule an immediate pass (or coalesce if a pass is in flight). */
+  wake: () => void;
+};
+
+export type BackoffTimer = {
+  unref?: () => void;
+};
+
+export type RepeatWithBackoffOptions<
+  T extends BackoffTimer = ReturnType<typeof setTimeout>,
+> = {
+  delaysMs: readonly number[];
+  run: () => Promise<boolean>;
+  initialDelayMs?: number;
+  fallbackDelayMs?: number;
+  onError?: (error: unknown) => void;
+  schedule?: (fn: () => void, delayMs: number) => T;
+  cancel?: (timer: T) => void;
+};
+
 export function repeatAfterEach(
   work: () => Promise<void>,
   everyMs: number,
@@ -59,6 +80,90 @@ export function repeatAfterEach(
   return {
     stop: () => {
       stopped = true;
+    },
+  };
+}
+
+/**
+ * Serial repeating loop with adaptive backoff and wake coalescing.
+ *
+ * Only one `run()` pass executes at a time. Returning `true` (busy) resets the backoff delay to
+ * `delaysMs[0]`; returning `false` (idle) or throwing advances through `delaysMs` up to its last
+ * entry. Calling `wake()` resets backoff and schedules an immediate `0` ms pass when idle, or
+ * coalesces into a single `0` ms reschedule once the in-flight pass completes.
+ */
+export function repeatWithBackoff<
+  T extends BackoffTimer = ReturnType<typeof setTimeout>,
+>(options: RepeatWithBackoffOptions<T>): WakeableRepeating {
+  const { delaysMs, run, onError } = options;
+  const fallbackDelayMs = options.fallbackDelayMs ?? delaysMs[0] ?? 1_000;
+  const initialDelayMs =
+    options.initialDelayMs ?? delaysMs[0] ?? fallbackDelayMs;
+  const scheduleTimer: (fn: () => void, delayMs: number) => T =
+    options.schedule ??
+    ((fn, delayMs) => setTimeout(fn, delayMs) as unknown as T);
+  const cancelTimer: (timer: T) => void =
+    options.cancel ??
+    ((timer) => {
+      clearTimeout(timer as unknown as ReturnType<typeof setTimeout>);
+    });
+
+  let stopped = false;
+  let runningPass = false;
+  let pendingWake = false;
+  let backoffIndex = 0;
+  let nextTimer: T | null = null;
+
+  const schedule = (delayMs: number) => {
+    if (stopped) return;
+    if (nextTimer !== null) cancelTimer(nextTimer);
+    nextTimer = scheduleTimer(() => {
+      nextTimer = null;
+      void step();
+    }, delayMs);
+    nextTimer.unref?.();
+  };
+
+  const step = async () => {
+    if (stopped || runningPass) return;
+    runningPass = true;
+    pendingWake = false;
+    let busy = false;
+    try {
+      busy = await run();
+    } catch (error) {
+      onError?.(error);
+    } finally {
+      runningPass = false;
+    }
+    if (stopped) return;
+    if (pendingWake) {
+      backoffIndex = 0;
+      schedule(0);
+      return;
+    }
+    backoffIndex = busy
+      ? 0
+      : Math.min(backoffIndex + 1, Math.max(0, delaysMs.length - 1));
+    schedule(delaysMs[backoffIndex] ?? fallbackDelayMs);
+  };
+
+  schedule(initialDelayMs);
+
+  return {
+    wake: () => {
+      if (stopped) return;
+      backoffIndex = 0;
+      if (runningPass) {
+        pendingWake = true;
+      } else {
+        schedule(0);
+      }
+    },
+    stop: () => {
+      stopped = true;
+      if (nextTimer !== null) cancelTimer(nextTimer);
+      nextTimer = null;
     },
   };
 }

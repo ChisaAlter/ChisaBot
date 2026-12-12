@@ -55,6 +55,7 @@ import { isImWindowExpiredError } from "../im/window-expiry";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { readDurableTurn } from "../turns/durable-outcome";
 import { markUntrusted } from "../untrusted-content";
+import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
 
 /**
  * 定时任务 / 提醒（DESIGN.md §55，docs/schedules.md）。
@@ -843,7 +844,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       ? deps.sweepDelaysMs
       : ([SWEEP_MS, 30_000] as const);
   const initialDelayMs = deps.initialDelayMs ?? 5_000;
-  let loop: { wake: () => void; stop: () => void } | null = null;
+  let loop: WakeableRepeating | null = null;
   let sweeping = false;
   let lastAutoPurge = 0;
   let dshRunsTableAvailable = false;
@@ -2634,20 +2635,6 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
 
   function start() {
     if (loop) return;
-    let stopped = false;
-    let runningPass = false;
-    let pendingWake = false;
-    let backoffIndex = 0;
-    let nextTimer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleNext = (delayMs: number) => {
-      if (stopped) return;
-      if (nextTimer) clearTimeout(nextTimer);
-      nextTimer = setTimeout(() => {
-        nextTimer = null;
-        void runTick();
-      }, delayMs);
-      nextTimer.unref?.();
-    };
     const tick = async (): Promise<boolean> => {
       if (sweeping) return false;
       sweeping = true;
@@ -2703,46 +2690,12 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         sweeping = false;
       }
     };
-    const runTick = async () => {
-      if (stopped || runningPass) return;
-      runningPass = true;
-      pendingWake = false;
-      let busy = false;
-      try {
-        busy = await tick();
-      } catch {
-        busy = false;
-      } finally {
-        runningPass = false;
-      }
-      if (stopped) return;
-      if (pendingWake) {
-        backoffIndex = 0;
-        scheduleNext(0);
-        return;
-      }
-      backoffIndex = busy
-        ? 0
-        : Math.min(backoffIndex + 1, sweepDelays.length - 1);
-      scheduleNext(sweepDelays[backoffIndex] ?? SWEEP_MS);
-    };
-    loop = {
-      wake: () => {
-        if (stopped) return;
-        backoffIndex = 0;
-        if (runningPass) {
-          pendingWake = true;
-        } else {
-          scheduleNext(0);
-        }
-      },
-      stop: () => {
-        stopped = true;
-        if (nextTimer) clearTimeout(nextTimer);
-        nextTimer = null;
-      },
-    };
-    scheduleNext(initialDelayMs);
+    loop = repeatWithBackoff({
+      delaysMs: sweepDelays,
+      initialDelayMs,
+      fallbackDelayMs: SWEEP_MS,
+      run: tick,
+    });
   }
   function stop() {
     loop?.stop();

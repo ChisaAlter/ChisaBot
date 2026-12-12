@@ -37,6 +37,7 @@ import {
 } from "../turns/durable-outcome";
 import { drawnComponents } from "../turns/run-turn";
 import type { TurnRunner } from "../turns/types";
+import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
 import { OneBotAdapter } from "./adapters/onebot";
 import { WEIXIN_DEFAULT_BASE } from "./adapters/weixin";
 import {
@@ -493,7 +494,7 @@ export function createImService(options: ImServiceOptions) {
     options.deliveryDelaysMs && options.deliveryDelaysMs.length > 0
       ? options.deliveryDelaysMs
       : ([1_000, 2_000, 5_000, 15_000] as const);
-  let deliveryLoop: { wake: () => void; stop: () => void } | null = null;
+  let deliveryLoop: WakeableRepeating | null = null;
   let recovering = false;
   const wakeDeliveries = () => deliveryLoop?.wake();
   type QrLogin = {
@@ -798,60 +799,15 @@ export function createImService(options: ImServiceOptions) {
     });
     await adapter.start();
     if (!deliveryLoop) {
-      let stopped = false;
-      let runningPass = false;
-      let pendingWake = false;
-      let backoffIndex = 0;
-      let nextTimer: ReturnType<typeof setTimeout> | null = null;
-      const schedule = (delayMs: number) => {
-        if (stopped) return;
-        if (nextTimer) clearTimeout(nextTimer);
-        nextTimer = setTimeout(() => {
-          nextTimer = null;
-          void step();
-        }, delayMs);
-        nextTimer.unref?.();
-      };
-      const step = async () => {
-        if (stopped || runningPass) return;
-        runningPass = true;
-        pendingWake = false;
-        let busy = false;
-        try {
-          busy = await recoverDeliveriesPass();
-        } catch (error) {
+      deliveryLoop = repeatWithBackoff({
+        delaysMs: deliveryDelays,
+        initialDelayMs: deliveryDelays[0] ?? 1_000,
+        fallbackDelayMs: 1_000,
+        run: recoverDeliveriesPass,
+        onError: (error) => {
           log("delivery", "error", `交付恢复失败：${errorText(error)}`);
-        } finally {
-          runningPass = false;
-        }
-        if (stopped) return;
-        if (pendingWake) {
-          backoffIndex = 0;
-          schedule(0);
-          return;
-        }
-        backoffIndex = busy
-          ? 0
-          : Math.min(backoffIndex + 1, deliveryDelays.length - 1);
-        schedule(deliveryDelays[backoffIndex] ?? 1_000);
-      };
-      deliveryLoop = {
-        wake: () => {
-          if (stopped) return;
-          backoffIndex = 0;
-          if (runningPass) {
-            pendingWake = true;
-          } else {
-            schedule(0);
-          }
         },
-        stop: () => {
-          stopped = true;
-          if (nextTimer) clearTimeout(nextTimer);
-          nextTimer = null;
-        },
-      };
-      schedule(deliveryDelays[0] ?? 1_000);
+      });
     } else {
       wakeDeliveries();
     }
