@@ -88,11 +88,13 @@ jobs:
         run: |
           tag="$INPUT_TAG"
           if [ -z "$tag" ] && [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"; fi
+          if [ -n "$tag" ]; then
+            node scripts/check-version-parity.mjs --tag "$tag"
+          else
+            node scripts/check-version-parity.mjs
+          fi
           version=$(node -p "require('./pc/package.json').version")
-          aver=$(sed -n 's/^ *versionName = "\(.*\)".*/\1/p' android/app/build.gradle.kts)
           code=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
-          if [ "$version" != "$aver" ]; then echo "::error::版本不一致：pc=$version android=$aver"; exit 1; fi
-          if [ -n "$tag" ] && [ "$tag" != "v$version" ]; then echo "::error::标签 $tag 与版本 v$version 不一致"; exit 1; fi
           # 签名 job 的 Environment pc-release 只允许 v* 标签：手动发布要在「Use workflow from」里选这个标签。
           if [ -n "$tag" ] && { [ "$REF_TYPE" != tag ] || [ "$REF_NAME" != "$tag" ]; }; then echo "::error::发布 $tag 必须从标签 $tag 运行（现在是 $REF_TYPE $REF_NAME）"; exit 1; fi
           flavors='["generic"]'

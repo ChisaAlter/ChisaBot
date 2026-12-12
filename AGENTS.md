@@ -10,6 +10,7 @@
 - **分端测试**：`bun run test:server`（仅运行非 `formal-*.test.ts` 的服务端测试；完整服务端验证请配合 `bun run test:formal` 或直接运行 `bun run check:full`）、`bun run test:app`、`bun run test:pc`。
 - **前端构建**：`bun run --filter app build`（依次执行 `generate:app-config` 与 Vite 生产构建）。
 - **浏览器扩展构建**：`bun run build:extension`（打包 MV3 扩展产物并校验 `browser-extension/manifest.json`，输出至 `browser-extension/dist/`）。
+- **发版清单版本一致性检查**：`bun run check:versions`（运行 `scripts/check-version-parity.mjs`，校验 `package.json`、`pc/package.json`、`pc/package-lock.json`（含 `packages[""].version`）、`browser-extension/manifest.json` 与 `android/app/build.gradle.kts` 五份清单版本一致，可选 `--tag v<version>`）。
 - **数据库迁移**：`DATABASE_URL=<url> bun server/scripts/migrate.ts`（PostgreSQL + `pgvector`，同步执行 `ensureAllRuntimeTables`）。
 
 ## 运行时陷阱（Runtime Traps）

@@ -6,20 +6,22 @@
 
 ## 1. 发版前置与版本一致性检查
 
-每次正式客户端发版前必须核对以下版本号严格一致：
+每次正式客户端发版前必须核对以下五份发版清单的版本号严格一致（CI 与发版工作流统一通过 [scripts/check-version-parity.mjs](../scripts/check-version-parity.mjs) / `bun run check:versions` 自动门禁）：
 
 | 文件 | 字段 | 规则 |
 | --- | --- | --- |
-| [package.json](../package.json) | `version` | 仓库与服务端版本 |
-| [pc/package.json](../pc/package.json) | `version` | PC 双平台版本，必须与 Android `versionName` 完全一致 |
-| [android/app/build.gradle.kts](../android/app/build.gradle.kts) | `versionName` / `versionCode` | `versionName == pc/package.json#version`；`versionCode` 必须严格递增 |
+| [package.json](../package.json) | `version` | 仓库与服务端版本（严格 `X.Y.Z`） |
+| [pc/package.json](../pc/package.json) | `version` | PC 双平台版本，必须与其余四份清单完全一致 |
+| [pc/package-lock.json](../pc/package-lock.json) | `version` / `packages[""].version` | PC 锁文件顶层与根包版本，必须与 `pc/package.json` 完全一致 |
+| [browser-extension/manifest.json](../browser-extension/manifest.json) | `version` | 浏览器扩展清单版本，必须与其余四份清单完全一致 |
+| [android/app/build.gradle.kts](../android/app/build.gradle.kts) | `versionName` / `versionCode` | `versionName` 与其余四份清单完全一致；`versionCode` 必须为严格递增的正整数 |
 
 ### 触发规则与 Flavor 划分（[.github/workflows/release.yml](../.github/workflows/release.yml)）
 
 - **自动发布**：推送 `v<version>` Git 标签即触发完整构建、签名与 GitHub Release 上传。
 - **手动触发（`workflow_dispatch`）**：
-  - `tag` 留空：仅执行构建与产物检查，不签名、不发布。
-  - `tag` 填写 `v<version>`：**必须**在 Actions 的 `Use workflow from` 中选择同一标签（`pc-release` Environment 仅允许 `v*` 标签运行），`config` job 会校验 `tag == v$version` 及 `pc == android` 版本一致。
+  - `tag` 留空：仅执行构建与产物检查，不签名、不发布（`config` job 仍校验五份发版清单版本一致）。
+  - `tag` 填写 `v<version>`：**必须**在 Actions 的 `Use workflow from` 中选择同一标签（`pc-release` Environment 仅允许 `v*` 标签运行），`config` job 会运行 `node scripts/check-version-parity.mjs --tag "$tag"` 校验五份清单版本一致以及 `tag == v$version`。
 - **两种 Flavor**：
   - `generic`（通用版）：不内置服务器地址，更新源指向本仓库 GitHub Releases，发布至公开 Release。
   - `custom`（自建版）：当仓库变量或手动输入配置了 `CHISABOT_SERVER_URL` / `CHISABOT_UPDATE_FEED` / `CHISABOT_ANDROID_UPDATE_FEED` 时自动增打，仅作为工作流 Artifacts 输出，严禁混入公开 Release。
