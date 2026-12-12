@@ -487,4 +487,362 @@ describe("In-thread sibling branch tree", () => {
     expect(readMessageBranch(v1Body.messages[1])?.branchIndex).toBe(0);
     expect(readMessageBranch(v1Body.messages[1])?.branchCount).toBe(2);
   });
+
+  test("multi-level nested forks preserve independent sub-branches and restore nested active paths", async () => {
+    const threadId = "thread-nested-forks";
+    const u1 = userMsg("u1", "第一问");
+    const a1 = assistantMsg("a1", "第一答 v1");
+    const a1v2 = assistantMsg("a1_v2", "第一答 v2");
+    const u2a = userMsg("u2_a", "v2 下第二问 A");
+    const a2a = assistantMsg("a2_a", "v2 下第二答 A");
+    const u2b = userMsg("u2_b", "v2 下第二问 B");
+    const a2b = assistantMsg("a2_b", "v2 下第二答 B");
+
+    await seedThread(
+      threadId,
+      [u1, a1],
+      [{ runId: "run-1", inputIds: ["u1"] }],
+    );
+
+    // Level-1 fork under u1: [a1, a1_v2].
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "a1",
+      mode: "regenerate",
+    });
+    await persistNextTurn(threadId, [u1, a1v2], "run-2");
+    await persistNextTurn(threadId, [u1, a1v2, u2a, a2a], "run-3");
+
+    // Level-2 fork under a1_v2: [u2_a, u2_b].
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "u2_a",
+      mode: "edit",
+    });
+    await persistNextTurn(threadId, [u1, a1v2, u2b, a2b], "run-4");
+
+    // Switch back to level-1 sibling a1.
+    const toA1 = await selectThreadBranch(
+      handle.db,
+      { threadId, ownerUserId: OWNER_ID, messageId: "a1" },
+      revokeDshExecutionState,
+    );
+    expect(toA1.messages.map((m) => m.id)).toEqual(["u1", "a1"]);
+
+    // Switch back to level-1 sibling a1_v2: should follow its remembered active child u2_b -> a2_b.
+    const toA1v2 = await selectThreadBranch(
+      handle.db,
+      { threadId, ownerUserId: OWNER_ID, messageId: "a1_v2" },
+      revokeDshExecutionState,
+    );
+    expect(toA1v2.messages.map((m) => m.id)).toEqual([
+      "u1",
+      "a1_v2",
+      "u2_b",
+      "a2_b",
+    ]);
+
+    // Switch to level-2 sibling u2_a and verify nested branch metadata at both levels.
+    const toU2a = await selectThreadBranch(
+      handle.db,
+      { threadId, ownerUserId: OWNER_ID, messageId: "u2_a" },
+      revokeDshExecutionState,
+    );
+    expect(toU2a.messages.map((m) => m.id)).toEqual([
+      "u1",
+      "a1_v2",
+      "u2_a",
+      "a2_a",
+    ]);
+
+    const annotated = await annotateMessagesWithBranches(
+      handle.db,
+      threadId,
+      toU2a.messages,
+    );
+    expect(readMessageBranch(annotated[1])).toEqual({
+      branchIndex: 1,
+      branchCount: 2,
+      siblingIds: ["a1", "a1_v2"],
+      parentMessageId: "u1",
+    });
+    expect(readMessageBranch(annotated[2])).toEqual({
+      branchIndex: 0,
+      branchCount: 2,
+      siblingIds: ["u2_a", "u2_b"],
+      parentMessageId: "a1_v2",
+    });
+  });
+
+  test("selectThreadBranch falls back to children.at(-1) when active_child_id is stale", async () => {
+    const threadId = "thread-stale-active-child";
+    const u1 = userMsg("u1", "第一问");
+    const a1 = assistantMsg("a1", "第一答 v1");
+    const a1v2 = assistantMsg("a1_v2", "第一答 v2");
+    const u2First = userMsg("u2_first", "分支一第二问");
+    const a2First = assistantMsg("a2_first", "分支一第二答");
+    const u2Latest = userMsg("u2_latest", "分支二第二问");
+    const a2Latest = assistantMsg("a2_latest", "分支二第二答");
+
+    await seedThread(
+      threadId,
+      [u1, a1, u2First, a2First],
+      [
+        { runId: "run-1", inputIds: ["u1"] },
+        { runId: "run-2", inputIds: ["u1", "a1", "u2_first"] },
+      ],
+    );
+
+    // Create a second child under a1 so a1 has siblings [u2_first (order 0), u2_latest (order 1)].
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "u2_first",
+      mode: "edit",
+    });
+    await persistNextTurn(threadId, [u1, a1, u2Latest, a2Latest], "run-3");
+
+    // Switch away to a sibling under u1 (a1_v2) so a1 is not overwritten by syncBranchNodesFromMessages.
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "a1",
+      mode: "regenerate",
+    });
+    await persistNextTurn(threadId, [u1, a1v2], "run-4");
+
+    // Corrupt a1.active_child_id to a nonexistent message ID.
+    await handle.db.$client.unsafe(
+      `UPDATE chisabot_thread_branch_nodes
+       SET active_child_id = 'stale-nonexistent-child'
+       WHERE thread_id = $1 AND message_id = 'a1'`,
+      [threadId],
+    );
+
+    // Selecting a1 must fall back to its latest sibling by sibling_order (u2_latest -> a2_latest).
+    const switched = await selectThreadBranch(
+      handle.db,
+      { threadId, ownerUserId: OWNER_ID, messageId: "a1" },
+      revokeDshExecutionState,
+    );
+    expect(switched.messages.map((m) => m.id)).toEqual([
+      "u1",
+      "a1",
+      "u2_latest",
+      "a2_latest",
+    ]);
+  });
+
+  test("root withdrawal clears active_root_id for both sole root and multi-root sibling trees", async () => {
+    // Case A: Sole root withdrawal clears active_root_id and removes all branch nodes.
+    const soleThreadId = "thread-withdraw-sole-root";
+    const sU1 = userMsg("su1", "唯一根问题");
+    const sA1 = assistantMsg("sa1", "唯一根回答");
+    await seedThread(
+      soleThreadId,
+      [sU1, sA1],
+      [{ runId: "sole-run-1", inputIds: ["su1"] }],
+    );
+    await syncBranchNodesFromMessages(
+      handle.db.$client,
+      soleThreadId,
+      [sU1, sA1],
+      { runId: "sole-run-1" },
+    );
+
+    const soleWithdrawn = await truncateThread(handle.db, {
+      threadId: soleThreadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "su1",
+      mode: "withdraw",
+    });
+    expect(soleWithdrawn.removed).toEqual(["su1", "sa1"]);
+
+    const soleState = await handle.db.$client.unsafe<
+      { active_root_id: string | null }[]
+    >(
+      "SELECT active_root_id FROM chisabot_thread_branch_state WHERE thread_id = $1",
+      [soleThreadId],
+    );
+    expect(soleState[0]?.active_root_id).toBeNull();
+
+    const soleNodes = await handle.db.$client.unsafe<{ message_id: string }[]>(
+      "SELECT message_id FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+      [soleThreadId],
+    );
+    expect(soleNodes).toHaveLength(0);
+
+    // Case B: Withdrawing one of two root siblings clears active_root_id while keeping the other root selectable.
+    const multiThreadId = "thread-withdraw-root-sibling";
+    const mU1 = userMsg("mu1", "根问题 v1");
+    const mA1 = assistantMsg("ma1", "根回答 v1");
+    const mU1v2 = userMsg("mu1_v2", "根问题 v2");
+    const mA1v2 = assistantMsg("ma1_v2", "根回答 v2");
+
+    await seedThread(
+      multiThreadId,
+      [mU1, mA1],
+      [{ runId: "multi-run-1", inputIds: ["mu1"] }],
+    );
+    await truncateThread(handle.db, {
+      threadId: multiThreadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "mu1",
+      mode: "edit",
+    });
+    await persistNextTurn(multiThreadId, [mU1v2, mA1v2], "multi-run-2");
+
+    await truncateThread(handle.db, {
+      threadId: multiThreadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "mu1_v2",
+      mode: "withdraw",
+    });
+
+    const multiState = await handle.db.$client.unsafe<
+      { active_root_id: string | null }[]
+    >(
+      "SELECT active_root_id FROM chisabot_thread_branch_state WHERE thread_id = $1",
+      [multiThreadId],
+    );
+    expect(multiState[0]?.active_root_id).toBeNull();
+
+    const survivingRoots = await handle.db.$client.unsafe<
+      { message_id: string; sibling_order: number }[]
+    >(
+      "SELECT message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1 AND parent_message_id IS NULL ORDER BY sibling_order",
+      [multiThreadId],
+    );
+    expect([...survivingRoots]).toEqual([
+      { message_id: "mu1", sibling_order: 0 },
+    ]);
+
+    // Selecting the surviving root restores its full branch cleanly.
+    const restored = await selectThreadBranch(
+      handle.db,
+      { threadId: multiThreadId, ownerUserId: OWNER_ID, messageId: "mu1" },
+      revokeDshExecutionState,
+    );
+    expect(restored.messages.map((m) => m.id)).toEqual(["mu1", "ma1"]);
+  });
+
+  test("withdrawing a middle sibling clears parent active_child_id and renumbers surviving siblings contiguously", async () => {
+    const threadId = "thread-withdraw-middle-sibling";
+    const u1 = userMsg("u1", "第一问");
+    const a1 = assistantMsg("a1", "第一答");
+    const u2v1 = userMsg("u2_v1", "第二问 v1");
+    const a2v1 = assistantMsg("a2_v1", "第二答 v1");
+    const u2v2 = userMsg("u2_v2", "第二问 v2（将被撤回）");
+    const a2v2 = assistantMsg("a2_v2", "第二答 v2（将被撤回）");
+    const u2v3 = userMsg("u2_v3", "第二问 v3");
+    const a2v3 = assistantMsg("a2_v3", "第二答 v3");
+
+    await seedThread(
+      threadId,
+      [u1, a1, u2v1, a2v1],
+      [
+        { runId: "run-1", inputIds: ["u1"] },
+        { runId: "run-2-v1", inputIds: ["u1", "a1", "u2_v1"] },
+      ],
+    );
+    await syncBranchNodesFromMessages(handle.db.$client, threadId, [u1, a1], {
+      runId: "run-1",
+    });
+    await syncBranchNodesFromMessages(
+      handle.db.$client,
+      threadId,
+      [u1, a1, u2v1, a2v1],
+      { runId: "run-2-v1" },
+    );
+
+    // Create sibling 2 (order 1): u2_v2 -> a2_v2.
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "u2_v1",
+      mode: "edit",
+    });
+    await persistNextTurn(threadId, [u1, a1, u2v2, a2v2], "run-2-v2");
+
+    // Create sibling 3 (order 2): u2_v3 -> a2_v3.
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "u2_v2",
+      mode: "edit",
+    });
+    await persistNextTurn(threadId, [u1, a1, u2v3, a2v3], "run-2-v3");
+
+    // Select the middle sibling u2_v2 so it is active, then withdraw it.
+    await selectThreadBranch(
+      handle.db,
+      { threadId, ownerUserId: OWNER_ID, messageId: "u2_v2" },
+      revokeDshExecutionState,
+    );
+    const withdrawn = await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "u2_v2",
+      mode: "withdraw",
+    });
+    expect(withdrawn.removed).toEqual(["u2_v2", "a2_v2"]);
+
+    // Parent a1's active_child_id must be cleared because it pointed to withdrawn u2_v2.
+    const parentRows = await handle.db.$client.unsafe<
+      { active_child_id: string | null }[]
+    >(
+      "SELECT active_child_id FROM chisabot_thread_branch_nodes WHERE thread_id = $1 AND message_id = 'a1'",
+      [threadId],
+    );
+    expect(parentRows[0]?.active_child_id).toBeNull();
+
+    // Surviving siblings under a1 must be renumbered contiguously to [0, 1].
+    const siblingRows = await handle.db.$client.unsafe<
+      { message_id: string; sibling_order: number }[]
+    >(
+      "SELECT message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1 AND parent_message_id = 'a1' ORDER BY sibling_order ASC",
+      [threadId],
+    );
+    expect([...siblingRows]).toEqual([
+      { message_id: "u2_v1", sibling_order: 0 },
+      { message_id: "u2_v3", sibling_order: 1 },
+    ]);
+
+    // Only the withdrawn branch's exclusive run is deleted; surviving sibling runs remain intact.
+    const remainingRuns = await handle.db.$client.unsafe<{ run_id: string }[]>(
+      "SELECT run_id FROM chisabot_local_runs WHERE thread_id = $1 ORDER BY run_id ASC",
+      [threadId],
+    );
+    expect(remainingRuns.map((r) => r.run_id)).toEqual([
+      "run-1",
+      "run-2-v1",
+      "run-2-v3",
+    ]);
+
+    // Selecting surviving sibling u2_v3 reports updated branch metadata (< 2 / 2 >).
+    const switched = await selectThreadBranch(
+      handle.db,
+      { threadId, ownerUserId: OWNER_ID, messageId: "u2_v3" },
+      revokeDshExecutionState,
+    );
+    expect(switched.messages.map((m) => m.id)).toEqual([
+      "u1",
+      "a1",
+      "u2_v3",
+      "a2_v3",
+    ]);
+    const annotated = await annotateMessagesWithBranches(
+      handle.db,
+      threadId,
+      switched.messages,
+    );
+    expect(readMessageBranch(annotated[2])).toEqual({
+      branchIndex: 1,
+      branchCount: 2,
+      siblingIds: ["u2_v1", "u2_v3"],
+      parentMessageId: "a1",
+    });
+  });
 });
