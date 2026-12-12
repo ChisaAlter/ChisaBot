@@ -7,6 +7,7 @@ import type {
   CompanionAuthRecord,
   PanelPushMessage,
 } from "../src/types/protocol";
+import { type FetchHandler, fetchStub } from "./fetch-stub";
 
 const AUTH: CompanionAuthRecord = {
   serverUrl: "https://chisabot.example.com",
@@ -76,17 +77,19 @@ function createMockEvent<T extends (...args: never[]) => void>() {
     },
     emit(...args: Parameters<T>) {
       for (const cb of [...listeners]) {
-        (cb as (...a: unknown[]) => void)(...args);
+        Reflect.apply(cb, undefined, args);
       }
     },
   };
 }
 
-function createBackgroundTestHarness(fetchImpl: typeof fetch) {
+function createBackgroundTestHarness(fetchImpl: FetchHandler) {
   const storageMap = new Map<string, unknown>([[AUTH_KEY, AUTH]]);
   const activeTab: ChromeTab = {
     id: 1,
     windowId: 1,
+    index: 0,
+    groupId: -1,
     url: "https://example.com",
     title: "Example",
     active: true,
@@ -179,7 +182,7 @@ function createBackgroundTestHarness(fetchImpl: typeof fetch) {
 
   const runtime = initializeBackgroundRuntime({
     chromeApi,
-    fetchImpl,
+    fetchImpl: fetchStub(fetchImpl),
     createWebSocket: () =>
       new DummyWebSocket() as unknown as globalThis.WebSocket,
   });
@@ -214,7 +217,9 @@ function createBackgroundTestHarness(fetchImpl: typeof fetch) {
 describe("companion-api two-phase send acceptance", () => {
   test("openMessageStream and sendMessageStream throw explicit errors on /send 401, 503, and network errors", async () => {
     const api401 = createCompanionApi({
-      fetchImpl: async () => new Response("Unauthorized", { status: 401 }),
+      fetchImpl: fetchStub(
+        async () => new Response("Unauthorized", { status: 401 }),
+      ),
     });
     await expect(
       api401.openMessageStream(AUTH, {
@@ -226,11 +231,13 @@ describe("companion-api two-phase send acceptance", () => {
     ).rejects.toThrow("设备令牌已失效或已被撤销");
 
     const api503 = createCompanionApi({
-      fetchImpl: async () =>
-        new Response(JSON.stringify({ error: "服务暂时不可用（503）" }), {
-          status: 503,
-          headers: { "Content-Type": "application/json" },
-        }),
+      fetchImpl: fetchStub(
+        async () =>
+          new Response(JSON.stringify({ error: "服务暂时不可用（503）" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
     });
     await expect(
       api503.openMessageStream(AUTH, {
@@ -242,9 +249,9 @@ describe("companion-api two-phase send acceptance", () => {
     ).rejects.toThrow("服务暂时不可用（503）");
 
     const apiOffline = createCompanionApi({
-      fetchImpl: async () => {
+      fetchImpl: fetchStub(async () => {
         throw new TypeError("Failed to fetch");
-      },
+      }),
     });
     await expect(
       apiOffline.sendMessageStream(
@@ -262,7 +269,7 @@ describe("companion-api two-phase send acceptance", () => {
 
   test("sendMessageStream throws an explicit error when /events returns a non-OK HTTP status", async () => {
     const api = createCompanionApi({
-      fetchImpl: async (input) => {
+      fetchImpl: fetchStub(async (input) => {
         const url = String(input);
         if (url.endsWith("/companion/send")) {
           return new Response(
@@ -277,7 +284,7 @@ describe("companion-api two-phase send acceptance", () => {
           status: 502,
           headers: { "Content-Type": "application/json" },
         });
-      },
+      }),
     });
 
     await expect(
@@ -302,7 +309,7 @@ describe("companion-api two-phase send acceptance", () => {
       { holdOpen: true },
     );
     const api = createCompanionApi({
-      fetchImpl: async () => sse.response,
+      fetchImpl: fetchStub(async () => sse.response),
     });
 
     const accepted = await api.openMessageStream(AUTH, {

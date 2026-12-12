@@ -14,6 +14,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  buildWinCmdInvocation,
+  resolveBunCommand,
+} from "../pc/scripts/stage-local-server.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -158,15 +162,18 @@ function main() {
   const readinessUrl = pathToFileURL(
     path.join(REPO_ROOT, "runtime", "dsh", "src", "readiness.mjs"),
   ).href;
-  runStep(
-    "2/4 Verify DSH ESM imports (Bun)",
-    process.platform === "win32" ? "bun.exe" : "bun",
-    [
-      "-e",
-      `await import(${JSON.stringify(clientUrl)}); await import(${JSON.stringify(readinessUrl)}); console.log("Bun DSH ESM smoke check passed (client, readiness).");`,
-    ],
-    { env: smokeEnv },
-  );
+  const bun = resolveBunCommand();
+  const args = [
+    "-e",
+    `await import(${JSON.stringify(clientUrl)}); await import(${JSON.stringify(readinessUrl)}); console.log("Bun DSH ESM smoke check passed (client, readiness).");`,
+  ];
+  const command = bun.useCmdShim
+    ? buildWinCmdInvocation(bun.file, args)
+    : { file: bun.file, args };
+  runStep("2/4 Verify DSH ESM imports (Bun)", command.file, command.args, {
+    env: smokeEnv,
+    windowsVerbatimArguments: command.windowsVerbatimArguments,
+  });
 
   // 3 & 4. Stage local embedded server and verify flat non-overlapping layout.
   const { targetDir, tempRoot, shouldCleanup } = resolveStageTarget(target);

@@ -32,6 +32,7 @@ import {
   type PanelRequestMessage,
   type PendingApprovalItem,
 } from "../src/types/protocol";
+import { fetchStub } from "./fetch-stub";
 
 let registeredHere = false;
 let act: typeof import("@testing-library/react").act;
@@ -124,7 +125,7 @@ function createMockEvent<T extends (...args: never[]) => void>() {
     },
     emit(...args: Parameters<T>) {
       for (const cb of [...listeners]) {
-        (cb as (...a: unknown[]) => void)(...args);
+        Reflect.apply(cb, undefined, args);
       }
     },
   };
@@ -443,11 +444,11 @@ describe("Background RPC error propagation and quick-action error buffering", ()
 
     const runtime = initializeBackgroundRuntime({
       chromeApi: mock.api,
-      fetchImpl: (async () =>
+      fetchImpl: fetchStub(async () =>
         new Response(JSON.stringify({ ok: true }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
-        })) as typeof fetch,
+        })),
       createWebSocket: () => fakeWs as never,
     });
     await runtime.readyPromise;

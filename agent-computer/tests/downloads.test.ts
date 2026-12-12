@@ -17,8 +17,8 @@ import {
   sanitizeDownloadFilename,
   withCollisionSuffix,
 } from "../src/downloads";
-import { createProfiles } from "../src/profiles";
 import { createWorkspace } from "../src/workspace";
+import { exerciseDownloads } from "./exercise-downloads";
 
 const tempDirs: string[] = [];
 
@@ -184,9 +184,7 @@ describe("capturePlaywrightDownload", () => {
     const paths = [a.path, b.path].sort();
     expect(paths).toEqual(["downloads/report (1).csv", "downloads/report.csv"]);
     const contents = (
-      await Promise.all(
-        paths.map((rel) => readFile(join(root, rel), "utf8")),
-      )
+      await Promise.all(paths.map((rel) => readFile(join(root, rel), "utf8")))
     ).sort();
     expect(contents).toEqual(["row-a", "row-b"]);
   });
@@ -194,7 +192,11 @@ describe("capturePlaywrightDownload", () => {
   test("refuses symlink escape outside workspace via workspace.resolvePath", async () => {
     const root = await makeTempDir();
     const outside = await makeTempDir("outside-escape-");
-    await symlink(outside, join(root, "downloads"));
+    await symlink(
+      outside,
+      join(root, "downloads"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     const workspace = createWorkspace(root);
     const buffer = createDownloadBuffer();
@@ -309,193 +311,184 @@ describe("capturePlaywrightDownload", () => {
 });
 
 describe("Playwright E2E download capture via createProfiles", () => {
-  test(
-    "captures main-page, duplicate, traversal, and popup downloads into /workspace/downloads and persists across stop",
-    async () => {
-      const { chromium } = await import("playwright");
-      const prevExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-      if (!prevExecutable && !existsSync(chromium.executablePath())) {
-        const fallback = [
-          "/usr/bin/google-chrome",
-          "/opt/ms-playwright/chromium-1255/chrome-linux64/chrome",
-        ].find((candidate) => existsSync(candidate));
-        if (fallback) {
-          process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = fallback;
-        }
+  test("captures main-page, duplicate, traversal, and popup downloads into /workspace/downloads and persists across stop", async () => {
+    const { chromium } = await import("playwright");
+    const prevExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+    if (!prevExecutable && !existsSync(chromium.executablePath())) {
+      const fallback = [
+        "/usr/bin/google-chrome",
+        "/opt/ms-playwright/chromium-1255/chrome-linux64/chrome",
+      ].find((candidate) => existsSync(candidate));
+      if (fallback) {
+        process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = fallback;
       }
-      const workspaceDir = await makeTempDir("pw-workspace-");
-      const profilesDir = await makeTempDir("pw-profiles-");
-      await mkdir(workspaceDir, { recursive: true });
-      await mkdir(profilesDir, { recursive: true });
+    }
+    const workspaceDir = await makeTempDir("pw-workspace-");
+    const profilesDir = await makeTempDir("pw-profiles-");
+    await mkdir(workspaceDir, { recursive: true });
+    await mkdir(profilesDir, { recursive: true });
 
-      const csvPayload = "month,total\n2026-11,1234.56\n";
-      const pdfPayload = Buffer.from("%PDF-1.4\nfake-invoice-bytes\n", "utf8");
-      const popupPayload = "popup-exported-data\n";
+    const csvPayload = "month,total\n2026-11,1234.56\n";
+    const pdfPayload = Buffer.from("%PDF-1.4\nfake-invoice-bytes\n", "utf8");
+    const popupPayload = "popup-exported-data\n";
 
-      const server = Bun.serve({
-        port: 0,
-        fetch(req) {
-          const url = new URL(req.url);
-          if (url.pathname === "/") {
-            return new Response(
-              `<!doctype html>
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/") {
+          return new Response(
+            `<!doctype html>
               <html><body>
                 <a id="dl-csv" href="/files/monthly-report.csv">Export CSV</a>
                 <a id="dl-invoice" href="/files/invoice.pdf">Invoice</a>
                 <a id="dl-traversal" href="/files/traversal">Traversal</a>
                 <button id="dl-popup" onclick="window.open('/popup', '_blank')">Popup Download</button>
               </body></html>`,
-              { headers: { "content-type": "text/html; charset=utf-8" } },
-            );
-          }
-          if (url.pathname === "/files/monthly-report.csv") {
-            return new Response(csvPayload, {
-              headers: {
-                "content-type": "text/csv",
-                "content-disposition":
-                  'attachment; filename="monthly-report.csv"',
-              },
-            });
-          }
-          if (url.pathname === "/files/invoice.pdf") {
-            return new Response(pdfPayload, {
-              headers: {
-                "content-type": "application/pdf",
-                "content-disposition": 'attachment; filename="invoice.pdf"',
-              },
-            });
-          }
-          if (url.pathname === "/files/traversal") {
-            return new Response("confined-bytes", {
-              headers: {
-                "content-type": "text/plain",
-                "content-disposition":
-                  'attachment; filename="../../escape.txt"',
-              },
-            });
-          }
-          if (url.pathname === "/popup") {
-            return new Response(
-              `<!doctype html>
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
+        }
+        if (url.pathname === "/files/monthly-report.csv") {
+          return new Response(csvPayload, {
+            headers: {
+              "content-type": "text/csv",
+              "content-disposition":
+                'attachment; filename="monthly-report.csv"',
+            },
+          });
+        }
+        if (url.pathname === "/files/invoice.pdf") {
+          return new Response(pdfPayload, {
+            headers: {
+              "content-type": "application/pdf",
+              "content-disposition": 'attachment; filename="invoice.pdf"',
+            },
+          });
+        }
+        if (url.pathname === "/files/traversal") {
+          return new Response("confined-bytes", {
+            headers: {
+              "content-type": "text/plain",
+              "content-disposition": 'attachment; filename="../../escape.txt"',
+            },
+          });
+        }
+        if (url.pathname === "/popup") {
+          return new Response(
+            `<!doctype html>
               <html><body>
                 <a id="popup-file" href="/files/popup.txt">Popup File</a>
                 <script>setTimeout(() => document.getElementById('popup-file').click(), 20);</script>
               </body></html>`,
-              { headers: { "content-type": "text/html; charset=utf-8" } },
-            );
-          }
-          if (url.pathname === "/files/popup.txt") {
-            return new Response(popupPayload, {
-              headers: {
-                "content-type": "text/plain",
-                "content-disposition": 'attachment; filename="popup-report.txt"',
-              },
-            });
-          }
-          return new Response("not found", { status: 404 });
-        },
-      });
-
-      const workspace = createWorkspace(workspaceDir);
-      const profiles = createProfiles(profilesDir, () => undefined, undefined, {
-        downloadsDir: join(workspaceDir, "downloads"),
-        workspace,
-      });
-
-      try {
-        const botId = "bot-dl-e2e";
-        const page = await profiles.page(botId);
-        await page.goto(server.url.href, { waitUntil: "domcontentloaded" });
-
-        // 1. Click CSV export link
-        const cursor1 = profiles.downloadCursor(botId);
-        await page.click("#dl-csv");
-        // Wait for download event + saveAs to finish
-        await Bun.sleep(150);
-        const dl1 = await profiles.waitForDownloads(botId, cursor1, 3_000);
-        expect(dl1).toHaveLength(1);
-        expect(dl1[0]).toMatchObject({
-          path: "downloads/monthly-report.csv",
-          filename: "monthly-report.csv",
-          status: "saved",
-          bytes: Buffer.byteLength(csvPayload, "utf8"),
-        });
-
-        // 2. Click invoice twice -> invoice.pdf and invoice (1).pdf
-        const cursor2 = profiles.downloadCursor(botId);
-        await page.click("#dl-invoice");
-        await Bun.sleep(150);
-        await profiles.waitForDownloads(botId, cursor2, 3_000);
-
-        const cursor3 = profiles.downloadCursor(botId);
-        await page.click("#dl-invoice");
-        await Bun.sleep(150);
-        const dl3 = await profiles.waitForDownloads(botId, cursor3, 3_000);
-        expect(dl3[0]).toMatchObject({
-          path: "downloads/invoice (1).pdf",
-          status: "saved",
-        });
-
-        // 3. Traversal filename stays inside downloads/
-        const cursor4 = profiles.downloadCursor(botId);
-        await page.click("#dl-traversal");
-        await Bun.sleep(150);
-        const dl4 = await profiles.waitForDownloads(botId, cursor4, 3_000);
-        expect(dl4[0]?.status).toBe("saved");
-        expect(dl4[0]?.path.startsWith("downloads/")).toBe(true);
-        expect(dl4[0]?.path.endsWith("escape.txt")).toBe(true);
-        expect(dl4[0]?.path.split("/")).toHaveLength(2);
-        expect(existsSync(join(workspaceDir, "..", "escape.txt"))).toBe(false);
-        const traversalPath = dl4[0]?.path ?? "";
-
-        // 4. Popup page download is also captured
-        const cursor5 = profiles.downloadCursor(botId);
-        await page.click("#dl-popup");
-        await Bun.sleep(400);
-        const dl5 = await profiles.waitForDownloads(botId, cursor5, 3_000);
-        expect(dl5.some((d) => d.path === "downloads/popup-report.txt" && d.status === "saved")).toBe(true);
-
-        // 5. Stop browser and verify files persist and stream byte-for-byte via workspace
-        await profiles.stop(botId);
-
-        const listing = await workspace.list();
-        const filePaths = listing.entries
-          .filter((e) => e.kind === "file")
-          .map((e) => e.path)
-          .sort();
-        expect(filePaths).toEqual(
-          [
-            traversalPath,
-            "downloads/invoice (1).pdf",
-            "downloads/invoice.pdf",
-            "downloads/monthly-report.csv",
-            "downloads/popup-report.txt",
-          ].sort(),
-        );
-
-        const downloadedCsv = await workspace.download(
-          "downloads/monthly-report.csv",
-        );
-        expect(await downloadedCsv.body.text()).toBe(csvPayload);
-
-        const downloadedPdf = await workspace.download(
-          "downloads/invoice (1).pdf",
-        );
-        expect(
-          Buffer.from(await downloadedPdf.body.arrayBuffer()).equals(
-            pdfPayload,
-          ),
-        ).toBe(true);
-      } finally {
-        await profiles.closeAll();
-        server.stop(true);
-        if (prevExecutable === undefined) {
-          delete process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-        } else {
-          process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = prevExecutable;
+            { headers: { "content-type": "text/html; charset=utf-8" } },
+          );
         }
+        if (url.pathname === "/files/popup.txt") {
+          return new Response(popupPayload, {
+            headers: {
+              "content-type": "text/plain",
+              "content-disposition": 'attachment; filename="popup-report.txt"',
+            },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const workspace = createWorkspace(workspaceDir);
+    try {
+      const [dl1, dl2, dl3, dl4, dl5] = await runDownloads(
+        server.url.href,
+        workspaceDir,
+        profilesDir,
+      );
+      expect(dl1).toHaveLength(1);
+      expect(dl1[0]).toMatchObject({
+        path: "downloads/monthly-report.csv",
+        filename: "monthly-report.csv",
+        status: "saved",
+        bytes: Buffer.byteLength(csvPayload, "utf8"),
+      });
+
+      expect(dl2[0]).toMatchObject({
+        path: "downloads/invoice.pdf",
+        status: "saved",
+      });
+      expect(dl3[0]).toMatchObject({
+        path: "downloads/invoice (1).pdf",
+        status: "saved",
+      });
+
+      expect(dl4[0]?.status).toBe("saved");
+      expect(dl4[0]?.path.startsWith("downloads/")).toBe(true);
+      expect(dl4[0]?.path.endsWith("escape.txt")).toBe(true);
+      expect(dl4[0]?.path.split("/")).toHaveLength(2);
+      expect(existsSync(join(workspaceDir, "..", "escape.txt"))).toBe(false);
+      const traversalPath = dl4[0]?.path ?? "";
+
+      expect(
+        dl5.some(
+          (d) =>
+            d.path === "downloads/popup-report.txt" && d.status === "saved",
+        ),
+      ).toBe(true);
+
+      // The browser has stopped. Verify the persisted bytes via the workspace.
+
+      const listing = await workspace.list();
+      const filePaths = listing.entries
+        .filter((e) => e.kind === "file")
+        .map((e) => e.path)
+        .sort();
+      expect(filePaths).toEqual(
+        [
+          traversalPath,
+          "downloads/invoice (1).pdf",
+          "downloads/invoice.pdf",
+          "downloads/monthly-report.csv",
+          "downloads/popup-report.txt",
+        ].sort(),
+      );
+
+      const downloadedCsv = await workspace.download(
+        "downloads/monthly-report.csv",
+      );
+      expect(await downloadedCsv.body.text()).toBe(csvPayload);
+
+      const downloadedPdf = await workspace.download(
+        "downloads/invoice (1).pdf",
+      );
+      expect(
+        Buffer.from(await downloadedPdf.body.arrayBuffer()).equals(pdfPayload),
+      ).toBe(true);
+    } finally {
+      server.stop(true);
+      if (prevExecutable === undefined) {
+        delete process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+      } else {
+        process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = prevExecutable;
       }
-    },
-    30_000,
-  );
+    }
+  }, 30_000);
 });
+
+// On Windows, Bun lacks the extra stdio pipes that Playwright uses for Chromium.
+// Run the same profile code in Node; Bun still serves and verifies the files.
+async function runDownloads(...args: Parameters<typeof exerciseDownloads>) {
+  if (process.platform !== "win32") return exerciseDownloads(...args);
+  const build = await Bun.build({
+    entrypoints: [join(import.meta.dir, "exercise-downloads.ts")],
+    target: "node",
+    packages: "external",
+  });
+  const child = Bun.spawn(["node", "--input-type=module", "-", ...args], {
+    cwd: join(import.meta.dir, ".."),
+    stdin: build.outputs[0],
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  expect(await child.exited).toBe(0);
+  return JSON.parse(
+    await readFile(join(args[2], "results.json"), "utf8"),
+  ) as Awaited<ReturnType<typeof exerciseDownloads>>;
+}

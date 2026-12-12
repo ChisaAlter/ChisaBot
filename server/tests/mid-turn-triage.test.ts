@@ -173,8 +173,8 @@ describe("mid-turn-triage pure rules, classifier budget, and committed contract"
       budgetMs: 15,
       classifier: async (_input, signal) => {
         await new Promise<void>((resolve) => {
+          // Keep Bun's event loop alive: the production budget timer is unref'ed.
           const fallback = setTimeout(resolve, 200);
-          fallback.unref?.();
           signal.addEventListener(
             "abort",
             () => {

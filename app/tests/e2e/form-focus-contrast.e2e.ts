@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -337,9 +338,8 @@ export async function runFormFocusContrastE2E(options?: {
             ? "font/woff2"
             : "application/octet-stream";
       res.writeHead(200, { "content-type": ct });
-      Bun.file(filePath)
-        .arrayBuffer()
-        .then((buf) => res.end(Buffer.from(buf)))
+      readFile(filePath)
+        .then((buf) => res.end(buf))
         .catch(() => {
           res.writeHead(500);
           res.end();
