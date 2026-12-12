@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import { normalizeModelBaseUrl } from "../../shared/model-base-url";
 import type { ModelCatalogEntry } from "../../shared/model-selection";
+import {
+  BlockedUrlError,
+  type GuardedFetchOptions,
+} from "../../shared/net/guarded-fetch";
+import { checkPublicUrl } from "../../shared/net/ssrf";
 import { isRecordObject as isObject } from "../../shared/record-guards";
 import { hasControlChar as hasControlCharacters } from "../../shared/user-content";
 import type { ModelKeyPool, ModelPoolKey } from "./conversations/key-pool";
@@ -21,6 +26,7 @@ import {
   projectCatalogModels,
   readCatalogJson,
 } from "./model-catalog";
+import { createModelProviderFetch } from "./net/model-provider-fetch";
 
 export type ModelConnectionConfig = {
   provider: "openai" | "anthropic";
@@ -211,6 +217,12 @@ function parseModelEndpointAndAuth(
   ) {
     throw new ModelSettingsValidationError(
       "接口地址必须使用 HTTP 或 HTTPS，且不能包含登录信息、查询参数或锚点。",
+    );
+  }
+  const verdict = checkPublicUrl(address.toString(), { allowPrivate: true });
+  if (!verdict.ok) {
+    throw new ModelSettingsValidationError(
+      `接口地址不能使用该地址：${verdict.reason}`,
     );
   }
   if (input.useApiKey !== undefined && typeof input.useApiKey !== "boolean") {
@@ -809,6 +821,8 @@ export function createModelSettingsService(options: {
   fallback: Omit<ModelConnectionConfig, "useApiKey"> & { useApiKey?: boolean };
   fallbackApiKey: () => Promise<string | null>;
   fetch?: typeof fetch;
+  resolve?: GuardedFetchOptions["resolve"];
+  isBlocked?: GuardedFetchOptions["isBlocked"];
   keyPool?: ModelKeyPool;
   poolId?: string;
   now?: () => number;
@@ -816,7 +830,12 @@ export function createModelSettingsService(options: {
   discoverTimeoutMs?: number;
 }): ModelSettingsService {
   const fallback = configuration(parseModelConnectionInput(options.fallback));
-  const request = options.fetch ?? fetch;
+  const request = createModelProviderFetch({
+    allowPrivate: true,
+    ...(options.fetch ? { fetchImpl: options.fetch } : {}),
+    ...(options.resolve ? { resolve: options.resolve } : {}),
+    ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
+  });
   const nowFn = options.now ?? Date.now;
   const resolveCacheTtlMs =
     options.resolveCacheTtlMs ?? RESOLVE_CACHE_TTL_MS;
@@ -1175,7 +1194,12 @@ export function createModelSettingsService(options: {
         return valid
           ? finish(true, "连接成功，模型接口可以正常响应。")
           : finish(false, "接口返回格式不符合所选协议，请检查接口地址和协议。");
-      } catch {
+      } catch (error) {
+        if (error instanceof BlockedUrlError) {
+          throw new ModelSettingsValidationError(
+            `接口地址不能使用该地址：${error.message}`,
+          );
+        }
         return finish(
           false,
           "无法连接模型服务或请求超时，请检查地址、网络和服务状态。",
@@ -1233,7 +1257,10 @@ export function createModelSettingsService(options: {
               request,
               origin,
               controller.signal,
-            ).catch(() => null);
+            ).catch((err) => {
+              if (err instanceof BlockedUrlError) throw err;
+              return null;
+            });
             if (ollamaModels) return finish(true, ollamaModels);
           }
           return finish(false, [], discoveryHttpFailure(response.status));
@@ -1245,13 +1272,21 @@ export function createModelSettingsService(options: {
             request,
             origin,
             controller.signal,
-          ).catch(() => null);
+          ).catch((err) => {
+            if (err instanceof BlockedUrlError) throw err;
+            return null;
+          });
           if (ollamaModels && ollamaModels.length > 0) {
             return finish(true, ollamaModels);
           }
         }
         return finish(true, models);
       } catch (error) {
+        if (error instanceof BlockedUrlError) {
+          throw new ModelSettingsValidationError(
+            `接口地址不能使用该地址：${error.message}`,
+          );
+        }
         if (
           controller.signal.aborted ||
           (error instanceof Error &&
