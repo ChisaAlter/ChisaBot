@@ -189,6 +189,13 @@ export function App() {
   const [reconnecting, setReconnecting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSyncError, setSettingsSyncError] = useState<string | null>(
+    null,
+  );
+  const [settingsSyncing, setSettingsSyncing] = useState(false);
+  const [quickActionNotice, setQuickActionNotice] = useState<string | null>(
+    null,
+  );
   const [pendingActions, setPendingActions] = useState<PendingQuickAction[]>(
     [],
   );
@@ -201,6 +208,7 @@ export function App() {
   const bootstrappedRef = useRef<string | null>(null);
   const bootstrapReqRef = useRef(0);
   const threadReqRef = useRef(0);
+  const settingsSyncReqRef = useRef(0);
   const lastThreadRequestRef = useRef<{
     bot: BotSummary;
     channelId?: string;
@@ -427,11 +435,20 @@ export function App() {
         handleStreamEvent(msg.event);
       } else if (msg.type === "PENDING_ACTION") {
         if (!handledActionIdsRef.current.has(msg.action.id)) {
-          setPendingActions((prev) =>
-            prev.some((item) => item.id === msg.action.id)
-              ? prev
-              : [...prev, msg.action],
-          );
+          if (msg.action.error) {
+            handledActionIdsRef.current.add(msg.action.id);
+            setQuickActionNotice(msg.action.error);
+            void rpc({
+              type: "PANEL_ACK_PENDING_ACTION",
+              actionId: msg.action.id,
+            });
+          } else {
+            setPendingActions((prev) =>
+              prev.some((item) => item.id === msg.action.id)
+                ? prev
+                : [...prev, msg.action],
+            );
+          }
         }
       }
     };
@@ -481,6 +498,9 @@ export function App() {
       setThreadError(null);
       setSendError(null);
       lastSubmittedPromptRef.current = null;
+      setSettingsSyncError(null);
+      setSettingsSyncing(false);
+      setQuickActionNotice(null);
       setBots([]);
       setSelectedBot(null);
       setThreads([]);
@@ -544,6 +564,9 @@ export function App() {
     setLiveCard(null);
     setSendError(null);
     lastSubmittedPromptRef.current = null;
+    setSettingsSyncError(null);
+    setSettingsSyncing(false);
+    setQuickActionNotice(null);
     void rpc({ type: "PANEL_LOGOUT" });
   }, []);
 
@@ -732,6 +755,7 @@ export function App() {
 
   const handleUpdateSettings = useCallback(
     (patch: Partial<CompanionLocalSettings>) => {
+      const reqId = ++settingsSyncReqRef.current;
       setRuntime((prev) => ({
         ...prev,
         settings: {
@@ -742,10 +766,52 @@ export function App() {
             : prev.settings.appearance,
         },
       }));
-      void rpc({ type: "PANEL_UPDATE_SETTINGS", patch });
+      setSettingsSyncing(true);
+      void rpc<{
+        ok: boolean;
+        settings?: CompanionLocalSettings;
+        syncError?: string;
+        error?: string;
+      }>({ type: "PANEL_UPDATE_SETTINGS", patch })
+        .then((resp) => {
+          if (reqId !== settingsSyncReqRef.current) return;
+          if (!resp?.ok) {
+            setSettingsSyncError(
+              resp?.error || "设置已在本地生效，但同步到服务器失败，请重试。",
+            );
+            return;
+          }
+          setSettingsSyncError(resp.syncError ?? null);
+        })
+        .catch((err) => {
+          if (reqId !== settingsSyncReqRef.current) return;
+          setSettingsSyncError(
+            err instanceof Error && err.message
+              ? err.message
+              : "设置已在本地生效，但同步到服务器失败，请重试。",
+          );
+        })
+        .finally(() => {
+          if (reqId === settingsSyncReqRef.current) {
+            setSettingsSyncing(false);
+          }
+        });
     },
     [],
   );
+
+  const handleRetrySettingsSync = useCallback(() => {
+    handleUpdateSettings({
+      tier: runtime.settings.tier,
+      blockedDomains: runtime.settings.blockedDomains,
+      allowRemoteDispatch: runtime.settings.allowRemoteDispatch,
+    });
+  }, [
+    handleUpdateSettings,
+    runtime.settings.tier,
+    runtime.settings.blockedDomains,
+    runtime.settings.allowRemoteDispatch,
+  ]);
 
   const handleOpenTab = useCallback((tabId?: number, url?: string) => {
     if (typeof tabId === "number") {
@@ -1013,7 +1079,14 @@ export function App() {
             key={item.id}
             item={item}
             onDecide={async (id, decision) => {
-              await rpc({ type: "PANEL_DECIDE_APPROVAL", id, decision });
+              const resp = await rpc<{ ok: boolean; error?: string }>({
+                type: "PANEL_DECIDE_APPROVAL",
+                id,
+                decision,
+              });
+              if (!resp?.ok) {
+                throw new Error(resp?.error || "提交审批失败，请重试。");
+              }
             }}
           />
         ))}
@@ -1034,6 +1107,20 @@ export function App() {
               重试
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {quickActionNotice ? (
+        <div className="sp-notice-banner" role="status">
+          <span className="sp-recovery-text">{quickActionNotice}</span>
+          <button
+            type="button"
+            className="sp-notice-close"
+            aria-label="关闭提示"
+            onClick={() => setQuickActionNotice(null)}
+          >
+            ×
+          </button>
         </div>
       ) : null}
 
@@ -1082,9 +1169,12 @@ export function App() {
         open={settingsOpen}
         auth={runtime.auth}
         settings={runtime.settings}
+        syncError={settingsSyncError}
+        syncing={settingsSyncing}
         returnFocusRef={settingsTriggerRef}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
+        onRetrySync={handleRetrySettingsSync}
         onLogout={handleLogout}
       />
     </div>

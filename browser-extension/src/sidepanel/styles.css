@@ -946,6 +946,41 @@ select {
   flex-shrink: 0;
 }
 
+.sp-notice-banner {
+  margin: 0 8px 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  background: var(--sem-warn-soft);
+  border: 1px solid var(--sem-warn);
+  color: var(--ink-1);
+  flex-shrink: 0;
+}
+
+.sp-notice-close {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sp-notice-close:hover {
+  background: var(--hover-wash);
+}
+
 .sp-empty-error {
   border-color: var(--sem-danger);
 }
@@ -1393,6 +1428,26 @@ select {
 .sp-approval-actions {
   display: flex;
   gap: 8px;
+}
+
+.sp-approval-error {
+  margin: 4px -12px -11px;
+  padding: 8px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--sem-danger) 28%, transparent);
+  border-radius: 0 0 calc(var(--r-md) - 1px) calc(var(--r-md) - 1px);
+  background: var(--sem-danger-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--sem-danger);
+}
+
+.sp-approval-error-text {
+  min-width: 0;
+  flex: 1;
+  word-break: break-word;
 }
 
 /* ── 底部实时状态横条与输入框 ── */
@@ -1986,6 +2041,39 @@ select {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 10px;
+}
+
+.sp-settings-sync-warn {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  background: var(--sem-warn-soft);
+  border: 1px solid var(--sem-warn);
+  color: var(--ink-1);
+}
+
+.sp-logout-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.sp-logout-confirm-text {
+  font-size: 12px;
+  color: var(--sem-danger);
+  line-height: 1.45;
+}
+
+.sp-logout-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .sp-domain-row {

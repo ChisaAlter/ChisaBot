@@ -110,6 +110,7 @@ export interface PendingQuickAction {
   tabUrl?: string;
   tabTitle?: string;
   attachments?: ComposerAttachment[];
+  error?: string;
   createdAt: number;
 }
 
