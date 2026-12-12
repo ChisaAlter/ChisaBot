@@ -5,6 +5,7 @@ import { AccountDialogsHost } from "../components/layout/account-dialogs";
 import { AuthedShell } from "../components/layout/authed-shell";
 import { StartupFailure } from "../components/startup-status";
 import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
+import { TooltipProvider } from "../components/ui/tooltip";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   isGoingToLogin,
@@ -60,31 +61,33 @@ export const Route = createFileRoute("/_authed")({
   // gate would open a run for a visitor who has not signed in yet.
   component: () => (
     <MotionConfig reducedMotion="user">
-      <AppHotkeys />
-      <AccountDialogsHost />
-      <AuthedShell />
-      <AfterIdle>
-        <ScopedErrorBoundary
-          description="速记浮层渲染出现异常，不影响主工作区使用。"
-          region="overlay-spotlight"
-          routePath="overlay:spotlight"
-          scope="overlay"
-          title="速记浮层暂时不可用"
-          variant="overlay"
-        >
-          <QuickSpotlight />
-        </ScopedErrorBoundary>
-        <ScopedErrorBoundary
-          description="定时任务提醒渲染出现异常，不影响主工作区使用。"
-          region="overlay-schedule-notifier"
-          routePath="overlay:schedule-notifier"
-          scope="overlay"
-          title="任务提醒暂时不可用"
-          variant="overlay"
-        >
-          <ScheduleNotifier />
-        </ScopedErrorBoundary>
-      </AfterIdle>
+      <TooltipProvider>
+        <AppHotkeys />
+        <AccountDialogsHost />
+        <AuthedShell />
+        <AfterIdle>
+          <ScopedErrorBoundary
+            description="速记浮层渲染出现异常，不影响主工作区使用。"
+            region="overlay-spotlight"
+            routePath="overlay:spotlight"
+            scope="overlay"
+            title="速记浮层暂时不可用"
+            variant="overlay"
+          >
+            <QuickSpotlight />
+          </ScopedErrorBoundary>
+          <ScopedErrorBoundary
+            description="定时任务提醒渲染出现异常，不影响主工作区使用。"
+            region="overlay-schedule-notifier"
+            routePath="overlay:schedule-notifier"
+            scope="overlay"
+            title="任务提醒暂时不可用"
+            variant="overlay"
+          >
+            <ScheduleNotifier />
+          </ScopedErrorBoundary>
+        </AfterIdle>
+      </TooltipProvider>
     </MotionConfig>
   ),
 });

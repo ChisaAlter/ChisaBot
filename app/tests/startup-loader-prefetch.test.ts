@@ -348,13 +348,16 @@ describe("startup route loader prefetching", () => {
       replace: true,
     });
 
+    // Wait for the lazy dynamic import of thread-messages started in stage 3 to settle.
+    await flushAsync();
+
     const stage3Urls = recorded
       .filter((r) => r.stage === "stage-3-index-loader")
       .map((r) => r.url);
     expect(stage3Urls).toEqual([
       "/api/channels/ch-1",
-      `/api/conversations/threads/th-1/messages?agentId=bot-1&since=&tail=${INITIAL_TAIL_MESSAGES}`,
       "/api/conversations/threads/th-1/inbox",
+      `/api/conversations/threads/th-1/messages?agentId=bot-1&since=&tail=${INITIAL_TAIL_MESSAGES}`,
     ]);
 
     // Channel route loader runs on redirect target — must be non-blocking and deduplicate everything.
@@ -850,6 +853,7 @@ describe("startup route loader prefetching", () => {
       expect(received).toHaveLength(0);
 
       await expect(runIndexLoader(queryClient)).rejects.toBeDefined();
+      await flushAsync();
     } finally {
       consumer.dispose();
     }

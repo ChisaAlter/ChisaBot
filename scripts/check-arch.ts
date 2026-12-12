@@ -754,6 +754,149 @@ function findExportedLocalIdentifiers(sf: ts.SourceFile): Map<string, number> {
   return exported;
 }
 
+function isPascalCaseComponentName(name: string): boolean {
+  return (
+    name !== "Route" &&
+    /^[A-Z][A-Za-z0-9]*$/.test(name) &&
+    /[a-z]/.test(name)
+  );
+}
+
+function containsJsxNode(node: ts.Node): boolean {
+  let found = false;
+  const visit = (n: ts.Node) => {
+    if (found) return;
+    if (
+      ts.isJsxElement(n) ||
+      ts.isJsxSelfClosingElement(n) ||
+      ts.isJsxFragment(n)
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
+}
+
+function isReactComponentExpression(expr: ts.Expression | undefined): boolean {
+  if (!expr) return false;
+  if (
+    ts.isParenthesizedExpression(expr) ||
+    ts.isAsExpression(expr) ||
+    ts.isSatisfiesExpression(expr)
+  ) {
+    return isReactComponentExpression(expr.expression);
+  }
+  if (
+    ts.isArrowFunction(expr) ||
+    ts.isFunctionExpression(expr) ||
+    ts.isClassExpression(expr)
+  ) {
+    return containsJsxNode(expr);
+  }
+  if (ts.isCallExpression(expr)) {
+    const callee = expr.expression;
+    const calleeName = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : null;
+    if (
+      calleeName === "memo" ||
+      calleeName === "forwardRef" ||
+      calleeName === "lazyPart"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findExportedRouteComponents(
+  sf: ts.SourceFile,
+): Array<{ name: string; line: number }> {
+  const localComponentDecls = new Set<string>();
+  for (const stmt of sf.statements) {
+    if (
+      (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
+      stmt.name &&
+      containsJsxNode(stmt)
+    ) {
+      localComponentDecls.add(stmt.name.text);
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (
+          ts.isIdentifier(decl.name) &&
+          isReactComponentExpression(decl.initializer)
+        ) {
+          localComponentDecls.add(decl.name.text);
+        }
+      }
+    }
+  }
+
+  const results: Array<{ name: string; line: number }> = [];
+  for (const stmt of sf.statements) {
+    if (
+      (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
+      hasExportModifier(stmt)
+    ) {
+      const name = stmt.name?.text ?? "default";
+      if (
+        name !== "Route" &&
+        (isPascalCaseComponentName(name) || containsJsxNode(stmt))
+      ) {
+        results.push({ name, line: lineOf(sf, stmt) });
+      }
+    } else if (ts.isVariableStatement(stmt) && hasExportModifier(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (!ts.isIdentifier(decl.name)) continue;
+        const name = decl.name.text;
+        if (
+          name !== "Route" &&
+          (isPascalCaseComponentName(name) ||
+            isReactComponentExpression(decl.initializer))
+        ) {
+          results.push({ name, line: lineOf(sf, decl) });
+        }
+      }
+    } else if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.isTypeOnly &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
+      for (const spec of stmt.exportClause.elements) {
+        if (spec.isTypeOnly) continue;
+        const exportedName = spec.name.text;
+        const localName = spec.propertyName?.text ?? exportedName;
+        if (
+          exportedName !== "Route" &&
+          (isPascalCaseComponentName(exportedName) ||
+            (!stmt.moduleSpecifier && localComponentDecls.has(localName)))
+        ) {
+          results.push({ name: exportedName, line: lineOf(sf, spec) });
+        }
+      }
+    } else if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
+      if (ts.isIdentifier(stmt.expression)) {
+        const name = stmt.expression.text;
+        if (
+          name !== "Route" &&
+          (isPascalCaseComponentName(name) || localComponentDecls.has(name))
+        ) {
+          results.push({ name, line: lineOf(sf, stmt) });
+        }
+      } else if (isReactComponentExpression(stmt.expression)) {
+        results.push({ name: "default", line: lineOf(sf, stmt) });
+      }
+    }
+  }
+  return results;
+}
+
 function isRouteDefinitionFile(sf: ts.SourceFile): boolean {
   let found = false;
   const visit = (node: ts.Node) => {
@@ -821,7 +964,8 @@ function checkRouteCodeSplittingGuards(): void {
     const rel = relPath(file);
     const noExt = rel.replace(/\.(tsx?|mts|cts)$/, "");
     const { sf } = parseSource(file);
-    if (isRouteDefinitionFile(sf)) {
+    const isRouteFile = isRouteDefinitionFile(sf);
+    if (isRouteFile) {
       routeModulesNoExt.add(noExt);
     } else {
       nonRouteFilesNoExt.add(noExt);
@@ -830,63 +974,78 @@ function checkRouteCodeSplittingGuards(): void {
     const base = path.basename(file);
     if (base.startsWith("__root.")) continue;
 
+    const reportedComponents = new Set<string>();
     const exportedLocals = findExportedLocalIdentifiers(sf);
-    if (exportedLocals.size === 0) continue;
+    if (exportedLocals.size > 0) {
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isCallExpression(node) &&
+          ts.isCallExpression(node.expression) &&
+          node.arguments.length >= 1
+        ) {
+          const outerCallee = node.expression.expression;
+          const isCreateFileRoute =
+            (ts.isIdentifier(outerCallee) &&
+              outerCallee.text === "createFileRoute") ||
+            (ts.isPropertyAccessExpression(outerCallee) &&
+              outerCallee.name.text === "createFileRoute");
+          if (isCreateFileRoute) {
+            const routeIdArg = node.expression.arguments[0];
+            const routeId =
+              routeIdArg && ts.isStringLiteralLike(routeIdArg)
+                ? routeIdArg.text
+                : null;
+            if (routeId === "/" || routeId?.startsWith("/__root")) return;
 
-    const visit = (node: ts.Node) => {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isCallExpression(node.expression) &&
-        node.arguments.length >= 1
-      ) {
-        const outerCallee = node.expression.expression;
-        const isCreateFileRoute =
-          (ts.isIdentifier(outerCallee) &&
-            outerCallee.text === "createFileRoute") ||
-          (ts.isPropertyAccessExpression(outerCallee) &&
-            outerCallee.name.text === "createFileRoute");
-        if (isCreateFileRoute) {
-          const routeIdArg = node.expression.arguments[0];
-          const routeId =
-            routeIdArg && ts.isStringLiteralLike(routeIdArg)
-              ? routeIdArg.text
-              : null;
-          if (routeId === "/" || routeId?.startsWith("/__root")) return;
-
-          const optionsArg = node.arguments[0];
-          if (optionsArg && ts.isObjectLiteralExpression(optionsArg)) {
-            for (const prop of optionsArg.properties) {
-              let componentIdent: string | null = null;
-              if (
-                ts.isPropertyAssignment(prop) &&
-                getPropertyNameText(prop.name) === "component" &&
-                ts.isIdentifier(prop.initializer)
-              ) {
-                componentIdent = prop.initializer.text;
-              } else if (
-                ts.isShorthandPropertyAssignment(prop) &&
-                prop.name.text === "component"
-              ) {
-                componentIdent = prop.name.text;
-              }
-              if (componentIdent) {
-                const exportLine = exportedLocals.get(componentIdent);
-                if (exportLine !== undefined) {
-                  addViolation(
-                    "Rule 7 (route-code-splitting)",
-                    rel,
-                    `Route component "${componentIdent}" must not be exported (blocks TanStack Router autoCodeSplitting); remove the export keyword or move shared UI to app/src/components/`,
-                    exportLine,
-                  );
+            const optionsArg = node.arguments[0];
+            if (optionsArg && ts.isObjectLiteralExpression(optionsArg)) {
+              for (const prop of optionsArg.properties) {
+                let componentIdent: string | null = null;
+                if (
+                  ts.isPropertyAssignment(prop) &&
+                  getPropertyNameText(prop.name) === "component" &&
+                  ts.isIdentifier(prop.initializer)
+                ) {
+                  componentIdent = prop.initializer.text;
+                } else if (
+                  ts.isShorthandPropertyAssignment(prop) &&
+                  prop.name.text === "component"
+                ) {
+                  componentIdent = prop.name.text;
+                }
+                if (componentIdent) {
+                  const exportLine = exportedLocals.get(componentIdent);
+                  if (exportLine !== undefined) {
+                    reportedComponents.add(componentIdent);
+                    addViolation(
+                      "Rule 7 (route-code-splitting)",
+                      rel,
+                      `Route component "${componentIdent}" must not be exported (blocks TanStack Router autoCodeSplitting); remove the export keyword or move shared UI to app/src/components/`,
+                      exportLine,
+                    );
+                  }
                 }
               }
             }
           }
         }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    if (isRouteFile) {
+      for (const comp of findExportedRouteComponents(sf)) {
+        if (reportedComponents.has(comp.name)) continue;
+        reportedComponents.add(comp.name);
+        addViolation(
+          "Rule 7 (route-code-splitting)",
+          rel,
+          `Exported React component "${comp.name}" in non-root route file must not be exported (blocks TanStack Router autoCodeSplitting and pulls UI primitives into the entry chunk); remove the export keyword or move shared UI to app/src/components/`,
+          comp.line,
+        );
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
+    }
   }
 
   const appSrcDir = path.join(ROOT, "app", "src");

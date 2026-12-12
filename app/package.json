@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "bun -e \"const fs=require('fs'),p='node_modules/vite/bin/vite.js';process.exit(Bun.spawnSync([process.execPath,'--bun',fs.existsSync(p)?p:'../'+p,'build'],{stdio:['inherit','inherit','inherit']}).exitCode)\"",
+    "postbuild": "bun scripts/verify-bundle.ts",
+    "verify:bundle": "bun scripts/verify-bundle.ts",
     "dev": "bun -e \"const fs=require('fs'),p='node_modules/vite/bin/vite.js';process.exit(Bun.spawnSync([process.execPath,'--bun',fs.existsSync(p)?p:'../'+p],{stdio:['inherit','inherit','inherit']}).exitCode)\"",
     "serve": "bun scripts/serve-or-build.ts && bun serve.ts",
     "prebuild": "bun run --cwd .. generate:app-config",
