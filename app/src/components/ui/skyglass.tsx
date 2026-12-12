@@ -231,10 +231,11 @@ export function SaveBar({
   const host = typeof document === "undefined" ? null : document.querySelector(".glass-main");
   const bar = (
     <div
-      aria-hidden={!show}
+      aria-hidden={!show || undefined}
       aria-label={"未保存的更改"}
       className={cn("sg-savebar", show && "is-shown")}
       data-surface="elevated"
+      inert={!show}
       role="region"
     >
       <span aria-hidden className="sg-savebar-pulse shrink-0" />
