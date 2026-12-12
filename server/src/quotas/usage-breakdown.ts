@@ -83,12 +83,19 @@ export type UsageAggregateRow = {
   requests: number;
 };
 
+export type ListUsageEventsOptions = {
+  beforeIso?: string;
+  untilIso?: string;
+  limit?: number;
+};
+
 export type UsageBreakdownStorage = {
   ensure(): Promise<void>;
   insertEvent(input: UsageEventInput): Promise<UsageEventRecord>;
   listEventsSince(
     ownerUserId: string,
     sinceIso: string,
+    options?: ListUsageEventsOptions,
   ): Promise<UsageEventRecord[]>;
   /** 可选 SQL 下推聚合接口：按 `(created_at AT TIME ZONE tz)::date, kind, model_id` 返回窗口内预聚合行。 */
   aggregateSince?(
@@ -515,15 +522,36 @@ export function createPgUsageBreakdownStorage(
       return record;
     },
 
-    async listEventsSince(ownerUserId, sinceIso) {
+    async listEventsSince(ownerUserId, sinceIso, options) {
+      const conditions = ["owner_user_id = $1", "created_at >= $2"];
+      const params: (string | number)[] = [ownerUserId, sinceIso];
+      const beforeIso = options?.beforeIso?.trim();
+      if (beforeIso) {
+        params.push(beforeIso);
+        conditions.push(`created_at < $${params.length}`);
+      }
+      const untilIso = options?.untilIso?.trim();
+      if (untilIso) {
+        params.push(untilIso);
+        conditions.push(`created_at <= $${params.length}`);
+      }
+      let limitClause = "";
+      if (
+        typeof options?.limit === "number" &&
+        Number.isSafeInteger(options.limit) &&
+        options.limit > 0
+      ) {
+        params.push(options.limit);
+        limitClause = `\n         LIMIT $${params.length}`;
+      }
       const rows = await sql.unsafe<UsageEventRow[]>(
         `SELECT id, owner_user_id, kind, model_id, effort,
                 input_tokens, output_tokens, reasoning_tokens, created_at,
                 provider, agent_id, scenario, duration_ms, status, error_kind
          FROM chisabot_usage_events
-         WHERE owner_user_id = $1 AND created_at >= $2
-         ORDER BY created_at DESC`,
-        [ownerUserId, sinceIso],
+         WHERE ${conditions.join(" AND ")}
+         ORDER BY created_at DESC${limitClause}`,
+        params,
       );
       return rows.map(mapEventRow);
     },
@@ -585,16 +613,31 @@ export function createMemoryUsageBreakdownStorage(options?: {
       rows.push(record);
       return { ...record };
     },
-    async listEventsSince(ownerUserId, sinceIso) {
+    async listEventsSince(ownerUserId, sinceIso, options) {
       const cutoffMs = Date.parse(sinceIso);
-      return rows
-        .filter(
-          (row) =>
-            row.ownerUserId === ownerUserId &&
-            Date.parse(row.createdAt) >= cutoffMs,
-        )
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-        .map((row) => ({ ...row }));
+      const beforeIso = options?.beforeIso?.trim();
+      const beforeMs = beforeIso ? Date.parse(beforeIso) : Number.NaN;
+      const hasBefore = Number.isFinite(beforeMs);
+      const untilIso = options?.untilIso?.trim();
+      const untilMs = untilIso ? Date.parse(untilIso) : Number.NaN;
+      const hasUntil = Number.isFinite(untilMs);
+      const filtered = rows
+        .filter((row) => {
+          if (row.ownerUserId !== ownerUserId) return false;
+          const createdMs = Date.parse(row.createdAt);
+          if (createdMs < cutoffMs) return false;
+          if (hasBefore && !(createdMs < beforeMs)) return false;
+          if (hasUntil && !(createdMs <= untilMs)) return false;
+          return true;
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const bounded =
+        typeof options?.limit === "number" &&
+        Number.isSafeInteger(options.limit) &&
+        options.limit > 0
+          ? filtered.slice(0, options.limit)
+          : filtered;
+      return bounded.map((row) => ({ ...row }));
     },
   };
 }
@@ -611,6 +654,15 @@ export type UsageBreakdownService = {
     requireUser: MiddlewareHandler<{ Variables: AppVariables }>,
   ): Hono<{ Variables: AppVariables }>;
 };
+
+function resolveUntilIso(untilRaw?: string): string | undefined {
+  if (!untilRaw) return undefined;
+  const untilParsed = Date.parse(untilRaw);
+  if (!Number.isFinite(untilParsed)) return undefined;
+  const endMs =
+    untilRaw.length <= 10 ? untilParsed + 86_400_000 - 1 : untilParsed;
+  return new Date(endMs).toISOString();
+}
 
 export function createUsageBreakdownService(
   storage: UsageBreakdownStorage,
@@ -671,22 +723,16 @@ export function createUsageBreakdownService(
         const sinceRaw = context.req.query("since")?.trim();
         const untilRaw = context.req.query("until")?.trim();
         const sinceParsed = sinceRaw ? Date.parse(sinceRaw) : Number.NaN;
-        const untilParsed = untilRaw ? Date.parse(untilRaw) : Number.NaN;
         const effSinceMs = Number.isFinite(sinceParsed)
           ? sinceParsed
           : nowFn() - days * 86_400_000;
         const sinceIso = new Date(effSinceMs).toISOString();
+        const untilIso = resolveUntilIso(untilRaw);
         try {
-          let events = await storage.listEventsSince(targetUserId, sinceIso);
-          if (Number.isFinite(untilParsed)) {
-            const endMs =
-              untilRaw && untilRaw.length <= 10
-                ? untilParsed + 86_400_000 - 1
-                : untilParsed;
-            events = events.filter(
-              (event) => Date.parse(event.createdAt) <= endMs,
-            );
-          }
+          const events = await storage.listEventsSince(targetUserId, sinceIso, {
+            ...(untilIso ? { untilIso } : {}),
+            limit: 10_001,
+          });
           // 内存与 PG 统一在此截断：窗口事件过万时只取最新一万条，保统计有界。
           const capped = events.slice(0, 10_000);
           return context.json({
@@ -721,16 +767,19 @@ export function createUsageBreakdownService(
             : 50;
         const beforeRaw = context.req.query("before")?.trim();
         const beforeMs = beforeRaw ? Date.parse(beforeRaw) : Number.NaN;
+        const beforeIso = Number.isFinite(beforeMs)
+          ? new Date(beforeMs).toISOString()
+          : undefined;
         const sinceIso = new Date(nowFn() - 90 * 86_400_000).toISOString();
         try {
-          const events = await storage.listEventsSince(targetUserId, sinceIso);
-          const filtered = Number.isFinite(beforeMs)
-            ? events.filter((event) => Date.parse(event.createdAt) < beforeMs)
-            : events;
-          const page = filtered.slice(0, limit);
+          const events = await storage.listEventsSince(targetUserId, sinceIso, {
+            ...(beforeIso ? { beforeIso } : {}),
+            limit: limit + 1,
+          });
+          const page = events.slice(0, limit);
           return context.json({
             events: page.map(toUsageDetailRow),
-            hasMore: filtered.length > page.length,
+            hasMore: events.length > page.length,
           });
         } catch {
           return context.json(
@@ -755,23 +804,17 @@ export function createUsageBreakdownService(
         const sinceRaw = context.req.query("since")?.trim();
         const untilRaw = context.req.query("until")?.trim();
         const sinceParsed = sinceRaw ? Date.parse(sinceRaw) : Number.NaN;
-        const untilParsed = untilRaw ? Date.parse(untilRaw) : Number.NaN;
         const hasCustomSince = Number.isFinite(sinceParsed);
         const effSinceMs = hasCustomSince
           ? sinceParsed
           : nowFn() - days * 86_400_000;
         const sinceIso = new Date(effSinceMs).toISOString();
+        const untilIso = resolveUntilIso(untilRaw);
         try {
-          let events = await storage.listEventsSince(targetUserId, sinceIso);
-          if (Number.isFinite(untilParsed)) {
-            const endMs =
-              untilRaw && untilRaw.length <= 10
-                ? untilParsed + 86_400_000 - 1
-                : untilParsed;
-            events = events.filter(
-              (event) => Date.parse(event.createdAt) <= endMs,
-            );
-          }
+          const events = await storage.listEventsSince(targetUserId, sinceIso, {
+            ...(untilIso ? { untilIso } : {}),
+            limit: 20_000,
+          });
           const capped = events.slice(0, 20_000);
           const safeSlug = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "");
           const filename = hasCustomSince
