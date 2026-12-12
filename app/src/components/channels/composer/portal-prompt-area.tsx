@@ -10,17 +10,22 @@ import {
   type KeyboardEvent,
   type Ref,
   useCallback,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
+import { LiveRegion } from "@/components/ui/live-announcer";
 import { useAutoFocus, useDocumentEvent, useElementSync } from "@/hooks";
 import { cn } from "@/lib/utils";
 
 const TRIGGER_MENU_MAX_HEIGHT = 240;
 
 function TriggerPortalMenu({
+  listboxId,
+  getOptionId,
+  accessibilityLabel,
   suggestions,
   loading,
   error,
@@ -31,6 +36,9 @@ function TriggerPortalMenu({
   triggerRect,
   triggerChar,
 }: {
+  listboxId: string;
+  getOptionId: (index: number) => string;
+  accessibilityLabel?: string;
   suggestions: readonly TriggerSuggestion[];
   loading: boolean;
   error: string | null;
@@ -93,12 +101,17 @@ function TriggerPortalMenu({
       : { top: `${Math.max(8, Math.round(triggerRect.bottom + 6))}px` }),
   };
 
+  const listboxLabel = accessibilityLabel?.trim()
+    ? `${accessibilityLabel.trim()} suggestions`
+    : `${triggerChar} suggestions`;
+
   const menu = (
     <div
-      aria-label={`${triggerChar} suggestions`}
+      aria-label={listboxLabel}
       className="portal-menu z-popover flex flex-col overflow-hidden rounded-[14px] border border-[var(--line-strong)] text-[var(--ink-1)] shadow-[var(--elevated-shadow)]"
       data-surface="elevated"
       data-testid="composer-trigger-menu"
+      id={listboxId}
       ref={menuRef}
       role="listbox"
       style={positionStyle}
@@ -108,9 +121,9 @@ function TriggerPortalMenu({
         style={{ maxHeight: `${TRIGGER_MENU_MAX_HEIGHT}px` }}
       >
         {loading ? (
-          <output className="px-3 py-2 text-xs text-[var(--ink-3)]">
+          <div className="px-3 py-2 text-xs text-[var(--ink-3)]">
             {"正在加载…"}
-          </output>
+          </div>
         ) : error ? (
           <div
             className="px-3 py-2 text-xs text-[var(--sem-danger)]"
@@ -119,9 +132,9 @@ function TriggerPortalMenu({
             {error}
           </div>
         ) : suggestions.length === 0 ? (
-          <output className="px-3 py-2 text-xs text-[var(--ink-3)]">
+          <div className="px-3 py-2 text-xs text-[var(--ink-3)]">
             {emptyMessage}
-          </output>
+          </div>
         ) : (
           suggestions.map((suggestion, index) => {
             const selected = index === selectedIndex;
@@ -135,13 +148,13 @@ function TriggerPortalMenu({
                     : "text-[var(--ink-2)] hover:bg-[var(--hover-wash)] hover:text-[var(--ink-1)]",
                 )}
                 data-active={selected ? "true" : undefined}
+                id={getOptionId(index)}
                 key={suggestion.value}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  onSelect(suggestion);
-                }}
+                onClick={() => onSelect(suggestion)}
+                onMouseDown={(event) => event.preventDefault()}
                 ref={selected ? selectedRef : undefined}
                 role="option"
+                tabIndex={-1}
                 type="button"
               >
                 {suggestion.icon ? (
@@ -299,12 +312,80 @@ export function PortalPromptArea({
     [onBlur, eventHandlers],
   );
 
+  const listboxId = useId();
+  const getOptionId = useCallback(
+    (index: number) => `${listboxId}-option-${index}`,
+    [listboxId],
+  );
+
+  const hasDropdownTriggers = useMemo(
+    () => Boolean(triggers?.some((trigger) => trigger.mode === "dropdown")),
+    [triggers],
+  );
+
+  const isDropdownTriggerActive =
+    activeTrigger !== null && activeTrigger.config.mode === "dropdown";
+  const hasMenuContent =
+    suggestions.length > 0 ||
+    suggestionsLoading ||
+    Boolean(suggestionsError) ||
+    Boolean(activeTrigger?.config.emptyMessage);
+  const isMenuOpen =
+    isDropdownTriggerActive && triggerRect !== null && hasMenuContent;
+
+  const activeOptionId =
+    isMenuOpen &&
+    !suggestionsLoading &&
+    !suggestionsError &&
+    selectedSuggestionIndex >= 0 &&
+    selectedSuggestionIndex < suggestions.length
+      ? getOptionId(selectedSuggestionIndex)
+      : undefined;
+
+  const statusAnnouncement = !isMenuOpen
+    ? ""
+    : suggestionsLoading
+      ? "正在加载…"
+      : suggestionsError
+        ? ""
+        : suggestions.length === 0
+          ? (activeTrigger?.config.emptyMessage ?? "")
+          : `共 ${suggestions.length} 项建议`;
+
   const isEmpty =
     value.length === 0 ||
     (value.length === 1 && value[0]?.type === "text" && value[0].text === "");
   const placeholderText = Array.isArray(placeholder)
     ? (placeholder[0] ?? "")
     : placeholder;
+
+  const sharedEditorProps = {
+    "aria-describedby": ariaDescribedBy,
+    "aria-disabled": disabled || undefined,
+    "aria-label": ariaLabel ?? "Text input",
+    className: cn(
+      "prompt-area-editor w-full min-w-0 break-words whitespace-pre-wrap outline-none",
+      disabled && "cursor-not-allowed opacity-50",
+    ),
+    contentEditable: !disabled,
+    "data-test-id": dataTestId,
+    onBlur: handleCombinedBlur,
+    onClick: handleClick,
+    onCompositionEnd: eventHandlers.onCompositionEnd,
+    onCompositionStart: eventHandlers.onCompositionStart,
+    onCopy: eventHandlers.onCopy,
+    onCut: eventHandlers.onCut,
+    onDragOver: eventHandlers.onDragOver,
+    onDrop: eventHandlers.onDrop,
+    onInput: handleInput,
+    onKeyDown: handleCombinedKeyDown,
+    onMouseDown: handleMouseDown,
+    onPaste: eventHandlers.onPaste,
+    ref: editorRef,
+    spellCheck,
+    style: editorStyle,
+    suppressContentEditableWarning: true,
+  } as const;
 
   return (
     <div
@@ -314,37 +395,26 @@ export function PortalPromptArea({
       )}
     >
       <div className="relative min-w-0">
-        {/* biome-ignore lint/a11y/useSemanticElements: prompt-area 基于 contentEditable 渲染行内 chip 节点，需保持 role="textbox" */}
-        <div
-          aria-describedby={ariaDescribedBy}
-          aria-disabled={disabled || undefined}
-          aria-label={ariaLabel ?? "Text input"}
-          aria-multiline="true"
-          className={cn(
-            "prompt-area-editor w-full min-w-0 break-words whitespace-pre-wrap outline-none",
-            disabled && "cursor-not-allowed opacity-50",
-          )}
-          contentEditable={!disabled}
-          data-test-id={dataTestId}
-          onBlur={handleCombinedBlur}
-          onClick={handleClick}
-          onCompositionEnd={eventHandlers.onCompositionEnd}
-          onCompositionStart={eventHandlers.onCompositionStart}
-          onCopy={eventHandlers.onCopy}
-          onCut={eventHandlers.onCut}
-          onDragOver={eventHandlers.onDragOver}
-          onDrop={eventHandlers.onDrop}
-          onInput={handleInput}
-          onKeyDown={handleCombinedKeyDown}
-          onMouseDown={handleMouseDown}
-          onPaste={eventHandlers.onPaste}
-          ref={editorRef}
-          role="textbox"
-          spellCheck={spellCheck}
-          style={editorStyle}
-          suppressContentEditableWarning
-          tabIndex={disabled ? -1 : 0}
-        />
+        {hasDropdownTriggers ? (
+          <div
+            {...sharedEditorProps}
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
+            aria-controls={isMenuOpen ? listboxId : undefined}
+            aria-expanded={isMenuOpen}
+            aria-haspopup="listbox"
+            role="combobox"
+            tabIndex={disabled ? -1 : 0}
+          />
+        ) : (
+          /* biome-ignore lint/a11y/useSemanticElements: prompt-area 基于 contentEditable 渲染行内 chip 节点，需保持 role="textbox" */
+          <div
+            {...sharedEditorProps}
+            aria-multiline="true"
+            role="textbox"
+            tabIndex={disabled ? -1 : 0}
+          />
+        )}
         {isEmpty && placeholderText ? (
           <div
             aria-hidden="true"
@@ -355,10 +425,16 @@ export function PortalPromptArea({
           </div>
         ) : null}
       </div>
-      {activeTrigger && activeTrigger.config.mode === "dropdown" ? (
+      <LiveRegion atomic politeness="polite">
+        {statusAnnouncement}
+      </LiveRegion>
+      {isMenuOpen && activeTrigger ? (
         <TriggerPortalMenu
+          accessibilityLabel={activeTrigger.config.accessibilityLabel}
           emptyMessage={activeTrigger.config.emptyMessage}
           error={suggestionsError}
+          getOptionId={getOptionId}
+          listboxId={listboxId}
           loading={suggestionsLoading}
           onDismiss={dismissTrigger}
           onSelect={selectSuggestion}
