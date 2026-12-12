@@ -1,3 +1,8 @@
+import {
+  IconChevronDown,
+  IconChevronUp,
+  IconWorld,
+} from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useAsyncAction } from "@/components/ui/async-action";
@@ -31,8 +36,11 @@ import { useGuardedOpenChange } from "@/components/ui/unsaved-guard";
 import { useAbortScope, useExternalConnection } from "@/hooks";
 import type { AgentInstanceView } from "@/lib/local-agents";
 import {
+  CONDITION_MODE_OPTIONS,
+  COOLDOWN_OPTIONS,
   createPayloadOf,
   defaultCreateForm,
+  detectLocalTimeZone,
   EVERY_MINUTES_OPTIONS,
   type EditRepeat,
   editFormOf,
@@ -55,10 +63,11 @@ import {
 } from "@/lib/schedules";
 import { cn } from "@/lib/utils";
 import {
+  type ConditionMode,
   formatWhen,
-  SCHEDULE_DEFAULT_TZ,
   type SchedulePreview,
   type ScheduleView,
+  TZ_ZH,
   tzLabel,
 } from "../../../../shared/schedules";
 
@@ -80,6 +89,40 @@ const REPEAT_ZH: Record<EditRepeat, string> = {
 
 const MONTH_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 const BOT_EXECUTOR_VALUE = "__bot__";
+
+function formatTimezoneOptionLabel(tz: string): string {
+  const label = tzLabel(tz);
+  return label === tz ? tz : `${label} (${tz})`;
+}
+
+function buildTimezoneOptions(
+  currentTimezone: string,
+  localTimezone: string,
+): Array<{ value: string; label: string }> {
+  const seen = new Set<string>();
+  const options: Array<{ value: string; label: string }> = [];
+  const add = (tz: string) => {
+    const trimmed = tz.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    options.push({ value: trimmed, label: formatTimezoneOptionLabel(trimmed) });
+  };
+  for (const tz of Object.keys(TZ_ZH)) {
+    add(tz);
+  }
+  add(localTimezone);
+  add(currentTimezone);
+  return options;
+}
+
+function formatCooldownLabel(cooldownMs: number): string {
+  const matched = COOLDOWN_OPTIONS.find((opt) => opt.value === cooldownMs);
+  if (matched) return matched.label;
+  if (cooldownMs <= 0) return "不冷却";
+  const mins = Math.round(cooldownMs / 60_000);
+  if (mins >= 60 && mins % 60 === 0) return `${mins / 60} 小时`;
+  return `${Math.max(1, mins)} 分钟`;
+}
 
 type PreviewState =
   | { status: "idle"; data: SchedulePreview | null }
@@ -169,18 +212,19 @@ function ScheduleEditor({
   previewDebounceMs: number;
 }) {
   const queryClient = useQueryClient();
-  const timezone = s?.timezone ?? SCHEDULE_DEFAULT_TZ;
-  const zoneText = tzLabel(timezone);
+  const [localTimezone] = useState<string>(() => detectLocalTimeZone());
   const [original] = useState<ScheduleEditForm>(() =>
     mode === "edit" && s
       ? editFormOf(s)
       : defaultCreateForm({
           agentId: bots[0]?.id ?? "",
           preset: initialPreset,
-          timeZone: timezone,
         }),
   );
   const [form, setForm] = useState<ScheduleEditForm>(original);
+  const [conditionOpen, setConditionOpen] = useState<boolean>(() =>
+    Boolean(original.conditionPrompt.trim()),
+  );
   const [error, setError] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<PreviewState>({
     status: "idle",
@@ -188,6 +232,10 @@ function ScheduleEditor({
   });
   const hasPreviewedRef = useRef(false);
   const scope = useAbortScope();
+
+  const timezone = form.timezone;
+  const zoneText = tzLabel(timezone);
+  const timezoneOptions = buildTimezoneOptions(timezone, localTimezone);
 
   const effectiveAgentId =
     mode === "create" ? form.agentId || bots[0]?.id || "" : form.agentId;
@@ -288,10 +336,7 @@ function ScheduleEditor({
   function submit() {
     if (saving) return;
     if (mode === "create") {
-      const result = createPayloadOf(
-        { ...form, agentId: effectiveAgentId },
-        timezone,
-      );
+      const result = createPayloadOf({ ...form, agentId: effectiveAgentId });
       if ("error" in result) {
         setError(result.error);
         return;
@@ -389,42 +434,37 @@ function ScheduleEditor({
               />
             </Field>
 
-            <div
-              className={cn(
-                "grid gap-4",
-                mode === "create" ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1",
-              )}
-            >
-              {mode === "create" ? (
-                <Field>
-                  <FieldLabel htmlFor="sch-edit-bot">{"机器人"}</FieldLabel>
-                  <Select
-                    disabled={saving || bots.length === 0}
-                    onValueChange={(value) => set({ agentId: value ?? "" })}
-                    value={effectiveAgentId}
+            {mode === "create" ? (
+              <Field>
+                <FieldLabel htmlFor="sch-edit-bot">{"机器人"}</FieldLabel>
+                <Select
+                  disabled={saving || bots.length === 0}
+                  onValueChange={(value) => set({ agentId: value ?? "" })}
+                  value={effectiveAgentId}
+                >
+                  <SelectTrigger
+                    aria-label={"机器人"}
+                    className="w-full"
+                    data-testid="sch-edit-bot"
+                    id="sch-edit-bot"
                   >
-                    <SelectTrigger
-                      aria-label={"机器人"}
-                      className="w-full"
-                      data-testid="sch-edit-bot"
-                      id="sch-edit-bot"
-                    >
-                      <SelectValue>
-                        {selectedBot?.name ??
-                          (bots.length === 0 ? "暂无可用机器人" : "选择机器人")}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {bots.map((bot) => (
-                        <SelectItem key={bot.id} value={bot.id}>
-                          {bot.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              ) : null}
+                    <SelectValue>
+                      {selectedBot?.name ??
+                        (bots.length === 0 ? "暂无可用机器人" : "选择机器人")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bots.map((bot) => (
+                      <SelectItem key={bot.id} value={bot.id}>
+                        {bot.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : null}
 
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="sch-edit-repeat">{"重复"}</FieldLabel>
                 <Select
@@ -436,7 +476,7 @@ function ScheduleEditor({
                         prev,
                         value as EditRepeat,
                         new Date(),
-                        timezone,
+                        prev.timezone,
                       ),
                     );
                   }}
@@ -454,6 +494,40 @@ function ScheduleEditor({
                     {(Object.keys(REPEAT_ZH) as EditRepeat[]).map((key) => (
                       <SelectItem key={key} value={key}>
                         {REPEAT_ZH[key]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="sch-edit-timezone">{"时区"}</FieldLabel>
+                <Select
+                  disabled={saving}
+                  onValueChange={(value) => {
+                    if (value) set({ timezone: value });
+                  }}
+                  value={form.timezone}
+                >
+                  <SelectTrigger
+                    aria-label={"时区"}
+                    className="w-full"
+                    data-testid="sch-edit-timezone"
+                    id="sch-edit-timezone"
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                      <IconWorld className="size-4 shrink-0 text-muted-foreground" />
+                      <SelectValue className="min-w-0 flex-1 overflow-hidden">
+                        <span className="block truncate">
+                          {formatTimezoneOptionLabel(form.timezone)}
+                        </span>
+                      </SelectValue>
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {timezoneOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -705,6 +779,126 @@ function ScheduleEditor({
                 value={form.instruction}
               />
             </Field>
+
+            <div className="overflow-hidden rounded-xl border border-border/70">
+              <button
+                aria-expanded={conditionOpen}
+                className="flex w-full items-center justify-between bg-muted/35 px-4 py-3 text-left font-medium text-foreground text-sm transition-colors hover:bg-muted/55 disabled:opacity-50"
+                data-testid="sch-condition-toggle"
+                disabled={saving}
+                onClick={() => setConditionOpen((prev) => !prev)}
+                type="button"
+              >
+                <span>{"条件触发（可选）"}</span>
+                {conditionOpen ? (
+                  <IconChevronUp className="size-4 shrink-0 text-muted-foreground" />
+                ) : (
+                  <IconChevronDown className="size-4 shrink-0 text-muted-foreground" />
+                )}
+              </button>
+              {conditionOpen ? (
+                <div
+                  className="flex flex-col gap-3.5 border-border/60 border-t bg-background p-4 pt-3"
+                  data-testid="sch-condition-body"
+                >
+                  <Field>
+                    <FieldLabel htmlFor="sch-edit-condition-prompt">
+                      {"触发条件"}
+                    </FieldLabel>
+                    <Textarea
+                      data-testid="sch-edit-condition-prompt"
+                      disabled={saving}
+                      id="sch-edit-condition-prompt"
+                      maxLength={2000}
+                      onChange={(e) => set({ conditionPrompt: e.target.value })}
+                      placeholder="例如：存在超期未完成任务时才发送"
+                      rows={2}
+                      value={form.conditionPrompt}
+                    />
+                  </Field>
+
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="sch-edit-condition-mode">
+                        {"触发模式"}
+                      </FieldLabel>
+                      <Select
+                        disabled={saving}
+                        onValueChange={(value) => {
+                          if (value) {
+                            set({ conditionMode: value as ConditionMode });
+                          }
+                        }}
+                        value={form.conditionMode}
+                      >
+                        <SelectTrigger
+                          aria-label={"触发模式"}
+                          className="w-full"
+                          data-testid="sch-edit-condition-mode"
+                          id="sch-edit-condition-mode"
+                        >
+                          <SelectValue>
+                            {CONDITION_MODE_OPTIONS.find(
+                              (opt) => opt.value === form.conditionMode,
+                            )?.label ?? "仅首次满足时触发"}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CONDITION_MODE_OPTIONS.map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="sch-edit-cooldown">
+                        {"冷却时间"}
+                      </FieldLabel>
+                      <Select
+                        disabled={saving}
+                        onValueChange={(value) => {
+                          if (value !== null) {
+                            set({ cooldownMs: Number(value) });
+                          }
+                        }}
+                        value={String(form.cooldownMs)}
+                      >
+                        <SelectTrigger
+                          aria-label={"冷却时间"}
+                          className="w-full"
+                          data-testid="sch-edit-cooldown"
+                          id="sch-edit-cooldown"
+                        >
+                          <SelectValue>
+                            {formatCooldownLabel(form.cooldownMs)}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {COOLDOWN_OPTIONS.map((opt) => (
+                            <SelectItem
+                              key={opt.value}
+                              value={String(opt.value)}
+                            >
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                          {!COOLDOWN_OPTIONS.some(
+                            (opt) => opt.value === form.cooldownMs,
+                          ) ? (
+                            <SelectItem value={String(form.cooldownMs)}>
+                              {formatCooldownLabel(form.cooldownMs)}
+                            </SelectItem>
+                          ) : null}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  </div>
+                </div>
+              ) : null}
+            </div>
 
             {showExecutorSelect ? (
               <Field>

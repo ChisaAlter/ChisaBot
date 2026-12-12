@@ -15,14 +15,19 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createElement as h } from "react";
 import type { SchedulePreview, ScheduleView } from "../../shared/schedules";
+import { SCHEDULE_DEFAULT_TZ } from "../../shared/schedules";
+import { resetToastsForTest, Toaster } from "../src/components/ui/toast";
 import {
   createPayloadOf,
   defaultCreateForm,
+  detectLocalTimeZone,
   editFormOf,
   editPatchOf,
   scheduleFormDirty,
+  scheduleTimeChanged,
   switchRepeat,
 } from "../src/lib/schedule-edit";
 
@@ -147,10 +152,20 @@ describe("schedule-edit 8-mode mapping", () => {
       agentId: "bot-1",
       preset: { repeat: "weekly", days: [7], time: "21:00" },
     });
+    expect(presetForm.timezone).toBe(detectLocalTimeZone());
+    const fallbackForm = defaultCreateForm({
+      agentId: "bot-1",
+      timeZone: "Not/A_Valid_Zone",
+    });
+    expect(fallbackForm.timezone).toBe(SCHEDULE_DEFAULT_TZ);
+
     const created = createPayloadOf({
       ...presetForm,
       title: "周日复盘",
       instruction: "总结本周进展",
+      conditionPrompt: "存在未完成任务时才发送",
+      conditionMode: "each_time_met",
+      cooldownMs: 3_600_000,
     });
     expect("payload" in created).toBe(true);
     if ("payload" in created) {
@@ -159,7 +174,30 @@ describe("schedule-edit 8-mode mapping", () => {
         title: "周日复盘",
         instruction: "总结本周进展",
         when: { repeat: "weekly", days: [7], at: "21:00" },
-        timezone: "Asia/Shanghai",
+        timezone: presetForm.timezone,
+        conditionPrompt: "存在未完成任务时才发送",
+        conditionMode: "each_time_met",
+        cooldownMs: 3_600_000,
+      });
+    }
+
+    const tzChanged = { ...base, timezone: "America/New_York" };
+    expect(scheduleFormDirty(base, tzChanged)).toBe(true);
+    expect(scheduleTimeChanged(base, tzChanged)).toBe(true);
+    const tzPatch = editPatchOf(base, {
+      ...tzChanged,
+      conditionPrompt: "出现告警时发送",
+      conditionMode: "each_time_met",
+      cooldownMs: 3_600_000,
+    });
+    expect("patch" in tzPatch).toBe(true);
+    if ("patch" in tzPatch) {
+      expect(tzPatch.patch).toMatchObject({
+        timezone: "America/New_York",
+        conditionPrompt: "出现告警时发送",
+        conditionMode: "each_time_met",
+        cooldownMs: 3_600_000,
+        when: { repeat: "weekly", days: [1, 5], at: "09:00" },
       });
     }
   });
@@ -290,5 +328,200 @@ describe("ScheduleEditDialog unified create & edit modal", () => {
     const formErr = await findByTestId("sch-edit-error");
     expect(formErr.textContent).toContain("15 分钟");
     expect(saved).toBe(false);
+  });
+
+  test("switching timezone updates preview immediately and collapsible condition controls submit payload", async () => {
+    const user = userEvent.setup();
+    const previewCalls: Array<{ timezone?: string }> = [];
+    const createdPayloads: unknown[] = [];
+    let closed = false;
+
+    const { getByTestId, findByText, queryByTestId } = renderWithQuery(
+      h(dialogMod.ScheduleEditDialog, {
+        mode: "create",
+        open: true,
+        bots: [{ id: "bot-1", name: "默认助手" }],
+        initialPreset: { repeat: "weekly", days: [1, 5], time: "09:00" },
+        previewDebounceMs: 10,
+        onOpenChange: (next) => {
+          if (!next) closed = true;
+        },
+        preview: async (body) => {
+          previewCalls.push({ timezone: body.timezone });
+          return {
+            summary: "每周一、周五 09:00",
+            timezone: body.timezone ?? SCHEDULE_DEFAULT_TZ,
+            kind: "cron",
+            cron: "0 9 * * 1,5",
+            nextRuns: ["2026-12-11T14:00:00.000Z"],
+          };
+        },
+        create: async (payload) => {
+          createdPayloads.push(payload);
+          return sampleSchedule({
+            title: payload.title,
+            timezone: payload.timezone,
+          });
+        },
+      }),
+    );
+
+    // Condition section starts collapsed in create mode
+    expect(queryByTestId("sch-condition-body")).toBeNull();
+
+    // Switch timezone to America/New_York
+    await user.click(getByTestId("sch-edit-timezone"));
+    const nyOption = await findByText("纽约时间 (America/New_York)");
+    await user.click(nyOption);
+
+    await waitFor(() => {
+      expect(
+        previewCalls.some((call) => call.timezone === "America/New_York"),
+      ).toBe(true);
+      expect(getByTestId("sch-preview-summary").textContent).toContain(
+        "纽约时间",
+      );
+    });
+
+    // Expand condition trigger section and configure condition prompt, mode, cooldown
+    await user.click(getByTestId("sch-condition-toggle"));
+    expect(getByTestId("sch-condition-body")).toBeTruthy();
+
+    fireEvent.change(getByTestId("sch-edit-condition-prompt"), {
+      target: { value: "存在超期未完成任务时才发送" },
+    });
+
+    await user.click(getByTestId("sch-edit-condition-mode"));
+    await user.click(await findByText("每次满足都触发"));
+
+    await user.click(getByTestId("sch-edit-cooldown"));
+    await user.click(await findByText("1 小时"));
+
+    fireEvent.change(getByTestId("sch-edit-title"), {
+      target: { value: "纽约周报" },
+    });
+    fireEvent.change(getByTestId("sch-edit-instruction"), {
+      target: { value: "整理本周未完成任务并发送简报" },
+    });
+    await user.click(getByTestId("sch-edit-save"));
+
+    await waitFor(() => {
+      expect(createdPayloads.length).toBe(1);
+      expect(closed).toBe(true);
+    });
+    expect(createdPayloads[0]).toMatchObject({
+      agentId: "bot-1",
+      title: "纽约周报",
+      timezone: "America/New_York",
+      conditionPrompt: "存在超期未完成任务时才发送",
+      conditionMode: "each_time_met",
+      cooldownMs: 3_600_000,
+    });
+  });
+
+  test("edit mode expands condition section when schedule has conditionPrompt and patches changes", async () => {
+    const user = userEvent.setup();
+    const patches: unknown[] = [];
+
+    const { getByTestId, findByText } = renderWithQuery(
+      h(dialogMod.ScheduleEditDialog, {
+        mode: "edit",
+        schedule: sampleSchedule({
+          timezone: "Asia/Shanghai",
+          conditionPrompt: "存在超期任务",
+          conditionMode: "becomes_met",
+          cooldownMs: 3_600_000,
+        }),
+        previewDebounceMs: 10,
+        onOpenChange: () => {},
+        preview: async (body) => ({
+          summary: "每周一、周五 09:00",
+          timezone: body.timezone ?? "Asia/Shanghai",
+          kind: "cron",
+          cron: "0 9 * * 1,5",
+          nextRuns: ["2026-12-11T01:00:00.000Z"],
+        }),
+        save: async (_id, patch) => {
+          patches.push(patch);
+          return sampleSchedule();
+        },
+      }),
+    );
+
+    // Already expanded because conditionPrompt is present
+    expect(getByTestId("sch-condition-body")).toBeTruthy();
+
+    await user.click(getByTestId("sch-edit-timezone"));
+    await user.click(await findByText("东京时间 (Asia/Tokyo)"));
+
+    fireEvent.change(getByTestId("sch-edit-condition-prompt"), {
+      target: { value: "存在高优阻塞项时发送" },
+    });
+
+    await user.click(getByTestId("sch-edit-save"));
+
+    await waitFor(() => {
+      expect(patches.length).toBe(1);
+    });
+    expect(patches[0]).toMatchObject({
+      timezone: "Asia/Tokyo",
+      conditionPrompt: "存在高优阻塞项时发送",
+    });
+  });
+
+  test("ScheduleNotifier displays explicit auto-pause warning toast when event.autoPaused is true", async () => {
+    resetToastsForTest();
+    const origFetch = globalThis.fetch;
+    const origSetTimeout = window.setTimeout;
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/schedules/events")) {
+          return new Response(
+            JSON.stringify({
+              events: [
+                {
+                  runId: "run_autopause_1",
+                  scheduleId: "sch_1",
+                  title: "每日简报",
+                  agentId: "bot-1",
+                  threadId: "th-1",
+                  status: "failed",
+                  result: "运行失败：Permission denied",
+                  manual: false,
+                  finishedAt: new Date().toISOString(),
+                  autoPaused: true,
+                },
+              ],
+              now: new Date().toISOString(),
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch;
+
+      // Speed up initial 4000ms poll delay in test
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+        origSetTimeout(
+          fn,
+          ms === 4000 ? 10 : ms === 20_000 ? 60_000 : ms,
+          ...args,
+        )) as typeof window.setTimeout;
+
+      const { ScheduleNotifier } = await import(
+        "../src/components/schedules/notifier"
+      );
+      const { findByText } = renderWithQuery(
+        h("div", null, h(ScheduleNotifier), h(Toaster)),
+      );
+
+      const alertToast = await findByText(/定时任务「每日简报」连续失败已自动暂停/);
+      expect(alertToast).toBeTruthy();
+    } finally {
+      window.setTimeout = origSetTimeout;
+      globalThis.fetch = origFetch;
+      resetToastsForTest();
+    }
   });
 });

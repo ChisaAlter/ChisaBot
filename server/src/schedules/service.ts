@@ -78,6 +78,8 @@ const MAX_AHEAD_MS = 366 * 24 * 60 * 60_000;
 const RESULT_LIMIT = 2000;
 const BUSY_RETRY_MS = 10_000;
 const BUSY_RETRIES = 12;
+const TRANSIENT_RETRY_DELAYS_MS = [2_000, 6_000, 18_000] as const;
+const AUTO_PAUSE_RUNS_MAX = 200;
 /** 单个任务详情带的运行记录条数：默认 20，对话里折叠更多条时可以要到 RUNS_MAX（CB-105b）。 */
 const RUNS_DEFAULT = 20;
 const RUNS_MAX = 500;
@@ -95,6 +97,49 @@ export function parseRunsParam(raw: string | undefined | null): number {
 const FAIL_STREAK_PAUSE = 3;
 
 export class ScheduleError extends Error {}
+
+const TRANSIENT_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "EPIPE",
+  "ECONNABORTED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+/** 判断定时任务执行异常是否属于可退避重试的瞬态错误（网络/限流/5xx）；参数校验、权限拒绝、4xx 等快速失败。 */
+export function isTransientScheduleError(error: unknown): boolean {
+  if (error instanceof ScheduleError) return false;
+  let status: number | null = null;
+  let code: string | null = null;
+  if (error && typeof error === "object") {
+    const record = error as Record<string, unknown>;
+    if (typeof record.status === "number") status = record.status;
+    else if (typeof record.statusCode === "number") status = record.statusCode;
+    if (typeof record.code === "string") code = record.code.toUpperCase();
+  }
+  if (status !== null) {
+    if (status === 429 || (status >= 500 && status <= 599)) return true;
+    if (status >= 400 && status < 500) return false;
+  }
+  if (code && TRANSIENT_ERROR_CODES.has(code)) return true;
+  const reason = reasonWithoutStatement(error);
+  if (
+    /\b(?:400|401|403|404|422)\b|permission|forbidden|unauthorized|invalid(?:\s+instruction|\s+input|\s+argument)?|拒绝|权限|无效|参数错误/i.test(
+      reason,
+    )
+  ) {
+    return false;
+  }
+  return /\b(?:429|500|502|503|504|529)\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|ECONNABORTED|UND_ERR_(?:CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT|SOCKET)|socket hang up|fetch failed|network(?:\s+error)?|timed?\s*out|rate\s*limit|too many requests|overloaded|service unavailable|bad gateway|gateway timeout|temporarily unavailable|temporary failure|transient|upstream/i.test(
+    reason,
+  );
+}
 
 /** 和 turns/types 的 TurnRunner 同形（只用到这些字段）。 */
 export type TurnRunner = (input: {
@@ -499,6 +544,8 @@ export type ScheduleDeps = {
   now?: () => Date;
   /** 测试用：覆盖 BUSY_RETRY_MS。 */
   retryDelayMs?: number;
+  /** 测试用：覆盖瞬态错误退避阶梯（毫秒），默认 [2000, 6000, 18000]。 */
+  transientRetryDelaysMs?: readonly number[];
   /** 可选自定义巡检空闲退避阶梯（毫秒），默认 [15000, 30000]。 */
   sweepDelaysMs?: readonly number[];
   /** 可选自定义首次延迟（毫秒），默认 5000。 */
@@ -849,6 +896,16 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
   let lastAutoPurge = 0;
   let dshRunsTableAvailable = false;
   const retryDelay = deps.retryDelayMs ?? BUSY_RETRY_MS;
+  const transientRetryDelays =
+    deps.transientRetryDelaysMs ?? TRANSIENT_RETRY_DELAYS_MS;
+  const autoPausedRuns = new Set<string>();
+  const markAutoPausedRun = (id: string) => {
+    autoPausedRuns.add(id);
+    if (autoPausedRuns.size > AUTO_PAUSE_RUNS_MAX) {
+      const oldest = autoPausedRuns.values().next().value;
+      if (oldest !== undefined) autoPausedRuns.delete(oldest);
+    }
+  };
   const wake = () => loop?.wake();
 
   async function hasDshRunsTable(): Promise<boolean> {
@@ -1470,10 +1527,10 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           FAIL_STREAK_PAUSE,
         )
       ) {
-        const paused = await sql.unsafe(
+        const paused = await sql.unsafe<Row[]>(
           `UPDATE chisabot_schedules SET status='paused', next_run_at=NULL, updated_at=now(),
            last_result = coalesce($2, last_result)
-           WHERE id=$1 AND status='active' RETURNING id`,
+           WHERE id=$1 AND status='active' RETURNING *`,
           [
             scheduleId,
             clip(
@@ -1482,7 +1539,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             ),
           ],
         );
-        if (paused.length) {
+        const pausedRow = paused[0];
+        if (pausedRow) {
+          markAutoPausedRun(runId);
           console.warn(
             JSON.stringify({
               type: "schedule-auto-paused",
@@ -1490,6 +1549,31 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
               streak: FAIL_STREAK_PAUSE,
             }),
           );
+          if (pausedRow.im_connection_id && deps.pushToIm) {
+            const alertText = `⚠️ 定时任务「${pausedRow.title}」已连续失败 ${FAIL_STREAK_PAUSE} 次并自动暂停。请检查任务配置或日志，修复后手动重新开启。`;
+            try {
+              await pushScheduleResultToIm(
+                deps.pushToIm,
+                pausedRow.thread_id,
+                alertText,
+                {
+                  deliveryId: `schedule-autopause:${runId}`,
+                  connectionId: pausedRow.im_connection_id,
+                  ownerUserId: pausedRow.owner_user_id,
+                  agentId: pausedRow.agent_id,
+                },
+              );
+            } catch (alertError) {
+              console.warn(
+                JSON.stringify({
+                  type: "schedule-auto-pause-alert-failed",
+                  schedule: scheduleId,
+                  run: runId,
+                  reason: reasonWithoutStatement(alertError).slice(0, 200),
+                }),
+              );
+            }
+          }
         }
       }
     }
@@ -2184,6 +2268,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           conditionContextNote,
         );
         let attempt = 0;
+        let transientAttempt = 0;
         for (;;) {
           if (!options.manual && !(await stillLive(row, runId))) {
             await rollbackConditionIfNeeded();
@@ -2375,6 +2460,27 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             if (busyError(error) && attempt < BUSY_RETRIES) {
               attempt += 1;
               await new Promise((resolve) => setTimeout(resolve, retryDelay));
+              continue;
+            }
+            if (
+              isTransientScheduleError(error) &&
+              transientAttempt < transientRetryDelays.length
+            ) {
+              const delayMs =
+                transientRetryDelays[transientAttempt] ??
+                TRANSIENT_RETRY_DELAYS_MS[0];
+              transientAttempt += 1;
+              console.warn(
+                JSON.stringify({
+                  type: "schedule-run-transient-retry",
+                  schedule: row.id,
+                  run: runId,
+                  attempt: transientAttempt,
+                  delayMs,
+                  reason: reasonWithoutStatement(error).slice(0, 200),
+                }),
+              );
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
               continue;
             }
             throw error;
@@ -2704,29 +2810,49 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
 
   async function events(owner: string, after: Date): Promise<ScheduleEvent[]> {
     const rows = await sql.unsafe<
-      (RunRow & { title: string; agent_id: string; thread_id: string })[]
+      (RunRow & {
+        title: string;
+        agent_id: string;
+        thread_id: string;
+        schedule_status: ScheduleStatus;
+        schedule_last_result: string | null;
+        is_latest_run: boolean;
+      })[]
     >(
-      `SELECT r.*, s.title, s.agent_id, s.thread_id FROM chisabot_schedule_runs r JOIN chisabot_schedules s ON s.id = r.schedule_id
-       WHERE r.owner_user_id = $1 AND r.finished_at > $2 AND r.finished_at > now() - interval '1 hour' ORDER BY r.finished_at LIMIT 20`,
+      `SELECT r.*, s.title, s.agent_id, s.thread_id,
+              s.status AS schedule_status,
+              s.last_result AS schedule_last_result,
+              (r.id = (SELECT r2.id FROM chisabot_schedule_runs r2 WHERE r2.schedule_id = s.id ORDER BY r2.started_at DESC LIMIT 1)) AS is_latest_run
+         FROM chisabot_schedule_runs r
+         JOIN chisabot_schedules s ON s.id = r.schedule_id
+        WHERE r.owner_user_id = $1 AND r.finished_at > $2 AND r.finished_at > now() - interval '1 hour'
+        ORDER BY r.finished_at LIMIT 20`,
       [owner, iso(after)],
     );
-    return rows.flatMap((r) =>
-      r.finished_at
-        ? [
-            {
-              runId: r.id,
-              scheduleId: r.schedule_id,
-              title: r.title,
-              agentId: r.agent_id,
-              threadId: r.thread_id,
-              status: r.status,
-              result: r.result ? clip(r.result, 200) : null,
-              manual: r.manual,
-              finishedAt: iso(r.finished_at),
-            },
-          ]
-        : [],
-    );
+    return rows.flatMap((r) => {
+      if (!r.finished_at) return [];
+      const autoPaused =
+        autoPausedRuns.has(r.id) ||
+        (r.status === "failed" &&
+          r.schedule_status === "paused" &&
+          Boolean(r.is_latest_run) &&
+          typeof r.schedule_last_result === "string" &&
+          r.schedule_last_result.includes("已自动暂停"));
+      return [
+        {
+          runId: r.id,
+          scheduleId: r.schedule_id,
+          title: r.title,
+          agentId: r.agent_id,
+          threadId: r.thread_id,
+          status: r.status,
+          result: r.result ? clip(r.result, 200) : null,
+          manual: r.manual,
+          finishedAt: iso(r.finished_at),
+          ...(autoPaused ? { autoPaused: true } : {}),
+        },
+      ];
+    });
   }
 
   // ---------- 机器人工具 ----------
@@ -3067,6 +3193,14 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           timezone: z.string().max(60).optional(),
           paused: z.boolean().optional(),
           agentInstanceId: z.string().max(120).nullable().optional(),
+          conditionPrompt: z.string().max(2000).nullable().optional(),
+          conditionMode: z.enum(["becomes_met", "each_time_met"]).optional(),
+          cooldownMs: z
+            .number()
+            .int()
+            .min(0)
+            .max(365 * 24 * 60 * 60_000)
+            .optional(),
         })
         .parse(await c.req.json());
       const owner = c.var.actor.id;
@@ -3097,6 +3231,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         timezone: body.timezone,
         paused: body.paused,
         agentInstanceId: body.agentInstanceId,
+        conditionPrompt: body.conditionPrompt,
+        conditionMode: body.conditionMode,
+        cooldownMs: body.cooldownMs,
       });
       return c.json({ schedule: created }, 201);
     });

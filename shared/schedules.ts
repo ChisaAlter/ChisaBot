@@ -417,6 +417,7 @@ export type ScheduleEvent = {
   result: string | null;
   manual: boolean;
   finishedAt: string;
+  autoPaused?: boolean;
 };
 
 /**
@@ -647,7 +648,17 @@ export function formatWhenAbsolute(
     .trim();
 }
 
-const TZ_ZH: Record<string, string> = {
+export function isValidTimeZone(tz: string): boolean {
+  if (!tz?.trim()) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const TZ_ZH: Record<string, string> = {
   "Asia/Shanghai": "北京时间",
   "Asia/Hong_Kong": "香港时间",
   "Asia/Taipei": "台北时间",
