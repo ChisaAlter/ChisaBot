@@ -1910,21 +1910,17 @@ html [data-streamdown="code-block"] {
 [data-slot="select-trigger"] {
   border-radius: 12px;
   background-color: rgba(255, 255, 255, 0.55);
-  border-color: rgba(22, 24, 29, 0.1);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 .dark [data-slot="input"],
 .dark [data-slot="textarea"],
 .dark [data-slot="select-trigger"] {
   background-color: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.12);
 }
 [data-slot="input"]:focus-visible,
 [data-slot="textarea"]:focus-visible,
 [data-slot="select-trigger"]:focus-visible {
   background-color: rgba(255, 255, 255, 0.8);
-  border-color: rgba(22, 24, 29, 0.22);
-  box-shadow: none;
 }
 .dark [data-slot="input"]:focus-visible,
 .dark [data-slot="textarea"]:focus-visible,
@@ -2503,14 +2499,11 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 [data-slot="select-trigger"] {
   border-radius: var(--r-md);
   background-color: var(--glass-2);
-  border-color: var(--line-strong);
 }
-[data-slot="input"]:focus-visible,
-[data-slot="textarea"]:focus-visible,
-[data-slot="select-trigger"]:focus-visible {
-  border-color: var(--focus-line);
+[data-slot="input"]:focus-visible:not([aria-invalid="true"]),
+[data-slot="textarea"]:focus-visible:not([aria-invalid="true"]),
+[data-slot="select-trigger"]:focus-visible:not([aria-invalid="true"]) {
   background-color: var(--glass-3);
-  box-shadow: 0 0 0 3px var(--focus);
 }
 [data-slot="select-trigger"] { min-height: 40px; }
 [data-slot="switch"][data-size="default"] { width: 40px; height: 24px; }
@@ -2589,7 +2582,7 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
   height: 40px;
   padding: 0 12px;
   border-radius: var(--r-md);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--input);
   background: var(--glass-2);
 }
 .page h2.font-semibold, .page h2.font-bold { font-size: 16px; font-weight: 600; }
@@ -3005,8 +2998,8 @@ html.dark .jr-card {
 .jr-button { width: fit-content; }
 .jr-field { display: flex; flex-direction: column; gap: 6px; }
 .jr-label { font-size: 13px; font-weight: 500; color: var(--ink-2); }
-.jr-control, .jr-select { background: var(--glass-2); border-color: var(--line-strong); border-radius: var(--r-md); }
-.jr-control:focus-visible, .jr-select:focus-visible { background: var(--glass-3); outline: none; box-shadow: none; }
+.jr-control, .jr-select { background: var(--glass-2); border-color: var(--input); border-radius: var(--r-md); }
+.jr-control:focus-visible, .jr-select:focus-visible { background: var(--glass-3); outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .jr-select { height: 40px; width: 100%; padding: 0 12px; border-width: 1px; border-style: solid; font: inherit; font-size: 14px; color: var(--ink-1); outline: none; transition: border-color var(--dur-1), box-shadow var(--dur-1), background var(--dur-1); }
 .jr-helper { font-size: 12px; color: var(--ink-3); }
 .jr-check { display: flex; align-items: flex-start; gap: 10px; }
@@ -3635,14 +3628,15 @@ html .glass-side-card .glass-list-add:focus-visible {
   flex: none;
   border-radius: var(--r-md);
   background: var(--glass-1);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--input);
   color: var(--ink-3);
   cursor: text;
   transition: background var(--dur-2) var(--ease-std), border-color var(--dur-2) var(--ease-std), box-shadow var(--dur-2) var(--ease-out);
 }
 .side-search:hover { background: var(--glass-2); }
-.side-search:focus-within { background: var(--glass-3); border-color: var(--line-strong); box-shadow: none; color: var(--ink-2); }
-.dark .side-search:focus-within { border-color: var(--line-strong); box-shadow: none; }
+.side-search:focus-within { background: var(--glass-3); border-color: var(--input); color: var(--ink-2); }
+.dark .side-search:focus-within { border-color: var(--input); }
+.side-search:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .side-search-ico { width: 16px; height: 16px; flex: none; }
 .side-search-input { flex: 1; min-width: 0; height: 100%; background: transparent; outline: none; font-size: 13px; color: var(--ink-1); }
 .side-search-input::placeholder { color: var(--ink-3); }
@@ -3996,7 +3990,8 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
   width: 28px; height: 28px; border-radius: 8px; color: var(--ink-3);
   transition: background var(--dur-1), color var(--dur-1);
 }
-.bca-go:hover, .bca-go:focus-visible { background: var(--glass-3); color: var(--ink-1); outline: none; }
+.bca-go:hover { background: var(--glass-3); color: var(--ink-1); }
+.bca-go:focus-visible { background: var(--glass-3); color: var(--ink-1); outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .bca-list.is-compact .bca-row { padding: 8px 8px 8px 10px; }
 /* 机器人设置窗格底部的危险区。 */
 .bot-danger { margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--line-strong, var(--stroke)); }
@@ -4107,7 +4102,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .computer-urlbar-btn:hover:not(:disabled) { background: var(--glass-hover); color: var(--ink-1); }
 .computer-urlbar-btn:disabled { opacity: 0.4; }
 .computer-urlbar-field { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-radius: var(--r-pill); background: var(--glass-hover); border: 1px solid var(--line); color: var(--ink-2); transition: box-shadow var(--dur-1), border-color var(--dur-1); }
-.computer-urlbar-field:focus-within { outline: none; box-shadow: none; }
+.computer-urlbar-field:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .computer-urlbar-field input { flex: 1; min-width: 0; height: 100%; background: transparent; outline: none; font-size: 13px; color: var(--ink-1); }
 .computer-urlbar-field input::placeholder { color: var(--ink-4, var(--ink-3)); }
 .computer-urlbar-problem { margin: 0 6px; font-size: 13px; color: var(--destructive, #dc2626); }
@@ -7047,15 +7042,20 @@ body[data-has-takeover] .install-hint { display: none; }
 .bot-history-retry { margin-left: 8px; color: var(--accent-blue-ink); }
 @media (prefers-reduced-motion: reduce) { .bot-history-skel { animation: none; } }
 
-/* ---------- 输入框选中：全站去外圈聚焦边框，对话主输入框保持静息位置与投影 ----------
-   文字输入（input / textarea / select / 输入组 / 组合框 / 搜索框 / 地址栏等）选中时
-   不显示外圈 outline 或高亮边框；仅保留出错（aria-invalid）红色描边。
+/* ---------- 输入框选中：指针点击去外圈，键盘聚焦保留 2px --focus-line 外轮廓 ----------
+   文字输入（input / textarea / select / 输入组 / 组合框 / 搜索框 / 地址栏等）在指针点击时
+   不显示外圈 outline 或多余阴影；键盘 Tab (:focus-visible) 显示清晰的 2px --focus-line 外轮廓。
+   出错（aria-invalid）的红色描边与 ring 保持不受干扰。
    对话主输入框（.glass-composer）不因聚焦/切换弹层触发整框位移动效或投影闪烁。 */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):is(:focus, :focus-visible) {
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):focus:not(:focus-visible) {
   outline: none;
 }
-:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="input-group"], [data-slot="input-group-control"], .jr-control, .jr-select):is(:focus, :focus-visible, :focus-within):not([aria-invalid="true"]),
-[data-slot="input-group"]:has(:focus-visible):not(:has([aria-invalid="true"])) {
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="input-group"], [data-slot="input-group-control"], .jr-control, .jr-select):focus:not(:focus-visible):not([aria-invalid="true"]),
+[data-slot="input-group"]:focus-within:not(:has(:focus-visible)):not(:has([aria-invalid="true"])) {
   outline: none;
   box-shadow: none;
   --tw-ring-shadow: 0 0 #0000;
@@ -7063,14 +7063,18 @@ body[data-has-takeover] .install-hint { display: none; }
 }
 :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):is(:focus, :focus-visible):not([aria-invalid="true"]) { background-color: var(--glass-3); }
 [data-slot="input-group"] :is([data-slot="input-group-control"], input, textarea):is(:focus, :focus-visible) { border-color: transparent; outline: none; box-shadow: none; }
-.glass-composer :is([contenteditable="true"], textarea):is(:focus, :focus-visible) { outline: none; }
-:is(.side-search, .computer-urlbar-field, .model-popover-search, .live-panel-model-search, .chat-spotlight-bar) input:is(:focus, :focus-visible) { outline: none; }
-:is(.side-search, .computer-urlbar-field, .model-popover-search, .live-panel-model-search, .chat-spotlight-bar):focus-within {
-  outline: none;
-  box-shadow: none;
+.glass-composer :is([contenteditable="true"], textarea, input):is(:focus, :focus-visible) { outline: none; }
+:is(.side-search, .settings-search, .bot-starter-prompt-row, .computer-urlbar-field, .model-popover-search, .live-panel-model-search, .chat-spotlight-bar) input:is(:focus, :focus-visible) { outline: none; }
+:is(.side-search, .settings-search, .bot-starter-prompt-row, .computer-urlbar-field, .model-popover-search, .live-panel-model-search, .chat-spotlight-bar):has(:focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
-.glass-composer:focus-within:not([data-drag-over="true"]) {
+.glass-composer:focus-within:not([data-drag-over="true"]):not(:has(:focus-visible)) {
   outline: none;
+}
+.glass-composer:has(:is([contenteditable="true"], textarea, input):focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 
 /* ---------- 机器人资料页（DESIGN.md §47）：一个紧凑页头 + 资料 / 运行 / 任务三张卡 ---------- */
@@ -8541,8 +8545,11 @@ html[data-perf="on"] svg.sa :is(.sa-body, .sa-eyes, .sa-open, .sa-happy) { anima
   transition: border-color var(--dur-1), box-shadow var(--dur-1);
 }
 .bot-starter-prompt-row:focus-within {
-  border-color: var(--line-strong);
-  box-shadow: none;
+  border-color: var(--input);
+}
+.bot-starter-prompt-row:has(:focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 .bot-starter-prompt-tag {
   width: 72px;
@@ -8851,7 +8858,8 @@ button.chat-bottom-pill[data-direction="end"],
 .bm-pop { z-index: var(--z-popover); animation: rail-pane-in var(--dur-2) var(--ease-out); }
 .bm-menu { position: absolute; left: 0; top: calc(100% + 4px); min-width: 180px; max-width: min(300px, 80vw); max-height: 320px; overflow-y: auto; padding: 4px; border-radius: 12px; }
 .bm-menu-i { width: 100%; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--ink-1); text-align: left; }
-.bm-menu-i:hover, .bm-menu-i:focus-visible { background: var(--accent-blue-soft); outline: none; }
+.bm-menu-i:hover { background: var(--accent-blue-soft); }
+.bm-menu-i:focus-visible { background: var(--accent-blue-soft); outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .bm-menu-i.is-danger { color: var(--destructive, #dc2626); }
 .bm-menu-t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .bm-menu-sep { height: 1px; margin: 4px 6px; background: var(--line); }
@@ -9016,9 +9024,10 @@ button.chat-bottom-pill[data-direction="end"],
   border: 1px solid transparent;
   transition: background var(--dur-1, 0.15s), border-color var(--dur-1, 0.15s);
 }
-.settings-search:focus-within { background: var(--glass-3, rgba(255, 255, 255, 0.9)); border-color: var(--line-strong); box-shadow: none; }
+.settings-search:focus-within { background: var(--glass-3, rgba(255, 255, 255, 0.9)); border-color: var(--input); }
 .dark .settings-search { background: rgba(255, 255, 255, 0.06); }
-.dark .settings-search:focus-within { background: rgba(255, 255, 255, 0.1); border-color: var(--line-strong); box-shadow: none; }
+.dark .settings-search:focus-within { background: rgba(255, 255, 255, 0.1); border-color: var(--input); }
+.settings-search:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .settings-search-icon { width: 16px; height: 16px; flex-shrink: 0; color: var(--ink-3); }
 .settings-search-input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; outline: none; font-size: 14px; color: var(--ink-1); }
 .settings-search-input::placeholder { color: var(--ink-3); }
@@ -13042,21 +13051,23 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
   padding: 0 10px;
   border-radius: 10px;
   background: var(--monolith-inset);
-  border: 1px solid var(--line);
+  border: 1px solid var(--input);
   color: var(--ink-4);
   font-size: 12.5px;
   line-height: 1;
 }
 .a-monolith .side-search-wrap .side-search:hover {
-  border-color: var(--line-strong);
+  border-color: var(--input);
   color: var(--ink-2);
 }
 .a-monolith .side-search-wrap .side-search:focus-within {
   background: var(--monolith-elevated);
-  border-color: var(--line-strong);
-  outline: none;
-  box-shadow: none;
+  border-color: var(--input);
   color: var(--ink-1);
+}
+.a-monolith .side-search-wrap .side-search:has(:focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 .a-monolith .side-search-input {
   font-size: 12.5px;

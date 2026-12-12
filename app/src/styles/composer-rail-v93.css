@@ -891,6 +891,12 @@ html .a-monolith .glass-composer.glass-composer-pill {
   --surface-blur: var(--filter-pill);
 }
 
+/* 键盘聚焦对话输入框同步显示 2px 外轮廓（指针聚焦保持静息位置、边框与投影） */
+html .a-monolith .glass-composer:has(:is([contenteditable="true"], textarea, input):focus-visible) {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+
 /* DeepSeek 0.5px 发丝边保底 */
 html[data-theme="deepseek"] .a-monolith .glass-composer {
   border-width: 0.5px;

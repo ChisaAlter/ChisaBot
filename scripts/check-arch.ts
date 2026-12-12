@@ -2692,6 +2692,311 @@ function checkRuntimeNoGlobalMoOrSyncIpc(): void {
   }
 }
 
+// ============================================================================
+// Rule 18: CSS Form-Control Border & Focus-Visible Contracts (WCAG 1.4.11 / 2.4.7 / F78)
+// ============================================================================
+
+const FORM_CONTROL_SLOTS = new Set([
+  "input",
+  "textarea",
+  "select-trigger",
+  "input-group",
+]);
+
+const FAINT_BORDER_TOKEN_RE =
+  /\bvar\(\s*--(?:line-strong|line|stroke)\b/i;
+const LOW_ALPHA_RGBA_RE =
+  /^rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)$/i;
+
+const DELEGATED_FOCUS_INNER_RE =
+  /(?:^|[\s>+~])(?::is\([^)]*(?:input|textarea|contenteditable|input-group-control)[^)]*\)|input|textarea|\[contenteditable(?:="true")?\]|\[data-slot="input-group-control"\])(?::[\w-]+(?:\([^)]*\))?)*$/i;
+
+function splitSelectorSubject(selectorText: string): {
+  ancestorPart: string;
+  subjectPart: string;
+} {
+  let depth = 0;
+  let lastCombinatorIdx = -1;
+  for (let i = 0; i < selectorText.length; i++) {
+    const ch = selectorText[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (ch === " " || ch === ">" || ch === "+" || ch === "~")) {
+      lastCombinatorIdx = i;
+    }
+  }
+  if (lastCombinatorIdx === -1) {
+    return { ancestorPart: "", subjectPart: selectorText.trim() };
+  }
+  return {
+    ancestorPart: selectorText.slice(0, lastCombinatorIdx).trim(),
+    subjectPart: selectorText.slice(lastCombinatorIdx + 1).trim(),
+  };
+}
+
+function stripPseudoCall(selectorText: string, pseudoName: string): string {
+  const needle = `:${pseudoName}(`;
+  let result = "";
+  let i = 0;
+  const lower = selectorText.toLowerCase();
+  while (i < selectorText.length) {
+    if (lower.startsWith(needle, i)) {
+      let depth = 0;
+      let j = i + needle.length - 1;
+      for (; j < selectorText.length; j++) {
+        if (selectorText[j] === "(") depth++;
+        else if (selectorText[j] === ")") {
+          depth--;
+          if (depth === 0) {
+            j++;
+            break;
+          }
+        }
+      }
+      i = j;
+    } else {
+      result += selectorText[i];
+      i++;
+    }
+  }
+  return result;
+}
+
+function getTopLevelSelectors(
+  prelude: csstree.CssNode,
+): Array<{ text: string; line: number | undefined }> {
+  const result: Array<{ text: string; line: number | undefined }> = [];
+  if (prelude.type === "SelectorList") {
+    prelude.children.forEach((child) => {
+      if (child.type === "Selector") {
+        result.push({
+          text: csstree.generate(child).trim(),
+          line: child.loc?.start.line,
+        });
+      }
+    });
+  }
+  return result;
+}
+
+function selectorTargetsFormControlSlot(selectorText: string): boolean {
+  const { subjectPart } = splitSelectorSubject(selectorText);
+  const effectiveSubject = stripPseudoCall(subjectPart, "not");
+  for (const slot of FORM_CONTROL_SLOTS) {
+    if (
+      effectiveSubject.includes(`[data-slot="${slot}"]`) ||
+      effectiveSubject.includes(`[data-slot='${slot}']`) ||
+      effectiveSubject.includes(`[data-slot=${slot}]`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFaintControlBorderValue(val: string): boolean {
+  const trimmed = val.trim();
+  if (FAINT_BORDER_TOKEN_RE.test(trimmed)) return true;
+  const rgbaMatch = LOW_ALPHA_RGBA_RE.exec(trimmed);
+  if (rgbaMatch) {
+    const alpha = Number(rgbaMatch[1]);
+    if (Number.isFinite(alpha) && alpha < 0.35) return true;
+  }
+  return false;
+}
+
+function hasActiveFocusVisiblePseudo(selectorText: string): boolean {
+  const strippedNot = stripPseudoCall(selectorText, "not");
+  return /:focus-visible\b/i.test(strippedNot);
+}
+
+function extractCompositeWrapperTokens(text: string): string[] {
+  const tokens: string[] = [];
+  for (const m of text.matchAll(/\.[a-zA-Z_-][\w-]*/g)) {
+    tokens.push(m[0]);
+  }
+  for (const m of text.matchAll(/\[data-slot=["']?[\w-]+["']?\]/g)) {
+    tokens.push(m[0].replace(/'/g, '"'));
+  }
+  return tokens;
+}
+
+function inspectRuleFocusDeclarations(block: csstree.Block): {
+  suppressesOutline: boolean;
+  hasVisibleIndicator: boolean;
+  suppressLine: number | undefined;
+} {
+  let suppressesOutline = false;
+  let hasVisibleOutline = false;
+  let hasVisibleBoxShadow = false;
+  let suppressLine: number | undefined;
+
+  csstree.walk(block, {
+    visit: "Declaration",
+    enter(decl) {
+      const prop = decl.property.toLowerCase();
+      const val = csstree.generate(decl.value).trim().toLowerCase();
+      if (prop === "outline") {
+        if (val === "none" || val === "0" || val === "0px") {
+          suppressesOutline = true;
+          hasVisibleOutline = false;
+          suppressLine = decl.loc?.start.line;
+        } else if (val !== "inherit" && val !== "initial" && val !== "unset") {
+          hasVisibleOutline = true;
+          suppressesOutline = false;
+        }
+      } else if (prop === "outline-style") {
+        if (val === "none") {
+          suppressesOutline = true;
+          hasVisibleOutline = false;
+          suppressLine = decl.loc?.start.line;
+        } else if (val !== "inherit" && val !== "initial" && val !== "unset") {
+          hasVisibleOutline = true;
+          suppressesOutline = false;
+        }
+      } else if (prop === "box-shadow") {
+        if (val !== "none" && val !== "0 0 #0000" && val !== "initial" && val !== "unset") {
+          hasVisibleBoxShadow = true;
+        } else {
+          hasVisibleBoxShadow = false;
+        }
+      }
+    },
+  });
+
+  return {
+    suppressesOutline,
+    hasVisibleIndicator: hasVisibleOutline || hasVisibleBoxShadow,
+    suppressLine,
+  };
+}
+
+export function findCssFormControlContractViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  if (CSS_OVERRIDE_LAYER_ALLOWLIST.has(rel)) return [];
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+
+  const selectorsWithVisibleFocus = new Set<string>();
+  const wrappersWithHasFocusVisible = new Set<string>([
+    '[data-slot="input-group"]',
+  ]);
+
+  // Pass 1: collect companion :focus-visible indicators and composite :has(:focus-visible) wrappers
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(node) {
+      const { hasVisibleIndicator } = inspectRuleFocusDeclarations(node.block);
+      if (!hasVisibleIndicator) return;
+      for (const { text: selText } of getTopLevelSelectors(node.prelude)) {
+        if (hasActiveFocusVisiblePseudo(selText)) {
+          selectorsWithVisibleFocus.add(selText);
+        }
+        const strippedNot = stripPseudoCall(selText, "not");
+        if (/:has\(/i.test(strippedNot) && /:focus-visible\b/i.test(strippedNot)) {
+          const withoutHas = stripPseudoCall(strippedNot, "has");
+          for (const tok of extractCompositeWrapperTokens(withoutHas)) {
+            wrappersWithHasFocusVisible.add(tok);
+          }
+        }
+      }
+    },
+  });
+
+  // Pass 2: enforce unlayered border-color contract and :focus-visible outline contract
+  let layerDepth = 0;
+  csstree.walk(ast, {
+    enter(node: csstree.CssNode) {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "layer") {
+        layerDepth++;
+        return;
+      }
+      if (node.type !== "Rule") return;
+
+      const selectors = getTopLevelSelectors(node.prelude).map((s) => ({
+        text: s.text,
+        line: s.line ?? node.loc?.start.line,
+      }));
+
+      // Check A: unlayered faint border-color overrides on form control slots
+      if (layerDepth === 0) {
+        const slotSelectors = selectors.filter((s) =>
+          selectorTargetsFormControlSlot(s.text),
+        );
+        if (slotSelectors.length > 0) {
+          csstree.walk(node.block, {
+            visit: "Declaration",
+            enter(decl) {
+              const prop = decl.property.toLowerCase();
+              if (prop !== "border-color" && prop !== "border") return;
+              const val = csstree.generate(decl.value).trim();
+              if (isFaintControlBorderValue(val)) {
+                found.push({
+                  rule: "Rule 18 (css-form-control-border-and-focus-contracts)",
+                  file: rel,
+                  line: decl.loc?.start.line ?? node.loc?.start.line,
+                  message: `Unlayered form-control slot rule "${slotSelectors[0].text}" must not override border with faint token/color "${val}" (use Tailwind border-input / var(--input))`,
+                });
+              }
+            },
+          });
+        }
+      }
+
+      // Check B: :focus-visible rules suppressing outline without a visible focus indicator (WCAG F78)
+      const { suppressesOutline, hasVisibleIndicator, suppressLine } =
+        inspectRuleFocusDeclarations(node.block);
+      if (suppressesOutline && !hasVisibleIndicator) {
+        for (const sel of selectors) {
+          if (!hasActiveFocusVisiblePseudo(sel.text)) continue;
+          if (selectorsWithVisibleFocus.has(sel.text)) continue;
+
+          // Allow delegated focus suppression only on inner inputs of a composite wrapper
+          // whose outer container provides a :has(:focus-visible) visible indicator.
+          const { ancestorPart, subjectPart } = splitSelectorSubject(sel.text);
+          if (ancestorPart && DELEGATED_FOCUS_INNER_RE.test(subjectPart)) {
+            const ancestorTokens = extractCompositeWrapperTokens(ancestorPart);
+            if (
+              ancestorTokens.length > 0 &&
+              ancestorTokens.every((t) => wrappersWithHasFocusVisible.has(t))
+            ) {
+              continue;
+            }
+          }
+
+          found.push({
+            rule: "Rule 18 (css-form-control-border-and-focus-contracts)",
+            file: rel,
+            line: suppressLine ?? sel.line,
+            message: `:focus-visible rule "${sel.text}" suppresses outline without a visible focus indicator (WCAG 2.2 F78 / 2.4.7)`,
+          });
+        }
+      }
+    },
+    leave(node: csstree.CssNode) {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "layer") {
+        layerDepth--;
+      }
+    },
+  });
+
+  return found;
+}
+
+function checkCssFormControlContracts(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) => n.endsWith(".css"))) {
+    const rel = relPath(file);
+    if (isVendorFile(rel)) continue;
+    const text = readFileSync(file, "utf8");
+    for (const v of findCssFormControlContractViolations(text, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
 if (import.meta.main) {
   checkCrossBoundaryImports();
   checkDomainRedLines();
@@ -2710,6 +3015,7 @@ if (import.meta.main) {
   checkNoLayoutAnimation();
   checkCssUniversalAncestorSelector();
   checkRuntimeNoGlobalMoOrSyncIpc();
+  checkCssFormControlContracts();
 
   if (violations.length > 0) {
     console.error(
@@ -2722,5 +3028,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 17 rules clean).");
+  console.log("OK: AST architecture guard passed (all 18 rules clean).");
 }

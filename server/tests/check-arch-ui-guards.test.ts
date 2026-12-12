@@ -3,6 +3,7 @@ import ts from "typescript";
 import {
   findCanonicalPageShellViolations,
   findComponentCssAllowlistViolations,
+  findCssFormControlContractViolations,
   findCssGpuBackdropBudgetViolations,
   findCssNoLayoutAnimationViolations,
   findCssSingleOwnerViolations,
@@ -401,5 +402,68 @@ describe("check-arch Rule 17 (runtime-no-global-mo-or-sync-ipc)", () => {
       "pc/src/preload.js",
     );
     expect(ipcGood).toEqual([]);
+  });
+});
+
+describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () => {
+  test("rejects unlayered faint border overrides on form slots and :focus-visible outline removals without a visible indicator", () => {
+    const bad = findCssFormControlContractViolations(
+      `
+        [data-slot="input"],
+        [data-slot="textarea"],
+        [data-slot="select-trigger"] {
+          border-color: var(--line-strong);
+        }
+        .dark [data-slot="input"] {
+          border-color: rgba(255, 255, 255, 0.12);
+        }
+        .jr-control:focus-visible {
+          outline: none;
+          box-shadow: none;
+        }
+        input:is(:focus, :focus-visible) {
+          outline: none;
+        }
+      `,
+      "app/src/styles.css",
+    );
+    expect(bad).toHaveLength(4);
+  });
+
+  test("allows layered defaults, pointer-only focus suppression, visible :focus-visible indicators, and delegated composite inner inputs", () => {
+    const good = findCssFormControlContractViolations(
+      `
+        @layer components {
+          [data-slot="input"] { border-color: var(--line-strong); }
+        }
+        .page .border-dashed:not([data-slot="input"]) {
+          border-color: rgba(255, 255, 255, 0.16);
+        }
+        input:focus:not(:focus-visible) {
+          outline: none;
+        }
+        input:focus-visible {
+          outline: 2px solid var(--focus-line);
+          outline-offset: 2px;
+        }
+        .custom-btn:focus-visible {
+          outline: none;
+          box-shadow: 0 0 0 2px var(--focus-line);
+        }
+        .side-search input:is(:focus, :focus-visible) {
+          outline: none;
+        }
+        .side-search:has(:focus-visible) {
+          outline: 2px solid var(--focus-line);
+          outline-offset: 2px;
+        }
+        [data-slot="input-group"] input:is(:focus, :focus-visible) {
+          outline: none;
+          border-color: transparent;
+        }
+      `,
+      "app/src/styles.css",
+    );
+    expect(good).toEqual([]);
   });
 });
