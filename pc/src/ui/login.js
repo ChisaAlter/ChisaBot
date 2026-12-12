@@ -30,6 +30,7 @@
         agentState: s.agentState || "offline",
         localPaused: Boolean(s.local?.localPaused),
         offlineInfo: s.offlineInfo || null,
+        pendingQuickAsk: s.pendingQuickAsk || null,
       })),
     probe: (serverUrl) => window.chisa.invoke("login:probe", { serverUrl }),
     login: (input) => window.chisa.invoke("login:submit", input),
@@ -40,6 +41,7 @@
       window.chisa.invoke("profiles:switch", { profileId }),
     retryOffline: () => window.chisa.invoke("launcher:retry"),
     setPaused: (paused) => window.chisa.invoke("paused:set", paused),
+    clearPendingQuickAsk: () => window.chisa.invoke("quick-ask:clear-pending"),
     openVpsWizard: (opts) => window.chisa.invoke("vps:open-wizard", opts || {}),
     onStateChange(callback) {
       window.chisa.onState((kind) => callback(kind));
@@ -74,6 +76,10 @@
   const offlineBannerReason = $("offlineBannerReason");
   const offlineRetryBtn = $("offlineRetryBtn");
   const offlinePauseBtn = $("offlinePauseBtn");
+  const pendingQuickAskBanner = $("pendingQuickAskBanner");
+  const pendingQuickAskTitle = $("pendingQuickAskTitle");
+  const pendingQuickAskSub = $("pendingQuickAskSub");
+  const clearPendingQuickAskBtn = $("clearPendingQuickAsk");
   const startLocalBtn = $("startLocalBtn");
   const openCloudBtn = $("openCloudBtn");
   const openVpsBtn = $("openVpsBtn");
@@ -112,6 +118,13 @@
     agentState: "offline",
     localPaused: false,
     offlineInfo: null,
+    pendingQuickAsk: null,
+  };
+
+  const QUICK_ASK_MODE_LABELS = {
+    brief: "今日晨报",
+    quote: "引用追问",
+    prefill: "快捷提问",
   };
 
   /** 和客户端里的规范化一致：补 https://、去掉路径和末尾 /。返回 "" 表示格式不对。 */
@@ -202,6 +215,26 @@
         ? "已拒绝远程控制 · 解除"
         : "紧急停止远程控制";
       offlinePauseBtn.className = `btn xs ${state.localPaused ? "outline" : "destructive"}`;
+    }
+  }
+
+  function renderPendingQuickAskBanner() {
+    if (!pendingQuickAskBanner) return;
+    const pending = state.pendingQuickAsk;
+    const count =
+      pending && typeof pending.count === "number" && pending.count > 0
+        ? pending.count
+        : 0;
+    pendingQuickAskBanner.classList.toggle("hidden", count === 0);
+    if (!count) return;
+    const modeLabel =
+      QUICK_ASK_MODE_LABELS[pending.mode] || QUICK_ASK_MODE_LABELS.prefill;
+    if (pendingQuickAskTitle) {
+      pendingQuickAskTitle.textContent = `有 ${count} 条待发送的随手问（${modeLabel}）`;
+    }
+    if (pendingQuickAskSub) {
+      pendingQuickAskSub.textContent =
+        "登录或连接就绪后将自动带入聊天框，不在本页显示原文。";
     }
   }
 
@@ -578,6 +611,18 @@
     `${Host.label}${state.version ? ` ${state.version}` : ""}`;
   renderHistory();
   renderSavedProfiles(state.profiles);
+  renderPendingQuickAskBanner();
+
+  if (clearPendingQuickAskBtn) {
+    clearPendingQuickAskBtn.addEventListener("click", () => {
+      Host.clearPendingQuickAsk()
+        .then(() => {
+          state.pendingQuickAsk = null;
+          renderPendingQuickAskBanner();
+        })
+        .catch(() => {});
+    });
+  }
 
   const params = new URLSearchParams(location.search);
   const notice = params.get("notice") || "";
@@ -600,6 +645,7 @@
             state = next;
             offlineErrorOverride = next.offlineInfo?.reason || "";
             showNotice("offline", offlineErrorOverride);
+            renderPendingQuickAskBanner();
           })
           .catch(() => showNotice("offline"));
       } else {
@@ -621,6 +667,7 @@
             offlineErrorOverride = "";
           }
           renderOfflineBanner();
+          renderPendingQuickAskBanner();
           renderSavedProfiles(next.profiles);
         })
         .catch(() => {});

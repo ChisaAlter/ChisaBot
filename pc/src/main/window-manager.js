@@ -1542,17 +1542,15 @@ function createWindowManager(ctx) {
     } catch {}
   }
 
-  function readQuickAskClipboardPreview() {
-    try {
-      const text = String(clipboard?.readText?.() || "").trim();
-      if (!text) return "";
-      return text.replace(/\s+/g, " ").slice(0, 120);
-    } catch {
-      return "";
+  function isQuickAskChatReady() {
+    const win = ctx.windows.chat;
+    if (!win || win.isDestroyed() || ctx.chatOffline || !ctx.chatDomReady) {
+      return false;
     }
+    return Boolean(ctx.isServerUrl?.(win.webContents?.getURL?.()));
   }
 
-  function quickAskUiState({ includeClipboard = true } = {}) {
+  function quickAskUiState() {
     const shortcutStatus = ctx.quickAskShortcut?.getStatus?.() || null;
     const cfg = ctx.config?.peek ? ctx.config.peek() : {};
     const shortcut =
@@ -1568,7 +1566,7 @@ function createWindowManager(ctx) {
       shortcutLabel:
         shortcutStatus?.shortcutLabel ||
         desktopPrefs.formatQuickAskShortcutLabel(shortcut),
-      clipboardPreview: includeClipboard ? readQuickAskClipboardPreview() : "",
+      chatReady: isQuickAskChatReady(),
     };
   }
 
@@ -1660,21 +1658,13 @@ function createWindowManager(ctx) {
     if (!win || win.isDestroyed()) return null;
     positionQuickAskWindow(win);
     quickAskBlurSuppressUntil = Date.now() + 180;
-    const state = quickAskUiState({ includeClipboard: false });
+    const state = quickAskUiState();
     try {
       win.webContents?.send?.("quick-ask:open", state);
     } catch {}
     win.show();
     if (typeof win.moveTop === "function") win.moveTop();
     win.focus();
-    setImmediate(() => {
-      if (!win || win.isDestroyed() || !win.isVisible()) return;
-      const clipboardPreview = readQuickAskClipboardPreview();
-      if (!clipboardPreview) return;
-      try {
-        win.webContents?.send?.("quick-ask:clipboard", { clipboardPreview });
-      } catch {}
-    });
     return win;
   }
 
@@ -1688,17 +1678,24 @@ function createWindowManager(ctx) {
     return true;
   }
 
-  function flushPendingQuickAskPrompt() {
+  function clearPendingQuickAskPrompt() {
     if (!ctx.pendingQuickAskPrompt) return false;
-    const win = ctx.windows.chat;
-    if (!win || win.isDestroyed() || ctx.chatOffline || !ctx.chatDomReady) {
+    ctx.pendingQuickAskPrompt = null;
+    broadcast();
+    return true;
+  }
+
+  function flushPendingQuickAskPrompt({ silent = false } = {}) {
+    if (!ctx.pendingQuickAskPrompt) return false;
+    if (!isQuickAskChatReady()) {
       return false;
     }
-    if (!ctx.isServerUrl(win.webContents.getURL())) return false;
+    const win = ctx.windows.chat;
     const payload = ctx.pendingQuickAskPrompt;
     ctx.pendingQuickAskPrompt = null;
     win.webContents.send("pc:quick-ask-prompt", payload);
     focusMainWindow(win);
+    if (!silent) broadcast();
     return true;
   }
 
@@ -1717,16 +1714,13 @@ function createWindowManager(ctx) {
         ? { sourceLabel: payload.sourceLabel.trim() }
         : {}),
     };
+    const hadPending = Boolean(ctx.pendingQuickAskPrompt);
     hideQuickAsk();
     ctx.pendingQuickAskPrompt = normalized;
-    if (
-      ctx.windows.chat &&
-      !ctx.windows.chat.isDestroyed() &&
-      !ctx.chatOffline &&
-      ctx.chatDomReady
-    ) {
-      if (flushPendingQuickAskPrompt()) return true;
+    if (isQuickAskChatReady()) {
+      if (flushPendingQuickAskPrompt({ silent: !hadPending })) return true;
     }
+    broadcast();
     void openApp();
     return true;
   }
@@ -1778,6 +1772,7 @@ function createWindowManager(ctx) {
     hideQuickAsk,
     toggleQuickAsk,
     flushPendingQuickAskPrompt,
+    clearPendingQuickAskPrompt,
     deliverQuickAskPrompt,
     confirmLocal,
     askApproval,

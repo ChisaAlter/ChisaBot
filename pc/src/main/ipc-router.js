@@ -388,6 +388,7 @@ function registerIpc(ctx) {
   });
   handleLocal("quick-ask:state", () => wm.quickAskUiState());
   handleLocal("quick-ask:hide", () => wm.hideQuickAsk());
+  handleLocal("quick-ask:clear-pending", () => wm.clearPendingQuickAskPrompt());
   handleLocal("quick-ask:submit", (input = {}) => {
     const data = input && typeof input === "object" ? input : {};
     const actionId = typeof data.actionId === "string" ? data.actionId : "";
@@ -602,6 +603,7 @@ function registerIpc(ctx) {
     if (!ctx.pendingQuickAskPrompt) return null;
     const next = ctx.pendingQuickAskPrompt;
     ctx.pendingQuickAskPrompt = null;
+    wm.broadcast?.();
     return next;
   });
   handleWeb("pc:appearance", (value) => {

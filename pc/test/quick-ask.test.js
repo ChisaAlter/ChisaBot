@@ -24,6 +24,9 @@ const {
 } = require("../src/main/quick-ask-shortcut");
 const { createWindowManager } = require("../src/main/window-manager");
 const { registerIpc } = require("../src/main/ipc-router");
+const {
+  createProfileOrchestrator,
+} = require("../src/main/profile-orchestrator");
 
 function createFakeConfig(initial = {}) {
   const data = {
@@ -283,6 +286,9 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
           getDisplayNearestPoint: () => ({
             workArea: { x: 1920, y: 0, width: 1920, height: 1040 },
           }),
+          getPrimaryDisplay: () => ({
+            workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+          }),
           getAllDisplays: () => [
             { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } },
           ],
@@ -292,7 +298,10 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       },
       deps: {
         desktopPrefs,
-        windowChrome: {},
+        windowChrome: {
+          loginWindowOptions: () => ({}),
+          framelessOptions: () => ({}),
+        },
         windowBounds: {
           resolveInitialChatBounds: () => ({
             width: 1280,
@@ -460,21 +469,100 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
     assert.equal(chatWin.loadedUrls.at(-1), "https://chisa.example/settings/skills");
   });
 
-  it("shows Quick Ask immediately without blocking on clipboard, then pushes quick-ask:clipboard via setImmediate", async () => {
-    const { wm, getClipboardReads } = createMockEnv();
+  it("never reads OS clipboard on showQuickAsk() or quick-ask:state, and exposes chatReady", async () => {
+    const { ctx, wm, ipcHandlers, getClipboardReads } = createMockEnv();
     const qaWin = wm.showQuickAsk();
     assert.ok(qaWin);
     assert.equal(qaWin.visible, true);
-    // Sync path must not block on clipboard.readText()
     assert.equal(getClipboardReads(), 0);
+    assert.equal(qaWin.sent.length, 1);
     assert.equal(qaWin.sent[0].channel, "quick-ask:open");
-    assert.equal(qaWin.sent[0].payload.clipboardPreview, "");
+    assert.equal(qaWin.sent[0].payload.clipboardPreview, undefined);
+    assert.equal(qaWin.sent[0].payload.chatReady, false);
 
-    // Deferred clipboard push runs on setImmediate
+    // Even after setImmediate, clipboard must remain untouched
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(getClipboardReads(), 1);
-    assert.equal(qaWin.sent[1].channel, "quick-ask:clipboard");
-    assert.match(qaWin.sent[1].payload.clipboardPreview, /TypeError/);
+    assert.equal(getClipboardReads(), 0);
+    assert.equal(qaWin.sent.length, 1);
+
+    // quick-ask:state must also perform zero clipboard reads and reflect chatReady
+    const localUrl = pathToFileURL(
+      path.join(ctx.UI, "quick-ask.html"),
+    ).href;
+    const stateHandler = ipcHandlers.get("quick-ask:state");
+    const offlineState = stateHandler({
+      senderFrame: { parent: null, url: localUrl },
+    });
+    assert.equal(getClipboardReads(), 0);
+    assert.equal(offlineState.clipboardPreview, undefined);
+    assert.equal(offlineState.chatReady, false);
+
+    const chatWin = new ctx.electron.BrowserWindow({});
+    ctx.windows.chat = chatWin;
+    ctx.chatDomReady = true;
+    ctx.chatOffline = false;
+    const readyState = stateHandler({
+      senderFrame: { parent: null, url: localUrl },
+    });
+    assert.equal(getClipboardReads(), 0);
+    assert.equal(readyState.chatReady, true);
+  });
+
+  it("queues prompt with sanitized publicState.pendingQuickAsk, broadcasts state:changed, and clears via quick-ask:clear-pending", () => {
+    const { ctx, wm, ipcHandlers } = createMockEnv();
+    const loginWin = new ctx.electron.BrowserWindow({});
+    ctx.windows.login = loginWin;
+    ctx.pkg = { version: "0.1.0" };
+    ctx.BUILD = { serverUrl: "" };
+    ctx.hasConfiguredEnvironment = () => false;
+    ctx.config.getToken = () => "";
+    ctx.config.tokenProtected = () => false;
+    ctx.trayController.statusKind = () => "offline";
+    ctx.trayController.statusText = () => "离线";
+    ctx.electron.app.getPath = () => os.tmpdir();
+    const po = createProfileOrchestrator(ctx);
+
+    // Chat is not ready -> prompt is queued and broadcast
+    const ok = wm.deliverQuickAskPrompt({
+      text: "super-secret-token-xyz",
+      mode: "quote",
+    });
+    assert.equal(ok, true);
+    assert.ok(ctx.pendingQuickAskPrompt);
+    assert.ok(
+      loginWin.sent.some((msg) => msg.channel === "state:changed"),
+      "should broadcast state:changed when prompt is queued",
+    );
+
+    const pub = po.publicState();
+    assert.deepEqual(pub.pendingQuickAsk, { count: 1, mode: "quote" });
+    assert.ok(!JSON.stringify(pub).includes("super-secret-token-xyz"));
+
+    // Non-local origin rejected on quick-ask:clear-pending
+    const clearHandler = ipcHandlers.get("quick-ask:clear-pending");
+    assert.equal(typeof clearHandler, "function");
+    assert.throws(
+      () =>
+        clearHandler({
+          senderFrame: { parent: null, url: "https://evil.example/" },
+        }),
+      /调用来源不是 ChisaBot 本机页面/,
+    );
+
+    // Local origin clears pending prompt and broadcasts state:changed
+    const sentBeforeClear = loginWin.sent.length;
+    const localUrl = pathToFileURL(path.join(ctx.UI, "login.html")).href;
+    const cleared = clearHandler({
+      senderFrame: { parent: null, url: localUrl },
+    });
+    assert.equal(cleared, true);
+    assert.equal(ctx.pendingQuickAskPrompt, null);
+    assert.equal(po.publicState().pendingQuickAsk, null);
+    assert.ok(loginWin.sent.length > sentBeforeClear);
+    assert.equal(
+      clearHandler({ senderFrame: { parent: null, url: localUrl } }),
+      false,
+    );
   });
 
   it("replaces sync pc:origin IPC with --chisabot-origin additionalArguments and validates prewarm origin", () => {
@@ -658,5 +746,267 @@ describe("window-bounds debounce & compact-window resize throttle", () => {
     await new Promise((r) => setTimeout(r, 90));
     assert.equal(ctrl.isCompact(fakeWin), false);
     assert.deepEqual(changes, [true, false]);
+  });
+});
+
+describe("quick-ask.html & quick-ask.js combobox ARIA, focus sync, native Enter, and privacy-safe clipboard copy", () => {
+  function createQuickAskDomEnv() {
+    const byId = new Map();
+    const docListeners = new Map();
+    const invokes = [];
+    let openHandler = null;
+
+    function makeEl(tag, id = "") {
+      const attrs = new Map();
+      const classes = new Set();
+      const listeners = new Map();
+      const children = [];
+      let _id = id;
+      let _className = "";
+      const el = {
+        tagName: tag.toUpperCase(),
+        get id() {
+          return _id;
+        },
+        set id(val) {
+          _id = String(val);
+          if (_id) byId.set(_id, el);
+        },
+        get className() {
+          return _className;
+        },
+        set className(val) {
+          _className = String(val);
+          classes.clear();
+          for (const c of _className.split(/\s+/).filter(Boolean)) {
+            classes.add(c);
+          }
+        },
+        dataset: {},
+        textContent: "",
+        value: "",
+        type: "",
+        children,
+        classList: {
+          add(...names) {
+            for (const n of names) classes.add(n);
+          },
+          remove(...names) {
+            for (const n of names) classes.delete(n);
+          },
+          toggle(name, force) {
+            const on = force === undefined ? !classes.has(name) : Boolean(force);
+            if (on) classes.add(name);
+            else classes.delete(name);
+            return on;
+          },
+          contains(name) {
+            return classes.has(name);
+          },
+        },
+        getAttribute(name) {
+          return attrs.has(name) ? attrs.get(name) : null;
+        },
+        setAttribute(name, value) {
+          attrs.set(name, String(value));
+        },
+        removeAttribute(name) {
+          attrs.delete(name);
+        },
+        appendChild(child) {
+          children.push(child);
+          return child;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        dispatchEvent(ev) {
+          const event = {
+            defaultPrevented: false,
+            preventDefault() {
+              this.defaultPrevented = true;
+            },
+            ...ev,
+          };
+          for (const fn of listeners.get(event.type) || []) fn(event);
+          return event;
+        },
+        focus() {
+          doc.activeElement = el;
+          el.dispatchEvent({ type: "focus" });
+        },
+        click() {
+          el.dispatchEvent({ type: "click" });
+        },
+        scrollIntoView() {},
+      };
+      if (id) byId.set(id, el);
+      return el;
+    }
+
+    const form = makeEl("form", "qaForm");
+    const input = makeEl("input", "qaInput");
+    const shortcut = makeEl("kbd", "qaShortcut");
+    const closeBtn = makeEl("button", "qaClose");
+    const listEl = makeEl("div", "qaList");
+    const offlineNote = makeEl("span", "qaOfflineNote");
+    offlineNote.classList.add("hidden");
+
+    const doc = {
+      activeElement: input,
+      getElementById: (id) => byId.get(id) || null,
+      createElement: (tag) => makeEl(tag),
+      createElementNS: (_ns, tag) => makeEl(tag),
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        const event = {
+          defaultPrevented: false,
+          preventDefault() {
+            this.defaultPrevented = true;
+          },
+          ...ev,
+        };
+        for (const fn of docListeners.get(event.type) || []) fn(event);
+        return event;
+      },
+    };
+
+    const win = {
+      QUICK_ASK_ACTIONS,
+      chisa: {
+        invoke(channel, payload) {
+          invokes.push({ channel, payload });
+          if (channel === "quick-ask:state") {
+            return Promise.resolve({
+              shortcutLabel: "Ctrl+Shift+Space",
+              chatReady: true,
+            });
+          }
+          return Promise.resolve(true);
+        },
+        onQuickAskOpen(cb) {
+          openHandler = cb;
+        },
+        onState() {},
+      },
+    };
+
+    const sandbox = { window: win, document: doc, console };
+    sandbox.globalThis = sandbox;
+    const qaJsPath = path.resolve(__dirname, "../src/ui/quick-ask.js");
+    vm.runInNewContext(fs.readFileSync(qaJsPath, "utf8"), sandbox, {
+      filename: qaJsPath,
+    });
+
+    return {
+      byId,
+      doc,
+      form,
+      input,
+      shortcut,
+      closeBtn,
+      listEl,
+      offlineNote,
+      invokes,
+      triggerOpen: (state) => openHandler?.(state),
+    };
+  }
+
+  it("declares combobox ARIA attributes in quick-ask.html and renders unique option IDs with privacy-safe clipboard copy", () => {
+    const html = fs.readFileSync(
+      path.resolve(__dirname, "../src/ui/quick-ask.html"),
+      "utf8",
+    );
+    assert.ok(html.includes('role="combobox"'));
+    assert.ok(html.includes('aria-expanded="true"'));
+    assert.ok(html.includes('aria-controls="qaList"'));
+    assert.ok(html.includes('id="qaOfflineNote"'));
+
+    const { byId, input, listEl } = createQuickAskDomEnv();
+    assert.equal(listEl.children.length, QUICK_ASK_ACTIONS.length);
+    const ids = new Set(listEl.children.map((btn) => btn.id));
+    assert.equal(ids.size, QUICK_ASK_ACTIONS.length);
+    assert.equal(input.getAttribute("aria-activedescendant"), listEl.children[0].id);
+
+    const clipSub = byId.get("qaClipboardSub");
+    assert.ok(clipSub);
+    assert.equal(
+      clipSub.textContent,
+      "仅在提交时读取剪贴板，不在浮窗预览原文",
+    );
+  });
+
+  it("updates aria-activedescendant on ArrowDown/ArrowUp, syncs focus on Tab, and lets Enter run #qaClose or focused .qa-item natively", () => {
+    const { doc, form, input, closeBtn, listEl, offlineNote, invokes, triggerOpen } =
+      createQuickAskDomEnv();
+
+    // ArrowDown / ArrowUp from #qaInput updates aria-activedescendant while keeping focus in #qaInput
+    input.focus();
+    doc.dispatchEvent({ type: "keydown", key: "ArrowDown" });
+    assert.equal(doc.activeElement, input);
+    assert.equal(input.getAttribute("aria-activedescendant"), listEl.children[1].id);
+    assert.equal(listEl.children[1].getAttribute("aria-selected"), "true");
+
+    doc.dispatchEvent({ type: "keydown", key: "ArrowUp" });
+    assert.equal(input.getAttribute("aria-activedescendant"), listEl.children[0].id);
+
+    // Tabbing to #qaClose and pressing Enter must NOT be hijacked by global keydown
+    closeBtn.focus();
+    const enterOnClose = doc.dispatchEvent({ type: "keydown", key: "Enter" });
+    assert.equal(enterOnClose.defaultPrevented, false);
+    assert.equal(
+      invokes.filter((c) => c.channel === "quick-ask:submit").length,
+      0,
+    );
+    // Native button activation triggers click -> quick-ask:hide
+    closeBtn.click();
+    assert.equal(
+      invokes.filter((c) => c.channel === "quick-ask:hide").length,
+      1,
+    );
+
+    // Tabbing to a .qa-item syncs activeIndex, aria-selected, and aria-activedescendant
+    const thirdItem = listEl.children[2];
+    thirdItem.focus();
+    assert.equal(thirdItem.getAttribute("aria-selected"), "true");
+    assert.equal(input.getAttribute("aria-activedescendant"), thirdItem.id);
+    const enterOnItem = doc.dispatchEvent({ type: "keydown", key: "Enter" });
+    assert.equal(enterOnItem.defaultPrevented, false);
+    thirdItem.click();
+    const submits = invokes.filter((c) => c.channel === "quick-ask:submit");
+    assert.equal(submits.length, 1);
+    assert.equal(submits[0].payload.actionId, thirdItem.dataset.action);
+
+    // IME composition guards keydown and form submit
+    input.focus();
+    const imeArrow = doc.dispatchEvent({
+      type: "keydown",
+      key: "ArrowDown",
+      isComposing: true,
+    });
+    assert.equal(imeArrow.defaultPrevented, false);
+    input.value = "测试输入";
+    input.dispatchEvent({ type: "compositionstart" });
+    form.dispatchEvent({ type: "submit" });
+    assert.equal(
+      invokes.filter((c) => c.channel === "quick-ask:submit").length,
+      1,
+    );
+    input.dispatchEvent({ type: "compositionend" });
+    form.dispatchEvent({ type: "submit" });
+    assert.equal(
+      invokes.filter((c) => c.channel === "quick-ask:submit").length,
+      2,
+    );
+
+    // Offline note toggles with chatReady
+    triggerOpen({ shortcutLabel: "Ctrl+Shift+Space", chatReady: false });
+    assert.equal(offlineNote.classList.contains("hidden"), false);
+    triggerOpen({ shortcutLabel: "Ctrl+Shift+Space", chatReady: true });
+    assert.equal(offlineNote.classList.contains("hidden"), true);
   });
 });

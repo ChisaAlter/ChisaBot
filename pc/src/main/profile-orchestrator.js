@@ -1322,6 +1322,16 @@ function createProfileOrchestrator(ctx) {
       statusText: ctx.trayController.statusText(),
       agentState: ctx.agent?.state ?? "offline",
       offlineInfo: ctx.lastOfflineInfo ? { ...ctx.lastOfflineInfo } : null,
+      pendingQuickAsk: ctx.pendingQuickAskPrompt
+        ? {
+            count: 1,
+            mode:
+              ctx.pendingQuickAskPrompt.mode === "brief" ||
+              ctx.pendingQuickAskPrompt.mode === "quote"
+                ? ctx.pendingQuickAskPrompt.mode
+                : "prefill",
+          }
+        : null,
       networkRoute: ctx.proxyRoute,
       device: ctx.agent?.device ?? null,
       appearance: local.appearance,

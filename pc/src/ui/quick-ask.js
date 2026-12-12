@@ -6,14 +6,13 @@
   const shortcutBadge = document.getElementById("qaShortcut");
   const closeBtn = document.getElementById("qaClose");
   const listEl = document.getElementById("qaList");
+  const offlineNote = document.getElementById("qaOfflineNote");
 
   const sharedActions = Array.isArray(window.QUICK_ASK_ACTIONS)
     ? window.QUICK_ASK_ACTIONS
     : [];
-  const clipboardAction = sharedActions.find((a) => a.id === "clipboard");
-  const DEFAULT_CLIPBOARD_SUB =
-    clipboardAction?.sub ||
-    "一键读取当前复制的报错、代码或段落挂入聊天框分析";
+  const PRIVACY_SAFE_CLIPBOARD_SUB =
+    "仅在提交时读取剪贴板，不在浮窗预览原文";
 
   /** 与 Web 端 Tabler 线性图标视觉一致的 SVG 路径定义。 */
   const ICON_SHAPES = {
@@ -137,18 +136,17 @@
     return svg;
   }
 
-  let clipboardSub = null;
   const items = [];
 
   function renderActionItems() {
     if (!listEl) return;
     listEl.textContent = "";
     items.length = 0;
-    clipboardSub = null;
 
     sharedActions.forEach((action, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.id = `qa-opt-${action.id || idx}`;
       btn.className = idx === 0 ? "qa-item is-active" : "qa-item";
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", String(idx === 0));
@@ -168,10 +166,11 @@
 
       const sub = document.createElement("span");
       sub.className = "qa-item-sub";
-      sub.textContent = action.sub;
       if (action.id === "clipboard") {
         sub.id = "qaClipboardSub";
-        clipboardSub = sub;
+        sub.textContent = PRIVACY_SAFE_CLIPBOARD_SUB;
+      } else {
+        sub.textContent = action.sub;
       }
 
       body.appendChild(title);
@@ -187,9 +186,13 @@
 
   let activeIndex = 0;
   let keyboardSelected = false;
+  let isComposing = false;
 
   function setActive(index, { fromKeyboard = false } = {}) {
-    if (!items.length) return;
+    if (!items.length) {
+      input?.removeAttribute("aria-activedescendant");
+      return;
+    }
     const next = ((index % items.length) + items.length) % items.length;
     activeIndex = next;
     keyboardSelected = fromKeyboard;
@@ -201,23 +204,21 @@
         btn.scrollIntoView({ block: "nearest" });
       }
     });
+    const activeBtn = items[next];
+    if (input && activeBtn?.id) {
+      input.setAttribute("aria-activedescendant", activeBtn.id);
+    }
   }
 
-  function applyClipboardPreview(previewRaw) {
-    if (!clipboardSub) return;
-    const preview = typeof previewRaw === "string" ? previewRaw.trim() : "";
-    clipboardSub.textContent = preview
-      ? `当前剪贴板：${preview}`
-      : DEFAULT_CLIPBOARD_SUB;
-  }
+  setActive(0);
 
   function applyState(state) {
     if (!state || typeof state !== "object") return;
     if (shortcutBadge && typeof state.shortcutLabel === "string") {
       shortcutBadge.textContent = state.shortcutLabel || "已关闭";
     }
-    if ("clipboardPreview" in state) {
-      applyClipboardPreview(state.clipboardPreview);
+    if (offlineNote && typeof state.chatReady === "boolean") {
+      offlineNote.classList.toggle("hidden", state.chatReady);
     }
   }
 
@@ -256,6 +257,7 @@
   if (form) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (isComposing) return;
       if (keyboardSelected && items[activeIndex]) {
         submitAction(items[activeIndex].dataset.action || "");
       } else {
@@ -265,6 +267,12 @@
   }
 
   if (input) {
+    input.addEventListener("compositionstart", () => {
+      isComposing = true;
+    });
+    input.addEventListener("compositionend", () => {
+      isComposing = false;
+    });
     input.addEventListener("input", () => {
       keyboardSelected = false;
     });
@@ -278,10 +286,21 @@
     btn.addEventListener("mouseenter", () => {
       setActive(idx, { fromKeyboard: false });
     });
+    btn.addEventListener("focus", () => {
+      setActive(idx, { fromKeyboard: false });
+    });
     btn.addEventListener("click", () => {
       submitAction(btn.dataset.action || "");
     });
   });
+
+  function moveActiveByKeyboard(nextIndex) {
+    const focusOnItem = items.includes(document.activeElement);
+    setActive(nextIndex, { fromKeyboard: true });
+    if (focusOnItem && items[activeIndex]) {
+      items[activeIndex].focus();
+    }
+  }
 
   document.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -292,28 +311,22 @@
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActive(activeIndex + 1, { fromKeyboard: true });
+      moveActiveByKeyboard(activeIndex + 1);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActive(activeIndex - 1, { fromKeyboard: true });
+      moveActiveByKeyboard(activeIndex - 1);
       return;
     }
     if (event.key === "Home" && document.activeElement !== input) {
       event.preventDefault();
-      setActive(0, { fromKeyboard: true });
+      moveActiveByKeyboard(0);
       return;
     }
     if (event.key === "End" && document.activeElement !== input) {
       event.preventDefault();
-      setActive(items.length - 1, { fromKeyboard: true });
-      return;
-    }
-    if (event.key === "Enter" && document.activeElement !== input) {
-      event.preventDefault();
-      const target = items[activeIndex];
-      if (target) submitAction(target.dataset.action || "");
+      moveActiveByKeyboard(items.length - 1);
     }
   });
 
@@ -333,11 +346,6 @@
       if (input) {
         input.value = "";
         input.focus();
-      }
-    });
-    window.chisa.onQuickAskClipboard?.((payload) => {
-      if (payload && typeof payload === "object") {
-        applyClipboardPreview(payload.clipboardPreview);
       }
     });
     window.chisa.onState?.(() => refreshState());
