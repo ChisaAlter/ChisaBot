@@ -7,6 +7,7 @@ import {
   PageSection,
   PageShell,
 } from "@/components/layout/page-shell";
+import { PluginQueryState } from "@/components/plugins/plugin-query-state";
 import {
   Item,
   ItemActions,
@@ -83,26 +84,22 @@ function RouteComponent() {
     },
   };
 
-  /* Nothing rather than a placeholder, so no sentence asserts anything while the fetch is open. */
-  if (plugins.isPending) {
-    return <PageShell title={"工具"}>{null}</PageShell>;
-  }
-
-  /*
-   * A plugin list that could not be read is said as that, not as a connector that is not enabled:
-   * `isPending` goes false on a failed fetch too, and the sentence below is a claim about this
-   * deployment that a request that never came back is no evidence for. The per-Bot grant screen
-   * keeps the same guard.
-   */
-  if (!plugins.data) {
+  if (plugins.isPending || !plugins.data) {
     return (
-      <PageShell backButton={back} title={toolName}>
-        <p
-          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
-          role="alert"
-        >
-          {"插件无法加载。"}
-        </p>
+      <PageShell
+        backButton={back}
+        title={plugins.isPending ? "工具" : toolName}
+      >
+        <PluginQueryState
+          className="mt-12"
+          error={plugins.error}
+          fallbackDescription="插件无法加载。"
+          hasData={Boolean(plugins.data)}
+          isFetching={plugins.isFetching}
+          isPending={plugins.isPending}
+          onRetry={() => void plugins.refetch()}
+          title="插件读取失败"
+        />
       </PageShell>
     );
   }

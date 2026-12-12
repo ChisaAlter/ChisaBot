@@ -13,9 +13,9 @@ import {
   PageRows,
   PageSection,
   PageShell,
-  PageSkeleton,
 } from "@/components/layout/page-shell";
 import { RowMark } from "@/components/layout/row-mark";
+import { PluginQueryState } from "@/components/plugins/plugin-query-state";
 import { SettingsDialog } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
@@ -161,102 +161,107 @@ function RouteComponent() {
             value={search}
           />
 
-          {directory.isPending ? (
-            <PageSkeleton />
-          ) : directory.error ? (
-            <p
-              className="mt-4 break-words [overflow-wrap:anywhere] text-destructive text-sm"
-              role="alert"
-            >
-              {directory.error.message || "国内应用目录无法加载。"}
-            </p>
-          ) : filtered.length === 0 ? (
-            <PageEmpty>
-              {`目录中没有匹配「${search}」的服务。也可以让机器人联网查官方接法——对它说「连 ${search}」即可。`}
-            </PageEmpty>
-          ) : (
-            CATEGORY_ORDER.map((category) => {
-              const rows = filtered.filter(
-                (entry) => entry.category === category,
-              );
-              if (rows.length === 0) return null;
-              return (
-                <React.Fragment key={category}>
-                  <h3 className="mt-8 mb-2 font-medium text-muted-foreground text-sm">
-                    {CATEGORY_LABELS[category] ?? category}
-                  </h3>
-                  <PageRows>
-                    {rows.map((entry, index) => {
-                      const action = entry.catalogueKey ? (
-                        <Item
-                          data-testid={`directory-${entry.key}`}
-                          render={
-                            <Link
-                              params={{ key: entry.catalogueKey }}
-                              to="/admin/plugins/$key"
-                            />
-                          }
-                          size="sm"
-                        >
-                          <RowMark>
-                            <IconPlug className="size-4" />
-                          </RowMark>
-                          <ItemContent>
-                            <ItemTitle>
-                              {entry.title}
-                              <BadgeText official={entry.official} />
-                            </ItemTitle>
-                            <ItemDescription>{entry.summary}</ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <span className="text-muted-foreground text-xs">
-                              {"已收录 · 去添加"}
-                            </span>
-                            <IconChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                          </ItemActions>
-                        </Item>
-                      ) : (
-                        <Item data-testid={`directory-${entry.key}`} size="sm">
-                          <RowMark>
-                            {entry.connect.kind === "stdio" ? (
-                              <IconDeviceDesktop className="size-4" />
-                            ) : (
+          <PluginQueryState
+            className="mt-4"
+            error={directory.error}
+            fallbackDescription="国内应用目录无法加载。"
+            hasData={Boolean(directory.data)}
+            isFetching={directory.isFetching}
+            isPending={directory.isPending}
+            onRetry={() => void directory.refetch()}
+            title="国内应用目录读取失败"
+          >
+            {filtered.length === 0 ? (
+              <PageEmpty>
+                {`目录中没有匹配「${search}」的服务。也可以让机器人联网查官方接法——对它说「连 ${search}」即可。`}
+              </PageEmpty>
+            ) : (
+              CATEGORY_ORDER.map((category) => {
+                const rows = filtered.filter(
+                  (entry) => entry.category === category,
+                );
+                if (rows.length === 0) return null;
+                return (
+                  <React.Fragment key={category}>
+                    <h3 className="mt-8 mb-2 font-medium text-muted-foreground text-sm">
+                      {CATEGORY_LABELS[category] ?? category}
+                    </h3>
+                    <PageRows>
+                      {rows.map((entry, index) => {
+                        const action = entry.catalogueKey ? (
+                          <Item
+                            data-testid={`directory-${entry.key}`}
+                            render={
+                              <Link
+                                params={{ key: entry.catalogueKey }}
+                                to="/admin/plugins/$key"
+                              />
+                            }
+                            size="sm"
+                          >
+                            <RowMark>
                               <IconPlug className="size-4" />
-                            )}
-                          </RowMark>
-                          <ItemContent>
-                            <ItemTitle>
-                              {entry.title}
-                              <BadgeText official={entry.official} />
-                            </ItemTitle>
-                            <ItemDescription>{entry.summary}</ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <span className="text-muted-foreground text-xs">
-                              {kindLabel(entry)}
-                            </span>
-                            <Button
-                              onClick={() => setDetail(entry)}
-                              size="sm"
-                              variant="outline"
-                            >
-                              {"接入方式"}
-                            </Button>
-                          </ItemActions>
-                        </Item>
-                      );
-                      return (
-                        <React.Fragment key={entry.key}>
-                          {action}
-                          {index !== rows.length - 1 && <Separator />}
-                        </React.Fragment>
-                      );
-                    })}
-                  </PageRows>
-                </React.Fragment>
-              );
-            })
-          )}
+                            </RowMark>
+                            <ItemContent>
+                              <ItemTitle>
+                                {entry.title}
+                                <BadgeText official={entry.official} />
+                              </ItemTitle>
+                              <ItemDescription>{entry.summary}</ItemDescription>
+                            </ItemContent>
+                            <ItemActions>
+                              <span className="text-muted-foreground text-xs">
+                                {"已收录 · 去添加"}
+                              </span>
+                              <IconChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                            </ItemActions>
+                          </Item>
+                        ) : (
+                          <Item
+                            data-testid={`directory-${entry.key}`}
+                            size="sm"
+                          >
+                            <RowMark>
+                              {entry.connect.kind === "stdio" ? (
+                                <IconDeviceDesktop className="size-4" />
+                              ) : (
+                                <IconPlug className="size-4" />
+                              )}
+                            </RowMark>
+                            <ItemContent>
+                              <ItemTitle>
+                                {entry.title}
+                                <BadgeText official={entry.official} />
+                              </ItemTitle>
+                              <ItemDescription>{entry.summary}</ItemDescription>
+                            </ItemContent>
+                            <ItemActions>
+                              <span className="text-muted-foreground text-xs">
+                                {kindLabel(entry)}
+                              </span>
+                              <Button
+                                onClick={() => setDetail(entry)}
+                                size="sm"
+                                variant="outline"
+                              >
+                                {"接入方式"}
+                              </Button>
+                            </ItemActions>
+                          </Item>
+                        );
+                        return (
+                          <React.Fragment key={entry.key}>
+                            {action}
+                            {index !== rows.length - 1 && <Separator />}
+                          </React.Fragment>
+                        );
+                      })}
+                    </PageRows>
+                  </React.Fragment>
+                );
+              })
+            )}
+          </PluginQueryState>
         </PageSection>
       </PageShell>
     </>

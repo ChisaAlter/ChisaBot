@@ -19,6 +19,7 @@ import {
   BrokeredAccountRow,
   useBrokeredAccount,
 } from "@/components/plugins/brokered-account-row";
+import { PluginQueryState } from "@/components/plugins/plugin-query-state";
 import { McpEnhancementsCard } from "@/components/settings/app-packages-panel";
 import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
@@ -161,17 +162,32 @@ export function connectionKindFor(
  * buttons — somebody reading with a screen reader has to be told the controls are gone and why,
  * not left to notice their absence.
  */
-function ConnectionStateUnreadable() {
+function ConnectionStateUnreadable({
+  onRetry,
+  isRetrying,
+}: {
+  onRetry: () => void;
+  isRetrying: boolean;
+}) {
   return (
     <Item size="sm">
       <ItemContent>
         <ItemTitle>{"你的账号"}</ItemTitle>
-        <ItemDescription role="alert">
-          {
-            "账户连接状态无法加载，因此未显示任何内容。可能存在问题。重新加载页面，如果仍然存在，请检查此部署的日志。"
-          }
+        <ItemDescription className="text-destructive" role="alert">
+          {"账户连接状态暂时无法读取，请稍后重试。"}
         </ItemDescription>
       </ItemContent>
+      <ItemActions>
+        <Button
+          disabled={isRetrying}
+          onClick={onRetry}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          {isRetrying ? "重试中…" : "重试"}
+        </Button>
+      </ItemActions>
     </Item>
   );
 }
@@ -326,8 +342,7 @@ function RouteComponent() {
 
   /* Bound once because the brokered row below is told it twice — once inside the whole
      disconnected sentence and once on its own — and two copies of it would drift. */
-  const reassurance =
-    "不连它也能把这个应用配好；它只读得到你的文档。";
+  const reassurance = "不连它也能把这个应用配好；它只读得到你的文档。";
 
   /*
    * Everything the brokered row below reads and does, shared with the personal connected-accounts
@@ -554,29 +569,28 @@ function RouteComponent() {
    * still in flight drew the brokered row with the whole of its state defaulted to "you have never
    * connected this". The personal screen had the identical gap; see its own note.
    */
-  if (plugins.isPending || connections.isPending) {
-    return <PageShell title={"插件"}>{null}</PageShell>;
-  }
-  /*
-   * Gated on the plugin list having ARRIVED, the guard the per-Bot grant screen already keeps
-   * (`plugins.data && !server`). `isPending` goes false on a failed fetch exactly as it does on a
-   * successful one, so `!(entry || server)` alone cannot tell "this deployment has no plugin by
-   * that name" apart from "the plugin list could not be read", and a request that never came back
-   * is no evidence for the first. Nothing on this page survives the failure: the title, the tools
-   * and the grants are all that one response.
-   */
-  if (!plugins.data) {
+  if (
+    plugins.isPending ||
+    (connections.isPending && !plugins.error) ||
+    !plugins.data
+  ) {
     return (
       <PageShell
         backButton={{ label: "插件", linkProps: { to: "/admin/plugins" } }}
         title={"插件"}
       >
-        <p
-          className="mt-12 break-words [overflow-wrap:anywhere] text-destructive text-sm"
-          role="alert"
-        >
-          {"插件无法加载。"}
-        </p>
+        <PluginQueryState
+          className="mt-12"
+          error={plugins.error}
+          fallbackDescription="插件无法加载。"
+          hasData={Boolean(plugins.data)}
+          isFetching={plugins.isFetching}
+          isPending={
+            plugins.isPending || (connections.isPending && !plugins.error)
+          }
+          onRetry={() => void plugins.refetch()}
+          title="插件读取失败"
+        />
       </PageShell>
     );
   }
@@ -793,7 +807,9 @@ function RouteComponent() {
                   <ItemContent>
                     <ItemTitle>{"服务器名称与地址"}</ItemTitle>
                     <ItemDescription>
-                      {"原地更新显示名称或远程 MCP 端点地址，保留已有机器人工具授权。"}
+                      {
+                        "原地更新显示名称或远程 MCP 端点地址，保留已有机器人工具授权。"
+                      }
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
@@ -884,7 +900,10 @@ function RouteComponent() {
               <>
                 <Separator />
                 {connectionsUnreadable ? (
-                  <ConnectionStateUnreadable />
+                  <ConnectionStateUnreadable
+                    isRetrying={connections.isFetching}
+                    onRetry={() => void connections.refetch()}
+                  />
                 ) : (
                   <BrokeredAccountRow
                     account={brokeredAccount}
@@ -910,7 +929,10 @@ function RouteComponent() {
               <>
                 <Separator />
                 {connectionsUnreadable ? (
-                  <ConnectionStateUnreadable />
+                  <ConnectionStateUnreadable
+                    isRetrying={connections.isFetching}
+                    onRetry={() => void connections.refetch()}
+                  />
                 ) : (
                   <Item size="sm">
                     <ItemContent>
@@ -1108,7 +1130,10 @@ function RouteComponent() {
                   disabled={setAutoGrantAll.isPending}
                   onCheckedChange={(checked) => {
                     setError(null);
-                    setAutoGrantAll.mutate({ serverId: server.id, enabled: Boolean(checked) });
+                    setAutoGrantAll.mutate({
+                      serverId: server.id,
+                      enabled: Boolean(checked),
+                    });
                   }}
                 />
               </ItemActions>
@@ -1432,7 +1457,9 @@ function RouteComponent() {
                             className="cursor-pointer leading-snug"
                             htmlFor="confirm-origin-reset"
                           >
-                            {"我确认清除旧凭据与自定义加密 Header 并迁移到新域名"}
+                            {
+                              "我确认清除旧凭据与自定义加密 Header 并迁移到新域名"
+                            }
                           </label>
                         </div>
                         <Field>
