@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import type { Message } from "@ag-ui/client";
+import { EventType, type Message } from "@ag-ui/client";
 import type { AgentActor } from "../src/agents/profile-types";
 import { DRAFT_AGENT_CHANNEL_DESCRIPTION } from "../src/channels/drafts";
 import { createGroupStore } from "../src/channels/group";
@@ -25,7 +25,10 @@ import {
   createPgliteDatabase,
   type PgliteDatabaseHandle,
 } from "../src/db/pglite-client";
-import { ConversationStore } from "../src/local-conversations";
+import {
+  ConversationStore,
+  closeInterruptedRun,
+} from "../src/local-conversations";
 import { ensureTruncationTable, truncateThread } from "../src/thread-truncate";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "..", "drizzle");
@@ -832,4 +835,355 @@ describe("channel_search_messages PGlite integration", () => {
       await isolated.close();
     }
   });
+
+  const createSqlSpyDb = (db: typeof handle.db) => {
+    const queries: { sqlText: string; rowCount: number }[] = [];
+    const origUnsafe = db.$client.unsafe.bind(db.$client);
+    const origBegin = db.$client.begin.bind(db.$client);
+    const wrapUnsafe =
+      (fn: (sqlText: string, params?: unknown[]) => Promise<unknown>) =>
+      async (sqlText: string, params?: unknown[]) => {
+        const result = await fn(sqlText, params);
+        queries.push({
+          sqlText,
+          rowCount: Array.isArray(result) ? result.length : 0,
+        });
+        return result;
+      };
+    const spyDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      $client: Object.assign(
+        Object.create(Object.getPrototypeOf(db.$client)),
+        db.$client,
+        {
+          unsafe: wrapUnsafe(origUnsafe),
+          begin: async <R>(
+            fn: (tx: {
+              unsafe<T = unknown>(
+                sqlText: string,
+                params?: unknown[],
+              ): Promise<T>;
+            }) => Promise<R>,
+          ) =>
+            origBegin(async (tx) => {
+              const origTxUnsafe = tx.unsafe.bind(tx);
+              const spyTx = Object.assign(
+                Object.create(Object.getPrototypeOf(tx)),
+                tx,
+                { unsafe: wrapUnsafe(origTxUnsafe) },
+              );
+              return fn(spyTx);
+            }),
+        },
+      ),
+    }) as typeof db;
+    return { spyDb, queries };
+  };
+
+  test("snapshot with { syncSearchIndex: false } updates thread without querying channel_search_messages; default snapshot and closeInterruptedRun sync replies", async () => {
+    const db = handle.db;
+    const { spyDb, queries } = createSqlSpyDb(db);
+    const store = new ConversationStore(spyDb);
+
+    await db.$client.unsafe(
+      `INSERT INTO channels (id, name, description, last_message_at) VALUES
+         ('ch-ckpt-1', '流式检查点频道', 'direct', '2026-12-03T10:00:00Z'),
+         ('ch-ckpt-crash', '崩溃恢复频道', 'direct', '2026-12-03T10:01:00Z')`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO channel_memberships (channel_id, user_id) VALUES
+         ('ch-ckpt-1', 'user-alice'),
+         ('ch-ckpt-crash', 'user-alice')`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO channel_agents (channel_id, agent_id) VALUES
+         ('ch-ckpt-1', 'agent-alpha'),
+         ('ch-ckpt-crash', 'agent-alpha')`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id) VALUES
+         ('user-alice', 'ch-ckpt-1', 'thread-ckpt-1'),
+         ('user-alice', 'ch-ckpt-crash', 'thread-ckpt-crash')`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, run_id, lock_expires_at) VALUES
+         ('thread-ckpt-1', 'user-alice', 'agent-alpha', 'run-ckpt-1', now() + interval '5 minutes'),
+         ('thread-ckpt-crash', 'user-alice', 'agent-alpha', 'run-crash-1', now() + interval '5 minutes')`,
+    );
+
+    const userMsg: Message = {
+      id: "msg-ckpt-u1",
+      role: "user",
+      content: "请分析检查点同步策略：白矮星光谱",
+    };
+    const partialAssistantMsg: Message = {
+      id: "msg-ckpt-a1",
+      role: "assistant",
+      content: "正在流式输出草稿：脉冲星中继站",
+    };
+    const finalAssistantMsg: Message = {
+      id: "msg-ckpt-a1",
+      role: "assistant",
+      content: "完整最终答复：超新星遗迹目录",
+    };
+
+    // Turn start uses default syncSearchIndex: true, so user message is immediately searchable.
+    await store.snapshot("thread-ckpt-1", "run-ckpt-1", [userMsg], {}, 1n);
+    expect(
+      (await searchChannelMessages(db, aliceActor, "白矮星光谱")).map(
+        (h) => h.messageId,
+      ),
+    ).toEqual(["msg-ckpt-u1"]);
+
+    // Intermediate streaming checkpoint skips search index queries and writes.
+    queries.length = 0;
+    await store.snapshot(
+      "thread-ckpt-1",
+      "run-ckpt-1",
+      [userMsg, partialAssistantMsg],
+      { checkpointStep: 1 },
+      2n,
+      { syncSearchIndex: false },
+    );
+
+    const checkpointSearchQueries = queries.filter((q) =>
+      q.sqlText.includes("channel_search_messages"),
+    );
+    expect(checkpointSearchQueries).toEqual([]);
+
+    // Thread row itself must still be updated with the latest messages, state, and snapshot_sequence.
+    const threadRows = await db.$client.unsafe<
+      {
+        messages: Message[];
+        state: Record<string, unknown>;
+        snapshot_sequence: string;
+      }[]
+    >(
+      `SELECT messages, state, snapshot_sequence::text AS snapshot_sequence
+       FROM chisabot_local_threads
+       WHERE id = 'thread-ckpt-1'`,
+    );
+    expect(threadRows).toHaveLength(1);
+    expect(threadRows[0]?.snapshot_sequence).toBe("2");
+    expect(threadRows[0]?.state).toEqual({ checkpointStep: 1 });
+    expect(threadRows[0]?.messages.map((m) => m.id)).toEqual([
+      "msg-ckpt-u1",
+      "msg-ckpt-a1",
+    ]);
+
+    // Partial streaming reply is not indexed yet, while user message remains searchable.
+    expect(await searchChannelMessages(db, aliceActor, "脉冲星中继站")).toEqual(
+      [],
+    );
+    expect(
+      (await searchChannelMessages(db, aliceActor, "白矮星光谱")).map(
+        (h) => h.messageId,
+      ),
+    ).toEqual(["msg-ckpt-u1"]);
+
+    // Finalize (default syncSearchIndex: true) indexes the completed reply.
+    await store.snapshot(
+      "thread-ckpt-1",
+      "run-ckpt-1",
+      [userMsg, finalAssistantMsg],
+      { checkpointStep: 2 },
+      3n,
+    );
+    expect(await searchChannelMessages(db, aliceActor, "脉冲星中继站")).toEqual(
+      [],
+    );
+    expect(
+      (await searchChannelMessages(db, aliceActor, "超新星遗迹目录")).map(
+        (h) => h.messageId,
+      ),
+    ).toEqual(["msg-ckpt-a1"]);
+
+    // Crash recovery: checkpoint skips search sync, server crashes before finalize,
+    // and closeInterruptedRun replays trailing events and syncs the recovered reply.
+    const crashUserMsg: Message = {
+      id: "msg-crash-u1",
+      role: "user",
+      content: "崩溃测试提问：暗物质晕模型",
+    };
+    await store.snapshot(
+      "thread-ckpt-crash",
+      "run-crash-1",
+      [crashUserMsg],
+      {},
+      0n,
+    );
+    await store.append("thread-ckpt-crash", "run-crash-1", {
+      type: EventType.RUN_STARTED,
+      threadId: "thread-ckpt-crash",
+      runId: "run-crash-1",
+    });
+    await store.append("thread-ckpt-crash", "run-crash-1", {
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "msg-crash-a1",
+      role: "assistant",
+    });
+    const contentSeq = await store.append("thread-ckpt-crash", "run-crash-1", {
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "msg-crash-a1",
+      delta: "中断前已生成片段：星云观测站",
+    });
+    await store.snapshot(
+      "thread-ckpt-crash",
+      "run-crash-1",
+      [
+        crashUserMsg,
+        {
+          id: "msg-crash-a1",
+          role: "assistant",
+          content: "中断前已生成片段：星云观测站",
+        },
+      ],
+      {},
+      contentSeq,
+      { syncSearchIndex: false },
+    );
+    expect(await searchChannelMessages(db, aliceActor, "星云观测站")).toEqual(
+      [],
+    );
+
+    // Simulate process crash releasing the run lock before finalize ran.
+    await db.$client.unsafe(
+      `UPDATE chisabot_local_threads
+       SET run_id = NULL, lock_expires_at = NULL
+       WHERE id = 'thread-ckpt-crash'`,
+    );
+    const recovered = await closeInterruptedRun(
+      db,
+      "thread-ckpt-crash",
+      "run-crash-1",
+    );
+    expect(recovered).toBe(true);
+    expect(
+      (await searchChannelMessages(db, aliceActor, "星云观测站")).map(
+        (h) => h.messageId,
+      ),
+    ).toEqual(["msg-crash-a1"]);
+  });
+
+  test(
+    "PGlite benchmark: 20 streaming checkpoints on a 200-message thread skip all channel_search_messages reads",
+    async () => {
+      const db = handle.db;
+      const { spyDb, queries } = createSqlSpyDb(db);
+      const store = new ConversationStore(spyDb);
+
+      await db.$client.unsafe(
+        `INSERT INTO channels (id, name, description, last_message_at)
+         VALUES ('ch-bench-200', '基准测试频道', 'direct', '2026-12-04T10:00:00Z')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO channel_memberships (channel_id, user_id)
+         VALUES ('ch-bench-200', 'user-alice')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO channel_agents (channel_id, agent_id)
+         VALUES ('ch-bench-200', 'agent-alpha')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id)
+         VALUES ('user-alice', 'ch-bench-200', 'thread-bench-200')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, run_id, lock_expires_at)
+         VALUES ('thread-bench-200', 'user-alice', 'agent-alpha', 'run-bench-200', now() + interval '5 minutes')`,
+      );
+
+      const history: Message[] = Array.from({ length: 200 }, (_, i) => ({
+        id: `bench-msg-${i}`,
+        role: i % 2 === 0 ? "user" : "assistant",
+        content: `历史消息 #${i}：用于模拟长对话线程的检索索引负载，包含多段中文与 DeploymentPipeline_${i} 日志详情。`,
+      }));
+
+      // Seed initial 200 historical messages into chisabot_local_threads and channel_search_messages.
+      await store.snapshot("thread-bench-200", "run-bench-200", history, {}, 1n);
+
+      const checkpointCount = 20;
+
+      // Baseline: syncSearchIndex enabled on every streaming checkpoint.
+      queries.length = 0;
+      const baselineStart = performance.now();
+      for (let i = 0; i < checkpointCount; i += 1) {
+        const streamingMessages: Message[] = [
+          ...history,
+          {
+            id: "bench-stream-a1",
+            role: "assistant",
+            content: `${"流式回复片段 ".repeat(i + 1)}token_${i}`,
+          },
+        ];
+        await store.snapshot(
+          "thread-bench-200",
+          "run-bench-200",
+          streamingMessages,
+          { step: i },
+          BigInt(i + 2),
+          { syncSearchIndex: true },
+        );
+      }
+      const baselineMs = performance.now() - baselineStart;
+      const baselineSearchQueries = queries.filter((q) =>
+        q.sqlText.includes("channel_search_messages"),
+      );
+      const baselineReadRows = queries
+        .filter((q) => q.sqlText.includes("FROM channel_search_messages"))
+        .reduce((sum, q) => sum + q.rowCount, 0);
+
+      // Post-fix: syncSearchIndex: false on every streaming checkpoint.
+      queries.length = 0;
+      const postFixStart = performance.now();
+      for (let i = 0; i < checkpointCount; i += 1) {
+        const streamingMessages: Message[] = [
+          ...history,
+          {
+            id: "bench-stream-a1",
+            role: "assistant",
+            content: `${"流式回复片段 ".repeat(i + 1)}postfix_token_${i}`,
+          },
+        ];
+        await store.snapshot(
+          "thread-bench-200",
+          "run-bench-200",
+          streamingMessages,
+          { step: i + checkpointCount },
+          BigInt(i + 2 + checkpointCount),
+          { syncSearchIndex: false },
+        );
+      }
+      const postFixMs = performance.now() - postFixStart;
+      const postFixSearchQueries = queries.filter((q) =>
+        q.sqlText.includes("channel_search_messages"),
+      );
+      const postFixReadRows = queries
+        .filter((q) => q.sqlText.includes("FROM channel_search_messages"))
+        .reduce((sum, q) => sum + q.rowCount, 0);
+
+      console.info(
+        JSON.stringify({
+          type: "checkpoint-search-sync-benchmark",
+          historyMessages: history.length,
+          checkpoints: checkpointCount,
+          baselineMs: Number(baselineMs.toFixed(2)),
+          postFixMs: Number(postFixMs.toFixed(2)),
+          speedup: Number((baselineMs / Math.max(postFixMs, 0.01)).toFixed(2)),
+          baselineSearchQueries: baselineSearchQueries.length,
+          baselineReadRows,
+          postFixSearchQueries: postFixSearchQueries.length,
+          postFixReadRows,
+        }),
+      );
+
+      expect(baselineSearchQueries.length).toBeGreaterThan(0);
+      expect(baselineReadRows).toBeGreaterThanOrEqual(
+        checkpointCount * history.length,
+      );
+      expect(postFixSearchQueries).toEqual([]);
+      expect(postFixReadRows).toBe(0);
+      expect(postFixMs).toBeLessThan(baselineMs);
+    },
+    30_000,
+  );
 });

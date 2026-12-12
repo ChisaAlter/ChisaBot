@@ -86,8 +86,8 @@ import {
   resolveCommittedTriageContract,
   TRIAGE_CLASSIFIER_BUDGET_MS,
   type TriageExecutionPhase,
-  TriageOverrideError,
   type TriageOverrideAction,
+  TriageOverrideError,
 } from "./conversations/mid-turn-triage";
 import { createDshRunJournal } from "./conversations/run-journal";
 import {
@@ -115,6 +115,13 @@ import {
 import { beginTurn } from "./runtime/quiesce";
 import { cancelSchedulesForDeletedThreads } from "./schedules/service";
 import {
+  annotateMessagesWithBranches,
+  BranchError,
+  hasBranchTree,
+  selectThreadBranch,
+  syncBranchNodesFromMessages,
+} from "./thread-branches";
+import {
   anchorsPresent,
   classifyMidTurnIntent,
   INBOX_TEXT_LIMIT,
@@ -134,13 +141,6 @@ import {
   readCachedThreadMessages,
   THREAD_MESSAGES_DELTA_HANDLED_HEADER,
 } from "./thread-messages-delta";
-import {
-  annotateMessagesWithBranches,
-  BranchError,
-  hasBranchTree,
-  selectThreadBranch,
-  syncBranchNodesFromMessages,
-} from "./thread-branches";
 import {
   afterTruncate,
   dropTombstoned,
@@ -1001,6 +1001,7 @@ export class ConversationStore {
     messages: readonly Message[],
     state: unknown,
     sequence: bigint,
+    options?: { syncSearchIndex?: boolean },
   ) {
     const runInTx = async (tx: {
       unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
@@ -1029,14 +1030,16 @@ export class ConversationStore {
           "Thread run no longer owns its lock",
           409,
         );
-      await syncDirectThreadSearchMessages(tx, {
-        threadId,
-        ownerUserId: updated.owner_user_id,
-        agentId: updated.agent_id,
-        messages,
-        fallbackTimestamp: updated.updated_at,
-        cacheKey: this.database.$client,
-      });
+      if (options?.syncSearchIndex !== false) {
+        await syncDirectThreadSearchMessages(tx, {
+          threadId,
+          ownerUserId: updated.owner_user_id,
+          agentId: updated.agent_id,
+          messages,
+          fallbackTimestamp: updated.updated_at,
+          cacheKey: this.database.$client,
+        });
+      }
       if (await hasBranchTree(tx, threadId)) {
         await syncBranchNodesFromMessages(tx, threadId, messages, {
           runId,
@@ -3000,6 +3003,7 @@ class PostgresAgentRunner implements ConversationRunner {
               ),
               prepared.sanitize(checkpoint.state),
               checkpoint.sequence,
+              { syncSearchIndex: false },
             )
           : Promise.resolve(),
       );
