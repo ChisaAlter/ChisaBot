@@ -301,6 +301,8 @@ export function AccountMenu({
   };
   const hideCompactTip = () => setCompactTip(null);
 
+  const hasVisibleTriggerLabel =
+    Boolean(name) || Boolean(runtimeMode.visible && runtimeMode.tinyLabel);
   const trigger = compact ? (
     <button
       aria-label={"账号与设置"}
@@ -313,7 +315,11 @@ export function AccountMenu({
       type="button"
     />
   ) : (
-    <button aria-label={"账号与设置"} className="acct-row" type="button" />
+    <button
+      aria-label={hasVisibleTriggerLabel ? undefined : "账号与设置"}
+      className="acct-row"
+      type="button"
+    />
   );
   const triggerBody = compact ? (
     <>

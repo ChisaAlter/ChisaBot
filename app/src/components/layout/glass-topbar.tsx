@@ -80,6 +80,7 @@ export function GlassAvatar({
   const { data: user } = useQuery(currentUserQueryOptions());
   return (
     <span
+      aria-hidden="true"
       className={cn("glass-avatar", ring && "glass-avatar-ring")}
       style={{ width: size, height: size, fontSize: size * 0.36 }}
     >
