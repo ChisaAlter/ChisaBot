@@ -540,11 +540,13 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
     const prev = lifecycleLocks.get(appId) ?? Promise.resolve();
     const next = prev.catch(() => {}).then(fn);
     lifecycleLocks.set(appId, next);
-    void next.finally(() => {
-      if (lifecycleLocks.get(appId) === next) {
-        lifecycleLocks.delete(appId);
-      }
-    });
+    void next
+      .finally(() => {
+        if (lifecycleLocks.get(appId) === next) {
+          lifecycleLocks.delete(appId);
+        }
+      })
+      .catch(() => {});
     return next;
   }
 
