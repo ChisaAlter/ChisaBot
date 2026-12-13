@@ -11,11 +11,22 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { motion } from "motion/react";
-import { type CSSProperties, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
+import {
+  useExternalConnection,
+  useModalFocusContainment,
+  useTimeout,
+  useWindowEvent,
+} from "@/hooks";
 import { syncStartLinks } from "@/lib/browser-bookmarks";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import {
@@ -696,6 +707,26 @@ export function ComputerView({
    * believed somebody was driving it.
    */
   const wheelHere = driving && !settled;
+  const takeoverDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const presenceTakeoverRef = useMemo(() => presenceRef("has-takeover"), []);
+  const bindTakeoverDialogRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      takeoverDialogRef.current = node;
+      const cleanupPresence = presenceTakeoverRef(node);
+      return () => {
+        takeoverDialogRef.current = null;
+        if (typeof cleanupPresence === "function") cleanupPresence();
+      };
+    },
+    [presenceTakeoverRef],
+  );
+  useModalFocusContainment({
+    active: expanded,
+    containerRef: takeoverDialogRef,
+    initialFocusRef: wheelHere ? undefined : closeButtonRef,
+    restoreFocus: true,
+  });
 
   type CompletedDemonstration = StopDemonstrationResult & {
     steps: Array<{ uid: string; label: string }>;
@@ -929,6 +960,7 @@ export function ComputerView({
   );
   const closeButton = (
     <button
+      ref={closeButtonRef}
       type="button"
       className="computer-takeover-close"
       aria-label={wheelHere ? "交还并关闭" : "关闭"}
@@ -1177,7 +1209,8 @@ export function ComputerView({
               onAnimationComplete={() => {
                 if (!expanded) takeoverPresence.onExited();
               }}
-              ref={presenceRef("has-takeover")}
+              ref={bindTakeoverDialogRef}
+              tabIndex={-1}
               transition={{
                 duration: prefersReducedMotion()
                   ? 0

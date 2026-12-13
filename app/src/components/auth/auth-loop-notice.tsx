@@ -3,7 +3,7 @@ import { useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
-import { useAutoFocus, useDocumentSync } from "@/hooks";
+import { useDocumentSync, useModalFocusContainment } from "@/hooks";
 import {
   isLoginLoopDetected,
   signOutAndReLogin,
@@ -42,8 +42,14 @@ export function AuthLoopCard({
     errorToast: (error) => error.message || "退出登录失败，请稍后再试。",
   });
   const pending = signOut.state === "pending";
+  const cardRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  useAutoFocus(buttonRef, true);
+  useModalFocusContainment({
+    active: true,
+    containerRef: cardRef,
+    initialFocusRef: buttonRef,
+    restoreFocus: false,
+  });
   return (
     <div className="page-loader-overlay" data-auth-loop="">
       <div
@@ -54,7 +60,9 @@ export function AuthLoopCard({
         data-btn-state="error"
         data-surface="elevated"
         data-tone="danger"
+        ref={cardRef}
         role="alertdialog"
+        tabIndex={-1}
       >
         <div
           className="page-loader-title flex items-center justify-center gap-2"

@@ -15,7 +15,11 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { useImageLoadState, useInertRoot, useWindowEvent } from "@/hooks";
+import {
+  useImageLoadState,
+  useModalFocusContainment,
+  useWindowEvent,
+} from "@/hooks";
 import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
 import { DURATION_MS, prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
@@ -45,18 +49,6 @@ export type LightboxImage = {
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
-
-const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), a[href]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"]):not(:disabled)';
-
-function isFocusableElementVisible(el: HTMLElement): boolean {
-  if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
-  if (typeof window === "undefined" || typeof getComputedStyle !== "function") {
-    return true;
-  }
-  const style = getComputedStyle(el);
-  return style.display !== "none" && style.visibility !== "hidden";
-}
 
 function isMacDesktop(): boolean {
   return (
@@ -98,7 +90,6 @@ export function Lightbox({
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const opener = useRef<Element | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const hasSwitched = useRef(false);
   const drag = useRef<{
@@ -156,11 +147,14 @@ export function Lightbox({
     if (z === 1) setPan({ x: 0, y: 0 });
   }, []);
 
-  useInertRoot(Boolean(image));
+  useModalFocusContainment({
+    active: Boolean(image),
+    containerRef: rootRef,
+    initialFocusRef: closeRef,
+    restoreFocus: true,
+  });
 
   useLayoutEffect(() => {
-    opener.current = document.activeElement;
-    closeRef.current?.focus({ preventScroll: true });
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -169,8 +163,6 @@ export function Lightbox({
         closeTimerRef.current = null;
       }
       document.body.style.overflow = overflow;
-      if (opener.current instanceof HTMLElement)
-        opener.current.focus({ preventScroll: true });
     };
   }, []);
 
@@ -190,27 +182,6 @@ export function Lightbox({
       else if (singleKeyShortcutsEnabled && event.key === "-")
         zoomTo(zoom - 0.5);
       else if (singleKeyShortcutsEnabled && event.key === "0") zoomTo(1);
-      else if (event.key === "Tab") {
-        // 焦点锁严格限定在当前灯箱内，并过滤掉 :disabled 与隐藏控件。
-        const root = rootRef.current;
-        const focusable = Array.from(
-          root?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [],
-        ).filter(isFocusableElementVisible);
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (!first || !last) return;
-        const active = document.activeElement as HTMLElement | null;
-        if (!active || !focusable.includes(active)) {
-          event.preventDefault();
-          (event.shiftKey ? last : first).focus();
-        } else if (event.shiftKey && active === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && active === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
     },
     true,
   );
@@ -298,6 +269,7 @@ export function Lightbox({
       }}
       ref={rootRef}
       role="dialog"
+      tabIndex={-1}
     >
       <div
         className="rp-lightbox-bar"
