@@ -57,6 +57,7 @@ import {
 import { grantRoster } from "@/lib/agents/grant-roster";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { storeMcpToken } from "@/lib/credentials/mutations";
+import { deviceListQueryOptions } from "@/lib/devices";
 import { pageHead } from "@/lib/page-title";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import {
@@ -140,9 +141,89 @@ function toggled(
 export function connectionKindFor(
   server: PluginServer | undefined,
   auth: CatalogueItem["auth"] | undefined,
-): CatalogueItem["auth"] | "brokered" {
+): CatalogueItem["auth"] | "brokered" | "device" {
+  if (server?.provenance === "device") return "device";
   if (server?.provenance === "composio") return "brokered";
   return auth ?? "deployment-bearer";
+}
+
+export function parseDeviceMcpMetadata(server: Pick<PluginServer, "url" | "vendor">): {
+  deviceId: string | null;
+  source: string | null;
+} {
+  if (server.url.startsWith("device://")) {
+    const rest = server.url.slice("device://".length);
+    const slash = rest.indexOf("/");
+    const rawDeviceId = slash >= 0 ? rest.slice(0, slash) : rest;
+    const rawSource = slash >= 0 ? rest.slice(slash + 1) : "";
+    const safeDecode = (val: string) => {
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    };
+    return {
+      deviceId: rawDeviceId ? safeDecode(rawDeviceId) : null,
+      source: rawSource ? safeDecode(rawSource) : null,
+    };
+  }
+  if (server.vendor.startsWith("device:")) {
+    const id = server.vendor.slice("device:".length).trim();
+    return { deviceId: id || null, source: server.url || null };
+  }
+  return { deviceId: null, source: server.url || null };
+}
+
+function DeviceMcpConnectionRows({ server }: { server: PluginServer }) {
+  const { deviceId, source } = parseDeviceMcpMetadata(server);
+  const devicesQuery = useQuery(deviceListQueryOptions(false));
+  const matchedDevice = deviceId
+    ? (devicesQuery.data?.devices ?? []).find((d) => d.id === deviceId)
+    : undefined;
+  const deviceDisplay = matchedDevice
+    ? `${matchedDevice.name}${matchedDevice.online ? "（在线）" : "（离线）"}`
+    : deviceId
+      ? `设备 ${deviceId}`
+      : "已配对电脑";
+
+  return (
+    <div data-testid="device-mcp-connection-card">
+      <Item size="sm">
+        <ItemContent>
+          <ItemTitle>{"已配对电脑"}</ItemTitle>
+          <ItemDescription>
+            {deviceId
+              ? `${deviceDisplay} · 设备 ID：${deviceId}`
+              : "由已配对的本地电脑承载运行"}
+          </ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          <Button
+            data-testid="device-mcp-go-devices"
+            nativeButton={false}
+            render={<Link to="/settings/devices" />}
+            size="sm"
+            variant="outline"
+          >
+            {"管理设备"}
+          </Button>
+        </ItemActions>
+      </Item>
+      <Separator />
+      <Item size="sm">
+        <ItemContent>
+          <ItemTitle>{"本地启动命令"}</ItemTitle>
+          <ItemDescription className="break-all font-mono text-xs">
+            {source || "stdio"}
+          </ItemDescription>
+        </ItemContent>
+        <ItemActions>
+          <span className="text-muted-foreground text-xs">{"本地 stdio"}</span>
+        </ItemActions>
+      </Item>
+    </div>
+  );
 }
 
 /**
@@ -695,7 +776,9 @@ function RouteComponent() {
                 : auth === "brokered"
                   ? /* The row below says how, at length. This says whose account it is, which is the part that decides what an administrator has to do here — which is nothing. */
                     "通过 Composio 访问，Composio 持有每个人的账户。"
-                  : "此部署呈现给供应商的内容。一种凭据，供所有人使用。"
+                  : auth === "device"
+                    ? "运行在已配对的本地电脑上，调用经设备通道路由至本地进程，无需配置远程 Bearer 令牌。"
+                    : "此部署呈现给供应商的内容。一种凭据，供所有人使用。"
           }
           title={"连接"}
         >
@@ -764,6 +847,10 @@ function RouteComponent() {
                   </span>
                 </ItemActions>
               </Item>
+            ) : null}
+
+            {auth === "device" ? (
+              <DeviceMcpConnectionRows server={server} />
             ) : null}
 
             {auth === "deployment-bearer" ? (
@@ -1077,16 +1164,18 @@ function RouteComponent() {
            */
           action={
             <div className="flex gap-1.5">
-              <Button
-                feedback="refresh"
-                mutation={refresh}
-                onClick={() => refresh.mutate(key)}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                {"刷新工具"}
-              </Button>
+              {auth !== "device" ? (
+                <Button
+                  feedback="refresh"
+                  mutation={refresh}
+                  onClick={() => refresh.mutate(key)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {"刷新工具"}
+                </Button>
+              ) : null}
               {/*
                * Outline where refresh is ghost: granting is the thing an administrator came to
                * this section to do. Hidden rather than disabled with nothing to grant — a dialog
@@ -1141,7 +1230,10 @@ function RouteComponent() {
           </PageRows>
           {server.tools.length === 0 ? (
             <PageEmpty>
-              {server.lastError ?? "未列出工具。刷新以再次询问供应商。"}
+              {server.lastError ??
+                (auth === "device"
+                  ? "尚未收到该配对电脑上报的本地工具列表，请在已配对电脑的 ChisaBot 客户端同步本地 MCP 工具。"
+                  : "未列出工具。刷新以再次询问供应商。")}
             </PageEmpty>
           ) : (
             <PageRows>
@@ -1294,7 +1386,7 @@ function RouteComponent() {
         </PageSection>
       ) : null}
 
-      {server ? (
+      {server && auth !== "device" ? (
         <McpEnhancementsCard
           serverId={server.id}
           toolNames={server.tools.map((tool) => tool.name)}

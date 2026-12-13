@@ -135,9 +135,13 @@ function summaryFor(
    */
   auth: CatalogueItem["auth"] | undefined,
   youConnected: boolean,
+  connectionsFailed = false,
 ): string {
+  if (auth === "user-oauth" && connectionsFailed) return "连接状态读取失败";
   if (auth === "user-oauth" && !youConnected) return "未连接";
-  if (server.tools.length === 0) return "尚无工具";
+  if (server.tools.length === 0) {
+    return server.provenance === "device" ? "本地电脑 MCP · 尚无工具" : "尚无工具";
+  }
 
   const tools = `${server.tools.length} 个工具`;
   if (server.autoGrantAll) return `${tools} · 全员机器人默认可用`;
@@ -190,6 +194,7 @@ function RouteComponent() {
   const connected = new Set(
     (connections.data?.connections ?? []).map((row) => row.serverId),
   );
+  const connectionsFailed = connections.isError;
   const added = new Set((plugins.data?.servers ?? []).map((s) => s.id));
   const explore = (plugins.data?.catalogue ?? []).filter(
     (entry) => !added.has(entry.key),
@@ -197,6 +202,9 @@ function RouteComponent() {
   /** Keyed by catalogue key, which is also the server id, so a row can ask how it is reached. */
   const authByKey = new Map(
     (plugins.data?.catalogue ?? []).map((entry) => [entry.key, entry.auth]),
+  );
+  const hasUserOAuthServer = (plugins.data?.servers ?? []).some(
+    (server) => authByKey.get(server.id) === "user-oauth",
   );
 
   return (
@@ -239,6 +247,26 @@ function RouteComponent() {
             settingItem="plugins.custom-mcp"
             title={"已连接"}
           >
+            {connectionsFailed && hasUserOAuthServer ? (
+              <div
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+                data-testid="plugins-connections-error"
+                role="alert"
+              >
+                <span>
+                  {"无法读取个人账号连接状态，部分按人授权插件的连接状态暂不可用。"}
+                </span>
+                <Button
+                  data-testid="plugins-connections-retry"
+                  onClick={() => void connections.refetch()}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
+              </div>
+            ) : null}
             {plugins.data?.servers.length === 0 ? (
               <PageEmpty>{"尚未连接任何内容。所有可用内容如下。"}</PageEmpty>
             ) : (
@@ -289,6 +317,7 @@ function RouteComponent() {
                               server,
                               authByKey.get(server.id),
                               connected.has(server.id),
+                              connectionsFailed,
                             )}
                           </span>
                           <IconChevronRight className="size-4 shrink-0 text-muted-foreground" />

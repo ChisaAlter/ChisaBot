@@ -39,6 +39,7 @@ export {
   INVALID_CLIENT,
   isDeploymentFault,
   type OAuthClient,
+  type PairedDeviceCheck,
   type PluginDecision,
   PluginInvariantError,
   type PluginKind,
@@ -124,6 +125,7 @@ export function createPluginStore(options: PluginStoreOptions) {
     connectionTokenFor: oauthLayer.connectionTokenFor,
     globalAutoGrantServers: grantLayer.globalAutoGrantServers,
     mcpGrantsForServers: grantLayer.mcpGrantsForServers,
+    verifyPairedDevice: options.verifyPairedDevice,
   });
   requireServerRef = serverLayer.requireServer;
 

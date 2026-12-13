@@ -47,6 +47,7 @@ import {
   deploymentFaultSentence,
   isDeploymentFault,
   type OAuthClient,
+  type PairedDeviceCheck,
   type PluginKind,
   PluginRefusedError,
   type PluginStore,
@@ -64,6 +65,9 @@ import {
  * this grant to belong to.
  */
 export type ConnectingPersonCheck = (userId: string) => Promise<boolean>;
+export type { PairedDeviceCheck };
+
+const SYNTHETIC_DEVICE_IDS = new Set(["paired-pc", "unknown"]);
 
 /**
  * What somebody is told when the broker itself failed, and what is deliberately kept out of it.
@@ -194,6 +198,8 @@ export function createPluginRoutes(
     resolveSessionUserId?: (request: Request) => Promise<string | null>;
     /** 可选：读取某个连接器当前的配置版本号，与 state 中封存的 configRevision 核对防授权中途篡改。 */
     configRevisionFor?: (serverId: string) => Promise<string | undefined>;
+    /** 可选：校验已配对电脑 ID 是否存在且处于活跃未撤销态（供 `/servers/device` 路由级检验）。 */
+    pairedDeviceActive?: PairedDeviceCheck;
   },
   /**
    * The broker this deployment talks to when an app is connected for somebody rather than
@@ -885,11 +891,35 @@ export function createPluginRoutes(
       );
     }
 
+    const trimmedDeviceId = body.deviceId.trim();
+    if (SYNTHETIC_DEVICE_IDS.has(trimmedDeviceId.toLowerCase())) {
+      return context.json(
+        {
+          error:
+            "无法使用占位设备 ID 登记本地 MCP，请先在「设备」页面配对真实电脑。",
+        },
+        400,
+      );
+    }
+
+    if (
+      connect?.pairedDeviceActive &&
+      !(await connect.pairedDeviceActive(trimmedDeviceId))
+    ) {
+      return context.json(
+        {
+          error:
+            "目标已配对电脑不存在或已撤销，请先在「设备」页面完成电脑配对。",
+        },
+        400,
+      );
+    }
+
     try {
       const server = await store.registerDeviceMcpServer({
         id: body.id.trim(),
         title: body.title.trim(),
-        deviceId: body.deviceId.trim(),
+        deviceId: trimmedDeviceId,
         source: body.source.trim(),
         ...(typeof body.url === "string" ? { url: body.url.trim() } : {}),
         by: actorEmail(context),

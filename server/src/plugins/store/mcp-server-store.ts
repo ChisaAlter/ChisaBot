@@ -11,6 +11,7 @@ import {
 import {
   composioConnections,
   credentials as credentialRows,
+  devices,
   mcpServers,
   mcpTools,
   pluginGrants,
@@ -84,7 +85,10 @@ export type McpServerStoreDeps = {
   ) => Promise<{ token?: string }>;
   globalAutoGrantServers: () => Promise<Set<string>>;
   mcpGrantsForServers: (serverIds: string[]) => Promise<Map<string, string[]>>;
+  verifyPairedDevice?: (deviceId: string) => Promise<boolean>;
 };
+
+const SYNTHETIC_DEVICE_IDS = new Set(["paired-pc", "unknown"]);
 
 /**
  * Manages MCP server lifecycle (`mcp_servers`) and advertised tool cache (`mcp_tools`).
@@ -104,6 +108,17 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
     globalAutoGrantServers,
     mcpGrantsForServers,
   } = deps;
+
+  const verifyPairedDevice =
+    deps.verifyPairedDevice ??
+    (async (deviceId: string): Promise<boolean> => {
+      const [row] = await database
+        .select({ id: devices.id })
+        .from(devices)
+        .where(and(eq(devices.id, deviceId), isNull(devices.revokedAt)))
+        .limit(1);
+      return Boolean(row);
+    });
 
   async function requireServer(serverId: string): Promise<ResolvedServer> {
     const [row] = await database
@@ -958,6 +973,17 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         );
       }
 
+      const trimmedDeviceId = input.deviceId.trim();
+      if (
+        !trimmedDeviceId ||
+        SYNTHETIC_DEVICE_IDS.has(trimmedDeviceId.toLowerCase()) ||
+        !(await verifyPairedDevice(trimmedDeviceId))
+      ) {
+        throw new CustomServerRefusedError(
+          "目标已配对电脑不存在或已撤销，请先在「设备」页面完成电脑配对。",
+        );
+      }
+
       const [existing] = await database
         .select({
           url: mcpServers.url,
@@ -974,7 +1000,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         );
       }
 
-      let storedUrl = `device://${encodeURIComponent(input.deviceId.trim() || "unknown")}/${encodeURIComponent(input.source.trim() || "stdio")}`;
+      let storedUrl = `device://${encodeURIComponent(trimmedDeviceId)}/${encodeURIComponent(input.source.trim() || "stdio")}`;
       if (input.url?.trim()) {
         let parsed: URL;
         try {
@@ -990,7 +1016,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         storedUrl = `${parsed.origin}${parsed.pathname}`;
       }
 
-      const vendor = `device:${input.deviceId.trim().slice(0, 40) || "unknown"}`;
+      const vendor = `device:${trimmedDeviceId.slice(0, 40)}`;
       const storable = input.tools
         ? storableTools(input.id, input.tools)
         : null;

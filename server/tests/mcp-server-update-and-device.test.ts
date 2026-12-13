@@ -11,6 +11,7 @@ import {
   agents,
   auditEvents,
   credentials as credentialRows,
+  devices,
   mcpServers,
   pluginGrants,
 } from "../src/db/schema";
@@ -58,6 +59,29 @@ describe("PATCH /servers/:id & POST /servers/device", () => {
       { id: "bot-alpha", name: "Alpha", type: "built_in", configuration: {} },
       { id: "bot-beta", name: "Beta", type: "built_in", configuration: {} },
       { id: "bot-gamma", name: "Gamma", type: "built_in", configuration: {} },
+    ]);
+
+    await db.insert(devices).values([
+      {
+        id: "dev-mac-1",
+        ownerUserId: "admin-1",
+        name: "Mac Studio",
+        platform: "darwin",
+        tokenHash: "hash-active-1",
+        capabilities: {},
+        allowedRoots: {} as Record<string, unknown>,
+        revokedAt: null,
+      },
+      {
+        id: "dev-revoked-1",
+        ownerUserId: "admin-1",
+        name: "Old Laptop",
+        platform: "darwin",
+        tokenHash: "hash-revoked-1",
+        capabilities: {},
+        allowedRoots: {} as Record<string, unknown>,
+        revokedAt: new Date("2026-01-01T00:00:00.000Z"),
+      },
     ]);
 
     credStore = createCredentialStore(db);
@@ -358,6 +382,30 @@ describe("PATCH /servers/:id & POST /servers/device", () => {
     expect(body.server.id).toBe("local-fs");
     expect(body.server.provenance).toBe("device");
     expect(body.server.url).toContain("device://dev-mac-1/");
+
+    // Reject synthetic "paired-pc", unknown, and revoked device IDs with HTTP 400 and zero DB writes.
+    for (const [badServerId, badDeviceId] of [
+      ["phantom-paired", "paired-pc"],
+      ["phantom-missing", "dev-does-not-exist"],
+      ["phantom-revoked", "dev-revoked-1"],
+    ] as const) {
+      const rejected = await adminApp.request("/servers/device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: badServerId,
+          title: "Should Fail",
+          deviceId: badDeviceId,
+          source: "npx -y @modelcontextprotocol/server-filesystem",
+        }),
+      });
+      expect(rejected.status).toBe(400);
+      const rows = await db
+        .select({ id: mcpServers.id })
+        .from(mcpServers)
+        .where(eq(mcpServers.id, badServerId));
+      expect(rows).toHaveLength(0);
+    }
 
     // PATCH on a device-provenance server is refused
     const patchDevice = await adminApp.request("/servers/local-fs", {
