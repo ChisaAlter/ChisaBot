@@ -387,6 +387,7 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
   const agents = useQuery(agentListQueryOptions());
   const bot = agents.data?.find((b) => b.id === step.botId);
   const [expanded, setExpanded] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
   const long = step.output.length > 1600;
   const stepIndex = run.steps.indexOf(step);
   const index = stepIndex + 1;
@@ -397,6 +398,16 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
     await workflowsApi.retry(run.id, { stepId: step.id, mode: "targeted_fix" });
     await queryClient.invalidateQueries({ queryKey: workflowKeys.run(run.id) });
     toast.success(`已从「${step.name}」继续重试`);
+  });
+
+  const retrySingleStep = useAsyncAction(async () => {
+    await workflowsApi.retry(run.id, {
+      stepId: step.id,
+      mode: "targeted_fix",
+      singleStep: true,
+    });
+    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(run.id) });
+    toast.success(`已开始仅重跑「${step.name}」`);
   });
 
   return (
@@ -421,12 +432,25 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
           <StepStatusBadge status={step.status} />
           {!runActive && (step.status === "failed" || step.status === "cancelled") ? (
             <Button
-              disabled={retryStep.state === "pending"}
+              disabled={retryStep.state === "pending" || retrySingleStep.state === "pending"}
               onClick={() => void retryStep.run().catch((e: Error) => toast.error(e.message))}
               size="xs"
               variant="outline"
             >
               {"重试此步"}
+            </Button>
+          ) : null}
+          {!runActive &&
+          (step.status === "succeeded" ||
+            step.status === "failed" ||
+            step.status === "cancelled") ? (
+            <Button
+              disabled={retrySingleStep.state === "pending" || retryStep.state === "pending"}
+              onClick={() => void retrySingleStep.run().catch((e: Error) => toast.error(e.message))}
+              size="xs"
+              variant="ghost"
+            >
+              {"仅重跑此步"}
             </Button>
           ) : null}
           {step.tokens || elapsed ? (
@@ -454,6 +478,23 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
           <IconShieldCheck className="size-3.5" />
           {`验收结论（${step.gateResult.decision}）：${step.gateResult.summary ?? step.gateResult.reason}`}
         </p>
+      ) : null}
+      {step.renderedPrompt ? (
+        <div className="mt-2">
+          <button
+            aria-expanded={promptOpen}
+            className="wf-more"
+            onClick={() => setPromptOpen((v) => !v)}
+            type="button"
+          >
+            {promptOpen ? "收起实际提示词" : "查看实际提示词"}
+          </button>
+          {promptOpen ? (
+            <pre className="wf-pre mt-2 max-h-80 overflow-auto rounded-lg border border-border/60 p-3 text-xs">
+              {step.renderedPrompt}
+            </pre>
+          ) : null}
+        </div>
       ) : null}
 
       {step.output ? (

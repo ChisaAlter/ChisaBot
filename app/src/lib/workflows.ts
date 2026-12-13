@@ -119,16 +119,43 @@ async function send<T>(
   return data as T;
 }
 
+export type WorkflowPromptPreview = {
+  stepId: string;
+  stepName: string;
+  renderedPrompt: string;
+  estimatedTokens: number;
+  maxTokens: number;
+  missingSkills: string[];
+};
+
 export const workflowsApi = {
   create: (definition: WorkflowDefinition) =>
     send<{ workflow: WorkflowDetail }>("/api/workflows", "POST", {
       definition,
     }),
   update: (id: string, definition: WorkflowDefinition) =>
-    send<{ workflow: WorkflowDetail; warnings: string[] }>(
+    send<{
+      workflow: WorkflowDetail;
+      warnings: string[];
+      schedule?: { id: string; status: "paused"; cron: string; title: string };
+    }>(
       `/api/workflows/${encodeURIComponent(id)}`,
       "PUT",
       { definition },
+    ),
+  previewPrompt: (
+    id: string,
+    payload: {
+      stepId: string;
+      definition?: WorkflowDefinition;
+      inputs?: Record<string, unknown>;
+      stepOutputs?: Record<string, string>;
+    },
+  ) =>
+    send<WorkflowPromptPreview>(
+      `/api/workflows/${encodeURIComponent(id)}/preview-prompt`,
+      "POST",
+      payload,
     ),
   remove: (id: string) =>
     send<{ ok: true }>(`/api/workflows/${encodeURIComponent(id)}`, "DELETE"),
@@ -186,6 +213,7 @@ export const workflowsApi = {
       mode?: "targeted_fix" | "full_redo";
       comment?: string;
       bindings?: Record<string, string>;
+      singleStep?: boolean;
     },
   ) =>
     send<{ run: WorkflowRunView | null }>(
