@@ -55,6 +55,8 @@ export type ActivityScope = {
   human?: boolean;
   /** 这次请求 / 工具调用已经记过一步，后面顺带的截图、读取不再另记。 */
   recorded?: boolean;
+  /** 调用方（如 POST /:botId/navigate）会自行留帧并按同一 toolCallId 写入 pageFrames，后台活动记录跳过重复截帧。 */
+  callerCapturesFrame?: boolean;
 };
 
 const scopes = new AsyncLocalStorage<ActivityScope>();
@@ -592,7 +594,8 @@ export function withComputerActivity(
             }),
           ),
         );
-        if (plan.frame) void captureFrame(store, botId, id);
+        if (plan.frame && !scope?.callerCapturesFrame)
+          void captureFrame(store, botId, id);
       }
       return result;
     } catch (error) {

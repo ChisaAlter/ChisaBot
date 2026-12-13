@@ -473,9 +473,22 @@ export function createComputerGateway(
    */
   const DOWNLOAD_BACKSTOP_MS = 300_000;
 
-  /** Read-only, so it passes straight through. Nothing has changed and there is nothing to decide. */
+  /** 同一 Bot 并发的 /screenshot 请求复用同一次在途截图，避免 routes 与 activity-recorder 撞上 CaptureGate 503。 */
+  const inFlightScreenshots = new Map<string, Promise<ScreenshotResult>>();
+
+  /** Read-only, so it passes straight through. Concurrent callers per bot share one in-flight capture. */
   async function screenshot(botId: string): Promise<ScreenshotResult> {
-    return get<ScreenshotResult>(botId, "/screenshot");
+    const existing = inFlightScreenshots.get(botId);
+    if (existing) return existing;
+    const pending = get<ScreenshotResult>(botId, "/screenshot");
+    inFlightScreenshots.set(botId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (inFlightScreenshots.get(botId) === pending) {
+        inFlightScreenshots.delete(botId);
+      }
+    }
   }
 
   /**
