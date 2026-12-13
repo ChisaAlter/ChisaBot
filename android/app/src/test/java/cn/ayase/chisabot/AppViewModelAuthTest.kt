@@ -238,7 +238,14 @@ class AppViewModelAuthTest {
         assertEquals(listOf(Screen.Bots), vmNshCold.stack.toList())
 
         // Non-NSH builds continue restoring remembered webStartPath directly into Screen.Web
-        val vmWebOnly = newVm(prefs = prefs, nshEnabled = false)
+        val prefsWebOnly = MemoryPrefs().apply {
+            edit()
+                .putString("server", "https://bot.example.com")
+                .putBoolean("loggedIn", true)
+                .putString("webPath:https://bot.example.com", "/settings/devices")
+                .apply()
+        }
+        val vmWebOnly = newVm(prefs = prefsWebOnly, nshEnabled = false)
         vmWebOnly.start()
         assertEquals(listOf(Screen.Web("/settings/devices", "ChisaBot")), vmWebOnly.stack.toList())
     }
