@@ -951,6 +951,41 @@ export class ConversationStore {
     };
   }
 
+  /** 只投影每条消息的 `(id, role)`，供 stopped/fallbacks 元数据查询在未命中 messagesCache 时避免拉取正文与附件。 */
+  async threadMessageRefs(
+    threadId: string,
+  ): Promise<{ id: string; role: string }[]> {
+    const rows = await this.database.$client.unsafe<
+      { refs: { id?: unknown; role?: unknown }[] | null }[]
+    >(
+      `SELECT COALESCE(
+         (
+           SELECT jsonb_agg(
+             jsonb_build_object('id', elem->>'id', 'role', elem->>'role')
+             ORDER BY ord
+           )
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+           ) WITH ORDINALITY AS t(elem, ord)
+           WHERE elem->>'id' IS NOT NULL AND elem->>'role' IS NOT NULL
+         ),
+         '[]'::jsonb
+       ) AS refs
+       FROM chisabot_local_threads
+       WHERE id = $1`,
+      [threadId],
+    );
+    if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
+    const raw = Array.isArray(rows[0].refs) ? rows[0].refs : [];
+    const out: { id: string; role: string }[] = [];
+    for (const item of raw) {
+      if (typeof item?.id === "string" && typeof item?.role === "string") {
+        out.push({ id: item.id, role: item.role });
+      }
+    }
+    return out;
+  }
+
   async ownedMessages({
     threadId,
     userId,
@@ -4907,33 +4942,85 @@ export async function createLocalConversations(
     return { tokens: estimateTokens(messages), source: "estimate" };
   };
 
+  const runner = new PostgresAgentRunner(store, client, inbox);
+  const messagesCache = createThreadMessagesCache();
+  let workers: ThreadWorkerRoutes | undefined;
+  let triageClassifier: MidTurnTriageClassifier | undefined =
+    options?.triageClassifier;
+
+  /** 若 messagesCache 命中且 `${digest}:${count}` 内容键一致，直接复用内存消息列表，免去数据库读取与 JSONB 展开。 */
+  const loadCachedRawMessages = async (
+    threadId: string,
+  ): Promise<readonly { id?: unknown; role?: unknown }[] | null> => {
+    const cached = messagesCache.get(threadId);
+    if (!cached) return null;
+    const { digest, count } = await store.threadMessagesDigest(threadId);
+    if (cached.digest !== `${digest}:${count}`) {
+      return null;
+    }
+    return cached.rawMessages as readonly { id?: unknown; role?: unknown }[];
+  };
+
+  /** 优先复用新鲜 messagesCache 提取 `(id, role)`，未命中时走 SQL 轻量投影，绝不拉取完整 messages JSONB。 */
+  const loadMessageRefs = async (
+    threadId: string,
+  ): Promise<readonly { id: string; role: string }[]> => {
+    const cached = await loadCachedRawMessages(threadId);
+    if (cached) {
+      const refs: { id: string; role: string }[] = [];
+      for (const message of cached) {
+        if (
+          typeof message?.id === "string" &&
+          typeof message?.role === "string"
+        ) {
+          refs.push({ id: message.id, role: message.role });
+        }
+      }
+      return refs;
+    }
+    return store.threadMessageRefs(threadId);
+  };
+
   /**
    * 「已停止」标记（2026-10-13 第四轮）：用户按停止的那些轮次，用开启那一轮的用户消息 id 表示。
    * 一轮里用到浏览器时会拆成好几次运行（前端工具要回到浏览器执行），被停的那次运行输入里可能只有工具
    * 结果，所以往回找它前面最近的一条用户消息。只读，不改历史；标记本身不进对话（不会发给模型）。
-   * 无 stopped run 时直接返回空数组，不拉取 messages JSONB。
+   * 在 SQL 内仅投影 input.messages 的 id 列表；无 stopped run 时直接返回空数组，不拉取 messages JSONB。
    */
   const stoppedTurns = async (
     threadId: string,
-    loadMessages: () => Promise<readonly Message[]>,
+    loadRefs: () => Promise<readonly { id: string; role: string }[]>,
   ): Promise<string[]> => {
-    // 一条 SQL 连表（Bun SQL 的 unsafe 不会把 JS 数组变成 text[] 参数）。
     const started = await database.$client.unsafe<
-      { event: { input?: { messages?: { id?: string }[] } } }[]
+      { input_ids: unknown[] | null }[]
     >(
-      `SELECT e.event FROM chisabot_local_events e
+      `SELECT COALESCE(
+         (
+           SELECT jsonb_agg(m->>'id' ORDER BY ord)
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(e.event->'input'->'messages') = 'array'
+                  THEN e.event->'input'->'messages'
+                  ELSE '[]'::jsonb END
+           ) WITH ORDINALITY AS t(m, ord)
+           WHERE m->>'id' IS NOT NULL AND m->>'id' <> ''
+         ),
+         '[]'::jsonb
+       ) AS input_ids
+       FROM chisabot_local_events e
        JOIN chisabot_local_runs r ON r.thread_id = e.thread_id AND r.run_id = e.run_id
        WHERE e.thread_id = $1 AND r.status = 'stopped' AND e.event->>'type' = 'RUN_STARTED'
        ORDER BY e.sequence DESC LIMIT 50`,
       [threadId],
     );
     if (!started.length) return [];
-    const messages = await loadMessages();
+    const messages = await loadRefs();
     const ids = new Set<string>();
-    for (const { event } of started) {
-      const inputIds = (event.input?.messages ?? [])
-        .map((message) => message.id)
-        .filter((id): id is string => typeof id === "string" && id.length > 0);
+    for (const row of started) {
+      const inputIds = Array.isArray(row.input_ids)
+        ? row.input_ids.filter(
+            (id): id is string => typeof id === "string" && id.length > 0,
+          )
+        : [];
       const userId = userMessageIdForStoppedRun(inputIds, messages);
       if (userId) ids.add(userId);
     }
@@ -4942,29 +5029,43 @@ export async function createLocalConversations(
   /**
    * 「主模型额度用完，已改用 X」（DESIGN.md §61）：换过备用模型的那些轮次（RUN_FINISHED 的
    * metadata.modelFallback），同「已停止」一样用开启那一轮的用户消息 id 表示。只读，不进对话。
-   * 无 fallback 记录时直接返回空数组，不拉取 messages JSONB。
+   * 在 SQL 内仅投影 modelFallback 与 RUN_STARTED 的输入消息 id 列表；无记录时直接返回空数组。
    */
   const fallbackTurns = async (
     threadId: string,
-    loadMessages: () => Promise<readonly Message[]>,
+    loadRefs: () => Promise<readonly { id: string; role: string }[]>,
   ) => {
     const rows = await database.$client.unsafe<
       {
         fallback: { from?: unknown; to?: unknown; reason?: unknown };
-        started: { input?: { messages?: { id?: string }[] } } | null;
+        input_ids: unknown[] | null;
       }[]
     >(
       `SELECT f.event->'metadata'->'modelFallback' AS fallback,
-              (SELECT s.event FROM chisabot_local_events s
+              (
+                SELECT COALESCE(
+                  (
+                    SELECT jsonb_agg(m->>'id' ORDER BY ord)
+                    FROM jsonb_array_elements(
+                      CASE WHEN jsonb_typeof(s.event->'input'->'messages') = 'array'
+                           THEN s.event->'input'->'messages'
+                           ELSE '[]'::jsonb END
+                    ) WITH ORDINALITY AS t(m, ord)
+                    WHERE m->>'id' IS NOT NULL AND m->>'id' <> ''
+                  ),
+                  '[]'::jsonb
+                )
+                FROM chisabot_local_events s
                 WHERE s.thread_id = f.thread_id AND s.run_id = f.run_id AND s.event->>'type' = 'RUN_STARTED'
-                ORDER BY s.sequence ASC LIMIT 1) AS started
+                ORDER BY s.sequence ASC LIMIT 1
+              ) AS input_ids
        FROM chisabot_local_events f
        WHERE f.thread_id = $1 AND f.event->>'type' = 'RUN_FINISHED' AND f.event->'metadata' ? 'modelFallback'
        ORDER BY f.sequence DESC LIMIT 50`,
       [threadId],
     );
     if (!rows.length) return [];
-    const messages = await loadMessages();
+    const messages = await loadRefs();
     const position = new Map(
       messages.map((message, index) => [message.id, index]),
     );
@@ -4978,11 +5079,12 @@ export async function createLocalConversations(
         notice: string;
       }
     >();
-    for (const { fallback, started } of rows) {
+    for (const { fallback, input_ids } of rows) {
       if (typeof fallback?.to !== "string" || typeof fallback.from !== "string")
         continue;
-      const indexes = (started?.input?.messages ?? [])
-        .map((message) => position.get(String(message.id)))
+      const inputIds = Array.isArray(input_ids) ? input_ids : [];
+      const indexes = inputIds
+        .map((id) => position.get(String(id)))
         .filter((index): index is number => index !== undefined);
       if (!indexes.length) continue;
       // 输入里最后一条用户消息开启的这一轮（一轮拆成几次运行时，同一条用户消息只记一次）。
@@ -5010,55 +5112,65 @@ export async function createLocalConversations(
   };
   /**
    * 最新一条用户消息什么时候发的（DESIGN.md §94：5 分钟内连续发消息不翻页）：它第一次出现在某次运行的
-   * RUN_STARTED 输入里的那一刻（存的 RUN_STARTED 只带这次新进来的消息，见 slimReplay 上面的说明，所以很小）。
-   * 只看最近 40 次运行；找不到（太旧 / 还没跑过）回 null。同时回服务器的「现在」，浏览器用差值换算，不受两边时钟差影响。只读。
+   * RUN_STARTED 输入里的那一刻。优先复用新鲜 messagesCache 查找最新用户消息 id，并将 id 匹配下推到
+   * PostgreSQL（只看最近 40 次运行，仅返回 created_at，不跨库传输 event JSONB）。只读。
    */
   const lastSentAt = async (threadId: string) => {
     const now = new Date().toISOString();
-    const newestRows = await database.$client.unsafe<{ id: string | null }[]>(
-      `SELECT elem->>'id' AS id
-       FROM chisabot_local_threads,
-            jsonb_array_elements(
-              CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
-            ) WITH ORDINALITY AS t(elem, ord)
-       WHERE id = $1 AND elem->>'role' = 'user'
-       ORDER BY ord DESC LIMIT 1`,
-      [threadId],
-    );
-    const newestId = newestRows[0]?.id;
+    let newestId: string | null | undefined;
+    const cached = await loadCachedRawMessages(threadId);
+    if (cached) {
+      newestId = null;
+      for (let i = cached.length - 1; i >= 0; i -= 1) {
+        const message = cached[i];
+        if (message?.role === "user" && typeof message.id === "string") {
+          newestId = message.id;
+          break;
+        }
+      }
+    } else {
+      const newestRows = await database.$client.unsafe<{ id: string | null }[]>(
+        `SELECT elem->>'id' AS id
+         FROM chisabot_local_threads,
+              jsonb_array_elements(
+                CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+              ) WITH ORDINALITY AS t(elem, ord)
+         WHERE id = $1 AND elem->>'role' = 'user'
+         ORDER BY ord DESC LIMIT 1`,
+        [threadId],
+      );
+      newestId = newestRows[0]?.id;
+    }
     if (newestId === undefined || newestId === null)
       return { userMessageId: null, at: null, now };
-    const rows = await database.$client.unsafe<
-      {
-        event: { input?: { messages?: { id?: unknown }[] } };
-        created_at: Date;
-      }[]
-    >(
-      `SELECT event, created_at FROM chisabot_local_events
-       WHERE thread_id = $1 AND event->>'type' = 'RUN_STARTED'
-       ORDER BY sequence DESC LIMIT 40`,
-      [threadId],
+    const rows = await database.$client.unsafe<{ created_at: Date }[]>(
+      `SELECT recent.created_at
+       FROM (
+         SELECT sequence, created_at, event->'input'->'messages' AS input_messages
+         FROM chisabot_local_events
+         WHERE thread_id = $1 AND event->>'type' = 'RUN_STARTED'
+         ORDER BY sequence DESC LIMIT 40
+       ) AS recent
+       WHERE EXISTS (
+         SELECT 1
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(recent.input_messages) = 'array'
+                THEN recent.input_messages
+                ELSE '[]'::jsonb END
+         ) AS t(m)
+         WHERE m->>'id' = $2
+       )
+       ORDER BY recent.sequence ASC
+       LIMIT 1`,
+      [threadId, newestId],
     );
-    let at: Date | null = null;
-    for (const row of rows) {
-      if (
-        (row.event.input?.messages ?? []).some(
-          (message) => message?.id === newestId,
-        )
-      )
-        at = row.created_at;
-    }
+    const at = rows[0]?.created_at ?? null;
     return {
       userMessageId: newestId,
       at: at ? new Date(at).toISOString() : null,
       now,
     };
   };
-  const runner = new PostgresAgentRunner(store, client, inbox);
-  const messagesCache = createThreadMessagesCache();
-  let workers: ThreadWorkerRoutes | undefined;
-  let triageClassifier: MidTurnTriageClassifier | undefined =
-    options?.triageClassifier;
 
   /**
    * Inbox reads and writes carry queued and paused message bodies: never cached by the browser or a
@@ -5264,13 +5376,13 @@ export async function createLocalConversations(
         if (operation === "stopped")
           return Response.json({
             userMessageIds: await stoppedTurns(threadId, () =>
-              store.threadMessages(threadId),
+              loadMessageRefs(threadId),
             ),
           });
         if (operation === "fallbacks")
           return Response.json({
             turns: await fallbackTurns(threadId, () =>
-              store.threadMessages(threadId),
+              loadMessageRefs(threadId),
             ),
           });
         if (operation === "sent-at")
