@@ -10,6 +10,7 @@ import {
   IconGitCommit,
   IconHammer,
   IconHistory,
+  IconLoader2,
   IconPackage,
   IconRefresh,
   IconServer,
@@ -19,7 +20,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   PageRows,
   PageSection,
@@ -53,13 +54,14 @@ import {
   StatTile,
 } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
-import { useElementSync } from "@/hooks";
+import { useElementSync, useExternalConnection } from "@/hooks";
 import { type AdminSmokeResult, runAdminSmoke } from "@/lib/admin-smoke";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import {
   setToolActivityVisible,
   useToolActivityVisible,
 } from "@/lib/chat/tool-activity";
+import { ClientError } from "@/lib/client";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { runtimeKernelQueryOptions } from "@/lib/runtime-kernel";
 import {
@@ -140,6 +142,59 @@ function sourceText(data: SystemUpdateOverview) {
  * - 管理员额外可见：服务端系统更新（一键更新/完整构建/回滚）、推送桌面端更新、Magpie 网关、执行内核与自检调试；
  * - 桌面本地模式：保留桌面端更新与端侧诊断日志，云端服务端系统更新区收敛为本地模式提示卡。
  */
+/** 判断 `/api/admin/system-update` 错误是否属于容器切换/短暂网络中断，适合进入自动重连态。 */
+export function isTransientSystemUpdateError(error: unknown): boolean {
+  if (!error) return false;
+  if (error instanceof ClientError) {
+    return (
+      error.status === 0 ||
+      error.status === 502 ||
+      error.status === 503 ||
+      error.status === 504
+    );
+  }
+  if (error instanceof DOMException && error.name === "AbortError") {
+    return false;
+  }
+  if (error instanceof TypeError) return true;
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    return (
+      msg.includes("failed to fetch") ||
+      msg.includes("networkerror") ||
+      msg.includes("load failed") ||
+      msg.includes("network request failed") ||
+      msg.includes("econnrefused") ||
+      msg.includes("fetch failed")
+    );
+  }
+  return false;
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
 export function UpdatesScreen() {
   const { data: user } = useQuery(currentUserQueryOptions());
   const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
@@ -148,21 +203,62 @@ export function UpdatesScreen() {
   const showCloudServerUpdate =
     isAdmin && !capabilities.isPending && !isDesktopLocal;
   const queryClient = useQueryClient();
+  const baseSystemUpdateOptions = systemUpdateQueryOptions();
   const overview = useQuery({
-    ...systemUpdateQueryOptions(),
+    ...baseSystemUpdateOptions,
     enabled: showCloudServerUpdate,
+    refetchInterval: (query) => {
+      if (
+        !query.state.data &&
+        isTransientSystemUpdateError(query.state.error)
+      ) {
+        return 2_000;
+      }
+      return typeof baseSystemUpdateOptions.refetchInterval === "function"
+        ? baseSystemUpdateOptions.refetchInterval(query)
+        : baseSystemUpdateOptions.refetchInterval;
+    },
   });
   const data = overview.data;
 
+  const unmountAbortRef = useRef<AbortController | null>(null);
+  useExternalConnection("updates-screen-mount", () => {
+    const controller = new AbortController();
+    unmountAbortRef.current = controller;
+    return () => {
+      controller.abort();
+      if (unmountAbortRef.current === controller) {
+        unmountAbortRef.current = null;
+      }
+    };
+  });
+
   const check = useAsyncAction(
     async () => {
+      const signal =
+        unmountAbortRef.current?.signal ?? new AbortController().signal;
+      if (signal.aborted) return;
       const before = data?.source?.fetchedAt ?? data?.updatedAt;
       await requestSystemUpdate("check");
       // 等宿主机取走请求并写回新的状态（通常 2–10 秒）。
       const started = Date.now();
       while (Date.now() - started < 45_000) {
-        await new Promise((r) => setTimeout(r, 1500));
-        const next = await loadSystemUpdate();
+        if (signal.aborted) return;
+        try {
+          await sleepWithSignal(1500, signal);
+        } catch (error) {
+          if (isAbortError(error)) return;
+          throw error;
+        }
+        if (signal.aborted) return;
+        let next: SystemUpdateOverview;
+        try {
+          next = await loadSystemUpdate(signal);
+        } catch (error) {
+          if (signal.aborted || isAbortError(error)) return;
+          throw error;
+        }
+        if (signal.aborted) return;
         queryClient.setQueryData(systemUpdateKeys.overview, next);
         if (
           !next.pending.includes("check") &&
@@ -172,7 +268,9 @@ export function UpdatesScreen() {
           return;
         }
       }
-      throw new Error("宿主机更新程序没有回应。");
+      if (!signal.aborted) {
+        throw new Error("宿主机更新程序没有回应。");
+      }
     },
     { errorToast: (error) => error.message },
   );
@@ -284,21 +382,65 @@ export function UpdatesScreen() {
         capabilities.isPending || overview.isPending ? (
           <PageSkeleton rows={4} tall />
         ) : !data ? (
-          <ErrorCard
-            action={
-              <Button
-                className="mt-2"
-                onClick={() => void overview.refetch()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                {"重试"}
-              </Button>
-            }
-            description={overview.error?.message ?? "无法读取系统更新状态。"}
-            title="服务端系统更新状态暂时无法读取"
-          />
+          isTransientSystemUpdateError(overview.error) ? (
+            <PageSection title="服务端系统更新">
+              <PageRows>
+                <Item
+                  aria-live="polite"
+                  data-testid="system-update-reconnecting"
+                  role="status"
+                  size="sm"
+                >
+                  <ItemMedia variant="icon">
+                    <IconLoader2
+                      aria-hidden="true"
+                      className="size-4 animate-spin text-[var(--sem-warn)]"
+                    />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>
+                      <span>{"正在重新连接服务端…"}</span>
+                      <StatusPill dot tone="warn">
+                        {"自动重试中"}
+                      </StatusPill>
+                    </ItemTitle>
+                    <ItemDescription className="line-clamp-none">
+                      {
+                        "服务端可能正在重启或进行版本切换（通常约 10 秒），恢复连接后将自动刷新更新状态。"
+                      }
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
+                    <Button
+                      onClick={() => void overview.refetch()}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <IconRefresh aria-hidden="true" className="size-3.5" />
+                      {"立即重试"}
+                    </Button>
+                  </ItemActions>
+                </Item>
+              </PageRows>
+            </PageSection>
+          ) : (
+            <ErrorCard
+              action={
+                <Button
+                  className="mt-2"
+                  onClick={() => void overview.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
+              }
+              description={overview.error?.message ?? "无法读取系统更新状态。"}
+              title="服务端系统更新状态暂时无法读取"
+            />
+          )
         ) : (
           <Overview data={data} />
         )
