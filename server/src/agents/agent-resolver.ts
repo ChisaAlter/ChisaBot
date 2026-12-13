@@ -99,6 +99,7 @@ export type ActorAgentResolverDependencies = {
     actorId: string,
     initiator?: AuditInitiator,
     depth?: number,
+    getBaseToolNames?: (botId: string) => readonly string[] | undefined,
   ) => HandoffForRun;
   loadInstructionsForActor?: (actorId: string) => LoadInstructions;
   loadAttachmentForActor?: (actorId: string) => LoadAttachment;
@@ -224,6 +225,8 @@ export function createActorAgentResolver(
               : undefined);
     // 单次解析作用域内共享当轮实际装载的工具名集合，供 requiresTools 技能动态隐身使用，杜绝跨上下文串味。
     const turnToolsByBot = new Map<string, ReadonlySet<string>>();
+    // 单次解析作用域内记录当轮基础工具精确名称（不含 ref），供 handoffForActor 复用、避免二次加载工具清单。
+    const turnBaseToolNamesByBot = new Map<string, readonly string[]>();
     const baseLoadTools = deps.loadToolsForActor?.(
       actor.id,
       context?.initiator,
@@ -239,6 +242,10 @@ export function createActorAgentResolver(
             botId,
             new Set(loaded.flatMap((t) => [t.name, t.ref])),
           );
+          turnBaseToolNamesByBot.set(
+            botId,
+            loaded.map((t) => t.name),
+          );
           return loaded;
         }
       : undefined;
@@ -253,7 +260,12 @@ export function createActorAgentResolver(
       deps.loadVendors,
       deps.selectionForActor?.(actor.id),
       deps.agentFetch,
-      deps.handoffForActor?.(actor.id, context?.initiator, context?.depth),
+      deps.handoffForActor?.(
+        actor.id,
+        context?.initiator,
+        context?.depth,
+        (botId) => turnBaseToolNamesByBot.get(botId),
+      ),
       onlyAgentId,
       deps.loadInstructionsForActor?.(actor.id),
       context?.initiator,
