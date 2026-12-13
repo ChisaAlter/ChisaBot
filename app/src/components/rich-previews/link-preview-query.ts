@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { tryClient } from "@/lib/client";
+import { urlHostname } from "../../../../shared/net/url-host";
 
 /**
  * `GET /api/link-preview` 的前端一侧（从 rich-previews.tsx 拆出来，2026-10-29）：
@@ -219,9 +220,5 @@ export function previewQuery(url: string) {
 }
 
 export function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
+  return urlHostname(url, { fallback: "url" });
 }

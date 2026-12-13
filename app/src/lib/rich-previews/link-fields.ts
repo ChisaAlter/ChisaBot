@@ -18,6 +18,8 @@
  * 纯函数，测试见 app/tests/link-card-unified.test.tsx。
  */
 
+import { urlHostname } from "../../../../shared/net/url-host";
+
 export type GivenLinkFields = {
   title?: string | null;
   image?: string | null;
@@ -122,11 +124,7 @@ export function usableImage(value: unknown): string | null {
 }
 
 export function linkHost(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./i, "");
-  } catch {
-    return url;
-  }
+  return urlHostname(url, { fallback: "url" });
 }
 
 /** 兜底卡用的短地址：github.com/ChisaAlter/Chis… */

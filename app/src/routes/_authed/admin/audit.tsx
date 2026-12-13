@@ -34,6 +34,7 @@ import {
 import { auditEventsQueryOptions } from "@/lib/audit/queries";
 import { silenceOf } from "@/lib/audit/silence";
 import { pageHead } from "@/lib/page-title";
+import { urlHost } from "../../../../../shared/net/url-host";
 
 /**
  * Read surface for policy, computer, component, MCP, and credential audit events.
@@ -328,7 +329,7 @@ function Row({
         typeof payload.page === "string" &&
         payload.page ? (
           <div className="text-xs text-muted-foreground">
-            {hostOf(payload.page)}
+            {urlHost(payload.page)}
           </div>
         ) : null}
       </TableCell>
@@ -579,12 +580,4 @@ function eventLabel(type: string): string {
   const n = EVENT_NOUNS[noun ?? ""];
   const v = EVENT_VERBS[(verb ?? "").split("_").pop() ?? ""];
   return n && v ? `${v}${n}` : type;
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
 }

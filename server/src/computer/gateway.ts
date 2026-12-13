@@ -22,6 +22,7 @@ import {
   COMMAND_DEFAULT_TIMEOUT_SEC,
   commandTimeoutNote,
 } from "../../../shared/command-timeout";
+import { urlHost } from "../../../shared/net/url-host";
 import { getHarnessFlags } from "../admin/harness-settings";
 import { type ApprovalGate, currentApprovalContext } from "../approvals/types";
 import {
@@ -1708,9 +1709,5 @@ const SNAPSHOT_FIELDS = ["title", "elements"] as const;
 const SIGN_IN_BACKSTOP_MS = 75_000;
 
 export function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return "";
-  }
+  return urlHost(url, "empty");
 }

@@ -69,6 +69,7 @@ import {
   usePresenceMount,
 } from "@/lib/motion";
 import { presenceRef } from "@/lib/presence-flag";
+import { urlHost } from "../../../../shared/net/url-host";
 import { ChannelAvatar } from "../channels/avatar";
 import { BookmarkStar, BookmarksBar } from "./bookmarks-bar";
 import { TabStrip } from "./browser-tabs";
@@ -84,15 +85,6 @@ function isBlankBrowser(shot: Screenshot): boolean {
   if (shot.startPage) return false;
   const url = shot.url.trim();
   return url === "" || url === "about:blank";
-}
-
-/** The part of a URL worth putting on screen; the whole thing is rarely readable at this size. */
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
 }
 
 /**
@@ -215,7 +207,7 @@ function NothingToSee({
           {page?.url ? (
             <>
               <span className="font-medium">{page.title || "一个页面"}</span>
-              <span className="break-all">{hostOf(page.url)}</span>
+              <span className="break-all">{urlHost(page.url)}</span>
               <span>{"在此轮次中打开。屏幕已在此之后移动。"}</span>
             </>
           ) : (
