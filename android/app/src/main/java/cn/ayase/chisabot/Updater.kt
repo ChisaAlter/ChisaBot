@@ -2,7 +2,9 @@ package cn.ayase.chisabot
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -17,6 +19,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,16 +32,84 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Locale
+import javax.net.ssl.SSLException
 
 private val SAFE_UPDATE_VERSION_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")
 private val SAFE_ABI_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$")
 private val HEX_SHA256_REGEX = Regex("^[0-9a-f]+$")
 private const val MAX_UPDATE_FEED_BYTES = 1024 * 1024
+internal const val UPDATE_DEFER_WINDOW_MS = 24L * 60L * 60L * 1000L
+internal const val PREF_UPDATE_DEFERRED_VERSION = "update_deferred_version"
+internal const val PREF_UPDATE_DEFERRED_AT = "update_deferred_at"
+
+internal class UpdateChecksumException : IllegalStateException("checksum mismatch")
+
+internal fun shouldUseIndeterminateDownloadProgress(contentLength: Long): Boolean = contentLength <= 0L
+
+internal fun isUpdateDeferred(
+    prefs: SharedPreferences,
+    version: String,
+    nowMs: Long = System.currentTimeMillis(),
+): Boolean {
+    val deferredVersion = prefs.getString(PREF_UPDATE_DEFERRED_VERSION, null) ?: return false
+    if (deferredVersion != version) return false
+    val deferredAt = prefs.getLong(PREF_UPDATE_DEFERRED_AT, 0L)
+    if (deferredAt <= 0L) return false
+    val elapsed = nowMs - deferredAt
+    return elapsed in 0L until UPDATE_DEFER_WINDOW_MS
+}
+
+internal fun recordDeferredUpdate(
+    prefs: SharedPreferences,
+    version: String,
+    nowMs: Long = System.currentTimeMillis(),
+) {
+    prefs.edit()
+        .putString(PREF_UPDATE_DEFERRED_VERSION, version)
+        .putLong(PREF_UPDATE_DEFERRED_AT, nowMs)
+        .apply()
+}
+
+internal fun clearDeferredUpdate(prefs: SharedPreferences) {
+    prefs.edit()
+        .remove(PREF_UPDATE_DEFERRED_VERSION)
+        .remove(PREF_UPDATE_DEFERRED_AT)
+        .apply()
+}
+
+/** 将下载与校验异常映射为不含原始类名/堆栈的清晰中文提示。 */
+internal fun formatUpdateFailureMessage(error: Throwable): String {
+    var cause: Throwable? = error
+    while (cause != null) {
+        when (cause) {
+            is UpdateChecksumException ->
+                return "安装包完整性校验失败（文件可能损坏或下载不完整），请重试。"
+            is SocketTimeoutException ->
+                return "下载超时，当前网络较慢或连接不稳定，请稍后重试。"
+            is UnknownHostException, is ConnectException ->
+                return "无法连接到更新服务器，请检查网络后重试。"
+            is SSLException ->
+                return "安全连接校验失败，请检查网络环境或系统时间后重试。"
+            is SecurityException ->
+                return "更新包安全校验未通过，已停止安装。"
+            is IOException ->
+                return "网络传输中断，未能完成下载，请检查网络后重试。"
+        }
+        val next = cause.cause
+        if (next === cause) break
+        cause = next
+    }
+    return "更新下载未能完成，请检查网络后重试。"
+}
 
 /** 校验更新源或 APK 下载地址必须为合法 https:// URL，禁止明文 HTTP 与内嵌凭据。 */
 internal fun requireHttpsUpdateUrl(raw: String, label: String = "更新地址"): URL {
@@ -262,8 +333,13 @@ internal fun unsupportedAbiMessage(version: String, supportedAbis: List<String>)
 class Updater(private val activity: Activity) {
 
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prefs: SharedPreferences by lazy {
+        activity.getSharedPreferences("chisabot", Context.MODE_PRIVATE)
+    }
     private var waitingForPermission: File? = null
     private var activeDialog: AlertDialog? = null
+    private var downloadJob: Job? = null
+    @Volatile private var activeDownloadConn: HttpURLConnection? = null
     @Volatile private var downloading = false
     @Volatile private var closed = false
 
@@ -287,12 +363,24 @@ class Updater(private val activity: Activity) {
         return dialog
     }
 
+    private fun cancelActiveDownload() {
+        downloading = false
+        val job = downloadJob
+        downloadJob = null
+        val conn = activeDownloadConn
+        activeDownloadConn = null
+        if (conn != null) {
+            runCatching { conn.disconnect() }
+        }
+        job?.cancel()
+        dismissActiveDialog()
+    }
+
     /** Activity 销毁时取消所有后台协程并释放 Dialog / Activity 引用，防止内存泄漏。 */
     fun close() {
         closed = true
-        downloading = false
         waitingForPermission = null
-        dismissActiveDialog()
+        cancelActiveDownload()
         ioScope.cancel()
     }
 
@@ -341,7 +429,12 @@ class Updater(private val activity: Activity) {
                     is ReleaseCompatibility.UnsupportedAbi -> if (!silent) {
                         toast(unsupportedAbiMessage(release.version, compat.supportedAbis))
                     }
-                    ReleaseCompatibility.Compatible -> prompt(release)
+                    ReleaseCompatibility.Compatible -> {
+                        if (silent && isUpdateDeferred(prefs, release.version)) {
+                            return@withContext
+                        }
+                        prompt(release)
+                    }
                 }
             }
         }
@@ -350,9 +443,11 @@ class Updater(private val activity: Activity) {
     fun onResume() {
         if (!alive()) return
         val apk = waitingForPermission ?: return
+        waitingForPermission = null
         if (canInstall()) {
-            waitingForPermission = null
             installWithIoVerify(apk)
+        } else {
+            showPermissionRecoveryDialog(apk)
         }
     }
 
@@ -381,10 +476,50 @@ class Updater(private val activity: Activity) {
                 append("当前版本 ${BuildConfig.VERSION_NAME}")
                 if (r.notes.isNotBlank()) append("\n\n").append(r.notes)
             })
-            .setPositiveButton("下载并安装") { _, _ -> download(r) }
-            .setNegativeButton("稍后", null)
+            .setPositiveButton("下载并安装") { _, _ ->
+                clearDeferredUpdate(prefs)
+                download(r)
+            }
+            .setNegativeButton("稍后") { _, _ ->
+                recordDeferredUpdate(prefs, r.version)
+            }
             .create()
         showDialog(dialog)
+    }
+
+    private fun showFailureDialog(release: Release, message: String) {
+        if (!alive()) return
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("更新失败")
+            .setMessage(message)
+            .setCancelable(true)
+            .setPositiveButton("重试") { _, _ -> download(release) }
+            .setNegativeButton("关闭", null)
+            .create()
+        showDialog(dialog)
+    }
+
+    private fun showPermissionRecoveryDialog(apk: File) {
+        if (!alive()) return
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("未授予安装权限")
+            .setMessage("尚未允许 ChisaBot 安装应用。请前往系统设置开启“允许来自此来源的应用”，返回后会自动继续安装。")
+            .setCancelable(true)
+            .setPositiveButton("去设置") { _, _ ->
+                openUnknownSourcesSettings(apk)
+            }
+            .setNegativeButton("取消") { _, _ ->
+                waitingForPermission = null
+            }
+            .create()
+        showDialog(dialog)
+    }
+
+    private fun openUnknownSourcesSettings(apk: File) {
+        waitingForPermission = apk
+        activity.startActivity(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+        )
     }
 
     private fun download(r: Release) {
@@ -400,7 +535,10 @@ class Updater(private val activity: Activity) {
             return
         }
         downloading = true
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = true
+        }
         val label = TextView(activity).apply { text = "正在下载…" }
         val pad = (20 * activity.resources.displayMetrics.density).toInt()
         val box = LinearLayout(activity).apply {
@@ -409,15 +547,16 @@ class Updater(private val activity: Activity) {
             addView(label)
             addView(bar)
         }
-        val dialog = showDialog(
-            AlertDialog.Builder(activity)
-                .setTitle("下载 ChisaBot ${r.version}")
-                .setView(box)
-                .setCancelable(false)
-                .create(),
-        )
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("下载 ChisaBot ${r.version}")
+            .setView(box)
+            .setCancelable(true)
+            .setNegativeButton("取消下载") { _, _ -> cancelActiveDownload() }
+            .create()
+        dialog.setOnCancelListener { cancelActiveDownload() }
+        showDialog(dialog)
 
-        ioScope.launch {
+        downloadJob = ioScope.launch {
             val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             var out: File? = null
@@ -429,10 +568,20 @@ class Updater(private val activity: Activity) {
                     connectTimeout = 15_000
                     readTimeout = 30_000
                 }
+                activeDownloadConn = conn
                 val md = MessageDigest.getInstance("SHA-256")
                 try {
                     requireHttpsUpdateUrl(conn.url.toString(), "更新包地址")
                     val total = conn.contentLengthLong
+                    val indeterminate = shouldUseIndeterminateDownloadProgress(total)
+                    withContext(Dispatchers.Main) {
+                        if (alive() && dialog.isShowing) {
+                            bar.isIndeterminate = indeterminate
+                            if (indeterminate) {
+                                label.text = "正在下载…"
+                            }
+                        }
+                    }
                     conn.inputStream.use { input ->
                         target.outputStream().use { output ->
                             val buf = ByteArray(64 * 1024)
@@ -446,14 +595,15 @@ class Updater(private val activity: Activity) {
                                 output.write(buf, 0, n)
                                 md.update(buf, 0, n)
                                 done += n
-                                if (total > 0) {
-                                    val pct = (done * 100 / total).toInt()
+                                if (!indeterminate) {
+                                    val pct = (done * 100 / total).toInt().coerceIn(0, 100)
                                     val nowMs = SystemClock.uptimeMillis()
                                     if (pct != last && (nowMs - lastUiAt >= 100L || pct >= 100)) {
                                         last = pct
                                         lastUiAt = nowMs
                                         withContext(Dispatchers.Main) {
                                             if (alive() && dialog.isShowing) {
+                                                bar.isIndeterminate = false
                                                 bar.progress = pct
                                                 label.text = "正在下载… $pct%"
                                             }
@@ -464,20 +614,29 @@ class Updater(private val activity: Activity) {
                         }
                     }
                 } finally {
+                    if (activeDownloadConn === conn) activeDownloadConn = null
                     conn.disconnect()
                 }
+                currentCoroutineContext().ensureActive()
                 val hex = md.digest().joinToString("") { "%02x".format(it) }
-                check(hex == selectedAsset.sha256) { "校验失败（sha256 不一致）" }
+                if (hex != selectedAsset.sha256) throw UpdateChecksumException()
                 // 将 getPackageArchiveInfo APK 证书解析放在 Dispatchers.IO，避免阻塞 UI 线程 100–500ms。
                 Result.success(signatureProblem(target))
             } catch (e: CancellationException) {
                 out?.delete()
+                downloading = false
+                downloadJob = null
                 throw e
             } catch (t: Throwable) {
+                if (!downloading || closed) {
+                    out?.delete()
+                    return@launch
+                }
                 Result.failure(t)
             }
             withContext(Dispatchers.Main) {
                 downloading = false
+                downloadJob = null
                 if (activeDialog === dialog) dismissActiveDialog() else if (alive() && dialog.isShowing) runCatching { dialog.dismiss() }
                 if (!alive()) {
                     out?.delete()
@@ -487,13 +646,13 @@ class Updater(private val activity: Activity) {
                     val target = out
                     if (sigError != null || target == null) {
                         target?.delete()
-                        toast(sigError ?: "更新下载失败")
+                        showFailureDialog(r, sigError ?: "更新包校验未通过，请稍后重试。")
                     } else {
                         launchInstaller(target)
                     }
-                }.onFailure {
+                }.onFailure { err ->
                     out?.delete()
-                    toast("更新下载失败：${it.message}")
+                    showFailureDialog(r, formatUpdateFailureMessage(err))
                 }
             }
         }
@@ -526,9 +685,7 @@ class Updater(private val activity: Activity) {
                 .setTitle("需要安装权限")
                 .setMessage("请允许 ChisaBot 安装应用，返回后会自动继续安装更新。")
                 .setPositiveButton("去设置") { _, _ ->
-                    activity.startActivity(
-                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
-                    )
+                    openUnknownSourcesSettings(apk)
                 }
                 .setNegativeButton("取消") { _, _ -> waitingForPermission = null }
                 .create()
@@ -539,7 +696,7 @@ class Updater(private val activity: Activity) {
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { activity.startActivity(intent) }.onFailure { toast("无法打开安装器：${it.message}") }
+        runCatching { activity.startActivity(intent) }.onFailure { toast("无法打开系统安装器，请稍后重试。") }
     }
 
     /**
