@@ -35,6 +35,7 @@ import {
   useAntigravityRuntime,
 } from "@/lib/local-agents";
 import { cn } from "@/lib/utils";
+import { formatByteSize } from "../../../../shared/format-bytes";
 
 const INSTALL_STAGE_LABELS: Record<AntigravityInstallStage, string> = {
   checking: "检查版本",
@@ -55,16 +56,6 @@ function formatVersion(version: string | null | undefined): string | null {
   const trimmed = version?.trim();
   if (!trimmed) return null;
   return trimmed.startsWith("v") ? trimmed : `v${trimmed}`;
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function isSafeExternalUrl(url: string | null | undefined): url is string {
@@ -547,9 +538,14 @@ export function AntigravityManagedCard({
                 {[
                   clampedPercent !== null ? `${clampedPercent}%` : null,
                   installJob.totalBytes && installJob.totalBytes > 0
-                    ? `${formatBytes(installJob.downloadedBytes)} / ${formatBytes(installJob.totalBytes)}`
+                    ? `${formatByteSize(installJob.downloadedBytes, { roundBytes: true, gbDecimals: 2, invalidFallback: "0 B", treatZeroAsInvalid: true })} / ${formatByteSize(installJob.totalBytes, { roundBytes: true, gbDecimals: 2, invalidFallback: "0 B", treatZeroAsInvalid: true })}`
                     : installJob.downloadedBytes > 0
-                      ? formatBytes(installJob.downloadedBytes)
+                      ? formatByteSize(installJob.downloadedBytes, {
+                          roundBytes: true,
+                          gbDecimals: 2,
+                          invalidFallback: "0 B",
+                          treatZeroAsInvalid: true,
+                        })
                       : null,
                 ]
                   .filter(Boolean)

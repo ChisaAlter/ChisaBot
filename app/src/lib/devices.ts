@@ -8,6 +8,7 @@ import {
   type DeviceView,
   isBrowserExtensionPlatform,
 } from "../../../shared/devices";
+import { formatByteSize } from "../../../shared/format-bytes";
 
 /**
  * PC 设备（docs/pc-node.md）。列表每 5 秒刷新一次，这样在线状态和待审批几乎是实时的，
@@ -299,9 +300,7 @@ export function platformLabel(platform: string) {
 }
 
 export function bytesText(bytes: number) {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
+  return formatByteSize(bytes, { kbDecimals: "round" });
 }
 
 /** 「刚刚 / 3 分钟前 / 昨天 14:20」。 */

@@ -78,6 +78,7 @@ import {
   pcProfilesQueryOptions,
   usePcLocal,
 } from "@/lib/pc-bridge";
+import { formatByteSize } from "../../../../../shared/format-bytes";
 
 export { mergeWithLocalFallbackProfile };
 
@@ -107,18 +108,6 @@ function sshTunnelBadge(
     default:
       return { label: "未连接", tone: "neutral" };
   }
-}
-
-function formatDiskBytes(bytes: number | undefined): string | null {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
-    return null;
-  }
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function profileSubtitle(
@@ -318,7 +307,10 @@ function ConnectionSettingsPage() {
     }
   };
 
-  const localDiskText = formatDiskBytes(pcLocal?.localServer?.diskBytes);
+  const localDiskText = formatByteSize(pcLocal?.localServer?.diskBytes, {
+    gbDecimals: 2,
+    invalidFallback: null,
+  });
   const sshStatus = sshTunnelBadge(pcLocal?.sshTunnel?.state);
 
   return (

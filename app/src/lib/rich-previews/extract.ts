@@ -1,4 +1,5 @@
 import { explicitWorkspacePathOf } from "@/lib/chat/workspace-links";
+import { formatByteSize } from "../../../../shared/format-bytes";
 
 /**
  * 从一条消息的文字里找出要做成卡片的东西（2026-10-13 富预览；2026-10-14 链接卡改成「单独一行才出卡」，DESIGN.md §48）：
@@ -404,18 +405,12 @@ export function extractRichContent(text: string): Extracted {
 
 /** 人看的文件大小：1.2 MB、340 KB。 */
 export function formatBytes(bytes: number | null | undefined): string {
-  if (
-    bytes === null ||
-    bytes === undefined ||
-    !Number.isFinite(bytes) ||
-    bytes < 0
-  )
-    return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  if (bytes < 1024 * 1024 * 1024)
-    return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+  return formatByteSize(bytes, {
+    kbDecimals: "round",
+    mbDecimals: "below-10",
+    gbDecimals: 1,
+    invalidFallback: "",
+  });
 }
 
 /** 文件名的扩展名（小写，不带点），没有就空串。 */

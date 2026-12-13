@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconCopy,
   IconDots,
@@ -15,15 +14,13 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { useExternalConnection } from "@/hooks";
-import type { PageView } from "../../../../../shared/pages";
-import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { PageThumb } from "@/components/pages/page-card";
 import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
+import { writeClipboard } from "@/components/ui/copy-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -31,9 +28,11 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
-import { writeClipboard } from "@/components/ui/copy-button";
+import { useExternalConnection } from "@/hooks";
+import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { agoText } from "@/lib/im";
 import { useRetainedValue } from "@/lib/motion";
+import { pageHead } from "@/lib/page-title";
 import {
   deletePage,
   deletePageAsset,
@@ -48,6 +47,8 @@ import {
   undoDeletePage,
   uploadPageAsset,
 } from "@/lib/pages";
+import { formatByteSize } from "../../../../../shared/format-bytes";
+import type { PageView } from "../../../../../shared/pages";
 
 export const Route = createFileRoute("/_authed/settings/pages")({
   head: () => pageHead("页面"),
@@ -75,8 +76,6 @@ export const PAGE_PRESETS = [
     prompt: "帮我做一个活动邀请函页面：",
   },
 ] as const;
-
-const sizeText = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 
 /** 设置 → 页面（DESIGN.md §54）：机器人做的网页。打开、复制链接、版本历史、素材、下线、删除。 */
 function PagesPage() {
@@ -445,7 +444,7 @@ function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenC
                     <span className="truncate">{v.note || v.title}</span>
                     {v.current ? <StatusPill tone="ok">{"当前"}</StatusPill> : null}
                   </ItemTitle>
-                  <ItemDescription>{`${agoText(v.createdAt) ?? ""} · ${sizeText(v.bytes)}`}</ItemDescription>
+                  <ItemDescription>{`${agoText(v.createdAt) ?? ""} · ${formatByteSize(v.bytes, { kbDecimals: "round" })}`}</ItemDescription>
                 </ItemContent>
                 {v.current ? null : (
                   <ItemActions>
@@ -549,7 +548,7 @@ function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenCha
               <Item size="sm">
                 <ItemContent>
                   <ItemTitle className="font-mono text-xs">{`assets/${asset.name}`}</ItemTitle>
-                  <ItemDescription>{`${sizeText(asset.bytes)} · ${agoText(asset.createdAt) ?? ""}`}</ItemDescription>
+                  <ItemDescription>{`${formatByteSize(asset.bytes, { kbDecimals: "round" })} · ${agoText(asset.createdAt) ?? ""}`}</ItemDescription>
                 </ItemContent>
                 <ItemActions>
                   <Button
