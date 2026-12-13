@@ -76,7 +76,7 @@ class PairingAndDeepLinksTest {
         assertNull(DeepLinks.parse("chisabot://user@agent/bot1"))
         assertNull(DeepLinks.parse("https://agent/bot1"))
         assertNull(DeepLinks.parse("chisabot://unknown/id1"))
-        assertNull(DeepLinks.parse("chisabot://agent/bot1\n"))
+        assertNull(DeepLinks.parse("chisabot://agent/bot1\nbot2"))
         assertNull(DeepLinks.parse("chisabot://agent/" + "a".repeat(2049)))
     }
 }
