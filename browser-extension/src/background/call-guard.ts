@@ -1,6 +1,6 @@
 import {
-  type BrowserActionRiskAssessment,
   assessBrowserActionRisk,
+  type BrowserActionRiskAssessment,
   matchBlockedOrigin,
 } from "../../../shared/browser-companion";
 import type {
@@ -22,15 +22,29 @@ export interface TabScopeCheckResult {
   reason?: string;
 }
 
+export type ExplicitTabScopeSnapshot = Pick<
+  TabGroupSnapshot,
+  "attached" | "activeTab" | "controlledTabIds"
+> & {
+  attachedTabIds?: readonly number[];
+};
+
 export function checkExplicitTabScope(
   explicitTabId: number,
-  snapshot: Pick<
-    TabGroupSnapshot,
-    "attached" | "activeTab" | "controlledTabIds"
-  >,
+  snapshot: ExplicitTabScopeSnapshot,
 ): TabScopeCheckResult {
   if (snapshot.controlledTabIds.includes(explicitTabId)) {
     return { allowed: true };
+  }
+  const explicitAttached = snapshot.attachedTabIds;
+  if (explicitAttached && explicitAttached.length > 0) {
+    if (explicitAttached.includes(explicitTabId)) {
+      return { allowed: true };
+    }
+    return {
+      allowed: false,
+      reason: `安全隔离：标签页 #${explicitTabId} 未在本轮附着的标签页范围内，禁止访问或操控未选中的用户标签页。`,
+    };
   }
   if (snapshot.attached && snapshot.activeTab?.tabId === explicitTabId) {
     return { allowed: true };
@@ -61,10 +75,7 @@ export function planSafeNavigationTarget(input: {
   explicitTabId: number | null;
   candidateTabId: number | null;
   candidateCurrentUrl: string | null;
-  tabGroupSnapshot: Pick<
-    TabGroupSnapshot,
-    "attached" | "activeTab" | "controlledTabIds"
-  >;
+  tabGroupSnapshot: ExplicitTabScopeSnapshot;
   blockedDomains: readonly string[];
 }): NavigationTargetPlan {
   const destBlocked = matchBlockedOrigin(input.targetUrl, input.blockedDomains);

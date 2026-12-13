@@ -98,6 +98,9 @@ export function isBrowserCompanionOperation(
 /** 受控标签组最多接管的标签页数量。 */
 export const MAX_COMPANION_CONTROLLED_TABS = 8;
 
+/** 单回合用户显式附着供按需读取的标签页上限。 */
+export const MAX_COMPANION_ATTACHED_TABS = 5;
+
 /** 浏览器接管会话的五个显式状态。 */
 export const BROWSER_COMPANION_STATES = [
   "idle",

@@ -9,20 +9,23 @@ import type {
   ChromePort,
   ChromeTab,
 } from "../types/chrome";
-import type {
-  BrowserCompanionOperation,
-  BrowserLiveCardState,
-  CompanionAuthRecord,
-  CompanionLocalSettings,
-  CompanionStateReport,
-  ComposerAttachment,
-  HudInboundMessage,
-  HudOutboundMessage,
-  PanelPushMessage,
-  PanelRequestMessage,
-  PendingApprovalItem,
-  PendingQuickAction,
-  SelectionToolbarOutboundMessage,
+import {
+  type BrowserCompanionOperation,
+  type BrowserLiveCardState,
+  type CompanionAuthRecord,
+  type CompanionLocalSettings,
+  type CompanionStateReport,
+  type ComposerAttachment,
+  type HudInboundMessage,
+  type HudOutboundMessage,
+  MAX_COMPANION_ATTACHED_TABS,
+  type OpenTabOption,
+  type PanelPushMessage,
+  type PanelRequestMessage,
+  type PendingApprovalItem,
+  type PendingQuickAction,
+  type SelectionToolbarOutboundMessage,
+  type TabContextSummary,
 } from "../types/protocol";
 import { createExtensionAuth } from "./auth";
 import {
@@ -302,6 +305,8 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       sessionState: session.state,
       attached: tabSnap.attached && session.attached,
       activeTab: tabSnap.activeTab,
+      attachedTabIds: tabSnap.attachedTabIds,
+      attachedTabs: tabSnap.attachedTabs,
       controlledTabIds: tabSnap.controlledTabIds,
       tabGroupId: tabSnap.tabGroupId,
       tabGroupBotName: tabSnap.tabGroupBotName,
@@ -550,10 +555,82 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       const lastControlled = snap.controlledTabIds.at(-1);
       if (typeof lastControlled === "number") return lastControlled;
     }
+    if (snap.attachedTabIds.length > 0) {
+      const firstAttached = snap.attachedTabIds[0];
+      if (typeof firstAttached === "number") return firstAttached;
+    }
     if (snap.attached && snap.activeTab) {
       return snap.activeTab.tabId;
     }
     return null;
+  }
+
+  async function listOpenTabsInActiveWindow(): Promise<OpenTabOption[]> {
+    let rawTabs: ChromeTab[] = [];
+    try {
+      rawTabs = await api.tabs.query({ lastFocusedWindow: true });
+      if (rawTabs.length === 0) {
+        rawTabs = await api.tabs.query({ currentWindow: true });
+      }
+    } catch {
+      rawTabs = [];
+    }
+    const items: OpenTabOption[] = [];
+    for (const tab of rawTabs) {
+      if (typeof tab.id !== "number") continue;
+      const url = tab.url ?? tab.pendingUrl ?? "";
+      const title = tab.title ?? "";
+      const blockedReason = getBlockedUrlReason(url, settings.blockedDomains);
+      const httpOk = isHttpPageUrl(url);
+      const selectable = !blockedReason && httpOk;
+      const disabledReason = blockedReason
+        ? blockedReason
+        : !httpOk
+          ? "仅支持附着 HTTP/HTTPS 网页"
+          : undefined;
+      items.push({
+        tabId: tab.id,
+        windowId: tab.windowId,
+        url,
+        title,
+        ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
+        inBotGroup: tabGroups.isControlledTab(tab.id),
+        active: Boolean(tab.active),
+        selectable,
+        ...(disabledReason ? { disabledReason } : {}),
+      });
+    }
+    return items;
+  }
+
+  async function verifyAttachableTabs(
+    tabIds: readonly number[],
+  ): Promise<TabContextSummary[]> {
+    const verified: TabContextSummary[] = [];
+    const seen = new Set<number>();
+    for (const tabId of tabIds) {
+      if (verified.length >= MAX_COMPANION_ATTACHED_TABS) break;
+      if (!Number.isInteger(tabId) || tabId < 0 || seen.has(tabId)) continue;
+      seen.add(tabId);
+      try {
+        const tab = await api.tabs.get(tabId);
+        if (typeof tab.id !== "number") continue;
+        const url = tab.url ?? tab.pendingUrl ?? "";
+        if (!isHttpPageUrl(url)) continue;
+        if (getBlockedUrlReason(url, settings.blockedDomains)) continue;
+        verified.push({
+          tabId: tab.id,
+          windowId: tab.windowId,
+          url,
+          title: tab.title ?? "",
+          ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
+          inBotGroup: tabGroups.isControlledTab(tab.id),
+        });
+      } catch {
+        // 已关闭或不可访问的标签自动跳过
+      }
+    }
+    return verified;
   }
 
   function updateLiveCardProgress(patch: {
@@ -878,8 +955,15 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       if (blocked) throw new Error(blocked);
     }
 
-    // 首次开始操控时归入 Bot 彩色标签组 + 进入 controlling + 显示页内 HUD
-    const grouped = await tabGroups.ensureTabInBotGroup(targetTabId, botName);
+    const isMutating = MUTATING_OPERATIONS.has(call.operation);
+    const keepUserTabOutsideGroup =
+      !isMutating &&
+      tabGroups.isAttachedTab(targetTabId) &&
+      !tabGroups.isControlledTab(targetTabId);
+    // 仅在变更操作或非单纯用户显式附着只读场景下归入 Bot 彩色标签组；用户多选的标签页保持组外隔离
+    const grouped = keepUserTabOutsideGroup
+      ? { groupId: tabGroups.snapshot().tabGroupId, tab: currentTab }
+      : await tabGroups.ensureTabInBotGroup(targetTabId, botName);
     const tabSnap = tabGroups.snapshot();
     dispatchSession({
       type: "tool_start",
@@ -890,7 +974,6 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       stepLabel,
     });
 
-    const isMutating = MUTATING_OPERATIONS.has(call.operation);
     const gate = canCompanionBotAct(session, { mutating: isMutating });
     if (!gate.allowed) {
       if (gate.reason === "snapshot_required") {
@@ -1861,6 +1944,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         case "PANEL_SET_ATTACHED": {
           tabGroups.setAttached(msg.attached);
           if (!msg.attached) {
+            tabGroups.clearAttachedTabs();
             await detachAllAndClearHud({
               stopRemoteRun: false,
               event: { type: "detach", reason: "user_toggle_off" },
@@ -1874,6 +1958,29 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             });
           }
           return { ok: true };
+        }
+        case "PANEL_LIST_OPEN_TABS": {
+          const tabs = await listOpenTabsInActiveWindow();
+          return { ok: true, tabs };
+        }
+        case "PANEL_SET_ATTACHED_TABS": {
+          const verified = await verifyAttachableTabs(msg.tabIds);
+          tabGroups.setAttachedTabs(verified);
+          if (verified.length > 0) {
+            tabGroups.setAttached(true);
+            dispatchSession({
+              type: "attach",
+              tabId: verified[0]?.tabId ?? null,
+              allowRemoteDispatch: settings.allowRemoteDispatch,
+            });
+          } else {
+            tabGroups.setAttached(false);
+            await detachAllAndClearHud({
+              stopRemoteRun: false,
+              event: { type: "detach", reason: "user_toggle_off" },
+            });
+          }
+          return { ok: true, attachedTabs: tabGroups.snapshot().attachedTabs };
         }
         case "PANEL_FOCUS_TAB": {
           const ok = await tabGroups.focusTab(msg.tabId);
@@ -2076,7 +2183,38 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           const chat: ChatStream = { threadId, botId: msg.botId, streamId: msg.streamId || crypto.randomUUID(), controller };
           chats.set(threadId, chat);
           const snap = tabGroups.snapshot();
-          const attached = snap.attached && session.attached;
+          let resolvedAttachedTabs: TabContextSummary[] | undefined;
+          if (Array.isArray(msg.attachedTabs)) {
+            const verified = await verifyAttachableTabs(
+              msg.attachedTabs.map((item) => item.tabId),
+            );
+            tabGroups.setAttachedTabs(verified);
+            if (verified.length > 0 && (!snap.attached || !session.attached)) {
+              tabGroups.setAttached(true);
+              dispatchSession({
+                type: "attach",
+                tabId: verified[0]?.tabId ?? null,
+                allowRemoteDispatch: settings.allowRemoteDispatch,
+              });
+            }
+            resolvedAttachedTabs = verified;
+          } else if (snap.attachedTabs.length > 0) {
+            resolvedAttachedTabs = await verifyAttachableTabs(
+              snap.attachedTabs.map((item) => item.tabId),
+            );
+            tabGroups.setAttachedTabs(resolvedAttachedTabs);
+          }
+          const latestSnap = tabGroups.snapshot();
+          const hasExplicitTabs =
+            resolvedAttachedTabs !== undefined && resolvedAttachedTabs.length > 0;
+          const attached = Array.isArray(msg.attachedTabs)
+            ? hasExplicitTabs
+            : latestSnap.attached && session.attached;
+          const primaryAttachedTab = hasExplicitTabs
+            ? (resolvedAttachedTabs?.[0] ?? null)
+            : attached
+              ? latestSnap.activeTab
+              : null;
           let accepted: Awaited<ReturnType<typeof companionApi.openMessageStream>>;
           try {
             accepted = await companionApi.openMessageStream(auth, {
@@ -2085,7 +2223,8 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
               messageId: chat.streamId,
               text: msg.text,
               attached,
-              attachedTab: snap.activeTab,
+              attachedTab: primaryAttachedTab,
+              ...(hasExplicitTabs ? { attachedTabs: resolvedAttachedTabs } : {}),
               ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
             }, controller.signal);
           } catch (error) {

@@ -56,6 +56,7 @@ export interface SendMessageStreamInput {
   messageId?: string;
   attached: boolean;
   attachedTab: TabContextSummary | null;
+  attachedTabs?: TabContextSummary[];
   attachments?: ComposerAttachmentInput[];
 }
 
@@ -291,6 +292,19 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
       input: SendMessageStreamInput,
       signal?: AbortSignal,
     ): Promise<AcceptedMessageStream> {
+      const primaryTab = input.attached
+        ? (input.attachedTab ?? input.attachedTabs?.[0] ?? null)
+        : null;
+      const attachedTabsPayload =
+        input.attached && input.attachedTabs && input.attachedTabs.length > 0
+          ? input.attachedTabs.map((tab) => ({
+              tabId: tab.tabId,
+              url: tab.url,
+              title: tab.title,
+              windowId: tab.windowId,
+              ...(tab.favIconUrl ? { favIconUrl: tab.favIconUrl } : {}),
+            }))
+          : undefined;
       const resp = await fetchImpl(
         `${auth.serverUrl}/api/devices/agent/companion/send`,
         {
@@ -306,15 +320,15 @@ export function createCompanionApi(options: CompanionApiOptions = {}) {
             text: input.text,
             ...(input.messageId ? { messageId: input.messageId } : {}),
             attached: input.attached,
-            attachedTab:
-              input.attached && input.attachedTab
-                ? {
-                    tabId: input.attachedTab.tabId,
-                    url: input.attachedTab.url,
-                    title: input.attachedTab.title,
-                    windowId: input.attachedTab.windowId,
-                  }
-                : null,
+            attachedTab: primaryTab
+              ? {
+                  tabId: primaryTab.tabId,
+                  url: primaryTab.url,
+                  title: primaryTab.title,
+                  windowId: primaryTab.windowId,
+                }
+              : null,
+            ...(attachedTabsPayload ? { attachedTabs: attachedTabsPayload } : {}),
             ...(input.attachments && input.attachments.length > 0
               ? {
                   attachments: input.attachments.map((att) => ({

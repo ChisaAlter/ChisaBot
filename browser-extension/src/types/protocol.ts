@@ -34,6 +34,7 @@ export {
   type CompanionServerCommand,
   type CompanionStateReport,
   type CompanionThemeId,
+  MAX_COMPANION_ATTACHED_TABS,
   MAX_COMPANION_CONTROLLED_TABS,
 } from "../../../shared/browser-companion";
 
@@ -123,6 +124,12 @@ export interface TabContextSummary {
   inBotGroup: boolean;
 }
 
+export interface OpenTabOption extends TabContextSummary {
+  active: boolean;
+  selectable: boolean;
+  disabledReason?: string;
+}
+
 export interface BrowserLiveStep {
   id: string;
   toolName: string;
@@ -198,6 +205,8 @@ export interface CompanionRuntimeState {
   sessionState: BrowserCompanionState;
   attached: boolean;
   activeTab: TabContextSummary | null;
+  attachedTabIds?: number[];
+  attachedTabs?: TabContextSummary[];
   controlledTabIds: number[];
   tabGroupId: number | null;
   tabGroupBotName: string | null;
@@ -289,6 +298,8 @@ export type PanelRequestMessage =
   | { type: "PANEL_LOGOUT" }
   | { type: "PANEL_RECONNECT" }
   | { type: "PANEL_SET_ATTACHED"; attached: boolean }
+  | { type: "PANEL_LIST_OPEN_TABS" }
+  | { type: "PANEL_SET_ATTACHED_TABS"; tabIds: number[] }
   | { type: "PANEL_FOCUS_TAB"; tabId: number }
   | { type: "PANEL_RESUME_CONTROL" }
   | { type: "PANEL_ABORT_CONTROL" }
@@ -322,6 +333,7 @@ export type PanelRequestMessage =
       streamId?: string;
       text: string;
       attachments?: ComposerAttachmentInput[];
+      attachedTabs?: TabContextSummary[];
     }
   | { type: "PANEL_STOP_RUN"; botId: string; channelId?: string; streamId?: string; runId?: string }
   | { type: "PANEL_OPEN_VOICE"; botId?: string }

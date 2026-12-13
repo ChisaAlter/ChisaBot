@@ -19,11 +19,13 @@ import {
   shouldClaimPaste,
   unsupportedImageReason,
 } from "../../../../shared/attachments";
-import type {
-  ComposerAttachment,
-  PendingQuickAction,
-  TabContextSummary,
-  ThreadSummary,
+import {
+  type ComposerAttachment,
+  MAX_COMPANION_ATTACHED_TABS,
+  type OpenTabOption,
+  type PendingQuickAction,
+  type TabContextSummary,
+  type ThreadSummary,
 } from "../../types/protocol";
 
 const FILE_INPUT_ACCEPT = [
@@ -40,6 +42,7 @@ interface ChatComposerProps {
   onListDrafts?: (threads: ThreadSummary[]) => void;
   attached: boolean;
   activeTab: TabContextSummary | null;
+  attachedTabs?: TabContextSummary[];
   running: boolean;
   liveStepLabel: string | null;
   disabled: boolean;
@@ -52,12 +55,15 @@ interface ChatComposerProps {
   prefillAction?: PendingQuickAction | null;
   onPrefillConsumed?: (actionId: string) => void;
   onToggleAttached: () => void;
+  onListOpenTabs?: () => Promise<OpenTabOption[]>;
+  onChangeAttachedTabs?: (tabs: TabContextSummary[]) => void;
   onCaptureScreenshot?: (
     mode: "viewport" | "full_page",
   ) => Promise<ComposerAttachment | null>;
   onSend: (
     text: string,
     attachments?: ComposerAttachment[],
+    attachedTabs?: TabContextSummary[],
   ) => Promise<boolean> | boolean;
   onStop: () => void;
 }
@@ -69,6 +75,15 @@ function summarizeTab(tab: TabContextSummary | null): string {
     return new URL(tab.url).hostname;
   } catch {
     return tab.url || "当前标签页";
+  }
+}
+
+function summarizeTabHost(url: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname || url;
+  } catch {
+    return url;
   }
 }
 
@@ -185,6 +200,7 @@ export function ChatComposer({
   onListDrafts,
   attached,
   activeTab,
+  attachedTabs,
   running,
   liveStepLabel,
   disabled,
@@ -193,6 +209,8 @@ export function ChatComposer({
   prefillAction,
   onPrefillConsumed,
   onToggleAttached,
+  onListOpenTabs,
+  onChangeAttachedTabs,
   onCaptureScreenshot,
   onSend,
   onStop,
@@ -211,6 +229,10 @@ export function ChatComposer({
   const [attachmentError, setAttachmentError] = useDraftField<string | null>(draftKey, null);
   const [reading, setReading, uploads] = useDraftField(draftKey, 0);
   const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
+  const [tabPickerOpen, setTabPickerOpen] = useState(false);
+  const [tabOptions, setTabOptions] = useState<OpenTabOption[]>([]);
+  const [loadingTabs, setLoadingTabs] = useState(false);
+  const [tabPickerError, setTabPickerError] = useState<string | null>(null);
   const [capturingMode, setCapturingMode, captures] = useDraftField<
     "viewport" | "full_page" | null
   >(draftKey, null);
@@ -232,7 +254,23 @@ export function ChatComposer({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const captureWrapRef = useRef<HTMLDivElement | null>(null);
+  const tabPickerWrapRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const multiTabMode = Boolean(onListOpenTabs || attachedTabs !== undefined);
+  const explicitTabs = attachedTabs ?? [];
+  const displayedAttachedTabs: TabContextSummary[] = multiTabMode
+    ? explicitTabs.length > 0
+      ? explicitTabs
+      : attached && activeTab
+        ? [activeTab]
+        : []
+    : [];
+  const selectedTabIdSet = new Set(
+    displayedAttachedTabs.map((tab) => tab.tabId),
+  );
+  const tabLimitReached =
+    displayedAttachedTabs.length >= MAX_COMPANION_ATTACHED_TABS;
 
   useEffect(() => {
     if (!clearDraftToken) return;
@@ -292,6 +330,88 @@ export function ChatComposer({
       document.removeEventListener("keydown", handleKey);
     };
   }, [captureMenuOpen]);
+
+  useEffect(() => {
+    if (!tabPickerOpen) return undefined;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        tabPickerWrapRef.current &&
+        !tabPickerWrapRef.current.contains(event.target as Node)
+      ) {
+        setTabPickerOpen(false);
+      }
+    };
+    const handleKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setTabPickerOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [tabPickerOpen]);
+
+  async function handleToggleTabPicker() {
+    if (tabPickerOpen) {
+      setTabPickerOpen(false);
+      return;
+    }
+    setCaptureMenuOpen(false);
+    setTabPickerOpen(true);
+    if (!onListOpenTabs) return;
+    setLoadingTabs(true);
+    setTabPickerError(null);
+    try {
+      const items = await onListOpenTabs();
+      setTabOptions(items);
+    } catch {
+      setTabPickerError("无法读取当前窗口标签页，请重试。");
+    } finally {
+      setLoadingTabs(false);
+    }
+  }
+
+  function commitAttachedTabs(nextTabs: TabContextSummary[]) {
+    if (onChangeAttachedTabs) {
+      onChangeAttachedTabs(nextTabs.slice(0, MAX_COMPANION_ATTACHED_TABS));
+      return;
+    }
+    if (nextTabs.length === 0 && attached) {
+      onToggleAttached();
+    } else if (nextTabs.length > 0 && !attached) {
+      onToggleAttached();
+    }
+  }
+
+  function handleToggleTabOption(option: OpenTabOption) {
+    if (!option.selectable) return;
+    const exists = selectedTabIdSet.has(option.tabId);
+    if (exists) {
+      const next = displayedAttachedTabs.filter(
+        (item) => item.tabId !== option.tabId,
+      );
+      commitAttachedTabs(next);
+      return;
+    }
+    if (displayedAttachedTabs.length >= MAX_COMPANION_ATTACHED_TABS) return;
+    const summary: TabContextSummary = {
+      tabId: option.tabId,
+      windowId: option.windowId,
+      url: option.url,
+      title: option.title,
+      ...(option.favIconUrl ? { favIconUrl: option.favIconUrl } : {}),
+      inBotGroup: option.inBotGroup,
+    };
+    commitAttachedTabs([...displayedAttachedTabs, summary]);
+  }
+
+  function handleRemoveAttachedTab(tabId: number) {
+    const next = displayedAttachedTabs.filter((item) => item.tabId !== tabId);
+    commitAttachedTabs(next);
+  }
 
   async function appendFiles(files: readonly File[]) {
     if (files.length === 0) return;
@@ -416,9 +536,10 @@ export function ChatComposer({
     }
     const outgoingAttachments =
       attachments.length > 0 ? [...attachments] : undefined;
+    const outgoingTabs = multiTabMode ? [...displayedAttachedTabs] : undefined;
     setSubmitting(true);
     try {
-      const ok = await onSend(clean, outgoingAttachments);
+      const ok = await onSend(clean, outgoingAttachments, outgoingTabs);
       if (ok !== false) {
         setRevision((current) => current === revision ? EMPTY_TEXT : current);
         const sent = new Set(outgoingAttachments?.map((file) => file.id));
@@ -478,6 +599,46 @@ export function ChatComposer({
         data-surface="panel"
         onSubmit={handleSubmit}
       >
+        {/* 已选标签页芯片条 */}
+        {multiTabMode && displayedAttachedTabs.length > 0 ? (
+          <ul className="sp-tab-chip-strip" aria-label="已附着的标签页">
+            {displayedAttachedTabs.map((tab) => {
+              const label = summarizeTab(tab);
+              return (
+                <li
+                  key={tab.tabId}
+                  className="sp-tab-chip"
+                  data-surface="inset"
+                >
+                  {tab.favIconUrl ? (
+                    <img
+                      className="sp-tab-chip-favicon"
+                      src={tab.favIconUrl}
+                      alt=""
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <span className="sp-tab-chip-icon" aria-hidden="true">
+                      🌐
+                    </span>
+                  )}
+                  <span className="sp-tab-chip-title" title={label}>
+                    {label}
+                  </span>
+                  <button
+                    type="button"
+                    className="sp-tab-chip-remove"
+                    aria-label={`移除标签页 ${label}`}
+                    onClick={() => handleRemoveAttachedTab(tab.tabId)}
+                  >
+                    ×
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+
         {/* 附件预览条 */}
         {attachments.length > 0 ? (
           <ul className="sp-attachment-strip" aria-label="已添加的附件">
@@ -543,9 +704,15 @@ export function ChatComposer({
           className="sp-textarea"
           aria-label="输入消息"
           placeholder={
-            attached
-              ? "向助手提问，或让它查看并协作操作当前网页…（Enter 发送）"
-              : "输入消息与助手对话…（当前页未附着）"
+            multiTabMode
+              ? displayedAttachedTabs.length > 1
+                ? `已附着 ${displayedAttachedTabs.length} 个标签页，向助手提问以跨页对比或总结…（Enter 发送）`
+                : displayedAttachedTabs.length === 1
+                  ? "向助手提问，或让它查看并协作操作已附着网页…（Enter 发送）"
+                  : "输入消息与助手对话…（可点击下方选择标签页）"
+              : attached
+                ? "向助手提问，或让它查看并协作操作当前网页…（Enter 发送）"
+                : "输入消息与助手对话…（当前页未附着）"
           }
           value={draft}
           onChange={(e) => setRevision(e.target.value ? { text: e.target.value } : EMPTY_TEXT)}
@@ -557,25 +724,171 @@ export function ChatComposer({
 
         <div className="sp-composer-bar">
           <div className="sp-composer-tools">
-            <button
-              type="button"
-              className="sp-attach-pill"
-              data-attached={attached}
-              aria-pressed={attached}
-              title={
-                attached
-                  ? `点击断开当前页附着（${summarizeTab(activeTab)}）`
-                  : "点击附着当前浏览器标签页"
-              }
-              onClick={onToggleAttached}
-            >
-              <span aria-hidden="true">{attached ? "●" : "○"}</span>
-              <span className="sp-attach-label">
-                {attached
-                  ? `当前页已附着 · ${summarizeTab(activeTab)}`
-                  : "当前页未附着"}
-              </span>
-            </button>
+            {multiTabMode ? (
+              <div className="sp-tab-picker-wrap" ref={tabPickerWrapRef}>
+                {tabPickerOpen ? (
+                  <div
+                    className="sp-tab-picker-popover"
+                    data-surface="elevated"
+                    role="dialog"
+                    aria-label="选择附着标签页"
+                  >
+                    <div className="sp-tab-picker-head">
+                      <span className="sp-tab-picker-title">选择标签页</span>
+                      <div className="sp-tab-picker-meta">
+                        <span className="sp-tab-picker-count">
+                          {displayedAttachedTabs.length} /{" "}
+                          {MAX_COMPANION_ATTACHED_TABS}
+                        </span>
+                        {displayedAttachedTabs.length > 0 ? (
+                          <button
+                            type="button"
+                            className="sp-tab-picker-clear"
+                            onClick={() => commitAttachedTabs([])}
+                          >
+                            清空
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    {loadingTabs ? (
+                      <div className="sp-tab-picker-empty">
+                        正在加载当前窗口标签页…
+                      </div>
+                    ) : tabPickerError ? (
+                      <div className="sp-tab-picker-empty" role="alert">
+                        {tabPickerError}
+                      </div>
+                    ) : tabOptions.length === 0 ? (
+                      <div className="sp-tab-picker-empty">
+                        当前窗口暂无可用标签页
+                      </div>
+                    ) : (
+                      <ul
+                        className="sp-tab-picker-list"
+                        aria-label="当前窗口打开的标签页"
+                      >
+                        {tabOptions.map((option) => {
+                          const checked = selectedTabIdSet.has(option.tabId);
+                          const blockedOrDisabled =
+                            !option.selectable ||
+                            (!checked && tabLimitReached);
+                          const label = summarizeTab(option);
+                          const subtext = !option.selectable
+                            ? option.disabledReason || "不可附着"
+                            : summarizeTabHost(option.url);
+                          return (
+                            <li key={option.tabId}>
+                              <label
+                                className="sp-tab-picker-row"
+                                data-selected={checked}
+                                data-blocked={!option.selectable}
+                                data-disabled={blockedOrDisabled}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="sp-tab-picker-checkbox"
+                                  checked={checked}
+                                  disabled={blockedOrDisabled}
+                                  onChange={() => handleToggleTabOption(option)}
+                                />
+                                {option.favIconUrl ? (
+                                  <img
+                                    className="sp-tab-picker-favicon"
+                                    src={option.favIconUrl}
+                                    alt=""
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <span
+                                    className="sp-tab-picker-icon"
+                                    aria-hidden="true"
+                                  >
+                                    🌐
+                                  </span>
+                                )}
+                                <span className="sp-tab-picker-text">
+                                  <span className="sp-tab-picker-row-top">
+                                    <span
+                                      className="sp-tab-picker-row-title"
+                                      title={label}
+                                    >
+                                      {label}
+                                    </span>
+                                    {option.active ? (
+                                      <span className="sp-tab-picker-badge">
+                                        当前页
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <span className="sp-tab-picker-row-sub">
+                                    {subtext}
+                                  </span>
+                                </span>
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  className="sp-attach-pill"
+                  data-attached={displayedAttachedTabs.length > 0}
+                  aria-haspopup="dialog"
+                  aria-expanded={tabPickerOpen}
+                  aria-label={
+                    displayedAttachedTabs.length > 0
+                      ? `选择附着标签页（已选 ${displayedAttachedTabs.length} 个）`
+                      : "选择附着标签页（未选择）"
+                  }
+                  title={
+                    displayedAttachedTabs.length > 0
+                      ? `已附着 ${displayedAttachedTabs.length} 个标签页，点击管理`
+                      : "点击选择要附着的浏览器标签页（最多 5 个）"
+                  }
+                  disabled={disabled}
+                  onClick={() => void handleToggleTabPicker()}
+                >
+                  <span aria-hidden="true">
+                    {displayedAttachedTabs.length > 0 ? "●" : "○"}
+                  </span>
+                  <span className="sp-attach-label">
+                    {displayedAttachedTabs.length > 0
+                      ? `已附着标签`
+                      : "选择标签页"}
+                  </span>
+                  {displayedAttachedTabs.length > 0 ? (
+                    <span className="sp-tab-count-badge">
+                      {displayedAttachedTabs.length}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="sp-attach-pill"
+                data-attached={attached}
+                aria-pressed={attached}
+                title={
+                  attached
+                    ? `点击断开当前页附着（${summarizeTab(activeTab)}）`
+                    : "点击附着当前浏览器标签页"
+                }
+                onClick={onToggleAttached}
+              >
+                <span aria-hidden="true">{attached ? "●" : "○"}</span>
+                <span className="sp-attach-label">
+                  {attached
+                    ? `当前页已附着 · ${summarizeTab(activeTab)}`
+                    : "当前页未附着"}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"

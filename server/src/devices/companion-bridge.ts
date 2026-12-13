@@ -4,6 +4,7 @@ import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import { eq } from "drizzle-orm";
 import { Observable } from "rxjs";
 import { MAX_EXTRACTED_CHARACTERS } from "../../../shared/attachments";
+import { MAX_COMPANION_ATTACHED_TABS } from "../../../shared/browser-companion";
 import { connectSnapshotAnchors } from "../../../shared/connect-snapshot";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { canUseComputer } from "../agents/computer-access";
@@ -342,10 +343,21 @@ export function createCompanionRouteBridge(deps: {
       if (!resolved.ok) return resolved;
       const { profile, channel } = resolved;
 
+      const normalizedAttachedTabs =
+        input.attachedTabs && input.attachedTabs.length > 0
+          ? input.attachedTabs.slice(0, MAX_COMPANION_ATTACHED_TABS)
+          : input.attachedTab
+            ? [input.attachedTab]
+            : undefined;
+      const primaryAttachedTab =
+        input.attachedTab !== undefined
+          ? input.attachedTab
+          : normalizedAttachedTabs?.[0];
+
       browserCompanion.noteAttachedTab(
         device,
         input.attached !== false,
-        input.attachedTab,
+        primaryAttachedTab,
       );
       browserCompanion.bindThreadAttachment({
         ownerUserId: actor.id,
@@ -375,14 +387,20 @@ export function createCompanionRouteBridge(deps: {
         forwardedProps: {
           attachedExtensionDeviceId: device.id,
           ...(input.attached !== undefined ? { attached: input.attached } : {}),
-          ...(input.attachedTab !== undefined
-            ? { attachedTab: input.attachedTab }
+          ...(primaryAttachedTab !== undefined
+            ? { attachedTab: primaryAttachedTab }
+            : {}),
+          ...(normalizedAttachedTabs
+            ? { attachedTabs: normalizedAttachedTabs }
             : {}),
           browserCompanion: {
             deviceId: device.id,
             attached: input.attached !== false,
-            ...(input.attachedTab !== undefined
-              ? { tab: input.attachedTab }
+            ...(primaryAttachedTab !== undefined
+              ? { tab: primaryAttachedTab }
+              : {}),
+            ...(normalizedAttachedTabs
+              ? { tabs: normalizedAttachedTabs }
               : {}),
           },
         },

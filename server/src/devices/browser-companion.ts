@@ -17,6 +17,7 @@ import {
   canCompanionBotAct,
   createInitialBrowserCompanionSession,
   DEFAULT_COMPANION_EXTENSION_CONFIG,
+  MAX_COMPANION_ATTACHED_TABS,
   normalizeBlockedDomains,
   normalizeBrowserPermissionTier,
   normalizeCompanionExtensionConfig,
@@ -38,7 +39,7 @@ import {
 import { deviceLinkableInitiator } from "../confirmations/service";
 import { emitToolImage } from "../conversations/tool-images";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
-import { withUntrustedNotice } from "../untrusted-content";
+import { markUntrusted, withUntrustedNotice } from "../untrusted-content";
 import { type DeviceHub, DeviceRefusedError } from "./hub";
 import type { DeviceRecord, DeviceStore } from "./store";
 
@@ -340,6 +341,7 @@ export type BrowserRouteDecision =
       config: CompanionExtensionConfig;
       state: CompanionStateReport;
       attachedTab?: CompanionAttachedTabContext | null;
+      attachedTabs?: CompanionAttachedTabContext[];
     }
   | {
       mode: "cloud";
@@ -970,6 +972,7 @@ export function createBrowserCompanionService(
     ownerUserId: string;
     attachedExtensionDeviceId?: string | null;
     attachedTab?: CompanionAttachedTabContext | null;
+    attachedTabs?: CompanionAttachedTabContext[];
     attached?: boolean;
     userPromptText?: string | null;
     preferLocalChrome?: boolean;
@@ -1012,8 +1015,15 @@ export function createBrowserCompanionService(
         };
       }
       const entry = getOrCreateEntry(device.id, device.ownerUserId);
-      if (input.attachedTab) {
-        noteAttachedTab(device, true, input.attachedTab);
+      const resolvedTabs =
+        input.attachedTabs && input.attachedTabs.length > 0
+          ? input.attachedTabs.slice(0, MAX_COMPANION_ATTACHED_TABS)
+          : input.attachedTab
+            ? [input.attachedTab]
+            : undefined;
+      const primaryTab = input.attachedTab ?? resolvedTabs?.[0] ?? null;
+      if (primaryTab) {
+        noteAttachedTab(device, true, primaryTab);
       } else if (
         entry.session.state === "detached" &&
         !entry.session.killSwitched
@@ -1030,7 +1040,10 @@ export function createBrowserCompanionService(
         device,
         config: getConfig(device.id, device.ownerUserId),
         state: toStateReport(entry),
-        ...(input.attachedTab ? { attachedTab: input.attachedTab } : {}),
+        ...(primaryTab ? { attachedTab: primaryTab } : {}),
+        ...(resolvedTabs && resolvedTabs.length > 0
+          ? { attachedTabs: resolvedTabs }
+          : {}),
       };
     }
 
@@ -1633,11 +1646,47 @@ export function createBrowserCompanionService(
     const { route, actorId, botId, botName, initiator } = input;
     const device = route.device;
     const tierInfo = BROWSER_PERMISSION_INFO[route.config.tier];
-    const tabDesc = route.attachedTab
-      ? `当前已附着页面：「${clip(route.attachedTab.title, 80)}」（${redactUrl(route.attachedTab.url)}，tabId=${route.attachedTab.tabId}）`
-      : route.state.activeTabUrl
-        ? `当前活跃页面：「${clip(route.state.activeTabTitle ?? "", 80)}」（${redactUrl(route.state.activeTabUrl)}）`
-        : "已连接用户的本机 Chrome 浏览器扩展";
+    const sanitizeTabTitle = (title: string): string => {
+      let cleaned = "";
+      for (const ch of title) {
+        const code = ch.charCodeAt(0);
+        cleaned += code < 0x20 || code === 0x7f ? " " : ch;
+      }
+      return clip(cleaned.replace(/\s+/g, " ").trim(), 80);
+    };
+
+    const attachedTabs =
+      route.attachedTabs && route.attachedTabs.length > 0
+        ? route.attachedTabs
+        : route.attachedTab
+          ? [route.attachedTab]
+          : [];
+
+    const tabDesc =
+      attachedTabs.length > 1
+        ? [
+            `当前已附着 ${attachedTabs.length} 个标签页（按需传入对应 tabId 调用 browser_read / browser_snapshot 读取）：`,
+            markUntrusted(
+              attachedTabs
+                .map(
+                  (tab, idx) =>
+                    `${idx + 1}. 「${sanitizeTabTitle(tab.title)}」（${redactUrl(tab.url)}，tabId=${tab.tabId}）`,
+                )
+                .join("\n"),
+              "browser attached tabs",
+            ),
+          ].join("\n")
+        : attachedTabs.length === 1
+          ? `当前已附着页面：\n${markUntrusted(
+              `「${sanitizeTabTitle(attachedTabs[0]?.title ?? "")}」（${redactUrl(attachedTabs[0]?.url ?? "")}，tabId=${attachedTabs[0]?.tabId}）`,
+              "browser attached tab",
+            )}`
+          : route.state.activeTabUrl
+            ? `当前活跃页面：\n${markUntrusted(
+                `「${sanitizeTabTitle(route.state.activeTabTitle ?? "")}」（${redactUrl(route.state.activeTabUrl)}）`,
+                "browser active tab",
+              )}`
+            : "已连接用户的本机 Chrome 浏览器扩展";
 
     const guidance = [
       `【本机 Chrome 浏览器伴侣已接管】你当前直接连接了用户本机的 Chrome 浏览器扩展「${device.name}」（deviceId=${device.id}，权限档位：${tierInfo.label}）。${tabDesc}。`,
@@ -2180,6 +2229,7 @@ export function extractBrowserCompanionProps(forwardedProps: unknown): {
   attachedExtensionDeviceId: string | null;
   attached?: boolean;
   attachedTab?: CompanionAttachedTabContext | null;
+  attachedTabs?: CompanionAttachedTabContext[];
   preferLocalChrome?: boolean;
 } {
   if (
@@ -2211,33 +2261,59 @@ export function extractBrowserCompanionProps(forwardedProps: unknown): {
         ? props.attached
         : undefined;
 
+  const parseTabContext = (
+    candidate: unknown,
+  ): CompanionAttachedTabContext | null => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      return null;
+    }
+    const t = candidate as Record<string, unknown>;
+    const tabId = cleanTabId(t.tabId);
+    if (tabId === null) return null;
+    const url = typeof t.url === "string" ? t.url.slice(0, 4000) : "";
+    const title = typeof t.title === "string" ? clip(t.title, 300) : "";
+    return {
+      tabId,
+      url,
+      title,
+      ...(typeof t.windowId === "number" ? { windowId: t.windowId } : {}),
+      ...(typeof t.favIconUrl === "string" ? { favIconUrl: t.favIconUrl } : {}),
+      ...(typeof t.groupId === "number" ? { groupId: t.groupId } : {}),
+    };
+  };
+
+  const rawTabs = props.attachedTabs ?? nested?.tabs;
+  let attachedTabs: CompanionAttachedTabContext[] | undefined;
+  if (Array.isArray(rawTabs)) {
+    const parsedTabs: CompanionAttachedTabContext[] = [];
+    const seen = new Set<number>();
+    for (const item of rawTabs) {
+      const parsed = parseTabContext(item);
+      if (!parsed || seen.has(parsed.tabId)) continue;
+      seen.add(parsed.tabId);
+      parsedTabs.push(parsed);
+      if (parsedTabs.length >= MAX_COMPANION_ATTACHED_TABS) break;
+    }
+    attachedTabs = parsedTabs;
+  }
+
   const rawTab = props.attachedTab ?? nested?.tab;
   let attachedTab: CompanionAttachedTabContext | null | undefined;
   if (rawTab === null) {
     attachedTab = null;
-  } else if (rawTab && typeof rawTab === "object" && !Array.isArray(rawTab)) {
-    const t = rawTab as Record<string, unknown>;
-    const tabId = cleanTabId(t.tabId);
-    const url = typeof t.url === "string" ? t.url.slice(0, 4000) : "";
-    const title = typeof t.title === "string" ? clip(t.title, 300) : "";
-    if (tabId !== null) {
-      attachedTab = {
-        tabId,
-        url,
-        title,
-        ...(typeof t.windowId === "number" ? { windowId: t.windowId } : {}),
-        ...(typeof t.favIconUrl === "string"
-          ? { favIconUrl: t.favIconUrl }
-          : {}),
-        ...(typeof t.groupId === "number" ? { groupId: t.groupId } : {}),
-      };
-    }
+  } else if (rawTab !== undefined) {
+    const parsed = parseTabContext(rawTab);
+    if (parsed) attachedTab = parsed;
+  }
+  if (attachedTab === undefined && attachedTabs && attachedTabs.length > 0) {
+    attachedTab = attachedTabs[0];
   }
 
   return {
     attachedExtensionDeviceId: rawDeviceId || null,
     ...(attached !== undefined ? { attached } : {}),
     ...(attachedTab !== undefined ? { attachedTab } : {}),
+    ...(attachedTabs !== undefined ? { attachedTabs } : {}),
     ...(props.preferLocalChrome === true ? { preferLocalChrome: true } : {}),
   };
 }
