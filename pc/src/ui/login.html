@@ -109,11 +109,13 @@
       <div class="field" id="serverField">
         <label for="server">服务器地址</label>
         <div class="combo" id="combo">
-          <input id="server" class="input" placeholder="chisabot.example.com:8443" required inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="none" role="combobox" aria-expanded="false" aria-describedby="serverHint" aria-autocomplete="list" aria-controls="history" />
-          <button id="historyBtn" class="combo-btn hidden" type="button" aria-label="最近用过的服务器" aria-haspopup="listbox" aria-expanded="false" title="最近用过的服务器">
+          <input id="server" class="input" placeholder="chisabot.example.com:8443" required inputmode="url" autocomplete="url" spellcheck="false" autocapitalize="none" role="combobox" aria-haspopup="grid" aria-expanded="false" aria-describedby="serverHint" aria-autocomplete="list" aria-controls="history" />
+          <button id="historyBtn" class="combo-btn hidden" type="button" tabindex="-1" aria-label="最近用过的服务器" aria-expanded="false" title="最近用过的服务器">
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5.5 8 4.5 4.5L14.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
-          <ul id="history" class="history" role="listbox" aria-label="最近用过的服务器" hidden></ul>
+          <!-- biome-ignore lint/a11y/useSemanticElements: W3C APG editable grid combobox popup uses flex rows rather than a tabular data table -->
+          <div id="history" class="history" role="grid" aria-label="最近用过的服务器" hidden></div>
+          <span id="historyLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
         </div>
         <span class="hint" id="serverHint">你在浏览器里打开 ChisaBot 的地址，会保存在这台设备上。</span>
         <span class="field-error hidden" id="serverError" role="alert"></span>

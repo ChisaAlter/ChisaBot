@@ -88,11 +88,60 @@ function createFakeElement(tag, id = "", attrs = {}) {
         el.ownerDocument.activeElement = el;
       }
     },
+    querySelector(selector) {
+      return el.querySelectorAll(selector)[0] || null;
+    },
     querySelectorAll(selector) {
-      if (selector === '[role="tab"]') {
-        return children.filter((child) => child.getAttribute("role") === "tab");
-      }
-      return [];
+      const results = [];
+      const matches = (node) => {
+        if (selector === '[role="tab"]') {
+          return node.getAttribute("role") === "tab";
+        }
+        if (selector === '[role="row"]') {
+          return node.getAttribute("role") === "row";
+        }
+        if (selector === '[role="gridcell"]') {
+          return node.getAttribute("role") === "gridcell";
+        }
+        if (selector.startsWith("#")) {
+          return node.id === selector.slice(1);
+        }
+        if (selector.startsWith(".")) {
+          return node.classList.contains(selector.slice(1));
+        }
+        if (selector.includes("button")) {
+          const tag = node.tagName;
+          return (
+            tag === "BUTTON" ||
+            tag === "INPUT" ||
+            tag === "SELECT" ||
+            tag === "TEXTAREA" ||
+            (tag === "A" && node.hasAttribute("href")) ||
+            (node.hasAttribute("tabindex") && node.getAttribute("tabindex") !== "-1")
+          );
+        }
+        if (selector.includes("h1")) {
+          return (
+            node.tagName === "H1" ||
+            node.tagName === "H2" ||
+            node.tagName === "H3" ||
+            node.classList.contains("info-box-title") ||
+            node.classList.contains("t-h1") ||
+            node.classList.contains("t-h2")
+          );
+        }
+        return false;
+      };
+      const walk = (nodes) => {
+        for (const child of nodes) {
+          if (matches(child)) results.push(child);
+          if (child.children && child.children.length > 0) {
+            walk(child.children);
+          }
+        }
+      };
+      walk(children);
+      return results;
     },
     append(...nodes) {
       for (const node of nodes) {
@@ -555,5 +604,196 @@ describe("pc/src/ui/ui.js shared ARIA helpers", () => {
     assert.equal(okEl.textContent, "确定");
     assert.equal(titleEl.textContent, "关闭确认");
     assert.equal(descEl.textContent, "确认后将关闭");
+  });
+
+  it("initGridCombobox manages aria-activedescendant, 2D keyboard navigation, activation, Escape, and row-removal focus sync", () => {
+    const { helpers, doc } = loadUiHelpers();
+    const input = doc.register(
+      createFakeElement("input", "server", {
+        role: "combobox",
+        "aria-expanded": "false",
+      }),
+    );
+    const toggleBtn = doc.register(
+      createFakeElement("button", "historyBtn", { "aria-expanded": "false" }),
+    );
+    const grid = doc.register(
+      createFakeElement("div", "history", { role: "grid" }),
+    );
+    grid.hidden = true;
+
+    let rows = ["https://a.example.com", "https://b.example.com", "https://c.example.com"];
+    const activations = [];
+    const deletions = [];
+
+    function rebuildRows() {
+      grid.children.length = 0;
+      rows.forEach((url, r) => {
+        const rowEl = createFakeElement("div", "", { role: "row" });
+        const pick = createFakeElement("div", `history-cell-${r}-0`, {
+          role: "gridcell",
+          "aria-label": `选择服务器 ${url}`,
+        });
+        const del = createFakeElement("div", `history-cell-${r}-1`, {
+          role: "gridcell",
+          "aria-label": `从列表移除 ${url}`,
+        });
+        rowEl.append(pick, del);
+        grid.append(rowEl);
+        doc.register(rowEl);
+      });
+    }
+    rebuildRows();
+
+    const combo = helpers.initGridCombobox({
+      input,
+      grid,
+      toggleBtn,
+      getRowCount: () => rows.length,
+      getColCount: () => 2,
+      getCellId: (row, col) => `history-cell-${row}-${col}`,
+      isOpen: () => !grid.hidden,
+      onOpen: () => {
+        grid.hidden = false;
+      },
+      onClose: () => {
+        grid.hidden = true;
+      },
+      onActivate: (row, col) => activations.push({ row, col }),
+      onDelete: (row, col) => deletions.push({ row, col }),
+    });
+
+    assert.equal(input.getAttribute("aria-haspopup"), "grid");
+    assert.equal(input.getAttribute("aria-controls"), "history");
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+
+    // ArrowDown opens grid and selects (0, 0)
+    const evDown1 = input.dispatchEvent({ type: "keydown", key: "ArrowDown" });
+    assert.equal(evDown1.defaultPrevented, true);
+    assert.equal(grid.hidden, false);
+    assert.equal(input.getAttribute("aria-expanded"), "true");
+    assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+    assert.equal(input.getAttribute("aria-activedescendant"), "history-cell-0-0");
+    assert.equal(
+      doc.getElementById("history-cell-0-0").classList.contains("is-active-cell"),
+      true,
+    );
+
+    // ArrowRight moves active-descendant to delete cell (0, 1)
+    input.dispatchEvent({ type: "keydown", key: "ArrowRight" });
+    assert.equal(input.getAttribute("aria-activedescendant"), "history-cell-0-1");
+    assert.equal(
+      doc.getElementById("history-cell-0-1").classList.contains("is-active-cell"),
+      true,
+    );
+    assert.equal(
+      doc.getElementById("history-cell-0-0").classList.contains("is-active-cell"),
+      false,
+    );
+
+    // End jumps to last row col 0; Home jumps back to (0, 0)
+    input.dispatchEvent({ type: "keydown", key: "End" });
+    assert.equal(input.getAttribute("aria-activedescendant"), "history-cell-2-0");
+    input.dispatchEvent({ type: "keydown", key: "Home" });
+    assert.equal(input.getAttribute("aria-activedescendant"), "history-cell-0-0");
+
+    // ArrowDown to row 1, ArrowRight to delete cell, Enter activates (1, 1)
+    input.dispatchEvent({ type: "keydown", key: "ArrowDown" });
+    input.dispatchEvent({ type: "keydown", key: "ArrowRight" });
+    input.dispatchEvent({ type: "keydown", key: "Enter" });
+    assert.deepEqual(activations, [{ row: 1, col: 1 }]);
+
+    // Delete key fires onDelete
+    input.dispatchEvent({ type: "keydown", key: "Delete" });
+    assert.deepEqual(deletions, [{ row: 1, col: 1 }]);
+
+    // Row removal keeps focus on #server and moves active-descendant to remaining row 1
+    rows = ["https://a.example.com", "https://c.example.com"];
+    rebuildRows();
+    combo.syncAfterRowRemoval(1, rows.length);
+    assert.equal(doc.activeElement, input);
+    assert.equal(input.getAttribute("aria-activedescendant"), "history-cell-1-0");
+
+    // Deleting last remaining row moves to previous row (0, 0)
+    rows = ["https://a.example.com"];
+    rebuildRows();
+    combo.syncAfterRowRemoval(1, rows.length);
+    assert.equal(input.getAttribute("aria-activedescendant"), "history-cell-0-0");
+
+    // Deleting final row closes grid, clears aria-activedescendant, and keeps focus on input
+    rows = [];
+    rebuildRows();
+    combo.syncAfterRowRemoval(0, 0);
+    assert.equal(grid.hidden, true);
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+    assert.equal(doc.activeElement, input);
+
+    // Reopen and verify Escape closes cleanly
+    rows = ["https://a.example.com"];
+    rebuildRows();
+    input.dispatchEvent({ type: "keydown", key: "ArrowDown" });
+    assert.equal(grid.hidden, false);
+    input.dispatchEvent({ type: "keydown", key: "Escape" });
+    assert.equal(grid.hidden, true);
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+    assert.equal(doc.activeElement, input);
+    combo.destroy();
+  });
+
+  it("focusViewTarget moves focus to visible preferred target or falls back to heading/container with tabindex=-1", () => {
+    const { helpers, doc } = loadUiHelpers();
+    const view = doc.register(createFakeElement("section", "launcherView"));
+    const startBtn = doc.register(createFakeElement("button", "startLocalBtn"));
+    const title = doc.register(createFakeElement("h1", "pageTitle"));
+    view.append(title, startBtn);
+    doc.register(view);
+
+    // Preferred visible button gets focus without modifying tabindex
+    const focused1 = helpers.focusViewTarget(view, ["#startLocalBtn", title]);
+    assert.equal(focused1, startBtn);
+    assert.equal(doc.activeElement, startBtn);
+
+    // If button is hidden, falls back to heading and adds tabindex="-1"
+    startBtn.classList.add("hidden");
+    const focused2 = helpers.focusViewTarget(view, ["#startLocalBtn", title]);
+    assert.equal(focused2, title);
+    assert.equal(title.getAttribute("tabindex"), "-1");
+    assert.equal(doc.activeElement, title);
+
+    // Container with no focusable child receives tabindex="-1" and focus
+    const emptyStep = doc.register(createFakeElement("section", "stepEmpty"));
+    const focused3 = helpers.focusViewTarget(emptyStep);
+    assert.equal(focused3, emptyStep);
+    assert.equal(emptyStep.getAttribute("tabindex"), "-1");
+    assert.equal(doc.activeElement, emptyStep);
+  });
+
+  it("announceStatus updates persistent live region and re-announces identical messages cleanly", async () => {
+    const { helpers, doc } = loadUiHelpers();
+    const region = doc.register(
+      createFakeElement("span", "historyLive", {
+        role: "status",
+        "aria-live": "polite",
+        "aria-atomic": "true",
+      }),
+    );
+
+    assert.equal(
+      helpers.announceStatus(region, "已从列表移除 https://a.example.com"),
+      "已从列表移除 https://a.example.com",
+    );
+    assert.equal(region.textContent, "已从列表移除 https://a.example.com");
+
+    // Identical message clears synchronously then re-applies on next tick
+    helpers.announceStatus(region, "已从列表移除 https://a.example.com");
+    assert.equal(region.textContent, "");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(region.textContent, "已从列表移除 https://a.example.com");
+
+    // Empty message clears the region
+    helpers.announceStatus(region, "   ");
+    assert.equal(region.textContent, "");
   });
 });

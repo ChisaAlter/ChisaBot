@@ -34,6 +34,7 @@
   let deploying = false;
   const logLines = [];
   const stageState = new Map();
+  let lastAnnouncedStageKey = "";
 
   function errText(error) {
     return typeof cleanError === "function"
@@ -56,6 +57,14 @@
       const n = Number(pill.dataset.step);
       pill.classList.toggle("is-active", n === step);
       pill.classList.toggle("is-done", n < step);
+      if (n === step) {
+        pill.setAttribute("aria-current", "step");
+      } else {
+        pill.removeAttribute("aria-current");
+      }
+    }
+    if (typeof focusViewTarget === "function") {
+      focusViewTarget($(`step${step}`));
     }
   }
 
@@ -150,6 +159,9 @@
         trustedHostKeySha256 = res.hostKeySha256;
         $("tofuFingerprint").textContent = res.hostKeySha256;
         $("tofuCard").classList.remove("hidden");
+        if (typeof focusViewTarget === "function") {
+          focusViewTarget($("tofuCard"), "#trustHostBtn");
+        }
         return;
       }
       if (res?.hostKeyMismatch) {
@@ -303,6 +315,9 @@
         manualHostVerified = false;
         $("manualHostKeyFingerprint").textContent = res.hostKeySha256;
         $("manualHostKeyCard").classList.remove("hidden");
+        if (typeof focusViewTarget === "function") {
+          focusViewTarget($("manualHostKeyCard"), "#manualTrustHostBtn");
+        }
         return;
       }
       if (res?.hostKeyMismatch) {
@@ -425,14 +440,27 @@
   $("copyManualBtn").addEventListener("click", async () => {
     const cmd = $("manualCmdText").textContent || "";
     if (!cmd) return;
+    const hintEl = $("copyManualHint");
     try {
       await navigator.clipboard.writeText(cmd);
-      $("copyManualHint").textContent = "已复制到剪贴板";
+      if (typeof announceStatus === "function") {
+        announceStatus(hintEl, "已复制到剪贴板");
+      } else {
+        hintEl.textContent = "已复制到剪贴板";
+      }
       setTimeout(() => {
-        $("copyManualHint").textContent = "";
+        if (typeof announceStatus === "function") {
+          announceStatus(hintEl, "");
+        } else {
+          hintEl.textContent = "";
+        }
       }, 2000);
     } catch {
-      $("copyManualHint").textContent = "复制失败，请手动选中复制";
+      if (typeof announceStatus === "function") {
+        announceStatus(hintEl, "复制失败，请手动选中复制");
+      } else {
+        hintEl.textContent = "复制失败，请手动选中复制";
+      }
     }
   });
 
@@ -529,11 +557,30 @@
     window.chisa.onVpsDeployEvent((ev) => {
       if (!ev || typeof ev !== "object") return;
       if (ev.type === "step" && ev.step) {
+        const nextStatus = ev.status || "start";
         stageState.set(ev.step, {
-          status: ev.status || "start",
+          status: nextStatus,
           message: ev.message || "",
         });
         renderStages();
+        const announceKey = `${ev.step}:${nextStatus}`;
+        if (announceKey !== lastAnnouncedStageKey) {
+          lastAnnouncedStageKey = announceKey;
+          const stageMeta = STAGES.find((item) => item.id === ev.step);
+          const stageLabel = stageMeta ? stageMeta.label : ev.step;
+          const statusLabel =
+            nextStatus === "ok"
+              ? "完成"
+              : nextStatus === "warn"
+                ? "警告"
+                : nextStatus === "error"
+                  ? "失败"
+                  : "进行中";
+          const detail = ev.message ? `，${ev.message}` : "";
+          if (typeof announceStatus === "function") {
+            announceStatus($("stageLive"), `${stageLabel}：${statusLabel}${detail}`);
+          }
+        }
         if (ev.message) appendLog(`[${ev.step}] ${ev.message}`);
       } else if (ev.type === "log" && ev.line) {
         appendLog(ev.line);
@@ -587,6 +634,7 @@
     };
 
     stageState.clear();
+    lastAnnouncedStageKey = "";
     logLines.length = 0;
     $("deployLog").textContent = "";
     showError("step3Err", "");

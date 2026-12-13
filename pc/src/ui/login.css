@@ -189,10 +189,17 @@ body.login-page { overflow: hidden; }
 .history.is-leaving { animation: pop-out var(--dur-1) var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) both; pointer-events: none; }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px) scale(.98); } }
-.history li { display: flex; align-items: center; gap: 4px; border-radius: 10px; overflow: hidden; max-height: 44px; }
-.history li[aria-selected="true"], .history li:hover { background: var(--glass-hover); }
+.history [role="row"] { display: flex; align-items: center; gap: 4px; border-radius: 10px; overflow: hidden; max-height: 44px; }
+.history [role="row"][aria-selected="true"], .history [role="row"]:hover { background: var(--glass-hover); }
+.history [role="gridcell"] { outline: none; }
+.history [role="gridcell"].is-active-cell {
+  outline: 2px solid var(--focus-line, var(--accent-blue));
+  outline-offset: -2px;
+  background: var(--glass-hover);
+}
 .history .pick {
-  flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 0; background: transparent; text-align: left; cursor: pointer;
+  flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
+  display: flex; align-items: center; text-align: left; cursor: pointer;
   font-family: var(--font-code); font-size: var(--fs-13); color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .history .pick.is-current::after { content: "上次使用"; margin-left: 8px; font-family: var(--font); font-size: 11px; color: var(--accent-blue); }
@@ -200,9 +207,9 @@ body.login-page { overflow: hidden; }
   flex: none; width: 28px; height: 28px; margin-right: 4px; border: 0; border-radius: 99px; display: grid; place-items: center;
   background: transparent; color: var(--ink-4); cursor: pointer; transition: color var(--dur-1), background-color var(--dur-1);
 }
-.history .del:hover { color: var(--danger); background: var(--danger-soft); }
+.history .del:hover, .history .del.is-active-cell { color: var(--danger); background: var(--danger-soft); }
 .history .del svg { width: 14px; height: 14px; }
-.history li.leaving { animation: leave var(--dur-2) var(--ease-out) both; pointer-events: none; }
+.history [role="row"].leaving { animation: leave var(--dur-2) var(--ease-out) both; pointer-events: none; }
 @keyframes leave { to { opacity: 0; max-height: 0; transform: translateX(-6px); } }
 
 /* 密码 + 显示 */

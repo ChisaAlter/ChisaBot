@@ -299,6 +299,7 @@ if (typeof document !== "undefined") {
     function render(info) {
       if (!info) return;
       const view = deriveUpdateView(info);
+      const isInitialRender = lastStatus === null;
       const statusChanged = lastStatus !== null && lastStatus !== view.status;
       lastStatus = view.status;
       $("title-action").textContent = view.action;
@@ -307,6 +308,15 @@ if (typeof document !== "undefined") {
       brandEl.classList.toggle("hidden", !view.brand);
       $("subtitle").textContent = view.subtitle;
       if (statusChanged) pulseCopy();
+      if (statusChanged || isInitialRender) {
+        const heading = view.brand ? `${view.action} ${view.brand}` : view.action;
+        const announcement = view.subtitle ? `${heading}：${view.subtitle}` : heading;
+        if (view.status === "error") {
+          announceStatus($("updateErrorLive"), announcement);
+        } else {
+          announceStatus($("updateStatusLive"), announcement);
+        }
+      }
 
       const progressEl = $("progress");
       const fillEl = $("progress-fill");

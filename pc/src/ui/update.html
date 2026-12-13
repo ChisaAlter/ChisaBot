@@ -32,7 +32,9 @@
       >
         <div class="update-progress-fill" id="progress-fill"></div>
       </div>
-      <p class="update-percent" id="percent" aria-live="polite">0%</p>
+      <p class="update-percent" id="percent">0%</p>
+      <span class="sr-only" id="updateStatusLive" role="status" aria-live="polite" aria-atomic="true"></span>
+      <span class="sr-only" id="updateErrorLive" role="alert" aria-live="assertive" aria-atomic="true"></span>
       <div class="update-actions-wrap" id="actions-wrap" data-open="false" aria-hidden="true">
         <div class="update-actions" id="actions">
           <button id="later" class="btn outline hidden" type="button">稍后</button>
