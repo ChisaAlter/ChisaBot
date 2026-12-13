@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { isRecordObject } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import { clipTitle } from "../bot-threads";
 import type { Database } from "../db/client";
@@ -117,10 +118,6 @@ function iso(value: Date | string): string {
   return new Date(value).toISOString();
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function clipWithEllipsis(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   if (maxChars <= 1) return text.slice(0, maxChars);
@@ -141,7 +138,7 @@ function extractDigestContent(content: unknown): string {
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const part of content) {
-    if (!isPlainObject(part)) continue;
+    if (!isRecordObject(part)) continue;
     if (part.type === "text" && typeof part.text === "string") {
       parts.push(part.text);
     }
@@ -166,7 +163,7 @@ export function buildSideContextDigest(
   let windowEnd = messages.length;
   if (normalizedAnchor) {
     const anchorIndex = messages.findIndex(
-      (item) => isPlainObject(item) && item.id === normalizedAnchor,
+      (item) => isRecordObject(item) && item.id === normalizedAnchor,
     );
     if (anchorIndex >= 0) {
       windowEnd = anchorIndex + 1;
@@ -176,7 +173,7 @@ export function buildSideContextDigest(
   const lines: string[] = [];
   for (let index = 0; index < windowEnd; index += 1) {
     const entry = messages[index];
-    if (!isPlainObject(entry)) continue;
+    if (!isRecordObject(entry)) continue;
     if (entry.role !== "user" && entry.role !== "assistant") continue;
     const text = extractDigestContent(entry.content);
     if (!text) continue;
@@ -244,7 +241,7 @@ export function trimToolBoundary<
         : [];
     const callIds = rawCalls
       .map((call) =>
-        isPlainObject(call) && typeof call.id === "string"
+        isRecordObject(call) && typeof call.id === "string"
           ? call.id
           : undefined,
       )
@@ -324,7 +321,7 @@ function parseStoredMessages(raw: unknown): SideThreadMessage[] {
   if (!Array.isArray(value)) return [];
   const messages: SideThreadMessage[] = [];
   for (const item of value) {
-    if (!isPlainObject(item)) continue;
+    if (!isRecordObject(item)) continue;
     if (item.role !== "user" && item.role !== "assistant") continue;
     if (typeof item.id !== "string" || typeof item.content !== "string")
       continue;
@@ -342,7 +339,7 @@ function parseStoredMessages(raw: unknown): SideThreadMessage[] {
 
 function parseContextDigest(rawState: unknown): string {
   const value = parseJsonValue(rawState);
-  if (!isPlainObject(value)) return "";
+  if (!isRecordObject(value)) return "";
   return typeof value.contextDigest === "string" ? value.contextDigest : "";
 }
 
@@ -680,7 +677,7 @@ export function createSideThreadRoutes(
   app.post("/", async (c) => {
     try {
       const body = (await c.req.json().catch(() => null)) as unknown;
-      if (!isPlainObject(body)) {
+      if (!isRecordObject(body)) {
         throw new SideThreadValidationError("请求体必须是 JSON 对象", 400);
       }
       if (typeof body.parentThreadId !== "string") {
@@ -731,7 +728,7 @@ export function createSideThreadRoutes(
     app.post("/steer", async (c) => {
       try {
         const body = (await c.req.json().catch(() => null)) as unknown;
-        if (!isPlainObject(body)) {
+        if (!isRecordObject(body)) {
           throw new SideThreadValidationError("请求体必须是 JSON 对象", 400);
         }
         const parentThreadId = assertValidThreadId(
@@ -770,7 +767,7 @@ export function createSideThreadRoutes(
     try {
       const sideThreadId = c.req.param("sideThreadId");
       const body = (await c.req.json().catch(() => null)) as unknown;
-      if (!isPlainObject(body) || typeof body.text !== "string") {
+      if (!isRecordObject(body) || typeof body.text !== "string") {
         throw new SideThreadValidationError("提问内容必须是文本", 400);
       }
       const { thread, reply } = await store.ask(

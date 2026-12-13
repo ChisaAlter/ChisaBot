@@ -19,6 +19,16 @@ export function isPlainRecord(
   return proto === Object.prototype || proto === null;
 }
 
+/** Coerce an unknown value to a non-null, non-array record, falling back to `{}`. */
+export function asRecord(value: unknown): Record<string, unknown> {
+  return isRecordObject(value) ? value : {};
+}
+
+/** Coerce an unknown value to a non-null, non-array record, or `null` otherwise. */
+export function asRecordOrNull(value: unknown): Record<string, unknown> | null {
+  return isRecordObject(value) ? value : null;
+}
+
 /** Clamp an unknown input to a safe non-negative integer (`>= 0`, `<= Number.MAX_SAFE_INTEGER`). */
 export function clampNonNegativeInt(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {

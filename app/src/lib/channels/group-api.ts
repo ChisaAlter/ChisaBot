@@ -3,11 +3,12 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
+import { client } from "@/lib/client";
 import {
   findGroupMentionHits,
   maskNonProseMentions,
 } from "../../../../shared/group-mentions";
-import { client } from "@/lib/client";
+import { isRecordObject } from "../../../../shared/record-guards";
 
 export type GroupMessageStatus =
   | "queued"
@@ -74,10 +75,6 @@ export const groupKeys = {
   members: (channelId: string) => ["groups", "members", channelId] as const,
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isGroupMessageStatus(value: unknown): value is GroupMessageStatus {
   return (
     value === "queued" ||
@@ -89,13 +86,13 @@ function isGroupMessageStatus(value: unknown): value is GroupMessageStatus {
 }
 
 function parseBotMember(raw: unknown): GroupBotMember | null {
-  if (!isRecord(raw)) return null;
+  if (!isRecordObject(raw)) return null;
   if (typeof raw.id !== "string" || typeof raw.name !== "string") return null;
   return { id: raw.id, name: raw.name };
 }
 
 function parsePersonMember(raw: unknown): GroupPersonMember | null {
-  if (!isRecord(raw)) return null;
+  if (!isRecordObject(raw)) return null;
   if (typeof raw.userId !== "string" || typeof raw.email !== "string") {
     return null;
   }
@@ -109,7 +106,7 @@ function parsePersonMember(raw: unknown): GroupPersonMember | null {
 }
 
 function parseMessage(raw: unknown): GroupTranscriptMessage | null {
-  if (!isRecord(raw)) return null;
+  if (!isRecordObject(raw)) return null;
   if (
     typeof raw.id !== "string" ||
     typeof raw.channelId !== "string" ||
@@ -120,7 +117,7 @@ function parseMessage(raw: unknown): GroupTranscriptMessage | null {
     return null;
   }
   const consent =
-    isRecord(raw.consent) &&
+    isRecordObject(raw.consent) &&
     typeof raw.consent.botId === "string" &&
     typeof raw.consent.serverId === "string"
       ? { botId: raw.consent.botId, serverId: raw.consent.serverId }
@@ -146,7 +143,7 @@ function parseMessage(raw: unknown): GroupTranscriptMessage | null {
 }
 
 function parseGroupDetail(raw: unknown): GroupConversationDetail | null {
-  if (!isRecord(raw)) return null;
+  if (!isRecordObject(raw)) return null;
   if (
     !Array.isArray(raw.bots) ||
     !Array.isArray(raw.people) ||
@@ -492,7 +489,7 @@ async function sendGroupMessage(
     },
   );
   const body = (await response.json().catch(() => null)) as unknown;
-  if (isRecord(body) && typeof body.id === "string") {
+  if (isRecordObject(body) && typeof body.id === "string") {
     return { id: body.id, queued: body.queued === true };
   }
   return { id: input.id, queued: true };

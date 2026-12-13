@@ -1,10 +1,11 @@
 import { z } from "zod";
 import {
   BlockedUrlError,
-  guardedFetch,
   type GuardedFetchOptions,
+  guardedFetch,
 } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
+import { asRecordOrNull } from "../../../shared/record-guards";
 import {
   DEFAULT_WEB_SEARCH_MAX_RESULTS,
   DEFAULT_WEB_SEARCH_TIMEOUT_MS,
@@ -24,8 +25,8 @@ import {
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 import {
-  secretLast4Hint as keyHintOf,
   toIsoString as iso,
+  secretLast4Hint as keyHintOf,
 } from "../lib/runtime-helpers";
 import type { SearchHit, SearchOutcome } from "./tools";
 
@@ -356,31 +357,26 @@ function sanitizeHit(candidate: {
   };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function extractHitsFromPayload(
   provider: WebSearchExternalProviderKind,
   payload: unknown,
   count: number,
 ): SearchHit[] {
-  const root = asRecord(payload);
+  const root = asRecordOrNull(payload);
   if (!root) return [];
 
   let rawList: unknown[] = [];
   if (provider === "tavily" || provider === "exa") {
     rawList = Array.isArray(root.results) ? root.results : [];
   } else if (provider === "brave") {
-    const web = asRecord(root.web);
+    const web = asRecordOrNull(root.web);
     rawList = Array.isArray(web?.results) ? web.results : [];
   } else if (provider === "serper") {
     rawList = Array.isArray(root.organic) ? root.organic : [];
   } else if (provider === "bocha") {
-    const data = asRecord(root.data);
-    const webPages = asRecord(data?.webPages) ?? asRecord(root.webPages);
+    const data = asRecordOrNull(root.data);
+    const webPages =
+      asRecordOrNull(data?.webPages) ?? asRecordOrNull(root.webPages);
     rawList = Array.isArray(webPages?.value)
       ? webPages.value
       : Array.isArray(root.results)
@@ -388,8 +384,8 @@ function extractHitsFromPayload(
         : [];
   } else {
     // custom: 兼容常见 JSON 响应结构
-    const data = asRecord(root.data);
-    const webPages = asRecord(data?.webPages);
+    const data = asRecordOrNull(root.data);
+    const webPages = asRecordOrNull(data?.webPages);
     rawList = Array.isArray(root.results)
       ? root.results
       : Array.isArray(root.items)
@@ -405,7 +401,7 @@ function extractHitsFromPayload(
 
   const hits: SearchHit[] = [];
   for (const item of rawList) {
-    const obj = asRecord(item);
+    const obj = asRecordOrNull(item);
     if (!obj) continue;
     const highlights = Array.isArray(obj.highlights)
       ? obj.highlights
