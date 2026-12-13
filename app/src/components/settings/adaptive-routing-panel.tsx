@@ -63,6 +63,7 @@ import {
   type TaskDifficulty,
   workbenchKeys,
 } from "@/lib/admin-workbench";
+import { formatDateTime } from "@/lib/relative-time";
 
 const DEFAULT_EFFORT_OPTIONS: readonly ResolvedReasoningEffort[] = [
   "default",
@@ -99,12 +100,6 @@ type TierDraft = {
   model: string;
   effort: RoutingEffortSetting;
 };
-
-function formatDateTime(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
-}
 
 function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
   const queryClient = useQueryClient();

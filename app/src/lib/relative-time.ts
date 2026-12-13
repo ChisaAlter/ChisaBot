@@ -45,6 +45,13 @@ export function formatAbsoluteTime(iso: string): string {
   return absoluteFormat.format(new Date(time));
 }
 
+/** 面向设置与管理面板的 24 小时制中文时间戳；非法或空串保留原值。 */
+export function formatDateTime(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return iso;
+  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
+}
+
 /**
  * 聊天消息时间展示（按本地自然日分段，始终带具体时刻，避免「现在 / 前天」缺少可读时间）：
  * - 1 分钟内（含轻微时钟偏差）：`刚刚`

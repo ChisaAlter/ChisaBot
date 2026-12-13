@@ -48,6 +48,7 @@ import {
   workbenchKeys,
 } from "@/lib/admin-workbench";
 import { ClientError } from "@/lib/client";
+import { formatDateTime } from "@/lib/relative-time";
 
 type CompareTarget = "original" | "current" | "previous";
 
@@ -62,13 +63,6 @@ const ACTION_LABELS: Record<string, string> = {
   "restore-original": "恢复原版",
   "restore-previous": "回滚上一版",
 };
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) return "尚未修改";
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
-}
 
 function PromptRoleEditor({
   detail,
@@ -258,7 +252,7 @@ function PromptRoleEditor({
           />
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="font-mono text-muted-foreground text-xs">
-              {`摘要 ${detail.originalDigest.slice(0, 12)} · 更新于 ${formatDateTime(detail.updatedAt)}`}
+              {`摘要 ${detail.originalDigest.slice(0, 12)} · 更新于 ${detail.updatedAt ? formatDateTime(detail.updatedAt) : "尚未修改"}`}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -374,7 +368,7 @@ function PromptRoleEditor({
             </div>
             <span className="text-muted-foreground text-xs">
               {detail.assembly
-                ? `${formatDateTime(detail.assembly.recordedAt)} · v${detail.assembly.revision}`
+                ? `${detail.assembly.recordedAt ? formatDateTime(detail.assembly.recordedAt) : "尚未修改"} · v${detail.assembly.revision}`
                 : "尚无运行记录"}
             </span>
           </div>
@@ -459,7 +453,7 @@ function PromptRoleEditor({
                   </ItemTitle>
                 </ItemContent>
                 <ItemActions className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                  {formatDateTime(rev.createdAt)}
+                  {rev.createdAt ? formatDateTime(rev.createdAt) : "尚未修改"}
                 </ItemActions>
               </Item>
             ))}

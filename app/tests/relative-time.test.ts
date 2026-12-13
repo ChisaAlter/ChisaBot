@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   formatAbsoluteTime,
+  formatDateTime,
   formatMessageTime,
   relativeTime,
 } from "../src/lib/relative-time";
@@ -93,5 +94,20 @@ describe("relativeTime", () => {
     expect(relativeTime(fiveMinLater, now, { allowFuture: true })).toBe(
       "5分钟后",
     );
+  });
+});
+
+describe("formatDateTime", () => {
+  test("formats valid ISO timestamps with zh-CN 24-hour clock", () => {
+    const iso = localIso(2026, 12, 13, 19, 30, 45);
+    const expected = new Date(Date.parse(iso)).toLocaleString("zh-CN", {
+      hour12: false,
+    });
+    expect(formatDateTime(iso)).toBe(expected);
+  });
+
+  test("returns raw input unchanged for invalid timestamps and empty string", () => {
+    expect(formatDateTime("not-a-timestamp")).toBe("not-a-timestamp");
+    expect(formatDateTime("")).toBe("");
   });
 });
