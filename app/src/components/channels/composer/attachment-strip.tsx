@@ -28,6 +28,7 @@ import {
 
 import { Skeleton } from "@/components/ui/skeleton";
 import { EASE_OUT, ENTRANCE_SECONDS } from "@/lib/motion";
+import { formatByteSize } from "../../../../../shared/format-bytes";
 import { Collapse } from "./collapse";
 import {
   type UploadProgressStore,
@@ -399,7 +400,10 @@ export function AttachmentStrip({
                         : undefined
                     }
                   >
-                    {formatBytes(file.size)}
+                    {formatByteSize(file.size, {
+                      space: "",
+                      kbDecimals: "round",
+                    })}
                     {file.mayTruncate === true ? "· 可能被截断" : null}
                   </p>
                 )}
@@ -589,15 +593,4 @@ function UploadPercent({
       {percent === undefined ? "上传中…" : `上传中 ${percent}%`}
     </p>
   );
-}
-
-/**
- * Whole kilobytes below a megabyte and one decimal above it. A staged attachment is capped at 8MB
- * (`shared/attachments.ts`), so this never has to reach gigabytes, and "0.1MB" for a 100KB text
- * file tells the reader less than "98KB" does.
- */
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }

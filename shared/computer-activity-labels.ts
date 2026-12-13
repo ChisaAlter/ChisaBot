@@ -1,3 +1,5 @@
+import { formatByteSize } from "./format-bytes";
+
 /**
  * 计算机活动记录的中文文案（CB-101）。服务端只存动作种类、状态、原因代码；给人看的话都在这里。
  *
@@ -14,11 +16,11 @@ export type ActivityStepLike = {
 };
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} 字节`;
-  if (bytes < 1024 * 1024)
-    return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return formatByteSize(bytes, {
+    byteUnit: "字节",
+    kbDecimals: "below-10",
+    invalidFallback: "",
+  });
 }
 
 export function formatDuration(ms: number | null | undefined): string {

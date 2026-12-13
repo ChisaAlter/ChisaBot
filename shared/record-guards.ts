@@ -1,4 +1,5 @@
 /** Shared zero-dependency runtime guards and byte/number utilities across shared and server modules. */
+import { formatByteSize as formatSharedByteSize } from "./format-bytes";
 
 /** Narrow an unknown value to a non-null, non-array object record. */
 export function isRecordObject(
@@ -28,9 +29,7 @@ export function clampNonNegativeInt(value: unknown): number {
 
 /** Format byte counts as B / KB / MB with one decimal for KB and MB. */
 export function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return formatSharedByteSize(bytes);
 }
 
 /** Read an unsigned 32-bit little-endian integer from `bytes` at `offset`. */

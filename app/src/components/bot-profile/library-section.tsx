@@ -22,6 +22,7 @@ import {
   uploadBotLibraryFile,
 } from "@/lib/bot-library";
 import { agoText } from "@/lib/im";
+import { formatByteSize } from "../../../../shared/format-bytes";
 
 /**
  * 机器人资料页「常驻参考资料库」分区：
@@ -29,12 +30,6 @@ import { agoText } from "@/lib/im";
  * - 每回合仅向模型注入只读防注入清单，绝不重复全量上传大文件；
  * - 支持查看列表、预览下载与移除。
  */
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 export function BotLibrarySection({ agentId }: { agentId: string }) {
   const queryClient = useQueryClient();
@@ -174,7 +169,7 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
                     {file.name}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
-                    <span>{formatSize(file.size)}</span>
+                    <span>{formatByteSize(file.size)}</span>
                     <span>
                       {file.chunkCount > 0
                         ? `已建索引 ${file.chunkCount} 块`

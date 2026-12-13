@@ -13,6 +13,7 @@ import {
   isChatDocumentFile,
   MAX_CHAT_FILE_BYTES,
 } from "../../../../../shared/chat-files";
+import { formatByteSize } from "../../../../../shared/format-bytes";
 import type { RejectedFile } from "./rejected-files";
 
 /**
@@ -100,7 +101,7 @@ export function screenPickedFiles(
         rejected.push(
           reject(
             file,
-            `文档太大（上限 ${formatBytes(MAX_CHAT_FILE_BYTES)}）。`,
+            `文档太大（上限 ${formatByteSize(MAX_CHAT_FILE_BYTES, { megabytesOnly: true, space: "" })}）。`,
           ),
         );
         continue;
@@ -130,7 +131,10 @@ export function screenPickedFiles(
 
       if (kind === "image" && file.size > MAX_IMAGE_BYTES) {
         rejected.push(
-          reject(file, `图片太大（上限 ${formatBytes(MAX_IMAGE_BYTES)}）。`),
+          reject(
+            file,
+            `图片太大（上限 ${formatByteSize(MAX_IMAGE_BYTES, { megabytesOnly: true, space: "" })}）。`,
+          ),
         );
         continue;
       }
@@ -139,7 +143,7 @@ export function screenPickedFiles(
         rejected.push(
           reject(
             file,
-            `文本附件太大（上限 ${formatBytes(MAX_FILE_BYTES)}）。`,
+            `文本附件太大（上限 ${formatByteSize(MAX_FILE_BYTES, { megabytesOnly: true, space: "" })}）。`,
           ),
         );
         continue;
@@ -150,7 +154,10 @@ export function screenPickedFiles(
       // this branch exists to remove; the server applies the right limit once it has the bytes.
       if (unnamed && file.size > MAX_IMAGE_BYTES) {
         rejected.push(
-          reject(file, `超过附件上限 ${formatBytes(MAX_IMAGE_BYTES)}。`),
+          reject(
+            file,
+            `超过附件上限 ${formatByteSize(MAX_IMAGE_BYTES, { megabytesOnly: true, space: "" })}。`,
+          ),
         );
         continue;
       }
@@ -188,8 +195,4 @@ export function screenPickedFiles(
  */
 function reject(file: File, reason: string): RejectedFile {
   return { id: newId(), name: file.name, reason };
-}
-
-function formatBytes(bytes: number): string {
-  return `${Math.round(bytes / (1024 * 1024))}MB`;
 }

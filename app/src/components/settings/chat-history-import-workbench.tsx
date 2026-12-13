@@ -37,12 +37,7 @@ import {
   type ChatHistoryImportCommitResult,
   type ChatHistoryImportPreview,
 } from "../../../../shared/chat-history-import";
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatByteSize } from "../../../../shared/format-bytes";
 
 function formatDateZh(iso: string | null): string {
   if (!iso) return "未知日期";
@@ -428,7 +423,7 @@ export function ChatHistoryImportWorkbench({
               <div className="flex min-w-0 flex-col gap-0.5">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="truncate font-semibold text-foreground text-sm tabular-nums">
-                    {`${preview.fileName} (${formatFileSize(preview.fileSize)})`}
+                    {`${preview.fileName} (${formatByteSize(preview.fileSize)})`}
                   </span>
                   <span className="inline-flex items-center rounded-lg border border-border/70 bg-muted/60 px-2 py-0.5 font-medium text-muted-foreground text-xs">
                     {`已识别格式：${CHAT_HISTORY_FORMAT_LABELS[preview.format]}`}
