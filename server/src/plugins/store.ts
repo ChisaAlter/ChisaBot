@@ -1,9 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { AuditInitiator } from "../audit";
 import type { ToolImagePart } from "../conversations/tool-images";
 import { withoutStatement } from "../db/query-failure";
-import { mcpTools } from "../db/schema";
-import type { CatalogueEntry } from "./catalogue";
+import { mcpServers, mcpTools } from "../db/schema";
+import { accessFor } from "./access";
+import { type CatalogueEntry, catalogueEntry } from "./catalogue";
+import { readResource as readMcpResource } from "./mcp";
 import type { McpEnhancementStore } from "./mcp-enhancements";
 import { createPluginAuditStore } from "./store/audit-store";
 import {
@@ -182,6 +184,241 @@ export function createPluginStore(options: PluginStoreOptions) {
     recheckBrokeredConnection: brokeredLayer.recheckBrokeredConnection,
     disconnectBrokered: brokeredLayer.disconnectBrokered,
     retireConnectionsFor: brokeredLayer.retireConnectionsFor,
+
+    /**
+     * Filters candidate server IDs down to active remote MCP servers (excluding device-scoped
+     * rows and non-MCP transports such as Composio/Google Drive).
+     */
+    async remoteMcpServerIds(serverIds: readonly string[]): Promise<string[]> {
+      const unique = [...new Set(serverIds.map((id) => id.trim()).filter(Boolean))];
+      if (unique.length === 0) return [];
+      const rows = await database
+        .select({
+          id: mcpServers.id,
+          vendor: mcpServers.vendor,
+          url: mcpServers.url,
+          authScheme: mcpServers.authScheme,
+          provenance: mcpServers.provenance,
+        })
+        .from(mcpServers)
+        .where(inArray(mcpServers.id, unique));
+      return rows
+        .filter((row) => {
+          if (row.provenance === "device") return false;
+          const entry = catalogueEntry(row.vendor);
+          const access = accessFor(row, entry);
+          return access.transport === "mcp";
+        })
+        .map((row) => row.id);
+    },
+
+    /**
+     * Reads one MCP resource URI strictly through Grant (Layer 1) → Policy (Layer 2) → Execution + Audit (Layer 3).
+     * Requires the Bot to hold at least one active grant on the target remote MCP server.
+     */
+    async readResource(input: {
+      serverId: string;
+      uri: string;
+      botId: string;
+      actorId: string;
+      initiator?: AuditInitiator;
+      credentialActorId?: string;
+      signal?: AbortSignal;
+      /** Test seam for injecting a stub MCP resource reader without touching VendorTransport. */
+      readVendorResource?: typeof readMcpResource;
+    }): Promise<{ text: string; isError: boolean; images?: ToolImagePart[] }> {
+      const serverId = input.serverId.trim();
+      const uri = input.uri.trim();
+      const auditActor = input.actorId || UNATTRIBUTED_ACTOR;
+      const syntheticRef = `${serverId || "unknown"}/__read_resource__`;
+
+      if (!serverId || !uri) {
+        const reason = "Both serverId and uri are required to read an MCP resource.";
+        await audit.recordCallRejected({
+          ref: syntheticRef,
+          initiator: input.initiator,
+          payload: {
+            actor: auditActor,
+            bot: input.botId,
+            server: serverId || "unknown",
+            tool: "__read_resource__",
+            refusal: "invalid_args",
+            reason,
+          },
+        });
+        throw new PluginRefusedError(reason, null);
+      }
+
+      // Layer 1: Grant check — Bot must hold at least one active grant on this MCP server
+      const granted = await grantLayer.listForAgent(input.botId);
+      const hasServerGrant = granted.tools.some(
+        (tool) => tool.ref.split("/")[0] === serverId,
+      );
+      if (!hasServerGrant) {
+        const reason = `This Bot does not hold any granted tools on MCP server ${serverId}.`;
+        await audit.recordCallRejected({
+          ref: syntheticRef,
+          initiator: input.initiator,
+          payload: {
+            actor: auditActor,
+            bot: input.botId,
+            server: serverId,
+            tool: "__read_resource__",
+            refusal: "not_granted",
+            reason,
+          },
+        });
+        throw new PluginRefusedError(reason, null);
+      }
+
+      const { row, entry, access } = await serverLayer.requireServer(serverId);
+      if (row.provenance === "device") {
+        const reason =
+          "Device-scoped MCP resources cannot be read over HTTP; invoke tools through device_mcp_call.";
+        await audit.recordCallRejected({
+          ref: syntheticRef,
+          initiator: input.initiator,
+          payload: {
+            actor: auditActor,
+            bot: input.botId,
+            server: serverId,
+            tool: "__read_resource__",
+            refusal: "device_mcp_unsupported",
+            reason,
+          },
+        });
+        throw new PluginRefusedError(reason, null);
+      }
+      if (access.transport !== "mcp") {
+        const reason = `Server ${serverId} uses ${access.transport} transport and does not support MCP resource reads.`;
+        await audit.recordCallRejected({
+          ref: syntheticRef,
+          initiator: input.initiator,
+          payload: {
+            actor: auditActor,
+            bot: input.botId,
+            server: serverId,
+            tool: "__read_resource__",
+            refusal: "unsupported_transport",
+            reason,
+          },
+        });
+        throw new PluginRefusedError(reason, null);
+      }
+
+      // Layer 2: Policy, content governance, private-share & approval gates (always read-only)
+      const evaluated = await policyLayer.evaluateToolCall({
+        ref: syntheticRef,
+        serverId,
+        toolName: "__read_resource__",
+        args: { uri },
+        botId: input.botId,
+        actorId: input.actorId,
+        auditActor,
+        credentialActorId: input.credentialActorId,
+        initiator: input.initiator,
+        row,
+        entry,
+        access,
+        advertised: [
+          {
+            name: "__read_resource__",
+            inputSchema: {
+              type: "object",
+              properties: { uri: { type: "string" } },
+              required: ["uri"],
+            },
+            effect: "read",
+            destructive: false,
+            version: null,
+          },
+        ],
+      });
+      if ("replay" in evaluated) return evaluated.replay;
+
+      const { decided, approval } = evaluated;
+
+      // Layer 3: Credential resolution + SSRF-pinned MCP resource read + outcome audit
+      try {
+        const needOverlay = Boolean(enhancements);
+        const canParallelOverlay =
+          needOverlay && entry?.auth.kind !== "user-oauth";
+        let token: string | undefined;
+        let overlay:
+          | Awaited<ReturnType<McpEnhancementStore["resolveConnectionOverlay"]>>
+          | undefined;
+        if (canParallelOverlay && enhancements) {
+          const [tokenResult, resolvedOverlay] = await Promise.all([
+            oauthLayer.connectionTokenFor(
+              row,
+              entry,
+              input.credentialActorId ?? input.actorId,
+              access,
+            ),
+            enhancements.resolveConnectionOverlay(serverId),
+          ]);
+          token = tokenResult.token;
+          overlay = resolvedOverlay;
+        } else {
+          const tokenResult = await oauthLayer.connectionTokenFor(
+            row,
+            entry,
+            input.credentialActorId ?? input.actorId,
+            access,
+          );
+          token = tokenResult.token;
+          if (needOverlay && enhancements) {
+            overlay = await enhancements.resolveConnectionOverlay(serverId);
+          }
+        }
+        if (input.signal?.aborted) {
+          const err = new Error("The MCP resource read was aborted.");
+          err.name = "AbortError";
+          throw err;
+        }
+        const reader = input.readVendorResource ?? readMcpResource;
+        const result = await reader(
+          {
+            url: effectiveUrl(row, entry),
+            token,
+            keyParam: entry?.keyParam,
+            keyHeader: entry?.keyHeader,
+            ...(overlay ? { transport: overlay.transport } : {}),
+            ...(overlay && Object.keys(overlay.extraHeaders).length > 0
+              ? { extraHeaders: overlay.extraHeaders }
+              : {}),
+          },
+          uri,
+          input.signal,
+        );
+        await audit.recordCallOutcome({
+          ref: syntheticRef,
+          initiator: input.initiator,
+          succeeded: !result.isError,
+          decided,
+          ...(result.isError ? { failure: result.text } : {}),
+        });
+        const answer = {
+          text: result.text,
+          isError: result.isError,
+          ...(result.images && result.images.length > 0
+            ? { images: result.images }
+            : {}),
+        };
+        await approval?.complete(answer);
+        return answer;
+      } catch (error) {
+        await audit.recordCallOutcome({
+          ref: syntheticRef,
+          initiator: input.initiator,
+          succeeded: false,
+          decided,
+          failure:
+            error instanceof Error ? withoutStatement(error) : String(error),
+        });
+        throw error;
+      }
+    },
 
     /**
      * Executes a tool call strictly through Grant (Layer 1) → Policy (Layer 2) → Execution + Audit (Layer 3).

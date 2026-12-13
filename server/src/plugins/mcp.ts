@@ -17,7 +17,9 @@ import {
   formatMcpCallFailure,
   isMcpTimeoutOrNetworkError,
   listAllClientTools,
+  MAX_MCP_IMAGES_PER_RESULT,
   shouldFallbackToSse,
+  validateMcpImageBlock,
 } from "./mcp-enhancements";
 
 /**
@@ -732,6 +734,120 @@ export async function callTool(
         isError: result.isError === true,
         truncated,
         ...(images.length > 0 ? { images } : {}),
+      };
+    },
+    signal,
+  );
+}
+
+export type McpResourceResult = {
+  text: string;
+  truncated: boolean;
+  images: ToolImagePart[];
+};
+
+/**
+ * Formats an MCP `resources/read` `contents` array for model consumption:
+ * text parts are concatenated and visibly truncated at {@link MAX_RESULT_CHARS},
+ * image blobs are validated via {@link validateMcpImageBlock}, and non-image
+ * binary blobs are summarized without dumping raw base64 into context.
+ */
+export function formatResourceContents(contents: unknown): McpResourceResult {
+  const items = Array.isArray(contents) ? contents : [];
+  const textParts: string[] = [];
+  const images: ToolImagePart[] = [];
+  const rejectedImages: string[] = [];
+
+  for (const raw of items) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as {
+      uri?: unknown;
+      mimeType?: unknown;
+      text?: unknown;
+      blob?: unknown;
+    };
+    const mimeType =
+      typeof item.mimeType === "string" ? item.mimeType.trim() : "";
+
+    if (typeof item.text === "string") {
+      textParts.push(item.text);
+      continue;
+    }
+
+    if (typeof item.blob === "string") {
+      const looksLikeImage = mimeType.toLowerCase().startsWith("image/");
+      if (images.length < MAX_MCP_IMAGES_PER_RESULT) {
+        const checked = validateMcpImageBlock(
+          item.blob,
+          mimeType || undefined,
+        );
+        if (checked.ok) {
+          images.push(checked.part);
+          textParts.push("[image]");
+          continue;
+        }
+        if (looksLikeImage) {
+          rejectedImages.push(checked.reason);
+          textParts.push("[image]");
+          continue;
+        }
+      } else if (looksLikeImage) {
+        rejectedImages.push(
+          `单次资源读取最多透传 ${MAX_MCP_IMAGES_PER_RESULT} 张图片，其余已略过。`,
+        );
+        textParts.push("[image]");
+        continue;
+      }
+      textParts.push(
+        mimeType ? `[binary resource: ${mimeType}]` : "[binary resource]",
+      );
+    }
+  }
+
+  let joined = textParts.join("\n");
+  if (joined.trim() === "") {
+    joined =
+      images.length > 0
+        ? "[image]"
+        : "The resource returned no content.";
+  }
+
+  let truncated = false;
+  if (joined.length > MAX_RESULT_CHARS) {
+    joined = `${cutAtCodeUnits(joined, MAX_RESULT_CHARS)}\n\n[truncated: the resource returned ${joined.length} characters]`;
+    truncated = true;
+  }
+
+  if (rejectedImages.length > 0) {
+    joined = `${joined}\n[部分 MCP 返回图像未通过安全校验已略过：${rejectedImages[0]}]`;
+  }
+
+  return { text: joined, truncated, images };
+}
+
+/**
+ * Read one MCP resource URI over the existing SSRF-pinned {@link withClient} transport.
+ *
+ * Grant, transport, and policy governance are enforced upstream in `plugins/store.ts`.
+ */
+export async function readResource(
+  connection: Connection,
+  uri: string,
+  signal?: AbortSignal,
+): Promise<McpCallResult> {
+  return withClient(
+    connection,
+    async (client) => {
+      const result = await client.readResource(
+        { uri },
+        { timeout: CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+      );
+      const formatted = formatResourceContents(result.contents);
+      return {
+        text: formatted.text,
+        isError: false,
+        truncated: formatted.truncated,
+        ...(formatted.images.length > 0 ? { images: formatted.images } : {}),
       };
     },
     signal,
