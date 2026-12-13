@@ -12,14 +12,16 @@ WORKDIR /app
 
 # Manifests before sources, so a source change does not reinstall the world.
 COPY package.json bun.lock ./
+# patchedDependencies（patches/*.patch）在 bun install 时应用，必须一起进上下文，否则 frozen-lockfile 安装失败。
+COPY patches/ ./patches/
 # The shared tsconfig, which every package extends. Vite reads it while transforming and fails
 # without it, in a stack trace that names esbuild rather than a missing file.
 COPY tsconfig.base.json tsconfig.base.json
 COPY bunfig.toml bunfig.toml
 COPY app/package.json app/package.json
 COPY server/package.json server/package.json
-COPY worker/package.json worker/package.json
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile --omit=peer --linker hoisted \
+  && mkdir -p server/node_modules
 
 
 FROM deps AS app-build

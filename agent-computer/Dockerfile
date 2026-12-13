@@ -8,16 +8,18 @@ FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf100
 FROM ubuntu:24.04
 
 # The Bun image digest pins the amd64/arm64 release bytes, including if its tag changes.
-ARG PLAYWRIGHT_VERSION=1.62.1
 ENV BUN_INSTALL=/usr/local
 ENV PATH="/usr/local/bin:${PATH}"
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 COPY --from=node-toolchain /usr/local /usr/local
 COPY --from=bun-toolchain /usr/local/bin/bun /usr/local/bin/bun
+COPY agent-computer/package.json /tmp/agent-computer-package.json
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl unzip xz-utils \
   && ln -s bun /usr/local/bin/bunx \
+  && PLAYWRIGHT_VERSION="$(node -p "require('/tmp/agent-computer-package.json').dependencies.playwright.replace(/^[^0-9]*/, '')")" \
+  && test -n "$PLAYWRIGHT_VERSION" \
   && bunx --bun "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
   && rm -rf /root/.cache /tmp/* /var/lib/apt/lists/*
 
@@ -29,6 +31,7 @@ RUN bun install --frozen-lockfile
 
 COPY agent-computer/src ./src
 # Shared runtime boundaries resolve at /shared from /app/src.
+COPY shared/computer-control.ts shared/egress-policy.ts /shared/
 COPY shared/file-download.ts /shared/file-download.ts
 COPY shared/net /shared/net
 COPY shared/ops-codes.ts shared/ops-counters.ts /shared/
