@@ -1,5 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 /**
  * 装载物 Provenance 清单校验（Wave 10 §1.6）：
@@ -111,11 +112,6 @@ export type ProvenanceVerificationResult =
       details?: Record<string, unknown>;
     };
 
-/** 计算内容的标准 64 位小写 hex SHA-256 摘要。 */
-export function computeContentSha256(content: string | Uint8Array): string {
-  return createHash("sha256").update(content).digest("hex");
-}
-
 function sameHexDigest(left: string, right: string): boolean {
   if (!HEX_SHA256_RE.test(left) || !HEX_SHA256_RE.test(right)) return false;
   return timingSafeEqual(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
@@ -147,7 +143,7 @@ export function computeManifestGrantDigest(
     targetSha256: manifest.targetSha256,
     declaredBindings: sortedBindings,
   });
-  return createHash("sha256").update(canonical).digest("hex");
+  return sha256Hex(canonical);
 }
 
 /**
@@ -190,7 +186,7 @@ export function verifyProvenanceManifest(input: {
     allowedBindings.add(binding.name);
   }
 
-  const actualSourceSha256 = computeContentSha256(input.sourceBytes);
+  const actualSourceSha256 = sha256Hex(input.sourceBytes);
   if (!sameHexDigest(actualSourceSha256, manifest.sourceSha256)) {
     return {
       ok: false,
@@ -203,7 +199,7 @@ export function verifyProvenanceManifest(input: {
     };
   }
 
-  const actualTargetSha256 = computeContentSha256(input.targetBytes);
+  const actualTargetSha256 = sha256Hex(input.targetBytes);
   if (!sameHexDigest(actualTargetSha256, manifest.targetSha256)) {
     return {
       ok: false,

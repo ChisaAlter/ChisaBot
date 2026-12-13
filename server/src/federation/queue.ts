@@ -1,9 +1,5 @@
-import {
-  createHash,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   FederationError,
   formatPeerAddress,
@@ -137,10 +133,6 @@ export type DeliveryAcknowledgement = {
   digest: string;
   state: FederationMessageState;
 };
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 function constantTimeHashEqual(leftHex: string, rightHex: string): boolean {
   const a = Buffer.from(leftHex, "utf8");

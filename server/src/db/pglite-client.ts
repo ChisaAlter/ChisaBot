@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -9,6 +8,7 @@ import {
 } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { drizzle } from "drizzle-orm/pglite";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { Database } from "./client";
 import { ensureAllRuntimeTables } from "./ensure-runtime-tables";
 import * as schema from "./schema";
@@ -360,7 +360,7 @@ export async function runPgliteMigrations(
   for (const entry of entries) {
     const sqlPath = join(migrationsDir, `${entry.tag}.sql`);
     const sqlContent = readFileSync(sqlPath, "utf8");
-    const hash = createHash("sha256").update(sqlContent).digest("hex");
+    const hash = sha256Hex(sqlContent);
 
     if (
       appliedHashes.has(hash) ||

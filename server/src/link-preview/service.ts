@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import {
@@ -7,10 +6,11 @@ import {
 } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
 import { computerHeaders } from "../../../shared/protocol-headers";
-import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
 import { imageDimsFor, imageKeyForUrl } from "../image-dims";
+import { sha256Hex } from "../lib/runtime-helpers";
+import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 import {
   decodeHtml,
   displayDomain,
@@ -117,7 +117,7 @@ export function degradedTitle(url: string): string {
 }
 
 function keyOf(url: string) {
-  return createHash("sha256").update(url).digest("hex").slice(0, 40);
+  return sha256Hex(url).slice(0, 40);
 }
 
 /** 从字节猜图片格式（不信对方的 content-type）。 */
@@ -538,7 +538,7 @@ export async function createLinkPreviews(
   }
 
   async function storeAsset(bytes: Uint8Array, mime: string): Promise<string> {
-    const id = createHash("sha256").update(bytes).digest("hex").slice(0, 40);
+    const id = sha256Hex(bytes).slice(0, 40);
     await database.$client.unsafe(
       `INSERT INTO chisabot_link_preview_assets (id, mime, data) VALUES ($1, $2, $3)
        ON CONFLICT (id) DO UPDATE SET used_at = now()`,

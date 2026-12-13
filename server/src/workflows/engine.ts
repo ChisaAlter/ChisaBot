@@ -12,7 +12,7 @@
  * （软删除），所以不会出现在任何人的会话里；步骤的产出存在运行记录里，运行页面读它。
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   ACTIVE_RUN_STATUSES,
   effectiveConstraints,
@@ -39,6 +39,7 @@ import {
   HeadlessToolSuspension,
   type HeadlessWaiting,
 } from "../computer/headless-tools";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { TurnRunner } from "../turns/types";
 import {
   clearStepPolicy,
@@ -1371,7 +1372,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
           const reason = rejected.reason;
           if (reason instanceof StepToolSuspended) {
             const token = `wfr_${randomBytes(24).toString("base64url")}`;
-            const tokenHash = createHash("sha256").update(token).digest("hex");
+            const tokenHash = sha256Hex(token);
             const expiresAt = new Date(now().getTime() + 24 * 3600_000);
             await persistNow(
               {
@@ -1767,7 +1768,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
     if (!token) {
       throw new WorkflowRunError("恢复令牌无效、已过期或已被使用。", 409);
     }
-    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const tokenHash = sha256Hex(token);
     const decision = input.decision ?? "approve";
     const actorBy = input.by?.trim() || "你";
     const nextState = structuredClone(run.state);

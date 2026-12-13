@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -45,6 +44,7 @@ import { type AppVariables, requireAdmin } from "../auth/guards";
 import { sniffMimeType } from "../channels/attachment-mime";
 import { MAX_INLINED_BYTES_PER_RUN } from "../channels/attachment-parts";
 import { upgradeWebSocket } from "../channels/socket";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   liveConnections,
@@ -677,7 +677,7 @@ export function createDeviceRoutes(options: {
       return { zipPath, meta: extensionMetaCache.meta };
     }
     const bytes = await readFile(zipPath);
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const sha256 = sha256Hex(bytes);
     const version = await readExtensionVersion(zipPath);
     const meta: CompanionExtensionDownloadMeta = {
       available: true,

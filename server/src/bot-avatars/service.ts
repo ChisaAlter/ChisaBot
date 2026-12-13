@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
@@ -14,6 +13,7 @@ import { canManageAgent } from "../agents/profile-policy";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { validateAvatarImage } from "./validate-image";
 
 /**
@@ -182,9 +182,7 @@ export function createBotAvatars(database: Database, agents: BotAvatarAgents) {
     const kind = body.kind;
     const emoji = kind === "emoji" ? (body.emoji as string) : null;
     const shape = kind === "shape" ? (body.shape as string) : null;
-    const version = createHash("sha256")
-      .update(`${kind}:${emoji ?? ""}:${shape ?? ""}:${body.color}`)
-      .digest("hex")
+    const version = sha256Hex(`${kind}:${emoji ?? ""}:${shape ?? ""}:${body.color}`)
       .slice(0, 12);
     await sql.unsafe(
       `INSERT INTO chisabot_bot_avatars (agent_id, kind, emoji, color, shape, image, mime, size_bytes, version, updated_by, updated_at)
@@ -208,9 +206,7 @@ export function createBotAvatars(database: Database, agents: BotAvatarAgents) {
     const validated = validateAvatarImage(bytes);
     if (!validated.ok) throw new BotAvatarError(validated.reason, 400);
     const mime = validated.image.mime;
-    const version = createHash("sha256")
-      .update(bytes)
-      .digest("hex")
+    const version = sha256Hex(bytes)
       .slice(0, 12);
     await sql.unsafe(
       `INSERT INTO chisabot_bot_avatars (agent_id, kind, emoji, color, image, mime, size_bytes, version, updated_by, updated_at)

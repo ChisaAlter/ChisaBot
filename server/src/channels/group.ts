@@ -18,7 +18,7 @@
  * each hop is one deeper), the same fan-out cap per reply, the same durable leased queue, and the same
  * `agent.handoff_*` audit rows. Nothing here orchestrates beyond that one rule.
  */
-import { createHash } from "node:crypto";
+
 import type { Message } from "@ag-ui/client";
 import { and, asc, desc, eq, isNull, min, sql } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -57,6 +57,7 @@ import {
 } from "../db/schema/core";
 import { groupBotThreads, groupMessages } from "../db/schema/group";
 import { workItems } from "../db/schema/work";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { CheckPrivateShare } from "../proactive/private-share";
 import { publicErrorMessage } from "../public-error";
 import type { TurnRunner } from "../turns/types";
@@ -772,7 +773,7 @@ function chainFrom(details: Record<string, unknown>): GroupTurnChain {
 
 /** A run id the platform lock accepts, derived from the durable row so a retry reuses it. */
 function runIdFor(rowId: string): string {
-  const hex = createHash("sha256").update(rowId).digest("hex");
+  const hex = sha256Hex(rowId);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
@@ -1548,9 +1549,7 @@ export function createGroupConversations(deps: {
       if (!thread || thread.ownerUserId !== input.actorId) return false;
       const bots = await orderedRoster(thread.ownerUserId, thread.channelId);
       if (!bots?.some((bot) => bot.id === thread.agentId)) return true;
-      const id = `handoff:${createHash("sha256")
-        .update(`${input.threadId}\n${input.agentId}\n${input.text}`)
-        .digest("hex")
+      const id = `handoff:${sha256Hex(`${input.threadId}\n${input.agentId}\n${input.text}`)
         .slice(0, 32)}`;
       const gate = await shareGate({
         ownerUserId: thread.ownerUserId,

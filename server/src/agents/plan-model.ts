@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { HttpAgent, type Message, type RunAgentInput } from "@ag-ui/client";
 import { EventSchemas } from "@ag-ui/core/schemas";
 import type { LanguageModelV3 } from "@ai-sdk/provider";
@@ -8,6 +7,7 @@ import {
   clearDesktopConnectionFailure,
   recordDesktopConnectionFailure,
 } from "../desktop-connection-failure";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 
 // The same provider contract used by the deployment model adapters.
@@ -176,9 +176,7 @@ export class PlanModel implements PlanLanguageModel {
     this.provider = `chisabot-${config.provider}-plan`;
     this.modelId = config.provider;
     // Separate SDK/checkpoint state for two Bots in the same channel, stable across tool continuations.
-    this.threadId = createHash("sha256")
-      .update(JSON.stringify([botId, input.threadId]))
-      .digest("hex");
+    this.threadId = sha256Hex(JSON.stringify([botId, input.threadId]));
     signal?.addEventListener(
       "abort",
       async () => {

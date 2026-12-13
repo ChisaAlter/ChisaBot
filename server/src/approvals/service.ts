@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { extractDecisionOriginFromForwardedProps } from "../workers/origin-context";
 import {
   decideAction,
@@ -67,9 +67,7 @@ function stable(value: unknown, depth = 0): unknown {
   );
 }
 export function equivalenceOf(candidate: ApprovalCandidate): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
+  return sha256Hex(JSON.stringify([
         candidate.actorId,
         candidate.botId,
         candidate.toolRef,
@@ -79,9 +77,7 @@ export function equivalenceOf(candidate: ApprovalCandidate): string {
         // alone made every later call to that tool "the same" as one the person declined.
         stable(candidate.target),
         stable(candidate.args),
-      ]),
-    )
-    .digest("hex");
+      ]));
 }
 const userTurnsOf = (continuation: ApprovalContinuation | undefined) =>
   (continuation?.messages ?? []).filter((message) => message.role === "user")

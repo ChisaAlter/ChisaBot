@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -16,6 +15,7 @@ import {
   skills as skillTable,
   skillTools,
 } from "./db/schema";
+import { sha256Hex } from "./lib/runtime-helpers";
 import { sweepPackageOrphans } from "./package-orphans";
 
 const approvedThemeVariables = new Set([
@@ -768,15 +768,11 @@ export async function loadTenantPackage(
     // `agents/` is in the checksum for the reason `skills` is: a coworker added, edited or removed
     // there is a package change, and a deployment that did not notice would go on running the
     // roster it booted with while the repository said otherwise.
-    checksum: createHash("sha256")
-      .update(
-        [
+    checksum: sha256Hex([
           ...contents,
           skills,
           ...agentFiles.map((file) => `${file.filename}\n${file.contents}`),
-        ].join("\n"),
-      )
-      .digest("hex"),
+        ].join("\n")),
   };
 }
 

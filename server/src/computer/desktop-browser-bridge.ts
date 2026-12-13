@@ -9,7 +9,7 @@
  * 5. WebAuthn 强校验 `rpId` 与 `origin` 绑定关系，并对一次性 `challenge` 执行 SHA-256 去重防重放。
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -42,7 +42,7 @@ import { isMobilePlatform } from "../../../shared/devices";
 import type { AppVariables } from "../auth/guards";
 import type { DeviceHub } from "../devices/hub";
 import type { DeviceRecord, DeviceStore } from "../devices/store";
-import { unrefTimer } from "../lib/runtime-helpers";
+import { sha256Hex, unrefTimer } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../tools/contract";
 
 export class DesktopBrowserBridgeError extends Error {
@@ -118,9 +118,7 @@ function hashChallenge(
   rpId: string,
   challenge: string,
 ): string {
-  return createHash("sha256")
-    .update(`${ownerUserId}\0${origin}\0${rpId}\0${challenge}`)
-    .digest("hex");
+  return sha256Hex(`${ownerUserId}\0${origin}\0${rpId}\0${challenge}`);
 }
 
 const cookieItemSchema = z.strictObject({

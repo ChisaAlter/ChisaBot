@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   AbstractAgent,
   type BaseEvent,
@@ -20,6 +19,7 @@ import {
   readExecutionSettlement,
 } from "../conversations/dsh-settlement-kernel";
 import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { redactPublicText } from "../public-error";
 import {
   type AgentCoreEngineService,
@@ -29,8 +29,8 @@ import {
 import type { CoreSessionLedger } from "./core-session-ledger";
 import type { AgentCoreStore } from "./core-store";
 import type { DshRuntimeAgent, DshRuntimeBinding } from "./dsh-runtime";
-import { type CompiledTurnPrompt, compileTurnPrompt } from "./prompt-compiler";
 import type { AgentActor } from "./profile-types";
+import { type CompiledTurnPrompt, compileTurnPrompt } from "./prompt-compiler";
 import { ProviderCoreRuntimeAgent } from "./provider-core-runtime";
 
 const PLAN_RUN_COMPLETED = "plan-run-completed";
@@ -161,9 +161,7 @@ export class CoreRoutedAgent
       };
     }
     const systemPrompt = this.config.systemPromptPreview();
-    const systemPromptSha256 = createHash("sha256")
-      .update(systemPrompt)
-      .digest("hex");
+    const systemPromptSha256 = sha256Hex(systemPrompt);
     return { systemPrompt, systemPromptSha256 };
   }
 
@@ -357,9 +355,7 @@ export class CoreRoutedAgent
                 botId: this.config.botId,
                 canonicalTarget: targetHint,
                 instanceId,
-                configFingerprint: createHash("sha256")
-                  .update(`${targetHint}:${systemPromptSha256}`)
-                  .digest("hex"),
+                configFingerprint: sha256Hex(`${targetHint}:${systemPromptSha256}`),
               });
             }
           }

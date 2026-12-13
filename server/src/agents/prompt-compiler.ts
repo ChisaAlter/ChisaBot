@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { type BotPersonaConfig, formatBotPersonaPrompt } from "../../../shared/bot-persona";
 import {
   ACTION_GUIDANCE,
@@ -12,6 +11,7 @@ import {
 import { REDACTED_DYNAMIC_PLACEHOLDER } from "../../../shared/prompt-workbench";
 import { REPLY_SOURCES_GUIDANCE } from "../../../shared/reply-sources";
 import { chatScopeGuidance, type TurnContext } from "../../../shared/turn-context";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { UNTRUSTED_GUIDANCE } from "../untrusted-content";
 import { type AnswerFirstMessage, answerFirstGuidance } from "./answer-first";
 
@@ -568,7 +568,7 @@ export function compileTurnPrompt(spec: TurnPromptSpec): CompiledTurnPrompt {
     typeof spec.toolDefsChars === "number" && Number.isFinite(spec.toolDefsChars)
       ? Math.max(0, Math.floor(spec.toolDefsChars))
       : computeToolDefinitionsChars(spec.tools ?? []);
-  const sha256 = createHash("sha256").update(systemPrompt, "utf8").digest("hex");
+  const sha256 = sha256Hex(systemPrompt);
 
   return {
     targetCore,

@@ -1,25 +1,25 @@
-import type {
-  ActorContext,
-  Json,
-  PanelBinding,
-  PanelCapability,
-} from "../../../shared/panels/types";
-import type { Database } from "../db/client";
-import type { PanelStore } from "./store";
-import { createHash } from "node:crypto";
 import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import {
   assertBoundedJson,
   canonicalJson,
   stateMatches,
 } from "../../../shared/panels/state-schema";
+import type {
+  ActorContext,
+  Json,
+  PanelBinding,
+  PanelCapability,
+} from "../../../shared/panels/types";
 import { PanelError } from "../../../shared/panels/types";
+import type { Database } from "../db/client";
 import {
   botPanelInstances,
   botPanelInstanceVersions,
   panelCapabilityGrants,
   panelTaskRequests,
 } from "../db/schema/panels";
+import { sha256Hex } from "../lib/runtime-helpers";
+import type { PanelStore } from "./store";
 export type FrozenPanelTask = {
   id: string;
   actorId: string;
@@ -44,7 +44,7 @@ export type PanelAdapter = {
   cancel?: (request: FrozenPanelTask) => Promise<void>;
 };
 export function capabilityHash(cap: PanelCapability) {
-  return createHash("sha256").update(canonicalJson(cap)).digest("hex");
+  return sha256Hex(canonicalJson(cap));
 }
 type TaskRow = typeof panelTaskRequests.$inferSelect;
 type MetadataAudit = {

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   AbstractAgent,
@@ -51,8 +50,8 @@ import {
   type ExecutionSettlementSnapshot,
 } from "../conversations/dsh-settlement-kernel";
 import { inboxInstructions } from "../conversations/inbox-message";
-import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
 import type { ModelKeyPool } from "../conversations/key-pool";
+import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
 import {
   createModelConnectionProxy,
   type ModelProxyQuotaOptions,
@@ -62,6 +61,10 @@ import type { DshRunJournal } from "../conversations/run-journal";
 import { createEventLifecycles } from "../conversations/runner";
 import type { createDshToolGateway } from "../conversations/tool-gateway";
 import type { ToolImagePart } from "../conversations/tool-images";
+import {
+  collectImportedHistoryMessages,
+} from "../imported-history";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { ModelConnectionPooledKeyRuntime } from "../model-settings";
 import type { GrantedTool } from "../plugins/tools";
 import {
@@ -103,9 +106,6 @@ import {
   toDshToolDefinitions,
   toDshUserContent,
 } from "./dsh-session-executor";
-import {
-  collectImportedHistoryMessages,
-} from "../imported-history";
 import { guaranteeFinalAnswer } from "./final-answer-guard";
 import type { ModelObservationService } from "./model-observation";
 import { PLAN_RUN_COMPLETED, type PlanModelConfig } from "./plan-model";
@@ -117,9 +117,9 @@ import {
 } from "./reply-gate";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
 
-export { migrationContext };
 
 export type { DshRuntimeTarget };
+export { migrationContext };
 
 export type RuntimeToolBinding = {
   toolGatewayUrl: string;
@@ -544,9 +544,7 @@ export class DshRuntimeAgent
         const reusedRun =
           recovered ?? (continuingSegment ? previousRun : undefined);
         const resolveLedgerFingerprint = () => {
-          const promptHash = createHash("sha256")
-            .update(this.configuration.prompt(this.configuration.tools))
-            .digest("hex");
+          const promptHash = sha256Hex(this.configuration.prompt(this.configuration.tools));
           return (
             this.configuration.coreConfigFingerprint ??
             computeCoreConfigFingerprint({

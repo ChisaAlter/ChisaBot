@@ -10,7 +10,6 @@
  * - `recordTools(role, tools)` 记录当轮生效工具清单并区分 Harness / MCP、静态 / 动态。
  */
 
-import { createHash } from "node:crypto";
 import { WORK_STYLE_GUIDANCE } from "../../../shared/bot-prompt";
 import {
   type EffectiveToolEntry,
@@ -38,6 +37,7 @@ import {
   type TurnPromptToolSpec,
 } from "../agents/prompt-compiler";
 import type { Database } from "../db/client";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { UNTRUSTED_GUIDANCE } from "../untrusted-content";
 
 export class PromptWorkbenchError extends Error {
@@ -189,7 +189,7 @@ export function assertParentPromptSafety(content: string): void {
 }
 
 export function promptDigest(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex");
+  return sha256Hex(content);
 }
 
 export function validatePromptContent(content: unknown): string {

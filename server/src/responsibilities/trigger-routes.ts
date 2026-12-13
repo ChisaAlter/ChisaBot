@@ -11,10 +11,13 @@
  * trigger, 409 (generic webhook only) the responsibility is paused or completed, 413 body too large,
  * 503 the trigger is awaiting its provider secret.
  */
-import { createHash, randomUUID } from "node:crypto";
+
+import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type AuditStore, recordAuditEvent } from "../audit";
+import { reasonWithoutStatement } from "../db/query-failure";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   linearTimestampFresh,
   verifyBearer,
@@ -31,7 +34,6 @@ import {
   type TriggerDirectory,
 } from "./triggers";
 import type { ResponsibilityEvent, ResponsibilityEventResult } from "./types";
-import { reasonWithoutStatement } from "../db/query-failure";
 
 export const TRIGGER_BODY_LIMIT = 256 * 1024;
 
@@ -138,7 +140,7 @@ const str = (value: unknown) => (typeof value === "string" ? value : undefined);
  * replayed with a fresh one would run again. A redelivery resends the same body, so it still dedupes.
  */
 const signedBodyId = (raw: string) =>
-  `body-${createHash("sha256").update(raw).digest("hex")}`;
+  `body-${sha256Hex(raw)}`;
 
 export function createTriggerIngressRoutes(deps: TriggerIngressDeps) {
   const now = deps.now ?? Date.now;
