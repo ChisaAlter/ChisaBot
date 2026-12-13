@@ -366,4 +366,83 @@ describe("inbound webhook safety validation & tainted memory writes", () => {
     expect(rowsAfterMerge[0]?.context).toContain("user_manual");
     expect(rowsAfterMerge[0]?.context).toContain(TAINTED_MEMORY_MARKER);
   });
+
+  test("enforces 256 KiB default bodyLimit on authenticated routes and 2 MiB + 16 KiB on /calendar", async () => {
+    const { app } = await setupEnv();
+
+    // 1. PUT /weather rejects >256 KiB JSON payload with HTTP 413
+    const oversizedWeather = JSON.stringify({
+      city: "A".repeat(256 * 1024 + 1024),
+    });
+    const weatherBigRes = await app.request("/weather", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: oversizedWeather,
+    });
+    expect(weatherBigRes.status).toBe(413);
+    expect(await weatherBigRes.json()).toEqual({ error: "请求体过大。" });
+
+    // 2. Chunked stream without Content-Length on /email/send also hits HTTP 413
+    const chunkedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunk = new TextEncoder().encode("x".repeat(64 * 1024));
+        for (let i = 0; i < 5; i += 1) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    const emailChunkedRes = await app.request("/email/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: chunkedStream,
+    });
+    expect(emailChunkedRes.status).toBe(413);
+
+    // 3. Normal-sized PUT /weather succeeds
+    const weatherOkRes = await app.request("/weather", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ city: "杭州" }),
+    });
+    expect(weatherOkRes.status).toBe(200);
+
+    // 4. PUT /calendar accepts inline ICS larger than 256 KiB (e.g. 512 KiB) up to 2 MiB + 16 KiB
+    const largeInlineIcs = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "BEGIN:VEVENT",
+      "UID:big-ics-test-1",
+      "DTSTART:20300101T090000Z",
+      "DTEND:20300101T100000Z",
+      "SUMMARY:Large Inline ICS Event",
+      `DESCRIPTION:${"D".repeat(512 * 1024)}`,
+      "END:VEVENT",
+      "END:VCALENDAR",
+    ].join("\r\n");
+    const calMediumRes = await app.request("/calendar", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "Inline ICS", icsText: largeInlineIcs }),
+    });
+    expect(calMediumRes.status).toBe(200);
+
+    // 5. PUT /calendar and POST /calendar reject payloads > 2 MiB + 16 KiB with HTTP 413
+    const oversizedCalendar = JSON.stringify({
+      label: "Too Big",
+      icsText: "B".repeat(2 * 1024 * 1024 + 32 * 1024),
+    });
+    const calPutBigRes = await app.request("/calendar", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: oversizedCalendar,
+    });
+    expect(calPutBigRes.status).toBe(413);
+    expect(await calPutBigRes.json()).toEqual({ error: "请求体过大。" });
+
+    const calPostBigRes = await app.request("/calendar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: oversizedCalendar,
+    });
+    expect(calPostBigRes.status).toBe(413);
+  });
 });
