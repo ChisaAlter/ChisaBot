@@ -16,6 +16,7 @@ import {
   IconSearch,
   IconTable,
   IconUpload,
+  IconZoomIn,
 } from "@tabler/icons-react";
 import {
   type ChangeEvent,
@@ -26,18 +27,27 @@ import {
   useRef,
   useState,
 } from "react";
+import { DocxPreviewBody } from "@/components/rich-previews/docx-preview";
+import { Lightbox } from "@/components/rich-previews/lightbox";
+import { PdfPreviewFrame } from "@/components/rich-previews/pdf-preview";
 import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
+import {
+  highlightKindOfFile,
+  tokenizePreviewText,
+} from "@/lib/computers/text-highlight";
 import {
   buildWorkspaceTree,
   collectFolderPaths,
   fileExtensionOf,
   filterWorkspaceTree,
   hasBinaryContent,
-  isLikelyBinaryFile,
   joinWorkspacePath,
   listWorkspaceFiles,
+  previewKindOfFile,
+  readFullWorkspaceTextFile,
   readWorkspaceFile,
   uploadWorkspaceFile,
+  WORKSPACE_FULL_TEXT_MAX_BYTES,
   WORKSPACE_UPLOAD_MAX_BYTES,
   WorkspaceApiError,
   type WorkspaceEntry,
@@ -51,7 +61,23 @@ import { formatBytes } from "../../../../shared/computer-activity-labels";
 type PreviewState =
   | { kind: "idle" }
   | { kind: "loading"; path: string; name: string; bytes?: number }
-  | { kind: "text"; name: string; result: WorkspaceReadResult }
+  | {
+      kind: "text";
+      name: string;
+      result: WorkspaceReadResult;
+      fullLoading?: boolean;
+      fullError?: string | null;
+    }
+  | {
+      kind: "image";
+      path: string;
+      name: string;
+      bytes?: number;
+      url: string;
+      failed?: boolean;
+    }
+  | { kind: "pdf"; path: string; name: string; bytes?: number; url: string }
+  | { kind: "docx"; path: string; name: string; bytes?: number; url: string }
   | { kind: "binary"; path: string; name: string; bytes?: number }
   | { kind: "error"; path: string; name: string; message: string };
 
@@ -70,6 +96,7 @@ type PendingCollision = {
 export type WorkspaceFilesApi = {
   listFiles?: typeof listWorkspaceFiles;
   readFile?: typeof readWorkspaceFile;
+  readFullText?: typeof readFullWorkspaceTextFile;
   uploadFile?: (
     botId: string,
     file: File,
@@ -187,6 +214,15 @@ export function WorkspaceFilesPanel({
       (apiRef.current?.readFile ?? readWorkspaceFile)(botId, path, signal),
     [],
   );
+  const readFullTextFn = useCallback<typeof readFullWorkspaceTextFile>(
+    (botId, path, signal) =>
+      (apiRef.current?.readFullText ?? readFullWorkspaceTextFile)(
+        botId,
+        path,
+        signal,
+      ),
+    [],
+  );
   const uploadFn = useCallback<typeof uploadWorkspaceFile>(
     (botId, file, directory, onProgress, signal) =>
       (apiRef.current?.uploadFile ?? uploadWorkspaceFile)(
@@ -208,6 +244,7 @@ export function WorkspaceFilesPanel({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState>({ kind: "idle" });
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(
     null,
   );
@@ -246,6 +283,7 @@ export function WorkspaceFilesPanel({
     setExpanded(new Set());
     setSelectedPath(null);
     setPreview({ kind: "idle" });
+    setLightboxOpen(false);
     setUploadError(null);
     setUploadSuccess(null);
     setCollision(null);
@@ -310,7 +348,7 @@ export function WorkspaceFilesPanel({
     [],
   );
 
-  // Auto-refresh when a file write, browser click, or navigation activity completes for this bot.
+  // Auto-refresh when a file write, shell command, browser click, or navigation activity completes for this bot.
   useEffect(() => {
     return onComputerStatus((status) => {
       if (
@@ -319,6 +357,9 @@ export function WorkspaceFilesPanel({
         status.pending ||
         !(
           status.label.startsWith("正在写文件") ||
+          status.label.startsWith("正在运行命令") ||
+          status.label.startsWith("运行命令") ||
+          status.label.startsWith("运行了命令") ||
           status.label.startsWith("正在点击") ||
           status.label.startsWith("正在打开") ||
           status.label.startsWith("正在新标签页打开")
@@ -367,9 +408,22 @@ export function WorkspaceFilesPanel({
     async (node: WorkspaceTreeNode) => {
       if (node.kind !== "file") return;
       setSelectedPath(node.path);
+      setLightboxOpen(false);
       readAbortRef.current?.abort();
 
-      if (isLikelyBinaryFile(node.path)) {
+      const fileKind = previewKindOfFile(node.path);
+      if (fileKind === "image" || fileKind === "pdf" || fileKind === "docx") {
+        setPreview({
+          kind: fileKind,
+          path: node.path,
+          name: node.name,
+          bytes: node.bytes,
+          url: workspaceDownloadUrl(agentId, node.path),
+        });
+        return;
+      }
+
+      if (fileKind === "binary") {
         setPreview({
           kind: "binary",
           path: node.path,
@@ -424,6 +478,72 @@ export function WorkspaceFilesPanel({
     },
     [agentId, readFn],
   );
+
+  const loadFullText = useCallback(async () => {
+    if (preview.kind !== "text" || !preview.result.truncated) return;
+    if (preview.result.bytes > WORKSPACE_FULL_TEXT_MAX_BYTES) return;
+    const targetPath = preview.result.path;
+    const targetName = preview.name;
+    readAbortRef.current?.abort();
+    const controller = new AbortController();
+    readAbortRef.current = controller;
+    setPreview((current) =>
+      current.kind === "text" && current.result.path === targetPath
+        ? { ...current, fullLoading: true, fullError: null }
+        : current,
+    );
+    try {
+      const fullResult = await readFullTextFn(
+        agentId,
+        targetPath,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (hasBinaryContent(fullResult.text)) {
+        setPreview({
+          kind: "binary",
+          path: targetPath,
+          name: targetName,
+          bytes: fullResult.bytes,
+        });
+        return;
+      }
+      setPreview({
+        kind: "text",
+        name: targetName,
+        result: fullResult,
+        fullLoading: false,
+        fullError: null,
+      });
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof DOMException && error.name === "AbortError")
+      ) {
+        return;
+      }
+      const message =
+        error instanceof WorkspaceApiError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "无法加载完整文件内容，请重试或直接下载查看。";
+      setPreview((current) =>
+        current.kind === "text" && current.result.path === targetPath
+          ? { ...current, fullLoading: false, fullError: message }
+          : current,
+      );
+    }
+  }, [agentId, preview, readFullTextFn]);
+
+  const highlightedText = useMemo(() => {
+    if (preview.kind !== "text") return null;
+    const kind = highlightKindOfFile(preview.result.path);
+    return {
+      kind,
+      tokens: tokenizePreviewText(preview.result.text, kind),
+    };
+  }, [preview]);
 
   const performUpload = useCallback(
     async (files: File[], directory: string) => {
@@ -947,6 +1067,95 @@ export function WorkspaceFilesPanel({
               <IconAlertTriangle aria-hidden className="size-4 shrink-0" />
               <span>{preview.message}</span>
             </div>
+          ) : preview.kind === "image" ? (
+            <div
+              className="computer-files-preview-rich"
+              data-testid="workspace-image-preview"
+            >
+              {preview.failed ? (
+                <div className="computer-files-preview-state is-error">
+                  <p>{"图片加载失败，请直接下载查看。"}</p>
+                  <a
+                    className="computer-files-upload-btn"
+                    download={preview.name}
+                    href={preview.url}
+                  >
+                    <IconDownload aria-hidden className="size-3.5" />
+                    <span>{"立即下载"}</span>
+                  </a>
+                </div>
+              ) : (
+                <>
+                  <button
+                    aria-label={`放大查看 ${preview.name}`}
+                    className="computer-files-image-trigger"
+                    onClick={() => setLightboxOpen(true)}
+                    type="button"
+                  >
+                    <img
+                      alt={preview.name}
+                      className="computer-files-preview-img"
+                      decoding="async"
+                      onError={() =>
+                        setPreview((current) =>
+                          current.kind === "image" &&
+                          current.path === preview.path
+                            ? { ...current, failed: true }
+                            : current,
+                        )
+                      }
+                      src={preview.url}
+                    />
+                  </button>
+                  <div className="computer-files-image-actions">
+                    <button
+                      className="computer-files-preview-action"
+                      onClick={() => setLightboxOpen(true)}
+                      type="button"
+                    >
+                      <IconZoomIn aria-hidden className="size-3.5" />
+                      <span>{"查看大图"}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+              {lightboxOpen ? (
+                <Lightbox
+                  images={[
+                    {
+                      src: preview.url,
+                      alt: preview.name,
+                      name: preview.name,
+                      downloadUrl: preview.url,
+                    },
+                  ]}
+                  onClose={() => setLightboxOpen(false)}
+                />
+              ) : null}
+            </div>
+          ) : preview.kind === "pdf" ? (
+            <div
+              className="computer-files-preview-rich computer-files-preview-pdf"
+              data-testid="workspace-pdf-preview"
+            >
+              <PdfPreviewFrame
+                key={preview.url}
+                knownBytes={preview.bytes ?? null}
+                label={preview.name}
+                url={preview.url}
+              />
+            </div>
+          ) : preview.kind === "docx" ? (
+            <div
+              className="computer-files-preview-rich computer-files-preview-docx"
+              data-testid="workspace-docx-preview"
+            >
+              <DocxPreviewBody
+                key={preview.url}
+                knownBytes={preview.bytes ?? null}
+                url={preview.url}
+              />
+            </div>
           ) : preview.kind === "binary" ? (
             <div
               className="computer-files-preview-state"
@@ -970,19 +1179,59 @@ export function WorkspaceFilesPanel({
                   data-testid="workspace-preview-truncated"
                 >
                   <span>
-                    {"文件超过 64 KB，当前仅预览前 64 KB 内容。"}
+                    {preview.result.bytes > WORKSPACE_FULL_TEXT_MAX_BYTES
+                      ? "文件超过 1 MB，仅预览前 64 KB，请下载完整文件查看。"
+                      : "文件超过 64 KB，当前仅预览前 64 KB 内容。"}
                   </span>
-                  <a
-                    download={preview.name}
-                    href={workspaceDownloadUrl(agentId, preview.result.path)}
-                  >
-                    {"下载完整文件"}
-                  </a>
+                  <div className="computer-files-preview-truncated-actions">
+                    {preview.result.bytes <= WORKSPACE_FULL_TEXT_MAX_BYTES ? (
+                      <button
+                        className="computer-files-load-full-btn"
+                        disabled={Boolean(preview.fullLoading)}
+                        onClick={() => void loadFullText()}
+                        type="button"
+                      >
+                        {preview.fullLoading
+                          ? "正在加载完整内容…"
+                          : "加载完整内容"}
+                      </button>
+                    ) : null}
+                    <a
+                      download={preview.name}
+                      href={workspaceDownloadUrl(agentId, preview.result.path)}
+                    >
+                      {"下载完整文件"}
+                    </a>
+                  </div>
+                  {preview.fullError ? (
+                    <span
+                      className="computer-files-preview-full-error"
+                      role="alert"
+                    >
+                      {preview.fullError}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
               <div className="computer-files-preview-body">
-                <pre className="computer-files-preview-pre">
-                  {preview.result.text}
+                <pre
+                  className={`computer-files-preview-pre${highlightedText && highlightedText.kind !== "plain" ? " is-highlighted" : ""}`}
+                  data-highlight-kind={highlightedText?.kind ?? "plain"}
+                >
+                  {highlightedText && highlightedText.kind !== "plain"
+                    ? highlightedText.tokens.map((token) =>
+                        token.kind === "plain" ? (
+                          token.text
+                        ) : (
+                          <span
+                            className={`cf-tok cf-tok-${token.kind}`}
+                            key={`${token.offset}:${token.kind}`}
+                          >
+                            {token.text}
+                          </span>
+                        ),
+                      )
+                    : preview.result.text}
                 </pre>
               </div>
             </>

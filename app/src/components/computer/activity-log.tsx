@@ -12,6 +12,8 @@ import {
   IconArrowUp,
   IconBan,
   IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
   IconClock,
   IconFile,
   IconFolder,
@@ -32,6 +34,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Lightbox } from "@/components/rich-previews/lightbox";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   useExternalConnection,
@@ -127,6 +130,204 @@ function StatusBadge({ step }: { step: ActivityStep }) {
       <Icon aria-hidden className="size-3" />
       {text}
     </span>
+  );
+}
+
+function parseStepTimestamp(startedAt: string): number {
+  const ts = Date.parse(startedAt);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+async function defaultFetchActivityFrame(
+  computerId: string,
+  stepId: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const response = await tryClient(
+    `/api/computers/${encodeURIComponent(computerId)}/activity/${encodeURIComponent(stepId)}/frame`,
+    { signal },
+  );
+  if (!response.ok) return null;
+  const body = (await response.json().catch(() => null)) as {
+    frame?: { frame?: string } | null;
+  } | null;
+  return body?.frame?.frame ? body.frame.frame : null;
+}
+
+export function ActivityFrameStepper({
+  computerId,
+  steps,
+  fetchFrame = defaultFetchActivityFrame,
+}: {
+  computerId: string;
+  steps: readonly ActivityStep[];
+  fetchFrame?: (
+    computerId: string,
+    stepId: string,
+    signal?: AbortSignal,
+  ) => Promise<string | null>;
+}) {
+  const frameSteps = useMemo(() => {
+    const withIndex = steps
+      .map((step, originalIndex) => ({ step, originalIndex }))
+      .filter((item) => item.step.hasFrame);
+    // activity.steps 通常倒序（最新在前），按时间正序排列，同时间戳时反转原序保持从旧到新。
+    withIndex.sort((a, b) => {
+      const diff =
+        parseStepTimestamp(a.step.startedAt) -
+        parseStepTimestamp(b.step.startedAt);
+      if (diff !== 0) return diff;
+      return b.originalIndex - a.originalIndex;
+    });
+    return withIndex.map((item) => item.step);
+  }, [steps]);
+
+  const [pinnedStepId, setPinnedStepId] = useState<string | null>(null);
+  const [frameState, setFrameState] = useState<"loading" | "none" | string>(
+    "loading",
+  );
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const cacheRef = useRef<Map<string, string | null>>(new Map());
+  const fetchFrameRef = useRef(fetchFrame);
+  fetchFrameRef.current = fetchFrame;
+
+  const activeIndex = useMemo(() => {
+    if (frameSteps.length === 0) return -1;
+    if (pinnedStepId) {
+      const found = frameSteps.findIndex((step) => step.id === pinnedStepId);
+      if (found >= 0) return found;
+    }
+    return frameSteps.length - 1;
+  }, [frameSteps, pinnedStepId]);
+
+  const activeStep = activeIndex >= 0 ? frameSteps[activeIndex] : undefined;
+  const cacheKey = activeStep ? `${computerId}\0${activeStep.id}` : null;
+
+  useExternalConnection(cacheKey, async (_key, signal) => {
+    if (!activeStep || !cacheKey) return;
+    if (cacheRef.current.has(cacheKey)) {
+      const cached = cacheRef.current.get(cacheKey);
+      setFrameState(cached ?? "none");
+      return;
+    }
+    setFrameState("loading");
+    try {
+      const frame = await fetchFrameRef.current(
+        computerId,
+        activeStep.id,
+        signal,
+      );
+      if (signal.aborted) return;
+      cacheRef.current.set(cacheKey, frame);
+      setFrameState(frame ?? "none");
+    } catch {
+      if (signal.aborted) return;
+      setFrameState("none");
+    }
+  });
+
+  if (!activeStep) return null;
+
+  const canPrev = activeIndex > 0;
+  const canNext = activeIndex < frameSteps.length - 1;
+  const object = stepObject(activeStep);
+  const caption = `${stepVerb(activeStep)}${object ? ` ${object}` : ""}`;
+  const frameSrc =
+    frameState !== "loading" && frameState !== "none"
+      ? `data:image/png;base64,${frameState}`
+      : null;
+
+  return (
+    <section
+      aria-label="历史画面步进器"
+      className="activity-stepper lg-card lg-surface"
+      data-surface="panel"
+      data-testid="activity-frame-stepper"
+    >
+      <div className="activity-stepper-head">
+        <div className="activity-stepper-meta">
+          <span className="activity-stepper-count" data-testid="activity-stepper-count">
+            {`第 ${activeIndex + 1} / ${frameSteps.length} 步`}
+          </span>
+          <span className="activity-stepper-caption truncate" title={caption}>
+            {caption}
+          </span>
+        </div>
+        <div className="activity-stepper-controls">
+          <button
+            className="activity-stepper-btn"
+            disabled={!canPrev}
+            onClick={() => {
+              const target = frameSteps[activeIndex - 1];
+              if (target) {
+                setLightboxOpen(false);
+                setPinnedStepId(target.id);
+              }
+            }}
+            type="button"
+          >
+            <IconChevronLeft aria-hidden className="size-3.5" />
+            <span>{"上一步"}</span>
+          </button>
+          <button
+            className="activity-stepper-btn"
+            disabled={!canNext}
+            onClick={() => {
+              const nextIndex = activeIndex + 1;
+              const target = frameSteps[nextIndex];
+              if (target) {
+                setLightboxOpen(false);
+                setPinnedStepId(
+                  nextIndex === frameSteps.length - 1 ? null : target.id,
+                );
+              }
+            }}
+            type="button"
+          >
+            <span>{"下一步"}</span>
+            <IconChevronRight aria-hidden className="size-3.5" />
+          </button>
+        </div>
+      </div>
+      <div className="activity-stepper-stage">
+        {frameState === "loading" ? (
+          <div className="activity-stepper-state" role="status">
+            <IconLoader2 aria-hidden className="size-4 animate-spin" />
+            <span>{"正在取画面…"}</span>
+          </div>
+        ) : frameSrc ? (
+          <button
+            aria-label={`放大查看${caption}的画面`}
+            className="activity-stepper-img-btn"
+            onClick={() => setLightboxOpen(true)}
+            type="button"
+          >
+            <img
+              alt={`${caption} 结束时的画面`}
+              className="activity-stepper-img"
+              decoding="async"
+              src={frameSrc}
+            />
+          </button>
+        ) : (
+          <span className="activity-stepper-state">
+            {"这一步没有留下画面。"}
+          </span>
+        )}
+      </div>
+      {lightboxOpen && frameSrc ? (
+        <Lightbox
+          images={[
+            {
+              src: frameSrc,
+              alt: `${caption} 结束时的画面`,
+              name: `step-${activeIndex + 1}.png`,
+            },
+          ]}
+          onClose={() => setLightboxOpen(false)}
+        />
+      ) : null}
+    </section>
   );
 }
 
@@ -718,6 +919,7 @@ export function ActivityLog({
 
   return (
     <div className="activity-log">
+      <ActivityFrameStepper computerId={computerId} steps={activity.steps} />
       {unseen > 0 ? (
         <button
           className="activity-unseen"

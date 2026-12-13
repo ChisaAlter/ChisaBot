@@ -2092,6 +2092,198 @@ html.dark .computer-files-preview-state.is-error {
   color: #fca5a5;
 }
 
+.computer-files-preview-truncated-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.computer-files-load-full-btn,
+.computer-files-preview-action,
+.activity-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--ink-1);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.computer-files-load-full-btn:hover:not(:disabled),
+.computer-files-preview-action:hover:not(:disabled),
+.activity-stepper-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+.computer-files-load-full-btn:disabled,
+.activity-stepper-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.computer-files-preview-full-error {
+  width: 100%;
+  color: #b91c1c;
+  font-size: 11.5px;
+}
+
+html.dark .computer-files-preview-full-error {
+  color: #fca5a5;
+}
+
+.computer-files-preview-rich {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.computer-files-image-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  cursor: zoom-in;
+}
+
+.computer-files-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.computer-files-image-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.computer-files-preview-pdf,
+.computer-files-preview-docx {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.cf-tok-heading { color: #0369a1; font-weight: 600; }
+.cf-tok-fence { color: #64748b; }
+.cf-tok-inline-code { color: #b45309; }
+.cf-tok-quote { color: #475569; font-style: italic; }
+.cf-tok-link { color: #0284c7; text-decoration: underline; }
+.cf-tok-keyword { color: #7c3aed; font-weight: 560; }
+.cf-tok-string { color: #15803d; }
+.cf-tok-number { color: #b45309; }
+.cf-tok-comment { color: #64748b; font-style: italic; }
+
+html.dark .cf-tok-heading { color: #7dd3fc; }
+html.dark .cf-tok-fence { color: #94a3b8; }
+html.dark .cf-tok-inline-code { color: #fcd34d; }
+html.dark .cf-tok-quote { color: #94a3b8; }
+html.dark .cf-tok-link { color: #38bdf8; }
+html.dark .cf-tok-keyword { color: #c4b5fd; }
+html.dark .cf-tok-string { color: #86efac; }
+html.dark .cf-tok-number { color: #fdba74; }
+html.dark .cf-tok-comment { color: #94a3b8; }
+
+.activity-stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.activity-stepper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.activity-stepper-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.activity-stepper-count {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-stepper-caption {
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.activity-stepper-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.activity-stepper-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 112px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  overflow: hidden;
+}
+
+.activity-stepper-img-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.activity-stepper-img {
+  display: block;
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+}
+
+.activity-stepper-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
 /* 计算机预览区：精细 22px 浅/深色网格画布 + 自适应水晶徽章 + 高对比错误态 */
 .computer-preview-card {
   border-radius: 16px;

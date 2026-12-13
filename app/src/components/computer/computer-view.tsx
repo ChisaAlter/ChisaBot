@@ -30,6 +30,7 @@ import {
 } from "@/hooks";
 import { syncStartLinks } from "@/lib/browser-bookmarks";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
+import { isComposing } from "@/lib/composing";
 import {
   browserPresenceCardLabel,
   browserPresenceFootLabel,
@@ -665,17 +666,22 @@ export function ComputerView({
   }
 
   // Input forwarding lives in LiveScreen on the socket.
-  // Escape is bound to the window so it works regardless of overlay focus.
+  // Shift+Escape exits takeover while driving so plain Escape stays available to the remote browser;
+  // read-only expanded views still close on Escape.
   useWindowEvent(
     "keydown",
     expanded
       ? (event) => {
           if (event.key !== "Escape") return;
+          if (isComposing(event)) return;
           // 收藏夹的菜单 / 管理面板先处理了这次 Esc（只关它自己）。
           if (event.defaultPrevented) return;
-          // 关掉大屏 = 我弄完了：手里有控制权就顺手交还（Hark 的做法）。以前 Esc 只关窗口、控制权
-          // 还留在人手里，机器人下一步全部卡在「等待交还」，而人已经看不到交还按钮了。
-          if (driving && !settled) void changeControl?.("release");
+          if (driving) {
+            if (!event.shiftKey) return;
+            if (!settled) void changeControl?.("release");
+            setExpanded(false);
+            return;
+          }
           setExpanded(false);
         }
       : null,
@@ -965,7 +971,7 @@ export function ComputerView({
       type="button"
       className="computer-takeover-close"
       aria-label={wheelHere ? "交还并关闭" : "关闭"}
-      title={wheelHere ? "交还并关闭（Esc）" : "关闭（Esc）"}
+      title={wheelHere ? "交还并关闭（Shift+Esc）" : "关闭（Esc）"}
       onClick={() => {
         if (wheelHere) void changeControl?.("release");
         setExpanded(false);
@@ -1411,7 +1417,7 @@ export function ComputerView({
                         title={
                           wheelHere
                             ? recordingId
-                              ? `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏） · 按 Esc 退出`
+                              ? `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏） · 按 Shift+Esc 退出`
                               : footPresence
                             : control?.reason
                               ? control.reason
@@ -1419,7 +1425,7 @@ export function ComputerView({
                         }
                       >
                         {wheelHere && recordingId ? (
-                          `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏） · 按 Esc 退出`
+                          `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏） · 按 Shift+Esc 退出`
                         ) : control?.requested &&
                           !driving &&
                           !control.transitioning ? (
