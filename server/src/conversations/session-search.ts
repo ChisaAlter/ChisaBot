@@ -4,7 +4,7 @@ import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import { clipTitle } from "../bot-threads";
 import {
   buildQueryGrams,
-  isChannelSearchBackfillComplete,
+  isSessionSearchBackfillComplete,
 } from "../channels/search-index";
 import type { Database } from "../db/client";
 import {
@@ -979,7 +979,7 @@ export function createSessionSearchTools({
         try {
           let backfillComplete = false;
           try {
-            backfillComplete = await isChannelSearchBackfillComplete(sql);
+            backfillComplete = await isSessionSearchBackfillComplete(sql);
           } catch (error) {
             if (!isMissingTableError(error)) throw error;
           }

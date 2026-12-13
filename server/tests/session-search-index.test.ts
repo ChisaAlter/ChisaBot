@@ -6,7 +6,10 @@ import { searchChannelMessages } from "../src/channels/search";
 import {
   backfillChannelSearchMessages,
   isChannelSearchBackfillComplete,
+  isSessionSearchBackfillComplete,
   markChannelSearchBackfillComplete,
+  markSessionSearchBackfillComplete,
+  startChannelSearchBackfill,
   syncDirectThreadSearchMessages,
   upsertDirectSearchMessage,
 } from "../src/channels/search-index";
@@ -138,6 +141,7 @@ describe("session_search GIN index & unmapped thread indexing (PGlite)", () => {
     });
     expect(backfill.completed).toBe(true);
     expect(await isChannelSearchBackfillComplete(db.$client)).toBe(true);
+    expect(await isSessionSearchBackfillComplete(db.$client)).toBe(true);
 
     const indexedRows = await db.$client.unsafe<
       { thread_id: string; channel_id: string }[]
@@ -225,7 +229,7 @@ describe("session_search GIN index & unmapped thread indexing (PGlite)", () => {
 
   test("upsertDirectSearchMessage and syncDirectThreadSearchMessages index unmapped primary threads and resolve untitled fallback without messages scan", async () => {
     const db = handle.db;
-    await markChannelSearchBackfillComplete(db.$client);
+    await markSessionSearchBackfillComplete(db.$client);
 
     await db.$client.unsafe(
       `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, name, messages, thread_kind, updated_at)
@@ -286,7 +290,7 @@ describe("session_search GIN index & unmapped thread indexing (PGlite)", () => {
 
   test("imported threads are indexed inside commit transaction, match session_search with markUntrusted, and never leak to searchChannelMessages", async () => {
     const db = handle.db;
-    await markChannelSearchBackfillComplete(db.$client);
+    await markSessionSearchBackfillComplete(db.$client);
 
     const profileStore = createAgentProfileStore(db, undefined);
     const aliceBot = await profileStore.create(aliceActor, {
@@ -455,5 +459,153 @@ describe("session_search GIN index & unmapped thread indexing (PGlite)", () => {
       String(await tool?.execute({ query: "极光观测站 staging_deploy_token" })),
     ) as { total: number; results: SessionSearchHit[] };
     expect(out.results.map((r) => r.threadId)).toEqual(["th-session-bench-007"]);
+  });
+
+  test("upgraded database with legacy channel_search_messages marker falls back until startChannelSearchBackfill backfills unmapped/imported threads", async () => {
+    const upgradeHandle = await createPgliteDatabase("pglite://memory", {
+      migrationsDir: MIGRATIONS_DIR,
+    });
+    try {
+      const db = upgradeHandle.db;
+      await ensureAllRuntimeTables(db.$client);
+
+      await db.$client.unsafe(
+        `INSERT INTO users (id, email, name) VALUES ('user-upg', 'upg@example.com', 'UpgradeUser')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO agents (id, name, type, configuration) VALUES ('agent-upg', '升级助手', 'built_in', '{}'::jsonb)`,
+      );
+      // Seed one mapped channel thread (already indexed by legacy version) and two unindexed unmapped/imported primary threads
+      await db.$client.unsafe(
+        `INSERT INTO channels (id, name, description, last_message_at)
+         VALUES ('ch-upg-1', '已映射频道', 'direct', now())`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO channel_memberships (channel_id, user_id)
+         VALUES ('ch-upg-1', 'user-upg')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id)
+         VALUES ('user-upg', 'ch-upg-1', 'thread-mapped-upg')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, name, messages, state, thread_kind, updated_at)
+         VALUES
+           ('thread-mapped-upg', 'user-upg', 'agent-upg', '已映射对话', $1::jsonb, '{}'::jsonb, 'primary', now()),
+           ('thread-unmapped-upg', 'user-upg', 'agent-upg', '存量无映射对话', $2::jsonb, '{}'::jsonb, 'primary', now()),
+           ('imp-legacy-upg', 'user-upg', 'agent-upg', '存量导入历史', $3::jsonb, '{"chisabotImport":{"format":"chatgpt"}}'::jsonb, 'primary', now()),
+           ('worker-upg-1', 'user-upg', 'agent-upg', '后台任务', $4::jsonb, '{}'::jsonb, 'primary', now())`,
+        [
+          JSON.stringify([
+            { id: "mu-1", role: "user", content: "已映射对话里提到的 mapped_only_token" },
+          ]),
+          JSON.stringify([
+            { id: "uu-1", role: "user", content: "存量无映射对话里的 legacy_unmapped_canary" },
+          ]),
+          JSON.stringify([
+            { id: "iu-1", role: "user", content: "存量导入历史里的 legacy_imported_canary" },
+          ]),
+          JSON.stringify([
+            { id: "wu-1", role: "user", content: "worker 不应被补建索引 legacy_unmapped_canary" },
+          ]),
+        ],
+      );
+      // Simulate pre-upgrade state: only mapped thread indexed, only legacy key marked complete
+      await syncDirectThreadSearchMessages(db.$client, {
+        threadId: "thread-mapped-upg",
+        ownerUserId: "user-upg",
+        channelId: "ch-upg-1",
+        agentId: "agent-upg",
+        messages: [
+          { id: "mu-1", role: "user", content: "已映射对话里提到的 mapped_only_token" },
+        ],
+      });
+      await markChannelSearchBackfillComplete(db.$client);
+
+      expect(await isChannelSearchBackfillComplete(db.$client)).toBe(true);
+      expect(await isSessionSearchBackfillComplete(db.$client)).toBe(false);
+
+      // Before background backfill finishes: session_search falls back to legacy scan and still finds unindexed unmapped & imported threads
+      const [toolBefore] = createSessionSearchTools({
+        database: db,
+        ownerUserId: "user-upg",
+      });
+      const beforeUnmapped = JSON.parse(
+        String(await toolBefore?.execute({ query: "legacy_unmapped_canary" })),
+      ) as { results: SessionSearchHit[] };
+      expect(beforeUnmapped.results.map((r) => r.threadId)).toEqual([
+        "thread-unmapped-upg",
+      ]);
+      const beforeImported = JSON.parse(
+        String(await toolBefore?.execute({ query: "legacy_imported_canary" })),
+      ) as { results: SessionSearchHit[] };
+      expect(beforeImported.results.map((r) => r.threadId)).toEqual([
+        "imp-legacy-upg",
+      ]);
+
+      // startChannelSearchBackfill detects legacy key complete + session key incomplete and runs incremental unmapped backfill
+      const runner = startChannelSearchBackfill(db, { batchSize: 2, yieldMs: 0 });
+      await runner.done;
+
+      expect(await isSessionSearchBackfillComplete(db.$client)).toBe(true);
+
+      // Verify only unmapped primary non-worker threads got channel_id = '' rows
+      const rows = await db.$client.unsafe<
+        { thread_id: string; channel_id: string }[]
+      >(
+        `SELECT DISTINCT thread_id, channel_id
+         FROM channel_search_messages
+         WHERE owner_user_id = 'user-upg'
+         ORDER BY thread_id`,
+      );
+      expect(Array.from(rows)).toEqual([
+        { thread_id: "imp-legacy-upg", channel_id: "" },
+        { thread_id: "thread-mapped-upg", channel_id: "ch-upg-1" },
+        { thread_id: "thread-unmapped-upg", channel_id: "" },
+      ]);
+
+      // After backfill completes: session_search switches to GIN index without selecting chisabot_local_threads.messages
+      const observedSql: string[] = [];
+      const realUnsafe = db.$client.unsafe.bind(db.$client);
+      const spiedDb = {
+        ...db,
+        $client: {
+          ...db.$client,
+          unsafe<T>(sqlText: string, params?: unknown[]) {
+            observedSql.push(sqlText);
+            return realUnsafe<T>(sqlText, params);
+          },
+        },
+      } as typeof db;
+
+      const [toolAfter] = createSessionSearchTools({
+        database: spiedDb,
+        ownerUserId: "user-upg",
+      });
+      const afterUnmapped = JSON.parse(
+        String(await toolAfter?.execute({ query: "legacy_unmapped_canary" })),
+      ) as { results: SessionSearchHit[] };
+      expect(afterUnmapped.results.map((r) => r.threadId)).toEqual([
+        "thread-unmapped-upg",
+      ]);
+      const afterImported = JSON.parse(
+        String(await toolAfter?.execute({ query: "legacy_imported_canary" })),
+      ) as { results: SessionSearchHit[] };
+      expect(afterImported.results.map((r) => r.threadId)).toEqual([
+        "imp-legacy-upg",
+      ]);
+      expect(afterImported.results[0]?.isImported).toBe(true);
+      expect(afterImported.results[0]?.title).toContain("<untrusted_data source=");
+
+      const threadQueries = observedSql.filter((s) =>
+        s.includes("chisabot_local_threads"),
+      );
+      expect(threadQueries.length).toBeGreaterThan(0);
+      for (const stmt of threadQueries) {
+        expect(stmt).not.toMatch(/\b(t\.)?messages\b/i);
+      }
+    } finally {
+      await upgradeHandle.close();
+    }
   });
 });

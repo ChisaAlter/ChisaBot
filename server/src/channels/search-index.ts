@@ -177,8 +177,10 @@ const searchIndexTablesCache = new WeakMap<
 >();
 const groupSearchTableCache = new WeakMap<object, boolean>();
 const backfillCompleteCache = new WeakMap<object, boolean>();
+const sessionBackfillCompleteCache = new WeakMap<object, boolean>();
 
 const CHANNEL_SEARCH_STATE_KEY = "channel_search_messages";
+const SESSION_SEARCH_UNMAPPED_STATE_KEY = "channel_search_unmapped_threads";
 
 function isUndefinedTableError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -223,13 +225,15 @@ async function hasSearchIndexTables(
   return status;
 }
 
-export async function isChannelSearchBackfillComplete(
+async function isBackfillStateComplete(
   target: Database | SearchIndexSqlClient,
+  stateKey: string,
+  cache: WeakMap<object, boolean>,
   cacheKey?: object,
 ): Promise<boolean> {
   const sql = sqlClientOf(target);
   const key = cacheKey ?? sql;
-  if (backfillCompleteCache.get(key)) {
+  if (cache.get(key)) {
     return true;
   }
   const regRows = await queryRows<{ has_state: boolean }>(
@@ -245,17 +249,19 @@ export async function isChannelSearchBackfillComplete(
      FROM channel_search_index_state
      WHERE key = $1
      LIMIT 1`,
-    [CHANNEL_SEARCH_STATE_KEY],
+    [stateKey],
   );
   const completed = Boolean(stateRows[0]?.completed);
   if (completed) {
-    backfillCompleteCache.set(key, true);
+    cache.set(key, true);
   }
   return completed;
 }
 
-export async function markChannelSearchBackfillComplete(
+async function markBackfillStateComplete(
   target: Database | SearchIndexSqlClient,
+  stateKey: string,
+  cache: WeakMap<object, boolean>,
   cacheKey?: object,
 ): Promise<void> {
   const sql = sqlClientOf(target);
@@ -273,9 +279,62 @@ export async function markChannelSearchBackfillComplete(
      ON CONFLICT (key) DO UPDATE SET
        completed_at = COALESCE(channel_search_index_state.completed_at, now()),
        updated_at = now()`,
-    [CHANNEL_SEARCH_STATE_KEY],
+    [stateKey],
   );
-  backfillCompleteCache.set(key, true);
+  cache.set(key, true);
+}
+
+export async function isChannelSearchBackfillComplete(
+  target: Database | SearchIndexSqlClient,
+  cacheKey?: object,
+): Promise<boolean> {
+  return isBackfillStateComplete(
+    target,
+    CHANNEL_SEARCH_STATE_KEY,
+    backfillCompleteCache,
+    cacheKey,
+  );
+}
+
+export async function markChannelSearchBackfillComplete(
+  target: Database | SearchIndexSqlClient,
+  cacheKey?: object,
+): Promise<void> {
+  await markBackfillStateComplete(
+    target,
+    CHANNEL_SEARCH_STATE_KEY,
+    backfillCompleteCache,
+    cacheKey,
+  );
+}
+
+/**
+ * Returns true once unmapped & imported primary threads have been backfilled into
+ * `channel_search_messages` (`channel_id = ''`), independent of the legacy channel-only
+ * `channel_search_messages` marker written by older versions.
+ */
+export async function isSessionSearchBackfillComplete(
+  target: Database | SearchIndexSqlClient,
+  cacheKey?: object,
+): Promise<boolean> {
+  return isBackfillStateComplete(
+    target,
+    SESSION_SEARCH_UNMAPPED_STATE_KEY,
+    sessionBackfillCompleteCache,
+    cacheKey,
+  );
+}
+
+export async function markSessionSearchBackfillComplete(
+  target: Database | SearchIndexSqlClient,
+  cacheKey?: object,
+): Promise<void> {
+  await markBackfillStateComplete(
+    target,
+    SESSION_SEARCH_UNMAPPED_STATE_KEY,
+    sessionBackfillCompleteCache,
+    cacheKey,
+  );
 }
 
 function isPrimaryNonWorkerThread(
@@ -1172,6 +1231,90 @@ export async function backfillChannelSearchMessages(
     result.completed = true;
     if (options.markComplete !== false) {
       await markChannelSearchBackfillComplete(client);
+      await markSessionSearchBackfillComplete(client);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Incrementally backfills only unmapped primary non-worker threads (including imported history)
+ * with `channel_id = ''`, for existing databases upgraded from versions that already marked
+ * `channel_search_messages` complete using an INNER JOIN on `chisabot_channel_mappings`.
+ */
+export async function backfillUnmappedSessionSearchMessages(
+  target: Database | SearchIndexSqlClient,
+  options: BackfillChannelSearchOptions = {},
+): Promise<BackfillChannelSearchResult> {
+  const batchSize = Math.min(Math.max(Math.trunc(options.batchSize ?? 100), 1), 1000);
+  const yieldMs = Math.max(0, Math.trunc(options.yieldMs ?? 0));
+  const client = sqlClientOf(target);
+  const result: BackfillChannelSearchResult = {
+    threadsProcessed: 0,
+    directMessagesUpserted: 0,
+    directMessagesDeleted: 0,
+    groupMessagesProcessed: 0,
+    groupMessagesUpserted: 0,
+    groupMessagesDeleted: 0,
+    completed: false,
+  };
+
+  const tables = await hasSearchIndexTables(client);
+  if (!tables.hasSearch || !tables.hasMappings) {
+    return result;
+  }
+
+  let lastThreadId = "";
+  while (!options.signal?.aborted) {
+    const batch = await queryRows<ThreadBackfillRow>(
+      client,
+      `SELECT t.id,
+              t.owner_user_id,
+              '' AS channel_id,
+              t.agent_id,
+              t.messages,
+              COALESCE(t.updated_at, t.created_at, now()) AS updated_at
+       FROM chisabot_local_threads t
+       LEFT JOIN chisabot_channel_mappings m
+         ON m.thread_id = t.id AND m.user_id = t.owner_user_id
+       WHERE t.id > $1
+         AND m.channel_id IS NULL
+         AND COALESCE(t.thread_kind, 'primary') = 'primary'
+         AND t.id NOT LIKE 'worker-%'
+       ORDER BY t.id ASC
+       LIMIT $2`,
+      [lastThreadId, batchSize],
+    );
+    if (batch.length === 0) break;
+
+    for (const row of batch) {
+      if (options.signal?.aborted) break;
+      const messages = parseMessagesColumn(row.messages);
+      const synced = await syncDirectThreadSearchMessages(client, {
+        threadId: row.id,
+        ownerUserId: row.owner_user_id,
+        channelId: "",
+        agentId: row.agent_id,
+        messages,
+        fallbackTimestamp: row.updated_at,
+        cacheKey: client,
+      });
+      result.threadsProcessed += 1;
+      result.directMessagesUpserted += synced.upserted;
+      result.directMessagesDeleted += synced.deleted;
+    }
+
+    const last = batch[batch.length - 1];
+    if (!last || batch.length < batchSize) break;
+    lastThreadId = last.id;
+    if (!(await sleepWithAbort(yieldMs, options.signal))) break;
+  }
+
+  if (!options.signal?.aborted) {
+    result.completed = true;
+    if (options.markComplete !== false) {
+      await markSessionSearchBackfillComplete(client);
     }
   }
 
@@ -1180,7 +1323,8 @@ export async function backfillChannelSearchMessages(
 
 /**
  * Starts non-blocking, single-worker low-concurrency background backfill on server/desktop boot
- * whenever `channel_search_index_state` has not yet marked `channel_search_messages` complete.
+ * whenever `channel_search_index_state` has not yet marked `channel_search_messages` or
+ * `channel_search_unmapped_threads` complete.
  */
 export function startChannelSearchBackfill(
   target: Database | SearchIndexSqlClient,
@@ -1190,19 +1334,37 @@ export function startChannelSearchBackfill(
   const done = (async () => {
     try {
       if (controller.signal.aborted) return;
-      if (await isChannelSearchBackfillComplete(target)) return;
-      const summary = await backfillChannelSearchMessages(target, {
+      const channelDone = await isChannelSearchBackfillComplete(target);
+      if (!channelDone) {
+        const summary = await backfillChannelSearchMessages(target, {
+          batchSize: options.batchSize ?? 50,
+          yieldMs: options.yieldMs ?? 10,
+          signal: controller.signal,
+        });
+        if (
+          summary.completed &&
+          (summary.directMessagesUpserted > 0 ||
+            summary.groupMessagesUpserted > 0)
+        ) {
+          console.info(
+            JSON.stringify({
+              type: "channel-search-backfilled",
+              ...summary,
+            }),
+          );
+        }
+        return;
+      }
+      if (await isSessionSearchBackfillComplete(target)) return;
+      const summary = await backfillUnmappedSessionSearchMessages(target, {
         batchSize: options.batchSize ?? 50,
         yieldMs: options.yieldMs ?? 10,
         signal: controller.signal,
       });
-      if (
-        summary.completed &&
-        (summary.directMessagesUpserted > 0 || summary.groupMessagesUpserted > 0)
-      ) {
+      if (summary.completed && summary.directMessagesUpserted > 0) {
         console.info(
           JSON.stringify({
-            type: "channel-search-backfilled",
+            type: "session-search-unmapped-backfilled",
             ...summary,
           }),
         );
