@@ -6261,3 +6261,15 @@ export async function createLocalConversations(
     handle,
   };
 }
+
+/** Pure read-only lookup of the owning agent for a local conversation thread. */
+export async function getLocalThreadAgentId(
+  database: Database,
+  threadId: string,
+): Promise<string | null> {
+  const rows = await database.$client.unsafe<{ agent_id: string }[]>(
+    "SELECT agent_id FROM chisabot_local_threads WHERE id = $1",
+    [threadId],
+  );
+  return rows[0]?.agent_id ?? null;
+}

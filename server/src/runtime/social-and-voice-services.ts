@@ -6,13 +6,6 @@ import type { AgentActor } from "../agents/profile-types";
 import type { SpeechService } from "../audio/speech-service";
 import type { SpeechSettingsStore } from "../audio/speech-settings";
 import { PERSON_INITIATOR } from "../audit";
-import type {
-  BotThreadsService,
-  ChisaSkillsService,
-  MemoryNotesService,
-  SchedulesService,
-  TurnRunnerFn,
-} from "./service-types";
 import type { ChannelEventHub } from "../channels/events";
 import type { ChannelStore } from "../channels/routes";
 import type { DeploymentConfig } from "../config";
@@ -36,8 +29,18 @@ import { enforceSkillSafety } from "../skills-chisa/tools";
 import type { SkillVersionStore } from "../skills-chisa/version-store";
 import type { UserPreferencesStore } from "../user-preferences";
 import { createVoiceCallService } from "../voice/voice-routes";
-import { trimInterruptedVoiceTurnMessages } from "../voice/voice-session";
 import { createVoiceStreamTts } from "../voice/voice-stream-tts";
+import {
+  trimInterruptedVoiceThread,
+  upsertVoiceTurn,
+} from "../voice/voice-turn-store";
+import type {
+  BotThreadsService,
+  ChisaSkillsService,
+  MemoryNotesService,
+  SchedulesService,
+  TurnRunnerFn,
+} from "./service-types";
 
 /**
  * Bootstraps push/reply notifications (with startup dedupe baseline), quick intents,
@@ -512,51 +515,18 @@ export async function createSocialAndVoiceServices(deps: {
       return { replyText: result.replyText };
     },
     recordSpokenTurn: async (record) => {
-      await database.$client.unsafe(
-        `INSERT INTO chisabot_voice_turns
-          (turn_id, call_id, user_id, bot_id, channel_id, user_text, spoken_text, draft_text, interrupted)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         ON CONFLICT (turn_id) DO UPDATE SET
-          spoken_text = EXCLUDED.spoken_text,
-          draft_text = EXCLUDED.draft_text,
-          interrupted = EXCLUDED.interrupted`,
-        [
-          record.turnId,
-          record.callId,
-          record.userId,
-          record.botId,
-          record.channelId,
-          record.userText,
-          record.spokenText,
-          record.draftText ?? null,
-          record.interrupted,
-        ],
-      );
+      await upsertVoiceTurn(database, record);
       const actor = await actorFor(record.userId);
       const channel = await channelStore
         .get(actor, record.channelId)
         .catch(() => null);
       if (channel && record.interrupted && record.draftText) {
-        await database.$client
-          .begin(async (tx) => {
-            const rows = await tx.unsafe<{ messages: Message[] }[]>(
-              "SELECT messages FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2 AND run_id IS NULL FOR UPDATE",
-              [channel.threadId, record.userId],
-            );
-            const current = rows[0]?.messages;
-            if (!Array.isArray(current)) return;
-            const { updated, changed } = trimInterruptedVoiceTurnMessages(
-              current,
-              record.turnId,
-              record.spokenText,
-            );
-            if (!changed) return;
-            await tx.unsafe(
-              "UPDATE chisabot_local_threads SET messages = $3::text::jsonb, updated_at = now() WHERE id = $1 AND owner_user_id = $2 AND run_id IS NULL",
-              [channel.threadId, record.userId, JSON.stringify(updated)],
-            );
-          })
-          .catch(() => {});
+        await trimInterruptedVoiceThread(database, {
+          threadId: channel.threadId,
+          ownerUserId: record.userId,
+          turnId: record.turnId,
+          spokenText: record.spokenText,
+        }).catch(() => {});
       }
       if (record.spokenText.trim()) {
         await channelStore

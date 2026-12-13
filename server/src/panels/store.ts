@@ -873,3 +873,34 @@ export function createPanelStore(db: Database) {
   };
 }
 export type PanelStore = ReturnType<typeof createPanelStore>;
+
+export async function readPanelTaskTransportStatus(
+  database: Database,
+  input: {
+    actorId: string;
+    botId: string;
+    threadId: string;
+    runId: string;
+  },
+): Promise<{ waiting: boolean; transportStatus: string | undefined }> {
+  const approvals = await database.$client.unsafe<{ waiting: boolean }[]>(
+    `SELECT EXISTS(SELECT 1 FROM approval_requests WHERE owner_user_id=$1 AND run_id=$2
+      AND action->>'botId'=$3 AND action->>'threadId'=$4
+      AND action->'continuation'->>'runId'=$2 AND action->'continuation'->>'threadId'=$4
+      AND status IN ('pending','approved','consumed','completed','denied')) AS waiting`,
+    [input.actorId, input.runId, input.botId, input.threadId],
+  );
+  let waiting = approvals[0]?.waiting === true;
+  const runs = await database.$client.unsafe<{ status: string }[]>(
+    "SELECT status FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2",
+    [input.threadId, input.runId],
+  );
+  const transportStatus = runs[0]?.status;
+  const events = await database.$client.unsafe<{ waiting: boolean }[]>(
+    `SELECT EXISTS(SELECT 1 FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2
+      AND event->>'type'='CUSTOM' AND event->>'name'='chisabot.headless.waiting') AS waiting`,
+    [input.threadId, input.runId],
+  );
+  waiting ||= events[0]?.waiting === true;
+  return { waiting, transportStatus };
+}

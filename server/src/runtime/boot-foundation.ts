@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { configureBotLifecycle } from "../agents/lifecycle";
 import { createBotReset } from "../agents/lifecycle-reset";
 import { createAgentProfileStore } from "../agents/profile-store";
@@ -31,6 +30,7 @@ import { createSandboxedStore } from "../components/sandboxed";
 import { createComponentStore } from "../components/store";
 import type { DeploymentConfig } from "../config";
 import { createCredentialStore } from "../credentials";
+import { notifyDatabaseTopic } from "../db/listener";
 import { createForegroundRegistry } from "../delivery/foreground-registry";
 import type { ReplyNotifier } from "../delivery/reply-notifier";
 import { createDeliveryStore } from "../delivery/store";
@@ -140,8 +140,7 @@ export async function bootCoreFoundation(deps: {
   });
   const publishAccountSignal = (userId: string, kind: AccountSignalKind) => {
     void publishChannelAccountSignal(
-      (topic, payload) =>
-        database.execute(sql`select pg_notify(${topic}, ${payload})`),
+      (topic, payload) => notifyDatabaseTopic(database, topic, payload),
       channelEvents,
       userId,
       kind,

@@ -763,6 +763,19 @@ export function createAgentCoreStore(options: {
     return rows[0] ? toRunBindingRecord(rows[0]) : null;
   }
 
+  /** 将仍处于 admitted 状态的回合内核固定记录取消（用于在事务内回滚准入）。 */
+  async function cancelAdmittedRunPin(
+    runId: string,
+    executor: SqlUnsafeExecutor = sql,
+  ): Promise<void> {
+    await executor.unsafe(
+      `UPDATE chisabot_run_core_bindings
+       SET state = 'cancelled', failure_code = 'core_cancelled', updated_at = now()
+       WHERE run_id = $1 AND state = 'admitted'`,
+      [runId],
+    );
+  }
+
   // ── Thread Session Continuity (chisabot_thread_core_sessions) ───────────
 
   async function getThreadSession(
@@ -1284,6 +1297,7 @@ export function createAgentCoreStore(options: {
     hasActiveDshRuns,
     advanceRunAttempt,
     transitionRunState,
+    cancelAdmittedRunPin,
     getThreadSession,
     claimThreadSession,
     stageCandidateSession,

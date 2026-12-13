@@ -109,3 +109,14 @@ export function createConversationBindings(database: Database) {
 export type ConversationBindings = ReturnType<
   typeof createConversationBindings
 >;
+
+export async function findLatestActiveBindingSessionId(
+  database: Database,
+  ownerUserId: string,
+): Promise<string | null> {
+  const [row] = await database.$client.unsafe<{ session_id: string }[]>(
+    "SELECT session_id FROM chisabot_runtime_bindings WHERE owner_user_id=$1 AND active=true ORDER BY created_at DESC LIMIT 1",
+    [ownerUserId],
+  );
+  return row?.session_id ?? null;
+}
