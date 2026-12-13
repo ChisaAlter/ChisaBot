@@ -99,7 +99,10 @@ type LazyToolStubSpec = {
   lineOnly?: boolean;
 };
 
-const LAZY_TOOL_STUBS: Record<LazyToolGroupId, readonly LazyToolStubSpec[]> = {
+export const LAZY_TOOL_STUBS: Record<
+  LazyToolGroupId,
+  readonly LazyToolStubSpec[]
+> = {
   "chat-files": [
     { name: "image_generate" },
     { name: "image_edit" },
@@ -119,6 +122,7 @@ const LAZY_TOOL_STUBS: Record<LazyToolGroupId, readonly LazyToolStubSpec[]> = {
     { name: "computer_click", lineOnly: true },
     { name: "computer_key", lineOnly: true },
     { name: "computer_request_secret", lineOnly: true },
+    { name: "report_refusal", lineOnly: true },
     { name: "computer_request_help", lineOnly: true },
     { name: "computer_list_files", lineOnly: true },
     { name: "computer_read_file", lineOnly: true },
@@ -214,17 +218,31 @@ function LazyToolGroupStubs({
   );
 }
 
-/** 仅在表面声明了真实 Bot 后再懒加载 GalleryTools 与 SandboxedTools，避免在空白 compose 页拉入动态组件代码。 */
-function DeclaredBotDynamicTools() {
+/** 仅在表面首次声明真实 Bot 后单向挂载动态工具，避免空白 compose 页首屏拉入动态组件代码，同时在切回空白页或 Bot 被删时保持已注册渲染器不卸载。 */
+export function DeclaredBotDynamicToolsGate({
+  children,
+}: {
+  children: ReactNode;
+}) {
   const declared = useDeclaredBotId();
-  if (!declared) return null;
+  const [mounted, setMounted] = useState(() => Boolean(declared));
+  if (declared && !mounted) {
+    setMounted(true);
+  }
+  if (!mounted) return null;
+  return children;
+}
+
+function DeclaredBotDynamicTools() {
   return (
-    <Suspense fallback={null}>
-      {/* Gallery tools are registered once; their handlers re-read the active Bot to avoid shadowing renderers. */}
-      <LazyGalleryTools />
-      {/* Browser-authored components use the same component grants as the compiled gallery. */}
-      <LazySandboxedTools />
-    </Suspense>
+    <DeclaredBotDynamicToolsGate>
+      <Suspense fallback={null}>
+        {/* Gallery tools are registered once; their handlers re-read the active Bot to avoid shadowing renderers. */}
+        <LazyGalleryTools />
+        {/* Browser-authored components use the same component grants as the compiled gallery. */}
+        <LazySandboxedTools />
+      </Suspense>
+    </DeclaredBotDynamicToolsGate>
   );
 }
 
