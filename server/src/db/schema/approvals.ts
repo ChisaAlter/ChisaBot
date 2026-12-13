@@ -101,6 +101,16 @@ export const approvalRequests = pgTable(
       table.toolCallId,
     ),
     index("approval_requests_inbox_idx").on(table.ownerUserId, table.status),
+    index("approval_requests_owner_created_idx").on(
+      table.ownerUserId,
+      table.createdAt.desc(),
+    ),
+    index("approval_requests_equiv_idx").on(
+      table.ownerUserId,
+      sql`(${table.action}->>'threadId')`,
+      sql`(${table.action}->>'equivalence')`,
+      table.createdAt.desc(),
+    ),
     check(
       "approval_status_check",
       sql`${table.status} IN ('pending', 'approved', 'denied', 'consumed', 'completed')`,

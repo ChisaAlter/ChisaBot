@@ -11,6 +11,7 @@
  * the work done in the caller's name and nothing of anybody else's.
  */
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { ACTIVITY_STALE_RUN_MS } from "../../../shared/activity-labels";
 import { HANDOFF_KIND } from "../agents/handoff";
 import { WAKE_UP_KIND, type WakeUpPayload } from "../agents/wake-up";
 import type { Database } from "../db/client";
@@ -26,7 +27,6 @@ import {
   workItems,
 } from "../db/schema";
 import { DEFAULT_MAX_ATTEMPTS } from "../work/queue";
-import { ACTIVITY_STALE_RUN_MS } from "../../../shared/activity-labels";
 
 export type ActivityKind =
   | "schedule"
@@ -350,7 +350,13 @@ export function createActivityStore(database: Database) {
 
       // Approvals waiting on this person for this Bot.
       const approvals = await database
-        .select()
+        .select({
+          id: approvalRequests.id,
+          createdAt: approvalRequests.createdAt,
+          toolRef: sql<string>`${approvalRequests.action}->>'toolRef'`,
+          effect: sql<string>`${approvalRequests.action}->>'effect'`,
+          threadId: sql<string>`${approvalRequests.action}->>'threadId'`,
+        })
         .from(approvalRequests)
         .where(
           and(
@@ -362,17 +368,17 @@ export function createActivityStore(database: Database) {
         .orderBy(desc(approvalRequests.createdAt))
         .limit(50);
       const approvalChannels = await channelsForThreads(
-        approvals.map((approval) => approval.action.threadId),
+        approvals.map((approval) => approval.threadId),
       );
       for (const approval of approvals)
         activity.inProgress.push({
           id: `approval:${approval.id}`,
           kind: "approval",
-          title: `批准 ${approval.action.toolRef}`,
-          detail: approval.action.effect,
+          title: `批准 ${approval.toolRef}`,
+          detail: approval.effect,
           status: "waiting for you",
           at: iso(approval.createdAt),
-          channelId: approvalChannels.get(approval.action.threadId) ?? null,
+          channelId: approvalChannels.get(approval.threadId) ?? null,
           needsYou: true,
           stoppable: false,
           cancellable: false,
