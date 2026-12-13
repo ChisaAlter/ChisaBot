@@ -1645,8 +1645,8 @@ export function createConfirmations(
     const deviceInteractive = (tool: GrantedTool) =>
       deviceLinkableInitiator(tool.initiator ?? context.initiator);
     return list.map((tool) => {
-      const category = categoryOfTool(tool.name, tool.ref);
-      if (!category)
+      const staticCategory = categoryOfTool(tool.name, tool.ref);
+      if (!staticCategory && !tool.prepareConfirm)
         return {
           ...tool,
           execute: async (args: unknown, ctx) => {
@@ -1671,15 +1671,21 @@ export function createConfirmations(
           }
           // 先算好这一次要做什么（prepareConfirm）：卡片写的、摘要算的、确认后执行的都是同一份。
           let callArgs = args;
-          let title = titleForTool(tool.name, category);
-          let details = detailsFromArgs(args);
+          let category = staticCategory;
+          let preparedTitle: string | undefined;
+          let preparedDetails: ConfirmDetail[] | undefined;
           if (tool.prepareConfirm) {
             const plan = await tool.prepareConfirm(args);
+            if ("bypass" in plan) return tool.execute(args, ctx);
             if ("skip" in plan) return plan.skip;
             callArgs = plan.args;
-            title = plan.title;
-            details = plan.details;
+            if (plan.category) category = plan.category;
+            preparedTitle = plan.title;
+            preparedDetails = plan.details;
           }
+          if (!category) return tool.execute(callArgs, ctx);
+          let title = preparedTitle ?? titleForTool(tool.name, category);
+          let details = preparedDetails ?? detailsFromArgs(args);
           const digest = digestOf(tool.name, callArgs);
           const threadId = currentConfirmTurn()?.threadId;
           // 用户确认过的是旧内容（之后又变了）：那次确认作废，卡片上写清楚为什么又问一遍。

@@ -49,6 +49,7 @@ export function categoryOfTool(
   if (name === "mcp_add" && ref === "plugins/mcp_add") return "admin";
   if (SKIP_REF.test(id)) return null;
   if (name === "panel_remove") return "delete";
+  // panel_create / panel_update 普通更新免打扰；新增或修改 kind:"command" 数据源由工具自身的 prepareConfirm 升格为 "admin" 强制确认。
   if (id.startsWith("live-panels/")) return null;
   const last = name.split(/[/]/).pop() ?? name;
   if (READ_VERB.test(last)) return null;
