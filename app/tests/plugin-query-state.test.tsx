@@ -434,6 +434,33 @@ describe("Admin plugin routes query states", () => {
     ).toBe("Slack");
   });
 
+  test("composio route renders friendly unconfigured empty state with COMPOSIO_API_KEY guidance when configured is false", async () => {
+    let composioCalls = 0;
+
+    globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/plugins/composio/apps")) {
+        composioCalls += 1;
+        return jsonResponse({ configured: false, apps: [] });
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+
+    const Component = PluginsComposioRoute.options.component as RouteComponent;
+    const { findByText, queryByLabelText, queryByRole } = renderPluginRoute(
+      "/admin/plugins/composio",
+      "/admin/plugins/composio",
+      Component,
+    );
+
+    expect(await findByText("此部署尚未配置 Composio")).toBeTruthy();
+    expect(await findByText(/COMPOSIO_API_KEY/)).toBeTruthy();
+    expect(queryByRole("alert")).toBeNull();
+    expect(queryByRole("status")).toBeNull();
+    expect(queryByLabelText("搜索 Composio 应用")).toBeNull();
+    expect(composioCalls).toBe(1);
+  });
+
   test("detail route ($key) shows PageSkeleton while pending, ErrorCard on 500 without false not-found, and recovers", async () => {
     let pluginsCalls = 0;
     let resolveFirst: ((res: Response) => void) | undefined;

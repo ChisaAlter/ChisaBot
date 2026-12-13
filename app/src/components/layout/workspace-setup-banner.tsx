@@ -79,6 +79,7 @@ export function selectWorkspaceSetupPrompt(input: {
   user: AuthenticatedUser | null | undefined;
   isDesktopLocal?: boolean;
   modelSettings: ModelSettingsCurrent | undefined;
+  modelSettingsFailed?: boolean;
   dismissedModel: boolean;
   dismissedProfile: boolean;
 }): WorkspaceSetupPromptSelection {
@@ -86,16 +87,19 @@ export function selectWorkspaceSetupPrompt(input: {
     scope,
     user,
     modelSettings,
+    modelSettingsFailed = false,
     dismissedModel,
     dismissedProfile,
   } = input;
   if (scope !== "app" || !user) return null;
-  if (
-    user.role === "admin" &&
-    !dismissedModel &&
-    isModelUnconfigured(modelSettings)
-  ) {
-    return { kind: "model" };
+  if (user.role === "admin" && !dismissedModel) {
+    // Wait for model settings to settle before falling through to profile setup,
+    // so an admin never sees the profile banner flash and jump into the model banner.
+    if (modelSettings === undefined) {
+      if (!modelSettingsFailed) return null;
+    } else if (isModelUnconfigured(modelSettings)) {
+      return { kind: "model" };
+    }
   }
   if (user.profileNeedsSetup && !dismissedProfile) {
     return { kind: "profile" };
@@ -111,10 +115,11 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
   const navigate = useNavigate();
   const { data: user } = useQuery(currentUserQueryOptions());
   const shouldCheckModel = scope === "app" && user?.role === "admin";
-  const { data: modelSettings } = useQuery({
+  const modelSettingsQuery = useQuery({
     ...modelSettingsQueryOptions(),
     enabled: shouldCheckModel,
   });
+  const modelSettings = modelSettingsQuery.data;
 
   const [dismissVersion, setDismissVersion] = useState(0);
   const userId = user?.id ?? "";
@@ -133,6 +138,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
     scope,
     user,
     modelSettings,
+    modelSettingsFailed: modelSettingsQuery.isError,
     dismissedModel,
     dismissedProfile,
   });

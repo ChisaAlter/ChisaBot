@@ -15,11 +15,15 @@ export function installFocusModality(): () => void {
     "Escape",
   ]);
   const root = document.documentElement;
+  root.dataset.focusModality = "pointer";
   const onPointerDown = () => {
     root.dataset.focusModality = "pointer";
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      root.dataset.focusModality = "pointer";
+      return;
+    }
     if (navKeys.has(event.key)) {
       root.dataset.focusModality = "keyboard";
     }

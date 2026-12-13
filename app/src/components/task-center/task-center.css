@@ -22,7 +22,7 @@
   font-size: 13px;
   margin-bottom: 16px;
 }
-.tc-service-bar > button {
+.tc-service-bar > button:last-child {
   margin-left: auto;
 }
 .tc-service-state {

@@ -11,7 +11,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
-  PageEmpty,
   PageRows,
   PageSection,
   PageSkeleton,
@@ -35,7 +34,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
-import { ErrorCard } from "@/components/ui/skyglass";
+import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import {
@@ -183,6 +182,11 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
 
   const data = nodesQuery.data;
   const nodes = data?.nodes ?? [];
+  const hasUnconfiguredEmptyState =
+    Boolean(data) &&
+    nodes.length === 0 &&
+    !data?.activeNodeId &&
+    !data?.staticFallbackConfigured;
 
   return (
     <>
@@ -230,8 +234,8 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
         settingItem={settingItem}
         title="远程执行节点热切换"
       >
-        <div className="space-y-3" data-testid="execution-node-panel">
-          {data ? (
+        <div className="mt-3 space-y-3" data-testid="execution-node-panel">
+          {data && !hasUnconfiguredEmptyState ? (
             <div className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
               {data.activeNodeId
                 ? `当前生效：动态远程执行节点（${nodes.find((n) => n.id === data.activeNodeId)?.name ?? data.activeNodeId}）`
@@ -259,9 +263,19 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
               title="执行节点读取失败"
             />
           ) : nodes.length === 0 ? (
-            <PageEmpty>
-              {"尚未配置远程执行节点。点击「添加执行节点」即可热切换远端 agent-computer 服务。"}
-            </PageEmpty>
+            <EmptyState
+              description={
+                data?.staticFallbackConfigured
+                  ? "当前正使用静态环境变量模式；点击右上角「添加执行节点」即可配置并热切换远端 agent-computer 服务。"
+                  : "当前未激活远程执行节点，且未配置静态云端电脑环境变量。点击右上角「添加执行节点」即可热接入远端 agent-computer 服务。"
+              }
+              icon={<IconServer className="size-6" />}
+              title={
+                data?.staticFallbackConfigured
+                  ? "尚未配置远程执行节点"
+                  : "尚未配置云端电脑执行节点"
+              }
+            />
           ) : (
             <PageRows>
               {nodes.map((node, index) => {

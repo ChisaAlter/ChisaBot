@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { IconCloudUpload, IconDeviceDesktop } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -33,6 +32,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { useBotNames } from "@/lib/agents/bot-names";
+import { executionNodesQueryOptions } from "@/lib/app-packages";
 import {
   forgetOrphanComputerMutationOptions,
   setComputerStateMutationOptions,
@@ -43,6 +43,7 @@ import {
   sortComputers,
 } from "@/lib/computers/queries";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/admin/computers")({
   head: () => pageHead("云端浏览器"),
@@ -66,6 +67,10 @@ function ComputersPage() {
 
   const fleet = useQuery({
     ...computerFleetQueryOptions(),
+    enabled: !capabilities.isPending && !isDesktopLocal,
+  });
+  const nodesQuery = useQuery({
+    ...executionNodesQueryOptions(),
     enabled: !capabilities.isPending && !isDesktopLocal,
   });
   const setState = useMutation(setComputerStateMutationOptions(queryClient));
@@ -147,6 +152,11 @@ function ComputersPage() {
     return found ? titleOf(found) : botId ? nameFor(botId) : "";
   };
   const isolation = fleet.data?.isolation ?? null;
+  const hasConfiguredComputerBackend = Boolean(
+    nodesQuery.data?.activeNodeId ||
+      nodesQuery.data?.staticFallbackConfigured ||
+      (computers && computers.length > 0),
+  );
   /*
    * A list that could not be read. A refused stop, reset or update is said beside the buttons
    * instead, because the top of this page is a long scroll away from them.
@@ -187,13 +197,13 @@ function ComputersPage() {
         />
       ) : null}
 
-      {isolation === "shared" ? (
+      {hasConfiguredComputerBackend && isolation === "shared" ? (
         <p className="mt-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
           {
             "所有机器人共用这一台云端电脑：登录状态、文件和浏览器配置文件是同一份。一个人自用的部署这样就够了。"
           }
         </p>
-      ) : isolation === "per-bot" ? (
+      ) : hasConfiguredComputerBackend && isolation === "per-bot" ? (
         <p className="mt-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
           {
             "每个机器人都有自己的计算机：自己的容器、自己的文件和自己的浏览器配置文件。"

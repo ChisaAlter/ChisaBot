@@ -922,4 +922,72 @@ describe("BotModelSelector", () => {
       expect(document.querySelector("a[href='/admin/models']")).toBeNull();
     });
   });
+
+  test("handles 200 configured: false catalog without 503 warning, false missing badge, or alert noise", async () => {
+    const adminClient = createClient("admin");
+    seedAgentModel(adminClient);
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/models")) {
+        return new Response(
+          JSON.stringify({
+            configured: false,
+            models: [],
+            fetchedAt: Date.now(),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const adminView = await renderWithRouter(
+      adminClient,
+      <ModelPicker agentId="bot-1" />,
+    );
+
+    const pill = adminView.getByRole("combobox", {
+      name: "模型选择",
+    }) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(pill.className).not.toContain("model-pill-warn");
+      expect(pill.textContent).not.toContain("已失效");
+    });
+
+    fireEvent.click(pill);
+    await waitFor(() => {
+      const statusBanner = document.querySelector(
+        ".model-popover [role='status']",
+      );
+      expect(statusBanner?.textContent).toContain("尚未配置模型密钥");
+      expect(
+        document.querySelector(".model-popover a[href='/admin/models']"),
+      ).not.toBeNull();
+      expect(document.querySelector(".model-popover [role='alert']")).toBeNull();
+    });
+
+    cleanup();
+    adminClient.clear();
+
+    const userClient = createClient("user");
+    seedAgentModel(userClient);
+    const userView = await renderWithRouter(
+      userClient,
+      <ModelPicker agentId="bot-1" />,
+    );
+    fireEvent.click(userView.getByRole("combobox", { name: "模型选择" }));
+    await waitFor(() => {
+      const statusBanner = document.querySelector(
+        ".model-popover [role='status']",
+      );
+      expect(statusBanner?.textContent).toContain("管理员尚未配置模型密钥");
+      expect(
+        document.querySelector(".model-popover a[href='/admin/models']"),
+      ).toBeNull();
+    });
+  });
 });

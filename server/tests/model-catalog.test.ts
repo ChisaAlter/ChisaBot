@@ -544,4 +544,83 @@ describe("createModelCatalogService", () => {
     expect(response.status).toBe(200);
     expect(invalidated).toBe(1);
   });
+
+  test("returns structured configured: false empty catalog (HTTP 200 on /api/models) when API key is unset, while keeping 503 for real upstream failures", async () => {
+    let fetchCalls = 0;
+    let apiKey: string | null = "sk-initial";
+    let upstreamStatus = 200;
+
+    const catalog = createModelCatalogService({
+      resolveConnection: async () => ({
+        provider: "openai",
+        model: "grok-4.7",
+        baseUrl: "https://gateway.example.com/v1",
+        useApiKey: true,
+        apiKey,
+      }),
+      fetch: mockFetch(async () => {
+        fetchCalls += 1;
+        if (upstreamStatus !== 200) {
+          return new Response("upstream down", { status: upstreamStatus });
+        }
+        return new Response(
+          JSON.stringify({ data: [{ id: "grok-4.7", owned_by: "xai" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    });
+
+    const requireUser: MiddlewareHandler<{ Variables: AppVariables }> = async (
+      c,
+      next,
+    ) => {
+      c.set("actor", { id: "u-1", email: "u@example.com", role: "user" });
+      await next();
+    };
+    const app = createPlatformAdminRoutes({
+      requireUser,
+      jsonWriteBodyLimit: async (_c, next) => {
+        await next();
+      },
+      modelCatalog: catalog,
+    });
+
+    // Initially configured: returns configured: true with models.
+    const initialRes = await app.request("/api/models");
+    expect(initialRes.status).toBe(200);
+    const initialBody = (await initialRes.json()) as {
+      configured?: boolean;
+      models: Array<{ id: string }>;
+    };
+    expect(initialBody.configured).toBe(true);
+    expect(initialBody.models.map((m) => m.id)).toEqual(["grok-4.7"]);
+
+    // Clearing key: returns HTTP 200 configured: false without calling upstream or serving stale models.
+    apiKey = null;
+    fetchCalls = 0;
+    const unconfiguredRes = await app.request("/api/models");
+    expect(unconfiguredRes.status).toBe(200);
+    const unconfiguredBody = (await unconfiguredRes.json()) as {
+      configured?: boolean;
+      models: unknown[];
+    };
+    expect(unconfiguredBody.configured).toBe(false);
+    expect(unconfiguredBody.models).toEqual([]);
+    expect(fetchCalls).toBe(0);
+
+    const refreshUnconfiguredRes = await app.request("/api/models?refresh=1");
+    expect(refreshUnconfiguredRes.status).toBe(200);
+    expect(
+      ((await refreshUnconfiguredRes.json()) as { configured?: boolean })
+        .configured,
+    ).toBe(false);
+    expect(fetchCalls).toBe(0);
+
+    // Restoring key with an unreachable gateway still reports HTTP 503.
+    apiKey = "sk-configured";
+    upstreamStatus = 502;
+    const outageRes = await app.request("/api/models");
+    expect(outageRes.status).toBe(503);
+    expect(fetchCalls).toBe(1);
+  });
 });

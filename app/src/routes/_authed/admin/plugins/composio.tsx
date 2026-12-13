@@ -1,6 +1,6 @@
 import { IconPlug } from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import * as React from "react";
 import {
   PageEmpty,
@@ -20,6 +20,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { EmptyState } from "@/components/ui/skyglass";
 import { useTimeout } from "@/hooks";
 import { pageHead } from "@/lib/page-title";
 import {
@@ -125,6 +126,7 @@ function RouteComponent() {
       return invalidatePlugins(queryClient);
     },
   });
+  const composioConfigured = apps.data?.configured !== false;
   const listed = matchingApps(apps.data?.apps ?? []);
 
   return (
@@ -148,15 +150,17 @@ function RouteComponent() {
           </p>
         ) : null}
 
-        <Input
-          aria-label={"搜索 Composio 应用"}
-          className="mt-4"
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder={"按应用名称搜索"}
-          value={search}
-        />
+        {composioConfigured ? (
+          <Input
+            aria-label={"搜索 Composio 应用"}
+            className="mt-4"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder={"按应用名称搜索"}
+            value={search}
+          />
+        ) : null}
 
-        {/* Pending, error, empty, rows — pending first, so no sentence asserts anything mid-fetch. */}
+        {/* Pending, error, unconfigured, empty, rows — pending first, so no sentence asserts anything mid-fetch. */}
         <PluginQueryState
           className="mt-4"
           error={apps.error}
@@ -167,7 +171,30 @@ function RouteComponent() {
           onRetry={() => void apps.refetch()}
           title="Composio 目录读取失败"
         >
-          {listed.length === 0 ? (
+          {!composioConfigured ? (
+            <EmptyState
+              action={
+                <Button
+                  nativeButton={false}
+                  render={<Link to="/admin/plugins" />}
+                  size="sm"
+                  variant="outline"
+                >
+                  {"返回插件管理"}
+                </Button>
+              }
+              className="mt-4"
+              description={
+                <>
+                  {"请在服务端环境变量中设置 "}
+                  <code>COMPOSIO_API_KEY</code>
+                  {" 并重启服务，即可浏览并接入 Composio 应用目录。"}
+                </>
+              }
+              icon={<IconPlug className="size-6" />}
+              title="此部署尚未配置 Composio"
+            />
+          ) : listed.length === 0 ? (
             <PageEmpty>
               {query
                 ? `Composio 的目录中没有匹配 "${query}" 的内容。`

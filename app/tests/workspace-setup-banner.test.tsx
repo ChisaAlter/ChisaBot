@@ -332,6 +332,41 @@ describe("selectWorkspaceSetupPrompt", () => {
       }),
     ).toBeNull();
   });
+
+  test("returns null for admins while modelSettings is still loading instead of flashing profile banner", () => {
+    const adminUser = makeUser({ role: "admin", profileNeedsSetup: true });
+    expect(
+      selectWorkspaceSetupPrompt({
+        scope: "app",
+        user: adminUser,
+        modelSettings: undefined,
+        dismissedModel: false,
+        dismissedProfile: false,
+      }),
+    ).toBeNull();
+
+    // Once model settings request fails or model prompt was dismissed, profile prompt is still allowed.
+    expect(
+      selectWorkspaceSetupPrompt({
+        scope: "app",
+        user: adminUser,
+        modelSettings: undefined,
+        modelSettingsFailed: true,
+        dismissedModel: false,
+        dismissedProfile: false,
+      }),
+    ).toEqual({ kind: "profile" });
+
+    expect(
+      selectWorkspaceSetupPrompt({
+        scope: "app",
+        user: adminUser,
+        modelSettings: undefined,
+        dismissedModel: true,
+        dismissedProfile: false,
+      }),
+    ).toEqual({ kind: "profile" });
+  });
 });
 
 describe("WorkspaceSetupBanner", () => {
@@ -441,6 +476,53 @@ describe("WorkspaceSetupBanner", () => {
     await waitFor(() => {
       expect(view.queryByTestId("workspace-setup-banner")).toBeNull();
     });
+  });
+
+  test("waits for pending admin model-settings before showing any banner so profile banner never flashes first", async () => {
+    let resolveModelSettings!: (response: Response) => void;
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/admin/model-settings")) {
+        return new Promise<Response>((resolve) => {
+          resolveModelSettings = resolve;
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const adminUser = makeUser({
+      id: "u-admin-no-flash",
+      role: "admin",
+      profileNeedsSetup: true,
+    });
+    const { view } = renderWithProviders(
+      <WorkspaceSetupBanner scope="app" />,
+      { user: adminUser },
+    );
+
+    // While /api/admin/model-settings is in flight, no banner should flash.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(view.queryByTestId("workspace-setup-banner")).toBeNull();
+
+    // Once model settings resolve as unconfigured, jump straight to the model banner.
+    await act(async () => {
+      resolveModelSettings(
+        new Response(
+          JSON.stringify({ config: makeModelSettings({ hasApiKey: false }) }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    });
+
+    const banner = await view.findByTestId("workspace-setup-banner");
+    expect(banner.getAttribute("data-prompt-kind")).toBe("model");
   });
 
   test("AccountMenu retains optional 设置向导 link to /onboarding", async () => {

@@ -32,6 +32,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { EmptyState } from "@/components/ui/skyglass";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { pageHead } from "@/lib/page-title";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
@@ -268,7 +269,11 @@ function RouteComponent() {
               </div>
             ) : null}
             {plugins.data?.servers.length === 0 ? (
-              <PageEmpty>{"尚未连接任何内容。所有可用内容如下。"}</PageEmpty>
+              <EmptyState
+                description="可从下方「探索插件」直接添加官方服务，或点击右上角「添加自定义 MCP」接入外部工具。"
+                icon={<IconPlug className="size-6" />}
+                title="尚未连接任何插件"
+              />
             ) : (
               <PageRows>
                 {plugins.data?.servers.map((server, index) => {
