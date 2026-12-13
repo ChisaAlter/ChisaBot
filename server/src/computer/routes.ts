@@ -9,6 +9,7 @@ import type { AuditReader } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { currentActivityScope } from "./activity-recorder";
 import {
   activityScopeMiddleware,
   registerActivityRoutes,
@@ -85,17 +86,12 @@ export function createComputerRoutes(
   demonstrations?: DemonstrationStore,
 ) {
   const routes = new Hono<{ Variables: AppVariables }>();
-  // 同一 Bot 的并发 /screenshot 与 navigate 后置留帧复用同一次在途截图，避免互相踩中 capture-gate 的 503。
-  const inFlightScreenshots = new Map<
-    string,
-    ReturnType<ComputerGateway["screenshot"]>
-  >();
 
   async function captureScreenshotWithRetry(botId: string) {
     try {
       return await gateway.screenshot(botId);
     } catch (error) {
-      // 短暂单帧占用（例如活动记录异步截帧刚占住 gate）时退让一次再试，减少无谓 503。
+      // 短暂单帧占用（例如非同源截帧刚占住 gate）时退让一次再试，减少无谓 503。
       if (
         error instanceof CaptureBusyError &&
         !error.liveCast &&
@@ -105,20 +101,6 @@ export function createComputerRoutes(
         return await gateway.screenshot(botId);
       }
       throw error;
-    }
-  }
-
-  async function readScreenshotCoalesced(botId: string) {
-    const existing = inFlightScreenshots.get(botId);
-    if (existing) return existing;
-    const pending = captureScreenshotWithRetry(botId);
-    inFlightScreenshots.set(botId, pending);
-    try {
-      return await pending;
-    } finally {
-      if (inFlightScreenshots.get(botId) === pending) {
-        inFlightScreenshots.delete(botId);
-      }
     }
   }
 
@@ -170,7 +152,7 @@ export function createComputerRoutes(
     const pollMode = context.req.header("x-chisabot-screen-poll") === "1";
     try {
       return context.json(
-        await readScreenshotCoalesced(context.req.param("botId")),
+        await captureScreenshotWithRetry(context.req.param("botId")),
       );
     } catch (error) {
       const status = statusFor(error);
@@ -292,7 +274,7 @@ export function createComputerRoutes(
         );
         return;
       }
-      const shot = await readScreenshotCoalesced(botId);
+      const shot = await captureScreenshotWithRetry(botId);
       const verdict = frameIsOfThisPage(shot.url, url);
       if (!verdict.ok) {
         console.warn(
@@ -332,6 +314,10 @@ export function createComputerRoutes(
 
     try {
       const botId = context.req.param("botId") ?? "default";
+      const scope = currentActivityScope();
+      if (pageFrames && toolCallId && scope?.toolCallId === toolCallId) {
+        scope.callerCapturesFrame = true;
+      }
       const result = await gateway.navigate(
         botId,
         {
