@@ -6,7 +6,7 @@
  *   1. `node deploy/dsh/compatibility.mjs --print` (Node >= 24.9 & DSH version alignment)
  *   2. ESM import smoke checks for `runtime/dsh/src/{client,readiness,plugin,start}.mjs`
  *      (without starting a long-lived DSH host)
- *   3. `node pc/scripts/stage-local-server.js --target <dir>`
+ *   3. `node pc/scripts/stage-local-server.js --target <dir> [--extension-dir <path>]`
  *   4. `node pc/scripts/stage-local-server.js --verify-dir <dir> --target-platform <p> --target-arch <a>`
  */
 import { execFileSync } from "node:child_process";
@@ -25,29 +25,53 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const EXPECTED_START_GUARD_ERROR =
   "CHISABOT_DSH_HOME must name a dedicated account runtime directory.";
 
-function parseArgs(argv) {
+function readFlagValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (
+    value === undefined ||
+    value.trim().length === 0 ||
+    value.startsWith("-")
+  ) {
+    throw new Error(`Missing value for ${flag}`);
+  }
+  return value;
+}
+
+export function parseArgs(argv) {
   let target = "";
   let targetPlatform = process.platform;
   let targetArch = process.arch;
+  let extensionDir = "";
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--") continue;
-    if (arg === "--target" && i + 1 < argv.length) {
-      target = argv[i + 1];
+    if (arg === "--target") {
+      target = readFlagValue(argv, i, "--target");
       i += 1;
-    } else if (arg === "--target-platform" && i + 1 < argv.length) {
-      targetPlatform = argv[i + 1];
+    } else if (arg === "--target-platform") {
+      targetPlatform = readFlagValue(argv, i, "--target-platform");
       i += 1;
-    } else if (arg === "--target-arch" && i + 1 < argv.length) {
-      targetArch = argv[i + 1];
+    } else if (arg === "--target-arch") {
+      targetArch = readFlagValue(argv, i, "--target-arch");
+      i += 1;
+    } else if (arg === "--extension-dir") {
+      extensionDir = readFlagValue(argv, i, "--extension-dir");
       i += 1;
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
 
-  return { target, targetPlatform, targetArch };
+  return { target, targetPlatform, targetArch, extensionDir };
+}
+
+export function resolveExtensionDir(rawExtensionDir) {
+  if (!rawExtensionDir) return "";
+  if (path.isAbsolute(rawExtensionDir)) return rawExtensionDir;
+  const fromCwd = path.resolve(process.cwd(), rawExtensionDir);
+  if (fs.existsSync(fromCwd)) return fromCwd;
+  return path.resolve(REPO_ROOT, rawExtensionDir);
 }
 
 function runStep(label, command, args, options = {}) {
@@ -121,9 +145,10 @@ function buildEsmSmokeCode() {
 }
 
 function main() {
-  const { target, targetPlatform, targetArch } = parseArgs(
+  const { target, targetPlatform, targetArch, extensionDir } = parseArgs(
     process.argv.slice(2),
   );
+  const resolvedExtensionDir = resolveExtensionDir(extensionDir);
   const stageScript = path.join(
     REPO_ROOT,
     "pc",
@@ -178,10 +203,14 @@ function main() {
   // 3 & 4. Stage local embedded server and verify flat non-overlapping layout.
   const { targetDir, tempRoot, shouldCleanup } = resolveStageTarget(target);
   try {
+    const stageArgs = [stageScript, "--target", targetDir];
+    if (resolvedExtensionDir) {
+      stageArgs.push("--extension-dir", resolvedExtensionDir);
+    }
     runStep(
       `3/4 Stage local embedded server -> ${targetDir}`,
       process.execPath,
-      [stageScript, "--target", targetDir],
+      stageArgs,
     );
 
     runStep(
@@ -204,11 +233,17 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (error) {
-  console.error(
-    `verify-desktop-staging failed: ${error instanceof Error ? error.message : String(error)}`,
-  );
-  process.exit(1);
+const isEntrypoint =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  try {
+    main();
+  } catch (error) {
+    console.error(
+      `verify-desktop-staging failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(1);
+  }
 }
