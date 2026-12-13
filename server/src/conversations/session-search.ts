@@ -1,6 +1,11 @@
+import { makePgArray } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import { clipTitle } from "../bot-threads";
+import {
+  buildQueryGrams,
+  isSessionSearchBackfillComplete,
+} from "../channels/search-index";
 import type { Database } from "../db/client";
 import {
   IMPORTED_HISTORY_UNTRUSTED_SOURCE,
@@ -24,6 +29,10 @@ const MAX_SEARCH_LIMIT = 20;
 const MAX_EXCERPT_CHARS = 280;
 const MAX_MESSAGE_SEGMENTS_PER_THREAD = 400;
 const SEARCH_YIELD_BATCH_SIZE = 20;
+const MAX_INDEXED_GRAM_TERMS = 8;
+const MAX_INDEXED_CJK_BIGRAMS = 24;
+const MAX_INDEXED_MESSAGES_PER_THREAD = 8;
+const MAX_INDEXED_MESSAGE_ROWS = 600;
 
 const DATA_URI_BASE64_PATTERN =
   /data:[a-zA-Z0-9/+.-]+;base64,[A-Za-z0-9+/=]{16,}/gi;
@@ -313,39 +322,64 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-function scoreSessionRow(
-  row: SessionThreadRow,
+type SessionThreadMetaRow = {
+  id: string;
+  owner_user_id?: string;
+  name: string | null;
+  thread_kind?: string | null;
+  state?: unknown;
+  is_imported?: boolean | null;
+  updated_at: Date | string;
+};
+
+type IndexedSessionMessageRow = {
+  thread_id: string;
+  role: string;
+  message_ord: number;
+  body_text: string;
+  owner_user_id?: string;
+  name: string | null;
+  thread_kind?: string | null;
+  is_imported?: boolean | null;
+  updated_at: Date | string;
+};
+
+type FirstUserMessageRow = {
+  thread_id: string;
+  body_text: string;
+};
+
+function scoreNormalizedThread(
+  meta: SessionThreadMetaRow,
+  titleFallback: string,
+  segments: readonly MessageSegment[],
   tokens: QueryTokens,
   options: {
     ownerUserId: string;
     currentThreadId?: string;
   },
 ): ScoredSessionHit | null {
-  if (!row || typeof row.id !== "string") return null;
+  if (!meta || typeof meta.id !== "string") return null;
   // 二次防线：即便上层查询返回了非主会话或跨用户行，也在这里强制剔除。
   if (
-    row.owner_user_id !== undefined &&
-    row.owner_user_id !== options.ownerUserId
+    meta.owner_user_id !== undefined &&
+    meta.owner_user_id !== options.ownerUserId
   ) {
     return null;
   }
   if (
-    row.thread_kind !== undefined &&
-    row.thread_kind !== null &&
-    row.thread_kind !== "primary"
+    meta.thread_kind !== undefined &&
+    meta.thread_kind !== null &&
+    meta.thread_kind !== "primary"
   ) {
     return null;
   }
-  if (row.id.startsWith("worker-")) return null;
-  if (options.currentThreadId && row.id === options.currentThreadId) {
+  if (meta.id.startsWith("worker-")) return null;
+  if (options.currentThreadId && meta.id === options.currentThreadId) {
     return null;
   }
 
-  const clippedName = clipTitle(row.name);
-  const { titleFallback, segments } = extractSegments(
-    row.messages,
-    !clippedName,
-  );
+  const clippedName = clipTitle(meta.name);
   const title = clippedName || titleFallback || "（没有文字的对话）";
   const titleScore = scoreText(title, tokens) * 1.4;
 
@@ -393,16 +427,16 @@ function scoreSessionRow(
       : segments[0]
         ? `${segments[0].speaker}: ${clipAroundMatch(segments[0].text, tokens)}`
         : `标题命中：${title}`;
-  const updatedDate = new Date(row.updated_at);
+  const updatedDate = new Date(meta.updated_at);
   const updatedMs = Number.isFinite(updatedDate.getTime())
     ? updatedDate.getTime()
     : 0;
   const isImported =
-    row.is_imported === true ||
-    isImportedThreadState(row.state) ||
-    isImportedThreadId(row.id);
+    meta.is_imported === true ||
+    isImportedThreadState(meta.state) ||
+    isImportedThreadId(meta.id);
   const baseHit: SessionSearchHit = {
-    threadId: row.id,
+    threadId: meta.id,
     title: isImported
       ? markUntrusted(title, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
       : title,
@@ -426,6 +460,41 @@ function scoreSessionRow(
     updatedMs,
     hit,
   };
+}
+
+function scoreSessionRow(
+  row: SessionThreadRow,
+  tokens: QueryTokens,
+  options: {
+    ownerUserId: string;
+    currentThreadId?: string;
+  },
+): ScoredSessionHit | null {
+  if (!row || typeof row.id !== "string") return null;
+  if (
+    row.owner_user_id !== undefined &&
+    row.owner_user_id !== options.ownerUserId
+  ) {
+    return null;
+  }
+  if (
+    row.thread_kind !== undefined &&
+    row.thread_kind !== null &&
+    row.thread_kind !== "primary"
+  ) {
+    return null;
+  }
+  if (row.id.startsWith("worker-")) return null;
+  if (options.currentThreadId && row.id === options.currentThreadId) {
+    return null;
+  }
+
+  const clippedName = clipTitle(row.name);
+  const { titleFallback, segments } = extractSegments(
+    row.messages,
+    !clippedName,
+  );
+  return scoreNormalizedThread(row, titleFallback, segments, tokens, options);
 }
 
 function finalizeScoredHits(
@@ -515,6 +584,22 @@ const searchParameters = z.strictObject({
     .describe("最多返回条数，默认 5，上限 20"),
 });
 
+function isMissingTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { code?: unknown; cause?: unknown; message?: unknown };
+  if (err.code === "42P01") return true;
+  if (
+    typeof err.cause === "object" &&
+    err.cause !== null &&
+    (err.cause as { code?: unknown }).code === "42P01"
+  ) {
+    return true;
+  }
+  const message =
+    error instanceof Error ? error.message : String(err.message ?? "");
+  return /does not exist|no such table/i.test(message);
+}
+
 function isMissingThreadTableError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = (error as { code?: unknown }).code;
@@ -524,6 +609,338 @@ function isMissingThreadTableError(error: unknown): boolean {
       ? error.message
       : String((error as { message?: unknown }).message ?? "");
   return /chisabot_local_threads.*does not exist|no such table/i.test(message);
+}
+
+/**
+ * 构建 `channel_search_messages_grams_gin_idx` 可利用的 GIN 谓词：
+ * - 英文 / 数字词串：按词使用 `@>`（要求命中该词的全部相邻 bigram，高选择性）；
+ * - 中文长词串：额外使用 `&&` 覆盖双字切片，与 `scoreText` 的 bigram 召回保持一致；
+ * - 多词查询用 `OR` 组合，交给 PostgreSQL GIN BitmapOr 扫描并由 JS 层精确打分。
+ */
+export function buildSessionSearchGramPredicate(
+  tokens: QueryTokens,
+  startParamIndex: number,
+): { sql: string; params: string[] } | null {
+  const clauses: string[] = [];
+  const params: string[] = [];
+  const seenGramKeys = new Set<string>();
+  let nextIdx = startParamIndex;
+
+  for (const term of tokens.terms.slice(0, MAX_INDEXED_GRAM_TERMS)) {
+    const grams = buildQueryGrams(term);
+    if (grams.length === 0) continue;
+    const key = grams.join("\0");
+    if (seenGramKeys.has(key)) continue;
+    seenGramKeys.add(key);
+    clauses.push(`csm.search_grams @> $${nextIdx}::text[]`);
+    params.push(makePgArray(grams));
+    nextIdx += 1;
+  }
+
+  const cjkBigrams = tokens.bigrams
+    .filter((bg) => bg.length > 0)
+    .slice(0, MAX_INDEXED_CJK_BIGRAMS);
+  if (cjkBigrams.length > 1 || (clauses.length === 0 && cjkBigrams.length > 0)) {
+    clauses.push(`csm.search_grams && $${nextIdx}::text[]`);
+    params.push(makePgArray(cjkBigrams));
+    nextIdx += 1;
+  }
+
+  if (clauses.length === 0) return null;
+  return {
+    sql: clauses.length === 1 ? (clauses[0] ?? "") : `(${clauses.join(" OR ")})`,
+    params,
+  };
+}
+
+export function buildIndexedSessionMessageQuery(input: {
+  ownerUserId: string;
+  currentThreadId: string | null;
+  tokens: QueryTokens;
+  maxPerThread?: number;
+  maxRows?: number;
+}): { sql: string; params: unknown[] } | null {
+  const params: unknown[] = [input.ownerUserId];
+  let currentFilter = "";
+  if (input.currentThreadId) {
+    params.push(input.currentThreadId);
+    currentFilter = `\n         AND t.id <> $${params.length}`;
+  }
+
+  const gramPredicate = buildSessionSearchGramPredicate(
+    input.tokens,
+    params.length + 1,
+  );
+  if (!gramPredicate) return null;
+  params.push(...gramPredicate.params);
+
+  const maxPerThread = Math.max(
+    1,
+    Math.trunc(input.maxPerThread ?? MAX_INDEXED_MESSAGES_PER_THREAD),
+  );
+  const maxRows = Math.max(
+    1,
+    Math.trunc(input.maxRows ?? MAX_INDEXED_MESSAGE_ROWS),
+  );
+  params.push(maxPerThread, maxRows);
+  const perThreadParam = params.length - 1;
+  const maxRowsParam = params.length;
+
+  const sql = `WITH ranked_messages AS (
+       SELECT csm.thread_id,
+              csm.role,
+              csm.message_ord,
+              csm.body_text,
+              t.owner_user_id,
+              t.name,
+              t.thread_kind,
+              t.updated_at,
+              (t.state->'chisabotImport' IS NOT NULL) AS is_imported,
+              ROW_NUMBER() OVER (
+                PARTITION BY csm.thread_id
+                ORDER BY csm.message_ord DESC
+              ) AS rn
+       FROM channel_search_messages csm
+       INNER JOIN chisabot_local_threads t
+         ON t.id = csm.thread_id
+        AND t.owner_user_id = csm.owner_user_id
+       WHERE csm.source_kind = 'direct'
+         AND csm.owner_user_id = $1
+         AND COALESCE(t.thread_kind, 'primary') = 'primary'
+         AND t.id NOT LIKE 'worker-%'${currentFilter}
+         AND ${gramPredicate.sql}
+     )
+     SELECT thread_id,
+            role,
+            message_ord,
+            body_text,
+            owner_user_id,
+            name,
+            thread_kind,
+            updated_at,
+            is_imported
+     FROM ranked_messages
+     WHERE rn <= $${perThreadParam}
+     ORDER BY updated_at DESC, message_ord DESC
+     LIMIT $${maxRowsParam}`;
+
+  return { sql, params };
+}
+
+export function buildIndexedSessionTitleQuery(input: {
+  ownerUserId: string;
+  currentThreadId: string | null;
+  limit?: number;
+}): { sql: string; params: unknown[] } {
+  const params: unknown[] = [input.ownerUserId];
+  let currentFilter = "";
+  if (input.currentThreadId) {
+    params.push(input.currentThreadId);
+    currentFilter = `\n       AND id <> $${params.length}`;
+  }
+  const limit = Math.max(1, Math.trunc(input.limit ?? MAX_THREADS_SCANNED));
+  params.push(limit);
+
+  const sql = `SELECT id,
+            owner_user_id,
+            name,
+            thread_kind,
+            updated_at,
+            (state->'chisabotImport' IS NOT NULL) AS is_imported
+     FROM chisabot_local_threads
+     WHERE owner_user_id = $1
+       AND COALESCE(thread_kind, 'primary') = 'primary'
+       AND id NOT LIKE 'worker-%'${currentFilter}
+       AND name IS NOT NULL
+       AND btrim(name) <> ''
+     ORDER BY updated_at DESC
+     LIMIT $${params.length}`;
+
+  return { sql, params };
+}
+
+async function querySessionSearchIndexed(
+  sql: Database["$client"],
+  options: {
+    ownerUserId: string;
+    currentThreadId: string | null;
+    query: string;
+    limit: number;
+  },
+): Promise<SessionSearchHit[]> {
+  const tokens = tokenizeSearchQuery(options.query);
+  if (!tokens.phrase) return [];
+
+  const messageQuery = buildIndexedSessionMessageQuery({
+    ownerUserId: options.ownerUserId,
+    currentThreadId: options.currentThreadId,
+    tokens,
+  });
+  const titleQuery = buildIndexedSessionTitleQuery({
+    ownerUserId: options.ownerUserId,
+    currentThreadId: options.currentThreadId,
+  });
+
+  const [messageRows, titleRows] = await Promise.all([
+    messageQuery
+      ? sql.unsafe<IndexedSessionMessageRow[]>(
+          messageQuery.sql,
+          messageQuery.params,
+        )
+      : Promise.resolve([] as IndexedSessionMessageRow[]),
+    sql.unsafe<SessionThreadMetaRow[]>(titleQuery.sql, titleQuery.params),
+  ]);
+
+  const candidates = new Map<
+    string,
+    {
+      meta: SessionThreadMetaRow;
+      messages: { ord: number; seg: MessageSegment }[];
+      firstUserText: string;
+    }
+  >();
+
+  for (const row of messageRows) {
+    if (!row || typeof row.thread_id !== "string") continue;
+    const cleaned = scrubSessionText(row.body_text ?? "");
+    if (!cleaned) continue;
+    const speaker: MessageSegment["speaker"] =
+      row.role === "user"
+        ? "用户"
+        : row.role === "assistant"
+          ? "助手"
+          : "记录";
+    let entry = candidates.get(row.thread_id);
+    if (!entry) {
+      entry = {
+        meta: {
+          id: row.thread_id,
+          owner_user_id: row.owner_user_id,
+          name: row.name,
+          thread_kind: row.thread_kind,
+          is_imported: row.is_imported,
+          updated_at: row.updated_at,
+        },
+        messages: [],
+        firstUserText: "",
+      };
+      candidates.set(row.thread_id, entry);
+    }
+    entry.messages.push({
+      ord: Number(row.message_ord ?? 0),
+      seg: { speaker, text: cleaned },
+    });
+  }
+
+  for (const row of titleRows) {
+    if (!row || typeof row.id !== "string") continue;
+    if (!candidates.has(row.id)) {
+      candidates.set(row.id, {
+        meta: row,
+        messages: [],
+        firstUserText: "",
+      });
+    }
+  }
+
+  // 对没有显式标题的命中线程，从 channel_search_messages 取首条用户消息作缺省标题，避免回表读 messages JSONB。
+  const untitledThreadIds: string[] = [];
+  for (const [threadId, entry] of candidates) {
+    entry.messages.sort((a, b) => a.ord - b.ord);
+    if (!clipTitle(entry.meta.name)) {
+      untitledThreadIds.push(threadId);
+    }
+  }
+
+  if (untitledThreadIds.length > 0) {
+    const fallbackRows = await sql.unsafe<FirstUserMessageRow[]>(
+      `SELECT DISTINCT ON (thread_id) thread_id, body_text
+       FROM channel_search_messages
+       WHERE source_kind = 'direct'
+         AND owner_user_id = $1
+         AND role = 'user'
+         AND thread_id = ANY($2::text[])
+       ORDER BY thread_id, message_ord ASC`,
+      [options.ownerUserId, makePgArray(untitledThreadIds)],
+    );
+    for (const fb of fallbackRows) {
+      const entry = candidates.get(fb.thread_id);
+      if (!entry) continue;
+      const cleaned = scrubSessionText(fb.body_text ?? "");
+      if (cleaned) {
+        entry.firstUserText = clipTitle(cleaned);
+      }
+    }
+  }
+
+  const scored: ScoredSessionHit[] = [];
+  for (const entry of candidates.values()) {
+    const titleFallback =
+      entry.firstUserText ||
+      clipTitle(
+        entry.messages.find((item) => item.seg.speaker === "用户")?.seg.text ??
+          "",
+      );
+    const hit = scoreNormalizedThread(
+      entry.meta,
+      titleFallback,
+      entry.messages.map((item) => item.seg),
+      tokens,
+      {
+        ownerUserId: options.ownerUserId,
+        ...(options.currentThreadId
+          ? { currentThreadId: options.currentThreadId }
+          : {}),
+      },
+    );
+    if (hit) scored.push(hit);
+  }
+
+  return finalizeScoredHits(scored, options.limit);
+}
+
+async function querySessionSearchLegacy(
+  sql: Database["$client"],
+  options: {
+    ownerUserId: string;
+    currentThreadId: string | null;
+    query: string;
+    limit: number;
+  },
+): Promise<SessionSearchHit[]> {
+  const rows = options.currentThreadId
+    ? await sql.unsafe<SessionThreadRow[]>(
+        `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
+                (state->'chisabotImport' IS NOT NULL) AS is_imported
+         FROM chisabot_local_threads
+         WHERE owner_user_id = $1
+           AND COALESCE(thread_kind, 'primary') = 'primary'
+           AND id NOT LIKE 'worker-%'
+           AND id <> $2
+         ORDER BY updated_at DESC
+         LIMIT ${MAX_THREADS_SCANNED}`,
+        [options.ownerUserId, options.currentThreadId],
+      )
+    : await sql.unsafe<SessionThreadRow[]>(
+        `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
+                (state->'chisabotImport' IS NOT NULL) AS is_imported
+         FROM chisabot_local_threads
+         WHERE owner_user_id = $1
+           AND COALESCE(thread_kind, 'primary') = 'primary'
+           AND id NOT LIKE 'worker-%'
+         ORDER BY updated_at DESC
+         LIMIT ${MAX_THREADS_SCANNED}`,
+        [options.ownerUserId],
+      );
+
+  return rankSessionRowsAsync(rows, {
+    ownerUserId: options.ownerUserId,
+    ...(options.currentThreadId
+      ? { currentThreadId: options.currentThreadId }
+      : {}),
+    query: options.query,
+    limit: options.limit,
+  });
 }
 
 /** 创建跨会话检索工具（按 ownerUserId 严格隔离，仅检索主会话）。 */
@@ -558,32 +975,40 @@ export function createSessionSearchTools({
         );
         const cleanCurrent = currentThreadId?.trim() || null;
 
-        let rows: SessionThreadRow[];
+        let results: SessionSearchHit[];
         try {
-          rows = cleanCurrent
-            ? await sql.unsafe<SessionThreadRow[]>(
-                `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
-                        (state->'chisabotImport' IS NOT NULL) AS is_imported
-                 FROM chisabot_local_threads
-                 WHERE owner_user_id = $1
-                   AND COALESCE(thread_kind, 'primary') = 'primary'
-                   AND id NOT LIKE 'worker-%'
-                   AND id <> $2
-                 ORDER BY updated_at DESC
-                 LIMIT ${MAX_THREADS_SCANNED}`,
-                [cleanOwner, cleanCurrent],
-              )
-            : await sql.unsafe<SessionThreadRow[]>(
-                `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
-                        (state->'chisabotImport' IS NOT NULL) AS is_imported
-                 FROM chisabot_local_threads
-                 WHERE owner_user_id = $1
-                   AND COALESCE(thread_kind, 'primary') = 'primary'
-                   AND id NOT LIKE 'worker-%'
-                 ORDER BY updated_at DESC
-                 LIMIT ${MAX_THREADS_SCANNED}`,
-                [cleanOwner],
-              );
+          let backfillComplete = false;
+          try {
+            backfillComplete = await isSessionSearchBackfillComplete(sql);
+          } catch (error) {
+            if (!isMissingTableError(error)) throw error;
+          }
+
+          if (backfillComplete) {
+            try {
+              results = await querySessionSearchIndexed(sql, {
+                ownerUserId: cleanOwner,
+                currentThreadId: cleanCurrent,
+                query: parsed.data.query,
+                limit,
+              });
+            } catch (error) {
+              if (!isMissingTableError(error)) throw error;
+              results = await querySessionSearchLegacy(sql, {
+                ownerUserId: cleanOwner,
+                currentThreadId: cleanCurrent,
+                query: parsed.data.query,
+                limit,
+              });
+            }
+          } else {
+            results = await querySessionSearchLegacy(sql, {
+              ownerUserId: cleanOwner,
+              currentThreadId: cleanCurrent,
+              query: parsed.data.query,
+              limit,
+            });
+          }
         } catch (error) {
           if (isMissingThreadTableError(error)) {
             return JSON.stringify(
@@ -598,13 +1023,6 @@ export function createSessionSearchTools({
           }
           throw error;
         }
-
-        const results = await rankSessionRowsAsync(rows, {
-          ownerUserId: cleanOwner,
-          ...(cleanCurrent ? { currentThreadId: cleanCurrent } : {}),
-          query: parsed.data.query,
-          limit,
-        });
 
         if (results.length === 0) {
           return JSON.stringify(
