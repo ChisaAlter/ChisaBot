@@ -232,7 +232,7 @@ export async function grantedTools(options: {
     }
   }
 
-  return granted.tools.map((tool) => {
+  const tools: GrantedTool[] = granted.tools.map((tool) => {
     const serverId = tool.ref.split("/")[0] ?? "";
     const serverGuidance = customInstructionsByServer.get(serverId);
     return {
@@ -290,6 +290,100 @@ export async function grantedTools(options: {
       },
     };
   });
+
+  const candidateServerIds = [
+    ...new Set(
+      granted.tools
+        .map((tool) => tool.ref.split("/")[0]?.trim() ?? "")
+        .filter(Boolean),
+    ),
+  ];
+  const remoteMcpServers =
+    candidateServerIds.length > 0 &&
+    typeof store.remoteMcpServerIds === "function" &&
+    typeof store.readResource === "function"
+      ? await store.remoteMcpServerIds(candidateServerIds)
+      : [];
+
+  if (
+    remoteMcpServers.length > 0 &&
+    !tools.some((tool) => tool.name === "read_mcp_resource")
+  ) {
+    const allowedServerList = remoteMcpServers.join(", ");
+    tools.push({
+      name: "read_mcp_resource",
+      ref: "plugins/read_mcp_resource",
+      effect: "read",
+      initiator,
+      description: `Read a read-only resource by URI from a granted remote MCP server (for example, dereferencing a resource_link returned by an MCP tool). Allowed serverId values: ${allowedServerList}.`,
+      parameters: z.object({
+        serverId: z
+          .string()
+          .min(1)
+          .describe(
+            `ID of the granted remote MCP server (${allowedServerList}).`,
+          ),
+        uri: z
+          .string()
+          .min(1)
+          .describe("Resource URI returned by the MCP server to read."),
+      }),
+      execute: async (args: unknown, ctx?: ToolExecuteContext) => {
+        const signal = ctx?.signal ?? currentToolAbort();
+        if (signal?.aborted) return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
+        const obj =
+          args && typeof args === "object" && !Array.isArray(args)
+            ? (args as Record<string, unknown>)
+            : {};
+        const serverId = typeof obj.serverId === "string" ? obj.serverId.trim() : "";
+        const uri = typeof obj.uri === "string" ? obj.uri.trim() : "";
+        if (!serverId || !uri) {
+          return `${REFUSAL_MARKER} Both serverId and uri must be non-empty strings.`;
+        }
+        try {
+          const result = await store.readResource({
+            serverId,
+            uri,
+            botId,
+            actorId,
+            ...(initiator ? { initiator } : {}),
+            ...(credentialActorFor
+              ? {
+                  credentialActorId: await credentialActorFor(
+                    `${serverId}/__read_resource__`,
+                  ),
+                }
+              : {}),
+            ...(signal ? { signal } : {}),
+          });
+          if (signal?.aborted) return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
+          if (result.images && result.images.length > 0) {
+            for (const img of result.images) {
+              emitToolImage(img);
+            }
+          }
+          return vendorAnswer(result);
+        } catch (error) {
+          if (error instanceof HeadlessToolSuspension) throw error;
+          if (isMcpAbortError(error) || signal?.aborted) {
+            return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
+          }
+          if (
+            error instanceof PluginRefusedError ||
+            error instanceof ApprovalRefusedError
+          ) {
+            return `${REFUSAL_MARKER} ${error.message}`;
+          }
+          if (isDeploymentFault(error)) {
+            return "That MCP resource could not be read.";
+          }
+          return `That MCP resource could not be read: ${formatMcpCallFailure(error)}`;
+        }
+      },
+    });
+  }
+
+  return tools;
 }
 
 /**
