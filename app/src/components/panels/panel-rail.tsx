@@ -8,17 +8,15 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Component,
-  type ErrorInfo,
   memo,
   type AnimationEvent as ReactAnimationEvent,
-  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { ToggleTip } from "@/components/layout/glass-topbar";
 import { Button } from "@/components/ui/button";
 import {
@@ -407,7 +405,12 @@ export function PanelRail({ className }: { className?: string }) {
   // 抽屉和常驻栏用同一张卡片、同一个内容宽度；24px 是常驻栏左右的留边。
   const cardWidth = width - CARD_INSET;
   const panelBody = (
-    <PanelRailErrorBoundary resetKey={railBotId ?? ""}>
+    <ScopedErrorBoundary
+      resetKey={railBotId ?? ""}
+      scope="sidebar"
+      title="右栏暂时无法显示"
+      variant="sidebar"
+    >
       <PanelRailBody
         active={railVisible}
         controlsId={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
@@ -416,7 +419,7 @@ export function PanelRail({ className }: { className?: string }) {
         showHotkey={wide}
         width={width}
       />
-    </PanelRailErrorBoundary>
+    </ScopedErrorBoundary>
   );
 
   if (!wide) {
@@ -518,64 +521,6 @@ export function PanelRail({ className }: { className?: string }) {
       </section>
     </aside>
   );
-}
-
-type PanelRailErrorBoundaryState = { hasError: boolean };
-
-/** 局部隔离右栏面板/任务/计算机渲染异常，避免单个卡片数据结构问题拖垮整页外壳。 */
-class PanelRailErrorBoundary extends Component<
-  { children: ReactNode; resetKey?: string },
-  PanelRailErrorBoundaryState
-> {
-  override state: PanelRailErrorBoundaryState = { hasError: false };
-
-  static getDerivedStateFromError(): PanelRailErrorBoundaryState {
-    return { hasError: true };
-  }
-
-  override componentDidUpdate(prevProps: { resetKey?: string }) {
-    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false });
-    }
-  }
-
-  override componentDidCatch(error: Error, info: ErrorInfo) {
-    const stackSummary = (info.componentStack ?? "")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, 4)
-      .join(" > ");
-    console.error("[PanelRailErrorBoundary]", {
-      name: error.name || "Error",
-      message: error.message.slice(0, 200),
-      componentStack: stackSummary,
-    });
-  }
-
-  override render() {
-    if (this.state.hasError) {
-      return (
-        <div
-          className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
-          data-testid="rail-error-fallback"
-          role="alert"
-        >
-          <p className="text-[13px] text-[var(--ink-2)]">
-            {"右栏暂时无法显示"}
-          </p>
-          <button
-            className="rounded-full border border-border/60 bg-background/70 px-3 py-1.5 text-[12px] font-medium text-foreground transition-colors hover:bg-muted"
-            onClick={() => this.setState({ hasError: false })}
-            type="button"
-          >
-            {"重试"}
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
 }
 
 const PanelRailBody = memo(function PanelRailBody({

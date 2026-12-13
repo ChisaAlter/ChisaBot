@@ -6,6 +6,7 @@ import {
   StageWorkbenchOpenButton,
 } from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
+import { ServerConnectionBanner } from "@/components/layout/server-connection-banner";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import {
   MAIN_CONTENT_ID,
@@ -128,6 +129,7 @@ const MonolithFrame = memo(function MonolithFrame({
           <AfterIdle>
             <InstallHint />
           </AfterIdle>
+          <ServerConnectionBanner />
           <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <ShellBoundary>{children}</ShellBoundary>
           </div>

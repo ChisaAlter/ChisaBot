@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
+import { useSyncExternalStore } from "react";
 import { evictKeptKeys } from "@/components/layout/keep-alive";
 import { useExternalConnection } from "@/hooks";
 import {
@@ -7,8 +8,8 @@ import {
   markChannelDeleted,
 } from "@/lib/agents/deleted-guard";
 import { invalidateConfirmationRequests } from "@/lib/confirmations";
-import { workerKeys } from "@/lib/conversations/workers";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { workerKeys } from "@/lib/conversations/workers";
 import {
   emitReplyNotification,
   getClientDeviceId,
@@ -232,6 +233,74 @@ export function applyChannelEvent(
 const FIRST_RETRY_MS = 500;
 const MAX_RETRY_MS = 30_000;
 
+export type ChannelConnectionStatus = "connected" | "reconnecting" | "offline";
+
+export type ChannelConnectionSnapshot = {
+  status: ChannelConnectionStatus;
+  disconnectedSince: number | null;
+  reconnectAttempt: number;
+};
+
+const INITIAL_CONNECTION_SNAPSHOT: ChannelConnectionSnapshot = {
+  status: "connected",
+  disconnectedSince: null,
+  reconnectAttempt: 0,
+};
+
+let connectionSnapshot: ChannelConnectionSnapshot = INITIAL_CONNECTION_SNAPSHOT;
+const connectionListeners = new Set<() => void>();
+const reconnectHandlers = new Set<() => void>();
+
+function emitConnectionState(next: ChannelConnectionSnapshot) {
+  if (
+    connectionSnapshot.status === next.status &&
+    connectionSnapshot.disconnectedSince === next.disconnectedSince &&
+    connectionSnapshot.reconnectAttempt === next.reconnectAttempt
+  ) {
+    return;
+  }
+  connectionSnapshot = next;
+  for (const listener of connectionListeners) listener();
+}
+
+function subscribeConnectionState(listener: () => void) {
+  connectionListeners.add(listener);
+  return () => {
+    connectionListeners.delete(listener);
+  };
+}
+
+function getConnectionSnapshot(): ChannelConnectionSnapshot {
+  return connectionSnapshot;
+}
+
+/** 订阅服务端实时事件通道的连接状态（`connected` / `reconnecting` / `offline`）。 */
+export function useChannelConnectionState(): ChannelConnectionSnapshot {
+  return useSyncExternalStore(
+    subscribeConnectionState,
+    getConnectionSnapshot,
+    () => INITIAL_CONNECTION_SNAPSHOT,
+  );
+}
+
+/** 立即重置指数退避并尝试重新建立频道事件 WebSocket 连接。 */
+export function reconnectChannelEventsNow(): void {
+  for (const handler of reconnectHandlers) {
+    handler();
+  }
+}
+
+/** 测试用：重置模块级连接状态与重连回调注册表。 */
+export function resetChannelConnectionStateForTest(): void {
+  connectionSnapshot = INITIAL_CONNECTION_SNAPSHOT;
+  reconnectHandlers.clear();
+  for (const listener of connectionListeners) listener();
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
 function socketUrl() {
   const deviceId = getClientDeviceId();
   return buildSocketUrl(
@@ -253,13 +322,37 @@ export function useChannelEvents() {
       let socket: WebSocket | undefined;
       let retryTimer: number | undefined;
       let retryDelay = FIRST_RETRY_MS;
+      let disconnectedSince: number | null = null;
+      let reconnectAttempt = 0;
+
+      const clearRetryTimer = () => {
+        if (retryTimer !== undefined) {
+          window.clearTimeout(retryTimer);
+          retryTimer = undefined;
+        }
+      };
+
+      const markDisconnected = (status: "reconnecting" | "offline") => {
+        if (disconnectedSince === null) {
+          disconnectedSince = Date.now();
+        }
+        emitConnectionState({
+          status,
+          disconnectedSince,
+          reconnectAttempt,
+        });
+      };
 
       const connect = () => {
         if (signal.aborted) return;
+        clearRetryTimer();
         socket = new WebSocket(socketUrl());
 
         socket.onopen = () => {
           retryDelay = FIRST_RETRY_MS;
+          disconnectedSince = null;
+          reconnectAttempt = 0;
+          emitConnectionState(INITIAL_CONNECTION_SNAPSHOT);
           // Recover events missed while the socket was disconnected.
           void queryClient.invalidateQueries({ queryKey: channelKeys.list() });
           invalidateConfirmationRequests(queryClient);
@@ -355,16 +448,62 @@ export function useChannelEvents() {
         // WebSocket needs explicit reconnect handling.
         socket.onclose = () => {
           if (signal.aborted) return;
+          reconnectAttempt += 1;
+          markDisconnected(isBrowserOffline() ? "offline" : "reconnecting");
+          clearRetryTimer();
           retryTimer = window.setTimeout(connect, retryDelay);
           retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
         };
       };
 
+      const reconnectNow = () => {
+        if (signal.aborted) return;
+        clearRetryTimer();
+        retryDelay = FIRST_RETRY_MS;
+        if (socket && socket.readyState === WebSocket.OPEN) {
+          return;
+        }
+        if (socket) {
+          socket.onclose = null;
+          try {
+            socket.close();
+          } catch {
+            // 忽略已关闭 socket 的重复关闭异常。
+          }
+          socket = undefined;
+        }
+        markDisconnected(isBrowserOffline() ? "offline" : "reconnecting");
+        connect();
+      };
+
+      const onOnline = () => {
+        reconnectNow();
+      };
+
+      const onOffline = () => {
+        if (signal.aborted) return;
+        markDisconnected("offline");
+      };
+
+      reconnectHandlers.add(reconnectNow);
+      if (typeof window !== "undefined") {
+        window.addEventListener("online", onOnline);
+        window.addEventListener("offline", onOffline);
+      }
+
+      if (isBrowserOffline()) {
+        markDisconnected("offline");
+      }
       connect();
 
       return () => {
         activeClients.delete(queryClient);
-        if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+        reconnectHandlers.delete(reconnectNow);
+        if (typeof window !== "undefined") {
+          window.removeEventListener("online", onOnline);
+          window.removeEventListener("offline", onOffline);
+        }
+        clearRetryTimer();
         // Cleared first: the close below must not schedule a reconnect for a screen that is gone.
         if (socket) socket.onclose = null;
         socket?.close();
