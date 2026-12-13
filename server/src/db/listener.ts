@@ -1,5 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite";
+import { sql } from "drizzle-orm";
 import postgres from "postgres";
+import type { Database } from "./client";
 
 export type NotificationSubscription = {
   stop(): Promise<void>;
@@ -72,4 +74,12 @@ export function createPgliteNotificationDriver(
       };
     },
   };
+}
+
+export async function notifyDatabaseTopic(
+  database: Database,
+  topic: string,
+  payload: string,
+) {
+  return await database.execute(sql`select pg_notify(${topic}, ${payload})`);
 }

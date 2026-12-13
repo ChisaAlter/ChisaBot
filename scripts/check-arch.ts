@@ -210,6 +210,51 @@ function checkCrossBoundaryImports(): void {
   }
 }
 
+export const RUNTIME_WIRING_MAX_LINES = 800;
+
+export function findRuntimeWiringViolations(
+  relFile: string,
+  text: string,
+  sourceFile?: ts.SourceFile,
+): Violation[] {
+  const sf =
+    sourceFile ??
+    ts.createSourceFile(
+      relFile,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+  const found: Violation[] = [];
+  const lines = text.split("\n").length;
+  if (lines > RUNTIME_WIRING_MAX_LINES) {
+    found.push({
+      rule: "Rule 2 (domain-red-line)",
+      file: relFile,
+      message: `${relFile} has ${lines} lines (limit: ${RUNTIME_WIRING_MAX_LINES})`,
+    });
+  }
+  const visitSql = (node: ts.Node) => {
+    if (isTextNode(node)) {
+      const upper = node.text.toUpperCase();
+      for (const kw of SQL_KEYWORDS) {
+        if (upper.includes(kw)) {
+          found.push({
+            rule: "Rule 2 (domain-red-line)",
+            file: relFile,
+            line: lineOf(sf, node),
+            message: `Inline SQL literal forbidden ("${kw.trim()}")`,
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visitSql);
+  };
+  visitSql(sf);
+  return found;
+}
+
 function checkDomainRedLines(): void {
   const indexAbs = path.join(ROOT, "server", "src", "index.ts");
   if (!existsSync(indexAbs)) {
@@ -220,30 +265,17 @@ function checkDomainRedLines(): void {
     );
   } else {
     const { text, sf } = parseSource(indexAbs);
-    const lines = text.split("\n").length;
-    if (lines > 800)
-      addViolation(
-        "Rule 2 (domain-red-line)",
-        "server/src/index.ts",
-        `server/src/index.ts has ${lines} lines (limit: 800)`,
-      );
-    const visitSql = (node: ts.Node) => {
-      if (isTextNode(node)) {
-        const upper = node.text.toUpperCase();
-        for (const kw of SQL_KEYWORDS) {
-          if (upper.includes(kw)) {
-            addViolation(
-              "Rule 2 (domain-red-line)",
-              "server/src/index.ts",
-              `Inline SQL literal forbidden ("${kw.trim()}")`,
-              lineOf(sf, node),
-            );
-          }
-        }
-      }
-      ts.forEachChild(node, visitSql);
-    };
-    visitSql(sf);
+    for (const v of findRuntimeWiringViolations("server/src/index.ts", text, sf))
+      violations.push(v);
+  }
+
+  const runtimeDir = path.join(ROOT, "server", "src", "runtime");
+  if (existsSync(runtimeDir)) {
+    for (const file of collectFiles(runtimeDir, (n) => n.endsWith(".ts"))) {
+      const { text, sf } = parseSource(file);
+      for (const v of findRuntimeWiringViolations(relPath(file), text, sf))
+        violations.push(v);
+    }
   }
 
   const storeDir = path.join(ROOT, "server", "src", "plugins", "store");

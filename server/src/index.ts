@@ -47,6 +47,7 @@ import { createPlatformInfrastructure } from "./runtime/core-infrastructure";
 import type { ChisaBotServerHost } from "./runtime/host";
 import { createMediaAndToolsServices } from "./runtime/media-and-tools-services";
 import { createModelRuntimeStack } from "./runtime/model-stack";
+import { createPanelAndWorkflowServices } from "./runtime/panel-and-workflow-services";
 import { bootHttpServerAndLifecycle } from "./runtime/server-assembly";
 import type {
   ChatShotsService,
@@ -411,29 +412,40 @@ export async function startChisaBotServer(
     channelStore,
     componentStore,
     auditStore: bootAuditStore,
-    pluginStore: infra.pluginStore,
     confirmations,
     approvalService: approvals.approvalService,
     ...mediaTools,
-    modelCatalog: modelStack.modelCatalog,
-    magpie: modelStack.magpie,
-    resolveRuntimeConnection: modelStack.resolveRuntimeConnection,
     checkTurnQuota,
     buildAgentFor: assembly.buildAgentFor,
     governedTurnRunner,
     workerComputerTools,
     localAgents: agentCoreWiring.localAgents,
+  });
+  const panelWorkflow = await createPanelAndWorkflowServices({
+    config,
+    database,
+    localBackend,
+    actorFor: identity.actorFor,
+    agentProfileStore,
+    channelStore,
+    auditStore: bootAuditStore,
+    pluginStore: infra.pluginStore,
+    vault: mediaTools.vault,
+    modelCatalog: modelStack.modelCatalog,
+    magpie: modelStack.magpie,
+    resolveRuntimeConnection: modelStack.resolveRuntimeConnection,
+    governedTurnRunner,
     workflowStore: foundation.workflowStore,
     channelSourceForRun: sources.channelSourceForRun,
   });
   imServiceRef = automation.imService;
   schedulesRef = automation.schedules;
-  livePanelServiceRef = automation.livePanelService;
-  panelsRef = automation.panels;
-  workflowEngineRefInstance = automation.workflowEngine;
-  chatShotsRef = automation.chatShots;
+  livePanelServiceRef = panelWorkflow.livePanelService;
+  panelsRef = panelWorkflow.panels;
+  workflowEngineRefInstance = panelWorkflow.workflowEngine;
+  chatShotsRef = panelWorkflow.chatShots;
   saveBrowserCompanionShot = (ownerUserId, botId, id, frame) =>
-    automation.chatShots.saveScreenshot(ownerUserId, botId, id, frame);
+    panelWorkflow.chatShots.saveScreenshot(ownerUserId, botId, id, frame);
 
   const conversationRuntime = mountConversationRuntime(
     config,
@@ -465,7 +477,7 @@ export async function startChisaBotServer(
     confirmations,
     conversationInteractions: infra.conversationInteractions,
     responsibilityStore: infra.responsibilityStore,
-    panelTaskService: automation.panelTaskService,
+    panelTaskService: panelWorkflow.panelTaskService,
     computerGateway: infra.computerGateway,
     hasConfiguredComputer: infra.hasConfiguredComputer,
     signInService: infra.signInService,
@@ -574,6 +586,7 @@ export async function startChisaBotServer(
     infra,
     mediaTools,
     automation,
+    panelWorkflow,
     sweeps,
     socialVoice,
     approvalLoops,

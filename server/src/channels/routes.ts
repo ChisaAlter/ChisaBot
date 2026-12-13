@@ -31,6 +31,7 @@ import {
   chisabotChannelMappings,
 } from "../db/schema";
 import { parsePageLimit } from "../paging";
+import { liveDisconnectWsClose } from "../security/http-hardening";
 import { mapPrimaryAgentError } from "../settings/primary-agent-routes";
 import {
   DRAFT_AGENT_CHANNEL_DESCRIPTION,
@@ -58,7 +59,6 @@ import {
   searchChannelMessages,
   searchChannelThreadMessages,
 } from "./search";
-import { liveDisconnectWsClose } from "../security/http-hardening";
 import { upgradeWebSocket } from "./socket";
 import { oneLine } from "./text";
 import type { ThreadIdentity } from "./thread-identity";
@@ -1947,4 +1947,15 @@ function mapStoreError(context: Context, error: unknown): Response {
     );
   }
   throw error;
+}
+
+export async function listChannelAgentIds(
+  database: Database,
+  channelId: string,
+): Promise<string[]> {
+  const rows = await database.$client.unsafe<{ agent_id: string }[]>(
+    "SELECT agent_id FROM channel_agents WHERE channel_id = $1",
+    [channelId],
+  );
+  return rows.map((row) => row.agent_id);
 }

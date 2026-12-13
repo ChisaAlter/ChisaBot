@@ -57,6 +57,7 @@ import type { ChisaBotServerHost } from "./host";
 import { startHttpAndWebSocketServer } from "./http-server";
 import type { createMediaAndToolsServices } from "./media-and-tools-services";
 import type { ModelRuntimeStack } from "./model-stack";
+import type { createPanelAndWorkflowServices } from "./panel-and-workflow-services";
 import { getRuntimeQuiesceController } from "./quiesce";
 import type {
   ConfirmationsService,
@@ -122,6 +123,7 @@ export async function bootHttpServerAndLifecycle(deps: {
   infra: Awaited<ReturnType<typeof createPlatformInfrastructure>>;
   mediaTools: Awaited<ReturnType<typeof createMediaAndToolsServices>>;
   automation: Awaited<ReturnType<typeof createAutomationServices>>;
+  panelWorkflow: Awaited<ReturnType<typeof createPanelAndWorkflowServices>>;
   sweeps: Awaited<ReturnType<typeof startBackgroundSweeps>>;
   socialVoice: Awaited<ReturnType<typeof createSocialAndVoiceServices>>;
   approvalLoops: {
@@ -184,6 +186,7 @@ export async function bootHttpServerAndLifecycle(deps: {
     infra,
     mediaTools,
     automation,
+    panelWorkflow,
     sweeps,
     socialVoice,
     approvalLoops,
@@ -258,7 +261,7 @@ export async function bootHttpServerAndLifecycle(deps: {
     modelStack.modelSettings,
     modelStack.agentModels,
     modelStack.modelCatalog,
-    automation.panels,
+    panelWorkflow.panels,
     modelStack.magpie,
     {
       modelCatalogRefreshMinutes: modelStack.modelCatalogRefreshMinutes,
@@ -339,6 +342,7 @@ export async function bootHttpServerAndLifecycle(deps: {
         infra,
         mediaTools,
         automation,
+        panelWorkflow,
         sweeps,
         socialVoice,
         workerService,
@@ -421,7 +425,7 @@ export async function bootHttpServerAndLifecycle(deps: {
       liveConnections.closeAll("shutdown");
       sweeps.stopSyncSweeps();
       mediaTools.pcReleaseWatcher.stop();
-      automation.livePanelService.stop();
+      panelWorkflow.livePanelService.stop();
       automation.schedules.stop();
       approvalLoops.approvalSweep.stop();
       approvalLoops.interactionSweep.stop();

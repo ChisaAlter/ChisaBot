@@ -118,6 +118,17 @@ export async function tombstones(
   return new Set(rows.map((row) => row.id));
 }
 
+export async function nextThreadTruncationRevision(
+  database: Database,
+  threadId: string,
+): Promise<number> {
+  const [row] = await database.$client.unsafe<{ revision: number }[]>(
+    "SELECT (count(*)+1)::integer AS revision FROM chisabot_thread_truncations WHERE thread_id=$1",
+    [threadId],
+  );
+  return row?.revision ?? 1;
+}
+
 /** 滤掉墓碑里的消息（没有墓碑时原样返回同一个数组）。 */
 export function dropTombstoned<T extends { id: string }>(
   messages: readonly T[],

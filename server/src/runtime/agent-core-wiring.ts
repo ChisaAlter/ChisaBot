@@ -20,7 +20,10 @@ import {
   type RuntimeModelConnection,
   setAgentCoreRuntime,
 } from "../conversation-runtime";
-import { createConversationBindings } from "../conversations/bindings";
+import {
+  createConversationBindings,
+  findLatestActiveBindingSessionId,
+} from "../conversations/bindings";
 import {
   currentExecutionCapacityCorePinner,
   setExecutionCapacityCorePinner,
@@ -40,9 +43,13 @@ import {
   type LocalAgentRuntimeRegistry,
   type LocalAgentService,
 } from "../local-agents/service";
-import type { LocalConversationBackend } from "../local-conversations";
+import {
+  getLocalThreadAgentId,
+  type LocalConversationBackend,
+} from "../local-conversations";
 import type { ModelCatalogService } from "../model-catalog";
 import type { GrantedTool } from "../plugins/tools";
+import { nextThreadTruncationRevision } from "../thread-truncate";
 import { restrictToolsForWorkflow } from "../workflows/policy";
 import type {
   DesktopBrowserBridgeService,
@@ -146,13 +153,8 @@ export async function createDshCoreInfrastructure(deps: {
       toolGatewayUrl: dshGatewayUrl,
       coreSessionLedger,
       coreStore: agentCoreStore,
-      revisionFor: async (threadId) => {
-        const [row] = await database.$client.unsafe<{ revision: number }[]>(
-          "SELECT (count(*)+1)::integer AS revision FROM chisabot_thread_truncations WHERE thread_id=$1",
-          [threadId],
-        );
-        return row?.revision ?? 1;
-      },
+      revisionFor: (threadId) =>
+        nextThreadTruncationRevision(database, threadId),
       targetFor: dshTargetFor,
     };
   }
@@ -160,13 +162,8 @@ export async function createDshCoreInfrastructure(deps: {
   const dshHealthMonitor = createDshHealthMonitor({
     managed: managedDsh,
     staticTargetFor: staticDshTargetFor,
-    recentSessionFor: async (actorId) => {
-      const [row] = await database.$client.unsafe<{ session_id: string }[]>(
-        "SELECT session_id FROM chisabot_runtime_bindings WHERE owner_user_id=$1 AND active=true ORDER BY created_at DESC LIMIT 1",
-        [actorId],
-      );
-      return row?.session_id ?? null;
-    },
+    recentSessionFor: (actorId) =>
+      findLatestActiveBindingSessionId(database, actorId),
   });
 
   const probeConfiguredDsh =
@@ -414,13 +411,7 @@ export async function createAgentCoreWiring(deps: {
         inbox: localBackend.inbox,
         control: localBackend.control,
         deliverTurn: governedTurnRunner,
-        agentOfThread: async (threadId) => {
-          const rows = await database.$client.unsafe<{ agent_id: string }[]>(
-            "SELECT agent_id FROM chisabot_local_threads WHERE id = $1",
-            [threadId],
-          );
-          return rows[0]?.agent_id ?? null;
-        },
+        agentOfThread: (threadId) => getLocalThreadAgentId(database, threadId),
         resolveConnectionForAgent: resolveRuntimeConnectionForAgent,
       });
       await localAgents.ensure();
@@ -481,14 +472,8 @@ export async function createAgentCoreWiring(deps: {
     },
     commitInTx: (prepared, tx) =>
       agentCoreService.commitAdmissionPin(prepared, tx),
-    cancelRunPin: async (runId, tx) => {
-      await tx.unsafe(
-        `UPDATE chisabot_run_core_bindings
-         SET state = 'cancelled', failure_code = 'core_cancelled', updated_at = now()
-         WHERE run_id = $1 AND state = 'admitted'`,
-        [runId],
-      );
-    },
+    cancelRunPin: (runId, tx) =>
+      agentCoreStore.cancelAdmittedRunPin(runId, tx),
   };
   setExecutionCapacityCorePinner(capacityCorePinner);
 

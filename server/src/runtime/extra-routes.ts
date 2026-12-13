@@ -50,6 +50,7 @@ import type { startBackgroundSweeps } from "./background-sweeps";
 import type { createPlatformInfrastructure } from "./core-infrastructure";
 import type { createMediaAndToolsServices } from "./media-and-tools-services";
 import type { ModelRuntimeStack } from "./model-stack";
+import type { createPanelAndWorkflowServices } from "./panel-and-workflow-services";
 import {
   createInternalQuiesceRoutes,
   getRuntimeQuiesceController,
@@ -74,6 +75,7 @@ export function buildExtraRoutesFactory(deps: {
   infra: Awaited<ReturnType<typeof createPlatformInfrastructure>>;
   mediaTools: Awaited<ReturnType<typeof createMediaAndToolsServices>>;
   automation: Awaited<ReturnType<typeof createAutomationServices>>;
+  panelWorkflow: Awaited<ReturnType<typeof createPanelAndWorkflowServices>>;
   sweeps: Awaited<ReturnType<typeof startBackgroundSweeps>>;
   socialVoice: Awaited<ReturnType<typeof createSocialAndVoiceServices>>;
   workerService?: WorkerService;
@@ -104,6 +106,7 @@ export function buildExtraRoutesFactory(deps: {
     infra,
     mediaTools,
     automation,
+    panelWorkflow,
     sweeps,
     socialVoice,
     workerService,
@@ -230,7 +233,7 @@ export function buildExtraRoutesFactory(deps: {
         auditStore,
       }),
     ],
-    ["/api/live-panels", automation.livePanelService.routes(requireUser)],
+    ["/api/live-panels", panelWorkflow.livePanelService.routes(requireUser)],
     ...(workerService
       ? [
           [
@@ -239,7 +242,7 @@ export function buildExtraRoutesFactory(deps: {
           ] as [string, ReturnType<typeof createWorkerOwnerRoutes>],
         ]
       : []),
-    ["/api/chat-shots", automation.chatShots.routes(requireUser)],
+    ["/api/chat-shots", panelWorkflow.chatShots.routes(requireUser)],
     ["/api/bot-threads", automation.botThreads.routes(requireUser)],
     [
       "/api/side-threads",
@@ -280,12 +283,12 @@ export function buildExtraRoutesFactory(deps: {
     ["/api/media-models", mediaTools.chatFiles.media.routes(requireUser)],
     ["/api/media-pool", mediaTools.mediaPool.routes(requireUser)],
     ["/api/bots", mediaTools.mediaPool.botAvatarRoutes(requireUser)],
-    ["/api/link-preview", automation.linkPreviews.routes(requireUser)],
+    ["/api/link-preview", panelWorkflow.linkPreviews.routes(requireUser)],
     [
       "/api/workflows",
       createWorkflowRoutes({
         store: workflowStore,
-        engine: automation.workflowEngine,
+        engine: panelWorkflow.workflowEngine,
         requireUser,
         auditStore,
         librarySkillSlugs: async (actorId) => {

@@ -12,7 +12,7 @@ import { createBotAvatars } from "../bot-avatars/service";
 import { createBrowserBookmarks } from "../browser-bookmarks/service";
 import { readRunningBuild } from "../build-info";
 import { setChannelUploadMirror } from "../channels/attachments";
-import type { ChannelStore } from "../channels/routes";
+import { type ChannelStore, listChannelAgentIds } from "../channels/routes";
 import { createChannelUploadMirror } from "../chat-files/channel-mirror";
 import { createChunkedUploadService } from "../chat-files/chunked-upload";
 import { createBotLibraryService } from "../chat-files/library-service";
@@ -602,13 +602,7 @@ export async function createMediaAndToolsServices(deps: {
 
   setChannelUploadMirror(
     createChannelUploadMirror({
-      botsInChannel: async (channelId) =>
-        (
-          await database.$client.unsafe<{ agent_id: string }[]>(
-            "SELECT agent_id FROM channel_agents WHERE channel_id = $1",
-            [channelId],
-          )
-        ).map((row) => row.agent_id),
+      botsInChannel: (channelId) => listChannelAgentIds(database, channelId),
       upload: (owner, agentId, file) => chatFiles.upload(owner, agentId, file),
     }),
   );
