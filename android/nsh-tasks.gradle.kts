@@ -573,6 +573,11 @@ val nshBundleInputTree = fileTree(nshProjectDir) {
     exclude("**/*.test.ts", "**/*.test.tsx", ".nsh/**", "target/**")
 }
 
+val nshTestFileTree = fileTree(nshProjectDir) {
+    include("**/*.test.ts", "**/*.test.tsx")
+    exclude(".nsh/**", "target/**")
+}
+
 val buildNshBundleIntoFn: (File, Boolean, (String) -> Unit) -> Unit = { outDir, releaseMode, log ->
     buildNshBundleInto(outDir, releaseMode, nshProjectDir, nshToolchainFile, gradle.gradleUserHomeDir, log)
 }
@@ -593,6 +598,14 @@ tasks.register("nshTest") {
     group = "verification"
     description = "Run android/nsh headless tests using the pinned NSH CLI."
     inputs.files(nshSourceTree)
+    onlyIf {
+        if (nshTestFileTree.isEmpty) {
+            logger.lifecycle("Skipping :app:nshTest (no *.test.ts or *.test.tsx files found under android/nsh).")
+            false
+        } else {
+            true
+        }
+    }
     doLast {
         val nshBin = resolveNshBinary(gradle.gradleUserHomeDir, nshToolchainFile) { logger.lifecycle(it) }
         runNshCommand(nshBin, nshProjectDir, listOf("test"))
