@@ -52,6 +52,37 @@ export function createApprovalStore(database: Database): ApprovalStore {
       eq(approvalRules.behaviour, "allow"),
       isNull(approvalRules.revokedAt),
     );
+  /** 列表与分页在 SQL 层剥离 `action.continuation` 重载荷（保留 `forwardedProps` 供来源归因）及 `result.content`。 */
+  const listRecordColumns = {
+    id: approvalRequests.id,
+    ownerUserId: approvalRequests.ownerUserId,
+    runId: approvalRequests.runId,
+    toolCallId: approvalRequests.toolCallId,
+    actionDigest: approvalRequests.actionDigest,
+    action: sql<ApprovalAction>`CASE
+      WHEN ${approvalRequests.action} ? 'continuation'
+           AND jsonb_typeof(${approvalRequests.action}->'continuation') = 'object'
+           AND (${approvalRequests.action}->'continuation') ? 'forwardedProps'
+      THEN (${approvalRequests.action} - 'continuation') || jsonb_build_object(
+        'continuation',
+        jsonb_build_object('forwardedProps', ${approvalRequests.action}->'continuation'->'forwardedProps')
+      )
+      ELSE ${approvalRequests.action} - 'continuation'
+    END`,
+    status: approvalRequests.status,
+    decision: approvalRequests.decision,
+    result: sql<{ content: string; error?: string } | null>`CASE
+      WHEN ${approvalRequests.result} IS NULL THEN NULL
+      WHEN ${approvalRequests.result} ? 'error'
+        THEN jsonb_build_object('content', '', 'error', ${approvalRequests.result}->'error')
+      ELSE jsonb_build_object('content', '')
+    END`,
+    createdAt: approvalRequests.createdAt,
+    decidedAt: approvalRequests.decidedAt,
+    consumedAt: approvalRequests.consumedAt,
+    completedAt: approvalRequests.completedAt,
+  };
+
   async function get(owner: string, id: string): Promise<ApprovalRecord> {
     const [row] = await database
       .select()
@@ -90,7 +121,7 @@ export function createApprovalStore(database: Database): ApprovalStore {
         .orderBy(desc(approvalRequests.createdAt), desc(approvalRequests.id))
         .limit(100);
       return database
-        .select()
+        .select(listRecordColumns)
         .from(approvalRequests)
         .where(and(ownedBy, or(eq(approvalRequests.status, "pending"), inArray(approvalRequests.id, history))))
         .orderBy(desc(approvalRequests.createdAt), desc(approvalRequests.id));
@@ -108,7 +139,7 @@ export function createApprovalStore(database: Database): ApprovalStore {
           )`
         : undefined;
       const [rows, [summary]] = await Promise.all([
-        database.select().from(approvalRequests)
+        database.select(listRecordColumns).from(approvalRequests)
           .where(and(filter, after))
           .orderBy(desc(approvalRequests.createdAt), desc(approvalRequests.id))
           .limit(limit + 1),
@@ -502,19 +533,36 @@ function createPolicyStore(database: Database): ApprovalPolicyStore {
     },
     async findEquivalent(input) {
       const [row] = await database
-        .select()
+        .select({
+          id: approvalRequests.id,
+          status: approvalRequests.status,
+          decision: approvalRequests.decision,
+          userTurns: sql<unknown>`${approvalRequests.action}->'userTurns'`,
+        })
         .from(approvalRequests)
         .where(
           and(
             eq(approvalRequests.ownerUserId, input.ownerUserId),
-            sql`${approvalRequests.action}->>'threadId' = ${input.threadId}`,
-            sql`${approvalRequests.action}->>'equivalence' = ${input.equivalence}`,
+            sql`(${approvalRequests.action}->>'threadId') = ${input.threadId}`,
+            sql`(${approvalRequests.action}->>'equivalence') = ${input.equivalence}`,
             sql`${approvalRequests.toolCallId} <> ${input.excludeToolCallId}`,
           ),
         )
         .orderBy(desc(approvalRequests.createdAt))
         .limit(1);
-      return row;
+      if (!row) return undefined;
+      const parsedTurns =
+        typeof row.userTurns === "number"
+          ? row.userTurns
+          : typeof row.userTurns === "string" && /^\d+$/.test(row.userTurns)
+            ? Number(row.userTurns)
+            : undefined;
+      return {
+        id: row.id,
+        status: row.status,
+        decision: row.decision,
+        action: { userTurns: parsedTurns },
+      };
     },
     async withdrawPending(owner, reason, match) {
       const pending = await database

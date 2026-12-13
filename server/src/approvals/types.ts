@@ -163,7 +163,13 @@ export type ApprovalTeamSettings = {
   customRulesEnabled: boolean;
   hostCommandsCap: HostCommandPolicy;
 };
-/** Rules, preferences and team settings. Optional on the store so older fakes keep working. */
+export type ApprovalEquivalentMatch = Pick<
+  ApprovalRecord,
+  "id" | "status" | "decision"
+> & {
+  action: Pick<ApprovalAction, "userTurns">;
+};
+/** The newest request in this conversation for an equivalent action, other than this call. */
 export type ApprovalPolicyStore = {
   preferences(ownerUserId: string): Promise<ApprovalPreferences>;
   setPreferences(
@@ -202,7 +208,7 @@ export type ApprovalPolicyStore = {
     threadId: string;
     equivalence: string;
     excludeToolCallId: string;
-  }): Promise<ApprovalRecord | undefined>;
+  }): Promise<ApprovalEquivalentMatch | undefined>;
   /**
    * Close this person's pending requests that `match` selects without executing them: the waiting
    * conversation is resumed with `reason` as the result, and each is audited.
