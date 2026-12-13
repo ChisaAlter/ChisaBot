@@ -1553,8 +1553,8 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
   padding: 0 13px;
   border-radius: 999px;
   border: 0;
-  background: #0ea5e9;
-  color: #ffffff;
+  background: var(--task-info);
+  color: var(--task-info-ink);
   font-size: 12px;
   font-weight: 560;
   cursor: pointer;
@@ -1564,7 +1564,7 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
 }
 
 .computer-files-upload-btn:hover:not(:disabled) {
-  background: #0284c7;
+  background: var(--task-info-hover);
 }
 
 .computer-files-upload-btn:disabled {
@@ -1763,9 +1763,9 @@ html.dark .computer-files-banner.is-info {
 }
 
 .computer-files-banner-btn.is-primary {
-  border-color: #0ea5e9;
-  background: #0ea5e9;
-  color: #ffffff;
+  border-color: var(--task-info);
+  background: var(--task-info);
+  color: var(--task-info-ink);
 }
 
 .computer-files-tree-card {
