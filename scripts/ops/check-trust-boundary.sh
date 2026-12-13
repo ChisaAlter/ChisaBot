@@ -3,7 +3,7 @@
 # Run from repo root or any cwd; validates compose binds, nginx Local-Caller clear,
 # friend TRUSTED_ORIGINS, sync-nginx round-trip. Exit 0 = green. Used by CI red-line and hosts.
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 fail() { printf 'check-trust-boundary: %s\n' "$*" >&2; exit 1; }
 ok() { printf 'ok: %s\n' "$*"; }

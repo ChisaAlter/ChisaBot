@@ -246,7 +246,7 @@ jobs:
             exit 1
           fi
           echo "Linting ${#scripts[@]} tracked shell script(s) with shellcheck..."
-          shellcheck -x "${scripts[@]}"
+          shellcheck -x -P SCRIPTDIR "${scripts[@]}"
 
   changes:
     name: Detect changed paths

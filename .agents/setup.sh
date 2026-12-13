@@ -26,13 +26,17 @@ node_meets_min() {
 if [ -x "$HOME/.bun/bin/bun" ] && [ "$("$HOME/.bun/bin/bun" --version 2>/dev/null || true)" = "$REQUIRED_BUN_VERSION" ]; then
   export BUN_INSTALL="$HOME/.bun"
   export PATH="$HOME/.bun/bin:$PATH"
+  # shellcheck disable=SC2016  # Literal PATH/BUN_INSTALL lines for ~/.bashrc to expand at shell startup
   append_line_once 'export BUN_INSTALL="$HOME/.bun"' "$BASHRC"
+  # shellcheck disable=SC2016  # Literal PATH line for ~/.bashrc to expand at shell startup
   append_line_once 'export PATH="$HOME/.bun/bin:$PATH"' "$BASHRC"
 elif ! command -v bun >/dev/null 2>&1 || [ "$(bun --version 2>/dev/null || true)" != "$REQUIRED_BUN_VERSION" ]; then
   curl -fsSL https://bun.sh/install | BUN_INSTALL="$HOME/.bun" bash -s "bun-v${REQUIRED_BUN_VERSION}"
   export BUN_INSTALL="$HOME/.bun"
   export PATH="$HOME/.bun/bin:$PATH"
+  # shellcheck disable=SC2016  # Literal PATH/BUN_INSTALL lines for ~/.bashrc to expand at shell startup
   append_line_once 'export BUN_INSTALL="$HOME/.bun"' "$BASHRC"
+  # shellcheck disable=SC2016  # Literal PATH line for ~/.bashrc to expand at shell startup
   append_line_once 'export PATH="$HOME/.bun/bin:$PATH"' "$BASHRC"
 fi
 
@@ -40,6 +44,7 @@ fi
 NODE_PREFIX="$HOME/.local/node"
 if node_meets_min "$NODE_PREFIX/bin/node"; then
   export PATH="$NODE_PREFIX/bin:$PATH"
+  # shellcheck disable=SC2016  # Literal PATH line for ~/.bashrc to expand at shell startup
   append_line_once 'export PATH="$HOME/.local/node/bin:$PATH"' "$BASHRC"
 elif ! node_meets_min "$(command -v node 2>/dev/null || true)"; then
   case "$(uname -s)" in
@@ -73,6 +78,7 @@ elif ! node_meets_min "$(command -v node 2>/dev/null || true)"; then
   trap - EXIT
 
   export PATH="$NODE_PREFIX/bin:$PATH"
+  # shellcheck disable=SC2016  # Literal PATH line for ~/.bashrc to expand at shell startup
   append_line_once 'export PATH="$HOME/.local/node/bin:$PATH"' "$BASHRC"
 fi
 

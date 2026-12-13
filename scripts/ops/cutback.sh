@@ -50,8 +50,8 @@ current_tag() {
 previous_from_scripts() {
   # Newest rollback-to-*.sh points at the image that was current when the latest swap happened
   # (= immediate previous). File name is rollback-to-<tag>.sh
-  ls -1t "$COMPOSE_DIR"/rollback-to-*.sh 2>/dev/null | head -1 | xargs -n1 basename 2>/dev/null \
-    | sed 's/^rollback-to-//;s/\.sh$//'
+  find "$COMPOSE_DIR" -maxdepth 1 -type f -name 'rollback-to-*.sh' -printf '%T@ %f\n' 2>/dev/null \
+    | sort -rn | head -n 1 | cut -d' ' -f2- | sed 's/^rollback-to-//;s/\.sh$//'
 }
 
 echo "=== cutback $(date -u +%Y-%m-%dT%H:%M:%SZ) EXECUTE=$EXECUTE ==="
@@ -62,7 +62,8 @@ if [ "$MODE" = list ]; then
   echo "-- auto- images (newest first) --"
   list_images | head -20
   echo "-- rollback scripts (newest first) --"
-  ls -1t "$COMPOSE_DIR"/rollback-to-*.sh 2>/dev/null | head -10 || echo "(none)"
+  find "$COMPOSE_DIR" -maxdepth 1 -type f -name 'rollback-to-*.sh' -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | head -n 10 | cut -d' ' -f2- | grep . || echo "(none)"
   echo "-- KEEP_IMAGES --"
   grep -E '^KEEP_IMAGES=' "$UPDATER/config.env" 2>/dev/null || echo "KEEP_IMAGES=(unset, updater default 3)"
   exit 0
@@ -94,7 +95,12 @@ SCRIPT="$COMPOSE_DIR/rollback-to-$TAG.sh"
 if [ -f "$SCRIPT" ]; then
   echo "script:   $SCRIPT"
   if command -v bash >/dev/null 2>&1; then
-    bash -n "$SCRIPT" && echo "syntax:   ok" || { echo "syntax:   FAIL"; exit 4; }
+    if bash -n "$SCRIPT"; then
+      echo "syntax:   ok"
+    else
+      echo "syntax:   FAIL"
+      exit 4
+    fi
   fi
 else
   echo "script:   missing ($SCRIPT) — can still use: sh $UPDATER/request.sh rollback"

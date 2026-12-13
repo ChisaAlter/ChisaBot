@@ -45,6 +45,7 @@ check() {
   touch "$U/source/runtime/dsh"/{package,package-lock}.json
   printf '{\n  "version": "1.2.3"\n}\n' > "$U/source/package.json"
   if [ "$mode" = env ]; then
+    # shellcheck disable=SC2016  # Literal Docker Compose variable placeholder
     echo '    image: ${CHISABOT_IMAGE:-none}' > "$S/compose.yaml"
     printf 'CHISABOT_IMAGE=local/fake:old\nEXTRA=untouched\n' > "$S/.env"
     echo 'pin_existing_resources() { :; }' > "$U/source/deploy/pin-resources.sh"
@@ -100,7 +101,9 @@ HEALTH
   if [[ $expected = 2 && $scenario != manual-up || $expected = 130 ]]; then
     [ ! -e "$U/swapped" ] || fail 'swapped before preparation succeeded'
     if [ "$mode" = env ]; then
-      grep -Fxq 'CHISABOT_IMAGE=local/fake:old' "$S/.env" && grep -Fxq EXTRA=untouched "$S/.env" || fail 'changed environment'
+      if ! grep -Fxq 'CHISABOT_IMAGE=local/fake:old' "$S/.env" || ! grep -Fxq EXTRA=untouched "$S/.env"; then
+        fail 'changed environment'
+      fi
     else
       grep -Fxq '    image: local/fake:old' "$S/compose.yaml" || fail 'changed compose'
     fi

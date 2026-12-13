@@ -3,6 +3,7 @@
 # 用法：smoke.sh [机器人 id]     通过时退出码 0，否则 1。
 set -u
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
+# shellcheck source=/dev/null
 . "$U/config.env"
 # CR-P1-02：网关模式下本机管理员接口要带 X-ChisaBot-Local-Caller（= CHISABOT_GATEWAY_SECRET）。
 LOCAL_CALLER=""

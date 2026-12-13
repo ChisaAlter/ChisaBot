@@ -14,14 +14,14 @@ exec 9>/run/cb-deploy.lock
 flock -w 2400 9 || { echo "DEPLOY-LOCK TIMEOUT"; exit 3; }
 echo "[$(date -u +%T)] lock held by $WHO for $WANT"
 st() { python3 -c "import json;j=(json.load(open('$U/spool/state/state.json')).get('job') or {});print(j.get('status') or '')" 2>/dev/null; }
-busy() { s=$(st); [ "$s" = running ] || [ "$s" = queued ] || ls $U/spool/requests/*.json >/dev/null 2>&1; }
+busy() { s=$(st); [ "$s" = running ] || [ "$s" = queued ] || ls "$U"/spool/requests/*.json >/dev/null 2>&1; }
 locks() {
   docker exec "$APP" sh -c '
     database_url=$(cat /run/s6/container_environment/DATABASE_URL)
     psql "$database_url" -Atc "select count(*) from chisabot_local_threads where lock_expires_at > now()"
   '
 }
-for i in $(seq 1 240); do busy || break; sleep 10; done
+for _ in $(seq 1 240); do busy || break; sleep 10; done
 
 # Wave 10 §1.1：静默排空握手（POST /api/internal/quiesce），
 # 拒接新回合进入并等待在途 runningTurns === 0（带上限超时；旧版本无此端点时优雅降级）。
@@ -127,16 +127,16 @@ quiesce_app() {
 if [ "${CHISABOT_SERIAL_PRE_QUIESCE:-0}" = 1 ] || [ "${CHISABOT_SERIAL_PRE_QUIESCE:-0}" = true ]; then
   quiesce_app || { echo "QUIESCE FAILED IN STRICT MODE"; exit 4; }
 fi
-for i in $(seq 1 120); do [ "$(locks)" = 0 ] && break; sleep 10; done
+for _ in $(seq 1 120); do [ "$(locks)" = 0 ] && break; sleep 10; done
 [ "$(locks)" = 0 ] || { echo "THREAD LOCKS STILL >0, giving up"; exit 4; }
-ACTOR=$WHO sh $U/request.sh check; sleep 5
-for i in $(seq 1 60); do busy || break; sleep 5; done
-HEAD=$(git --git-dir=$U/mirror.git rev-parse refs/heads/main)
-case "$HEAD" in $WANT*) ;; *) echo "mirror main $HEAD != wanted $WANT (someone merged after you?) — deploying mirror head only if it contains wanted"; git --git-dir=$U/mirror.git merge-base --is-ancestor $WANT $HEAD || { echo "WANTED NOT IN MAIN"; exit 5; } ;; esac
-ACTOR=$WHO sh $U/request.sh update; sleep 8
-for i in $(seq 1 180); do busy || break; sleep 10; done
-sh $U/request.sh status
-docker ps --format '{{.Image}}' --filter name=^$APP\$ | grep -q "$(echo $HEAD | cut -c1-7)" || { echo "NOT DEPLOYED"; exit 6; }
+ACTOR=$WHO sh "$U/request.sh" check; sleep 5
+for _ in $(seq 1 60); do busy || break; sleep 5; done
+HEAD=$(git --git-dir="$U/mirror.git" rev-parse refs/heads/main)
+case "$HEAD" in $WANT*) ;; *) echo "mirror main $HEAD != wanted $WANT (someone merged after you?) — deploying mirror head only if it contains wanted"; git --git-dir="$U/mirror.git" merge-base --is-ancestor "$WANT" "$HEAD" || { echo "WANTED NOT IN MAIN"; exit 5; } ;; esac
+ACTOR=$WHO sh "$U/request.sh" update; sleep 8
+for _ in $(seq 1 180); do busy || break; sleep 10; done
+sh "$U/request.sh" status
+docker ps --format '{{.Image}}' --filter "name=^${APP}\$" | grep -q "$(echo "$HEAD" | cut -c1-7)" || { echo "NOT DEPLOYED"; exit 6; }
 # v0.1.34: nginx template sync — never silent-drift Local-Caller clears.
 # Default: --check live conf (apply-or-fail). Set CHISABOT_SYNC_NGINX=apply to render+reload from repo template.
 SYNC_NGINX=${CHISABOT_SYNC_NGINX:-check}
@@ -162,7 +162,7 @@ if [ -z "$REPO_OPS" ]; then
   done
 fi
 # Also try alongside this script (when deploy-serial lives in repo checkout)
-HERE_OPS=$(CDPATH= cd -- "$(dirname "$0")/../.." 2>/dev/null && pwd || true)
+HERE_OPS=$(CDPATH='' cd -- "$(dirname "$0")/../.." 2>/dev/null && pwd || true)
 if [ -z "$REPO_OPS" ] && [ -n "$HERE_OPS" ] && [ -f "$HERE_OPS/scripts/ops/sync-nginx.sh" ]; then
   REPO_OPS=$HERE_OPS
 fi

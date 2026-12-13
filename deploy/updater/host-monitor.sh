@@ -3,6 +3,7 @@
 # Reuse the account timer; never restart or repair services here.
 set -uo pipefail
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
+# shellcheck source=/dev/null
 if ! . "$U/config.env" 2>/dev/null; then
   printf '%s\n' '{"type":"host-monitor","check":"config","ok":false,"state":"unreadable"}'
   exit 1
@@ -26,13 +27,16 @@ if [ "$HTTP" = 200 ]; then emit app true ready; else emit app false unavailable;
 # A persisted reader marks an established DSH deployment even if the API container is stopped.
 if [ -s "${COMPOSE_DIR:-}/.dsh-reader.json" ]; then DSH=1
 else
+  # shellcheck disable=SC2016  # $U is exported and expanded inside child bash -c
   DSH=$(timeout 20 bash -c '. "$U/dsh-release.sh"; dsh_enabled' 2>/dev/null) || DSH=unknown
 fi
 case "$DSH" in
   1)
+    # shellcheck disable=SC2016  # $U is exported and expanded inside child bash -c
     if timeout 60 bash -c '. "$U/dsh-release.sh"; dsh_available && dsh_readiness' >/dev/null 2>&1; then
       emit dsh true ready
     else emit dsh false unavailable; fi
+    # shellcheck disable=SC2016  # $U is exported and expanded inside child bash -c
     SIGNALS=$(timeout 20 bash -c '. "$U/dsh-release.sh"; dsh_ops signals' 2>/dev/null)
     SIGNALS_EXIT=$?
     if [[ "$SIGNALS" = \{*\} ]]; then
