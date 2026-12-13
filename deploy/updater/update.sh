@@ -33,6 +33,7 @@ U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
 [ -f "$U/base.env" ] && . "$U/base.env"
 # shellcheck source=compose-image.sh
 . "$U/compose-image.sh"
+# shellcheck source=dsh-release.sh
 . "$U/dsh-release.sh"
 IMAGE_MODE=$(image_mode)
 FULL_BUILD_MEMORY=${FULL_BUILD_MEMORY:-6g}
@@ -90,6 +91,7 @@ pause_proto() {
     fi
   done
 }
+# shellcheck disable=SC2329  # Invoked indirectly via trap EXIT
 finish() {
   if [ "$SWAP_PHASE" = configured ]; then
     restore || echo "::error:: 旧配置恢复失败，正在运行的容器未切换"
@@ -210,9 +212,10 @@ else
   echo "数据库备份 $(stat -c %s "$BK/chisabot.dump") 字节 → $BK"
 fi
 
-rm -rf "$B" && mkdir -p "$B/src" || fail "无法准备构建目录"
+if ! rm -rf "$B" || ! mkdir -p "$B/src"; then fail "无法准备构建目录"; fi
 G archive "$TARGET" | tar -x -C "$B/src" || fail "导出源码失败"
 if [ "$BUILD_ONLY" != 1 ] && [ "$DRY" != 1 ] && [ "$(image_mode)" = env ]; then
+  # shellcheck source=../pin-resources.sh
   . "$B/src/deploy/pin-resources.sh"
   pin_existing_resources "$COMPOSE_DIR/.env" "$CONTAINER" || fail "无法保留现有部署资源"
 fi
@@ -353,7 +356,7 @@ fi
 
 if [ "$BUILD_ONLY" = 1 ] || [ "$DRY" = 1 ]; then
   [ "$DRY" = 1 ] && echo "::dry-run:: 在切换前停下；正在运行的仍是 $CUR_IMAGE"
-  step done "完成（未切换，用时 $(( $(date +%s) - START_TS )) 秒）"
+  step "done" "完成（未切换，用时 $(( $(date +%s) - START_TS )) 秒）"
   rm -rf "$B"
   [ -d "$U/deps-$TAG.partial" ] && echo "依赖树留在 $U/deps-$TAG.partial（未启用）"
   RESULT=succeeded
@@ -399,11 +402,11 @@ if [ "$DRAIN_SECONDS" -gt 0 ] 2>/dev/null || [ "$DSH_ADMISSION_HELD" = 1 ]; then
 fi
 
 if [ "$DSH_ADMISSION_HELD" = 1 ]; then
-  mkdir -p "$BK/cutover" && chmod 0700 "$BK/cutover" || fail "无法建立切换备份目录"
+  if ! mkdir -p "$BK/cutover" || ! chmod 0700 "$BK/cutover"; then fail "无法建立切换备份目录"; fi
   dsh_snapshot "$BK/cutover" || fail "DSH 日志与数据库备份未完成，保持旧镜像"
   for v in profiles workspace; do
     VSRC=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/$v\"}}{{.Source}}{{end}}{{end}}" "$CONTAINER") || fail "无法读取 $v 卷"
-    [ -d "$VSRC" ] && tar czf "$BK/cutover/$v-volume.tgz" -C "$VSRC" . || fail "$v 卷备份失败"
+    if [ ! -d "$VSRC" ] || ! tar czf "$BK/cutover/$v-volume.tgz" -C "$VSRC" .; then fail "$v 卷备份失败"; fi
   done
   dsh_require_compatible_image "$NEW_IMAGE" || fail "新镜像不能读取现有 DSH 日志，保持旧镜像"
 fi
@@ -415,13 +418,14 @@ BK_STATE=complete
 step swap "切换到 $NEW_IMAGE"
 RB="$COMPOSE_DIR/rollback-to-$CUR_TAG.sh"
 RB_TMP=$(mktemp "$RB.XXXXXX") || fail "无法创建回滚脚本"
-sed -e "s#@NEW@#$NEW_IMAGE#g" -e "s#@NEW_TAG@#$TAG#g" -e "s#@PREV@#$CUR_IMAGE#g" -e "s#@JOB@#$JOB#g" \
+if ! sed -e "s#@NEW@#$NEW_IMAGE#g" -e "s#@NEW_TAG@#$TAG#g" -e "s#@PREV@#$CUR_IMAGE#g" -e "s#@JOB@#$JOB#g" \
   -e "s#@UPDATER_HOME@#$U#g" \
   -e "s#@COMPOSE_DIR@#$COMPOSE_DIR#g" -e "s#@COMPOSE_FILE@#$COMPOSE_FILE#g" -e "s#@PROJECT@#$PROJECT#g" \
   -e "s#@SERVICE@#$SERVICE#g" -e "s#@CONTAINER@#$CONTAINER#g" \
-  -e "s#@LOCAL_URL@#${LOCAL_URL:-http://127.0.0.1:3001}#g" -e "s#@PUBLIC_HEALTH_URL@#${PUBLIC_HEALTH_URL:-}#g" "$U/rollback.template.sh" > "$RB_TMP" &&
-  [ -s "$RB_TMP" ] && sh -n "$RB_TMP" && chmod 755 "$RB_TMP" && mv -fT "$RB_TMP" "$RB" \
-  || fail "写回滚脚本失败"
+  -e "s#@LOCAL_URL@#${LOCAL_URL:-http://127.0.0.1:3001}#g" -e "s#@PUBLIC_HEALTH_URL@#${PUBLIC_HEALTH_URL:-}#g" "$U/rollback.template.sh" > "$RB_TMP" \
+  || [ ! -s "$RB_TMP" ] || ! sh -n "$RB_TMP" || ! chmod 755 "$RB_TMP" || ! mv -fT "$RB_TMP" "$RB"; then
+  fail "写回滚脚本失败"
+fi
 RB_TMP=""
 echo "回滚脚本 $RB"
 echo "::rollback:: $RB"
@@ -432,9 +436,11 @@ swap_image() {
   if [ "$IMAGE_MODE" = env ]; then
     printf '%s\n' "$CUR_IMAGE" > ".image.before-$TAG" || fail "保存旧镜像信息失败"
     # 仓库自带的 compose.yaml 不改，镜像写进同目录 .env 的 CHISABOT_IMAGE。
+    # shellcheck disable=SC2329  # Invoked by finish() on swap failure
     restore() { set_image "$CUR_IMAGE"; }
   else
     cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.before-$TAG" || fail "保存旧 compose 失败"
+    # shellcheck disable=SC2329  # Invoked by finish() on swap failure
     restore() { cp -p "$COMPOSE_FILE.before-$TAG" "$COMPOSE_FILE"; }
   fi
   # EXIT also restores the prior config on INT/TERM while the deploy lock is held.
@@ -507,7 +513,8 @@ if [ "$MODE" = full ]; then
     BASE_IMAGE=$NEW_IMAGE
     echo "新底座 $NEW_IMAGE（之后依赖不变的更新走快速更新）"
     # 只留现在和上一份依赖树。
-    ls -1dt "$U"/deps-*/ 2>/dev/null | grep -v '\.partial/$' | tail -n +3 | xargs -r rm -rf
+    find "$U" -mindepth 1 -maxdepth 1 -type d -name 'deps-*' ! -name '*.partial' -printf '%T@ %p\n' 2>/dev/null \
+      | sort -rn | tail -n +3 | cut -d' ' -f2- | xargs -r rm -rf
   else
     echo "（没有依赖树，底座不变；下次更新仍会完整构建）"
   fi
@@ -532,7 +539,7 @@ if [ "$IMAGE_MODE" = env ] && [ -d "$REPO_DIR/.git" ] && [ "$(stat -c %u "$REPO_
     echo "（仓库 $REPO_DIR 有本地改动或不能快进，没有同步；需要时手动 git pull）"
   fi
 fi
-step done "完成：$NEW_IMAGE 已上线（用时 $(( $(date +%s) - START_TS )) 秒）"
+step "done" "完成：$NEW_IMAGE 已上线（用时 $(( $(date +%s) - START_TS )) 秒）"
 echo "::duration:: $(( $(date +%s) - START_TS ))"
 rm -rf "$B"
 # 只保留最近 KEEP_IMAGES 个一键更新镜像；不动正在用的、上一版（回滚目标）、底座和手动发布的 glass-* 等。

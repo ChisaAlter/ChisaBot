@@ -15,6 +15,7 @@ dsh_available() {
 }
 
 dsh_external_targets_directory() {
+  # shellcheck disable=SC2016  # Expanded inside container /bin/sh
   dsh_exec /bin/sh -c 'if [ -n "${CHISABOT_DSH_TARGETS_FILE:-}" ]; then dirname "$CHISABOT_DSH_TARGETS_FILE"; fi'
 }
 
@@ -62,6 +63,7 @@ dsh_require_source_tools() {
 dsh_hold_admission() {
   local owner=$1
   dsh_available || return 1
+  # shellcheck disable=SC2016  # Expanded inside container /bin/sh
   dsh_exec /bin/sh -c '
     set -eu
     root=${CHISABOT_DSH_ROOT:?}
@@ -77,6 +79,7 @@ dsh_hold_admission() {
 dsh_release_admission() {
   local owner=$1
   dsh_available || return 1
+  # shellcheck disable=SC2016  # Expanded inside container /bin/sh
   dsh_exec /bin/sh -c '
     set -eu
     marker=${CHISABOT_DSH_ROOT:?}/.maintenance

@@ -1,4 +1,5 @@
 #!/command/with-contenv sh
+# shellcheck shell=sh
 # Create the cluster the first time, and hand the API a password every time.
 #
 # Bound to loopback, but no longer trust-auth. The process beside it is not the only client: the
@@ -14,6 +15,7 @@ set -eu
 DATA=/var/lib/postgresql/data
 PW_FILE=/var/lib/postgresql/pgpassword
 BIN=/usr/lib/postgresql/16/bin
+# shellcheck source=database-identity.sh
 . "$(dirname "$0")/database-identity.sh"
 select_database_identity /var/lib/postgresql/identity
 

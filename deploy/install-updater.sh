@@ -196,6 +196,7 @@ say "chisabot-updater 版本 $WANT_VERSION 已安装（$PY）"
 if [ "$HAS_MOUNT" = no ]; then
   if [ "${COMPOSE_DIR_CFG:-$HERE}" = "$HERE" ] && grep -q 'CHISABOT_UPDATER_DIR' "$HERE/compose.yaml"; then
     if [ "$RECREATE" = 1 ]; then
+      # shellcheck source=pin-resources.sh
       . "$HERE/pin-resources.sh"
       pin_existing_resources "$HERE/.env" "$CONTAINER"
       image=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER")

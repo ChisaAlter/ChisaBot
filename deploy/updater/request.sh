@@ -21,9 +21,14 @@ case "$ACTION" in
   check|update|rollback|magpie) ;;
   smoke)
     EXPECT=""
+    # shellcheck source=/dev/null
     . "$U/config.env"
     # TAG optional: pass current buildId when known
-    bash "$U/post-deploy-smoke.sh" ${2:-}
+    if [ -n "${2:-}" ]; then
+      bash "$U/post-deploy-smoke.sh" "$2"
+    else
+      bash "$U/post-deploy-smoke.sh"
+    fi
     exit $?
     ;;
   status)

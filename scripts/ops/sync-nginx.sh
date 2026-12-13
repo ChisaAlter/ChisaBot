@@ -18,7 +18,7 @@
 #
 # Exit 0 = green. Non-zero = drift / validate fail — do not ignore (apply-or-fail).
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 REPO=${CHISABOT_REPO:-$ROOT}
 PUBLIC_DIR=${CHISABOT_PUBLIC_DIR:-/opt/chisabot-zh/public}
 GATEWAY=${CHISABOT_GATEWAY:-chisabot-public-gateway}
@@ -124,7 +124,7 @@ case "$MODE" in
     out=$(mktemp)
     register_cleanup "$out"
     # Force synthetic path for CI determinism (ignore host .env)
-    ENV_FILE= render_into "$out"
+    ENV_FILE='' render_into "$out"
     grep -E 'ci\.example\.test|chisabot\.example\.com' "$out" >/dev/null \
       || fail "synthetic render lost server_name"
     rm -f "$out"
@@ -167,7 +167,7 @@ case "$MODE" in
       P=$(grep -E '^[[:space:]]*listen[[:space:]]+[0-9]+[[:space:]]+ssl' "$live_probe" | head -1 | awk '{print $2}')
       M=$(grep -E '^[[:space:]]*listen[[:space:]]+[0-9]+[[:space:]]+ssl' "$live_probe" | sed -n '2p' | awk '{print $2}')
       P=${P:-8443}; M=${M:-2053}
-      export CHISABOT_DOMAIN=$D CHISABOT_HTTPS_PORT=$P CHISABOT_MAGPIE_PORT=$M CHISABOT_CERT_NAME=$D
+      export CHISABOT_DOMAIN="$D" CHISABOT_HTTPS_PORT="$P" CHISABOT_MAGPIE_PORT="$M" CHISABOT_CERT_NAME="$D"
       # Force synthetic/env-var render path (skip empty ENV_FILE domain)
       ENV_FILE=
       export ENV_FILE

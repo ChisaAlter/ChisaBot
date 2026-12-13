@@ -3,6 +3,7 @@
 # 给了构建号时 /api/version 必须是这一版。用法：health.sh <镜像> [构建号]
 set -uo pipefail
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
+# shellcheck source=/dev/null
 . "$U/config.env"
 # CR-P1-02：网关模式下本机管理员接口要带 X-ChisaBot-Local-Caller。
 LOCAL_CALLER=""
@@ -12,7 +13,7 @@ fi
 HDR_CALLER=()
 if [ -n "${LOCAL_CALLER}" ]; then HDR_CALLER=(-H "X-ChisaBot-Local-Caller: ${LOCAL_CALLER}"); fi
 IMAGE="$1" TAG="${2:-}"
-for i in $(seq 1 36); do
+for _ in $(seq 1 36); do
   H=$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null)
   [ "$H" = healthy ] && break
   sleep 5
@@ -29,6 +30,7 @@ C=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$LOCAL_URL/health")
 echo "本机 /health $C"
 [ "$C" = 200 ] || exit 1
 # Required kernel readiness is independent of optional model smoke and also applies to rollback.
+# shellcheck source=dsh-release.sh
 . "$U/dsh-release.sh"
 dsh_readiness || { echo "DSH 运行时未就绪"; exit 1; }
 dsh_record_reader || { echo "无法保存 DSH 读取器兼容记录"; exit 1; }

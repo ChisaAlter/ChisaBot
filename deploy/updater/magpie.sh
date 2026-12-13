@@ -59,7 +59,6 @@ MAGPIE_ENV_FILE=$MAGPIE_DIR/private/magpie.env
 
 STATE="$U/spool/state/magpie.json"
 KEY_OUT="$U/spool/state/magpie-web.key"
-JOB=""
 MODE=""
 STARTED=$(date +%s)
 
@@ -331,8 +330,10 @@ handoff() {
   valid_key "$key" || return 1
   mkdir -p "$(dirname "$KEY_OUT")" || return 1
   tmp="$KEY_OUT.new.$$"
-  ( umask 077; printf '%s\n' "$key" > "$tmp" ) && chmod 400 "$tmp" && own "$MAGPIE_APP_UID:$MAGPIE_APP_UID" "$tmp" \
-    && mv -f "$tmp" "$KEY_OUT" || { rm -f "$tmp"; return 1; }
+  if ! { ( umask 077; printf '%s\n' "$key" > "$tmp" ) && chmod 400 "$tmp" && own "$MAGPIE_APP_UID:$MAGPIE_APP_UID" "$tmp" && mv -f "$tmp" "$KEY_OUT"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
   # PRD-P0-02：Magpie 不能主动连应用的 3001。规则按对端 IP 下，新容器要补一次（start.sh 也是这么做的）。
   # 没补上一律写警告并记进标记（magpie.json 的 isolation），页面据此提示；不再静默跳过。
   local iso="$U/isolate-sidecar-app.sh" ipt isolation
@@ -405,7 +406,7 @@ do_install() {
   handoff || fail "Magpie 已经在运行，但没能把管理密钥交给 ChisaBot（写不了 $KEY_OUT）；修好权限后点重试即可"
   set_marker installedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-  step done "完成"
+  step "done" "完成"
   write_state "$got" "$want" 0 "" 1
   echo "::duration:: $(( $(date +%s) - STARTED ))"
   echo "::result:: succeeded"
@@ -473,7 +474,7 @@ do_update() {
     log "警告：没能把管理密钥交给 ChisaBot（$KEY_OUT），Magpie 本身已更新"
   fi
 
-  step done "完成"
+  step "done" "完成"
   write_state "$latest" "$latest" 0 "" 1
   echo "::duration:: $(( $(date +%s) - STARTED ))"
   echo "::result:: succeeded"
@@ -498,7 +499,7 @@ case "$1" in
     shift
     while [ $# -gt 0 ]; do
       case "$1" in
-        --job) JOB=${2:-}; shift ;;
+        --job) [ $# -ge 2 ] && shift ;;
         --dry-run) MODE=dry ;;
         *) echo "unknown argument: $1" >&2; exit 64 ;;
       esac

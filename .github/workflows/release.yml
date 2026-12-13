@@ -455,8 +455,8 @@ jobs:
           mkdir -p out
           dir=app/build/outputs/apk/release
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          bt="$SDK_ROOT/build-tools/$(ls "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
-          echo "build-tools: $bt"; ls "$SDK_ROOT/build-tools" | tr '\n' ' '; echo
+          bt="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          echo "build-tools: $bt"; find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tr '\n' ' '; echo
           TARGET_ABIS="arm64-v8a armeabi-v7a x86_64"
 
           inspect_apk() {
@@ -619,7 +619,7 @@ jobs:
           curl -fsSL -o "/tmp/$apk" "$APK_URL"
           echo "$APK_SHA  /tmp/$apk" | sha256sum -c -
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          bt="$sdk/build-tools/$(ls "$sdk/build-tools" | sort -V | tail -n 1)"
+          bt="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           echo "build-tools: $bt"
           "$bt/apksigner" verify --print-certs "/tmp/$apk" > /tmp/sig 2>&1 || { cat /tmp/sig; echo "::error::APK 签名校验失败"; exit 1; }
           cat /tmp/sig
@@ -691,7 +691,15 @@ jobs:
             gh release create "$TAG" --repo "$REPO" --target "$SHA" --title "ChisaBot $TAG" --notes-file "$notes"
           fi
           # 已签名的 APK 上线后，删掉旧的未签名 APK
-          if ls release-assets/*.apk | grep -vq unsigned; then
+          has_signed_apk=0
+          for apk_file in release-assets/*.apk; do
+            [ -e "$apk_file" ] || continue
+            case "$apk_file" in
+              *unsigned*) ;;
+              *) has_signed_apk=1; break ;;
+            esac
+          done
+          if [ "$has_signed_apk" = "1" ]; then
             gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -- '-unsigned\.apk$' | while read -r n; do gh release delete-asset "$TAG" "$n" --repo "$REPO" --yes; done
           fi
           gh release upload "$TAG" --repo "$REPO" --clobber release-assets/*

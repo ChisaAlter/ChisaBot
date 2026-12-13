@@ -7,6 +7,7 @@
 # 环境：读 /opt/chisabot-updater/config.env 的 LOCAL_URL；从 compose .env 取网关密钥。
 set -uo pipefail
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
+# shellcheck source=/dev/null
 . "$U/config.env"
 EXPECT_BUILD="${1:-}"
 SMOKE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/cb-smoke.XXXXXX")

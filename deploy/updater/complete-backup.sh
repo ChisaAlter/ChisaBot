@@ -4,7 +4,9 @@
 set -euo pipefail
 umask 077
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
+# shellcheck source=/dev/null
 . "$U/config.env"
+# shellcheck source=dsh-release.sh
 . "$U/dsh-release.sh"
 NODE=${CHISABOT_DSH_NODE:-node}
 ROOT=${CHISABOT_FULL_BACKUP_DIR:-/opt/chisabot-backups/full}
@@ -47,8 +49,7 @@ restore_services() {
       docker exec "$CONTAINER" /command/s6-svwait -u -t 30000 /run/service/api && API_STOPPED=0 || failed=1
   fi
   [ "$failed" = 0 ] || return 1
-  local attempt
-  for attempt in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if curl --fail --silent --max-time 3 "${LOCAL_URL:-http://127.0.0.1:3001}/health" >/dev/null \
       && [ "$(docker inspect -f '{{.State.Health.Status}}' "$AUTH")" = healthy ]; then return 0; fi
     sleep 1
@@ -127,6 +128,7 @@ HELD=0
 if [ -n "${CHISABOT_BACKUP_RESTIC_ENV:-}" ]; then
   (
     set -a
+    # shellcheck source=/dev/null
     . "$CHISABOT_BACKUP_RESTIC_ENV"
     set +a
     case "${RESTIC_REPOSITORY:-}" in sftp:*|s3:*|b2:*|azure:*|gs:*|rclone:*|rest:*) ;; *) echo 'Offsite repository must be remote' >&2; exit 2 ;; esac
