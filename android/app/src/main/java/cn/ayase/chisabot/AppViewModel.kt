@@ -264,7 +264,7 @@ class AppViewModel internal constructor(
         if (stack.isNotEmpty()) return
         // loggedIn 只有退出 / 会话失效才写成 false；老版本没这个键（升级过来）按已登录处理，Cookie 不行自然回落登录页。
         if (prefs.getString("server", null).isNullOrBlank() || !prefs.getBoolean("loggedIn", true)) { stack += Screen.Login; return }
-        stack += resolveInitialScreen(nshEnabled, webStartPath())
+        stack += resolveInitialStack(nshEnabled, webStartPath(), consumePendingWebRoute())
     }
 
     private fun webPathKey() = "webPath:${origin().orEmpty()}"
@@ -337,9 +337,29 @@ class AppViewModel internal constructor(
         resetNshRecoveryState()
         nshSessionEpoch++
         notice = ""
-        val targetPath = consumePendingWebRoute() ?: webStartPath()
+        val pending = consumePendingWebRoute()
         stack.clear()
-        stack += resolveInitialScreen(nshEnabled, targetPath)
+        stack += resolveInitialStack(nshEnabled, webStartPath(), pending)
+    }
+
+    /** 在已登录态以深链或系统分享打开网页层：NSH 开启时保持 `Screen.Bots` 常驻栈底与 QuickJS 保活，不清空原生根页。 */
+    private fun openWebOverlayForExternalEntry(path: String, title: String = "ChisaBot") {
+        val safePath = normalizeWebFallbackPath(path) ?: "/"
+        if (nshEnabled) {
+            val nextStack = buildWebOverlayStack(
+                nshEnabled = true,
+                currentStack = stack.toList(),
+                path = safePath,
+                title = title,
+            )
+            stack.clear()
+            stack += nextStack
+        } else {
+            clearNshState()
+            nshSessionEpoch++
+            stack.clear()
+            stack += Screen.Web(safePath, title.trim().ifEmpty { "ChisaBot" })
+        }
     }
 
     /** 推送深链或系统分享触发的待导航路径；登录后或 WebView 就绪时自动消费。 */
@@ -352,15 +372,18 @@ class AppViewModel internal constructor(
 
     fun openWebDeepLink(path: String) {
         val safePath = normalizeWebFallbackPath(path) ?: return
-        clearNshState()
-        rememberWebPath(safePath)
+        if (!nshEnabled) {
+            clearNshState()
+            rememberWebPath(safePath)
+        }
         if (screen is Screen.Web) {
+            if (nshEnabled && stack.none { it is Screen.Bots }) {
+                stack.add(0, Screen.Bots)
+            }
             pendingWebRoute = safePath
         } else if (prefs.getBoolean("loggedIn", true) && !prefs.getString("server", null).isNullOrBlank()) {
-            nshSessionEpoch++
             pendingWebRoute = null
-            stack.clear()
-            stack += Screen.Web(safePath, "ChisaBot")
+            openWebOverlayForExternalEntry(safePath, "ChisaBot")
         } else {
             pendingWebRoute = safePath
         }
@@ -419,9 +442,7 @@ class AppViewModel internal constructor(
         if (imageUri == null) {
             pendingShareDraft = ShareDraft(id = UUID.randomUUID().toString(), text = cleanText)
             if (screen !is Screen.Web && prefs.getBoolean("loggedIn", true) && !prefs.getString("server", null).isNullOrBlank()) {
-                clearNshState()
-                nshSessionEpoch++
-                stack.clear(); stack += Screen.Web(webStartPath(), "ChisaBot")
+                openWebOverlayForExternalEntry(if (nshEnabled) "/" else webStartPath(), "ChisaBot")
             }
             return
         }
@@ -457,9 +478,7 @@ class AppViewModel internal constructor(
                     imageBase64 = b64,
                 )
                 if (screen !is Screen.Web && prefs.getBoolean("loggedIn", true) && !prefs.getString("server", null).isNullOrBlank()) {
-                    clearNshState()
-                    nshSessionEpoch++
-                    stack.clear(); stack += Screen.Web(webStartPath(), "ChisaBot")
+                    openWebOverlayForExternalEntry(if (nshEnabled) "/" else webStartPath(), "ChisaBot")
                 }
             }.onFailure { err ->
                 notice = err.message ?: "无法导入分享的图片。"

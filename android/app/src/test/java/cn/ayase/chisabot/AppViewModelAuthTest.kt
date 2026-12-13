@@ -187,13 +187,18 @@ class AppViewModelAuthTest {
         vmLoggedOut.start()
         assertEquals(Screen.Login, vmLoggedOut.screen)
 
-        // Deep link while logged out queues pendingWebRoute until enterApp
+        // Deep link while logged out queues pendingWebRoute until enterApp, anchoring Screen.Bots beneath Screen.Web
         vmLoggedOut.openWebDeepLink("/channel/c-9")
         assertEquals("/channel/c-9", vmLoggedOut.pendingWebRoute)
         prefs.edit().putString("server", "https://bot.example.com").putBoolean("loggedIn", true).apply()
         vmLoggedOut.enterApp()
-        assertEquals(Screen.Web("/channel/c-9", "ChisaBot"), vmLoggedOut.screen)
+        assertEquals(
+            listOf(Screen.Bots, Screen.Web("/channel/c-9", "ChisaBot")),
+            vmLoggedOut.stack.toList(),
+        )
         assertNull(vmLoggedOut.pendingWebRoute)
+        assertTrue(vmLoggedOut.back())
+        assertEquals(listOf(Screen.Bots), vmLoggedOut.stack.toList())
 
         // rememberWebPath ignores /auth and /login
         vmLoggedOut.rememberWebPath("/settings/devices")
@@ -201,22 +206,41 @@ class AppViewModelAuthTest {
         vmLoggedOut.rememberWebPath("/login")
         assertEquals("/settings/devices", prefs.getString("webPath:https://bot.example.com", null))
 
-        // Starting with root path on NSH enabled lands on Screen.Bots
-        val prefsRoot = MemoryPrefs().apply {
-            edit().putString("server", "https://bot.example.com").putBoolean("loggedIn", true).apply()
-        }
-        val vmNsh = newVm(prefs = prefsRoot, nshEnabled = true)
-        vmNsh.start()
-        assertEquals(Screen.Bots, vmNsh.screen)
+        // Cold relaunch on NSH-enabled build still opens Screen.Bots even if webPath remembered a prior fallback
+        val vmNshCold = newVm(prefs = prefs, nshEnabled = true)
+        vmNshCold.start()
+        assertEquals(listOf(Screen.Bots), vmNshCold.stack.toList())
 
-        val beforeEpoch = vmNsh.nshSessionEpoch
-        vmNsh.openWebDeepLink("/channel/new?agent=a1")
-        assertEquals(Screen.Web("/channel/new?agent=a1", "ChisaBot"), vmNsh.screen)
-        assertEquals(beforeEpoch + 1L, vmNsh.nshSessionEpoch)
+        // Deep link while logged in overlays Screen.Web above Screen.Bots without resetting nshSessionEpoch
+        val beforeEpoch = vmNshCold.nshSessionEpoch
+        vmNshCold.openWebDeepLink("/channel/new?agent=a1")
+        assertEquals(
+            listOf(Screen.Bots, Screen.Web("/channel/new?agent=a1", "ChisaBot")),
+            vmNshCold.stack.toList(),
+        )
+        assertEquals(beforeEpoch, vmNshCold.nshSessionEpoch)
 
         // Opening another deep link while already on Screen.Web sets pendingWebRoute
-        vmNsh.openWebDeepLink("/channel/c-2")
-        assertEquals("/channel/c-2", vmNsh.pendingWebRoute)
+        vmNshCold.openWebDeepLink("/channel/c-2")
+        assertEquals("/channel/c-2", vmNshCold.pendingWebRoute)
+        assertTrue(vmNshCold.back())
+        assertEquals(listOf(Screen.Bots), vmNshCold.stack.toList())
+
+        // System share text overlays Screen.Web above Screen.Bots and Back returns to Screen.Bots
+        vmNshCold.receiveSharedContent("分享给助手的一段文字", null)
+        assertEquals("分享给助手的一段文字", vmNshCold.pendingShareDraft?.text)
+        assertEquals(
+            listOf(Screen.Bots, Screen.Web("/", "ChisaBot")),
+            vmNshCold.stack.toList(),
+        )
+        assertEquals(beforeEpoch, vmNshCold.nshSessionEpoch)
+        assertTrue(vmNshCold.back())
+        assertEquals(listOf(Screen.Bots), vmNshCold.stack.toList())
+
+        // Non-NSH builds continue restoring remembered webStartPath directly into Screen.Web
+        val vmWebOnly = newVm(prefs = prefs, nshEnabled = false)
+        vmWebOnly.start()
+        assertEquals(listOf(Screen.Web("/settings/devices", "ChisaBot")), vmWebOnly.stack.toList())
     }
 
     @Test
