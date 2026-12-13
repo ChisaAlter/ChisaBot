@@ -8,7 +8,7 @@ body.setup-page { overflow: auto; }
 .fields .alert { margin-bottom: 14px; }
 .fields .btn { margin-top: 20px; }
 .foot { margin: 12px 0 0; line-height: 1.55; }
-.ok-ic { width: 56px; height: 56px; border-radius: 99px; display: grid; place-items: center; color: #fff; background: var(--success); box-shadow: 0 0 0 8px var(--success-soft); }
+.ok-ic { width: 56px; height: 56px; border-radius: 99px; display: grid; place-items: center; color: var(--ink-on-accent); background: var(--success); box-shadow: 0 0 0 8px var(--success-soft); }
 .ok-ic svg { width: 28px; height: 28px; }
 #done .btn { margin-top: 24px; }
 .offline-card { max-width: 448px; }
