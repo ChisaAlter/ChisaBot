@@ -20,7 +20,8 @@ import {
   ContentEnter,
   SmoothCollapse,
 } from "@/components/ui/motion-primitives";
-import { useAutoFocus, useBoundedLookup } from "@/hooks";
+import { useAutoFocus } from "@/hooks";
+import { useBoundedLookup } from "@/hooks/use-bounded-lookup";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
   ACTIVE_WORKER,

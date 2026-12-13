@@ -1,4 +1,5 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import type { ReactNode, Ref } from "react";
 
 /**
@@ -38,7 +39,7 @@ export function PresenceItem({
   ref?: Ref<HTMLDivElement>;
 }) {
   return (
-    <motion.div
+    <m.div
       animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.22, ease: ENTER } }}
       className={className}
       exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16, ease: EXIT } }}
@@ -49,6 +50,6 @@ export function PresenceItem({
       transition={{ layout: { duration: 0.22, ease: ENTER } }}
     >
       {children}
-    </motion.div>
+    </m.div>
   );
 }

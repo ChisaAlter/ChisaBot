@@ -20,12 +20,16 @@ export const ROUTE_PRELOAD_GROUPS: Record<string, string[]> = {
   compose: [
     "chunk:route-shell",
     "chunk:route-chat-core",
+    "chunk:shell-chat",
+    "chunk:shell-common",
     "src/lib/conversations/provider.tsx",
     "src/components/layout/left-rail.tsx",
   ],
   chat: [
     "chunk:route-shell",
     "chunk:route-chat-core",
+    "chunk:shell-chat",
+    "chunk:shell-common",
     "src/routes/_authed/_app/channel/$channelId.tsx",
     "src/components/channels/channel-page.tsx",
     "src/components/channels/chat-transcript.tsx",
@@ -36,14 +40,16 @@ export const ROUTE_PRELOAD_GROUPS: Record<string, string[]> = {
   settings: [
     "chunk:route-shell",
     "chunk:route-settings",
+    "chunk:shell-settings",
+    "chunk:shell-common",
     "src/components/settings/settings-sidebar.tsx",
-    "src/components/panels/panel-rail.tsx",
   ],
   admin: [
     "chunk:route-shell",
     "chunk:route-admin",
+    "chunk:shell-settings",
+    "chunk:shell-common",
     "src/components/admin/admin-sidebar.tsx",
-    "src/components/panels/panel-rail.tsx",
   ],
 };
 

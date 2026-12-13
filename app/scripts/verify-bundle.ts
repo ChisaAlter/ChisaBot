@@ -15,6 +15,44 @@ import { gunzipSync } from "node:zlib";
 
 export const MAX_ENTRY_RAW_BYTES = 500_000;
 export const MAX_ENTRY_GZIP_BYTES = 150_000;
+export const MAX_SHELL_CHAT_RAW_BYTES = 160_000;
+export const MAX_SHELL_CHAT_GZIP_BYTES = 60_000;
+export const MAX_SHELL_SETTINGS_RAW_BYTES = 90_000;
+export const MAX_SHELL_SETTINGS_GZIP_BYTES = 35_000;
+export const MAX_SHELL_COMMON_RAW_BYTES = 90_000;
+export const MAX_SHELL_COMMON_GZIP_BYTES = 35_000;
+export const MAX_CHAT_SHELL_COMBINED_GZIP_BYTES = 105_000;
+
+export type ShellChunkKey = "shell-chat" | "shell-settings" | "shell-common";
+
+export type ShellChunkMeasurement = {
+  fileName: string;
+  rawBytes: number;
+  gzipBytes: number;
+};
+
+const SHELL_CHUNK_BUDGETS: Readonly<
+  Record<ShellChunkKey, { maxRawBytes: number; maxGzipBytes: number }>
+> = {
+  "shell-chat": {
+    maxRawBytes: MAX_SHELL_CHAT_RAW_BYTES,
+    maxGzipBytes: MAX_SHELL_CHAT_GZIP_BYTES,
+  },
+  "shell-settings": {
+    maxRawBytes: MAX_SHELL_SETTINGS_RAW_BYTES,
+    maxGzipBytes: MAX_SHELL_SETTINGS_GZIP_BYTES,
+  },
+  "shell-common": {
+    maxRawBytes: MAX_SHELL_COMMON_RAW_BYTES,
+    maxGzipBytes: MAX_SHELL_COMMON_GZIP_BYTES,
+  },
+};
+
+const SHELL_CHAT_CHUNK_PATTERN = /^\/?assets\/shell-chat-[^/]+\.js$/;
+const SHELL_SETTINGS_CHUNK_PATTERN = /^\/?assets\/shell-settings-[^/]+\.js$/;
+const ASYNC_MOTION_FEATURES_PATTERN = /^\/?assets\/motion-features-[^/]+\.js$/;
+
+const CHAT_AREA_PRELOAD_GROUPS = ["compose", "chat"] as const;
 
 const CHAT_ONLY_CHUNK_PATTERNS: ReadonlyArray<{
   label: string;
@@ -98,6 +136,7 @@ export type BundleVerificationInput = {
   entryFileName: string;
   entryRawBytes: number;
   entryGzipBytes: number;
+  shellChunks?: Partial<Record<ShellChunkKey, ShellChunkMeasurement>>;
 };
 
 export type BundleVerificationResult = {
@@ -119,6 +158,11 @@ export function verifyBundleArtifacts(
           `Forbidden global modulepreload for "${label}" chunk found in index.html: ${href}`,
         );
       }
+    }
+    if (ASYNC_MOTION_FEATURES_PATTERN.test(href)) {
+      errors.push(
+        `Forbidden global modulepreload for async "motion-features" (domMax) chunk found in index.html: ${href}`,
+      );
     }
   }
 
@@ -144,6 +188,31 @@ export function verifyBundleArtifacts(
             );
           }
         }
+        if (SHELL_CHAT_CHUNK_PATTERN.test(file)) {
+          errors.push(
+            `routePreloadMap.${group} must not preload "shell-chat" chunk: ${file}`,
+          );
+        }
+        if (ASYNC_MOTION_FEATURES_PATTERN.test(file)) {
+          errors.push(
+            `routePreloadMap.${group} must not preload async "motion-features" (domMax) chunk: ${file}`,
+          );
+        }
+      }
+    }
+    for (const group of CHAT_AREA_PRELOAD_GROUPS) {
+      const groupPreloads = preloadMap[group] ?? [];
+      for (const file of groupPreloads) {
+        if (SHELL_SETTINGS_CHUNK_PATTERN.test(file)) {
+          errors.push(
+            `routePreloadMap.${group} must not preload "shell-settings" chunk: ${file}`,
+          );
+        }
+        if (ASYNC_MOTION_FEATURES_PATTERN.test(file)) {
+          errors.push(
+            `routePreloadMap.${group} must not preload async "motion-features" (domMax) chunk: ${file}`,
+          );
+        }
       }
     }
     const composePreloads = preloadMap.compose ?? [];
@@ -154,6 +223,41 @@ export function verifyBundleArtifacts(
             `routePreloadMap.compose must not preload "${label}" chunk: ${file}`,
           );
         }
+      }
+    }
+  }
+
+  if (input.shellChunks) {
+    for (const key of [
+      "shell-chat",
+      "shell-settings",
+      "shell-common",
+    ] as const) {
+      const chunk = input.shellChunks[key];
+      if (!chunk) {
+        errors.push(`Missing expected "${key}" chunk measurement`);
+        continue;
+      }
+      const budget = SHELL_CHUNK_BUDGETS[key];
+      if (chunk.rawBytes > budget.maxRawBytes) {
+        errors.push(
+          `Shell chunk ${chunk.fileName} raw size ${(chunk.rawBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(budget.maxRawBytes / 1000).toFixed(0)} kB)`,
+        );
+      }
+      if (chunk.gzipBytes > budget.maxGzipBytes) {
+        errors.push(
+          `Shell chunk ${chunk.fileName} gzip size ${(chunk.gzipBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(budget.maxGzipBytes / 1000).toFixed(0)} kB)`,
+        );
+      }
+    }
+    const chatShell = input.shellChunks["shell-chat"];
+    const commonShell = input.shellChunks["shell-common"];
+    if (chatShell && commonShell) {
+      const combinedGzip = chatShell.gzipBytes + commonShell.gzipBytes;
+      if (combinedGzip > MAX_CHAT_SHELL_COMBINED_GZIP_BYTES) {
+        errors.push(
+          `Combined chat shell gzip size ${(combinedGzip / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_CHAT_SHELL_COMBINED_GZIP_BYTES / 1000).toFixed(0)} kB)`,
+        );
       }
     }
   }
@@ -192,14 +296,34 @@ export function verifyDistDirectory(distDir: string): BundleVerificationResult {
   const rawBuffer = readFileSync(entryPath);
   const gzipBuffer = Bun.gzipSync(rawBuffer);
 
+  const assets = path.join(distDir, "assets");
+  const assetNames = readdirSync(assets);
+  const shellChunks: Partial<Record<ShellChunkKey, ShellChunkMeasurement>> = {};
+  const shellPatterns: Array<[ShellChunkKey, RegExp]> = [
+    ["shell-chat", /^shell-chat-[^/]+\.js$/],
+    ["shell-settings", /^shell-settings-[^/]+\.js$/],
+    ["shell-common", /^shell-common-[^/]+\.js$/],
+  ];
+  for (const [key, pattern] of shellPatterns) {
+    const match = assetNames.find((name) => pattern.test(name));
+    if (match) {
+      const buf = readFileSync(path.join(assets, match));
+      shellChunks[key] = {
+        fileName: `assets/${match}`,
+        rawBytes: buf.byteLength,
+        gzipBytes: Bun.gzipSync(buf).byteLength,
+      };
+    }
+  }
+
   const result = verifyBundleArtifacts({
     html,
     entryFileName: relativeEntry,
     entryRawBytes: rawBuffer.byteLength,
     entryGzipBytes: gzipBuffer.byteLength,
+    shellChunks,
   });
-  const assets = path.join(distDir, "assets");
-  for (const name of readdirSync(assets)) {
+  for (const name of assetNames) {
     if (!name.endsWith(".gz")) continue;
     const file = path.join(assets, name);
     try {

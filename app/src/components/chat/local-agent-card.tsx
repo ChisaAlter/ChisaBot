@@ -34,7 +34,7 @@ import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { InlineRecoveryBanner } from "@/components/ui/inline-recovery-banner";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useBoundedLookup } from "@/hooks";
+import { useBoundedLookup } from "@/hooks/use-bounded-lookup";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { formatElapsed } from "@/lib/conversations/workers";
 import {

@@ -1,9 +1,9 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
-import { clearRememberedShots } from "@/components/computer/screenshot-card";
 import { mdCache } from "@/lib/chat/md-cache";
 import { clearComposerInputs } from "@/lib/chat/quote-event";
 import { setDraftFileAccount } from "@/lib/chat/ui-memory";
 import { client } from "@/lib/client";
+import { clearRememberedShots } from "@/lib/computers/screenshot-cache";
 import { setControlAccount } from "@/lib/computers/use-control";
 import { resetScheduleFiredState } from "@/lib/schedule-fired";
 import { authKeys } from "./queries";
