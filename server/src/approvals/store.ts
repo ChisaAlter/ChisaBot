@@ -1,4 +1,8 @@
 import { and, count, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  canApprovalAllowAlways,
+  canApprovalAllowSession,
+} from "../../../shared/approval-presentation";
 import { createAuditStore, recordAuditEvent } from "../audit";
 import type { Database } from "../db/client";
 import {
@@ -175,7 +179,11 @@ export function createApprovalStore(database: Database): ApprovalStore {
           throw new ApprovalRefusedError(
             "Only an action handed to you can be marked done by you.",
           );
-        if (decision === "allow_always")
+        if (decision === "allow_always") {
+          if (!canApprovalAllowAlways(request.action))
+            throw new ApprovalRefusedError(
+              "当前操作不支持设为始终允许，请改为允许一次或拒绝。",
+            );
           await tx.insert(approvalRules).values({
             id: crypto.randomUUID(),
             ownerUserId: owner,
@@ -184,10 +192,15 @@ export function createApprovalStore(database: Database): ApprovalStore {
             effect: request.action.effect,
             scope: request.action.scope,
           });
+        }
         if (decision === "allow_session") {
           if (!request.action.threadId?.trim())
             throw new ApprovalRefusedError(
               "Session grants require an active conversation thread.",
+            );
+          if (!canApprovalAllowSession(request.action))
+            throw new ApprovalRefusedError(
+              "当前操作不支持按本次对话授权，请改为允许一次或拒绝。",
             );
           await tx.insert(approvalSessionGrants).values({
             id: crypto.randomUUID(),

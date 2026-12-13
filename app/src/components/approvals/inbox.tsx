@@ -267,7 +267,10 @@ export function PendingInbox() {
         );
       }
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "批量审批未能完成，请刷新后重试。"),
+    },
   );
   const pendingDecisions = [
     ...new Map(
@@ -304,13 +307,19 @@ export function PendingInbox() {
         taskDecisions.refetch({ throwOnError: true }),
       ]);
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "刷新待处理列表失败，请稍后重试。"),
+    },
   );
   const reloadDecisions = useAsyncAction(
     async () => {
       await taskDecisions.refetch({ throwOnError: true });
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "刷新任务决策失败，请稍后重试。"),
+    },
   );
 
   return (
@@ -705,6 +714,16 @@ function HandOffCard({
       }
       className="pending-card"
       eyebrow={handOff ? `${botName} · 需要你亲自完成` : "等待你审批"}
+      footerNote={
+        review.canAllowAlways && review.scopeHint ? (
+          <p
+            className="text-xs leading-relaxed text-[var(--ink-3)]"
+            data-testid="handoff-scope-hint"
+          >
+            {review.scopeHint}
+          </p>
+        ) : null
+      }
       fullWidth
       icon={<IconShieldCheck className="size-4" />}
       leading={
@@ -726,10 +745,16 @@ function HandOffCard({
       tone={handOff ? "warn" : "accent"}
     >
       <DecisionInsetSlot>
-        <DecisionDetails details={handOff ? review.details : [{ label: "对象", value: review.target }, ...review.details]} />
+        <DecisionDetails
+          details={
+            handOff
+              ? review.details
+              : [{ label: "对象", value: review.target }, ...review.details]
+          }
+        />
         <details className="pending-card-d text-xs">
           <summary className="cursor-pointer font-medium text-[var(--ink-3)]">
-            {handOff ? `查看详情 · ${what}` : "查看详情"}
+            {handOff ? `查看原始技术参数 · ${what}` : "查看原始技术参数"}
           </summary>
           <pre className="tl-inset-output mt-2 overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
             {JSON.stringify(request.action.args, null, 2)}
@@ -755,14 +780,20 @@ function QuestionCard({
       await answerPersonQuestion(question.id, input.response, input.answers);
       await onDone();
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "回答没发出去，请稍后重试。"),
+    },
   );
   const dismiss = useAsyncAction(
     async () => {
       await dismissPersonQuestion(question.id);
       await onDone();
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "这个问题没能关掉，请稍后重试。"),
+    },
   );
   const busy = send.state === "pending" || dismiss.state === "pending";
   const expired = Boolean(
