@@ -1,14 +1,31 @@
-// Run with installed Chrome: node --test deploy/public/tests/auth-web.browser.test.cjs
+// Run with Playwright Chromium or installed Chrome: bun run test:auth-web
 const assert = require("node:assert/strict");
+const { existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { after, before, test } = require("node:test");
 const { chromium } = require("playwright-core");
+
+function resolveLaunchOptions() {
+  const envPath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?.trim();
+  if (envPath && existsSync(envPath)) {
+    return { executablePath: envPath };
+  }
+  try {
+    const pwPath = chromium.executablePath();
+    if (pwPath && existsSync(pwPath)) {
+      return { executablePath: pwPath };
+    }
+  } catch {
+    // Fall back to locally installed Chrome when Playwright Chromium is absent.
+  }
+  return { channel: "chrome" };
+}
 
 const origin = "https://gateway.test";
 const web = join(__dirname, "../auth-web");
 let browser;
 before(async () => {
-  browser = await chromium.launch({ channel: "chrome" });
+  browser = await chromium.launch(resolveLaunchOptions());
 });
 after(() => browser?.close());
 
