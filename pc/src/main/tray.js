@@ -338,7 +338,48 @@ function createTrayController(ctx) {
                           }),
                       },
                     ]
-                  : []),
+                  : updStatus === "error"
+                    ? [
+                        {
+                          label: "更新失败，查看详情或重试…",
+                          click: () =>
+                            ctx.updateController.openUpdateWindow({
+                              focus: true,
+                            }),
+                        },
+                      ]
+                    : updStatus === "checking"
+                      ? [
+                          {
+                            label: "正在检查更新…",
+                            click: () =>
+                              ctx.updateController.openUpdateWindow({
+                                focus: true,
+                              }),
+                          },
+                        ]
+                      : [
+                          {
+                            label: "检查更新…",
+                            click: () => {
+                              if (
+                                typeof ctx.updateController
+                                  ?.checkForUpdatesManual === "function"
+                              ) {
+                                void ctx.updateController.checkForUpdatesManual();
+                              } else {
+                                ctx.updateController?.clearDismissedVersion?.();
+                                const active =
+                                  ctx.updateController?.ensureUpdaterStarted?.();
+                                ctx.updateController?.openUpdateWindow?.({
+                                  focus: true,
+                                  allowIdle: true,
+                                });
+                                void active?.check?.();
+                              }
+                            },
+                          },
+                        ]),
           { type: "separator" },
           ...(fullAccess
             ? [

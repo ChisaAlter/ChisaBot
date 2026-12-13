@@ -13,6 +13,9 @@ const signUpdate = require("../scripts/sign-update");
 const shellRefresh = require("../src/shell-refresh");
 const updateSig = require("../src/update-signature");
 const updater = require("../src/updater");
+const { createUpdateController } = require("../src/main/update-controller");
+const { createTrayController } = require("../src/main/tray");
+const { deriveUpdateView } = require("../src/ui/update");
 
 const tempRoots = [];
 function makeTempDir(prefix) {
@@ -292,5 +295,336 @@ describe("PC previous -> current self-update chain", () => {
       );
       assert.equal(updater.requiresClientDownload(remote, cur), wantDl);
     }
+  });
+});
+
+describe("desktop updater non-intrusive UX, dismissal, mode copy, and tray recovery", () => {
+  function createControllerHarness({
+    activeProfileKind = "local",
+    dismissedUpdateVersion = "",
+  } = {}) {
+    const notifications = [];
+    const createdWindows = [];
+    const audits = [];
+    const trayRefreshes = [];
+    let updaterCallbacks = null;
+    const configData = { autoUpdate: true, dismissedUpdateVersion };
+
+    class FakeNotification {
+      constructor(opts) {
+        this.opts = opts;
+        this.handlers = new Map();
+        this.shown = false;
+        notifications.push(this);
+      }
+      static isSupported() {
+        return true;
+      }
+      on(event, fn) {
+        this.handlers.set(event, fn);
+      }
+      show() {
+        this.shown = true;
+      }
+      click() {
+        this.handlers.get("click")?.();
+      }
+    }
+
+    class FakeBrowserWindow {
+      constructor(opts) {
+        this.opts = opts;
+        this.events = new Map();
+        this.sent = [];
+        this.destroyed = false;
+        this.visible = false;
+        this.focused = 0;
+        this.shown = 0;
+        this.shownInactive = 0;
+        this.webContents = {
+          send: (channel, payload) => this.sent.push({ channel, payload }),
+          setWindowOpenHandler: () => {},
+        };
+        createdWindows.push(this);
+      }
+      setMenu() {}
+      loadFile() {}
+      on(event, fn) {
+        this.events.set(event, fn);
+      }
+      once(event, fn) {
+        this.events.set(event, fn);
+      }
+      isDestroyed() {
+        return this.destroyed;
+      }
+      isVisible() {
+        return this.visible;
+      }
+      isMinimized() {
+        return false;
+      }
+      isMaximized() {
+        return false;
+      }
+      restore() {}
+      show() {
+        this.visible = true;
+        this.shown += 1;
+      }
+      focus() {
+        this.focused += 1;
+      }
+      showInactive() {
+        this.visible = true;
+        this.shownInactive += 1;
+      }
+      close() {
+        this.visible = false;
+        this.destroyed = true;
+        this.events.get("closed")?.();
+      }
+      emitReady() {
+        this.events.get("ready-to-show")?.();
+      }
+    }
+
+    const fakeUpdater = {
+      feedUrl: "https://updates.example.com",
+      state: { status: "idle", version: "", fullInstall: false, manualInstall: false },
+      schedule() {},
+      stop() {},
+      check() {
+        this.checked = (this.checked || 0) + 1;
+        return this.state;
+      },
+      install() {},
+    };
+
+    const ctx = {
+      electron: {
+        app: { isPackaged: false },
+        BrowserWindow: FakeBrowserWindow,
+        Notification: FakeNotification,
+        nativeTheme: { shouldUseDarkColors: false },
+        screen: {
+          getPrimaryDisplay: () => ({
+            workArea: { x: 0, y: 0, width: 1440, height: 900 },
+          }),
+          getDisplayMatching: () => ({
+            workArea: { x: 0, y: 0, width: 1440, height: 900 },
+          }),
+        },
+        shell: { openExternal: () => {} },
+      },
+      deps: {
+        buildConfig: {
+          resolveManualDownloadUrl: () => "https://updates.example.com/download",
+          resolveFeedDetail: () => ({ url: "https://updates.example.com", source: "default" }),
+          resolveFeed: () => "https://updates.example.com",
+        },
+        windowChrome: {
+          updateWindowOptions: () => ({}),
+          frameQuery: () => ({}),
+        },
+      },
+      BUILD: {},
+      ROOT_DIR: path.resolve(__dirname, "../src"),
+      UI: path.resolve(__dirname, "../src/ui"),
+      WINDOW_ICON: "",
+      SHELL_HASH: "s1",
+      CLIENT_HASH: "c1",
+      pkg: { version: "0.1.220", productName: "ChisaBot", build: {} },
+      windows: { chat: null },
+      updateWindow: null,
+      quitting: false,
+      config: {
+        peek: () => configData,
+        set: (patch) => Object.assign(configData, patch),
+        getActiveProfile: () => ({ id: "p1", kind: activeProfileKind }),
+        appendAudit: (entry) => audits.push(entry),
+      },
+      trayController: {
+        refreshTray: () => trayRefreshes.push(true),
+      },
+      getUpdaterMod: () => ({
+        createUpdater: (opts) => {
+          updaterCallbacks = opts;
+          return fakeUpdater;
+        },
+      }),
+      getUpdatePlacementMod: () => ({
+        computeUpdateWindowBounds: () => ({ x: 100, y: 100, width: 420, height: 320 }),
+      }),
+      isServerUrl: () => false,
+    };
+
+    const controller = createUpdateController(ctx);
+    controller.startUpdater();
+    return {
+      ctx,
+      controller,
+      fakeUpdater,
+      getCallbacks: () => updaterCallbacks,
+      notifications,
+      createdWindows,
+      configData,
+    };
+  }
+
+  test("background available/downloaded never steals focus, notification click opens window, and dismissal suppresses prompts", () => {
+    const h = createControllerHarness({ activeProfileKind: "local" });
+    try {
+      const cb = h.getCallbacks();
+
+      // onAvailable does not open updateWindow
+      h.fakeUpdater.state = { status: "available", version: "0.1.230", manualInstall: false };
+      cb.onAvailable("0.1.230", { manualInstall: false });
+      assert.equal(h.createdWindows.length, 0);
+
+      // onDownloaded sends one clickable OS notification without creating/focusing updateWindow
+      h.fakeUpdater.state = { status: "downloaded", version: "0.1.230", fullInstall: false };
+      cb.onDownloaded("0.1.230");
+      assert.equal(h.createdWindows.length, 0);
+      assert.equal(h.notifications.length, 1);
+      assert.equal(h.notifications[0].shown, true);
+
+      // Explicit user click on OS notification opens and focuses updateWindow
+      h.notifications[0].click();
+      assert.equal(h.createdWindows.length, 1);
+      h.createdWindows[0].emitReady();
+      assert.equal(h.createdWindows[0].shown, 1);
+      assert.equal(h.createdWindows[0].focused, 1);
+
+      // While window is already visible, promptUpdate refreshes state in place without stealing focus
+      const focusBefore = h.createdWindows[0].focused;
+      const sentBefore = h.createdWindows[0].sent.length;
+      h.controller.promptUpdate("0.1.230");
+      assert.equal(h.createdWindows[0].focused, focusBefore);
+      assert.equal(h.createdWindows[0].sent.length, sentBefore + 1);
+      assert.equal(h.notifications.length, 1);
+
+      // Closing window records dismissal for downloaded version and persists it
+      h.createdWindows[0].close();
+      assert.equal(h.controller.isVersionDismissed("0.1.230"), true);
+      assert.equal(h.configData.dismissedUpdateVersion, "0.1.230");
+
+      // Subsequent reminder / promptUpdate for dismissed version is suppressed
+      assert.equal(h.controller.promptUpdate("0.1.230"), false);
+      assert.equal(h.notifications.length, 1);
+
+      // Newer version clears dismissal and sends a fresh clickable notification
+      h.fakeUpdater.state = { status: "downloaded", version: "0.1.231", fullInstall: false };
+      cb.onDownloaded("0.1.231");
+      assert.equal(h.configData.dismissedUpdateVersion, "");
+      assert.equal(h.notifications.length, 2);
+
+      // currentUpdatePayload includes active deploymentMode
+      assert.equal(h.controller.currentUpdatePayload().deploymentMode, "local");
+    } finally {
+      h.controller.stopTimersForQuit();
+    }
+  });
+
+  test("deriveUpdateView renders accurate mode-aware restart copy for local, cloud-ssh, and cloud-https", () => {
+    const localReady = deriveUpdateView({
+      status: "downloaded",
+      version: "0.1.230",
+      deploymentMode: "local",
+      fullInstall: false,
+    });
+    assert.match(localReady.subtitle, /短暂暂停/);
+    assert.match(localReady.subtitle, /自动恢复/);
+    assert.doesNotMatch(localReady.subtitle, /全程继续运行/);
+
+    const localFull = deriveUpdateView({
+      status: "downloaded",
+      version: "0.1.230",
+      deploymentMode: "local",
+      fullInstall: true,
+    });
+    assert.match(localFull.subtitle, /短暂暂停/);
+    assert.match(localFull.subtitle, /全新安装/);
+
+    const sshReady = deriveUpdateView({
+      status: "downloaded",
+      version: "0.1.230",
+      deploymentMode: "cloud-ssh",
+      fullInstall: false,
+    });
+    assert.match(sshReady.subtitle, /SSH 隧道/);
+    assert.match(sshReady.subtitle, /云端机器人全程继续运行/);
+
+    const cloudReady = deriveUpdateView({
+      status: "downloaded",
+      version: "0.1.230",
+      deploymentMode: "cloud-https",
+      fullInstall: false,
+    });
+    assert.match(cloudReady.subtitle, /你的机器人全程继续运行/);
+  });
+
+  test("refreshTray exposes error recovery item and persistent manual check item", () => {
+    let lastTemplate = [];
+    let openedFocus = 0;
+    let manualChecked = 0;
+    const fakeTray = {
+      setImage() {},
+      setToolTip() {},
+      setContextMenu(menu) {
+        lastTemplate = menu;
+      },
+    };
+    const ctx = {
+      electron: {
+        Menu: { buildFromTemplate: (tpl) => tpl },
+        Tray: class {},
+        nativeImage: { createFromPath: () => ({}) },
+      },
+      ASSETS: path.resolve(__dirname, "../assets"),
+      tray: fakeTray,
+      agent: null,
+      updater: { state: { status: "idle", version: "", manualInstall: false } },
+      config: {
+        peek: () => ({ localPaused: false, serverUrl: "" }),
+        getToken: () => "",
+        getActiveProfile: () => ({ id: "p1", name: "本机", kind: "local" }),
+        listProfiles: () => [{ id: "p1", name: "本机", kind: "local" }],
+      },
+      hasConfiguredEnvironment: () => true,
+      serverOrigin: () => "http://127.0.0.1:4123",
+      localServerManager: { status: () => ({ status: "running", port: 4123 }) },
+      sshTunnelManager: null,
+      profileOrchestrator: { needsEnroll: () => false },
+      windowManager: {
+        openApp: () => {},
+        openDeviceSettings: () => {},
+        broadcast: () => {},
+      },
+      updateController: {
+        openUpdateWindow: ({ focus } = {}) => {
+          if (focus) openedFocus += 1;
+        },
+        checkForUpdatesManual: () => {
+          manualChecked += 1;
+        },
+      },
+    };
+
+    const trayCtrl = createTrayController(ctx);
+    trayCtrl.refreshTray({ force: true });
+    const checkItem = lastTemplate.find((item) => item.label === "检查更新…");
+    assert.ok(checkItem, "idle tray should include manual Check for updates item");
+    checkItem.click();
+    assert.equal(manualChecked, 1);
+
+    ctx.updater.state = { status: "error", version: "0.1.230", error: "network" };
+    trayCtrl.refreshTray({ force: true });
+    const errItem = lastTemplate.find((item) =>
+      String(item.label || "").includes("更新失败"),
+    );
+    assert.ok(errItem, "error tray should include actionable error recovery item");
+    errItem.click();
+    assert.equal(openedFocus, 1);
   });
 });
