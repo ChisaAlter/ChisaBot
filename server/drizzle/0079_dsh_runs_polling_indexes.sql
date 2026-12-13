@@ -1,0 +1,2 @@
+CREATE INDEX IF NOT EXISTS "chisabot_dsh_runs_owner_thread_created_idx" ON "chisabot_dsh_runs" USING btree ("owner_user_id","thread_id","created_at" DESC);--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "chisabot_dsh_runs_schedule_run_idx" ON "chisabot_dsh_runs" USING btree ("owner_user_id",("input"->'forwardedProps'->'chisabotSchedule'->>'runId'),"created_at" DESC) WHERE ("input"->'forwardedProps'->'chisabotSchedule'->>'runId') IS NOT NULL;

@@ -2650,15 +2650,62 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         run_id: string;
         manual: boolean;
         im_connection_id: string | null;
+        schedule_status: ScheduleRunStatus;
+        dsh_status: string;
+        local_status: string | null;
+        terminal_type: string | null;
+        terminal_outcome: string | null;
       }[]
     >(`
-      SELECT r.id,r.schedule_id,r.owner_user_id,s.agent_id,d.thread_id,d.run_id,r.manual,s.im_connection_id FROM chisabot_schedule_runs r
-      JOIN chisabot_schedules s ON s.id=r.schedule_id
-      JOIN LATERAL (SELECT thread_id,run_id FROM chisabot_dsh_runs d WHERE d.owner_user_id=r.owner_user_id
-        AND d.input->'forwardedProps'->'chisabotSchedule'->>'runId'=r.id ORDER BY created_at DESC LIMIT 1) d ON true
-      WHERE r.status IN ('running','waiting')`);
+      SELECT
+        r.id,
+        r.schedule_id,
+        r.owner_user_id,
+        s.agent_id,
+        d.thread_id,
+        d.run_id,
+        r.manual,
+        s.im_connection_id,
+        r.status AS schedule_status,
+        d.status AS dsh_status,
+        lr.status AS local_status,
+        term.terminal_type,
+        term.terminal_outcome
+      FROM chisabot_schedule_runs r
+      JOIN chisabot_schedules s ON s.id = r.schedule_id
+      JOIN LATERAL (
+        SELECT thread_id, run_id, status
+        FROM chisabot_dsh_runs d
+        WHERE d.owner_user_id = r.owner_user_id
+          AND (d.input->'forwardedProps'->'chisabotSchedule'->>'runId') = r.id
+        ORDER BY created_at DESC
+        LIMIT 1
+      ) d ON true
+      LEFT JOIN chisabot_local_runs lr
+        ON lr.thread_id = d.thread_id AND lr.run_id = d.run_id
+      LEFT JOIN LATERAL (
+        SELECT
+          e.event->>'type' AS terminal_type,
+          e.event->'outcome'->>'type' AS terminal_outcome
+        FROM chisabot_local_events e
+        WHERE e.thread_id = d.thread_id
+          AND e.run_id = d.run_id
+          AND e.event->>'type' IN ('RUN_ERROR', 'RUN_FINISHED')
+        ORDER BY e.sequence DESC
+        LIMIT 1
+      ) term ON true
+      WHERE r.status IN ('running', 'waiting')`);
     for (const run of runs) {
       if (running.has(run.schedule_id)) continue;
+      const stillActive =
+        run.dsh_status === "admitting" ||
+        run.dsh_status === "observing" ||
+        run.dsh_status === "projecting" ||
+        run.local_status === "running";
+      if (stillActive) continue;
+      const isWaiting =
+        run.dsh_status === "waiting" || run.terminal_outcome === "interrupt";
+      if (isWaiting && run.schedule_status === "waiting") continue;
       const state = await readDurableTurn(
         database,
         run.owner_user_id,
