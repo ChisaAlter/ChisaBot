@@ -358,8 +358,20 @@ function buildSshConnectConfig(conn, fsImpl, timeoutMs) {
   return config;
 }
 
-function connectSshWithTofu(conn, { createClient, fsImpl, timeoutMs }) {
+function connectSshWithTofu(
+  conn,
+  { createClient, fsImpl, timeoutMs, signal },
+) {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({
+        ok: false,
+        cancelled: true,
+        error: "部署已取消。",
+      });
+      return;
+    }
+
     let connectConfig;
     try {
       connectConfig = buildSshConnectConfig(conn, fsImpl, timeoutMs);
@@ -386,6 +398,7 @@ function connectSshWithTofu(conn, { createClient, fsImpl, timeoutMs }) {
     const finish = (outcome) => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener("abort", onAbort);
       client.removeListener("ready", onReady);
       client.removeListener("error", onError);
       client.removeListener("close", onClose);
@@ -393,6 +406,16 @@ function connectSshWithTofu(conn, { createClient, fsImpl, timeoutMs }) {
         safeCloseClient(client);
       }
       resolve(outcome);
+    };
+
+    const onAbort = () => {
+      finish({
+        ok: false,
+        cancelled: true,
+        hostKeySha256,
+        hostKeyAlgorithm,
+        error: "部署已取消。",
+      });
     };
 
     const makeHandshakeFailure = (err) => {
@@ -443,6 +466,9 @@ function connectSshWithTofu(conn, { createClient, fsImpl, timeoutMs }) {
     client.once("ready", onReady);
     client.once("error", onError);
     client.once("close", onClose);
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
 
     connectConfig.hostVerifier = (keyBuf) => {
       hostKeySha256 = formatHostKeySha256(keyBuf);
@@ -735,6 +761,7 @@ function deployVps(conn, plan = {}, onEvent, opts = {}) {
   let activeClient = null;
   let activeStream = null;
   let forceCancelDone = null;
+  const connectAbort = new AbortController();
 
   const emit = (ev) => {
     if (typeof onEvent !== "function") return;
@@ -748,6 +775,11 @@ function deployVps(conn, plan = {}, onEvent, opts = {}) {
   function cancel() {
     if (cancelled) return;
     cancelled = true;
+    try {
+      connectAbort.abort();
+    } catch {
+      // ignore
+    }
     if (activeStream) {
       try {
         if (typeof activeStream.signal === "function") {
@@ -811,8 +843,18 @@ function deployVps(conn, plan = {}, onEvent, opts = {}) {
       createClient,
       fsImpl,
       timeoutMs,
+      signal: connectAbort.signal,
     });
     if (!connResult.ok) {
+      if (connResult.cancelled || cancelled) {
+        return {
+          ok: false,
+          cancelled: true,
+          accessMode,
+          hostKeySha256: connResult.hostKeySha256 || "",
+          error: "部署已取消。",
+        };
+      }
       return {
         ...connResult,
         accessMode,

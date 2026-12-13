@@ -573,10 +573,13 @@ function createWindowManager(ctx) {
     const notice = typeof opts.notice === "string" ? opts.notice : "";
     const mode = typeof opts.mode === "string" ? opts.mode : "";
     const error = typeof opts.error === "string" ? opts.error.slice(0, 180) : "";
+    const serverUrl =
+      typeof opts.serverUrl === "string" ? opts.serverUrl.trim().slice(0, 260) : "";
     const query = {};
     if (notice) query.notice = notice;
     if (mode) query.mode = mode;
     if (error) query.error = error;
+    if (serverUrl) query.serverUrl = serverUrl;
     const existing = ctx.windows.login && !ctx.windows.login.isDestroyed();
     const win = localWindow("login", "login.html", {
       ...windowChrome.loginWindowOptions(ctx.FRAME, {
@@ -586,6 +589,9 @@ function createWindowManager(ctx) {
       query: Object.keys(query).length > 0 ? query : undefined,
     });
     if (existing) {
+      if (serverUrl) {
+        win.webContents.send("state:changed", `server:${serverUrl}`);
+      }
       if (notice) win.webContents.send("state:changed", `notice:${notice}`);
       else if (mode) win.webContents.send("state:changed", `mode:${mode}`);
     }
@@ -619,6 +625,58 @@ function createWindowManager(ctx) {
     });
     if (existing) {
       win.webContents.send("state:changed", "wizard:focus");
+    } else {
+      let allowClose = false;
+      let confirmingClose = false;
+      const cancelActiveDeploy = () => {
+        const active = ctx.activeVpsDeploy;
+        if (!active) return;
+        ctx.activeVpsDeploy = null;
+        try {
+          active.cancel?.();
+        } catch {}
+      };
+      win.on("close", (event) => {
+        if (allowClose || !ctx.activeVpsDeploy) return;
+        event.preventDefault();
+        if (confirmingClose) return;
+        confirmingClose = true;
+        const askAbort =
+          typeof ctx.electron?.dialog?.showMessageBox === "function"
+            ? ctx.electron.dialog
+                .showMessageBox(win, {
+                  type: "warning",
+                  buttons: ["继续等待", "中止部署并关闭"],
+                  defaultId: 0,
+                  cancelId: 0,
+                  noLink: true,
+                  title: "部署仍在进行中",
+                  message: "VPS 自动部署尚未完成，确定要关闭窗口吗？",
+                  detail:
+                    "关闭窗口将立即中止当前的 SSH 部署任务，且不会保存未完成的环境配置。",
+                })
+                .then((res) => res?.response === 1)
+            : confirmLocal({
+                title: "部署仍在进行中，确定要关闭吗？",
+                description:
+                  "关闭窗口将立即中止当前的 SSH 部署任务，且不会保存未完成的环境配置。",
+                confirmLabel: "中止部署并关闭",
+              });
+        void Promise.resolve(askAbort)
+          .then((shouldAbort) => {
+            confirmingClose = false;
+            if (!shouldAbort || win.isDestroyed()) return;
+            cancelActiveDeploy();
+            allowClose = true;
+            win.close();
+          })
+          .catch(() => {
+            confirmingClose = false;
+          });
+      });
+      win.on("closed", () => {
+        cancelActiveDeploy();
+      });
     }
     return win;
   }

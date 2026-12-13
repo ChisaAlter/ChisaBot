@@ -112,7 +112,19 @@ function registerIpc(ctx) {
     ctx.config.set({ recentServers: recent });
     return recent;
   });
-  handleLocal("login:open", () => {
+  handleLocal("login:open", (opts) => {
+    if (opts && typeof opts === "object" && opts.mode === "cloud") {
+      const serverUrl =
+        typeof opts.serverUrl === "string" ? opts.serverUrl.trim() : "";
+      if (ctx.windows.vpsWizard && !ctx.windows.vpsWizard.isDestroyed()) {
+        ctx.windows.vpsWizard.close();
+      }
+      wm.openLogin({
+        mode: "cloud",
+        ...(serverUrl ? { serverUrl } : {}),
+      });
+      return true;
+    }
     if (ctx.windows.login && !ctx.windows.login.isDestroyed()) {
       ctx.windows.login.close();
     }
