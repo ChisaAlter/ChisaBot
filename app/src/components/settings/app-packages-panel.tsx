@@ -1089,7 +1089,38 @@ export function McpEnhancementsCard({
   });
 
   const data = enhancementQuery.data;
-  if (enhancementQuery.isPending || !data) return null;
+  if (enhancementQuery.isPending) return null;
+  if (enhancementQuery.isError) {
+    return (
+      <PageSection
+        description="配置连接方式、扩展专属提示词、单工具开关与加密请求头，并在服务异常时查看自动降级保护状态。"
+        title="远程扩展高级设置与可用性保护"
+      >
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              data-testid="mcp-enhancements-retry"
+              onClick={() => void enhancementQuery.refetch()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <IconRefresh aria-hidden="true" className="size-3.5" />
+              {"重试"}
+            </Button>
+          }
+          description={
+            enhancementQuery.error instanceof Error
+              ? enhancementQuery.error.message
+              : "暂时无法读取远程扩展高级设置，请重试。"
+          }
+          title="远程扩展高级设置读取失败"
+        />
+      </PageSection>
+    );
+  }
+  if (!data) return null;
 
   const activeTransport = normalizeMcpTransportMode(
     transportDraft ?? data.transport,

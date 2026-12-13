@@ -343,9 +343,13 @@ export type AccessToken = {
   refreshToken?: string;
 };
 
+/** 校验目标配对电脑 ID 是否存在且未撤销（用于本地 stdio MCP 登记门禁）。 */
+export type PairedDeviceCheck = (deviceId: string) => Promise<boolean>;
+
 export type PluginStoreOptions = {
   approvalGate?: ApprovalGate;
   privateShareCheck?: CheckPrivateShare;
+  verifyPairedDevice?: PairedDeviceCheck;
   database: Database;
   auditStore: AuditStore;
   credentials: CredentialSecretReader & CredentialStore;

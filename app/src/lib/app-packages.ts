@@ -298,7 +298,15 @@ export const mcpEnhancementQueryOptions = (serverId: string, enabled = true) =>
       const response = await tryClient(
         `/api/mcp-enhancements/${encodeURIComponent(serverId)}`,
       );
-      if (!response.ok) return null;
+      if (response.status === 404) return null;
+      if (!response.ok) {
+        const errBody = (await response.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        throw new Error(
+          errBody?.error || "暂时无法读取远程扩展高级设置，请重试。",
+        );
+      }
       const body = (await response.json().catch(() => null)) as {
         enhancement?: McpServerEnhancementView;
       } | null;

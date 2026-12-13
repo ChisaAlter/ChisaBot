@@ -8,6 +8,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, type useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import * as React from "react";
 import {
   SecretInput,
@@ -435,8 +436,23 @@ export function CustomMcpDialog({
     }
   };
 
+  const activePairedDevice = React.useMemo(
+    () => pairedDevices.find((device) => device.id === selectedDeviceId) ?? null,
+    [pairedDevices, selectedDeviceId],
+  );
+
   const handleRegisterStdioEntry = async (entry: ParsedStdioServerEntry) => {
-    const deviceId = selectedDeviceId || "paired-pc";
+    if (!activePairedDevice) {
+      setStdioStatusByKey((prev) => ({
+        ...prev,
+        [entry.sourceKey]: {
+          status: "error",
+          message: "请先在「设备」页面配对一台可用电脑，再登记本地 stdio MCP。",
+        },
+      }));
+      return;
+    }
+    const deviceId = activePairedDevice.id;
     const cleanId = normalizeMcpServerId(entry.id || entry.sourceKey);
     const safeId = cleanId.length >= 2 ? cleanId : `pc-${cleanId || "mcp"}`;
     const source =
@@ -457,7 +473,9 @@ export function CustomMcpDialog({
         ...prev,
         [entry.sourceKey]: { status: "registered" },
       }));
-      toast.success(`已将「${entry.title || entry.sourceKey}」登记到已配对电脑`);
+      toast.success(
+        `已将「${entry.title || entry.sourceKey}」登记到「${activePairedDevice.name}」`,
+      );
     } catch (thrown) {
       setStdioStatusByKey((prev) => ({
         ...prev,
@@ -983,7 +1001,18 @@ export function CustomMcpDialog({
                       {`检测到 ${stdioEntries.length} 个本地 stdio 配置（需配对电脑）`}
                     </span>
                   </div>
-                  {pairedDevices.length > 1 ? (
+                  {devicesQuery.isPending ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 text-[11px] text-amber-800/80 dark:text-amber-200/80"
+                      data-testid="custom-mcp-stdio-devices-loading"
+                    >
+                      <IconLoader2
+                        aria-hidden="true"
+                        className="size-3.5 animate-spin"
+                      />
+                      {"正在读取已配对电脑…"}
+                    </span>
+                  ) : pairedDevices.length > 1 ? (
                     <Select
                       onValueChange={(value) => {
                         if (value !== null) setSelectedDeviceId(value);
@@ -1015,6 +1044,50 @@ export function CustomMcpDialog({
                   ) : null}
                 </div>
 
+                {devicesQuery.isError ? (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive"
+                    data-testid="custom-mcp-stdio-devices-error"
+                    role="alert"
+                  >
+                    <span>
+                      {devicesQuery.error instanceof Error
+                        ? `无法读取已配对电脑列表：${devicesQuery.error.message}`
+                        : "无法读取已配对电脑列表，请重试后再登记本地 stdio MCP。"}
+                    </span>
+                    <Button
+                      data-testid="custom-mcp-stdio-devices-retry"
+                      onClick={() => void devicesQuery.refetch()}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      <IconRefresh aria-hidden="true" className="size-3" />
+                      {"重试"}
+                    </Button>
+                  </div>
+                ) : !devicesQuery.isPending && pairedDevices.length === 0 ? (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-background/70 px-3 py-2 text-foreground"
+                    data-testid="custom-mcp-stdio-no-devices"
+                  >
+                    <span>
+                      {
+                        "当前没有可用的已配对电脑。本地 stdio MCP 运行在你的个人电脑上，请先完成电脑配对。"
+                      }
+                    </span>
+                    <Button
+                      data-testid="custom-mcp-stdio-go-devices"
+                      nativeButton={false}
+                      render={<Link to="/settings/devices" />}
+                      size="xs"
+                      variant="outline"
+                    >
+                      {"前往配对电脑"}
+                    </Button>
+                  </div>
+                ) : null}
+
                 <div className="space-y-2">
                   {stdioEntries.map((entry) => {
                     const stdioState = stdioStatusByKey[entry.sourceKey] ?? {
@@ -1040,18 +1113,28 @@ export function CustomMcpDialog({
                             </code>
                           </div>
                           {entry.envKeys.length > 0 ? (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <span className="text-[11px] text-muted-foreground">
-                                {"环境变量："}
-                              </span>
-                              {entry.envKeys.map((envKey) => (
-                                <span
-                                  className="rounded border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground"
-                                  key={envKey}
-                                >
-                                  {envKey}
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[11px] text-muted-foreground">
+                                  {"环境变量："}
                                 </span>
-                              ))}
+                                {entry.envKeys.map((envKey) => (
+                                  <span
+                                    className="rounded border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+                                    key={envKey}
+                                  >
+                                    {envKey}
+                                  </span>
+                                ))}
+                              </div>
+                              <p
+                                className="text-[11px] text-muted-foreground"
+                                data-testid={`custom-mcp-stdio-env-note-${entry.id}`}
+                              >
+                                {
+                                  "仅读取环境变量名称，密钥值保留在你的本地电脑，不会上传到服务器。"
+                                }
+                              </p>
                             </div>
                           ) : null}
                           {stdioState.status === "error" ? (
@@ -1075,7 +1158,12 @@ export function CustomMcpDialog({
                           ) : (
                             <Button
                               data-testid={`register-stdio-${entry.id}`}
-                              disabled={stdioState.status === "registering"}
+                              disabled={
+                                stdioState.status === "registering" ||
+                                devicesQuery.isPending ||
+                                devicesQuery.isError ||
+                                !activePairedDevice
+                              }
                               onClick={() =>
                                 void handleRegisterStdioEntry(entry)
                               }
