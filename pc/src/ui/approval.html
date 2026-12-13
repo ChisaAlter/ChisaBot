@@ -12,7 +12,7 @@
 </head>
 <body class="dialog-page">
   <!-- 与网页「等待你审批」卡片同一套结构：警示图标 + 「谁 想 做什么」 + 代码块摘要 + 倒数 + 拒绝 / 允许。 -->
-  <main class="auth-card dialog enter">
+  <main class="auth-card dialog enter" role="alertdialog" aria-modal="true" aria-labelledby="title" aria-describedby="summary">
     <header class="dialog-h drag">
       <span class="sg-ico is-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/><path d="M9 12l2 2 4-4"/></svg></span>
       <div class="dialog-ht">
