@@ -89,6 +89,129 @@ function expandActiveAttemptCompat(
   };
 }
 
+export const COMPACTION_EVENT_NAME = "chisabot.compaction";
+
+export type CompactionNotice = {
+  id: string;
+  seq: number;
+  at: string;
+  beforeTokens?: number;
+  afterTokens?: number;
+  savedTokens?: number;
+  removedMessages?: number;
+};
+
+function readPositiveInt(
+  record: Record<string, unknown> | undefined,
+  keys: readonly string[],
+): number | undefined {
+  if (!record) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      value >= 0
+    ) {
+      return Math.round(value);
+    }
+  }
+  return undefined;
+}
+
+function readTimestampIso(event: DshEvent): string {
+  const rawEvent = event as unknown as Record<string, unknown>;
+  const data =
+    event.data && typeof event.data === "object"
+      ? (event.data as Record<string, unknown>)
+      : undefined;
+  const surfaceOp =
+    event.surfaceOp && typeof event.surfaceOp === "object"
+      ? (event.surfaceOp as Record<string, unknown>)
+      : undefined;
+  const candidates = [
+    rawEvent.createdAt,
+    rawEvent.timestamp,
+    data?.at,
+    data?.timestamp,
+    surfaceOp?.at,
+    surfaceOp?.timestamp,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      const parsed = Date.parse(candidate);
+      if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+    }
+    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
+      return new Date(candidate).toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
+function extractCompactionNotice(
+  sessionId: string,
+  event: DshEvent,
+): CompactionNotice {
+  const data =
+    event.data && typeof event.data === "object"
+      ? (event.data as Record<string, unknown>)
+      : undefined;
+  const surfaceOp =
+    event.surfaceOp && typeof event.surfaceOp === "object"
+      ? (event.surfaceOp as Record<string, unknown>)
+      : undefined;
+  const stats =
+    data?.stats && typeof data.stats === "object"
+      ? (data.stats as Record<string, unknown>)
+      : surfaceOp?.stats && typeof surfaceOp.stats === "object"
+        ? (surfaceOp.stats as Record<string, unknown>)
+        : undefined;
+  const pick = (keys: readonly string[]) =>
+    readPositiveInt(stats, keys) ??
+    readPositiveInt(data, keys) ??
+    readPositiveInt(surfaceOp, keys);
+
+  const beforeTokens = pick([
+    "beforeTokens",
+    "tokensBefore",
+    "inputTokensBefore",
+    "originalTokens",
+  ]);
+  const afterTokens = pick([
+    "afterTokens",
+    "tokensAfter",
+    "inputTokensAfter",
+    "compactedTokens",
+  ]);
+  const explicitSaved = pick([
+    "savedTokens",
+    "tokensSaved",
+    "reducedTokens",
+    "freedTokens",
+  ]);
+  const savedTokens =
+    explicitSaved ??
+    (beforeTokens !== undefined && afterTokens !== undefined
+      ? Math.max(0, beforeTokens - afterTokens)
+      : undefined);
+  const removedMessages = pick([
+    "removedMessages",
+    "compactedMessages",
+    "droppedMessages",
+    "summarizedMessages",
+  ]);
+  return {
+    id: `${sessionId}:compaction:${event.seq}`,
+    seq: event.seq,
+    at: readTimestampIso(event),
+    ...(beforeTokens !== undefined ? { beforeTokens } : {}),
+    ...(afterTokens !== undefined ? { afterTokens } : {}),
+    ...(savedTokens !== undefined ? { savedTokens } : {}),
+    ...(removedMessages !== undefined ? { removedMessages } : {}),
+  };
+}
+
 /** Content blocks of a settled assistant message, as far as this projection reads them. */
 type TextBlock = { type: "text" | "reasoning"; text: string };
 type ToolCallBlock = {
@@ -199,6 +322,7 @@ export class DshEventProjection {
   >();
 
   private readonly ignoredUserRpcIds: ReadonlySet<string>;
+  private readonly emittedCompactions = new Set<string>();
 
   constructor(
     private readonly sessionId: string,
@@ -211,12 +335,33 @@ export class DshEventProjection {
         .filter((message) => message.role !== "system")
         .map((message) => [message.id, structuredClone(message)]),
     );
+    for (const message of initialMessages) {
+      if (
+        message.role === "activity" &&
+        "activityType" in message &&
+        message.activityType === COMPACTION_EVENT_NAME
+      ) {
+        this.emittedCompactions.add(message.id);
+      }
+    }
     this.ignoredUserRpcIds = ignoredUserRpcIds;
   }
 
   baseline(records: { event: DshEvent }[], cursor: number) {
     for (const { event } of records) {
-      if (event.surfaceOp && typeof event.surfaceOp === "object") continue;
+      if (event.surfaceOp && typeof event.surfaceOp === "object") {
+        const notice = extractCompactionNotice(this.sessionId, event);
+        this.emittedCompactions.add(notice.id);
+        if (!this.messages.has(notice.id)) {
+          this.messages.set(notice.id, {
+            id: notice.id,
+            role: "activity",
+            activityType: COMPACTION_EVENT_NAME,
+            content: notice,
+          });
+        }
+        continue;
+      }
       if (
         event.type === "assistant/message" ||
         event.type === "assistant/attempt"
@@ -273,6 +418,13 @@ export class DshEventProjection {
         role: "tool",
         toolCallId: String(value.toolCallId),
         content: String(value.content),
+      });
+    if (value.type === EventType.ACTIVITY_SNAPSHOT && id)
+      this.messages.set(id, {
+        id,
+        role: "activity",
+        activityType: String(value.activityType ?? ""),
+        content: (value.content as Record<string, unknown>) ?? {},
       });
     this.emit(value as unknown as BaseEvent);
   }
@@ -533,8 +685,27 @@ export class DshEventProjection {
       throw new Error(`DSH event gap after ${this.sourceSeq}.`);
     this.sourceSeq = event.seq;
     const data = event.data as DurableData;
-    // Compaction replaces the model's context surface; the person's transcript stays complete.
-    if (event.surfaceOp && typeof event.surfaceOp === "object") return;
+    // Compaction replaces the model's context surface; the person's transcript stays complete
+    // while surfacing a lightweight notice pill (CUSTOM + persisted activity snapshot).
+    if (event.surfaceOp && typeof event.surfaceOp === "object") {
+      const notice = extractCompactionNotice(this.sessionId, event);
+      this.send({
+        type: EventType.CUSTOM,
+        name: COMPACTION_EVENT_NAME,
+        value: notice,
+      });
+      if (!this.emittedCompactions.has(notice.id)) {
+        this.emittedCompactions.add(notice.id);
+        this.send({
+          type: EventType.ACTIVITY_SNAPSHOT,
+          messageId: notice.id,
+          activityType: COMPACTION_EVENT_NAME,
+          content: notice,
+          replace: true,
+        });
+      }
+      return;
+    }
     if (event.type === "plugin:chisabot/waiting") {
       this.waitingCalls.add(this.toolId(data, data.callId));
     } else if (event.type === "plugin:chisabot/loop-stop") {

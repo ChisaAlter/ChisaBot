@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type BaseEvent, EventType } from "@ag-ui/client";
 import { Observable } from "rxjs";
+import { estimateEventCostUsd } from "../../shared/usage-pricing";
 import {
   type FallbackUse,
   withFallbackListener,
@@ -194,6 +195,25 @@ export function meterRun(
   });
 }
 
+export type ThreadTurnUsageSummary = {
+  at: string;
+  inputTokens: number;
+  outputTokens: number;
+  tokens: number;
+  model?: string;
+  costUsd: number | null;
+};
+
+export type ThreadSessionSpend = {
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+  hasUnpricedTurns: boolean;
+  recentTurns: ThreadTurnUsageSummary[];
+};
+
 /** 读数的来源，界面据此决定要不要写「约」。 */
 export type ThreadContextReading = {
   /** 当前对话占用（最后一步输入 + 输出）。 */
@@ -209,12 +229,134 @@ export type ThreadContextReading = {
    */
   source: "measured" | "run-total" | "estimate";
   at?: string;
+  /** 本线程多轮累计 token 与估算费用汇总（按 RUN_FINISHED 聚合）。 */
+  session?: ThreadSessionSpend;
 };
 
 type RunFinishedRow = {
   event: Record<string, unknown>;
   created_at: Date | string;
 };
+
+const MAX_RECENT_TURNS = 5;
+
+function turnSummaryFromRunFinished(
+  row: RunFinishedRow,
+): ThreadTurnUsageSummary | undefined {
+  const at = new Date(row.created_at).toISOString();
+  const usageList = Array.isArray(row.event.usage)
+    ? (row.event.usage as Record<string, unknown>[])
+    : [];
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let hasUsage = false;
+  let model: string | undefined;
+  let knownCost = 0;
+  let hasUnpriced = false;
+
+  for (const entry of usageList) {
+    if (!entry || typeof entry !== "object") continue;
+    const entryIn = count(entry.inputTokens) ?? 0;
+    const entryOut = count(entry.outputTokens) ?? 0;
+    if (entryIn <= 0 && entryOut <= 0) continue;
+    hasUsage = true;
+    inputTokens += entryIn;
+    outputTokens += entryOut;
+    const entryModel =
+      typeof entry.model === "string" && entry.model.trim()
+        ? entry.model.trim()
+        : undefined;
+    if (entryModel) model = entryModel;
+    const entryCost = entryModel
+      ? estimateEventCostUsd(entryModel, entryIn, entryOut)
+      : null;
+    if (entryCost === null) {
+      hasUnpriced = true;
+    } else {
+      knownCost += entryCost;
+    }
+  }
+
+  if (hasUsage) {
+    return {
+      at,
+      inputTokens,
+      outputTokens,
+      tokens: inputTokens + outputTokens,
+      ...(model ? { model } : {}),
+      costUsd: hasUnpriced ? null : knownCost,
+    };
+  }
+
+  const metadata = row.event.metadata as Record<string, unknown> | undefined;
+  const measured = metadata?.contextUsage as
+    | Record<string, unknown>
+    | undefined;
+  if (!measured) return undefined;
+  const measuredIn = count(measured.inputTokens) ?? 0;
+  const measuredOut = count(measured.outputTokens) ?? 0;
+  if (measuredIn <= 0 && measuredOut <= 0) return undefined;
+  const measuredModel =
+    typeof measured.model === "string" && measured.model.trim()
+      ? measured.model.trim()
+      : undefined;
+  const costUsd = measuredModel
+    ? estimateEventCostUsd(measuredModel, measuredIn, measuredOut)
+    : null;
+  return {
+    at,
+    inputTokens: measuredIn,
+    outputTokens: measuredOut,
+    tokens: measuredIn + measuredOut,
+    ...(measuredModel ? { model: measuredModel } : {}),
+    costUsd,
+  };
+}
+
+/**
+ * 聚合一组按时间倒序（最新在前）的 `RUN_FINISHED` 行，得出线程累计 token、估算费用与近期回合明细。
+ * 若某回合模型不在 `BUILTIN_MODEL_PRICING` 内，则该回合 `costUsd` 为 `null` 并标记 `hasUnpricedTurns`。
+ */
+export function aggregateSessionSpend(
+  rows: readonly RunFinishedRow[],
+): ThreadSessionSpend | undefined {
+  let turns = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let pricedTurns = 0;
+  let knownCost = 0;
+  let hasUnpricedTurns = false;
+  const recentTurns: ThreadTurnUsageSummary[] = [];
+
+  for (const row of rows) {
+    const turn = turnSummaryFromRunFinished(row);
+    if (!turn) continue;
+    turns += 1;
+    inputTokens += turn.inputTokens;
+    outputTokens += turn.outputTokens;
+    if (turn.costUsd === null) {
+      hasUnpricedTurns = true;
+    } else {
+      pricedTurns += 1;
+      knownCost += turn.costUsd;
+    }
+    if (recentTurns.length < MAX_RECENT_TURNS) {
+      recentTurns.push(turn);
+    }
+  }
+
+  if (turns === 0) return undefined;
+  return {
+    turns,
+    inputTokens,
+    outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    costUsd: pricedTurns > 0 ? knownCost : null,
+    hasUnpricedTurns,
+    recentTurns,
+  };
+}
 
 /** 从一条 RUN_FINISHED 里读读数：优先 `metadata.contextUsage`，否则退到 AG-UI 的累加 `usage`。 */
 export function readingFromRunFinished(

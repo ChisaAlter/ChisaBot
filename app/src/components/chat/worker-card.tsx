@@ -24,6 +24,10 @@ import { useAutoFocus } from "@/hooks";
 import { useBoundedLookup } from "@/hooks/use-bounded-lookup";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
+  formatTokens,
+  formatUsdCost,
+} from "@/lib/conversations/thread-context";
+import {
   ACTIVE_WORKER,
   formatElapsed,
   parseWorkerResult,
@@ -330,6 +334,23 @@ export function WorkerCardBody({
                     "已完成"
                   : worker.error || WORKER_STATUS_ZH[worker.status]}
             </div>
+
+            {worker.usage && worker.usage.totalTokens > 0 ? (
+              <div
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums text-[var(--ink-3)]"
+                data-testid="worker-usage"
+              >
+                <span>
+                  {`用量：${formatTokens(worker.usage.totalTokens)} tokens（入 ${formatTokens(worker.usage.inputTokens)} / 出 ${formatTokens(worker.usage.outputTokens)}）`}
+                </span>
+                <span>{"·"}</span>
+                <span>
+                  {worker.usage.costUsd !== null
+                    ? `估算 ${formatUsdCost(worker.usage.costUsd)}${worker.usage.hasUnpricedTurns ? "（含未收录单价）" : ""}`
+                    : "费用不可用"}
+                </span>
+              </div>
+            ) : null}
 
             {worker.plan.length ? (
               <div className="flex flex-col gap-1.5">

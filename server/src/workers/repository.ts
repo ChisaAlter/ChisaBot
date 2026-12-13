@@ -1,4 +1,5 @@
 import type { Message } from "@ag-ui/client";
+import { aggregateSessionSpend } from "../context-usage";
 import type { Database } from "../db/client";
 import { type DurableTurn, readDurableTurn } from "../turns/durable-outcome";
 import {
@@ -7,6 +8,7 @@ import {
   type WorkerRow,
   type WorkerStatus,
   type WorkerTaskInput,
+  type WorkerUsageSummary,
 } from "./types";
 
 export type WorkerRepository = {
@@ -68,6 +70,9 @@ export type WorkerRepository = {
     ownerUserId: string,
     threadId: string,
   ): Promise<DurableTurn | null>;
+  readUsageByThreadIds?(
+    threadIds: readonly string[],
+  ): Promise<Map<string, WorkerUsageSummary>>;
   sweepOrphans(): Promise<{ workers: number; inbox: number }>;
 };
 
@@ -325,6 +330,44 @@ export function createPgWorkerRepository(database: Database): WorkerRepository {
 
     readDurableTurn(ownerUserId, threadId) {
       return readDurableTurn(database, ownerUserId, threadId);
+    },
+
+    async readUsageByThreadIds(threadIds) {
+      const unique = [...new Set(threadIds.filter(Boolean))];
+      const result = new Map<string, WorkerUsageSummary>();
+      if (unique.length === 0) return result;
+      const rows = await sql.unsafe<
+        { thread_id: string; event: Record<string, unknown>; created_at: Date }[]
+      >(
+        `SELECT thread_id, event, created_at FROM chisabot_local_events
+         WHERE thread_id = ANY($1::text[]) AND event->>'type' = 'RUN_FINISHED'
+         AND (event ? 'usage' OR event->'metadata' ? 'contextUsage')
+         ORDER BY sequence DESC`,
+        [unique],
+      );
+      const grouped = new Map<
+        string,
+        { event: Record<string, unknown>; created_at: Date }[]
+      >();
+      for (const row of rows) {
+        const list = grouped.get(row.thread_id) ?? [];
+        list.push({ event: row.event, created_at: row.created_at });
+        grouped.set(row.thread_id, list);
+      }
+      for (const [threadId, events] of grouped) {
+        const spend = aggregateSessionSpend(events);
+        if (!spend) continue;
+        const latestModel = spend.recentTurns.find((t) => t.model)?.model;
+        result.set(threadId, {
+          inputTokens: spend.inputTokens,
+          outputTokens: spend.outputTokens,
+          totalTokens: spend.totalTokens,
+          ...(latestModel ? { model: latestModel } : {}),
+          costUsd: spend.costUsd,
+          ...(spend.hasUnpricedTurns ? { hasUnpricedTurns: true } : {}),
+        });
+      }
+      return result;
     },
 
     async sweepOrphans() {

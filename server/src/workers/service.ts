@@ -50,6 +50,7 @@ import {
   type WorkerServiceOptions,
   type WorkerStatus,
   type WorkerTaskInput,
+  type WorkerUsageSummary,
   type WorkerView,
 } from "./types";
 
@@ -68,12 +69,12 @@ export {
   WORKER_TIMEOUT_MS,
   type WorkerCancelOutcome,
   type WorkerPlanStep,
+  type WorkerRepository,
   type WorkerService,
   type WorkerServiceOptions,
   type WorkerStatus,
   type WorkerTaskInput,
   type WorkerView,
-  type WorkerRepository,
 };
 
 const QUEUED_SCAN_LIMIT = 50;
@@ -599,8 +600,18 @@ export function createWorkerService(
     }
   };
 
-  const viewOf = (row: WorkerRow) =>
-    toWorkerView(row, live.get(row.id), pendingSettlements.get(row.id));
+  const viewOf = (row: WorkerRow, usage?: WorkerUsageSummary) =>
+    toWorkerView(row, live.get(row.id), pendingSettlements.get(row.id), usage);
+
+  const viewsWithUsage = async (rows: readonly WorkerRow[]): Promise<WorkerView[]> => {
+    if (rows.length === 0) return [];
+    const usageMap = repo.readUsageByThreadIds
+      ? await repo
+          .readUsageByThreadIds(rows.map((row) => row.thread_id))
+          .catch(() => new Map<string, WorkerUsageSummary>())
+      : new Map<string, WorkerUsageSummary>();
+    return rows.map((row) => viewOf(row, usageMap.get(row.thread_id)));
+  };
 
   const service: WorkerService = {
     async ensure() {
@@ -783,7 +794,9 @@ export function createWorkerService(
 
     async get(id) {
       const found = await repo.findById(id);
-      return found ? viewOf(found) : null;
+      if (!found) return null;
+      const [view] = await viewsWithUsage([found]);
+      return view ?? viewOf(found);
     },
 
     async updatePlan(id, steps) {
@@ -813,7 +826,7 @@ export function createWorkerService(
 
     async listForOwner(actorId) {
       const rows = await repo.listForOwner(actorId, OWNER_LIST_LIMIT);
-      return rows.map(viewOf);
+      return viewsWithUsage(rows);
     },
 
     async list(threadId, actorId) {
@@ -822,7 +835,7 @@ export function createWorkerService(
         actorId,
         PARENT_LIST_LIMIT,
       );
-      return rows.reverse().map(viewOf);
+      return viewsWithUsage(rows.reverse());
     },
 
     async steer(threadId, workerId, actorId, text) {

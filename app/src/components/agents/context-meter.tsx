@@ -10,6 +10,7 @@ import {
 import {
   contextLevel,
   formatTokens,
+  formatUsdCost,
   type ThreadContextReading,
   useThreadContext,
 } from "@/lib/conversations/thread-context";
@@ -287,7 +288,57 @@ function ContextMeterImpl({
                   </dd>
                 </>
               ) : null}
+              {reading.session ? (
+                <>
+                  <dt>累计用量</dt>
+                  <dd data-testid="context-session-tokens">
+                    {formatTokens(reading.session.totalTokens)} tokens
+                    <span className="text-muted">
+                      {`（${reading.session.turns} 轮，入 ${formatTokens(reading.session.inputTokens)} / 出 ${formatTokens(reading.session.outputTokens)}）`}
+                    </span>
+                  </dd>
+                  <dt>估算费用</dt>
+                  <dd data-testid="context-session-cost">
+                    {reading.session.costUsd !== null
+                      ? `约 ${formatUsdCost(reading.session.costUsd)}`
+                      : "费用不可用"}
+                    {reading.session.costUsd !== null &&
+                    reading.session.hasUnpricedTurns ? (
+                      <span className="text-muted">{"（含未收录单价回合）"}</span>
+                    ) : null}
+                  </dd>
+                </>
+              ) : null}
             </dl>
+            {reading.session && reading.session.recentTurns.length > 0 ? (
+              <div
+                className="mt-2 border-t border-[var(--line-soft)] pt-2"
+                data-testid="context-recent-turns"
+              >
+                <div className="mb-1 text-[11px] font-medium text-[var(--ink-3)]">
+                  {"近期回合用量"}
+                </div>
+                <ul className="flex flex-col gap-1 text-[11px] text-[var(--ink-2)]">
+                  {reading.session.recentTurns.map((turn) => (
+                    <li
+                      className="flex items-center justify-between gap-2 tabular-nums"
+                      key={`${turn.at}-${turn.model ?? ""}-${turn.tokens}`}
+                    >
+                      <span className="min-w-0 truncate text-[var(--ink-3)]">
+                        {turn.model ? tailOf(turn.model) : "未知模型"}
+                      </span>
+                      <span className="shrink-0">
+                        {`${formatTokens(turn.tokens)} tok · ${
+                          turn.costUsd !== null
+                            ? formatUsdCost(turn.costUsd)
+                            : "费用不可用"
+                        }`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <p className="context-popover-note">
               {reading ? SOURCE_TEXT[reading.source] : "这个话题还没有消息"}
               {otherModel ? `；上次由 ${tailOf(otherModel)} 回答` : ""}
