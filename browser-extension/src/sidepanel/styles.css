@@ -1178,6 +1178,126 @@ select {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.sp-md h1,
+.sp-md h2,
+.sp-md h3,
+.sp-md h4,
+.sp-md h5,
+.sp-md h6 {
+  margin: 10px 0 6px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-1);
+}
+.sp-md h1:first-child,
+.sp-md h2:first-child,
+.sp-md h3:first-child,
+.sp-md h4:first-child,
+.sp-md h5:first-child,
+.sp-md h6:first-child {
+  margin-top: 0;
+}
+.sp-md h1 {
+  font-size: 16px;
+}
+.sp-md h2 {
+  font-size: 15px;
+}
+.sp-md h3 {
+  font-size: 14px;
+}
+.sp-md h4,
+.sp-md h5,
+.sp-md h6 {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.sp-md-table-wrap {
+  margin: 8px 0;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-solid-inset);
+}
+.sp-md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-1);
+}
+.sp-md th,
+.sp-md td {
+  padding: 6px 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  vertical-align: top;
+  white-space: nowrap;
+}
+.sp-md th:last-child,
+.sp-md td:last-child {
+  border-right: none;
+}
+.sp-md tbody tr:last-child td {
+  border-bottom: none;
+}
+.sp-md th {
+  font-weight: 600;
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+.sp-md-code-block {
+  margin: 6px 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.9);
+}
+html.dark .sp-md-code-block {
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(2, 6, 23, 0.85);
+}
+.sp-md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: rgba(30, 41, 59, 0.85);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+html.dark .sp-md-code-head {
+  background: rgba(15, 23, 42, 0.92);
+}
+.sp-md-code-lang {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: #cbd5e1;
+  text-transform: lowercase;
+}
+.sp-md-code-copy {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(51, 65, 85, 0.55);
+  color: #f1f5f9;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.sp-md-code-copy:hover {
+  background: rgba(71, 85, 105, 0.85);
+}
+.sp-md-code-copy:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 1px;
+}
+.sp-md-code-block pre {
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+}
 
 /* ── 角色头像动作徽章 + 浏览器实时预览大卡 ── */
 
