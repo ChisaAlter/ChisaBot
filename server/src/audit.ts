@@ -141,6 +141,7 @@ export const auditEventTypes = [
    * out.
    */
   "mcp.call_failed",
+  "mcp.admin_tool_tested",
   /*
    * Something presenting itself as a Bot asked to spend a grant and was turned away at the door.
    *

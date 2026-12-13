@@ -136,6 +136,21 @@ export class McpEnhancementValidationError extends Error {
   }
 }
 
+export class McpOAuthRefreshError extends Error {
+  readonly status = 502;
+  readonly serverId: string;
+  readonly httpStatus?: number;
+
+  constructor(serverId: string, message: string, httpStatus?: number) {
+    super(message);
+    this.name = "McpOAuthRefreshError";
+    this.serverId = serverId;
+    if (httpStatus !== undefined) {
+      this.httpStatus = httpStatus;
+    }
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -603,6 +618,8 @@ type SealedMcpOAuth = {
   accessToken?: string;
   refreshToken?: string;
   expiresAt?: string | null;
+  lastRefreshError?: string | null;
+  lastRefreshErrorAt?: string | null;
 };
 
 export type StoredMcpEnhancementRow = {
@@ -1131,6 +1148,8 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
           hasClientSecret: Boolean(oauth.clientSecret),
           hasToken: Boolean(oauth.accessToken || oauth.refreshToken),
           expiresAt: oauth.expiresAt ?? null,
+          lastRefreshError: oauth.lastRefreshError ?? null,
+          lastRefreshErrorAt: oauth.lastRefreshErrorAt ?? null,
         }
       : null;
 
@@ -1371,6 +1390,8 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
                 : sameOrigin
                   ? (prevOAuth?.expiresAt ?? null)
                   : null,
+            lastRefreshError: null,
+            lastRefreshErrorAt: null,
           };
           next.encryptedOAuth = await encryptSecret(
             encryptionKey,
@@ -1411,71 +1432,148 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
         Date.parse(oauth.expiresAt) <= nowFn() + OAUTH_REFRESH_SKEW_MS &&
         oauth.clientId
       ) {
+        const currentOAuth = oauth;
+        const currentRefreshToken = oauth.refreshToken;
+        const currentClientId = oauth.clientId;
+        const scrubOAuthSecrets = (raw: string): string => {
+          let safe = raw;
+          for (const secret of [
+            currentOAuth.clientSecret,
+            currentOAuth.accessToken,
+            currentRefreshToken,
+          ]) {
+            if (secret && secret.length >= 4 && safe.includes(secret)) {
+              safe = safe.split(secret).join("[REDACTED]");
+            }
+          }
+          return safe.slice(0, 400);
+        };
+        const recordAndThrowRefreshFailure = async (
+          reason: string,
+          httpStatus?: number,
+        ): Promise<never> => {
+          const safeReason = scrubOAuthSecrets(reason);
+          const nowIso = new Date(nowFn()).toISOString();
+          const failedOAuth: SealedMcpOAuth = {
+            ...currentOAuth,
+            lastRefreshError: safeReason,
+            lastRefreshErrorAt: nowIso,
+          };
+          const encryptedOAuth = await encryptSecret(
+            encryptionKey,
+            JSON.stringify(failedOAuth),
+          );
+          await storage.updateOAuthOnly(serverId, encryptedOAuth, nowIso);
+          throw new McpOAuthRefreshError(serverId, safeReason, httpStatus);
+        };
+
         const params = new URLSearchParams({
           grant_type: "refresh_token",
-          refresh_token: oauth.refreshToken,
-          client_id: oauth.clientId,
+          refresh_token: currentRefreshToken,
+          client_id: currentClientId,
         });
-        if (oauth.clientSecret) {
-          params.set("client_secret", oauth.clientSecret);
+        if (currentOAuth.clientSecret) {
+          params.set("client_secret", currentOAuth.clientSecret);
         }
-        const response = options.refreshFetch
-          ? await options.refreshFetch(oauth.tokenUrl, {
-              method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: params.toString(),
-            })
-          : await guardedFetchResponse(oauth.tokenUrl, {
-              method: "POST",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              body: params.toString(),
-              manualRedirect: true,
-              maxBytes: 256 * 1024,
-              timeoutMs: 15_000,
-            });
-        if (response.ok) {
-          const body = (await response.json().catch(() => null)) as {
-            access_token?: unknown;
-            refresh_token?: unknown;
-            expires_in?: unknown;
-          } | null;
-          if (
-            typeof body?.access_token === "string" &&
-            body.access_token.length > 0 &&
-            body.access_token.length <= 8192 &&
-            !/[\r\n\0]/.test(body.access_token)
-          ) {
-            const expiresIn =
-              typeof body.expires_in === "number" &&
-              Number.isFinite(body.expires_in) &&
-              body.expires_in > 0
-                ? body.expires_in
-                : 3600;
-            const nextRefresh =
-              typeof body.refresh_token === "string" &&
-              body.refresh_token.length > 0 &&
-              body.refresh_token.length <= 8192 &&
-              !/[\r\n\0]/.test(body.refresh_token)
-                ? body.refresh_token
-                : oauth.refreshToken;
-            oauth = {
-              ...oauth,
-              accessToken: body.access_token,
-              refreshToken: nextRefresh,
-              expiresAt: new Date(nowFn() + expiresIn * 1000).toISOString(),
-            };
-            const encryptedOAuth = await encryptSecret(
-              encryptionKey,
-              JSON.stringify(oauth),
-            );
-            // 仅定向更新 OAuth 密文，绝不拿旧 row 全量 upsert 覆盖并发修改的 disabledTools/customInstructions/customHeaders
-            await storage.updateOAuthOnly(
-              serverId,
-              encryptedOAuth,
-              new Date(nowFn()).toISOString(),
-            );
-          }
+        let response: Response;
+        try {
+          response = options.refreshFetch
+            ? await options.refreshFetch(currentOAuth.tokenUrl, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/x-www-form-urlencoded",
+                },
+                body: params.toString(),
+              })
+            : await guardedFetchResponse(currentOAuth.tokenUrl, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/x-www-form-urlencoded",
+                },
+                body: params.toString(),
+                manualRedirect: true,
+                maxBytes: 256 * 1024,
+                timeoutMs: 15_000,
+              });
+        } catch (error) {
+          const msg =
+            error instanceof Error ? error.message : String(error ?? "unknown");
+          return await recordAndThrowRefreshFailure(
+            `OAuth2 令牌刷新请求失败：${msg}`,
+          );
         }
+        if (!response.ok) {
+          return await recordAndThrowRefreshFailure(
+            `OAuth2 令牌刷新失败（HTTP ${response.status}），请更新凭据或重新授权。`,
+            response.status,
+          );
+        }
+        let body: {
+          access_token?: unknown;
+          refresh_token?: unknown;
+          expires_in?: unknown;
+        } | null = null;
+        try {
+          const parsed = (await response.json()) as unknown;
+          body = isPlainObject(parsed)
+            ? (parsed as {
+                access_token?: unknown;
+                refresh_token?: unknown;
+                expires_in?: unknown;
+              })
+            : null;
+        } catch {
+          body = null;
+        }
+        if (!body) {
+          return await recordAndThrowRefreshFailure(
+            "OAuth2 令牌刷新响应不是有效的 JSON 对象，已中止使用过期令牌。",
+            response.status,
+          );
+        }
+        const nextAccessToken = body.access_token;
+        if (
+          typeof nextAccessToken !== "string" ||
+          nextAccessToken.length === 0 ||
+          nextAccessToken.length > 8192 ||
+          /[\r\n\0]/.test(nextAccessToken)
+        ) {
+          return await recordAndThrowRefreshFailure(
+            "OAuth2 令牌刷新响应缺少有效的 access_token 字段，已中止使用过期令牌。",
+            response.status,
+          );
+        }
+        const expiresIn =
+          typeof body.expires_in === "number" &&
+          Number.isFinite(body.expires_in) &&
+          body.expires_in > 0
+            ? body.expires_in
+            : 3600;
+        const nextRefresh =
+          typeof body.refresh_token === "string" &&
+          body.refresh_token.length > 0 &&
+          body.refresh_token.length <= 8192 &&
+          !/[\r\n\0]/.test(body.refresh_token)
+            ? body.refresh_token
+            : currentOAuth.refreshToken;
+        oauth = {
+          ...currentOAuth,
+          accessToken: nextAccessToken,
+          refreshToken: nextRefresh,
+          expiresAt: new Date(nowFn() + expiresIn * 1000).toISOString(),
+          lastRefreshError: null,
+          lastRefreshErrorAt: null,
+        };
+        const encryptedOAuth = await encryptSecret(
+          encryptionKey,
+          JSON.stringify(oauth),
+        );
+        // 仅定向更新 OAuth 密文，绝不拿旧 row 全量 upsert 覆盖并发修改的 disabledTools/customInstructions/customHeaders
+        await storage.updateOAuthOnly(
+          serverId,
+          encryptedOAuth,
+          new Date(nowFn()).toISOString(),
+        );
       }
 
       const hasAuthHeader = Object.keys(extraHeaders).some(
