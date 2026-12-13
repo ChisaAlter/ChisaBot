@@ -7004,7 +7004,7 @@ body[data-has-takeover] .install-hint { display: none; }
 
 /* §42.6 历史对话（机器人 ⋯ → 历史对话）：小弹窗里一列对话，点一条切换。行高 52、圆角 12、14/12 字号、4 的倍数间距；
  * 悬停只换底色（不位移）。当前那条蓝色小标签。加载用三条骨架（反馈第 ② 级）。 */
-.bot-history-list { display: flex; flex-direction: column; gap: 4px; margin: 12px -8px 0; max-height: min(60vh, 420px); overflow-y: auto; overscroll-behavior: contain; padding: 0 4px; }
+.bot-history-list { display: flex; flex-direction: column; gap: 4px; margin: 12px -8px 0; max-height: min(60vh, 420px); overflow-y: auto; overscroll-behavior: contain; padding: 0 4px; list-style: none; }
 .bot-history-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 12px; border-radius: 12px; text-align: left; color: var(--glass-ink-2); background: transparent; transition: background-color var(--dur-0, 120ms) linear; }
 .bot-history-row:hover, .bot-history-row:focus-visible { background: rgba(22, 24, 29, 0.05); color: var(--glass-ink); outline: none; }
 .bot-history-row:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
