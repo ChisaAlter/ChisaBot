@@ -1144,10 +1144,10 @@ html[data-theme="aurora"] {
   --ink-primary: #0f363c;
   --ink-primary-hover: #184d55;
   --on-primary: #ffffff;
-  --accent: #0d9488;
+  --accent: #09786e;
   --accent-ink: #06504b;
-  --accent-soft: rgba(13, 148, 136, 0.13);
-  --accent-ring: rgba(13, 148, 136, 0.95);
+  --accent-soft: rgba(9, 120, 110, 0.13);
+  --accent-ring: rgba(9, 120, 110, 0.95);
   --active-wash: rgba(13, 148, 136, 0.1);
   --island-border: rgba(13, 148, 136, 0.13);
   --island-border-hover: rgba(13, 148, 136, 0.34);
@@ -1565,10 +1565,10 @@ html[data-theme="deepseek"] {
   --ink-primary: #0f1115;
   --ink-primary-hover: #43454a;
   --on-primary: #ffffff;
-  --accent: #4176e6;
+  --accent: #2260e4;
   --accent-ink: #1d3b8b;
-  --accent-soft: rgba(65, 118, 230, 0.12);
-  --accent-ring: rgba(65, 118, 230, 0.88);
+  --accent-soft: rgba(34, 96, 228, 0.12);
+  --accent-ring: rgba(34, 96, 228, 0.88);
   --active-wash: rgba(65, 118, 230, 0.09);
   --chrome-bg: #f3f5f8;
   --stage-bg: #ffffff;
@@ -1818,10 +1818,10 @@ html[data-theme="claude"] {
   --ink-primary: #262522;
   --ink-primary-hover: #3b3933;
   --on-primary: #faf9f5;
-  --accent: #c6613f;
+  --accent: #a14b2e;
   --accent-ink: #74270e;
-  --accent-soft: rgba(198, 97, 63, 0.13);
-  --accent-ring: rgba(198, 97, 63, 0.92);
+  --accent-soft: rgba(161, 75, 46, 0.13);
+  --accent-ring: rgba(161, 75, 46, 0.92);
   --active-wash: rgba(198, 97, 63, 0.1);
   /* Claude 暖纸实色：自动降级关闭 Vaso 折射，保留连续暖纸 L 形外框与 14px 内圆角 */
   --chrome-bg: #f3efe6;

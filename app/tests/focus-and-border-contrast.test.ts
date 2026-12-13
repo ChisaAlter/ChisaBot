@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deriveCustomAccentVars } from "../src/lib/theme-family";
+import { deriveCustomAccentVars, THEMES } from "../src/lib/theme-family";
 
 type Rgb = [number, number, number];
 
@@ -116,5 +116,32 @@ describe("deriveCustomAccentVars WCAG non-text and focus contrast", () => {
     const darkResult = fn("#2563eb", true);
     expect(lightResult).toEqual(deriveCustomAccentVars("#2563eb", false));
     expect(darkResult).toEqual(deriveCustomAccentVars("#2563eb", true));
+  });
+});
+
+describe("THEMES built-in light and dark accent WCAG AA contrast", () => {
+  test("darkens aurora, deepseek, and claude light accent swatches to compliant values", () => {
+    const byId = new Map(THEMES.map((theme) => [theme.id, theme]));
+    expect(byId.get("aurora")?.light.accent).toBe("#09786e");
+    expect(byId.get("deepseek")?.light.accent).toBe("#2260e4");
+    expect(byId.get("claude")?.light.accent).toBe("#a14b2e");
+  });
+
+  test("guarantees >= 4.5:1 contrast for onAccent on accent and light accent on light surfaces across all 6 built-in themes", () => {
+    expect(THEMES.length).toBe(6);
+    for (const theme of THEMES) {
+      expect(
+        contrastRatio(theme.light.onAccent, theme.light.accent),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(theme.light.accent, theme.light.bg),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(theme.light.accent, theme.light.surface),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(theme.dark.onAccent, theme.dark.accent),
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

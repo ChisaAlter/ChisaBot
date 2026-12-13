@@ -3409,11 +3409,181 @@ export function findSemanticTokenContrastViolations(
   return found;
 }
 
+const BUILTIN_THEME_IDS = [
+  "sky",
+  "aurora",
+  "porcelain",
+  "deepseek",
+  "claude",
+  "cossui",
+] as const;
+
+const LIGHT_ACCENT_SURFACE_TOKENS = [
+  "--stage-bg",
+  "--card-bg",
+  "--chrome-bg",
+  "--control-bg",
+  "--inset",
+] as const;
+
+function parseThemeBlockSelector(
+  selectorText: string,
+): { theme: string; mode: "light" | "dark" } | null {
+  const normalized = selectorText.trim();
+  if (normalized === ":root") {
+    return { theme: "sky", mode: "light" };
+  }
+  if (normalized === "html.dark" || normalized === ".dark") {
+    return { theme: "sky", mode: "dark" };
+  }
+  const darkMatch =
+    /^(?:html)?\.dark\[data-theme=["']([a-z0-9-]+)["']\]$/i.exec(normalized);
+  if (darkMatch?.[1]) {
+    return { theme: darkMatch[1].toLowerCase(), mode: "dark" };
+  }
+  const lightMatch = /^(?:html)?\[data-theme=["']([a-z0-9-]+)["']\]$/i.exec(
+    normalized,
+  );
+  if (lightMatch?.[1]) {
+    return { theme: lightMatch[1].toLowerCase(), mode: "light" };
+  }
+  return null;
+}
+
+export function findBuiltInThemeAccentContrastViolations(
+  tokensCssText: string,
+  rel = "app/src/styles/tokens.css",
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(tokensCssText, {
+    positions: true,
+    parseCustomProperty: true,
+  });
+
+  const blocks = new Map<
+    string,
+    Map<string, { hex: string | null; line?: number }>
+  >();
+  const getBlock = (key: string) => {
+    let map = blocks.get(key);
+    if (!map) {
+      map = new Map();
+      blocks.set(key, map);
+    }
+    return map;
+  };
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      if (rule.prelude.type !== "SelectorList") return;
+      const targets: Array<{ theme: string; mode: "light" | "dark" }> = [];
+      rule.prelude.children.forEach((child) => {
+        if (child.type !== "Selector") return;
+        const parsed = parseThemeBlockSelector(csstree.generate(child));
+        if (parsed) targets.push(parsed);
+      });
+      if (targets.length === 0) return;
+
+      csstree.walk(rule.block, {
+        visit: "Declaration",
+        enter(decl) {
+          if (!decl.property.startsWith("--")) return;
+          const hex = extractDeclarationHex(decl.value);
+          if (!hex) return;
+          const line = decl.loc?.start.line ?? rule.loc?.start.line;
+          for (const target of targets) {
+            getBlock(`${target.mode}:${target.theme}`).set(decl.property, {
+              hex,
+              line,
+            });
+          }
+        },
+      });
+    },
+  });
+
+  const mergeTheme = (mode: "light" | "dark", theme: string) => {
+    const merged = new Map(blocks.get(`${mode}:sky`) ?? []);
+    if (theme !== "sky") {
+      for (const [k, v] of blocks.get(`${mode}:${theme}`) ?? []) {
+        merged.set(k, v);
+      }
+    }
+    return merged;
+  };
+
+  for (const theme of BUILTIN_THEME_IDS) {
+    for (const mode of ["light", "dark"] as const) {
+      const tokens = mergeTheme(mode, theme);
+      const accent = tokens.get("--accent");
+      const onAccent = tokens.get("--ink-on-accent");
+      if (!accent?.hex || !onAccent?.hex) {
+        found.push({
+          rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+          file: rel,
+          line: accent?.line ?? onAccent?.line,
+          message: `Missing --accent or --ink-on-accent hex token for built-in ${mode} theme "${theme}"`,
+        });
+        continue;
+      }
+      const onAccentRatio = wcagContrastRatio(onAccent.hex, accent.hex);
+      if (onAccentRatio === null || onAccentRatio < 4.5) {
+        found.push({
+          rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+          file: rel,
+          line: accent.line ?? onAccent.line,
+          message: `Built-in ${mode} theme "${theme}" --ink-on-accent (${onAccent.hex}) on --accent (${accent.hex}) measures ${onAccentRatio === null ? "invalid" : `${onAccentRatio.toFixed(2)}:1`}, below WCAG 2.2 AA 4.5:1`,
+        });
+      }
+
+      if (mode === "light") {
+        const accentInk = tokens.get("--accent-ink");
+        for (const surfaceProp of LIGHT_ACCENT_SURFACE_TOKENS) {
+          const surface = tokens.get(surfaceProp);
+          if (!surface?.hex) continue;
+          // `sky` 默认浅色保留既定 #2563eb，在主表面均 >= 4.5:1，--inset (#ececef) 4.38:1 由 --accent-ink 承载正文对比度。
+          const minAccentRatio =
+            theme === "sky" && surfaceProp === "--inset" ? 3.0 : 4.5;
+          const accentRatio = wcagContrastRatio(accent.hex, surface.hex);
+          if (accentRatio === null || accentRatio < minAccentRatio) {
+            found.push({
+              rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+              file: rel,
+              line: accent.line ?? surface.line,
+              message: `Built-in light theme "${theme}" --accent (${accent.hex}) on ${surfaceProp} (${surface.hex}) measures ${accentRatio === null ? "invalid" : `${accentRatio.toFixed(2)}:1`}, below WCAG 2.2 minimum ${minAccentRatio.toFixed(1)}:1`,
+            });
+          }
+          if (accentInk?.hex) {
+            const inkRatio = wcagContrastRatio(accentInk.hex, surface.hex);
+            if (inkRatio === null || inkRatio < 4.5) {
+              found.push({
+                rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+                file: rel,
+                line: accentInk.line ?? surface.line,
+                message: `Built-in light theme "${theme}" --accent-ink (${accentInk.hex}) on ${surfaceProp} (${surface.hex}) measures ${inkRatio === null ? "invalid" : `${inkRatio.toFixed(2)}:1`}, below WCAG 2.2 AA 4.5:1`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return found;
+}
+
 function checkCssSemanticColorContracts(): void {
   const tokensPath = path.join(ROOT, "app", "src", "styles", "tokens.css");
   const tokensRel = relPath(tokensPath);
   const tokensText = readFileSync(tokensPath, "utf8");
   for (const v of findSemanticTokenContrastViolations(tokensText, tokensRel)) {
+    violations.push(v);
+  }
+  for (const v of findBuiltInThemeAccentContrastViolations(
+    tokensText,
+    tokensRel,
+  )) {
     violations.push(v);
   }
 
