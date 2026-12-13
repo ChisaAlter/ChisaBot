@@ -7,6 +7,7 @@ import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { Card, ErrorCard, SaveBar } from "@/components/ui/skyglass";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { WorkflowEditor } from "@/components/workflows/editor";
 import { requireExtra } from "@/lib/deployment/extras";
@@ -131,17 +132,28 @@ function WorkflowEditPage() {
   const shown = [...problems, ...serverProblems.filter((p) => !problems.includes(p))];
 
   return (
-    <PageShell
-      action={
-        <div className="flex items-center gap-2">
-          <div className="wf-seg" role="tablist" aria-label="视图">
-            <button aria-selected={view === "form"} className={cn("wf-seg-item", view === "form" && "is-on")} onClick={() => setView("form")} role="tab" type="button">
-              {"表单"}
-            </button>
-            <button aria-selected={view === "file"} className={cn("wf-seg-item", view === "file" && "is-on")} onClick={() => setView("file")} role="tab" type="button">
-              {"WORKFLOW.md"}
-            </button>
-          </div>
+    <Tabs
+      className="contents"
+      onValueChange={(next) => setView(next as "form" | "file")}
+      value={view}
+    >
+      <PageShell
+        action={
+          <div className="flex items-center gap-2">
+            <TabsList aria-label="视图" className="wf-seg">
+              <TabsTrigger
+                className={cn("wf-seg-item", view === "form" && "is-on")}
+                value="form"
+              >
+                {"表单"}
+              </TabsTrigger>
+              <TabsTrigger
+                className={cn("wf-seg-item", view === "file" && "is-on")}
+                value="file"
+              >
+                {"WORKFLOW.md"}
+              </TabsTrigger>
+            </TabsList>
           {isNew ? (
             <Button disabled={problems.length > 0} feedback="create" onClick={() => void save.run().catch((e: Error) => toast.error(e.message))} size="sm" state={save.state}>
               <IconPlus />
@@ -213,11 +225,12 @@ function WorkflowEditPage() {
         <p className="wf-muted mt-3">{warnings.join(" ")}</p>
       ) : null}
 
-      {view === "form" ? (
+      <TabsContent value="form">
         <WorkflowEditor onChange={setDraft} readOnly={readOnly} value={draft} />
-      ) : (
+      </TabsContent>
+      <TabsContent value="file">
         <SourceView def={draft} />
-      )}
+      </TabsContent>
 
       {!isNew && !readOnly ? (
         <SaveBar show={dirty}>
@@ -229,7 +242,8 @@ function WorkflowEditPage() {
           </Button>
         </SaveBar>
       ) : null}
-    </PageShell>
+      </PageShell>
+    </Tabs>
   );
 }
 

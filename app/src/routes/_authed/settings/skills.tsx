@@ -17,7 +17,7 @@ import {
   useNavigate,
   useSearch,
 } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -865,6 +865,7 @@ function SkillDialog({
   const valid = slugOk && form.title.trim() && form.instructions.trim();
   const dirty =
     !readOnly && save.state !== "success" && formDirty(initial, form);
+  const skillTabIdPrefix = useId();
   const guardedOpenChange = useGuardedOpenChange(dirty, onOpenChange);
   return (
     <Dialog onOpenChange={guardedOpenChange} open={open}>
@@ -888,6 +889,7 @@ function SkillDialog({
             {skill ? (
               <GlassTabs<"editor" | "governance">
                 ariaLabel="技能编辑与治理视图"
+                idPrefix={skillTabIdPrefix}
                 items={[
                   {
                     value: "editor",
@@ -909,50 +911,62 @@ function SkillDialog({
           </div>
         </DialogHeader>
         {skill && tab === "governance" ? (
-          <ContentEnter
+          <div
+            aria-labelledby={`${skillTabIdPrefix}-tab-governance`}
             className="flex min-h-0 flex-1 flex-col"
-            key="governance"
+            id={`${skillTabIdPrefix}-panel-governance`}
+            role="tabpanel"
           >
-            <DialogBody className="mt-4">
-              <SkillVersionsPanel
-                onRestored={(restored) => {
-                  const synced = {
-                    slug: restored.slug,
-                    title: restored.title,
-                    summary: restored.summary,
-                    instructions: restored.instructions,
-                    requiresToolsText: (restored.requiresTools ?? []).join(
-                      ", ",
-                    ),
-                    reason: "",
-                    shared: !restored.mine,
-                  };
-                  setForm(synced);
-                  setInitial(synced);
-                }}
-                readOnly={readOnly}
-                skillSlug={skill.slug}
-              />
-            </DialogBody>
-            <DialogFooter className="mt-4">
-              <Button
-                onClick={() => onOpenChange(false)}
-                type="button"
-                variant="ghost"
-              >
-                {"关闭"}
-              </Button>
-            </DialogFooter>
-          </ContentEnter>
+            <ContentEnter
+              className="flex min-h-0 flex-1 flex-col"
+              key="governance"
+            >
+              <DialogBody className="mt-4">
+                <SkillVersionsPanel
+                  onRestored={(restored) => {
+                    const synced = {
+                      slug: restored.slug,
+                      title: restored.title,
+                      summary: restored.summary,
+                      instructions: restored.instructions,
+                      requiresToolsText: (restored.requiresTools ?? []).join(
+                        ", ",
+                      ),
+                      reason: "",
+                      shared: !restored.mine,
+                    };
+                    setForm(synced);
+                    setInitial(synced);
+                  }}
+                  readOnly={readOnly}
+                  skillSlug={skill.slug}
+                />
+              </DialogBody>
+              <DialogFooter className="mt-4">
+                <Button
+                  onClick={() => onOpenChange(false)}
+                  type="button"
+                  variant="ghost"
+                >
+                  {"关闭"}
+                </Button>
+              </DialogFooter>
+            </ContentEnter>
+          </div>
         ) : (
           <form
+            aria-labelledby={
+              skill ? `${skillTabIdPrefix}-tab-editor` : undefined
+            }
             className="ch-content-enter flex min-h-0 flex-1 flex-col"
+            id={skill ? `${skillTabIdPrefix}-panel-editor` : undefined}
             key="editor"
             onSubmit={(event) => {
               event.preventDefault();
               if (valid && !readOnly && save.state !== "pending")
                 void save.run();
             }}
+            role={skill ? "tabpanel" : undefined}
           >
             <DialogBody className="mt-4">
               <FieldGroup>
