@@ -1,11 +1,15 @@
 import {
+  BlockedUrlError,
+  type GuardedFetchOptions,
+  guardedFetchStream,
+} from "../../../shared/net/guarded-fetch";
+import {
   DEFAULT_SPEECH_TTS_SPEED,
   DEFAULT_SPEECH_TTS_VOICE,
   type SpeechTtsProvider,
 } from "../../../shared/speech";
 import { VOICE_SAMPLE_RATE } from "../../../shared/voice-call";
 import type { SpeechTtsConfig } from "../audio/speech-service";
-import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 
 /** 每次通过 WS 下发的流式 PCM 块上限（24KB ≈ 500ms @ 24kHz PCM16LE）。 */
 export const VOICE_TTS_CHUNK_BYTES = 24_000;
@@ -60,8 +64,39 @@ export type VoiceStreamTts = {
   close(): void;
 };
 
-function defaultTransport(url: string, init: RequestInit): Promise<Response> {
-  return trustedEndpointFetch("model-provider", url, init);
+function normalizeHeaders(
+  headers: HeadersInit | undefined,
+): Record<string, string> {
+  if (!headers) return {};
+  if (headers instanceof Headers) {
+    const record: Record<string, string> = {};
+    headers.forEach((value, key) => {
+      record[key] = value;
+    });
+    return record;
+  }
+  if (Array.isArray(headers)) {
+    const record: Record<string, string> = {};
+    for (const [key, value] of headers) {
+      record[key] = value;
+    }
+    return record;
+  }
+  return { ...headers };
+}
+
+function createDefaultTransport(
+  resolveDns?: GuardedFetchOptions["resolve"],
+): VoiceTtsTransport {
+  return (url: string, init: RequestInit): Promise<Response> =>
+    guardedFetchStream(url, {
+      method: init.method ?? "POST",
+      headers: normalizeHeaders(init.headers),
+      ...(init.body !== undefined ? { body: init.body } : {}),
+      ...(init.signal ? { signal: init.signal } : {}),
+      allowPrivate: true,
+      ...(resolveDns ? { resolve: resolveDns } : {}),
+    });
 }
 
 function normalizeBaseUrl(raw: string): string {
@@ -175,7 +210,7 @@ function buildSynthesisPayload(
 /**
  * 独立流式 PCM16 TTS 合成器（不改动 `server/src/audio/speech-service.ts`）：
  * - 支持 OpenAI 兼容（`/audio/speech`）与 Fish Audio（`/v1/tts`）；
- * - 统一走 `trustedEndpointFetch("model-provider")` 严禁重定向；
+ * - 统一走 `guardedFetchStream`（`allowPrivate: true`）执行 DNS 校验、IP 钉死并严禁重定向；
  * - 边收 `ReadableStream` 边按 2 字节采样边界切 ≤24KB 块输出；
  * - 单句最大时长/字节封顶防 OOM，随时响应 `AbortSignal` 秒级取消。
  */
@@ -185,12 +220,15 @@ export function createVoiceStreamTts(options: {
     | SpeechTtsConfig
     | undefined;
   transport?: VoiceTtsTransport;
+  /** 可选自定义 DNS 解析器（测试隔离用；默认走系统 DNS + IP pinning）。 */
+  resolveDns?: GuardedFetchOptions["resolve"];
   timeoutMs?: number;
   maxSentenceBytes?: number;
   maxConcurrent?: number;
   chunkBytes?: number;
 }): VoiceStreamTts {
-  const transport = options.transport ?? defaultTransport;
+  const transport =
+    options.transport ?? createDefaultTransport(options.resolveDns);
   const timeoutMs = Math.max(
     1_000,
     options.timeoutMs ?? DEFAULT_TTS_TIMEOUT_MS,
@@ -305,6 +343,14 @@ export function createVoiceStreamTts(options: {
         signal: controller.signal,
       });
 
+      if (response.status >= 300 && response.status < 400) {
+        throw new VoiceStreamTtsError(
+          "upstream-failed",
+          "语音合成服务返回重定向，已拒绝请求。",
+          502,
+        );
+      }
+
       if (!response.ok) {
         throw mapUpstreamStatusError(response.status);
       }
@@ -396,6 +442,13 @@ export function createVoiceStreamTts(options: {
     } catch (error) {
       if (error instanceof VoiceStreamTtsError) {
         throw error;
+      }
+      if (error instanceof BlockedUrlError) {
+        throw new VoiceStreamTtsError(
+          "upstream-failed",
+          "语音合成服务地址被安全策略拦截。",
+          502,
+        );
       }
       if (timedOut) {
         throw new VoiceStreamTtsError(
