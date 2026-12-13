@@ -145,6 +145,7 @@ import type { AdaptiveRouter } from "./adaptive-router";
 import {
   CoworkerUnavailableError,
   createActorAgentResolver,
+  type TurnAssemblyAppScope,
 } from "./agent-resolver";
 import { createBotFactory, createBotFactoryQueries } from "./bot-factory";
 import {
@@ -635,10 +636,70 @@ export function createTurnToolAndResolverAssembly(deps: {
     return app.createdBy === actor.id;
   };
 
+  const resolveTurnActor = (
+    actorId: string,
+    turnAppScope?: TurnAssemblyAppScope,
+  ): Promise<{ id: string; role: string }> => {
+    if (turnAppScope) {
+      turnAppScope.actorPromise ??= actorFor(actorId);
+      return turnAppScope.actorPromise;
+    }
+    return actorFor(actorId);
+  };
+
+  const loadActiveApprovedApps = async () => {
+    if (typeof appPackageStore.listActiveApprovedForTurn === "function") {
+      return appPackageStore.listActiveApprovedForTurn();
+    }
+    // 兼容仅桩化 `list()` 的轻量测试替身。
+    const listed = await appPackageStore.list();
+    return listed
+      .filter(
+        (
+          app,
+        ): app is typeof app & {
+          installed: true;
+          enabled: true;
+          approvedDigest: string;
+        } =>
+          app.installed &&
+          app.enabled &&
+          !app.needsReview &&
+          Boolean(app.approvedDigest) &&
+          app.approvedDigest === app.currentDigest,
+      )
+      .map((app) => ({
+        id: app.id,
+        status: app.status,
+        installed: true as const,
+        enabled: true as const,
+        needsReview: false as const,
+        currentDigest: app.currentDigest,
+        approvedDigest: app.approvedDigest,
+        createdBy: app.createdBy,
+        version: app.version,
+        name: app.name,
+        runtime: app.runtime,
+        skills: app.skills,
+        files: [],
+      }));
+  };
+
+  const resolveTurnActiveApps = (
+    turnAppScope?: TurnAssemblyAppScope,
+  ) => {
+    if (turnAppScope) {
+      turnAppScope.activeAppsPromise ??= loadActiveApprovedApps();
+      return turnAppScope.activeAppsPromise;
+    }
+    return loadActiveApprovedApps();
+  };
+
   const loadPersonalMemoryForActor =
     (
       ownerUserId: string,
       getAvailableToolNames?: (botId: string) => ReadonlySet<string> | undefined,
+      memoryOptions?: { turnAppScope?: TurnAssemblyAppScope },
     ): LoadPersonalMemory =>
     async (botId, question, options) => {
       const personalMemory = createPersonalMemoryLoader(
@@ -646,6 +707,7 @@ export function createTurnToolAndResolverAssembly(deps: {
         ownerUserId,
       );
       const availableToolNames = getAvailableToolNames?.(botId);
+      const turnAppScope = memoryOptions?.turnAppScope;
       return (
         await Promise.all([
           currentDateContext(),
@@ -657,11 +719,19 @@ export function createTurnToolAndResolverAssembly(deps: {
               availableToolNames ? { availableToolNames } : undefined,
             )
             .catch(() => ""),
-          buildActiveAppSkillsPrompt({
-            store: appPackageStore,
-            availableToolNames: availableToolNames ?? new Set<string>(),
-            canExposeApp: (app) => canActorAccessApp(ownerUserId, app),
-          }).catch(() => ""),
+          (async () => {
+            const [actor, activeApps] = await Promise.all([
+              resolveTurnActor(ownerUserId, turnAppScope),
+              resolveTurnActiveApps(turnAppScope),
+            ]);
+            return buildActiveAppSkillsPrompt({
+              store: appPackageStore,
+              preloadedApps: activeApps,
+              availableToolNames: availableToolNames ?? new Set<string>(),
+              canExposeApp: (app) =>
+                actor.role === "admin" || app.createdBy === actor.id,
+            });
+          })().catch(() => ""),
           VAULT_GUIDANCE,
           github.guidance(ownerUserId).catch(() => ""),
           chatFiles.guidance(ownerUserId, botId).catch(() => ""),
@@ -679,7 +749,11 @@ export function createTurnToolAndResolverAssembly(deps: {
     (
       actorId: string,
       initiator: AuditInitiator = PERSON_INITIATOR,
-      options?: { isGroupChat?: boolean; turnContext?: TurnContext },
+      options?: {
+        isGroupChat?: boolean;
+        turnContext?: TurnContext;
+        turnAppScope?: TurnAssemblyAppScope;
+      },
     ) =>
     async (botId: string) => {
       const imConnection = imConnectionOf(initiator);
@@ -762,15 +836,21 @@ export function createTurnToolAndResolverAssembly(deps: {
               : [],
           () =>
             imDevices ? deviceToolsFor(actorId, botId, initiator) : emptyTools(),
-          () =>
-            enableApps
-              ? createApprovedAppTools({
-                  store: appPackageStore,
-                  runner: appSandboxRunner,
-                  botId,
-                  actorId,
-                  canExposeApp: (app) => canActorAccessApp(actorId, app),
-                  authorize: async (call) => {
+          async () => {
+            if (!enableApps) return [];
+            const [actor, activeApps] = await Promise.all([
+              resolveTurnActor(actorId, options?.turnAppScope),
+              resolveTurnActiveApps(options?.turnAppScope),
+            ]);
+            return createApprovedAppTools({
+              store: appPackageStore,
+              runner: appSandboxRunner,
+              preloadedApps: activeApps,
+              botId,
+              actorId,
+              canExposeApp: (app) =>
+                actor.role === "admin" || app.createdBy === actor.id,
+              authorize: async (call) => {
                     const detail = await appPackageStore
                       .get(call.appId)
                       .catch(() => null);
@@ -824,12 +904,16 @@ export function createTurnToolAndResolverAssembly(deps: {
                     }).catch(() => {});
                     return { allowed: true };
                   },
-                })
-              : emptyTools(),
+                });
+          },
           async () => {
             if (shouldCheckMcpAdd) {
               offerMcpAdd =
-                (await actorFor(actorId).catch(() => null))?.role === "admin";
+                (
+                  await resolveTurnActor(actorId, options?.turnAppScope).catch(
+                    () => null,
+                  )
+                )?.role === "admin";
             }
             return [];
           },

@@ -30,6 +30,7 @@ import {
 import type { ModelProxyQuotaOptions } from "../conversations/model-connection-proxy";
 import type { ToolImagePart } from "../conversations/tool-images";
 import type { LoadPersonalMemory } from "../memory/tools";
+import type { ActiveApprovedAppTurnRecord } from "../plugins/app-package";
 import type { PromptWorkbenchStore } from "../prompts/workbench-store";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
 import type { AdaptiveRouter } from "./adaptive-router";
@@ -61,6 +62,11 @@ export type ActorAgentResolver = {
   ): Promise<AbstractAgent>;
 };
 
+export type TurnAssemblyAppScope = {
+  actorPromise?: Promise<{ id: string; role: string }>;
+  activeAppsPromise?: Promise<readonly ActiveApprovedAppTurnRecord[]>;
+};
+
 export type ActorAgentResolverDependencies = {
   loadAgents: LoadAgentsForActor;
   /** Optional primary-key filtered single-agent loader; avoids full roster/vault scans on single-agent turns. */
@@ -78,7 +84,11 @@ export type ActorAgentResolverDependencies = {
   loadToolsForActor?: (
     actorId: string,
     initiator?: AuditInitiator,
-    options?: { isGroupChat?: boolean; turnContext?: TurnContext },
+    options?: {
+      isGroupChat?: boolean;
+      turnContext?: TurnContext;
+      turnAppScope?: TurnAssemblyAppScope;
+    },
   ) => LoadToolsForBot;
   signRunForActor?: (
     actorId: string,
@@ -107,6 +117,7 @@ export type ActorAgentResolverDependencies = {
   loadPersonalMemoryForActor?: (
     actorId: string,
     getAvailableToolNames?: (botId: string) => ReadonlySet<string> | undefined,
+    options?: { turnAppScope?: TurnAssemblyAppScope },
   ) => LoadPersonalMemory;
   quota?: Omit<ModelProxyQuotaOptions, "userId" | "isAdmin">;
   describeImageForActor?: (
@@ -227,12 +238,15 @@ export function createActorAgentResolver(
     const turnToolsByBot = new Map<string, ReadonlySet<string>>();
     // 单次解析作用域内记录当轮基础工具精确名称（不含 ref），供 handoffForActor 复用、避免二次加载工具清单。
     const turnBaseToolNamesByBot = new Map<string, readonly string[]>();
+    // 单次解析作用域内共享 actor 与活跃已批准微应用投影，避免 loadToolsForActor 与 loadPersonalMemoryForActor 重复查库。
+    const turnAppScope: TurnAssemblyAppScope = {};
     const baseLoadTools = deps.loadToolsForActor?.(
       actor.id,
       context?.initiator,
       {
         isGroupChat: isGroupTurn,
         ...(scopedTurnContext ? { turnContext: scopedTurnContext } : {}),
+        turnAppScope,
       },
     );
     const scopedLoadTools: LoadToolsForBot | undefined = baseLoadTools
@@ -272,8 +286,10 @@ export function createActorAgentResolver(
       deps.loadAttachmentForActor?.(actor.id),
       deps.markAttachmentsSentForActor?.(actor.id),
       undefined, // 位置占位参数
-      deps.loadPersonalMemoryForActor?.(actor.id, (botId) =>
-        turnToolsByBot.get(botId),
+      deps.loadPersonalMemoryForActor?.(
+        actor.id,
+        (botId) => turnToolsByBot.get(botId),
+        { turnAppScope },
       ),
       deps.resolveConnectionForAgent,
       // The self-map's one fact about the person: may they approve an admin action.
