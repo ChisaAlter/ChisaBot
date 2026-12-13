@@ -220,6 +220,34 @@ jobs:
             deploy/migrate-wait.sh \
             scripts/ops/check-trust-boundary.sh
 
+  workflow-and-shell-lint:
+    name: Workflow and shell lint (actionlint + shellcheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint GitHub Actions workflows with actionlint
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          version: "1.7.12"
+          shellcheck: true
+          # GitHub Actions self-repo local action prefix `$/` is required by zizmor (see PR #830),
+          # while actionlint v1.7.12 only recognizes `./`. Ignore only that specific syntax error.
+          flags: -ignore specifying\saction\s.\$/\.github/actions/\S+.\sin\sinvalid\sformat\sbecause\sref\sis\smissing
+      - name: Lint all tracked shell scripts with shellcheck
+        run: |
+          mapfile -d '' -t scripts < <(git ls-files -z '*.sh' '.githooks/*')
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "::error::No tracked shell scripts found."
+            exit 1
+          fi
+          echo "Linting ${#scripts[@]} tracked shell script(s) with shellcheck..."
+          shellcheck -x "${scripts[@]}"
+
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
@@ -285,7 +313,7 @@ jobs:
   ci-status:
     name: All required checks
     if: always()
-    needs: [typecheck-and-build, biome, pc-build, dsh-and-desktop-staging, container-checks, changes, android-tests]
+    needs: [typecheck-and-build, biome, pc-build, dsh-and-desktop-staging, container-checks, workflow-and-shell-lint, changes, android-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -296,6 +324,7 @@ jobs:
           PC_BUILD: ${{ needs.pc-build.result }}
           DSH_STAGING: ${{ needs.dsh-and-desktop-staging.result }}
           CONTAINER_CHECKS: ${{ needs.container-checks.result }}
+          WORKFLOW_SHELL_LINT: ${{ needs.workflow-and-shell-lint.result }}
           CHANGES: ${{ needs.changes.result }}
           ANDROID_NEEDED: ${{ needs.changes.outputs.android }}
           ANDROID_TESTS: ${{ needs.android-tests.result }}
@@ -306,6 +335,7 @@ jobs:
             "pc-build:$PC_BUILD" \
             "dsh-and-desktop-staging:$DSH_STAGING" \
             "container-checks:$CONTAINER_CHECKS" \
+            "workflow-and-shell-lint:$WORKFLOW_SHELL_LINT" \
             "changes:$CHANGES"; do
             name="${pair%%:*}"
             result="${pair#*:}"
