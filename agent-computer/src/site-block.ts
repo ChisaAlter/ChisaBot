@@ -76,7 +76,7 @@ export function classifySiteBlock(signal: Signal): SiteBlock | undefined {
 const BANNER_ID = "chisabot-site-block-banner";
 
 /** 在拦截页顶部盖一条中文提示。失败（页面已经跳走等）不影响结果。 */
-async function showBanner(page: Page, block: SiteBlock) {
+export async function showBanner(page: Page, block: SiteBlock) {
   await page
     .evaluate(
       ({ id, site }) => {

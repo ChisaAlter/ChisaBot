@@ -123,6 +123,30 @@ export function describeOptions(options: readonly NativeOption[]): string[] {
   return shown;
 }
 
+/**
+ * 一次 `evaluateAll` 同时确认 ref 是否存在并识别原生下拉框类型，避免 `count()` + `evaluate()` 二次往返。
+ * 与 `count()` 一样立即返回，不会等待超时。
+ */
+export async function resolveNativeSelectKind(
+  locator: Locator,
+): Promise<{ exists: boolean; kind: "select" | "option" | null }> {
+  const tags = await locator.evaluateAll((elements) =>
+    elements.slice(0, 1).map((el) => {
+      const name = el.tagName.toLowerCase();
+      if (name === "select")
+        return (el as HTMLSelectElement).multiple ? "multi" : "select";
+      if (name === "option" && el.closest("select")) return "option";
+      return "";
+    }),
+  );
+  if (tags.length === 0) return { exists: false, kind: null };
+  const tag = tags[0];
+  return {
+    exists: true,
+    kind: tag === "select" || tag === "option" ? tag : null,
+  };
+}
+
 /** 这个元素是原生下拉框、下拉框里的一项，还是别的。 */
 export async function nativeSelectKind(
   locator: Locator,
