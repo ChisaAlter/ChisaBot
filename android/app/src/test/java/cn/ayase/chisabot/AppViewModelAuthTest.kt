@@ -137,7 +137,7 @@ class AppViewModelAuthTest {
         cookies: FakeCookieStorage = FakeCookieStorage(),
         clock: () -> Long = { 1_000_000L },
         nshEnabled: Boolean = true,
-        resolvePairing: (Pairing.Link) -> String = ::resolvePairingOrigin,
+        resolvePairing: (Pairing.Link) -> String = { resolvePairingOrigin(it) },
     ): AppViewModel {
         val app = object : Application() {
             override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs

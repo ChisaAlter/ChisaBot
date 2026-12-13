@@ -108,13 +108,13 @@ class AppViewModel internal constructor(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
-    private val resolvePairing: (Pairing.Link) -> String = ::resolvePairingOrigin,
+    private val resolvePairing: (Pairing.Link) -> String = { resolvePairingOrigin(it) },
     private val deviceNameProvider: () -> String = { Pairing.deviceName(app.contentResolver) },
     private val deviceModelProvider: () -> String = Pairing::model,
     private val osVersionProvider: () -> String = Pairing::osVersion,
     private val nshEnabled: Boolean = BuildConfig.NSH_ENABLED,
 ) : AndroidViewModel(app) {
-    constructor(app: Application) : this(app = app)
+    constructor(app: Application) : this(app = app, gateway = DefaultAppGateway)
 
     val prefs = app.getSharedPreferences("chisabot", Context.MODE_PRIVATE)
     private val ctx get() = getApplication<Application>()
