@@ -192,11 +192,22 @@ export const RETRY_STRATEGY_LABEL: Record<WorkflowRetryStrategy, string> = {
   full_redo: "清空上下文重新开始",
 };
 
+export const WORKFLOW_GATE_VERDICTS = [
+  "pass",
+  "rework",
+  "fail",
+  "human",
+] as const;
+
 export const workflowStepGateSchema = z.strictObject({
   /** 开启后，机器人通过 submit_gate_result 提交 pass / rework / fail / human 结构化裁决。 */
   enabled: z.boolean(),
   /** 未配置 rejectTo 时，本步骤内部自修正的最大循环次数（默认 2）。 */
   maxLoops: z.number().int().min(1).max(5).optional(),
+  /** 结构化裁决前跳路由：按裁决键（pass / rework / fail / human）跳转到严格后续阶段的指定步骤，跳过中间阶段。 */
+  forwardTo: z
+    .partialRecord(z.enum(WORKFLOW_GATE_VERDICTS), key)
+    .optional(),
 });
 
 export const workflowStepSchema = z.strictObject({
@@ -356,9 +367,15 @@ export function workflowProblems(
   const embedded = new Set((def.skills ?? []).map((s) => s.slug));
   const inputs = new Set(def.inputs.map((i) => i.key));
   const allStepsById = new Map(def.steps.map((s) => [s.id, s]));
+  const stages = workflowStages(def.steps);
+  const stageIndexByStepId = new Map<string, number>();
+  stages.forEach((stage, stageIndex) => {
+    for (const s of stage) stageIndexByStepId.set(s.id, stageIndex);
+  });
   const seenSteps = new Set<string>();
   def.steps.forEach((step, index) => {
     const label = `第 ${index + 1} 步「${step.name}」`;
+    const myStageIndex = stageIndexByStepId.get(step.id) ?? -1;
     if (!bots.has(step.bot))
       problems.push(`${label}用的角色「${step.bot}」不存在。`);
     for (const skill of step.skills ?? []) {
@@ -382,6 +399,24 @@ export function workflowProblems(
         problems.push(
           `${label}打回的目标步骤「${step.rejectTo}」必须在它前面的阶段。`,
         );
+      }
+    }
+    if (step.gate?.forwardTo) {
+      for (const [verdict, targetId] of Object.entries(step.gate.forwardTo)) {
+        if (!targetId) continue;
+        const target = allStepsById.get(targetId);
+        if (!target) {
+          problems.push(
+            `${label}门禁前跳（${verdict}）的目标步骤「${targetId}」不存在。`,
+          );
+        } else {
+          const targetStageIndex = stageIndexByStepId.get(targetId) ?? -1;
+          if (targetStageIndex <= myStageIndex) {
+            problems.push(
+              `${label}门禁前跳（${verdict}）的目标步骤「${targetId}」必须在它后面的阶段。`,
+            );
+          }
+        }
       }
     }
     if (step.onFailure === "reject" && !step.rejectTo) {
@@ -556,6 +591,9 @@ export type WorkflowStepWaiting = {
   [key: string]: unknown;
 };
 
+/** 持久化到单步状态的渲染后提示词最大长度（防止 run state JSONB 膨胀）。 */
+export const MAX_RENDERED_PROMPT_CHARS = 32_000;
+
 export type WorkflowStepState = {
   id: string;
   name: string;
@@ -566,6 +604,8 @@ export type WorkflowStepState = {
   group?: string;
   status: WorkflowStepStatus;
   output: string;
+  /** 本步骤最近一次执行实际交给机器人的渲染后提示词（上限 32,000 字符）。 */
+  renderedPrompt?: string;
   error?: string;
   tokens: number;
   startedAt?: string;

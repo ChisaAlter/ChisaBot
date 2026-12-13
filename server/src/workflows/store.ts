@@ -4,13 +4,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
-import type { Database } from "../db/client";
-import { workflowRunEvents, workflowRuns, workflows } from "../db/schema";
 import type {
   WorkflowDefinition,
   WorkflowRunStatus,
   WorkflowStepState,
 } from "../../../shared/workflows";
+import type { Database } from "../db/client";
+import { workflowRunEvents, workflowRuns, workflows } from "../db/schema";
 
 export type StoredWorkflow = {
   id: string;
@@ -29,6 +29,8 @@ export type RunState = {
   stepsRun: number;
   /** 实际运行用掉的毫秒数（不含等待审批）。 */
   elapsedMs: number;
+  /** 单步重试模式：仅执行该步骤并立即结束本次运行，不重置也不执行下游阶段。 */
+  singleStepId?: string;
 };
 
 export type StoredRun = {

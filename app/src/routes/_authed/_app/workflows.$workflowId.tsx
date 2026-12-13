@@ -87,10 +87,13 @@ function WorkflowEditPage() {
         await queryClient.invalidateQueries({ queryKey: workflowKeys.library });
         setTimeout(() => void navigate({ to: "/workflows/$workflowId", params: { workflowId: workflow.id }, replace: true }), 500);
       } else {
-        const { workflow, warnings } = await workflowsApi.update(workflowId, parsed);
+        const { workflow, warnings, schedule } = await workflowsApi.update(workflowId, parsed);
         queryClient.setQueryData(workflowKeys.detail(workflowId), { workflow, warnings });
         await queryClient.invalidateQueries({ queryKey: workflowKeys.library });
         setDraft(structuredClone(workflow.definition));
+        if (schedule) {
+          toast.success(`已同步创建暂停的定时任务（${schedule.cron}）`);
+        }
       }
     } catch (error) {
       if (error instanceof WorkflowSaveError) setServerProblems(error.problems);
@@ -226,7 +229,12 @@ function WorkflowEditPage() {
       ) : null}
 
       <TabsContent value="form">
-        <WorkflowEditor onChange={setDraft} readOnly={readOnly} value={draft} />
+        <WorkflowEditor
+          onChange={setDraft}
+          readOnly={readOnly}
+          value={draft}
+          workflowId={workflowId}
+        />
       </TabsContent>
       <TabsContent value="file">
         <SourceView def={draft} />

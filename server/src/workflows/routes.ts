@@ -278,6 +278,7 @@ export function createWorkflowRoutes(options: {
       mode?: unknown;
       comment?: unknown;
       bindings?: unknown;
+      singleStep?: unknown;
     } | null;
     const actor = context.var.actor;
     const mode =
@@ -290,6 +291,7 @@ export function createWorkflowRoutes(options: {
       !Array.isArray(body.bindings)
         ? (body.bindings as Record<string, unknown>)
         : undefined;
+    const singleStep = body?.singleStep === true;
     try {
       const run = await engine.retry({
         ownerUserId: actor.id,
@@ -302,6 +304,7 @@ export function createWorkflowRoutes(options: {
           ? { comment: body.comment.trim() }
           : {}),
         ...(bindings ? { bindings } : {}),
+        ...(singleStep ? { singleStep: true } : {}),
         by: actor.name?.trim() || actor.email,
       });
       return context.json({ run: engine.view(run) });
@@ -603,6 +606,61 @@ export function createWorkflowRoutes(options: {
     }
   });
 
+  routes.post("/:id/preview-prompt", async (context) => {
+    const actor = context.var.actor;
+    const id = context.req.param("id");
+    const body = (await context.req.json().catch(() => null)) as {
+      stepId?: unknown;
+      definition?: unknown;
+      inputs?: unknown;
+      stepOutputs?: unknown;
+    } | null;
+    if (!body || typeof body.stepId !== "string" || !body.stepId.trim()) {
+      return context.json({ error: "请提供需要预览的步骤 ID（stepId）。" }, 400);
+    }
+    try {
+      let def: WorkflowDefinition;
+      if (body.definition !== undefined) {
+        def = validateDefinition(body.definition);
+      } else {
+        const found = await resolveWorkflow(store, actor.id, id);
+        if (!found) return context.json({ error: "找不到这个工作流。" }, 404);
+        def = found.definition;
+      }
+      const sampleInputs =
+        body.inputs &&
+        typeof body.inputs === "object" &&
+        !Array.isArray(body.inputs)
+          ? (body.inputs as Record<string, unknown>)
+          : undefined;
+      const sampleOutputs: Record<string, string> = {};
+      if (
+        body.stepOutputs &&
+        typeof body.stepOutputs === "object" &&
+        !Array.isArray(body.stepOutputs)
+      ) {
+        for (const [k, v] of Object.entries(
+          body.stepOutputs as Record<string, unknown>,
+        )) {
+          if (typeof v === "string") sampleOutputs[k] = v;
+        }
+      }
+      const preview = await engine.previewPrompt({
+        ownerUserId: actor.id,
+        definition: def,
+        stepId: body.stepId.trim(),
+        ...(sampleInputs ? { inputs: sampleInputs } : {}),
+        ...(Object.keys(sampleOutputs).length > 0
+          ? { stepOutputs: sampleOutputs }
+          : {}),
+      });
+      return context.json(preview);
+    } catch (error) {
+      const { body: b, status } = fail(error);
+      return context.json(b, status);
+    }
+  });
+
   routes.post("/:id/runs", async (context) => {
     const actor = context.var.actor;
     const found = await resolveWorkflow(
@@ -670,9 +728,35 @@ export function createWorkflowRoutes(options: {
           },
           409,
         );
+      const previous = await store.get(actor.id, id);
+      if (!previous) return context.json({ error: "找不到这个工作流。" }, 404);
       const saved = await store.update(actor.id, id, def);
       if (!saved) return context.json({ error: "找不到这个工作流。" }, 404);
       await audit(actor.id, "workflow_saved", { id, slug: def.slug });
+      const warnings = await warningsFor(actor.id, def);
+      let syncedSchedule:
+        | { id: string; status: "paused"; cron: string; title: string }
+        | undefined;
+      const nextCron = def.schedule?.cron?.trim() ?? "";
+      const prevCron = previous.definition.schedule?.cron?.trim() ?? "";
+      if (nextCron && nextCron !== prevCron && options.createPausedSchedule) {
+        const scheduleTitle =
+          def.schedule?.title?.trim() || `${def.name}（定时运行）`;
+        const created = await options.createPausedSchedule(
+          actor.id,
+          nextCron,
+          scheduleTitle,
+        );
+        syncedSchedule = {
+          id: created.id,
+          status: created.status,
+          cron: nextCron,
+          title: scheduleTitle,
+        };
+        warnings.push(
+          `已按定时计划（${nextCron}）同步创建定时任务「${scheduleTitle}」（默认暂停，需确认后开启）。`,
+        );
+      }
       return context.json({
         workflow: detail({
           id: saved.id,
@@ -680,7 +764,8 @@ export function createWorkflowRoutes(options: {
           definition: saved.definition,
           updatedAt: saved.updatedAt,
         }),
-        warnings: await warningsFor(actor.id, def),
+        warnings,
+        ...(syncedSchedule ? { schedule: syncedSchedule } : {}),
       });
     } catch (error) {
       const { body: b, status } = fail(error);

@@ -17,6 +17,7 @@ import {
   ACTIVE_RUN_STATUSES,
   effectiveConstraints,
   estimateTokens,
+  MAX_RENDERED_PROMPT_CHARS,
   OUTPUT_FORMAT_LABEL,
   TOOL_GROUP_INFO,
   type ToolRule,
@@ -100,6 +101,23 @@ class UserCancelled extends Error {
     super("已被手动停止。");
     this.name = "UserCancelled";
   }
+}
+
+type StepForwardRoute = {
+  fromStepId: string;
+  fromStepName: string;
+  targetStepId: string;
+  decision: WorkflowGateResult["decision"];
+  reason: string;
+};
+
+type StepRunOutcome = {
+  forwardTo?: StepForwardRoute;
+};
+
+function clipRenderedPrompt(text: string): string {
+  if (text.length <= MAX_RENDERED_PROMPT_CHARS) return text;
+  return `${text.slice(0, MAX_RENDERED_PROMPT_CHARS)}\n…（渲染提示词已截断，原文共 ${text.length} 字）`;
 }
 
 /** 步骤验证门（Gate）或失败策略要求打回上游步骤重做。 */
@@ -747,7 +765,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
     async function runStep(
       step: WorkflowStep,
       stageIndex: number,
-    ): Promise<void> {
+    ): Promise<StepRunOutcome> {
       const st = stateOf(step.id);
       const role = def.bots.find((b) => b.key === step.bot);
       if (!role)
@@ -875,6 +893,8 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
               "## 约束",
               ...constraintLines.map((line) => `- ${line}`),
             ].join("\n");
+
+      st.renderedPrompt = clipRenderedPrompt(instruction);
 
       const instructionTokens = estimateTokens(instruction);
       if (state.tokens + instructionTokens > limits.maxTokens)
@@ -1018,6 +1038,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
         let output = replyText.trim();
 
         // 结构化验证门（Gate）处理
+        let forwardTo: StepForwardRoute | undefined;
         if (step.gate?.enabled) {
           if (!gateSubmitted) {
             await event(
@@ -1032,13 +1053,14 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
             stepTokens += reminded.used;
             if (reminded.replyText.trim()) output = reminded.replyText.trim();
           }
-          // 若未配置 rejectTo 且裁决为 rework，支持在当前步骤内按 maxLoops 自我修正
+          // 若未配置 rejectTo/forwardTo[rework] 且裁决为 rework，支持在当前步骤内按 maxLoops 自我修正
           const maxLoops = step.gate.maxLoops ?? 2;
           let loops = 0;
           while (
             gateSubmitted &&
             (gateSubmitted as WorkflowGateResult).decision === "rework" &&
             !step.rejectTo &&
+            !step.gate.forwardTo?.rework &&
             loops < maxLoops
           ) {
             loops += 1;
@@ -1082,33 +1104,44 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
                 findings: finalGate.findings?.length ?? 0,
               },
             );
-            if (finalGate.decision === "fail") {
-              throw new Error(`验证门未通过（fail）：${finalGate.reason}`);
-            }
-            if (finalGate.decision === "human") {
-              st.output = output;
-              st.tokens = stepTokens;
-              throw new GateHumanEscalation(
-                step.id,
-                step.name,
-                finalGate.actionRequired || finalGate.reason,
-              );
-            }
-            if (finalGate.decision === "rework") {
-              st.output = output;
-              st.tokens = stepTokens;
-              if (step.rejectTo) {
-                throw new StepReworkRequested(
+            const forwardTargetId = step.gate.forwardTo?.[finalGate.decision];
+            if (forwardTargetId) {
+              forwardTo = {
+                fromStepId: step.id,
+                fromStepName: step.name,
+                targetStepId: forwardTargetId,
+                decision: finalGate.decision,
+                reason: finalGate.reason,
+              };
+            } else {
+              if (finalGate.decision === "fail") {
+                throw new Error(`验证门未通过（fail）：${finalGate.reason}`);
+              }
+              if (finalGate.decision === "human") {
+                st.output = output;
+                st.tokens = stepTokens;
+                throw new GateHumanEscalation(
                   step.id,
-                  step.rejectTo,
-                  st.botName,
+                  step.name,
                   finalGate.actionRequired || finalGate.reason,
-                  finalGate.findings,
                 );
               }
-              throw new Error(
-                `验证门经过 ${maxLoops} 次自修正后仍未通过：${finalGate.reason}`,
-              );
+              if (finalGate.decision === "rework") {
+                st.output = output;
+                st.tokens = stepTokens;
+                if (step.rejectTo) {
+                  throw new StepReworkRequested(
+                    step.id,
+                    step.rejectTo,
+                    st.botName,
+                    finalGate.actionRequired || finalGate.reason,
+                    finalGate.findings,
+                  );
+                }
+                throw new Error(
+                  `验证门经过 ${maxLoops} 次自修正后仍未通过：${finalGate.reason}`,
+                );
+              }
             }
           }
         }
@@ -1157,6 +1190,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
           step.id,
           { tokens: stepTokens },
         );
+        return forwardTo ? { forwardTo } : {};
       } catch (error) {
         if (error instanceof GateHumanEscalation) {
           st.status = "waiting_approval";
@@ -1234,7 +1268,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
               `「${step.name}」失败但按容错规则继续下一步：${st.error}`,
               step.id,
             );
-            return;
+            return {};
           }
           if (step.onFailure === "reject" && step.rejectTo) {
             await persistNow();
@@ -1270,25 +1304,29 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
         status: "running",
         ...(run.startedAt ? {} : { startedAt: now() }),
       });
+      const singleStepId = state.singleStepId;
       for (let index = 0; index < stages.length; index++) {
         const stage = stages[index];
         if (!stage) continue;
-        const pending = stage.filter((s) => {
-          const st = stateOf(s.id);
-          return (
-            st.status !== "succeeded" &&
-            st.status !== "skipped" &&
-            !(st.status === "failed" && s.onFailure === "continue")
-          );
-        });
+        const pending = singleStepId
+          ? stage.filter((s) => s.id === singleStepId)
+          : stage.filter((s) => {
+              const st = stateOf(s.id);
+              return (
+                st.status !== "succeeded" &&
+                st.status !== "skipped" &&
+                !(st.status === "failed" && s.onFailure === "continue")
+              );
+            });
         if (pending.length === 0) continue;
         if (controller.signal.aborted) throw controller.signal.reason;
 
         // 审批关卡：阶段第一步要求审批且还没批准，就停在这里。
-        const gate = stage[0];
+        const gate = singleStepId ? pending[0] : stage[0];
         if (!gate) continue;
         const gateState = stateOf(gate.id);
         if (
+          !singleStepId &&
           (gate.approval || gateState.approval?.required) &&
           gateState.approval?.decision !== "approve"
         ) {
@@ -1310,7 +1348,7 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
             : hasReworks
               ? def.steps.length * (DEFAULT_MAX_REWORKS + 1)
               : limits.maxSteps;
-        if (state.stepsRun + pending.length > stepCap) {
+        if (!singleStepId && state.stepsRun + pending.length > stepCap) {
           throw new ConstraintError(
             `超过最多步骤数（${stepCap}）。`,
             "maxSteps",
@@ -1380,6 +1418,11 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
             return { status: "waiting_approval" };
           }
           if (reason instanceof StepReworkRequested) {
+            if (singleStepId) {
+              throw new Error(
+                `单步重跑「${singleStepId}」时触发打回（${reason.reason}），未自动重跑上游。`,
+              );
+            }
             const rework = applyReworkReset(
               def,
               state,
@@ -1409,15 +1452,69 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
           }
           throw reason;
         }
+
+        if (singleStepId) {
+          delete state.singleStepId;
+          break;
+        }
+
+        const forwardRoute = results
+          .filter(
+            (r): r is PromiseFulfilledResult<StepRunOutcome> =>
+              r.status === "fulfilled",
+          )
+          .map((r) => r.value?.forwardTo)
+          .find((item): item is StepForwardRoute => Boolean(item));
+        if (forwardRoute) {
+          const targetStageIndex = stages.findIndex((st) =>
+            st.some((s) => s.id === forwardRoute.targetStepId),
+          );
+          if (targetStageIndex > index) {
+            const skippedIds: string[] = [];
+            const skippedNames: string[] = [];
+            for (let k = index + 1; k < targetStageIndex; k++) {
+              for (const skippedStep of stages[k] ?? []) {
+                const skippedState = stateOf(skippedStep.id);
+                skippedState.status = "skipped";
+                skippedState.finishedAt = now().toISOString();
+                delete skippedState.error;
+                delete skippedState.waiting;
+                skippedIds.push(skippedStep.id);
+                skippedNames.push(skippedStep.name);
+              }
+            }
+            const targetStepName =
+              def.steps.find((s) => s.id === forwardRoute.targetStepId)?.name ??
+              forwardRoute.targetStepId;
+            await persistNow();
+            await event(
+              runId,
+              "step_skipped",
+              skippedNames.length > 0
+                ? `门禁「${forwardRoute.fromStepName}」裁决 ${forwardRoute.decision}，前跳至「${targetStepName}」，跳过：${skippedNames.join("、")}`
+                : `门禁「${forwardRoute.fromStepName}」裁决 ${forwardRoute.decision}，直接进入「${targetStepName}」`,
+              forwardRoute.targetStepId,
+              {
+                fromStepId: forwardRoute.fromStepId,
+                targetStepId: forwardRoute.targetStepId,
+                decision: forwardRoute.decision,
+                skippedStepIds: skippedIds,
+              },
+            );
+            index = targetStageIndex - 1;
+          }
+        }
       }
 
       const last = stages[stages.length - 1] ?? [];
       const singleLast = last.length === 1 ? last[0] : undefined;
-      let output = singleLast
-        ? (outputs[singleLast.id] ?? "")
-        : last
-            .map((s) => `## ${s.name}\n\n${outputs[s.id] ?? ""}`)
-            .join("\n\n");
+      let output = singleStepId
+        ? (outputs[singleStepId] ?? run.output ?? "")
+        : singleLast
+          ? (outputs[singleLast.id] ?? "")
+          : last
+              .map((s) => `## ${s.name}\n\n${outputs[s.id] ?? ""}`)
+              .join("\n\n");
       if (limits.maxChars && output.length > limits.maxChars) {
         output = `${output.slice(0, limits.maxChars)}\n\n…（按约束截断到 ${limits.maxChars} 字）`;
         await event(
@@ -1792,12 +1889,25 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
     bindings?: Record<string, unknown>;
     latestDefinition?: WorkflowDefinition;
     by?: string;
+    singleStep?: boolean;
   }): Promise<StoredRun> {
     const actorBy = input.by ?? "你";
+    const singleStep = input.singleStep === true;
     const run = await store.getOwnRun(input.ownerUserId, input.runId);
     if (!run) throw new WorkflowRunError("找不到这次运行。", 404);
-    if (run.status !== "failed" && run.status !== "cancelled") {
-      throw new WorkflowRunError("只有失败或已停止的运行才能重试。", 409);
+    const allowedStatuses: WorkflowRunStatus[] = singleStep
+      ? ["succeeded", "failed", "cancelled"]
+      : ["failed", "cancelled"];
+    if (!allowedStatuses.includes(run.status)) {
+      throw new WorkflowRunError(
+        singleStep
+          ? "只有已完成、失败或已停止的运行才能单步重试。"
+          : "只有失败或已停止的运行才能重试。",
+        409,
+      );
+    }
+    if (singleStep && !input.stepId?.trim()) {
+      throw new WorkflowRunError("单步重试必须指定步骤 ID（stepId）。", 400);
     }
     if (
       (await store.countActive(input.ownerUserId)) >= MAX_ACTIVE_RUNS_PER_USER
@@ -1863,48 +1973,82 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
     }
 
     const effectiveMode: WorkflowRetryStrategy = input.mode ?? "targeted_fix";
-    for (let i = targetStageIndex; i < stages.length; i++) {
-      for (const stepDef of stages[i] ?? []) {
-        const st = run.state.steps.find((s) => s.id === stepDef.id);
-        if (!st) continue;
-        const newBotId = nextBindings[stepDef.bot] ?? st.botId;
-        const newBotName = botNames.get(stepDef.bot) ?? newBotId;
-        st.botId = newBotId;
-        st.botName = newBotName;
-        st.status = "pending";
-        const previousError = st.error;
-        delete st.error;
-        delete st.finishedAt;
-        delete st.gateResult;
-        delete st.waiting;
-        if (stepDef.approval) {
-          st.approval = {
-            required: true,
-            ...(stepDef.approvalNote ? { note: stepDef.approvalNote } : {}),
-          };
-        }
-        if (i === targetStageIndex) {
-          st.retryMode = effectiveMode;
-          if (st.retryMode === "full_redo") {
-            delete st.threadId;
-            delete st.channelId;
-          }
-          if (input.comment?.trim() || previousError) {
-            st.feedback = {
-              by: actorBy,
-              reason:
-                input.comment?.trim() ||
-                `上一次执行未完成（${previousError ?? "已中断"}），请继续完成。`,
-              at: now().toISOString(),
+    if (singleStep && targetStepId) {
+      const stepDef = run.definition.steps.find((s) => s.id === targetStepId);
+      const st = run.state.steps.find((s) => s.id === targetStepId);
+      if (!stepDef || !st) {
+        throw new WorkflowRunError(`找不到步骤「${targetStepId}」。`, 400);
+      }
+      const newBotId = nextBindings[stepDef.bot] ?? st.botId;
+      const newBotName = botNames.get(stepDef.bot) ?? newBotId;
+      st.botId = newBotId;
+      st.botName = newBotName;
+      st.status = "pending";
+      const previousError = st.error;
+      delete st.error;
+      delete st.finishedAt;
+      delete st.gateResult;
+      delete st.waiting;
+      st.retryMode = effectiveMode;
+      if (st.retryMode === "full_redo") {
+        delete st.threadId;
+        delete st.channelId;
+      }
+      if (input.comment?.trim() || previousError) {
+        st.feedback = {
+          by: actorBy,
+          reason:
+            input.comment?.trim() ||
+            `上一次执行未完成（${previousError ?? "单步重跑"}），请重新完成本步骤。`,
+          at: now().toISOString(),
+        };
+      }
+      run.state.singleStepId = targetStepId;
+    } else {
+      delete run.state.singleStepId;
+      for (let i = targetStageIndex; i < stages.length; i++) {
+        for (const stepDef of stages[i] ?? []) {
+          const st = run.state.steps.find((s) => s.id === stepDef.id);
+          if (!st) continue;
+          const newBotId = nextBindings[stepDef.bot] ?? st.botId;
+          const newBotName = botNames.get(stepDef.bot) ?? newBotId;
+          st.botId = newBotId;
+          st.botName = newBotName;
+          st.status = "pending";
+          const previousError = st.error;
+          delete st.error;
+          delete st.finishedAt;
+          delete st.gateResult;
+          delete st.waiting;
+          if (stepDef.approval) {
+            st.approval = {
+              required: true,
+              ...(stepDef.approvalNote ? { note: stepDef.approvalNote } : {}),
             };
           }
-        } else {
-          delete st.feedback;
+          if (i === targetStageIndex) {
+            st.retryMode = effectiveMode;
+            if (st.retryMode === "full_redo") {
+              delete st.threadId;
+              delete st.channelId;
+            }
+            if (input.comment?.trim() || previousError) {
+              st.feedback = {
+                by: actorBy,
+                reason:
+                  input.comment?.trim() ||
+                  `上一次执行未完成（${previousError ?? "已中断"}），请继续完成。`,
+                at: now().toISOString(),
+              };
+            }
+          } else {
+            delete st.feedback;
+          }
         }
       }
     }
 
-    const won = await store.transitionRun(run.id, ["failed", "cancelled"], {
+    const won = await store.transitionRun(run.id, allowedStatuses, {
       status: "queued",
       bindings: nextBindings,
       state: run.state,
@@ -2081,12 +2225,175 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
     };
   }
 
+  /**
+   * 零 Token 提示词沙箱预览：按与真实 `runStep` 相同的模板、技能与交接规则渲染指令并估算 token，不调用任何模型。
+   */
+  async function previewPrompt(input: {
+    ownerUserId: string;
+    definition: WorkflowDefinition;
+    stepId: string;
+    inputs?: Record<string, unknown>;
+    stepOutputs?: Record<string, string>;
+  }): Promise<{
+    stepId: string;
+    stepName: string;
+    roleName: string;
+    renderedPrompt: string;
+    estimatedTokens: number;
+    maxTokens: number;
+    missingSkills: string[];
+  }> {
+    const def = input.definition;
+    const stages = workflowStages(def.steps);
+    const step = def.steps.find((s) => s.id === input.stepId);
+    if (!step) {
+      throw new WorkflowRunError(`找不到步骤「${input.stepId}」。`, 404);
+    }
+    const stageIndex = stages.findIndex((st) =>
+      st.some((s) => s.id === step.id),
+    );
+    const role = def.bots.find((b) => b.key === step.bot) ?? {
+      key: step.bot,
+      name: step.bot,
+      description: undefined,
+    };
+    const limits = effectiveConstraints(def);
+    const rules: ToolRule[] = [limits.tools, step.tools ?? {}, ALWAYS_DENIED];
+    const isLast = stageIndex === stages.length - 1;
+    const format: WorkflowOutputFormat | undefined =
+      step.output ?? (isLast ? limits.outputFormat : undefined);
+
+    const resolvedInputs: Record<string, string | number | boolean> = {};
+    for (const field of def.inputs) {
+      const provided = input.inputs?.[field.key];
+      if (
+        typeof provided === "string" ||
+        typeof provided === "number" ||
+        typeof provided === "boolean"
+      ) {
+        resolvedInputs[field.key] = provided;
+      } else if (field.default !== undefined) {
+        resolvedInputs[field.key] = field.default;
+      } else {
+        resolvedInputs[field.key] = `<示例:${field.label}>`;
+      }
+    }
+
+    const outputs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(input.stepOutputs ?? {})) {
+      if (typeof v === "string") outputs[k] = v;
+    }
+
+    const skillTexts: string[] = [];
+    const missingSkills: string[] = [];
+    let library: Awaited<ReturnType<typeof deps.librarySkills>> | null = null;
+    for (const slug of step.skills ?? []) {
+      const embedded = def.skills?.find((s) => s.slug === slug);
+      if (embedded) {
+        skillTexts.push(
+          `### /${slug} ${embedded.title}\n${embedded.instructions}`,
+        );
+        continue;
+      }
+      library ??= await deps.librarySkills(input.ownerUserId).catch(() => []);
+      const found = library.find((s) => s.slug === slug);
+      if (found) {
+        skillTexts.push(`### /${slug} ${found.title}\n${found.instructions}`);
+      } else {
+        missingSkills.push(slug);
+      }
+    }
+
+    const referenced = new Set(
+      [
+        ...step.prompt.matchAll(
+          /\{\{\s*steps\.([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g,
+        ),
+      ]
+        .map((m) => m[1])
+        .filter((id): id is string => Boolean(id)),
+    );
+    const handoff = step.handoff ?? "previous";
+    const priorSteps =
+      handoff === "none"
+        ? []
+        : handoff === "all"
+          ? stages.slice(0, stageIndex).flat()
+          : stageIndex > 0
+            ? (stages[stageIndex - 1] ?? [])
+            : [];
+    const handoffBlocks = priorSteps.flatMap((s) => {
+      const priorOutput = outputs[s.id];
+      if (referenced.has(s.id) || !priorOutput) return [];
+      const priorRole =
+        def.bots.find((b) => b.key === s.bot)?.name ?? s.bot;
+      return [
+        `### 第 ${def.steps.indexOf(s) + 1} 步「${s.name}」（${priorRole}）\n${clip(priorOutput, HANDOFF_CHARS)}`,
+      ];
+    });
+
+    const inputLines = def.inputs.map(
+      (i) => `- ${i.label}：${clip(inputText(resolvedInputs[i.key]), 4000)}`,
+    );
+    const remaining = limits.maxTokens;
+    const constraintLines = [
+      "只完成本步骤，直接给出本步骤的产出；不要寒暄，不要复述要求，不要替后面的步骤做事。",
+      "这是自动运行的工作流，中途没有人会回复你：不要向用户提问，信息不足时按合理假设完成并写明假设。",
+      ...ruleText(rules),
+      step.gate?.enabled
+        ? `验证门（Gate）已开启：完成审查或验证后，必须调用 ${SUBMIT_GATE_RESULT_TOOL} 工具提交结构化裁决（pass / rework / fail / human），并在回复中给出结论说明。`
+        : "",
+      format === "json"
+        ? "输出格式：只输出一个合法的 JSON（可以放在 ```json 代码块里），不要其他文字。"
+        : format
+          ? `输出格式：${OUTPUT_FORMAT_LABEL[format]}。`
+          : "",
+      isLast && limits.outputInstructions
+        ? `对最终输出的要求：${limits.outputInstructions}`
+        : "",
+      isLast && limits.maxChars
+        ? `最终输出不超过 ${limits.maxChars} 字。`
+        : "",
+      `预算：这次运行还剩约 ${Math.max(0, remaining)} token，回答尽量控制在 ${Math.max(500, Math.min(8000, Math.floor(remaining / 2)))} token 以内。`,
+    ].filter(Boolean);
+
+    const renderedPrompt = [
+      `你正在执行工作流「${def.name}」的第 ${def.steps.indexOf(step) + 1}/${def.steps.length} 步「${step.name}」。`,
+      `你在这个工作流里的角色：${role.name}${role.description ? ` —— ${role.description}` : ""}`,
+      `当前时间：${now().toISOString()}（UTC）`,
+      "",
+      "## 本步骤要求",
+      renderTemplate(step.prompt, resolvedInputs, outputs),
+      ...(inputLines.length ? ["", "## 输入参数", ...inputLines] : []),
+      ...(skillTexts.length
+        ? ["", "## 本步骤使用的技能（照做）", ...skillTexts]
+        : []),
+      ...(handoffBlocks.length
+        ? ["", "## 前面步骤的输出", ...handoffBlocks]
+        : []),
+      "",
+      "## 约束",
+      ...constraintLines.map((line) => `- ${line}`),
+    ].join("\n");
+
+    return {
+      stepId: step.id,
+      stepName: step.name,
+      roleName: role.name,
+      renderedPrompt,
+      estimatedTokens: estimateTokens(renderedPrompt),
+      maxTokens: limits.maxTokens,
+      missingSkills,
+    };
+  }
+
   return {
     start,
     execute,
     approve,
     resumeWithToken,
     retry,
+    previewPrompt,
     cancel,
     remove,
     recover,

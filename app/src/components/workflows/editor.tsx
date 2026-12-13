@@ -3,11 +3,35 @@ import {
   IconArrowUp,
   IconBraces,
   IconCopy,
+  IconEye,
   IconPlus,
+  IconRefresh,
   IconTrash,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AbstractAvatar } from "@/components/agents/abstract-avatar";
+import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { useSegmentedKeys } from "@/components/ui/segmented";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Card, CardBody, CardHeader } from "@/components/ui/skyglass";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { agentListQueryOptions } from "@/lib/agents/queries";
+import { pluginsPageQueryOptions } from "@/lib/plugins/queries";
+import { cn } from "@/lib/utils";
+import { tokensText, type WorkflowPromptPreview, workflowsApi } from "@/lib/workflows";
 import {
   HANDOFF_LABEL,
   INPUT_TYPE_LABEL,
@@ -27,17 +51,6 @@ import {
   type WorkflowStep,
   type WorkflowToolGroup,
 } from "../../../../shared/workflows";
-import { AbstractAvatar } from "@/components/agents/abstract-avatar";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardBody, CardHeader } from "@/components/ui/skyglass";
-import { useSegmentedKeys } from "@/components/ui/segmented";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
-import { agentListQueryOptions } from "@/lib/agents/queries";
-import { pluginsPageQueryOptions } from "@/lib/plugins/queries";
-import { cn } from "@/lib/utils";
 
 /**
  * 工作流的表单编辑器（DESIGN.md §26）。整份定义是一个对象，改哪里就换掉哪一块；保存前用和服务器
@@ -203,7 +216,17 @@ function ToolRuleSeg({ group, current, onPick, disabled }: { group: WorkflowTool
   );
 }
 
-export function WorkflowEditor({ value, onChange, readOnly }: { value: WorkflowDefinition; onChange: Patch; readOnly?: boolean }) {
+export function WorkflowEditor({
+  value,
+  onChange,
+  readOnly,
+  workflowId,
+}: {
+  value: WorkflowDefinition;
+  onChange: Patch;
+  readOnly?: boolean;
+  workflowId?: string;
+}) {
   const def = value;
   const set = (patch: Partial<WorkflowDefinition>) => onChange({ ...def, ...patch });
   // 图标选择也是 radiogroup：键盘约定走共用钩子（2026-10-20）。
@@ -262,6 +285,27 @@ export function WorkflowEditor({ value, onChange, readOnly }: { value: WorkflowD
           </Field>
           <Field className="wf-span-2" label="说明">
             <Textarea className="min-h-16" disabled={readOnly} maxLength={400} onChange={(e) => set({ description: e.target.value })} value={def.description} />
+          </Field>
+          <Field
+            className="wf-span-2"
+            hint="可选，使用标准 5 段 Cron 表达式（例如 0 9 * * 1-5）。保存时自动同步一条暂停状态的定时任务。"
+            label="定时计划（Cron）"
+          >
+            <Input
+              className="font-mono"
+              disabled={readOnly}
+              maxLength={120}
+              onChange={(e) => {
+                const cron = e.target.value.trim();
+                set({
+                  schedule: cron
+                    ? { ...def.schedule, cron }
+                    : undefined,
+                });
+              }}
+              placeholder="例如 0 9 * * 1-5（留空不启用）"
+              value={def.schedule?.cron ?? ""}
+            />
           </Field>
         </CardBody>
       </Card>
@@ -462,6 +506,7 @@ export function WorkflowEditor({ value, onChange, readOnly }: { value: WorkflowD
               readOnly={readOnly}
               skillOptions={skillOptions}
               step={step}
+              workflowId={workflowId}
             />
           ))}
         </CardBody>
@@ -547,6 +592,22 @@ export function WorkflowEditor({ value, onChange, readOnly }: { value: WorkflowD
   );
 }
 
+function laterStageSteps(
+  steps: WorkflowStep[],
+  currentIndex: number,
+): WorkflowStep[] {
+  const stageOf: number[] = [];
+  let stage = -1;
+  for (let i = 0; i < steps.length; i++) {
+    const prev = i > 0 ? steps[i - 1] : undefined;
+    const cur = steps[i];
+    if (i === 0 || !cur?.group || cur.group !== prev?.group) stage++;
+    stageOf.push(stage);
+  }
+  const myStage = stageOf[currentIndex] ?? 0;
+  return steps.filter((_, i) => (stageOf[i] ?? 0) > myStage);
+}
+
 function StepEditor({
   def,
   step,
@@ -558,6 +619,7 @@ function StepEditor({
   onDuplicate,
   readOnly,
   skillOptions,
+  workflowId,
 }: {
   def: WorkflowDefinition;
   step: WorkflowStep;
@@ -569,8 +631,14 @@ function StepEditor({
   onDuplicate: () => void;
   readOnly?: boolean;
   skillOptions: { slug: string; title: string; kind: string }[];
+  workflowId?: string;
 }) {
   const [toolsOpen, setToolsOpen] = useState(Boolean(step.tools?.allow?.length || step.tools?.deny?.length));
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const forwardCandidates = useMemo(
+    () => laterStageSteps(def.steps, index),
+    [def.steps, index],
+  );
   const refs = [
     ...def.inputs.map((i) => ({ label: i.label, token: `{{inputs.${i.key}}}` })),
     ...def.steps.slice(0, index).map((s) => ({ label: `「${s.name}」的输出`, token: `{{steps.${s.id}}}` })),
@@ -585,6 +653,7 @@ function StepEditor({
         {step.group ? <span className="wf-chip">{`并行组 ${step.group}`}</span> : null}
         {step.approval ? <span className="wf-chip is-warn">{"需审批"}</span> : null}
         {step.gate?.enabled ? <span className="wf-chip">{"验收门禁"}</span> : null}
+        {step.gate?.forwardTo?.pass ? <span className="wf-chip">{`通过→${step.gate.forwardTo.pass}`}</span> : null}
         {step.rejectTo ? <span className="wf-chip">{`打回→${step.rejectTo}`}</span> : null}
         <span className="flex-1" />
         <RowActions count={count} disabled={readOnly} index={index} onDuplicate={onDuplicate} onMove={onMove} onRemove={onRemove} what="步骤" />
@@ -714,6 +783,38 @@ function StepEditor({
             />
           </Field>
         ) : null}
+        {step.gate?.enabled && forwardCandidates.length > 0 ? (
+          <Field hint="门禁通过时直接跳到后续步骤，跳过中间阶段" label="门禁通过前跳至">
+            <SimpleSelect
+              disabled={readOnly}
+              label="门禁通过前跳至"
+              onChange={(targetId) => {
+                if (!step.gate) return;
+                const nextForward = { ...(step.gate.forwardTo ?? {}) };
+                if (targetId === "") {
+                  delete nextForward.pass;
+                } else {
+                  nextForward.pass = targetId;
+                }
+                const hasForward = Object.keys(nextForward).length > 0;
+                onChange({
+                  gate: {
+                    ...step.gate,
+                    forwardTo: hasForward ? nextForward : undefined,
+                  },
+                });
+              }}
+              options={[
+                { value: "", label: "顺序执行下一步" },
+                ...forwardCandidates.map((s) => ({
+                  value: s.id,
+                  label: `${s.name} (${s.id})`,
+                })),
+              ]}
+              value={step.gate.forwardTo?.pass ?? ""}
+            />
+          </Field>
+        ) : null}
         <Field label="失败时处理">
           <SimpleSelect
             disabled={readOnly}
@@ -740,10 +841,206 @@ function StepEditor({
           <Input disabled={readOnly} maxLength={400} onChange={(e) => onChange({ approvalNote: e.target.value || undefined })} placeholder="审批时给人看的话" value={step.approvalNote ?? ""} />
         </Field>
       ) : null}
-      <button aria-expanded={toolsOpen} className="wf-more" onClick={() => setToolsOpen((v) => !v)} type="button">
-        {toolsOpen ? "收起这一步的工具规则" : "这一步单独的工具规则…"}
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <button aria-expanded={toolsOpen} className="wf-more" onClick={() => setToolsOpen((v) => !v)} type="button">
+          {toolsOpen ? "收起这一步的工具规则" : "这一步单独的工具规则…"}
+        </button>
+        <Button
+          onClick={() => setPreviewOpen(true)}
+          size="xs"
+          type="button"
+          variant="outline"
+        >
+          <IconEye />
+          {"预览提示词"}
+        </Button>
+      </div>
       {toolsOpen ? <ToolRuleEditor disabled={readOnly} onChange={(tools) => onChange({ tools: tools.allow || tools.deny ? tools : undefined })} value={step.tools ?? {}} /> : null}
+      {previewOpen ? (
+        <PromptPreviewDialog
+          def={def}
+          index={index}
+          onOpenChange={setPreviewOpen}
+          open={previewOpen}
+          step={step}
+          workflowId={workflowId}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function PromptPreviewDialog({
+  open,
+  onOpenChange,
+  workflowId,
+  def,
+  step,
+  index,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  workflowId?: string;
+  def: WorkflowDefinition;
+  step: WorkflowStep;
+  index: number;
+}) {
+  const earlierSteps = useMemo(() => def.steps.slice(0, index), [def.steps, index]);
+  const [sampleInputs, setSampleInputs] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      def.inputs.map((inp) => [
+        inp.key,
+        inp.default === undefined ? "" : String(inp.default),
+      ]),
+    ),
+  );
+  const [sampleOutputs, setSampleOutputs] = useState<Record<string, string>>(() =>
+    Object.fromEntries(earlierSteps.map((s) => [s.id, ""])),
+  );
+  const [preview, setPreview] = useState<WorkflowPromptPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const runPreview = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const inputs: Record<string, unknown> = {};
+      for (const inp of def.inputs) {
+        const raw = sampleInputs[inp.key] ?? "";
+        if (raw === "") continue;
+        if (inp.type === "number") {
+          const n = Number(raw);
+          inputs[inp.key] = Number.isFinite(n) ? n : raw;
+        } else if (inp.type === "boolean") {
+          inputs[inp.key] = raw === "true" || raw === "1" || raw === "是";
+        } else {
+          inputs[inp.key] = raw;
+        }
+      }
+      const stepOutputs: Record<string, string> = {};
+      for (const prev of earlierSteps) {
+        const val = sampleOutputs[prev.id];
+        if (val) stepOutputs[prev.id] = val;
+      }
+      const res = await workflowsApi.previewPrompt(workflowId ?? "new", {
+        stepId: step.id,
+        definition: def,
+        inputs,
+        stepOutputs,
+      });
+      setPreview(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "预览失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [def, earlierSteps, sampleInputs, sampleOutputs, step.id, workflowId]);
+
+  const runPreviewRef = useRef(runPreview);
+  runPreviewRef.current = runPreview;
+
+  useEffect(() => {
+    if (open) {
+      void runPreviewRef.current();
+    }
+  }, [open]);
+
+  return (
+    <Dialog onOpenChange={onOpenChange} open={open}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{`预览提示词：${step.name}`}</DialogTitle>
+          <DialogDescription>
+            {"按真实运行时模板与技能注入规则拼装，零 Token 消耗、不调用模型。"}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {def.inputs.length > 0 ? (
+            <div className="wf-grid-2">
+              {def.inputs.map((inp) => (
+                <Field key={inp.key} label={`示例输入：${inp.label} (${inp.key})`}>
+                  <Input
+                    onChange={(e) =>
+                      setSampleInputs((prev) => ({
+                        ...prev,
+                        [inp.key]: e.target.value,
+                      }))
+                    }
+                    placeholder={inp.placeholder ?? `{{inputs.${inp.key}}}`}
+                    value={sampleInputs[inp.key] ?? ""}
+                  />
+                </Field>
+              ))}
+            </div>
+          ) : null}
+          {earlierSteps.length > 0 ? (
+            <div className="wf-list">
+              {earlierSteps.map((prev) => (
+                <Field key={prev.id} label={`前置步骤示例输出：${prev.name} (${prev.id})`}>
+                  <Textarea
+                    className="min-h-14 text-xs"
+                    onChange={(e) =>
+                      setSampleOutputs((cur) => ({
+                        ...cur,
+                        [prev.id]: e.target.value,
+                      }))
+                    }
+                    placeholder={`留空则使用占位或忽略 {{steps.${prev.id}}}`}
+                    value={sampleOutputs[prev.id] ?? ""}
+                  />
+                </Field>
+              ))}
+            </div>
+          ) : null}
+          {error ? (
+            <p className="text-destructive text-sm" role="alert">
+              {error}
+            </p>
+          ) : null}
+          {preview ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  {`估算 Token：约 ${tokensText(preview.estimatedTokens)} / 预算 ${tokensText(preview.maxTokens)}`}
+                </span>
+                <CopyButton size="xs" value={preview.renderedPrompt} variant="ghost">
+                  {"复制提示词"}
+                </CopyButton>
+              </div>
+              {preview.missingSkills.length > 0 ? (
+                <p className="text-destructive text-xs">
+                  {`未找到技能：${preview.missingSkills.map((s) => `/${s}`).join("、")}`}
+                </p>
+              ) : null}
+              <pre className="wf-pre max-h-72 overflow-auto rounded-lg border border-border/60 p-3 text-xs">
+                {preview.renderedPrompt}
+              </pre>
+            </div>
+          ) : loading ? (
+            <p className="wf-muted">{"正在拼装提示词…"}</p>
+          ) : null}
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            disabled={loading}
+            onClick={() => void runPreview()}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <IconRefresh />
+            {loading ? "拼装中…" : "重新预览"}
+          </Button>
+          <Button
+            onClick={() => onOpenChange(false)}
+            size="sm"
+            type="button"
+          >
+            {"关闭"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
