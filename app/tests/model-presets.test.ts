@@ -47,7 +47,7 @@ describe("shared model provider presets", () => {
     }
     const magpie = MODEL_PROVIDER_PRESETS.find((p) => p.id === "magpie");
     expect(magpie).toBeDefined();
-    expect(magpie?.featured).toBe(false);
+    expect(magpie?.featured).toBe(true);
     expect(magpie?.provider).toBe("openai");
     expect(magpie?.baseUrl).toBe("http://magpie:3425/v1");
     expect(magpie?.useApiKey).toBe(true);
