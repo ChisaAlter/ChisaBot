@@ -922,6 +922,18 @@ html {
   height: max(100%, 44px);
   transform: translate(-50%, -50%);
 }
+/* 24×24 minimum pointer hit area (WCAG 2.2 SC 2.5.8) for compact desktop controls without 44px overlap. */
+.target-min-24::after,
+.chat-msg-editor-chip-remove::after,
+.live-panel-grip::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
 @media (pointer: coarse) {
   .glass-composer-toolbar button,
   .glass-composer-bar button {
@@ -1785,8 +1797,10 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 9999px;
@@ -2079,6 +2093,7 @@ html [data-streamdown="code-block"] {
   background: rgba(255, 255, 255, 0.08);
 }
 .chat-msg-editor-chip-remove {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 18px;
@@ -3629,7 +3644,7 @@ html .glass-side-card .glass-list-add:focus-visible {
   background: var(--glass-2);
   border: 1px solid var(--line-strong);
 }
-.side-search-clear { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-3); }
+.side-search-clear { flex: none; min-width: 24px; min-height: 24px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-3); }
 .side-search-clear:hover { background: var(--glass-hover); color: var(--ink-1); }
 
 /* ---------- 左栏最底下：账号卡 ---------- */
@@ -8801,7 +8816,7 @@ button.chat-bottom-pill[data-direction="end"],
 .btab-ic { flex: none; width: 16px; height: 16px; border-radius: 4px; object-fit: contain; }
 .btab-ic.is-glyph { color: var(--ink-3); }
 .btab-ic.is-mono { display: inline-grid; place-items: center; color: #fff; font-size: 9.5px; font-weight: 700; line-height: 1; border-radius: 5px; }
-.btab-x { flex: none; width: 20px; height: 20px; margin-right: 5px; display: grid; place-items: center; border-radius: 6px; color: var(--ink-3); opacity: 0.75; transition: background var(--dur-1), color var(--dur-1), opacity var(--dur-1); }
+.btab-x { flex: none; min-width: 24px; min-height: 24px; width: 24px; height: 24px; margin-right: 4px; display: grid; place-items: center; border-radius: 6px; color: var(--ink-3); opacity: 0.75; transition: background var(--dur-1), color var(--dur-1), opacity var(--dur-1); }
 .btab-x:hover:not(:disabled) { background: var(--glass-hover); color: var(--ink-1); opacity: 1; }
 .dark .btab-x:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
 .btabs-new { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; color: var(--ink-2); transition: background var(--dur-1), color var(--dur-1), opacity var(--dur-1); }
@@ -9008,7 +9023,7 @@ button.chat-bottom-pill[data-direction="end"],
 .settings-search-input::placeholder { color: var(--ink-3); }
 .settings-search-kbd { flex-shrink: 0; padding: 0 5px; border-radius: 6px; border: 1px solid rgba(22, 24, 29, 0.1); font: 500 11px/18px var(--font-sans, inherit); color: var(--ink-3); }
 .dark .settings-search-kbd { border-color: rgba(255, 255, 255, 0.12); }
-.settings-search-clear { display: grid; place-items: center; width: 22px; height: 22px; flex-shrink: 0; border-radius: 999px; color: var(--ink-3); }
+.settings-search-clear { display: grid; place-items: center; min-width: 24px; min-height: 24px; width: 24px; height: 24px; flex-shrink: 0; border-radius: 999px; color: var(--ink-3); }
 .settings-search-clear:hover { background: var(--glass-hover); color: var(--ink-1); }
 .settings-search-list { display: flex; flex-direction: column; gap: 2px; }
 .settings-hit { width: 100%; text-align: left; }
@@ -9137,6 +9152,7 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
 
 /* 标题左边：拖动握把 + 点标题折叠。 */
 .live-panel-grip {
+  position: relative;
   flex: none;
   display: grid;
   place-items: center;
@@ -9276,8 +9292,10 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
 .live-panel-src-pop-x {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
   flex: none;
   border: 0;
   border-radius: var(--r-xs, 6px);
@@ -9416,8 +9434,10 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
 .composer-reply-quote-close {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -9522,7 +9542,9 @@ html.dark .chat-artifact-card {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
+  min-width: 24px;
+  min-height: 24px;
+  height: 24px;
   padding: 0 9px;
   border: 0;
   border-radius: 999px;
