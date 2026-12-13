@@ -1,6 +1,12 @@
-import { useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { DecisionOptionGroup } from "@/components/chat/decision-card";
 import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -11,8 +17,10 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "@/components/ui/toast";
-import type { UserFormField } from "../../../../shared/user-form";
+import {
+  type UserFormField,
+  validateFieldAnswer,
+} from "../../../../shared/user-form";
 
 /**
  * 提取问题文本里的 A/B/C/D 选项（如「A. 有氧 B. 力量训练 C. 球类」），生成一键点选的快捷胶囊。
@@ -51,6 +59,8 @@ export function UserFormFields({
   expired: boolean;
   onSubmit: (answers: Record<string, unknown>) => void;
 }) {
+  const formId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
   const [answers, setAnswers] = useState<Record<string, unknown>>(() => {
     const initial: Record<string, unknown> = {};
     for (const field of fields) {
@@ -60,9 +70,22 @@ export function UserFormFields({
     }
     return initial;
   });
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const set = (id: string, value: unknown) =>
+  const controlIdFor = (fieldId: string) => `${formId}-${fieldId}`;
+  const labelIdFor = (fieldId: string) => `${formId}-${fieldId}-label`;
+  const hintIdFor = (fieldId: string) => `${formId}-${fieldId}-hint`;
+  const errorIdFor = (fieldId: string) => `${formId}-${fieldId}-error`;
+
+  const set = (id: string, value: unknown) => {
     setAnswers((prev) => ({ ...prev, [id]: value }));
+    setErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
 
   const toggleMulti = (
     field: UserFormField & { type: "multiselect" },
@@ -79,140 +102,234 @@ export function UserFormFields({
     );
   };
 
-  const submit = () => {
+  const focusControl = (field: UserFormField) => {
+    const root = formRef.current;
+    if (!root) return;
+    const targetId = controlIdFor(field.id);
+    const el = Array.from(root.querySelectorAll<HTMLElement>("[id]")).find(
+      (node) => node.id === targetId,
+    );
+    if (!el) return;
+    if (field.type === "multiselect") {
+      const firstButton = el.querySelector<HTMLButtonElement>(
+        "button:not(:disabled)",
+      );
+      firstButton?.focus();
+      return;
+    }
+    el.focus();
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const nextErrors: Record<string, string> = {};
+    const normalized: Record<string, unknown> = {};
+    let firstInvalid: UserFormField | null = null;
+
     for (const field of fields) {
-      if (field.required === false) continue;
-      const value = answers[field.id];
-      const empty =
-        value === undefined ||
-        value === "" ||
-        (Array.isArray(value) && value.length === 0);
-      if (empty && field.defaultValue === undefined) {
-        toast.error(`「${field.label}」还没填。`);
-        return;
+      const result = validateFieldAnswer(field, answers[field.id]);
+      if (!result.ok) {
+        nextErrors[field.id] = result.error;
+        if (!firstInvalid) firstInvalid = field;
+      } else {
+        normalized[field.id] = result.value;
       }
     }
-    onSubmit(answers);
+
+    if (firstInvalid) {
+      setErrors(nextErrors);
+      focusControl(firstInvalid);
+      return;
+    }
+
+    setErrors({});
+    onSubmit(normalized);
   };
 
   return (
-    <div className="space-y-3" data-testid="user-form-fields">
-      {fields.map((field) => (
-        <div className="space-y-1.5" key={field.id}>
-          <label
-            className="font-medium text-sm text-[var(--ink-1)]"
-            htmlFor={`form-field-${field.id}`}
-          >
-            {field.label}
-            {field.required !== false ? (
-              <span className="text-[var(--sem-danger)]">{" *"}</span>
-            ) : null}
-          </label>
-          {field.hint ? (
-            <p className="text-xs text-[var(--ink-4)]">{field.hint}</p>
-          ) : null}
+    <form
+      className="space-y-3"
+      data-testid="user-form-fields"
+      noValidate
+      onSubmit={handleSubmit}
+      ref={formRef}
+    >
+      {fields.map((field) => {
+        const isRequired = field.required !== false;
+        const error = errors[field.id];
+        const hasError = Boolean(error);
+        const controlId = controlIdFor(field.id);
+        const labelId = labelIdFor(field.id);
+        const hintId = hintIdFor(field.id);
+        const errorId = errorIdFor(field.id);
+        const describedBy =
+          [field.hint ? hintId : null, hasError ? errorId : null]
+            .filter(Boolean)
+            .join(" ") || undefined;
 
-          {field.type === "text" ? (
-            <Input
-              aria-label={field.label}
-              disabled={busy || expired}
-              id={`form-field-${field.id}`}
-              onChange={(event) => set(field.id, event.target.value)}
-              placeholder={field.placeholder ?? ""}
-              value={
-                typeof answers[field.id] === "string"
-                  ? (answers[field.id] as string)
-                  : ""
-              }
-            />
-          ) : null}
-
-          {field.type === "textarea" ? (
-            <Textarea
-              aria-label={field.label}
-              disabled={busy || expired}
-              id={`form-field-${field.id}`}
-              onChange={(event) => set(field.id, event.target.value)}
-              placeholder={field.placeholder ?? ""}
-              rows={3}
-              value={
-                typeof answers[field.id] === "string"
-                  ? (answers[field.id] as string)
-                  : ""
-              }
-            />
-          ) : null}
-
-          {field.type === "select" ? (
-            <Select
-              disabled={busy || expired}
-              onValueChange={(value) => set(field.id, value)}
-              value={
-                typeof answers[field.id] === "string"
-                  ? (answers[field.id] as string)
-                  : ""
-              }
-            >
-              <SelectTrigger
-                aria-label={field.label}
-                id={`form-field-${field.id}`}
+        return (
+          <Field className="gap-1.5" invalid={hasError} key={field.id}>
+            {field.type === "multiselect" ? (
+              <div
+                className="font-medium text-sm text-[var(--ink-1)]"
+                id={labelId}
               >
-                <SelectValue placeholder="请选择…" />
-              </SelectTrigger>
-              <SelectContent>
-                {field.options.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
+                {field.label}
+                {isRequired ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="text-[var(--sem-danger)]"
+                    >
+                      {" *"}
+                    </span>
+                    <span className="sr-only">（必填）</span>
+                  </>
+                ) : null}
+              </div>
+            ) : (
+              <FieldLabel
+                className="font-medium text-sm text-[var(--ink-1)]"
+                htmlFor={controlId}
+                id={labelId}
+              >
+                {field.label}
+                {isRequired ? (
+                  <span aria-hidden="true" className="text-[var(--sem-danger)]">
+                    {" *"}
+                  </span>
+                ) : null}
+              </FieldLabel>
+            )}
 
-          {field.type === "multiselect" ? (
-            <DecisionOptionGroup
-              ariaLabel={field.label}
-              className="chat-question-opts"
-              disabled={busy || expired}
-              onSelect={(option) => toggleMulti(field, option)}
-              optionClassName="chat-question-opt"
-              options={field.options.map((option) => ({
-                value: option,
-                label: option,
-              }))}
-              selectedValues={
-                new Set(
-                  Array.isArray(answers[field.id])
-                    ? (answers[field.id] as string[])
-                    : [],
-                )
-              }
-            />
-          ) : null}
+            {field.hint ? (
+              <FieldDescription
+                className="text-xs text-[var(--ink-4)]"
+                id={hintId}
+              >
+                {field.hint}
+              </FieldDescription>
+            ) : null}
 
-          {field.type === "confirm" ? (
-            <div className="flex items-center gap-2">
-              <Switch
-                aria-label={field.label}
-                checked={answers[field.id] === true}
+            {field.type === "text" ? (
+              <Input
+                aria-describedby={describedBy}
+                aria-invalid={hasError ? true : undefined}
+                aria-required={isRequired ? true : undefined}
                 disabled={busy || expired}
-                id={`form-field-${field.id}`}
-                onCheckedChange={(checked) => set(field.id, checked)}
+                id={controlId}
+                onChange={(event) => set(field.id, event.target.value)}
+                placeholder={field.placeholder ?? ""}
+                required={isRequired}
+                value={
+                  typeof answers[field.id] === "string"
+                    ? (answers[field.id] as string)
+                    : ""
+                }
               />
-              <span className="text-sm text-[var(--ink-3)]">
-                {answers[field.id] === true ? "是" : "否"}
-              </span>
-            </div>
-          ) : null}
-        </div>
-      ))}
+            ) : null}
+
+            {field.type === "textarea" ? (
+              <Textarea
+                aria-describedby={describedBy}
+                aria-invalid={hasError ? true : undefined}
+                aria-required={isRequired ? true : undefined}
+                disabled={busy || expired}
+                id={controlId}
+                onChange={(event) => set(field.id, event.target.value)}
+                placeholder={field.placeholder ?? ""}
+                required={isRequired}
+                rows={3}
+                value={
+                  typeof answers[field.id] === "string"
+                    ? (answers[field.id] as string)
+                    : ""
+                }
+              />
+            ) : null}
+
+            {field.type === "select" ? (
+              <Select
+                disabled={busy || expired}
+                onValueChange={(value) => set(field.id, value)}
+                value={
+                  typeof answers[field.id] === "string"
+                    ? (answers[field.id] as string)
+                    : ""
+                }
+              >
+                <SelectTrigger
+                  aria-describedby={describedBy}
+                  aria-invalid={hasError ? true : undefined}
+                  aria-required={isRequired ? true : undefined}
+                  id={controlId}
+                >
+                  <SelectValue placeholder="请选择…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {field.options.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+
+            {field.type === "multiselect" ? (
+              <DecisionOptionGroup
+                ariaDescribedBy={describedBy}
+                ariaInvalid={hasError}
+                ariaLabelledBy={labelId}
+                ariaRequired={isRequired}
+                className="chat-question-opts"
+                disabled={busy || expired}
+                id={controlId}
+                onSelect={(option) => toggleMulti(field, option)}
+                optionClassName="chat-question-opt"
+                options={field.options.map((option) => ({
+                  value: option,
+                  label: option,
+                }))}
+                selectedValues={
+                  new Set(
+                    Array.isArray(answers[field.id])
+                      ? (answers[field.id] as string[])
+                      : [],
+                  )
+                }
+                selectionMode="multiple"
+              />
+            ) : null}
+
+            {field.type === "confirm" ? (
+              <div className="flex items-center gap-2">
+                <Switch
+                  aria-describedby={describedBy}
+                  aria-invalid={hasError ? true : undefined}
+                  aria-required={isRequired ? true : undefined}
+                  checked={answers[field.id] === true}
+                  disabled={busy || expired}
+                  id={controlId}
+                  onCheckedChange={(checked) => set(field.id, checked)}
+                />
+                <span className="text-sm text-[var(--ink-3)]">
+                  {answers[field.id] === true ? "是" : "否"}
+                </span>
+              </div>
+            ) : null}
+
+            {error ? <FieldError id={errorId}>{error}</FieldError> : null}
+          </Field>
+        );
+      })}
 
       <div className="flex justify-end pt-1">
-        <Button disabled={busy || expired} onClick={submit} size="sm">
+        <Button disabled={busy || expired} size="sm" type="submit">
           {busy ? "提交中…" : "提交"}
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
 
