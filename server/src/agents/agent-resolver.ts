@@ -13,6 +13,7 @@ import type { AuditInitiator } from "../audit";
 import type { AgentFetch, StallGuard } from "../channels/stall-guard";
 import {
   type HandoffForRun,
+  type LoadAgentForActor,
   type LoadAgentsForActor,
   type LoadAttachment,
   type LoadInstructions,
@@ -62,6 +63,8 @@ export type ActorAgentResolver = {
 
 export type ActorAgentResolverDependencies = {
   loadAgents: LoadAgentsForActor;
+  /** Optional primary-key filtered single-agent loader; avoids full roster/vault scans on single-agent turns. */
+  loadAgent?: LoadAgentForActor;
   model: RuntimeModel;
   resolveModelApiKey: () => Promise<string | null>;
   /** Read model, endpoint and secret together, once for each turn. */
@@ -285,11 +288,22 @@ export function createActorAgentResolver(
   return {
     resolveAgentsForActor,
     async resolveAgentForActor(actor, agentId, context) {
-      const registered = await deps.loadAgents(actor);
-      if (!registered.some((agent) => agent.id === agentId)) {
-        throw new CoworkerUnavailableError(
-          `Coworker ${agentId} is unavailable to this user.`,
-        );
+      let registered: Awaited<ReturnType<LoadAgentsForActor>>;
+      if (deps.loadAgent) {
+        const resolved = await deps.loadAgent(actor, agentId);
+        if (!resolved) {
+          throw new CoworkerUnavailableError(
+            `Coworker ${agentId} is unavailable to this user.`,
+          );
+        }
+        registered = [resolved];
+      } else {
+        registered = await deps.loadAgents(actor);
+        if (!registered.some((agent) => agent.id === agentId)) {
+          throw new CoworkerUnavailableError(
+            `Coworker ${agentId} is unavailable to this user.`,
+          );
+        }
       }
 
       const agents = await resolveRegisteredAgents(

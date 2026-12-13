@@ -295,6 +295,7 @@ export async function startChisaBotServer(
     stallGuard,
     quotaService: foundation.quotaService,
     loadAgentsForActor: foundation.loadAgentsForActor,
+    loadAgentForActor: foundation.loadAgentForActor,
     userInstructionsStore: foundation.userInstructionsStore,
     ...mediaTools,
     appPackageStore: infra.appPackageStore,

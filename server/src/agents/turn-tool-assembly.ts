@@ -519,6 +519,7 @@ export function createTurnToolAndResolverAssembly(deps: {
   stallGuard: StallGuard;
   quotaService: QuotaService;
   loadAgentsForActor: Parameters<typeof createActorAgentResolver>[0]["loadAgents"];
+  loadAgentForActor?: Parameters<typeof createActorAgentResolver>[0]["loadAgent"];
   userInstructionsStore: UserInstructionsStore;
   memoryNotes: MemoryNotesService;
   chisaSkills: ChisaSkillsService;
@@ -590,6 +591,7 @@ export function createTurnToolAndResolverAssembly(deps: {
     stallGuard,
     quotaService,
     loadAgentsForActor,
+    loadAgentForActor,
     userInstructionsStore,
     memoryNotes,
     chisaSkills,
@@ -1293,6 +1295,7 @@ export function createTurnToolAndResolverAssembly(deps: {
 
   const actorAgentResolver = createActorAgentResolver({
     loadAgents: loadAgentsForActor,
+    ...(loadAgentForActor ? { loadAgent: loadAgentForActor } : {}),
     model: runtimeModel,
     resolveModelApiKey: resolveRuntimeModelApiKey,
     resolveConnection: resolveRuntimeConnection,

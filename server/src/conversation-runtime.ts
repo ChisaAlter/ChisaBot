@@ -2532,6 +2532,12 @@ export type LoadAgentsForActor = (
   actor: AgentActor,
 ) => Promise<RegisteredAgent[]>;
 
+/** Loads a single visible agent (or channel-readable tombstone) by primary key for one actor. */
+export type LoadAgentForActor = (
+  actor: AgentActor,
+  agentId: string,
+) => Promise<RegisteredAgent | null>;
+
 /**
  * Build the runtime's per-request agent factory.
  *
