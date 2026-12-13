@@ -12,7 +12,7 @@ import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { MAGPIE_CONSOLE_PATH, magpieOverviewQueryOptions } from "@/lib/magpie";
 import { pageHead } from "@/lib/page-title";
-import { bindEmbeddedIframeLogoutHider } from "./iframe-chrome";
+import { bindEmbeddedIframeLogoutHider } from "./-iframe-chrome";
 
 export const MAGPIE_CONSOLE_LOAD_TIMEOUT_MS = 15_000;
 

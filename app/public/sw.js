@@ -1,5 +1,5 @@
 /*
- * ChisaBot service worker（DESIGN.md §40，docs/pwa.md）。
+ * ChisaBot service worker（DESIGN.md §40）。
  *
  * 只做两件事，而且都不会挡住新版本：
  *   1. 页面导航（index.html）：永远先走网络（SW 里 fetch 一次），拿到什么就给什么——包括登录网关的跳转。

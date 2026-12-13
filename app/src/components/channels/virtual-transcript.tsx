@@ -326,7 +326,7 @@ export function VirtualTranscriptRows({
 }
 
 /**
- * virtua 版的 TranscriptDataLayer（与 #446 的 `useTailFirstDataLayer` 同一接口），必须在
+ * virtua 版的 TranscriptDataLayer，必须在
  * `MessageScrollerProvider` 里面调。
  * - prependHistory：数据层已经把整段给了渲染层，virtua 只挂视口附近的行，所以这里不需要扩窗；
  *   真正的前插（items 第一行变了）由 `shift` 保位。
@@ -955,16 +955,4 @@ export function TranscriptFindControls<Row extends { id: string }>({
       viewportRef={viewportRef}
     />
   ) : null;
-}
-
-/** 兼容导出：虚拟化控制包装器，委托至统一 `TranscriptFindControls`。 */
-export function VirtualTranscriptControls<Row extends { id: string }>(props: {
-  items: readonly Row[];
-  virtualIds: readonly string[];
-  handleRef: RefObject<VirtualizerHandle | null>;
-  viewportRef: RefObject<HTMLElement | null>;
-  layerRef: { current: TranscriptDataLayer<Row> | null };
-  textOf: (row: Row) => string | null;
-}) {
-  return <TranscriptFindControls {...props} virtual />;
 }

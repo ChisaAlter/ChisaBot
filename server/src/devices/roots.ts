@@ -2,7 +2,7 @@ import path from "node:path";
 import type { DeviceOperation } from "../../../shared/devices";
 
 /**
- * 「允许的文件夹」之外的路径（docs/pc-node.md §5.3）。
+ * 「允许的文件夹」之外的路径。
  *
  * PC 端只让文件类操作碰允许的文件夹（pc/src/agent/ops.js resolveInRoots）。以前机器人要读允许的文件夹之外的
  * 地方（例如 C:\AI），审批卡只写「列出：C:\AI」，用户点了批准，PC 还是拒绝「路径不在允许的文件夹内」——

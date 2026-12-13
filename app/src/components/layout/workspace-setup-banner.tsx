@@ -6,7 +6,7 @@ import {
   openAccountDialog,
   preloadAccountDialog,
 } from "@/components/layout/account-dialogs";
-import type { ShellScope } from "@/components/layout/glass-topbar";
+import type { ShellScope } from "@/components/layout/roster-scope";
 import { Button } from "@/components/ui/button";
 import { type AuthenticatedUser, currentUserQueryOptions } from "@/lib/auth/queries";
 import { canLoadModelCatalog, type ModelSettingsCurrent } from "@/lib/model-settings/form";

@@ -405,7 +405,7 @@ function parseCompanionSettingsPatch(
 }
 
 /**
- * /api/devices（docs/pc-node.md §6）。
+ * /api/devices。
  *
  * 两类调用方：
  *  - 已登录的人（网页 / 手机 / PC 客户端里的聊天窗口）：requireUser，管理自己的设备；管理员可看全部。
@@ -491,7 +491,7 @@ function parsePatch(body: unknown): DevicePatch | string {
     if (!Array.isArray(input.botIds)) return "机器人列表无效。";
     patch.botIds = input.botIds.map(String);
   }
-  // 完全访问（docs/pc-node.md §13）：只有这里能打开——设备主人在网页上，机器人没有任何工具能调到这里。
+  // 完全访问：只有这里能打开——设备主人在网页上，机器人没有任何工具能调到这里。
   if (input.fullAccess !== undefined) {
     if (input.fullAccess === "off") patch.fullAccessUntil = null;
     else if (
@@ -1575,7 +1575,7 @@ export function createDeviceRoutes(options: {
     return context.json({ active });
   });
 
-  // ---- 服务器节点 chisabot-node（docs/pc-node.md §14）：公开的安装脚本和节点程序（不含密钥，配对靠一次性安装码） ----
+  // ---- 服务器节点 chisabot-node（docs/architecture.md）：公开的安装脚本和节点程序（不含密钥，配对靠一次性安装码） ----
 
   routes.get("/agent/node/install.sh", (context) => {
     const proto =
@@ -1784,7 +1784,7 @@ export function createDeviceRoutes(options: {
   });
 
   /**
-   * 无对话自检（docs/pc-node.md §7）：某个机器人此刻会拿到哪些设备工具、看到哪些设备。只读，不写任何会话。
+   * 无对话自检：某个机器人此刻会拿到哪些设备工具、看到哪些设备。只读，不写任何会话。
    * POST 版（仅管理员）再用这个机器人的 device_system_info 读一次系统信息，走与聊天完全相同的工具、
    * 能力、审批与审计（审计里记为这个机器人），用来验证「设备由所有机器人共用」。
    */

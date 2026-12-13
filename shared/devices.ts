@@ -1,6 +1,6 @@
 /**
  * ChisaBot 设备（PC 节点与浏览器伴侣扩展）的共享类型与能力表。服务器、网页、PC 客户端与扩展读同一份定义。
- * 设计见 docs/pc-node.md。
+ * 设计见 docs/architecture.md。
  */
 import type {
   CompanionServerCommand,
@@ -174,7 +174,7 @@ export const OPERATION_CAPABILITY: Record<
   open: "open",
   clipboard_read: "clipboard",
   clipboard_write: "clipboard",
-  // 编码 / 完全访问（docs/pc-node.md §12、§13）：读 = 读取文件，改 = 写入文件，git 写 / 命令 / 进程 = 命令行。
+  // 编码 / 完全访问：读 = 读取文件，改 = 写入文件，git 写 / 命令 / 进程 = 命令行。
   search: "files_read",
   read_range: "files_read",
   edit_file: "files_write",
@@ -410,7 +410,7 @@ export type DeviceView = {
     at: string;
   } | null;
   /**
-   * 完全访问（docs/pc-node.md §13）：只能由用户在 设置 → 设备 → 权限 打开，机器人没有工具能打开。
+   * 完全访问：只能由用户在 设置 → 设备 → 权限 打开，机器人没有工具能打开。
    * 开着时所有能力按「允许」、不限文件夹、命令不限 10 分钟、可以用管理员身份运行；仍全部审计，紧急停止立即关闭它。
    * fullAccessUntil = 到期时间（永久 = FULL_ACCESS_FOREVER），没开为 null。
    */
@@ -550,7 +550,7 @@ export const OPEN_EXECUTABLE_EXT: ReadonlySet<string> = new Set(
 );
 
 /**
- * 「打开」只做安全的打开（CB-030，docs/pc-node.md §5）：http/https 网址，或文件 / 文件夹的路径。
+ * 「打开」只做安全的打开（CB-030）：http/https 网址，或文件 / 文件夹的路径。
  * 不启动程序（光写程序名不行）、不打开可执行文件和脚本、不打开别的协议和网络路径。返回 null = 可以，否则是中文原因。
  * 服务器在发给设备之前先查一次；PC 客户端（open-target.js）用同一套规则再查一次，并要求文件在允许的文件夹里且存在。
  */

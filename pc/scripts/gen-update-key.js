@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 /**
- * 生成一把 PC 更新签名密钥（Ed25519）。docs/pc-update-signing.md「Jun 要做的」。
+ * 生成一把 PC 更新签名密钥（Ed25519）。docs/pc-update-signing.md。
  *
  *   node scripts/gen-update-key.js --out <仓库外的路径.pem> [--label primary]
  *

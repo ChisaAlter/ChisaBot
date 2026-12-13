@@ -21,7 +21,7 @@ import type {
 const confirmationIsUnsettled = (request: ConfirmRequestView) =>
   request.status === "pending" || continuationIsActive(request.continuation);
 
-/** 确认卡片 + 审批偏好（DESIGN.md §58，docs/confirmations.md）。 */
+/** 确认卡片 + 审批偏好（DESIGN.md §58）。 */
 export const confirmKeys = {
   all: ["confirmations"] as const,
   pages: ["confirmations", "page"] as const,

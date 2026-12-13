@@ -67,7 +67,7 @@ const LEGACY_OPERATIONS = new Set<DeviceOperation>([
 ]);
 
 /**
- * 在线设备的中转站（docs/pc-node.md §5）。
+ * 在线设备的中转站。
  *
  * PC 主动连进来（WebSocket，出站），服务器只是把机器人的调用转给它并等结果。三道闸都在这里：
  * 撤销 / 紧急停止 / 能力开关（off 拒绝，ask 先审批），然后先写审计再发调用。
@@ -161,7 +161,7 @@ export type DeviceCompanionHooks = {
 };
 
 /**
- * 本地 agent / 权限档位（server/src/local-agents/，docs/local-agents.md）挂进来的扩展点：
+ * 本地 agent / 权限档位（server/src/local-agents/）挂进来的扩展点：
  * 不认识的节点消息交给它；能力是「允许」的操作先问它在不在档位之内（之外改成审批）。
  */
 export type DeviceHubExtension = {
@@ -1299,7 +1299,7 @@ export function createDeviceHub(options: {
         input.args.subcommand === "push"
       )
         policy = "ask";
-      // 权限档位（docs/local-agents.md）：档位之外的操作，能力是「允许」也改成先审批；从不放宽。完全访问开着时不再收紧。
+      // 权限档位：档位之外的操作，能力是「允许」也改成先审批；从不放宽。完全访问开着时不再收紧。
       if (
         !isExt &&
         !input.signal?.aborted &&

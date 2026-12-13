@@ -20,7 +20,6 @@ import { ModelSetupHint } from "@/components/agents/model-setup-hint";
 import { ChannelAvatar } from "@/components/channels/avatar";
 import { canSend, type Recipient } from "@/components/channels/compose-state";
 import { ConversationView } from "@/components/channels/conversation-view";
-import { seedMessage } from "@/components/channels/transcript-messages";
 import { PermissionChip } from "@/components/chat/permission-chip";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +54,7 @@ import {
 import { reusableEmptyChannelFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { useStartChannel } from "@/lib/channels/start";
+import { seedMessage } from "@/lib/channels/transcript-messages";
 import {
   composerTargetPath,
   dispatchComposerPrefill,
@@ -555,7 +555,7 @@ function BotChat({
                       {candidate.name}
                     </span>
                     {candidate.id === mainBotId ? (
-                      <span className="ml-2 shrink-0 text-[11px] text-amber-600 dark:text-amber-300">
+                      <span className="ml-2 shrink-0 text-[13px] text-warning">
                         {"主机器人"}
                       </span>
                     ) : null}
@@ -569,7 +569,6 @@ function BotChat({
               {"新话题 · 之前的对话不会发给它"}
             </p>
           ) : null}
-          {needsSetup ? <ModelSetupHint /> : null}
           {/* biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了 */}
           <div
             className="chat-intro-tries"
@@ -672,6 +671,8 @@ function BotChat({
                   ) : null}
                 </div>
               </div>
+            ) : needsSetup ? (
+              <ModelSetupHint />
             ) : null}
           </>
         }

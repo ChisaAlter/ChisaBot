@@ -10,7 +10,7 @@
  * HTTP 200 when overall ok, 503 otherwise. Never returns secrets. Cache-Control: no-store.
  *
  * Uptime monitors without admin credentials should keep probing public `/health` and `/login`;
- * this endpoint is for authenticated ops (see docs/production-checklist.md).
+ * this endpoint is for authenticated ops (see docs/deploy.md).
  */
 
 import { sql } from "drizzle-orm";

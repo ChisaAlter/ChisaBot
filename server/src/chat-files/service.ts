@@ -42,7 +42,7 @@ import {
 import { createMediaModels, MediaModelsError } from "./media-models";
 
 /**
- * 聊天文件 + 图片生成（DESIGN.md §56，docs/chat-files.md）。
+ * 聊天文件 + 图片生成（DESIGN.md §56）。
  *
  * 表（开机建，回滚安全）：
  * - chisabot_chat_files：用户上传的、机器人生成 / 修改的图片、机器人交给用户的工作区文件。字节在库里，

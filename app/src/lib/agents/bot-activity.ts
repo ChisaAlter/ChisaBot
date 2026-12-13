@@ -40,6 +40,7 @@ export type BotLiveTelemetry = {
   hadTools: boolean;
   doneLabel: string | null;
   interruptedKind: BotInterruptedKind | null;
+  needsModelSetup?: boolean;
   errorTitle: string | null;
   errorHint: string | null;
   retryable: boolean;
@@ -164,6 +165,7 @@ function sameTelemetry(
     a.hadTools !== b.hadTools ||
     a.doneLabel !== b.doneLabel ||
     a.interruptedKind !== b.interruptedKind ||
+    a.needsModelSetup !== b.needsModelSetup ||
     a.errorTitle !== b.errorTitle ||
     a.errorHint !== b.errorHint ||
     a.retryable !== b.retryable
@@ -629,6 +631,7 @@ export function deriveBotLiveTelemetry({
       hadTools,
       doneLabel,
       interruptedKind: "error",
+      needsModelSetup: friendly.needsModelSetup,
       errorTitle: friendly.title,
       errorHint: friendly.hint ?? null,
       retryable: friendly.retryable,

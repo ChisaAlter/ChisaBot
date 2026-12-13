@@ -11,7 +11,7 @@ import {
 import { formatByteSize } from "../../../shared/format-bytes";
 
 /**
- * PC 设备（docs/pc-node.md）。列表每 5 秒刷新一次，这样在线状态和待审批几乎是实时的，
+ * PC 设备。列表每 5 秒刷新一次，这样在线状态和待审批几乎是实时的，
  * 不需要另开一条推送通道。
  */
 
@@ -75,7 +75,7 @@ export type DevicePatch = {
   paused?: boolean;
   /** 已不起作用（设备由账号下所有机器人共用），只为兼容旧接口保留。 */
   botIds?: string[];
-  /** 完全访问（docs/pc-node.md §13）：只有设备主人能在这里打开。 */
+  /** 完全访问：只有设备主人能在这里打开。 */
   fullAccess?: "1h" | "24h" | "permanent" | "off";
 };
 
@@ -514,7 +514,7 @@ export async function createPairing(
   }
 }
 
-/** 服务器节点一行安装命令（docs/pc-node.md §14）。 */
+/** 服务器节点一行安装命令（docs/architecture.md）。 */
 export function nodeInstallCommand(
   origin: string,
   code: string,

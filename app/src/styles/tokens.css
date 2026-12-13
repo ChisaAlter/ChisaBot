@@ -301,6 +301,7 @@
   --task-info: #1f5fd6;
   --task-info-hover: #174bb0;
   --task-info-ink: #ffffff;
+  --sem-on-solid: #ffffff;
   --sem-success: #116631;
   --sem-success-ink: #ffffff;
   --sem-success-soft: rgba(21, 128, 61, 0.12);
@@ -754,6 +755,7 @@ html.dark {
   --task-info: #8ab4ff;
   --task-info-hover: #a3c4ff;
   --task-info-ink: #0b1220;
+  --sem-on-solid: #0b1220;
   --sem-success: #3ccf8a;
   --sem-success-ink: #052e16;
   --sem-success-soft: rgba(60, 207, 138, 0.16);
@@ -1450,7 +1452,7 @@ html.dark[data-theme="porcelain"] {
   --card-bg-elevated: #172a4d;
   --card-border: rgba(147, 197, 253, 0.14);
   --control-bg: #192c50;
-  --control-border: rgba(147, 197, 253, 0.48);
+  --control-border: rgba(147, 197, 253, 0.51);
   --active-row: rgba(110, 168, 255, 0.12);
   --active-row-border: rgba(147, 197, 253, 0.18);
   --lg-primary: #ddeaff;

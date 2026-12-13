@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 
-/** 设置 → 技能（DESIGN.md §51，docs/skills.md）。 */
+/** 设置 → 技能（DESIGN.md §51）。 */
 export type ChisaSkill = {
   slug: string;
   title: string;

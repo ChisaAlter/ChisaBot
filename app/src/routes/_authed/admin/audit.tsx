@@ -178,7 +178,7 @@ function StartedBy({
   if (event.initiatorKind === "routine") {
     return (
       <span
-        className="font-medium text-amber-600 dark:text-amber-500"
+        className="font-medium text-warning"
         title={event.initiatorId ?? undefined}
       >
         {"定时任务"}
@@ -188,7 +188,7 @@ function StartedBy({
   if (event.initiatorKind === "handoff") {
     return (
       <span
-        className="font-medium text-amber-600 dark:text-amber-500"
+        className="font-medium text-warning"
         title={event.initiatorId ?? undefined}
       >
         {event.initiatorId ? `由 ${nameFor(event.initiatorId)} 传递` : "已移交"}
@@ -201,7 +201,7 @@ function StartedBy({
   ) {
     return (
       <span
-        className="font-medium text-amber-600 dark:text-amber-500"
+        className="font-medium text-warning"
         title={event.initiatorId ?? undefined}
       >
         {event.initiatorKind === "memory" ? "记忆源" : "长期任务"}
@@ -350,7 +350,7 @@ function Row({
             refused
               ? "font-medium text-destructive"
               : failed
-                ? "font-medium text-amber-600 dark:text-amber-500"
+                ? "font-medium text-warning"
                 : "text-muted-foreground"
           }
         >

@@ -218,10 +218,6 @@ export function startPageHtml(links: readonly StartLink[] = DEFAULT_START_LINKS)
   return START_PAGE_TEMPLATE.replace("__LINKS__", items);
 }
 
-/** 兼容旧的导入：默认链接的起始页。 */
-export const START_PAGE_HTML = startPageHtml();
-
-
 /**
  * 收藏夹变了：已经画着起始页的空白标签重新画一遍，让上面的常用网站跟着变。
  * 只动还停在 about:blank、带起始页标记、没在导航的页面。

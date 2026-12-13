@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 检测这台电脑上装了哪些命令行 agent、有哪些沙盒可用（docs/local-agents.md §3），
+ * 检测这台电脑上装了哪些命令行 agent、有哪些沙盒可用，
  * 并支持对单个智能体提供方实例按自定义路径、环境变量、影子 Home 与 ACP 协议做精准探活。
  */
 const fs = require("node:fs");

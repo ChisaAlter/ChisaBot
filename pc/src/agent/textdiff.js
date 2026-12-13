@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 行级文本差异与补丁（docs/pc-node.md §12）。纯 JS、无依赖，PC 客户端与无界面节点共用：
+ * 行级文本差异与补丁。纯 JS、无依赖，PC 客户端与无界面节点共用：
  * - unifiedDiff(old, new)：Myers 差异 → 标准 unified diff（3 行上下文），给机器人和审批卡片看；
  * - parsePatch(text) / applyHunks(content, hunks)：解析并应用 unified diff（允许行号偏移，空白不同时再宽松匹配一次）。
  */

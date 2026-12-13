@@ -53,8 +53,7 @@ export function wasSaved(result: string): boolean {
  * The app offers `save_skill` and the reads beside it only while the active Bot holds this slug, and
  * the shipped package is what puts the slug in the deployment and on a Bot. So the two have to agree:
  * rename it in one place and writing a skill in a conversation stops working with nothing on screen
- * to say why. `skill-creator-slug.test.ts` is the guard, which is why this lives in a module with no
- * React in it rather than beside the hooks that read it.
+ * to say why.
  *
  * Not an MCP ref, and deliberately not declared in `skills.yaml`'s `tools:`. A declaration there is
  * intersected with the Bot's MCP grants, so naming the app's own tools would name nothing.

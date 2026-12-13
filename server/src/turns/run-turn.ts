@@ -8,13 +8,13 @@ import type {
 } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import { NOT_SHOWN } from "../../../shared/component-markers";
+import { frameFiring } from "../../../shared/routine-firing";
 import {
   type GroupTriggerMode,
   isGroupTurnContext,
   resolveTurnContext,
   type TurnContext,
 } from "../../../shared/turn-context";
-import { frameFiring } from "../../../shared/routine-firing";
 import { sanitizeSeededHistory } from "../agents/history-sanitize";
 import { guardBotTurn } from "../agents/lifecycle";
 import {
@@ -235,20 +235,6 @@ export function drawnComponents(messages: Message[]): DrawnComponent[] {
   }
   return drawn;
 }
-
-/*
- * The frame is declared in `shared/` because the transcript has to recognise it again — see
- * `readFiring` there. Imported AND re-exported, and it needs both: the turn runner below calls it to
- * build this turn's message, and `server/tests/routine-run-turn.test.ts:7` imports it from this
- * module, which is the right place for it to look because this is the module that decides a firing
- * is framed at all. A bare `export … from` would satisfy the test and leave the call site
- * unresolved.
- *
- * No line number for the call site on purpose. An intra-file reference shifts every time anything
- * above it grows or shrinks — deleting the doc comment this replaced moved that call by thirty
- * lines — so it would be stale on arrival. The cross-file citation above does not have that problem.
- */
-export { frameFiring };
 
 export function createTurnRunner(options: {
   conversations: ConversationHistory;

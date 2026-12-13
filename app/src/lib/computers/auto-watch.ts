@@ -1,6 +1,6 @@
 import { useRef } from "react";
-import { JUMP_TO_ACTIVITY } from "@/components/computer/activity-jump";
 import { useExternalConnection } from "@/hooks";
+import { JUMP_TO_ACTIVITY } from "@/lib/computers/activity-jump";
 import { onComputerActivity } from "@/lib/conversations/computer-activity";
 import { overlayHistoryActive, overlayHistoryMode } from "@/lib/overlay-back";
 import {

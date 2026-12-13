@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 主窗口的 preload（docs/pc-node.md §8.2）。主窗口载入的是服务器上的 ChisaBot 网页本身。
+ * 主窗口的 preload。主窗口载入的是服务器上的 ChisaBot 网页本身。
  *
  *  - 网页（且只在已登录的那台服务器的顶层页面）里注入 window.chisabotPC：本机桥，只开放网页做不到的本机事情；
  *    主进程对每次调用再核对来源（主窗口 + 顶层框架 + 服务器 origin），放松安全的改动弹本机确认窗。

@@ -8,7 +8,7 @@ import {
 import { sameTimingSafeString as sameHash, sha256Hex } from "../lib/runtime-helpers";
 
 /**
- * 手机扫码绑定（docs/pc-node.md §10，DESIGN.md §33）。
+ * 手机扫码绑定（DESIGN.md §33）。
  *
  * 网页「设置 → 设备 → 绑定手机」向这里要一个**一次性、短时效**的绑定码，画成二维码；
  * 手机扫码后拿绑定码换设备令牌（/api/devices/agent/pair）。规则：
@@ -47,7 +47,7 @@ type Entry = {
   endedAt: number | null;
   state: "pending" | "redeeming" | "bound" | "cancelled";
   device: { id: string; name: string } | null;
-  /** phone = 手机扫码；node = 服务器节点（chisabot-node 安装命令里的一次性码，docs/pc-node.md §14）；extension = 浏览器伴侣扩展配对码。 */
+  /** phone = 手机扫码；node = 服务器节点（chisabot-node 安装命令里的一次性码，docs/architecture.md）；extension = 浏览器伴侣扩展配对码。 */
   kind: PairingKind;
   e2eePub?: string | null;
   peerE2eePub?: string | null;

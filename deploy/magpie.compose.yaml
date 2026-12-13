@@ -2,7 +2,7 @@
 #
 # THE TAG IS A VARIABLE, NOT A PINNED DIGEST. 管理后台 → 模型平台 Magpie 可以一键更新这个网关
 # （deploy/updater/magpie.sh），所以写死摘要只会被第一次更新覆盖掉。要自己钉住一个验证过的版本，
-# 把 MAGPIE_IMAGE 设成一个摘要即可（deploy/.env 或 compose 的 environment），见 docs/magpie.md。
+# 把 MAGPIE_IMAGE 设成一个摘要即可（deploy/.env 或 compose 的 environment），见 docs/deploy.md。
 services:
   magpie:
     image: ${MAGPIE_IMAGE:-ghcr.io/yetone/magpie:latest}

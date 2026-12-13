@@ -311,7 +311,7 @@ function CredentialsPage() {
           >
             {([kind, provider, keyId]) =>
               liveCredentialFor(credentials.data, kind, provider, keyId) ? (
-                <p className="text-amber-600 text-sm dark:text-amber-500">
+                <p className="text-warning text-sm">
                   {"此密钥已持有活跃凭证。保存会替换它，被替换的会被撤销。"}
                 </p>
               ) : null

@@ -1,5 +1,5 @@
 /**
- * /api/workflows（docs/workflows.md §接口）。都要登录；每个人只看得到预设、自己的工作流和自己的运行。
+ * /api/workflows。都要登录；每个人只看得到预设、自己的工作流和自己的运行。
  */
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";

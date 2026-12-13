@@ -19,11 +19,6 @@ import {
 import { requestComposerExpand } from "@/components/channels/composer/composer";
 import { ConversationView } from "@/components/channels/conversation-view";
 import { ToolOutcomeNotice } from "@/components/channels/tool-outcome-notice";
-import {
-  seedMessage,
-  takeFirstMessage,
-  transcriptMessages,
-} from "@/components/channels/transcript-messages";
 import { PermissionChip } from "@/components/chat/permission-chip";
 import { HandoffResumeNotice } from "@/components/computer/handoff-resume-notice";
 import { useAsyncAction } from "@/components/ui/async-action";
@@ -69,6 +64,11 @@ import {
   type ChannelSummary,
   channelKeys,
 } from "@/lib/channels/queries";
+import {
+  seedMessage,
+  takeFirstMessage,
+  transcriptMessages,
+} from "@/lib/channels/transcript-messages";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { ConversationScopeProvider } from "@/lib/chat/conversation-scope";
 import {

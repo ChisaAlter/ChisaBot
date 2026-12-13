@@ -1,6 +1,6 @@
 # ChisaBot 系统架构
 
-本文档记录清理收口后的 ChisaBot 项目级分层架构与核心边界，作为各端开发与演进的单一事实来源。
+本文记录当前代码的模块边界。旧注释中的设计章节可通过[历史索引](../DESIGN.md)定位。
 
 ---
 
@@ -47,8 +47,9 @@ flowchart LR
 ## 2. Web 前端（`app/`）
 
 - **技术栈**：React 19、TanStack Router、TanStack Query、Tailwind CSS v4、Vite 7。构建/开发前置脚本 [scripts/generate-app-config.ts](../scripts/generate-app-config.ts) 从 `examples/zh-CN/` 租户包生成运行时应用配置。
-- **单向数据层与零循环依赖**：
-  - 依赖方向严格保持 `routes/` → `components/` → `lib/` & `hooks/` → `shared/`，禁止下层反引上层视图组件。
+- **数据与视图的依赖方向**：
+  - 路由负责页面装配。`lib/` 中的 `api.ts`、`keys.ts`、`queries.ts` 和 `types.ts` 保持独立于视图。`shared/` 不依赖应用或服务端。
+  - `lib/` 和 `hooks/` 也包含界面适配逻辑。例如会话工具渲染器直接组合审批卡片，通知 Hook 使用 Toast。这里允许引用组件。底层模块直接导入所需 Hook，避免通过汇总导出引入循环。架构检查覆盖 Web 源码的静态值依赖，类型引用与异步加载单独处理。
   - 按领域拆分 `queries.ts` / `mutations.ts`（如 `lib/agents/`、`lib/agent-core/`、`lib/channels/`、`lib/computers/`、`lib/settings/`），避免组件内散落手工请求与缓存失步。
 - **对话数据层与渲染层解耦**：
   - [app/src/lib/chat/transcript-data-layer.ts](../app/src/lib/chat/transcript-data-layer.ts) 定义 `TranscriptDataLayer` 统一接口（`items`、`prependHistory`、`scrollToBottom`、`scrollToMessage`），将消息获取与尾窗/虚拟化滚动渲染解耦。
@@ -71,6 +72,7 @@ flowchart LR
   9. `social-and-voice-services.ts`（回复通知、分享服务与实时语音会话）
   10. `server-assembly.ts`（HTTP/WS 服务挂载、静默排空 `quiesce.ts` 与优雅关闭）
 - **HTTP 入口**：[server/src/app.ts](../server/src/app.ts) 统一注册中间件（请求耗时监控、SSE 非缓冲头、会话增量、单用户/认证守卫）与各领域路由，并在配置 `APP_DIST_DIR` 时托管静态前端。
+- **回合计时**：[执行器](../server/src/local-conversations.ts) 在一次已接纳的执行结束时写一条 `run-timing` JSON。`queueMs` 记录从请求到达到执行器接手的时间，`assembleMs` 包含历史准备与工具装配。`firstTextMs` 和 `totalMs` 都从请求到达算起，分别截止首次文本事件和执行结束。没有请求的后台回合从执行器接手算起。未经过的阶段为 `null`。断线恢复可能让同一个 `runId` 出现多次执行记录。日志不含消息和工具参数。
 
 ### 3.2 `plugins/store/` 物理三层分离
 
@@ -144,7 +146,7 @@ flowchart TD
 
 ### 5.1 模块化主进程架构
 
-[pc/src/main.js](../pc/src/main.js)（Electron 45 主进程装配入口）负责旧目录迁移、单实例锁抢占、启动前硬件加速/时区/语音开关读取，并将运行时逻辑拆分为 6 个位于 `pc/src/main/` 的内聚控制器：
+[pc/src/main.js](../pc/src/main.js) 负责旧目录迁移、单实例锁和启动配置。运行时按职责拆分到 `pc/src/main/`。
 
 | 模块 | 职责 |
 | --- | --- |
@@ -155,6 +157,9 @@ flowchart TD
 | `pc/src/main/update-controller.js` | 自动更新调度、`chisabotShell`/`chisabotClient` 分流与退出安装协调 |
 | `pc/src/main/ipc-router.js` | 渲染进程 IPC 路由与桌面能力桥接 |
 | `pc/src/main/shell-shortcuts.js` | 快捷方式刷新与系统图标缓存维护 |
+| [quick-ask-shortcut.js](../pc/src/main/quick-ask-shortcut.js) | 快捷提问的全局快捷键注册与释放 |
+
+设备节点通过出站连接接收任务。桌面端与无界面节点复用 [节点核心](../pc/src/agent/core.js)。[无界面入口](../pc/src/headless.js) 随前端构建打包，设备权限、批准目录与本地智能体执行仍由节点校验。
 
 ### 5.2 本地内嵌服务端与平铺三目录打包
 

@@ -300,7 +300,7 @@ function PromptRoleEditor({
             {`实时行级差异（对照：${COMPARE_LABELS[effectiveCompareTarget]}）`}
           </div>
           <div className="font-mono text-xs">
-            <span className="text-emerald-600 dark:text-emerald-400">
+            <span className="text-success">
               {`+${diff.added}`}
             </span>
             {" / "}

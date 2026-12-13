@@ -17,7 +17,7 @@ import { sha256Hex } from "../lib/runtime-helpers";
 import { validateAvatarImage } from "./validate-image";
 
 /**
- * 机器人头像（DESIGN.md §81，docs/bot-avatars.md）。
+ * 机器人头像（DESIGN.md §81）。
  *
  * 表 chisabot_bot_avatars（开机 CREATE TABLE IF NOT EXISTS，回滚安全：旧镜像看不到这张表，机器人回到花纹头像）。
  * 一个机器人一行；图片字节存在库里（和聊天文件 §56 一样，跟着数据库卷和备份走）。没有行 = 默认花纹头像。

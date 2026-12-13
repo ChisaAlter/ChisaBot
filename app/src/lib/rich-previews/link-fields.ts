@@ -15,7 +15,6 @@
  * - 标题去掉开头的「GitHub - 」（旧缓存里的 GitHub 标题；卡上标题固定两行，前缀太占地方）。
  * - GitHub 仓库的星标（预览的 `stars`）在没有别的补充信息时当补充信息：「★ 1.2k」。
  *
- * 纯函数，测试见 app/tests/link-card-unified.test.tsx。
  */
 
 import { urlHostname } from "../../../../shared/net/url-host";

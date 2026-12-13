@@ -16,24 +16,6 @@ export type Recipient = {
  */
 export const MAX_RECIPIENTS = 1;
 
-/** Add a coworker, replacing the oldest once the channel recipient cap is reached. */
-export function addRecipient(
-  current: readonly Recipient[],
-  next: Recipient,
-): Recipient[] {
-  if (current.some((recipient) => recipient.id === next.id)) {
-    return [...current];
-  }
-  return [...current, next].slice(-MAX_RECIPIENTS);
-}
-
-export function removeRecipient(
-  current: readonly Recipient[],
-  id: string,
-): Recipient[] {
-  return current.filter((recipient) => recipient.id !== id);
-}
-
 /** Whether this draft can start a channel. */
 export function canSend(
   recipients: readonly Recipient[],

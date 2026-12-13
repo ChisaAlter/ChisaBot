@@ -49,6 +49,7 @@ import {
   splitPriorAndCurrentTurn,
 } from "./cross-core-context";
 import { guaranteeFinalAnswer } from "./final-answer-guard";
+import { markRunStage } from "./run-timing";
 
 export { buildCrossCoreHandoffPacket };
 
@@ -680,6 +681,7 @@ export class ProviderCoreRuntimeAgent
       };
 
       const work = async () => {
+        markRunStage("assembled");
         const preparedInput = cfg.prepareInput
           ? await cfg.prepareInput(input)
           : input;
@@ -710,6 +712,7 @@ export class ProviderCoreRuntimeAgent
           });
         sessionClaimed = true;
 
+        markRunStage("sent");
         emit({
           type: EventType.RUN_STARTED,
           threadId: input.threadId,

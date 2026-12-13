@@ -1,14 +1,14 @@
-import { pageHead } from "@/lib/page-title";
 import { IconPlus } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import type { ImConnectionView, ImPlatform } from "../../../../../shared/im";
 import { ConnectionDialog, ConnectionList, LogsDialog, PlatformGrid } from "@/components/im/im";
 import { PageEmpty, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { imConnectionsQueryOptions } from "@/lib/im";
+import { pageHead } from "@/lib/page-title";
+import type { ImConnectionView, ImPlatform } from "../../../../../shared/im";
 
 export const Route = createFileRoute("/_authed/settings/im")({
   head: () => pageHead("IM 接入"),
@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_authed/settings/im")({
 });
 
 /**
- * 设置 → IM 接入（DESIGN.md §49，docs/im.md）：把你的机器人接到 QQ、微信、飞书、企业微信、钉钉、Telegram。
+ * 设置 → IM 接入（DESIGN.md §49，docs/im.md）。平台清单由 shared/im.ts 提供。
  * 连接属于你一个人；每个连接选一个你的机器人来回复。
  */
 function ImPage() {
@@ -41,7 +41,7 @@ function ImPage() {
             {"添加连接"}
           </Button>
         }
-        description="把你的机器人接到 QQ、微信、飞书、企业微信、钉钉和 Telegram：在那边发消息，由你选的机器人回复。私聊直接回，群里 @ 它才回；当机器人遇到敏感操作需要审批时，你也可以直接在聊天软件里回复「允许」（或 /approve）、「拒绝」（或 /deny）完成远程批复。连接只属于你。"
+        description="选择消息平台，绑定负责回复的机器人。主人和白名单成员可以聊天，只有主人能在私聊中回复「允许」或「拒绝」处理审批。"
         title="IM 接入"
       >
         <PageSection

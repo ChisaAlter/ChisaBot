@@ -968,7 +968,7 @@ export function createAgentProfileStore(
             .update(agentProfiles)
             .set({ deletedAt, updatedAt: deletedAt })
             .where(eq(agentProfiles.agentId, id));
-          // 它的插件 / 技能授权一起收回，不留孤儿（瘦身 P2，docs/slimming.md）。
+          // 它的插件 / 技能授权一起收回，不留孤儿（瘦身 P2）。
           await deleteGrantsForAgent(transaction, id);
           // 同步置空指向该已删 Agent 的主 Agent 偏好，防止悬挂引用（与 purge.clearMainBot 幂等互补）。
           await transaction

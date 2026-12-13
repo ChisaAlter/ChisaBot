@@ -1,5 +1,5 @@
 /**
- * 机器人头像（DESIGN.md §81，docs/bot-avatars.md）——网页、PC、Android 共用的约定。
+ * 机器人头像（DESIGN.md §81）——网页、PC、Android 共用的约定。
  *
  * 三种：
  * - image：上传的图片。浏览器先裁成正方形（用户看到的是圆形取景框）、压成 256×256 WebP/JPEG，再上传；

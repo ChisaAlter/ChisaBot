@@ -8,7 +8,7 @@ import type {
 } from "../../../shared/workflows";
 import { ACTIVE_RUN_STATUSES } from "../../../shared/workflows";
 
-/** 工作流（docs/workflows.md）。运行页在运行中每 1.5 秒刷新一次，跑完就停。 */
+/** 工作流。运行页在运行中每 1.5 秒刷新一次，跑完就停。 */
 
 export const workflowKeys = {
   all: ["workflows"] as const,

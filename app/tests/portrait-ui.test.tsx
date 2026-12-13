@@ -25,7 +25,6 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { PortalPromptArea } from "@/components/channels/composer/portal-prompt-area";
-import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
 import { ThemeProvider } from "@/components/theme-provider";
 import { agentKeys } from "@/lib/agents/queries";
 import { approvalInboxOptions } from "@/lib/approvals";
@@ -134,11 +133,9 @@ async function renderWithRouter(node: ReactNode, initialPath = "/") {
     component: () => (
       <QueryClientProvider client={client}>
         <ThemeProvider>
-          <TaskCenterProvider>
-            <TooltipProvider delay={0}>
-              <Outlet />
-            </TooltipProvider>
-          </TaskCenterProvider>
+          <TooltipProvider delay={0}>
+            <Outlet />
+          </TooltipProvider>
         </ThemeProvider>
       </QueryClientProvider>
     ),

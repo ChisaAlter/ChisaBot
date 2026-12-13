@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,10 +25,11 @@ import {
 } from "../src/agents/dsh-runtime";
 import type { AgentProfileStore } from "../src/agents/profile-store";
 import type { AgentActor } from "../src/agents/profile-types";
+import { withRequestTiming } from "../src/agents/run-timing";
 import type { AgentCoreRuntime } from "../src/conversation-runtime";
 import { createConversationBindings } from "../src/conversations/bindings";
-import { isDshExecutionSettled } from "../src/conversations/dsh-settlement-kernel";
 import { sharedDshClientPool } from "../src/conversations/dsh-client-pool";
+import { isDshExecutionSettled } from "../src/conversations/dsh-settlement-kernel";
 import { recoverConversations } from "../src/conversations/recovery";
 import { createDshRunJournal } from "../src/conversations/run-journal";
 import { createDshToolGateway } from "../src/conversations/tool-gateway";
@@ -558,11 +559,34 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
       await coreEngineService.commitAdmissionPin(preparedPin);
     }
 
-    const events = await lastValueFrom(
-      backend.runner.run({ threadId, agent, input }).pipe(toArray()),
-    );
-    expect(events.some((e) => e.type === EventType.RUN_FINISHED)).toBe(true);
-    expect(events.some((e) => e.type === EventType.RUN_ERROR)).toBe(false);
+    const log = spyOn(console, "info");
+    try {
+      const events = await withRequestTiming(
+        () =>
+          lastValueFrom(backend.runner.run({ threadId, agent, input }).pipe(toArray())),
+        performance.now() - 500,
+      );
+      expect(events.some((e) => e.type === EventType.RUN_FINISHED)).toBe(true);
+      expect(events.some((e) => e.type === EventType.RUN_ERROR)).toBe(false);
+      const timings = log.mock.calls
+        .map(([line]) => line)
+        .filter((line) => typeof line === "string" && line.startsWith('{"type":"run-timing"'))
+        .map((line) => JSON.parse(line))
+        .filter((event) => event.runId === runId);
+      expect(timings).toHaveLength(1);
+      expect(timings[0]).toMatchObject({
+        outcome: "finished",
+        assembleMs: expect.any(Number),
+        prepareMs: expect.any(Number),
+        remoteStartMs: expect.any(Number),
+      });
+      expect(timings[0].queueMs).toBeGreaterThanOrEqual(500);
+      expect(timings[0].firstTextMs).toBeGreaterThanOrEqual(timings[0].queueMs);
+      expect(timings[0].totalMs).toBeGreaterThanOrEqual(timings[0].firstTextMs);
+      expect(JSON.stringify(timings)).not.toContain(userMsg.content);
+    } finally {
+      log.mockRestore();
+    }
 
     // CoreRoutedAgent must preserve executionSettled after stream completion so runner settles chisabot_dsh_runs.
     expect(isDshExecutionSettled(agent)).toBe(true);

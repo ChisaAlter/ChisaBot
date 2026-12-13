@@ -858,9 +858,7 @@ function keyEncryptionKey(environment: Environment): string {
  * Whether this deployment may run with no sign-in at all.
  *
  * {@link singleUserEnabled} answers whether somebody ASKED for it, and the flag is how they say so.
- * That design is deliberate and stays: `single-user.test.ts` pins it, and the boot comment in
- * `.github/workflows/ci.yml` says the same thing in the same words. This asks the second question
- * the flag cannot answer, which is not "is this production" but "can anybody else reach it".
+ * This second check determines who can reach the instance.
  *
  * NOT `NODE_ENV`. It looks like the signal and is not one here: `Dockerfile` sets
  * `NODE_ENV=production` for every container and `chisabot.commonEnv` sets it for every chart

@@ -5,8 +5,34 @@ import {
   findCssSingleOwnerViolations,
   findInlineDdlViolations,
   findLegacyDialectViolations,
+  guideHeadings,
   LEGACY_INLINE_DDL_ALLOWLIST,
+  projectDocsInLine,
+  staticCycles,
 } from "./check-arch";
+
+describe("Architecture and guide references", () => {
+  test("reports closed paths and allows shared leaves", () => {
+    const graph = new Map([
+      ["header", ["toggle", "tip"]],
+      ["toggle", ["tip"]],
+      ["tip", []],
+    ]);
+    expect(staticCycles(graph)).toEqual([]);
+    graph.set("toggle", ["header"]);
+    expect(staticCycles(graph)).toEqual([["header", "toggle", "header"]]);
+  });
+
+  test("distinguishes product help from third-party documentation", () => {
+    expect(projectDocsInLine("详见 docs/ops/guide.md。")).toEqual(["docs/ops/guide.md"]);
+    expect(projectDocsInLine("https://github.com/ChisaAlter/ChisaBot/blob/main/docs/im.md#slack"))
+      .toEqual(["docs/im.md#slack"]);
+    expect(projectDocsInLine("https://example.org/docs/installation.md")).toEqual([]);
+    expect(guideHeadings("## QQ 个人号（OneBot 11）\n### 事件触发器\n正文")).toEqual(
+      new Set(["qq-个人号onebot-11", "事件触发器"]),
+    );
+  });
+});
 
 const taskCenter = "app/src/components/task-center/task-center.tsx";
 const stylesheet = "app/src/components/task-center/task-center.css";

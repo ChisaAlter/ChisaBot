@@ -27,7 +27,7 @@ import { markUntrusted } from "../untrusted-content";
 import { assertPublicUrl } from "../web/tools";
 
 /**
- * 密钥保险箱（DESIGN.md §52，docs/vault.md）。
+ * 密钥保险箱（DESIGN.md §52）。
  *
  * 表 chisabot_vault_secrets（值用 KEY_ENCRYPTION_KEY AES-GCM 加密）/ chisabot_vault_requests（机器人请用户
  * 填一个密钥的请求，只存状态，不存值）。开机建表，回滚安全。

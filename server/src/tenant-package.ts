@@ -1117,7 +1117,7 @@ export async function synchronizeTenantPackage(
       }
     }
 
-    // 包里删掉的技能 / 频道、授给已删机器人的授权：同一个事务里清掉（瘦身 P2，docs/slimming.md）。
+    // 包里删掉的技能 / 频道、授给已删机器人的授权：同一个事务里清掉（瘦身 P2）。
     await sweepPackageOrphans(transaction, {
       packageId: deploymentPackage.id,
       skillSlugs: tenantPackage.skills.map((skill) => skill.slug),

@@ -1,10 +1,8 @@
-import { pageHead } from "@/lib/page-title";
 import { IconDownload } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
+import { DeviceErrorCard } from "@/components/devices/device-page-parts";
 import {
   AddDeviceCard,
   AddPhoneCard,
@@ -14,6 +12,7 @@ import {
   DeviceRow,
   NoDevices,
 } from "@/components/devices/devices";
+import { AddServerCard } from "@/components/devices/full-access";
 import {
   PairPhoneButton,
   PairPhoneDialog,
@@ -24,11 +23,12 @@ import {
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
-import { Button } from "@/components/ui/button";
 import { SecurityAuditCard } from "@/components/settings/security-audit-card";
-import { DeviceErrorCard } from "@/components/devices/device-page-parts";
-import { AddServerCard } from "@/components/devices/full-access";
+import { Button } from "@/components/ui/button";
+import { useExternalConnection } from "@/hooks";
+import { objectConnectionKey } from "@/lib/connection-key";
 import { DEVICE_KIND_LABEL, type DeviceKind, deviceKind, deviceListQueryOptions, pcDownloadQueryOptions } from "@/lib/devices";
+import { pageHead } from "@/lib/page-title";
 import { usePcLocal } from "@/lib/pc-bridge";
 import { isMobilePlatform } from "../../../../../../shared/devices";
 
@@ -46,7 +46,7 @@ export const Route = createFileRoute("/_authed/settings/devices/")({
 
 /**
  * 设置 → 设备（模板 B）：待审批 → 设备列表（账号下关联的全部设备）→ 添加一台手机（扫码绑定）→ 添加一台电脑 / 下载 PC 客户端。
- * 设备属于账号，所有机器人共用（docs/pc-node.md §7）。机器人「⋯ → 电脑操作…」也指向这里。
+ * 设备属于账号，所有机器人共用。机器人「⋯ → 电脑操作…」也指向这里。
  */
 function DevicesPage() {
   const { pair } = Route.useSearch();

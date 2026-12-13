@@ -1,6 +1,6 @@
 [Unit]
 Description=ChisaBot Magpie/sidecar -> app:3001 isolation (PRD-P0-02)
-Documentation=file:///opt/chisabot-ops/../docs/ops/trust-boundary.md
+Documentation=https://github.com/ChisaAlter/ChisaBot/blob/main/docs/deploy.md
 After=docker.service network-online.target
 Wants=network-online.target
 Requires=docker.service

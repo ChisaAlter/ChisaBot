@@ -5,7 +5,7 @@ ChisaBot 宿主机更新程序（docs/online-update.md）。root 的 systemd 服
 
 ChisaBot 容器没有 docker socket。它只能往 spool/requests/ 里放请求文件：
     {"id": "...", "action": "check" | "update" | "rollback", "actor": "...", "expectCommit": "<sha>"?}
-这个程序每 2 秒取一次，只认这三种动作，从不执行请求里的任何字符串；更新 / 回滚交给同目录的
+这个程序每 2 秒取一次，只认 ACTIONS 里的动作，从不执行请求里的任何字符串；更新 / 回滚交给同目录的
 update.sh / rollback.sh（带锁，同一时间只有一个）。它把状态写进 spool/state/state.json（容器里只读挂载），
 管理后台 → 系统更新 读这个文件显示版本、新提交、进度、日志和历史。
 
@@ -18,7 +18,7 @@ GITHUB_FETCH=off 时不联网，只读本机镜像（由发布者 git push 到�
 
 python3（3.6+，在 3.12 上测试）和 python2.7 都能跑，不依赖第三方包：服务优先用 python3，没有（或太旧）时用
 python2（deploy/updater/install.sh 写进 systemd unit）。兼容 CentOS 7 的 python2.7 / git 1.8。
-自测：python3 deploy/updater/test_updater.py（python2 同样可以）。
+宿主机命令测试：bash deploy/updater/tests/host-commands.sh（需要 Python 3）。
 
 自升级：一次更新成功后 update.sh 用新提交里的 deploy/updater/install.sh --scripts-only 换掉本目录的脚本；
 这个进程发现自己的文件变了，等手上没有任务时重新 exec 自己（不需要 systemctl restart）。
@@ -222,7 +222,9 @@ class Updater(object):
         CFG = load_config()
         repo = CFG.get("GITHUB_REPO", "ChisaAlter/ChisaBot")
         branch = CFG.get("GITHUB_BRANCH", "main")
-        source = {"repo": repo, "branch": branch, "fetchedAt": now_iso()}
+        # 页面和串行部署都以 fetchedAt 的变化确认刷新完成，连续两次检查可能落在同一秒。
+        fetched_at = datetime(1970, 1, 1) + timedelta(seconds=time.time())
+        source = {"repo": repo, "branch": branch, "fetchedAt": fetched_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
         if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo) or not re.match(r"^[A-Za-z0-9_./-]+$", branch):
             source["kind"] = "mirror"
             source["error"] = u"config.env 里的 GITHUB_REPO / GITHUB_BRANCH 格式不对"

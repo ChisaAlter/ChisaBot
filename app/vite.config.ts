@@ -92,7 +92,8 @@ const serving = {
     "/api": {
       target: `http://localhost:${apiPort.port}`,
     },
-    "/s": {
+    // Only public shares belong to the API. /src, /settings and /sw.js are app resources.
+    "^/s(?:/|\\?|$)": {
       target: `http://localhost:${apiPort.port}`,
     },
   },
@@ -395,7 +396,7 @@ export const BUNDLE_STUBS = [
 ];
 
 /**
- * 服务器节点 chisabot-node（docs/pc-node.md §14）：构建网页时顺便用 esbuild 把 pc/src/headless.js
+ * 服务器节点 chisabot-node（docs/architecture.md）：构建网页时顺便用 esbuild 把 pc/src/headless.js
  * （和 PC 客户端同一套 agent 代码 + ws）打成单个 dist/node-agent/chisabot-node.cjs，服务器在
  * /api/devices/agent/node/chisabot-node.cjs 原样提供给安装脚本下载。pc/ 不在服务器镜像里，所以在这里打包。
  * 打包失败只告警、不让网页构建失败（节点下载会 404，网页照常）。
@@ -429,7 +430,7 @@ function chisabotNodeBundle(): Plugin {
             __CHISABOT_NODE_VERSION__: JSON.stringify(pcPackage.version),
           },
           banner: {
-            js: `// chisabot-node ${pcPackage.version} — https://github.com/ChisaAlter/ChisaBot (docs/pc-node.md §14)`,
+            js: `// chisabot-node ${pcPackage.version} — https://github.com/ChisaAlter/ChisaBot (docs/architecture.md)`,
           },
           logLevel: "silent",
         });

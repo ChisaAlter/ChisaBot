@@ -589,7 +589,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                   {detailQuery.data.approvedDigest &&
                   detailQuery.data.approvedDigest !==
                     detailQuery.data.currentDigest ? (
-                    <div className="text-amber-600 dark:text-amber-400">
+                    <div className="text-warning">
                       {`注意：此前批准的摘要为 ${detailQuery.data.approvedDigest.slice(0, 16)}…，当前版本摘要已变化，需重新批准。`}
                     </div>
                   ) : null}
@@ -887,7 +887,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                         </span>
                       ) : null}
                       {isApproved ? (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-600 dark:text-emerald-400">
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-success">
                           {"已批准摘要"}
                         </span>
                       ) : null}
@@ -967,7 +967,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                 <div
                   className={
                     validationResult.valid
-                      ? "font-medium text-emerald-600 dark:text-emerald-400"
+                      ? "font-medium text-success"
                       : "font-medium text-destructive"
                   }
                 >
@@ -985,7 +985,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                 ))}
                 {validationResult.warnings.map((issue) => (
                   <div
-                    className="text-amber-600 dark:text-amber-400"
+                    className="text-warning"
                     key={`${issue.path}:${issue.code}`}
                   >
                     {`[提示 ${issue.path}] ${issue.message}`}

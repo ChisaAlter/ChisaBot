@@ -80,7 +80,7 @@ export function accountsQueryOptions() {
         return {
           available: false,
           reason:
-            "登录网关还没开启多账号（服务器上的 identitySecret 没有配置），见 docs/accounts.md。",
+            "登录网关还未开启多账号，请联系管理员配置网关的 identitySecret。",
         };
       if (!response.ok || !data?.accounts)
         throw new Error(data?.error || `读取失败（${response.status}）`);

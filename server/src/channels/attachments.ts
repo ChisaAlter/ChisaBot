@@ -449,9 +449,7 @@ export async function recordAttachmentsSent(
  * own WHERE — contend for the same ROW, and a row lock already serialises them: whichever commits
  * second re-evaluates its own predicate against the row as it then stands. Withdrawal first, and
  * this UPDATE matches nothing while the SELECT finds no row, so the send is refused. Stamp first,
- * and the withdrawal's `attached_at is null` no longer holds so it deletes nothing, which is the 409
- * pinned by "a send landing mid-request cannot have its file deleted out from under it" in
- * attachment-routes.test.ts. They cannot both win. An advisory lock would be a second, weaker
+ * and the withdrawal's `attached_at is null` no longer holds so it deletes nothing, returning 409. They cannot both win. An advisory lock would be a second, weaker
  * mechanism laid over the one Postgres already applies to the row itself.
  *
  * The log names the actor and the ids, because every consequence of a missing stamp — a file the
@@ -1695,8 +1693,7 @@ export function createAttachmentRoutes(
      * from the fetch's, or a probe becomes a way to learn something a fetch would not tell you, so
      * they are not repeated here at all: {@link readVisibleAttachment} makes the decision and
      * {@link noSuchAttachment} and {@link couldNotReadAttachment} phrase both of its refusals, for
-     * this branch and the fetch below alike. `attachment-routes.test.ts` still asserts that case by
-     * case rather than leaving it to this comment.
+     * this branch and the fetch below alike.
      *
      * Revalidation is not handled here either, because the branch above already answered it for both
      * methods before this one was reached.

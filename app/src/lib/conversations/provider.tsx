@@ -293,7 +293,7 @@ export const ConversationToolsProvider = memo(
             <LazyToolGroupStubs group="computer" onActivate={activateGroup} />
             {/* 后台任务卡片（DESIGN.md §38.2）：`delegate_task` 在服务器上执行，这里按需画。 */}
             <LazyToolGroupStubs group="worker" onActivate={activateGroup} />
-            {/* 本地 agent 任务卡片（docs/local-agents.md）：`device_agent_run` 在服务器上执行，这里按需画。 */}
+            {/* 本地 agent 任务卡片：`device_agent_run` 在服务器上执行，这里按需画。 */}
             <LazyToolGroupStubs
               group="local-agent"
               onActivate={activateGroup}

@@ -71,13 +71,14 @@ import {
   compileTurnPrompt,
 } from "./agents/prompt-compiler";
 import type { ProviderCoreLocalAgentsAdapter } from "./agents/provider-core-runtime";
+import { markRunStage } from "./agents/run-timing";
 import { thinkTagLanguageModel } from "./agents/think-tags";
 import { withToolFailureRecovery } from "./agents/tool-failure-recovery";
 import {
   executeNativeApprovalTool,
   nativeApprovalRun,
 } from "./approvals/native-context";
-import { type AuditInitiator, PERSON_INITIATOR } from "./audit";
+import type { AuditInitiator } from "./audit";
 import {
   attachmentIdsIn,
   newInlineBudget,
@@ -645,42 +646,6 @@ function isHttpUrl(value: string) {
   } catch {
     return false;
   }
-}
-
-/**
- * What the person asking has said they want, in every channel, from every coworker.
- *
- * The ChisaBot equivalent of a CLAUDE.md, and the third instruction carrier beside the two that
- * already existed. A role is the coworker's and reads the same to everybody who talks to it; a skill
- * is pulled in for one task. This is the person's, and it is true of every task they ever ask for —
- * how they want to be written to, what their company is called, what it is not to be called.
- *
- * THE PRECEDENCE SENTENCE IS PART OF THE BLOCK, not decoration. Two standing instructions in one
- * prompt is a conflict waiting to be resolved by whichever the model read last, and the answer is
- * not symmetric: a person may say how they want things done, and must not be able to say what a
- * coworker is for. Without the sentence, "always answer in one line" quietly overrides a role that
- * exists to produce a filing with its sources in it.
- *
- * BUILT-IN COWORKERS ONLY. A remote AG-UI bot runs its own loop at somebody else's endpoint, and
- * everything this deployment sends it is a standing system message rather than a prompt it composes
- * — see `remoteAgentWithStandingRole`. Adding a third message there is a real change with its own
- * questions (whether an endpoint that ignores the role would honour this, and whether one
- * deployment's person may address another's server with their own prose), and it is deliberately not
- * made here.
- *
- * Null for anything blank, so the caller has one thing to test rather than an empty paragraph to
- * detect.
- */
-export function standingInstructionsGuidance(
-  instructions: string | null | undefined,
-): string | null {
-  const trimmed = instructions?.trim() ?? "";
-  if (trimmed.length === 0) return null;
-
-  return [
-    `The person you are working with has standing instructions that apply in every channel and every task, alongside your role: ${trimmed}`,
-    "Where the two conflict, the role decides what you do and these decide how you do it.",
-  ].join("\n\n");
 }
 
 /**
@@ -1480,8 +1445,7 @@ async function buildAgent(
      * AND THE PERSON'S STANDING INSTRUCTIONS ARE NOT SENT HERE EITHER. `standingInstructions` is
      * built-in only, deliberately: a remote Bot composes its own prompt at somebody else's endpoint,
      * so this deployment would be sending one person's prose to a server it does not run, with no
-     * way to know whether it is read or how it ranks against the role. See
-     * `standingInstructionsGuidance`.
+     * way to know whether it is read or how it ranks against the role.
      */
     return remoteAgentWithStandingRole(
       agent,
@@ -1917,6 +1881,7 @@ function remoteAgentWithStandingRole(
     input: RunAgentInput,
     next: AbstractAgent,
   ) => {
+    markRunStage("assembled");
     const holdingsMessage = holdingsMessageFor(tools);
     const runAssertion = signRun
       ? signRun(
@@ -2043,6 +2008,7 @@ function remoteAgentWithStandingRole(
           // Who the Bot is calling back as, so the audit row names it rather than "an agent".
           forwardedProps,
         };
+        markRunStage("sent");
         if (clientTools.length === 0) return next.run(prepared);
         return new HeadlessToolsMiddleware(
           clientTools.map((tool) => ({
@@ -2203,6 +2169,7 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
   }
 
   run(input: RunAgentInput): Observable<BaseEvent> {
+    markRunStage("assembled");
     const answeredByResume = new Set(
       (input.resume ?? []).map((entry) => entry.interruptId),
     );
@@ -2217,14 +2184,14 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
      * Nothing to load means nothing to inline, and the run goes up exactly as it did before any of
      * this existed.
      */
-    if (!load)
-      return meterRun(() =>
-        nativeApprovalRun({ ...input, messages: history }, () =>
-          guaranteeFinalAnswer(
-            observeModelConnection(super.run({ ...input, messages: history })),
-          ),
-        ),
+    const dispatch = (messages: typeof history) => {
+      markRunStage("sent");
+      const prepared = { ...input, messages };
+      return nativeApprovalRun(prepared, () =>
+        guaranteeFinalAnswer(observeModelConnection(super.run(prepared))),
       );
+    };
+    if (!load) return meterRun(() => dispatch(history));
     /*
      * Deferred, because `run` has to answer with a stream straight away and reading the bytes is a
      * database round trip. `defer` puts that read on the subscription, which is where the run
@@ -2240,15 +2207,7 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
             input.threadId,
             this.markAttachmentsSent,
           ),
-        ).pipe(
-          switchMap((messages) =>
-            nativeApprovalRun({ ...input, messages }, () =>
-              guaranteeFinalAnswer(
-                observeModelConnection(super.run({ ...input, messages })),
-              ),
-            ),
-          ),
-        ),
+        ).pipe(switchMap(dispatch)),
       ),
     );
   }
@@ -2531,47 +2490,6 @@ export type LoadAgentForActor = (
   agentId: string,
 ) => Promise<RegisteredAgent | null>;
 
-/**
- * Build the runtime's per-request agent factory.
- *
- * Resolution is per request, not per boot, because who may run a coworker is a property of the
- * person asking: a private coworker must be absent for everybody else, and a role edited a moment
- * ago must apply to the next run without a restart. Both fall out of rebuilding the map here.
- */
-export function createRequestAgents(
-  identifyActor: IdentifyActor,
-  resolver: ActorAgentResolver,
-) {
-  return async ({ request }: { request: Request }) =>
-    resolver.resolveAgentsForActor(await identifyActor(request), {
-      initiator: personInitiatorForRequest(request),
-    });
-}
-
-/**
- * Which surface this person's run speaks from, read off the request. The Android client declares
- * itself in the user agent (`ChisaBotAndroid/<version> native`); anything else is the web app —
- * browser, PWA and desktop all render the same React surface.
- *
- * The initiator rather than a header passed onward: the tools that ask "can this turn hang a card
- * somebody must fill" already read it (`vault` `interactive`, GitHub `canConfirm`), so the answer
- * travels with the turn instead of being re-derived per tool.
- */
-export function personInitiatorForRequest(request: Request): AuditInitiator {
-  return /\bChisaBotAndroid\/[^\s]+\s+native\b/i.test(
-    request.headers.get("user-agent") ?? "",
-  )
-    ? { kind: "person", surface: "app" }
-    : PERSON_INITIATOR;
-}
-
-/**
- * Mount the conversation runtime endpoint onto the host Hono app.
- *
- * `agents` is a factory rather than a fixed map so a Bot registered while the server is running is
- * reachable on the next request. Resolving once at boot would mean every new Bot needed a restart,
- * which is not a property you can explain to somebody who just created one.
- */
 /**
  * Whether this failure means "the platform has never heard of that thread".
  *

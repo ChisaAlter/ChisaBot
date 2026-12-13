@@ -329,10 +329,8 @@ ENV PROFILES_DIR=/profiles
 # host's LAN.
 ENV AGENT_COMPUTER_URL=http://127.0.0.1:4100
 
-# Where the embedded database answers, when there is one. Overridden by whatever you set, so an
-# external database needs no special case: set DATABASE_URL and EMBEDDED_POSTGRES stays off.
+# postgres-init supplies the URL in embedded mode. External deployments provide their own.
 ENV EMBEDDED_POSTGRES=off
-ENV DATABASE_URL=postgres://chisabot@127.0.0.1:5432/chisabot
 
 ENV NODE_ENV=production
 ENV PORT=3001

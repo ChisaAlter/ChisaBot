@@ -1,5 +1,5 @@
 #!/bin/sh
-# Traffic-cut rollback helper (docs/ops/traffic-cut-rollback.md).
+# Traffic-cut rollback helper (docs/deploy.md).
 #
 # Default is a **dry-run / no-op**: prove the previous (or requested) image exists and
 # print the exact command that would cut traffic. Never touches prod unless
@@ -9,13 +9,13 @@
 #   sh cutback.sh                         # dry-run → previous rollback target
 #   sh cutback.sh --tag auto-YYYY…-abcdef # dry-run for a specific tag
 #   sh cutback.sh --list                  # list keepable auto- images + rollback scripts
-#   CUTBACK_EXECUTE=1 sh cutback.sh       # actually run rollback-to-*.sh (or request.sh rollback)
+#   CUTBACK_EXECUTE=1 sh cutback.sh       # run the matching rollback-to-*.sh
 #
 # Exit codes: 0 ok · 2 bad args · 3 image missing · 4 script missing · 5 execute failed
 set -u
 
 COMPOSE_DIR=${CHISABOT_COMPOSE_DIR:-/opt/chisabot-zh}
-UPDATER=${CHISABOT_UPDATER_DIR:-/opt/chisabot-updater}
+UPDATER=${CHISABOT_UPDATER_HOME:-${CHISABOT_UPDATER_DIR:-/opt/chisabot-updater}}
 APP=${CHISABOT_APP_CONTAINER:-chisabot-zh}
 IMAGE_REPO=${CHISABOT_IMAGE_REPO:-local/chisabot}
 EXECUTE=${CUTBACK_EXECUTE:-0}
@@ -47,13 +47,6 @@ current_tag() {
   echo "${img##*:}"
 }
 
-previous_from_scripts() {
-  # Newest rollback-to-*.sh points at the image that was current when the latest swap happened
-  # (= immediate previous). File name is rollback-to-<tag>.sh
-  find "$COMPOSE_DIR" -maxdepth 1 -type f -name 'rollback-to-*.sh' -printf '%T@ %f\n' 2>/dev/null \
-    | sort -rn | head -n 1 | cut -d' ' -f2- | sed 's/^rollback-to-//;s/\.sh$//'
-}
-
 echo "=== cutback $(date -u +%Y-%m-%dT%H:%M:%SZ) EXECUTE=$EXECUTE ==="
 
 if [ "$MODE" = list ]; then
@@ -65,7 +58,7 @@ if [ "$MODE" = list ]; then
   find "$COMPOSE_DIR" -maxdepth 1 -type f -name 'rollback-to-*.sh' -printf '%T@ %p\n' 2>/dev/null \
     | sort -rn | head -n 10 | cut -d' ' -f2- | grep . || echo "(none)"
   echo "-- KEEP_IMAGES --"
-  grep -E '^KEEP_IMAGES=' "$UPDATER/config.env" 2>/dev/null || echo "KEEP_IMAGES=(unset, updater default 3)"
+  grep -E '^KEEP_IMAGES=' "$UPDATER/config.env" 2>/dev/null || echo "KEEP_IMAGES=(unset, updater default 5)"
   exit 0
 fi
 
@@ -73,9 +66,13 @@ CUR=$(current_tag) || { echo "FAIL: cannot inspect $APP"; exit 3; }
 if [ -n "$WANT_TAG" ]; then
   TAG=$WANT_TAG
 else
-  TAG=$(previous_from_scripts)
+  # update.sh creates rollback scripts before swapping. A failed swap can leave a newer,
+  # unrelated script. Read the same record as rollback.sh for this running image.
+  PREV=$(COMPOSE_DIR="$COMPOSE_DIR" COMPOSE_FILE="${CHISABOT_COMPOSE_FILE:-compose.yaml}" \
+    IMAGE_REPO="$IMAGE_REPO" bash -c '. "$1/compose-image.sh" && previous_image "$2"' -- "$UPDATER" "$CUR") || exit 4
+  TAG=${PREV##*:}
 fi
-[ -n "$TAG" ] || { echo "FAIL: no previous tag (no rollback-to-*.sh and no --tag)"; exit 4; }
+[ -n "$TAG" ] || { echo "FAIL: no previous image recorded for $CUR"; exit 4; }
 
 echo "current:  $IMAGE_REPO:$CUR"
 echo "target:   $IMAGE_REPO:$TAG"
@@ -103,17 +100,13 @@ if [ -f "$SCRIPT" ]; then
     fi
   fi
 else
-  echo "script:   missing ($SCRIPT) — can still use: sh $UPDATER/request.sh rollback"
-  SCRIPT=""
+  echo "FAIL: missing $SCRIPT for requested image $IMAGE_REPO:$TAG" >&2
+  exit 4
 fi
 
-echo "-- deploy-serial can target a known commit once it is on main; cutback uses image tag --"
+echo "-- deploy-serial requires the current main head; cutback uses image tag --"
 echo "would_run:"
-if [ -n "$SCRIPT" ]; then
-  echo "  sh $SCRIPT"
-else
-  echo "  ACTOR=cutback sh $UPDATER/request.sh rollback"
-fi
+echo "  sh $SCRIPT"
 echo "  curl -s 127.0.0.1:3001/api/version"
 echo "  bash $UPDATER/post-deploy-smoke.sh"
 
@@ -123,11 +116,9 @@ if [ "$EXECUTE" != "1" ]; then
 fi
 
 echo "EXECUTE: cutting traffic to $IMAGE_REPO:$TAG"
-if [ -n "$SCRIPT" ]; then
-  sh "$SCRIPT" || { echo "FAIL: rollback script exited $?"; exit 5; }
-else
-  ACTOR=cutback sh "$UPDATER/request.sh" rollback || { echo "FAIL: request.sh rollback exited $?"; exit 5; }
-fi
+sh "$SCRIPT" || { echo "FAIL: rollback script exited $?"; exit 5; }
+running=$(docker inspect -f '{{.Config.Image}} {{.State.Health.Status}}' "$APP") || exit 5
+[ "$running" = "$IMAGE_REPO:$TAG healthy" ] || { echo "FAIL: unexpected running image or health: $running"; exit 5; }
 curl -s 127.0.0.1:3001/api/version || true
 bash "$UPDATER/post-deploy-smoke.sh" || { echo "WARN: post-deploy-smoke failed after cut"; exit 5; }
 echo "CUTBACK_DONE $IMAGE_REPO:$TAG"

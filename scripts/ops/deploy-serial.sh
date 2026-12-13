@@ -3,17 +3,18 @@
 #   sh deploy-serial.sh <期望的 main 提交前缀> [WHO]
 # - flock /run/cb-deploy.lock：同一时间只一个人 / worker 部署（拿不到锁就排队，最多 40 分钟）
 # - 等 updater 没有在跑的任务、没有排队的请求、线程锁 = 0
-# - request.sh check → 确认本机镜像仓库的 main 包含期望提交 → request.sh update → 等完成
-# - 打印最终 status；退出码 0 = 期望提交已上线
-# 说明见 docs/ops/deploy.md。只走 updater 队列，从不直接调用 update.sh。
+# - request.sh check → 确认 main 头与期望提交一致 → request.sh update-exact → 核对镜像
+# - 退出码 0 表示期望提交已上线且容器健康
+# 说明见 docs/deploy.md。只走 updater 队列，从不直接调用 update.sh。
 set -u
 WANT=${1:?commit prefix}; WHO=${2:-hark-worker}
+case "$WANT" in *[!0-9a-fA-F]*) echo "Invalid commit prefix" >&2; exit 2 ;; esac
 U=${CHISABOT_UPDATER_HOME:-${CHISABOT_UPDATER_DIR:-/opt/chisabot-updater}}
 APP=${CHISABOT_APP_CONTAINER:-chisabot-zh}
-exec 9>/run/cb-deploy.lock
+exec 9>"${CHISABOT_DEPLOY_LOCK:-/run/cb-deploy.lock}"
 flock -w 2400 9 || { echo "DEPLOY-LOCK TIMEOUT"; exit 3; }
 echo "[$(date -u +%T)] lock held by $WHO for $WANT"
-st() { python3 -c "import json;j=(json.load(open('$U/spool/state/state.json')).get('job') or {});print(j.get('status') or '')" 2>/dev/null; }
+st() { python3 -c 'import json,sys;print((json.load(open(sys.argv[1])).get("job") or {}).get("status") or "")' "$U/spool/state/state.json" 2>/dev/null; }
 busy() { s=$(st); [ "$s" = running ] || [ "$s" = queued ] || ls "$U"/spool/requests/*.json >/dev/null 2>&1; }
 locks() {
   docker exec "$APP" sh -c '
@@ -22,6 +23,7 @@ locks() {
   '
 }
 for _ in $(seq 1 240); do busy || break; sleep 10; done
+if busy; then echo "UPDATER BUSY TIMEOUT" >&2; exit 3; fi
 
 # Wave 10 §1.1：静默排空握手（POST /api/internal/quiesce），
 # 拒接新回合进入并等待在途 runningTurns === 0（带上限超时；旧版本无此端点时优雅降级）。
@@ -129,14 +131,32 @@ if [ "${CHISABOT_SERIAL_PRE_QUIESCE:-0}" = 1 ] || [ "${CHISABOT_SERIAL_PRE_QUIES
 fi
 for _ in $(seq 1 120); do [ "$(locks)" = 0 ] && break; sleep 10; done
 [ "$(locks)" = 0 ] || { echo "THREAD LOCKS STILL >0, giving up"; exit 4; }
-ACTOR=$WHO sh "$U/request.sh" check; sleep 5
-for _ in $(seq 1 60); do busy || break; sleep 5; done
-HEAD=$(git --git-dir="$U/mirror.git" rev-parse refs/heads/main)
-case "$HEAD" in $WANT*) ;; *) echo "mirror main $HEAD != wanted $WANT (someone merged after you?) — deploying mirror head only if it contains wanted"; git --git-dir="$U/mirror.git" merge-base --is-ancestor "$WANT" "$HEAD" || { echo "WANTED NOT IN MAIN"; exit 5; } ;; esac
-ACTOR=$WHO sh "$U/request.sh" update; sleep 8
-for _ in $(seq 1 180); do busy || break; sleep 10; done
-sh "$U/request.sh" status
-docker ps --format '{{.Image}}' --filter "name=^${APP}\$" | grep -q "$(echo "$HEAD" | cut -c1-7)" || { echo "NOT DEPLOYED"; exit 6; }
+export CHISABOT_UPDATER_HOME="$U"
+last_fetch() {
+  python3 -c 'import json,sys; s=json.load(open(sys.argv[1])).get("source") or {}; print(s.get("fetchedAt") or "")' "$U/spool/state/state.json" 2>/dev/null
+}
+previous_fetch=$(last_fetch)
+refreshed=""
+ACTOR=$WHO sh "$U/request.sh" check || exit 5
+for _ in $(seq 1 60); do
+  refreshed=$(last_fetch)
+  if [ -n "$refreshed" ] && [ "$refreshed" != "$previous_fetch" ] && ! busy; then break; fi
+  sleep 5
+done
+if [ -z "$refreshed" ] || [ "$refreshed" = "$previous_fetch" ] || busy; then
+  echo "未确认镜像仓刷新完成或有其他任务仍在运行" >&2
+  exit 5
+fi
+python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["source"].get("error") or 0)' "$U/spool/state/state.json" || exit 5
+HEAD=$(git --git-dir="$U/mirror.git" rev-parse --verify -q "$WANT^{commit}") ||
+  { echo "提交不存在或前缀不唯一 $WANT" >&2; exit 5; }
+MAIN=$(git --git-dir="$U/mirror.git" rev-parse refs/heads/main) || exit 5
+[ "$HEAD" = "$MAIN" ] || { echo "期望 $HEAD，当前 main 为 $MAIN，未部署" >&2; exit 5; }
+running_revision() { docker inspect -f '{{index .Config.Labels "chisabot.commit"}} {{.State.Health.Status}}' "$APP"; }
+if [ "$(running_revision)" != "$HEAD healthy" ]; then
+  ACTOR=$WHO sh "$U/request.sh" update-exact "$HEAD" || exit 6
+fi
+[ "$(running_revision)" = "$HEAD healthy" ] || { echo "未确认目标提交健康运行" >&2; exit 6; }
 # v0.1.34: nginx template sync — never silent-drift Local-Caller clears.
 # Default: --check live conf (apply-or-fail). Set CHISABOT_SYNC_NGINX=apply to render+reload from repo template.
 SYNC_NGINX=${CHISABOT_SYNC_NGINX:-check}
@@ -144,28 +164,21 @@ REPO_OPS=${CHISABOT_REPO_OPS:-}
 # ops scripts must match the deployed commit: extract them from the deploy mirror
 # instead of relying on hand-maintained host checkouts — /opt/chisabot-src rotted
 # at a month-old commit and its stale sync-nginx.sh false-alarmed every deploy.
-if [ -z "$REPO_OPS" ] && [ -d "$U/mirror.git" ] && git --git-dir="$U/mirror.git" rev-parse --verify --quiet "$WANT^{commit}" >/dev/null 2>&1; then
+if [ -z "$REPO_OPS" ]; then
   SYNC_SRC=/opt/chisabot-ops/repo-sync
   rm -rf "$SYNC_SRC.new"
   mkdir -p "$SYNC_SRC.new"
-  if git --git-dir="$U/mirror.git" archive "$WANT" scripts/ops deploy/public 2>/dev/null | tar -x -C "$SYNC_SRC.new" 2>/dev/null && [ -f "$SYNC_SRC.new/scripts/ops/sync-nginx.sh" ]; then
+  if git --git-dir="$U/mirror.git" archive "$HEAD" scripts/ops deploy/public deploy/magpie-isolate.service | tar -x -C "$SYNC_SRC.new" && [ -f "$SYNC_SRC.new/scripts/ops/sync-nginx.sh" ]; then
     rm -rf "$SYNC_SRC"
     mv "$SYNC_SRC.new" "$SYNC_SRC"
     REPO_OPS=$SYNC_SRC
   else
     rm -rf "$SYNC_SRC.new"
+    echo "无法同步 $HEAD 的运维脚本" >&2
+    exit 7
   fi
 fi
-if [ -z "$REPO_OPS" ]; then
-  for cand in /opt/chisabot-ops /opt/chisabot-zh/../ChisaBot/repo /opt/chisabot-src; do
-    if [ -f "$cand/scripts/ops/sync-nginx.sh" ]; then REPO_OPS=$cand; break; fi
-  done
-fi
-# Also try alongside this script (when deploy-serial lives in repo checkout)
 HERE_OPS=$(CDPATH='' cd -- "$(dirname "$0")/../.." 2>/dev/null && pwd || true)
-if [ -z "$REPO_OPS" ] && [ -n "$HERE_OPS" ] && [ -f "$HERE_OPS/scripts/ops/sync-nginx.sh" ]; then
-  REPO_OPS=$HERE_OPS
-fi
 if [ -n "$REPO_OPS" ] && [ -f "$REPO_OPS/scripts/ops/sync-nginx.sh" ]; then
   case "$SYNC_NGINX" in
     apply|1|yes)
@@ -190,7 +203,8 @@ for cand in "$REPO_OPS/scripts/ops/isolate-sidecar-app.sh" /opt/chisabot-ops/iso
   if [ -n "$cand" ] && [ -f "$cand" ]; then ISO_SH=$cand; break; fi
 done
 # Prefer copy into /opt/chisabot-ops when we have a repo script (durable across updater rebuilds of app image)
-if [ -n "$ISO_SH" ] && [ -d /opt/chisabot-ops ]; then
+if [ -n "$ISO_SH" ] && [ -d /opt/chisabot-ops ] &&
+   [ "$ISOLATE" != skip ] && [ "$ISOLATE" != 0 ] && [ "$ISOLATE" != no ]; then
   dest=/opt/chisabot-ops/isolate-sidecar-app.sh
   if [ "$ISO_SH" != "$dest" ]; then
     cp -f "$ISO_SH" "$dest"

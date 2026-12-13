@@ -12,7 +12,7 @@
  *   （和人选一样触发 input / change 事件），顺手让它失焦，关掉之前可能弹出来的系统列表。
  * - 点下拉框里的某个 option → 同样选中那一项。
  *
- * `pickOption` 是纯函数（不碰 Playwright），规则单测见 tests/native-select.test.ts。
+ * `pickOption` 是纯函数（不碰 Playwright）。
  */
 
 import type { Locator } from "playwright";

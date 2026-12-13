@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 命令行 agent 的启动参数和输出解析（docs/local-agents.md §5）。
+ * 命令行 agent 的启动参数和输出解析。
  *
  * 档位怎么落到每个 agent 自己的权限模式上：
  * - Claude Code：只读 → --permission-mode plan；工作区 → --permission-mode acceptEdits（改文件直接做，

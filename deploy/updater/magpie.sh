@@ -6,7 +6,7 @@
 #   bash magpie.sh --update --job <id>         拉取并重建 Magpie；健康检查不过就回退到上一版摘要。
 #                                              宿主机上还没有 Magpie 时，这一步就是「一键安装」（do_install）。
 #
-# 一键安装（管理后台 → 模型平台 Magpie →「一键安装」，docs/magpie.md §一键安装）：
+# 一键安装（管理后台 → 模型平台 Magpie →「一键安装」，docs/deploy.md）：
 #   - 只装官方镜像 ghcr.io/yetone/magpie（MAGPIE_INSTALL_ALLOW_CUSTOM=1 才允许别的仓库）；
 #   - 先问镜像仓库这个标签的摘要，拉下来的必须是同一个摘要；
 #   - 宿主机有 gh 或 cosign 时校验官方 CI 的构建来源证明（GitHub attestation），没通过就不启动；
@@ -15,7 +15,7 @@
 #   - Web key 在宿主机生成，只写进 root 600 的 private/magpie.env，和交给应用容器 API 用户（uid 1002）
 #     只读的 spool/state/magpie-web.key —— 应用不用重启就能接上（server/src/magpie.ts createAutoMagpieService）。
 #
-# 为什么必须在宿主机上做：应用容器没有 docker socket（docs/online-update.md §「为什么在宿主机」），
+# 为什么必须在宿主机上做：应用容器没有 docker socket（docs/deploy.md），
 # 它只能往 spool 里放请求文件。页面上的「一键更新」走的也是这条路。
 #
 # 输出协议与 update.sh 相同（chisabot-updater.py 的 poll_job 逐行解析）：
@@ -339,19 +339,19 @@ handoff() {
   local iso="$U/isolate-sidecar-app.sh" ipt isolation
   if [ ! -f "$iso" ]; then
     isolation=skipped
-    log "警告：更新程序目录里没有 isolate-sidecar-app.sh，隔离规则没有补上（见 docs/ops/trust-boundary.md §5.1），Magpie 本身已经可用"
+    log "警告：更新程序目录里没有 isolate-sidecar-app.sh，隔离规则没有补上（见 docs/deploy.md），Magpie 本身已经可用"
   elif [ "$(id -u)" != 0 ]; then
     isolation=skipped
-    log "警告：不是以 root 运行，隔离规则没有补上（见 docs/ops/trust-boundary.md §5.1），Magpie 本身已经可用"
+    log "警告：不是以 root 运行，隔离规则没有补上（见 docs/deploy.md），Magpie 本身已经可用"
   elif ! ipt=$(find_iptables); then
     isolation=no-iptables
-    log "警告：宿主机上找不到 iptables（PATH、/usr/sbin、/sbin 都没有），隔离规则没有补上：Magpie 现在能主动连 ChisaBot。装上 iptables 后运行 sh $iso --apply（见 docs/ops/trust-boundary.md §5.1）"
+    log "警告：宿主机上找不到 iptables（PATH、/usr/sbin、/sbin 都没有），隔离规则没有补上：Magpie 现在能主动连 ChisaBot。装上 iptables 后运行 sh $iso --apply（见 docs/deploy.md）"
   elif PATH="$(dirname "$ipt"):$PATH" CHISABOT_APP_CONTAINER="${CONTAINER:-chisabot-zh}" sh "$iso" --apply >/dev/null 2>&1; then
     isolation=applied
     log "已补上隔离规则：Magpie 不能主动连 ChisaBot"
   else
     isolation=failed
-    log "警告：隔离规则没有补上（见 docs/ops/trust-boundary.md §5.1），Magpie 本身已经可用"
+    log "警告：隔离规则没有补上（见 docs/deploy.md），Magpie 本身已经可用"
   fi
   [ -f "$MAGPIE_MARKER" ] && set_marker isolation "$isolation"
   return 0

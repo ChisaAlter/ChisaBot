@@ -167,7 +167,7 @@ const sourceSchema = z.object({
       "来源网址（刚刚读过的真实网址）。本机命令等没有网址的来源不填，不要编一个",
     ),
 });
-/** 直连数据源（docs/live-panel-sources.md）：值会变、而且变得比一小时快的数据才用。 */
+/** 直连数据源：值会变、而且变得比一小时快的数据才用。 */
 const dataSourceSchema = z.object({
   kind: z
     .enum(["http", "command"])
@@ -1489,7 +1489,7 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
       return c.json({ items: rows.map(toDto) });
     });
     /**
-     * 直连数据源的读数（docs/live-panel-sources.md §4）：浏览器只在卡片可见、没折叠时轮询。
+     * 直连数据源的读数：浏览器只在卡片可见、没折叠时轮询。
      * 取数失败也回 200：读数里带 ok:false + 中文 error，前端保留旧值并把来源那一行标红。
      */
     app.get("/:id/live", async (c) => {

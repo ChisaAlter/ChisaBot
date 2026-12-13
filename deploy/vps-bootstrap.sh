@@ -784,7 +784,7 @@ else
       GW_SECRET_PRESENT=1
     fi
 
-    # 与 deploy/public/README.zh-CN.md 保持一致：显式传非机密 --env KEY=VAL（避免 sudo env_reset 丢失）、经 stdin 传密、容器内 Bun 计算 Argon2id 并设 0:1002 / 0640
+    # 与 docs/deploy.md 保持一致：显式传非机密 --env KEY=VAL（避免 sudo env_reset 丢失）、经 stdin 传密、容器内 Bun 计算 Argon2id 并设 0:1002 / 0640
     printf '%s' "$SECRET_ADMIN_PASSWORD" | $DOCKER_SUDO docker run --rm -i --user 0:0 \
       --entrypoint /usr/local/bin/bun \
       --env "CHISABOT_AUTH_USER=${ADMIN_USER}" \

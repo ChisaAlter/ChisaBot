@@ -17,7 +17,7 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Executor = Database | Transaction;
 
 /**
- * 孤儿数据清理（瘦身 P2，docs/slimming.md）。开机在部署包同步的同一个事务里跑一次，幂等；
+ * 孤儿数据清理（瘦身 P2）。开机在部署包同步的同一个事务里跑一次，幂等；
  * `CHISABOT_ORPHAN_SWEEP=0` 关掉。只删「已经没有主人」的行，从不碰用户自己的东西：
  *
  * 1. 部署包不再声明的包技能（`origin = catalogue`、没有主人）连同它的工具声明和授权。用户自己写的技能

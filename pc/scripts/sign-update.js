@@ -187,7 +187,7 @@ async function main(argv, { env = process.env, log = (line) => console.log(line)
     if (argv.includes("--require-keys")) {
       const keys = readKeysFile(keysFile);
       if (keys.size === 0) {
-        error(`${keysFile} 里没有公钥：通用版必须内置更新公钥（docs/pc-update-signing.md「Jun 要做的」）`);
+        error(`${keysFile} 里没有公钥：通用版必须内置更新公钥（docs/pc-update-signing.md）`);
         return 1;
       }
       log(`update keys: ${[...keys.keys()].join(", ")}`);

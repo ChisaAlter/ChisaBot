@@ -1,10 +1,15 @@
 /**
- * 在聊天里用工作流（docs/workflows.md §从聊天运行）：每个机器人都有 list_workflows 和 run_workflow。
+ * 在聊天里用工作流：每个机器人都有 list_workflows 和 run_workflow。
  * 用户说「运行调研报告工作流，主题是…」或输入「/工作流 代码审查 …」，机器人就调 run_workflow，
  * 拿到运行页面的链接回给用户。长期任务 / 定时任务的回合也有这两个工具，所以「每天 8 点运行每日简报」
  * 就是一个普通的定时任务。工作流自己的步骤拿不到它们（不允许套娃）。
  */
 import { z } from "zod";
+import {
+  RUN_STATUS_LABEL,
+  STEP_STATUS_LABEL,
+  type WorkflowDefinition,
+} from "../../../shared/workflows";
 import type { AuditInitiator } from "../audit";
 import {
   currentConfirmTurn,
@@ -12,11 +17,6 @@ import {
   TOOL_STOPPED_ZH,
 } from "../confirmations/context";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
-import {
-  RUN_STATUS_LABEL,
-  STEP_STATUS_LABEL,
-  type WorkflowDefinition,
-} from "../../../shared/workflows";
 import { type WorkflowEngine, WorkflowRunError } from "./engine";
 import { loadPresets } from "./presets";
 import type { RunSource, StoredRun, WorkflowStore } from "./store";

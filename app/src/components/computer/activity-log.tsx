@@ -49,6 +49,12 @@ import {
   groupActivity,
 } from "@/lib/computers/activity-groups";
 import {
+  clearActivityJump,
+  JUMP_TO_ACTIVITY,
+  JUMP_TO_TOOL_CALL,
+  pendingActivityJump,
+} from "@/lib/computers/activity-jump";
+import {
   type ActivityStep,
   useComputerActivity,
 } from "@/lib/computers/use-computer-activity";
@@ -63,12 +69,6 @@ import {
   stepObject,
   stepVerb,
 } from "../../../../shared/computer-activity-labels";
-import {
-  clearActivityJump,
-  JUMP_TO_ACTIVITY,
-  JUMP_TO_TOOL_CALL,
-  pendingActivityJump,
-} from "./activity-jump";
 import { CommandOutput } from "./command-output";
 import { LegacyActivityLog } from "./legacy-activity-log";
 

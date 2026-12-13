@@ -1011,6 +1011,20 @@ describe("WorkingCrewStrip v7 组件行为验证", () => {
         expect(shell.getAttribute("data-state")).toBe("idle");
       });
 
+      act(() => {
+        cleanups.push(
+          publishBotTelemetry(
+            "bot-xingling",
+            deriveBotLiveTelemetry({
+              messages: [],
+              busy: false,
+              runError: "model credential is not configured",
+            }),
+          ),
+        );
+      });
+      expect(shell.getAttribute("data-state")).toBe("idle");
+
       // 模拟运行出错常驻：推进 10 秒仍保持 error，点开可立即重试
       act(() => {
         cleanups.push(

@@ -1,8 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { VaultRequestView, VaultSecretView } from "../../../shared/vault";
 import { client } from "@/lib/client";
+import type { VaultRequestView, VaultSecretView } from "../../../shared/vault";
 
-/** 密钥保险箱（DESIGN.md §52，docs/vault.md）。值只往服务器送，从不读回来。 */
+/** 密钥保险箱（DESIGN.md §52）。值只往服务器送，从不读回来。 */
 export const vaultKeys = { all: ["vault"] as const, request: (name: string) => ["vault", "request", name] as const };
 
 export function vaultQueryOptions() {

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import * as csstree from "css-tree";
 import ts from "typescript";
+import { IM_PLATFORMS } from "../shared/im";
 import { LEGACY_TASK_CLASSES } from "./legacy-task-classes";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -24,6 +25,7 @@ type ImportRef = {
   resolved: string | null;
   line: number;
   isTypeOnly: boolean;
+  dynamic: boolean;
 };
 const violations: Violation[] = [];
 
@@ -113,7 +115,11 @@ function extractImports(absFile: string, sf: ts.SourceFile): ImportRef[] {
     const resolved = specifier.startsWith(".")
       ? toPosix(path.relative(ROOT, path.resolve(dir, specifier)))
       : null;
-    refs.push({ specifier, resolved, line: lineOf(sf, node), isTypeOnly });
+    refs.push({
+      specifier, resolved, line: lineOf(sf, node), isTypeOnly,
+      dynamic: ts.isCallExpression(node.parent) &&
+        node.parent.expression.kind === ts.SyntaxKind.ImportKeyword,
+    });
   };
   const visit = (node: ts.Node) => {
     if (
@@ -185,17 +191,44 @@ function pointsIntoArea(ref: ImportRef, area: "app" | "server"): boolean {
   );
 }
 
+export function staticCycles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
+  const done = new Set<string>();
+  const stack: string[] = [];
+  const active = new Map<string, number>();
+  const cycles: string[][] = [];
+  function visit(file: string) {
+    if (done.has(file)) return;
+    const start = active.get(file);
+    if (start !== undefined) {
+      cycles.push([...stack.slice(start), file]);
+      return;
+    }
+    active.set(file, stack.length);
+    stack.push(file);
+    for (const child of graph.get(file) ?? []) visit(child);
+    stack.pop();
+    active.delete(file);
+    done.add(file);
+  }
+  for (const file of graph.keys()) visit(file);
+  return cycles;
+}
+
 function checkCrossBoundaryImports(): void {
   const scopes: Array<{ dir: string; banned: readonly ("app" | "server")[] }> =
     [
       { dir: path.join(ROOT, "app", "src"), banned: ["server"] },
       { dir: path.join(ROOT, "shared"), banned: ["app", "server"] },
     ];
+  const web = new Map<string, string[]>();
   for (const { dir, banned } of scopes) {
-    for (const file of collectFiles(dir, (n) =>
-      SOURCE_EXTS.has(path.extname(n)),
-    )) {
+    const files = collectFiles(dir, (n) => SOURCE_EXTS.has(path.extname(n)));
+    const names = new Set(files.map(relPath));
+    for (const file of files) {
       const { sf } = parseSource(file);
+      const rel = relPath(file);
+      const edges: string[] = [];
+      if (rel.startsWith("app/src/")) web.set(rel, edges);
       for (const ref of extractImports(file, sf)) {
         const hit = banned.find((area) => pointsIntoArea(ref, area));
         if (hit)
@@ -205,8 +238,23 @@ function checkCrossBoundaryImports(): void {
             `${relPath(dir)}/** must not import ${hit}/** ("${ref.specifier}")`,
             ref.line,
           );
+        if (!web.has(rel) || ref.isTypeOnly) continue;
+        const target = resolveAppImportTarget(ref);
+        if (!target) continue;
+        if (/^app\/src\/lib\/(?:.*\/)?(?:api|keys|queries|types)\.tsx?$/.test(rel)
+          && target.startsWith("app/src/components/")) {
+          addViolation("Rule 1 (data-layer)", rel, `View dependency: ${ref.specifier}`, ref.line);
+        }
+        if (ref.dynamic) continue;
+        const base = target.replace(/\.js$/, "");
+        const resolved = [target, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]
+          .find((candidate) => names.has(candidate));
+        if (resolved) edges.push(resolved);
       }
     }
+  }
+  for (const cycle of staticCycles(web)) {
+    addViolation("Rule 1 (static-cycle)", cycle[0] ?? "app/src", cycle.join(" → "));
   }
 }
 
@@ -435,19 +483,48 @@ function extractMarkdownLinks(
   return links;
 }
 
+export function projectDocsInLine(line: string): string[] {
+  // Keep anchors in product help links. URLs to other projects have a different root.
+  const local = line.replaceAll("https://github.com/ChisaAlter/ChisaBot/blob/main/", "")
+    .replace(/https?:\/\/[^\s"'`]+/g, "");
+  return [...local.matchAll(/\bdocs\/(?:[\w-]+\/)*[\w.-]+\.md\b(?:#[\p{L}\p{N}_-]+)?/gu)]
+    .map(([name]) => name);
+}
+
+export function guideHeadings(markdown: string): Set<string> {
+  const anchors = new Set<string>();
+  for (const match of markdown.matchAll(/^#{1,6} +(.+)$/gm)) {
+    anchors.add(match[1].trim().toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, "").replaceAll(" ", "-"));
+  }
+  return anchors;
+}
+
 function checkDocsLinks(): void {
-  const mdFiles: string[] = [];
-  const readme = path.join(ROOT, "README.md");
-  if (existsSync(readme)) mdFiles.push(readme);
+  const mdFiles = ["README.md", "AGENTS.md", "CHANGELOG.md", "DESIGN.md"]
+    .map((name) => path.join(ROOT, name));
+  mdFiles.push(...collectFiles(path.join(ROOT, "app/src/vendor"), (name) => name === "README.md"));
   const docsDir = path.join(ROOT, "docs");
   if (existsSync(docsDir) && statSync(docsDir).isDirectory()) {
     mdFiles.push(...collectFiles(docsDir, (n) => n.endsWith(".md")));
   }
+  const guides = new Map<string, Set<string>>();
   for (const mdFile of mdFiles) {
+    if (!existsSync(mdFile)) {
+      addViolation("Rule 4 (docs-links)", relPath(mdFile), "Missing documentation");
+      continue;
+    }
     const baseDir = path.dirname(mdFile);
-    for (const { target, line } of extractMarkdownLinks(
-      readFileSync(mdFile, "utf8"),
-    )) {
+    const text = readFileSync(mdFile, "utf8");
+    guides.set(relPath(mdFile), guideHeadings(text));
+    const links = extractMarkdownLinks(text);
+    if (mdFile === path.join(ROOT, "README.md")) {
+      for (const [index, line] of text.split("\n").entries()) {
+        for (const match of line.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/g)) {
+          links.push({ target: match[1], line: index + 1 });
+        }
+      }
+    }
+    for (const { target, line } of links) {
       const stripped = (target.split(/\s+/)[0] ?? "").replace(/^<|>$/g, "");
       if (
         !stripped ||
@@ -471,6 +548,49 @@ function checkDocsLinks(): void {
           `Broken relative markdown link: "${target}"`,
           line,
         );
+    }
+  }
+  const sources = ["app/src", "server/src", "server/scripts", "pc/src", "pc/scripts",
+    "agent-computer/src", "browser-extension/src", "runtime/dsh/src", "shared", "examples",
+    "scripts", "deploy", ".github/workflows"].flatMap((dir) =>
+      collectFiles(path.join(ROOT, dir), (name) =>
+        !name.includes(".test.") && /\.(?:[cm]?[jt]sx?|css|html|sh|py|example|ya?ml|service)$/.test(name)));
+  const boardFiles = new Set(["ROADMAP.md", "BACKLOG.md"]);
+  const testNames = new Set(
+    ["app/tests", "server/tests", "agent-computer/tests", "browser-extension/tests", "pc/test", "scripts", "deploy"]
+      .flatMap((dir) => collectFiles(path.join(ROOT, dir), (name) => name.includes(".test.")))
+      .map((file) => path.basename(file)),
+  );
+  for (const file of [...sources, ...[".env.example", "Dockerfile", "app/vite.config.ts",
+    "app/public/sw.js", "deploy/Dockerfile.zh", "server/tsconfig.json"].map((p) => path.join(ROOT, p))]) {
+    const rel = relPath(file);
+    const board = rel.startsWith("server/src/task-center/") ||
+      rel === "app/src/components/task-center/source-settings.tsx";
+    const text = readFileSync(file, "utf8");
+    if (!text.includes("docs/") && !text.includes(".test.")) continue;
+    for (const [index, line] of text.split("\n").entries()) {
+      if (line.includes(".test.")) {
+        for (const [test] of line.matchAll(/\b[\w-][\w.-]*\.test\.[cm]?[jt]sx?\b/g)) {
+          if (!testNames.has(test))
+            addViolation("Rule 4 (docs-links)", rel, `Missing referenced test: ${test}`, index + 1);
+        }
+      }
+      if (!line.includes("docs/")) continue;
+      for (const target of projectDocsInLine(line)) {
+        const [name, section] = target.split("#");
+        if (board && boardFiles.has(name.slice("docs/".length))) continue;
+        if (!guides.has(name)) {
+          addViolation("Rule 4 (docs-links)", rel, `Missing project guide: ${name}`, index + 1);
+        } else if (section && !guides.get(name)?.has(section)) {
+          addViolation("Rule 4 (docs-links)", rel, `Missing guide section: ${target}`, index + 1);
+        }
+      }
+    }
+  }
+  const headings = guides.get("docs/im.md");
+  for (const platform of IM_PLATFORMS) {
+    if (!headings?.has(platform.docAnchor)) {
+      addViolation("Rule 4 (docs-links)", "docs/im.md", `Missing IM section: ${platform.docAnchor}`);
     }
   }
 }

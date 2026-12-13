@@ -9,6 +9,7 @@ export type FriendlyErrorSettingsLink = {
 };
 
 export type FriendlyError = {
+  needsModelSetup?: boolean;
   title: string;
   hint?: string;
   detail: string;
@@ -85,6 +86,7 @@ export const UNANSWERED_TURN_REASON =
 
 const RULES: Array<{
   test: RegExp;
+  needsModelSetup?: boolean;
   title: string;
   hint?: string;
   retryable?: boolean;
@@ -94,6 +96,7 @@ const RULES: Array<{
 }> = [
   {
     test: /model credential is not configured|模型密钥尚未配置/i,
+    needsModelSetup: true,
     title: "还没有配置模型密钥",
     hint: "请在模型设置中添加密钥，或联系管理员配置后再发送。",
     retryable: false,
@@ -304,6 +307,7 @@ export function friendlyError(raw: string): FriendlyError {
       const copyable = rule.copyable ?? detail.length > 0;
       return {
         title: rule.title,
+        ...(rule.needsModelSetup ? { needsModelSetup: true } : {}),
         ...(rule.hint ? { hint: rule.hint } : {}),
         detail,
         retryable: rule.retryable ?? true,

@@ -1,5 +1,5 @@
 /**
- * 定时任务 / 提醒（DESIGN.md §55，docs/schedules.md）：服务器和网页共用的类型与中文描述。
+ * 定时任务 / 提醒（DESIGN.md §55）：服务器和网页共用的类型与中文描述。
  */
 export const SCHEDULE_MARKER = "⟦chisabot:schedule:";
 export const SCHEDULE_SILENT_MARKER = "⟦chisabot:silent⟧";

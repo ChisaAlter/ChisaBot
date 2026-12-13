@@ -3,14 +3,14 @@ import {
   IconLayoutSidebarLeftExpand,
 } from "@tabler/icons-react";
 import { useLayoutEffect, useRef } from "react";
-import {
-  rosterIdForScope,
-  type ShellScope,
-  ToggleTip,
-} from "@/components/layout/glass-topbar";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { isPhone } from "@/lib/device";
 import { cn } from "@/lib/utils";
+import {
+  rosterIdForScope,
+  type ShellScope,
+} from "./roster-scope";
+import { ToggleTip } from "./toggle-tip";
 
 const MOD_LABEL = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
   ? "⌘B"

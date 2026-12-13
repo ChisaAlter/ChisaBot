@@ -58,6 +58,7 @@ html {
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
+  --color-warning: var(--sem-warn);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--hover-wash);
   --color-muted-foreground: var(--muted-foreground);
@@ -448,7 +449,7 @@ html {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  /* 12px 小字：浅色 / 深色都要在最透的玻璃上 ≥ 4.5:1（--side-sec-main-ink，tests/a11y-contrast.test.ts）。 */
+  /* 12px 小字：浅色 / 深色都要在最透的玻璃上 ≥ 4.5:1（--side-sec-main-ink）。 */
   color: var(--side-sec-main-ink);
 }
 /* 星标只是装饰（旁边有文字），保留原来的琥珀色。 */
@@ -1566,7 +1567,7 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   flex: 1 1 0%;
 }
 .chat-error-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.45;
   margin-top: 4px;
@@ -1575,7 +1576,7 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
 }
 .chat-error-hint {
   margin-top: 2px;
-  font-size: 13px;
+  font-size: var(--fs-14);
   line-height: 1.55;
   color: var(--ink-2);
   overflow-wrap: anywhere;
@@ -1593,14 +1594,14 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   align-items: center;
   gap: 4px;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-13);
   color: var(--ink-3);
-  text-decoration: underline;
+  line-height: 1.55;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 .chat-error-toggle:hover,
-.chat-error-copy:hover { color: var(--ink-1); }
+.chat-error-copy:hover { color: var(--ink-1); text-decoration: underline; }
 .chat-error-copy.is-copied { color: var(--sem-ok, var(--ink-1)); text-decoration: none; }
 .chat-error-toggle:focus-visible,
 .chat-error-copy:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: 4px; }
@@ -1628,50 +1629,6 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   gap: 8px;
   margin-top: 10px;
 }
-.chat-error-withdraw {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  white-space: nowrap;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 9px;
-  background: var(--control-bg);
-  border: 1px solid color-mix(in srgb, var(--sem-danger) 35%, transparent);
-  color: var(--ink-1);
-  font-size: 12.5px;
-  font-weight: 550;
-  text-decoration: none;
-  cursor: pointer;
-  transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
-}
-.chat-error-withdraw:hover { transform: translateY(-1px); background: var(--hover-wash); }
-.chat-error-withdraw:focus-visible,
-.chat-error-retry:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-.chat-error-withdraw:active { transform: none; opacity: 0.85; }
-.chat-error-withdraw:disabled,
-.chat-error-retry:disabled { opacity: 0.6; cursor: progress; transform: none; }
-.chat-error-retry {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  white-space: nowrap;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 9px;
-  background: var(--ink-primary);
-  color: var(--on-primary);
-  font-size: 12.5px;
-  font-weight: 550;
-  text-decoration: none;
-  cursor: pointer;
-  transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
-}
-.chat-error-retry:hover { background: var(--ink-primary-hover); transform: translateY(-1px); }
-.chat-error-retry:active { transform: none; opacity: 0.85; }
-
 .chat-msg-footer {
   display: flex;
   align-items: center;
@@ -2037,12 +1994,12 @@ html [data-streamdown="code-block"] {
 }
 [data-slot="button"][data-btn-state="error"][data-variant="default"],
 [data-slot="button"][data-btn-state="error"][data-variant="destructive"] {
-  background-color: var(--destructive); color: #fff; border-color: transparent;
+  background-color: var(--sem-danger); color: var(--sem-on-solid); border-color: transparent;
 }
 [data-slot="button"][data-btn-state="error"]:not([data-variant="default"]):not([data-variant="destructive"]) {
-  background-color: color-mix(in oklch, var(--destructive) 12%, transparent);
-  color: var(--destructive);
-  border-color: color-mix(in oklch, var(--destructive) 35%, transparent);
+  background-color: var(--sem-danger-soft);
+  color: var(--sem-danger);
+  border-color: var(--sem-danger-border);
 }
 [data-slot="button"][data-variant="link"][data-btn-state="success"],
 [data-slot="button"][data-variant="link"][data-btn-state="error"] { background-color: transparent; border-color: transparent; }
@@ -2403,8 +2360,8 @@ html .page-rows [data-slot="separator"] { background: var(--line); }
 .page-rows [data-slot="item"]:has(> a):hover { background: var(--glass-hover); }
 .page-rows button[data-slot="item"] { cursor: pointer; }
 .page-rows button[data-slot="item"]:disabled { cursor: not-allowed; opacity: 0.6; }
-.page-rows [data-slot="item-title"] { font-size: 14px; font-weight: 500; color: var(--ink-1); }
-.page-rows [data-slot="item-description"] { font-size: 13px; color: var(--ink-3); }
+.page-rows [data-slot="item-title"] { font-size: 15px; font-weight: 500; line-height: 1.45; color: var(--ink-1); }
+.page-rows [data-slot="item-description"] { font-size: var(--fs-13); line-height: 1.55; color: var(--ink-3); }
 .page-rows [data-slot="item-media"][data-variant="icon"] {
   width: 40px;
   height: 40px;
@@ -2460,8 +2417,8 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 }
 .sg-errcard > :not(.sg-errcard-ic) { min-width: 0; flex: 1 1 0%; }
 .sg-errcard-ic { color: var(--danger); margin-top: 2px; flex: none; }
-.sg-errcard h4 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word; }
-.sg-errcard p { margin: 2px 0 8px; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; word-break: break-word; }
+.sg-errcard h4 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; word-break: break-word; }
+.sg-errcard p { margin: 2px 0 8px; font-size: var(--fs-14); line-height: 1.55; color: var(--ink-2); overflow-wrap: anywhere; word-break: break-word; }
 .sg-errcard details { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
 .sg-errcard summary { cursor: pointer; }
 .sg-errcard pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; font-family: var(--font-code); font-size: 12px; margin: 6px 0 0; }
@@ -2561,7 +2518,6 @@ table { font-size: 14px; }
 th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 
 /* ---------- Chat (template A) ---------- */
-.glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] a { color: inherit; text-decoration: underline; }
 .glass-composer { border-radius: var(--r-xl); }
 .glass-composer-send:not(:disabled) { background: var(--ink-primary); color: var(--on-primary); }
 
@@ -2721,7 +2677,7 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
   .magpie-frame { transition: none; }
 }
 
-/* ---------- 设备 / PC 节点（DESIGN.md §16，docs/pc-node.md）---------- */
+/* ---------- 设备 / PC 节点（DESIGN.md §16）---------- */
 .device-row-link { display: block; color: inherit; text-decoration: none; }
 .device-row-link + .device-row-link [data-slot="item"] { border-top: 1px solid var(--line); }
 .device-row-link:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus-line); border-radius: 14px; }
@@ -2957,7 +2913,7 @@ html.dark .jr-card {
 /* 数字永远一行：nowrap + registry.tsx FitLine 放不下就缩字号；单位小一号、淡一点。 */
 .jr-metric-v { margin-top: 4px; font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; color: var(--ink-1); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 .jr-metric-u { margin-left: 2px; font-size: 0.6em; font-weight: 500; letter-spacing: 0; color: var(--ink-3); }
-.jr-metric-v.is-accent { color: var(--accent-blue); } .jr-metric-v.is-success { color: var(--success); }
+.jr-metric-v.is-accent { color: var(--accent-ink); } .jr-metric-v.is-success { color: var(--success); }
 .jr-metric-v.is-warn { color: var(--warn); } .jr-metric-v.is-danger { color: var(--danger); }
 .jr-metric-d { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px; color: var(--ink-3); min-width: 0; white-space: nowrap; }
 .jr-metric-d.is-up { color: var(--success); } .jr-metric-d.is-down { color: var(--danger); }
@@ -6405,7 +6361,7 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
   border-radius: 15px;
   padding: 5px;
 }
-.acct-pop .glass-mi:is([data-slot="dropdown-menu-item"]) { min-height: 34px; padding: 0 10px 0 6px; gap: 10px; border-radius: 9px; font-size: 12.5px; text-align: left; }
+.acct-pop .glass-mi:is([data-slot="dropdown-menu-item"]) { padding: 6px 10px 6px 6px; text-align: left; }
 .acct-pop-head[data-slot="dropdown-menu-label"] { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px 4px 6px; }
 .acct-env-subhead { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px; }
 .acct-env-back { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-3); transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out); }
@@ -6441,7 +6397,7 @@ html.dark .acct-env-check { color: #34d399; }
 .live-panel-foot { font-size: 12px; line-height: 16px; gap: 4px 12px; }
 
 /* §34.1 小字一律 12：提示气泡、菜单快捷键、模型选择里的副标题和页脚。 */
-[data-slot="tooltip-content"] { font-size: 12px; line-height: 16px; }
+[data-slot="tooltip-content"] { font-size: var(--fs-13); line-height: 1.45; }
 .context-tip { padding: 4px 8px; font-size: 12px; }
 .brand-mark-btn { gap: 8px; }
 .model-popover-item { padding: 8px 10px; }
@@ -6495,7 +6451,7 @@ html.dark .acct-env-check { color: #34d399; }
 
 /* §37 弹层遮罩仅过渡 opacity；入退场 glass-hold 与模糊剥离已统一收口至 styles/materials.css。 */
 :is([data-slot="dialog-overlay"], [data-slot="sheet-overlay"]) { transition-property: opacity; }
-/* 窗口拖拽缩放期仅停布局与玻璃属性过渡，不切模糊以防闪烁（DESIGN.md §148，resize-pause.test.ts 守门）。 */
+/* 窗口拖拽缩放期仅停布局与玻璃属性过渡，不切模糊以防闪烁（DESIGN.md §148）。 */
 html[data-resizing] :is(
   .glass-rail,
   .glass-side-card,
@@ -6612,7 +6568,7 @@ html[data-resizing] :is(
   .worker-icon.is-running svg { animation-duration: 2.4s; }
 }
 
-/* 本地 agent 任务卡片（docs/local-agents.md，DESIGN.md「本地 agent」）：沿用后台任务卡片，多一行档位、实时输出、改动列表。 */
+/* 本地 agent 任务卡片（DESIGN.md「本地 agent」）：沿用后台任务卡片，多一行档位、实时输出、改动列表。 */
 .la-card { width: min(100%, 600px); }
 .la-meta { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: 28px; font-size: 12px; color: var(--ink-3); }
 .la-meta > span:not(.la-profile) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -6985,7 +6941,7 @@ body[data-has-takeover] .install-hint { display: none; }
 /* §45「这台电脑没连上」：同一枚胶囊，只在 ChisaBot 桌面客户端里出现。 */
 .pc-link-hint .install-hint-main:disabled { cursor: progress; opacity: 0.85; }
 .pc-link-hint .install-hint-ios { max-width: 380px; }
-.pc-link-hint-link { color: var(--accent-blue); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.pc-link-hint-link { color: var(--accent-ink); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .pc-link-hint-link:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); border-radius: 4px; }
 @keyframes install-hint-in { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes install-hint-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px) scale(0.98); } }
@@ -7005,11 +6961,11 @@ body[data-has-takeover] .install-hint { display: none; }
  *    Chromium 把所有 :has 规则的失效集合并成一个，只要有一条是「:has(…) *」，任何 data-* / aria-* 变化都会
  *    让整个应用（约 4000 个元素）重算样式，4× CPU 下每次 130–230ms、一次点击两次。:has(…) 后接具体类的后代
  *    （.x:has(.y) .z）失效面只有那棵子树，可以用；Tailwind 侧写 [[祖先]:has(…)_&]:工具类，右边是具体的类，
- *    只失效它自己。app/tests/no-group-has.test.ts 拦 group-has-* / peer-has-* 和「:has(…) … *」的手写版。
+ *    只失效它自己。
  *    2026-10-29 设置面板卡顿：`body:has(…)` / `html:has(…)` 也不写。body 是所有元素的祖先，任何一条 body:has 的
  *    参数（例如 [data-slot=…]）一变就要在 body 上重算 :has，再加上一条「:has(…) .x *」，整棵树（含藏着的聊天）
  *    每次 DOM 变化都重算。要看「页面上有没有某个元素」，让那个元素挂 `ref={presenceRef("has-…")}`
- *    （lib/presence-flag.ts），规则写 `body[data-has-…]`。app/tests/no-body-has.test.ts 会拦住。
+ *    （lib/presence-flag.ts），规则写 `body[data-has-…]`。
  * ② 应用外壳本来就不让整页滚动（GlassShell h-svh overflow-hidden）。根元素也设成 overflow:hidden，Base UI 打开
  *    菜单 / 弹窗时就认为「页面已锁定」，不再改 html/body 的内联样式（那会让整页重排、背景重画）。只在鼠标设备上：
  *    手机触摸打开本来就不锁滚动，也不影响下拉刷新。 */
@@ -7541,29 +7497,6 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
   border-color: var(--inset-border);
   box-shadow: none;
 }
-/* 多后台并行时 DecisionCard 顶部无彩条来源归属标头 */
-.decision-origin-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 8px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-  font-size: 11.5px;
-  color: var(--ink-4);
-}
-.decision-origin-row strong {
-  color: var(--ink-2);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.decision-origin-excerpt {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1;
-}
 @keyframes cf-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .cf-head { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
 .cf-ico {
@@ -7708,7 +7641,7 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 .media-seg { max-width: 100%; overflow-x: auto; }
 .media-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .media-body .img-probe { margin-top: 16px; }
-.media-personal-link { font-size: 13px; color: var(--accent-blue); white-space: nowrap; }
+.media-personal-link { font-size: 13px; color: var(--accent-ink); white-space: nowrap; }
 .media-personal-link:hover { text-decoration: underline; }
 
 /* §61 设置 → 模型 →「备用模型」：排好顺序的列表 + 添加 / 保存。 */
@@ -7718,7 +7651,7 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 .fb-rank { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: var(--glass-2); font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .fb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
 .fb-add { min-width: 220px; }
-/* ---- §62 设备编码工具 · 完全访问 · 服务器节点（docs/pc-node.md §12–§14） ---- */
+/* ---- §62 设备编码工具 · 完全访问 · 服务器节点 ---- */
 .device-badge.is-full { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
 .device-group + .device-group { margin-top: 12px; }
 .device-group-t { margin: 0 0 6px 4px; font-size: 13px; font-weight: 500; color: var(--ink-3); }
@@ -8322,7 +8255,7 @@ html.dark .chat-doc-card {
 :is(.jr-list-ph, .jr-product-ph, .jr-avatar-face)[data-empty] { color: var(--ink-3); background: var(--glass-3); }
 .jr-ph-glyph { width: 50%; height: 50%; max-width: 28px; max-height: 28px; }
 @keyframes jr-ph-pulse { 50% { opacity: 0.6; } }
-.jr-product-badge { position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 600; color: var(--ink-on-accent); background: var(--accent-blue); }
+.jr-product-badge { position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: var(--r-pill); font-size: var(--fs-13); font-weight: 600; color: var(--on-primary); background: var(--ink-primary); }
 .jr-product-body { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px 11px; min-width: 0; }
 .jr-product-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--ink-1); }
 .jr-product-price { font-size: 15px; font-weight: 650; color: var(--ink-primary, var(--ink-1)); font-variant-numeric: tabular-nums; }
@@ -8878,8 +8811,8 @@ button.chat-bottom-pill[data-direction="end"],
 .bm-input:focus { border-color: transparent; box-shadow: 0 0 0 2px var(--focus); }
 .bm-text-btn { flex: none; height: 32px; min-width: 64px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; color: var(--ink-2); border: 1px solid var(--line-strong); transition: background var(--dur-1), opacity var(--dur-1); }
 .bm-text-btn:hover:not(:disabled) { background: var(--glass-hover); }
-.bm-text-btn.is-primary { color: var(--ink-on-accent); background: var(--accent-blue); border-color: transparent; }
-.bm-text-btn.is-primary:hover:not(:disabled) { background: var(--accent-blue-ink); }
+.bm-text-btn.is-primary { color: var(--on-primary); background: var(--ink-primary); border-color: transparent; }
+.bm-text-btn.is-primary:hover:not(:disabled) { background: var(--ink-primary-hover); }
 .bm-text-btn:disabled { opacity: 0.5; }
 .bm-problem { margin: 0; font-size: 12.5px; color: var(--destructive, #dc2626); overflow-wrap: anywhere; word-break: break-word; }
 @media (max-width: 520px) {
@@ -9114,7 +9047,7 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
 .kept-chat[data-switching="true"] { opacity: 0.8; pointer-events: none; transition: opacity 120ms var(--ease-out, ease-out) 100ms; }
 @media (prefers-reduced-motion: reduce) { .kept-chat[data-switching="true"] { transition: none; } }
 
-/* ── 面板看板（2026-10-22，docs/live-panel-sources.md 第 2–3 节）─────────────────
+/* ── 面板看板（2026-10-22）─────────────────
    右栏宽 ≥480px 时最多两张并排、中间一条细分隔条调比例；每张卡标题左边一个握把（拖动换行 / 并排，
    方向键也能调），底部一条细横条拖高（最小 120px，卡内滚动，双击回自动）；点标题折叠。
    拖动期只改 DOM（`is-dragging` / `is-drop-target`），松手才提交布局——不逐帧重排整栏。
@@ -9544,20 +9477,20 @@ html.dark .chat-artifact-card {
   gap: 4px;
   min-width: 24px;
   min-height: 24px;
-  height: 24px;
+  height: 28px;
   padding: 0 9px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: var(--fs-13);
   font-weight: 500;
   cursor: pointer;
 }
 .chat-artifact-tab.is-active,
 .chat-artifact-tab[data-active] {
-  background: var(--accent);
-  color: var(--ink-on-accent);
+  background: var(--ink-primary);
+  color: var(--on-primary);
 }
 .chat-artifact-svg {
   padding: 14px;
@@ -10348,9 +10281,6 @@ html.dark .rail-tabs-thumb {
 .glass-composer-send:not(:disabled) {
   box-shadow: 0 4px 12px var(--accent-soft);
 }
-.glass-main [data-slot="bubble-content"] a {
-  color: var(--accent-ink);
-}
 
 /* ==========================================================================================
  * 设置 → 通用 → 外观（全新四轴正交布局 .ap-* 与壁纸画廊/上传/滑块样式；零模糊、零 !important）
@@ -10509,7 +10439,7 @@ html[data-theme="claude"] :is(.ph-title, .page-title, .ap-title, h1, h2, h3) {
   font-family: var(--font-claude-serif);
   letter-spacing: -0.015em;
 }
-html[data-theme="claude"] [data-slot="bubble-content"] {
+html[data-theme="claude"] [data-align="end"] > [data-slot="bubble-content"] {
   font-family: var(--font-claude-serif);
   line-height: 1.7;
 }
@@ -11335,7 +11265,7 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   max-width: 100%;
   min-width: 0;
   height: 15px;
-  margin-top: 1px;
+  margin-top: 0;
   animation: dynStatusRowIn 180ms var(--ease-out);
 }
 .dyn-name,
@@ -11348,7 +11278,7 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   overflow-y: visible;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   font-weight: 620;
   line-height: 1.3;
   text-box: normal;
@@ -11368,7 +11298,7 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   overflow-y: visible;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--fs-12);
   font-weight: 480;
   line-height: 1.3;
   color: var(--island-ink-2);
@@ -12136,13 +12066,13 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
 }
 .dyn-act-reject,
 .dyn-act-always {
-  height: 28px;
+  height: 32px;
   padding: 0 10px;
   border-radius: 999px;
   background: var(--monolith-card);
   border: 1px solid var(--line-strong);
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--fs-13);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -12158,13 +12088,13 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   color: var(--ink-1);
 }
 .dyn-act-approve {
-  height: 28px;
+  height: 32px;
   padding: 0 12px;
   border-radius: 999px;
   border: 0;
-  background: var(--accent);
-  color: var(--ink-on-accent);
-  font-size: 12px;
+  background: var(--ink-primary);
+  color: var(--on-primary);
+  font-size: var(--fs-13);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -12175,7 +12105,7 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   cursor: pointer;
 }
 .dyn-act-approve:hover:not(:disabled) {
-  opacity: 0.92;
+  background: var(--ink-primary-hover);
 }
 .dyn-act-reject:disabled,
 .dyn-act-always:disabled,
@@ -12894,13 +12824,18 @@ html[data-desktop] .a-monolith .a-mini-rail :is(a, button) {
   app-region: no-drag;
 }
 
-/* Keep the settings link at the composer only after the header prompt is dismissed. */
-.glass-body:has([data-prompt-kind="model"]) .model-setup-hint a {
+/* 新对话在路由层，已打开的对话在保活层。只考虑当前可见的配置入口。 */
+.glass-main:has(
+  .route-layer .model-setup-hint,
+  .kept-chat[data-visible="true"] :is(.model-setup-hint, [data-model-setup])
+) [data-prompt-kind="model"],
+.kept-chat:has([data-model-setup]) .model-setup-hint a {
   display: none;
 }
 
 @media (max-width: 767px) {
   .pending-inbox [data-slot="button"],
+  .chat-error-actions [data-slot="button"],
   .decision-actions [data-slot="button"] {
     min-height: 44px;
   }
@@ -13075,7 +13010,7 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
   background: var(--monolith-inset);
   border: 1px solid var(--input);
   color: var(--ink-4);
-  font-size: 12.5px;
+  font-size: var(--fs-14);
   line-height: 1;
 }
 .a-monolith .side-search-wrap .side-search:hover {
@@ -13092,15 +13027,15 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
   outline-offset: 2px;
 }
 .a-monolith .side-search-input {
-  font-size: 12.5px;
+  font-size: var(--fs-14);
   line-height: 1;
 }
-.a-monolith .side-search-kbd {
+.a-monolith :is(.side-search-kbd, .settings-search-kbd) {
   height: 20px;
   padding: 0 6px;
   border-radius: 5px;
   font-family: var(--font-code);
-  font-size: 10.5px;
+  font-size: var(--fs-12);
   line-height: 1;
   display: inline-flex;
   align-items: center;
@@ -13111,7 +13046,7 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
 }
 .side-sec-label {
   padding: 12px 12px 6px;
-  font-size: 11px;
+  font-size: var(--fs-13);
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.02em;
@@ -13175,7 +13110,7 @@ html :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row.
   align-items: center;
   gap: 5px;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: var(--fs-14);
   font-weight: 600;
   line-height: 18px;
   color: var(--ink-1);
@@ -13195,8 +13130,8 @@ html :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row.
   flex: none;
 }
 :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-text .glass-item-s {
-  font-size: 11.5px;
-  line-height: 15px;
+  font-size: var(--fs-13);
+  line-height: 18px;
   color: var(--side-sub-ink);
 }
 .a-monolith .glass-bot-text .glass-item-s.is-busy {
@@ -13307,7 +13242,7 @@ html :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row.
   line-height: 1.2;
 }
 .a-monolith .acct-name {
-  font-size: 13px;
+  font-size: var(--fs-14);
   font-weight: 600;
   line-height: 1.2;
 }
@@ -13318,7 +13253,7 @@ html :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row.
   min-width: 0;
   max-width: 100%;
   color: var(--ink-4);
-  font-size: 11px;
+  font-size: var(--fs-12);
   line-height: 1;
 }
 .acct-env-sub.is-mismatch { color: var(--sem-warn); font-weight: 500; }
@@ -13604,7 +13539,7 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
   height: 34px;
   border-radius: 10px;
   background: var(--monolith-inset);
-  border-color: var(--line);
+  border-color: var(--input);
 }
 .a-monolith .a-sidebar-card .rail-scroll {
   margin: 0;

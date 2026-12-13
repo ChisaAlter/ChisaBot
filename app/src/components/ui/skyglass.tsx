@@ -186,7 +186,7 @@ export function ErrorCard({
           action
         )}
         {resolvedDetail ? (
-          <div className="mt-1.5 min-w-0 text-xs text-[var(--ink-3)]">
+          <div className="mt-1.5 min-w-0 text-[13px] text-[var(--ink-3)]">
             <button
               aria-expanded={detailOpen}
               className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors duration-150 hover:text-[var(--ink-1)]"

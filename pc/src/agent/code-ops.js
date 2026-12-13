@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 编码用的节点操作（docs/pc-node.md §12）：搜索、按行读取、精确替换编辑、应用补丁、git、
+ * 编码用的节点操作：搜索、按行读取、精确替换编辑、应用补丁、git、
  * 后台命令（启动 / 轮询输出 / 结束）、持久 shell 会话、进程列表 / 结束、文件上传下载、管理员命令。
  * PC 客户端（Electron）和无界面节点（chisabot-node，Linux / macOS / Windows）共用这一份。
  *

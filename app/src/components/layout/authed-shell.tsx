@@ -16,8 +16,8 @@ import {
 import { CHANNEL_ROUTE_ID } from "@/components/channels/chat-search";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { GlassShell, scopeOfPath } from "@/components/layout/glass-shell";
-import type { ShellScope } from "@/components/layout/glass-topbar";
 import { KEPT_TTL_MS, KeepAliveStage } from "@/components/layout/keep-alive";
+import type { ShellScope } from "@/components/layout/roster-scope";
 import { WorkspaceSetupBanner } from "@/components/layout/workspace-setup-banner";
 import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
 import { lazyPart } from "@/components/ui/lazy-part";

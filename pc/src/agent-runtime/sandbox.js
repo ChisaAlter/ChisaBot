@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 本地 agent 任务的工作目录与沙盒（docs/local-agents.md §4）。
+ * 本地 agent 任务的工作目录与沙盒。
  *
  * - worktree：在 git 仓库里开一个新的 worktree（从当前提交 + 未提交的已跟踪改动开始），agent 在里面改；
  *   做完算出改动，用户在卡片上点「应用改动」才合回原文件夹。

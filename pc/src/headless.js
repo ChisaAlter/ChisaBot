@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 /**
- * chisabot-node：服务器 / 无桌面电脑上的 ChisaBot 设备节点（docs/pc-node.md §14）。
+ * chisabot-node：服务器 / 无桌面电脑上的 ChisaBot 设备节点（docs/architecture.md）。
  * 和 PC 客户端同一套 agent 代码（agent/core.js + agent/ops.js + agent/code-ops.js），同一个协议，
  * 只是没有窗口：命令行是 bash / zsh（Windows 上 PowerShell），没有截图 / 鼠标键盘（除非有 X 显示和 xdotool）。
  *
@@ -144,7 +144,7 @@ function run(dir) {
     clientVersion: `${VERSION}-node`,
     accessibilityBridge,
   });
-  // 本地 agent（Claude Code / Codex / 内置循环…，docs/local-agents.md）：和节点共用这条连接。
+  // 本地 agent（Claude Code / Codex / 内置循环…）：和节点共用这条连接。
   const agentRuntime = attachAgentRuntime({ log: (line) => console.log(new Date().toISOString(), `[本地 agent] ${line}`) });
   const agent = createNodeAgent({
     onExtra: agentRuntime.onExtra,

@@ -115,6 +115,7 @@ import {
   defaultTurnRetryClaimLedger,
   type TurnRetryClaimLedger,
 } from "./reply-gate";
+import { markRunStage } from "./run-timing";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
 
 
@@ -730,6 +731,7 @@ export class DshRuntimeAgent
           contributed,
           !recovered,
         );
+        markRunStage("assembled");
         const rawPreparedInput = this.configuration.prepareInput
           ? await this.configuration.prepareInput(input)
           : input;
@@ -1121,6 +1123,7 @@ export class DshRuntimeAgent
             session.sessionId === binding.sessionId &&
             session.runId === input.runId,
         );
+        markRunStage("sent");
         if (recovered && owned)
           await client.reattach({
             ...identity,
