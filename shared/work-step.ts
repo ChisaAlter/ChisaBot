@@ -4,18 +4,18 @@
  * 后台任务卡片（§38.3，服务器 `workers/service.ts`）和主对话的干活卡（§70，`components/chat/work-card.tsx`）
  * 用同一份，所以两处说法一致。返回 null = 这一步不改那一行（例如维护清单）。
  */
+import { extractUrlHost } from "./net/url-host";
+
 const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 
-function hostOf(url: unknown): string {
-  if (typeof url !== "string") return "网页";
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname === "workspace.local") return "工作区里的页面";
-    return parsed.hostname.replace(/^www\./, "");
-  } catch {
-    return clip(url, 40);
-  }
-}
+const hostOf = (url: unknown): string =>
+  extractUrlHost(url, {
+    includePort: false,
+    stripWww: true,
+    nonStringFallback: "网页",
+    formatWorkspaceLocal: () => "工作区里的页面",
+    fallback: (raw) => clip(raw, 40),
+  });
 
 /**
  * 读网页那一步写「主机名 + 短路径」（审查模块 7）：以前只写主机名，同一个站读两个网址（httpbin.org/status/500 和

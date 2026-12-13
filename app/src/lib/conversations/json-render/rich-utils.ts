@@ -5,6 +5,7 @@
  */
 
 import { isSafeRenderImageSrc } from "../../../../../shared/json-render/utils";
+import { urlHostname } from "../../../../../shared/net/url-host";
 
 /** "81,272" / "$81,272.5" / "-3.1%" / 42 → 数字；读不出来 → null。 */
 export function toNumber(value: unknown): number | null {
@@ -346,11 +347,7 @@ export function safeRenderImageSrc(url: unknown): string | null {
 
 /** 链接的域名（去掉 www.）。 */
 export function domainOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./i, "");
-  } catch {
-    return "";
-  }
+  return urlHostname(url);
 }
 
 const CJK_START =

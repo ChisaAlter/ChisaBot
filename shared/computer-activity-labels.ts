@@ -32,14 +32,6 @@ export function formatDuration(ms: number | null | undefined): string {
   return seconds ? `${minutes}分${seconds}秒` : `${minutes}分`;
 }
 
-export function hostOf(url: string): string {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
-}
-
 const TAB_ACTIONS: Record<string, string> = {
   new: "新开了标签页",
   open: "新开了标签页",

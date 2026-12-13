@@ -1,5 +1,6 @@
 import { explicitWorkspacePathOf } from "@/lib/chat/workspace-links";
 import { formatByteSize } from "../../../../shared/format-bytes";
+import { urlHostname } from "../../../../shared/net/url-host";
 
 /**
  * 从一条消息的文字里找出要做成卡片的东西（2026-10-13 富预览；2026-10-14 链接卡改成「单独一行才出卡」，DESIGN.md §48）：
@@ -87,14 +88,6 @@ const LINE_AUTOLINK = /^<(https?:\/\/[^>\s]+)>$/i;
 const LINE_BARE = /^https?:\/\/\S+$/i;
 const MAX_LABEL = 40;
 
-function hostOfUrl(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-
 /** 卡片上的短标签：去掉 Markdown 记号；本身就是网址 / 域名的不要。 */
 function cleanLabel(raw: string, url: string): string | undefined {
   const label = raw
@@ -107,7 +100,7 @@ function cleanLabel(raw: string, url: string): string | undefined {
     /^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(label)
   )
     return undefined;
-  const host = hostOfUrl(url);
+  const host = urlHostname(url);
   if (host && label.toLowerCase().replace(/^www\./, "") === host)
     return undefined;
   return label.length > MAX_LABEL ? `${label.slice(0, MAX_LABEL - 1)}…` : label;

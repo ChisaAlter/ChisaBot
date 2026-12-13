@@ -2,6 +2,8 @@
  * Browser-activity epoch used by surfaces that auto-open the live screen once per run.
  */
 
+import { extractUrlHost } from "../../../../shared/net/url-host";
+
 const QUIET_GAP_MS = 10_000;
 
 type Activity = { botId: string; epoch: number };
@@ -44,17 +46,15 @@ export type ComputerStatus = {
 let status: ComputerStatus | null = null;
 const statusListeners = new Set<(s: ComputerStatus | null) => void>();
 
-function hostOf(url: unknown): string {
-  if (typeof url !== "string") return "网页";
-  try {
-    const u = new URL(url);
-    if (u.hostname === "workspace.local")
-      return `工作区的 ${decodeURIComponent(u.pathname.replace(/^\//, "")) || "页面"}`;
-    return u.hostname.replace(/^www\./, "");
-  } catch {
-    return url.slice(0, 40);
-  }
-}
+const hostOf = (url: unknown): string =>
+  extractUrlHost(url, {
+    includePort: false,
+    stripWww: true,
+    nonStringFallback: "网页",
+    formatWorkspaceLocal: (u) =>
+      `工作区的 ${decodeURIComponent(u.pathname.replace(/^\//, "")) || "页面"}`,
+    fallback: (raw) => raw.slice(0, 40),
+  });
 
 /** 把一次计算机调用翻成一句人话。返回 null 的调用（控制权查询等）不改状态行。 */
 export function describeComputerCall(

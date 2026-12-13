@@ -13,6 +13,7 @@
  * 只认文字特征，不认状态码：`/read` 和 `/snapshot` 拿不到响应状态，而拦截页的文字是固定模板。
  */
 import type { Page } from "playwright";
+import { urlHostname } from "../../shared/net/url-host";
 
 export type SiteBlock = {
   kind: "cloudflare-block" | "access-denied";
@@ -26,14 +27,6 @@ type Signal = { title: string; text: string; url: string };
 
 const GENERIC_DENIED =
   /^\s*access denied\s*$|you don't have permission to access .{0,200} on this server|error\s*1020\b|request blocked\.?\s*we can'?t connect to the server/im;
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
 
 export function noticeFor(site: string): string {
   const name = site || "这个网站";
@@ -51,7 +44,7 @@ export function classifySiteBlock(signal: Signal): SiteBlock | undefined {
   const named = /you are unable to access\s+([a-z0-9.-]+\.[a-z]{2,})/i.exec(
     text,
   )?.[1];
-  const site = (named || hostOf(signal.url)).replace(/\.$/, "");
+  const site = (named || urlHostname(signal.url)).replace(/\.$/, "");
   // Cloudflare 的拦截页：标题「Attention Required! | Cloudflare」或正文带「Cloudflare Ray ID」，
   // 并且正文是拦截模板。只有标题没有模板的（部分验证页）交给 challenge.ts。
   const cloudflarePage =
