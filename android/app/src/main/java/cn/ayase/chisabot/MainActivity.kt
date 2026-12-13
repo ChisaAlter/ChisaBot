@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             ACTION_SERVER -> vm.switchServer()
             ACTION_LOGOUT -> confirmLogout = true
+            ACTION_CHECK_UPDATE -> checkUpdate()
             Intent.ACTION_VIEW -> intent.data?.toString()?.let { text ->
                 val deepLink = DeepLinks.parse(text)
                 if (deepLink != null) {
@@ -220,5 +221,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_SERVER = "cn.ayase.chisabot.SERVER"
         const val ACTION_LOGOUT = "cn.ayase.chisabot.LOGOUT"
+        const val ACTION_CHECK_UPDATE = "cn.ayase.chisabot.CHECK_UPDATE"
     }
 }

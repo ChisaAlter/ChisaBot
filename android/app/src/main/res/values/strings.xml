@@ -3,6 +3,7 @@
     <string name="app_name">ChisaBot</string>
     <string name="shortcut_server">切换服务器</string>
     <string name="shortcut_logout">退出登录</string>
+    <string name="shortcut_check_update">检查更新</string>
 
     <!-- 聊天恢复、网页回退与会话续期 -->
     <string name="recovery_nsh_runtime_title">原生聊天遇到问题</string>
