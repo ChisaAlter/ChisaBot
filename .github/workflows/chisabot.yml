@@ -57,12 +57,18 @@ jobs:
         run: bunx playwright-core install chromium --with-deps
       - name: Real-browser render budget E2E
         run: bun run test:perf-budget
+      - name: Public auth-web Playwright tests
+        run: bun run test:auth-web
       - name: Release version parity check
         run: bun run check:versions
       - name: Browser extension build and manifest validation
         run: bun run build:extension
+      - name: Self-hosted updater cutover tests
+        run: bun run test:updater browser-extension/dist
       - name: Typecheck and AST architecture guard
         run: bun run typecheck && bun run check:arch
+      - name: AST architecture guard unit tests
+        run: bun run test:arch
       - name: Formal state-machine verification
         run: bun run test:formal
       - name: Server tests
@@ -79,6 +85,8 @@ jobs:
         run: bun run test:agent-computer
       - name: Browser extension tests
         run: bun run test:extension
+      - name: Instance monitor ops tests
+        run: bun run test:ops
       - name: Private host info guard
         env:
           DENY: ${{ vars.PRIVATE_HOST_DENY }}
