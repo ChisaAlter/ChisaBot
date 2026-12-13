@@ -53,6 +53,7 @@ export function searchSettings(query: string, viewer: SettingsViewer, limit = 12
     const pageScore = score(page.title, page.keywords, page.sub, 5);
     if (pageScore) hits.push({ id: page.id, page, title: page.title, description: page.sub, path: group || "设置", score: pageScore });
     for (const item of page.items) {
+      if (item.admin && !viewer.admin) continue;
       // 项也认页的标题（「模型 备用」）：页名命中的词不再要求项自己命中。
       const itemScore = (() => {
         let total = 0;
