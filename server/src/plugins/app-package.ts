@@ -41,6 +41,7 @@ import {
 } from "../../../shared/app-packages";
 import { guardedFetchResponse } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
+import { isRecordObject } from "../../../shared/record-guards";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
@@ -189,10 +190,6 @@ export class AppPackageError extends Error {
   }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function normalizeLocalizedText(
   raw: unknown,
   maxLength: number,
@@ -214,7 +211,7 @@ function normalizeLocalizedText(
     }
     return { en: trimmed, "zh-CN": trimmed };
   }
-  if (isPlainObject(raw)) {
+  if (isRecordObject(raw)) {
     const enRaw =
       typeof raw.en === "string"
         ? raw.en.trim()
@@ -312,7 +309,7 @@ function canonicalizeValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalizeValue);
   }
-  if (isPlainObject(value)) {
+  if (isRecordObject(value)) {
     const sorted: Record<string, unknown> = {};
     for (const key of Object.keys(value).sort()) {
       const entry = value[key];
@@ -430,7 +427,7 @@ export function validateChisaAppPackage(
   const issues: AppPackageValidationIssue[] = [];
   const warnings: AppPackageValidationIssue[] = [];
 
-  if (!isPlainObject(raw)) {
+  if (!isRecordObject(raw)) {
     return {
       valid: false,
       errors: [
@@ -524,7 +521,7 @@ export function validateChisaAppPackage(
     }
     for (let i = 0; i < raw.files.length; i += 1) {
       const item = raw.files[i];
-      if (!isPlainObject(item)) {
+      if (!isRecordObject(item)) {
         issues.push({
           path: `files[${i}]`,
           code: "invalid_file_entry",
@@ -692,7 +689,7 @@ export function validateChisaAppPackage(
   // ── 校验 runtime ────────────────────────────────────────────────────────
   let normalizedRuntime: AppRuntimeSpec = { kind: "skills-only" };
   const rawRuntime = raw.runtime;
-  if (!isPlainObject(rawRuntime) || typeof rawRuntime.kind !== "string") {
+  if (!isRecordObject(rawRuntime) || typeof rawRuntime.kind !== "string") {
     issues.push({
       path: "runtime",
       code: "invalid_runtime",
@@ -846,7 +843,7 @@ export function validateChisaAppPackage(
   // ── 校验 oauth ──────────────────────────────────────────────────────────
   let normalizedOAuth: AppOAuthSpec | undefined;
   if (raw.oauth !== undefined) {
-    if (!isPlainObject(raw.oauth)) {
+    if (!isRecordObject(raw.oauth)) {
       issues.push({
         path: "oauth",
         code: "invalid_oauth",
@@ -905,7 +902,7 @@ export function validateChisaAppPackage(
         }
         let authorizationParams: Record<string, string> | undefined;
         if (raw.oauth.authorizationParams !== undefined) {
-          if (!isPlainObject(raw.oauth.authorizationParams)) {
+          if (!isRecordObject(raw.oauth.authorizationParams)) {
             issues.push({
               path: "oauth.authorizationParams",
               code: "invalid_auth_params",
@@ -1025,7 +1022,7 @@ export function validateChisaAppPackage(
     }
     for (let i = 0; i < rawConfig.length; i += 1) {
       const item = rawConfig[i];
-      if (!isPlainObject(item)) {
+      if (!isRecordObject(item)) {
         issues.push({
           path: `configSchema[${i}]`,
           code: "invalid_config_field",
@@ -1146,7 +1143,7 @@ export function validateChisaAppPackage(
   const rawPerms = raw.permissions;
   const networkOrigins: string[] = [];
   if (rawPerms !== undefined) {
-    if (!isPlainObject(rawPerms)) {
+    if (!isRecordObject(rawPerms)) {
       issues.push({
         path: "permissions",
         code: "invalid_permissions",
@@ -1218,7 +1215,7 @@ export function validateChisaAppPackage(
     }
     for (let i = 0; i < rawSkills.length; i += 1) {
       const item = rawSkills[i];
-      if (!isPlainObject(item)) {
+      if (!isRecordObject(item)) {
         issues.push({
           path: `skills[${i}]`,
           code: "invalid_skill",
@@ -1317,7 +1314,7 @@ export function validateChisaAppPackage(
   // ── 校验 dependencies（可选声明，提示运行时不自动 npm install） ────────
   let dependencies: Record<string, string> | undefined;
   if (raw.dependencies !== undefined) {
-    if (!isPlainObject(raw.dependencies)) {
+    if (!isRecordObject(raw.dependencies)) {
       issues.push({
         path: "dependencies",
         code: "invalid_dependencies",
@@ -2211,7 +2208,7 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
     try {
       const plain = await decryptSecret(encryptionKey, encrypted);
       const parsed = JSON.parse(plain) as unknown;
-      if (!isPlainObject(parsed)) return {};
+      if (!isRecordObject(parsed)) return {};
       const out: Record<string, string> = {};
       for (const [k, v] of Object.entries(parsed)) {
         if (typeof v === "string") out[k] = v;
@@ -2229,7 +2226,7 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
     try {
       const plain = await decryptSecret(encryptionKey, encrypted);
       const parsed = JSON.parse(plain) as unknown;
-      return isPlainObject(parsed) ? (parsed as SealedOAuthTokens) : null;
+      return isRecordObject(parsed) ? (parsed as SealedOAuthTokens) : null;
     } catch {
       return null;
     }

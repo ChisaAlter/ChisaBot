@@ -4,6 +4,7 @@
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { asRecord } from "../../../shared/record-guards";
 import {
   type WorkflowDefinition,
   type WorkflowDetail,
@@ -673,10 +674,6 @@ export function createWorkflowRoutes(options: {
       inputs?: unknown;
       bindings?: unknown;
     } | null;
-    const asRecord = (v: unknown) =>
-      v && typeof v === "object" && !Array.isArray(v)
-        ? (v as Record<string, unknown>)
-        : {};
     try {
       const run = await engine.start({
         ownerUserId: actor.id,

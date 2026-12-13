@@ -7,6 +7,8 @@
  * - 严格保持 `app -> shared <- server` 单向依赖边界，零运行时外部依赖，前后端共同复用。
  */
 
+import { isRecordObject } from "./record-guards";
+
 export const INTERACTION_FAMILIES = [
   "prose",
   "timeline-node",
@@ -301,10 +303,6 @@ const METRIC_TONE_SET = new Set<string>(LEARNED_METRIC_TONES);
 const TRIAGE_STATUS_SET = new Set<string>(MID_TURN_TRIAGE_STATUSES);
 const TRIAGE_OVERRIDE_SET = new Set<string>(TRIAGE_OVERRIDE_ACTIONS);
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -332,7 +330,7 @@ export function isTriageOverrideAction(
 export function isInteractionActionSpec(
   value: unknown,
 ): value is InteractionActionSpec {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.label)) {
     return false;
   }
@@ -351,7 +349,7 @@ export function isInteractionActionSpec(
   if (value.disabled !== undefined && typeof value.disabled !== "boolean") {
     return false;
   }
-  if (value.payload !== undefined && !isPlainRecord(value.payload)) {
+  if (value.payload !== undefined && !isRecordObject(value.payload)) {
     return false;
   }
   if (!isOptionalString(value.followupText) || !isOptionalString(value.href)) {
@@ -363,7 +361,7 @@ export function isInteractionActionSpec(
 export function isInteractionBlockSpec(
   value: unknown,
 ): value is InteractionBlockSpec {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.type)) {
     return false;
   }
@@ -410,7 +408,7 @@ export function isInteractionBlockSpec(
 }
 
 function isLearnedCardHeader(value: unknown): value is LearnedCardHeader {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.title)) return false;
   return (
     isOptionalString(value.subtitle) &&
@@ -420,7 +418,7 @@ function isLearnedCardHeader(value: unknown): value is LearnedCardHeader {
 }
 
 function isLearnedCardMetric(value: unknown): value is LearnedCardMetric {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.label)) {
     return false;
   }
@@ -438,7 +436,7 @@ function isLearnedCardMetric(value: unknown): value is LearnedCardMetric {
 }
 
 function isLearnedChecklistItem(value: unknown): value is LearnedChecklistItem {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.id) || !isNonEmptyString(value.label)) {
     return false;
   }
@@ -449,12 +447,12 @@ function isLearnedChecklistItem(value: unknown): value is LearnedChecklistItem {
 }
 
 function isLearnedCardKvEntry(value: unknown): value is LearnedCardKvEntry {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   return isNonEmptyString(value.key) && typeof value.value === "string";
 }
 
 function isLearnedCardSection(value: unknown): value is LearnedCardSection {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.id) || !isOptionalString(value.title)) {
     return false;
   }
@@ -484,7 +482,7 @@ function isLearnedCardSection(value: unknown): value is LearnedCardSection {
 export function isLearnedCardTemplate(
   value: unknown,
 ): value is LearnedCardTemplate {
-  if (!isPlainRecord(value)) return false;
+  if (!isRecordObject(value)) return false;
   if (!isNonEmptyString(value.templateId)) return false;
   if (!isPositiveInteger(value.schemaVersion)) return false;
   if (!isOptionalString(value.type)) return false;

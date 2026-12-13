@@ -26,6 +26,7 @@ import type {
 } from "../../../shared/app-packages";
 import { guardedFetchResponse } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
+import { isRecordObject } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 import {
@@ -85,7 +86,7 @@ export function validateCustomHeaders(
   input: unknown,
   base: Record<string, string> = {},
 ): Record<string, string> {
-  if (!isPlainObject(input)) {
+  if (!isRecordObject(input)) {
     throw new McpEnhancementValidationError("customHeaders 必须是键值对象。");
   }
   const merged: Record<string, string> = { ...base };
@@ -149,10 +150,6 @@ export class McpOAuthRefreshError extends Error {
       this.httpStatus = httpStatus;
     }
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 // ── 1. SSE / Streamable HTTP 传输构建（全部走 pinnedMcpFetch） ───────────
@@ -524,7 +521,7 @@ export function extractValidatedMcpImages(content: unknown): {
   const rejected: string[] = [];
 
   for (const part of parts) {
-    if (!isPlainObject(part) || part.type !== "image") continue;
+    if (!isRecordObject(part) || part.type !== "image") continue;
     if (images.length >= MAX_MCP_IMAGES_PER_RESULT) {
       rejected.push(
         `单次工具调用最多透传 ${MAX_MCP_IMAGES_PER_RESULT} 张图片，其余已略过。`,
@@ -1109,7 +1106,7 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
       const parsed = JSON.parse(
         await decryptSecret(encryptionKey, encrypted),
       ) as unknown;
-      if (!isPlainObject(parsed)) return {};
+      if (!isRecordObject(parsed)) return {};
       const out: Record<string, string> = {};
       for (const [k, v] of Object.entries(parsed)) {
         if (typeof v === "string") out[k] = v;
@@ -1128,7 +1125,7 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
       const parsed = JSON.parse(
         await decryptSecret(encryptionKey, encrypted),
       ) as unknown;
-      return isPlainObject(parsed) ? (parsed as SealedMcpOAuth) : null;
+      return isRecordObject(parsed) ? (parsed as SealedMcpOAuth) : null;
     } catch {
       return null;
     }
@@ -1515,7 +1512,7 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
         } | null = null;
         try {
           const parsed = (await response.json()) as unknown;
-          body = isPlainObject(parsed)
+          body = isRecordObject(parsed)
             ? (parsed as {
                 access_token?: unknown;
                 refresh_token?: unknown;
@@ -1776,7 +1773,7 @@ export function createMcpEnhancementRoutes(options: {
       const body = (await context.req
         .json()
         .catch(() => null)) as McpServerEnhancementPatch | null;
-      if (!isPlainObject(body)) {
+      if (!isRecordObject(body)) {
         return context.json({ error: "请求体必须是 JSON 对象。" }, 400);
       }
       try {

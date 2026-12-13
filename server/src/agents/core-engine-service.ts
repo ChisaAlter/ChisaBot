@@ -44,6 +44,7 @@ import {
   instanceAllowsCore,
 } from "../../../shared/agent-providers";
 import { isInsideRoots } from "../../../shared/local-agents";
+import { asRecord } from "../../../shared/record-guards";
 import type { AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { Database } from "../db/client";
@@ -178,12 +179,6 @@ export type CreateAgentCoreEngineServiceOptions = {
   localAgents?: AgentCoreLocalAgentsBridge;
   auditStore?: AuditStore;
 };
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
 
 function canManageBotProfile(
   actor: AgentActor,

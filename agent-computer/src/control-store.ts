@@ -4,6 +4,7 @@ import {
   HANDOFF_SOURCES,
   type HandoffRequest,
 } from "../../shared/computer-control";
+import { isRecordObject } from "../../shared/record-guards";
 import { isPlainBotId } from "./bot-id";
 
 export type StoredControl = {
@@ -31,14 +32,12 @@ const statuses = new Set([
   "interrupted",
 ]);
 const sources = new Set<string>(HANDOFF_SOURCES);
-const record = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === "object" && !Array.isArray(v);
 const timestamp = (v: unknown): v is string =>
   typeof v === "string" && Number.isFinite(Date.parse(v));
 
 function validRequest(v: unknown): v is HandoffRequest {
   return (
-    record(v) &&
+    isRecordObject(v) &&
     typeof v.id === "string" &&
     v.id.length > 0 &&
     v.id.length <= 200 &&
@@ -71,7 +70,7 @@ function validRequest(v: unknown): v is HandoffRequest {
 
 function validate(value: unknown): StoredControl {
   if (
-    !record(value) ||
+    !isRecordObject(value) ||
     value.version !== 1 ||
     !["bot", "human"].includes(String(value.holder)) ||
     !timestamp(value.since) ||
@@ -80,7 +79,7 @@ function validate(value: unknown): StoredControl {
     !Array.isArray(value.requests) ||
     value.requests.length > 33 ||
     !value.requests.every(validRequest) ||
-    !record(value.aliases) ||
+    !isRecordObject(value.aliases) ||
     Object.keys(value.aliases).length > 256 ||
     (value.currentRequestId !== undefined &&
       typeof value.currentRequestId !== "string")

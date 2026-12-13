@@ -34,7 +34,7 @@ COPY agent-computer/src ./src
 COPY shared/computer-control.ts shared/egress-policy.ts /shared/
 COPY shared/file-download.ts /shared/file-download.ts
 COPY shared/net /shared/net
-COPY shared/ops-codes.ts shared/ops-counters.ts /shared/
+COPY shared/ops-codes.ts shared/ops-counters.ts shared/format-bytes.ts shared/record-guards.ts /shared/
 
 # Durable working directory. Bot-produced files that must survive replacement live here.
 RUN mkdir -p /workspace

@@ -22,6 +22,7 @@ import type {
   ScenarioRoute,
   ScenarioRouteEventInput,
 } from "../../shared/model-scenario-routing";
+import { isPlainRecord } from "../../shared/record-guards";
 import {
   resolveTurnContext,
   type TurnContext,
@@ -601,7 +602,7 @@ type RuntimeAgentRow = {
 export function registeredAgentFromRow(
   row: RuntimeAgentRow,
 ): RegisteredAgent | null {
-  if (!isPlainObject(row.configuration)) {
+  if (!isPlainRecord(row.configuration)) {
     return null;
   }
   const configuration = row.configuration;
@@ -636,14 +637,6 @@ export function registeredAgentFromRow(
         standingMessage: standingRoleMessage(row),
       }
     : null;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 function isHttpUrl(value: string) {
@@ -1946,7 +1939,7 @@ function remoteAgentWithStandingRole(
       .filter((tool) => !clientNames.has(tool.name))
       .map((tool) => tool.name);
     const forwardedProps = {
-      ...(isPlainObject(input.forwardedProps) ? input.forwardedProps : {}),
+      ...(isPlainRecord(input.forwardedProps) ? input.forwardedProps : {}),
       chisabotBotId: agent.id,
       /*
        * Which of those tools this deployment runs, as opposed to the surface.

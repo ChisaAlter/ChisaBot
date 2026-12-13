@@ -1,10 +1,5 @@
 import { type RefObject, useEffect, useRef } from "react";
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
+import { isPlainRecord } from "../../../shared/record-guards";
 
 function shallowEqualValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;

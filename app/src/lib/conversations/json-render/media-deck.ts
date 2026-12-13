@@ -1,6 +1,7 @@
 import type { Spec } from "@json-render/react";
 import type { LinkStackItem } from "@/components/rich-previews/link-card";
 import type { PileImage } from "@/components/rich-previews/rich-previews";
+import { asRecord } from "../../../../../shared/record-guards";
 import { safeHttp, safeRenderImageSrc } from "./rich-utils";
 
 /**
@@ -20,12 +21,6 @@ type SpecElement = {
 };
 
 const CONTAINER_TYPES = new Set(["Carousel", "Stack", "Grid"]);
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
 
 function asString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;

@@ -2,6 +2,8 @@
  * IM 回复的文字处理：切段、Markdown 变成纯文本、退避。
  */
 
+import { asRecordOrNull, isRecordObject } from "../../../shared/record-guards";
+
 /** 把长回复切成每段不超过 max 个字符：优先在空行、换行、句号处切，代码块不拆坏太多。 */
 export function splitText(text: string, max: number): string[] {
   const clean = text.replace(/\r\n/g, "\n").trim();
@@ -81,12 +83,12 @@ export type JsonRecord = Record<string, unknown>;
 
 /** 判断是否为非 null、非数组的 JSON 对象。 */
 export function isJsonRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return isRecordObject(value);
 }
 
 /** 将未知值收窄为 JSON 对象；不是对象则返回 null。 */
 export function asJsonRecord(value: unknown): JsonRecord | null {
-  return isJsonRecord(value) ? value : null;
+  return asRecordOrNull(value);
 }
 
 /** 将未知值收窄为数组；不是数组则返回空数组。 */

@@ -1,4 +1,5 @@
 import type { McpTransportMode } from "../../../../shared/app-packages";
+import { isRecordObject } from "../../../../shared/record-guards";
 
 export const MAX_CUSTOM_HEADERS = 24;
 export const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
@@ -95,10 +96,6 @@ export function validateCustomHeaderValue(
   return null;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function normalizeTransport(
   rawTransport: unknown,
   url: string,
@@ -169,7 +166,7 @@ function parseStdioEntry(
         .map((item) => item.trim())
         .filter(Boolean)
     : [];
-  const envKeys = isPlainRecord(entry.env)
+  const envKeys = isRecordObject(entry.env)
     ? Object.keys(entry.env)
         .map((key) => key.trim())
         .filter(Boolean)
@@ -229,7 +226,7 @@ function parseSingleEntry(
   const seenLower = new Map<string, number>();
 
   if (entry.headers !== undefined) {
-    if (!isPlainRecord(entry.headers)) {
+    if (!isRecordObject(entry.headers)) {
       return {
         error: `配置项「${sourceKey}」的 headers 字段必须是键值对象。`,
       };
@@ -330,7 +327,7 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
     };
   }
 
-  if (!isPlainRecord(parsed)) {
+  if (!isRecordObject(parsed)) {
     return {
       ok: false,
       kind: "validation",
@@ -340,16 +337,16 @@ export function parseMcpServersJson(raw: string): McpJsonParseResult {
     };
   }
 
-  const container = isPlainRecord(parsed.mcpServers)
+  const container = isRecordObject(parsed.mcpServers)
     ? parsed.mcpServers
-    : isPlainRecord(parsed.servers)
+    : isRecordObject(parsed.servers)
       ? parsed.servers
       : null;
 
   const rawEntries: Array<[string, Record<string, unknown>]> = [];
   if (container) {
     for (const [key, value] of Object.entries(container)) {
-      if (!isPlainRecord(value)) {
+      if (!isRecordObject(value)) {
         return {
           ok: false,
           kind: "validation",
