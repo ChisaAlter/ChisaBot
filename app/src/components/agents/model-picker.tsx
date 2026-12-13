@@ -9,7 +9,15 @@ import { createContext, memo, useContext, useState } from "react";
 import type { ModelPickerPopoverProps } from "@/components/agents/model-picker-popover";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { toast } from "@/components/ui/toast";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useExternalConnection } from "@/hooks";
+import { botCoreQueryOptions } from "@/lib/agent-core/queries";
+import { resolveBotModelMode } from "@/lib/agent-core/selectors";
+import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   type ModelCatalogBannerState,
   shouldRefetchCatalogOnOpen,
@@ -355,6 +363,25 @@ function ModelPickerImpl({
 }) {
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
+  const agentList = useQuery(agentListQueryOptions());
+  const profile = agentList.data?.find((item) => item.id === agentId);
+  const isLocalManagedBot =
+    state.data !== undefined
+      ? state.data.available
+      : profile
+        ? profile.builtIn || !profile.endpoint
+        : true;
+  const coreQuery = useQuery({
+    ...botCoreQueryOptions(agentId),
+    enabled: Boolean(agentId) && isLocalManagedBot,
+  });
+  const modelMode = resolveBotModelMode(
+    isLocalManagedBot,
+    coreQuery,
+    profile?.coreEngine,
+    agentList.dataUpdatedAt,
+  );
+  const isProviderManaged = modelMode.kind === "provider_managed";
   const saving = useModelSelectionSaving(agentId);
   const refreshing = useModelCatalogRefreshing();
   const [activated, setActivated] = useState(false);
@@ -386,6 +413,7 @@ function ModelPickerImpl({
       ? null
       : disabled ||
           saving ||
+          isProviderManaged ||
           state.isError ||
           (state.data !== undefined &&
             (!state.data.available || !state.data.canManage))
@@ -405,6 +433,31 @@ function ModelPickerImpl({
       openRequest.consume();
     },
   );
+
+  if (modelMode.kind === "provider_managed") {
+    const displayLabel =
+      modelMode.providerModelLabel || modelMode.effectiveName || "由提供方管理";
+    const tooltipText = `模型由「${modelMode.effectiveName}」提供方管理${modelMode.providerModelLabel ? `（${modelMode.providerModelLabel}）` : ""}，点击前往提供方设置`;
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Link
+              aria-label={tooltipText}
+              className="model-pill model-pill-static"
+              data-testid="model-picker-provider-managed"
+              title={tooltipText}
+              to="/settings/agent-providers"
+            />
+          }
+        >
+          <ProviderMark provider={modelMode.effectiveName} />
+          <span className="model-pill-name truncate">{displayLabel}</span>
+        </TooltipTrigger>
+        <TooltipContent>{tooltipText}</TooltipContent>
+      </Tooltip>
+    );
+  }
 
   const models = catalog.data?.models ?? [];
 
