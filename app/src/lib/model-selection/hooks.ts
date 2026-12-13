@@ -114,6 +114,13 @@ export function resolveModelCatalogFeedback(params: {
       if (errorMessage) {
         catalogBanner = { tone: "error", message: errorMessage };
       }
+    } else if (catalog.data.configured === false) {
+      catalogBanner = {
+        tone: "empty",
+        message: isAdmin
+          ? "尚未配置模型密钥，请先在模型设置中保存接口配置。"
+          : "管理员尚未配置模型密钥，请联系管理员配置。",
+      };
     } else if (catalog.data.models.length === 0) {
       catalogBanner = {
         tone: "empty",

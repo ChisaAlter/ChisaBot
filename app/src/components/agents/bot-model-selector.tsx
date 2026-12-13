@@ -117,7 +117,9 @@ function BotModelSettingsRow({
           id: state.data.overrideModel,
           label: state.data.overrideModel,
           provider: "",
-          ...(catalog.data ? { missing: true } : {}),
+          ...(catalog.data && catalog.data.configured !== false
+            ? { missing: true }
+            : {}),
         },
         ...models,
       ];
@@ -305,7 +307,10 @@ function BotModelSettingsRow({
         >
           <IconRefresh />
         </Button>
-        {state.data.available && catalog.data && !bare ? (
+        {state.data.available &&
+        catalog.data &&
+        catalog.data.configured !== false &&
+        !bare ? (
           <span className="shrink-0 text-xs text-muted-foreground">
             {catalog.data.models.length} 个模型
           </span>

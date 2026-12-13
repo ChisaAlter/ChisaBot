@@ -95,6 +95,8 @@ export function selectActiveDefaultModel(
 export type ModelCatalog = {
   models: ModelCatalogEntry[];
   fetchedAt: number;
+  /** False when the deployment requires an API key and none is configured yet. */
+  configured?: boolean;
   /** "magpie" when the list came from a Magpie gateway. */
   source?: "magpie" | "gateway";
   /** True when the gateway could not be reached and this is the last good list. */
@@ -160,8 +162,8 @@ export function needsChatCredential(
  */
 export function modelMissingFromCatalog(
   state: Pick<AgentModelState, "model"> | undefined,
-  catalog: Pick<ModelCatalog, "models"> | undefined,
+  catalog: Pick<ModelCatalog, "models" | "configured"> | undefined,
 ): boolean {
-  if (!state || !catalog) return false;
+  if (!state || !catalog || catalog.configured === false) return false;
   return !catalog.models.some((item) => item.id === state.model);
 }

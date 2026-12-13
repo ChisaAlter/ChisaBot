@@ -1217,10 +1217,10 @@ export function createPluginRoutes(
     if (forbidden) return forbidden;
 
     if (!composio) {
-      return context.json(
-        { error: new BrokerUnconfiguredError().message },
-        503,
-      );
+      return context.json({
+        configured: false,
+        apps: [],
+      });
     }
 
     let directory: BrokerApp[];
@@ -1282,6 +1282,7 @@ export function createPluginRoutes(
         .filter((toolkit): toolkit is string => toolkit !== null),
     );
     return context.json({
+      configured: true,
       apps: matched.map((app) => ({ ...app, enabled: enabled.has(app.slug) })),
     });
   });

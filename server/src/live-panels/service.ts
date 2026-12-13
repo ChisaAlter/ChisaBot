@@ -1590,6 +1590,12 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
                 409,
               );
             }
+            if (catalog.configured === false) {
+              throw new LivePanelError(
+                "模型密钥尚未配置，请先在管理中保存模型接口。",
+                409,
+              );
+            }
             if (!catalog.models.some((entry) => entry.id === rawModel)) {
               throw new LivePanelError(
                 "此模型不在当前列表中，请刷新模型列表后重新选择。",

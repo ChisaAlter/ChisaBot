@@ -107,12 +107,20 @@ export function createAgentModelService(options: {
 }): AgentModelService {
   const { database, profiles } = options;
   const catalog = async () => {
+    let result: Awaited<ReturnType<ModelCatalogService["list"]>>;
     try {
-      return await options.catalog.list();
+      result = await options.catalog.list();
     } catch {
       // Upstream response bodies and connection errors can contain credentials.
       throw new ModelSelectionError("模型列表暂时无法加载，请稍后重试。", 409);
     }
+    if (result.configured === false) {
+      throw new ModelSelectionError(
+        "模型密钥尚未配置，请先在管理中保存模型接口。",
+        409,
+      );
+    }
+    return result;
   };
 
   return {

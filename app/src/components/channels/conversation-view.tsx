@@ -21,6 +21,7 @@ import {
   reduceQueue,
 } from "@/components/channels/composer";
 import { ComposerDock } from "@/components/channels/composer/dock";
+import { RestoringTranscript } from "@/components/channels/restoring-transcript";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
 import { QuotaWarningStrip } from "@/components/chat/quota-warning-strip";
@@ -55,8 +56,21 @@ import {
 const NO_AGENTS: readonly AgentOption[] = [];
 
 // A new, empty composer does not need history virtualization, Markdown or tool output cards.
-const ChatTranscript = lazyPart(() =>
-  import("@/components/channels/chat-transcript").then((m) => m.ChatTranscript),
+// While an existing channel's transcript chunk downloads on cold load, keep the exact same
+// skeleton column visible so the message area never flashes pure blank before history lands.
+const ChatTranscript = lazyPart(
+  () =>
+    import("@/components/channels/chat-transcript").then(
+      (m) => m.ChatTranscript,
+    ),
+  (props) =>
+    props.restoring || props.hydrating || props.messages.length > 0 ? (
+      <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
+        <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad">
+          <RestoringTranscript />
+        </div>
+      </div>
+    ) : null,
 );
 
 export function ConversationView({

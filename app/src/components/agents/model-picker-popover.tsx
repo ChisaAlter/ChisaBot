@@ -88,7 +88,9 @@ export function ModelPickerPopover({
         id: stateData.overrideModel,
         label: stateData.overrideModel,
         provider: "",
-        ...(catalogData ? { missing: true } : {}),
+        ...(catalogData && catalogData.configured !== false
+          ? { missing: true }
+          : {}),
       });
     }
     result.push({ value: "__default", label: "默认", items: head });

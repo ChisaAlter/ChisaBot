@@ -380,7 +380,10 @@ export function pluginsDirectoryQueryOptions() {
 export function composioAppsQueryOptions(query: string) {
   return queryOptions({
     queryKey: pluginKeys.composioApps(query),
-    queryFn: async (): Promise<{ apps: ComposioApp[] }> => {
+    queryFn: async (): Promise<{
+      configured?: boolean;
+      apps: ComposioApp[];
+    }> => {
       const response = await client(
         `/api/plugins/composio/apps?q=${encodeURIComponent(query)}`,
         { fallback: "无法读取 Composio 的应用目录。" },

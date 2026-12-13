@@ -581,10 +581,18 @@ export function createModelCatalogService(options: {
       try {
         const connection = await options.resolveConnection();
         const apiKeys = resolveCatalogApiKeys(connection);
-        if (connection.useApiKey && apiKeys.length === 0)
-          throw new ModelCatalogError(
-            "模型密钥尚未配置，请先在管理中保存模型接口。",
-          );
+        if (connection.useApiKey && apiKeys.length === 0) {
+          current = undefined;
+          state.fetchedAt = undefined;
+          state.count = 0;
+          state.source = undefined;
+          state.lastError = undefined;
+          return {
+            configured: false,
+            models: [],
+            fetchedAt: Date.now(),
+          };
+        }
         const address = new URL(connection.baseUrl);
         if (
           !["http:", "https:"].includes(address.protocol) ||
@@ -753,6 +761,7 @@ export function createModelCatalogService(options: {
               }
 
               const value: ModelCatalog = {
+                configured: true,
                 models,
                 fetchedAt: Date.now(),
                 source: magpieSource ? "magpie" : "gateway",
