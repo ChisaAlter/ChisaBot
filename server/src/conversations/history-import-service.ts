@@ -10,6 +10,7 @@ import {
 } from "../../../shared/chat-history-import";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
+import { syncDirectThreadSearchMessages } from "../channels/search-index";
 import type { Database } from "../db/client";
 import { localThreads } from "../db/schema/conversations";
 import {
@@ -326,6 +327,16 @@ export function createChatHistoryImportService(deps: {
               threadKind: "primary",
               createdAt: createdAtDate,
               updatedAt: updatedAtDate,
+            });
+
+            await syncDirectThreadSearchMessages(tx, {
+              threadId,
+              ownerUserId: actor.id,
+              channelId: "",
+              agentId,
+              messages: conv.messages,
+              fallbackTimestamp: updatedAtDate,
+              cacheKey: database,
             });
 
             existing.set(conv.sourceDigest, threadId);

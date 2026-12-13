@@ -36,9 +36,18 @@ export function extractSearchableText(content: unknown): string {
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const part of content) {
+    if (typeof part === "string") {
+      if (part) parts.push(part);
+      continue;
+    }
     if (!part || typeof part !== "object") continue;
     const p = part as { type?: string; text?: string };
-    if (p.type === "text" && typeof p.text === "string") parts.push(p.text);
+    if (
+      (p.type === undefined || p.type === "text" || p.type === "input_text") &&
+      typeof p.text === "string"
+    ) {
+      parts.push(p.text);
+    }
   }
   return parts.join("\n");
 }
@@ -132,6 +141,7 @@ type ThreadTargetRow = {
   channel_id: string | null;
   owner_user_id: string;
   agent_id: string | null;
+  thread_kind: string | null;
   fallback_at: Date | string | null;
 };
 
@@ -268,6 +278,18 @@ export async function markChannelSearchBackfillComplete(
   backfillCompleteCache.set(key, true);
 }
 
+function isPrimaryNonWorkerThread(
+  threadId: string,
+  threadKind: string | null | undefined,
+): boolean {
+  return (
+    (threadKind === null ||
+      threadKind === undefined ||
+      threadKind === "primary") &&
+    !threadId.startsWith("worker-")
+  );
+}
+
 async function resolveDirectThreadTarget(
   sql: SearchIndexSqlClient,
   threadId: string,
@@ -282,6 +304,7 @@ async function resolveDirectThreadTarget(
     `SELECT m.channel_id,
             t.owner_user_id,
             t.agent_id,
+            t.thread_kind,
             COALESCE(t.updated_at, t.created_at, now()) AS fallback_at
      FROM chisabot_local_threads t
      LEFT JOIN chisabot_channel_mappings m
@@ -292,8 +315,14 @@ async function resolveDirectThreadTarget(
   );
   const row = rows[0];
   if (!row) return null;
+  const resolvedChannelId =
+    row.channel_id !== null && row.channel_id !== undefined
+      ? row.channel_id
+      : isPrimaryNonWorkerThread(threadId, row.thread_kind)
+        ? ""
+        : null;
   return {
-    channelId: row.channel_id ?? null,
+    channelId: resolvedChannelId,
     ownerUserId: row.owner_user_id,
     agentId: row.agent_id ?? null,
     fallbackAt: parseValidDate(row.fallback_at) ?? new Date(),
@@ -381,51 +410,14 @@ export type SyncDirectThreadResult = {
   deleted: number;
 };
 
-/**
- * Diffs a direct thread's `messages` array against existing rows in `channel_search_messages`,
- * deleting removed messages and upserting only inserted or changed messages.
- */
-export async function syncDirectThreadSearchMessages(
-  sql: SearchIndexSqlClient,
-  input: SyncDirectThreadInput,
-): Promise<SyncDirectThreadResult> {
-  const tables = await hasSearchIndexTables(sql, input.cacheKey);
-  if (!tables.hasSearch || !tables.hasMappings) {
-    return { upserted: 0, deleted: 0 };
-  }
-
-  let channelId = input.channelId ?? null;
-  let ownerUserId = input.ownerUserId ?? null;
-  let agentId = input.agentId ?? null;
-  let fallbackAt = parseValidDate(input.fallbackTimestamp) ?? null;
-
-  if (!channelId || !ownerUserId || !fallbackAt) {
-    const resolved = await resolveDirectThreadTarget(sql, input.threadId);
-    if (!resolved) {
-      await sql.unsafe(
-        "DELETE FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1",
-        [input.threadId],
-      );
-      return { upserted: 0, deleted: 0 };
-    }
-    channelId = channelId ?? resolved.channelId;
-    ownerUserId = ownerUserId ?? resolved.ownerUserId;
-    agentId = input.agentId !== undefined ? input.agentId : resolved.agentId;
-    fallbackAt = fallbackAt ?? resolved.fallbackAt;
-  }
-
-  if (!channelId) {
-    const removed = await queryRows<{ message_id: string }>(
-      sql,
-      "DELETE FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1 RETURNING message_id",
-      [input.threadId],
-    );
-    return { upserted: 0, deleted: removed.length };
-  }
-
+function collectDesiredDirectRows(
+  messages: readonly unknown[],
+  agentId: string | null,
+  fallbackAt: Date,
+): Map<string, DesiredDirectRow> {
   const desired = new Map<string, DesiredDirectRow>();
-  for (let ord = 0; ord < input.messages.length; ord += 1) {
-    const rawMessage = input.messages[ord];
+  for (let ord = 0; ord < messages.length; ord += 1) {
+    const rawMessage = messages[ord];
     if (!rawMessage || typeof rawMessage !== "object") continue;
     const message = rawMessage as SearchableMessageInput;
     if (!isSearchableMessageRole(message.role)) continue;
@@ -446,6 +438,144 @@ export async function syncDirectThreadSearchMessages(
       bodyText,
     });
   }
+  return desired;
+}
+
+function isRawSearchSqlClient(
+  target: SearchIndexSqlClient | DrizzleExecutor,
+): target is SearchIndexSqlClient {
+  return "unsafe" in target && typeof target.unsafe === "function";
+}
+
+async function syncDirectThreadSearchMessagesDrizzle(
+  tx: DrizzleExecutor,
+  input: SyncDirectThreadInput,
+): Promise<SyncDirectThreadResult> {
+  const tableCheck = await hasGroupSearchTable(tx, input.cacheKey);
+  if (!tableCheck.knownPresent) {
+    return { upserted: 0, deleted: 0 };
+  }
+  const ownerUserId = input.ownerUserId ?? null;
+  const channelId = input.channelId ?? "";
+  if (!ownerUserId) {
+    return { upserted: 0, deleted: 0 };
+  }
+  const fallbackAt = parseValidDate(input.fallbackTimestamp) ?? new Date();
+  const desired = collectDesiredDirectRows(
+    input.messages,
+    input.agentId ?? null,
+    fallbackAt,
+  );
+  const rows = Array.from(desired.values());
+  if (rows.length === 0) {
+    return { upserted: 0, deleted: 0 };
+  }
+
+  const runUpserts = async () => {
+    for (let start = 0; start < rows.length; start += UPSERT_CHUNK_SIZE) {
+      const chunk = rows.slice(start, start + UPSERT_CHUNK_SIZE);
+      const now = new Date();
+      await tx
+        .insert(channelSearchMessages)
+        .values(
+          chunk.map((row) => ({
+            ownerUserId,
+            channelId,
+            threadId: input.threadId,
+            messageId: row.messageId,
+            sourceKind: "direct" as const,
+            role: row.role,
+            agentId: row.agentId,
+            messageOrd: row.messageOrd,
+            messageCreatedAt: row.messageCreatedAt,
+            bodyText: row.bodyText,
+            searchGrams: buildSearchGrams(row.bodyText),
+            updatedAt: now,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [
+            channelSearchMessages.sourceKind,
+            channelSearchMessages.channelId,
+            channelSearchMessages.threadId,
+            channelSearchMessages.messageId,
+          ],
+          set: {
+            ownerUserId: drizzleSql`EXCLUDED.owner_user_id`,
+            role: drizzleSql`EXCLUDED.role`,
+            agentId: drizzleSql`EXCLUDED.agent_id`,
+            messageOrd: drizzleSql`EXCLUDED.message_ord`,
+            messageCreatedAt: drizzleSql`EXCLUDED.message_created_at`,
+            bodyText: drizzleSql`EXCLUDED.body_text`,
+            searchGrams: drizzleSql`EXCLUDED.search_grams`,
+            updatedAt: now,
+          },
+        });
+    }
+  };
+
+  if (tableCheck.checkedViaSql) {
+    await runUpserts();
+  } else {
+    try {
+      await runUpserts();
+    } catch (error) {
+      if (!isUndefinedTableError(error)) throw error;
+      return { upserted: 0, deleted: 0 };
+    }
+  }
+  return { upserted: rows.length, deleted: 0 };
+}
+
+/**
+ * Diffs a direct thread's `messages` array against existing rows in `channel_search_messages`,
+ * deleting removed messages and upserting only inserted or changed messages.
+ */
+export async function syncDirectThreadSearchMessages(
+  sql: SearchIndexSqlClient | DrizzleExecutor,
+  input: SyncDirectThreadInput,
+): Promise<SyncDirectThreadResult> {
+  if (!isRawSearchSqlClient(sql)) {
+    return syncDirectThreadSearchMessagesDrizzle(sql, input);
+  }
+  const tables = await hasSearchIndexTables(sql, input.cacheKey);
+  if (!tables.hasSearch || !tables.hasMappings) {
+    return { upserted: 0, deleted: 0 };
+  }
+
+  let channelId: string | null =
+    input.channelId !== undefined ? input.channelId : null;
+  let ownerUserId = input.ownerUserId ?? null;
+  let agentId = input.agentId ?? null;
+  let fallbackAt = parseValidDate(input.fallbackTimestamp) ?? null;
+
+  if (channelId === null || !ownerUserId || !fallbackAt) {
+    const resolved = await resolveDirectThreadTarget(sql, input.threadId);
+    if (!resolved) {
+      await sql.unsafe(
+        "DELETE FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1",
+        [input.threadId],
+      );
+      return { upserted: 0, deleted: 0 };
+    }
+    if (channelId === null) {
+      channelId = resolved.channelId;
+    }
+    ownerUserId = ownerUserId ?? resolved.ownerUserId;
+    agentId = input.agentId !== undefined ? input.agentId : resolved.agentId;
+    fallbackAt = fallbackAt ?? resolved.fallbackAt;
+  }
+
+  if (channelId === null) {
+    const removed = await queryRows<{ message_id: string }>(
+      sql,
+      "DELETE FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1 RETURNING message_id",
+      [input.threadId],
+    );
+    return { upserted: 0, deleted: removed.length };
+  }
+
+  const desired = collectDesiredDirectRows(input.messages, agentId, fallbackAt);
 
   const existingRows = await queryRows<ExistingDirectRow>(
     sql,
@@ -562,7 +692,7 @@ export async function upsertDirectSearchMessage(
   }
 
   const resolved = await resolveDirectThreadTarget(sql, input.threadId);
-  if (!resolved?.channelId) return;
+  if (!resolved || resolved.channelId === null) return;
 
   const grams = buildSearchGrams(bodyText);
   const messageCreatedAt = extractMessageTimestamp(
@@ -871,14 +1001,18 @@ export async function backfillChannelSearchMessages(
       client,
       `SELECT t.id,
               t.owner_user_id,
-              m.channel_id,
+              COALESCE(m.channel_id, '') AS channel_id,
               t.agent_id,
               t.messages,
               COALESCE(t.updated_at, t.created_at, now()) AS updated_at
        FROM chisabot_local_threads t
-       INNER JOIN chisabot_channel_mappings m
+       LEFT JOIN chisabot_channel_mappings m
          ON m.thread_id = t.id AND m.user_id = t.owner_user_id
        WHERE t.id > $1
+         AND (
+           m.channel_id IS NOT NULL
+           OR (COALESCE(t.thread_kind, 'primary') = 'primary' AND t.id NOT LIKE 'worker-%')
+         )
        ORDER BY t.id ASC
        LIMIT $2`,
       [lastThreadId, batchSize],
