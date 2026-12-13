@@ -5,6 +5,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useCallback } from "react";
 import {
   PageSection,
   PageShell,
@@ -26,12 +27,38 @@ import { GlassTabs } from "@/components/ui/liquid-glass";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { mediaAdminQueryOptions } from "@/lib/media-models";
 import { canLoadModelCatalog } from "@/lib/model-settings/form";
+import { MODEL_PROVIDER_PRESETS } from "@/lib/model-settings/presets";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import { pageHead } from "@/lib/page-title";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
+export type ModelsSearchParams = {
+  open?: "1";
+  preset?: string;
+};
+
+export function validateModelsSearch(
+  search: Record<string, unknown>,
+): ModelsSearchParams {
+  const out: ModelsSearchParams = {};
+  if (search.open === "1" || search.open === true) {
+    out.open = "1";
+  }
+  if (typeof search.preset === "string") {
+    const trimmed = search.preset.trim();
+    const matched = MODEL_PROVIDER_PRESETS.find(
+      (preset) => preset.id === trimmed,
+    );
+    if (matched) {
+      out.preset = matched.id;
+    }
+  }
+  return out;
+}
+
 export const Route = createFileRoute("/_authed/admin/models")({
   head: () => pageHead("模型管理"),
+  validateSearch: validateModelsSearch,
   component: ModelSettingsPage,
 });
 
@@ -57,9 +84,16 @@ const MODEL_TAB_ANCHORS: Record<string, ModelTab> = {
 };
 
 function ModelSettingsPage() {
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const settings = useQuery(modelSettingsQueryOptions());
   const catalogReady = settings.data ? canLoadModelCatalog(settings.data) : false;
   const [activeTab, setActiveTab] = useRouteTab(MODEL_TAB_ANCHORS, "chat");
+  const handleSearchConsumed = useCallback(() => {
+    if (search.open !== undefined || search.preset !== undefined) {
+      void navigate({ search: {}, replace: true });
+    }
+  }, [navigate, search.open, search.preset]);
 
   return (
     <PageShell
@@ -137,7 +171,12 @@ function ModelSettingsPage() {
               />
             </PageSection>
           ) : (
-            <ChatModelSection config={settings.data} />
+            <ChatModelSection
+              config={settings.data}
+              initialOpen={search.open === "1"}
+              initialPresetId={search.preset}
+              onSearchConsumed={handleSearchConsumed}
+            />
           )}
 
           <PageSection

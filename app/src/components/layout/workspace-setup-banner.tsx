@@ -181,7 +181,9 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
             <Button
               className="h-8 px-2.5 text-[13px] max-sm:min-h-11"
               data-testid="workspace-setup-action"
-              onClick={() => void navigate({ to: "/admin/models" })}
+              onClick={() =>
+                void navigate({ to: "/admin/models", search: { open: "1" } })
+              }
               size="sm"
               type="button"
               variant="default"

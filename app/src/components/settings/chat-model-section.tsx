@@ -1,5 +1,5 @@
 import { IconBrain, IconCheck, IconKey } from "@tabler/icons-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
 import { ChatModelFormFields } from "@/components/settings/chat-model-form";
 import { PooledApiKeysDialog } from "@/components/settings/pooled-api-keys";
@@ -19,13 +19,30 @@ import {
   pooledKeyDraftsFromCurrent,
   pooledKeysSaveValidation,
 } from "@/lib/model-settings/form";
+import { MODEL_PROVIDER_PRESETS } from "@/lib/model-settings/presets";
 import { useChatModelForm } from "@/lib/model-settings/use-chat-model-form";
 
-export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
+export function ChatModelSection({
+  config,
+  initialOpen = false,
+  initialPresetId,
+  onSearchConsumed,
+}: {
+  config: ModelSettingsCurrent;
+  initialOpen?: boolean;
+  initialPresetId?: string;
+  onSearchConsumed?: () => void;
+}) {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
-  const [chatDialogOpen, setChatDialogOpen] = useState(false);
+  const [chatDialogOpen, setChatDialogOpen] = useState(
+    () => initialOpen || Boolean(initialPresetId) || !config.model.trim(),
+  );
   const [poolDialogOpen, setPoolDialogOpen] = useState(false);
   const nextPooledKeyRef = useRef(0);
+  const autoOpenedRef = useRef(false);
+  const consumedSearchKeyRef = useRef<string | null>(null);
+  const onSearchConsumedRef = useRef(onSearchConsumed);
+  onSearchConsumedRef.current = onSearchConsumed;
 
   const form = useChatModelForm({
     savedConfig: config,
@@ -41,8 +58,37 @@ export function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
     saveModel: save,
     testModel: testConnection,
     syncToConfig,
+    applyPreset,
     updateField: change,
   } = form;
+  const applyPresetRef = useRef(applyPreset);
+  applyPresetRef.current = applyPreset;
+
+  useEffect(() => {
+    const hasSearchHandoff = initialOpen || Boolean(initialPresetId);
+    if (hasSearchHandoff) {
+      const handoffKey = `${initialOpen ? "1" : "0"}:${initialPresetId ?? ""}`;
+      if (consumedSearchKeyRef.current === handoffKey) return;
+      consumedSearchKeyRef.current = handoffKey;
+      autoOpenedRef.current = true;
+      setChatDialogOpen(true);
+      if (initialPresetId) {
+        const matched = MODEL_PROVIDER_PRESETS.find(
+          (preset) => preset.id === initialPresetId,
+        );
+        if (matched) {
+          applyPresetRef.current(matched);
+        }
+      }
+      onSearchConsumedRef.current?.();
+      return;
+    }
+    consumedSearchKeyRef.current = null;
+    if (!autoOpenedRef.current && !config.model.trim()) {
+      autoOpenedRef.current = true;
+      setChatDialogOpen(true);
+    }
+  }, [config.model, initialOpen, initialPresetId]);
 
   function syncDraftToCurrent() {
     syncToConfig(config);

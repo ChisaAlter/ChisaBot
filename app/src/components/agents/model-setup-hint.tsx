@@ -8,7 +8,11 @@ export function ModelSetupHint() {
       {admin ? (
         <>
           {"可以先写草稿，配置模型后再发送。"}
-          <Link className="font-medium text-primary underline underline-offset-4" to="/admin/models">
+          <Link
+            className="font-medium text-primary underline underline-offset-4"
+            search={{ open: "1" }}
+            to="/admin/models"
+          >
             {"模型设置"}
           </Link>
         </>
