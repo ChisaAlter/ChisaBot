@@ -94,9 +94,9 @@
           <span>将 SSH 认证凭证使用系统安全存储加密保存（便于后续自动重连隧道）</span>
         </label>
 
-        <!-- TOFU 主机指纹首次确认 -->
+        <!-- 首次连接安全核验：主机指纹确认 -->
         <section id="tofuCard" class="info-box is-warn hidden" aria-label="确认主机指纹">
-          <div class="info-box-title">首次连接该主机，请核对 SSH 公钥指纹（TOFU）</div>
+          <div class="info-box-title">首次连接安全核验：请核对服务器 SSH 公钥指纹</div>
           <code id="tofuFingerprint" class="mono code-block"></code>
           <p class="hint">确认指纹与你的 VPS 控制台一致后，点击信任并继续；之后重连若指纹变化将立即阻断。</p>
           <div class="info-box-actions">
@@ -137,7 +137,7 @@
         </div>
         <div id="manualDomainFields" class="field-grid-2 hidden">
           <div class="field">
-            <label for="manualDomain">域名（FQDN）</label>
+            <label for="manualDomain">完整域名</label>
             <input id="manualDomain" class="input" placeholder="bot.example.com" spellcheck="false" />
           </div>
           <div class="field">
@@ -149,9 +149,98 @@
           <pre id="manualCmdText" class="mono"></pre>
         </div>
         <div class="wizard-actions">
-          <button id="copyManualBtn" class="btn" type="button">复制一键部署命令</button>
           <span id="copyManualHint" class="hint"></span>
+          <button id="copyManualBtn" class="btn outline" type="button">复制一键部署命令</button>
         </div>
+
+        <!-- 手动安装完成后的内联连接卡片 -->
+        <section id="manualConnectCard" class="info-box" aria-label="安装完成后直接连接">
+          <div class="info-box-title">安装完成后，直接在这里连接服务器</div>
+
+          <div id="manualSshConnect" class="sub-fields">
+            <p class="hint">在 VPS 终端执行完上方一键命令后，填写这台服务器的 SSH 连接信息，核验主机指纹并保存为纯 IP 隧道环境。</p>
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="manualSshHost">服务器 IP 或主机名</label>
+                <input id="manualSshHost" class="input" placeholder="203.0.113.10" spellcheck="false" autocapitalize="none" />
+              </div>
+              <div class="field">
+                <label for="manualSshPort">SSH 端口</label>
+                <input id="manualSshPort" class="input" type="number" min="1" max="65535" value="22" />
+              </div>
+            </div>
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="manualSshUser">SSH 用户名</label>
+                <input id="manualSshUser" class="input" value="root" spellcheck="false" autocapitalize="none" />
+              </div>
+              <div class="field">
+                <label for="manualProfileName">环境显示名称（可选）</label>
+                <input id="manualProfileName" class="input" placeholder="例如：东京主力 VPS" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="manualSshAuthMethod">认证方式</label>
+              <select id="manualSshAuthMethod" class="input">
+                <option value="key">SSH 私钥文件（推荐）</option>
+                <option value="password">SSH 密码</option>
+                <option value="agent">本机 SSH Agent</option>
+              </select>
+            </div>
+            <div id="manualKeyFields" class="sub-fields">
+              <div class="field">
+                <label for="manualSshKeyPath">私钥文件路径</label>
+                <div class="row-input">
+                  <input id="manualSshKeyPath" class="input" placeholder="~/.ssh/id_ed25519" spellcheck="false" autocapitalize="none" />
+                  <button id="manualPickKeyBtn" class="btn outline sm" type="button">选择文件…</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="manualSshPassphrase">私钥口令（无口令可留空）</label>
+                <input id="manualSshPassphrase" class="input" type="password" autocomplete="off" />
+              </div>
+            </div>
+            <div id="manualPasswordFields" class="sub-fields hidden">
+              <div class="field">
+                <label for="manualSshPassword">SSH 登录密码</label>
+                <input id="manualSshPassword" class="input" type="password" autocomplete="off" />
+              </div>
+            </div>
+            <label class="check-inline" for="manualSaveSshSecret">
+              <input id="manualSaveSshSecret" type="checkbox" checked />
+              <span>使用系统安全存储加密保存 SSH 认证凭证（便于后续自动重连隧道）</span>
+            </label>
+
+            <section id="manualHostKeyCard" class="info-box is-warn hidden" aria-label="确认手动连接主机指纹">
+              <div class="info-box-title">首次连接安全核验：请核对服务器 SSH 公钥指纹</div>
+              <code id="manualHostKeyFingerprint" class="mono code-block"></code>
+              <p class="hint">确认指纹与你的 VPS 控制台一致后，点击信任并继续；之后重连若指纹变化将立即阻断。</p>
+              <div class="info-box-actions">
+                <button id="manualTrustHostBtn" class="btn sm" type="button">信任此主机指纹并继续</button>
+              </div>
+            </section>
+
+            <div id="manualVerifiedCard" class="info-box is-ok hidden" role="status">
+              <div class="info-box-title">主机指纹已通过核验</div>
+              <code id="manualVerifiedFingerprint" class="mono code-block"></code>
+            </div>
+
+            <div id="manualConnectErr" class="alert hidden" role="alert"></div>
+
+            <div class="wizard-actions">
+              <button id="manualVerifyBtn" class="btn outline" type="button">核验主机指纹</button>
+              <button id="manualSaveConnectBtn" class="btn" type="button" disabled>保存并连接</button>
+            </div>
+          </div>
+
+          <div id="manualDomainConnect" class="sub-fields hidden">
+            <p class="hint">在 VPS 终端运行完一键部署并等待 HTTPS 证书生效后，点击下方按钮前往云端登录页，使用刚设置的管理员账号登录。</p>
+            <div id="manualDomainErr" class="alert hidden" role="alert"></div>
+            <div class="wizard-actions">
+              <button id="manualOpenCloudLoginBtn" class="btn" type="button">前往云端登录</button>
+            </div>
+          </div>
+        </section>
       </div>
     </section>
 

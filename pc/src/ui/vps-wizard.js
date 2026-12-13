@@ -27,6 +27,8 @@
   const fromLocal = params.get("fromLocal") === "1";
 
   let trustedHostKeySha256 = "";
+  let manualTrustedHostKeySha256 = "";
+  let manualHostVerified = false;
   let savedProfile = null;
   let migrationSummaryData = null;
   let deploying = false;
@@ -210,10 +212,193 @@
   });
   $("toStep2Btn").addEventListener("click", () => setStep(2));
 
-  // 手动一键命令面板
-  async function refreshManualCommand() {
+  // 手动一键命令面板与内联连接卡
+  function syncManualConnectMode() {
     const mode = $("manualMode").value;
     $("manualDomainFields").classList.toggle("hidden", mode !== "domain");
+    $("manualSshConnect").classList.toggle("hidden", mode !== "ssh-tunnel");
+    $("manualDomainConnect").classList.toggle("hidden", mode !== "domain");
+  }
+
+  function syncManualAuthFields() {
+    const method = $("manualSshAuthMethod").value;
+    $("manualKeyFields").classList.toggle("hidden", method !== "key");
+    $("manualPasswordFields").classList.toggle("hidden", method !== "password");
+  }
+  $("manualSshAuthMethod").addEventListener("change", syncManualAuthFields);
+  syncManualAuthFields();
+
+  $("manualPickKeyBtn").addEventListener("click", async () => {
+    try {
+      const picked = await window.chisa.invoke("vps:pick-key-file");
+      if (picked) $("manualSshKeyPath").value = picked;
+    } catch {}
+  });
+
+  function readManualSshConn({ trustNewHostKey = false } = {}) {
+    const authMethod = $("manualSshAuthMethod").value;
+    const port = Number($("manualSshPort").value) || 22;
+    const secret =
+      authMethod === "password"
+        ? $("manualSshPassword").value
+        : authMethod === "key"
+          ? $("manualSshPassphrase").value
+          : "";
+    return {
+      host: $("manualSshHost").value.trim(),
+      port,
+      username: $("manualSshUser").value.trim() || "root",
+      authMethod,
+      privateKeyPath:
+        authMethod === "key" ? $("manualSshKeyPath").value.trim() : "",
+      password: authMethod === "password" ? secret : "",
+      passphrase: authMethod === "key" ? secret : "",
+      secret,
+      expectedHostKeySha256: manualTrustedHostKeySha256 || "",
+      trustNewHostKey,
+      deploymentDir: $("manualDir").value.trim() || "/opt/chisabot",
+    };
+  }
+
+  function invalidateManualVerification() {
+    manualTrustedHostKeySha256 = "";
+    manualHostVerified = false;
+    $("manualHostKeyCard").classList.add("hidden");
+    $("manualHostKeyFingerprint").textContent = "";
+    $("manualVerifiedCard").classList.add("hidden");
+    $("manualVerifiedFingerprint").textContent = "";
+    $("manualSaveConnectBtn").disabled = true;
+  }
+
+  $("manualSshHost").addEventListener("input", invalidateManualVerification);
+  $("manualSshPort").addEventListener("input", invalidateManualVerification);
+
+  async function runManualPreflight({ trustNewHostKey = false } = {}) {
+    showError("manualConnectErr", "");
+    const conn = readManualSshConn({ trustNewHostKey });
+    if (!conn.host) {
+      showError("manualConnectErr", "请先填写服务器 IP 或主机名。");
+      $("manualSshHost").focus();
+      return;
+    }
+    if (conn.authMethod === "key" && !conn.privateKeyPath) {
+      showError("manualConnectErr", "请选择或填写 SSH 私钥路径。");
+      $("manualSshKeyPath").focus();
+      return;
+    }
+    if (conn.authMethod === "password" && !conn.password) {
+      showError("manualConnectErr", "请填写 SSH 登录密码。");
+      $("manualSshPassword").focus();
+      return;
+    }
+
+    $("manualVerifyBtn").disabled = true;
+    $("manualTrustHostBtn").disabled = true;
+    $("manualSaveConnectBtn").disabled = true;
+    $("manualVerifiedCard").classList.add("hidden");
+    try {
+      const res = await window.chisa.invoke("vps:preflight", conn);
+      if (res?.needsTrust && res.hostKeySha256) {
+        manualTrustedHostKeySha256 = res.hostKeySha256;
+        manualHostVerified = false;
+        $("manualHostKeyFingerprint").textContent = res.hostKeySha256;
+        $("manualHostKeyCard").classList.remove("hidden");
+        return;
+      }
+      if (res?.hostKeyMismatch) {
+        $("manualHostKeyCard").classList.add("hidden");
+        showError(
+          "manualConnectErr",
+          `主机公钥指纹不匹配（可能发生中间人攻击或重装系统）：收到 ${res.hostKeySha256 || "未知"}，期望 ${res.expectedHostKeySha256 || "未知"}。`,
+        );
+        return;
+      }
+      if (!res?.ok) {
+        showError("manualConnectErr", res?.error || "SSH 连接或主机指纹核验失败。");
+        return;
+      }
+      manualTrustedHostKeySha256 = res.hostKeySha256 || manualTrustedHostKeySha256;
+      manualHostVerified = Boolean(manualTrustedHostKeySha256);
+      $("manualHostKeyCard").classList.add("hidden");
+      if (manualHostVerified) {
+        $("manualVerifiedFingerprint").textContent = manualTrustedHostKeySha256;
+        $("manualVerifiedCard").classList.remove("hidden");
+        $("manualSaveConnectBtn").disabled = false;
+      }
+    } catch (error) {
+      showError("manualConnectErr", errText(error));
+    } finally {
+      $("manualVerifyBtn").disabled = false;
+      $("manualTrustHostBtn").disabled = false;
+    }
+  }
+
+  $("manualVerifyBtn").addEventListener("click", () => {
+    invalidateManualVerification();
+    void runManualPreflight({ trustNewHostKey: false });
+  });
+  $("manualTrustHostBtn").addEventListener("click", () => {
+    void runManualPreflight({ trustNewHostKey: true });
+  });
+
+  $("manualSaveConnectBtn").addEventListener("click", async () => {
+    showError("manualConnectErr", "");
+    if (!manualHostVerified || !manualTrustedHostKeySha256) {
+      showError("manualConnectErr", "请先核验并信任服务器 SSH 主机公钥指纹。");
+      return;
+    }
+    const conn = readManualSshConn({ trustNewHostKey: false });
+    const customName = $("manualProfileName").value.trim();
+    $("manualSaveConnectBtn").disabled = true;
+    $("manualVerifyBtn").disabled = true;
+    try {
+      const saved = await window.chisa.invoke("vps:save-profile", {
+        kind: "cloud-ssh",
+        name: customName || `VPS (${conn.host})`,
+        ssh: {
+          host: conn.host,
+          port: conn.port,
+          username: conn.username,
+          authMethod: conn.authMethod,
+          privateKeyPath: conn.privateKeyPath,
+          hostKeySha256: manualTrustedHostKeySha256,
+          remotePort: 3001,
+          deploymentDir: conn.deploymentDir,
+        },
+        sshSecret: $("manualSaveSshSecret").checked ? conn.secret : "",
+        activate: true,
+      });
+      if (!saved?.ok) {
+        showError("manualConnectErr", saved?.error || "保存并连接服务器失败。");
+        $("manualSaveConnectBtn").disabled = false;
+        return;
+      }
+      await window.chisa.invoke("window:local", "close");
+    } catch (error) {
+      showError("manualConnectErr", errText(error));
+      $("manualSaveConnectBtn").disabled = false;
+    } finally {
+      $("manualVerifyBtn").disabled = false;
+    }
+  });
+
+  $("manualOpenCloudLoginBtn").addEventListener("click", async () => {
+    showError("manualDomainErr", "");
+    const domain = $("manualDomain").value.trim();
+    if (!domain) {
+      showError("manualDomainErr", "请先在上方填写已部署的完整域名。");
+      $("manualDomain").focus();
+      return;
+    }
+    const httpsPort = Number($("manualHttpsPort").value) || 8443;
+    const cleanHost = domain.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const serverUrl = `https://${cleanHost}${httpsPort === 443 ? "" : `:${httpsPort}`}`;
+    await window.chisa.invoke("login:open", { mode: "cloud", serverUrl });
+  });
+
+  async function refreshManualCommand() {
+    syncManualConnectMode();
+    const mode = $("manualMode").value;
     try {
       const res = await window.chisa.invoke("vps:manual-command", {
         mode,
@@ -227,6 +412,7 @@
       $("manualCmdText").textContent = `生成命令失败：${errText(error)}`;
     }
   }
+  syncManualConnectMode();
   for (const id of [
     "manualMode",
     "manualDir",
@@ -406,6 +592,7 @@
     showError("step3Err", "");
     $("deployHeadline").textContent = "正在自动部署 ChisaBot…";
     $("deployBar").classList.remove("is-ok", "is-error");
+    $("cancelDeployBtn").textContent = "取消部署";
     $("cancelDeployBtn").disabled = false;
     $("cancelDeployBtn").classList.remove("hidden");
     $("retryStep2Btn").classList.add("hidden");
@@ -417,10 +604,13 @@
       const res = await window.chisa.invoke("vps:deploy-start", { conn, plan });
       deploying = false;
       if (!res?.ok) {
-        $("deployHeadline").textContent = "部署未完成";
+        $("deployHeadline").textContent = res?.cancelled
+          ? "部署已取消"
+          : "部署未完成";
         $("deployBar").classList.add("is-error");
         showError("step3Err", res?.error || "部署失败，请展开日志排查。");
         $("logDetails").open = true;
+        $("cancelDeployBtn").textContent = "取消部署";
         $("cancelDeployBtn").classList.add("hidden");
         $("retryStep2Btn").classList.remove("hidden");
         return;
@@ -520,6 +710,8 @@
   $("cancelDeployBtn").addEventListener("click", async () => {
     if (!deploying) return;
     $("cancelDeployBtn").disabled = true;
+    $("cancelDeployBtn").textContent = "正在取消…";
+    $("deployHeadline").textContent = "正在取消部署…";
     await window.chisa.invoke("vps:deploy-cancel").catch(() => {});
   });
   $("retryStep2Btn").addEventListener("click", () => setStep(2));

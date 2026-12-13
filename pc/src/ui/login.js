@@ -628,6 +628,10 @@
   const notice = params.get("notice") || "";
   const errorParam = params.get("error") || "";
   const modeParam = params.get("mode") || "";
+  const serverUrlParam = (params.get("serverUrl") || "").trim();
+  if (serverUrlParam && server) {
+    server.value = serverUrlParam;
+  }
   if (notice) {
     showNotice(notice, errorParam);
   } else if (modeParam === "cloud") {
@@ -651,6 +655,9 @@
       } else {
         showNotice(nextNotice);
       }
+    } else if (typeof kind === "string" && kind.startsWith("server:")) {
+      const prefillUrl = kind.slice(7).trim();
+      if (prefillUrl && server) server.value = prefillUrl;
     } else if (kind === "mode:cloud") {
       setView("cloud");
     } else if (kind === "mode:choose") {
