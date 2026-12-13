@@ -19,14 +19,14 @@ import type {
   ExecutionNodesListResponse,
   ExecutionNodeView,
 } from "../../../shared/app-packages";
+import {
+  BlockedUrlError,
+  guardedFetchResponse,
+} from "../../../shared/net/guarded-fetch";
 import { computerHeaders } from "../../../shared/protocol-headers";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
-import {
-  toIsoString as isoOrNull,
-  toIsoString as isoString,
-} from "../lib/runtime-helpers";
 import {
   type ActiveExecutionNode,
   assertExecutionNodeDnsSafe,
@@ -36,7 +36,10 @@ import {
 } from "../computer/execution-node-net";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
-import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
+import {
+  toIsoString as isoOrNull,
+  toIsoString as isoString,
+} from "../lib/runtime-helpers";
 
 const NODE_ID_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
 const MAX_EXECUTION_NODES = 32;
@@ -411,10 +414,6 @@ export type ExecutionNodeStoreOptions = {
 export function createExecutionNodeStore(options: ExecutionNodeStoreOptions) {
   const { storage, encryptionKey, auditStore } = options;
   const nowFn = options.now ?? Date.now;
-  const doFetch =
-    options.fetchImpl ??
-    ((input: string | URL | Request, init?: RequestInit) =>
-      trustedEndpointFetch("agent-computer", input, init));
 
   let activeCache: ActiveExecutionNode | null = null;
   let cacheInitialized = false;
@@ -471,12 +470,19 @@ export function createExecutionNodeStore(options: ExecutionNodeStoreOptions) {
     token?: string,
   ): Promise<ExecutionNodeHealthResult> {
     const started = nowFn();
+    let normalizedBaseUrl: string;
     try {
-      await assertExecutionNodeDnsSafe(
+      normalizedBaseUrl = validateExecutionNodeUrl(
         baseUrl,
         allowPrivateNetwork,
-        options.resolveDns,
       );
+      if (options.fetchImpl) {
+        await assertExecutionNodeDnsSafe(
+          normalizedBaseUrl,
+          allowPrivateNetwork,
+          options.resolveDns,
+        );
+      }
     } catch (error) {
       const latencyMs = Math.max(0, nowFn() - started);
       return {
@@ -494,14 +500,35 @@ export function createExecutionNodeStore(options: ExecutionNodeStoreOptions) {
       ...computerHeaders(undefined, token),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
     };
+    const healthUrl = `${normalizedBaseUrl}/health`;
     try {
-      const response = await doFetch(`${baseUrl.replace(/\/+$/, "")}/health`, {
-        method: "GET",
-        headers,
-        redirect: "error",
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
+      const response = options.fetchImpl
+        ? await options.fetchImpl(healthUrl, {
+            method: "GET",
+            headers,
+            redirect: "error",
+            signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+          })
+        : await guardedFetchResponse(healthUrl, {
+            method: "GET",
+            headers,
+            redirectMode: "error",
+            allowPrivate: allowPrivateNetwork,
+            maxBytes: PROBE_MAX_RESPONSE_BYTES + 1,
+            timeoutMs: PROBE_TIMEOUT_MS,
+            ...(options.resolveDns ? { resolve: options.resolveDns } : {}),
+          });
       const latencyMs = Math.max(0, nowFn() - started);
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => {});
+        return {
+          ok: false,
+          ready: false,
+          status: response.status,
+          latencyMs,
+          error: `远程执行节点健康检查被拒绝：不允许重定向（HTTP ${response.status}）。`,
+        };
+      }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         return {
@@ -551,6 +578,14 @@ export function createExecutionNodeStore(options: ExecutionNodeStoreOptions) {
       };
     } catch (error) {
       const latencyMs = Math.max(0, nowFn() - started);
+      if (error instanceof BlockedUrlError) {
+        return {
+          ok: false,
+          ready: false,
+          latencyMs,
+          error: `执行节点地址未通过 DNS 安全校验：${error.message}`,
+        };
+      }
       return {
         ok: false,
         ready: false,

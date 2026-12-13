@@ -39,14 +39,9 @@ import {
 } from "../computer/provider";
 import { createSnapshotStore } from "../computer/snapshot-store";
 import type { DeploymentConfig } from "../config";
-import type { DatabaseNotificationDriver } from "../db/listener";
-import type {
-  ConfirmationsService,
-  FullCredentialStore,
-  TurnRunnerFn,
-} from "./service-types";
 import { createConversationInteractions } from "../conversations/interactions";
 import type { Database } from "../db/client";
+import type { DatabaseNotificationDriver } from "../db/listener";
 import type { DeliveryStore } from "../delivery/store";
 import { createSignInNotifier, createSignInResumer } from "../passwords/resume";
 import { createSignInService } from "../passwords/service";
@@ -85,6 +80,11 @@ import { createTriggerIngressRoutes } from "../responsibilities/trigger-routes";
 import { useTriggerTools } from "../responsibilities/trigger-tools";
 import { createTriggerStore } from "../responsibilities/triggers";
 import { enforceSkillSafety } from "../skills-chisa/tools";
+import type {
+  ConfirmationsService,
+  FullCredentialStore,
+  TurnRunnerFn,
+} from "./service-types";
 
 /**
  * Initializes the computer execution node/provider/gateway stack, plugin/Composio store,
@@ -142,6 +142,10 @@ export async function createPlatformInfrastructure(deps: {
       ? active.allowPrivateNetwork
       : config.computer?.allowPrivateHosts === true;
   };
+  const resolveComputerAllowPrivateTransport = (): boolean => {
+    const active = executionNodeStore.getActiveSync();
+    return active ? active.allowPrivateNetwork : true;
+  };
   const staticComputerProvider = config.computer
     ? createComputerProvider(config.computer)
     : undefined;
@@ -190,6 +194,7 @@ export async function createPlatformInfrastructure(deps: {
       snapshots: createSnapshotStore(database),
       pageFrames: pageFrameStore,
       allowPrivateHosts: resolveComputerAllowPrivateHosts,
+      allowPrivateTransport: resolveComputerAllowPrivateTransport,
       token: resolveComputerToken,
     }),
     { pageFrames: pageFrameStore },

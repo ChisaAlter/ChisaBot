@@ -1,5 +1,10 @@
 import type { HandoffRequest } from "../../../shared/computer-control";
+import {
+  guardedFetchResponse,
+  guardedFetchStream,
+} from "../../../shared/net/guarded-fetch";
 import { computerHeaders } from "../../../shared/protocol-headers";
+import type { ExecutionNodeDnsResolver } from "./execution-node-net";
 import type { NavigateResult } from "./schema";
 import { checkNavigationTarget } from "./target";
 
@@ -159,6 +164,10 @@ export type ComputerTransportOptions = {
   token?: string | (() => string | undefined);
   /** 支持静态布尔或热切换节点动态私网开关。 */
   allowPrivateHosts?: boolean | (() => boolean | undefined);
+  /** 控制与 agent-computer 节点建立 HTTP 连接时是否允许私网/环回地址；缺省沿用 allowPrivateHosts。 */
+  allowPrivateTransport?: boolean | (() => boolean | undefined);
+  /** 可选自定义 DNS 解析器（用于测试 IP pinning）。 */
+  resolveDns?: ExecutionNodeDnsResolver;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
 };
@@ -198,6 +207,41 @@ export interface ComputerTransport {
   ): Promise<ComputerDownload>;
 }
 
+const COMPUTER_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
+
+function headersToRecord(
+  headers: HeadersInit | undefined,
+): Record<string, string> {
+  if (!headers) return {};
+  if (headers instanceof Headers) {
+    const out: Record<string, string> = {};
+    headers.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(headers)) {
+    const out: Record<string, string> = {};
+    for (const [key, value] of headers) {
+      out[key] = value;
+    }
+    return out;
+  }
+  return { ...headers };
+}
+
+async function normalizeGuardedBody(
+  rawBody: BodyInit | null | undefined,
+): Promise<string | Buffer | Uint8Array | undefined> {
+  if (rawBody === undefined || rawBody === null) return undefined;
+  if (typeof rawBody === "string") return rawBody;
+  if (rawBody instanceof URLSearchParams) return rawBody.toString();
+  if (rawBody instanceof Uint8Array) return rawBody;
+  if (rawBody instanceof ArrayBuffer) return Buffer.from(rawBody);
+  if (rawBody instanceof Blob) return Buffer.from(await rawBody.arrayBuffer());
+  throw new TypeError("Unsupported computer transport request body");
+}
+
 /**
  * Send authenticated HTTP requests to one located agent-computer process.
  *
@@ -207,8 +251,35 @@ export interface ComputerTransport {
 export function createComputerTransport(
   options: ComputerTransportOptions,
 ): ComputerTransport {
-  const doFetch = options.fetchImpl ?? fetch;
   const defaultTimeoutMs = options.timeoutMs ?? 45_000;
+
+  function resolveAllowPrivateTransport(): boolean {
+    if (options.allowPrivateTransport !== undefined) {
+      const value =
+        typeof options.allowPrivateTransport === "function"
+          ? options.allowPrivateTransport()
+          : options.allowPrivateTransport;
+      return value === true;
+    }
+    const hostsValue =
+      typeof options.allowPrivateHosts === "function"
+        ? options.allowPrivateHosts()
+        : options.allowPrivateHosts;
+    return hostsValue === true;
+  }
+
+  function buildHeaders(
+    botId: string,
+    extra?: HeadersInit,
+  ): Record<string, string> {
+    return {
+      ...headersToRecord(extra),
+      ...computerHeaders(
+        botId,
+        typeof options.token === "function" ? options.token() : options.token,
+      ),
+    };
+  }
 
   async function request(
     baseUrl: string,
@@ -217,6 +288,7 @@ export function createComputerTransport(
     init?: RequestInit,
     caller?: AbortSignal,
     timeoutMsOverride?: number,
+    stream = false,
   ): Promise<Response> {
     if (caller?.aborted) {
       throw new ComputerStoppedError("The action was stopped.");
@@ -232,29 +304,45 @@ export function createComputerTransport(
      */
     const timeoutMs = timeoutMsOverride ?? defaultTimeoutMs;
     const target = baseUrl.replace(/\/$/, "");
+    const url = `${target}${path}`;
+    const mergedHeaders = buildHeaders(botId, init?.headers);
+    const allowPrivate = resolveAllowPrivateTransport();
     let response: Response;
     try {
-      response = await doFetch(`${target}${path}`, {
-        ...init,
-        headers: {
-          ...(init?.headers as Record<string, string> | undefined),
-          ...computerHeaders(
-            botId,
-            typeof options.token === "function"
-              ? options.token()
-              : options.token,
-          ),
-        },
-        signal: caller
-          ? AbortSignal.any([caller, AbortSignal.timeout(timeoutMs)])
-          : AbortSignal.timeout(timeoutMs),
-        /*
-         * §102：Bun 的 fetch 自带 5 分钟「空闲」计时（BUN_CONFIG_HTTP_IDLE_TIMEOUT），/exec 在命令跑完之前
-         * 一个字节都不回，所以超过约 5 分钟的前台命令会在这里先被切断，报成「电脑没有响应」。
-         * 调用方给了自己的期限（命令 615 秒、下载 300 秒…）时，期限由上面的 AbortSignal 管，空闲计时关掉。
-         */
-        ...(timeoutMsOverride !== undefined ? { timeout: false } : {}),
-      } as RequestInit);
+      if (options.fetchImpl) {
+        response = await options.fetchImpl(url, {
+          ...init,
+          headers: mergedHeaders,
+          redirect: "error",
+          signal: caller
+            ? AbortSignal.any([caller, AbortSignal.timeout(timeoutMs)])
+            : AbortSignal.timeout(timeoutMs),
+          ...(timeoutMsOverride !== undefined ? { timeout: false } : {}),
+        } as RequestInit);
+      } else if (stream) {
+        response = await guardedFetchStream(url, {
+          method: init?.method ?? "GET",
+          headers: mergedHeaders,
+          ...(init?.body !== undefined ? { body: init.body } : {}),
+          connectTimeoutMs: timeoutMs,
+          allowPrivate,
+          ...(caller ? { signal: caller } : {}),
+          ...(options.resolveDns ? { resolve: options.resolveDns } : {}),
+        });
+      } else {
+        const body = await normalizeGuardedBody(init?.body);
+        response = await guardedFetchResponse(url, {
+          method: init?.method ?? "GET",
+          headers: mergedHeaders,
+          ...(body !== undefined ? { body } : {}),
+          redirectMode: "error",
+          allowPrivate,
+          maxBytes: COMPUTER_RESPONSE_MAX_BYTES,
+          timeoutMs,
+          ...(caller ? { signal: caller } : {}),
+          ...(options.resolveDns ? { resolve: options.resolveDns } : {}),
+        });
+      }
     } catch (error) {
       /*
        * The caller's own abort is answered first, and says what the check above the fetch says.
@@ -272,6 +360,12 @@ export function createComputerTransport(
         error instanceof Error && error.name === "TimeoutError"
           ? "The assistant's computer did not respond in time."
           : "The assistant's computer is not running.",
+      );
+    }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new ComputerUnavailableError(
+        `The assistant's computer returned an unexpected redirect (HTTP ${response.status}).`,
       );
     }
     return response;
@@ -317,6 +411,7 @@ export function createComputerTransport(
       { method: "GET" },
       caller,
       timeoutMs,
+      true,
     );
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as Record<
