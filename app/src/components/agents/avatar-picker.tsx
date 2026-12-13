@@ -1,14 +1,16 @@
 import {
   IconCamera,
-  IconMinus,
   IconPhotoUp,
-  IconPlus,
   IconSparkles,
 } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { BotAvatar } from "@/components/agents/bot-avatar";
 import { ShapeAvatar, type ShapeMood } from "@/components/agents/shape-avatar";
+import {
+  type AvatarCropHandle,
+  AvatarCropper as SharedAvatarCropper,
+} from "@/components/ui/avatar-cropper";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -653,7 +655,7 @@ function AvatarDialogBody({
   );
 }
 
-type CropHandle = { crop: () => { x: number; y: number; size: number } };
+type CropHandle = AvatarCropHandle;
 
 /** 取景：圆框直径（屏幕像素）；外面多露一圈看得到被裁掉的部分。 */
 const RING = 224;
@@ -661,8 +663,7 @@ const PAD = 28;
 const MAX_ZOOM = 4;
 
 /**
- * 圆形取景框（用户 2026-10-16：左栏头像是圆的，裁剪也要是圆的）。拖动 = 平移，滚轮 / 双指 / 下面的滑杆 = 缩放，
- * 方向键平移、+ / − 缩放。图片永远盖满圆框；存下来的是圆框外接的正方形（显示时再裁成圆）。
+ * 圆形取景框：委托给共享 `AvatarCropper` 原语，保留 `{ x, y, size }` 命令式导出句柄契约。
  */
 function AvatarCropper({
   image,
@@ -671,177 +672,22 @@ function AvatarCropper({
   image: HTMLImageElement;
   handleRef: React.RefObject<CropHandle | null>;
 }) {
-  const w = image.naturalWidth;
-  const h = image.naturalHeight;
-  const base = Math.max(RING / w, RING / h);
-  const [zoom, setZoom] = useState(1);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinch = useRef<{ distance: number; zoom: number } | null>(null);
-
-  const scale = base * zoom;
-  const width = w * scale;
-  const height = h * scale;
-  const clamp = (next: { x: number; y: number }, z = zoom) => {
-    const s = base * z;
-    const limitX = Math.max(0, (w * s - RING) / 2);
-    const limitY = Math.max(0, (h * s - RING) / 2);
-    return {
-      x: Math.min(limitX, Math.max(-limitX, next.x)),
-      y: Math.min(limitY, Math.max(-limitY, next.y)),
-    };
-  };
-  const zoomTo = (next: number) => {
-    const z = Math.min(MAX_ZOOM, Math.max(1, next));
-    setZoom(z);
-    setOffset((current) =>
-      clamp({ x: (current.x * z) / zoom, y: (current.y * z) / zoom }, z),
-    );
-  };
-
-  handleRef.current = {
-    crop: () => {
-      const size = RING / scale;
-      const left = (width / 2 - offset.x - RING / 2) / scale;
-      const top = (height / 2 - offset.y - RING / 2) / scale;
-      return {
-        x: Math.max(0, left),
-        y: Math.max(0, top),
-        size: Math.min(size, w, h),
-      };
-    },
-  };
-
   return (
-    <div className="bot-ava-crop-wrap">
-      <div
-        aria-label={
-          "调整取景：拖动或方向键移动（Shift 加大步长），滚轮、滑杆或 + / − 键缩放"
-        }
-        className="bot-ava-crop"
-        data-testid="ava-crop"
-        onKeyDown={(event) => {
-          const step = event.shiftKey ? 24 : 8;
-          const moves: Record<string, [number, number]> = {
-            ArrowLeft: [step, 0],
-            ArrowRight: [-step, 0],
-            ArrowUp: [0, step],
-            ArrowDown: [0, -step],
-          };
-          const move = moves[event.key];
-          if (move) {
-            event.preventDefault();
-            setOffset((current) =>
-              clamp({ x: current.x + move[0], y: current.y + move[1] }),
-            );
-          } else if (event.key === "+" || event.key === "=") {
-            event.preventDefault();
-            zoomTo(zoom + 0.2);
-          } else if (event.key === "-") {
-            event.preventDefault();
-            zoomTo(zoom - 0.2);
-          }
-        }}
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          pointers.current.set(event.pointerId, {
-            x: event.clientX,
-            y: event.clientY,
-          });
-          if (pointers.current.size === 2) {
-            const [a, b] = [...pointers.current.values()];
-            if (a && b)
-              pinch.current = {
-                distance: Math.hypot(a.x - b.x, a.y - b.y),
-                zoom,
-              };
-          }
-        }}
-        onPointerMove={(event) => {
-          const last = pointers.current.get(event.pointerId);
-          if (!last) return;
-          pointers.current.set(event.pointerId, {
-            x: event.clientX,
-            y: event.clientY,
-          });
-          if (pointers.current.size === 2 && pinch.current) {
-            const [a, b] = [...pointers.current.values()];
-            if (a && b)
-              zoomTo(
-                (pinch.current.zoom * Math.hypot(a.x - b.x, a.y - b.y)) /
-                  pinch.current.distance,
-              );
-            return;
-          }
-          setOffset((current) =>
-            clamp({
-              x: current.x + event.clientX - last.x,
-              y: current.y + event.clientY - last.y,
-            }),
-          );
-        }}
-        onPointerUp={(event) => {
-          pointers.current.delete(event.pointerId);
-          if (pointers.current.size < 2) pinch.current = null;
-        }}
-        onPointerCancel={(event) => {
-          pointers.current.delete(event.pointerId);
-          pinch.current = null;
-        }}
-        onWheel={(event) => zoomTo(zoom * Math.exp(-event.deltaY * 0.0015))}
-        role="application"
-        style={{ width: RING + PAD * 2, height: RING + PAD * 2 }}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: role=application 的取景环要拿键盘焦点才能响应方向键
-        tabIndex={0}
-      >
-        <img
-          alt=""
-          className="bot-ava-crop-img"
-          decoding="async"
-          draggable={false}
-          src={image.src}
-          style={{
-            width,
-            height,
-            transform: `translate(calc(-50% + ${offset.x}px), calc(-50% + ${offset.y}px))`,
-          }}
-        />
-        <span
-          aria-hidden
-          className="bot-ava-crop-ring"
-          style={{ width: RING, height: RING }}
-        />
-      </div>
-      <div className="bot-ava-zoom">
-        <button
-          aria-label={"缩小"}
-          className="bot-ava-zoom-btn"
-          onClick={() => zoomTo(zoom - 0.25)}
-          type="button"
-        >
-          <IconMinus className="size-4" />
-        </button>
-        <input
-          aria-label={"缩放"}
-          className="bot-ava-range"
-          data-testid="ava-zoom"
-          max={MAX_ZOOM}
-          min={1}
-          onChange={(event) => zoomTo(Number(event.target.value))}
-          step={0.01}
-          type="range"
-          value={zoom}
-        />
-        <button
-          aria-label={"放大"}
-          className="bot-ava-zoom-btn"
-          onClick={() => zoomTo(zoom + 0.25)}
-          type="button"
-        >
-          <IconPlus className="size-4" />
-        </button>
-      </div>
-    </div>
+    <SharedAvatarCropper
+      className="bot-ava-crop-wrap"
+      cropHandleRef={handleRef}
+      frameSize={RING}
+      maxZoom={MAX_ZOOM}
+      naturalHeight={image.naturalHeight}
+      naturalWidth={image.naturalWidth}
+      padding={PAD}
+      panTestIdPrefix="ava-crop"
+      shape="circle"
+      src={image.src}
+      stageClassName="bot-ava-crop"
+      stageTestId="ava-crop"
+      zoomTestId="ava-zoom"
+    />
   );
 }
 

@@ -1,11 +1,7 @@
 import { IconCamera, IconUser } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  type PointerEvent as ReactPointerEvent,
-  useCallback,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useRef, useState } from "react";
+import { AvatarCropper as SharedAvatarCropper } from "@/components/ui/avatar-cropper";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,7 +14,6 @@ import { useExternalConnection, useTimeout } from "@/hooks";
 import { authKeys, currentUserQueryOptions } from "@/lib/auth/queries";
 import { client } from "@/lib/client";
 import { usePresenceMount } from "@/lib/motion";
-import { cn } from "@/lib/utils";
 
 /**
  * 个人资料（头像 + 显示名称）。
@@ -65,18 +60,7 @@ function loadImage(src: string) {
 /** 基础缩放：短边正好铺满取景框。 */
 const baseScale = (c: Crop) => STAGE / Math.min(c.w, c.h);
 
-function clampCrop(c: Crop): Crop {
-  const s = baseScale(c) * c.zoom;
-  const maxX = Math.max(0, (c.w * s - STAGE) / 2);
-  const maxY = Math.max(0, (c.h * s - STAGE) / 2);
-  return {
-    ...c,
-    x: Math.min(maxX, Math.max(-maxX, c.x)),
-    y: Math.min(maxY, Math.max(-maxY, c.y)),
-  };
-}
-
-async function exportCrop(c: Crop): Promise<string> {
+export async function exportCrop(c: Crop): Promise<string> {
   const img = await loadImage(c.src);
   const canvas = document.createElement("canvas");
   canvas.width = OUTPUT;
@@ -99,7 +83,7 @@ async function exportCrop(c: Crop): Promise<string> {
   return canvas.toDataURL("image/jpeg", 0.86);
 }
 
-function AvatarCropper({
+function ProfileAvatarCropper({
   crop,
   current,
   onChange,
@@ -110,75 +94,42 @@ function AvatarCropper({
   onChange: (c: Crop) => void;
   onPick: () => void;
 }) {
-  const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(
-    null,
-  );
-  const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!crop) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { px: e.clientX, py: e.clientY, x: crop.x, y: crop.y };
-  };
-  const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!crop || !drag.current) return;
-    onChange(
-      clampCrop({
-        ...crop,
-        x: drag.current.x + e.clientX - drag.current.px,
-        y: drag.current.y + e.clientY - drag.current.py,
-      }),
-    );
-  };
-  const onUp = () => {
-    drag.current = null;
-  };
-  const s = crop ? baseScale(crop) * crop.zoom : 1;
-
   return (
     <div className="profile-avatar-edit">
-      <div
-        aria-label={crop ? "拖动调整头像位置" : "头像"}
-        className={cn("profile-crop-stage", crop && "is-cropping")}
-        onPointerCancel={onUp}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        role="img"
-        style={{ width: STAGE, height: STAGE }}
-      >
-        {crop ? (
-          <img
-            alt=""
-            decoding="async"
-            draggable={false}
-            src={crop.src}
-            style={{
-              width: crop.w * s,
-              height: crop.h * s,
-              transform: `translate(calc(-50% + ${crop.x}px), calc(-50% + ${crop.y}px))`,
-            }}
-          />
-        ) : current ? (
-          <img alt="" className="profile-crop-current" decoding="async" src={current} />
-        ) : (
-          <IconUser className="profile-crop-empty" />
-        )}
-      </div>
       {crop ? (
-        <label className="profile-zoom">
-          <span>{"缩放"}</span>
-          <input
-            aria-label={"缩放头像"}
-            max={4}
-            min={1}
-            onChange={(e) =>
-              onChange(clampCrop({ ...crop, zoom: Number(e.target.value) }))
-            }
-            step={0.01}
-            type="range"
-            value={crop.zoom}
-          />
-        </label>
-      ) : null}
+        <SharedAvatarCropper
+          frameSize={STAGE}
+          naturalHeight={crop.h}
+          naturalWidth={crop.w}
+          onChange={(next) => onChange({ ...crop, ...next })}
+          padding={0}
+          panTestIdPrefix="profile-crop"
+          shape="square"
+          src={crop.src}
+          stageClassName="profile-crop-stage is-cropping"
+          stageTestId="profile-crop-stage"
+          value={{ x: crop.x, y: crop.y, zoom: crop.zoom }}
+          zoomTestId="profile-crop-zoom"
+        />
+      ) : (
+        <div
+          aria-label="头像"
+          className="profile-crop-stage"
+          role="img"
+          style={{ width: STAGE, height: STAGE }}
+        >
+          {current ? (
+            <img
+              alt=""
+              className="profile-crop-current"
+              decoding="async"
+              src={current}
+            />
+          ) : (
+            <IconUser className="profile-crop-empty" />
+          )}
+        </div>
+      )}
       <Button onClick={onPick} size="sm" type="button" variant="outline">
         <IconCamera className="size-4" />
         {crop || current ? "更换头像" : "上传头像"}
@@ -286,7 +237,7 @@ function ProfileForm({
         if (ready && (dirty || required)) save.mutate();
       }}
     >
-      <AvatarCropper
+      <ProfileAvatarCropper
         crop={crop}
         current={current}
         onChange={setCrop}
