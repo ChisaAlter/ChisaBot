@@ -1,6 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { useVoiceCall } from "@/hooks/use-voice-call";
 import type { VoiceServerEvent } from "../../shared/voice-call";
 
 class HookFakeAudioContext {
@@ -75,15 +83,39 @@ class HookFakeWebSocket {
   }
 }
 
-const savedAudioContext = globalThis.window?.AudioContext;
-const savedWebSocket = globalThis.WebSocket;
-const savedFetch = globalThis.fetch;
-const savedMediaDevicesDescriptor = Object.getOwnPropertyDescriptor(
-  navigator,
-  "mediaDevices",
-);
+let savedAudioContext: unknown;
+let savedWebSocket: typeof WebSocket;
+let savedFetch: typeof fetch;
+let savedMediaDevicesDescriptor: PropertyDescriptor | undefined;
+let registeredHere = false;
+let useVoiceCall: typeof import("@/hooks/use-voice-call").useVoiceCall;
 
 let stoppedTracks = 0;
+
+beforeAll(async () => {
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
+    registeredHere = true;
+  }
+  savedAudioContext = globalThis.window?.AudioContext;
+  savedWebSocket = globalThis.WebSocket;
+  savedFetch = globalThis.fetch;
+  savedMediaDevicesDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    "mediaDevices",
+  );
+  ({ useVoiceCall } = await import("@/hooks/use-voice-call"));
+});
+
+afterAll(async () => {
+  if (registeredHere) {
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
+  }
+});
 
 beforeEach(() => {
   HookFakeWebSocket.instances = [];
