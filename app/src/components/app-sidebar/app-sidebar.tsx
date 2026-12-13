@@ -18,7 +18,8 @@ import {
 } from "@tabler/icons-react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import type * as React from "react";
 import {
   memo,
@@ -105,7 +106,12 @@ import {
   markPendingBot,
   usePendingBot,
 } from "@/lib/chat/pending-switch";
-import { EASE_OUT, ENTRANCE_SECONDS, usePresenceMount } from "@/lib/motion";
+import {
+  EASE_OUT,
+  ENTRANCE_SECONDS,
+  usePresenceMount,
+  useSharedReducedMotion,
+} from "@/lib/motion";
 import { usePanelBot } from "@/lib/panels/active-bot";
 import { showPanels } from "@/lib/panels/rail-open";
 import { relativeTime, useRelativeNow } from "@/lib/relative-time";
@@ -289,7 +295,7 @@ function ChannelRow({
   animateOrder: boolean;
   emphasis: MessageListEmphasis;
 }) {
-  const shouldReduceMotion = useReducedMotion();
+  const shouldReduceMotion = useSharedReducedMotion();
   const now = useRelativeNow();
   // Whether this row is unread, as a boolean, for the same reason `Channel` computes `isOpen`
   // that way: navigating re-renders the rows whose answer changed, not the whole roster.
@@ -299,7 +305,7 @@ function ChannelRow({
       isUnread(channel, (params as { channelId?: string }).channelId),
   });
   return (
-    <motion.div
+    <m.div
       animate={{ opacity: 1, y: 0 }}
       initial={{
         opacity: 0,
@@ -325,7 +331,7 @@ function ChannelRow({
         unread={unread}
         busy={channel.busy ?? false}
       />
-    </motion.div>
+    </m.div>
   );
 }
 
@@ -1548,7 +1554,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                             channel,
                           );
                           return (
-                            <motion.div
+                            <m.div
                               animate={{ opacity: 1 }}
                               aria-selected={false}
                               exit={{ opacity: 0 }}
@@ -1575,7 +1581,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                                     : setFilterChannelId
                                 }
                               />
-                            </motion.div>
+                            </m.div>
                           );
                         }
                         return (
@@ -1599,7 +1605,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                           channelById.get(hit.channelId),
                         );
                         return (
-                          <motion.div
+                          <m.div
                             animate={{ opacity: 1 }}
                             aria-selected={false}
                             exit={{ opacity: 0 }}
@@ -1620,7 +1626,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                                 filterChannelId ? undefined : setFilterChannelId
                               }
                             />
-                          </motion.div>
+                          </m.div>
                         );
                       })}
                     </AnimatePresence>

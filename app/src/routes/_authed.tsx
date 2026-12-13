@@ -1,11 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { MotionConfig } from "motion/react";
-import { ScopedErrorBoundary } from "../components/crash-recovery-card";
-import { AccountDialogsHost } from "../components/layout/account-dialogs";
-import { AuthedShell } from "../components/layout/authed-shell";
-import { StartupFailure } from "../components/startup-status";
-import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
-import { TooltipProvider } from "../components/ui/tooltip";
+import { LazyMotion, MotionConfig } from "motion/react";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   isGoingToLogin,
@@ -18,11 +12,20 @@ import { setDraftFileAccount } from "@/lib/chat/ui-memory";
 import { setControlAccount } from "@/lib/computers/use-control";
 import { AppHotkeys } from "@/lib/hotkeys/app-hotkeys";
 import { userPreferencesQueryOptions } from "@/lib/settings/message-list";
+import { ScopedErrorBoundary } from "../components/crash-recovery-card";
+import { AccountDialogsHost } from "../components/layout/account-dialogs";
+import { AuthedShell } from "../components/layout/authed-shell";
+import { StartupFailure } from "../components/startup-status";
+import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
+import { TooltipProvider } from "../components/ui/tooltip";
 
 /*
  * 首屏用不到的两样（Alt+Space 速记带着整个 Markdown 渲染、定时任务提醒）等首屏画完、浏览器空下来再下载挂上
  * （DESIGN.md §41.5）。会话客户端 不在这里包了：它只包聊天这一块的主区，进聊天时才下载（components/layout/authed-shell.tsx）。
  */
+const loadMotionFeatures = () =>
+  import("@/lib/motion-features").then((m) => m.default);
+
 const QuickSpotlight = lazyPart(() =>
   import("../components/chat/quick-spotlight").then((m) => m.QuickSpotlight),
 );
@@ -60,34 +63,36 @@ export const Route = createFileRoute("/_authed")({
   // area), not at the root: the runtime endpoint requires a session, so a provider above the sign-in
   // gate would open a run for a visitor who has not signed in yet.
   component: () => (
-    <MotionConfig reducedMotion="user">
-      <TooltipProvider>
-        <AppHotkeys />
-        <AccountDialogsHost />
-        <AuthedShell />
-        <AfterIdle>
-          <ScopedErrorBoundary
-            description="速记浮层渲染出现异常，不影响主工作区使用。"
-            region="overlay-spotlight"
-            routePath="overlay:spotlight"
-            scope="overlay"
-            title="速记浮层暂时不可用"
-            variant="overlay"
-          >
-            <QuickSpotlight />
-          </ScopedErrorBoundary>
-          <ScopedErrorBoundary
-            description="定时任务提醒渲染出现异常，不影响主工作区使用。"
-            region="overlay-schedule-notifier"
-            routePath="overlay:schedule-notifier"
-            scope="overlay"
-            title="任务提醒暂时不可用"
-            variant="overlay"
-          >
-            <ScheduleNotifier />
-          </ScopedErrorBoundary>
-        </AfterIdle>
-      </TooltipProvider>
-    </MotionConfig>
+    <LazyMotion features={loadMotionFeatures}>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider>
+          <AppHotkeys />
+          <AccountDialogsHost />
+          <AuthedShell />
+          <AfterIdle>
+            <ScopedErrorBoundary
+              description="速记浮层渲染出现异常，不影响主工作区使用。"
+              region="overlay-spotlight"
+              routePath="overlay:spotlight"
+              scope="overlay"
+              title="速记浮层暂时不可用"
+              variant="overlay"
+            >
+              <QuickSpotlight />
+            </ScopedErrorBoundary>
+            <ScopedErrorBoundary
+              description="定时任务提醒渲染出现异常，不影响主工作区使用。"
+              region="overlay-schedule-notifier"
+              routePath="overlay:schedule-notifier"
+              scope="overlay"
+              title="任务提醒暂时不可用"
+              variant="overlay"
+            >
+              <ScheduleNotifier />
+            </ScopedErrorBoundary>
+          </AfterIdle>
+        </TooltipProvider>
+      </MotionConfig>
+    </LazyMotion>
   ),
 });

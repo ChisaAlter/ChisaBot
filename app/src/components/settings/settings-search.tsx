@@ -7,31 +7,16 @@ import { scrollIntoViewWithin } from "@/lib/scroll-within";
 import { locateSettingItem, settingTarget } from "@/lib/settings/locate";
 import { findEntry, type SettingsViewer } from "@/lib/settings/registry";
 import { hitHash, type SettingsHit, searchSettings } from "@/lib/settings/search";
+import {
+  onSettingsSearchFocusRequest,
+  requestSettingsSearchFocus,
+  takeSettingsSearchFocus,
+} from "@/lib/settings/search-focus";
 import { cn } from "@/lib/utils";
 
+export { requestSettingsSearchFocus };
+
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-
-let settingsSearchFocusPending = false;
-const settingsSearchFocusListeners = new Set<() => void>();
-
-/** 由 GlassShell 的 Ctrl/⌘+K 统一入口请求聚焦设置搜索框。 */
-export function requestSettingsSearchFocus() {
-  settingsSearchFocusPending = true;
-  for (const listener of settingsSearchFocusListeners) listener();
-}
-
-function takeSettingsSearchFocus(): boolean {
-  const pending = settingsSearchFocusPending;
-  settingsSearchFocusPending = false;
-  return pending;
-}
-
-function onSettingsSearchFocusRequest(listener: () => void) {
-  settingsSearchFocusListeners.add(listener);
-  return () => {
-    settingsSearchFocusListeners.delete(listener);
-  };
-}
 
 function typingIn(target: EventTarget | null) {
   const el = target as HTMLElement | null;

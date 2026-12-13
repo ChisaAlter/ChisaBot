@@ -3,8 +3,15 @@ import {
   extractEntryScriptSrc,
   extractRoutePreloadMap,
   extractStaticModulePreloads,
+  MAX_CHAT_SHELL_COMBINED_GZIP_BYTES,
   MAX_ENTRY_GZIP_BYTES,
   MAX_ENTRY_RAW_BYTES,
+  MAX_SHELL_CHAT_GZIP_BYTES,
+  MAX_SHELL_CHAT_RAW_BYTES,
+  MAX_SHELL_COMMON_GZIP_BYTES,
+  MAX_SHELL_COMMON_RAW_BYTES,
+  MAX_SHELL_SETTINGS_GZIP_BYTES,
+  MAX_SHELL_SETTINGS_RAW_BYTES,
   verifyBundleArtifacts,
 } from "../scripts/verify-bundle";
 
@@ -139,5 +146,141 @@ describe("verify-bundle production guard", () => {
     expect(result.errors[0]).toContain("vendor-markdown");
     expect(result.errors[1]).toContain("routePreloadMap.compose");
     expect(result.errors[1]).toContain("rich-previews");
+  });
+
+  test("fails when compose or chat preloads shell-settings or async motion-features", () => {
+    const html = makeHtml({
+      globalPreloads: [
+        "/assets/vendor-react-AAA.js",
+        "/assets/motion-features-ZZZ.js",
+      ],
+      preloadMap: {
+        compose: [
+          "assets/shell-chat-AAA.js",
+          "assets/shell-settings-BBB.js",
+          "assets/motion-features-ZZZ.js",
+        ],
+        chat: [
+          "assets/validate-DDD.js",
+          "assets/vendor-conversation-EEE.js",
+          "assets/shell-settings-BBB.js",
+        ],
+        settings: [
+          "assets/route-shell-CCC.js",
+          "assets/shell-chat-AAA.js",
+          "assets/motion-features-ZZZ.js",
+        ],
+        admin: ["assets/route-shell-CCC.js", "assets/shell-settings-BBB.js"],
+      },
+    });
+    const result = verifyBundleArtifacts({
+      html,
+      entryFileName: "assets/index-HHH.js",
+      entryRawBytes: 400_000,
+      entryGzipBytes: 135_000,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes("motion-features"))).toBe(true);
+    expect(
+      result.errors.some(
+        (e) =>
+          e.includes("routePreloadMap.compose") && e.includes("shell-settings"),
+      ),
+    ).toBe(true);
+    expect(
+      result.errors.some(
+        (e) =>
+          e.includes("routePreloadMap.chat") && e.includes("shell-settings"),
+      ),
+    ).toBe(true);
+    expect(
+      result.errors.some(
+        (e) =>
+          e.includes("routePreloadMap.settings") && e.includes("shell-chat"),
+      ),
+    ).toBe(true);
+  });
+
+  test("enforces shell chunk raw, gzip, and combined chat shell budgets", () => {
+    const html = makeHtml({});
+    const okResult = verifyBundleArtifacts({
+      html,
+      entryFileName: "assets/index-HHH.js",
+      entryRawBytes: 150_000,
+      entryGzipBytes: 50_000,
+      shellChunks: {
+        "shell-chat": {
+          fileName: "assets/shell-chat-AAA.js",
+          rawBytes: 88_000,
+          gzipBytes: 31_000,
+        },
+        "shell-settings": {
+          fileName: "assets/shell-settings-BBB.js",
+          rawBytes: 43_000,
+          gzipBytes: 17_000,
+        },
+        "shell-common": {
+          fileName: "assets/shell-common-CCC.js",
+          rawBytes: 22_000,
+          gzipBytes: 9_000,
+        },
+      },
+    });
+    expect(okResult.ok).toBe(true);
+
+    const failResult = verifyBundleArtifacts({
+      html,
+      entryFileName: "assets/index-HHH.js",
+      entryRawBytes: 150_000,
+      entryGzipBytes: 50_000,
+      shellChunks: {
+        "shell-chat": {
+          fileName: "assets/shell-chat-AAA.js",
+          rawBytes: MAX_SHELL_CHAT_RAW_BYTES + 1,
+          gzipBytes: MAX_SHELL_CHAT_GZIP_BYTES + 1,
+        },
+        "shell-settings": {
+          fileName: "assets/shell-settings-BBB.js",
+          rawBytes: MAX_SHELL_SETTINGS_RAW_BYTES + 1,
+          gzipBytes: MAX_SHELL_SETTINGS_GZIP_BYTES + 1,
+        },
+        "shell-common": {
+          fileName: "assets/shell-common-CCC.js",
+          rawBytes: MAX_SHELL_COMMON_RAW_BYTES + 1,
+          gzipBytes: MAX_SHELL_COMMON_GZIP_BYTES + 1,
+        },
+      },
+    });
+    expect(failResult.ok).toBe(false);
+    expect(failResult.errors.length).toBeGreaterThanOrEqual(6);
+
+    const combinedFail = verifyBundleArtifacts({
+      html,
+      entryFileName: "assets/index-HHH.js",
+      entryRawBytes: 150_000,
+      entryGzipBytes: 50_000,
+      shellChunks: {
+        "shell-chat": {
+          fileName: "assets/shell-chat-AAA.js",
+          rawBytes: 120_000,
+          gzipBytes: MAX_SHELL_CHAT_GZIP_BYTES,
+        },
+        "shell-settings": {
+          fileName: "assets/shell-settings-BBB.js",
+          rawBytes: 40_000,
+          gzipBytes: 15_000,
+        },
+        "shell-common": {
+          fileName: "assets/shell-common-CCC.js",
+          rawBytes: 80_000,
+          gzipBytes:
+            MAX_CHAT_SHELL_COMBINED_GZIP_BYTES - MAX_SHELL_CHAT_GZIP_BYTES + 1,
+        },
+      },
+    });
+    expect(combinedFail.ok).toBe(false);
+    expect(
+      combinedFail.errors.some((e) => e.includes("Combined chat shell gzip")),
+    ).toBe(true);
   });
 });

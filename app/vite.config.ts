@@ -197,17 +197,37 @@ const VENDOR_CHUNKS: Array<[RegExp, string]> = [
 ];
 
 /*
- * 外壳块 shell（DESIGN.md §41.5）：AuthedShell 按需加载的左栏 / 设置栏 / 管理栏 / 右侧面板栏，连同它们静态 import
- * 的全部模块（入口已经有的除外、上面的大依赖除外）放进同一块。不这么做，Rollup 按「被哪些入口用到」切块，这些栏用到的
- * 小模块会和聊天页的代码混在 skill-commands、avatar、pages 等共享块里，而那些块又静态依赖 会话客户端 / Markdown，
- * 结果打开设置页也得下载执行它们。
+ * 按区域拆分外壳块（DESIGN.md §41.5）：
+ * - `shell-chat`：聊天左栏 / 右侧面板栏独享模块；
+ * - `shell-settings`：设置侧栏 / 管理侧栏独享模块（隔离 `settings/registry.ts` 等设置元数据）；
+ * - `shell-common`：两个区域壳共享的小模块。
+ * 在 `@base-ui/*` 与 `@floating-ui/*` 边界停下，交由 Rollup 按真实路由引用自动拆出共享 UI 原语，
+ * 避免壳块吞并全站 tooltip / combobox / select 等浮层依赖。
  */
-const SHELL_ROOTS = [
+const SHELL_CHAT_ROOTS = [
   "/src/components/layout/left-rail.tsx",
-  "/src/components/settings/settings-sidebar.tsx",
-  "/src/components/admin/admin-sidebar.tsx",
   "/src/components/panels/panel-rail.tsx",
 ];
+
+const SHELL_SETTINGS_ROOTS = [
+  "/src/components/settings/settings-sidebar.tsx",
+  "/src/components/admin/admin-sidebar.tsx",
+];
+
+/*
+ * `_authed.tsx` / `AuthedShell` 在所有登录态路由都会同步挂载，其静态闭包不属于某个按需侧栏；
+ * 若被 `shell-chat` 或 `shell-settings` 吞走，会反过来迫使 `route-shell` 跨区静态依赖另一个侧栏块。
+ */
+const AUTHED_SHELL_BASE_ROOTS = [
+  "/src/routes/_authed.tsx",
+  "/src/routes/_authed/_app.tsx",
+  "/src/components/layout/authed-shell.tsx",
+];
+
+const SHELL_UI_BOUNDARY_RE =
+  /\/node_modules\/(@base-ui\/|@floating-ui\/|motion\/|framer-motion\/|motion-dom\/|motion-utils\/)/;
+
+export type ShellChunkName = "shell-chat" | "shell-settings" | "shell-common";
 
 type ModuleInfoLookup = (
   id: string,
@@ -229,10 +249,15 @@ function isVendorChunked(id: string): boolean {
   return VENDOR_CHUNKS.some(([pattern]) => pattern.test(normalizedId));
 }
 
-const shellSets = new WeakMap<ModuleInfoLookup, Set<string>>();
+const shellChunkMaps = new WeakMap<
+  ModuleInfoLookup,
+  Map<string, ShellChunkName>
+>();
 
-export function shellModuleIds(meta: ManualChunkMeta): Set<string> {
-  const cached = shellSets.get(meta.getModuleInfo);
+export function shellChunkMap(
+  meta: ManualChunkMeta,
+): Map<string, ShellChunkName> {
+  const cached = shellChunkMaps.get(meta.getModuleInfo);
   if (cached) return cached;
   const ids = [...meta.getModuleIds()];
   const closure = (roots: string[], stop: (id: string) => boolean) => {
@@ -253,15 +278,52 @@ export function shellModuleIds(meta: ManualChunkMeta): Set<string> {
     ids.filter((id) => meta.getModuleInfo(id)?.isEntry),
     () => false,
   );
-  const roots = ids.filter((id) =>
-    SHELL_ROOTS.some((root) => normalizedModuleId(id).endsWith(root)),
+  const authedBaseRoots = ids.filter((id) => {
+    const normalized = normalizedModuleId(id).split("?", 1)[0];
+    return AUTHED_SHELL_BASE_ROOTS.some((root) => normalized.endsWith(root));
+  });
+  const authedBase = closure(
+    authedBaseRoots,
+    (id) =>
+      entry.has(id) ||
+      isVendorChunked(id) ||
+      SHELL_UI_BOUNDARY_RE.test(normalizedModuleId(id)) ||
+      /\.css($|\?)/.test(normalizedModuleId(id)),
   );
-  const shell = closure(
-    roots,
-    (id) => entry.has(id) || isVendorChunked(id) || /\.css($|\?)/.test(id),
+  const stopAtBoundary = (id: string) => {
+    const normalized = normalizedModuleId(id);
+    return (
+      entry.has(id) ||
+      authedBase.has(id) ||
+      isVendorChunked(id) ||
+      SHELL_UI_BOUNDARY_RE.test(normalized) ||
+      /\.css($|\?)/.test(normalized)
+    );
+  };
+  const chatRoots = ids.filter((id) =>
+    SHELL_CHAT_ROOTS.some((root) => normalizedModuleId(id).endsWith(root)),
   );
-  shellSets.set(meta.getModuleInfo, shell);
-  return shell;
+  const settingsRoots = ids.filter((id) =>
+    SHELL_SETTINGS_ROOTS.some((root) => normalizedModuleId(id).endsWith(root)),
+  );
+  const chatShell = closure(chatRoots, stopAtBoundary);
+  const settingsShell = closure(settingsRoots, stopAtBoundary);
+
+  const assigned = new Map<string, ShellChunkName>();
+  for (const id of chatShell) {
+    assigned.set(id, settingsShell.has(id) ? "shell-common" : "shell-chat");
+  }
+  for (const id of settingsShell) {
+    if (!assigned.has(id)) {
+      assigned.set(id, "shell-settings");
+    }
+  }
+  shellChunkMaps.set(meta.getModuleInfo, assigned);
+  return assigned;
+}
+
+export function shellModuleIds(meta: ManualChunkMeta): Set<string> {
+  return new Set(shellChunkMap(meta).keys());
 }
 
 export function selectChisaBotManualChunk(
@@ -274,8 +336,10 @@ export function selectChisaBotManualChunk(
     return VENDOR_CHUNKS.find(([pattern]) => pattern.test(normalizedId))?.[1];
   // CommonJS 互操作的公共小工具（React 是 CJS，要用它）跟 React 同块，否则 vendor-react 又得依赖别的共享块。
   if (id.startsWith("\0commonjsHelpers")) return "vendor-react";
-  if (meta && !routeComponentSplitPath(id) && shellModuleIds(meta).has(id))
-    return "shell";
+  if (meta && !routeComponentSplitPath(id)) {
+    const shellChunk = shellChunkMap(meta).get(id);
+    if (shellChunk) return shellChunk;
+  }
   const routePath = routeComponentSplitPath(id);
   if (!routePath) {
     return undefined;

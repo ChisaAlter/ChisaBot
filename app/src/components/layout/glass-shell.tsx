@@ -12,7 +12,6 @@ import {
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
 import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
-import { requestSettingsSearchFocus } from "@/components/settings/settings-search";
 import { ShellBoundary } from "@/components/startup-status";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
@@ -20,6 +19,7 @@ import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { KeptVisibleContext } from "@/lib/kept-visible";
 import { usePanelRailOpen, useWideForRail } from "@/lib/panels/rail-open";
 import { usePresenceFlag } from "@/lib/presence-flag";
+import { requestSettingsSearchFocus } from "@/lib/settings/search-focus";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
 import { cn } from "@/lib/utils";
 
