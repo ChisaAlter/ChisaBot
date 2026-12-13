@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { isComposing } from "@/lib/composing";
 import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
 import {
   ALL_HOTKEYS,
@@ -70,7 +71,7 @@ export function handleCaptureKeyDown(
   },
 ): void {
   // Ignore IME composition (e.g., pressing Esc to dismiss an IME candidate window).
-  if (event.isComposing || event.keyCode === 229) {
+  if (isComposing(event)) {
     return;
   }
   event.preventDefault();

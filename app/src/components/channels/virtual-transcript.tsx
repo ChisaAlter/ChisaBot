@@ -40,6 +40,7 @@ import {
   TranscriptSizeCache,
   VIRTUAL_BUFFER_PX,
 } from "@/lib/chat/virtual-transcript";
+import { isComposing } from "@/lib/composing";
 import {
   getEffectiveHotkey,
   isHotkeyCaptureActive,
@@ -837,11 +838,7 @@ export function useFindShortcut(
     "keydown",
     enabled
       ? (event: KeyboardEvent) => {
-          if (
-            isHotkeyCaptureActive() ||
-            event.isComposing ||
-            event.keyCode === 229
-          ) {
+          if (isHotkeyCaptureActive() || isComposing(event)) {
             return;
           }
           if (!matchesHotkey(event, getEffectiveHotkey("find-in-chat"))) return;

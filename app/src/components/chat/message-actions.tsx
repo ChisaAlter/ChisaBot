@@ -15,17 +15,18 @@ import {
   useRef,
   useState,
 } from "react";
-import { useElementSync, useExternalConnection } from "@/hooks";
-import { useSpeechPlayback } from "@/hooks/use-speech-playback";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useElementSync, useExternalConnection } from "@/hooks";
+import { useSpeechPlayback } from "@/hooks/use-speech-playback";
 import {
   MAX_SPEECH_TTS_CHARS,
   stripMarkdownForSpeech,
   truncateForSpeech,
 } from "@/lib/audio/speech";
+import { isComposing } from "@/lib/composing";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   type EditableAttachment,
@@ -389,11 +390,7 @@ export function MessageEditor({
       onClose();
       return;
     }
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      !event.nativeEvent.isComposing
-    ) {
+    if (event.key === "Enter" && !event.shiftKey && !isComposing(event)) {
       event.preventDefault();
       if (!blocked) void send.run();
     }

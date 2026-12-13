@@ -36,6 +36,7 @@ import { InlineRecoveryBanner } from "@/components/ui/inline-recovery-banner";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useBoundedLookup } from "@/hooks/use-bounded-lookup";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
+import { isComposing } from "@/lib/composing";
 import { formatElapsed } from "@/lib/conversations/workers";
 import {
   decideDeviceApproval,
@@ -643,11 +644,7 @@ function ContinueBar({
         disabled={submit.state === "pending"}
         onChange={(event) => setPrompt(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing
-          ) {
+          if (event.key === "Enter" && !event.shiftKey && !isComposing(event)) {
             event.preventDefault();
             triggerSubmit();
           }

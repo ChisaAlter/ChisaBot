@@ -1,4 +1,19 @@
-import type { KeyboardEvent } from "react";
+/**
+ * Keyboard event-like shape accepted by {@link isComposing}:
+ * React `KeyboardEvent`, native DOM `KeyboardEvent`, Base UI `Event`, plain test objects, or `null`/`undefined`.
+ */
+export type ComposingKeyEvent =
+  | {
+      readonly isComposing?: boolean;
+      readonly keyCode?: number;
+      readonly nativeEvent?: {
+        readonly isComposing?: boolean;
+        readonly keyCode?: number;
+      };
+    }
+  | Event
+  | null
+  | undefined;
 
 /**
  * Whether a keydown belongs to a character an input method is still composing.
@@ -8,9 +23,23 @@ import type { KeyboardEvent } from "react";
  * marks it `isComposing`, and WebKit sends it after `compositionend` with the key code 229 instead.
  * A field that acts on Enter without asking this acts on text the person has not finished typing.
  *
- * The same two checks the libraries under this app already make: `prompt-area`, which draws the chat
- * composer, and the questionnaire primitive both skip a keydown either one describes.
+ * Accepts React `KeyboardEvent`, native DOM `KeyboardEvent`, plain event-like objects, and
+ * `undefined` so every keyboard handler across the app can share one WebKit-safe IME guard.
  */
-export function isComposing(event: KeyboardEvent): boolean {
-  return event.nativeEvent.isComposing || event.keyCode === 229;
+export function isComposing(event: ComposingKeyEvent): boolean {
+  if (!event) return false;
+  const candidate = event as {
+    readonly isComposing?: boolean;
+    readonly keyCode?: number;
+    readonly nativeEvent?: {
+      readonly isComposing?: boolean;
+      readonly keyCode?: number;
+    };
+  };
+  return (
+    candidate.nativeEvent?.isComposing === true ||
+    candidate.isComposing === true ||
+    candidate.keyCode === 229 ||
+    candidate.nativeEvent?.keyCode === 229
+  );
 }

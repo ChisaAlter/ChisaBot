@@ -21,6 +21,7 @@ import {
   useTimeout,
   useWindowEvent,
 } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 import {
   buildLiveStreamPath,
   parseDemonstrationActionMessage,
@@ -720,10 +721,9 @@ export function LiveScreen({
             return;
           }
           const isCompositionKey =
-            event.isComposing ||
+            isComposing(event) ||
             isComposingRef.current ||
-            event.key === "Process" ||
-            event.keyCode === 229;
+            event.key === "Process";
           if (isCompositionKey) {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -763,10 +763,9 @@ export function LiveScreen({
           if (
             localKeyUps.current.delete(event.code) ||
             isPasteShortcut(event) ||
-            event.isComposing ||
+            isComposing(event) ||
             isComposingRef.current ||
-            event.key === "Process" ||
-            event.keyCode === 229
+            event.key === "Process"
           ) {
             return;
           }

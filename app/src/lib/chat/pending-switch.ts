@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isComposing } from "@/lib/composing";
 
 /**
  * 切会话的即时反馈（FIX-PLAN F0 / P1-1）。
@@ -101,7 +102,7 @@ function onLaterInput(event: Event) {
   if (event instanceof KeyboardEvent) {
     if (event.key !== "Enter") return;
     // 输入法选词的 Enter 不算（isComposing；部分浏览器只给 keyCode 229）。
-    if (event.isComposing || event.keyCode === 229) return;
+    if (isComposing(event)) return;
   }
   cancelAfterNextPaint();
   clearPendingBot();

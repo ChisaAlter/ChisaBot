@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useExternalConnection } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { restoreQueue } from "./thread-inbox";
 import type { StopHandle } from "./turn-stop";
@@ -53,8 +54,7 @@ export function shouldStopOnEscape(event: {
   return (
     event.key === "Escape" &&
     !event.defaultPrevented &&
-    !event.isComposing &&
-    event.keyCode !== 229 &&
+    !isComposing(event) &&
     event.running &&
     !event.stopping
   );

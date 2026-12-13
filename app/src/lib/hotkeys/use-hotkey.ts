@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { useWindowEvent } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 import { getSingleKeyShortcutsEnabled } from "./hotkey-preferences";
 import {
   getEffectiveHotkey,
@@ -49,7 +50,7 @@ export function useHotkey(
   options?: UseHotkeyOptions,
 ) {
   useWindowEvent("keydown", (event) => {
-    if (isHotkeyCaptureActive() || event.isComposing || event.keyCode === 229) {
+    if (isHotkeyCaptureActive() || isComposing(event)) {
       return;
     }
     const combo = getEffectiveHotkey(id);
@@ -129,7 +130,7 @@ export function useShortcutsDialogOpen(): boolean {
 export function shouldOpenCheatsheetOnQuestionMark(
   event: KeyboardEvent,
 ): boolean {
-  if (isHotkeyCaptureActive() || event.isComposing || event.keyCode === 229) {
+  if (isHotkeyCaptureActive() || isComposing(event)) {
     return false;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) {

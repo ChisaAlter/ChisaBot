@@ -6,6 +6,7 @@ import {
   parseTemplateVariables,
   renderPromptTemplate,
 } from "@/lib/composer/prompt-templates";
+import { isComposing } from "@/lib/composing";
 import type { PromptTemplatePayload } from "./draft";
 
 export type PromptTemplatePopoverProps = {
@@ -57,7 +58,7 @@ export function PromptTemplatePopover({
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
-      !event.nativeEvent.isComposing &&
+      !isComposing(event) &&
       event.target instanceof HTMLInputElement
     ) {
       event.preventDefault();

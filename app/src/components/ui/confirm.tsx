@@ -1,5 +1,4 @@
 import { useRef, useSyncExternalStore } from "react";
-import { useWindowEvent } from "@/hooks";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,6 +8,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useWindowEvent } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 
 /**
  * `confirmDialog()` is the glass replacement for `window.confirm`: same promise-of-a-boolean shape,
@@ -78,7 +79,7 @@ export function returnFocusTarget(
  * 下面的弹窗（它在 document 上监听）收不到这次 Esc，不会跟着关。
  */
 export function consumeConfirmEscape(event: KeyboardEvent): boolean {
-  if (current === null || event.key !== "Escape" || event.isComposing)
+  if (current === null || event.key !== "Escape" || isComposing(event))
     return false;
   event.preventDefault();
   event.stopImmediatePropagation();
