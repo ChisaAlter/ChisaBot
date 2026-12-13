@@ -582,7 +582,9 @@ export function MagpieNextSteps({ providers }: { providers: number }) {
         </Button>
         <Button
           nativeButton={false}
-          render={<Link to="/admin/models" />}
+          render={
+            <Link search={{ open: "1", preset: "magpie" }} to="/admin/models" />
+          }
           size="sm"
           variant="ghost"
         >

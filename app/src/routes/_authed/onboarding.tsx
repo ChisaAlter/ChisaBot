@@ -262,29 +262,45 @@ function RosterStep({
           : "点击模板可一键创建专属私有机器人；也可以跳过，直接使用默认私人助手。"}
       </p>
       <div className="h-6" />
-      <div className="w-full max-w-lg grid grid-cols-1 md:grid-cols-2 gap-3">
-        {explore.slice(0, 2).map((a) => (
-          <div
-            className="bg-card p-4 rounded-xl border border-border flex flex-row gap-3.5 items-center"
-            key={a.id}
-          >
-            <BotAvatar
-              agentId={a.id}
-              decorative
-              name={a.name}
-              seed={a.avatarSeed}
-              size={40}
-            />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <h3 className="line-clamp-1 text-base font-medium tracking-tight">
-                {a.name}
-              </h3>
-              <span className="line-clamp-1 text-xs text-muted-foreground">
-                {a.title}
-              </span>
-            </div>
-          </div>
-        ))}
+      {explore.length > 0 ? (
+        <section
+          aria-label="工作区已有公共助理"
+          className="mb-5 w-full max-w-lg rounded-xl border border-border/70 bg-muted/35 p-3.5"
+          data-testid="onboarding-public-bots"
+        >
+          <p className="mb-2.5 text-xs font-medium text-muted-foreground">
+            {"工作区已有公共助理（进入后可直接使用）"}
+          </p>
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {explore.slice(0, 2).map((a) => (
+              <li
+                className="flex items-center gap-2.5 rounded-lg border border-border/60 bg-background/60 px-3 py-2"
+                key={a.id}
+              >
+                <BotAvatar
+                  agentId={a.id}
+                  decorative
+                  name={a.name}
+                  seed={a.avatarSeed}
+                  size={32}
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="line-clamp-1 text-sm font-medium tracking-tight">
+                    {a.name}
+                  </span>
+                  <span className="line-clamp-1 text-xs text-muted-foreground">
+                    {a.title}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      <div
+        className="w-full max-w-lg grid grid-cols-1 md:grid-cols-2 gap-3"
+        data-testid="onboarding-starter-templates"
+      >
         {STARTER_TEMPLATES.map((template: StarterTemplate) => {
           const selected = selectedTemplateIds.has(template.id);
           return (

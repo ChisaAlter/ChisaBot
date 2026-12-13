@@ -192,7 +192,7 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     modelPlaceholder: "搜索或输入 Magpie 开放的模型 ID",
     useApiKey: true,
     category: "local",
-    featured: false,
+    featured: true,
   },
   {
     id: "custom-openai",
