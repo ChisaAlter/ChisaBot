@@ -60,6 +60,8 @@ export type SettingsItem = {
   description: string;
   /** 页面上那一块的标题文字；没有就只跳到页面。 */
   find?: string;
+  /** 仅管理员可见的页内子项（在搜索结果中对普通成员过滤）。 */
+  admin?: boolean;
   keywords?: readonly string[];
   /** 同分时往前排（同一个词在别处也有、但这一项才是大家要找的）。 */
   weight?: number;
@@ -1615,12 +1617,11 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "share",
-    group: "system",
+    group: "bots",
     title: "分享与部署",
-    sub: "邀请好友进实例，或一键 compose 自托管",
+    sub: "导出 Bot 配方、一键 compose 自托管或邀请好友进实例",
     icon: IconUserPlus,
     to: "/settings/share",
-    admin: true,
     keywords: [
       "fx",
       "分享",
@@ -1638,6 +1639,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         title: "邀请进你的实例",
         description: "多账号邀请链接",
         find: "路径一",
+        admin: true,
       },
       {
         id: "share-pack",
@@ -1678,12 +1680,11 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   {
     id: "workflows",
-    group: "system",
+    group: "bots",
     title: "工作流",
     sub: "多步骤的固定流程",
     icon: IconRoute,
     to: "/workflows",
-    admin: true,
     extra: "workflows",
     keywords: ["gzl", "workflow", "流程"],
     items: [],

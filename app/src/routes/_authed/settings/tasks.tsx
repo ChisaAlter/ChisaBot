@@ -5,7 +5,7 @@ import {
   IconUser,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouterState } from "@tanstack/react-router";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { CapabilitiesSettings } from "@/components/task-center/capabilities-settings";
@@ -15,6 +15,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { pageHead } from "@/lib/page-title";
+import { resolveTabTarget } from "@/lib/settings/tab-hash";
 import {
   taskCenterKeys,
   taskCenterSnapshotOptions,
@@ -35,6 +36,27 @@ const TABS: readonly {
 
 const TAB_IDS = new Set<string>(TABS.map((tab) => tab.id));
 
+export const TASK_SETTINGS_TAB_ANCHORS: Readonly<
+  Record<string, TaskSettingsTab>
+> = {
+  "tasks.task-sources": "sources",
+  "task-sources": "sources",
+  sources: "sources",
+  "tasks.task-context": "context",
+  "task-context": "context",
+  context: "context",
+  "tasks.task-capabilities": "capabilities",
+  "task-capabilities": "capabilities",
+  capabilities: "capabilities",
+};
+
+export function resolveTaskSettingsTab(
+  searchTab: TaskSettingsTab | undefined,
+  hash: string,
+): TaskSettingsTab {
+  return searchTab ?? resolveTabTarget(hash, TASK_SETTINGS_TAB_ANCHORS) ?? "sources";
+}
+
 export const Route = createFileRoute("/_authed/settings/tasks")({
   head: () => pageHead("任务设置"),
   validateSearch: (
@@ -48,7 +70,9 @@ export const Route = createFileRoute("/_authed/settings/tasks")({
 });
 
 function TaskSettingsPage() {
-  const { tab = "sources" } = Route.useSearch();
+  const { tab: searchTab } = Route.useSearch();
+  const hash = useRouterState({ select: (state) => state.location.hash });
+  const tab = resolveTaskSettingsTab(searchTab, hash);
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const snapshot = useQuery(taskCenterSnapshotOptions());
@@ -97,37 +121,47 @@ function TaskSettingsPage() {
               ) : undefined,
           };
         })}
-        onChange={(next) => void navigate({ search: { tab: next } })}
+        onChange={(next) => void navigate({ search: { tab: next }, hash: "" })}
         value={tab}
       />
       <ContentEnter key={tab}>
         {tab === "sources" ? (
-          snapshot.error ? (
-            <ErrorCard
-              action={
-                <Button
-                  className="mt-2"
-                  onClick={() => void snapshot.refetch()}
-                  size="sm"
-                  variant="outline"
-                >
-                  重新连接
-                </Button>
-              }
-              description={snapshot.error.message}
-              title="任务中心暂时无法加载"
-            />
-          ) : snapshot.isPending || !snapshot.data ? (
-            <PageSkeleton rows={4} />
-          ) : (
-            <SourceSettings
-              onChanged={refresh}
-              sources={snapshot.data.sources}
-            />
-          )
+          <div data-setting-item="tasks.task-sources">
+            {snapshot.error ? (
+              <ErrorCard
+                action={
+                  <Button
+                    className="mt-2"
+                    onClick={() => void snapshot.refetch()}
+                    size="sm"
+                    variant="outline"
+                  >
+                    重新连接
+                  </Button>
+                }
+                description={snapshot.error.message}
+                title="任务中心暂时无法加载"
+              />
+            ) : snapshot.isPending || !snapshot.data ? (
+              <PageSkeleton rows={4} />
+            ) : (
+              <SourceSettings
+                onChanged={refresh}
+                sources={snapshot.data.sources}
+              />
+            )}
+          </div>
         ) : null}
-        {tab === "context" ? <ContextSettings /> : null}
-        {tab === "capabilities" ? <CapabilitiesSettings /> : null}
+        {tab === "context" ? (
+          <div data-setting-item="tasks.task-context">
+            <ContextSettings />
+          </div>
+        ) : null}
+        {tab === "capabilities" ? (
+          <div data-setting-item="tasks.task-capabilities">
+            <CapabilitiesSettings />
+          </div>
+        ) : null}
       </ContentEnter>
     </PageShell>
   );
