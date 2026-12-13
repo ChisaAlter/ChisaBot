@@ -22,7 +22,7 @@
       <h1 class="t-h1">部署 ChisaBot 到云端 VPS</h1>
       <p class="t-sub" id="wizardSub">引导式通过 SSH 自动安装并配置安全访问，无需手敲繁琐命令</p>
       <ol class="stepper" id="stepper" aria-label="部署步骤">
-        <li class="step-pill is-active" data-step="1"><span>1</span>连接服务器</li>
+        <li class="step-pill is-active" data-step="1" aria-current="step"><span>1</span>连接服务器</li>
         <li class="step-pill" data-step="2"><span>2</span>访问方式</li>
         <li class="step-pill" data-step="3"><span>3</span>自动部署</li>
         <li class="step-pill" data-step="4"><span>4</span>完成使用</li>
@@ -96,7 +96,7 @@
 
         <!-- 首次连接安全核验：主机指纹确认 -->
         <section id="tofuCard" class="info-box is-warn hidden" aria-label="确认主机指纹">
-          <div class="info-box-title">首次连接安全核验：请核对服务器 SSH 公钥指纹</div>
+          <div class="info-box-title" id="tofuAlert" role="alert">首次连接安全核验：请核对服务器 SSH 公钥指纹</div>
           <code id="tofuFingerprint" class="mono code-block"></code>
           <p class="hint">确认指纹与你的 VPS 控制台一致后，点击信任并继续；之后重连若指纹变化将立即阻断。</p>
           <div class="info-box-actions">
@@ -149,7 +149,7 @@
           <pre id="manualCmdText" class="mono"></pre>
         </div>
         <div class="wizard-actions">
-          <span id="copyManualHint" class="hint"></span>
+          <span id="copyManualHint" class="hint" role="status" aria-live="polite"></span>
           <button id="copyManualBtn" class="btn outline" type="button">复制一键部署命令</button>
         </div>
 
@@ -212,7 +212,7 @@
             </label>
 
             <section id="manualHostKeyCard" class="info-box is-warn hidden" aria-label="确认手动连接主机指纹">
-              <div class="info-box-title">首次连接安全核验：请核对服务器 SSH 公钥指纹</div>
+              <div class="info-box-title" id="manualTofuAlert" role="alert">首次连接安全核验：请核对服务器 SSH 公钥指纹</div>
               <code id="manualHostKeyFingerprint" class="mono code-block"></code>
               <p class="hint">确认指纹与你的 VPS 控制台一致后，点击信任并继续；之后重连若指纹变化将立即阻断。</p>
               <div class="info-box-actions">
@@ -340,9 +340,10 @@
     <!-- STEP 3: 实时进度与折叠日志 -->
     <section id="step3" class="wizard-step hidden" aria-label="步骤三：自动部署进度">
       <div class="progress-head">
-        <span id="deployHeadline" class="t-h2">正在部署 ChisaBot…</span>
+        <span id="deployHeadline" class="t-h2" role="status" aria-live="polite">正在部署 ChisaBot…</span>
         <span id="deployPercent" class="badge">0%</span>
       </div>
+      <span id="stageLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
       <div
         id="deployProgress"
         class="progress-track"

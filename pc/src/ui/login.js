@@ -255,6 +255,9 @@
       } else {
         (!server.value ? server : !user.value ? user : pass).focus();
       }
+    } else {
+      closeHistory();
+      focusViewTarget(launcherView, ["#startLocalBtn", pageTitle]);
     }
   }
 
@@ -485,54 +488,95 @@
     $("toggle").setAttribute("aria-pressed", String(visible));
   });
 
-  // ---------- 最近用过的服务器 ----------
+  // ---------- 最近用过的服务器（role="grid" 组合框 + aria-activedescendant，无嵌套按钮） ----------
   const X_ICON =
     '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  const historyLive = $("historyLive");
+  let historyCloseTimer = 0;
+  let historyGrid = null;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  function isHistoryOpen() {
+    return !history.hidden && !history.classList.contains("is-leaving");
+  }
+
+  function selectRecentServer(url) {
+    if (!url) return;
+    server.value = url;
+    server.dispatchEvent(new Event("input"));
+    closeHistory();
+    (user.value ? pass : user).focus();
+  }
+
+  async function removeRecentServer(index, rowEl = null) {
+    const url = recent[index];
+    if (!url) return;
+    if (rowEl && !reducedMotion.matches) {
+      rowEl.classList.add("leaving");
+    }
+    recent =
+      (await Host.forget(url).catch(() => recent.filter((s) => s !== url))) ||
+      [];
+    const finishRemoval = () => {
+      renderHistory();
+      if (historyGrid) {
+        historyGrid.syncAfterRowRemoval(index, recent.length);
+      } else {
+        if (!recent.length) closeHistory();
+        server.focus();
+      }
+      announceStatus(historyLive, `已从列表移除 ${url}`);
+    };
+    if (rowEl && !reducedMotion.matches) {
+      setTimeout(finishRemoval, 180);
+    } else {
+      finishRemoval();
+    }
+  }
+
   function renderHistory() {
     historyBtn.classList.toggle("hidden", recent.length === 0);
     history.textContent = "";
-    for (const url of recent) {
-      const li = document.createElement("li");
-      li.setAttribute("role", "option");
-      li.setAttribute("aria-selected", String(url === normalize(server.value)));
-      const pick = document.createElement("button");
-      pick.type = "button";
+    recent.forEach((url, rowIndex) => {
+      const row = document.createElement("div");
+      row.setAttribute("role", "row");
+      row.setAttribute("aria-selected", String(url === normalize(server.value)));
+
+      const pick = document.createElement("div");
+      pick.id = `history-cell-${rowIndex}-0`;
+      pick.setAttribute("role", "gridcell");
+      pick.setAttribute("aria-label", `选择服务器 ${url}`);
       pick.className = `pick${url === lastServer ? " is-current" : ""}`;
       pick.textContent = url.replace(/^https:\/\//, "");
       pick.title = url;
-      pick.addEventListener("click", () => {
-        server.value = url;
-        server.dispatchEvent(new Event("input"));
-        closeHistory();
-        (user.value ? pass : user).focus();
+      pick.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
       });
-      const del = document.createElement("button");
-      del.type = "button";
+      pick.addEventListener("click", () => {
+        selectRecentServer(url);
+      });
+
+      const del = document.createElement("div");
+      del.id = `history-cell-${rowIndex}-1`;
+      del.setAttribute("role", "gridcell");
       del.className = "del";
       del.setAttribute("aria-label", `从列表移除 ${url}`);
       del.title = "从列表移除";
       del.innerHTML = X_ICON;
-      del.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        li.classList.add("leaving");
-        recent =
-          (await Host.forget(url).catch(() =>
-            recent.filter((s) => s !== url),
-          )) || [];
-        setTimeout(() => {
-          renderHistory();
-          if (!recent.length) closeHistory();
-        }, 180);
+      del.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
       });
-      li.append(pick, del);
-      history.append(li);
-    }
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void removeRecentServer(rowIndex, row);
+      });
+
+      row.append(pick, del);
+      history.append(row);
+    });
+    historyGrid?.sync();
   }
-  let historyCloseTimer = 0;
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  function isHistoryOpen() {
-    return !history.hidden && !history.classList.contains("is-leaving");
-  }
+
   function openHistory() {
     if (!recent.length) return;
     if (historyCloseTimer) {
@@ -544,14 +588,18 @@
     history.hidden = false;
     server.setAttribute("aria-expanded", "true");
     historyBtn.setAttribute("aria-expanded", "true");
+    historyGrid?.sync();
   }
+
   function closeHistory() {
     if (!isHistoryOpen()) return;
     server.setAttribute("aria-expanded", "false");
     historyBtn.setAttribute("aria-expanded", "false");
+    server.removeAttribute("aria-activedescendant");
     if (reducedMotion.matches) {
       history.classList.remove("is-leaving");
       history.hidden = true;
+      historyGrid?.clearActive();
       return;
     }
     history.classList.add("is-leaving");
@@ -562,32 +610,47 @@
       }
       history.classList.remove("is-leaving");
       history.hidden = true;
+      historyGrid?.clearActive();
     };
     history.addEventListener("animationend", finish, { once: true });
     historyCloseTimer = setTimeout(finish, 180);
   }
-  historyBtn.addEventListener("click", () =>
-    isHistoryOpen() ? closeHistory() : openHistory(),
-  );
-  server.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown" && !isHistoryOpen()) {
-      event.preventDefault();
-      openHistory();
-      history.querySelector(".pick")?.focus();
-    }
+
+  historyGrid = initGridCombobox({
+    input: server,
+    grid: history,
+    toggleBtn: historyBtn,
+    getRowCount: () => recent.length,
+    getColCount: () => 2,
+    getCellId: (row, col) => `history-cell-${row}-${col}`,
+    isOpen: isHistoryOpen,
+    onOpen: openHistory,
+    onClose: closeHistory,
+    onActivate: (row, col) => {
+      if (col === 1) {
+        const rowEl = history.querySelectorAll('[role="row"]')[row] || null;
+        void removeRecentServer(row, rowEl);
+      } else {
+        selectRecentServer(recent[row]);
+      }
+    },
+    onDelete: (row) => {
+      const rowEl = history.querySelectorAll('[role="row"]')[row] || null;
+      void removeRecentServer(row, rowEl);
+    },
   });
-  history.addEventListener("keydown", (event) => {
-    const items = [...history.querySelectorAll(".pick")];
-    const index = items.indexOf(document.activeElement);
-    if (event.key === "ArrowDown" && index >= 0)
-      items[Math.min(items.length - 1, index + 1)].focus();
-    else if (event.key === "ArrowUp")
-      index <= 0 ? server.focus() : items[index - 1].focus();
-    else return;
-    event.preventDefault();
+
+  historyBtn.addEventListener("click", () => {
+    if (isHistoryOpen()) {
+      closeHistory();
+    } else {
+      openHistory();
+      historyGrid?.setActive(0, 0);
+    }
+    server.focus();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && isHistoryOpen()) {
+    if (event.key === "Escape" && isHistoryOpen() && document.activeElement !== server) {
       closeHistory();
       server.focus();
     }

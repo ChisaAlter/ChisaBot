@@ -154,16 +154,6 @@
           }
         }
       }
-    },
-    {
-      "includes": ["pc/src/ui/login.html"],
-      "linter": {
-        "rules": {
-          "a11y": {
-            "noNoninteractiveElementToInteractiveRole": "off"
-          }
-        }
-      }
     }
   ]
 }

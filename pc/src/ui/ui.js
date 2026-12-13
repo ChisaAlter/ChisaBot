@@ -434,6 +434,352 @@ function setProgress(trackEl, value, options = {}) {
   return rounded;
 }
 
+const liveRegionTimers = new WeakMap();
+
+/**
+ * 安全更新持久挂载的 ARIA live region（遵循 ARIA22 / ARIA19）：
+ * - 重复播报相同文案时先清空并在下一轮任务重新写入，确保读屏器再次触发播报；
+ * - 取消同一节点上尚未触发的旧定时器，避免状态抖动或旧文案覆盖新文案。
+ */
+function announceStatus(regionEl, message, options = {}) {
+  if (!regionEl) return "";
+  const prevTimer = liveRegionTimers.get(regionEl);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    liveRegionTimers.delete(regionEl);
+  }
+  if (options.politeness) {
+    regionEl.setAttribute("aria-live", options.politeness);
+  }
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text) {
+    regionEl.textContent = "";
+    return "";
+  }
+  const forceRepeat = options.force !== false && regionEl.textContent === text;
+  if (forceRepeat) {
+    regionEl.textContent = "";
+    const timer = setTimeout(() => {
+      liveRegionTimers.delete(regionEl);
+      regionEl.textContent = text;
+    }, 0);
+    liveRegionTimers.set(regionEl, timer);
+  } else {
+    regionEl.textContent = text;
+  }
+  return text;
+}
+
+function isElementVisibleForFocus(el) {
+  if (!el || el.disabled) return false;
+  if (el.hidden) return false;
+  if (el.classList?.contains?.("hidden")) return false;
+  if (typeof el.getAttribute === "function") {
+    if (el.getAttribute("aria-hidden") === "true") return false;
+    if (el.getAttribute("aria-disabled") === "true") return false;
+  }
+  if (typeof el.closest === "function" && el.closest(".hidden, [hidden]")) {
+    return false;
+  }
+  return true;
+}
+
+function isNativelyFocusable(el) {
+  const tag = String(el?.tagName || "").toUpperCase();
+  if (tag === "BUTTON" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
+    return true;
+  }
+  if (tag === "A" && typeof el.hasAttribute === "function" && el.hasAttribute("href")) {
+    return true;
+  }
+  if (typeof el?.getAttribute === "function") {
+    const ti = el.getAttribute("tabindex");
+    if (ti !== null && ti !== "") return true;
+  }
+  return false;
+}
+
+/**
+ * 视图或步骤切换后将键盘焦点稳定移至可见目标（遵循 WCAG 2.4.3 / G59）：
+ * - 依次尝试 preferredSelector、容器内首个可见可聚焦元素、标题或容器自身；
+ * - 对非原生可聚焦元素自动补写 tabindex="-1"，防止焦点跌落到 document.body。
+ */
+function focusViewTarget(containerEl, preferredSelector = "") {
+  if (!containerEl) return null;
+  const doc = containerEl.ownerDocument || document;
+  const selectors = Array.isArray(preferredSelector)
+    ? preferredSelector
+    : preferredSelector
+      ? [preferredSelector]
+      : [];
+
+  let target = null;
+  for (const sel of selectors) {
+    if (!sel) continue;
+    let candidate = null;
+    if (typeof sel === "object") {
+      candidate = sel;
+    } else if (typeof containerEl.querySelector === "function") {
+      candidate = containerEl.querySelector(sel);
+    }
+    if (!candidate && typeof sel === "string" && sel.startsWith("#") && typeof doc.getElementById === "function") {
+      candidate = doc.getElementById(sel.slice(1));
+    }
+    if (!candidate && typeof sel === "string" && typeof doc.querySelector === "function") {
+      candidate = doc.querySelector(sel);
+    }
+    if (isElementVisibleForFocus(candidate)) {
+      target = candidate;
+      break;
+    }
+  }
+
+  if (!target && typeof containerEl.querySelectorAll === "function") {
+    const focusables = Array.from(
+      containerEl.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    target = focusables.find((el) => isElementVisibleForFocus(el)) || null;
+  }
+
+  if (!target && typeof containerEl.querySelector === "function") {
+    const heading = containerEl.querySelector("h1, h2, h3, .info-box-title, .t-h1, .t-h2");
+    if (isElementVisibleForFocus(heading)) {
+      target = heading;
+    }
+  }
+
+  if (!target && isElementVisibleForFocus(containerEl)) {
+    target = containerEl;
+  }
+  if (!target) return null;
+
+  if (!isNativelyFocusable(target) && typeof target.setAttribute === "function") {
+    target.setAttribute("tabindex", "-1");
+  }
+  if (typeof target.focus === "function") {
+    target.focus();
+  }
+  return target;
+}
+
+/**
+ * 为 role="combobox" + role="grid" 弹出层提供完整键盘导航与 aria-activedescendant 同步
+ * （遵循 WCAG 4.1.2 / 2.1.1 / G108 / G202 / G90，无嵌套可聚焦按钮）：
+ * - 支持 ArrowDown / ArrowUp / ArrowLeft / ArrowRight / Home / End / Enter / Delete / Escape；
+ * - 删除行后保持焦点在输入框并自动把 aria-activedescendant 移到相邻行或收起弹出层。
+ */
+function initGridCombobox(options = {}) {
+  const {
+    input,
+    grid,
+    toggleBtn = null,
+    getRowCount = () => 0,
+    getColCount = () => 2,
+    getCellId = (row, col) => `${grid?.id || "grid"}-cell-${row}-${col}`,
+    isOpen = () => Boolean(grid && !grid.hidden),
+    onOpen = () => {},
+    onClose = () => {},
+    onActivate = () => {},
+    onDelete = null,
+    onActiveChange = null,
+  } = options;
+  if (!input || !grid) return null;
+
+  if (grid.id) {
+    input.setAttribute("aria-controls", grid.id);
+  }
+  input.setAttribute("aria-haspopup", "grid");
+
+  let activeRow = -1;
+  let activeCol = 0;
+
+  function syncDom() {
+    const open = Boolean(isOpen());
+    input.setAttribute("aria-expanded", String(open));
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-expanded", String(open));
+    }
+
+    const rowCount = Math.max(0, Number(getRowCount()) || 0);
+    const colCount = Math.max(1, Number(getColCount()) || 1);
+    if (!open || rowCount === 0 || activeRow < 0) {
+      activeRow = -1;
+      activeCol = 0;
+      input.removeAttribute("aria-activedescendant");
+    } else {
+      activeRow = Math.min(activeRow, rowCount - 1);
+      activeCol = Math.max(0, Math.min(activeCol, colCount - 1));
+      const activeId = getCellId(activeRow, activeCol);
+      if (activeId) {
+        input.setAttribute("aria-activedescendant", activeId);
+      } else {
+        input.removeAttribute("aria-activedescendant");
+      }
+    }
+
+    const activeId = input.getAttribute("aria-activedescendant") || "";
+    if (typeof grid.querySelectorAll === "function") {
+      const rows = Array.from(grid.querySelectorAll('[role="row"]'));
+      rows.forEach((rowEl, rowIdx) => {
+        rowEl.setAttribute("aria-selected", String(open && rowIdx === activeRow));
+      });
+      const cells = Array.from(grid.querySelectorAll('[role="gridcell"]'));
+      for (const cellEl of cells) {
+        const isActive = Boolean(activeId && cellEl.id === activeId);
+        cellEl.classList?.toggle?.("is-active-cell", isActive);
+      }
+    }
+
+    if (typeof onActiveChange === "function") {
+      onActiveChange({ row: activeRow, col: activeCol, activeId, open });
+    }
+  }
+
+  function setActive(row, col = 0) {
+    const rowCount = Math.max(0, Number(getRowCount()) || 0);
+    const colCount = Math.max(1, Number(getColCount()) || 1);
+    if (rowCount === 0 || row < 0) {
+      activeRow = -1;
+      activeCol = 0;
+    } else {
+      activeRow = Math.min(row, rowCount - 1);
+      activeCol = Math.max(0, Math.min(col, colCount - 1));
+    }
+    syncDom();
+  }
+
+  function clearActive() {
+    activeRow = -1;
+    activeCol = 0;
+    syncDom();
+  }
+
+  function syncAfterRowRemoval(removedRow, remainingCount) {
+    const count = Math.max(0, Number(remainingCount) || 0);
+    if (count === 0) {
+      activeRow = -1;
+      activeCol = 0;
+      onClose();
+      syncDom();
+    } else {
+      const nextRow = Math.min(Math.max(0, removedRow), count - 1);
+      activeRow = nextRow;
+      activeCol = 0;
+      syncDom();
+    }
+    if (typeof input.focus === "function") {
+      input.focus();
+    }
+  }
+
+  const onKeyDown = (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const rowCount = Math.max(0, Number(getRowCount()) || 0);
+    const colCount = Math.max(1, Number(getColCount()) || 1);
+    const open = Boolean(isOpen());
+
+    if (event.key === "ArrowDown") {
+      if (rowCount === 0) return;
+      event.preventDefault();
+      if (!open) {
+        onOpen();
+        setActive(0, 0);
+      } else {
+        setActive(activeRow < 0 ? 0 : Math.min(rowCount - 1, activeRow + 1), activeCol);
+      }
+      return;
+    }
+
+    if (!open) return;
+
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (activeRow <= 0) {
+        clearActive();
+      } else {
+        setActive(activeRow - 1, activeCol);
+      }
+      return;
+    }
+
+    if (event.key === "ArrowRight") {
+      if (activeRow < 0 || activeCol >= colCount - 1) return;
+      event.preventDefault();
+      setActive(activeRow, activeCol + 1);
+      return;
+    }
+
+    if (event.key === "ArrowLeft") {
+      if (activeRow < 0 || activeCol <= 0) return;
+      event.preventDefault();
+      setActive(activeRow, activeCol - 1);
+      return;
+    }
+
+    if (event.key === "Home") {
+      if (rowCount === 0) return;
+      event.preventDefault();
+      setActive(0, 0);
+      return;
+    }
+
+    if (event.key === "End") {
+      if (rowCount === 0) return;
+      event.preventDefault();
+      setActive(rowCount - 1, 0);
+      return;
+    }
+
+    if (event.key === "Enter") {
+      if (activeRow < 0) return;
+      event.preventDefault();
+      onActivate(activeRow, activeCol);
+      return;
+    }
+
+    if (event.key === "Delete") {
+      if (activeRow < 0 || typeof onDelete !== "function") return;
+      event.preventDefault();
+      onDelete(activeRow, activeCol);
+      return;
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      activeRow = -1;
+      activeCol = 0;
+      onClose();
+      syncDom();
+      if (typeof input.focus === "function") {
+        input.focus();
+      }
+    }
+  };
+
+  input.addEventListener("keydown", onKeyDown);
+  syncDom();
+
+  return {
+    setActive,
+    clearActive,
+    sync: syncDom,
+    syncAfterRowRemoval,
+    getState() {
+      return {
+        row: activeRow,
+        col: activeCol,
+        activeId: input.getAttribute("aria-activedescendant") || "",
+        open: Boolean(isOpen()),
+      };
+    },
+    destroy() {
+      input.removeEventListener("keydown", onKeyDown);
+    },
+  };
+}
+
 Object.assign(globalThis, {
   asyncButton,
   cleanError,
@@ -441,4 +787,7 @@ Object.assign(globalThis, {
   setFieldError,
   initTablist,
   setProgress,
+  announceStatus,
+  focusViewTarget,
+  initGridCombobox,
 });
