@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import ts from "typescript";
 import {
+  findBuiltInThemeAccentContrastViolations,
   findCssSingleOwnerViolations,
   findLegacyDialectViolations,
 } from "./check-arch";
@@ -84,5 +85,41 @@ describe("Rule 11: task-center legacy class budget", () => {
         stylesheet,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("Rule 19: built-in theme accent WCAG AA contrast", () => {
+  test("flags light theme accents below 4.5:1 on white or inset surfaces", () => {
+    const failingTokens = `
+      :root {
+        --ink-on-accent: #ffffff;
+        --accent: #2563eb;
+        --accent-ink: #103486;
+        --stage-bg: #ffffff;
+        --card-bg: #f8f9fb;
+        --chrome-bg: #f3f5f8;
+        --control-bg: #f5f6f7;
+        --inset: #ececef;
+      }
+      html.dark {
+        --ink-on-accent: #0b1220;
+        --accent: #74aeff;
+      }
+      html[data-theme="aurora"] {
+        --ink-on-accent: #ffffff;
+        --accent: #0d9488;
+        --accent-ink: #06504b;
+        --stage-bg: #ffffff;
+        --inset: #e0f0ed;
+      }
+    `;
+    const violations = findBuiltInThemeAccentContrastViolations(failingTokens);
+    expect(
+      violations.some(
+        (v) =>
+          v.message.includes('light theme "aurora"') &&
+          v.message.includes("#0d9488"),
+      ),
+    ).toBe(true);
   });
 });

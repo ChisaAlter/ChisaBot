@@ -79,7 +79,7 @@ export const THEMES: readonly ThemeMeta[] = [
     tagline: "极地流光",
     description: "极地冰川青绿与幻彩紫罗兰流光",
     light: {
-      accent: "#0d9488",
+      accent: "#09786e",
       onAccent: "#ffffff",
       bg: "#eff9f7",
       fg: "#091a1d",
@@ -127,7 +127,7 @@ export const THEMES: readonly ThemeMeta[] = [
     tagline: "DSH 超椭圆",
     description: "DeepSeek Harness 风格：超椭圆圆角、0.5px 发丝边与冷蓝灰层次",
     light: {
-      accent: "#4176e6",
+      accent: "#2260e4",
       onAccent: "#ffffff",
       bg: "#f9fafb",
       fg: "#0f1115",
@@ -151,7 +151,7 @@ export const THEMES: readonly ThemeMeta[] = [
     tagline: "暖纸陶橙",
     description: "温润羊皮纸、陶土暖橙与书卷人文质感",
     light: {
-      accent: "#c6613f",
+      accent: "#a14b2e",
       onAccent: "#ffffff",
       bg: "#f6f4ec",
       fg: "#1c1b18",
