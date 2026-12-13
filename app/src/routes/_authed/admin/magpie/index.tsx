@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconActivity,
   IconArrowRight,
@@ -11,7 +10,6 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import type { MagpieOverview } from "../../../../../../shared/model-selection";
 import { ProviderMark } from "@/components/agents/model-picker";
 import {
   PageEmpty,
@@ -34,8 +32,8 @@ import { Button } from "@/components/ui/button";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { ErrorCard, StatTile } from "@/components/ui/skyglass";
 import {
-  MAGPIE_CONSOLE_PATH,
   agoText,
+  MAGPIE_CONSOLE_PATH,
   magpieOverviewQueryOptions,
   refreshMagpieOverviewMutationOptions,
 } from "@/lib/magpie";
@@ -44,7 +42,9 @@ import {
   modelSelectionKeys,
 } from "@/lib/model-selection/queries";
 import { notifyModelSelectionChanged } from "@/lib/model-selection/sync";
+import { pageHead } from "@/lib/page-title";
 import { systemUpdateQueryOptions } from "@/lib/system-update";
+import type { MagpieOverview } from "../../../../../../shared/model-selection";
 
 export const Route = createFileRoute("/_authed/admin/magpie/")({
   head: () => pageHead("模型平台 Magpie"),
@@ -104,15 +104,16 @@ function MagpiePage() {
           <RefreshButton onRefresh={refreshStatus} size="sm" variant="outline">
             {"刷新状态"}
           </RefreshButton>
-          <Button
-            disabled={!overview.data?.managementAvailable}
-            nativeButton={false}
-            render={<Link to="/admin/magpie/console" />}
-            size="sm"
-          >
-            <IconNetwork />
-            {"打开 Magpie 管理"}
-          </Button>
+          {overview.data?.managementAvailable ? (
+            <Button
+              nativeButton={false}
+              render={<Link to="/admin/magpie/console" />}
+              size="sm"
+            >
+              <IconNetwork />
+              {"打开 Magpie 管理"}
+            </Button>
+          ) : null}
         </div>
       }
       description={magpiePageDescription(overview.data)}

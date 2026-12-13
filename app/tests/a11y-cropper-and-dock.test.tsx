@@ -20,10 +20,20 @@ import {
 
 const originalMatchMedia = window.matchMedia;
 
-function setCoarsePointer(coarse: boolean) {
+function setMediaState({
+  coarse = false,
+  narrow = false,
+}: {
+  coarse?: boolean;
+  narrow?: boolean;
+}) {
   window.matchMedia = ((query: string) =>
     ({
-      matches: query.includes("pointer: coarse") ? coarse : false,
+      matches: query.includes("pointer: coarse")
+        ? coarse
+        : query.includes("max-width: 767px")
+          ? narrow
+          : false,
       media: query,
       onchange: null,
       addEventListener: () => undefined,
@@ -32,6 +42,10 @@ function setCoarsePointer(coarse: boolean) {
       removeListener: () => undefined,
       dispatchEvent: () => false,
     }) as MediaQueryList) as typeof window.matchMedia;
+}
+
+function setCoarsePointer(coarse: boolean) {
+  setMediaState({ coarse });
 }
 
 beforeEach(() => {
@@ -346,6 +360,13 @@ describe("ComposerDock accessible layout menu", () => {
 
   test("omits desktop layout menu on coarse-pointer devices", () => {
     setCoarsePointer(true);
+    const { view } = renderDockInPane();
+    expect(view.queryByTestId("composer-dock-layout-trigger")).toBeNull();
+    expect(view.container.querySelector("[data-dock-handles]")).toBeNull();
+  });
+
+  test("omits desktop layout menu on narrow viewports (< 768px)", () => {
+    setMediaState({ coarse: false, narrow: true });
     const { view } = renderDockInPane();
     expect(view.queryByTestId("composer-dock-layout-trigger")).toBeNull();
     expect(view.container.querySelector("[data-dock-handles]")).toBeNull();

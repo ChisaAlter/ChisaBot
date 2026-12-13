@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -51,6 +52,33 @@ import {
 } from "./dock-prefs";
 
 const DIRS: readonly DockDir[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
+const NARROW_DOCK_QUERY = "(max-width: 767px)";
+const DOCK_TRIGGER_SIZE = 28;
+const DOCK_TRIGGER_GAP = 8;
+
+function narrowDockMediaQuery(): MediaQueryList | undefined {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return undefined;
+  }
+  return window.matchMedia(NARROW_DOCK_QUERY);
+}
+
+function subscribeNarrowDock(listener: () => void) {
+  const query = narrowDockMediaQuery();
+  query?.addEventListener?.("change", listener);
+  return () => query?.removeEventListener?.("change", listener);
+}
+
+function useNarrowDockViewport(): boolean {
+  return useSyncExternalStore(
+    subscribeNarrowDock,
+    () => narrowDockMediaQuery()?.matches === true,
+    () => false,
+  );
+}
 
 type ComposerDockShapeContextValue = {
   reportShape: (shape: ComposerShape) => void;
@@ -162,6 +190,7 @@ export function ComposerDock({
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const handlesRef = useRef<HTMLDivElement | null>(null);
+  const triggerWrapRef = useRef<HTMLDivElement | null>(null);
   const [rect, setRect] = useState<DockRect | null>(null);
   const rectRef = useRef(rect);
   rectRef.current = rect;
@@ -175,8 +204,10 @@ export function ComposerDock({
   pillRef.current = pill;
 
   const coarse = useCoarsePointer();
-  const coarseRef = useRef(coarse);
-  coarseRef.current = coarse;
+  const narrowViewport = useNarrowDockViewport();
+  const dockDisabled = coarse || narrowViewport;
+  const dockDisabledRef = useRef(dockDisabled);
+  dockDisabledRef.current = dockDisabled;
   const lastInsetRef = useRef<number | null>(null);
   const lastScrollbarLeftWRef = useRef<number | null>(null);
   const lastScrollbarRightWRef = useRef<number | null>(null);
@@ -219,29 +250,63 @@ export function ComposerDock({
     [dockRef],
   );
 
-  const syncHandlesToVisibleFrame = useCallback((box: HTMLDivElement) => {
-    const handles = handlesRef.current;
-    if (!handles) return;
-    const frame = visibleFrameOf(box);
-    const frameRect = frame.getBoundingClientRect();
-    const boxRect = box.getBoundingClientRect();
-    const bounds = computeHandlesOverlayBounds(frameRect, boxRect);
-    if (!bounds) {
-      handles.style.left = "";
-      handles.style.top = "";
-      handles.style.width = "";
-      handles.style.height = "";
-      handles.style.right = "";
-      handles.style.bottom = "";
-      return;
-    }
-    handles.style.left = `${bounds.left}px`;
-    handles.style.top = `${bounds.top}px`;
-    handles.style.width = `${bounds.width}px`;
-    handles.style.height = `${bounds.height}px`;
-    handles.style.right = "auto";
-    handles.style.bottom = "auto";
-  }, []);
+  const syncHandlesToVisibleFrame = useCallback(
+    (box: HTMLDivElement, paneRect?: DOMRect) => {
+      const handles = handlesRef.current;
+      const triggerWrap = triggerWrapRef.current;
+      if (!handles && !triggerWrap) return;
+      const frame = visibleFrameOf(box);
+      const frameRect = frame.getBoundingClientRect();
+      const boxRect = box.getBoundingClientRect();
+      const bounds = computeHandlesOverlayBounds(frameRect, boxRect);
+      if (handles) {
+        if (!bounds) {
+          handles.style.left = "";
+          handles.style.top = "";
+          handles.style.width = "";
+          handles.style.height = "";
+          handles.style.right = "";
+          handles.style.bottom = "";
+        } else {
+          handles.style.left = `${bounds.left}px`;
+          handles.style.top = `${bounds.top}px`;
+          handles.style.width = `${bounds.width}px`;
+          handles.style.height = `${bounds.height}px`;
+          handles.style.right = "auto";
+          handles.style.bottom = "auto";
+        }
+      }
+      if (triggerWrap) {
+        if (!bounds) {
+          triggerWrap.style.left = "";
+          triggerWrap.style.top = "";
+          triggerWrap.style.right = "";
+          triggerWrap.style.bottom = "";
+        } else {
+          const rightGutter = paneRect
+            ? paneRect.right - frameRect.right
+            : boxRect.right - frameRect.right;
+          if (rightGutter >= DOCK_TRIGGER_SIZE + DOCK_TRIGGER_GAP + 4) {
+            const offsetY = Math.max(
+              0,
+              Math.min(
+                10,
+                Math.round((frameRect.height - DOCK_TRIGGER_SIZE) / 2),
+              ),
+            );
+            triggerWrap.style.left = `${Math.round(bounds.left + bounds.width + DOCK_TRIGGER_GAP)}px`;
+            triggerWrap.style.top = `${Math.round(bounds.top + offsetY)}px`;
+          } else {
+            triggerWrap.style.left = `${Math.round(bounds.left + bounds.width - DOCK_TRIGGER_SIZE)}px`;
+            triggerWrap.style.top = `${Math.round(bounds.top - DOCK_TRIGGER_SIZE - 6)}px`;
+          }
+          triggerWrap.style.right = "auto";
+          triggerWrap.style.bottom = "auto";
+        }
+      }
+    },
+    [],
+  );
 
   const syncInset = useCallback(() => {
     const box = boxRef.current;
@@ -253,8 +318,8 @@ export function ComposerDock({
     ) {
       return;
     }
-    syncHandlesToVisibleFrame(box);
     const paneRect = pane.getBoundingClientRect();
+    syncHandlesToVisibleFrame(box, paneRect);
     // 内容顶边与左右边界 = box 内所有可见子节点极值（含 ParallelTaskStrip 展开态、提示卡、附件条与表单），
     // 把手层不计入；composer-frame 本身占满框，要取它里面的内容。
     let top = paneRect.bottom;
@@ -283,7 +348,12 @@ export function ComposerDock({
       hasContentRect = true;
     };
     for (const child of Array.from(box.children)) {
-      if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
+      if (
+        (child as HTMLElement).dataset.dockHandles !== undefined ||
+        (child as HTMLElement).dataset.dockLayoutTrigger !== undefined
+      ) {
+        continue;
+      }
       if (child.classList.contains("composer-frame")) {
         for (const inner of Array.from(child.children)) visit(inner);
       } else {
@@ -417,7 +487,12 @@ export function ComposerDock({
           : pane.querySelector('[data-slot="message-scroller-viewport"]');
       if (viewport) targets.add(viewport);
       for (const child of Array.from(box.children)) {
-        if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
+        if (
+          (child as HTMLElement).dataset.dockHandles !== undefined ||
+          (child as HTMLElement).dataset.dockLayoutTrigger !== undefined
+        ) {
+          continue;
+        }
         targets.add(child);
         if (
           child.classList.contains("composer-frame") ||
@@ -476,8 +551,14 @@ export function ComposerDock({
       if (isKeptHidden()) return;
       syncDomPill();
       observeContent(ro);
-      if (!drag.current && !coarseRef.current) {
-        syncDockedRect();
+      if (!drag.current) {
+        if (dockDisabledRef.current) {
+          if (box.dataset.docked === "true") {
+            applyDockStyle(box, null, pillRef.current);
+          }
+        } else {
+          syncDockedRect();
+        }
       }
       syncInset();
     };
@@ -828,7 +909,7 @@ export function ComposerDock({
     [commitDockRect, measureDockContext],
   );
 
-  const docked = rect !== null && !coarse;
+  const docked = rect !== null && !dockDisabled;
   const effectiveH = pill ? null : (rect?.h ?? null);
   const sized = docked && effectiveH !== null;
   const bottomScrim = docked && rect.b <= DOCK_BOTTOM_SCRIM_MAX_B;
@@ -860,8 +941,12 @@ export function ComposerDock({
         }
       >
         {children}
-        {coarse ? null : (
-          <div className="pointer-events-auto absolute -top-2 right-2 z-10">
+        {dockDisabled ? null : (
+          <div
+            className="pointer-events-auto absolute -top-9 right-4 z-10"
+            data-dock-layout-trigger=""
+            ref={triggerWrapRef}
+          >
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -959,7 +1044,7 @@ export function ComposerDock({
             </DropdownMenu>
           </div>
         )}
-        {coarse ? null : (
+        {dockDisabled ? null : (
           <div
             aria-hidden="true"
             className="chat-dock-handles"
