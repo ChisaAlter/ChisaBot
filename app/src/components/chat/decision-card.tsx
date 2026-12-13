@@ -260,7 +260,12 @@ export type DecisionOptionItem = {
  * 支持 `ArrowRight`/`ArrowDown`/`ArrowLeft`/`ArrowUp`/`Home`/`End` 键盘导航。
  */
 export function DecisionOptionGroup({
+  id,
   ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
+  ariaInvalid,
+  ariaRequired,
   options,
   selectedValues,
   disabled = false,
@@ -269,7 +274,12 @@ export function DecisionOptionGroup({
   className,
   optionClassName,
 }: {
-  ariaLabel: string;
+  id?: string;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
+  ariaInvalid?: boolean;
+  ariaRequired?: boolean;
   options: readonly DecisionOptionItem[];
   selectedValues: ReadonlySet<string>;
   disabled?: boolean;
@@ -309,8 +319,13 @@ export function DecisionOptionGroup({
   return (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 选项胶囊组，配合方向键循环导航约定
     <div
-      aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
+      aria-invalid={ariaInvalid ? true : undefined}
+      aria-label={ariaLabelledBy ? undefined : ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       className={cn("pq-options", className)}
+      data-required={ariaRequired ? "true" : undefined}
+      id={id}
       role="group"
     >
       {options.map((option, index) => {
