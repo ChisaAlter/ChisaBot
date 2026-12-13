@@ -3,8 +3,7 @@
  *
  * Streamdown 每次渲染都把整段文字交给 `parseMarkdownIntoBlocks`（marked 词法整段重跑），一条 2500 字的
  * 回复每帧都把前面早已定型的段落重新切一遍。这里记住已经「封口」的前缀块，新文字仍以它开头时只把后面的
- * 部分交给 `parseMarkdownIntoBlocks`，前面的块原样复用。结果必须和整段重切一模一样
- * （tests/incremental-blocks.test.tsx 逐步对比 + 固定种子的 fuzz 对比）。
+ * 部分交给 `parseMarkdownIntoBlocks`，前面的块原样复用。结果必须和整段重切一模一样。
  *
  * 什么时候前缀算封口——之前用的「除最后两块外都不会变」不成立：后面来的行可以把前面的块并掉
  * （段落后面跟一个不从 1 开始的有序列表、setext 下划线），重复的 `[r]: …` 定义也会多留一块。

@@ -73,7 +73,7 @@ import {
 } from "./context";
 
 /**
- * 确认卡片 + 审批偏好（DESIGN.md §58，docs/confirmations.md）。
+ * 确认卡片 + 审批偏好（DESIGN.md §58）。
  *
  * 表（开机建，回滚安全，什么都不删）：
  * - chisabot_confirm_prefs：每类一行「先问我 / 直接做」+ 用户原话；

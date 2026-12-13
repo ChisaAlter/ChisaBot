@@ -82,7 +82,7 @@ function ShareWithFriendsPage() {
       ) : null}
 
       <PageSection
-        description="朋友的服务器上跑：loopback 应用 + 可选 HTTPS 网关。详见仓库 docs/friend-deploy.md。"
+        description={<>在朋友的服务器上运行，默认仅允许本机访问。<a className="underline" href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/deploy.md" target="_blank" rel="noreferrer">查看部署与公网配置</a></>}
         settingItem="share.share-pack"
         title="路径二 · 一键 compose 自托管"
       >

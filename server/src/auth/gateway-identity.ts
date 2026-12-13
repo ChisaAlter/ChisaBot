@@ -6,14 +6,14 @@ import {
 } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { MiddlewareHandler } from "hono";
+import { defaultRuntimeEnvironment } from "../config";
 import { authenticationRequired } from "../conversations/protocol";
 import { DEV_ACTOR } from "./dev-actor";
 import type { AppVariables, AuthenticatedActor } from "./guards";
 import type { ChisaBotRole } from "./roles";
-import { defaultRuntimeEnvironment } from "../config";
 
 /**
- * 登录网关传来的签名身份（多账号，CB-040，docs/adr/0009-gateway-accounts.md）。
+ * 登录网关传来的签名身份（多账号，CB-040，docs/deploy.md）。
  *
  * 公网只经过 nginx 网关：网关的登录服务（deploy/public/auth/server.ts）认证会话后，在
  * `/_internal/check` 的响应头里给出 `X-ChisaBot-Identity`，nginx 用 `auth_request_set` 把它原样转给应用。
@@ -32,7 +32,7 @@ import { defaultRuntimeEnvironment } from "../config";
  *    容器挂在共享 Docker 网络上时，兄弟容器直连 :3001 也不会带这些头（CR-P1-02）。
  *  - Local-Caller **绑定**：仅接受「非网关直连」（无 X-Forwarded-For / X-Real-IP）。公网 nginx
  *    必须清空该头（deploy/public/nginx.conf）；经网关带 Local-Caller 一律 refuse。刮数只用
- *    `127.0.0.1:3001` + Local-Caller（见 docs/ops/trust-boundary.md）。
+ *    `127.0.0.1:3001` + Local-Caller（见 docs/deploy.md）。
  *  - 都没有 → 401。紧急逃生：环境变量 CHISABOT_TRUST_UNSIGNED_LOCAL=1（不安全，见 pipeline-run）。
  */
 

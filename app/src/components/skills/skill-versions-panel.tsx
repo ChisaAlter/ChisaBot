@@ -357,7 +357,7 @@ export function SkillVersionsPanel({
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium">{"并排版本差异对比"}</span>
               <span className="font-mono text-[11px]">
-                <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="text-success">
                   {`+${diffResult.addedLines}`}
                 </span>
                 {" / "}

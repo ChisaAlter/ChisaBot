@@ -27,7 +27,7 @@ import type { Database } from "../db/client";
 import { deviceAuditEvents, deviceBotAccess, devices } from "../db/schema";
 
 /**
- * 设备登记表（docs/pc-node.md §4）。令牌形如 `cbd_<43 位 base64url>`，只存 SHA-256；
+ * 设备登记表。令牌形如 `cbd_<43 位 base64url>`，只存 SHA-256；
  * 明文只在登记时返回一次。
  */
 

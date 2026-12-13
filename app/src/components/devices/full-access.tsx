@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import type { DeviceAuditEntry, DeviceView } from "../../../../shared/devices";
 
 /**
- * 完全访问（DESIGN.md §58，docs/pc-node.md §13）、设备页「运行中」（后台命令 + 最近改动）、
+ * 完全访问（DESIGN.md §58）、设备页「运行中」（后台命令 + 最近改动）、
  * 「添加一台服务器」（chisabot-node 一行安装命令）。
  */
 

@@ -4,6 +4,7 @@
 #
 #   request.sh check                  从 GitHub 拉 main，刷新「待更新提交」
 #   request.sh update [--full]        更新到本机镜像 main 的最新提交；依赖变了自动完整构建，--full 强制完整构建
+#   request.sh update-exact <sha>     只更新到指定的 main 头，等待该请求成功
 #   request.sh rollback               回滚到上一版
 #   request.sh magpie                 更新自托管 Magpie 网关到镜像标签的当前版本（原地重建，失败自动回退）
 #   request.sh status                 打印当前任务（步骤、最后几行日志）
@@ -16,8 +17,14 @@ REQ="$U/spool/requests"
 STATE="$U/spool/state/state.json"
 ACTION=${1:-}
 MODE=""
+PIN=""
 [ "${2:-}" = "--full" ] && MODE=full
 case "$ACTION" in
+  update-exact)
+    ACTION=update
+    PIN=${2:?expected full commit}
+    case "$PIN" in *[!0-9a-f]*) exit 64 ;; esac
+    [ "${#PIN}" = 40 ] || exit 64 ;;
   check|update|rollback|magpie) ;;
   smoke)
     EXPECT=""
@@ -44,13 +51,17 @@ for line in (j.get("log") or [])[-12:]:
     print("  ", line)
 PY
     exit 0 ;;
-  *) echo "用法：$0 check | update [--full] | rollback | magpie | status | smoke" >&2; exit 64 ;;
+  *) echo "用法：$0 check | update [--full] | update-exact <sha> | rollback | magpie | status | smoke" >&2; exit 64 ;;
 esac
-ID="$ACTION-host-$(date -u +%Y%m%d%H%M%S)"
+ID="$ACTION-host-$(date -u +%Y%m%d%H%M%S)-$$"
 ACTOR=$(printf %s "${ACTOR:-host:$(id -un)}" | tr -cd "A-Za-z0-9_.:@-" | cut -c1-60)
 EXPECT=""
 if [ "$ACTION" = update ]; then
   EXPECT=$(git --git-dir="$U/mirror.git" rev-parse refs/heads/main)
+  if [ -n "$PIN" ] && [ "$EXPECT" != "$PIN" ]; then
+    echo "main 已变更，未提交更新请求。期望 $PIN，实际 $EXPECT" >&2
+    exit 1
+  fi
 fi
 TMP="$REQ/.$ID.tmp"
 printf '{"id":"%s","action":"%s","actor":"%s"%s%s}\n' "$ID" "$ACTION" "$ACTOR" \
@@ -58,3 +69,23 @@ printf '{"id":"%s","action":"%s","actor":"%s"%s%s}\n' "$ID" "$ACTION" "$ACTOR" \
 chown 1002:1002 "$TMP" 2>/dev/null || true
 mv "$TMP" "$REQ/$ID.json"
 echo "已排队 $ID（$ACTION${MODE:+ $MODE}）。看进度：$0 status，或打开 管理后台 → 系统更新"
+if [ -n "$PIN" ]; then
+  python3 - "$STATE" "$ID" "$PIN" <<'PY'
+import json, sys, time
+state, request, target = sys.argv[1:]
+deadline = time.monotonic() + 1800
+while time.monotonic() < deadline:
+    try:
+        with open(state, encoding="utf-8") as stream:
+            history = json.load(stream).get("history", [])
+    except FileNotFoundError:
+        history = []
+    for job in history:
+        if job["id"] == request:
+            if job["status"] == "succeeded" and job.get("commit") == target:
+                sys.exit(0)
+            sys.exit(f"{request}: {job['status']} {job.get('error', '')}")
+    time.sleep(2)
+sys.exit(f"{request}: 未在 30 分钟内确认更新结果")
+PY
+fi

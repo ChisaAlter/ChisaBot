@@ -1,5 +1,5 @@
 #!/bin/sh
-# 管理员自检（docs/admin-smoke.md）：一次真实的模型往返，不建对话、不写消息。
+# 管理员自检：一次真实的模型往返，不建对话、不写消息。
 # 用法：smoke.sh [机器人 id]     通过时退出码 0，否则 1。
 set -u
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}

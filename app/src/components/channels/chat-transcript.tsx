@@ -68,10 +68,8 @@ import {
   WorkRow,
 } from "@/components/chat/work-card";
 import { WorkerResultRow } from "@/components/chat/worker-card";
-import { JUMP_TO_TOOL_CALL } from "@/components/computer/activity-jump";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { useKeptSlot } from "@/components/layout/keep-alive";
-import { imageUnavailableMessage } from "@/components/rich-previews/image-state";
 import { LightboxTrigger } from "@/components/rich-previews/lightbox";
 import {
   FileCard,
@@ -81,6 +79,7 @@ import {
 } from "@/components/rich-previews/rich-previews";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { Button } from "@/components/ui/button";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -171,6 +170,7 @@ import {
   workCallFailed,
   workCallInterrupted,
 } from "@/lib/chat/work-steps";
+import { JUMP_TO_TOOL_CALL } from "@/lib/computers/activity-jump";
 import { useThreadConfirmations } from "@/lib/confirmations";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { InlineMediaCard } from "@/lib/conversations/chat-file-tools";
@@ -220,6 +220,7 @@ import {
   canonicalChatFilePath,
   probeRemoteFile,
 } from "@/lib/rich-previews/files";
+import { imageUnavailableMessage } from "@/lib/rich-previews/image-state";
 import { collapseScheduleRuns } from "@/lib/schedule-fired";
 import { cn } from "@/lib/utils";
 import { CHAT_FILE_URL_PREFIX } from "../../../../shared/chat-files";
@@ -994,14 +995,10 @@ function AssistantNoAnswerBubble({
                     : "这一轮没有回答"}
                 </span>
                 {onRetry ? (
-                  <button
-                    className="chat-error-retry"
-                    onClick={onRetry}
-                    type="button"
-                  >
+                  <Button onClick={onRetry} size="sm" type="button">
                     <IconRefresh aria-hidden="true" className="size-3.5 shrink-0" />
                     {"重试"}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             ) : stopped ? (
@@ -1075,7 +1072,7 @@ export function Stopped({
   const showSwitchModel = Boolean(friendly.suggestModelSwitch);
   const showSettingsLink = Boolean(allowedSettingsLink);
   const showCopy = Boolean(friendly.copyable && friendly.detail);
-  const withdrawPrimary = !showRetry && !showSettingsLink;
+  const switchPrimary = !showRetry && !showSettingsLink;
   const handleWithdraw = () => {
     if (!onWithdraw || withdrawing) return;
     const result = onWithdraw();
@@ -1139,40 +1136,42 @@ export function Stopped({
         {allowedSettingsLink || onWithdraw || showRetry || showSwitchModel ? (
           <div className="chat-error-actions">
             {allowedSettingsLink ? (
-              <Link
-                className={
-                  showRetry ? "chat-error-withdraw" : "chat-error-retry"
+              <Button
+                data-model-setup={
+                  allowedSettingsLink.to === "/admin/models" || undefined
                 }
                 data-testid="transcript-settings-link"
-                to={allowedSettingsLink.to}
+                render={<Link to={allowedSettingsLink.to} />}
+                size="sm"
+                variant={showRetry ? "outline" : "default"}
               >
                 <IconExternalLink
                   aria-hidden="true"
                   className="size-3.5 shrink-0"
                 />
                 {allowedSettingsLink.label}
-              </Link>
+              </Button>
             ) : null}
             {showSwitchModel ? (
-              <button
-                className="chat-error-withdraw"
+              <Button
                 data-testid="transcript-switch-model"
                 onClick={tryOpenActiveModelPicker}
+                size="sm"
                 type="button"
+                variant={switchPrimary ? "default" : "outline"}
               >
                 <IconSparkles className="size-3.5 shrink-0" />
                 {"切换模型"}
-              </button>
+              </Button>
             ) : null}
             {onWithdraw ? (
-              <button
-                className={
-                  withdrawPrimary ? "chat-error-retry" : "chat-error-withdraw"
-                }
+              <Button
                 data-testid="transcript-withdraw"
                 disabled={withdrawing}
                 onClick={handleWithdraw}
+                size="sm"
                 type="button"
+                variant="outline"
               >
                 <IconArrowBackUp className="size-3.5 shrink-0" />
                 {withdrawing
@@ -1180,17 +1179,13 @@ export function Stopped({
                   : showRetry
                     ? "撤回"
                     : "撤回这条消息"}
-              </button>
+              </Button>
             ) : null}
             {showRetry ? (
-              <button
-                className="chat-error-retry"
-                onClick={onRetry}
-                type="button"
-              >
+              <Button onClick={onRetry} size="sm" type="button">
                 <IconRefresh className="size-3.5 shrink-0" />
                 {"重试"}
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : null}
@@ -1639,7 +1634,7 @@ function SettleAtEndImpl({
         write();
       };
 
-      // 保留同步条件短路：settle-reflow-instant.test.tsx 断言 scroll 事件同步回底后立即写入 data-cb-pinned，
+      // 保留同步条件短路：scroll 事件同步回底后立即写入 data-cb-pinned，
       // 将 gap 检查延迟到 rAF 会破坏该同步契约；改为方向判断 + 缓存上界短路，仅在 slack>0 或真实逼近底缘时读布局。
       const onScroll = () => {
         if (isKeptHidden()) return;
@@ -2217,7 +2212,7 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                 </Link>
                 {undoneIds[shownActive.id] ? (
                   <span
-                    className="text-xs font-medium text-emerald-400"
+                    className="text-[13px] font-medium text-success"
                     data-testid="memory-undone-status"
                   >
                     {"✓ 已从长期记忆中撤销"}
@@ -5376,25 +5371,6 @@ function useFreshAnchor(
     },
   );
   return fresh ? memo.id : null;
-}
-
-/**
- * 最后一轮（最后一条用户自己发的消息之后）最后一段看得见的回答文字；没有为 null。重新生成挂在它下面。
- */
-export function lastAnswerId(
-  items: readonly TranscriptItem[],
-  hidden: ReadonlySet<string>,
-): string | null {
-  for (let at = items.length - 1; at >= 0; at -= 1) {
-    const item = items[at];
-    if (!item) continue;
-    if (item.kind === "attachments") return null;
-    if (item.kind !== "text") continue;
-    if (isPersonSentMessage(item.role, item.text)) return null;
-    if (item.role === "assistant" && item.text.trim() && !hidden.has(item.id))
-      return item.id;
-  }
-  return null;
 }
 
 /**

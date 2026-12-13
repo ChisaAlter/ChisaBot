@@ -4,7 +4,7 @@
  * Lean: no Prometheus / managed SaaS. Bump on SEND / STREAM / SSRF events; expose totals,
  * last15m, hourly rates, and a compact minute series on `GET /api/admin/health`. Optional
  * file persistence (server) survives restarts via the workspace volume — see
- * `server/src/ops-metrics-store.ts` and docs/ops/monitoring.md.
+ * `server/src/ops-metrics-store.ts` and docs/deploy.md.
  */
 import { OPS_CODES, type OpsCode, opsLogLine } from "./ops-codes";
 

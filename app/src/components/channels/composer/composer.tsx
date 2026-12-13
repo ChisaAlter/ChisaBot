@@ -2444,7 +2444,7 @@ function ComposerImpl({
    * So the editor gets inputs whose identity never changes: the triggers are built once and read
    * the latest roster at search time, and `handleChange` (below) reads the latest commands from a
    * ref. Then the effect runs only when `value` itself changes, which is always in step with what
-   * the editor emitted. app/tests/composer-stream-typing.test.tsx pins this down.
+   * the editor emitted.
    */
   const agentsRef = useRef(agents);
   agentsRef.current = agents;

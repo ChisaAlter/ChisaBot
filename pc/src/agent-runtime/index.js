@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 本地 agent 运行时（docs/local-agents.md）：接服务器发来的 agent_run / agent_stop / agent_apply / agent_probe…，
+ * 本地 agent 运行时：接服务器发来的 agent_run / agent_stop / agent_apply / agent_probe…，
  * 在这台电脑（或服务器本机受控工作区）上准备工作目录（worktree / 副本 / 沙盒）、影子 Home 与子代理互调桥，
  * 启动选定的智能体驱动（Codex、Claude Code、Antigravity、通用 ACP、OpenCode、Gemini、Aider、自定义命令或内置循环），
  * 把输出流回服务器，结束时报告改动。

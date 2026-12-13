@@ -1,7 +1,7 @@
 // biome-ignore-all lint/style/noNonNullAssertion: indexes are bounded by the loop / length checks right above each access.
 /**
  * 富组件（DESIGN.md §32）用到的纯函数：数字解析 / 格式化、SVG 路径、相对时间、倒计时、链接与配色。
- * 不依赖 React，也不碰 DOM，所以单元测试直接测（app/tests/json-render-rich.test.ts）。
+ * 不依赖 React，也不碰 DOM。
  */
 
 import { isSafeRenderImageSrc } from "../../../../../shared/json-render/utils";

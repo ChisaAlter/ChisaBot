@@ -110,7 +110,7 @@ skills:
       - 伪造引用、链接、命令输出是红线。每条关键 claim 标 measured / inferred / guess。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: how
     title: "它怎么工作"
     summary: "回答“它是怎么工作的”：代码走查、子系统架构、放置/归属/分层问题（“该放哪”“哪个包拥有它”“是不是正确的层”）。给动机问题用 why。"
@@ -151,7 +151,7 @@ skills:
       引用一律给真实 `file:line` 或符号名，不许凭印象造位置。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: why
     title: "为什么是这样"
     summary: "回答“为什么是这样”：设计动机、取舍理由、回归溯源、事后分析、数字阈值的来历。沿证据类别逐一调查（源码历史、issue、文档、聊天、观测、错误追踪、数仓），给带引用的判断。运行时用 how。"
@@ -219,7 +219,7 @@ skills:
       - **把推断当证据**：分开写，别混。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: architect
     title: "设计草图"
     summary: "写代码前先画类型、签名和模块结构草图，再在实现中对照履行。用于 /architect、'设计一下'，或直接开写会锁错形状的非琐碎工作。"
@@ -274,7 +274,7 @@ skills:
       调用方用法先行 + 类型/签名草图 + 合成决策理由。小改动一份文件；大改动模块地图加类型定义。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: pstack-pb-investigation
     title: "PB·调查"
     summary: "调查类任务 playbook：只读，产出带引用的讲解或建议，不改代码。问题排查定位阶段也走这个。"
@@ -295,7 +295,7 @@ skills:
       **回复**：调查产出。"我们确定吗"类问题要给真实判断加理由；前提是错的就指出（自主权条款，见 poteto-mode）。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: pstack-pb-bug-fix
     title: "PB·Bug 修复"
     summary: "Bug 修复 playbook：自己先复现，用运行时证据排除假设，修根因，在同一表面验证，失败复现先于修复入库。"
@@ -314,7 +314,7 @@ skills:
       **回复**：根因（含排除掉的假设及证据）、改动内容、复现前→修复后的证据对照。每条标 measured / inferred / guess。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: pstack-pb-feature
     title: "PB·新功能"
     summary: "新功能 playbook：先摸透子系统再设计，吞吐检查点定并行，实现可委托，按匹配表面验证，开 PR。"
@@ -341,7 +341,7 @@ skills:
       **回复**：建了什么、选了什么及为什么、吞吐检查点、待决项。设计候选用对照表。
 
       ---
-      来源：改写自 Cursor 官方插件 pstack（MIT License），适配说明见 docs/pstack-port.md。
+      来源：改写自 Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: unslop
     title: "反 AI 腔"
     summary: "Cut AI tells from any writing."
@@ -404,7 +404,7 @@ skills:
       33. **Over-compression.** Dropped articles, verbless fragments, symbol-speak, and abbreviations that make the reader decode instead of read. "Parser rejects bad date → exit 2, no write" becomes "The parser rejects a bad date, exits with code 2, and writes nothing." Write whole sentences with their articles and verbs, and spell out arrows and abbreviations.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: technical-writing
     title: "技术写作规范"
     summary: "Layered technical-writing standard: Diátaxis structure, Google developer style sentences, STE instruction rules, Global English syntax. Use for /technical-writing or when writing or reviewing docs,..."
@@ -511,7 +511,7 @@ skills:
       > `budget.mjs` reads the committed budget from `budget.json` and counts the files that import protos. If the count exceeds the budget, CI fails. Run `budget.mjs --write` only to lower the budget.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: tdd
     title: "TDD 修复"
     summary: "Use only when the user explicitly asks for TDD, a failing test, or a regression test, OR when the bug has an obvious cheap local test target. Skip when the test path is unclear, expensive, integrat..."
@@ -554,7 +554,7 @@ skills:
       - If failing-before evidence could not be demonstrated, state why and describe the closest regression check used instead.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: benchmark-checklist
     title: "基准测量清单"
     summary: "Vet a perf measurement (limiter, tuning, limits, errors, repeatability, relevance, and whether the work happened) before you report or act on it. Use when you run a benchmark or report a speedup or..."
@@ -594,7 +594,7 @@ skills:
       - Vet the **Hillclimb** playbook's harness before it is frozen. The frozen harness then prints error and work counts, so each keep-or-revert checks questions 4 and 7 for free.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: typescript-best-practices
     title: "TypeScript 最佳实践"
     summary: "TypeScript best practices. Use when reading or editing any .ts or .tsx file."
@@ -625,7 +625,7 @@ skills:
       Examples: 内附示例.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: blast-radius
     title: "爆炸半径"
     summary: "Find what a change could break somewhere else before it ships, beyond the diff, and prove the one fact it's safe because of by running real code instead of writing it up. Use for 'blast radius of X..."
@@ -676,7 +676,7 @@ skills:
       **Reply:** the writeup above, with the one safety fact either proven or marked unproven.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: correct
     title: "纠错改仓"
     summary: "Find the mistakes agents keep repeating in this repo and make each one impossible. Try architecture first, then types, then a lint whose error names the fix, then a test, and write docs last. Prove..."
@@ -709,7 +709,7 @@ skills:
       **Reply:** each class with its evidence, the level you picked, and why a higher level didn't work.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: bro
     title: "说人话"
     summary: "Restate the last message in plain human language, with no jargon."
@@ -717,7 +717,7 @@ skills:
       Restate your last message. Stop using jargon and speak coherently. State it more simply and concisely, like one human talking to another.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: in-your-own-words
     title: "复述需求"
     summary: "Restate in your own words what you think the user's goals are and what problem they're trying to solve. Use for /in-your-own-words."
@@ -725,7 +725,7 @@ skills:
       Restate in your own words what you think the user's goals are and what problem they're trying to solve.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: sharpen
     title: "把任务磨深"
     summary: "Make a task deeper, not bigger, then rewrite the prompt. Use for /sharpen."
@@ -742,7 +742,7 @@ skills:
       Leave choices that are mine to make open instead of deciding them.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-attack-the-premise
     title: "前提攻击"
     summary: "Apply when two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it."
@@ -764,7 +764,7 @@ skills:
       This principle is distinct from Redesign from First Principles（/principle-redesign-from-first-principles）, which rebuilds a design around a new requirement. It questions a fact the current design assumes.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-boundary-discipline
     title: "边界纪律"
     summary: "Apply when wiring validation, error handling, or framework adapters. Concentrate guards at system boundaries (CLI, config, network, external APIs); trust internal types and keep business logic in p..."
@@ -799,7 +799,7 @@ skills:
       - "Can this be a pure function that the shell just calls?" If yes, extract it.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-build-the-lever
     title: "造杠杆"
     summary: "Apply to any non-trivial work, not just bulk work: edits, migrations, analyses, checks. Build the tool that does it or proves it (codemod, script, generator, or a skill your subagents follow) inste..."
@@ -824,7 +824,7 @@ skills:
       Distinct from Encode Lessons in Structure（/principle-encode-lessons-in-structure）, which makes a recurring instruction a durable guardrail. This is throughput and reviewability on the work in front of you. For scripting the verification itself, see Prove It Works（/principle-prove-it-works）.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-encode-lessons-in-structure
     title: "把教训固化成结构"
     summary: "Apply when you catch yourself writing the same instruction a second time, or notice a recurring correction. Encode the rule as a lint, metadata flag, runtime check, or script instead of more text."
@@ -836,7 +836,7 @@ skills:
       **Corollary:** If the fix is structural, only use the structural fix. The instruction is the symptom.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-exhaust-the-design-space
     title: "穷尽设计空间"
     summary: "Apply when facing a novel UI interaction or architectural decision with no precedent in the codebase. Build 2-3 competing prototypes and compare side by side before committing."
@@ -846,7 +846,7 @@ skills:
       It also applies to product design decisions where user experience depends on feel, not logic.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-experience-first
     title: "体验优先"
     summary: "Apply when product, UX, or feature-scope tradeoffs come up. Choose user delight over implementation convenience; ship fewer polished features over more rough ones."
@@ -866,7 +866,7 @@ skills:
       Foundations should serve the experience. Foundational thinking governs the *sequence* of work. This principle governs the *target*.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-explain-the-number
     title: "解释数字"
     summary: "Apply before you measure, and before you trust, report, or act on a number you measured: a speedup, a regression, a throughput, a latency, or an eval result. Find what limits it, and rule out that ..."
@@ -885,7 +885,7 @@ skills:
       Distinct from Prove It Works（/principle-prove-it-works）, which checks that an output is real.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-fix-root-causes
     title: "修复根因"
     summary: "Apply when debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate."
@@ -907,7 +907,7 @@ skills:
       - If the deciding fact took a deep dig to find, propose the cheap, always-on signal that would have shown it at first look.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-foundational-thinking
     title: "地基思维"
     summary: "Apply before writing logic: choosing core types and data structures, sequencing scaffold-vs-feature work, asking what concurrent actors share. Get the data structures right so downstream code becom..."
@@ -929,7 +929,7 @@ skills:
       Subtraction comes before scaffolding. Remove dead code first, then lay foundations.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-guard-the-context-window
     title: "守护上下文窗口"
     summary: "Apply when context is filling up: large outputs, long files, repeated reads, fan-out planning. Route bulk to subagents; keep summaries in the main thread, not raw payloads."
@@ -942,7 +942,7 @@ skills:
       - **Size phases and cap scope.** Limit files per phase, set turn budgets, account for mechanism costs.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-laziness-protocol
     title: "懒惰协议"
     summary: "Apply when refactoring, evaluating diff size, or tempted to add abstractions, layers, or signal threading. Bias toward deletion and the smallest change that solves the problem."
@@ -953,7 +953,7 @@ skills:
       - **Minimize the diff.** Make the smallest change that solves the problem. Fewer lines beat "elegant" boilerplate.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-make-operations-idempotent
     title: "幂等操作"
     summary: "Apply when designing commands, lifecycle steps, or processing loops that run amid crashes, restarts, and retries. Converge to the same end state regardless of partial prior runs."
@@ -976,7 +976,7 @@ skills:
       If any answer is "it depends on what state was left behind," the operation needs a reconciliation step.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-migrate-then-delete
     title: "先迁移调用方再删旧 API"
     summary: "Apply when introducing a new internal API while old callers still exist. Migrate callers and delete the old API in the same wave instead of preserving compatibility layers."
@@ -991,7 +991,7 @@ skills:
       - The new API is part of a simplification or refactor initiative
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-minimize-reader-load
     title: "读者负担最小化"
     summary: "Apply when reviewing or shaping code that's hard to trace. Count layers between question and answer, and hidden state in the reader's head; collapse one-caller wrappers and shrink mutable scope."
@@ -1010,7 +1010,7 @@ skills:
       **The test:** can a new reader answer "where does X come from?" and "what can change X?" in under 30 seconds? If not, cut layers or cut state.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-model-the-domain
     title: "领域建模"
     summary: "Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files."
@@ -1035,7 +1035,7 @@ skills:
       The sign that you skipped this is a new feature that grows an existing if/else chain by one more branch, or a second boolean that must stay in sync with the first. Temporal decomposition is another sign. Phase-named modules repeat the same domain rules across steps.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-never-block-on-the-human
     title: "不阻塞人"
     summary: "Apply when tempted to ask 'should I do X?' on reversible work."
@@ -1051,7 +1051,7 @@ skills:
       - Product direction comes from the human. Execution should not block.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-outcome-oriented-execution
     title: "结果导向执行"
     summary: "Apply during planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture; don't preserve smooth intermediate states with throwaway compatibility code."
@@ -1073,7 +1073,7 @@ skills:
       - Require full static and runtime verification at plan completion
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-redesign-from-first-principles
     title: "第一性原理重构"
     summary: "Apply when integrating a new requirement into an existing design."
@@ -1090,7 +1090,7 @@ skills:
       This is the method for preserving option value when integrating changes into an existing design.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-separate-before-serializing
     title: "共享状态先分离再串行"
     summary: "Apply when concurrent actors might write to the same file, branch, key, or state object. Eliminate the sharing first; serialize structurally only when one shared writer is a real invariant."
@@ -1107,7 +1107,7 @@ skills:
       3. **Only when one shared write target is a real invariant, serialize access structurally** (lockfiles, sequential phases, single-writer actor, or atomic compare-and-swap). Treat "we need a lock" as a design smell to check, not as the default answer.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-sequence-verifiable-units
     title: "可验证单元排序"
     summary: "Apply to multi-step work (sweeps, migrations, runs of similar edits) and to how you stack commits and PRs. Break work into small units that each end in a verifiable state, check each before the nex..."
@@ -1125,7 +1125,7 @@ skills:
       The sequencing complement to the **prove-it-works** principle skill, which keeps each check real, and the **build-the-lever** principle skill, which makes the per-unit check cheap.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-subtract-before-you-add
     title: "先减后加"
     summary: "Apply when sequencing an addition, refactor, or rewrite. Remove dead code, redundant validators, and stub references first, then build on the simpler base."
@@ -1144,7 +1144,7 @@ skills:
       - When a reference has no novel content, delete it rather than leaving a stub
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-test-behavior
     title: "测行为不测实现"
     summary: "Apply when you write, change, or keep a test. Assert what the code's users can observe, so that the test fails when that behavior breaks and keeps passing when only the internals change."
@@ -1165,7 +1165,7 @@ skills:
       A test can pin an invariant instead of a call, such as a key that must exist in two tables or a compile-time type check. The invariant is the behavior.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-type-system-discipline
     title: "类型系统纪律"
     summary: "Apply when designing types, reviewing a function signature, or writing code in any statically-typed language. Make illegal states unrepresentable, brand semantic primitives, parse external data at ..."
@@ -1179,7 +1179,7 @@ skills:
       - **Derive types from authoritative schemas.** When a protocol buffer, OpenAPI spec, GraphQL schema, database migration, design-token file, or another file owns a shape, derive from it instead of hand-rolling a parallel type. See the **encode-lessons-in-structure** principle skill.
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   - slug: principle-prove-it-works
     title: "证明它能用"
     summary: "Apply after completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'"
@@ -1202,5 +1202,5 @@ skills:
       Keep the artifact visible for the human. Commit it only for large or complex work where the trail has to be auditable later, like a big port or migration (the **show-me-your-work** skill).
 
       ---
-      来源：Cursor 官方插件 pstack（MIT License），移植版见 docs/pstack-port.md。
+      来源：Cursor 官方插件 pstack（MIT License），来源说明见 docs/THIRD_PARTY_NOTICES.md。
   # <<< pstack-port

@@ -26,6 +26,7 @@ import {
 } from "../../shared/stopped-reply";
 import { forgetHistorySummaries } from "./agents/history-budget";
 import { fallbackNotice } from "./agents/model-fallback";
+import { RunTimer } from "./agents/run-timing";
 import {
   buildStopSummary,
   buildStopSummaryFromDb,
@@ -2404,7 +2405,8 @@ class PostgresAgentRunner implements ConversationRunner {
         inputMessageIds: new Set(),
       };
       this.active.set(request.threadId, entry);
-      entry.done = this.execute(request, entry)
+      const timer = new RunTimer(entry.runId);
+      entry.done = timer.run(() => this.execute(request, entry, timer))
         .finally(() => {
           entry.settled = true;
           entry.markInputReady();
@@ -2602,6 +2604,7 @@ class PostgresAgentRunner implements ConversationRunner {
   private async execute(
     request: AgentRunnerRunRequest,
     entry: ActiveRun,
+    timer: RunTimer,
   ): Promise<void> {
     const { threadId, agent, input } = request;
     let started = false;
@@ -2946,6 +2949,7 @@ class PostgresAgentRunner implements ConversationRunner {
         segFinalizer.observe(published);
       }
       finalizer.observe(published);
+      timer.observe(published);
       runStarted ||= published.type === EventType.RUN_STARTED;
       const liveOrder = ++entry.liveOrder;
       entry.stream.next(published);
@@ -3863,8 +3867,7 @@ class PostgresAgentRunner implements ConversationRunner {
                           },
                           // @ag-ui/client would console.error the raw failure ("Agent execution
                           // failed: …") before rethrowing it. Keep it, rethrow it below, log nothing raw.
-                          // Its runtime honours stopPropagation here although the type omits it;
-                          // conversation-redaction.test.ts fails if that ever stops being true.
+                          // Its runtime honours stopPropagation here although the type omits it.
                           onRunFailed: (({ error }: { error: Error }) => {
                             if (quietAgUiFailure(error)) return;
                             agentFailure = error;
@@ -4191,6 +4194,16 @@ class PostgresAgentRunner implements ConversationRunner {
         } catch {
           /* post-commit listener must never disrupt run completion */
         }
+      }
+      if (started) {
+        const timing = timer.finish(
+          entry.stopped || readStopIntent() === "recover_stop"
+            ? "cancelled"
+            : failed || persistenceError || streamError !== undefined
+              ? "error"
+              : terminal ? "finished" : "closed",
+        );
+        if (timing) console.info(JSON.stringify(timing));
       }
       if (streamError !== undefined) {
         entry.stream.error(streamError);

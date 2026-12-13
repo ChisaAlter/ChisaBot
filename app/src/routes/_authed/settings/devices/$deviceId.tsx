@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconActivity,
   IconDeviceDesktop,
@@ -13,24 +12,16 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
-import {
-  BROWSER_PERMISSION_INFO,
-  isBrowserPermissionTier,
-} from "../../../../../../shared/browser-companion";
-import {
-  isBrowserExtensionPlatform,
-  isMobilePlatform,
-} from "../../../../../../shared/devices";
-import { DeviceActivityPanel, FullAccessBadge } from "@/components/devices/full-access";
-import { ApprovalsCard, AuditList, DeviceIcon, DevicePermissions, StatusBadge, ThisPcBadge, ThisPcPanel } from "@/components/devices/devices";
 import { DeviceCrumbs, DeviceNotFound, DeviceOfflineNote } from "@/components/devices/device-page-parts";
+import { ApprovalsCard, AuditList, DeviceIcon, DevicePermissions, StatusBadge, ThisPcBadge, ThisPcPanel } from "@/components/devices/devices";
+import { DeviceActivityPanel, FullAccessBadge } from "@/components/devices/full-access";
 import { PageRows, PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { SettingsRow, SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { DeviceAgentsPanel, DeviceProfileBadge } from "@/components/local-agents/device-agents-panel";
+import { SettingsRow, SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
-import { ContentEnter } from "@/components/ui/motion-primitives";
 import { confirmDialog } from "@/components/ui/confirm";
+import { ContentEnter } from "@/components/ui/motion-primitives";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import {
@@ -46,7 +37,16 @@ import {
   seenText,
   testDevice,
 } from "@/lib/devices";
+import { pageHead } from "@/lib/page-title";
 import { pcBridge, usePcLocal } from "@/lib/pc-bridge";
+import {
+  BROWSER_PERMISSION_INFO,
+  isBrowserPermissionTier,
+} from "../../../../../../shared/browser-companion";
+import {
+  isBrowserExtensionPlatform,
+  isMobilePlatform,
+} from "../../../../../../shared/devices";
 
 export const Route = createFileRoute("/_authed/settings/devices/$deviceId")({
   head: () => pageHead("设备详情"),
@@ -59,7 +59,7 @@ type Tab = "permissions" | "activity" | "agents" | "local" | "audit" | "settings
 const TABS: Array<{ id: Tab; label: string; Icon: typeof IconShieldLock; thisPcOnly?: boolean }> = [
   { id: "permissions", label: "权限", Icon: IconShieldLock },
   { id: "activity", label: "运行中", Icon: IconActivity },
-  // 权限档位 + 本地 agent（docs/local-agents.md）。
+  // 权限档位 + 本地 agent。
   { id: "agents", label: "本地 agent", Icon: IconTerminal2 },
   { id: "local", label: "本机", Icon: IconDeviceDesktop, thisPcOnly: true },
   { id: "audit", label: "操作记录", Icon: IconHistory },

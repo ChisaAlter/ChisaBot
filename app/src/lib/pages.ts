@@ -6,7 +6,7 @@ import type {
   PageView,
 } from "../../../shared/pages";
 
-/** 页面（DESIGN.md §54，docs/pages.md）：机器人做的单页网页，/p/<随机串>/ 公开可看。 */
+/** 页面（DESIGN.md §54）：机器人做的单页网页，/p/<随机串>/ 公开可看。 */
 export const pageKeys = {
   all: ["pages"] as const,
   one: (id: string) => ["pages", "one", id] as const,

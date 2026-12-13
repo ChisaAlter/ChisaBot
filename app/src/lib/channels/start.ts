@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { stashFirstMessage } from "@/components/channels/transcript-messages";
+import { stashFirstMessage } from "@/lib/channels/transcript-messages";
 import { stashDraftFiles } from "@/lib/chat/ui-memory";
 import { markDraftChannel, moveTextDraft } from "./draft-channel";
 import {

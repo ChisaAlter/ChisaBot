@@ -667,7 +667,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   padding-bottom: 8px;
   margin-bottom: -2px;
   border-bottom: 1px solid var(--line);
-  font-size: 11.5px;
+  font-size: var(--fs-13);
   line-height: 1.4;
   color: var(--ink-4);
   min-width: 0;
@@ -676,6 +676,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 .decision-origin-row strong {
   color: var(--ink-2);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .decision-origin-excerpt {
@@ -786,15 +787,15 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 }
 
 .decision-eyebrow {
-  font-size: 11.5px;
+  font-size: var(--fs-13);
   line-height: 1.35;
   color: var(--ink-4);
   font-weight: 500;
 }
 
 .decision-title {
-  font-size: 14px;
-  line-height: 1.4;
+  font-size: 15px;
+  line-height: 1.45;
   font-weight: 600;
   color: var(--ink-1);
   word-break: break-word;
@@ -802,8 +803,8 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 }
 
 .decision-sub {
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: var(--fs-14);
+  line-height: 1.55;
   color: var(--ink-3);
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -824,7 +825,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   background: var(--inset-bg);
   border: 1px solid var(--inset-border);
   padding: 11px 13px;
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   line-height: 1.5;
   color: var(--ink-2);
   display: flex;
@@ -852,7 +853,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   line-height: 1.45;
   color: var(--ink-3);
   box-sizing: border-box;
@@ -903,7 +904,7 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 
 .decision-settled-sub {
   color: var(--ink-4);
-  font-size: 12px;
+  font-size: var(--fs-13);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

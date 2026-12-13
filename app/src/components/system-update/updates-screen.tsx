@@ -896,7 +896,7 @@ function KernelSection() {
 }
 
 /**
- * 更新后自检（docs/admin-smoke.md）：用聊天同一套模型配置做一次真实往返，不建对话、不写消息。
+ * 更新后自检：用聊天同一套模型配置做一次真实往返，不建对话、不写消息。
  * 结果只留在这一页的内存里。
  */
 function SmokeSection() {
@@ -989,9 +989,8 @@ function UpdaterSetupCard({
           <CopyButton size="sm" value={command} variant="outline" />
         </div>
         <p className="sysupd-note-meta">
-          {
-            "需要 root（sudo）、systemd、Docker、python3。详见 docs/online-update.md「老部署怎么升级到可一键更新」。"
-          }
+          需要 root（sudo）、systemd、Docker 和 Python 3。
+          <a className="underline" href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/deploy.md#为已有部署安装更新器" target="_blank" rel="noreferrer">查看更新器安装说明</a>
         </p>
       </div>
     </Card>

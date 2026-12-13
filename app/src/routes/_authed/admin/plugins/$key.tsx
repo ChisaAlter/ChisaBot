@@ -1274,7 +1274,7 @@ function RouteComponent() {
                       <span
                         className={
                           tool.effect === "write"
-                            ? "text-amber-600 text-xs dark:text-amber-500"
+                            ? "text-warning text-[13px]"
                             : "text-muted-foreground text-xs"
                         }
                       >
@@ -1526,7 +1526,7 @@ function RouteComponent() {
                         role="alert"
                       >
                         <div className="flex items-start gap-2">
-                          <IconAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <IconAlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
                           <div className="min-w-0 flex-1 space-y-1 break-words [overflow-wrap:anywhere]">
                             <p className="font-medium">
                               {"检测到远程域名（Origin）变更"}
@@ -1735,7 +1735,7 @@ function RouteComponent() {
                   >
                     <div className="mb-1 flex items-center justify-between">
                       <p
-                        className="font-medium text-amber-600 text-sm dark:text-amber-500"
+                        className="font-medium text-warning text-sm"
                         id="grant-writes-heading"
                       >
                         {TOOL_SECTION_LABELS.write}

@@ -1,6 +1,6 @@
 /*
  * 链接卡（link-card.tsx，2026-10-29，版式照 Hark，材质按我们的设计系统）：只给 lc- 开头的类，不改 styles.css。
- * - 材质：卡片不是玻璃（docs/design-system.md §4：气泡、卡片不模糊），用主题的面板实色 --glass-bg-solid、
+ * - 材质：卡片不是玻璃（气泡、卡片不模糊），用主题的面板实色 --glass-bg-solid、
  *   文字 --text / --text-secondary、高光边 --glass-highlight、阴影 --shadow-2；亮 / 暗跟着令牌走，
  *   不像 Hark 那样永远深色。不用 backdrop-filter，也不用 filter。
  * - 圆角 --r-lg（20，DESIGN.md §10.3 卡片）；预览图内缩 --sp-2（8），图的圆角按同心圆角 = 20 − 8 = 12。

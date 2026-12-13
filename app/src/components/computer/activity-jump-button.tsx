@@ -1,7 +1,7 @@
 import { IconListDetails } from "@tabler/icons-react";
 import { memo } from "react";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
-import { isComputerTool, requestActivityJump } from "./activity-jump";
+import { isComputerTool, requestActivityJump } from "@/lib/computers/activity-jump";
 
 /** 聊天里的工具调用 / 电脑步骤旁边的「在活动里看」（CB-101）。 */
 function ActivityJumpButtonImpl({

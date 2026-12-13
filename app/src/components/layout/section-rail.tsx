@@ -26,7 +26,7 @@ import {
   MiniTipPortal,
   type MiniTipState,
 } from "@/components/layout/account-menu";
-import { rosterIdForScope } from "@/components/layout/glass-topbar";
+import { rosterIdForScope } from "@/components/layout/roster-scope";
 import { GlassLens } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
@@ -598,11 +598,4 @@ function SectionMiniRail({
       <MiniTipPortal tip={tip} />
     </nav>
   );
-}
-
-/** 行是否（部分）在滚动容器的可视区之外。 */
-export function rowOutOfView(row: HTMLElement, box: HTMLElement): boolean {
-  const r = row.getBoundingClientRect();
-  const b = box.getBoundingClientRect();
-  return r.top < b.top || r.bottom > b.bottom;
 }

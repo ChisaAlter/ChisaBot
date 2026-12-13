@@ -1,5 +1,5 @@
 #!/bin/bash
-# 部署后硬烟雾（PRD-P1-03 / docs/production-checklist.md）：版本、capabilities 无密钥、
+# 部署后硬烟雾（PRD-P1-03 / docs/deploy.md）：版本、capabilities 无密钥、
 # 聚合健康面（含 Local-Caller）。失败退出非 0，给更新器健康检查用 → 失败会回滚。
 # 模型往返仍走 smoke.sh（默认仅告警，不回滚；STRICT_MODEL_SMOKE=1 时一并硬失败）。
 #

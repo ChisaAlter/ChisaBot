@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 节点操作的本机实现（docs/pc-node.md §8）。纯 Node，不依赖 Electron：
+ * 节点操作的本机实现。纯 Node，不依赖 Electron：
  * Electron 版通过 hooks 提供更好的截图 / 剪贴板 / 打开网址；无 hooks 时在 Windows 上
  * 用 PowerShell 兜底，在 Linux 上用常见命令兜底（便于在 Linux 上测试）。
  */

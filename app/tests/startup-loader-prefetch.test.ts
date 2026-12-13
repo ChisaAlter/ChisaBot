@@ -2,10 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { isRedirect } from "@tanstack/react-router";
 import {
-  stashFirstMessage,
-  takeFirstMessage,
-} from "@/components/channels/transcript-messages";
-import {
   markBotDeleted,
   markChannelDeleted,
   resetDeletedGuardForTests,
@@ -24,6 +20,10 @@ import {
   channelKeys,
 } from "@/lib/channels/queries";
 import { prefetchChannelStartup } from "@/lib/channels/startup-prefetch";
+import {
+  stashFirstMessage,
+  takeFirstMessage,
+} from "@/lib/channels/transcript-messages";
 import {
   clearComposerInputs,
   dispatchComposerPrefill,

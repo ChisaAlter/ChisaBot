@@ -336,8 +336,7 @@ function unreadableNote(
  * charge per id" true by making one copy the only copy, but it changes what the
  * model is handed — a message that names a file at two points in its content
  * means to refer to it at both — and it breaks the rule that whatever runs after
- * this owns the parts it was given, which `attachment-parts.test.ts` pins with
- * `expect(result[0]).not.toBe(result[1])`. Bounding the output is this budget's
+ * this owns the parts it was given. Bounding the output is this budget's
  * job; rewriting the message is not.
  *
  * It lives HERE and not in `shared/attachments.ts` beside the other limits on
@@ -589,10 +588,7 @@ async function resolvePart(
  * second half true, and the result was a budget that bounded nothing a repeated
  * id could do to it: forty parts naming one 1 KiB file inlined 40 KiB under a
  * 1 KiB budget. Deduplicating the read is a saving; deduplicating the charge is a
- * hole. See {@link MAX_INLINED_BYTES_PER_RUN} for the full arithmetic, and
- * `attachment-parts.test.ts`, which asserts the memo and the per-part charge as
- * separate claims and measures the bound on DECODED OUTPUT BYTES rather than on
- * `budget.remaining` — the counter read zero while forty copies went out.
+ * hole. See {@link MAX_INLINED_BYTES_PER_RUN} for the full arithmetic.
  *
  * THE MEMO IS WITHIN ONE MESSAGE, WHICH IS ONE CALL OF THIS FUNCTION, AND NOT
  * ACROSS THE RUN. It is built here, so it does not outlive the message, and an id

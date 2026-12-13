@@ -20,7 +20,7 @@ import {
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { DesktopStrip } from "@/components/layout/desktop-strip";
-import type { ShellScope } from "@/components/layout/glass-topbar";
+import type { ShellScope } from "@/components/layout/roster-scope";
 import { WindowControls } from "@/components/layout/window-controls";
 import { publishBotChat } from "@/lib/agents/bot-chat-context";
 import { agentKeys } from "@/lib/agents/queries";
@@ -36,7 +36,7 @@ import { takeSidebarSearchFocus } from "@/lib/sidebar-search";
 // useIsoLayoutEffect with a browser document present rather than caching noop.
 let GlassShell: typeof import("@/components/layout/glass-shell").GlassShell;
 let GlassTopBar: typeof import("@/components/layout/glass-topbar").GlassTopBar;
-let resetToggleTipKeyboardForTest: typeof import("@/components/layout/glass-topbar").resetToggleTipKeyboardForTest;
+let resetToggleTipKeyboardForTest: typeof import("@/components/layout/toggle-tip").resetToggleTipKeyboardForTest;
 let WorkingCrewStrip: typeof import("@/components/layout/working-crew-strip").WorkingCrewStrip;
 let computePortraitIslandCenter: typeof import("@/components/layout/working-crew-strip").computePortraitIslandCenter;
 let computePortraitMaxCompactWidth: typeof import("@/components/layout/working-crew-strip").computePortraitMaxCompactWidth;
@@ -330,7 +330,7 @@ beforeAll(async () => {
     ]);
   GlassShell = glassShellMod.GlassShell;
   GlassTopBar = glassTopBarMod.GlassTopBar;
-  resetToggleTipKeyboardForTest = glassTopBarMod.resetToggleTipKeyboardForTest;
+  resetToggleTipKeyboardForTest = (await import("@/components/layout/toggle-tip")).resetToggleTipKeyboardForTest;
   WorkingCrewStrip = crewStripMod.WorkingCrewStrip;
   computePortraitIslandCenter = crewStripMod.computePortraitIslandCenter;
   computePortraitMaxCompactWidth = crewStripMod.computePortraitMaxCompactWidth;

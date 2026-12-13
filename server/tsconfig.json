@@ -3,12 +3,7 @@
   // `scripts` too: the migration runner and the culler entrypoint ship in the image, so they are
   // product code that happens to live outside `src`.
   //
-  // `../scripts/composio-smoke.ts` FOR THE SAME REASON, one directory further out. It ships in the
-  // image — the Dockerfile copies that one file and no other — it is what `docs/plugins/composio.md`
-  // tells an operator to run when Composio misbehaves, and it imports `src/plugins/composio*`
-  // directly, so it is this workspace's code that happens to live at the repository root. The rest
-  // of root `scripts/` and `deploy/` is typechecked separately by `tsconfig.tooling.json` so
-  // server-only builds remain isolated from non-server tooling dependencies.
+  // The shipped Composio diagnostic imports server internals. Other root tooling has its own tsconfig.
   //
   // `tests` is included so rebuilt formal & contract test suites stay under strict typecheck.
   "include": ["src", "scripts", "tests", "../scripts/composio-smoke.ts"]

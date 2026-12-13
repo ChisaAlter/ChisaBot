@@ -12,10 +12,13 @@
 
 | 文档                                         | 内容范围                                                                                  |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [docs/architecture.md](docs/architecture.md) | 清理后的项目级分层架构：Web 前端、服务端核心、DSH 插件、桌面壳与 Android 混合架构         |
+| [系统架构](docs/architecture.md) | Web、服务端、DSH 插件、设备节点与 Android 的依赖边界 |
+| [IM 接入](docs/im.md) · [自动化](docs/automation.md) | 接入九种消息渠道，配置定时任务、事件触发器和工作流 |
+| [在线更新](docs/online-update.md) | 检查当前版本，判断网页刷新、客户端安装和服务端更新的区别 |
 | [docs/deploy.md](docs/deploy.md)             | 容器化部署（Docker + s6）、PostgreSQL / PGlite 迁移、DSH 运行时、公网网关、备份与回滚手册 |
 | [docs/release.md](docs/release.md)           | PC 双平台（指纹分流与 Ed25519 验签）、Android 分包签名与服务端在线更新发版 SOP            |
 | [AGENTS.md](AGENTS.md)                       | 项目级工程红线、命令门禁、运行时陷阱与形式化验证要求                                      |
+| [变更记录](CHANGELOG.md) · [历史设计索引](DESIGN.md) | 查找发布说明和源码注释引用的历史设计章节 |
 
 ---
 
@@ -36,7 +39,7 @@
 
 ---
 
-## 5 分钟本地开发与验证
+## 本地开发与验证
 
 ### 环境要求
 
@@ -50,16 +53,22 @@
 # 1. 安装工作区依赖（必须使用 --linker hoisted 以满足 shared/ 跨工作区解析）
 bun install --frozen-lockfile --omit=peer --linker hoisted
 
-# 2. 安装 DSH 运行时依赖
+# 2. 独立子项目不在根工作区内。agent-computer 参与 bun run check。
+(cd agent-computer && bun install --frozen-lockfile --omit=peer)
 npm ci --prefix runtime/dsh
+# 运行桌面端测试时还需安装 PC 依赖
+ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --prefix pc
 
 # 3. 准备环境变量并执行数据库迁移（含运行时表补齐）
-cp .env.example .env
-DATABASE_URL="postgres://user:pass@127.0.0.1:5432/chisabot" bun server/scripts/migrate.ts
+[ -f .env ] || cp .env.example .env
+# 在根 .env 中配置 DATABASE_URL，确保数据库已创建并支持 vector 扩展
+bun --env-file=.env server/scripts/migrate.ts
 
 # 4. 启动前后端开发服务
 bun run dev
 ```
+
+默认打开 `http://localhost:3010`，开发代理将 API 请求转发到 `3001`。开发服务和迁移命令共用根 `.env`。容器部署读取 `deploy/.env`，数据库模式见[部署手册](docs/deploy.md)。
 
 ### 质量门禁与测试验证
 

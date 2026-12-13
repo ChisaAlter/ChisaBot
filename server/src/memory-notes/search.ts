@@ -308,20 +308,6 @@ export function searchPreFilteredMemoryNotes<T extends SearchableMemoryRow>(
   return hits.slice(0, limit).map((hit) => hit.row);
 }
 
-/** 统一应用四级可见性隔离与相关性评分的纯搜索函数。 */
-export function searchMemoryNotes<T extends SearchableMemoryRow>(
-  rows: readonly T[],
-  query: string,
-  viewer: MemoryViewer,
-  options: { kind?: MemoryKind; limit?: number } = {},
-): T[] {
-  return searchPreFilteredMemoryNotes(
-    filterReadableMemoryNotes(rows, viewer),
-    query,
-    options,
-  );
-}
-
 /** 对已完成四级可见性过滤的行执行动态召回排序（供已过滤热路径内部复用）。 */
 export function rankPreFilteredRecallNotes<T extends SearchableMemoryRow>(
   scopedRows: readonly T[],
@@ -342,20 +328,4 @@ export function rankPreFilteredRecallNotes<T extends SearchableMemoryRow>(
   }
   hits.sort((a, b) => b.score - a.score || compareMemoryKindId(a.row, b.row));
   return hits.slice(0, limit);
-}
-
-/** 为上下文动态召回块筛选高相关性记忆片段（只返回达标条目及分数）。 */
-export function rankDynamicRecallNotes<T extends SearchableMemoryRow>(
-  rows: readonly T[],
-  query: string,
-  viewer: MemoryViewer,
-  options: { limit?: number } = {},
-): Array<{ row: T; score: number }> {
-  const q = query.trim();
-  if (!q) return [];
-  return rankPreFilteredRecallNotes(
-    filterReadableMemoryNotes(rows, viewer),
-    q,
-    options,
-  );
 }

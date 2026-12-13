@@ -39,7 +39,7 @@ import {
 import "./magpie-install.css";
 
 /**
- * 「一键安装 Magpie」（DESIGN.md §15「一键安装」，docs/magpie.md §一键安装）。
+ * 「一键安装 Magpie」（DESIGN.md §15「一键安装」，docs/deploy.md）。
  *
  * 只装了 ChisaBot、服务器上没有 Magpie 的部署，在「模型平台 Magpie」页直接装上它。应用容器没有
  * docker socket，所以按钮只是排队一个 `magpie` 请求；宿主机更新程序的 magpie.sh 看到还没装，就

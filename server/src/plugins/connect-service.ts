@@ -23,8 +23,7 @@ import { type GrantedTool, REFUSAL_MARKER } from "./tools";
  * 2026-10-21 的现场：用户让星灵去连腾讯 ima，它连查都没查，回了三遍「没有连接器 / 需要管理员开通」。
  * 用同一个模型（Magpie 的 codex/gpt-6-luna）和同一条真实提示词复现，问题不在模型不会用工具，而在它的
  * 工具列表里没有一个动作和「连接一个服务」对得上：26 个工具时它去调 device_list / connector_call，
- * 只有把这样一个工具放进列表，它才 4/4 选中。见 server/tests/connect-service.test.ts 和
- * .local-run/magpie-* 探针。
+ * 只有把这样一个工具放进列表，它才 4/4 选中。
  *
  * 它做三件事：
  * 1. 这个部署里已经启用的连接器：有没有这个服务、机器人被授予了哪些工具、账号连没连；

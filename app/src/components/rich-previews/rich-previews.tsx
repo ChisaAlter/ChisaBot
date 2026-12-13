@@ -16,8 +16,8 @@ import {
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
   memo,
+  type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useContext,
   useMemo,
@@ -56,6 +56,10 @@ import {
   isDocxFile,
   remoteFileSizeQueryOptions,
 } from "@/lib/rich-previews/files";
+import {
+  imagePartialFailedMessage,
+  imageUnavailableMessage,
+} from "@/lib/rich-previews/image-state";
 import { cn } from "@/lib/utils";
 import {
   HAS_HTTP_URL_RE,
@@ -63,10 +67,6 @@ import {
   useDisplayText,
   useSettledText,
 } from "./display-text";
-import {
-  imagePartialFailedMessage,
-  imageUnavailableMessage,
-} from "./image-state";
 import { Lightbox, type LightboxImage } from "./lightbox";
 import { LinkCardStack } from "./link-card";
 import {

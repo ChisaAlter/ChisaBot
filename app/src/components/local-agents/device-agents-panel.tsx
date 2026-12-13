@@ -71,7 +71,7 @@ export function DeviceProfileBadge({ device }: { device: Pick<DeviceView, "id" |
 }
 
 /**
- * 设置 → 设备 → 某台电脑 → 本地 agent（docs/local-agents.md）：权限档位、工作区文件夹、沙盒与网络、
+ * 设置 → 设备 → 某台电脑 → 本地 agent：权限档位、工作区文件夹、沙盒与网络、
  * 已检测到的本地 agent 和默认选择、内置 agent 用哪个模型、最近的任务。只有用户能改；机器人没有改档位的工具。
  */
 export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; isThisPc: boolean }) {

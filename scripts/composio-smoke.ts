@@ -1,12 +1,7 @@
 /**
  * Does this deployment's Composio key actually open Composio?
  *
- * `server/tests/composio-live.test.ts` asks what the vendor does; this asks what THIS KEY can see.
- * They are different questions and only the second one is about an operator's own account: a key
- * with no project behind it, a project that cannot see the app, or a person who never finished the
- * consent page all produce a product that looks configured and answers nothing. So everything below
- * is a read, and every read is one an operator would otherwise make by clicking around Composio's
- * dashboard.
+ * Check which apps and connections the configured project can actually read.
  *
  * IT SEPARATES TWO STATES AND NOT THREE, WHICH IS A CORRECTION TO WHAT THIS DOCBLOCK USED TO CLAIM.
  * The promise was that a key with no project, an app with no authorization config, and an unfinished

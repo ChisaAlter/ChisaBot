@@ -43,8 +43,8 @@ import {
   MiniTipPortal,
   type MiniTipState,
 } from "@/components/layout/account-menu";
-import { rosterIdForScope } from "@/components/layout/glass-topbar";
 import { RailSidebar, RailSidebarEdge } from "@/components/layout/rail-sidebar";
+import { rosterIdForScope } from "@/components/layout/roster-scope";
 import { SidebarRuntimeModeBar } from "@/components/layout/runtime-mode-indicator";
 import { SidebarSearchField } from "@/components/layout/sidebar-search-field";
 import { Button } from "@/components/ui/button";

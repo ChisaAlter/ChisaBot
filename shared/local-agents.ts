@@ -1,5 +1,5 @@
 /**
- * 本地 agent 与权限档位（docs/local-agents.md，DESIGN.md §66，ADR-0010）。
+ * 本地 agent 与权限档位（DESIGN.md §66，ADR-0010）。
  *
  * 默认路径不变：云端机器人通过 device_* 工具一步一步操作电脑，电脑上不用装任何 agent。
  * 这里多两件事：

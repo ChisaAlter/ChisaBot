@@ -103,7 +103,7 @@ export const markdownComponents = {
     return (
       <a
         {...rest}
-        className="underline underline-offset-2 hover:no-underline"
+        className="chat-prose-link underline underline-offset-2 hover:no-underline"
         href={href}
         rel="noreferrer noopener"
         target="_blank"

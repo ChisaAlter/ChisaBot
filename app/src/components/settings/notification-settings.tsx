@@ -588,7 +588,7 @@ export function PushDevicesSection() {
                 </FieldDescription>
                 {barkInput.trim() ? (
                   parsedBark ? (
-                    <p className="text-emerald-600 text-xs dark:text-emerald-400">
+                    <p className="text-success text-[13px]">
                       {`已识别：${parsedBark.serverUrl} · Key ${maskKeyPreview(parsedBark.deviceKey)}`}
                     </p>
                   ) : (
@@ -686,15 +686,5 @@ export function PushDevicesSection() {
         </div>
       </SettingsDialog>
     </PageSection>
-  );
-}
-
-/** 兼容聚合导出：同时渲染通知偏好与移动端推送设备。 */
-export function NotificationSettingsSection() {
-  return (
-    <>
-      <NotificationPreferencesSection />
-      <PushDevicesSection />
-    </>
   );
 }

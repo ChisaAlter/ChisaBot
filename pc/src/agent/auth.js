@@ -1,6 +1,6 @@
 "use strict";
 /**
- * 登录与设备登记（docs/pc-node.md §4）。
+ * 登录与设备登记。
  *
  * 1. 账号密码登录：先试 ChisaBot 网关登录（POST /auth/login，deploy/public 这种带登录网关的部署），
  *    404 时退回 Better Auth（POST /api/auth/sign-in/email）。拿到会话 Cookie。

@@ -22,8 +22,8 @@ import {
 } from "@/hooks";
 import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
 import { DURATION_MS, prefersReducedMotion } from "@/lib/motion";
+import { imageUnavailableMessage } from "@/lib/rich-previews/image-state";
 import { cn } from "@/lib/utils";
-import { imageUnavailableMessage } from "./image-state";
 
 /**
  * 看大图（2026-10-13，聊天富预览；DESIGN.md §31）。

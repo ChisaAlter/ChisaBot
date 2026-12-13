@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 if ! test -f .env; then
   echo 'Missing deploy/.env. Copy .env.example and configure encryption keys first.' >&2
-  echo '好友可装包一键入口：sh deploy/friend-up.sh（见 docs/friend-deploy.md）。' >&2
+  echo '好友可装包一键入口：sh deploy/friend-up.sh（见 docs/deploy.md）。' >&2
   exit 1
 fi
 
@@ -15,7 +15,7 @@ refuse_bad_binds() {
   f=$1
   test -f "$f" || return 0
   if grep -E '^[[:space:]]*-[[:space:]]*"?0\.0\.0\.0:' "$f" >/dev/null 2>&1; then
-    echo "$f binds 0.0.0.0 — refused. Keep 127.0.0.1:<port>:<port> (docs/ops/trust-boundary.md)." >&2
+    echo "$f binds 0.0.0.0 — refused. Keep 127.0.0.1:<port>:<port> (docs/deploy.md)." >&2
     exit 1
   fi
   if grep -E '^[[:space:]]*-[[:space:]]*"?[0-9]+:[0-9]+("|$|/)' "$f" >/dev/null 2>&1; then
@@ -104,7 +104,7 @@ fi
 if [ "$(id -u)" = 0 ] && command -v iptables >/dev/null 2>&1; then
   iso=../scripts/ops/isolate-sidecar-app.sh
   if [ -f "$iso" ]; then
-    sh "$iso" --apply || echo "[isolate] apply failed — see docs/ops/trust-boundary.md §5.1" >&2
+    sh "$iso" --apply || echo "[isolate] apply failed — see docs/deploy.md" >&2
   fi
 fi
 echo 'ChisaBot is bound to 127.0.0.1:3001. Configure the HTTPS gateway before public access.'

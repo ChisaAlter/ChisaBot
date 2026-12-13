@@ -4,8 +4,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 import { chromium, type Page } from "playwright-core";
-import { resolveChromiumExecutable } from "./render-budget.e2e";
+import { VALID_THEME_IDS } from "../../src/lib/theme-family.ts";
+import { resolveChromiumExecutable } from "./render-budget.e2e.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../../..");
@@ -312,6 +314,70 @@ async function tabToSelector(page: Page, selector: string): Promise<void> {
   }
 }
 
+// Mount real components against the production stylesheet so link and button
+// selectors compete in the same DOM as the transcript, including nested labels.
+async function checkControlContrast(page: Page) {
+  const { outputFiles } = await build({
+    entryPoints: [path.join(__dirname, "contrast-controls.tsx")],
+    bundle: true,
+    write: false,
+    jsx: "automatic",
+    loader: { ".css": "empty" },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "import.meta.env": '{"PROD":true,"DEV":false,"BASE_URL":"/"}',
+      "import.meta.url": "location.href",
+    },
+  });
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div id="contrast-controls"></div>';
+    document.documentElement.dataset.themeSwitching = "1";
+  });
+  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.getByTestId("transcript-settings-link").waitFor();
+  await page.locator(".chat-prose a").waitFor();
+  for (const dark of [false, true]) {
+    for (const theme of VALID_THEME_IDS) {
+      const controls = await page.evaluate(({ theme, dark }) => {
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.classList.toggle("dark", dark);
+        const style = (selector: string) => {
+          const el = document.querySelector(selector);
+          if (!el) throw new Error(`Missing control: ${selector}`);
+          return getComputedStyle(el);
+        };
+        const link = '[data-testid="transcript-settings-link"]';
+        if (
+          style(link).textDecorationLine !== "none" ||
+          style(".chat-prose a").textDecorationLine !== "underline" ||
+          style(".chat-error-hint").marginTop !== "2px"
+        ) {
+          throw new Error("Markdown and error actions must keep separate styles");
+        }
+        return [
+          [link, ".btn-t"],
+          ['[data-testid="confirm-approve"]', '[data-face="idle"]'],
+          ['[data-btn-state="success"]', '[data-for="success"]'],
+          ['[data-btn-state="error"]', '[data-for="error"]'],
+        ].map(([selector, label]) => ({
+          selector,
+          fg: style(`${selector} ${label}`).color,
+          bg: style(selector).backgroundColor,
+        }));
+      }, { theme, dark });
+      for (const { selector, fg, bg } of controls) {
+        const ratio = contrastRatio(fg, bg);
+        if (parseRgba(bg).alpha !== 1 || ratio < 4.5) {
+          throw new Error(
+            `[${theme}/${dark ? "dark" : "light"}] ${selector} ${fg} on ${bg} = ${ratio.toFixed(2)}:1`,
+          );
+        }
+      }
+    }
+  }
+}
+
 export async function runFormFocusContrastE2E(options?: {
   distDir?: string;
   screenshotDir?: string;
@@ -381,7 +447,7 @@ export async function runFormFocusContrastE2E(options?: {
       '[data-test="inline-worker-input"]',
     ];
 
-    const themes = ["sky", "teal", "blue", "claude", "graphite", "deepseek"];
+    const themes = VALID_THEME_IDS;
     await page.evaluate(() => {
       document.documentElement.setAttribute("data-theme-switching", "1");
     });
@@ -467,9 +533,15 @@ export async function runFormFocusContrastE2E(options?: {
         reducedMotion: reducedMotion ? "reduce" : "no-preference",
       });
       for (const dark of [false, true]) {
-        await page.evaluate((isDark) => {
-          document.documentElement.setAttribute("data-theme", "sky");
-          document.documentElement.classList.toggle("dark", isDark);
+        await page.evaluate(async (isDark) => {
+          const root = document.documentElement;
+          root.dataset.themeSwitching = "1";
+          root.dataset.theme = "sky";
+          root.classList.toggle("dark", isDark);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          delete root.dataset.themeSwitching;
         }, dark);
 
         const expectedFocusColor = await page.evaluate(() => {
@@ -572,6 +644,7 @@ export async function runFormFocusContrastE2E(options?: {
       }
     }
 
+    await checkControlContrast(page);
     await context.close();
   } finally {
     await browser.close();
@@ -581,8 +654,8 @@ export async function runFormFocusContrastE2E(options?: {
 
 if (import.meta.main) {
   const screenshotDir = process.env.SCREENSHOT_DIR || undefined;
-  await runFormFocusContrastE2E({ screenshotDir });
+  await runFormFocusContrastE2E({ screenshotDir, distDir: process.argv[2] });
   console.log(
-    "OK: Playwright form border contrast & keyboard/pointer focus verification passed across all 12 themes and reduced-motion modes.",
+    `OK: form borders, chat, approval and save feedback contrast passed in ${VALID_THEME_IDS.length} themes × light/dark. Keyboard, pointer and reduced-motion checks passed.`,
   );
 }

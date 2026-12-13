@@ -6,7 +6,7 @@
  *   会把 `runtime/dsh` 与 `@deepseek-ai/dsh-llm` 直接内联进单文件 `local-server/server.mjs`，导致
  *   `@deepseek-ai/dsh-llm` 顶层 `createRequire(import.meta.url)("../package.json")` 与 `readiness.mjs`
  *   相对 `../package.json` 读取在桌面本地包启动瞬间崩溃。
- * - 同时遵循 `server/tests/no-raw-fetch.test.ts` Rule C3：所有动态 `import(...)` 均使用静态字面量字符串，
+ * - 所有动态 `import(...)` 均使用静态字面量字符串，
  *   仅针对 3 个受控生产候选路径（`./runtime/dsh/src/*`、`../runtime/dsh/src/*`、`../../../runtime/dsh/src/*`）
  *   并在 `pc/scripts/stage-local-server.js` 中显式以 `--external` 外置：
  *   1. `desktop-local` 启动阶段零加载 DSH 模块、零拉起 DSH 进程；

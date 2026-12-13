@@ -1493,6 +1493,7 @@ const Segment = memo(function Segment({
             <div className="chat-bubble-process">{headerSlot}</div>
           ) : null}
           <SmoothStreamdown
+            className="chat-prose"
             components={components as never}
             streaming={streaming}
           >

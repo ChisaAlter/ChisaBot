@@ -49,7 +49,7 @@ if [ -n "$TAG" ]; then
   echo "/api/version $V"
   echo "$V" | grep -q "\"buildId\":\"$TAG\"" || { echo "/api/version 不是新构建 $TAG"; exit 1; }
 fi
-# 部署后硬烟雾（docs/production-checklist.md）：version / capabilities / 聚合健康。失败 → 整次健康检查失败 → 更新器回滚。
+# 部署后硬烟雾（docs/deploy.md）：version / capabilities / 聚合健康。失败 → 整次健康检查失败 → 更新器回滚。
 # 模型往返默认仍只告警（STRICT_MODEL_SMOKE=1 才硬失败），避免上游额度抖动误回滚。
 if [ -n "$TAG" ]; then
   if [ -x "$U/post-deploy-smoke.sh" ] || [ -f "$U/post-deploy-smoke.sh" ]; then

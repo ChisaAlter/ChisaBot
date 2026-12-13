@@ -158,16 +158,14 @@ html:is(
 }
 
 .lg-btn.primary {
-  background: var(--lg-primary);
-  color: var(--lg-primary-ink);
-  border-color: color-mix(in srgb, var(--lg-primary) 85%, transparent);
-  box-shadow:
-    0 4px 12px -4px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  background: var(--ink-primary);
+  color: var(--on-primary);
+  border-color: transparent;
+  box-shadow: var(--shadow-1);
 }
 
 .lg-btn.primary:hover:not(:disabled) {
-  background: var(--lg-primary-hover);
+  background: var(--ink-primary-hover);
 }
 
 .lg-btn.sm {
@@ -1082,8 +1080,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   min-width: 34px;
   border-radius: 50%;
   border: 0;
-  background: var(--lg-primary);
-  color: var(--lg-primary-ink);
+  background: var(--ink-primary);
+  color: var(--on-primary);
   box-shadow:
     0 3px 10px -2px rgba(0, 0, 0, 0.3),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
@@ -1095,7 +1093,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 .a-monolith .glass-composer .glass-composer-send:hover:not(:disabled) {
-  background: var(--lg-primary-hover);
+  background: var(--ink-primary-hover);
   transform: scale(1.06);
   box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.36);
 }
@@ -1106,8 +1104,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 .a-monolith .glass-composer .glass-composer-send[data-testid="composer-stop"] {
-  background: var(--lg-primary);
-  color: var(--lg-primary-ink);
+  background: var(--ink-primary);
+  color: var(--on-primary);
 }
 
 .a-monolith .glass-composer .glass-composer-send[data-testid="composer-stopping"],
@@ -1555,7 +1553,7 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
   border: 0;
   background: var(--task-info);
   color: var(--task-info-ink);
-  font-size: 12px;
+  font-size: var(--fs-13);
   font-weight: 560;
   cursor: pointer;
   flex-shrink: 0;
@@ -1563,6 +1561,7 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
   transition: background-color 140ms ease, opacity 140ms ease;
 }
 
+.computer-files-banner-btn.is-primary:hover:not(:disabled),
 .computer-files-upload-btn:hover:not(:disabled) {
   background: var(--task-info-hover);
 }
@@ -1749,13 +1748,13 @@ html.dark .computer-files-banner.is-info {
 
 .computer-files-banner-btn,
 .computer-files-retry-btn {
-  height: 26px;
+  height: 32px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--r-pill);
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
   color: var(--ink-1);
-  font-size: 12px;
+  font-size: var(--fs-13);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -2435,14 +2434,14 @@ html.dark .cf-tok-comment { color: #94a3b8; }
 }
 
 .a-monolith .chat-intro-try-tag {
-  font-size: 11px;
+  font-size: var(--fs-13);
   font-weight: 620;
   color: var(--ink-3);
-  line-height: 1;
+  line-height: 1.35;
 }
 
 .a-monolith .chat-intro-try-text {
-  font-size: 13px;
+  font-size: var(--fs-14);
   font-weight: 520;
   line-height: 1.48;
   color: var(--ink-1);

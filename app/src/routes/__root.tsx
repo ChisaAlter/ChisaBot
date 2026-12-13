@@ -3,17 +3,17 @@ import {
   HeadContent,
   Outlet,
 } from "@tanstack/react-router";
-import { useDocumentEvent, useMotionRest } from "@/hooks";
-import { NotFoundRoute } from "@/components/not-found";
-import { StartupFailure } from "@/components/startup-status";
-import { SkyBackground } from "@/components/sky-background";
 import { DesktopStrip } from "@/components/layout/desktop-strip";
 import { RouteAnnouncer } from "@/components/layout/route-announcer";
+import { NotFoundRoute } from "@/components/not-found";
+import { SkyBackground } from "@/components/sky-background";
+import { StartupFailure } from "@/components/startup-status";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { LiveAnnouncer } from "@/components/ui/live-announcer";
 import { PageLoaderHost } from "@/components/ui/page-loader";
 import { Toaster } from "@/components/ui/toast";
+import { useDocumentEvent, useMotionRest } from "@/hooks";
 import { pageHead } from "@/lib/page-title";
 import type { RouterContext } from "../router-context";
 
@@ -86,9 +86,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
  * A surface that wants to explain itself claims the drop and writes its own sentence, which is what
  * the composer does with `RejectedFiles`. Silence about a file nobody can place is a poorer outcome
  * than an explanation and a far better one than losing the page.
- *
- * Exported for `app/tests/root-drop-guard.test.tsx`, which mounts it on its own rather than
- * standing up a router.
  */
 export function useUnclaimedDropGuard() {
   const refuse = (event: DragEvent) => {

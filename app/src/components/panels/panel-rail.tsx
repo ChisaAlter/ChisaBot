@@ -17,7 +17,7 @@ import {
   useState,
 } from "react";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
-import { ToggleTip } from "@/components/layout/glass-topbar";
+import { ToggleTip } from "@/components/layout/toggle-tip";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,

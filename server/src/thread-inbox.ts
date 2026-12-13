@@ -787,7 +787,7 @@ export function textOfMessage(message: Pick<Message, "content">): string {
 export const WORKER_RESULT_MARKER = "⟦chisabot:worker-result:";
 export function isWorkerResult(message: Pick<Message, "content">) {
   const text = textOfMessage(message);
-  // 本地 agent 任务的结果（docs/local-agents.md）同样是自带说明的交付消息。
+  // 本地 agent 任务的结果同样是自带说明的交付消息。
   return (
     text.startsWith(WORKER_RESULT_MARKER) ||
     text.startsWith("⟦chisabot:local-agent-result:")

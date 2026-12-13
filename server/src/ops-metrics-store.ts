@@ -5,18 +5,18 @@
  * Override with `CHISABOT_OPS_METRICS_PATH`. Load once at boot; debounce-flush after bumps
  * and on an interval so <PROD_HOST> survives restarts without a metrics vendor.
  *
- * See docs/ops/monitoring.md §「错误预算时序」.
+ * See docs/deploy.md.
  */
 import { readFile } from "node:fs/promises";
-import { defaultRuntimeEnvironment, readOpsMetricsPath } from "./config";
-import { reasonWithoutStatement } from "./db/query-failure";
-import { atomicWriteFileUnique } from "./security/file-hygiene";
 import {
   exportOpsMetricsFile,
   importOpsMetricsFile,
-  setOpsAfterBump,
   type OpsMetricsFileV1,
+  setOpsAfterBump,
 } from "../../shared/ops-counters";
+import { defaultRuntimeEnvironment, readOpsMetricsPath } from "./config";
+import { reasonWithoutStatement } from "./db/query-failure";
+import { atomicWriteFileUnique } from "./security/file-hygiene";
 
 export const DEFAULT_OPS_METRICS_PATH = "/workspace/.chisabot-ops/budgets.json";
 

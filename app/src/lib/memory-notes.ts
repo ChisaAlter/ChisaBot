@@ -10,7 +10,7 @@ import type {
   MemoryTidyUndoResult,
 } from "../../../shared/memory-notes";
 
-/** 设置 → 记忆（DESIGN.md §50，docs/memory.md）。 */
+/** 设置 → 记忆（DESIGN.md §50）。 */
 export const memoryNoteKeys = {
   all: ["memory-notes"] as const,
   list: ["memory-notes", "list"] as const,

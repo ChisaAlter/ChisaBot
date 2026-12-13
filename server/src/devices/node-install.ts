@@ -3,7 +3,7 @@ import path from "node:path";
 import { readNodeBundlePath } from "../config";
 
 /**
- * 无界面节点 chisabot-node（docs/pc-node.md §14）：Linux / macOS（也能在 Windows 上跑）的服务器节点。
+ * 无界面节点 chisabot-node（docs/architecture.md）：Linux / macOS（也能在 Windows 上跑）的服务器节点。
  *
  * - 节点程序是 pc/src/headless.js（和 PC 客户端同一套 agent 代码），网页构建时由 Vite 插件用 esbuild 打成单个
  *   `node-agent/chisabot-node.cjs`（app/vite.config.ts 的 chisabotNodeBundle），放在 APP_DIST_DIR 里；
@@ -36,7 +36,7 @@ export async function readNodeBundle(
 export function installScript(server: string): string {
   const safeServer = server.replace(/[^A-Za-z0-9:/._\-[\]]/g, "");
   return `#!/bin/sh
-# ChisaBot 服务器节点（chisabot-node）安装脚本 —— docs/pc-node.md §14
+# ChisaBot 服务器节点（chisabot-node）安装脚本 —— docs/architecture.md
 # 用法：curl -fsSL ${safeServer}/api/devices/agent/node/install.sh | sh -s -- --code cbp_xxx [--name 名称] [--no-service] [--no-full-access]
 set -eu
 SERVER="${safeServer}"

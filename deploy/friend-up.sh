@@ -98,10 +98,10 @@ say ""
 say "—— 好友包已起来 ——"
 say "本机：http://127.0.0.1:3001 （仅 loopback）"
 if [ -n "$(env_value CHISABOT_DOMAIN)" ]; then
-  say "公网：配好证书后在 deploy/public 执行 render-nginx.sh + compose up（见 docs/friend-deploy.md）"
+  say "公网：配好证书后在 deploy/public 执行 render-nginx.sh + compose up（见 docs/deploy.md）"
   say "       https://$(env_value CHISABOT_DOMAIN):$(env_value CHISABOT_HTTPS_PORT)"
 else
-  say "下一步公网：在 .env 填 CHISABOT_DOMAIN，按 docs/friend-deploy.md 开 HTTPS 网关。"
+  say "下一步公网：在 .env 填 CHISABOT_DOMAIN，按 docs/deploy.md 开 HTTPS 网关。"
 fi
-say "分享给朋友（多账号）：设置 → 账号 页已默认显示（关闭可设 CHISABOT_ACCOUNTS_UI=0），网关 config.json 设 invites:true + identitySecret=网关密钥；见 docs/accounts.md"
+say "分享给朋友（多账号）：设置 → 账号 页已默认显示（关闭可设 CHISABOT_ACCOUNTS_UI=0），网关 config.json 设 invites:true + identitySecret=网关密钥；见 docs/deploy.md"
 say "电车类定时默认保持暂停；不要 resume。"

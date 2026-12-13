@@ -2,7 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { client, tryClient } from "@/lib/client";
 import type { ChatFileView } from "../../../shared/chat-files";
 
-/** 聊天文件（DESIGN.md §56，docs/chat-files.md）。 */
+/** 聊天文件（DESIGN.md §56）。 */
 const chatFileKeys = {
   forBot: (agentId: string) => ["chat-files", "bot", agentId] as const,
 };

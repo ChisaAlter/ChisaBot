@@ -16,11 +16,13 @@
 | [browser-extension/manifest.json](../browser-extension/manifest.json) | `version` | 浏览器扩展清单版本，必须与其余四份清单完全一致 |
 | [android/app/build.gradle.kts](../android/app/build.gradle.kts) | `versionName` / `versionCode` | `versionName` 与其余四份清单完全一致；`versionCode` 必须为严格递增的正整数 |
 
+三个私有子包 `app`、`server`、`agent-computer` 的包版本独立于发布版本。服务端从构建元数据或根包读取产品版本。常规校验接受正整数版本码。正式发布时，`config` 还会比较当前提交历史中除自身外版本最高的 `vX.Y.Z` 标签，要求 Android 版本码严格递增。
+
 ### 触发规则与 Flavor 划分（[.github/workflows/release.yml](../.github/workflows/release.yml)）
 
 - **自动发布**：推送 `v<version>` Git 标签即触发完整构建、签名与 GitHub Release 上传。
 - **手动触发（`workflow_dispatch`）**：
-  - `tag` 留空：仅执行构建与产物检查，不签名、不发布（`config` job 仍校验五份发版清单版本一致）。
+  - `tag` 留空时，即使选择 Git 标签也仅构建并校验产物，跳过 PC 清单签名与 Android 密钥注入，不发布（`config` job 仍校验五份发版清单版本一致）。
   - `tag` 填写 `v<version>`：**必须**在 Actions 的 `Use workflow from` 中选择同一标签（`pc-release` Environment 仅允许 `v*` 标签运行），`config` job 会运行 `node scripts/check-version-parity.mjs --tag "$tag"` 校验五份清单版本一致以及 `tag == v$version`。
 - **两种 Flavor**：
   - `generic`（通用版）：不内置服务器地址，更新源指向本仓库 GitHub Releases，发布至公开 Release。
@@ -48,51 +50,28 @@
   4. 执行 `npx electron-builder --win nsis zip --x64 --publish never`，校验 `app.asar` 与 `dist/win-unpacked/resources/local-server`。
   5. 执行 `node scripts/prepare-release-build.js --finalize-manifest --manifest dist/latest.yml --dist-dir dist`（指纹盖章、安装包 `sha512` 复核、写出 `flavor.txt` 与 `update-keys.json`）。
 - **macOS（`pc-mac` 主池 `macos-15-intel` + `pc-mac-fallback` 跨架构容灾备池 `macos-15`，共用 [.github/actions/build-pc-mac/action.yml](../.github/actions/build-pc-mac/action.yml)）**：
-  1. 支持通过 `workflow_dispatch` 的 `mac_runner` 参数在 `macos-15-intel` / `macos-15` / `macos-26-intel` / `macos-26` 白名单间切换主池并自动配对跨架构备池；主池成功时备池自动跳过，主池排队或失败时备池自动接管（产物名独立为 `pc-mac-primary-*` / `pc-mac-fallback-*` 避免 409 冲突）。
+  1. 支持通过 `workflow_dispatch` 的 `mac_runner` 参数在 `macos-15-intel` / `macos-15` / `macos-26-intel` / `macos-26` 白名单间切换主池并自动配对跨架构备池；主池成功时备池自动跳过，主池结束且未成功时备池接管，主池仍在排队时备池等待（产物名独立为 `pc-mac-primary-*` / `pc-mac-fallback-*` 避免 409 冲突）。
   2. 先以 `darwin/arm64` 执行 `--stage-dsh-only`，再以 `darwin/x64` 执行 `--merge-dsh-native` 叠加双架构原生可选包。
   3. 执行 `prepare-release-build.js --configure` → `electron-builder --mac dmg zip --arm64 --x64 --publish never` → 双架构校验 `app.asar` 与 `resources/local-server` → `prepare-release-build.js --finalize-manifest --manifest dist/latest-mac.yml`。
 
 ---
 
-## 3. `shell-fingerprint.json` 与 `chisabotShell` / `chisabotClient` 分流机制
+## 3. 安装分流与签名
 
-[pc/scripts/shell-fingerprint.js](../pc/scripts/shell-fingerprint.js) 驱动桌面端两级更新分流：
+先由 [shell-fingerprint.js](../pc/scripts/shell-fingerprint.js) 写入和核对外壳、客户端指纹，再由独立的 `pc-sign` 任务签署清单。打包机不接触签名私钥。安装分流规则见[桌面端更新](online-update.md)，公钥配置与篡改检查见[更新签名](pc-update-signing.md)。
 
-- **构建期产物**：`pc/src/shell-fingerprint.json` 已在 `pc/.gitignore` 中忽略、不提交进 Git。每次打包前由 `prepare-release-build.js --configure` 运行 `--write` 现场生成并打入 `app.asar`，打包后再由 `--finalize-manifest` 运行 `--stamp` 将同源指纹写入 `latest.yml` / `latest-mac.yml`（若两者不一致则直接失败中止）。
-- **两级指纹与客户端决策（[pc/src/updater.js](../pc/src/updater.js)）**：
-
-| 清单字段 | 计算范围 | 运行时更新行为 |
-| --- | --- | --- |
-| `chisabotShell` | 图标（`build/icon.ico`、`build/icons/*.ico`、`assets/icon.png`、`assets/tray-*.png`）、`build/installer.nsh`、`pc/package.json` 外壳键白名单（`appId`/`asar`/`win`/`nsis`/`electronLanguages`）、`electron` / `electron-builder` 及原生依赖版本 | 与本机不同（或显式传入 `--full` 写入 `fullInstall: true`）时，Windows 端走**完整重新安装**（不带 `--updated`，以 `/S --force-run` 重建快捷方式并刷新图标缓存） |
-| `chisabotClient` | `chisabotShell` + `pc/package.json#dependencies` + `pc/src/` 与随包内置 `app/`、`shared/` 源码（排除生成文件与单测） | 远端版本更高但 `chisabotShell` 与 `chisabotClient` 均未变化时，说明本次发版仅改了服务端或在线网页，桌面端**跳过安装包下载**，由网页提示平滑刷新 |
-| 仅 `chisabotClient` 变化 | 外壳未变、客户端逻辑变化 | 走常规静默增量/替换更新（Windows `--updated /S` 保留快捷方式；macOS 由 Squirrel.Mac 替换 `.app`） |
-
----
-
-## 4. PC 更新清单 Ed25519 签名（`pc-sign` job）
-
-- **密钥隔离**：签名私钥 `PC_UPDATE_SIGNING_KEY`（Ed25519 PKCS8 PEM）仅存在于 `pc-release` Environment，绝不注入运行 `electron-builder` 的构建机。
-- **公钥策略**：
-  - `generic` 正式发布强制要求 [pc/src/update-keys.json](../pc/src/update-keys.json) 非空，且签名私钥对应的 `keyId` 必须在公钥表中。
-  - `custom` 自建版由仓库变量 `CHISABOT_UPDATE_PUBKEYS` 在 `--configure` 阶段生成公钥表；留空时跳过签名且该自建包客户端不验签。
-- **签名与篡改自检**（[pc/scripts/sign-update.js](../pc/scripts/sign-update.js)）：
-  - 签名永远在 `--stamp` 之后执行，为 `latest.yml` 与 `latest-mac.yml` 写入 `chisabotSig`（多架构清单同时为 `files[]` 每项写入 `chisabotSigs`）。
-  - 签完立即执行 `node scripts/sign-update.js --verify <manifest> --keys <keys> --tamper-check`，依次篡改 `version`、`path`、`sha512`、`size`、`chisabotShell`、`fullInstall` 及安装包首字节，任一项未被拒绝即中止发布。
-
----
-
-## 5. Android 构建、拆包与签名门禁
+## 4. Android 构建、拆包与签名门禁
 
 `android` job（`ubuntu-latest`、Temurin JDK 17、Gradle 8.9）按以下规则产出安装包：
 
-1. **签名密钥**：读取 Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），按魔数自动识别 `JKS` / `PKCS12`，执行 `gradle --no-daemon assembleRelease`。
-2. **ABI 拆包与校验**：默认启用 NSH 原生聊天层（`minSdk=26`），Release 自动拆分为 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三个独立 APK（避免将三套 `libnsh.so` 打进单个 fat APK）；构建脚本逐包运行 `apksigner verify --print-certs` 与 `aapt2 dump badging`，强制校验证书信息、`minSdk` 一致性以及无跨架构混包。
+1. **构建与签名**。仅发布时读取 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，按魔数自动识别 `JKS` / `PKCS12`。所有构建都执行 `gradle --no-daemon testReleaseUnitTest assembleRelease`。
+2. **ABI 拆包与校验**。默认启用 NSH 原生聊天层（`minSdk=26`），Release 自动拆分为 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三个独立 APK。每包运行 `aapt2 dump badging` 核对 `minSdk` 和目标架构。已签名的包额外运行 `apksigner verify --print-certs`。
 3. **更新清单**：生成 `chisabot-android.json`（自建版为 `latest.json`），包含 `version`、`versionCode`、`minSdk`、默认 `arm64-v8a` 的 `url` / `sha256`、`abis` 映射表与发布说明（优先读取 `.github/release-notes/v<version>.android.txt`）。
 4. **未签名拦截**：若未配置签名 Secrets，必须通过 `workflow_dispatch` 提供 `signed_apk_url`（仅允许 `https://`）+ `signed_apk_sha256` 完成离线签名替换；否则 `release` job 检测到任何 `*-unsigned.apk` 直接中止发布。
 
 ---
 
-## 6. Release 终检、校验和清单、上传与构建溯源（`release` job）
+## 5. Release 终检、校验和清单、上传与构建溯源（`release` job）
 
 在 `Externally signed APK`（如有）与 `Signed APK required` 检查完成后，流水线会先在 `release-assets/` 中生成确定性的 `SHA256SUMS.txt`：按 POSIX 区域设置顺序（`LC_ALL=C sort`）排序所有最终发布文件，使用标准 `sha256sum` 格式（`<hex_digest>  <filename>`）写入，并排除 `flavor.txt`、`update-keys.json` 以及 `SHA256SUMS.txt` 本身。
 
@@ -130,11 +109,11 @@ gh attestation verify <artifact-file> --repo ChisaAlter/ChisaBot
 
 ---
 
-## 7. 服务端在线更新 SOP
+## 6. 服务端在线更新 SOP
 
 生产服务器部署通过宿主机 `chisabot-updater`（[deploy/updater/update.sh](../deploy/updater/update.sh)）完成在线升级，日常通过管理后台「系统更新」或 [scripts/ops/deploy-serial.sh](../scripts/ops/deploy-serial.sh) 经队列触发：
 
 - **模式自动判别**：比对 [deploy/updater/deps-fingerprint.sh](../deploy/updater/deps-fingerprint.sh) 指纹——
   - 依赖与底座未变 → **快速代码更新**（`prepare → deps → backup → frontend → image → swap → health → done`），基于当前底座覆盖代码与前端产物层。
-  - `bun.lock` / `package.json` / `Dockerfile` / `docker/` 有变（或指定 `--full`）→ **完整构建**（`prepare → deps → backup → build → load → swap → health → done`），使用内存受限 `docker buildx` 构建器按根 [Dockerfile](../Dockerfile) 全量构建，上线成功后晋升为新底座（写入 `base.env`）。
-- **版本感知与回滚**：新容器通过 `/app/build-info.json` 暴露 `GET /api/version`，打开中的 Web 与桌面端自动比对 `VITE_CHISABOT_BUILD_ID` 提示平滑刷新；每次切换前保留历史镜像（至少保留 `KEEP_IMAGES >= 3`）与 `compose.yaml.before-<tag>`，异常时自动或经 [scripts/ops/cutback.sh](../scripts/ops/cutback.sh) 秒级切回上一版。
+  - 底座指纹变化或指定 `--full` 时执行**完整构建**（`prepare → deps → backup → build → load → swap → health → done`）。仅修改根包的版本号不会改变底座指纹。构建器用根 [Dockerfile](../Dockerfile) 构建镜像，上线成功后将新底座写入 `base.env`。
+- **版本记录**　容器从 `/app/build-info.json` 读取 `GET /api/version` 所需信息。每次切换前保留历史镜像和旧配置。环境变量模式记录 `.image.before-<tag>`，固定镜像模式保留 `compose.yaml.before-<tag>`。回滚目标和结果检查见[部署手册](deploy.md)。

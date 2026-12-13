@@ -346,7 +346,7 @@ function RouteComponent() {
               <span
                 className={
                   tool.effect === "write"
-                    ? "text-amber-600 text-xs dark:text-amber-500"
+                    ? "text-warning text-[13px]"
                     : "text-muted-foreground text-xs"
                 }
               >

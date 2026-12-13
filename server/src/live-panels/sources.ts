@@ -1,5 +1,5 @@
 /**
- * 面板的直连数据源（2026-10-22，docs/live-panel-sources.md）。
+ * 面板的直连数据源（2026-10-22）。
  *
  * 机器人只写一次规范，宿主按每个源自己的 intervalSec 去取数（HTTP 走保险箱的 request，命令走本机 shell），
  * 值回填到规范里 `{"$state": "/live/<id>"}` 绑定的位置。取数不花 token，所以刷新频率可以到秒级。
@@ -18,6 +18,9 @@ import { checkPublicUrl } from "../../../shared/net/ssrf";
 import { defaultRuntimeEnvironment } from "../config";
 import { spawnProcess } from "../runtime/compat";
 import {
+  type LivePanelDataSource,
+  type LivePanelSourceReading,
+  type LivePanelSourceState,
   MAX_SOURCE_INTERVAL_SEC,
   MAX_SOURCES_PER_PANEL,
   MIN_SOURCE_INTERVAL_SEC,
@@ -25,9 +28,6 @@ import {
   SOURCE_COMMAND_TIMEOUT_MS,
   SOURCE_HTTP_TIMEOUT_MS,
   SOURCE_VALUE_MAX_CHARS,
-  type LivePanelDataSource,
-  type LivePanelSourceReading,
-  type LivePanelSourceState,
 } from "./source-types";
 import { LivePanelError } from "./store";
 

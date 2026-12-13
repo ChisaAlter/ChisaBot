@@ -1,7 +1,7 @@
 import { mediaTypeOf, namesNoFormat } from "./attachments";
 
 /**
- * 聊天文件与图片生成（DESIGN.md §56，docs/chat-files.md）。服务器和网页共用的类型与常量。
+ * 聊天文件与图片生成（DESIGN.md §56）。服务器和网页共用的类型与常量。
  *
  * - 用户在机器人聊天里上传的文件、机器人生成 / 修改的图片、机器人用 file_share 交给用户的工作区文件，
  *   都存成一行 chisabot_chat_files（字节在库里，按人隔离），网址 `/api/chat-files/<id>`。

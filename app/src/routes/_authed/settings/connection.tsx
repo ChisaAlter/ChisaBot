@@ -1020,7 +1020,7 @@ function LocalMigrationDialog({
                 data-testid="migration-result-summary"
                 role="status"
               >
-                <p className="font-medium text-emerald-600 dark:text-emerald-400">
+                <p className="font-medium text-success">
                   {"迁移已完成"}
                 </p>
                 <p className="mt-1 text-muted-foreground text-xs">

@@ -43,7 +43,7 @@ type UiModules = {
   SectionRail: typeof import("@/components/layout/section-rail").SectionRail;
   SidebarShell: typeof import("@/components/layout/sidebar-shell").SidebarShell;
   TooltipProvider: typeof import("@/components/ui/tooltip").TooltipProvider;
-  rosterIdForScope: typeof import("@/components/layout/glass-topbar").rosterIdForScope;
+  rosterIdForScope: typeof import("@/components/layout/roster-scope").rosterIdForScope;
   RouteAnnouncer: typeof import("@/components/layout/route-announcer").RouteAnnouncer;
   SkipToMainLink: typeof import("@/components/layout/skip-to-main-link").SkipToMainLink;
   MAIN_CONTENT_ID: string;
@@ -200,7 +200,7 @@ beforeAll(async () => {
     import("@/components/layout/section-rail"),
     import("@/components/layout/sidebar-shell"),
     import("@/components/ui/tooltip"),
-    import("@/components/layout/glass-topbar"),
+    import("@/components/layout/roster-scope"),
     import("@/components/layout/route-announcer"),
     import("@/components/layout/skip-to-main-link"),
     import("@/components/theme-provider"),

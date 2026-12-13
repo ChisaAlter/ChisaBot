@@ -2,13 +2,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { type BaseEvent, EventType } from "@ag-ui/client";
 
 /*
- * 一轮回答的分段计时（首字延迟 PR）：请求进门 → 排队（会话守卫、建线程、个人记忆）→ 组装工具 → 拼提示词 →
- * 远端接住（RUN_STARTED）→ 模型第一个字 / 第一次工具调用 → 结束。每轮一行 JSON（type: "run-timing"），
- * 只记毫秒数和计数，不记任何消息内容、工具参数或身份信息。
+ * 一次执行一条记录。恢复执行沿用 runId，订阅者重连不另计。
+ * 只记运行标识、结果、耗时与计数，排除消息内容、工具参数和用户身份。
  */
 
 type RequestTiming = { at: number; marks: Map<string, number> };
 const requests = new AsyncLocalStorage<RequestTiming>();
+const runs = new AsyncLocalStorage<RunTimer>();
 const clock = () => performance.now();
 
 /** `/api/conversations/*` 进门时调用：这次请求之后发生的一切（包括 agent.run）都能读到进门时刻。 */
@@ -21,26 +21,31 @@ export function markRequest(name: string, at: number = clock()): void {
   requests.getStore()?.marks.set(name, at);
 }
 
+export function markRunStage(stage: "assembled" | "sent"): void {
+  runs.getStore()?.mark(stage);
+}
+
 export type RunTiming = {
   type: "run-timing";
   runId: string;
   outcome: "finished" | "error" | "cancelled" | "closed";
-  /** 进门 → agent.run 开始：会话守卫、建线程、运行时路由、个人记忆这些都在里面。 */
+  /** 请求到达至执行器接手。后台回合可能没有请求。 */
   queueMs: number | null;
   /** 其中个人记忆 / 技能目录 / 预置技能这段读了多久。 */
   memoryMs: number | null;
-  /** agent.run 开始 → 工具组装好。 */
+  /** 执行器接手至工具组装完成，包含历史准备与核心路由。 */
   assembleMs: number | null;
   /** 工具组装好 → 提示词和消息拼好、交给远端。 */
   prepareMs: number | null;
-  /** 交给远端 → 远端回 RUN_STARTED。 */
+  /** 交给执行内核至该内核发出 RUN_STARTED，不计客户端的提前受理回执。 */
   remoteStartMs: number | null;
   /** 交给远端 → 模型第一个字（TEXT_MESSAGE_CONTENT）。 */
   firstTokenMs: number | null;
   /** 交给远端 → 第一次工具调用开始。 */
   firstToolMs: number | null;
-  /** 进门（没有就从 agent.run 开始）→ 第一个字：用户实际等的那段里服务器占了多少。 */
+  /** 请求到达至首个文本事件。没有请求时从执行器接手算起。 */
   firstTextMs: number | null;
+  /** 与 firstTextMs 使用同一起点，直到执行结束。 */
   totalMs: number;
   toolCalls: number;
 };
@@ -64,6 +69,10 @@ export class RunTimer {
   ) {
     this.request = request;
     this.started = now();
+  }
+
+  run<T>(execute: () => T): T {
+    return runs.run(this, execute);
   }
 
   mark(stage: "assembled" | "sent"): void {
@@ -96,6 +105,7 @@ export class RunTimer {
         : Math.max(0, Math.round(to - from));
     const memoryStart = this.request?.marks.get("memory-start");
     const memoryEnd = this.request?.marks.get("memory-end");
+    const origin = this.request?.at ?? this.started;
     return {
       type: "run-timing",
       runId: this.runId,
@@ -107,8 +117,8 @@ export class RunTimer {
       remoteStartMs: span(this.sent, this.remoteStarted),
       firstTokenMs: span(this.sent, this.firstText),
       firstToolMs: span(this.sent, this.firstTool),
-      firstTextMs: span(this.request?.at ?? this.started, this.firstText),
-      totalMs: span(this.started, this.now()) ?? 0,
+      firstTextMs: span(origin, this.firstText),
+      totalMs: span(origin, this.now()) ?? 0,
       toolCalls: this.toolCalls,
     };
   }

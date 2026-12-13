@@ -1,7 +1,7 @@
-import { createContext, type ComponentProps, useContext } from "react";
+import { type ComponentProps, createContext, useContext } from "react";
 import { Sidebar, SidebarRail } from "@/components/ui/sidebar";
 
-/** 在 `LeftRail`（DESIGN.md §84）里时，各自的左栏只出内容，不再各套一个 `Sidebar` 容器。 */
+/** `LeftRail` 已持有 `Sidebar` 容器，子侧栏只渲染内容。 */
 export const InLeftRail = createContext(false);
 
 /** 这条左栏这会儿藏着（在设置 / 管理里留着没卸载，`LeftRail` 的 `parked`）：里面的东西别抢焦点等全局请求。 */

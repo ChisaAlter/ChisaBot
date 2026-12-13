@@ -59,8 +59,12 @@ jobs:
         run: bun run test:perf-budget
       - name: Public auth-web Playwright tests
         run: bun run test:auth-web
+      - name: UI contrast and focus in Chromium
+        run: node app/tests/e2e/form-focus-contrast.e2e.ts
       - name: Release version parity check
         run: bun run check:versions
+      - name: Host update, rollback and database selection
+        run: bash deploy/updater/tests/host-commands.sh
       - name: Browser extension build and manifest validation
         run: bun run build:extension
       - name: Self-hosted updater cutover tests

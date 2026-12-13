@@ -1,5 +1,5 @@
 /**
- * 任务中心的接线层（docs/research/task-center-core-handoff.md）。
+ * 任务中心的接线层。
  *
  * service.ts 只管队列、租约、依赖与 Outbox 生命周期；这里决定「谁巡检、谁规划、谁执行、怎么通知」：
  * - collect：task-center/sources.ts 的八种采集器，只读，凭据走既有账号连接，不落 config。

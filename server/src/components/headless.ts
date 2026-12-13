@@ -19,11 +19,8 @@ import type { ComponentStore } from "./store";
  * events, so opening the conversation later draws the real component with the renderer the app
  * registers under the same name. Nothing here draws anything.
  *
- * THE PARAMETER SCHEMAS ARE A MIRROR of the ones beside each React chart and card in
- * `app/src/components/gallery/`. The server image does not ship the app's sources, and a shared
- * module cannot import zod under the isolated install, so the schema is declared twice and
- * `server/tests/headless-components.test.ts` fails the moment the two stop producing the same JSON
- * Schema. Decisions (`askApproval`, `askChoice`, `askForm`) are deliberately absent: they suspend
+ * Keep the parameter schemas aligned with the React renderers in app/src/components/gallery/.
+ * Decisions (`askApproval`, `askChoice`, `askForm`) are deliberately absent: they suspend
  * the run for a person's answer, which a headless turn reaches through `ask_person`, not by drawing a
  * card nobody is looking at.
  */

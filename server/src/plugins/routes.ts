@@ -3053,8 +3053,7 @@ export function createPluginRoutes(
        * grant naming no app. `store.grant` is a bare upsert and a Bot's skills are read by slug
        * alone, so the row sat there granting nothing until somebody wrote a skill under that name,
        * and then that skill was on this Bot with nobody having put it there. On a Bot the
-       * deployment shares, that is one person's instructions answering everybody:
-       * `skill-uninstall-grants.integration.test.ts` guards the same room from the uninstall side.
+       * deployment shares, that is one person's instructions answering everybody.
        */
       if ((await store.skillOwner(ref)) === undefined) {
         return `There is no skill called ${ref}.`;

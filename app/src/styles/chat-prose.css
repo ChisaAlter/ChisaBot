@@ -37,7 +37,7 @@
   border: 1px solid var(--chat-user-border);
   box-shadow: var(--chat-user-shadow);
   color: var(--ink-1);
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.55;
 }
 
@@ -131,7 +131,7 @@ html.dark
   max-width: 100%;
   padding: 10px 14px;
   border-radius: var(--r-bot-bubble, 18px);
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.58;
 }
 
@@ -192,7 +192,11 @@ html.dark
 
 [data-slot="bubble"].chat-turn-error-bubble
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
-  border-color: color-mix(in srgb, var(--sem-danger) 35%, transparent);
+  --surface-bg: color-mix(in srgb, var(--sem-danger-soft) 38%, var(--surface-solid-bubble));
+  --surface-border: var(--sem-danger-border);
+  --surface-shadow: 0 0 0 0 transparent;
+  --surface-highlight: 0 0 0 0 transparent;
+  padding: 14px 16px;
 }
 
 .chat-wait-row {
@@ -485,41 +489,30 @@ html[data-a11y-motion="reduce"] .chat-wait-dot {
 }
 
 /* ── 3. AI 正文 Markdown 排版系统（短聊 / 文档 / 群聊嵌入共用统一字阶韵律） ────────────── */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"] {
-  font-size: 14.5px;
+.chat-prose {
+  font-size: 15px;
   line-height: 1.62;
   letter-spacing: 0.004em;
   color: var(--ink-1);
   text-rendering: optimizeLegibility;
 }
 
-html[data-theme="claude"]
-  :is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"] {
+html[data-theme="claude"] .chat-prose {
   font-family: var(--font-claude-serif);
-  font-size: 15px;
   line-height: 1.66;
 }
 
 /* 覆盖 Streamdown 根容器的 space-y-4（margin-block-end: 1rem），由排版韵律统一接管间距。 */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  > div
-  > * {
+.chat-prose > * {
   margin-block-start: 0;
   margin-block-end: 0;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  p {
+.chat-prose p {
   margin: 0;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(
+.chat-prose :is(
     p,
     ul,
     ol,
@@ -544,10 +537,8 @@ html[data-theme="claude"]
   margin-top: 10px;
 }
 
-/* 标题严格单调相对字阶（h1 20px > h2 17px > h3 15px > 正文 14.5px） */
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  h1 {
+/* 标题按正文字号逐级放大。 */
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose h1 {
   font-size: 1.38em;
   font-weight: 650;
   line-height: 1.35;
@@ -556,9 +547,7 @@ html[data-theme="claude"]
   margin: 20px 0 0;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  h2 {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose h2 {
   font-size: 1.172em;
   font-weight: 640;
   line-height: 1.4;
@@ -567,9 +556,7 @@ html[data-theme="claude"]
   margin: 18px 0 0;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  h3 {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose h3 {
   font-size: 1.035em;
   font-weight: 600;
   line-height: 1.45;
@@ -578,9 +565,7 @@ html[data-theme="claude"]
   margin: 15px 0 0;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(h4, h5, h6) {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose :is(h4, h5, h6) {
   font-size: 1em;
   font-weight: 600;
   line-height: 1.5;
@@ -588,33 +573,23 @@ html[data-theme="claude"]
   margin: 14px 0 0;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  > div
-  > :is(h1, h2, h3, h4, h5, h6):first-child {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose > :is(h1, h2, h3, h4, h5, h6):first-child {
   margin-top: 0;
 }
 
 /* 中文独占粗体小节头（上疏 18px / 下密 6px，由渲染层标记 data-prose-lead="true"） */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-prose-lead="true"] {
+.chat-prose [data-prose-lead="true"] {
   margin-top: 18px;
   font-size: 1em;
   font-weight: 650;
   color: var(--ink-1);
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  > div
-  > [data-prose-lead="true"]:first-child {
+.chat-prose > [data-prose-lead="true"]:first-child {
   margin-top: 0;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-prose-lead="true"]
+.chat-prose [data-prose-lead="true"]
   + :is(
     p,
     ul,
@@ -626,9 +601,7 @@ html[data-theme="claude"]
   margin-top: 6px;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  h1
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose h1
   + :is(
     p,
     ul,
@@ -640,9 +613,7 @@ html[data-theme="claude"]
   margin-top: 10px;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  h2
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose h2
   + :is(
     p,
     ul,
@@ -654,9 +625,7 @@ html[data-theme="claude"]
   margin-top: 8px;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(h3, h4, h5, h6)
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose :is(h3, h4, h5, h6)
   + :is(
     p,
     ul,
@@ -668,99 +637,71 @@ html[data-theme="claude"]
   margin-top: 6px;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(h1, h2)
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose :is(h1, h2)
   + :is(h2, h3, h4, h5, h6) {
   margin-top: 8px;
 }
 
 /* 列表悬挂缩进 */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(ul, ol) {
+.chat-prose :is(ul, ol) {
   list-style-position: outside;
   padding-inline-start: 22px;
   margin: 0 0 12px;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  ol {
+.chat-prose ol {
   font-variant-numeric: tabular-nums;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  li
+.chat-prose li
   :is(ul, ol) {
   padding-inline-start: 20px;
   margin: 4px 0 0;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  li {
+.chat-prose li {
   padding: 0;
   margin: 4px 0;
   color: var(--ink-2);
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  li
+.chat-prose li
   + li {
   margin-top: 4px;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  li::marker {
+.chat-prose li::marker {
   color: var(--ink-4);
   font-weight: 500;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  li
+.chat-prose li
   > p {
   display: block;
   margin: 0;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  li
+.chat-prose li
   > p
   + p {
   margin-top: 6px;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  > div
-  > :first-child {
+.chat-prose > :first-child {
   margin-top: 0;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  > div
-  > :last-child {
+.chat-prose > :last-child {
   margin-bottom: 0;
 }
 
 /* 加粗、行内代码与链接 */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(strong, [data-streamdown="strong"]) {
+.chat-prose :is(strong, [data-streamdown="strong"]) {
   font-weight: 650;
   color: var(--ink-1);
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is([data-streamdown="inline-code"], :not(pre) > code) {
+.chat-prose :is([data-streamdown="inline-code"], :not(pre) > code) {
   font-family: var(--font-code);
   font-size: 12.5px;
   line-height: 1.4;
@@ -772,9 +713,7 @@ html[data-theme="claude"]
   word-break: break-word;
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  a:not([class*="rounded-md"]) {
+.chat-prose .chat-prose-link {
   color: var(--accent-ink);
   font-weight: 500;
   text-decoration: underline;
@@ -783,24 +722,18 @@ html[data-theme="claude"]
   transition: text-decoration-color 140ms var(--ease-out);
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  a:not([class*="rounded-md"]):hover {
+.chat-prose .chat-prose-link:hover {
   text-decoration-color: var(--accent);
 }
 
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  a:not([class*="rounded-md"]):focus-visible {
+.chat-prose .chat-prose-link:focus-visible {
   outline: 2px solid var(--focus-line);
   outline-offset: 2px;
   border-radius: 3px;
 }
 
 /* 引用块：中性极细左线无背景重框，与无彩条回复引用锚点明确区隔，取消中文伪斜体 */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  blockquote {
+.chat-prose blockquote {
   font-style: normal;
   margin: 12px 0;
   padding: 2px 0 2px 13px;
@@ -808,22 +741,18 @@ html[data-theme="claude"]
   background: transparent;
   border-radius: 0;
   color: var(--ink-3);
-  font-size: 13.8px;
+  font-size: 14px;
 }
 
 /* 分割线 */
-:is(.chat-doc-flow, .chat-short-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  hr {
+.chat-prose hr {
   margin: 16px 0;
   border: 0;
   border-top: 1px solid var(--line);
 }
 
 /* 表格：单层外框，使用 --inset-soft 保持浅色主题与 --stage-bg 清晰层次，允许首列自然换行 */
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="table-wrapper"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="table-wrapper"] {
   margin: 12px 0;
   padding: 0;
   gap: 0;
@@ -834,9 +763,7 @@ html[data-theme="claude"]
   overflow: hidden;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="table-wrapper"]
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="table-wrapper"]
   > div:last-child {
   border: 0;
   border-radius: 0;
@@ -844,33 +771,25 @@ html[data-theme="claude"]
   overflow-x: auto;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="table-wrapper"]
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="table-wrapper"]
   > div:first-child:not(:last-child) {
   padding: 5px 12px;
   border-bottom: 1px solid var(--line);
   background: transparent;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="table"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="table"] {
   width: 100%;
   border-collapse: collapse;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="table-header"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="table-header"] {
   background: transparent;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  th {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose th {
   padding: 9px 13px;
   text-align: left;
   font-size: 12px;
@@ -881,9 +800,7 @@ html[data-theme="claude"]
   border-bottom: 1px solid var(--line);
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  td {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose td {
   padding: 9px 13px;
   font-size: 13px;
   line-height: 1.5;
@@ -892,34 +809,26 @@ html[data-theme="claude"]
   border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  :is(th, td):first-child {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose :is(th, td):first-child {
   min-width: 96px;
   white-space: normal;
   word-break: break-word;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  tbody
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose tbody
   tr:last-child
   td {
   border-bottom: 0;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  tbody
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose tbody
   tr:hover
   td {
   background: var(--hover-wash);
 }
 
 /* 代码块：统一单层 12px 卡片，浅色走 --inset-soft 与 --stage-bg 明确明度分离 */
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="code-block"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="code-block"] {
   margin: 12px 0;
   padding: 0;
   gap: 0;
@@ -930,9 +839,7 @@ html[data-theme="claude"]
   overflow: hidden;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="code-block-header"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="code-block-header"] {
   min-height: 32px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
@@ -942,15 +849,11 @@ html[data-theme="claude"]
 }
 
 html.dark
-  :is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="code-block-header"] {
+  :is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="code-block-header"] {
   background: rgba(255, 255, 255, 0.035);
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="code-block-actions"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="code-block-actions"] {
   border: 0;
   background: transparent;
   backdrop-filter: none;
@@ -958,9 +861,7 @@ html.dark
   gap: 2px;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="code-block-body"] {
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="code-block-body"] {
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -969,9 +870,7 @@ html.dark
   line-height: 1.55;
 }
 
-:is(.chat-doc-flow, [data-bubble-tier="embedded"])
-  [data-slot="bubble-content"]
-  [data-streamdown="code-block-body"]
+:is(.chat-doc-flow, [data-bubble-tier="embedded"]) .chat-prose [data-streamdown="code-block-body"]
   pre {
   margin: 0;
   padding: 0;

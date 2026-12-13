@@ -57,8 +57,7 @@ export type UpgradeDispatcherDeps = {
 /**
  * Bun.serve pre-Hono WebSocket upgrade dispatcher.
  *
- * Extracted so `route-auth-inventory.test.ts` can enumerate and exercise the exact same
- * authentication and ownership guards that run before `app.fetch`. Returns `null` when the
+ * Checks authentication and ownership before `app.fetch`. Returns `null` when the
  * request is not one of the registered upgrade routes.
  */
 export function createUpgradeDispatcher(deps: UpgradeDispatcherDeps) {

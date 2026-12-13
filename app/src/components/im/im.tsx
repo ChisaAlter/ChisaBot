@@ -18,16 +18,6 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { useAbortScope, useExternalConnection } from "@/hooks";
-import {
-  IM_PLATFORMS,
-  IM_STATUS_LABEL,
-  type ImConnectionView,
-  type ImField,
-  type ImPlatform,
-  type ImPlatformInfo,
-  imPlatform,
-} from "../../../../shared/im";
 import { PairQr } from "@/components/devices/pair-phone";
 import { PageEmpty, PageRows, PageSkeleton } from "@/components/layout/page-shell";
 import { SecretInput, StatusPill } from "@/components/settings/settings-primitives";
@@ -47,7 +37,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { useRetainedValue } from "@/lib/motion";
+import { useAbortScope, useExternalConnection } from "@/hooks";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import {
@@ -56,9 +46,9 @@ import {
   deleteImConnection,
   type ImConnectionDraft,
   type ImConnectionInput,
-  imConnectionInput,
   type ImQrStartResult,
   type ImTestResult,
+  imConnectionInput,
   imKeys,
   imLogsQueryOptions,
   pollImQr,
@@ -67,7 +57,17 @@ import {
   testImDraft,
   updateImConnection,
 } from "@/lib/im";
+import { useRetainedValue } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import {
+  IM_PLATFORMS,
+  IM_STATUS_LABEL,
+  type ImConnectionView,
+  type ImField,
+  type ImPlatform,
+  type ImPlatformInfo,
+  imPlatform,
+} from "../../../../shared/im";
 
 /**
  * 设置 → IM 接入（DESIGN.md §49）。一行一个连接：平台图标 · 名字 · 平台 / 机器人 / 最后消息 · 状态徽章 · 启用开关 · ⋯。
@@ -198,7 +198,7 @@ export function ConnectionRow({ connection, botName, onEdit, onLogs }: { connect
           <ItemDescription className="line-clamp-none space-y-1">
             <span className="block">{facts}</span>
             {!connection.ownerUsers.length ? (
-              <span className="block text-amber-600 text-xs dark:text-amber-400">
+              <span className="block text-warning text-[13px]">
                 {connection.allowUsers.length
                   ? "未绑定主人：白名单里的人能聊天，但没人能在 IM 里审批。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"
                   : "未绑定主人：机器人不会回复任何人。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"}
@@ -592,7 +592,7 @@ export function ConnectionDialog({
                       ))}
                       <li className="is-link">
                         <a href={`${DOCS_URL}#${info.docAnchor}`} rel="noreferrer" target="_blank">
-                          {"完整说明（docs/im.md）"}
+                          {"查看接入指南"}
                         </a>
                       </li>
                     </ol>

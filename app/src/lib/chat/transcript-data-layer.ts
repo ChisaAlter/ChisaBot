@@ -1,13 +1,4 @@
-import { useMemo } from "react";
-import { useMessageScroller } from "@/components/ui/message-scroller";
-
-/**
- * 对话的数据层 ↔ 渲染层接口（jank P1-2，给 P3-3 virtua 虚拟化用）。
- *
- * 渲染层只认这四样：消息数组、要更早的历史、滚到底、按 id 跳到某条。现在的实现是
- * tail-first（`useTailFirstMount` + `MessageScroller`）；换成 virtua 时在 flag 后面另写一个
- * 渲染层，拿同一个对象，不碰数据从哪来。
- */
+/** 私聊和群聊共用的滚动接口，具体实现由 TranscriptFindControls 选择。 */
 export type TranscriptScrollOptions = {
   align?: "start" | "center" | "end" | "nearest";
   behavior?: ScrollBehavior;
@@ -22,21 +13,4 @@ export interface TranscriptDataLayer<Row extends { id: string }> {
   scrollToBottom(options?: TranscriptScrollOptions): boolean;
   /** 跳到某条（应用内搜索、`?message=`）。还没挂上的返回 false，调用方按现有方式重试。 */
   scrollToMessage(id: string, options?: TranscriptScrollOptions): boolean;
-}
-
-/** 在 `MessageScrollerProvider` 里面拿到 tail-first 版的数据层。 */
-export function useTailFirstDataLayer<Row extends { id: string }>(
-  items: readonly Row[],
-  prependHistory: () => void,
-): TranscriptDataLayer<Row> {
-  const { scrollToEnd, scrollToMessage } = useMessageScroller();
-  return useMemo(
-    () => ({
-      items,
-      prependHistory,
-      scrollToBottom: (options) => scrollToEnd(options),
-      scrollToMessage: (id, options) => scrollToMessage(id, options),
-    }),
-    [items, prependHistory, scrollToEnd, scrollToMessage],
-  );
 }

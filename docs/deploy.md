@@ -10,7 +10,7 @@
 
 默认构建目标为 `chisabot`（`docker build .`），核心阶段如下：
 
-- **工具链与依赖层**：固定 `node:24.18.1-bookworm-slim`、`oven/bun:1.3.14`（按 digest 锁定）；从 `agent-computer/package.json` 动态读取 Playwright 版本下载匹配的 Chromium，避免版本漂移；以 `--linker hoisted` 构建完整依赖树并剥离开发依赖生成 `/prod` 运行时依赖树。
+- **工具链与依赖层**：Node 使用 `node:24.18.1-bookworm-slim`，Bun 使用带摘要的 `oven/bun:1.3.14`。从 `agent-computer/package.json` 读取 Playwright 版本，安装匹配的 Chromium。根工作区使用 `--linker hoisted` 安装依赖。
 - **前端与扩展构建（`app-build`）**：构建 `browser-extension/dist`、`scripts/generate-app-config.ts` 与 `app/dist`（注入 `VITE_CHISABOT_BUILD_ID`），由 API 同源托管（`APP_DIST_DIR=/app/app/dist`）。
 - **运行时层（`runtime` → `chisabot`）**：集成 `s6-overlay`（v3.2.1.0，自动适配 `amd64`/`arm64`）、内嵌 PostgreSQL 16 + `pgvector`（默认关闭，`EMBEDDED_POSTGRES=off`）、Python 3 + Office 套件（`openpyxl`、`python-docx`）及白名单受限包装器 `/usr/local/bin/chisabot-apt`。镜像尾部写入 `/app/build-info.json` 供 `GET /api/version` 上报。
 
@@ -38,10 +38,14 @@
 ### 2.1 标准单机启动（[deploy/compose.yaml](../deploy/compose.yaml)）
 
 ```sh
-cp deploy/.env.example deploy/.env
+[ -f deploy/.env ] || cp deploy/.env.example deploy/.env
 # 编辑 deploy/.env：填入 KEY_ENCRYPTION_KEY、模型厂商密钥（OPENAI_API_KEY / ANTHROPIC_API_KEY）与 BOT_MODEL 等
 sh deploy/start.sh
 ```
+
+标准 Compose 默认使用内嵌 PostgreSQL。使用外部数据库时，先按第 3.1 节完成配置和迁移，再启动应用。两种部署方式都使用 `deploy/.env` 配置部署参数。
+
+`KEY_ENCRYPTION_KEY` 是 32 字节的 Base64 密钥，首次配置可用 `openssl rand -base64 32` 生成。已有实例沿用原密钥并随恢复资料保管。`BOT_PROVIDER`、`BOT_MODEL` 和对应的 API 地址应指向同一模型服务。接入 Magpie 时，`MAGPIE_ADMIN_URL` 使用容器可达的管理地址，`MAGPIE_WEB_KEY_FILE` 使用容器内只读挂载的密钥文件路径。语音和模型可选项见[环境变量示例](../.env.example)。
 
 [deploy/start.sh](../deploy/start.sh) 执行的强制保障：
 1. **资源锁定**：调用 [deploy/pin-resources.sh](../deploy/pin-resources.sh) 固定已有数据卷与网络名称，防止重建漂移。
@@ -57,16 +61,21 @@ sh deploy/start.sh
 - **`chisabot-web-auth`**（`user: 1002:1002`、`read_only: true`、`cap_drop: [ALL]`、`no-new-privileges:true`）：复用主镜像 Bun 运行 [deploy/public/auth/server.ts](../deploy/public/auth/server.ts)，负责 Web 登录态与会话库（`auth-data/sessions.sqlite`），监听 `127.0.0.1:3002`。
 - **`chisabot-public-gateway`**（`nginx:alpine`、`read_only: true`）：挂载 `/etc/letsencrypt` 证书目录，配合 `chisabot-public-cert-reload.timer` 自动热重载证书。
 
-配置与校验流程：
+首次部署需先准备 `deploy/public/auth/config.json`，包含管理员 `username`、Argon2id 格式的 `passwordHash` 和含实际端口的 HTTPS `publicOrigin`。多账号模式将至少 32 字符的 `identitySecret` 与服务端 `CHISABOT_GATEWAY_SECRET` 配成同一密钥，需要邀请时再启用 `invites`。确保 UID 1002 可读配置、可写 `deploy/public/auth-data/`。使用 [VPS 初始化脚本](../deploy/vps-bootstrap.sh) 时由脚本准备这些文件和网关的 `magpie-private.conf`。
+
+在 `deploy/.env` 填入 `CHISABOT_DOMAIN`、`CHISABOT_HTTPS_PORT` 和 `CHISABOT_CERT_DIRECTORY`。证书目录名与域名不同时填写 `CHISABOT_CERT_NAME`。新模板已设置 `CHISABOT_NGINX_CONF=./nginx.generated.conf`。已有部署也要确认此项，缺省时 Compose 会挂载 `nginx.conf`。渲染后使用同一份 `deploy/.env` 启动网关。
 
 ```sh
-# 1. 在 deploy/.env 填写 CHISABOT_DOMAIN、CHISABOT_HTTPS_PORT、CHISABOT_CERT_DIRECTORY 后渲染 Nginx 配置
 sh deploy/public/render-nginx.sh
-
-# 2. 校验模板与信任边界（compose 环回绑定、清除 X-ChisaBot-Local-Caller / 伪造 CF-Connecting-IP、钉死 X-Real-IP、侧车隔离）
 sh scripts/ops/sync-nginx.sh --check-repo
+docker compose --env-file deploy/.env -p chisabot-public -f deploy/public/compose.yaml config --quiet
+docker compose --env-file deploy/.env -p chisabot-public -f deploy/public/compose.yaml run --rm --no-deps gateway nginx -t
+docker compose --env-file deploy/.env -p chisabot-public -f deploy/public/compose.yaml up -d --wait
+docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/nginx/nginx.conf"}}{{.Source}}{{end}}{{end}}' chisabot-public-gateway
 sh scripts/ops/check-trust-boundary.sh
 ```
+
+`--check-repo` 使用独立测试域名验证模板。`docker inspect` 输出应指向刚生成的 `deploy/public/nginx.generated.conf`。宿主机同步脚本 `sync-nginx.sh --apply` 只更新选中的 `nginx.generated.conf` 或旧部署的 `nginx.conf`。若公网目录不在 `/opt/chisabot-zh/public`，将 `CHISABOT_PUBLIC_DIR` 设为实际目录。
 
 ---
 
@@ -74,17 +83,17 @@ sh scripts/ops/check-trust-boundary.sh
 
 ### 3.1 外部托管 PostgreSQL（生产推荐）
 
-保持 `EMBEDDED_POSTGRES=off`，配置带 `pgvector` 扩展的外部 `DATABASE_URL`，在启动新版本副本前显式执行单连接迁移：
+在 `deploy/.env` 中显式设置 `EMBEDDED_POSTGRES=off`，填写 `postgres://` 或 `postgresql://` 开头的 `DATABASE_URL`。外部库需要支持 `pgvector`。在安装了仓库依赖、能访问同一数据库的环境中执行一次迁移，完成后再启动所有副本。容器不会为外部库自动执行迁移。若从仓库根目录执行，确保当前 shell 和根 `.env` 没有覆盖部署连接。
 
 ```sh
-DATABASE_URL="postgres://user:pass@host:5432/chisabot" bun server/scripts/migrate.ts
+bun --env-file=deploy/.env server/scripts/migrate.ts
 ```
 
 [server/scripts/migrate.ts](../server/scripts/migrate.ts) 直接调用运行时依赖 `drizzle-orm/postgres-js/migrator`（`max: 1` 单连接，不依赖生产镜像中已裁掉的开发期 `drizzle-kit`），按序执行 `server/drizzle/` 编号 SQL 后再调用 `ensureAllRuntimeTables()`（[server/src/db/ensure-runtime-tables.ts](../server/src/db/ensure-runtime-tables.ts)）。
 
 ### 3.2 容器内嵌 PostgreSQL
 
-在 `deploy/compose.yaml` 中设置 `EMBEDDED_POSTGRES=on`：
+标准 `deploy/compose.yaml` 默认 `EMBEDDED_POSTGRES=on`，`DATABASE_URL` 留空。镜像独立运行时则默认 `off`。同时指定内嵌模式和非空数据库地址会被拒绝。切换模式不会自动复制旧库数据。
 - **挂载点要求**：数据卷必须挂载到 `/var/lib/postgresql`（**禁止**直接挂到 `/var/lib/postgresql/data`，否则 ext4 的 `lost+found` 会导致 `initdb` 拒绝初始化）。
 - **认证加固**：[docker/s6/scripts/postgres-init.sh](../docker/s6/scripts/postgres-init.sh) 首次初始化时从 `/dev/urandom` 生成 32 字节密码写入 `/var/lib/postgresql/pgpassword`（权限 `0600`，属主 `postgres`），启用 `scram-sha-256`，防止同容器内 `pwuser` 下的 Bot Shell 越权直连数据库。
 - 每次容器冷启动由 `migrate` oneshot 自动执行 `server/scripts/migrate.ts`。
@@ -159,16 +168,20 @@ sudo bash /opt/chisabot-updater/complete-backup.sh --status --require-offsite
 
 私有实例的 [monitor-instance.mjs](../scripts/ops/monitor-instance.mjs) 复用宿主 `host-monitor.sh`，另查维护标记、上次已确认的异地副本和分类错误数。将脚本装到 `/opt/chisabot-ops/`，把同目录 `chisabot-observer.service` 和 `.timer` 装到 `/etc/systemd/system/`。在主机的 `chisabot-observer.service.d/certificate.conf` 中配置 `[Service]` 下的 `Environment=CHISABOT_MONITOR_CERT_FILE=/实际证书路径/fullchain.pem`，核对容器名后启用定时器。每 5 分钟执行，首次最多读取 36 小时，之后按上次结束时间增量读取。`/var/lib/chisabot-observer/health.json` 保留 14 天，不留原始请求或消息。`latestCopied=false` 表示最新批次尚未确认。上个已验证批次超过 30 小时会报告异地故障。回执代表当时验证成功，不替代定期在恢复机上执行 `Check`。容器在两次采样间被删除时，尚未采集的输出可能丢失。
 
+### 为已有部署安装更新器
+
+在使用标准 Compose 的 Linux 宿主机上，从部署的仓库根目录执行 `sudo sh deploy/install-updater.sh`。它会安装宿主机脚本和 systemd 服务，并核对队列挂载。升级已有更新器时也使用此入口，确保更新器支持 `update-exact`。用 `sudo sh /opt/chisabot-updater/request.sh status` 查看状态，在管理后台检查版本和更新记录。
+
 ### 5.2 串行在线发布（[scripts/ops/deploy-serial.sh](../scripts/ops/deploy-serial.sh)）
 
 宿主机在线更新统一经 `chisabot-updater` 队列执行，**禁止绕过队列直接调用 `update.sh`**：
 
 ```sh
-# 以 root 在部署宿主机排队并串行发布到指定 main 提交前缀
-sudo sh scripts/ops/deploy-serial.sh <commit-prefix> [operator-name]
+# commit 为本次确认发布的 main 提交或其唯一十六进制前缀
+sudo sh scripts/ops/deploy-serial.sh "$commit" "$USER"
 ```
 
-流程会获取 `/run/cb-deploy.lock`，等待队列空闲，通过 [deploy/updater/request.sh](../deploy/updater/request.sh) 触发 `check` 与 `update`；升级切换前自动在容器内执行静默排空（`POST /api/internal/quiesce`）与 `.maintenance` 门控，并在切换后执行 [deploy/updater/health.sh](../deploy/updater/health.sh) 与 [deploy/updater/post-deploy-smoke.sh](../deploy/updater/post-deploy-smoke.sh)。
+脚本获取 `/run/cb-deploy.lock`，等待队列空闲并请求刷新镜像仓库。只有目标提交与镜像仓库的 `main` 头一致时，才通过 [request.sh](../deploy/updater/request.sh) 提交带完整提交号的 `update-exact`。更新器再次核对提交号，切换前排空回合。脚本等待同一任务的终态，核对运行容器健康状态和完整提交标签，按该提交同步运维脚本。已健康运行目标版本时无需重新构建。
 
 快速更新从目标提交构建网页和浏览器伴侣，并在镜像中整体替换两个 `dist`。若扩展 ZIP 或 `manifest.json` 未生成，构建会在暂停新对话前失败。更新器把 `Dockerfile.update` 计入底座指纹，模板变化后的首次自动更新走完整构建。
 
@@ -178,7 +191,7 @@ sudo sh scripts/ops/deploy-serial.sh <commit-prefix> [operator-name]
 
 ### 5.3 紧急回滚
 
-支持两种等价且均校验 DSH 历史兼容性的回滚路径：
+两条路径都校验 DSH 历史兼容性。回滚切换镜像，保留当前数据库。
 
 1. **宿主机快捷回滚助手（[scripts/ops/cutback.sh](../scripts/ops/cutback.sh)，默认 dry-run 安全模式）**：
 
@@ -193,7 +206,9 @@ sudo sh scripts/ops/cutback.sh
 sudo CUTBACK_EXECUTE=1 sh scripts/ops/cutback.sh
 ```
 
-2. **经更新器队列回滚（[deploy/updater/rollback.sh](../deploy/updater/rollback.sh)）**：
+`cutback.sh` 默认从当前镜像对应的 `.image.before-<标签>` 或 `compose.yaml.before-<标签>` 读取上一版。使用其他 Compose 文件名时设置 `CHISABOT_COMPOSE_FILE`。指定 `--tag` 时直接使用该标签。缺少上一版记录或匹配目标的回滚脚本时返回 4。切换后会核对镜像、健康状态并运行冒烟检查。
+
+2. **经更新器队列回滚（[deploy/updater/rollback.sh](../deploy/updater/rollback.sh)）**，目标固定为当前镜像上线前记录的上一版。命令返回表示已排队，最终结果见对应的任务记录。
 
 ```sh
 sudo ACTOR=ops sh /opt/chisabot-updater/request.sh rollback

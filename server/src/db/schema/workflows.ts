@@ -8,7 +8,7 @@ import {
 import { jsonb } from "./json";
 
 /**
- * 工作流（docs/workflows.md）。预设在代码里（server/src/workflows/presets/*.md），这里只存每个人
+ * 工作流。预设在代码里（server/src/workflows/presets/*.md），这里只存每个人
  * 自己的工作流和所有运行。定义整份存成 JSON（与 WORKFLOW.md 前言一一对应）。
  */
 export const workflows = pgTable(

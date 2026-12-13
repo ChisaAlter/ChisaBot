@@ -620,8 +620,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     errorBotId && activeErrorTelemetry?.interruptedKind === "error"
       ? `${errorBotId}\0${activeErrorTelemetry.errorTitle ?? ""}\0${activeErrorTelemetry.errorHint ?? ""}`
       : null;
+  // 缺少密钥时当前聊天已经提供配置入口，保留其他会话和可重试错误的提醒。
   const hasLiveError =
-    Boolean(errorSignature) && errorSignature !== dismissedErrorKey;
+    Boolean(errorSignature) &&
+    errorSignature !== dismissedErrorKey &&
+    !(
+      errorBotId === currentBotChat?.agentId &&
+      activeErrorTelemetry?.needsModelSetup
+    );
 
   const primaryWorkerTitle = primaryBusy
     ? (workersByBot.get(primaryBusy.botId)?.[0]?.title ?? null)

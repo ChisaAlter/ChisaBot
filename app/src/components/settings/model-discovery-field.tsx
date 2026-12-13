@@ -111,7 +111,7 @@ export function ModelDiscoveryField({
 
       {discoveryStatus.kind === "empty" ? (
         <p
-          className="text-amber-600 text-xs dark:text-amber-400"
+          className="text-warning text-[13px]"
           data-testid={`${testIdPrefix}-empty`}
           role="status"
         >

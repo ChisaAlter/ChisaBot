@@ -1,5 +1,5 @@
 /**
- * 工作流运行里的工具约束（docs/workflows.md §约束）。
+ * 工作流运行里的工具约束。
  *
  * 每个步骤的回合用自己的发起者 `{ kind: "workflow", id: "<runId>/<stepId>" }` 跑。这里按发起者 id
  * 登记这一步生效的规则；`index.ts` 在三个地方用它：
@@ -10,8 +10,8 @@
  */
 import { z } from "zod";
 import {
-  toolAllowed,
   type ToolRule,
+  toolAllowed,
   type WorkflowGateResult,
 } from "../../../shared/workflows";
 import type { AuditInitiator } from "../audit";

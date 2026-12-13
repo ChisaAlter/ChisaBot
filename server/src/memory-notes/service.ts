@@ -52,7 +52,7 @@ import {
 } from "./tidy";
 
 /**
- * 长期记忆（DESIGN.md §50，docs/memory.md）。
+ * 长期记忆（DESIGN.md §50）。
  *
  * 表 chisabot_memory_notes：一个人的笔记，他的所有机器人共用。开机 `ensure()` 建表（回滚到旧镜像不受影响，
  * 旧镜像只是看不到这张表）。chisabot_memory_bots：哪个机器人被关掉了记忆（没有行 = 开着）。

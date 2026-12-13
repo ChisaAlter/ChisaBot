@@ -1,9 +1,9 @@
 import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
-import type { MagpieOverview } from "../../../shared/model-selection";
 import { client } from "@/lib/client";
+import type { MagpieOverview } from "../../../shared/model-selection";
 
 /**
- * Magpie, the model gateway every BOT's model is routed through (docs/magpie.md).
+ * Magpie, the model gateway every BOT's model is routed through (docs/deploy.md).
  *
  * The console is served same-origin by ChisaBot's server under `MAGPIE_CONSOLE_PATH`, behind the
  * ChisaBot sign-in and administrators only; the Magpie web key never reaches the browser.

@@ -222,7 +222,7 @@ export type AuthConfig = {
   /** 测试注入用。 */
   appFetch?: (input: string, init?: RequestInit) => Promise<Response>;
   /**
-   * 多账号（CB-040，docs/adr/0010-gateway-accounts.md）：配了它（≥32 字符）就启用朋友账号、邀请链接和
+   * 多账号（CB-040，docs/deploy.md）：配了它（≥32 字符）就启用朋友账号、邀请链接和
    * 签名身份头 X-ChisaBot-Identity（应用里 CHISABOT_GATEWAY_SECRET 填同一个值）。不配 = 以前的单账号。
    */
   identitySecret?: string;

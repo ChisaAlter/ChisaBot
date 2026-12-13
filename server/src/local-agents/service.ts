@@ -33,7 +33,7 @@ export {
 };
 
 /**
- * 本地 agent 与权限档位（docs/local-agents.md，DESIGN.md「本地 agent」）。
+ * 本地 agent 与权限档位（DESIGN.md「本地 agent」）。
  *
  * - 权限档位：每台设备一个（只读 / 工作区 / 完全访问），挂在设备 hub 上（{@link LocalAgentService.extension}）：
  *   云端机器人的 device_* 调用如果在档位之外，能力是「允许」也改成先审批。档位只收紧、从不放宽。

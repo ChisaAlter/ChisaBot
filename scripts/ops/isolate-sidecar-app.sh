@@ -16,7 +16,7 @@
 #   CHISABOT_MAGPIE_CONTAINER  default magpie (for --verify)
 #
 # Reboot: DOCKER-USER rules are ephemeral - enable deploy/magpie-isolate.service
-# (or re-run --apply from deploy-serial / start.sh). See docs/ops/trust-boundary.md §5.1.
+# (or re-run --apply from deploy-serial / start.sh). See docs/deploy.md.
 set -eu
 
 APP=${CHISABOT_APP_CONTAINER:-chisabot-zh}

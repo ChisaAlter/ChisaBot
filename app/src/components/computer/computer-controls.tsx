@@ -1,4 +1,3 @@
-import { IconDeviceDesktop } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { useExternalConnection } from "@/hooks";
 import { controlHandoffHint } from "@/lib/computers/control";
@@ -55,8 +54,7 @@ export function ComputerControlButton({
 /**
  * Whether this Bot's computer needs the person right now (a takeover request, a secret, an
  * interrupted step, or the person already holding control). Each new prompt opens the computer
- * pane once; closing it stays a real dismissal. Shared by the old inline controls and the v3
- * top-bar chip (DESIGN-v3 §3.4), so the auto-open rule lives in one place.
+ * pane once; closing it stays a real dismissal.
  */
 export function useComputerAttention(
   computerId: string | undefined,
@@ -77,58 +75,4 @@ export function useComputerAttention(
     onOpenChange(true);
   });
   return needsYou;
-}
-
-export function ComputerChatControls({
-  computerId,
-  open,
-  onOpenChange,
-}: {
-  computerId?: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { control } = useComputerControl(computerId ?? "", Boolean(computerId));
-  const needsYou = Boolean(
-    control &&
-      (control.requested ||
-        control.holder === "human" ||
-        control.request?.status === "interrupted" ||
-        control.secretWanted !== undefined),
-  );
-  const promptKey = needsYou
-    ? `${computerId}:${control?.secretWanted ?? control?.request?.id ?? "human"}`
-    : null;
-  // Surface each new prompt once; closing the Computer remains a real dismissal.
-  useExternalConnection(promptKey, () => {
-    onOpenChange(true);
-  });
-  return (
-    <div className="flex items-start gap-1.5">
-      <Button
-        size="sm"
-        variant={open ? "secondary" : "ghost"}
-        aria-label={open ? "关闭计算机" : "打开计算机"}
-        aria-expanded={open}
-        disabled={!computerId}
-        onClick={() => onOpenChange(!open)}
-      >
-        <IconDeviceDesktop className="size-4" />
-        {"计算机"}
-        {needsYou ? (
-          <span
-            className="size-2 rounded-full bg-amber-500"
-            role="img"
-            aria-label={"需要你"}
-          />
-        ) : null}
-      </Button>
-      {computerId ? (
-        <ComputerControlButton
-          computerId={computerId}
-          onTakeControl={() => onOpenChange(true)}
-        />
-      ) : null}
-    </div>
-  );
 }

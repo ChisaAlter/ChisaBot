@@ -1,5 +1,5 @@
 /**
- * 面板看板（2026-10-22，docs/live-panel-sources.md 第 2 节）。
+ * 面板看板（2026-10-22）。
  *
  * 右栏宽 ≥ 480px 时最多两张并排、中间拖动调比例；窄窗口抽屉里永远单列。拖动标题左边的握把，
  * 放到另一张卡上就并进那一行 / 换位，放到列表空白处就单独一行；每张卡底部一条细横条拖高
@@ -13,8 +13,8 @@ import {
   Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useRef,
   useState,
@@ -33,8 +33,8 @@ import {
   PANEL_MAX_HEIGHT,
   PANEL_MIN_HEIGHT,
   PANEL_RATIO_STEP,
-  pairPanelWith,
   type PanelLayout,
+  pairPanelWith,
   readPanelLayout,
   reconcilePanelLayout,
   rowGridTemplate,

@@ -59,7 +59,7 @@ import { markUntrusted } from "../untrusted-content";
 import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
 
 /**
- * 定时任务 / 提醒（DESIGN.md §55，docs/schedules.md）。
+ * 定时任务 / 提醒（DESIGN.md §55）。
  *
  * 和上游 routines（server/src/routines，按频道发、最少 15 分钟、没有一次性）不同，这里是 ChisaBot 的「对话里设、
  * 回到这段对话」的定时任务：

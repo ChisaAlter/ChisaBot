@@ -1,6 +1,6 @@
 "use strict";
 /**
- * PC 节点核心（docs/pc-node.md §5、§8）：出站 WebSocket 连接服务器，执行调用，处理审批与紧急停止。
+ * PC 节点核心：出站 WebSocket 连接服务器，执行调用，处理审批与紧急停止。
  *
  * 本机是最后一道闸：即使服务器说可以，本机的紧急停止、本机那份能力开关（从服务器同步，
  * 但在本机先检查）都会拒绝。断线自动重连（1s → 30s 指数退避 + 抖动），被撤销则停止。
@@ -23,7 +23,7 @@ const OPERATION_CAPABILITY = {
   open: "open",
   clipboard_read: "clipboard",
   clipboard_write: "clipboard",
-  // 编码 / 完全访问（docs/pc-node.md §12、§13）
+  // 编码 / 完全访问
   search: "files_read",
   read_range: "files_read",
   edit_file: "files_write",
@@ -224,7 +224,7 @@ function createNodeAgent(options) {
   const WebSocketImpl = options.WebSocket || require("ws");
   const local =
     options.local || (() => ({ paused: false, forceLocalApproval: false }));
-  // 完全访问（docs/pc-node.md §13）：服务器说开了，还要本机同意一次（PC 弹窗 / 无界面节点的启动参数）。
+  // 完全访问：服务器说开了，还要本机同意一次（PC 弹窗 / 无界面节点的启动参数）。
   // acceptFullAccess(device) → Promise<boolean>；不提供时按 allowFullAccess（默认 true）。
   let fullAccessAccepted = null; // 已同意的那次开启（fullAccessUntil）
   let fullAccessAsking = null;

@@ -2,7 +2,6 @@ import { useRouter } from "@tanstack/react-router";
 import { memo, type ReactNode, useRef } from "react";
 import {
   GlassTopBar,
-  type ShellScope,
   StageWorkbenchOpenButton,
 } from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
@@ -23,6 +22,7 @@ import { usePresenceFlag } from "@/lib/presence-flag";
 import { requestSettingsSearchFocus } from "@/lib/settings/search-focus";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
 import { cn } from "@/lib/utils";
+import type { ShellScope } from "./roster-scope";
 
 /* 安装提示不进首屏同步包；挂在主列布局流里（见下方 glass-main），由胶囊本身占掉高度。 */
 const InstallHint = lazyPart(() =>

@@ -3,7 +3,7 @@ import {
   useContext,
   useSyncExternalStore,
 } from "react";
-import { useExternalConnection } from "@/hooks";
+import { useExternalConnection } from "@/hooks/use-external-connection";
 
 /**
  * 留着但藏起来的聊天 / 右栏（DESIGN.md §98.3）：`false` 时这块不在屏幕上。

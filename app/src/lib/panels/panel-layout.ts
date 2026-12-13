@@ -1,5 +1,5 @@
 /**
- * 右栏面板的看板布局（2026-10-22，docs/live-panel-sources.md 第 2 节）。
+ * 右栏面板的看板布局（2026-10-22）。
  *
  * 服务端只记机器人建面板的先后（`position`）；「哪两张并排、中间分隔条在哪、每张多高、哪张折叠了」
  * 是这个人、这台设备的选择，存在 按账号隔离的 `chisabot-ui-memory:v2` 的 `bots.<id>.panelLayout`（DESIGN.md §88）。

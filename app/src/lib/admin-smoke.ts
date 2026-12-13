@@ -1,6 +1,6 @@
 import { tryClient } from "@/lib/client";
 
-/** `POST /api/admin/smoke` 的结果（server/src/admin-smoke.ts，docs/admin-smoke.md）。 */
+/** `POST /api/admin/smoke` 的结果（server/src/admin-smoke.ts）。 */
 export type AdminSmokeResult = {
   ok: boolean;
   persisted: false;

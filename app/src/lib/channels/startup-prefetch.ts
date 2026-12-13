@@ -1,5 +1,4 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { hasFirstMessage } from "@/components/channels/transcript-messages";
 import { isBotDeleted, isChannelDeleted } from "@/lib/agents/deleted-guard";
 import { isDraftChannel } from "@/lib/channels/draft-channel";
 import {
@@ -7,6 +6,7 @@ import {
   channelFromRoster,
   channelQueryOptions,
 } from "@/lib/channels/queries";
+import { hasFirstMessage } from "@/lib/channels/transcript-messages";
 import { prefetchInboxState } from "@/lib/conversations/thread-inbox";
 
 type ThreadMessagesModule = typeof import("@/lib/conversations/thread-messages");

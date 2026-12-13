@@ -22,4 +22,4 @@
   `scrollToEnd`（读 scrollHeight）、不走 `Z()`（找锚点行）。位置交给原生锚定。没有标记时行为与上游完全一样。
 
 其余逐字未动。升级 `@shadcn/react` 时：上游若已只量可见行，删掉这个目录、`components/ui/message-scroller.tsx`
-改回 `@shadcn/react/message-scroller`；否则在新版本上重做上面三处。测试：`app/tests/message-scroller-visible-measure.test.tsx`。
+改回 `@shadcn/react/message-scroller`；否则在新版本上重做上面三处。滚动与定位行为见 [虚拟对话回归测试](../../../tests/virtual-transcript-and-keep-alive.test.tsx)。

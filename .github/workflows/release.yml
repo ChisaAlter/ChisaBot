@@ -76,6 +76,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - id: c
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -87,7 +88,7 @@ jobs:
           INPUT_MAC_RUNNER: ${{ inputs.mac_runner }}
         run: |
           tag="$INPUT_TAG"
-          if [ -z "$tag" ] && [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"; fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"; fi
           if [ -n "$tag" ]; then
             node scripts/check-version-parity.mjs --tag "$tag"
           else
@@ -97,6 +98,17 @@ jobs:
           code=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
           # 签名 job 的 Environment pc-release 只允许 v* 标签：手动发布要在「Use workflow from」里选这个标签。
           if [ -n "$tag" ] && { [ "$REF_TYPE" != tag ] || [ "$REF_NAME" != "$tag" ]; }; then echo "::error::发布 $tag 必须从标签 $tag 运行（现在是 $REF_TYPE $REF_NAME）"; exit 1; fi
+          if [ -n "$tag" ]; then
+            previous=$(git tag --merged HEAD --sort=-version:refname --list 'v*' |
+              awk -v current="$tag" '$0 != current && /^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found {print; found=1}')
+            if [ -n "$previous" ]; then
+              prior=$(git show "refs/tags/$previous:android/app/build.gradle.kts" | sed -n 's/^ *versionCode *= *\([0-9]*\).*/\1/p')
+              if ! [[ "$prior" =~ ^[0-9]+$ && "$code" -gt "$prior" ]]; then
+                echo "::error::Android versionCode $code 必须高于 $previous 的版本码 $prior"
+                exit 1
+              fi
+            fi
+          fi
           flavors='["generic"]'
           if [ -n "$SERVER_URL$PC_FEED$ANDROID_FEED" ]; then flavors='["generic","custom"]'; fi
           mac_primary="${INPUT_MAC_RUNNER:-macos-15-intel}"
@@ -253,7 +265,7 @@ jobs:
 
   # macOS 客户端（主池）：dmg（手动安装）+ zip（Squirrel.Mac 在线更新包），arm64 + x64，latest-mac.yml。
   # 默认固定在独立 Intel x64 硬件池 macos-15-intel，迁离拥挤的浮动标签 macos-latest（macos-26-arm64）；
-  # 打包步骤统一收口至本地 Composite Action $/.github/actions/build-pc-mac，避免主/备双池漂移。
+  # 打包步骤统一收口至本地 Composite Action ./.github/actions/build-pc-mac，避免主/备双池漂移。
   pc-mac:
     needs: [config, web-bundle, local-server-bundle]
     runs-on: ${{ needs.config.outputs.mac_primary_runner }}
@@ -266,7 +278,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: $/.github/actions/build-pc-mac
+      - uses: ./.github/actions/build-pc-mac
         with:
           version: ${{ needs.config.outputs.version }}
           flavor: ${{ matrix.flavor }}
@@ -277,7 +289,7 @@ jobs:
           artifact_name: pc-mac-primary-${{ matrix.flavor }}-unsigned
 
   # macOS 客户端（跨架构独立容灾备池）：默认 macos-15（与主池 macos-15-intel 物理隔离）。
-  # 主池成功时自动 skipped（零额外耗时）；主池因 runner 排队 15 分钟被取消或偶发失败时自动接管；
+  # 主池成功时自动 skipped（零额外耗时）；主池结束且未成功后才会接管；
   # 人工取消整条 run 时由 !cancelled() 阻断，产物名独立为 pc-mac-fallback-*-unsigned 杜绝 409 冲突。
   pc-mac-fallback:
     needs: [config, web-bundle, local-server-bundle, pc-mac]
@@ -292,7 +304,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: $/.github/actions/build-pc-mac
+      - uses: ./.github/actions/build-pc-mac
         with:
           version: ${{ needs.config.outputs.version }}
           flavor: ${{ matrix.flavor }}
@@ -416,6 +428,7 @@ jobs:
           gradle-version: "8.9"
           cache-disabled: true
       - name: Keystore
+        if: needs.config.outputs.tag != ''
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -435,9 +448,9 @@ jobs:
           SERVER_URL: ${{ inputs.server_url || vars.CHISABOT_SERVER_URL }}
           ANDROID_FEED: ${{ inputs.android_update_feed || vars.CHISABOT_ANDROID_UPDATE_FEED }}
           CHISABOT_GITHUB_REPO: ${{ github.repository }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ needs.config.outputs.tag != '' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ needs.config.outputs.tag != '' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ needs.config.outputs.tag != '' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           if [ "$FLAVOR" = custom ]; then
             export CHISABOT_SERVER_URL="$SERVER_URL" CHISABOT_ANDROID_UPDATE_FEED="$ANDROID_FEED"

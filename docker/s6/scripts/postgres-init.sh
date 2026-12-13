@@ -10,7 +10,19 @@
 # it. The password lives beside the data on the same volume, so it survives a restart the way the
 # data does.
 set -eu
-[ "${EMBEDDED_POSTGRES:-off}" = "on" ] || exit 0
+case "${EMBEDDED_POSTGRES:-off}" in
+  on)
+    if [ -n "${DATABASE_URL:-}" ]; then
+      echo 'postgres-init: set EMBEDDED_POSTGRES=off to use DATABASE_URL, or leave DATABASE_URL empty for the embedded cluster.' >&2
+      exit 1
+    fi ;;
+  off)
+    case "${DATABASE_URL:-}" in
+      postgres://*|postgresql://*) exit 0 ;;
+      *) echo 'postgres-init: external PostgreSQL requires DATABASE_URL.' >&2; exit 1 ;;
+    esac ;;
+  *) echo 'postgres-init: EMBEDDED_POSTGRES must be on or off.' >&2; exit 1 ;;
+esac
 
 DATA=/var/lib/postgresql/data
 PW_FILE=/var/lib/postgresql/pgpassword

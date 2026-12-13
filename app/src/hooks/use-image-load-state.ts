@@ -1,5 +1,5 @@
 import { type SyntheticEvent, useCallback, useRef, useState } from "react";
-import { detectSettledImageElement } from "@/components/rich-previews/image-state";
+import { detectSettledImageElement } from "@/lib/rich-previews/image-state";
 import { useExternalConnection } from "./use-external-connection";
 
 export type ImageElementLoadState = "loading" | "loaded" | "failed";
