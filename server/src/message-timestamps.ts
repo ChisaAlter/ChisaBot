@@ -4,6 +4,7 @@ import {
 } from "../../shared/message-timestamp";
 import { isRecordObject as isRecord } from "../../shared/record-guards";
 import type { Database } from "./db/client";
+import { toSafeIsoString as toIsoString } from "./lib/runtime-helpers";
 
 /**
  * 老消息零迁移只读时间戳回填器（CB-160）：
@@ -54,12 +55,6 @@ export const USER_COMMAND_TIMESTAMP_SQL = `SELECT command_id AS message_id, crea
  FROM chisabot_conversation_commands
  WHERE thread_id = $1
    AND command_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`;
-
-function toIsoString(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
-}
 
 /** 扫描消息列表中缺失 `metadata.createdAt` 的 `user` / `assistant` 消息 ID（去重保序）。 */
 export function collectMissingMessageTimestampIds(

@@ -14,6 +14,7 @@ import { AgentNotFoundError } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { RESPONSIBILITY_RUN_KIND } from "./engine";
 import {
   type TriggerConfig,
@@ -278,10 +279,6 @@ type RunJoinRow = {
   event_type: string;
   external_id: string;
 };
-
-const iso = (value: Date | string): string => new Date(value).toISOString();
-const isoNullable = (value: Date | string | null | undefined): string | null =>
-  value ? new Date(value).toISOString() : null;
 
 function isWebhookKind(raw: string): raw is WebhookTriggerKind {
   return (WEBHOOK_TRIGGER_KINDS as readonly string[]).includes(raw);
@@ -587,8 +584,8 @@ export function createPgWebhookPanelStore(deps: {
             replyPreview: row.reply_text ? row.reply_text.slice(0, 240) : null,
             error: cleanError ?? null,
             createdAt: iso(row.created_at),
-            startedAt: isoNullable(row.started_at),
-            finishedAt: isoNullable(row.finished_at),
+            startedAt: iso(row.started_at),
+            finishedAt: iso(row.finished_at),
           });
         }
       }

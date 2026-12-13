@@ -30,6 +30,7 @@ import {
   taskWatchItemResolveSchema,
 } from "../../../shared/task-center-proactive";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { TaskCenterError } from "./service";
 
 type Sql = Pick<Database["$client"], "unsafe">;
@@ -100,9 +101,6 @@ type WatchItemRow = {
   updated_at: Date | string;
 };
 
-const iso = (value: Date | string | null | undefined) =>
-  value ? new Date(value).toISOString() : null;
-const isoReq = (value: Date | string) => new Date(value).toISOString();
 const json = <T>(value: T | string): T =>
   typeof value === "string" ? JSON.parse(value) : value;
 
@@ -117,8 +115,8 @@ function suppressionView(row: SuppressionRow): TaskSuppression {
     reason: row.reason ?? null,
     untilAt: iso(row.until_at),
     hitCount: Number(row.hit_count ?? 0),
-    createdAt: isoReq(row.created_at),
-    updatedAt: isoReq(row.updated_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
   };
 }
 
@@ -160,7 +158,7 @@ function triageLogView(row: TriageLogRow): TaskTriageAuditEntry {
     tokensUsed: Number(row.tokens_used ?? 0),
     suppressionId: row.suppression_id,
     untilAt: iso(row.until_at),
-    createdAt: isoReq(row.created_at),
+    createdAt: iso(row.created_at),
   };
 }
 
@@ -178,8 +176,8 @@ function watchItemView(row: WatchItemRow): TaskWatchItem {
     nextCheckAt: iso(row.next_check_at),
     lastCheckedAt: iso(row.last_checked_at),
     promotedTaskId: row.promoted_task_id,
-    createdAt: isoReq(row.created_at),
-    updatedAt: isoReq(row.updated_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
   };
 }
 

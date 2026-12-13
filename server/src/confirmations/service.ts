@@ -42,7 +42,7 @@ import type { Database } from "../db/client";
 import { ensureConfirmationTables } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceConfirmLink } from "../devices/hub";
-import { sha256Hex } from "../lib/runtime-helpers";
+import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   type DecisionOriginMetadata,
@@ -154,7 +154,6 @@ type RequestRow = {
 };
 
 export class ConfirmError extends Error {}
-const iso = (value: Date | string) => new Date(value).toISOString();
 
 const MULTI_LABEL_PUBLIC_SUFFIXES: ReadonlySet<string> = new Set([
   "co.uk",

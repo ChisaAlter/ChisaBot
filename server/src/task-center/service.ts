@@ -5,18 +5,6 @@ import {
   TASK_HORIZON_LABELS,
 } from "../../../shared/task-board-core";
 import {
-  deriveTaskSuppressionTarget,
-  normalizeTopicKey,
-  type ProactiveBudgetBlockReason,
-  type TaskDismissInput,
-  type TaskSuppression,
-  type TaskTriageOutcome,
-  type TaskWatchItem,
-  type TaskWatchItemResolveInput,
-  taskDismissInputSchema,
-  taskWatchItemResolveSchema,
-} from "../../../shared/task-center-proactive";
-import {
   contextInputSchema,
   type DecisionListPage,
   needsTaskApproval,
@@ -46,6 +34,18 @@ import {
   taskInputSchema,
   validateTaskPlan,
 } from "../../../shared/task-center";
+import {
+  deriveTaskSuppressionTarget,
+  normalizeTopicKey,
+  type ProactiveBudgetBlockReason,
+  type TaskDismissInput,
+  type TaskSuppression,
+  type TaskTriageOutcome,
+  type TaskWatchItem,
+  type TaskWatchItemResolveInput,
+  taskDismissInputSchema,
+  taskWatchItemResolveSchema,
+} from "../../../shared/task-center-proactive";
 import type { AppVariables } from "../auth/guards";
 import {
   CAPACITY_WAIT_MESSAGE,
@@ -55,6 +55,7 @@ import {
 import { conversationAdmissionClosedAsync } from "../conversations/maintenance";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
 import { assertTaskEvidence, TaskResultNeedsReview } from "./outcome";
@@ -214,9 +215,6 @@ type ContextRow = {
   learned: string;
   learned_at: Date | string | null;
 };
-const iso = (value: Date | string | null) =>
-  value ? new Date(value).toISOString() : null;
-const isoReq = (value: Date | string) => new Date(value).toISOString();
 const json = <T>(value: T | string): T =>
   typeof value === "string" ? JSON.parse(value) : value;
 const budgetBlockedMessage = (reason: ProactiveBudgetBlockReason): string => {
@@ -253,11 +251,11 @@ function taskView(row: TaskRow): TaskCenterTask {
     artifacts: json(row.artifacts),
     usage: json(row.usage),
     error: row.error,
-    createdAt: isoReq(row.created_at),
-    updatedAt: isoReq(row.updated_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
     startedAt: iso(row.started_at),
     finishedAt: iso(row.finished_at),
-    nextAttemptAt: isoReq(row.next_attempt_at),
+    nextAttemptAt: iso(row.next_attempt_at),
     leaseExpiresAt: iso(row.lease_expires_at),
     version: row.version,
   };
@@ -272,13 +270,13 @@ function sourceView(row: SourceRow): TaskCenterSource {
     ownerUserId: row.owner_user_id,
     enabled: row.enabled,
     config: json(row.config),
-    nextRunAt: isoReq(row.next_run_at),
+    nextRunAt: iso(row.next_run_at),
     lastRunAt: iso(row.last_run_at),
     lastStatus: row.last_status,
     lastError: row.last_error,
     failures: row.failures,
-    createdAt: isoReq(row.created_at),
-    updatedAt: isoReq(row.updated_at),
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
   };
 }
 function decisionView(row: DecisionRow): TaskCenterDecision {
@@ -290,7 +288,7 @@ function decisionView(row: DecisionRow): TaskCenterDecision {
     summary: row.summary,
     proposedAction: json(row.proposed_action),
     status: row.status,
-    createdAt: isoReq(row.created_at),
+    createdAt: iso(row.created_at),
     decidedAt: iso(row.decided_at),
     notificationError: row.notification_error,
   };
@@ -489,7 +487,7 @@ export function createTaskCenter(
       type: r.type,
       message: r.message,
       data: json(r.data),
-      createdAt: isoReq(r.created_at),
+      createdAt: iso(r.created_at),
     }));
   }
   async function checkBot(owner: string, agentId?: string | null) {

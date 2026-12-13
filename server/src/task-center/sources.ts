@@ -9,6 +9,7 @@ import type {
 } from "../../../shared/task-center";
 import type { Database } from "../db/client";
 import type { Github } from "../github/service";
+import { toIsoString as dateIso } from "../lib/runtime-helpers";
 import type {
   PersonalSourcesService,
   ScannedEmailSummary,
@@ -76,7 +77,6 @@ const clean = (value: string, max = 180) =>
     .replace(/[\r\n\0]+/g, " ")
     .trim()
     .slice(0, max);
-const dateIso = (value: Date | string) => new Date(value).toISOString();
 const asJson = <T>(value: unknown): T =>
   typeof value === "string" ? JSON.parse(value) : (value as T);
 const OPEN_LOOP =

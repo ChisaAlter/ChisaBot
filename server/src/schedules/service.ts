@@ -52,6 +52,7 @@ import {
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { isImWindowExpiredError } from "../im/window-expiry";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { readDurableTurn } from "../turns/durable-outcome";
 import { markUntrusted } from "../untrusted-content";
@@ -256,8 +257,6 @@ type RunRow = {
   observed_value?: string | null;
 };
 
-const iso = (v: Date | string) => new Date(v).toISOString();
-const isoOrNull = (v: Date | string | null) => (v ? iso(v) : null);
 const clip = (text: string, n: number) =>
   text.length > n ? `${text.slice(0, n)}…` : text;
 
@@ -982,9 +981,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
   const runView = (r: RunRow): ScheduleRunView => ({
     id: r.id,
     scheduleId: r.schedule_id,
-    scheduledFor: isoOrNull(r.scheduled_for),
+    scheduledFor: iso(r.scheduled_for),
     startedAt: iso(r.started_at),
-    finishedAt: isoOrNull(r.finished_at),
+    finishedAt: iso(r.finished_at),
     status: r.status,
     result: r.result,
     manual: r.manual,
@@ -1009,11 +1008,11 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
     instruction: r.instruction,
     kind: r.kind,
     cron: r.cron,
-    runAt: isoOrNull(r.run_at),
+    runAt: iso(r.run_at),
     timezone: r.timezone,
     status: r.status,
-    nextRunAt: r.status === "active" ? isoOrNull(r.next_run_at) : null,
-    lastRunAt: isoOrNull(r.last_run_at),
+    nextRunAt: r.status === "active" ? iso(r.next_run_at) : null,
+    lastRunAt: iso(r.last_run_at),
     lastStatus: r.last_status,
     lastResult: r.last_result,
     runCount: r.run_count,
@@ -1036,7 +1035,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
     cooldownMs: normalizeCooldownMs(r.cooldown_ms),
     baselineValue: r.baseline_value ?? null,
     lastMet: r.last_met ?? null,
-    lastFiredAt: isoOrNull(r.last_fired_at ?? null),
+    lastFiredAt: iso(r.last_fired_at ?? null),
     lastSkipReason: r.last_skip_reason ?? null,
     ...(runs ? { recentRuns: runs.map(runView) } : {}),
   });
@@ -1168,7 +1167,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         instruction,
         resolved.kind,
         resolved.cron,
-        isoOrNull(resolved.runAt),
+        iso(resolved.runAt),
         timezone,
         status,
         nextRunAt,
@@ -1332,9 +1331,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         timezone,
         kind,
         cron,
-        isoOrNull(runAt),
+        iso(runAt),
         status,
-        isoOrNull(next),
+        iso(next),
         agentInstanceId,
         nextCondState.conditionPrompt,
         nextCondState.conditionMode,
@@ -2101,7 +2100,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             conditionMode: prevConditionState.conditionMode,
             baselineValue: prevConditionState.baselineValue,
             lastMet: prevConditionState.lastMet,
-            lastFiredAt: isoOrNull(row.last_fired_at ?? null),
+            lastFiredAt: iso(row.last_fired_at ?? null),
           });
           const probeMessageId = `schedule-probe-${runId}`;
           const probeMessage = {
@@ -2600,7 +2599,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             [
               row.id,
               iso(scheduledNextRun),
-              isoOrNull(nextAt),
+              iso(nextAt),
               status,
               runId,
               fireIt ? "running" : "skipped",

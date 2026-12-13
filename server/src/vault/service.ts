@@ -4,26 +4,27 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import {
-  domainAllowed,
-  VAULT_DOMAIN,
-  VAULT_NAME,
-  vaultReserved,
-  type VaultRequestView,
-  type VaultSecretView,
-} from "../../../shared/vault";
-import type { AuditInitiator } from "../audit";
-import type { AppVariables } from "../auth/guards";
-import { decryptSecret, encryptSecret } from "../credentials";
-import type { Database } from "../db/client";
-import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
-import { markUntrusted } from "../untrusted-content";
-import {
   BlockedUrlError,
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
-import { assertPublicUrl } from "../web/tools";
+import {
+  domainAllowed,
+  VAULT_DOMAIN,
+  VAULT_NAME,
+  type VaultRequestView,
+  type VaultSecretView,
+  vaultReserved,
+} from "../../../shared/vault";
+import type { AuditInitiator } from "../audit";
+import type { AppVariables } from "../auth/guards";
 import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
+import { decryptSecret, encryptSecret } from "../credentials";
+import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { toIsoString as iso } from "../lib/runtime-helpers";
+import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
+import { markUntrusted } from "../untrusted-content";
+import { assertPublicUrl } from "../web/tools";
 
 /**
  * 密钥保险箱（DESIGN.md §52，docs/vault.md）。
@@ -66,7 +67,6 @@ type RequestRow = {
 };
 
 export class VaultError extends Error {}
-const iso = (value: Date | string) => new Date(value).toISOString();
 /** Bun SQL 把 jsonb 列有时按字符串返回：统一成字符串数组。 */
 export function domainList(value: unknown): string[] {
   let v = value;

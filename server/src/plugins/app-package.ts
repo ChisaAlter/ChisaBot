@@ -45,7 +45,7 @@ import { type AuditStore, recordAuditEvent } from "../audit";
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
-import { sha256Hex } from "../lib/runtime-helpers";
+import { sha256Hex, toIsoString as toIso } from "../lib/runtime-helpers";
 
 export const RESERVED_APP_IDS: ReadonlySet<string> = new Set([
   "app-builder",
@@ -1658,12 +1658,6 @@ type PgRevisionRow = {
   created_by: string;
   created_at: Date | string;
 };
-
-function toIso(value: Date | string): string {
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
-}
 
 function parseJsonColumn<T>(value: unknown): T {
   return (typeof value === "string" ? JSON.parse(value) : value) as T;

@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { AppVariables } from "./auth/guards";
 import type { Database } from "./db/client";
+import { toIsoString as iso } from "./lib/runtime-helpers";
 
 /**
  * 全端同步（2026-10-13，DESIGN.md §42）：每个人和每个机器人的「当前对话」存在服务器上。
@@ -310,9 +311,6 @@ export function clipTitle(text: string | null | undefined): string {
 }
 
 type CurrentRow = { thread_id: string; updated_at: Date | string };
-
-const iso = (value: Date | string | null | undefined) =>
-  value ? new Date(value).toISOString() : null;
 
 const MISSING_TABLE_RETRY_MS = 60_000;
 

@@ -14,6 +14,7 @@ import type {
   TaskUsage,
 } from "../../../shared/task-center";
 import type { Database } from "../db/client";
+import { toIsoString as isoReq } from "../lib/runtime-helpers";
 
 /** 每线程投影上限与全局上限（spec：200 / 600）。 */
 const THREAD_EVENT_LIMIT = 200;
@@ -37,7 +38,6 @@ const PROJECTED_TYPES = [
 ] as const;
 const TEXT_TYPES = ["TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CHUNK"] as const;
 
-const isoReq = (value: Date | string) => new Date(value).toISOString();
 const json = <T>(value: unknown): T =>
   (typeof value === "string" ? JSON.parse(value) : value) as T;
 const clip = (text: string, n: number) =>

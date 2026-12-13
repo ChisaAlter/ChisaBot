@@ -5,6 +5,7 @@ import { isRecordObject } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import { clipTitle } from "../bot-threads";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { publicErrorMessage } from "../public-error";
 import { INBOX_TEXT_LIMIT } from "../thread-inbox";
 import type { TurnRunner } from "../turns/types";
@@ -113,10 +114,6 @@ type SideThreadRow = {
 
 const SIDE_COLUMNS =
   "id, owner_user_id, agent_id, name, messages, state, thread_kind, parent_thread_id, anchor_message_id, created_at, updated_at";
-
-function iso(value: Date | string): string {
-  return new Date(value).toISOString();
-}
 
 function clipWithEllipsis(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;

@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import type { Database } from "../db/client";
 import { components, sandboxedComponents } from "../db/schema";
+import { toIsoStringPassthrough as iso } from "../lib/runtime-helpers";
 
 /**
  * Components authored in a browser rather than compiled into the build.
@@ -81,9 +82,6 @@ export class SandboxedPublicationRefusedError extends Error {
     this.name = "SandboxedPublicationRefusedError";
   }
 }
-
-const iso = (value: Date | string | null): string | null =>
-  value === null ? null : value instanceof Date ? value.toISOString() : value;
 
 function sameJson(left: unknown, right: unknown): boolean {
   return isDeepStrictEqual(left, right);

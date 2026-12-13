@@ -12,6 +12,26 @@ export function toIsoString(
     : new Date(value).toISOString();
 }
 
+/** Normalize a Date or timestamp string to ISO-8601 UTC, returning `null` for falsy or invalid dates. */
+export function toSafeIsoString(
+  value: Date | string | null | undefined,
+): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+/** Convert a `Date` to ISO-8601 UTC, pass strings through unchanged, and return `null` only for `null`. */
+export function toIsoStringPassthrough(
+  value: Date | string | null,
+): string | null {
+  return value === null
+    ? null
+    : value instanceof Date
+      ? value.toISOString()
+      : value;
+}
+
 /** Detach a Node/Bun timer from blocking clean process shutdown when `.unref` is available. */
 export function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   if (typeof timer === "object" && timer && "unref" in timer) {
