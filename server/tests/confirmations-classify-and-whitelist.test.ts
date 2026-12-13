@@ -35,6 +35,7 @@ const LOCKED_CATEGORIES = CONFIRM_CATEGORIES.filter(
 const TAINT_ESCALATED_CATEGORIES: readonly ConfirmCategory[] = [
   "message",
   "delete",
+  "device",
   "purchase",
   "admin",
 ];
@@ -312,14 +313,32 @@ describe("confirmations/classify.ts unit tests", () => {
       }),
     ).toEqual({ mode: "ask", source: "safety" });
 
-    // Device category is not in TAINT_ESCALATED_CATEGORIES
+    // Device category escalates to ask / safety when turn is tainted, even with auto pref/rules
+    expect(
+      decideMode({
+        category: "device",
+        text: "device_shell echo taint-check",
+        pref: "auto",
+        rules: [
+          {
+            id: "r-dev-auto",
+            category: "device",
+            mode: "auto",
+            keywords: ["echo"],
+          },
+        ],
+        tainted: true,
+      }),
+    ).toEqual({ mode: "ask", source: "safety" });
+
+    // Untainted device category preserves auto preference
     expect(
       decideMode({
         category: "device",
         text: "run ls",
         pref: "auto",
         rules: [],
-        tainted: true,
+        tainted: false,
       }),
     ).toEqual({ mode: "auto", source: "preference" });
 

@@ -93,13 +93,14 @@ export type DecideInput = {
 const TAINT_ESCALATED_CATEGORIES: ReadonlySet<ConfirmCategory> = new Set([
   "message",
   "delete",
+  "device",
   "purchase",
   "admin",
 ]);
 
 /**
  * 这一次要不要问：付款与连接器管理一律问（安全底线）；当回合带有非受信污点时，对外发信、删除、
- * 付款与管理动作强制升格为先问我；其余情况按关键词规则（「先问我」压过「直接做」）或类别偏好决策。
+ * 设备/电脑操作、付款与管理动作强制升格为先问我；其余情况按关键词规则（「先问我」压过「直接做」）或类别偏好决策。
  */
 export function decideMode(input: DecideInput): {
   mode: ConfirmMode;
