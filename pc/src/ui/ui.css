@@ -69,9 +69,9 @@ button, input { font: inherit; color: inherit; }
 /* 异步按钮状态机（DESIGN.md §2）：四种文案叠放，宽度取最长者，不跳动 */
 .btn[data-async] { display: inline-grid; }
 .btn.block[data-async] { display: grid; }
-.btn[data-async] > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; opacity: 0; transition: opacity var(--dur-2) var(--ease-out); }
+.btn[data-async] > span { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; opacity: 0; visibility: hidden; transition: opacity var(--dur-2) var(--ease-out), visibility 0s linear var(--dur-2); }
 .btn[data-async][data-state="idle"] > .s-idle, .btn[data-async][data-state="pending"] > .s-pending,
-.btn[data-async][data-state="success"] > .s-success, .btn[data-async][data-state="error"] > .s-error { opacity: 1; }
+.btn[data-async][data-state="success"] > .s-success, .btn[data-async][data-state="error"] > .s-error { opacity: 1; visibility: visible; transition: opacity var(--dur-2) var(--ease-out), visibility 0s linear 0s; }
 .btn[data-state="pending"] { opacity: 1; pointer-events: none; }
 .btn[data-state="success"] { background: var(--success); color: #fff; border-color: transparent; }
 .btn[data-state="error"] { background: var(--danger); color: #fff; border-color: transparent; }

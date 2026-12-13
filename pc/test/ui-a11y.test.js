@@ -356,4 +356,204 @@ describe("pc/src/ui/ui.js shared ARIA helpers", () => {
     );
     assert.equal(track.getAttribute("aria-valuenow"), "0");
   });
+
+  it("asyncButton manages aria-hidden across all four states, hides decorative icons, and clears stale timers on re-init", async () => {
+    const scheduled = [];
+    const cleared = new Set();
+    let nextTimerId = 1;
+    const byId = new Map();
+    const doc = {
+      activeElement: null,
+      getElementById(id) {
+        return byId.get(id) || null;
+      },
+    };
+    const sandbox = {
+      console,
+      document: doc,
+      Date: { now: () => 1_000 },
+      setTimeout(fn, delay) {
+        const id = nextTimerId++;
+        if (delay <= 300) {
+          queueMicrotask(() => {
+            if (!cleared.has(id)) fn();
+          });
+        } else {
+          scheduled.push({ id, fn, delay });
+        }
+        return id;
+      },
+      clearTimeout(id) {
+        cleared.add(id);
+      },
+      setInterval,
+      clearInterval,
+    };
+    sandbox.globalThis = sandbox;
+    const uiPath = path.resolve(__dirname, "../src/ui/ui.js");
+    vm.runInNewContext(fs.readFileSync(uiPath, "utf8"), sandbox, {
+      filename: uiPath,
+    });
+
+    function createAsyncFakeButton(initialHtml) {
+      let html = initialHtml;
+      let spanMap = new Map();
+      const base = createFakeElement("button", "submit");
+      base.dataset = {};
+      Object.defineProperty(base, "innerHTML", {
+        get() {
+          return html;
+        },
+        set(nextHtml) {
+          html = String(nextHtml);
+          spanMap = new Map();
+          const re = /<span class="(s-(?:idle|pending|success|error))" aria-hidden="(true|false)">([\s\S]*?)<\/span>/g;
+          for (const m of html.matchAll(re)) {
+            const spanEl = createFakeElement("span", "", {
+              "aria-hidden": m[2],
+            });
+            spanEl.innerHTML = m[3];
+            spanMap.set(`.${m[1]}`, spanEl);
+          }
+        },
+      });
+      base.querySelector = (selector) => {
+        const key = selector.replace(/^:scope\s*>\s*/, "");
+        return spanMap.get(key) || null;
+      };
+      return base;
+    }
+
+    const btn = createAsyncFakeButton("立即重启");
+    const run = sandbox.asyncButton(btn, {
+      pending: "正在重启…",
+      success: "正在安装",
+      error: "重启失败",
+    });
+
+    // Decorative icons carry aria-hidden="true"
+    assert.ok(btn.innerHTML.includes('<i class="spin" aria-hidden="true"></i>'));
+    assert.equal(
+      (btn.innerHTML.match(/<svg aria-hidden="true"/g) || []).length,
+      2,
+    );
+
+    // Initial state: only .s-idle exposed
+    assert.equal(btn.dataset.state, "idle");
+    assert.equal(btn.querySelector(".s-idle").getAttribute("aria-hidden"), "false");
+    assert.equal(btn.querySelector(".s-pending").getAttribute("aria-hidden"), "true");
+    assert.equal(btn.querySelector(".s-success").getAttribute("aria-hidden"), "true");
+    assert.equal(btn.querySelector(".s-error").getAttribute("aria-hidden"), "true");
+
+    // Transition: idle -> pending -> success -> idle
+    let resolveWork;
+    const p1 = run(
+      () =>
+        new Promise((resolve) => {
+          resolveWork = resolve;
+        }),
+    );
+    assert.equal(btn.dataset.state, "pending");
+    assert.equal(btn.getAttribute("aria-busy"), "true");
+    assert.equal(btn.querySelector(".s-idle").getAttribute("aria-hidden"), "true");
+    assert.equal(btn.querySelector(".s-pending").getAttribute("aria-hidden"), "false");
+    resolveWork("ok");
+    assert.equal(await p1, "ok");
+    assert.equal(btn.getAttribute("aria-busy"), null);
+    assert.equal(btn.dataset.state, "success");
+    assert.equal(btn.querySelector(".s-success").getAttribute("aria-hidden"), "false");
+    assert.equal(btn.querySelector(".s-idle").getAttribute("aria-hidden"), "true");
+
+    // Re-initializing cancels pending 1500ms reset timer cleanly
+    const staleTimerId = scheduled[0]?.id;
+    assert.ok(staleTimerId);
+    const run2 = sandbox.asyncButton(btn, {
+      pending: "正在准备…",
+      success: "已完成",
+      error: "失败",
+    });
+    assert.ok(cleared.has(staleTimerId));
+    assert.equal(btn.dataset.state, "idle");
+    assert.equal(btn.querySelector(".s-idle").innerHTML, "立即重启");
+
+    // Transition: idle -> pending -> error -> idle
+    scheduled.length = 0;
+    const p2 = run2(async () => {
+      throw new Error("boom");
+    });
+    await assert.rejects(p2, /boom/);
+    assert.equal(btn.dataset.state, "error");
+    assert.equal(btn.querySelector(".s-error").getAttribute("aria-hidden"), "false");
+    assert.equal(btn.querySelector(".s-idle").getAttribute("aria-hidden"), "true");
+    // Fire 2000ms reset timer
+    assert.equal(scheduled.length, 1);
+    scheduled[0].fn();
+    assert.equal(btn.dataset.state, "idle");
+    assert.equal(btn.querySelector(".s-idle").getAttribute("aria-hidden"), "false");
+    assert.equal(btn.querySelector(".s-error").getAttribute("aria-hidden"), "true");
+  });
+
+  it("confirm.html, confirm.js, and approval.html provide accessible dialog semantics and non-empty #ok fallback", async () => {
+    const confirmHtml = fs.readFileSync(
+      path.resolve(__dirname, "../src/ui/confirm.html"),
+      "utf8",
+    );
+    const approvalHtml = fs.readFileSync(
+      path.resolve(__dirname, "../src/ui/approval.html"),
+      "utf8",
+    );
+
+    // confirm.html alertdialog semantics + static #ok label
+    assert.match(
+      confirmHtml,
+      /<main[^>]*role="alertdialog"[^>]*aria-modal="true"[^>]*aria-labelledby="title"[^>]*aria-describedby="desc"/,
+    );
+    assert.match(confirmHtml, /<button id="ok"[^>]*>确定<\/button>/);
+
+    // approval.html alertdialog semantics
+    assert.match(
+      approvalHtml,
+      /<main[^>]*role="alertdialog"[^>]*aria-modal="true"[^>]*aria-labelledby="title"[^>]*aria-describedby="summary"/,
+    );
+
+    // confirm.js trims whitespace-only confirmLabel back to "确定"
+    const titleEl = createFakeElement("h1", "title");
+    const descEl = createFakeElement("p", "desc");
+    const okEl = createFakeElement("button", "ok");
+    const cancelEl = createFakeElement("button", "cancel");
+    const elements = { title: titleEl, desc: descEl, ok: okEl, cancel: cancelEl };
+    const doc = {
+      activeElement: null,
+      getElementById: (id) => elements[id] || null,
+      addEventListener() {},
+    };
+    const sandbox = {
+      document: doc,
+      fitDialog() {},
+      window: {
+        close() {},
+        chisa: {
+          invoke: async (channel) => {
+            if (channel === "confirm:current") {
+              return {
+                id: "c-1",
+                title: "关闭确认",
+                description: "确认后将关闭",
+                confirmLabel: "   ",
+              };
+            }
+            return null;
+          },
+        },
+      },
+    };
+    const confirmJsPath = path.resolve(__dirname, "../src/ui/confirm.js");
+    vm.runInNewContext(fs.readFileSync(confirmJsPath, "utf8"), sandbox, {
+      filename: confirmJsPath,
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(okEl.textContent, "确定");
+    assert.equal(titleEl.textContent, "关闭确认");
+    assert.equal(descEl.textContent, "确认后将关闭");
+  });
 });

@@ -112,18 +112,58 @@ if (typeof window !== "undefined" && window.chisa) {
   );
 }
 
+const asyncButtonTimers = new WeakMap();
+const ASYNC_BUTTON_STATES = ["idle", "pending", "success", "error"];
+
 function asyncButton(button, labels) {
-  const idle = button.innerHTML;
+  const prevTimer = asyncButtonTimers.get(button);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    asyncButtonTimers.delete(button);
+  }
+  const existingIdle = button.querySelector?.(":scope > .s-idle");
+  const idle = existingIdle ? existingIdle.innerHTML : button.innerHTML;
   button.dataset.async = "";
-  button.dataset.state = "idle";
   button.innerHTML =
-    `<span class="s-idle">${idle}</span>` +
-    `<span class="s-pending"><i class="spin"></i>${labels.pending}</span>` +
-    `<span class="s-success"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>${labels.success}</span>` +
-    `<span class="s-error"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>${labels.error}</span>`;
+    `<span class="s-idle" aria-hidden="false">${idle}</span>` +
+    `<span class="s-pending" aria-hidden="true"><i class="spin" aria-hidden="true"></i>${labels.pending}</span>` +
+    `<span class="s-success" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>${labels.success}</span>` +
+    `<span class="s-error" aria-hidden="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>${labels.error}</span>`;
+  const spans = Object.fromEntries(
+    ASYNC_BUTTON_STATES.map((state) => [
+      state,
+      button.querySelector?.(`.s-${state}`) || null,
+    ]),
+  );
+  const setState = (next) => {
+    button.dataset.state = next;
+    for (const state of ASYNC_BUTTON_STATES) {
+      const span = spans[state];
+      if (span) {
+        span.setAttribute("aria-hidden", state === next ? "false" : "true");
+      }
+    }
+  };
+  const clearResetTimer = () => {
+    const activeTimer = asyncButtonTimers.get(button);
+    if (activeTimer) {
+      clearTimeout(activeTimer);
+      asyncButtonTimers.delete(button);
+    }
+  };
+  const scheduleIdle = (delayMs) => {
+    clearResetTimer();
+    const timer = setTimeout(() => {
+      asyncButtonTimers.delete(button);
+      setState("idle");
+    }, delayMs);
+    asyncButtonTimers.set(button, timer);
+  };
+  setState("idle");
   return async function run(fn, { keepSuccess = false } = {}) {
     if (button.dataset.state === "pending") return undefined;
-    button.dataset.state = "pending";
+    clearResetTimer();
+    setState("pending");
     button.setAttribute("aria-busy", "true");
     const started = Date.now();
     const settle = () =>
@@ -133,13 +173,13 @@ function asyncButton(button, labels) {
     try {
       const value = await fn();
       await settle();
-      button.dataset.state = "success";
-      if (!keepSuccess) setTimeout(() => (button.dataset.state = "idle"), 1500);
+      setState("success");
+      if (!keepSuccess) scheduleIdle(1500);
       return value;
     } catch (error) {
       await settle();
-      button.dataset.state = "error";
-      setTimeout(() => (button.dataset.state = "idle"), 2000);
+      setState("error");
+      scheduleIdle(2000);
       throw error;
     } finally {
       button.removeAttribute("aria-busy");

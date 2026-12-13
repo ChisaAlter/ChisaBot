@@ -5,7 +5,9 @@
   const $ = (id) => document.getElementById(id);
   $("title").textContent = req.title;
   $("desc").textContent = req.description;
-  $("ok").textContent = req.confirmLabel || "确定";
+  $("ok").textContent =
+    (typeof req.confirmLabel === "string" ? req.confirmLabel.trim() : "") ||
+    "确定";
   let answered = false;
   const answer = (ok) => {
     if (answered) return;
