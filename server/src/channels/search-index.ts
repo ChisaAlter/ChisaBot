@@ -10,6 +10,7 @@ import { and, sql as drizzleSql, eq } from "drizzle-orm";
 import { makePgArray } from "drizzle-orm/pg-core";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { ensureChannelSearchIndexStateTable } from "../db/runtime-tables/channel-search";
 import { channelSearchMessages } from "../db/schema/conversations";
 
 /** 只有用户与助手可见对话消息在聊天列表中有 [data-message-id] 锚点，tool / system / activity / reasoning 绝不暴露进搜索结果。 */
@@ -266,13 +267,7 @@ async function markBackfillStateComplete(
 ): Promise<void> {
   const sql = sqlClientOf(target);
   const key = cacheKey ?? sql;
-  await sql.unsafe(`
-    CREATE TABLE IF NOT EXISTS channel_search_index_state (
-      key text PRIMARY KEY,
-      completed_at timestamptz,
-      updated_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
+  await ensureChannelSearchIndexStateTable(sql);
   await sql.unsafe(
     `INSERT INTO channel_search_index_state (key, completed_at, updated_at)
      VALUES ($1, now(), now())

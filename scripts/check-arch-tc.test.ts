@@ -3,7 +3,9 @@ import ts from "typescript";
 import {
   findBuiltInThemeAccentContrastViolations,
   findCssSingleOwnerViolations,
+  findInlineDdlViolations,
   findLegacyDialectViolations,
+  LEGACY_INLINE_DDL_ALLOWLIST,
 } from "./check-arch";
 
 const taskCenter = "app/src/components/task-center/task-center.tsx";
@@ -121,5 +123,85 @@ describe("Rule 19: built-in theme accent WCAG AA contrast", () => {
           v.message.includes("#0d9488"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("Rule 20: inline DDL ratchet", () => {
+  function ddlCheck(
+    source: string,
+    file: string,
+    allowlist: ReadonlySet<string> = LEGACY_INLINE_DDL_ALLOWLIST,
+  ) {
+    return findInlineDdlViolations(
+      ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TS,
+      ),
+      file,
+      allowlist,
+    );
+  }
+
+  test("rejects synthetic CREATE/ALTER TABLE literals outside runtime-tables and allowlist", () => {
+    const violations = ddlCheck(
+      'await db.unsafe("CREATE TABLE IF NOT EXISTS rogue_tbl (id text)");',
+      "server/src/features/new-store.ts",
+    );
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.rule).toBe("Rule 20 (inline-ddl-ratchet)");
+
+    const alterViolations = ddlCheck(
+      "const q = `ALTER TABLE foo ADD COLUMN bar text`;",
+      "server/src/features/new-store.ts",
+    );
+    expect(alterViolations).toHaveLength(1);
+
+    // Comments mentioning DDL do not trigger false positives.
+    expect(
+      ddlCheck(
+        "// CREATE TABLE foo is handled in runtime-tables\nexport const ok = 1;",
+        "server/src/features/clean-store.ts",
+      ),
+    ).toEqual([]);
+  });
+
+  test("permits server/src/db/runtime-tables/**, pglite-client.ts, and enforces shrinking allowlist", () => {
+    expect(
+      ddlCheck(
+        'export const SQL = "CREATE TABLE IF NOT EXISTS ok_tbl (id text)";',
+        "server/src/db/runtime-tables/custom.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      ddlCheck(
+        'await pg.exec("CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id SERIAL)");',
+        "server/src/db/pglite-client.ts",
+      ),
+    ).toEqual([]);
+
+    const customAllowlist = new Set(["server/src/legacy/example.ts"]);
+    expect(
+      ddlCheck(
+        'await sql.unsafe("CREATE TABLE IF NOT EXISTS legacy_tbl (id text)");',
+        "server/src/legacy/example.ts",
+        customAllowlist,
+      ),
+    ).toEqual([]);
+    // Ratchet fails when an allowlisted file no longer contains inline DDL.
+    const stale = ddlCheck(
+      "export const migrated = true;",
+      "server/src/legacy/example.ts",
+      customAllowlist,
+    );
+    expect(stale).toHaveLength(1);
+    expect(stale[0]?.message).toContain("remove it from LEGACY_INLINE_DDL_ALLOWLIST");
+
+    // search-index.ts was deduplicated and must stay out of the legacy allowlist.
+    expect(
+      LEGACY_INLINE_DDL_ALLOWLIST.has("server/src/channels/search-index.ts"),
+    ).toBe(false);
   });
 });

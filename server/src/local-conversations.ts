@@ -106,6 +106,7 @@ import {
   stripWaitingContinuationMessages,
 } from "./conversations/wire-events";
 import type { Database } from "./db/client";
+import { ensureLocalAgentTasksCapacityActiveColumn } from "./db/runtime-tables/local-agents";
 import { imageDimsFor } from "./image-dims";
 import { messageTimestampsFor } from "./message-timestamps";
 import {
@@ -4820,12 +4821,7 @@ export async function createLocalConversations(
   await database.$client.unsafe(
     "ALTER TABLE chisabot_local_runs ADD COLUMN IF NOT EXISTS execution jsonb",
   );
-  await database.$client.unsafe(`DO $$ BEGIN IF to_regclass('public.chisabot_local_agent_tasks') IS NOT NULL THEN
-    IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='chisabot_local_agent_tasks'::regclass AND attname='capacity_active' AND NOT attisdropped) THEN
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN capacity_active boolean NOT NULL DEFAULT false;
-      UPDATE chisabot_local_agent_tasks SET capacity_active=true WHERE status IN ('starting','running');
-    END IF;
-  END IF; END $$`);
+  await ensureLocalAgentTasksCapacityActiveColumn(database.$client);
   await database.$client.unsafe(
     "UPDATE chisabot_local_threads t SET snapshot_sequence=(SELECT coalesce(max(sequence),0) FROM chisabot_local_events e WHERE e.thread_id=t.id) WHERE snapshot_sequence IS NULL",
   );
