@@ -6,6 +6,7 @@ import {
   componentFunctions,
   components,
 } from "../db/schema";
+import { toIsoStringPassthrough as iso } from "../lib/runtime-helpers";
 import { dataFunction } from "./functions";
 
 export type ComponentRecord = {
@@ -116,9 +117,6 @@ export type ComponentStore = {
   unpublish(name: string, by: string): Promise<void>;
   saveDraft(name: string, description: string, by: string): Promise<void>;
 };
-
-const iso = (value: Date | string | null): string | null =>
-  value === null ? null : value instanceof Date ? value.toISOString() : value;
 
 export function createComponentStore(database: Database): ComponentStore {
   async function requireComponent(name: string) {

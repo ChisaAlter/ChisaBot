@@ -296,8 +296,7 @@ export function unlistedAdvertisedTools(
   return advertised.filter((name) => !writes.has(name)).sort();
 }
 
-export const iso = (value: Date | string | null): string | null =>
-  value === null ? null : value instanceof Date ? value.toISOString() : value;
+export { toIsoStringPassthrough as iso } from "../../lib/runtime-helpers";
 
 export const DEPLOYMENT_ACTOR = "deployment";
 export const UNATTRIBUTED_ACTOR = "unattributed";

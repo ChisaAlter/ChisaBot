@@ -3,6 +3,7 @@ import { describeWorkerStep } from "../../../shared/work-step";
 import type { HeadlessTool } from "../computer/headless-tools";
 import { readWorkerCaps } from "../config";
 import type { Database } from "../db/client";
+import { toIsoString as isoTimestamp } from "../lib/runtime-helpers";
 import type { LocalRunControl, ThreadWorkerRoutes } from "../local-conversations";
 import type { GrantedTool } from "../plugins/tools";
 import type { ThreadInbox } from "../thread-inbox";
@@ -179,17 +180,7 @@ export const ACTIVE_WORKER_STATUSES: readonly WorkerStatus[] = [
 export const CANCELLED_BY_USER =
   "你在任务卡片上停止了这个任务，它没有做完。需要的话可以让我重新做。";
 
-export { describeWorkerStep };
-
-export function isoTimestamp(value: Date | string): string;
-export function isoTimestamp(
-  value: Date | string | null | undefined,
-): string | null;
-export function isoTimestamp(
-  value: Date | string | null | undefined,
-): string | null {
-  return value ? new Date(value).toISOString() : null;
-}
+export { describeWorkerStep, isoTimestamp };
 
 export function clipText(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;

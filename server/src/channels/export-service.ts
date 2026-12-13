@@ -16,6 +16,7 @@ import { isRecordObject } from "../../../shared/record-guards";
 import type { AgentActor } from "../agents/profile-types";
 import type { Database } from "../db/client";
 import { ensureChannelSharesTable } from "../db/ensure-runtime-tables";
+import { toSafeIsoString as isoString } from "../lib/runtime-helpers";
 import { messageTimestampsFor } from "../message-timestamps";
 import { composePage, notFoundPage } from "../pages/template";
 import { isSearchableMessageRole } from "./search";
@@ -151,12 +152,6 @@ function parseStoredMessages(raw: unknown): unknown[] {
     }
   }
   return [];
-}
-
-function isoString(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  const d = value instanceof Date ? value : new Date(value);
-  return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
 type ChannelMetaRow = {

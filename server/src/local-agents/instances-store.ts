@@ -29,6 +29,7 @@ import type { DetectedAgent } from "../../../shared/local-agents";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 import { ensureLocalAgentInstancesTables } from "../db/ensure-runtime-tables";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 
 export class AgentInstanceValidationError extends Error {
   constructor(
@@ -107,9 +108,6 @@ function resolveStoreEncryptionKey(explicitKey: string | undefined): string {
     "Agent instances store requires an explicit encryptionKey outside test runtime.",
   );
 }
-
-const iso = (val: Date | string | null | undefined) =>
-  val ? new Date(val).toISOString() : null;
 
 /**
  * 仅投影 Bot 核心摘要所需的轻量实例 DTO：

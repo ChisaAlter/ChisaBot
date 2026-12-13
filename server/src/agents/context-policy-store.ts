@@ -7,6 +7,7 @@ import {
 } from "../../../shared/context-policy";
 import { type AppVariables, requireAdmin } from "../auth/guards";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { validModelId } from "./model-selection";
 
 /**
@@ -48,9 +49,6 @@ export type ContextPolicyStore = {
     requireUser: MiddlewareHandler<{ Variables: AppVariables }>,
   ): Hono<{ Variables: AppVariables }>;
 };
-
-const iso = (value: Date | string | null | undefined): string | null =>
-  value ? new Date(value).toISOString() : null;
 
 function parseTokenField(
   raw: unknown,

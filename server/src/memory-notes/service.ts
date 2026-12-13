@@ -29,6 +29,7 @@ import {
 import type { AppVariables } from "../auth/guards";
 import { isTurnTainted } from "../confirmations/context";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   compareMemoryKindId,
@@ -238,7 +239,6 @@ export async function appendTaintedDailyMemoryNote(
   }
 }
 
-const iso = (value: Date | string) => new Date(value).toISOString();
 const view = (row: Row): MemoryNoteView => {
   const visibility = resolveMemoryVisibility(row);
   return {

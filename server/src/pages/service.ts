@@ -19,6 +19,8 @@ import {
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { reasonWithoutStatement } from "../db/query-failure";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   composePage,
@@ -26,7 +28,6 @@ import {
   notFoundPage,
   PAGE_TEMPLATE_GUIDE,
 } from "./template";
-import { reasonWithoutStatement } from "../db/query-failure";
 
 /**
  * 页面（DESIGN.md §54，docs/pages.md）：机器人做的单页网页，发布在 /p/<随机串>/，不用登录就能看。
@@ -76,7 +77,6 @@ type AssetRow = {
   created_at: Date | string;
 };
 
-const iso = (value: Date | string) => new Date(value).toISOString();
 const byteLength = (text: string) => Buffer.byteLength(text, "utf8");
 
 const pageView = (row: PageRow): PageView => ({

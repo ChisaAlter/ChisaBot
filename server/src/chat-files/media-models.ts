@@ -24,7 +24,7 @@ import type { AppVariables } from "../auth/guards";
 import { defaultRuntimeEnvironment } from "../config";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
-import { sha256Hex } from "../lib/runtime-helpers";
+import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { createModelProviderFetch } from "../net/model-provider-fetch";
 import { assertPublicUrl } from "../web/tools";
 import { type ImageProviderConfig, probeImageModel } from "./image-provider";
@@ -105,8 +105,6 @@ const MEDIA_FETCH_LIMITS: Record<
   image: { timeoutMs: 150_000, maxBytes: 32 * 1024 * 1024 },
 };
 
-const iso = (value: Date | string | null | undefined) =>
-  value ? new Date(value).toISOString() : null;
 const hint = (key: string) => (key.length >= 8 ? key.slice(-4) : "");
 export const httpUrl = z
   .string()

@@ -26,6 +26,7 @@ import {
   responsibilityRuns,
   workItems,
 } from "../db/schema";
+import { toIsoString } from "../lib/runtime-helpers";
 import { DEFAULT_MAX_ATTEMPTS } from "../work/queue";
 
 export type ActivityKind =
@@ -75,8 +76,8 @@ export type BotAttention = {
 const COMPLETED_LIMIT = 25;
 const clip = (text: string | null | undefined, max = 200) =>
   text ? Array.from(text).slice(0, max).join("") : null;
-const iso = (value: Date | string | null | undefined) =>
-  value ? new Date(value).toISOString() : new Date(0).toISOString();
+const iso = (value: Date | string | null | undefined): string =>
+  toIsoString(value) ?? new Date(0).toISOString();
 
 type HandoffPayload = {
   fromBotId?: string;

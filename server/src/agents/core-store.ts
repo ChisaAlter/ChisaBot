@@ -20,6 +20,7 @@ import {
   type NativeCoreKind,
 } from "../../../shared/agent-core";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import {
   type CanonicalHistoryWatermark,
   type CoreRunPhase,
@@ -198,9 +199,6 @@ type WitnessRow = {
   truncation_count: number;
   committed_at: Date | string;
 };
-
-const iso = (value: Date | string | null | undefined): string | null =>
-  value ? new Date(value).toISOString() : null;
 
 function normalizeProfileOverride(
   value: string | null | undefined,

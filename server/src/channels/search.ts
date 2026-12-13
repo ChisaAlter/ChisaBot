@@ -7,6 +7,7 @@
 import { makePgArray } from "drizzle-orm/pg-core";
 import type { AgentActor } from "../agents/profile-types";
 import type { Database } from "../db/client";
+import { toSafeIsoString as toIsoString } from "../lib/runtime-helpers";
 import { DRAFT_AGENT_CHANNEL_DESCRIPTION } from "./drafts";
 import {
   buildQueryGrams,
@@ -136,12 +137,6 @@ function parseStringArray(
   return parseJsonArray<unknown>(value).filter(
     (item): item is string => typeof item === "string" && item.length > 0,
   );
-}
-
-function toIsoString(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 function toSortMs(value: Date | string | null | undefined): number {

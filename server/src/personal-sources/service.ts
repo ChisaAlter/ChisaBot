@@ -43,6 +43,7 @@ import {
   DeliveryOutcomeUnknownError,
   DeliveryRejectedError,
 } from "../delivery/durable-dispatch";
+import { toIsoString } from "../lib/runtime-helpers";
 import {
   appendTaintedDailyMemoryNote,
   assertSafeMemoryInput,
@@ -564,8 +565,7 @@ function parseJsonArray<T>(val: unknown): T[] {
 }
 
 function toIso(d: string | Date | null | undefined): string {
-  if (!d) return new Date().toISOString();
-  return d instanceof Date ? d.toISOString() : new Date(d).toISOString();
+  return toIsoString(d) ?? new Date().toISOString();
 }
 
 export function createPersonalSources(

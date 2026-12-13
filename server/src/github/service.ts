@@ -12,6 +12,7 @@ import {
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import type { Vault } from "../vault/service";
@@ -64,7 +65,6 @@ type ActionRow = {
   decided_at: Date | string | null;
 };
 
-const iso = (value: Date | string) => new Date(value).toISOString();
 const json = <T>(value: unknown, fallback: T): T => {
   if (typeof value === "string") {
     try {

@@ -16,21 +16,22 @@ import {
   MAX_CHAT_FILE_BYTES,
 } from "../../../shared/chat-files";
 import {
-  formatByteSize as formatSize,
-  readUint32LE,
-} from "../../../shared/record-guards";
-import {
   BlockedUrlError,
   type GuardedFetchOptions,
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
+import {
+  formatByteSize as formatSize,
+  readUint32LE,
+} from "../../../shared/record-guards";
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { StoredAttachment } from "../channels/attachment-parts";
-import type { Database } from "../db/client";
 import { defaultRuntimeEnvironment } from "../config";
+import type { Database } from "../db/client";
 import { imageDimsFor } from "../image-dims";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   type ImageProviderConfig,
@@ -89,7 +90,6 @@ export class ChatFilesError extends Error {}
 
 const LIST_COLUMNS =
   "id, owner_user_id, agent_id, kind, name, mime_type, size_bytes, workspace_path, prompt, model, source_id, created_at";
-const iso = (value: Date | string) => new Date(value).toISOString();
 
 export function fileView(row: FileRow): ChatFileView {
   return {
