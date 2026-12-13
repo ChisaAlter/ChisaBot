@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- nsh-dev.aar ships a generic com.longbridge.nsh.Notifications helper class,
+         but android/nsh/nsh.json does not grant the notifications capability and
+         ChisaBot first-party code does not post local notifications. Ignore only
+         this third-party AAR bytecode hit so first-party NotificationPermission
+         checks remain enforced without broadening AndroidManifest permissions. -->
+    <issue id="NotificationPermission">
+        <ignore regexp="usage from com\.longbridge\.nsh\.Notifications" />
+    </issue>
+</lint>
