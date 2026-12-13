@@ -25,6 +25,7 @@ import {
 } from "../src/db/pglite-client";
 import { users } from "../src/db/schema/core";
 import { type GrantedTool, REFUSAL_MARKER } from "../src/plugins/tools";
+import { markUntrusted } from "../src/untrusted-content";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "..", "drizzle");
 const ROUTINE_INITIATOR = { kind: "routine" as const, id: "routine-daily-1" };
@@ -622,5 +623,144 @@ describe("confirmations/service.ts taint, grants, wrap, and route guards (PGlite
     expect(okRes.status).toBe(200);
     const okBody = (await okRes.json()) as { request: { status: string } };
     expect(okBody.request.status).toBe("approved");
+  });
+
+  test("deviceHook.before and computerAction escalate to ask/confirmation on tainted turns under auto preference and full bot mode", async () => {
+    const userPrefId = await createIsolatedUser("device-taint-pref");
+    const userFullId = await createIsolatedUser("device-taint-full");
+    const agentId = "bot-device-taint";
+    const threadId = "thread-device-taint-1";
+
+    confirmations.setBotAccess(async () => true);
+
+    await confirmations.setPref(userPrefId, "device", "auto", "auto device");
+    await confirmations.addRule(userPrefId, {
+      text: "Auto echo commands",
+      category: "device",
+      mode: "auto",
+      keywords: ["echo"],
+    });
+    await confirmations.setBotPermission({ id: userFullId }, agentId, {
+      mode: "full",
+      acknowledged: true,
+    });
+
+    // Untainted turn keeps existing auto preference and full bot permission behavior
+    await withConfirmActor(ROUTINE_INITIATOR, async () => {
+      await withConfirmTurn(
+        { threadId, runId: "run-untainted-device", stopped: () => false },
+        async () => {
+          const prefDevice = await confirmations.deviceHook.before({
+            ownerUserId: userPrefId,
+            botId: agentId,
+            operation: "shell",
+            operationLabel: "运行命令",
+            summary: "echo untainted-check",
+            args: { command: "echo untainted-check" },
+          });
+          expect(prefDevice).toBe("auto");
+
+          const prefComputer = await confirmations.computerAction({
+            ownerUserId: userPrefId,
+            agentId,
+            threadId,
+            toolName: "computer_run_command",
+            command: "echo untainted-check",
+          });
+          expect(prefComputer).toEqual({ ok: true, via: "preference" });
+
+          const fullDevice = await confirmations.deviceHook.before({
+            ownerUserId: userFullId,
+            botId: agentId,
+            operation: "shell",
+            operationLabel: "运行命令",
+            summary: "echo untainted-check",
+            args: { command: "echo untainted-check" },
+          });
+          expect(fullDevice).toBe("full");
+
+          const fullComputer = await confirmations.computerAction({
+            ownerUserId: userFullId,
+            agentId,
+            threadId,
+            toolName: "computer_write_file",
+            filePath: "untainted-check.txt",
+            contents: "ok",
+          });
+          expect(fullComputer).toEqual({ ok: true, via: "bot" });
+        },
+      );
+    });
+
+    // Tainted turn (via markUntrusted) forces confirmation across both auto preference and full bot permission
+    await withConfirmActor(ROUTINE_INITIATOR, async () => {
+      await withConfirmTurn(
+        { threadId, runId: "run-tainted-device", stopped: () => false },
+        async () => {
+          markUntrusted(
+            "benign external web page marker",
+            "web_fetch:https://example.test",
+          );
+
+          const prefDevice = await confirmations.deviceHook.before({
+            ownerUserId: userPrefId,
+            botId: agentId,
+            operation: "shell",
+            operationLabel: "运行命令",
+            summary: "echo taint-check",
+            args: { command: "echo taint-check" },
+          });
+          expect(prefDevice).toBe("ask");
+
+          const prefComputerCmd = await confirmations.computerAction({
+            ownerUserId: userPrefId,
+            agentId,
+            threadId,
+            toolName: "computer_run_command",
+            command: "echo taint-check",
+          });
+          expect(prefComputerCmd?.ok).toBe(false);
+
+          const prefComputerWrite = await confirmations.computerAction({
+            ownerUserId: userPrefId,
+            agentId,
+            threadId,
+            toolName: "computer_write_file",
+            filePath: "taint-check-pref.txt",
+            contents: "inert-marker",
+          });
+          expect(prefComputerWrite?.ok).toBe(false);
+
+          const fullDevice = await confirmations.deviceHook.before({
+            ownerUserId: userFullId,
+            botId: agentId,
+            operation: "shell",
+            operationLabel: "运行命令",
+            summary: "echo taint-check",
+            args: { command: "echo taint-check" },
+          });
+          expect(fullDevice).toBe("ask");
+
+          const fullComputerCmd = await confirmations.computerAction({
+            ownerUserId: userFullId,
+            agentId,
+            threadId,
+            toolName: "computer_run_command",
+            command: "echo taint-check",
+          });
+          expect(fullComputerCmd?.ok).toBe(false);
+
+          const fullComputerWrite = await confirmations.computerAction({
+            ownerUserId: userFullId,
+            agentId,
+            threadId,
+            toolName: "computer_write_file",
+            filePath: "taint-check.txt",
+            contents: "inert-marker",
+          });
+          expect(fullComputerWrite?.ok).toBe(false);
+        },
+      );
+    });
   });
 });

@@ -541,7 +541,7 @@ export function createConfirmations(
   }
   /**
    * 设备「询问」的事这一次怎么办（hub 的 before 和 confirm_action 的 device 类都走这里）：
-   * - 机器人设成完全访问 → full（用户写的带关键词的「先问我」规则仍然算）；
+   * - 机器人设成完全访问 → full（用户写的带关键词的「先问我」规则以及非受信污点安全升格仍然算）；
    * - 机器人设成请求批准 → ask（始终问，审批偏好里的「直接做」不再放行这个机器人）；
    * - 没设过 → 审批偏好（旧行为）。
    */
@@ -549,6 +549,7 @@ export function createConfirmations(
     owner: string,
     agentId: string,
     text: string,
+    tainted?: boolean,
   ): Promise<DeviceDecision> {
     const stored = await storedBotMode(owner, agentId);
     if (stored?.mode === "ask") return "ask";
@@ -558,13 +559,14 @@ export function createConfirmations(
         text,
         pref: "auto",
         rules: (await rules(owner)).filter((r) => r.mode === "ask"),
-        tainted: isTurnTainted(),
+        tainted: tainted ?? isTurnTainted(),
       });
-      return decision.mode === "ask" && decision.source === "rule"
+      return decision.mode === "ask" &&
+        (decision.source === "rule" || decision.source === "safety")
         ? "ask"
         : "full";
     }
-    return (await modeFor(owner, "device", text)).mode;
+    return (await modeFor(owner, "device", text, tainted)).mode;
   }
 
   // ── 偏好与规则 ─────────────────────────────────────────────
@@ -913,6 +915,7 @@ export function createConfirmations(
         input.ownerUserId,
         input.agentId,
         input.matchText,
+        input.tainted,
       );
       if (device === "full") return { ok: true, via: "bot" };
       if (device === "auto") return { ok: true, via: "preference" };
