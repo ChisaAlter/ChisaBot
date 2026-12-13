@@ -265,7 +265,7 @@ jobs:
 
   # macOS 客户端（主池）：dmg（手动安装）+ zip（Squirrel.Mac 在线更新包），arm64 + x64，latest-mac.yml。
   # 默认固定在独立 Intel x64 硬件池 macos-15-intel，迁离拥挤的浮动标签 macos-latest（macos-26-arm64）；
-  # 打包步骤统一收口至本地 Composite Action ./.github/actions/build-pc-mac，避免主/备双池漂移。
+  # 打包步骤统一收口至本地 Composite Action $/.github/actions/build-pc-mac，避免主/备双池漂移。
   pc-mac:
     needs: [config, web-bundle, local-server-bundle]
     runs-on: ${{ needs.config.outputs.mac_primary_runner }}
@@ -278,7 +278,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/build-pc-mac
+      - uses: $/.github/actions/build-pc-mac
         with:
           version: ${{ needs.config.outputs.version }}
           flavor: ${{ matrix.flavor }}
@@ -304,7 +304,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/build-pc-mac
+      - uses: $/.github/actions/build-pc-mac
         with:
           version: ${{ needs.config.outputs.version }}
           flavor: ${{ matrix.flavor }}
