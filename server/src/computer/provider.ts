@@ -1,11 +1,12 @@
+import { guardedFetchResponse } from "../../../shared/net/guarded-fetch";
 import { computerHeaders } from "../../../shared/protocol-headers";
 import type { ComputerConfig } from "../config";
-import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 import {
   type ActiveExecutionNode,
   assertExecutionNodeDnsSafe,
   type ExecutionNodeDnsResolver,
   ExecutionNodeError,
+  validateExecutionNodeUrl,
 } from "./execution-node-net";
 import {
   createSandboxComputerProvider,
@@ -132,11 +133,15 @@ export interface ComputerProvider {
   sessionOf?(botId: string): Promise<string | undefined>;
 }
 
+const SHARED_PROVIDER_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
 export type SharedComputerProviderOptions = {
   baseUrl: string;
   token?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  allowPrivate?: boolean;
+  resolveDns?: ExecutionNodeDnsResolver;
 };
 type SharedComputerEntry = {
   botId: string;
@@ -156,11 +161,8 @@ export function createSharedComputerProvider(
   options: SharedComputerProviderOptions,
 ): ComputerProvider {
   const base = options.baseUrl.replace(/\/$/, "");
-  const fetchImpl =
-    options.fetchImpl ??
-    ((input: string | URL | Request, init?: RequestInit) =>
-      trustedEndpointFetch("agent-computer", input, init));
   const timeoutMs = options.timeoutMs ?? 45_000;
+  const allowPrivate = options.allowPrivate ?? true;
 
   function headers(botId?: string): Record<string, string> {
     return {
@@ -173,16 +175,35 @@ export function createSharedComputerProvider(
     method: "GET" | "POST",
     botId?: string,
   ): Promise<unknown> {
+    const targetUrl = `${base}${path}`;
     let response: Response;
     try {
-      response = await fetchImpl(`${base}${path}`, {
-        method,
-        headers: headers(botId),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      response = options.fetchImpl
+        ? await options.fetchImpl(targetUrl, {
+            method,
+            headers: headers(botId),
+            redirect: "error",
+            signal: AbortSignal.timeout(timeoutMs),
+          })
+        : await guardedFetchResponse(targetUrl, {
+            method,
+            headers: headers(botId),
+            redirectMode: "error",
+            allowPrivate,
+            maxBytes: SHARED_PROVIDER_MAX_RESPONSE_BYTES,
+            timeoutMs,
+            ...(options.resolveDns ? { resolve: options.resolveDns } : {}),
+          });
     } catch (error) {
       throw new ProviderError(
         `The shared computer at ${base} could not be reached (${error instanceof Error ? error.message : String(error)}).`,
+      );
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new ProviderError(
+        `The shared computer at ${base} returned an unexpected redirect (${response.status}).`,
       );
     }
 
@@ -343,11 +364,14 @@ export function createDynamicExecutionNodeProvider(
     const active = await options.resolveActiveNode();
     if (active) {
       try {
-        await assertExecutionNodeDnsSafe(
-          active.baseUrl,
-          active.allowPrivateNetwork,
-          options.resolveDns,
-        );
+        validateExecutionNodeUrl(active.baseUrl, active.allowPrivateNetwork);
+        if (options.fetchImpl) {
+          await assertExecutionNodeDnsSafe(
+            active.baseUrl,
+            active.allowPrivateNetwork,
+            options.resolveDns,
+          );
+        }
       } catch (error) {
         if (error instanceof ExecutionNodeError) {
           throw new ProviderError(error.message);
@@ -356,8 +380,10 @@ export function createDynamicExecutionNodeProvider(
       }
       return createSharedComputerProvider({
         baseUrl: active.baseUrl,
+        allowPrivate: active.allowPrivateNetwork,
         ...(active.token ? { token: active.token } : {}),
         ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.resolveDns ? { resolveDns: options.resolveDns } : {}),
         ...(options.timeoutMs !== undefined
           ? { timeoutMs: options.timeoutMs }
           : {}),

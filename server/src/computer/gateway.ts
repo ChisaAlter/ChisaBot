@@ -159,6 +159,8 @@ export type ComputerGatewayOptions = {
   policy: () => ActionPolicy | undefined;
   /** True on a laptop, where browsing private network addresses is required (static or hot-switched). */
   allowPrivateHosts?: boolean | (() => boolean | undefined);
+  /** Controls whether the HTTP transport to agent-computer may target private/loopback addresses. */
+  allowPrivateTransport?: boolean | (() => boolean | undefined);
   /** The secret that agent-computer requires on each request (static or dynamic hot-switched). */
   token?: string | (() => string | undefined);
   /** An injectable fetch implementation for focused gateway tests. */
@@ -359,6 +361,9 @@ export function createComputerGateway(
     ...(options.token ? { token: options.token } : {}),
     ...(options.allowPrivateHosts !== undefined
       ? { allowPrivateHosts: options.allowPrivateHosts }
+      : {}),
+    ...(options.allowPrivateTransport !== undefined
+      ? { allowPrivateTransport: options.allowPrivateTransport }
       : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
   });
