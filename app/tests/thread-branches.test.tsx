@@ -179,7 +179,7 @@ describe("BranchSwitcher, RegenerateAction & MessageEditor UI", () => {
 
     const view = render(
       h(
-        MessageActionsContext.Provider,
+        MessageActionsContext,
         { value: actions },
         h(BranchSwitcher, { branch }),
       ),
@@ -212,7 +212,7 @@ describe("BranchSwitcher, RegenerateAction & MessageEditor UI", () => {
     };
     const view = render(
       h(
-        MessageActionsContext.Provider,
+        MessageActionsContext,
         { value: actions },
         h(BranchSwitcher, {
           branch: {
@@ -243,9 +243,9 @@ describe("BranchSwitcher, RegenerateAction & MessageEditor UI", () => {
       edit: async () => {},
     };
     const view = render(
-      <MessageActionsContext.Provider value={actions}>
+      <MessageActionsContext value={actions}>
         <RegenerateAction messageId="earlier-assistant-msg" />
-      </MessageActionsContext.Provider>,
+      </MessageActionsContext>,
     );
     fireEvent.click(view.getByTestId("msg-regenerate"));
     await waitFor(() => {
@@ -267,7 +267,7 @@ describe("BranchSwitcher, RegenerateAction & MessageEditor UI", () => {
     };
     const view = render(
       h(
-        MessageActionsContext.Provider,
+        MessageActionsContext,
         { value: actions },
         h(MessageEditor, {
           initial: "原始提问",

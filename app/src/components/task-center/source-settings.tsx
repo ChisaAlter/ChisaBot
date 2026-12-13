@@ -10,7 +10,7 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type ReactNode, type SubmitEvent, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
@@ -333,7 +333,7 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
     },
   });
 
-  const submitBudget = (event: FormEvent) => {
+  const submitBudget = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!effectivePolicy) return;
     saveBudget.mutate(effectivePolicy);
@@ -580,7 +580,7 @@ function RootsSection({ onChanged }: { onChanged: () => void }) {
     mutationFn: (value: string) => taskCenterApi.removeRoot(value),
     onSuccess: onChanged,
   });
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (path.trim()) add.mutate(path.trim());
   };
@@ -832,7 +832,7 @@ function SourceEditor({
   const sourceCapability = capabilities.data?.capabilities.find(
     (item) => item.id === sourceCapabilityId,
   );
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleaned = { ...draft.config };
     if (draft.kind === "documents" && !isAdmin) {

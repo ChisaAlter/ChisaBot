@@ -14,12 +14,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useRef, useState } from "react";
-import {
-  useResizeObserver,
-  useTimeout,
-  useWindowEvent,
-} from "@/hooks";
+import { type SubmitEvent, useRef, useState } from "react";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -34,6 +29,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
+import {
+  useResizeObserver,
+  useTimeout,
+  useWindowEvent,
+} from "@/hooks";
 import {
   addBookmark,
   type Bookmark,
@@ -408,7 +408,7 @@ function BookmarkManager({
     void guarded(`m:${moved}`, () => reorderBookmarks(queryClient, ids, botId));
   };
 
-  const submitAdd = async (event: FormEvent) => {
+  const submitAdd = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!adding.url.trim()) return;
     const ok = await guarded("add", () =>
@@ -417,7 +417,7 @@ function BookmarkManager({
     if (ok) setAdding({ title: "", url: "" });
   };
 
-  const submitEdit = async (event: FormEvent) => {
+  const submitEdit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editing) return;
     const ok = await guarded(`e:${editing.id}`, () =>

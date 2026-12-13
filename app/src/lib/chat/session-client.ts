@@ -1725,7 +1725,7 @@ export function ConversationSessionProvider({
   transport?: "commands";
 }) {
   return createElement(
-    ConversationTransport.Provider,
+    ConversationTransport,
     { value: transport },
     children,
   );

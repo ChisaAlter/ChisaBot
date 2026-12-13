@@ -13,7 +13,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  type FormEvent,
+  type SubmitEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -480,7 +480,7 @@ function PendingInputForm({
     return values.length > 0;
   });
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit || submit.state === "pending") return;
     const answers: Record<string, string[]> = {};

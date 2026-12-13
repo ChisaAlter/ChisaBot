@@ -69,7 +69,7 @@ function Providers({
     QueryClientProvider,
     { client: queryClient },
     actions
-      ? h(ui.MessageActionsContext.Provider, { value: actions }, body)
+      ? h(ui.MessageActionsContext, { value: actions }, body)
       : body,
   );
 }

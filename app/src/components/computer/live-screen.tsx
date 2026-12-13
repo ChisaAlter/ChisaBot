@@ -7,9 +7,9 @@ import {
   IconWorld,
 } from "@tabler/icons-react";
 import {
-  type FormEvent,
-  type MutableRefObject,
   type ReactNode,
+  type RefObject,
+  type SubmitEvent,
   useCallback,
   useRef,
   useState,
@@ -142,7 +142,7 @@ type Props = {
   /** 地址栏右端（收藏星标），拿到当前页网址。 */
   urlbarEnd?: (pageUrl: string) => ReactNode;
   /** 让外面（收藏栏）也能打开网址：接管中才生效，返回是否发出去了。 */
-  controllerRef?: MutableRefObject<LiveScreenController | null>;
+  controllerRef?: RefObject<LiveScreenController | null>;
   /** 当前演示录制会话 ID；非空时通过 ?recording= 透传，开关录制时平滑重连。 */
   recordingId?: string | null;
   /** 收到后端透传的脱敏 DOM 示教步骤事件时回调。 */
@@ -865,7 +865,7 @@ export function LiveScreen({
       setNavProblem("屏幕正在重新连接，稍后再试。");
     }
   };
-  const submitAddress = (event: FormEvent) => {
+  const submitAddress = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const url = addressToUrl(draft ?? pageUrl);
     if (!url) return;

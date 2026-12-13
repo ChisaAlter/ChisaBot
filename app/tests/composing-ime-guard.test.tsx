@@ -280,7 +280,7 @@ describe("WebKit keyCode === 229 IME regression guards", () => {
   test("message-actions.tsx MessageEditor blocks Enter submit when keyCode === 229", async () => {
     const edited: Array<{ messageId: string; text: string }> = [];
     const view = render(
-      <ui.MessageActionsContext.Provider
+      <ui.MessageActionsContext
         value={{
           canAct: true,
           regenerate: async () => undefined,
@@ -294,7 +294,7 @@ describe("WebKit keyCode === 229 IME regression guards", () => {
           messageId="msg-1"
           onClose={() => undefined}
         />
-      </ui.MessageActionsContext.Provider>,
+      </ui.MessageActionsContext>,
     );
 
     const textarea = view.getByRole("textbox");
