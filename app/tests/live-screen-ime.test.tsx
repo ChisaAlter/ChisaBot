@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { browserPresenceFootLabel } from "@/lib/computers/browser-presence";
 
 type LiveScreenMod = typeof import("@/components/computer/live-screen");
 
@@ -169,6 +170,9 @@ describe("LiveScreen hidden IME textarea", () => {
 
     expect(ime.getAttribute("aria-hidden")).toBe("true");
     expect(ime.tabIndex).toBe(-1);
+    expect(ime.getAttribute("aria-label")).toBe(
+      "远程浏览器输入区，按 Esc 交还控制并退出",
+    );
     expect(ime.getAttribute("autocomplete")).toBe("off");
     expect(ime.getAttribute("autocorrect")).toBe("off");
     expect(ime.getAttribute("autocapitalize")).toBe("off");
@@ -176,6 +180,11 @@ describe("LiveScreen hidden IME textarea", () => {
     expect(document.activeElement === ime).toBe(false);
 
     rerender(<LiveScreen computerId="bot-1" driving={true} />);
+    expect(ime.getAttribute("aria-hidden")).toBeNull();
+    expect(ime.tabIndex).toBe(0);
+    expect(ime.getAttribute("aria-label")).toBe(
+      "远程浏览器输入区，按 Esc 交还控制并退出",
+    );
     expect(document.activeElement === ime).toBe(true);
 
     canvas.getBoundingClientRect = () =>
@@ -284,7 +293,7 @@ describe("LiveScreen hidden IME textarea", () => {
       keyCode: 27,
       isComposing: true,
     });
-    expect(escEvent.defaultPrevented).toBe(false);
+    expect(escEvent.defaultPrevented).toBe(true);
     dispatchKey(ime, "keyup", {
       key: "Escape",
       code: "Escape",
@@ -518,7 +527,59 @@ describe("LiveScreen hidden IME textarea", () => {
     rerender(<LiveScreen computerId="bot-1" driving={false} />);
 
     expect(ime.value).toBe("");
+    expect(ime.getAttribute("aria-hidden")).toBe("true");
+    expect(ime.tabIndex).toBe(-1);
     expect(document.activeElement === ime).toBe(false);
     expect(socket.sent).toEqual([]);
+  });
+
+  test("exempts local toolbar buttons and links from remote Tab and Enter interception", () => {
+    const { LiveScreen } = liveScreenMod;
+    const { getByTestId } = render(
+      <div>
+        <button data-testid="local-toolbar-btn" type="button">
+          {"交还控制"}
+        </button>
+        <a data-testid="local-toolbar-link" href="#help">
+          {"帮助"}
+        </a>
+        <LiveScreen computerId="bot-1" driving={true} />
+      </div>,
+    );
+    const socket = latestSocket();
+    act(() => {
+      socket.open();
+    });
+
+    const btn = getByTestId("local-toolbar-btn");
+    btn.focus();
+    const tabOnBtn = dispatchKey(btn, "keydown", {
+      key: "Tab",
+      code: "Tab",
+      keyCode: 9,
+    });
+    const enterOnBtn = dispatchKey(btn, "keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+    });
+    expect(tabOnBtn.defaultPrevented).toBe(false);
+    expect(enterOnBtn.defaultPrevented).toBe(false);
+
+    const link = getByTestId("local-toolbar-link");
+    link.focus();
+    const enterOnLink = dispatchKey(link, "keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+    });
+    expect(enterOnLink.defaultPrevented).toBe(false);
+    expect(socket.sent).toEqual([]);
+  });
+
+  test("includes Escape exit instruction in browserPresenceFootLabel('driving')", () => {
+    const label = browserPresenceFootLabel("driving");
+    expect(label).toContain("Esc");
+    expect(label).toBe("你正在控制浏览器 · 按 Esc 交还并退出");
   });
 });
