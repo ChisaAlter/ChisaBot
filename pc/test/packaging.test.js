@@ -464,3 +464,72 @@ describe("env-utils & process-utils contracts", () => {
     assert.equal(inv.args[3].endsWith('"'), true);
   });
 });
+
+describe("verify-desktop-staging CLI --extension-dir forwarding and validation", () => {
+  const verifyScript = path.resolve(
+    __dirname,
+    "..",
+    "..",
+    "scripts",
+    "verify-desktop-staging.mjs",
+  );
+
+  test("parseArgs accepts optional --extension-dir and rejects missing or flag-like values", async () => {
+    const { pathToFileURL } = require("node:url");
+    const mod = await import(pathToFileURL(verifyScript).href);
+
+    const withoutFlag = mod.parseArgs([
+      "--target-platform",
+      "linux",
+      "--target-arch",
+      "x64",
+    ]);
+    assert.equal(withoutFlag.extensionDir, "");
+    assert.equal(withoutFlag.targetPlatform, "linux");
+    assert.equal(withoutFlag.targetArch, "x64");
+
+    const withFlag = mod.parseArgs([
+      "--target-platform",
+      "linux",
+      "--target-arch",
+      "x64",
+      "--extension-dir",
+      "browser-extension/dist",
+    ]);
+    assert.equal(withFlag.extensionDir, "browser-extension/dist");
+
+    assert.throws(
+      () => mod.parseArgs(["--extension-dir"]),
+      /Missing value for --extension-dir/,
+    );
+    assert.throws(
+      () => mod.parseArgs(["--extension-dir", "--target-arch", "x64"]),
+      /Missing value for --extension-dir/,
+    );
+    assert.throws(
+      () => mod.parseArgs(["--extension-dir", "   "]),
+      /Missing value for --extension-dir/,
+    );
+    assert.throws(
+      () => mod.parseArgs(["--unknown-flag"]),
+      /Unknown argument/,
+    );
+
+    const resolved = mod.resolveExtensionDir("browser-extension");
+    assert.equal(
+      resolved,
+      path.resolve(__dirname, "..", "..", "browser-extension"),
+    );
+  });
+
+  test("CLI fails fast with non-zero exit when --extension-dir lacks a value", () => {
+    const { spawnSync } = require("node:child_process");
+    const res = spawnSync(
+      process.execPath,
+      [verifyScript, "--extension-dir"],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr || "", /Missing value for --extension-dir/);
+  });
+});

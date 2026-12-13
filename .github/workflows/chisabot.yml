@@ -174,8 +174,10 @@ jobs:
       - run: bun install --frozen-lockfile --omit=peer --linker hoisted
       - name: Install DSH runtime production dependencies
         run: npm --prefix runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=linux --cpu=x64
+      - name: Build Chrome companion extension
+        run: bun run build:extension
       - name: Verify DSH compatibility, ESM imports, and desktop local-server staging
-        run: bun run verify:desktop-staging --target-platform linux --target-arch x64
+        run: bun run verify:desktop-staging --target-platform linux --target-arch x64 --extension-dir browser-extension/dist
 
   container-checks:
     name: Docker, s6, and trust-boundary static checks
