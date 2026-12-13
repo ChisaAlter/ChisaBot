@@ -143,7 +143,6 @@ object GatewayAuth {
                 val bytes = json.toByteArray(Charsets.UTF_8)
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
-                conn.setFixedLengthStreamingMode(bytes.size)
                 conn.outputStream.use { it.write(bytes) }
             }
             val status = conn.responseCode

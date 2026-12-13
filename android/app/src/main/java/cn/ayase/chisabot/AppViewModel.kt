@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -49,11 +50,72 @@ enum class NshHealthState {
     RuntimeFailed,
 }
 
+/** 测试可替换的网关调用缝，生产默认直接委托给 [GatewayAuth]。 */
+internal interface AppGateway {
+    fun normalize(input: String): String = GatewayAuth.normalize(input)
+    fun probe(origin: String, cookie: String?): GatewayAuth.Session = GatewayAuth.probe(origin, cookie)
+    fun login(origin: String, username: String, password: String, remember: Boolean): List<String> =
+        GatewayAuth.login(origin, username, password, remember)
+    fun pair(origin: String, code: String, name: String, model: String, osVersion: String): GatewayAuth.Paired =
+        GatewayAuth.pair(origin, code, name, model, osVersion)
+    fun deviceSession(origin: String, deviceToken: String, osVersion: String): List<String> =
+        GatewayAuth.deviceSession(origin, deviceToken, osVersion)
+    fun unenroll(origin: String, deviceToken: String) = GatewayAuth.unenroll(origin, deviceToken)
+    fun logout(origin: String, cookie: String?) = GatewayAuth.logout(origin, cookie)
+}
+
+internal object DefaultAppGateway : AppGateway
+
+/** 测试可替换的 Cookie 存储缝，生产默认委托给系统 [CookieManager]。 */
+internal interface CookieStorage {
+    fun setCookies(origin: String, lines: List<String>)
+    fun getCookie(origin: String): String?
+    fun removeAllCookies(onRemoved: () -> Unit)
+    fun flush()
+}
+
+internal object DefaultCookieStorage : CookieStorage {
+    override fun setCookies(origin: String, lines: List<String>) {
+        val cm = CookieManager.getInstance()
+        for (line in lines) cm.setCookie("$origin/", line)
+        cm.flush()
+    }
+
+    override fun getCookie(origin: String): String? =
+        runCatching { CookieManager.getInstance()?.getCookie("$origin/") }.getOrNull()
+
+    override fun removeAllCookies(onRemoved: () -> Unit) {
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
+        runCatching {
+            cm.removeAllCookies { onRemoved() }
+            cm.flush()
+        }
+    }
+
+    override fun flush() {
+        runCatching { CookieManager.getInstance()?.flush() }
+    }
+}
+
 /**
  * 整个应用的状态。登录信息沿用 SharedPreferences「chisabot」和 CookieManager，
  * 由 NSH 原生聊天宿主与 WebScreen 兜底页共享同一份会话与主题状态。
  */
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel internal constructor(
+    app: Application,
+    private val gateway: AppGateway = DefaultAppGateway,
+    private val cookies: CookieStorage = DefaultCookieStorage,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val resolvePairing: (Pairing.Link) -> String = { resolvePairingOrigin(it) },
+    private val deviceNameProvider: () -> String = { Pairing.deviceName(app.contentResolver) },
+    private val deviceModelProvider: () -> String = Pairing::model,
+    private val osVersionProvider: () -> String = Pairing::osVersion,
+    private val nshEnabled: Boolean = BuildConfig.NSH_ENABLED,
+) : AndroidViewModel(app) {
+    constructor(app: Application) : this(app = app, gateway = DefaultAppGateway)
+
     val prefs = app.getSharedPreferences("chisabot", Context.MODE_PRIVATE)
     private val ctx get() = getApplication<Application>()
 
@@ -133,7 +195,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val server: String get() = prefs.getString("server", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER
-    fun origin(): String? = runCatching { GatewayAuth.normalize(server) }.getOrNull()
+    fun origin(): String? = runCatching { gateway.normalize(server) }.getOrNull()
 
     // ---------- 登录 ----------
 
@@ -153,19 +215,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastRenewAt = 0L
     private val renewLock = Mutex()
     /** 会话没了：用扫码绑定的设备令牌静默换一个（60 秒内最多一次）。 */
-    private suspend fun renewWithDevice(o: String): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun renewWithDevice(o: String): Boolean = withContext(ioDispatcher) {
         // 在飞的旧服务器请求不能取用后来登录的服务器令牌；并发 401 共用刚完成的续期结果。
         val token = synchronized(authStateLock) { deviceTokenFor(o) } ?: return@withContext false
         renewLock.withLock {
             if (synchronized(authStateLock) { deviceTokenFor(o) } != token) return@withLock false
-            if (System.currentTimeMillis() - lastRenewAt < 60_000) return@withLock lastRenewSucceededAt >= lastRenewAt
-            lastRenewAt = System.currentTimeMillis()
+            if (nowMs() - lastRenewAt < 60_000) return@withLock lastRenewSucceededAt >= lastRenewAt
+            lastRenewAt = nowMs()
             try {
-                val cookies = GatewayAuth.deviceSession(o, token, Pairing.osVersion())
+                val nextCookies = gateway.deviceSession(o, token, osVersionProvider())
                 synchronized(authStateLock) {
                     if (deviceTokenFor(o) != token) return@synchronized false
-                    setCookies(o, cookies)
-                    lastRenewSucceededAt = System.currentTimeMillis()
+                    setCookies(o, nextCookies)
+                    lastRenewSucceededAt = nowMs()
                     true
                 }
             } catch (e: GatewayAuth.LoginError) {
@@ -175,7 +237,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         true
                     } else false
                 }
-                if (revoked) withContext(Dispatchers.Main) { notice = e.message ?: "" }
+                if (revoked) withContext(mainDispatcher) { notice = e.message ?: "" }
                 false
             } catch (_: Exception) { false }
         }
@@ -195,16 +257,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun setCookies(o: String, lines: List<String>) {
-        val cm = CookieManager.getInstance()
-        for (line in lines) cm.setCookie("$o/", line)
-        cm.flush()
+        cookies.setCookies(o, lines)
     }
 
     fun start() {
         if (stack.isNotEmpty()) return
         // loggedIn 只有退出 / 会话失效才写成 false；老版本没这个键（升级过来）按已登录处理，Cookie 不行自然回落登录页。
         if (prefs.getString("server", null).isNullOrBlank() || !prefs.getBoolean("loggedIn", true)) { stack += Screen.Login; return }
-        stack += resolveInitialScreen(BuildConfig.NSH_ENABLED, webStartPath())
+        stack += resolveInitialScreen(nshEnabled, webStartPath())
     }
 
     private fun webPathKey() = "webPath:${origin().orEmpty()}"
@@ -227,48 +287,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 扫码 / 系统相机链接：存在备选地址时先按 HTTPS 优先探测可达地址，再完成绑定码 → 设备令牌 → 网关会话。 */
-    suspend fun pair(link: Pairing.Link) = withContext(Dispatchers.IO) {
-        val os = Pairing.osVersion()
-        val targetOrigin = resolvePairingOrigin(link)
-        val paired = GatewayAuth.pair(targetOrigin, link.code, Pairing.deviceName(ctx.contentResolver), Pairing.model(), os)
+    suspend fun pair(link: Pairing.Link) = withContext(ioDispatcher) {
+        val os = osVersionProvider()
+        val targetOrigin = resolvePairing(link)
+        val paired = gateway.pair(targetOrigin, link.code, deviceNameProvider(), deviceModelProvider(), os)
         // 先换出会话再动本机状态：换不成（旧服务器没这个接口、网络断）时旧绑定和旧登录原样保留，可以重扫。
-        val cookies = GatewayAuth.deviceSession(targetOrigin, paired.token, os)
+        val nextCookies = gateway.deviceSession(targetOrigin, paired.token, os)
         val (oldServer, oldToken) = synchronized(authStateLock) {
             val prev = prefs.getString("deviceServer", null) to prefs.getString("deviceToken", null)
             clearNshState()
             prefs.edit().putString("deviceToken", paired.token).putString("deviceServer", targetOrigin)
                 .putString("deviceId", paired.deviceId).putString("deviceName", paired.deviceName).apply()
             lastRenewAt = 0L; lastRenewSucceededAt = 0L
-            setCookies(targetOrigin, cookies)
+            setCookies(targetOrigin, nextCookies)
             prefs.edit().putString("server", targetOrigin).putBoolean("remember", true).putBoolean("loggedIn", true).apply()
             prev
         }
         if (oldToken != null && oldServer != null) {
-            viewModelScope.launch(Dispatchers.IO) { GatewayAuth.unenroll(oldServer, oldToken) }
+            viewModelScope.launch(ioDispatcher) { gateway.unenroll(oldServer, oldToken) }
         }
         saveRecent(targetOrigin)
     }
 
-    suspend fun passwordLogin(serverInput: String, username: String, password: String, remember: Boolean) = withContext(Dispatchers.IO) {
-        val o = GatewayAuth.normalize(serverInput)
-        GatewayAuth.probe(o, null)
-        val cookies = GatewayAuth.login(o, username.trim(), password, remember)
+    suspend fun passwordLogin(serverInput: String, username: String, password: String, remember: Boolean) = withContext(ioDispatcher) {
+        val o = gateway.normalize(serverInput)
+        gateway.probe(o, null)
+        val nextCookies = gateway.login(o, username.trim(), password, remember)
         val oldServer = prefs.getString("deviceServer", null)
         val oldToken = prefs.getString("deviceToken", null)
-        replaceLogin(o, cookies)
+        replaceLogin(o, nextCookies)
         prefs.edit().putString("username", username.trim()).putBoolean("remember", remember).apply()
-        if (oldServer != null && oldToken != null) GatewayAuth.unenroll(oldServer, oldToken)
+        if (oldServer != null && oldToken != null) gateway.unenroll(oldServer, oldToken)
         saveRecent(o)
     }
 
     /** 没有登录网关的服务器（自己部署、本机预览）：只记地址，直接进。 */
-    suspend fun openWithoutGateway(serverInput: String) = withContext(Dispatchers.IO) {
-        val o = GatewayAuth.normalize(serverInput)
-        GatewayAuth.probe(o, null)
+    suspend fun openWithoutGateway(serverInput: String) = withContext(ioDispatcher) {
+        val o = gateway.normalize(serverInput)
+        gateway.probe(o, null)
         val oldServer = prefs.getString("deviceServer", null)
         val oldToken = prefs.getString("deviceToken", null)
         replaceLogin(o, emptyList())
-        if (oldServer != null && oldToken != null) GatewayAuth.unenroll(oldServer, oldToken)
+        if (oldServer != null && oldToken != null) gateway.unenroll(oldServer, oldToken)
         saveRecent(o)
     }
 
@@ -279,7 +339,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         notice = ""
         val targetPath = consumePendingWebRoute() ?: webStartPath()
         stack.clear()
-        stack += resolveInitialScreen(BuildConfig.NSH_ENABLED, targetPath)
+        stack += resolveInitialScreen(nshEnabled, targetPath)
     }
 
     /** 推送深链或系统分享触发的待导航路径；登录后或 WebView 就绪时自动消费。 */
@@ -422,22 +482,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resetNshRecoveryState()
         nshSessionEpoch++
         stack.clear(); stack += Screen.Login
-        viewModelScope.launch(Dispatchers.IO) {
-            val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+        viewModelScope.launch(ioDispatcher) {
             // 先取出会话再清本机 Cookie，否则异步退出请求往往拿到 null，服务器会话没有被撤销。
-            val cookie = o?.let { runCatching { cm?.getCookie("$it/") }.getOrNull() }
+            val cookie = o?.let { cookies.getCookie(it) }
             val shouldClearCookies = synchronized(authStateLock) { !prefs.getBoolean("loggedIn", false) }
-            if (shouldClearCookies && cm != null) {
-                runCatching {
-                    cm.removeAllCookies {
-                        viewModelScope.launch(Dispatchers.IO) { runCatching { cm.flush() } }
-                    }
-                    cm.flush()
+            if (shouldClearCookies) {
+                cookies.removeAllCookies {
+                    viewModelScope.launch(ioDispatcher) { cookies.flush() }
                 }
             }
             if (o != null) {
-                if (token != null) GatewayAuth.unenroll(o, token)
-                GatewayAuth.logout(o, cookie)
+                if (token != null) gateway.unenroll(o, token)
+                gateway.logout(o, cookie)
             }
         }
     }
