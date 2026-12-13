@@ -20,6 +20,15 @@ export type WorkerPlanStep = {
   text: string;
   status: "done" | "current" | "pending" | "blocked";
 };
+export type WorkerUsageSummary = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  model?: string;
+  costUsd: number | null;
+  hasUnpricedTurns?: boolean;
+};
+
 export type WorkerView = {
   id: string;
   title: string;
@@ -36,6 +45,7 @@ export type WorkerView = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  usage?: WorkerUsageSummary;
 };
 
 export const ACTIVE_WORKER: readonly WorkerStatus[] = [

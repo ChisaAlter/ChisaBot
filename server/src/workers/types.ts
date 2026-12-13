@@ -1,7 +1,7 @@
 import type { Message } from "@ag-ui/client";
 import { describeWorkerStep } from "../../../shared/work-step";
-import { readWorkerCaps } from "../config";
 import type { HeadlessTool } from "../computer/headless-tools";
+import { readWorkerCaps } from "../config";
 import type { Database } from "../db/client";
 import type { LocalRunControl, ThreadWorkerRoutes } from "../local-conversations";
 import type { GrantedTool } from "../plugins/tools";
@@ -42,6 +42,15 @@ export type WorkerCancelOutcome = {
   irreversible: boolean;
 };
 
+export type WorkerUsageSummary = {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  model?: string;
+  costUsd: number | null;
+  hasUnpricedTurns?: boolean;
+};
+
 export type WorkerView = {
   id: string;
   title: string;
@@ -58,6 +67,7 @@ export type WorkerView = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  usage?: WorkerUsageSummary;
 };
 
 export type WorkerRow = {
@@ -323,6 +333,7 @@ export function toWorkerView(
   row: WorkerRow,
   live?: LiveState,
   pending?: PendingSettlement,
+  usage?: WorkerUsageSummary,
 ): WorkerView {
   const hasPendingSettlement =
     pending !== undefined && ACTIVE_WORKER_STATUSES.includes(row.status);
@@ -356,5 +367,6 @@ export function toWorkerView(
     finishedAt: hasPendingSettlement
       ? isoTimestamp(pending.finishedAt)
       : isoTimestamp(row.finished_at),
+    ...(usage ? { usage } : {}),
   };
 }

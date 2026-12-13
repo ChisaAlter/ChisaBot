@@ -179,6 +179,7 @@ import {
   isEditableUserText,
 } from "@/lib/conversations/regenerate";
 import { useRenderUiPreload } from "@/lib/conversations/render-ui-preload";
+import { formatTokens } from "@/lib/conversations/thread-context";
 import { useReadMark } from "@/lib/conversations/thread-inbox";
 import {
   type CardChecks,
@@ -3413,6 +3414,82 @@ function activityName(activityType: string): string {
  * chunk, which is exactly when it must re-render — but it does stop the sentence being typed after it
  * from re-rendering a mounted iframe.
  */
+export const COMPACTION_ACTIVITY_TYPE = "chisabot.compaction";
+
+function isCompactionActivityItem(item: TranscriptItem): boolean {
+  return (
+    item.kind === "activity" &&
+    item.message.activityType === COMPACTION_ACTIVITY_TYPE
+  );
+}
+
+type CompactionNoticeData = {
+  at?: string;
+  beforeTokens?: number;
+  afterTokens?: number;
+  savedTokens?: number;
+  removedMessages?: number;
+};
+
+function readCompactionNoticeData(content: unknown): CompactionNoticeData {
+  if (!content || typeof content !== "object") return {};
+  const record = content as Record<string, unknown>;
+  const num = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.round(value)
+      : undefined;
+  return {
+    ...(typeof record.at === "string" && record.at ? { at: record.at } : {}),
+    ...(num(record.beforeTokens) !== undefined
+      ? { beforeTokens: num(record.beforeTokens) }
+      : {}),
+    ...(num(record.afterTokens) !== undefined
+      ? { afterTokens: num(record.afterTokens) }
+      : {}),
+    ...(num(record.savedTokens) !== undefined
+      ? { savedTokens: num(record.savedTokens) }
+      : {}),
+    ...(num(record.removedMessages) !== undefined
+      ? { removedMessages: num(record.removedMessages) }
+      : {}),
+  };
+}
+
+function CompactionNoticePill({ content }: { content: unknown }) {
+  const data = readCompactionNoticeData(content);
+  const parts: string[] = ["上下文已自动压缩"];
+  if (data.beforeTokens !== undefined && data.afterTokens !== undefined) {
+    const saved =
+      data.savedTokens ?? Math.max(0, data.beforeTokens - data.afterTokens);
+    parts.push(
+      saved > 0
+        ? `释放 ${formatTokens(saved)} tok（${formatTokens(data.beforeTokens)} → ${formatTokens(data.afterTokens)}）`
+        : `${formatTokens(data.beforeTokens)} → ${formatTokens(data.afterTokens)} tok`,
+    );
+  } else if (data.savedTokens !== undefined && data.savedTokens > 0) {
+    parts.push(`释放 ${formatTokens(data.savedTokens)} tok`);
+  } else if (data.removedMessages !== undefined && data.removedMessages > 0) {
+    parts.push(`折叠 ${data.removedMessages} 条历史`);
+  }
+  const timeText = data.at ? formatAbsoluteTime(data.at) : "";
+  return (
+    <div
+      className="my-2 flex justify-center px-3"
+      data-testid="compaction-notice-pill"
+    >
+      <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-[var(--line-soft)] bg-[var(--surface-subtle)] px-3 py-1 text-[11px] tabular-nums text-[var(--ink-3)]">
+        <IconSparkles aria-hidden className="size-3 shrink-0 opacity-75" />
+        <span>{parts.join(" · ")}</span>
+        {timeText ? (
+          <time className="opacity-75" dateTime={data.at}>
+            {timeText}
+          </time>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 const TranscriptActivity = memo(function TranscriptActivity({
   delay,
   message,
@@ -3421,6 +3498,13 @@ const TranscriptActivity = memo(function TranscriptActivity({
   message: ActivityMessage;
 }) {
   const { renderActivityMessage } = useRenderActivityMessage();
+  if (message.activityType === COMPACTION_ACTIVITY_TYPE) {
+    return (
+      <Arriving delay={delay}>
+        <CompactionNoticePill content={message.content} />
+      </Arriving>
+    );
+  }
   const drawn = renderActivityMessage(message);
   if (!drawn) return null;
 
@@ -4347,7 +4431,11 @@ function ChatTranscriptImpl({
               visible = true;
             } else if (hidden) {
               visible = false;
-            } else if (item.kind === "text" || item.kind === "attachments") {
+            } else if (
+              item.kind === "text" ||
+              item.kind === "attachments" ||
+              isCompactionActivityItem(item)
+            ) {
               visible = true;
             } else if (item.kind === "reasoning") {
               visible = false;

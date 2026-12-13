@@ -12,6 +12,25 @@ import { objectConnectionKey } from "@/lib/connection-key";
  * - run-total：旧事件只有整次运行的累加用量，有工具调用时偏大 → 显示「约」；
  * - estimate：提供方没给用量，按消息文字粗估（不含系统提示与工具定义）→ 显示「约」。
  */
+export type ThreadTurnUsageSummary = {
+  at: string;
+  inputTokens: number;
+  outputTokens: number;
+  tokens: number;
+  model?: string;
+  costUsd: number | null;
+};
+
+export type ThreadSessionSpend = {
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+  hasUnpricedTurns: boolean;
+  recentTurns: ThreadTurnUsageSummary[];
+};
+
 export type ThreadContextReading = {
   tokens: number;
   inputTokens?: number;
@@ -20,6 +39,7 @@ export type ThreadContextReading = {
   model?: string;
   source: "measured" | "run-total" | "estimate";
   at?: string;
+  session?: ThreadSessionSpend;
 };
 
 /** null = 这条对话还没有内容；undefined = 还在读 / 读不到。 */
@@ -110,6 +130,18 @@ export function formatTokens(value: number): string {
   if (value < 1_000_000)
     return `${trim((value / 1000).toFixed(value < 10_000 ? 1 : value < 100_000 ? 1 : 0))}k`;
   return `${trim((value / 1_000_000).toFixed(value < 10_000_000 ? 2 : 1))}M`;
+}
+
+/** 格式化估算美元费用：未定价返回「费用不可用」，极小值显示 `<$0.0001`。 */
+export function formatUsdCost(costUsd: number | null | undefined): string {
+  if (costUsd === null || costUsd === undefined || !Number.isFinite(costUsd)) {
+    return "费用不可用";
+  }
+  if (costUsd <= 0) return "$0.00";
+  if (costUsd < 0.0001) return "<$0.0001";
+  if (costUsd < 0.01) return `$${costUsd.toFixed(4)}`;
+  if (costUsd < 1) return `$${costUsd.toFixed(3)}`;
+  return `$${costUsd.toFixed(2)}`;
 }
 
 /** 0–1 的占用比例对应的提示等级：≥70% 琥珀，≥90% 红。 */

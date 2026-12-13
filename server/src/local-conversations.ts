@@ -41,6 +41,7 @@ import {
 import { readReleaseLocksOnStart } from "./config";
 import { withConfirmTurn, withToolAbort } from "./confirmations/context";
 import {
+  aggregateSessionSpend,
   estimateTokens,
   readingFromRunFinished,
   type ThreadContextReading,
@@ -4930,16 +4931,23 @@ export async function createLocalConversations(
       `SELECT event, created_at FROM chisabot_local_events
        WHERE thread_id = $1 AND event->>'type' = 'RUN_FINISHED'
        AND (event ? 'usage' OR event->'metadata' ? 'contextUsage')
-       ORDER BY sequence DESC LIMIT 20`,
+       ORDER BY sequence DESC LIMIT 200`,
       [threadId],
     );
+    const session = aggregateSessionSpend(rows);
     for (const row of rows) {
       const measured = readingFromRunFinished(row);
-      if (measured) return measured;
+      if (measured) {
+        return session ? { ...measured, session } : measured;
+      }
     }
     const messages = await loadMessages();
     if (!messages.length) return null;
-    return { tokens: estimateTokens(messages), source: "estimate" };
+    return {
+      tokens: estimateTokens(messages),
+      source: "estimate",
+      ...(session ? { session } : {}),
+    };
   };
 
   const runner = new PostgresAgentRunner(store, client, inbox);
