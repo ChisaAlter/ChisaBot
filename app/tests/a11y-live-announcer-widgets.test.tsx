@@ -34,6 +34,8 @@ let lightboxMod: LightboxModule;
 let pdfPreviewMod: PdfPreviewModule;
 let hooksMod: HooksModule;
 let voiceCallSheetMod: VoiceCallSheetModule;
+let realUseVoiceCallMod: Record<string, unknown> | null = null;
+let realAgentOrbMod: Record<string, unknown> | null = null;
 let registeredHere = false;
 
 const voiceCallMockState: {
@@ -74,6 +76,13 @@ beforeAll(async () => {
     GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
+
+  const [originalUseVoiceCall, originalAgentOrb] = await Promise.all([
+    import("../src/hooks/use-voice-call"),
+    import("../src/components/agents/orb/agent-orb"),
+  ]);
+  realUseVoiceCallMod = { ...originalUseVoiceCall };
+  realAgentOrbMod = { ...originalAgentOrb };
 
   mock.module("@/hooks/use-voice-call", () => ({
     useVoiceCall: () => ({
@@ -131,6 +140,16 @@ afterEach(() => {
 
 afterAll(async () => {
   await act(async () => {});
+  if (realUseVoiceCallMod) {
+    const restoreUseVoiceCall = realUseVoiceCallMod;
+    mock.module("@/hooks/use-voice-call", () => restoreUseVoiceCall);
+    realUseVoiceCallMod = null;
+  }
+  if (realAgentOrbMod) {
+    const restoreAgentOrb = realAgentOrbMod;
+    mock.module("@/components/agents/orb/agent-orb", () => restoreAgentOrb);
+    realAgentOrbMod = null;
+  }
   if (registeredHere) {
     await GlobalRegistrator.unregister();
     registeredHere = false;
