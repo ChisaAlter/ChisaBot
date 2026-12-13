@@ -13,21 +13,36 @@ import { ToolRendererProvider, useRenderTool } from "@/lib/chat/renderers";
 import { ConversationSessionProvider } from "@/lib/chat/session-client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
-import { ActiveBotProvider } from "./active-bot";
-import { ChatFileTools } from "./chat-file-tools";
-import { ComputerTools } from "./computer-tools";
-import { GalleryTools } from "./gallery-tools";
-import { LocalAgentTool } from "./local-agent-tool";
-import { SandboxedTools } from "./sandboxed-tools";
-import { SkillTools } from "./skill-tools";
-import { WorkerTool } from "./worker-tool";
+import { ActiveBotProvider, useDeclaredBotId } from "./active-bot";
+import { isSubagentRunToolName, lineOnlyRender } from "./tool-renderers";
 
 /*
- * 重型 / 低频工具卡片渲染体按需 React.lazy：
- * 聊天首屏仅同步注册轻量工具名占位元数据，避免把 json-render/catalog、personal-sources、
- * github-connection、bot-factory、vault、pages、schedule、sign-in 等代码拖入首屏预载。
+ * 重型 / 按需工具卡片渲染体统一 React.lazy：
+ * 聊天与空白 compose 首屏仅同步注册轻量工具名占位元数据，避免把 vendor-markdown、
+ * rich-previews、worker-card、local-agent-card、computer-tools、json-render/catalog 等代码拖入首屏预载。
  * 消息流实际出现对应工具调用时立即激活加载并由 RenderRegistry 无缝切到真实渲染器。
  */
+const LazyChatFileTools = lazy(() =>
+  import("./chat-file-tools").then((m) => ({ default: m.ChatFileTools })),
+);
+const LazyComputerTools = lazy(() =>
+  import("./computer-tools").then((m) => ({ default: m.ComputerTools })),
+);
+const LazyWorkerTool = lazy(() =>
+  import("./worker-tool").then((m) => ({ default: m.WorkerTool })),
+);
+const LazyLocalAgentTool = lazy(() =>
+  import("./local-agent-tool").then((m) => ({ default: m.LocalAgentTool })),
+);
+const LazySkillTools = lazy(() =>
+  import("./skill-tools").then((m) => ({ default: m.SkillTools })),
+);
+const LazyGalleryTools = lazy(() =>
+  import("./gallery-tools").then((m) => ({ default: m.GalleryTools })),
+);
+const LazySandboxedTools = lazy(() =>
+  import("./sandboxed-tools").then((m) => ({ default: m.SandboxedTools })),
+);
 const LazyRenderUiTool = lazy(() =>
   import("./render-ui-tool").then((m) => ({ default: m.RenderUiTool })),
 );
@@ -62,6 +77,11 @@ const LazySignInTool = lazy(() =>
 );
 
 type LazyToolGroupId =
+  | "chat-files"
+  | "computer"
+  | "worker"
+  | "local-agent"
+  | "skill"
   | "render-ui"
   | "personal-sources"
   | "github"
@@ -73,32 +93,75 @@ type LazyToolGroupId =
   | "escalation"
   | "sign-in";
 
-const LAZY_TOOL_NAMES: Record<LazyToolGroupId, readonly string[]> = {
-  "render-ui": ["render_ui"],
+type LazyToolStubSpec = {
+  name: string;
+  match?: (toolName: string) => boolean;
+  lineOnly?: boolean;
+};
+
+export const LAZY_TOOL_STUBS: Record<
+  LazyToolGroupId,
+  readonly LazyToolStubSpec[]
+> = {
+  "chat-files": [
+    { name: "image_generate" },
+    { name: "image_edit" },
+    { name: "image_generate_multi" },
+    { name: "file_share" },
+    { name: "speech_synthesize" },
+    { name: "video_generate" },
+  ],
+  computer: [
+    { name: "computer_navigate", lineOnly: true },
+    { name: "computer_read", lineOnly: true },
+    { name: "computer_tabs", lineOnly: true },
+    { name: "computer_bookmarks", lineOnly: true },
+    { name: "computer_screenshot" },
+    { name: "computer_snapshot", lineOnly: true },
+    { name: "computer_type", lineOnly: true },
+    { name: "computer_click", lineOnly: true },
+    { name: "computer_key", lineOnly: true },
+    { name: "computer_request_secret", lineOnly: true },
+    { name: "report_refusal", lineOnly: true },
+    { name: "computer_request_help", lineOnly: true },
+    { name: "computer_list_files", lineOnly: true },
+    { name: "computer_read_file", lineOnly: true },
+    { name: "computer_run_command", lineOnly: true },
+    { name: "computer_write_file", lineOnly: true },
+    { name: "computer_scroll", lineOnly: true },
+  ],
+  worker: [{ name: "delegate_task" }],
+  "local-agent": [{ name: "device_agent_run", match: isSubagentRunToolName }],
+  skill: [{ name: "save_skill" }],
+  "render-ui": [{ name: "render_ui" }],
   "personal-sources": [
-    "calendar_connect",
-    "email_connect",
-    "notify_webhook_connect",
+    { name: "calendar_connect" },
+    { name: "email_connect" },
+    { name: "notify_webhook_connect" },
   ],
   github: [
-    "github_create_issue",
-    "github_comment",
-    "github_create_pr",
-    "github_connect",
+    { name: "github_create_issue" },
+    { name: "github_comment" },
+    { name: "github_create_pr" },
+    { name: "github_connect" },
   ],
-  vault: ["vault_request_secret"],
-  pages: ["page_create", "page_update", "page_publish"],
-  schedule: ["schedule_create"],
+  vault: [{ name: "vault_request_secret" }],
+  pages: [
+    { name: "page_create" },
+    { name: "page_update" },
+    { name: "page_publish" },
+  ],
+  schedule: [{ name: "schedule_create" }],
   "bot-factory": [
-    "create_bot",
-    "list_managed_bots",
-    "update_bot",
-    "delete_bot",
-    "disable_bot",
+    { name: "create_bot" },
+    { name: "list_managed_bots" },
+    { name: "update_bot" },
+    { name: "delete_bot" },
+    { name: "disable_bot" },
   ],
-  handoff: ["message_bot"],
-  escalation: ["ask_person"],
-  "sign-in": ["computer_request_sign_in"],
+  handoff: [{ name: "message_bot" }],
+  escalation: [{ name: "ask_person" }],
+  "sign-in": [{ name: "computer_request_sign_in" }],
 };
 
 function LazyToolTrigger({ onActivate }: { onActivate: () => void }) {
@@ -110,17 +173,22 @@ function LazyToolTrigger({ onActivate }: { onActivate: () => void }) {
 
 const LazyToolNameStub = memo(function LazyToolNameStub({
   name,
+  match,
+  lineOnly,
   onActivate,
 }: {
   name: string;
+  match?: (toolName: string) => boolean;
+  lineOnly?: boolean;
   onActivate: () => void;
 }) {
-  const render = useCallback(
-    () => <LazyToolTrigger onActivate={onActivate} />,
-    [onActivate],
-  );
+  const render = useMemo(() => {
+    const fn = () => <LazyToolTrigger onActivate={onActivate} />;
+    return lineOnly ? lineOnlyRender(fn) : fn;
+  }, [lineOnly, onActivate]);
   useRenderTool({
     name,
+    ...(match ? { match } : {}),
     placeholder: true,
     render,
   });
@@ -137,10 +205,44 @@ function LazyToolGroupStubs({
   const activate = useCallback(() => onActivate(group), [group, onActivate]);
   return (
     <>
-      {LAZY_TOOL_NAMES[group].map((name) => (
-        <LazyToolNameStub key={name} name={name} onActivate={activate} />
+      {LAZY_TOOL_STUBS[group].map((stub) => (
+        <LazyToolNameStub
+          key={stub.name}
+          name={stub.name}
+          match={stub.match}
+          lineOnly={stub.lineOnly}
+          onActivate={activate}
+        />
       ))}
     </>
+  );
+}
+
+/** 仅在表面首次声明真实 Bot 后单向挂载动态工具，避免空白 compose 页首屏拉入动态组件代码，同时在切回空白页或 Bot 被删时保持已注册渲染器不卸载。 */
+export function DeclaredBotDynamicToolsGate({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const declared = useDeclaredBotId();
+  const [mounted, setMounted] = useState(() => Boolean(declared));
+  if (declared && !mounted) {
+    setMounted(true);
+  }
+  if (!mounted) return null;
+  return children;
+}
+
+function DeclaredBotDynamicTools() {
+  return (
+    <DeclaredBotDynamicToolsGate>
+      <Suspense fallback={null}>
+        {/* Gallery tools are registered once; their handlers re-read the active Bot to avoid shadowing renderers. */}
+        <LazyGalleryTools />
+        {/* Browser-authored components use the same component grants as the compiled gallery. */}
+        <LazySandboxedTools />
+      </Suspense>
+    </DeclaredBotDynamicToolsGate>
   );
 }
 
@@ -187,14 +289,19 @@ export const ConversationToolsProvider = memo(
         <ToolRendererProvider>
           <ActiveBotProvider>
             <ReportPageOriginWhenIdle />
-            <ComputerTools />
-            {/* 后台任务卡片（DESIGN.md §38.2）：`delegate_task` 在服务器上执行，这里只画。 */}
-            <WorkerTool />
-            {/* 本地 agent 任务卡片（docs/local-agents.md）：`device_agent_run` 在服务器上执行，这里只画。 */}
-            <LocalAgentTool />
-            {/* 图片生成 / 修改的结果、机器人交给用户的文件卡（DESIGN.md §56）：工具在服务器上执行，这里只画。 */}
-            <ChatFileTools />
             {/* 轻量工具名注册占位：消息真正命中该工具时再加载对应重型渲染模块。 */}
+            <LazyToolGroupStubs group="computer" onActivate={activateGroup} />
+            {/* 后台任务卡片（DESIGN.md §38.2）：`delegate_task` 在服务器上执行，这里按需画。 */}
+            <LazyToolGroupStubs group="worker" onActivate={activateGroup} />
+            {/* 本地 agent 任务卡片（docs/local-agents.md）：`device_agent_run` 在服务器上执行，这里按需画。 */}
+            <LazyToolGroupStubs
+              group="local-agent"
+              onActivate={activateGroup}
+            />
+            {/* 图片生成 / 修改的结果、机器人交给用户的文件卡（DESIGN.md §56）：按需画。 */}
+            <LazyToolGroupStubs group="chat-files" onActivate={activateGroup} />
+            {/* Offered only on a Bot holding the skill-creator skill; see skill-tools.tsx. */}
+            <LazyToolGroupStubs group="skill" onActivate={activateGroup} />
             {generativeUi ? (
               <LazyToolGroupStubs
                 group="render-ui"
@@ -217,6 +324,11 @@ export const ConversationToolsProvider = memo(
             />
             <LazyToolGroupStubs group="escalation" onActivate={activateGroup} />
             <Suspense fallback={null}>
+              {activeGroups.has("computer") ? <LazyComputerTools /> : null}
+              {activeGroups.has("worker") ? <LazyWorkerTool /> : null}
+              {activeGroups.has("local-agent") ? <LazyLocalAgentTool /> : null}
+              {activeGroups.has("chat-files") ? <LazyChatFileTools /> : null}
+              {activeGroups.has("skill") ? <LazySkillTools /> : null}
               {generativeUi && activeGroups.has("render-ui") ? (
                 <LazyRenderUiTool />
               ) : null}
@@ -232,12 +344,7 @@ export const ConversationToolsProvider = memo(
               {activeGroups.has("bot-factory") ? <LazyBotFactoryTool /> : null}
               {activeGroups.has("escalation") ? <LazyEscalationTool /> : null}
             </Suspense>
-            {/* Gallery tools are registered once; their handlers re-read the active Bot to avoid shadowing renderers. */}
-            <GalleryTools />
-            {/* Browser-authored components use the same component grants as the compiled gallery. */}
-            <SandboxedTools />
-            {/* Offered only on a Bot holding the skill-creator skill; see skill-tools.tsx. */}
-            <SkillTools />
+            <DeclaredBotDynamicTools />
             {children}
           </ActiveBotProvider>
         </ToolRendererProvider>

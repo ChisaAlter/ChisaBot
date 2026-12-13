@@ -113,4 +113,31 @@ describe("verify-bundle production guard", () => {
     expect(result.errors[0]).toContain("routePreloadMap.settings");
     expect(result.errors[1]).toContain("routePreloadMap.admin");
   });
+
+  test("fails when compose routePreloadMap includes vendor-markdown or rich-previews", () => {
+    const html = makeHtml({
+      preloadMap: {
+        chat: ["assets/validate-DDD.js", "assets/vendor-conversation-EEE.js"],
+        compose: [
+          "assets/provider-AAA.js",
+          "assets/vendor-markdown-BBB.js",
+          "assets/rich-previews-CCC.js",
+        ],
+        settings: ["assets/route-shell-CCC.js"],
+        admin: ["assets/route-shell-CCC.js"],
+      },
+    });
+    const result = verifyBundleArtifacts({
+      html,
+      entryFileName: "assets/index-HHH.js",
+      entryRawBytes: 400_000,
+      entryGzipBytes: 135_000,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.errors).toHaveLength(2);
+    expect(result.errors[0]).toContain("routePreloadMap.compose");
+    expect(result.errors[0]).toContain("vendor-markdown");
+    expect(result.errors[1]).toContain("routePreloadMap.compose");
+    expect(result.errors[1]).toContain("rich-previews");
+  });
 });
