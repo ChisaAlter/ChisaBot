@@ -1340,7 +1340,7 @@ export function createTurnToolAndResolverAssembly(deps: {
     loadVendors,
     selectionForActor,
     agentFetch,
-    handoffForActor: (actorId, initiator, depth) => {
+    handoffForActor: (actorId, initiator, depth, getBaseToolNames) => {
       const coordinationTools = restrictNamedToolsForWorkflow(
         initiator,
         coordinationForActor(actorId, initiator, depth),
@@ -1471,10 +1471,7 @@ export function createTurnToolAndResolverAssembly(deps: {
                     if (typeof owner === "string" && owner !== actorId)
                       return [];
                     const effectiveInitiator = initiator ?? PERSON_INITIATOR;
-                    const parentBaseTools = await restrictToolsForWorkflow(
-                      effectiveInitiator,
-                      loadToolsForActor(actorId, effectiveInitiator),
-                    )(botId).catch(() => []);
+                    const preloadedNames = getBaseToolNames?.(botId);
                     return localAgents.tools({
                       ownerUserId: actorId,
                       botId,
@@ -1483,9 +1480,19 @@ export function createTurnToolAndResolverAssembly(deps: {
                       parentRunId: input.runId,
                       parentDepth: depth ?? 0,
                       parentInitiator: effectiveInitiator,
-                      parentAllowedToolNames: parentBaseTools.map(
-                        (tool) => tool.name,
-                      ),
+                      ...(preloadedNames !== undefined
+                        ? { parentAllowedToolNames: preloadedNames }
+                        : {
+                            resolveParentAllowedToolNames: () =>
+                              restrictToolsForWorkflow(
+                                effectiveInitiator,
+                                loadToolsForActor(actorId, effectiveInitiator),
+                              )(botId)
+                                .then((loaded) =>
+                                  loaded.map((tool) => tool.name),
+                                )
+                                .catch(() => []),
+                          }),
                     });
                   })().catch(() => [])
                 : emptyTools(),

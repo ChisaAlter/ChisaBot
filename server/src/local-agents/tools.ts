@@ -122,6 +122,7 @@ export function createLocalAgentTools(deps: LocalAgentToolsDeps) {
     effectiveMaxDepth?: number | null;
     parentInitiator?: AuditInitiator | null;
     parentAllowedToolNames?: readonly string[] | null;
+    resolveParentAllowedToolNames?: () => Promise<readonly string[] | null>;
   }): Promise<GrantedTool[]> {
     const { grant, instances: granted } =
       await instancesStore.listGrantedInstances(
@@ -135,6 +136,13 @@ export function createLocalAgentTools(deps: LocalAgentToolsDeps) {
     const grantedInstances = await visibleInstances(input.ownerUserId, granted);
     if (grant.mode === "none") return [];
 
+    const resolvedParentAllowedToolNames =
+      input.parentAllowedToolNames !== undefined
+        ? input.parentAllowedToolNames
+        : input.resolveParentAllowedToolNames
+          ? await input.resolveParentAllowedToolNames()
+          : null;
+
     const dshAvailable = await resolveGrantedDshSubagent(
       input.ownerUserId,
       grant,
@@ -147,7 +155,7 @@ export function createLocalAgentTools(deps: LocalAgentToolsDeps) {
       parentDepth: input.parentDepth,
       parentAncestors: input.parentAncestors,
       parentMaxDepth: input.effectiveMaxDepth ?? null,
-      parentAllowedToolNames: input.parentAllowedToolNames ?? null,
+      parentAllowedToolNames: resolvedParentAllowedToolNames,
       parentInitiator: input.parentInitiator ?? null,
     });
     const scopedParentRow = input.parentTaskId
@@ -916,7 +924,7 @@ export function createLocalAgentTools(deps: LocalAgentToolsDeps) {
               waitTimeoutMs: args.waitTimeoutMs,
               callerParentRunId: input.parentRunId ?? null,
               callerParentTaskId: input.parentTaskId ?? null,
-              callerAllowedToolNames: input.parentAllowedToolNames ?? null,
+              callerAllowedToolNames: resolvedParentAllowedToolNames,
               callerInitiator: input.parentInitiator ?? null,
             });
             return formatOutcome(outcome);
