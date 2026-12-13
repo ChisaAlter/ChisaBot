@@ -1,3 +1,4 @@
+import { IconArrowsMaximize, IconRefresh } from "@tabler/icons-react";
 import {
   createContext,
   type PointerEvent,
@@ -10,15 +11,32 @@ import {
   useRef,
   useState,
 } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { measureViewportScrollbarGutters } from "@/components/ui/message-scroller";
+import {
+  announceSpatialStatus,
+  SpatialStepper,
+} from "@/components/ui/spatial-controls";
 import { useExternalConnection } from "@/hooks";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import {
   applyDockDrag,
   type ComposerShape,
+  clampDockRect,
   computeHandlesOverlayBounds,
   DOCK_BOTTOM_SCRIM_MAX_B,
+  DOCK_MIN_B,
   DOCK_MIN_H,
+  DOCK_MIN_W,
   type DockDir,
   type DockRect,
   dockModeForPane,
@@ -539,7 +557,11 @@ export function ComposerDock({
       const pane = paneOf(box);
       if (!box || !pane) return;
       event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // 合成事件测试环境或部分触控设备未注册活动指针，跳过捕获。
+      }
       const paneRect = pane.getBoundingClientRect();
       const frameRect = visibleFrameOf(box).getBoundingClientRect();
       const current = rectRef.current;
@@ -615,7 +637,196 @@ export function ComposerDock({
     setRect(null);
     if (box) applyDockStyle(box, null, pillRef.current, paneW);
     scheduleSyncRef.current();
+    announceSpatialStatus("输入框已恢复默认尺寸与位置");
   }, []);
+
+  const measureDockContext = useCallback(
+    (vertical: boolean) => {
+      const box = boxRef.current;
+      const pane = paneOf(box);
+      if (!box || !pane) return null;
+      const paneRect = pane.getBoundingClientRect();
+      const frameRect = visibleFrameOf(box).getBoundingClientRect();
+      if (paneRect.width <= 0 || paneRect.height <= 0) return null;
+      const { start, contentH } = measureVisibleDockStartRect(
+        frameRect,
+        paneRect,
+        pillRef.current,
+        vertical,
+        rectRef.current,
+      );
+      return {
+        box,
+        paneW: paneRect.width,
+        paneH: paneRect.height,
+        start,
+        contentH,
+      };
+    },
+    [],
+  );
+
+  const commitDockRect = useCallback(
+    (
+      box: HTMLDivElement,
+      next: DockRect,
+      paneW: number,
+      announcement?: string,
+    ) => {
+      const mode = dockModeForPane(paneW);
+      const nextEntry = dockRectToEntry(next, paneW);
+      saveDockModePref(mode, nextEntry);
+      rectRef.current = next;
+      setRect(next);
+      applyDockStyle(box, next, pillRef.current, paneW);
+      scheduleSyncRef.current();
+      if (announcement) announceSpatialStatus(announcement);
+    },
+    [],
+  );
+
+  const applyDockPreset = useCallback(
+    (preset: "default" | "wide" | "tall") => {
+      if (preset === "default") {
+        resetDock();
+        return;
+      }
+      const ctx = measureDockContext(preset === "tall");
+      if (!ctx) return;
+      const pane = { w: ctx.paneW, h: ctx.paneH };
+      if (preset === "wide") {
+        const targetW = Math.round(
+          Math.min(ctx.paneW - 32, Math.max(DOCK_MIN_W, ctx.paneW * 0.84)),
+        );
+        const next = clampDockRect(
+          {
+            x: Math.round((ctx.paneW - targetW) / 2),
+            b: ctx.start.b,
+            w: targetW,
+            h: ctx.start.h,
+          },
+          pane,
+          ctx.contentH,
+        );
+        commitDockRect(ctx.box, next, ctx.paneW, "已切换为宽幅输入框");
+        return;
+      }
+      const targetH = Math.round(
+        Math.min(
+          Math.max(240, ctx.paneH * 0.38),
+          Math.max(DOCK_MIN_H, ctx.paneH - DOCK_MIN_B - 48),
+        ),
+      );
+      const next = clampDockRect(
+        {
+          x: ctx.start.x,
+          b: ctx.start.b,
+          w: ctx.start.w,
+          h: targetH,
+        },
+        pane,
+        ctx.contentH,
+      );
+      commitDockRect(ctx.box, next, ctx.paneW, "已切换为高框输入框");
+    },
+    [commitDockRect, measureDockContext, resetDock],
+  );
+
+  const stepDockWidth = useCallback(
+    (deltaW: number) => {
+      const ctx = measureDockContext(false);
+      if (!ctx) return;
+      const pane = { w: ctx.paneW, h: ctx.paneH };
+      const dragged = applyDockDrag(
+        ctx.start,
+        "e",
+        deltaW,
+        0,
+        pane,
+        ctx.contentH,
+      );
+      const centerX = ctx.start.x + ctx.start.w / 2;
+      const centered = clampDockRect(
+        {
+          ...dragged,
+          x: Math.round(centerX - dragged.w / 2),
+        },
+        pane,
+        ctx.contentH,
+      );
+      if (Math.abs(centered.w - ctx.start.w) < 1) {
+        announceSpatialStatus(
+          deltaW > 0 ? "输入框已达到最大宽度" : "输入框已达到最小宽度",
+        );
+        return;
+      }
+      commitDockRect(
+        ctx.box,
+        centered,
+        ctx.paneW,
+        `输入框宽度 ${Math.round(centered.w)} 像素`,
+      );
+    },
+    [commitDockRect, measureDockContext],
+  );
+
+  const stepDockHeight = useCallback(
+    (deltaH: number) => {
+      const ctx = measureDockContext(true);
+      if (!ctx) return;
+      const pane = { w: ctx.paneW, h: ctx.paneH };
+      const next = applyDockDrag(
+        ctx.start,
+        "n",
+        0,
+        -deltaH,
+        pane,
+        ctx.contentH,
+      );
+      if (next.h === null || Math.abs(next.h - (ctx.start.h ?? 0)) < 1) {
+        announceSpatialStatus(
+          deltaH > 0 ? "输入框已达到最大高度" : "输入框已达到最小高度",
+        );
+        return;
+      }
+      commitDockRect(
+        ctx.box,
+        next,
+        ctx.paneW,
+        `输入框高度 ${Math.round(next.h)} 像素`,
+      );
+    },
+    [commitDockRect, measureDockContext],
+  );
+
+  const stepDockBottom = useCallback(
+    (deltaB: number) => {
+      const ctx = measureDockContext(false);
+      if (!ctx) return;
+      const pane = { w: ctx.paneW, h: ctx.paneH };
+      const next =
+        ctx.start.h === null
+          ? applyDockDrag(ctx.start, "s", 0, -deltaB, pane, ctx.contentH)
+          : clampDockRect(
+              { ...ctx.start, b: ctx.start.b + deltaB },
+              pane,
+              ctx.contentH,
+            );
+      if (Math.abs(next.b - ctx.start.b) < 1) {
+        announceSpatialStatus(
+          deltaB > 0 ? "输入框已到达顶部边界" : "输入框已贴近底部安全边界",
+        );
+        return;
+      }
+      commitDockRect(
+        ctx.box,
+        next,
+        ctx.paneW,
+        `输入框距底部 ${Math.round(next.b)} 像素`,
+      );
+    },
+    [commitDockRect, measureDockContext],
+  );
 
   const docked = rect !== null && !coarse;
   const effectiveH = pill ? null : (rect?.h ?? null);
@@ -649,6 +860,105 @@ export function ComposerDock({
         }
       >
         {children}
+        {coarse ? null : (
+          <div className="pointer-events-auto absolute -top-2 right-2 z-10">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    aria-label="输入框尺寸与位置菜单"
+                    className="shadow-xs"
+                    data-testid="composer-dock-layout-trigger"
+                    size="icon-sm"
+                    title="调整输入框尺寸与位置"
+                    type="button"
+                    variant="outline"
+                  />
+                }
+              >
+                <IconArrowsMaximize aria-hidden="true" className="size-3.5" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-60 p-1.5"
+                side="top"
+                sideOffset={6}
+              >
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{"尺寸预设"}</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    data-testid="composer-dock-preset-default"
+                    onClick={() => applyDockPreset("default")}
+                  >
+                    {"默认"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="composer-dock-preset-wide"
+                    onClick={() => applyDockPreset("wide")}
+                  >
+                    {"宽幅"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid="composer-dock-preset-tall"
+                    onClick={() => applyDockPreset("tall")}
+                  >
+                    {"高框"}
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <fieldset
+                  aria-label="单步微调输入框尺寸与位置"
+                  className="m-0 flex flex-col gap-1.5 border-0 px-1.5 py-1"
+                >
+                  <SpatialStepper
+                    decreaseLabel="减小输入框宽度"
+                    decreaseTestId="composer-dock-width-dec"
+                    increaseLabel="增加输入框宽度"
+                    increaseTestId="composer-dock-width-inc"
+                    label="宽度"
+                    onDecrease={() => stepDockWidth(-48)}
+                    onIncrease={() => stepDockWidth(48)}
+                    valueText={rect ? `${Math.round(rect.w)}px` : undefined}
+                  />
+                  <SpatialStepper
+                    decreaseLabel="减小输入框高度"
+                    decreaseTestId="composer-dock-height-dec"
+                    disableDecrease={pill}
+                    disableIncrease={pill}
+                    increaseLabel="增加输入框高度"
+                    increaseTestId="composer-dock-height-inc"
+                    label="高度"
+                    onDecrease={() => stepDockHeight(-36)}
+                    onIncrease={() => stepDockHeight(36)}
+                    valueText={
+                      effectiveH !== null
+                        ? `${Math.round(effectiveH)}px`
+                        : undefined
+                    }
+                  />
+                  <SpatialStepper
+                    decreaseLabel="下移输入框位置"
+                    decreaseTestId="composer-dock-bottom-dec"
+                    increaseLabel="上移输入框位置"
+                    increaseTestId="composer-dock-bottom-inc"
+                    label="垂直位置"
+                    onDecrease={() => stepDockBottom(-32)}
+                    onIncrease={() => stepDockBottom(32)}
+                    valueText={rect ? `${Math.round(rect.b)}px` : undefined}
+                  />
+                </fieldset>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  data-testid="composer-dock-reset"
+                  onClick={resetDock}
+                >
+                  <IconRefresh aria-hidden="true" className="size-3.5" />
+                  {"重置默认"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
         {coarse ? null : (
           <div
             aria-hidden="true"

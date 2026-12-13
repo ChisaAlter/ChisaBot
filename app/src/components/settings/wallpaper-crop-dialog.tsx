@@ -1,7 +1,5 @@
 import {
   IconCheck,
-  IconMinus,
-  IconPlus,
   IconRefresh,
   IconUpload,
 } from "@tabler/icons-react";
@@ -23,6 +21,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { GlassTabs } from "@/components/ui/liquid-glass";
+import {
+  announceSpatialStatus,
+  DirectionalPanPad,
+  SpatialStepper,
+  ZoomControlBar,
+} from "@/components/ui/spatial-controls";
 import { useElementEvent, useExternalConnection, useResizeObserver, useWindowEvent } from "@/hooks";
 import { useRetainedValue } from "@/lib/motion";
 import {
@@ -76,14 +80,14 @@ const CROP_HANDLES: readonly CropHandle[] = [
 ];
 
 const HANDLE_LABELS: Record<CropHandle, string> = {
-  nw: "拖动调整左上角裁剪范围",
-  n: "拖动调整上边缘裁剪范围",
-  ne: "拖动调整右上角裁剪范围",
-  e: "拖动调整右边缘裁剪范围",
-  se: "拖动调整右下角裁剪范围",
-  s: "拖动调整下边缘裁剪范围",
-  sw: "拖动调整左下角裁剪范围",
-  w: "拖动调整左边缘裁剪范围",
+  nw: "调整左上角裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  n: "调整上边缘裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  ne: "调整右上角裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  e: "调整右边缘裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  se: "调整右下角裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  s: "调整下边缘裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  sw: "调整左下角裁剪范围：拖动或按方向键调节（Shift 加大步长）",
+  w: "调整左边缘裁剪范围：拖动或按方向键调节（Shift 加大步长）",
 };
 
 const DEFAULT_STAGE_SIZE = { width: 560, height: 320 };
@@ -268,21 +272,64 @@ function WallpaperCropEditor({
     source.naturalHeight,
   );
 
+  const isSameRect = (a: NormalizedCropRect, b: NormalizedCropRect) =>
+    Math.abs(a.x - b.x) < 1e-5 &&
+    Math.abs(a.y - b.y) < 1e-5 &&
+    Math.abs(a.width - b.width) < 1e-5 &&
+    Math.abs(a.height - b.height) < 1e-5;
+
   const zoomTo = (nextZoom: number) => {
-    setRect((current) =>
-      applyCropZoom({
+    setRect((current) => {
+      const next = applyCropZoom({
         rect: current,
         nextZoom,
         imageWidth: source.naturalWidth,
         imageHeight: source.naturalHeight,
         aspectRatio,
-      }),
-    );
+      });
+      if (isSameRect(current, next)) {
+        announceSpatialStatus("已到达缩放边界");
+      }
+      return next;
+    });
+  };
+
+  const panBy = (dxNorm: number, dyNorm: number) => {
+    setRect((current) => {
+      const next = moveCropRect(current, dxNorm, dyNorm);
+      if (isSameRect(current, next)) {
+        announceSpatialStatus("已到达裁剪边缘");
+      }
+      return next;
+    });
+  };
+
+  const resizeByHandle = (
+    handle: CropHandle,
+    dxNorm: number,
+    dyNorm: number,
+  ) => {
+    setRect((current) => {
+      const next = resizeCropRect({
+        startRect: current,
+        handle,
+        dxNorm,
+        dyNorm,
+        imageWidth: source.naturalWidth,
+        imageHeight: source.naturalHeight,
+        aspectRatio,
+      });
+      if (isSameRect(current, next)) {
+        announceSpatialStatus("已到达裁剪尺寸边界");
+      }
+      return next;
+    });
   };
 
   const handleReset = () => {
     if (preset === "free" || preset === "original") {
       setRect({ x: 0, y: 0, width: 1, height: 1 });
+      announceSpatialStatus("已重置壁纸裁剪范围");
       return;
     }
     setRect(
@@ -292,6 +339,7 @@ function WallpaperCropEditor({
         aspectRatio,
       }),
     );
+    announceSpatialStatus("已重置壁纸裁剪范围");
   };
 
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -378,25 +426,54 @@ function WallpaperCropEditor({
     setDragging(false);
   };
 
+  const handleResizeKeyDown = (
+    handle: CropHandle,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (saving) return;
+    const step = event.shiftKey ? 0.05 : 0.01;
+    let dxNorm = 0;
+    let dyNorm = 0;
+    switch (event.key) {
+      case "ArrowLeft":
+        dxNorm = -step;
+        break;
+      case "ArrowRight":
+        dxNorm = step;
+        break;
+      case "ArrowUp":
+        dyNorm = -step;
+        break;
+      case "ArrowDown":
+        dyNorm = step;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    resizeByHandle(handle, dxNorm, dyNorm);
+  };
+
   const handleStageKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (saving) return;
     const step = event.shiftKey ? 0.05 : 0.01;
     switch (event.key) {
       case "ArrowLeft":
         event.preventDefault();
-        setRect((current) => moveCropRect(current, -step, 0));
+        panBy(-step, 0);
         return;
       case "ArrowRight":
         event.preventDefault();
-        setRect((current) => moveCropRect(current, step, 0));
+        panBy(step, 0);
         return;
       case "ArrowUp":
         event.preventDefault();
-        setRect((current) => moveCropRect(current, 0, -step));
+        panBy(0, -step);
         return;
       case "ArrowDown":
         event.preventDefault();
-        setRect((current) => moveCropRect(current, 0, step));
+        panBy(0, step);
         return;
       case "+":
       case "=":
@@ -407,6 +484,10 @@ function WallpaperCropEditor({
       case "_":
         event.preventDefault();
         zoomTo(zoom - 0.2);
+        return;
+      case "0":
+        event.preventDefault();
+        handleReset();
         return;
       default:
         return;
@@ -484,10 +565,11 @@ function WallpaperCropEditor({
                 data-testid={`wallpaper-crop-handle-${handle}`}
                 disabled={saving}
                 key={handle}
+                onKeyDown={(event) => handleResizeKeyDown(handle, event)}
                 onPointerDown={(event) =>
                   handleResizePointerDown(handle, event)
                 }
-                tabIndex={-1}
+                tabIndex={0}
                 type="button"
               />
             ))}
@@ -495,41 +577,23 @@ function WallpaperCropEditor({
         </div>
 
         <div className="wallpaper-crop-toolbar">
-          <div className="wallpaper-crop-zoom">
-            <button
-              aria-label="缩小裁剪范围"
-              className="wallpaper-crop-zoom-btn"
-              disabled={saving || zoom <= 1}
-              onClick={() => zoomTo(zoom - 0.2)}
-              type="button"
-            >
-              <IconMinus className="size-4" />
-            </button>
-            <input
-              aria-label="缩放裁剪范围"
-              className="appearance-range"
-              data-testid="wallpaper-crop-zoom"
-              disabled={saving}
-              max={MAX_WALLPAPER_CROP_ZOOM}
-              min={1}
-              onChange={(event) => zoomTo(Number(event.target.value))}
-              onInput={(event) => zoomTo(Number(event.currentTarget.value))}
-              step={0.01}
-              style={rangeFillStyle(zoom, 1, MAX_WALLPAPER_CROP_ZOOM)}
-              type="range"
-              value={zoom}
-            />
-            <button
-              aria-label="放大裁剪范围"
-              className="wallpaper-crop-zoom-btn"
-              disabled={saving || zoom >= MAX_WALLPAPER_CROP_ZOOM}
-              onClick={() => zoomTo(zoom + 0.2)}
-              type="button"
-            >
-              <IconPlus className="size-4" />
-            </button>
-            <span className="wallpaper-crop-zoom-val">{`${zoom.toFixed(1)}×`}</span>
-          </div>
+          <ZoomControlBar
+            buttonStep={0.2}
+            className="wallpaper-crop-zoom"
+            disabled={saving}
+            max={MAX_WALLPAPER_CROP_ZOOM}
+            min={1}
+            onChange={zoomTo}
+            rangeClassName="appearance-range"
+            rangeStyle={rangeFillStyle(zoom, 1, MAX_WALLPAPER_CROP_ZOOM)}
+            sliderLabel="缩放裁剪范围"
+            sliderTestId="wallpaper-crop-zoom"
+            value={zoom}
+            zoomInLabel="放大裁剪范围"
+            zoomInTestId="wallpaper-crop-zoom-in"
+            zoomOutLabel="缩小裁剪范围"
+            zoomOutTestId="wallpaper-crop-zoom-out"
+          />
 
           <div className="wallpaper-crop-meta">
             <span
@@ -552,9 +616,48 @@ function WallpaperCropEditor({
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <DirectionalPanPad
+            ariaLabel="单步移动裁剪选框"
+            disabled={saving}
+            downLabel="向下移动裁剪选框"
+            leftLabel="向左移动裁剪选框"
+            onPan={(dx, dy) => panBy(dx * 0.05, dy * 0.05)}
+            onReset={handleReset}
+            resetLabel="居中重置裁剪选框"
+            rightLabel="向右移动裁剪选框"
+            testIdPrefix="wallpaper-crop-pan"
+            upLabel="向上移动裁剪选框"
+          />
+          {preset === "free" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <SpatialStepper
+                decreaseLabel="减小裁剪宽度"
+                decreaseTestId="wallpaper-crop-width-dec"
+                disabled={saving}
+                increaseLabel="增加裁剪宽度"
+                increaseTestId="wallpaper-crop-width-inc"
+                label="宽度"
+                onDecrease={() => resizeByHandle("e", -0.05, 0)}
+                onIncrease={() => resizeByHandle("e", 0.05, 0)}
+              />
+              <SpatialStepper
+                decreaseLabel="减小裁剪高度"
+                decreaseTestId="wallpaper-crop-height-dec"
+                disabled={saving}
+                increaseLabel="增加裁剪高度"
+                increaseTestId="wallpaper-crop-height-inc"
+                label="高度"
+                onDecrease={() => resizeByHandle("s", 0, -0.05)}
+                onIncrease={() => resizeByHandle("s", 0, 0.05)}
+              />
+            </div>
+          ) : null}
+        </div>
+
         <p className="wallpaper-crop-hint">
           {
-            "拖动选框内部可平移位置，拖动四边或四角可调节裁剪范围，滚轮或滑杆可缩放"
+            "支持拖动选框或四角手柄、聚焦后按方向键调节，也可用下方按钮单步移动与缩放"
           }
         </p>
       </DialogBody>
