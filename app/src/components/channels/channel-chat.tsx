@@ -1,6 +1,7 @@
 import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BotCoreReadinessAlert } from "@/components/agents/bot-core-selector";
 import { ContextMeter } from "@/components/agents/context-meter";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";
@@ -39,6 +40,10 @@ import {
   useBotCoreSaving,
   waitForBotCoreSave,
 } from "@/lib/agent-core/core-admission";
+import {
+  shouldCheckCatalogModelMissing,
+  useChatBotCoreReadiness,
+} from "@/lib/agent-core/use-chat-core";
 import {
   activityOf,
   deriveBotLiveTelemetry,
@@ -614,27 +619,41 @@ export function ChannelChat({
   const modelSaving = useModelSelectionSaving(runtimeAgentId);
   const coreSaving = useBotCoreSaving(runtimeAgentId);
   const sendLocked = modelSaving || coreSaving;
+  // Mentions are scoped to the channel's permitted agents.
+  const { data: agentProfiles, dataUpdatedAt: agentProfilesUpdatedAt } =
+    useQuery(agentListQueryOptions());
+  const runtimeProfile = agentProfiles?.find(
+    (profile) => profile.id === runtimeAgentId,
+  );
+  const draftProfile = agentProfiles?.find(
+    (profile) => profile.id === channel.agentIds[0],
+  );
+  const { coreNotReady, coreBlockedMessage, modelMode } =
+    useChatBotCoreReadiness(
+      runtimeAgentId,
+      runtimeProfile,
+      agentProfilesUpdatedAt,
+    );
+  const coreNotReadyRef = useRef(coreNotReady);
+  coreNotReadyRef.current = coreNotReady;
+  const coreBlockedMessageRef = useRef(coreBlockedMessage);
+  coreBlockedMessageRef.current = coreBlockedMessage;
   /*
    * 选中的模型还在不在模型列表里（P1，2026-10-20）。space-bunny-free 被下线那天，药丸只是变个颜色，
    * 发出去必然 410、失败卡还说不出原因。现在发送前直接挡下来并说清楚，别浪费一轮。
    * catalog 读不到时不挡（宁可发一次，也不要在网关抽风时把整个输入框锁死）。
+   * 仅内置目录模式检查目录可用性，外部提供方托管核心（provider_managed）不误拦截。
    */
   const modelState = useQuery(agentModelQueryOptions(runtimeAgentId));
   const modelCatalog = useQuery(modelCatalogQueryOptions());
-  const modelMissing = modelMissingFromCatalog(
-    modelState.data,
-    modelCatalog.data,
-  );
+  const modelMissing = shouldCheckCatalogModelMissing(modelMode)
+    ? modelMissingFromCatalog(modelState.data, modelCatalog.data)
+    : false;
   const modelMissingRef = useRef(modelMissing);
   modelMissingRef.current = modelMissing;
-  // Mentions are scoped to the channel's permitted agents.
-  const { data: agentProfiles } = useQuery(agentListQueryOptions());
-  const draftProfile = agentProfiles?.find(
-    (profile) => profile.id === channel.agentIds[0],
-  );
   const needsSetup = needsChatCredential(
     modelState.data,
-    agentProfiles?.find((profile) => profile.id === runtimeAgentId)?.coreEngine,
+    runtimeProfile?.coreEngine,
   );
   const channelAgentId = `channel:${channel.id}`;
   const { agent, isReady, connectionStatus } = useConversationSession({
@@ -1607,6 +1626,14 @@ export function ChannelChat({
     regeneration?: { parentId: string; revision: string },
   ) => {
     const admissionSeq = admission?.seq;
+    // 核心引擎未就绪：发送前 fail-closed 拦截，避免已确认不可用的运行时发出去后才失败。
+    if (coreNotReadyRef.current) {
+      const message =
+        coreBlockedMessageRef.current ??
+        "当前核心引擎暂时不可用，消息发送已暂停，请先完成上方修复后再发送。";
+      toast.error(message);
+      throw new Error(message);
+    }
     // 模型已经不在列表里：这一轮必失败，先挡下来并弹出 toast + 展开工具栏露出模型选择器，别让消息静默回填（P1，2026-10-20）。
     if (modelMissingRef.current) {
       const message =
@@ -3652,6 +3679,9 @@ export function ChannelChat({
           ready={noticeReady}
           onResolved={handleToolOutcomeResolved}
         />
+        {coreNotReady && channelActive ? (
+          <BotCoreReadinessAlert agentId={runtimeAgentId} className="mb-2" />
+        ) : null}
         {needsSetup && channelActive ? <ModelSetupHint /> : null}
         {channelActive ? null : (
           <p className="pb-2 text-sm text-muted-foreground break-words" role="status">
@@ -3667,6 +3697,7 @@ export function ChannelChat({
       handoffNoticeReady,
       noticeReady,
       channelActive,
+      coreNotReady,
       needsSetup,
       handlePendingQuestionAnswer,
       handleHandoffResumeRun,
@@ -3713,7 +3744,7 @@ export function ChannelChat({
               modelControl={modelControl}
               leadingControl={leadingControl}
               contextControl={contextControl}
-              sendBlocked={sendLocked || needsSetup}
+              sendBlocked={sendLocked || needsSetup || coreNotReady}
               agents={agentOptions}
               channelId={channel.id}
               draftKey={channel.id}

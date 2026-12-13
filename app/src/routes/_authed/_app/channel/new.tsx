@@ -13,6 +13,7 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
+import { BotCoreReadinessAlert } from "@/components/agents/bot-core-selector";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { ModelSetupHint } from "@/components/agents/model-setup-hint";
@@ -30,6 +31,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import {
   beginBotCoreAdmission,
@@ -38,6 +40,7 @@ import {
   useBotCoreSaving,
   waitForBotCoreSave,
 } from "@/lib/agent-core/core-admission";
+import { useChatBotCoreReadiness } from "@/lib/agent-core/use-chat-core";
 import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { agentListQueryOptions, agentQueryOptions } from "@/lib/agents/queries";
 import { setBotPausedMutationOptions } from "@/lib/bot-lifecycle/mutations";
@@ -172,9 +175,11 @@ function BotChat({
   const navigate = useNavigate();
   const channels = useInfiniteQuery(channelListQueryOptions());
   const { startChosen, startDraft, pending } = useStartChannel();
-  const { data: profiles, isError: rosterError } = useQuery(
-    agentListQueryOptions(),
-  );
+  const {
+    data: profiles,
+    dataUpdatedAt: profilesUpdatedAt,
+    isError: rosterError,
+  } = useQuery(agentListQueryOptions());
   const { mainBotId } = useMainBot();
   const lifecycle = useQuery({
     ...botLifecycleQueryOptions(agent),
@@ -290,6 +295,11 @@ function BotChat({
   const coreSaving = useBotCoreSaving(chosen?.id ?? "");
   const sendLocked = modelSaving || coreSaving;
   const chosenId = chosen?.id;
+  const { coreNotReady, coreBlockedMessage } = useChatBotCoreReadiness(
+    chosenId,
+    chosen,
+    profilesUpdatedAt,
+  );
   const modelState = useQuery(agentModelQueryOptions(chosenId ?? ""));
   const needsSetup = needsChatCredential(modelState.data, chosen?.coreEngine);
   const modelControl = useMemo(
@@ -307,8 +317,15 @@ function BotChat({
     // 正在建草稿对话（加了附件）：这段字会跟着草稿过去，不另建一段对话。
     if (attachingRef.current) return;
     if (!recipient || !canSend(recipients, text)) return;
-    if (needsSetup) {
-      if (example) dispatchComposerPrefill(text);
+    if (needsSetup || coreNotReady) {
+      if (example) {
+        dispatchComposerPrefill(text);
+      } else if (coreNotReady) {
+        toast.error(
+          coreBlockedMessage ??
+            "当前核心引擎暂时不可用，消息发送已暂停，请先完成上方修复后再发送。",
+        );
+      }
       return;
     }
     const admission = beginBotCoreAdmission(modelQueryClient, recipient.id);
@@ -557,7 +574,9 @@ function BotChat({
           <div
             className="chat-intro-tries"
             role="group"
-            aria-label={needsSetup ? "选择示例填入草稿" : "试试这样问"}
+            aria-label={
+              needsSetup || coreNotReady ? "选择示例填入草稿" : "试试这样问"
+            }
           >
             {resolveIntroPrompts(chosen?.starterPrompts).map((prompt) => (
               <button
@@ -586,7 +605,7 @@ function BotChat({
         {...(chosen ? { agentId: chosen.id } : {})}
         modelControl={modelControl}
         leadingControl={chosen ? <PermissionChip agentId={chosen.id} /> : null}
-        sendBlocked={sendLocked || needsSetup}
+        sendBlocked={sendLocked || needsSetup || coreNotReady}
         // Choosing a coworker answers the "To:" field, so the message is what remains: the caret
         // lands in the composer the moment a recipient exists, whether picked here or in the URL.
         autoFocus
@@ -602,54 +621,59 @@ function BotChat({
         // 按下发送这一帧就画「思考中」：建对话、跳转都还没完成，但人要马上看到发出去了。
         busy={sent !== null}
         notice={
-          loadError || error ? (
-            <p
-              className="pb-2 text-sm text-destructive break-words [overflow-wrap:anywhere]"
-              role="alert"
-            >
-              {loadError ?? error}
-            </p>
-          ) : showPausedGuide ? (
-            <div
-              className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm"
-              data-testid="paused-agent-banner"
-              role="alert"
-            >
-              <span className="min-w-0 flex-[1_1_14rem] break-words [overflow-wrap:anywhere] text-foreground">
-                {pausedAgentError ??
-                  `${chosen?.name ?? "当前机器人"}已暂停运行，请先恢复或切换其他机器人，已输入的草稿将保留。`}
-              </span>
-              <div className="flex max-w-full flex-wrap items-center gap-2">
-                <Button
-                  className="shrink-0 whitespace-nowrap"
-                  data-testid="paused-agent-resume"
-                  disabled={resumeBot.isPending}
-                  onClick={() => void handleResume()}
-                  size="xs"
-                  type="button"
-                  variant="secondary"
-                >
-                  <IconPlayerPlay className="size-3.5 shrink-0" />
-                  {resumeBot.isPending ? "恢复中…" : "恢复运行"}
-                </Button>
-                {fallbackCandidate ? (
+          <>
+            {chosen && coreNotReady ? (
+              <BotCoreReadinessAlert agentId={chosen.id} className="mb-2" />
+            ) : null}
+            {loadError || error ? (
+              <p
+                className="pb-2 text-sm text-destructive break-words [overflow-wrap:anywhere]"
+                role="alert"
+              >
+                {loadError ?? error}
+              </p>
+            ) : showPausedGuide ? (
+              <div
+                className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm"
+                data-testid="paused-agent-banner"
+                role="alert"
+              >
+                <span className="min-w-0 flex-[1_1_14rem] break-words [overflow-wrap:anywhere] text-foreground">
+                  {pausedAgentError ??
+                    `${chosen?.name ?? "当前机器人"}已暂停运行，请先恢复或切换其他机器人，已输入的草稿将保留。`}
+                </span>
+                <div className="flex max-w-full flex-wrap items-center gap-2">
                   <Button
-                    className="max-w-full shrink-0 whitespace-nowrap"
-                    data-testid="paused-agent-switch"
-                    onClick={() =>
-                      void handleSwitchRecipient(fallbackCandidate.id)
-                    }
+                    className="shrink-0 whitespace-nowrap"
+                    data-testid="paused-agent-resume"
+                    disabled={resumeBot.isPending}
+                    onClick={() => void handleResume()}
                     size="xs"
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                   >
-                    <IconArrowsExchange className="size-3.5 shrink-0" />
-                    <span className="truncate">{`切换到 ${fallbackCandidate.name}`}</span>
+                    <IconPlayerPlay className="size-3.5 shrink-0" />
+                    {resumeBot.isPending ? "恢复中…" : "恢复运行"}
                   </Button>
-                ) : null}
+                  {fallbackCandidate ? (
+                    <Button
+                      className="max-w-full shrink-0 whitespace-nowrap"
+                      data-testid="paused-agent-switch"
+                      onClick={() =>
+                        void handleSwitchRecipient(fallbackCandidate.id)
+                      }
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      <IconArrowsExchange className="size-3.5 shrink-0" />
+                      <span className="truncate">{`切换到 ${fallbackCandidate.name}`}</span>
+                    </Button>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          ) : null
+            ) : null}
+          </>
         }
         onSubmit={(draft) => start(draft.text)}
         pending={pending || attaching}
