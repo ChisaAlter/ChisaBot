@@ -1,4 +1,9 @@
 import {
+  buildApprovalCard,
+  decodeApprovalCallback,
+  encodeApprovalCallback,
+} from "../approval-card";
+import {
   decodeFrame,
   encodeFrame,
   type FeishuFrame,
@@ -16,8 +21,11 @@ import {
 } from "../text";
 import type {
   AdapterContext,
+  ImActionOutcome,
+  ImApprovalCard,
   ImDeliveryReceipt,
   ImInbound,
+  ImInboundAction,
   ImReply,
   ImStreamSession,
   TestResult,
@@ -181,6 +189,186 @@ export function parseFeishuMessage(
   };
 }
 
+export type FeishuSentCardContext = {
+  chatType: "private" | "group";
+  chatId: string;
+  text: string;
+  card: ImApprovalCard;
+  at: number;
+};
+
+export function buildFeishuApprovalCardPayload(
+  card: ImApprovalCard,
+  bodyText: string,
+  outcome?: ImActionOutcome,
+): Record<string, unknown> {
+  const headerTemplate = outcome
+    ? outcome.decision === "approve"
+      ? "green"
+      : outcome.decision === "deny"
+        ? "red"
+        : "grey"
+    : "orange";
+  const actionElement = outcome
+    ? {
+        tag: "action",
+        actions: [
+          {
+            tag: "button",
+            type: "default",
+            disabled: true,
+            text: {
+              tag: "plain_text",
+              content:
+                outcome.decision === "approve"
+                  ? `已${card.approve.label}`
+                  : outcome.decision === "deny"
+                    ? `已${card.deny.label}`
+                    : "已处理",
+            },
+          },
+        ],
+      }
+    : {
+        tag: "action",
+        actions: [
+          {
+            tag: "button",
+            type: "primary",
+            text: { tag: "plain_text", content: card.approve.label },
+            value: {
+              cb: encodeApprovalCallback("approve", card.approvalId),
+              approvalId: card.approvalId,
+              decision: "approve",
+              title: card.title,
+              summary: card.summary,
+            },
+          },
+          {
+            tag: "button",
+            type: "danger",
+            text: { tag: "plain_text", content: card.deny.label },
+            value: {
+              cb: encodeApprovalCallback("deny", card.approvalId),
+              approvalId: card.approvalId,
+              decision: "deny",
+              title: card.title,
+              summary: card.summary,
+            },
+          },
+        ],
+      };
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      template: headerTemplate,
+      title: { tag: "plain_text", content: card.title },
+    },
+    elements: [
+      { tag: "markdown", content: bodyText || card.summary },
+      actionElement,
+      ...(outcome
+        ? [
+            {
+              tag: "note",
+              elements: [{ tag: "plain_text", content: outcome.notice }],
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+export type ParsedFeishuCardAction = {
+  action: ImInboundAction;
+  card: ImApprovalCard;
+  bodyText: string;
+};
+
+/** 飞书长连接 `card.action.trigger` 载荷 → 标准化审批动作。 */
+export function parseFeishuCardAction(
+  rawEnvelope: unknown,
+  lookupCard?: (messageId: string) => FeishuSentCardContext | undefined,
+): ParsedFeishuCardAction | null {
+  const envelope = asJsonRecord(rawEnvelope);
+  const event = asJsonRecord(envelope?.event) ?? envelope;
+  if (!event) return null;
+  const actionObj = asJsonRecord(event.action);
+  const value = asJsonRecord(actionObj?.value);
+  if (!value) return null;
+  const rawCb = asString(value.cb);
+  const decoded = rawCb
+    ? decodeApprovalCallback(rawCb)
+    : (value.decision === "approve" || value.decision === "deny") &&
+        typeof value.approvalId === "string" &&
+        value.approvalId.trim()
+      ? {
+          decision: value.decision as "approve" | "deny",
+          approvalId: value.approvalId.trim(),
+        }
+      : null;
+  if (!decoded) return null;
+  const operator = asJsonRecord(event.operator);
+  const context = asJsonRecord(event.context);
+  const userId =
+    asString(operator?.open_id) ??
+    asString(operator?.user_id) ??
+    asString(event.open_id) ??
+    "";
+  if (!userId) return null;
+  const openMessageId =
+    asString(context?.open_message_id) ??
+    asString(event.open_message_id) ??
+    "";
+  const openChatId =
+    asString(context?.open_chat_id) ?? asString(event.open_chat_id) ?? "";
+  const explicitChatType =
+    asString(context?.chat_type) ?? asString(event.chat_type);
+  const cached = openMessageId ? lookupCard?.(openMessageId) : undefined;
+  let chatType: "private" | "group";
+  if (explicitChatType) {
+    chatType = explicitChatType === "p2p" ? "private" : "group";
+  } else if (cached) {
+    chatType = cached.chatType;
+  } else {
+    chatType = "private";
+  }
+  const chatId =
+    chatType === "group"
+      ? openChatId || cached?.chatId || userId
+      : cached?.chatId || userId;
+  const eventId =
+    asString(readJsonField(envelope?.header, "event_id")) ??
+    asString(event.token) ??
+    `${openMessageId}:${userId}:${decoded.approvalId}`;
+  const card =
+    cached?.card ??
+    buildApprovalCard({
+      approvalId: decoded.approvalId,
+      threadId: "",
+      title: asString(value.title),
+      summary: asString(value.summary),
+    });
+  const bodyText = cached?.text ?? card.summary;
+  return {
+    card,
+    bodyText,
+    action: {
+      actionId: eventId,
+      approvalId: decoded.approvalId,
+      decision: decoded.decision,
+      chatType,
+      chatId,
+      userId,
+      ...(openMessageId ? { messageId: openMessageId } : {}),
+      reply: {
+        ...(openMessageId ? { messageId: openMessageId } : {}),
+        ...(openChatId ? { chatId: openChatId } : {}),
+      },
+    },
+  };
+}
+
 export class FeishuAdapter extends LoopAdapter {
   readonly platform = "feishu" as const;
   readonly maxChunk = 8000;
@@ -195,6 +383,7 @@ export class FeishuAdapter extends LoopAdapter {
     string,
     { messageId: string; reactionId?: string; at: number }
   >();
+  private sentApprovalCards = new Map<string, FeishuSentCardContext>();
 
   constructor(ctx: AdapterContext) {
     super(ctx);
@@ -294,7 +483,7 @@ export class FeishuAdapter extends LoopAdapter {
       }
       return;
     }
-    if (type !== "event") return;
+    if (type !== "event" && type !== "card") return;
     const started = Date.now();
     const messageId = headerOf(frame, "message_id") ?? "";
     const sum = Number(headerOf(frame, "sum") ?? "1") || 1;
@@ -320,6 +509,7 @@ export class FeishuAdapter extends LoopAdapter {
       }
     }
     let code = 200;
+    let responseDataBase64: string | undefined;
     try {
       const event = parseJsonRecord(new TextDecoder().decode(payload));
       const eventType =
@@ -328,6 +518,46 @@ export class FeishuAdapter extends LoopAdapter {
       if (eventType === "im.message.receive_v1") {
         const inbound = parseFeishuMessage(event.event, this.botOpenId);
         if (inbound) this.emit(inbound);
+      } else if (eventType === "card.action.trigger" || type === "card") {
+        const parsed = parseFeishuCardAction(event, (id) =>
+          this.sentApprovalCards.get(id),
+        );
+        if (parsed && this.ctx.onAction) {
+          const outcome = await this.ctx
+            .onAction(parsed.action)
+            .catch((error) => ({
+              status: "error" as const,
+              notice: `处理审批失败：${errorText(error).slice(0, 120)}`,
+            }));
+          const cardResponse: Record<string, unknown> = {
+            toast: {
+              type:
+                outcome.status === "resolved"
+                  ? "success"
+                  : outcome.status === "rejected"
+                    ? "warning"
+                    : "info",
+              content: outcome.notice,
+            },
+          };
+          if (
+            outcome.status === "resolved" ||
+            outcome.status === "already_resolved"
+          ) {
+            cardResponse.card = {
+              type: "raw",
+              data: buildFeishuApprovalCardPayload(
+                parsed.card,
+                parsed.bodyText,
+                outcome,
+              ),
+            };
+          }
+          responseDataBase64 = Buffer.from(
+            JSON.stringify(cardResponse),
+            "utf8",
+          ).toString("base64");
+        }
       }
     } catch (error) {
       code = 500;
@@ -339,7 +569,11 @@ export class FeishuAdapter extends LoopAdapter {
         ...frame.headers,
         { key: "biz_rt", value: String(Date.now() - started) },
       ],
-      payload: new TextEncoder().encode(JSON.stringify({ code })),
+      payload: new TextEncoder().encode(
+        JSON.stringify(
+          responseDataBase64 ? { code, data: responseDataBase64 } : { code },
+        ),
+      ),
     });
   }
 
@@ -439,6 +673,58 @@ export class FeishuAdapter extends LoopAdapter {
       },
     );
     await this.parseSendResponse(response, "飞书更新消息");
+  }
+
+  private rememberSentApprovalCard(
+    messageId: string,
+    inbound: ImInbound,
+    text: string,
+    card: ImApprovalCard,
+  ) {
+    const now = Date.now();
+    this.sentApprovalCards.set(messageId, {
+      chatType: inbound.chatType,
+      chatId: inbound.chatId,
+      text,
+      card,
+      at: now,
+    });
+    if (this.sentApprovalCards.size > 200) {
+      for (const [key, value] of this.sentApprovalCards) {
+        if (
+          now - value.at > 24 * 60 * 60_000 ||
+          this.sentApprovalCards.size > 200
+        ) {
+          this.sentApprovalCards.delete(key);
+        } else break;
+      }
+    }
+  }
+
+  private async sendApprovalCardOrText(
+    replyToMessageId: string,
+    inbound: ImInbound,
+    chunk: string,
+    card: ImApprovalCard,
+  ): Promise<{ messageId?: string; msgType: "interactive" | "post" | "text" }> {
+    try {
+      const messageId = await this.reply(
+        replyToMessageId,
+        "interactive",
+        buildFeishuApprovalCardPayload(card, chunk),
+      );
+      if (messageId) {
+        this.rememberSentApprovalCard(messageId, inbound, chunk, card);
+      }
+      return { messageId, msgType: "interactive" };
+    } catch (error) {
+      if (isImWindowExpiredError(error)) throw error;
+      this.ctx.log(
+        "warn",
+        `飞书交互审批卡片发送失败（${errorText(error)}），回退文本回复`,
+      );
+      return this.sendPostOrText(replyToMessageId, chunk);
+    }
   }
 
   private async sendPostOrText(
@@ -565,10 +851,19 @@ export class FeishuAdapter extends LoopAdapter {
       finish: async (reply: ImReply): Promise<ImDeliveryReceipt> => {
         const [first, ...rest] = reply.chunks;
         const messageIds: string[] = [];
+        const approvalCard = reply.approvalCard;
         try {
           if (first != null) {
             if (draftMessageId === null) {
-              const sent = await this.sendPostOrText(replyToMessageId, first);
+              const sent =
+                approvalCard && rest.length === 0
+                  ? await this.sendApprovalCardOrText(
+                      replyToMessageId,
+                      reply.inbound,
+                      first,
+                      approvalCard,
+                    )
+                  : await this.sendPostOrText(replyToMessageId, first);
               if (sent.messageId) messageIds.push(sent.messageId);
             } else {
               if (first !== lastText) {
@@ -579,10 +874,29 @@ export class FeishuAdapter extends LoopAdapter {
                 );
               }
               messageIds.push(draftMessageId);
+              if (approvalCard && rest.length === 0) {
+                const sentCard = await this.sendApprovalCardOrText(
+                  replyToMessageId,
+                  reply.inbound,
+                  first,
+                  approvalCard,
+                );
+                if (sentCard.messageId) messageIds.push(sentCard.messageId);
+              }
             }
           }
-          for (const chunk of rest) {
-            const sent = await this.sendPostOrText(replyToMessageId, chunk);
+          for (let index = 0; index < rest.length; index++) {
+            const chunk = rest[index] ?? "";
+            const isLast = index === rest.length - 1;
+            const sent =
+              approvalCard && isLast
+                ? await this.sendApprovalCardOrText(
+                    replyToMessageId,
+                    reply.inbound,
+                    chunk,
+                    approvalCard,
+                  )
+                : await this.sendPostOrText(replyToMessageId, chunk);
             if (sent.messageId) messageIds.push(sent.messageId);
           }
           return { messageIds };
@@ -601,9 +915,20 @@ export class FeishuAdapter extends LoopAdapter {
       reply.inbound.reply.messageId ?? reply.inbound.messageId,
     );
     const messageIds: string[] = [];
+    const approvalCard = reply.approvalCard;
     try {
-      for (const chunk of reply.chunks) {
-        const sent = await this.sendPostOrText(messageId, chunk);
+      for (let index = 0; index < reply.chunks.length; index++) {
+        const chunk = reply.chunks[index] ?? "";
+        const isLast = index === reply.chunks.length - 1;
+        const sent =
+          approvalCard && isLast
+            ? await this.sendApprovalCardOrText(
+                messageId,
+                reply.inbound,
+                chunk,
+                approvalCard,
+              )
+            : await this.sendPostOrText(messageId, chunk);
         if (sent.messageId) messageIds.push(sent.messageId);
       }
       return messageIds.length > 0 ? { messageIds } : undefined;

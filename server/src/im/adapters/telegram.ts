@@ -1,4 +1,10 @@
 import {
+  appendApprovalOutcomeText,
+  decodeApprovalCallback,
+  encodeApprovalCallback,
+  TELEGRAM_CALLBACK_DATA_MAX_BYTES,
+} from "../approval-card";
+import {
   asJsonArray,
   asJsonRecord,
   asString,
@@ -10,8 +16,10 @@ import {
 } from "../text";
 import type {
   AdapterContext,
+  ImApprovalCard,
   ImDeliveryReceipt,
   ImInbound,
+  ImInboundAction,
   ImReply,
   ImStreamSession,
   TestResult,
@@ -74,6 +82,86 @@ export function parseTelegramUpdate(
     mentioned,
     reply: { messageId: message.message_id },
     attachments: attachments.length ? attachments : undefined,
+  };
+}
+
+export type ParsedTelegramCallback = {
+  action: ImInboundAction;
+  callbackQueryId: string;
+  chatId: string;
+  messageId?: number | string;
+  originalText?: string;
+};
+
+export function parseTelegramCallbackQuery(
+  rawUpdate: unknown,
+): ParsedTelegramCallback | null {
+  const update = asJsonRecord(rawUpdate);
+  const cq = asJsonRecord(update?.callback_query);
+  const from = asJsonRecord(cq?.from);
+  if (!cq || !from || from.is_bot) return null;
+  const callbackQueryId = asString(cq.id);
+  const data = asString(cq.data);
+  if (!callbackQueryId || !data) return null;
+  const decoded = decodeApprovalCallback(data);
+  if (!decoded) return null;
+  const message = asJsonRecord(cq.message);
+  const chat = asJsonRecord(message?.chat);
+  const isPrivate = chat ? chat.type === "private" : false;
+  const chatId = chat?.id != null ? String(chat.id) : String(from.id);
+  const userId = String(from.id);
+  const rawMessageId = message?.message_id;
+  const messageId =
+    typeof rawMessageId === "number" || typeof rawMessageId === "string"
+      ? rawMessageId
+      : undefined;
+  const originalText =
+    asString(message?.text) ?? asString(message?.caption) ?? undefined;
+  const userName =
+    [asString(from.first_name), asString(from.last_name)]
+      .filter(Boolean)
+      .join(" ") || asString(from.username);
+  return {
+    callbackQueryId,
+    chatId,
+    messageId,
+    originalText,
+    action: {
+      actionId: callbackQueryId,
+      approvalId: decoded.approvalId,
+      decision: decoded.decision,
+      chatType: isPrivate ? "private" : "group",
+      chatId,
+      userId,
+      ...(userName ? { userName } : {}),
+      ...(messageId != null ? { messageId: `${chatId}:${messageId}` } : {}),
+      reply: {
+        callbackQueryId,
+        chatId,
+        ...(messageId != null ? { messageId } : {}),
+      },
+    },
+  };
+}
+
+export function buildTelegramApprovalMarkup(
+  card: ImApprovalCard,
+): Record<string, unknown> | undefined {
+  const approveData = encodeApprovalCallback("approve", card.approvalId);
+  const denyData = encodeApprovalCallback("deny", card.approvalId);
+  if (
+    Buffer.byteLength(approveData, "utf8") > TELEGRAM_CALLBACK_DATA_MAX_BYTES ||
+    Buffer.byteLength(denyData, "utf8") > TELEGRAM_CALLBACK_DATA_MAX_BYTES
+  ) {
+    return undefined;
+  }
+  return {
+    inline_keyboard: [
+      [
+        { text: `✅ ${card.approve.label}`, callback_data: approveData },
+        { text: `🚫 ${card.deny.label}`, callback_data: denyData },
+      ],
+    ],
   };
 }
 
@@ -166,7 +254,11 @@ export class TelegramAdapter extends LoopAdapter {
         updates = asJsonArray(
           await this.call(
             "getUpdates",
-            { offset: this.offset, timeout: 30, allowed_updates: ["message"] },
+            {
+              offset: this.offset,
+              timeout: 30,
+              allowed_updates: ["message", "callback_query"],
+            },
             40_000,
           ),
         );
@@ -180,9 +272,53 @@ export class TelegramAdapter extends LoopAdapter {
         const update = asJsonRecord(rawUpdate);
         if (update)
           this.offset = Math.max(this.offset, Number(update.update_id) + 1);
+        const callback = parseTelegramCallbackQuery(rawUpdate);
+        if (callback) {
+          await this.handleCallbackQuery(callback);
+          continue;
+        }
         const inbound = parseTelegramUpdate(rawUpdate, this.me);
         if (inbound) this.emit(inbound);
       }
+    }
+  }
+
+  private async handleCallbackQuery(
+    parsed: ParsedTelegramCallback,
+  ): Promise<void> {
+    if (!this.ctx.onAction) {
+      await this.call("answerCallbackQuery", {
+        callback_query_id: parsed.callbackQueryId,
+      }).catch(() => {});
+      return;
+    }
+    const outcome = await this.ctx.onAction(parsed.action).catch((error) => ({
+      status: "error" as const,
+      notice: `处理审批失败：${errorText(error).slice(0, 120)}`,
+    }));
+    await this.call("answerCallbackQuery", {
+      callback_query_id: parsed.callbackQueryId,
+      text: outcome.notice.slice(0, 200),
+      show_alert: outcome.status === "rejected",
+    }).catch(() => {});
+    if (
+      (outcome.status === "resolved" ||
+        outcome.status === "already_resolved") &&
+      parsed.messageId != null
+    ) {
+      const updatedText = appendApprovalOutcomeText(
+        parsed.originalText,
+        outcome,
+        this.maxChunk,
+      );
+      await this.editChunk(parsed.chatId, parsed.messageId, updatedText, {
+        inline_keyboard: [],
+      }).catch((error) => {
+        this.ctx.log(
+          "warn",
+          `更新 Telegram 审批按钮消息失败：${errorText(error)}`,
+        );
+      });
     }
   }
 
@@ -200,6 +336,7 @@ export class TelegramAdapter extends LoopAdapter {
     chatId: string,
     text: string,
     replyToMessageId?: number | string,
+    replyMarkup?: Record<string, unknown>,
   ): Promise<string | undefined> {
     const result = asJsonRecord(
       await this.call("sendMessage", {
@@ -213,6 +350,7 @@ export class TelegramAdapter extends LoopAdapter {
               },
             }
           : {}),
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       }),
     );
     return result?.message_id != null ? String(result.message_id) : undefined;
@@ -222,12 +360,14 @@ export class TelegramAdapter extends LoopAdapter {
     chatId: string,
     messageId: number | string,
     text: string,
+    replyMarkup?: Record<string, unknown>,
   ): Promise<void> {
     try {
       await this.call("editMessageText", {
         chat_id: chatId,
         message_id: messageId,
         text,
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       });
     } catch (error) {
       if (errorText(error).toLowerCase().includes("message is not modified")) {
@@ -268,23 +408,40 @@ export class TelegramAdapter extends LoopAdapter {
       finish: async (reply: ImReply): Promise<ImDeliveryReceipt> => {
         const [first, ...rest] = reply.chunks;
         const messageIds: string[] = [];
+        const approvalMarkup = reply.approvalCard
+          ? buildTelegramApprovalMarkup(reply.approvalCard)
+          : undefined;
         if (first != null) {
+          const attachOnFirst = rest.length === 0 ? approvalMarkup : undefined;
           if (draftMessageId === null) {
             const sentId = await this.sendChunk(
               reply.inbound.chatId,
               first,
               replyToMessageId,
+              attachOnFirst,
             );
             if (sentId) messageIds.push(sentId);
           } else {
-            if (first !== lastText) {
-              await this.editChunk(reply.inbound.chatId, draftMessageId, first);
+            if (first !== lastText || attachOnFirst) {
+              await this.editChunk(
+                reply.inbound.chatId,
+                draftMessageId,
+                first,
+                attachOnFirst,
+              );
             }
             messageIds.push(draftMessageId);
           }
         }
-        for (const chunk of rest) {
-          const sentId = await this.sendChunk(reply.inbound.chatId, chunk);
+        for (let index = 0; index < rest.length; index++) {
+          const chunk = rest[index] ?? "";
+          const isLast = index === rest.length - 1;
+          const sentId = await this.sendChunk(
+            reply.inbound.chatId,
+            chunk,
+            undefined,
+            isLast ? approvalMarkup : undefined,
+          );
           if (sentId) messageIds.push(sentId);
         }
         return { messageIds };
@@ -299,16 +456,21 @@ export class TelegramAdapter extends LoopAdapter {
       typeof rawMessageId === "number" || typeof rawMessageId === "string"
         ? rawMessageId
         : undefined;
-    let first = true;
+    const approvalMarkup = reply.approvalCard
+      ? buildTelegramApprovalMarkup(reply.approvalCard)
+      : undefined;
     const messageIds: string[] = [];
-    for (const chunk of reply.chunks) {
+    for (let index = 0; index < reply.chunks.length; index++) {
+      const chunk = reply.chunks[index] ?? "";
+      const isFirst = index === 0;
+      const isLast = index === reply.chunks.length - 1;
       const sentId = await this.sendChunk(
         reply.inbound.chatId,
         chunk,
-        first ? messageId : undefined,
+        isFirst ? messageId : undefined,
+        isLast ? approvalMarkup : undefined,
       );
       if (sentId) messageIds.push(sentId);
-      first = false;
     }
     return messageIds.length > 0 ? { messageIds } : undefined;
   }

@@ -4,7 +4,13 @@ import {
   type DispatchState,
   dispatchDurable,
 } from "../delivery/durable-dispatch";
-import type { ImDeliveryReceipt, ImInbound, ImReply } from "./types";
+import type {
+  ImApprovalCard,
+  ImDeliveryReceipt,
+  ImInbound,
+  ImReply,
+  ImReplyFile,
+} from "./types";
 import { isImWindowExpiredError } from "./window-expiry";
 
 export type ImDeliveryState =
@@ -34,6 +40,7 @@ export type ImOutboxRecord = {
   text: string;
   chunks: string[];
   files?: unknown[];
+  approval_card?: ImApprovalCard | null;
   state: ImDeliveryState;
   receipt: ImDeliveryReceipt | null;
   error: string | null;
@@ -87,12 +94,14 @@ export function createImDelivery(
           id text PRIMARY KEY, connection_id text NOT NULL, owner_user_id text NOT NULL,
           agent_id text NOT NULL, thread_id text NOT NULL, inbound jsonb NOT NULL,
           text text NOT NULL, chunks jsonb NOT NULL, files jsonb NOT NULL DEFAULT '[]'::jsonb,
+          approval_card jsonb,
           state text NOT NULL DEFAULT 'queued',
           receipt jsonb, error text, window_expired_at timestamptz,
           created_at timestamptz NOT NULL DEFAULT now(),
           updated_at timestamptz NOT NULL DEFAULT now()
         );
         ALTER TABLE chisabot_im_outbox ADD COLUMN IF NOT EXISTS files jsonb NOT NULL DEFAULT '[]'::jsonb;
+        ALTER TABLE chisabot_im_outbox ADD COLUMN IF NOT EXISTS approval_card jsonb;
         ALTER TABLE chisabot_im_outbox ADD COLUMN IF NOT EXISTS window_expired_at timestamptz;
         CREATE INDEX IF NOT EXISTS chisabot_im_outbox_pending ON chisabot_im_outbox(connection_id) WHERE state IN ('queued','sending');
       `);
@@ -133,8 +142,8 @@ export function createImDelivery(
     ) {
       await sql.begin(async (tx) => {
         await tx.unsafe(
-          `INSERT INTO chisabot_im_outbox(id,connection_id,owner_user_id,agent_id,thread_id,inbound,text,chunks,files)
-          VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8::text::jsonb,$9::text::jsonb) ON CONFLICT(id) DO NOTHING`,
+          `INSERT INTO chisabot_im_outbox(id,connection_id,owner_user_id,agent_id,thread_id,inbound,text,chunks,files,approval_card)
+          VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8::text::jsonb,$9::text::jsonb,$10::text::jsonb) ON CONFLICT(id) DO NOTHING`,
           [
             input.id,
             input.connection_id,
@@ -145,6 +154,7 @@ export function createImDelivery(
             input.text,
             JSON.stringify(input.chunks),
             JSON.stringify(input.files ?? []),
+            input.approval_card ? JSON.stringify(input.approval_card) : null,
           ],
         );
         if (inboxId)
@@ -161,12 +171,13 @@ export function createImDelivery(
     ) {
       await sql.begin(async (tx) => {
         await tx.unsafe(
-          `INSERT INTO chisabot_im_outbox(id,connection_id,owner_user_id,agent_id,thread_id,inbound,text,chunks,files,state,receipt,error)
-          VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8::text::jsonb,$9::text::jsonb,'sent',$10::text::jsonb,NULL)
+          `INSERT INTO chisabot_im_outbox(id,connection_id,owner_user_id,agent_id,thread_id,inbound,text,chunks,files,approval_card,state,receipt,error)
+          VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8::text::jsonb,$9::text::jsonb,$10::text::jsonb,'sent',$11::text::jsonb,NULL)
           ON CONFLICT(id) DO UPDATE SET
             text=EXCLUDED.text,
             chunks=EXCLUDED.chunks,
             files=EXCLUDED.files,
+            approval_card=EXCLUDED.approval_card,
             state='sent',
             receipt=EXCLUDED.receipt,
             error=NULL,
@@ -182,6 +193,7 @@ export function createImDelivery(
             input.text,
             JSON.stringify(input.chunks),
             JSON.stringify(input.files ?? []),
+            input.approval_card ? JSON.stringify(input.approval_card) : null,
             JSON.stringify(receipt ?? null),
           ],
         );
@@ -290,10 +302,17 @@ export function createImDelivery(
           return {
             send: async () => {
               try {
+                const replyFiles = Array.isArray(fullRecord.files)
+                  ? (fullRecord.files as ImReplyFile[])
+                  : undefined;
                 return await destination.send({
                   inbound: fullRecord.inbound,
                   text: fullRecord.text,
                   chunks: fullRecord.chunks,
+                  ...(replyFiles?.length ? { files: replyFiles } : {}),
+                  ...(fullRecord.approval_card
+                    ? { approvalCard: fullRecord.approval_card }
+                    : {}),
                 });
               } catch (error) {
                 if (isImWindowExpiredError(error)) {
