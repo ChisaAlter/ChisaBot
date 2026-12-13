@@ -164,13 +164,58 @@ fun classifyNshOpenUrl(rawUrl: String?, activeOrigin: String?): OpenUrlDecision 
 
 /**
  * 统一 `start()` 与 `enterApp()` 的初始页面路由规则：
- * - NSH 关闭时始终进入 `Screen.Web`；
- * - NSH 开启时仅根路径 `"/"` 进入 `Screen.Bots`，非根记忆路由/深链保留走 `Screen.Web`。
+ * - NSH 关闭时始终进入 `Screen.Web(safePath, "ChisaBot")`；
+ * - NSH 开启时始终以 `Screen.Bots` 为冷启动根页，防止上次网页回退路径锁死后续启动。
  */
 fun resolveInitialScreen(nshEnabled: Boolean, startPath: String): Screen {
     val safePath = normalizeWebFallbackPath(startPath) ?: "/"
     if (!nshEnabled) return Screen.Web(safePath, "ChisaBot")
-    return if (safePath == "/") Screen.Bots else Screen.Web(safePath, "ChisaBot")
+    return Screen.Bots
+}
+
+/**
+ * 构造应用启动 / 登录完成后的初始导航栈：
+ * - NSH 开启时始终将 `Screen.Bots` 锚定在栈底；若携带未消费的深链路径（非 `"/"`），将 `Screen.Web` 叠在其上方，按返回键即可回到原生对话；
+ * - NSH 关闭时直接恢复单页 `Screen.Web`。
+ */
+fun resolveInitialStack(
+    nshEnabled: Boolean,
+    startPath: String,
+    pendingWebRoute: String? = null,
+): List<Screen> {
+    val safeStart = normalizeWebFallbackPath(startPath) ?: "/"
+    val safePending = normalizeWebFallbackPath(pendingWebRoute)
+    if (!nshEnabled) {
+        return listOf(Screen.Web(safePending ?: safeStart, "ChisaBot"))
+    }
+    return if (safePending != null && safePending != "/") {
+        listOf(Screen.Bots, Screen.Web(safePending, "ChisaBot"))
+    } else {
+        listOf(Screen.Bots)
+    }
+}
+
+/**
+ * 为外部深链 / 系统分享构造 `Screen.Web` 导航栈：
+ * - NSH 开启时保留 `Screen.Bots` 常驻栈底，将 `Screen.Web` 作为可弹出覆盖层压在上方（若栈顶已是 `Screen.Web` 则替换顶部避免无限叠加）；
+ * - NSH 关闭时保持原有单页 `Screen.Web` 行为。
+ */
+fun buildWebOverlayStack(
+    nshEnabled: Boolean,
+    currentStack: List<Screen>,
+    path: String,
+    title: String = "ChisaBot",
+): List<Screen> {
+    val safePath = normalizeWebFallbackPath(path) ?: "/"
+    val cleanTitle = title.trim().ifEmpty { "ChisaBot" }
+    val overlay = Screen.Web(safePath, cleanTitle)
+    if (!nshEnabled) return listOf(overlay)
+    val botsIndex = currentStack.indexOfLast { it is Screen.Bots }
+    if (botsIndex >= 0) {
+        val base = currentStack.subList(0, botsIndex + 1)
+        return base + overlay
+    }
+    return listOf(Screen.Bots, overlay)
 }
 
 /** 判断 `Screen.Bots` 当前是否应直接回退渲染 `WebScreen`（NSH 未启用、启动失败或本会话启用了网页版回退）。 */

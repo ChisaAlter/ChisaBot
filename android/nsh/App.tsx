@@ -87,6 +87,8 @@ type StreamContext =
   | { source: "run" }
   | { source: "connect"; startedRunGen: number };
 
+type ChatRoute = Extract<Route, { name: "chat" }>;
+
 type RestoredChat = {
   agentId?: unknown;
   agentName?: unknown;
@@ -94,23 +96,80 @@ type RestoredChat = {
   threadId?: unknown;
 };
 
-const restoredChat = (host.params.chat ?? null) as RestoredChat | null;
-const initialRoute: Route =
-  typeof restoredChat?.agentId === "string" &&
-  typeof restoredChat.agentName === "string"
-    ? {
-        name: "chat",
-        agentId: restoredChat.agentId,
-        agentName: restoredChat.agentName,
-        ...(typeof restoredChat.channelId === "string"
-          ? { channelId: restoredChat.channelId }
-          : {}),
-        ...(typeof restoredChat.threadId === "string"
-          ? { threadId: restoredChat.threadId }
-          : {}),
-      }
-    : { name: "home" };
-const nav = createNavStack<Route>([initialRoute]);
+function parseChatRoute(raw: unknown): ChatRoute | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const candidate = raw as RestoredChat;
+  if (
+    typeof candidate.agentId !== "string" ||
+    !candidate.agentId.trim() ||
+    typeof candidate.agentName !== "string" ||
+    !candidate.agentName.trim()
+  ) {
+    return null;
+  }
+  return {
+    name: "chat",
+    agentId: candidate.agentId,
+    agentName: candidate.agentName,
+    ...(typeof candidate.channelId === "string" && candidate.channelId.trim()
+      ? { channelId: candidate.channelId }
+      : {}),
+    ...(typeof candidate.threadId === "string" && candidate.threadId.trim()
+      ? { threadId: candidate.threadId }
+      : {}),
+  };
+}
+
+const initialChatRoute = parseChatRoute(host.params.chat ?? null);
+const initialRoute: Route = initialChatRoute ?? { name: "home" };
+const nav = createNavStack<Route>(
+  initialChatRoute ? [{ name: "home" }, initialChatRoute] : [initialRoute],
+);
+const resumeSeq = signal(0);
+
+function reconcileNavRouteForResume(target: ChatRoute) {
+  const routes = nav.routes();
+  const top = routes.at(-1);
+  if (
+    top?.name === "chat" &&
+    top.agentId === target.agentId &&
+    (top.channelId ?? "") === (target.channelId ?? "") &&
+    (top.threadId ?? "") === (target.threadId ?? "")
+  ) {
+    return;
+  }
+  while (nav.routes().length > 1) {
+    nav.pop();
+  }
+  nav.push(target);
+}
+
+function registerHostEventListener(
+  name: string,
+  handler: (payload: unknown) => void,
+) {
+  const bridge = host as unknown as {
+    on?: (eventName: string, listener: (data: unknown) => void) => unknown;
+  };
+  if (typeof bridge.on !== "function") return;
+  try {
+    bridge.on(name, handler);
+  } catch {
+    // Gracefully degrade when host runtime does not support event subscriptions.
+  }
+}
+
+registerHostEventListener("chisabot.nav.resume", (payload) => {
+  const record =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
+  const target = parseChatRoute(record?.chat ?? null);
+  if (target) {
+    reconcileNavRouteForResume(target);
+  }
+  resumeSeq.update((seq) => seq + 1);
+});
 
 function safeHostPost(name: string, payload: Record<string, unknown>) {
   try {
@@ -244,8 +303,9 @@ function HomePage() {
   effect(() => {
     const isTopHome = nav.routes().at(-1)?.name === "home";
     const appActive = lifecycle() === "active";
+    const _resume = resumeSeq();
     if (isTopHome && appActive) {
-      void load(!hasLoadedOnce);
+      void load(!hasLoadedOnce && _resume === 0);
     }
   });
 
@@ -565,8 +625,10 @@ function ChatPage(props: {
   const decisionBusy = signal<Record<string, boolean>>({});
   const questionDraft = signal("");
   const questionBusy = signal(false);
+  const actionSheetOpen = signal(false);
   let disposed = false;
   let abortInitial: AbortController | null = null;
+  let abortResumeRefresh: AbortController | null = null;
   let abortRun: AbortController | null = null;
   let abortConnect: AbortController | null = null;
   let stopFallbackTimer: number | undefined;
@@ -1046,8 +1108,64 @@ function ChatPage(props: {
       disposed = true;
       clearStopFallbackTimer();
       abortInitial?.abort();
+      abortResumeRefresh?.abort();
       abortRun?.abort();
       abortConnect?.abort();
+    });
+  });
+
+  /**
+   * Returning from WebScreen via Back: silently refresh the latest message tail,
+   * approval inbox, read marker, and SSE live connection without clearing visible messages.
+   */
+  const refreshOnResume = async () => {
+    if (disposed || !props.isActiveRoute()) return;
+    if (channelId()) {
+      void markChannelRead(channelId());
+    }
+    void loadInbox();
+    const tid = threadId();
+    if (!tid) return;
+    abortResumeRefresh?.abort();
+    const abort = new AbortController();
+    abortResumeRefresh = abort;
+    try {
+      const body = await apiJson(
+        `/api/conversations/threads/${encodeURIComponent(tid)}/messages?agentId=${encodeURIComponent(props.agentId)}&tail=20`,
+        { signal: abort.signal },
+      );
+      if (disposed || abort.signal.aborted) return;
+      messages.set(
+        historyNewestFirst(Array.isArray(body.messages) ? body.messages : []),
+      );
+      const page = parseHistoryPagination(body);
+      olderCursor.set(page.olderCursor);
+      hasMore.set(page.hasMore);
+      if (!abortConnect && !abortRun) {
+        void connectLive();
+      }
+    } catch {
+      // Silent background sync must not wipe the current transcript or block the user.
+      if (!disposed && !abort.signal.aborted && !abortConnect && !abortRun) {
+        void connectLive();
+      }
+    } finally {
+      if (abortResumeRefresh === abort) abortResumeRefresh = null;
+    }
+  };
+
+  let lastHandledResumeSeq = untracked(() => resumeSeq());
+  effect(() => {
+    const seq = resumeSeq();
+    const active = props.isActiveRoute();
+    if (!active) {
+      actionSheetOpen.set(false);
+      return;
+    }
+    if (seq === lastHandledResumeSeq) return;
+    lastHandledResumeSeq = seq;
+    untracked(() => {
+      void refreshOnResume();
     });
   });
 
@@ -1119,6 +1237,7 @@ function ChatPage(props: {
     questionForThread(inbox().questions, threadId());
 
   const openWebChat = () => {
+    actionSheetOpen.set(false);
     const path = channelId()
       ? `/channel/${encodeURIComponent(channelId())}`
       : `/channel/new?agent=${encodeURIComponent(props.agentId)}`;
@@ -1164,30 +1283,31 @@ function ChatPage(props: {
             <Text class="text-muted-foreground">正在恢复对话…</Text>
           </View>
         ) : (
-          <List
-            each={[...messages()].reverse()}
-            alignment="bottom"
-            initialScrollAtEnd
-            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 72 }}
-            estimatedItemSize={88}
-            keyExtractor={(message) => message.id}
-            style={{ flex: 1 }}
-            contentStyle={{
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              rowGap: 10,
-            }}
-            keyboardDismissMode="interactive"
-            onLoadMoreAtStart={() => void loadOlder()}
-            loadMoreAtStartThreshold={0.5}
-            empty={
-              <View class="items-center justify-center p-8">
-                <Text class="text-center text-base text-muted-foreground">
-                  向 {props.agentName} 提问，结果会显示在这里
-                </Text>
-              </View>
-            }
-          >
+          <View style={{ flex: 1, position: "relative" }}>
+            <List
+              each={[...messages()].reverse()}
+              alignment="bottom"
+              initialScrollAtEnd
+              maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 72 }}
+              estimatedItemSize={88}
+              keyExtractor={(message) => message.id}
+              style={{ flex: 1 }}
+              contentStyle={{
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                rowGap: 10,
+              }}
+              keyboardDismissMode="interactive"
+              onLoadMoreAtStart={() => void loadOlder()}
+              loadMoreAtStartThreshold={0.5}
+              empty={
+                <View class="items-center justify-center p-8">
+                  <Text class="text-center text-base text-muted-foreground">
+                    向 {props.agentName} 提问，结果会显示在这里
+                  </Text>
+                </View>
+              }
+            >
             {(message) => {
               const user = () =>
                 message() as Extract<ChatMessage, { kind: "user" }>;
@@ -1405,6 +1525,22 @@ function ChatPage(props: {
               );
             }}
           </List>
+            <If when={actionSheetOpen()}>
+              <Button
+                testID="action-sheet-backdrop"
+                onPress={() => actionSheetOpen.set(false)}
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                }}
+              >
+                <View style={{ flex: 1 }} />
+              </Button>
+            </If>
+          </View>
         )}
         {hasMore() && loadingOlder() ? (
           <Text class="pb-1 text-center text-xs text-muted-foreground">
@@ -1503,19 +1639,69 @@ function ChatPage(props: {
               </View>
             )}
           </If>
+          <If when={actionSheetOpen()}>
+            <View
+              testID="composer-action-sheet"
+              class="mb-2 gap-1.5 rounded-2xl border border-border bg-card p-3"
+            >
+              <View class="flex-row items-center justify-between pb-1">
+                <Text class="text-xs font-semibold text-muted-foreground">
+                  更多对话操作
+                </Text>
+                <Button
+                  testID="action-sheet-close"
+                  onPress={() => actionSheetOpen.set(false)}
+                  class="px-2 py-1"
+                >
+                  <Text class="text-xs text-muted-foreground">收起</Text>
+                </Button>
+              </View>
+              <Button
+                testID="action-sheet-upload"
+                onPress={openWebChat}
+                class="rounded-xl border border-border bg-background px-3 py-2.5"
+              >
+                <View class="gap-0.5">
+                  <Text class="text-sm font-medium text-foreground">
+                    上传图片或文件（网页版）
+                  </Text>
+                  <Text class="text-xs text-muted-foreground">
+                    在网页端发送照片、文档或填写表单，返回后自动同步消息
+                  </Text>
+                </View>
+              </Button>
+              <Button
+                testID="action-sheet-webchat"
+                onPress={openWebChat}
+                class="rounded-xl border border-border bg-background px-3 py-2.5"
+              >
+                <View class="gap-0.5">
+                  <Text class="text-sm font-medium text-foreground">
+                    在网页端打开完整会话
+                  </Text>
+                  <Text class="text-xs text-muted-foreground">
+                    查看完整富媒体内容与网页工具，按系统返回键随时回到原生对话
+                  </Text>
+                </View>
+              </Button>
+            </View>
+          </If>
           <View class="flex-row items-end gap-2 rounded-3xl border border-border bg-card px-2 py-1.5">
             <Button
               testID="open-webchat"
-              onPress={openWebChat}
+              onPress={() => actionSheetOpen.update((open) => !open)}
               class="h-10 w-10 items-center justify-center rounded-full"
             >
-              <Text class="text-xl text-muted-foreground">+</Text>
+              <Text class="text-xl text-muted-foreground">
+                {actionSheetOpen() ? "×" : "+"}
+              </Text>
             </Button>
             <Input
               testID="composer-input"
               ref={(input) => { composer = input; }}
               value={draft()}
               onChange={({ value }) => {
+                if (actionSheetOpen()) actionSheetOpen.set(false);
                 draftRevision += 1;
                 draft.set(value);
               }}

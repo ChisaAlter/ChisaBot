@@ -117,18 +117,71 @@ class NshBridgePolicyTest {
 
     @Test
     fun resolveInitialScreen_and_buildNshChatParams_behaveDeterministically() {
+        // NSH-enabled cold launches always anchor at Screen.Bots regardless of remembered web path
         assertEquals(Screen.Bots, resolveInitialScreen(nshEnabled = true, startPath = "/"))
-        assertEquals(
-            Screen.Web("/channel/c1", "ChisaBot"),
-            resolveInitialScreen(nshEnabled = true, startPath = "/channel/c1"),
-        )
+        assertEquals(Screen.Bots, resolveInitialScreen(nshEnabled = true, startPath = "/channel/c1"))
+        assertEquals(Screen.Bots, resolveInitialScreen(nshEnabled = true, startPath = "//bad-path"))
+
+        // Non-NSH builds restore startPath directly into Screen.Web
         assertEquals(
             Screen.Web("/", "ChisaBot"),
             resolveInitialScreen(nshEnabled = false, startPath = "/"),
         )
         assertEquals(
-            Screen.Bots,
-            resolveInitialScreen(nshEnabled = true, startPath = "//bad-path"),
+            Screen.Web("/channel/c1", "ChisaBot"),
+            resolveInitialScreen(nshEnabled = false, startPath = "/channel/c1"),
+        )
+
+        // Stack resolution keeps Screen.Bots at bottom on NSH builds and overlays pending deep links
+        assertEquals(
+            listOf(Screen.Bots),
+            resolveInitialStack(nshEnabled = true, startPath = "/channel/old"),
+        )
+        assertEquals(
+            listOf(Screen.Bots, Screen.Web("/channel/c9", "ChisaBot")),
+            resolveInitialStack(
+                nshEnabled = true,
+                startPath = "/channel/old",
+                pendingWebRoute = "/channel/c9",
+            ),
+        )
+        assertEquals(
+            listOf(Screen.Web("/channel/old", "ChisaBot")),
+            resolveInitialStack(nshEnabled = false, startPath = "/channel/old"),
+        )
+        assertEquals(
+            listOf(Screen.Web("/channel/c9", "ChisaBot")),
+            resolveInitialStack(
+                nshEnabled = false,
+                startPath = "/channel/old",
+                pendingWebRoute = "/channel/c9",
+            ),
+        )
+
+        // Web overlay stack keeps Screen.Bots anchored and replaces top web overlay without duplicating
+        assertEquals(
+            listOf(Screen.Bots, Screen.Web("/channel/c1", "ChisaBot")),
+            buildWebOverlayStack(
+                nshEnabled = true,
+                currentStack = listOf(Screen.Bots),
+                path = "/channel/c1",
+            ),
+        )
+        assertEquals(
+            listOf(Screen.Bots, Screen.Web("/channel/c2", "ChisaBot")),
+            buildWebOverlayStack(
+                nshEnabled = true,
+                currentStack = listOf(Screen.Bots, Screen.Web("/channel/c1", "ChisaBot")),
+                path = "/channel/c2",
+            ),
+        )
+        assertEquals(
+            listOf(Screen.Web("/channel/c1", "ChisaBot")),
+            buildWebOverlayStack(
+                nshEnabled = false,
+                currentStack = listOf(Screen.Web("/", "ChisaBot")),
+                path = "/channel/c1",
+            ),
         )
 
         val fullParams = buildNshChatParams(
