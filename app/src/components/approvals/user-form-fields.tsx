@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type SubmitEvent, useId, useRef, useState } from "react";
 import { DecisionOptionGroup } from "@/components/chat/decision-card";
 import { Button } from "@/components/ui/button";
 import {
@@ -121,7 +121,7 @@ export function UserFormFields({
     el.focus();
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextErrors: Record<string, string> = {};
     const normalized: Record<string, unknown> = {};

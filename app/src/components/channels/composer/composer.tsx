@@ -19,11 +19,11 @@ import {
 import {
   type ChangeEvent,
   type DragEvent,
-  type FormEvent,
   type KeyboardEvent,
   memo,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
+  type SubmitEvent,
   useCallback,
   useMemo,
   useRef,
@@ -2884,7 +2884,7 @@ function ComposerImpl({
     },
   );
 
-  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     void submitDraft(value);
   };
@@ -3517,7 +3517,7 @@ export type ComposerShellProps = {
   sweeping: boolean;
   dictation: ReturnType<typeof useDictation>;
   canSendRecording: boolean;
-  onFormSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onFormSubmit: (event: SubmitEvent<HTMLFormElement>) => void;
   onFormKeyDown: (event: KeyboardEvent<HTMLFormElement>) => void;
   templatePopover?: ReactNode;
   rejectedNotice: ReactNode;

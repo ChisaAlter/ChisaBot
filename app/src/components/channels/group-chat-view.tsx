@@ -12,11 +12,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Children,
   type ComponentProps,
-  type FormEvent,
   isValidElement,
   type KeyboardEvent,
   memo,
   type ReactNode,
+  type SubmitEvent,
   type SyntheticEvent,
   useCallback,
   useEffect,
@@ -990,7 +990,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     [channel.active, channel.id, isReconciling, sendMutation],
   );
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     submitMessage();
   };

@@ -249,7 +249,7 @@ function QuotaEditDialog({
     setSubmitError(null);
   }
 
-  async function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!row || saveQuota.isPending) return;
     const validation = validateQuotaForm(draft);

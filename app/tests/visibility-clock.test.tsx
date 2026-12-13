@@ -439,7 +439,7 @@ describe("clock module integrations", () => {
 
     const view = render(
       h(
-        keptVisibleMod.KeptVisibleContext.Provider,
+        keptVisibleMod.KeptVisibleContext,
         { value: true },
         h(RichProbe),
       ),
@@ -462,7 +462,7 @@ describe("clock module integrations", () => {
     // Freeze via KeepAlive (KeptVisibleContext = false).
     view.rerender(
       h(
-        keptVisibleMod.KeptVisibleContext.Provider,
+        keptVisibleMod.KeptVisibleContext,
         { value: false },
         h(RichProbe),
       ),
@@ -474,7 +474,7 @@ describe("clock module integrations", () => {
     // Resume via KeepAlive (KeptVisibleContext = true): immediately syncs to fresh second.
     view.rerender(
       h(
-        keptVisibleMod.KeptVisibleContext.Provider,
+        keptVisibleMod.KeptVisibleContext,
         { value: true },
         h(RichProbe),
       ),

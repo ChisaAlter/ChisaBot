@@ -14,7 +14,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -310,7 +310,7 @@ export function AntigravityManagedCard({
     }
   };
 
-  const handleSubmitCode = async (event: FormEvent) => {
+  const handleSubmitCode = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = authCode.trim();
     if (

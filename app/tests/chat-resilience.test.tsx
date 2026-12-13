@@ -188,7 +188,7 @@ describe("useBoundedLookup", () => {
     // 1. Hidden via KeptVisibleContext(false): polling stays paused at 0 retries.
     const view = render(
       h(
-        keptVisibleMod.KeptVisibleContext.Provider,
+        keptVisibleMod.KeptVisibleContext,
         { value: false },
         h(Probe, { id: "missing-1", items: [] }),
       ),
@@ -200,7 +200,7 @@ describe("useBoundedLookup", () => {
     // 2. Visible: polls up to 6 times then stops in "not-found".
     view.rerender(
       h(
-        keptVisibleMod.KeptVisibleContext.Provider,
+        keptVisibleMod.KeptVisibleContext,
         { value: true },
         h(Probe, { id: "missing-1", items: [] }),
       ),
@@ -230,7 +230,7 @@ describe("useBoundedLookup", () => {
     const countBeforeError = refetchCount;
     view.rerender(
       h(
-        keptVisibleMod.KeptVisibleContext.Provider,
+        keptVisibleMod.KeptVisibleContext,
         { value: true },
         h(Probe, { id: "missing-2", items: undefined, isError: true }),
       ),

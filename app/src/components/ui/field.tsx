@@ -57,7 +57,7 @@ function Field({
     (dataInvalid === true || dataInvalid === "true" || dataInvalid === "");
 
   return (
-    <InsideFieldContext.Provider value={true}>
+    <InsideFieldContext value={true}>
       <FieldPrimitive.Root
         data-invalid={isInvalid ? "true" : undefined}
         data-orientation={orientation}
@@ -66,7 +66,7 @@ function Field({
         className={cn(fieldVariants({ orientation }), className)}
         {...props}
       />
-    </InsideFieldContext.Provider>
+    </InsideFieldContext>
   );
 }
 
@@ -199,8 +199,8 @@ function FieldError({
 
 export {
   Field,
-  FieldLabel,
   FieldDescription,
   FieldError,
   FieldGroup,
+  FieldLabel,
 };

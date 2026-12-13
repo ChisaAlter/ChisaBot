@@ -173,7 +173,7 @@ describe("WCAG 2.2 SC 2.5.8 target hit areas", () => {
 
   test("MessageEditor attachment chip remove button keeps .chat-msg-editor-chip-remove and removes chip", () => {
     const view = render(
-      <mods.MessageActionsContext.Provider
+      <mods.MessageActionsContext
         value={{
           canAct: true,
           regenerate: async () => undefined,
@@ -186,7 +186,7 @@ describe("WCAG 2.2 SC 2.5.8 target hit areas", () => {
           messageId="msg-chip-1"
           onClose={() => undefined}
         />
-      </mods.MessageActionsContext.Provider>,
+      </mods.MessageActionsContext>,
     );
 
     const removeBtn = view.getByTestId("msg-editor-remove-attachment");

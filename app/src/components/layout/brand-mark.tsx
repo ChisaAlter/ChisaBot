@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 import brandAvatar from "@/assets/brand/chisa-mark.png";
 import { Button } from "@/components/ui/button";
 import {
@@ -163,7 +163,7 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
   const dirty =
     accent.trim() !== current.accent || rest.trim() !== current.rest;
 
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     save.mutate({ brandAccent: accent.trim(), brandRest: rest.trim() });
   };

@@ -318,7 +318,7 @@ export function SettingsDialog({
   error?: string | null;
   children: React.ReactNode;
   footer?: React.ReactNode;
-  onSubmit?: (event: React.FormEvent<HTMLFormElement>) => void;
+  onSubmit?: (event: React.SubmitEvent<HTMLFormElement>) => void;
   className?: string;
   testId?: string;
 }) {

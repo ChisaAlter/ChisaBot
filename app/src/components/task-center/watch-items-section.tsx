@@ -1,6 +1,6 @@
 import { IconPlus } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { type SubmitEvent, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
@@ -78,7 +78,7 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
     onSuccess: invalidateRelated,
   });
 
-  const submitCreate = (event: FormEvent) => {
+  const submitCreate = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanTitle = title.trim();
     const cleanReason = reason.trim();

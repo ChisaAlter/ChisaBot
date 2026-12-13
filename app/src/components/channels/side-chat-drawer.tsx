@@ -11,8 +11,8 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  type FormEvent,
   type KeyboardEvent,
+  type SubmitEvent,
   useCallback,
   useEffect,
   useId,
@@ -448,7 +448,7 @@ export function SideChatDrawer({
     abortActiveRequest({ restoreDraft: true });
   };
 
-  const handleSideFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSideFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     submitSideQuestion();
   };
@@ -514,7 +514,7 @@ export function SideChatDrawer({
     );
   };
 
-  const handleSteerFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSteerFormSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     submitSteer();
   };
