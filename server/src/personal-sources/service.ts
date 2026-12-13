@@ -75,6 +75,10 @@ export type MorningBriefProactiveDigest = {
 };
 
 const INBOUND_WEBHOOK_BODY_LIMIT_BYTES = 64 * 1024;
+/** 认证写路由默认请求体上限（与 app.ts jsonWriteBodyLimit 对齐）。 */
+const AUTH_BODY_LIMIT_BYTES = 256 * 1024;
+/** 日历路由兼容最大 2 MiB 内联 .ics 内容外加 JSON 封装余量。 */
+const CALENDAR_BODY_LIMIT_BYTES = 2 * 1024 * 1024 + 16 * 1024;
 const INBOUND_WEBHOOK_TOKEN_RE = /^whk_[a-zA-Z0-9_-]{8,64}$/;
 
 function isValidInboundWebhookToken(
@@ -2145,6 +2149,15 @@ export function createPersonalSources(
 
     app.use("*", requireUser);
 
+    const authBodyLimit = bodyLimit({
+      maxSize: AUTH_BODY_LIMIT_BYTES,
+      onError: (c) => c.json({ error: "请求体过大。" }, 413),
+    });
+    const calendarBodyLimit = bodyLimit({
+      maxSize: CALENDAR_BODY_LIMIT_BYTES,
+      onError: (c) => c.json({ error: "请求体过大。" }, 413),
+    });
+
     app.get("/", async (c) => {
       await ensureInboundToken(c.var.actor.id, false);
       return c.json(await status(c.var.actor.id));
@@ -2183,13 +2196,16 @@ export function createPersonalSources(
         );
       }
     };
-    app.put("/calendar", handleCalendarSave);
-    app.post("/calendar", handleCalendarSave);
+    app.put("/calendar", calendarBodyLimit, handleCalendarSave);
+    app.post("/calendar", calendarBodyLimit, handleCalendarSave);
 
     app.delete("/calendar", async (c) => {
       const status = await disconnectCalendar(c.var.actor.id);
       return c.json({ ...status, status });
     });
+
+    // 其余所有认证写路由统一受 256 KiB 请求体上限保护（/calendar 已在上方单独挂载 2 MiB + 16 KiB 上限）。
+    app.use("*", authBodyLimit);
 
     const handleEmailSave = async (
       c: import("hono").Context<{ Variables: AppVariables }>,
