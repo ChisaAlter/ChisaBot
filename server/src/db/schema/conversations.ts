@@ -229,6 +229,20 @@ export const dshRuns = pgTable(
     index("chisabot_dsh_runs_active_owner_idx")
       .on(table.ownerUserId, table.threadId, table.runId)
       .where(sql`${table.status} IN ('admitting', 'observing', 'projecting')`),
+    index("chisabot_dsh_runs_owner_thread_created_idx").on(
+      table.ownerUserId,
+      table.threadId,
+      table.createdAt.desc(),
+    ),
+    index("chisabot_dsh_runs_schedule_run_idx")
+      .on(
+        table.ownerUserId,
+        sql`(${table.input}->'forwardedProps'->'chisabotSchedule'->>'runId')`,
+        table.createdAt.desc(),
+      )
+      .where(
+        sql`(${table.input}->'forwardedProps'->'chisabotSchedule'->>'runId') IS NOT NULL`,
+      ),
   ],
 );
 
