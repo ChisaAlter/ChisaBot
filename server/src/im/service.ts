@@ -41,6 +41,7 @@ import type { TurnRunner } from "../turns/types";
 import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
 import { OneBotAdapter } from "./adapters/onebot";
 import { WEIXIN_DEFAULT_BASE } from "./adapters/weixin";
+import { buildApprovalCard } from "./approval-card";
 import {
   createImDelivery,
   type ImDeliveryOptions,
@@ -63,9 +64,12 @@ import { errorText, markdownToPlain, splitText } from "./text";
 import type {
   AdapterContext,
   FetchLike,
+  ImActionOutcome,
   ImAdapter,
   ImAdapterStatus,
+  ImApprovalCard,
   ImInbound,
+  ImInboundAction,
   ImInboundAttachment,
   ImLogLevel,
   WsFactory,
@@ -302,11 +306,12 @@ export type ImServiceOptions = {
   signalThreadBusy?: (threadId: string, busy: boolean) => void;
   /** 回合因为要网页审批而停下（HeadlessToolSuspension）。 */
   isSuspension?: (error: unknown) => boolean;
-  /** IM 快捷审批：用户在 IM 里回复「允许 / 批准 / 拒绝」时，直接处理该用户挂起的确认卡片。 */
+  /** IM 快捷审批：用户在 IM 里回复「允许 / 批准 / 拒绝」或点击交互卡片按钮时，直接处理挂起的确认卡片。 */
   resolveApproval?: (
     ownerUserId: string,
     threadId: string | null,
     decision: "approve" | "deny",
+    approvalId?: string,
   ) => Promise<{ title: string; target?: string | null } | null>;
   /**
    * 审批卡挂起时随「请回复允许 / 拒绝」一起发给 IM 的内容摘要：按审批 id 读回卡片里给人看的
@@ -786,6 +791,7 @@ export function createImService(options: ImServiceOptions) {
           log(row.id, "error", `处理消息失败：${errorText(error)}`);
           throw error;
         }),
+      onAction: (action) => handleInboundAction(row.id, action),
       fetch: channels.fetch,
       ws: channels.ws,
     };
@@ -840,7 +846,7 @@ export function createImService(options: ImServiceOptions) {
     row: Row,
     key: string,
     fresh = false,
-    inbound?: ImInbound,
+    inbound?: Pick<ImInbound, "chatType" | "userId">,
   ): Promise<string> {
     const isGroup = inbound?.chatType === "group" || key.startsWith("group:");
     const ownerPrivate = !isGroup && isOwnerImSender(row, inbound);
@@ -1042,6 +1048,7 @@ export function createImService(options: ImServiceOptions) {
       expectedThreadId?: string;
       turnContext?: TurnContext;
       stream?: ImStreamCoordinator;
+      approvalCard?: ImApprovalCard;
     },
   ) {
     validateImOutboundSource({
@@ -1067,11 +1074,13 @@ export function createImService(options: ImServiceOptions) {
       return "sent" as const;
     }
     const chunks = splitText(body, adapter.maxChunk);
+    const approvalCard = sourceMeta?.approvalCard;
     if (sourceMeta?.stream?.isActive()) {
       const finalized = await sourceMeta.stream.finalize({
         inbound,
         text: body,
         chunks,
+        ...(approvalCard ? { approvalCard } : {}),
       });
       if (finalized.delivered) {
         await delivery.recordSent(
@@ -1084,6 +1093,7 @@ export function createImService(options: ImServiceOptions) {
             inbound,
             text: body,
             chunks,
+            ...(approvalCard ? { approval_card: approvalCard } : {}),
           },
           finalized.receipt,
           inboxId,
@@ -1101,6 +1111,7 @@ export function createImService(options: ImServiceOptions) {
         inbound,
         text: body,
         chunks,
+        ...(approvalCard ? { approval_card: approvalCard } : {}),
       },
       inboxId,
     );
@@ -1458,6 +1469,93 @@ export function createImService(options: ImServiceOptions) {
       });
   }
 
+  async function handleInboundAction(
+    connectionId: string,
+    action: ImInboundAction,
+  ): Promise<ImActionOutcome> {
+    const row = await rowById(connectionId);
+    if (!row?.enabled) {
+      return {
+        status: "rejected",
+        notice: "当前 IM 连接不可用，请到网页端处理。",
+      };
+    }
+    const approvalId = action.approvalId.trim();
+    if (!approvalId) {
+      return {
+        status: "rejected",
+        notice: "无效的审批请求标识。",
+      };
+    }
+    const who = action.userName || action.userId || "未知用户";
+    if (action.chatType !== "private") {
+      log(row.id, "warn", `${who} 在群聊里尝试点击审批按钮，已拒绝`);
+      return {
+        status: "rejected",
+        notice: "待确认的操作只能由主人在私聊里处理。",
+      };
+    }
+    if (!isOwnerImSender(row, action)) {
+      log(row.id, "warn", `${who} 不是这个连接的主人，按钮审批被拒绝`);
+      return {
+        status: "rejected",
+        notice: "只有这个连接的主人可以在 IM 里审批该操作。",
+      };
+    }
+    if (!options.resolveApproval) {
+      return {
+        status: "error",
+        notice: "当前服务不支持 IM 快捷审批，请前往网页端处理。",
+      };
+    }
+    const key = chatKey({
+      chatType: action.chatType,
+      chatId: action.chatId,
+      reply: action.reply,
+    });
+    const currentThread = await threadFor(row, key, false, action).catch(
+      () => null,
+    );
+    const resolved = currentThread
+      ? await options
+          .resolveApproval(
+            row.owner_user_id,
+            currentThread,
+            action.decision,
+            approvalId,
+          )
+          .catch(() => null)
+      : null;
+    if (resolved) {
+      const targetStr = resolved.target ? `（${resolved.target}）` : "";
+      const notice =
+        action.decision === "approve"
+          ? `✅ 已批准「${resolved.title}」${targetStr}，机器人正在继续执行。`
+          : `🚫 已拒绝「${resolved.title}」${targetStr}，该操作已取消。`;
+      log(
+        row.id,
+        "info",
+        `${who} 在 IM 卡片中${action.decision === "approve" ? "批准" : "拒绝"}了操作：${resolved.title}（${approvalId}）`,
+      );
+      return {
+        status: "resolved",
+        decision: action.decision,
+        notice,
+        title: resolved.title,
+        target: resolved.target ?? null,
+      };
+    }
+    log(
+      row.id,
+      "info",
+      `${who} 点击的审批卡片（${approvalId}）已处理或已失效`,
+    );
+    return {
+      status: "already_resolved",
+      notice: "该确认请求已处理或已失效。",
+    };
+  }
+
   async function acceptInbound(
     row: Row,
     adapter: ImAdapter,
@@ -1620,6 +1718,7 @@ export function createImService(options: ImServiceOptions) {
       onWarn: (message) => log(row.id, "warn", message),
     });
     let answer: string;
+    let approvalCard: ImApprovalCard | undefined;
     activeTurns.add(messageId);
     try {
       const result = await runWithRetry(async () => {
@@ -1732,15 +1831,25 @@ export function createImService(options: ImServiceOptions) {
         const waiting = (
           error as { waiting?: { kind?: unknown; approvalId?: unknown } }
         ).waiting;
-        const summary =
-          canApprove &&
+        const waitingApprovalId =
           waiting?.kind === "approval" &&
           typeof waiting.approvalId === "string" &&
-          options.approvalSummary
+          waiting.approvalId.trim()
+            ? waiting.approvalId.trim()
+            : null;
+        const summary =
+          canApprove && waitingApprovalId && options.approvalSummary
             ? await options
-                .approvalSummary(row.owner_user_id, waiting.approvalId)
+                .approvalSummary(row.owner_user_id, waitingApprovalId)
                 .catch(() => null)
             : null;
+        if (canApprove && waitingApprovalId) {
+          approvalCard = buildApprovalCard({
+            approvalId: waitingApprovalId,
+            threadId,
+            summary,
+          });
+        }
         answer = canApprove
           ? summary
             ? `⚠️ 这一步需要确认后才能继续：\n${summary}\n请直接回复「允许」或「拒绝」处理。`
@@ -1775,6 +1884,7 @@ export function createImService(options: ImServiceOptions) {
           expectedThreadId: threadId,
           turnContext: inboundTurnContext,
           stream: streamCoordinator,
+          ...(approvalCard ? { approvalCard } : {}),
         },
       );
       const outcomeStatus =

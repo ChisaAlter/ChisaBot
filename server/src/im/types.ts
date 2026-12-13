@@ -78,6 +78,44 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+export type ImApprovalDecision = "approve" | "deny";
+
+export type ImApprovalCardAction = {
+  decision: ImApprovalDecision;
+  label: string;
+};
+
+export type ImApprovalCard = {
+  approvalId: string;
+  threadId: string;
+  title: string;
+  summary: string;
+  approve: ImApprovalCardAction;
+  deny: ImApprovalCardAction;
+};
+
+export type ImInboundAction = {
+  /** 平台回调唯一 id（如 callback_query.id、interaction.id、event_id），用于日志与幂等追踪。 */
+  actionId: string;
+  approvalId: string;
+  decision: ImApprovalDecision;
+  chatType: "private" | "group";
+  chatId: string;
+  userId: string;
+  userName?: string;
+  messageId?: string;
+  /** 平台原始上下文（消息 id、频道/会话信息、交互 token 等）。 */
+  reply: Record<string, unknown>;
+};
+
+export type ImActionOutcome = {
+  status: "resolved" | "already_resolved" | "rejected" | "error";
+  decision?: ImApprovalDecision;
+  notice: string;
+  title?: string;
+  target?: string | null;
+};
+
 export type AdapterContext = {
   connectionId: string;
   config: Record<string, string>;
@@ -86,6 +124,8 @@ export type AdapterContext = {
   setStatus: (status: ImAdapterStatus) => void;
   /** 收到消息：交给服务排队跑机器人。 */
   onMessage: (message: ImInbound) => void;
+  /** 收到交互卡片按钮点击（如审批允许 / 拒绝）：交给服务校验权限并解析。 */
+  onAction?: (action: ImInboundAction) => Promise<ImActionOutcome>;
   /** 适配器拿到了新的凭据（微信授权过期刷新之类）要存回去。 */
   saveSecrets?: (patch: Record<string, string>) => Promise<void>;
   fetch: FetchLike;
@@ -102,6 +142,8 @@ export type ImReply = {
   text: string;
   /** 可选随回复附带的媒体文件。 */
   files?: ImReplyFile[];
+  /** 可选交互式审批卡片（仅支持交互按钮的平台渲染，其余平台忽略并走纯文本回退）。 */
+  approvalCard?: ImApprovalCard;
 };
 
 export type ImDeliveryReceipt = { messageIds: string[] };

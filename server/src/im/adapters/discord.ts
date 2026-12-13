@@ -1,4 +1,10 @@
 import {
+  appendApprovalOutcomeText,
+  DISCORD_CUSTOM_ID_MAX_CHARS,
+  decodeApprovalCallback,
+  encodeApprovalCallback,
+} from "../approval-card";
+import {
   asJsonArray,
   asJsonRecord,
   asString,
@@ -10,8 +16,10 @@ import {
 } from "../text";
 import type {
   AdapterContext,
+  ImApprovalCard,
   ImDeliveryReceipt,
   ImInbound,
+  ImInboundAction,
   ImInboundAttachment,
   ImMediaKind,
   ImReply,
@@ -193,6 +201,101 @@ function formatFilesFallback(files: ImReplyFile[]): string {
     .join("\n");
 }
 
+export function buildDiscordApprovalComponents(
+  card: Pick<ImApprovalCard, "approvalId" | "approve" | "deny">,
+  disabled = false,
+): Record<string, unknown>[] | undefined {
+  const approveId = encodeApprovalCallback("approve", card.approvalId);
+  const denyId = encodeApprovalCallback("deny", card.approvalId);
+  if (
+    approveId.length > DISCORD_CUSTOM_ID_MAX_CHARS ||
+    denyId.length > DISCORD_CUSTOM_ID_MAX_CHARS
+  ) {
+    return undefined;
+  }
+  return [
+    {
+      type: 1,
+      components: [
+        {
+          type: 2,
+          style: 3,
+          label: card.approve.label,
+          custom_id: approveId,
+          ...(disabled ? { disabled: true } : {}),
+        },
+        {
+          type: 2,
+          style: 4,
+          label: card.deny.label,
+          custom_id: denyId,
+          ...(disabled ? { disabled: true } : {}),
+        },
+      ],
+    },
+  ];
+}
+
+export type ParsedDiscordInteraction = {
+  action: ImInboundAction;
+  interactionId: string;
+  interactionToken: string;
+  originalContent?: string;
+};
+
+/** Discord Gateway `INTERACTION_CREATE`（消息组件按钮）载荷 → 标准化审批动作。 */
+export function parseDiscordInteraction(
+  rawData: unknown,
+): ParsedDiscordInteraction | null {
+  const d = asJsonRecord(rawData);
+  if (d?.type !== 3) return null;
+  const data = asJsonRecord(d.data);
+  if (data?.component_type !== 2) return null;
+  const customId = asString(data.custom_id);
+  if (!customId) return null;
+  const decoded = decodeApprovalCallback(customId);
+  if (!decoded) return null;
+  const interactionId = asString(d.id);
+  const interactionToken = asString(d.token);
+  if (!interactionId || !interactionToken) return null;
+  const member = asJsonRecord(d.member);
+  const user = asJsonRecord(member?.user) ?? asJsonRecord(d.user);
+  if (!user || user.bot === true) return null;
+  const userId = asString(user.id) ?? "";
+  if (!userId) return null;
+  const channelId = asString(d.channel_id) ?? "";
+  if (!channelId) return null;
+  const isGroup = Boolean(d.guild_id);
+  const message = asJsonRecord(d.message);
+  const messageId = asString(message?.id);
+  const originalContent = asString(message?.content) ?? undefined;
+  const userName =
+    asString(member?.nick) ??
+    asString(user.global_name) ??
+    asString(user.username);
+  return {
+    interactionId,
+    interactionToken,
+    ...(originalContent ? { originalContent } : {}),
+    action: {
+      actionId: interactionId,
+      approvalId: decoded.approvalId,
+      decision: decoded.decision,
+      chatType: isGroup ? "group" : "private",
+      chatId: isGroup ? channelId : userId,
+      userId,
+      ...(userName ? { userName } : {}),
+      ...(messageId ? { messageId } : {}),
+      reply: {
+        channelId,
+        ...(messageId ? { messageId } : {}),
+        ...(d.guild_id ? { guildId: String(d.guild_id) } : {}),
+        interactionId,
+      },
+    },
+  };
+}
+
 export class DiscordAdapter extends LoopAdapter {
   readonly platform = "discord" as const;
   readonly maxChunk = 2000;
@@ -337,6 +440,69 @@ export class DiscordAdapter extends LoopAdapter {
     if (payload.t === "MESSAGE_CREATE") {
       const inbound = parseDiscordMessage(payload.d, this.botUserId);
       if (inbound) this.emit(inbound);
+      return;
+    }
+
+    if (payload.t === "INTERACTION_CREATE") {
+      void this.handleInteraction(payload.d);
+    }
+  }
+
+  private async handleInteraction(rawData: unknown): Promise<void> {
+    const parsed = parseDiscordInteraction(rawData);
+    if (!parsed) return;
+    if (!this.ctx.onAction) return;
+    const outcome = await this.ctx.onAction(parsed.action).catch((error) => ({
+      status: "error" as const,
+      notice: `处理审批失败：${errorText(error).slice(0, 120)}`,
+    }));
+    const endpoint = `${this.apiBase}/interactions/${encodeURIComponent(parsed.interactionId)}/${encodeURIComponent(parsed.interactionToken)}/callback`;
+    const body =
+      outcome.status === "resolved" || outcome.status === "already_resolved"
+        ? {
+            type: 7,
+            data: {
+              content: appendApprovalOutcomeText(
+                parsed.originalContent,
+                outcome,
+                this.maxChunk,
+              ),
+              components:
+                buildDiscordApprovalComponents(
+                  {
+                    approvalId: parsed.action.approvalId,
+                    approve: { decision: "approve", label: "允许" },
+                    deny: { decision: "deny", label: "拒绝" },
+                  },
+                  true,
+                ) ?? [],
+            },
+          }
+        : {
+            type: 4,
+            data: {
+              content: outcome.notice,
+              flags: 64,
+            },
+          };
+    try {
+      const response = await this.ctx.fetch(endpoint, {
+        method: "POST",
+        headers: {
+          ...(this.botToken ? { Authorization: `Bot ${this.botToken}` } : {}),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const raw = await response.text().catch(() => "");
+        this.ctx.log(
+          "warn",
+          `Discord 交互回调响应失败：HTTP ${response.status} ${raw.slice(0, 120)}`.trim(),
+        );
+      }
+    } catch (error) {
+      this.ctx.log("warn", `Discord 交互回调响应异常：${errorText(error)}`);
     }
   }
 
@@ -523,7 +689,12 @@ export class DiscordAdapter extends LoopAdapter {
 
         const [first, ...rest] = chunks;
         const messageIds: string[] = [];
+        const approvalComponents = reply.approvalCard
+          ? buildDiscordApprovalComponents(reply.approvalCard)
+          : undefined;
         if (first != null) {
+          const firstComponents =
+            rest.length === 0 ? approvalComponents : undefined;
           if (draftMessageId === null) {
             const result = await this.postMessage(
               channelId,
@@ -537,15 +708,17 @@ export class DiscordAdapter extends LoopAdapter {
                       },
                     }
                   : {}),
+                ...(firstComponents ? { components: firstComponents } : {}),
               },
               rest.length === 0 ? inlineFiles : [],
             );
             const sentId = asString(result.id);
             if (sentId) messageIds.push(sentId);
           } else {
-            if (first !== lastText) {
+            if (first !== lastText || firstComponents) {
               await this.editMessage(channelId, draftMessageId, {
                 content: first,
+                ...(firstComponents ? { components: firstComponents } : {}),
               });
             }
             messageIds.push(draftMessageId);
@@ -565,7 +738,12 @@ export class DiscordAdapter extends LoopAdapter {
           const isLast = index === rest.length - 1;
           const result = await this.postMessage(
             channelId,
-            { content: chunk },
+            {
+              content: chunk,
+              ...(isLast && approvalComponents
+                ? { components: approvalComponents }
+                : {}),
+            },
             isLast ? inlineFiles : [],
           );
           const sentId = asString(result.id);
@@ -615,6 +793,9 @@ export class DiscordAdapter extends LoopAdapter {
     if (chunks.length === 0) return undefined;
 
     const messageIds: string[] = [];
+    const approvalComponents = reply.approvalCard
+      ? buildDiscordApprovalComponents(reply.approvalCard)
+      : undefined;
     for (let index = 0; index < chunks.length; index++) {
       const chunk = chunks[index] ?? "";
       const isFirst = index === 0;
@@ -628,6 +809,9 @@ export class DiscordAdapter extends LoopAdapter {
                 fail_if_not_exists: false,
               },
             }
+          : {}),
+        ...(isLast && approvalComponents
+          ? { components: approvalComponents }
           : {}),
       };
       const result = await this.postMessage(

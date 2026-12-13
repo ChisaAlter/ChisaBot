@@ -35,6 +35,7 @@ export const imOutbox = pgTable(
     text: text("text").notNull(),
     chunks: jsonb("chunks").notNull(),
     files: jsonb("files").notNull().default([]),
+    approvalCard: jsonb("approval_card"),
     state: text("state").notNull().default("queued"),
     receipt: jsonb("receipt"),
     error: text("error"),

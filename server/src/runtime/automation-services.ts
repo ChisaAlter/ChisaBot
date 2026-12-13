@@ -2,8 +2,8 @@ import type { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { AbstractAgent, Message } from "@ag-ui/client";
 import { and, eq } from "drizzle-orm";
-import { type PanelCapability, PanelError } from "../../../shared/panels/types";
 import { guardedFetch } from "../../../shared/net/guarded-fetch";
+import { type PanelCapability, PanelError } from "../../../shared/panels/types";
 import { canUseComputer } from "../agents/computer-access";
 import { BotPausedError } from "../agents/lifecycle";
 import type { PrimaryAgentService } from "../agents/primary-agent-service";
@@ -11,6 +11,7 @@ import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
 import { isUntrustedImThread } from "../agents/turn-tool-assembly";
 import type { ApprovalService } from "../approvals/service";
+import type { ApprovalRecord } from "../approvals/types";
 import type { SpeechService } from "../audio/speech-service";
 import type { AuditInitiator, AuditStore } from "../audit";
 import { PERSON_INITIATOR, recordAuditEvent } from "../audit";
@@ -27,14 +28,6 @@ import {
 } from "../computer/headless-tools";
 import type { DeploymentConfig } from "../config";
 import { markTurnTainted, withTurnTaint } from "../confirmations/context";
-import type {
-  ConfirmationsService,
-  GithubService,
-  MemoryNotesService,
-  PersonalNotificationsService,
-  TurnRunnerFn,
-  VaultService,
-} from "./service-types";
 import type { RuntimeModelConnection } from "../conversation-runtime";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
@@ -64,6 +57,14 @@ import { createTurnRunner } from "../turns/run-turn";
 import { createWorkerService, type WorkerService } from "../workers/service";
 import { createWorkflowEngine, type WorkflowEngine } from "../workflows/engine";
 import type { WorkflowStore } from "../workflows/store";
+import type {
+  ConfirmationsService,
+  GithubService,
+  MemoryNotesService,
+  PersonalNotificationsService,
+  TurnRunnerFn,
+  VaultService,
+} from "./service-types";
 
 const PANEL_OVERVIEW_CAPABILITY: PanelCapability = {
   id: "overview",
@@ -382,47 +383,14 @@ export async function createAutomationServices(deps: {
       void channelStore.signalBusy(threadId, busy).catch(() => {});
     },
     isSuspension: (error) => error instanceof HeadlessToolSuspension,
-    resolveApproval: async (ownerUserId, threadId, decision) => {
-      if (!threadId) return null;
-      const allPending = (
-        await confirmations.list(ownerUserId, { limit: 20 })
-      ).filter((r) => r.status === "pending");
-      const target = allPending.find((r) => r.threadId === threadId);
-      if (target) {
-        const decided = await confirmations.decide(
-          ownerUserId,
-          target.id,
-          decision,
-        );
-        return { title: decided.title, target: decided.target };
-      }
-      const pendingRequests = (
-        await approvalService.store.list(ownerUserId).catch(() => [])
-      ).filter((r) => r.status === "pending");
-      const matchedAction = pendingRequests.find(
-        (r) => r.action.continuation?.threadId === threadId,
-      );
-      if (matchedAction) {
-        const handOff = matchedAction.action.policy?.behaviour === "hand_off";
-        await approvalService.decide(
-          ownerUserId,
-          matchedAction.id,
-          decision === "approve"
-            ? handOff
-              ? "handled"
-              : "allow_once"
-            : "deny",
-        );
-        return {
-          title: matchedAction.action.toolRef,
-          target:
-            typeof matchedAction.action.target === "string"
-              ? matchedAction.action.target
-              : null,
-        };
-      }
-      return null;
-    },
+    resolveApproval: async (ownerUserId, threadId, decision, approvalId) =>
+      resolveThreadApproval(
+        { confirmations, approvalService },
+        ownerUserId,
+        threadId,
+        decision,
+        approvalId,
+      ),
     approvalSummary: async (ownerUserId, approvalId) => {
       const record = await approvalService.store
         .get(ownerUserId, approvalId)
@@ -933,6 +901,101 @@ export async function createAutomationServices(deps: {
     linkPreviews,
     livePanelService,
   };
+}
+
+export async function resolveThreadApproval(
+  deps: {
+    confirmations: Pick<ConfirmationsService, "list" | "decide">;
+    approvalService: {
+      store: {
+        list: (ownerUserId: string) => Promise<ApprovalRecord[]>;
+        get: (ownerUserId: string, id: string) => Promise<ApprovalRecord>;
+      };
+      decide: ApprovalService["decide"];
+    };
+  },
+  ownerUserId: string,
+  threadId: string | null,
+  decision: "approve" | "deny",
+  approvalId?: string,
+): Promise<{ title: string; target?: string | null } | null> {
+  if (!threadId) return null;
+  const explicitId = typeof approvalId === "string" ? approvalId.trim() : "";
+
+  const matchesThread = (record: ApprovalRecord) =>
+    (record.action.threadId || record.action.continuation?.threadId) ===
+    threadId;
+
+  const decideApprovalRecord = async (record: ApprovalRecord) => {
+    const handOff = record.action.policy?.behaviour === "hand_off";
+    try {
+      await deps.approvalService.decide(
+        ownerUserId,
+        record.id,
+        decision === "approve" ? (handOff ? "handled" : "allow_once") : "deny",
+      );
+    } catch {
+      return null;
+    }
+    return {
+      title: record.action.toolRef,
+      target:
+        typeof record.action.target === "string" ? record.action.target : null,
+    };
+  };
+
+  if (explicitId) {
+    const pendingConfirmations = (
+      await deps.confirmations.list(ownerUserId, { limit: 100 }).catch(() => [])
+    ).filter((r) => r.status === "pending");
+    const target = pendingConfirmations.find(
+      (r) => r.id === explicitId && r.threadId === threadId,
+    );
+    if (target) {
+      try {
+        const decided = await deps.confirmations.decide(
+          ownerUserId,
+          target.id,
+          decision,
+        );
+        return { title: decided.title, target: decided.target };
+      } catch {
+        return null;
+      }
+    }
+    const record = await deps.approvalService.store
+      .get(ownerUserId, explicitId)
+      .catch(() => null);
+    if (record && record.status === "pending" && matchesThread(record)) {
+      return decideApprovalRecord(record);
+    }
+    return null;
+  }
+
+  const allPending = (
+    await deps.confirmations.list(ownerUserId, { limit: 20 })
+  ).filter((r) => r.status === "pending");
+  const target = allPending.find((r) => r.threadId === threadId);
+  if (target) {
+    try {
+      const decided = await deps.confirmations.decide(
+        ownerUserId,
+        target.id,
+        decision,
+      );
+      return { title: decided.title, target: decided.target };
+    } catch {
+      return null;
+    }
+  }
+  const pendingRequests = (
+    await deps.approvalService.store.list(ownerUserId).catch(() => [])
+  ).filter((r) => r.status === "pending");
+  const matchedAction = pendingRequests.find(matchesThread);
+  if (matchedAction) {
+    return decideApprovalRecord(matchedAction);
+  }
+  return null;
 }
 
 export function createWorkerComputerToolsLoader(deps: {

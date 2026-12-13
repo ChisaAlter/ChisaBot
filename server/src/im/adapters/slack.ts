@@ -1,4 +1,9 @@
 import {
+  appendApprovalOutcomeText,
+  decodeApprovalCallback,
+  encodeApprovalCallback,
+} from "../approval-card";
+import {
   asJsonArray,
   asJsonRecord,
   asString,
@@ -9,8 +14,11 @@ import {
 } from "../text";
 import type {
   AdapterContext,
+  ImActionOutcome,
+  ImApprovalCard,
   ImDeliveryReceipt,
   ImInbound,
+  ImInboundAction,
   ImInboundAttachment,
   ImMediaKind,
   ImReply,
@@ -177,6 +185,122 @@ function formatSlackFiles(files: ImReplyFile[]): string {
     .join("\n");
 }
 
+export function buildSlackApprovalBlocks(
+  card: ImApprovalCard,
+  text: string,
+): Record<string, unknown>[] {
+  const sectionText = (text || card.summary).slice(0, 2950);
+  return [
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: sectionText },
+    },
+    {
+      type: "actions",
+      block_id: `chisabot_approval:${card.approvalId}`.slice(0, 255),
+      elements: [
+        {
+          type: "button",
+          action_id: "chisabot_approval_approve",
+          style: "primary",
+          text: { type: "plain_text", text: card.approve.label },
+          value: encodeApprovalCallback("approve", card.approvalId),
+        },
+        {
+          type: "button",
+          action_id: "chisabot_approval_deny",
+          style: "danger",
+          text: { type: "plain_text", text: card.deny.label },
+          value: encodeApprovalCallback("deny", card.approvalId),
+        },
+      ],
+    },
+  ];
+}
+
+export function buildSlackResolvedBlocks(
+  originalText: string | undefined,
+  outcome: ImActionOutcome,
+): Record<string, unknown>[] {
+  const blocks: Record<string, unknown>[] = [];
+  const base = (originalText ?? "").trim();
+  if (base) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: base.slice(0, 2950) },
+    });
+  }
+  blocks.push({
+    type: "context",
+    elements: [{ type: "mrkdwn", text: outcome.notice.slice(0, 2950) }],
+  });
+  return blocks;
+}
+
+export type ParsedSlackInteractive = {
+  action: ImInboundAction;
+  channel: string;
+  ts?: string;
+  originalText?: string;
+};
+
+/** Slack Socket Mode `interactive` (`block_actions`) 载荷 → 标准化审批动作。 */
+export function parseSlackInteractive(
+  rawPayload: unknown,
+  envelopeId?: string,
+): ParsedSlackInteractive | null {
+  const payload = asJsonRecord(rawPayload);
+  if (!payload || asString(payload.type) !== "block_actions") return null;
+  const actions = asJsonArray(payload.actions);
+  const firstAction = asJsonRecord(actions[0]);
+  const rawValue = asString(firstAction?.value);
+  if (!rawValue) return null;
+  const decoded = decodeApprovalCallback(rawValue);
+  if (!decoded) return null;
+  const user = asJsonRecord(payload.user);
+  const userId = asString(user?.id) ?? "";
+  if (!userId) return null;
+  const channel = asJsonRecord(payload.channel);
+  const container = asJsonRecord(payload.container);
+  const channelId =
+    asString(channel?.id) ?? asString(container?.channel_id) ?? "";
+  if (!channelId) return null;
+  const message = asJsonRecord(payload.message);
+  const ts = asString(message?.ts) ?? asString(container?.message_ts);
+  const isPrivate =
+    channel?.is_im === true ||
+    asString(channel?.name) === "directmessage" ||
+    channelId.startsWith("D");
+  const userName = asString(user?.name) ?? asString(user?.username);
+  const originalText = asString(message?.text) ?? undefined;
+  const threadTs =
+    asString(message?.thread_ts) ?? asString(container?.thread_ts);
+  const actionId =
+    envelopeId ||
+    asString(payload.trigger_id) ||
+    `${channelId}:${ts ?? ""}:${userId}`;
+  return {
+    channel: channelId,
+    ...(ts ? { ts } : {}),
+    ...(originalText ? { originalText } : {}),
+    action: {
+      actionId,
+      approvalId: decoded.approvalId,
+      decision: decoded.decision,
+      chatType: isPrivate ? "private" : "group",
+      chatId: isPrivate ? userId : channelId,
+      userId,
+      ...(userName ? { userName } : {}),
+      ...(ts ? { messageId: `${channelId}:${ts}` } : {}),
+      reply: {
+        channel: channelId,
+        ...(ts ? { ts } : {}),
+        ...(threadTs ? { threadTs } : {}),
+      },
+    },
+  };
+}
+
 export class SlackAdapter extends LoopAdapter {
   readonly platform = "slack" as const;
   readonly maxChunk = 3800;
@@ -299,6 +423,11 @@ export class SlackAdapter extends LoopAdapter {
       this.socket?.close(4000, reason);
       return;
     }
+    if (frameType === "interactive") {
+      this.ackEnvelope(envelopeId);
+      await this.handleInteractive(frame.payload, envelopeId);
+      return;
+    }
     if (frameType === "events_api") {
       const payload = asJsonRecord(frame.payload);
       const inbound = parseSlackEvent(
@@ -315,6 +444,45 @@ export class SlackAdapter extends LoopAdapter {
       return;
     }
     this.ackEnvelope(envelopeId);
+  }
+
+  private async handleInteractive(
+    rawPayload: unknown,
+    envelopeId?: string,
+  ): Promise<void> {
+    const parsed = parseSlackInteractive(rawPayload, envelopeId);
+    if (!parsed || !this.ctx.onAction) return;
+    const outcome = await this.ctx.onAction(parsed.action).catch((error) => ({
+      status: "error" as const,
+      notice: `处理审批失败：${errorText(error).slice(0, 120)}`,
+    }));
+    if (
+      (outcome.status === "resolved" ||
+        outcome.status === "already_resolved") &&
+      parsed.ts &&
+      this.botToken
+    ) {
+      const updatedText = appendApprovalOutcomeText(
+        parsed.originalText,
+        outcome,
+        this.maxChunk,
+      );
+      const { response, parsed: resBody } = await this.postSlack(
+        "chat.update",
+        this.botToken,
+        {
+          channel: parsed.channel,
+          ts: parsed.ts,
+          text: updatedText,
+          blocks: buildSlackResolvedBlocks(parsed.originalText, outcome),
+        },
+      );
+      try {
+        this.assertSlackOk("chat.update", response, resBody);
+      } catch (error) {
+        this.ctx.log("warn", `更新 Slack 审批卡片失败：${errorText(error)}`);
+      }
+    }
   }
 
   private assertSlackOk(
@@ -450,8 +618,13 @@ export class SlackAdapter extends LoopAdapter {
 
         const [first, ...rest] = chunks;
         const messageIds: string[] = [];
+        const approvalCard = reply.approvalCard;
         try {
           if (first != null) {
+            const firstBlocks =
+              approvalCard && rest.length === 0
+                ? buildSlackApprovalBlocks(approvalCard, first)
+                : undefined;
             if (draftTs === null) {
               const { response, parsed } = await this.postSlack(
                 "chat.postMessage",
@@ -460,13 +633,14 @@ export class SlackAdapter extends LoopAdapter {
                   channel,
                   text: first,
                   ...(threadTs ? { thread_ts: threadTs } : {}),
+                  ...(firstBlocks ? { blocks: firstBlocks } : {}),
                 },
               );
               this.assertSlackOk("chat.postMessage", response, parsed);
               const sentTs = asString(parsed.ts);
               if (sentTs) messageIds.push(sentTs);
             } else {
-              if (first !== lastText) {
+              if (first !== lastText || firstBlocks) {
                 const { response, parsed } = await this.postSlack(
                   "chat.update",
                   this.botToken,
@@ -474,6 +648,7 @@ export class SlackAdapter extends LoopAdapter {
                     channel: draftChannel,
                     ts: draftTs,
                     text: first,
+                    ...(firstBlocks ? { blocks: firstBlocks } : {}),
                   },
                 );
                 this.assertSlackOk("chat.update", response, parsed);
@@ -481,7 +656,13 @@ export class SlackAdapter extends LoopAdapter {
               messageIds.push(draftTs);
             }
           }
-          for (const chunk of rest) {
+          for (let index = 0; index < rest.length; index++) {
+            const chunk = rest[index] ?? "";
+            const isLast = index === rest.length - 1;
+            const blocks =
+              approvalCard && isLast
+                ? buildSlackApprovalBlocks(approvalCard, chunk)
+                : undefined;
             const { response, parsed } = await this.postSlack(
               "chat.postMessage",
               this.botToken,
@@ -489,6 +670,7 @@ export class SlackAdapter extends LoopAdapter {
                 channel,
                 text: chunk,
                 ...(threadTs ? { thread_ts: threadTs } : {}),
+                ...(blocks ? { blocks } : {}),
               },
             );
             this.assertSlackOk("chat.postMessage", response, parsed);
@@ -539,8 +721,15 @@ export class SlackAdapter extends LoopAdapter {
     }
 
     const messageIds: string[] = [];
+    const approvalCard = reply.approvalCard;
     try {
-      for (const chunk of chunks) {
+      for (let index = 0; index < chunks.length; index++) {
+        const chunk = chunks[index] ?? "";
+        const isLast = index === chunks.length - 1;
+        const blocks =
+          approvalCard && isLast
+            ? buildSlackApprovalBlocks(approvalCard, chunk)
+            : undefined;
         const { response, parsed } = await this.postSlack(
           "chat.postMessage",
           this.botToken,
@@ -548,6 +737,7 @@ export class SlackAdapter extends LoopAdapter {
             channel,
             text: chunk,
             ...(threadTs ? { thread_ts: threadTs } : {}),
+            ...(blocks ? { blocks } : {}),
           },
         );
         this.assertSlackOk("chat.postMessage", response, parsed);
