@@ -1,5 +1,8 @@
 import type { z } from "zod";
-import type { ConfirmDetail } from "../../../shared/confirmations";
+import type {
+  ConfirmCategory,
+  ConfirmDetail,
+} from "../../../shared/confirmations";
 import type { AuditInitiator } from "../audit";
 
 /**
@@ -44,9 +47,9 @@ export type GrantedTool = {
   /**
    * 有后果的工具出确认卡片之前，先算好「这一次到底要做什么」（例：整理记忆先算出要合并哪几组）。
    *
-   * - `skip`：不用问也不用做（没有可整理的、建议已过期……），直接把 text 交给机器人。
-   * - 否则卡片用这里的 title / details，摘要按 `args` 算，确认后执行的也是 `args`（整理记忆把预览 token 放进去，
-   *   确认后用户看过的那一份才会被执行；库里变了摘要就对不上，旧的确认不会被拿来放行新的内容）。
+   * - `skip`：不用问也不用做（没有可整理的、建议已过期、或污点回合拒绝……），直接把 text 交给机器人。
+   * - `bypass`：本次参数不涉及高风险副作用（如普通非命令面板更新），跳过确认直接执行。
+   * - 否则卡片用这里的 title / details（可按参数覆盖 `category`），摘要按 `args` 算，确认后执行的也是 `args`。
    *
    * 只有 confirmations.wrap 读它；没有这个字段的工具照旧按参数出卡片。
    */
@@ -54,6 +57,12 @@ export type GrantedTool = {
     args: unknown,
   ) => Promise<
     | { skip: string }
-    | { args: unknown; title: string; details: ConfirmDetail[] }
+    | { bypass: true }
+    | {
+        args: unknown;
+        title: string;
+        details: ConfirmDetail[];
+        category?: ConfirmCategory;
+      }
   >;
 };

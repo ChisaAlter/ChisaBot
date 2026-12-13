@@ -16,6 +16,7 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import type { ConfirmDetail } from "../../../shared/confirmations";
 import {
   inspectRenderUiSpec,
   parseRenderUiSpec,
@@ -29,6 +30,7 @@ import type { AgentActor } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import { takeHumanControlBlock } from "../computer/control-blocks";
 import { livePanelsSubprocessEnv, readLivePanelEnvFlags } from "../config";
+import { isTurnTainted } from "../confirmations/context";
 import type { RuntimeModelConnection } from "../conversation-runtime";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { MagpieStatus } from "../magpie";
@@ -1022,6 +1024,41 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         ? await options.isAdmin().catch(() => false)
         : options.isAdmin === true;
     const panelEnv = () => livePanelsSubprocessEnv();
+    const TAINTED_COMMAND_REFUSAL = `${REFUSAL_MARKER} 当前回合接触过外部不可信内容或正在后台自动刷新，禁止新增或修改本机命令数据源（command）。请改用非命令方式更新面板，或由管理员在干净的新对话中直接发起配置。`;
+    type CommandDataSource = LivePanelDataSource & {
+      kind: "command";
+      command: string;
+    };
+    const findChangedCommandSources = (
+      nextSources: readonly LivePanelDataSource[],
+      existingSources: readonly LivePanelDataSource[],
+    ): CommandDataSource[] => {
+      const existingById = new Map(
+        existingSources.map((source) => [source.id, source]),
+      );
+      return nextSources.filter((source): source is CommandDataSource => {
+        if (source.kind !== "command" || typeof source.command !== "string") {
+          return false;
+        }
+        const prev = existingById.get(source.id);
+        return !(
+          prev &&
+          prev.kind === "command" &&
+          prev.command === source.command
+        );
+      });
+    };
+    const buildCommandConfirmDetails = (
+      panelTitle: string,
+      changedCommands: readonly CommandDataSource[],
+    ): ConfirmDetail[] => [
+      { label: "面板", value: panelTitle },
+      ...changedCommands.map((source) => ({
+        label: `本机命令（${source.name}）`,
+        value: source.command,
+        code: true,
+      })),
+    ];
     const list: GrantedTool[] = [
       {
         name: "panel_update",
@@ -1029,6 +1066,50 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         description:
           "把取到的真实数据画进右栏面板（首次填充、刷新、或按用户要求修改）。spec 用 render_ui 同一套组件（含图表 Chart / Sparkline、环 Ring、仪表 Gauge、热力 HeatStrip、封面 Hero、状态 Status、倒计时 Countdown 等），来源 sources 必填。必须遵守 panel_create 返回的 designGuide 规范（一层外壳不用 Card、不重复标题、磁贴 ≤2、大块 ≤2、≤5 行、短标签、不写段落、有网址就写 href）；不合格会被退回并写明怎么改，照改后重新调用。",
         parameters: updateParameters,
+        prepareConfirm: async (args) => {
+          const parsed = updateParameters.safeParse(args);
+          if (!parsed.success) return { bypass: true };
+          const rawSources = parsed.data.dataSources;
+          if (!rawSources?.some((s) => s.kind === "command")) {
+            return { bypass: true };
+          }
+          const isAdmin = await amAdmin();
+          const env = panelEnv();
+          if (!(isAdmin && env.CHISABOT_PANEL_COMMANDS === "1")) {
+            return { bypass: true };
+          }
+          let current: LivePanelRow;
+          try {
+            current = await guard(parsed.data.id);
+          } catch {
+            return { bypass: true };
+          }
+          let normalized: LivePanelDataSource[];
+          try {
+            normalized = normalizeSources(rawSources, {
+              isAdmin,
+              existing: current.dataSources ?? [],
+              env,
+            });
+          } catch {
+            return { bypass: true };
+          }
+          const changedCommands = findChangedCommandSources(
+            normalized,
+            current.dataSources ?? [],
+          );
+          if (changedCommands.length === 0) return { bypass: true };
+          if (options.refreshOf || isTurnTainted()) {
+            return { skip: TAINTED_COMMAND_REFUSAL };
+          }
+          const panelTitle = parsed.data.title?.trim() || current.title;
+          return {
+            category: "admin",
+            args,
+            title: `修改实时面板「${panelTitle}」的本机命令数据源`,
+            details: buildCommandConfirmDetails(panelTitle, changedCommands),
+          };
+        },
         execute: async (args) => {
           const parsed = updateParameters.safeParse(args);
           if (!parsed.success)
@@ -1069,6 +1150,18 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
                     existing: current.dataSources ?? [],
                     env,
                   });
+            if (dataSources !== undefined) {
+              const changedCommands = findChangedCommandSources(
+                dataSources,
+                current.dataSources ?? [],
+              );
+              if (
+                changedCommands.length > 0 &&
+                (options.refreshOf || isTurnTainted())
+              ) {
+                return TAINTED_COMMAND_REFUSAL;
+              }
+            }
             const live = hasLiveSources(
               dataSources !== undefined ? dataSources : current.dataSources,
             );
@@ -1178,6 +1271,43 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         description:
           "在右栏新建一个会自动刷新的面板（用户要面板 / 看板 / 小组件，或想持续关注某个会变的数据时）。立刻返回 id，卡片先显示「正在搭建」；接着取真实数据并调用 panel_update 填好。改已有面板不要新建，用 panel_list + panel_update。",
         parameters: createParameters,
+        prepareConfirm: async (args) => {
+          const parsed = createParameters.safeParse(args);
+          if (!parsed.success) return { bypass: true };
+          const rawSources = parsed.data.dataSources;
+          if (!rawSources?.some((s) => s.kind === "command")) {
+            return { bypass: true };
+          }
+          const isAdmin = await amAdmin();
+          const env = panelEnv();
+          if (!(isAdmin && env.CHISABOT_PANEL_COMMANDS === "1")) {
+            return { bypass: true };
+          }
+          if (!parsed.data.duplicate) {
+            const same = (await store.list(actorId, botId)).find(
+              (r) => r.title.trim() === parsed.data.title.trim(),
+            );
+            if (same) return { bypass: true };
+          }
+          let normalized: LivePanelDataSource[];
+          try {
+            normalized = normalizeSources(rawSources, { isAdmin, env });
+          } catch {
+            return { bypass: true };
+          }
+          const changedCommands = findChangedCommandSources(normalized, []);
+          if (changedCommands.length === 0) return { bypass: true };
+          if (options.refreshOf || isTurnTainted()) {
+            return { skip: TAINTED_COMMAND_REFUSAL };
+          }
+          const panelTitle = parsed.data.title.trim();
+          return {
+            category: "admin",
+            args,
+            title: `新建带本机命令数据源的实时面板「${panelTitle}」`,
+            details: buildCommandConfirmDetails(panelTitle, changedCommands),
+          };
+        },
         execute: async (args) => {
           const parsed = createParameters.safeParse(args);
           if (!parsed.success)
@@ -1228,6 +1358,13 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
               isAdmin,
               env,
             });
+            const changedCommands = findChangedCommandSources(dataSources, []);
+            if (
+              changedCommands.length > 0 &&
+              (options.refreshOf || isTurnTainted())
+            ) {
+              return TAINTED_COMMAND_REFUSAL;
+            }
             const row = await store.create(actorId, botId, {
               ...input,
               dataSources,
