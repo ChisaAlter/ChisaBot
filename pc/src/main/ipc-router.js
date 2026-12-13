@@ -323,13 +323,14 @@ function registerIpc(ctx) {
     }
   });
   handleLocal("update:current", () => uc.currentUpdatePayload());
-  handleLocal("update:answer", ({ restart, manualInstall } = {}) => {
+  handleLocal("update:answer", ({ restart, manualInstall, snoozeMs } = {}) => {
     if (manualInstall === true) {
       const opened = uc.openManualUpdateDownload();
       ctx.updateWindow?.close();
       return opened;
     }
     if (restart === true) return uc.installUpdateNow();
+    uc.dismissCurrentVersion?.({ snoozeMs });
     ctx.updateWindow?.close();
     return false;
   });

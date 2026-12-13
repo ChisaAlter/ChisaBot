@@ -32,6 +32,33 @@ function formatDownloadDetail(info) {
   return parts.join(" · ");
 }
 
+function normalizeDeploymentMode(mode) {
+  if (mode === "local" || mode === "cloud-ssh" || mode === "cloud-https") {
+    return mode;
+  }
+  return "cloud-https";
+}
+
+function readyImpactSubtitle(deploymentMode, { version, fullInstall }) {
+  const prefix = version ? `ChisaBot ${version}` : "新版本";
+  if (fullInstall) {
+    if (deploymentMode === "local") {
+      return `${prefix} 将卸载旧版并全新安装（登录与数据均保留），期间本机机器人会短暂暂停，装好打开后自动恢复`;
+    }
+    if (deploymentMode === "cloud-ssh") {
+      return `${prefix} 将卸载旧版并全新安装（登录与数据均保留），装好后 SSH 隧道自动重连，云端机器人全程继续运行`;
+    }
+    return `${prefix} 将卸载旧版并全新安装（登录与数据均保留），云端机器人全程继续运行，装好后自动打开`;
+  }
+  if (deploymentMode === "local") {
+    return `${prefix} 已准备就绪。重启期间本机机器人会短暂暂停，重启完成后自动恢复`;
+  }
+  if (deploymentMode === "cloud-ssh") {
+    return `${prefix} 已准备就绪。重启后 SSH 隧道将自动重连，云端机器人全程继续运行`;
+  }
+  return `${prefix} 已准备就绪，重启后自动安装，你的机器人全程继续运行`;
+}
+
 /**
  * 把更新器状态映射为更新页面的唯一展示模型（纯函数，单测可直接校验）。
  */
@@ -40,6 +67,7 @@ function deriveUpdateView(info) {
   const version = typeof info?.version === "string" ? info.version.trim() : "";
   const currentVersion = typeof info?.currentVersion === "string" ? info.currentVersion.trim() : "";
   const fullInstall = Boolean(info?.fullInstall);
+  const deploymentMode = normalizeDeploymentMode(info?.deploymentMode);
   const rawPercent = Number(info?.percent);
   const percent = Number.isFinite(rawPercent) ? Math.max(0, Math.min(100, rawPercent)) : 0;
   const rounded = Math.round(percent);
@@ -50,13 +78,14 @@ function deriveUpdateView(info) {
       status,
       action: "正在检查更新",
       brand: "ChisaBot",
-      subtitle: "你的机器人全程继续运行",
+      subtitle: "正在检查新版本，当前运行不受影响",
       progressMode: "indeterminate",
       percent: 0,
       percentText: "正在检查…",
       actionKind: "none",
       primaryLabel: "",
       fullInstall,
+      deploymentMode,
       downloadUrl,
     };
   }
@@ -68,8 +97,8 @@ function deriveUpdateView(info) {
         action: "发现新版本",
         brand: "ChisaBot",
         subtitle: version
-          ? `ChisaBot ${version} 需要手动下载安装，你的机器人全程继续运行`
-          : "新版本需要手动下载安装，你的机器人全程继续运行",
+          ? `ChisaBot ${version} 需要手动下载安装`
+          : "新版本需要手动下载安装",
         progressMode: "hidden",
         percent: 0,
         percentText: "",
@@ -77,6 +106,7 @@ function deriveUpdateView(info) {
         primaryLabel: "手动下载安装",
         fullInstall,
         manualInstall: true,
+        deploymentMode,
         downloadUrl,
       };
     }
@@ -84,13 +114,14 @@ function deriveUpdateView(info) {
       status,
       action: "正在更新",
       brand: "ChisaBot",
-      subtitle: "你的机器人全程继续运行",
+      subtitle: "正在后台准备下载，当前运行不受影响",
       progressMode: "indeterminate",
       percent: 0,
       percentText: "正在准备下载…",
       actionKind: "none",
       primaryLabel: "",
       fullInstall,
+      deploymentMode,
       downloadUrl,
     };
   }
@@ -101,13 +132,14 @@ function deriveUpdateView(info) {
         status,
         action: "正在更新",
         brand: "ChisaBot",
-        subtitle: "你的机器人全程继续运行",
+        subtitle: "正在后台下载更新，当前运行不受影响",
         progressMode: "indeterminate",
         percent: 0,
         percentText: "正在连接下载…",
         actionKind: "none",
         primaryLabel: "",
         fullInstall,
+        deploymentMode,
         downloadUrl,
       };
     }
@@ -116,13 +148,14 @@ function deriveUpdateView(info) {
       status,
       action: "正在更新",
       brand: "ChisaBot",
-      subtitle: "你的机器人全程继续运行",
+      subtitle: "正在后台下载更新，当前运行不受影响",
       progressMode: "determinate",
       percent,
       percentText: detail ? `${rounded}% · ${detail}` : `${rounded}%`,
       actionKind: "none",
       primaryLabel: "",
       fullInstall,
+      deploymentMode,
       downloadUrl,
     };
   }
@@ -132,13 +165,14 @@ function deriveUpdateView(info) {
       status,
       action: "正在校验更新",
       brand: "ChisaBot",
-      subtitle: "正在校验安装包签名，你的机器人全程继续运行",
+      subtitle: "正在校验安装包签名，当前运行不受影响",
       progressMode: "determinate",
       percent: 100,
       percentText: "100%",
       actionKind: "none",
       primaryLabel: "",
       fullInstall,
+      deploymentMode,
       downloadUrl,
     };
   }
@@ -150,15 +184,17 @@ function deriveUpdateView(info) {
         status,
         action: "此更新需要重新安装，以更新图标/组件",
         brand: "",
-        subtitle: version
-          ? `ChisaBot ${version} 将卸载旧版并全新安装（登录与数据均保留），装好后自动打开`
-          : "将卸载旧版并全新安装（登录与数据均保留），装好后自动打开",
+        subtitle: readyImpactSubtitle(deploymentMode, {
+          version,
+          fullInstall: true,
+        }),
         progressMode: "determinate",
         percent: 100,
         percentText: "100%",
         actionKind: "ready",
         primaryLabel: "重新安装",
         fullInstall: true,
+        deploymentMode,
         downloadUrl,
       };
     }
@@ -166,15 +202,17 @@ function deriveUpdateView(info) {
       status,
       action: "更新已就绪",
       brand: "ChisaBot",
-      subtitle: version
-        ? `ChisaBot ${version} 已准备就绪，重启后自动安装，你的机器人全程继续运行`
-        : "新版本已准备就绪，重启后自动安装，你的机器人全程继续运行",
+      subtitle: readyImpactSubtitle(deploymentMode, {
+        version,
+        fullInstall: false,
+      }),
       progressMode: "determinate",
       percent: 100,
       percentText: "100%",
       actionKind: "ready",
       primaryLabel: "立即重启",
       fullInstall: false,
+      deploymentMode,
       downloadUrl,
     };
   }
@@ -191,6 +229,7 @@ function deriveUpdateView(info) {
       actionKind: "error",
       primaryLabel: "重新检查",
       fullInstall: false,
+      deploymentMode,
       downloadUrl,
     };
   }
@@ -206,6 +245,7 @@ function deriveUpdateView(info) {
     actionKind: "idle",
     primaryLabel: "知道了",
     fullInstall: false,
+    deploymentMode,
     downloadUrl,
   };
 }

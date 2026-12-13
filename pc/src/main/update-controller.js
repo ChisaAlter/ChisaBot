@@ -14,10 +14,61 @@ function createUpdateController(ctx) {
   const { buildConfig, windowChrome } = ctx.deps;
 
   let dismissedDownloadVersion = "";
+  let dismissedReadyVersion =
+    typeof ctx.config?.peek === "function"
+      ? String(ctx.config.peek()?.dismissedUpdateVersion || "")
+      : "";
+  let snoozedUntil = 0;
   let lastChatUpdateProgressAt = 0;
   let chatUpdateProgressTimer = null;
   let updatePromptAt = 0;
   let updateRemindTimer = null;
+
+  function persistDismissedVersion(version) {
+    const next = typeof version === "string" ? version.trim() : "";
+    if (typeof ctx.config?.set === "function") {
+      try {
+        ctx.config.set({ dismissedUpdateVersion: next });
+      } catch {
+        // 忽略配置写入失败，仍保留内存态抑制。
+      }
+    }
+  }
+
+  function isVersionDismissed(version, now = Date.now()) {
+    const target = typeof version === "string" ? version.trim() : "";
+    if (!target) return false;
+    if (dismissedReadyVersion === target) return true;
+    if (dismissedDownloadVersion === target && snoozedUntil > now) return true;
+    return false;
+  }
+
+  function activeDeploymentMode() {
+    const kind =
+      typeof ctx.config?.getActiveProfile === "function"
+        ? ctx.config.getActiveProfile()?.kind
+        : null;
+    if (kind === "local" || kind === "cloud-ssh" || kind === "cloud-https") {
+      return kind;
+    }
+    return "cloud-https";
+  }
+
+  function showClickableUpdateNotification(body) {
+    if (!Notification || typeof Notification.isSupported !== "function") return;
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({
+      title: "ChisaBot",
+      body,
+    });
+    if (typeof notification.on === "function") {
+      notification.on("click", () => {
+        clearDismissedVersion();
+        openUpdateWindow({ focus: true });
+      });
+    }
+    notification.show();
+  }
 
   function updateLogger() {
     const write =
@@ -90,6 +141,7 @@ function createUpdateController(ctx) {
         : {}),
       fullInstall: !!ctx.updater.state.fullInstall,
       manualInstall: !!ctx.updater.state.manualInstall,
+      deploymentMode: activeDeploymentMode(),
       error: st.error || "",
       downloadUrl: manualUpdateDownloadUrl(),
     };
@@ -238,13 +290,16 @@ function createUpdateController(ctx) {
     });
     win.on("closed", () => {
       clearTimeout(updateShowTimer);
-      if (
-        ctx.updater?.state.status === "downloading" ||
-        ctx.updater?.state.status === "verifying" ||
-        (ctx.updater?.state.status === "available" &&
-          ctx.updater?.state.manualInstall)
-      ) {
-        dismissedDownloadVersion = ctx.updater.state.version || "";
+      if (!ctx.quitting) {
+        const status = ctx.updater?.state.status;
+        if (
+          status === "downloaded" ||
+          status === "downloading" ||
+          status === "verifying" ||
+          (status === "available" && ctx.updater?.state.manualInstall)
+        ) {
+          dismissCurrentVersion();
+        }
       }
       if (ctx.updateWindow === win) ctx.updateWindow = null;
     });
@@ -252,18 +307,26 @@ function createUpdateController(ctx) {
   }
 
   function promptUpdate(version) {
+    const normalizedVersion = typeof version === "string" ? version.trim() : "";
+    if (normalizedVersion && isVersionDismissed(normalizedVersion)) {
+      return false;
+    }
     updatePromptAt = Date.now();
     const alreadyOpen =
       ctx.updateWindow &&
       !ctx.updateWindow.isDestroyed() &&
       ctx.updateWindow.isVisible();
-    if (!alreadyOpen && Notification.isSupported()) {
-      new Notification({
-        title: "ChisaBot",
-        body: `新版本 ${version || ""} 已下载，重启以安装。`,
-      }).show();
+    if (alreadyOpen) {
+      sendUpdateState();
+      return true;
     }
-    openUpdateWindow({ focus: true });
+    showClickableUpdateNotification(
+      `新版本 ${normalizedVersion} 已下载，点击查看并重启安装。`.replace(
+        /\s+/g,
+        " ",
+      ),
+    );
+    return true;
   }
 
   function startUpdater() {
@@ -280,7 +343,6 @@ function createUpdateController(ctx) {
     const updateSignature = require("../update-signature");
     const feed = buildConfig.resolveFeedDetail(ctx.BUILD, ctx.config.peek());
     let lastUpdaterTrayKey = "";
-    let lastUpdaterManual = false;
     ctx.updater = createUpdater({
       autoUpdater,
       feedUrl: feed.url,
@@ -300,16 +362,6 @@ function createUpdateController(ctx) {
       onState: (nextState) => {
         sendUpdateState();
         const manualNow = Boolean(nextState?.manualInstall);
-        if (
-          manualNow &&
-          !lastUpdaterManual &&
-          nextState?.status === "available" &&
-          (!ctx.updateWindow || ctx.updateWindow.isDestroyed()) &&
-          dismissedDownloadVersion !== (nextState?.version || "")
-        ) {
-          openUpdateWindow({ focus: false });
-        }
-        lastUpdaterManual = manualNow;
         const nextKey = `${nextState?.status || ""}|${nextState?.version || ""}|${nextState?.fullInstall ? 1 : 0}|${manualNow ? 1 : 0}|${nextState?.error || ""}`;
         if (nextKey !== lastUpdaterTrayKey) {
           lastUpdaterTrayKey = nextKey;
@@ -329,31 +381,31 @@ function createUpdateController(ctx) {
             ? `发现新版本 ${version || ""}（需手动下载安装）`
             : `发现新版本 ${version || ""}，正在后台下载`,
         });
-        if (Notification.isSupported()) {
-          new Notification({
-            title: "ChisaBot",
-            body: isManual
-              ? `发现新版本 ${version || ""}，请下载最新版本手动安装。`
-              : `发现新版本 ${version || ""}，正在后台下载…`,
-          }).show();
-        }
-        if (
-          (!ctx.updateWindow || ctx.updateWindow.isDestroyed()) &&
-          dismissedDownloadVersion !== (version || "")
-        ) {
-          openUpdateWindow({ focus: false });
+        if (isManual && !isVersionDismissed(version)) {
+          showClickableUpdateNotification(
+            `发现新版本 ${version || ""}，点击下载最新版本手动安装。`,
+          );
         }
       },
       onDownloaded: (version) => {
-        dismissedDownloadVersion = "";
+        const normalizedVersion =
+          typeof version === "string" ? version.trim() : "";
+        if (
+          dismissedReadyVersion &&
+          normalizedVersion &&
+          dismissedReadyVersion !== normalizedVersion
+        ) {
+          dismissedReadyVersion = "";
+          persistDismissedVersion("");
+        }
         ctx.config.appendAudit({
           at: new Date().toISOString(),
           actor: "本机",
           operation: "update_downloaded",
           outcome: "succeeded",
-          summary: `新版本 ${version || ""} 已下载`,
+          summary: `新版本 ${normalizedVersion} 已下载`,
         });
-        promptUpdate(version);
+        promptUpdate(normalizedVersion);
       },
       onRejected: ({ version, code, reason }) => {
         ctx.config.appendAudit({
@@ -372,11 +424,13 @@ function createUpdateController(ctx) {
     ctx.updater.schedule();
     if (updateRemindTimer) clearInterval(updateRemindTimer);
     updateRemindTimer = setInterval(() => {
+      const version = ctx.updater?.state.version || "";
       if (
         ctx.updater?.state.status === "downloaded" &&
+        !isVersionDismissed(version) &&
         Date.now() - updatePromptAt >= UPDATE_REMIND_MS
       ) {
-        promptUpdate(ctx.updater.state.version);
+        promptUpdate(version);
       }
     }, UPDATE_REMIND_TICK_MS);
     updateRemindTimer.unref?.();
@@ -387,8 +441,39 @@ function createUpdateController(ctx) {
     return ctx.updater || startUpdater();
   }
 
+  function dismissCurrentVersion({ snoozeMs = 0 } = {}) {
+    const st = ctx.updater?.state;
+    const version = typeof st?.version === "string" ? st.version.trim() : "";
+    if (!version) return false;
+    dismissedDownloadVersion = version;
+    if (typeof snoozeMs === "number" && Number.isFinite(snoozeMs) && snoozeMs > 0) {
+      snoozedUntil = Date.now() + snoozeMs;
+      updatePromptAt = Date.now();
+      return true;
+    }
+    snoozedUntil = 0;
+    if (st.status === "downloaded" || (st.status === "available" && st.manualInstall)) {
+      dismissedReadyVersion = version;
+      persistDismissedVersion(version);
+    }
+    return true;
+  }
+
   function clearDismissedVersion() {
     dismissedDownloadVersion = "";
+    dismissedReadyVersion = "";
+    snoozedUntil = 0;
+    persistDismissedVersion("");
+  }
+
+  async function checkForUpdatesManual() {
+    clearDismissedVersion();
+    const activeUpdater = ensureUpdaterStarted();
+    openUpdateWindow({ focus: true, allowIdle: true });
+    if (activeUpdater && typeof activeUpdater.check === "function") {
+      return activeUpdater.check();
+    }
+    return currentUpdatePayload();
   }
 
   function stopTimersForQuit() {
@@ -445,7 +530,10 @@ function createUpdateController(ctx) {
     promptUpdate,
     openUpdateWindow,
     installUpdateNow,
+    dismissCurrentVersion,
     clearDismissedVersion,
+    isVersionDismissed,
+    checkForUpdatesManual,
     stopTimersForQuit,
   };
 }
