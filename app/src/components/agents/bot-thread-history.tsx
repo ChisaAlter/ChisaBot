@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ItemList, ItemListRow } from "@/components/ui/item";
 import {
   type BotThreadSummary,
   botThreadHistoryQueryOptions,
@@ -80,13 +81,14 @@ export function BotThreadHistoryDialog({
             {"点一条打开，接着聊。旧对话都会保留。"}
           </DialogDescription>
         </DialogHeader>
-        {/* biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了 */}
-        <div className="bot-history-list" role="list">
-          {list.isPending ? (
-            [0, 1, 2].map((i) => (
+        {list.isPending ? (
+          <div className="bot-history-list">
+            {[0, 1, 2].map((i) => (
               <div aria-hidden className="bot-history-skel" key={i} />
-            ))
-          ) : list.isError ? (
+            ))}
+          </div>
+        ) : list.isError ? (
+          <div className="bot-history-list">
             <p className="bot-history-empty">
               {"历史对话没加载出来。"}
               <button
@@ -97,37 +99,39 @@ export function BotThreadHistoryDialog({
                 {"重试"}
               </button>
             </p>
-          ) : list.data === "unsupported" || threads.length === 0 ? (
+          </div>
+        ) : list.data === "unsupported" || threads.length === 0 ? (
+          <div className="bot-history-list">
             <p className="bot-history-empty">{"还没有别的对话。"}</p>
-          ) : (
-            threads.map((thread) => {
+          </div>
+        ) : (
+          <ItemList aria-label="历史对话列表" className="bot-history-list">
+            {threads.map((thread) => {
               const current = thread.threadId === currentThreadId;
               return (
-                // biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: 按钮在 role 列表里充当列表项，是有意的
-                // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-                <button
-                  aria-current={current ? "true" : undefined}
-                  className={cn("bot-history-row", current && "is-current")}
-                  key={thread.threadId}
-                  onClick={() => pick(thread.threadId)}
-                  role="listitem"
-                  type="button"
-                >
-                  <IconMessages aria-hidden className="bot-history-icon" />
-                  <span className="bot-history-main">
-                    <span className="bot-history-title">{thread.title}</span>
-                    <span className="bot-history-sub">
-                      {`${thread.messages} 条消息 · ${whenText(thread.updatedAt)}`}
+                <ItemListRow key={thread.threadId}>
+                  <button
+                    aria-current={current ? "true" : undefined}
+                    className={cn("bot-history-row", current && "is-current")}
+                    onClick={() => pick(thread.threadId)}
+                    type="button"
+                  >
+                    <IconMessages aria-hidden className="bot-history-icon" />
+                    <span className="bot-history-main">
+                      <span className="bot-history-title">{thread.title}</span>
+                      <span className="bot-history-sub">
+                        {`${thread.messages} 条消息 · ${whenText(thread.updatedAt)}`}
+                      </span>
                     </span>
-                  </span>
-                  {current ? (
-                    <span className="bot-history-badge">{"当前"}</span>
-                  ) : null}
-                </button>
+                    {current ? (
+                      <span className="bot-history-badge">{"当前"}</span>
+                    ) : null}
+                  </button>
+                </ItemListRow>
               );
-            })
-          )}
-        </div>
+            })}
+          </ItemList>
+        )}
         <DialogFooter className="border-border/60 border-t pt-3">
           <Button
             className="w-full sm:w-auto"

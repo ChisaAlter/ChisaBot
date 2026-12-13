@@ -30,6 +30,10 @@ import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  InteractiveSurface,
+  InteractiveSurfaceActions,
+} from "@/components/ui/interactive-surface";
+import {
   type GlassTabItem,
   GlassTabs,
 } from "@/components/ui/liquid-glass";
@@ -1138,19 +1142,13 @@ export function AppearancePreferences({
                   ref={fileInputRef}
                   type="file"
                 />
-                {/* biome-ignore lint/a11y/useSemanticElements: 拖放区内部嵌套多个操作按钮，HTML 规范不允许 button 嵌套 button */}
-                <div
+                <InteractiveSurface
                   className={cn(
                     "appearance-upload-dropzone",
                     dragOver && "is-dragover",
                     isCustomActive && "has-custom",
                   )}
                   data-testid="wallpaper-upload-dropzone"
-                  onClick={() => {
-                    if (!busy) {
-                      fileInputRef.current?.click();
-                    }
-                  }}
                   onDragEnter={(e) => {
                     e.preventDefault();
                     setDragOver(true);
@@ -1164,30 +1162,32 @@ export function AppearancePreferences({
                     setDragOver(true);
                   }}
                   onDrop={handleDrop}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      if (!busy) {
-                        fileInputRef.current?.click();
-                      }
+                  onTrigger={() => {
+                    if (!busy) {
+                      fileInputRef.current?.click();
                     }
                   }}
-                  role="button"
-                  tabIndex={0}
+                  triggerDisabled={busy}
+                  triggerLabel={
+                    hasStoredCustomImage
+                      ? "更换本地自定义壁纸"
+                      : "选择本地图片上传壁纸"
+                  }
+                  triggerTestId="wallpaper-upload-trigger"
                 >
                   {hasStoredCustomImage ? (
                     <div
-                      className="appearance-upload-preview"
+                      className="appearance-upload-preview pointer-events-none relative"
                       style={{
                         backgroundImage: `url("${customWallpaperUrl}")`,
                       }}
                     />
                   ) : (
-                    <div className="appearance-upload-icon">
+                    <div className="appearance-upload-icon pointer-events-none relative">
                       <IconUpload className="size-4.5" />
                     </div>
                   )}
-                  <div className="appearance-upload-copy">
+                  <div className="appearance-upload-copy pointer-events-none relative">
                     <div className="appearance-upload-title">
                       {cropSaving
                         ? "正在按选定区域裁剪并保存壁纸…"
@@ -1205,13 +1205,12 @@ export function AppearancePreferences({
                       }
                     </div>
                   </div>
-                  <div className="appearance-upload-actions">
+                  <InteractiveSurfaceActions className="appearance-upload-actions">
                     {hasStoredCustomImage && !isCustomActive ? (
                       <Button
                         data-testid="wallpaper-custom-activate"
                         disabled={busy}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() => {
                           setWallpaperSource("custom");
                         }}
                         size="sm"
@@ -1226,8 +1225,7 @@ export function AppearancePreferences({
                       <Button
                         data-testid="wallpaper-custom-recrop"
                         disabled={busy}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() => {
                           void handleOpenRecrop();
                         }}
                         size="sm"
@@ -1240,8 +1238,7 @@ export function AppearancePreferences({
                     ) : null}
                     <Button
                       disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onClick={() => {
                         fileInputRef.current?.click();
                       }}
                       size="sm"
@@ -1259,8 +1256,7 @@ export function AppearancePreferences({
                       <Button
                         data-testid="wallpaper-custom-remove"
                         disabled={busy}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={() => {
                           removeCustomWallpaper();
                           toast.success("已移除自定义壁纸");
                         }}
@@ -1272,8 +1268,8 @@ export function AppearancePreferences({
                         {"移除"}
                       </Button>
                     ) : null}
-                  </div>
-                </div>
+                  </InteractiveSurfaceActions>
+                </InteractiveSurface>
 
                 {/* 仅 2 条微调滑块：背景模糊 (0–24px) 与护眼薄幕 (0–100%) */}
                 <div className="appearance-sliders">

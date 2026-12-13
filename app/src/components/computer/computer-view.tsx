@@ -20,6 +20,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
+import { InteractiveSurface } from "@/components/ui/interactive-surface";
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
   useExternalConnection,
@@ -195,7 +196,7 @@ function NothingToSee({
   takenOver?: boolean;
 }) {
   return (
-    <span className="computer-idle absolute inset-0 flex flex-col items-center justify-center gap-1 p-4 text-center text-muted-foreground text-sm">
+    <div className="computer-idle pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 p-4 text-center text-muted-foreground text-sm">
       {settled ? (
         <>
           {/*
@@ -243,17 +244,17 @@ function NothingToSee({
           <span className="computer-idle-t">{"暂时看不到屏幕"}</span>
           <span className="computer-idle-s">{problem}</span>
           {onRetry ? (
-            <button
-              type="button"
-              className="lg-btn sm lg-surface mt-2"
-              data-surface="elevated"
-              onClick={(event) => {
-                event.stopPropagation();
+            <Button
+              className="pointer-events-auto relative z-10 mt-2"
+              onClick={() => {
                 onRetry();
               }}
+              size="sm"
+              type="button"
+              variant="outline"
             >
               {"重试"}
-            </button>
+            </Button>
           ) : null}
         </>
       ) : blankBrowser ? (
@@ -271,7 +272,7 @@ function NothingToSee({
       ) : (
         <span className="computer-idle-s">{"正在等待助手的屏幕…"}</span>
       )}
-    </span>
+    </div>
   );
 }
 
@@ -998,7 +999,7 @@ export function ComputerView({
       alt={"助理正在查看什么"}
       decoding="async"
       // Keep unexpected screenshot dimensions inside the reserved frame.
-      className="absolute inset-0 h-full w-full object-contain opacity-100 transition-opacity duration-300 starting:opacity-0"
+      className="pointer-events-none absolute inset-0 h-full w-full object-contain opacity-100 transition-opacity duration-300 starting:opacity-0"
     />
   ) : null;
 
@@ -1011,45 +1012,17 @@ export function ComputerView({
         data-surface="panel"
       >
         {/* Inline preview remains in transcript; click opens a readable full-size view. */}
-        {/*
-         * DF-30：外框是 div role=button，不是 <button>。截图失败时里面有「重试」<button>，
-         * button 套 button 是非法 HTML，React 报 hydration 错误。键盘行为按原生按钮补齐：
-         * Enter 按下即触发，Space 按下阻止滚动、松开触发；从内部按钮冒上来的按键不算。
-         */}
-        {/* biome-ignore lint/a11y/useSemanticElements: DF-30 外框里有「重试」<button>，不能再用 <button>。 */}
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setExpanded(true)}
-          onKeyDown={(event) => {
-            if (event.target !== event.currentTarget) return;
-            if (event.key === "Enter") {
-              event.preventDefault();
-              setExpanded(true);
-            } else if (event.key === " ") {
-              event.preventDefault();
-            }
-          }}
-          onKeyUp={(event) => {
-            if (event.target !== event.currentTarget) return;
-            if (event.key === " ") setExpanded(true);
-          }}
-          /*
-           * Opens whether or not there is a picture in it. It used to be disabled without one, and
-           * the wheel is down there: a blank browser, a screen that had not arrived yet, or a
-           * computer that could not be reached left a person with no way to take control at all —
-           * the states where they most want it. With nothing to draw the full-size view shows these
-           * same words, and the wheel below them.
-           */
+        <InteractiveSurface
           className="computer-frame relative block w-full cursor-pointer"
+          onTrigger={() => setExpanded(true)}
           style={frameStyle}
-          aria-label={"打开助手屏幕全尺寸"}
+          triggerLabel="打开助手屏幕全尺寸"
         >
           {polledScreen}
 
           {/* Whose computer this is — and whose hands are on it — said on the picture itself. */}
           {name || wheelHere ? (
-            <span className="absolute right-2 bottom-2 flex items-center gap-1.5">
+            <span className="pointer-events-none absolute right-2 bottom-2 flex items-center gap-1.5">
               {name ? (
                 <span
                   className="computer-bot-pill lg-surface"
@@ -1085,7 +1058,7 @@ export function ComputerView({
               settled={settled}
             />
           )}
-        </div>
+        </InteractiveSurface>
 
         {/* The request reason appears above the always-available ownership controls. */}
         {!driving && !settled && control?.requested ? (

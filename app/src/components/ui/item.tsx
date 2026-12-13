@@ -1,8 +1,8 @@
-import { isValidElement } from "react";
-import type * as React from "react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
+import type * as React from "react";
+import { isValidElement } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -154,12 +154,34 @@ function ItemFooter({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
+function ItemList({ className, ...props }: React.ComponentProps<"ul">) {
+  return (
+    <ul
+      className={cn("m-0 list-none p-0", className)}
+      data-slot="item-list"
+      {...props}
+    />
+  );
+}
+
+function ItemListRow({ className, ...props }: React.ComponentProps<"li">) {
+  return (
+    <li
+      className={cn("list-none", className)}
+      data-slot="item-list-row"
+      {...props}
+    />
+  );
+}
+
 export {
   Item,
-  ItemMedia,
-  ItemContent,
   ItemActions,
-  ItemTitle,
+  ItemContent,
   ItemDescription,
   ItemFooter,
+  ItemList,
+  ItemListRow,
+  ItemMedia,
+  ItemTitle,
 };
