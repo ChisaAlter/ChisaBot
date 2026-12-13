@@ -32,6 +32,20 @@ const CHAT_ONLY_CHUNK_PATTERNS: ReadonlyArray<{
 
 const NON_CHAT_PRELOAD_GROUPS = ["settings", "admin"] as const;
 
+const COMPOSE_FORBIDDEN_CHUNK_PATTERNS: ReadonlyArray<{
+  label: string;
+  pattern: RegExp;
+}> = [
+  {
+    label: "vendor-markdown",
+    pattern: /^\/?assets\/vendor-markdown-[^/]+\.js$/,
+  },
+  {
+    label: "rich-previews",
+    pattern: /^\/?assets\/rich-previews-[^/]+\.js$/,
+  },
+];
+
 export function extractStaticModulePreloads(html: string): string[] {
   const results: string[] = [];
   const linkTagRe = /<link\b[^>]*>/gi;
@@ -129,6 +143,16 @@ export function verifyBundleArtifacts(
               `routePreloadMap.${group} must not preload chat-only "${label}" chunk: ${file}`,
             );
           }
+        }
+      }
+    }
+    const composePreloads = preloadMap.compose ?? [];
+    for (const file of composePreloads) {
+      for (const { label, pattern } of COMPOSE_FORBIDDEN_CHUNK_PATTERNS) {
+        if (pattern.test(file)) {
+          errors.push(
+            `routePreloadMap.compose must not preload "${label}" chunk: ${file}`,
+          );
         }
       }
     }

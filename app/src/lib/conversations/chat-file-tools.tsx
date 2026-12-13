@@ -24,11 +24,16 @@ import {
   filesFromToolResult,
 } from "../../../../shared/chat-files";
 import {
-  type CardCheck,
-  registerCardCheck,
+  fileToolDrawsCard,
+  imageToolDrawsCard,
+  toolImages,
+} from "./card-checks";
+import {
   SuppressedChatFileUrlsContext,
   ToolTurnEndedContext,
 } from "./tool-renderers";
+
+export { fileToolDrawsCard, imageToolDrawsCard };
 
 /**
  * 机器人的图片 / 文件 / 语音工具在聊天里的样子（DESIGN.md §56）。RENDER ONLY：工具在服务器上执行。
@@ -72,24 +77,6 @@ function aspectOf(value: unknown): string {
     ? value.replace(":", " / ")
     : "1 / 1";
 }
-
-/** 结果里的图片（报错、没给文件时为空）。 */
-function toolImages(result?: string): ChatFileView[] {
-  return filesFromToolResult(result).filter((f) =>
-    f.mimeType.startsWith("image/"),
-  );
-}
-
-/** image_generate / image_edit / image_generate_multi 完成后画不画卡片：结果里有图片才画，否则 ImageToolCard 返回 null。 */
-export const imageToolDrawsCard: CardCheck = registerCardCheck(
-  ["image_generate", "image_edit", "image_generate_multi"],
-  ({ result }) => toolImages(result).length > 0,
-);
-/** file_share / speech_synthesize / video_generate 完成后画不画卡片：结果里有文件才画，否则 FileToolCard 返回 null。 */
-export const fileToolDrawsCard: CardCheck = registerCardCheck(
-  ["file_share", "speech_synthesize", "video_generate"],
-  ({ result }) => filesFromToolResult(result).length > 0,
-);
 
 export type InlineMediaCardProps = {
   kind: "video" | "audio";

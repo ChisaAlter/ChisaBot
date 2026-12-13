@@ -3,6 +3,7 @@ import {
   ACTIVITY_RENDERERS,
   useRegisteredToolRenderers,
 } from "@/lib/chat/renderers";
+import { BUILTIN_CARD_CHECK_ENTRIES } from "./card-checks";
 
 /**
  * 对话里一个工具调用画不画「看得见的卡片」（回复显示①复审，2026-10-29）。
@@ -66,6 +67,10 @@ export function registerCardCheck(
 ): CardCheck {
   for (const name of names) cardChecks.set(name, check);
   return check;
+}
+
+for (const entry of BUILTIN_CARD_CHECK_ENTRIES) {
+  registerCardCheck(entry.names, entry.check);
 }
 
 /**
