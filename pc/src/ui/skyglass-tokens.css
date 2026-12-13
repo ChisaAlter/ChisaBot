@@ -301,13 +301,18 @@
 
   /* ── Layer 2b: Semantic 独立语义色（永不随主题改写，守住 DESIGN.md §127） ── */
   --task-info: #1f5fd6;
+  --task-info-hover: #174bb0;
+  --task-info-ink: #ffffff;
   --sem-success: #116631;
+  --sem-success-ink: #ffffff;
   --sem-success-soft: rgba(21, 128, 61, 0.12);
   --sem-success-border: rgba(17, 102, 49, 0.22);
   --sem-warn: #8a3c00;
   --sem-warn-soft: rgba(180, 83, 9, 0.12);
   --sem-warn-border: rgba(138, 60, 0, 0.22);
   --sem-warn-ink: #ffffff;
+  --sem-star-bg: #f5b82e;
+  --sem-star-ink: #140e04;
   --sem-danger: #a81c20;
   --sem-danger-soft: rgba(200, 40, 43, 0.11);
   --sem-danger-border: rgba(168, 28, 32, 0.22);
@@ -749,13 +754,18 @@ html.dark {
 
   /* Layer 2b: Semantic（永不随主题改写，守住 §127） */
   --task-info: #8ab4ff;
+  --task-info-hover: #a3c4ff;
+  --task-info-ink: #0b1220;
   --sem-success: #3ccf8a;
+  --sem-success-ink: #052e16;
   --sem-success-soft: rgba(60, 207, 138, 0.16);
   --sem-success-border: rgba(60, 207, 138, 0.28);
   --sem-warn: #f0b04a;
   --sem-warn-soft: rgba(240, 176, 74, 0.16);
   --sem-warn-border: rgba(240, 176, 74, 0.28);
   --sem-warn-ink: #140e04;
+  --sem-star-bg: #f0b04a;
+  --sem-star-ink: #140e04;
   --sem-danger: #ff8082;
   --sem-danger-soft: rgba(255, 128, 130, 0.16);
   --sem-danger-border: rgba(255, 128, 130, 0.28);

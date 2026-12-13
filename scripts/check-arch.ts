@@ -3028,6 +3028,406 @@ function checkCssFormControlContracts(): void {
   }
 }
 
+/* ── Rule 19: Layer 2b semantic color tokens & WCAG 2.2 AA contrast contracts ── */
+
+const SEMANTIC_COLOR_PROPS = new Set([
+  "color",
+  "background",
+  "background-color",
+  "border",
+  "border-color",
+  "border-top-color",
+  "border-right-color",
+  "border-bottom-color",
+  "border-left-color",
+]);
+
+type Layer2bContrastPair = {
+  fg: string;
+  bg: string;
+  minRatio: number;
+  label: string;
+};
+
+const LAYER_2B_CONTRAST_PAIRS: readonly Layer2bContrastPair[] = [
+  {
+    fg: "--task-info-ink",
+    bg: "--task-info",
+    minRatio: 4.5,
+    label: "task-info button/badge rest",
+  },
+  {
+    fg: "--task-info-ink",
+    bg: "--task-info-hover",
+    minRatio: 4.5,
+    label: "task-info button hover",
+  },
+  {
+    fg: "--sem-success-ink",
+    bg: "--sem-success",
+    minRatio: 4.5,
+    label: "solid success button",
+  },
+  {
+    fg: "--sem-warn-ink",
+    bg: "--sem-warn",
+    minRatio: 4.5,
+    label: "solid warning badge/button",
+  },
+  {
+    fg: "--sem-star-ink",
+    bg: "--sem-star-bg",
+    minRatio: 3.0,
+    label: "main-bot star icon",
+  },
+];
+
+const LAYER_2B_INLINE_SURFACE_CHECKS: Record<
+  "light" | "dark",
+  readonly { fg: string; surfaceHex: string; minRatio: number; label: string }[]
+> = {
+  light: [
+    {
+      fg: "--sem-success",
+      surfaceHex: "#ffffff",
+      minRatio: 4.5,
+      label: "inline success text on light surface (#ffffff)",
+    },
+    {
+      fg: "--sem-success",
+      surfaceHex: "#f5f5f7",
+      minRatio: 4.5,
+      label: "inline success text on light muted surface (#f5f5f7)",
+    },
+  ],
+  dark: [
+    {
+      fg: "--sem-success",
+      surfaceHex: "#161e2c",
+      minRatio: 4.5,
+      label: "inline success text on dark surface (#161e2c)",
+    },
+  ],
+};
+
+const LAYER_2B_THEME_INVARIANT_TOKENS = new Set([
+  "--task-info",
+  "--task-info-hover",
+  "--task-info-ink",
+  "--sem-success",
+  "--sem-success-ink",
+  "--sem-warn",
+  "--sem-warn-ink",
+  "--sem-star-bg",
+  "--sem-star-ink",
+]);
+
+function parseHexToRgb(hex: string): [number, number, number] | null {
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+  if (clean.length === 3) {
+    const r = Number.parseInt(clean[0] + clean[0], 16);
+    const g = Number.parseInt(clean[1] + clean[1], 16);
+    const b = Number.parseInt(clean[2] + clean[2], 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+    return [r, g, b];
+  }
+  if (clean.length === 6) {
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+    return [r, g, b];
+  }
+  return null;
+}
+
+function srgbChannelToLinear(channel: number): number {
+  const s = channel / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(rgb: [number, number, number]): number {
+  const [r, g, b] = rgb;
+  return (
+    0.2126 * srgbChannelToLinear(r) +
+    0.7152 * srgbChannelToLinear(g) +
+    0.0722 * srgbChannelToLinear(b)
+  );
+}
+
+export function wcagContrastRatio(
+  hexA: string,
+  hexB: string,
+): number | null {
+  const rgbA = parseHexToRgb(hexA);
+  const rgbB = parseHexToRgb(hexB);
+  if (!rgbA || !rgbB) return null;
+  const lumA = relativeLuminance(rgbA);
+  const lumB = relativeLuminance(rgbB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function selectorMatchesMigratedSemanticFamily(
+  selector: csstree.Selector,
+): boolean {
+  const classes = new Set<string>();
+  const attrs = new Map<string, Set<string>>();
+
+  csstree.walk(selector, {
+    enter(node: csstree.CssNode) {
+      if (node.type === "ClassSelector") {
+        classes.add(node.name);
+      } else if (node.type === "AttributeSelector") {
+        const attrName = node.name.name.toLowerCase();
+        let attrVal = "";
+        if (node.value?.type === "String") {
+          attrVal = node.value.value;
+        } else if (node.value?.type === "Identifier") {
+          attrVal = node.value.name;
+        }
+        const existing = attrs.get(attrName) ?? new Set<string>();
+        existing.add(attrVal);
+        attrs.set(attrName, existing);
+      }
+    },
+  });
+
+  const hasAttr = (name: string, val: string): boolean =>
+    attrs.get(name)?.has(val) ?? false;
+
+  if (classes.has("computer-files-upload-btn")) return true;
+  if (classes.has("computer-files-banner-btn") && classes.has("is-primary")) {
+    return true;
+  }
+  if (classes.has("glass-bot-star")) return true;
+  if (classes.has("glass-bot-badge")) return true;
+  if (hasAttr("data-slot", "button") && hasAttr("data-btn-state", "success")) {
+    return true;
+  }
+  if (classes.has("async-raw") && hasAttr("data-btn-state", "success")) {
+    return true;
+  }
+  if (classes.has("chat-msg-action") && hasAttr("data-btn-state", "success")) {
+    return true;
+  }
+  if (
+    classes.has("page-loader-card") &&
+    hasAttr("data-btn-state", "success")
+  ) {
+    return true;
+  }
+  if (classes.has("page-loader-steps") && hasAttr("data-step", "done")) {
+    return true;
+  }
+  return false;
+}
+
+export function findSemanticColorTokenViolations(
+  cssText: string,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      if (rule.prelude.type !== "SelectorList") return;
+      const matchedSelectors: string[] = [];
+      rule.prelude.children.forEach((child) => {
+        if (
+          child.type === "Selector" &&
+          selectorMatchesMigratedSemanticFamily(child)
+        ) {
+          matchedSelectors.push(csstree.generate(child).trim());
+        }
+      });
+      if (matchedSelectors.length === 0) return;
+
+      csstree.walk(rule.block, {
+        visit: "Declaration",
+        enter(decl) {
+          const prop = decl.property.toLowerCase();
+          if (!SEMANTIC_COLOR_PROPS.has(prop)) return;
+          const hashes: string[] = [];
+          csstree.walk(decl.value, {
+            visit: "Hash",
+            enter(hash) {
+              hashes.push(`#${hash.value}`);
+            },
+          });
+          if (hashes.length > 0) {
+            found.push({
+              rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+              file: rel,
+              line: decl.loc?.start.line ?? rule.loc?.start.line,
+              message: `Migrated selector "${matchedSelectors[0]}" must use Layer 2b semantic CSS tokens instead of raw hex ${hashes.join(", ")} on "${prop}"`,
+            });
+          }
+        },
+      });
+    },
+  });
+
+  return found;
+}
+
+function extractDeclarationHex(value: csstree.CssNode): string | null {
+  const hashes: string[] = [];
+  let hasFunction = false;
+  csstree.walk(value, {
+    enter(node: csstree.CssNode) {
+      if (node.type === "Hash") hashes.push(`#${node.value}`);
+      if (node.type === "Function") hasFunction = true;
+    },
+  });
+  if (hasFunction || hashes.length !== 1) return null;
+  return hashes[0];
+}
+
+function selectorHasDataThemeAttr(selector: csstree.Selector): boolean {
+  let hasTheme = false;
+  csstree.walk(selector, {
+    visit: "AttributeSelector",
+    enter(attr) {
+      if (attr.name.name.toLowerCase() === "data-theme") {
+        hasTheme = true;
+      }
+    },
+  });
+  return hasTheme;
+}
+
+export function findSemanticTokenContrastViolations(
+  tokensCssText: string,
+  rel = "app/src/styles/tokens.css",
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(tokensCssText, {
+    positions: true,
+    parseCustomProperty: true,
+  });
+
+  const modeTokens: Record<
+    "light" | "dark",
+    Map<string, { hex: string | null; line?: number }>
+  > = {
+    light: new Map(),
+    dark: new Map(),
+  };
+
+  csstree.walk(ast, {
+    visit: "Rule",
+    enter(rule) {
+      if (rule.prelude.type !== "SelectorList") return;
+      let isLightRoot = false;
+      let isDarkRoot = false;
+      let isThemeScoped = false;
+
+      rule.prelude.children.forEach((child) => {
+        if (child.type !== "Selector") return;
+        const text = csstree.generate(child).trim();
+        if (text === ":root") isLightRoot = true;
+        if (text === "html.dark" || text === ".dark") isDarkRoot = true;
+        if (selectorHasDataThemeAttr(child)) isThemeScoped = true;
+      });
+
+      if (!isLightRoot && !isDarkRoot && !isThemeScoped) return;
+
+      csstree.walk(rule.block, {
+        visit: "Declaration",
+        enter(decl) {
+          if (!decl.property.startsWith("--")) return;
+          const prop = decl.property;
+          const line = decl.loc?.start.line ?? rule.loc?.start.line;
+          if (isThemeScoped && LAYER_2B_THEME_INVARIANT_TOKENS.has(prop)) {
+            found.push({
+              rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+              file: rel,
+              line,
+              message: `Layer 2b theme-invariant token "${prop}" must not be overridden inside a [data-theme] block`,
+            });
+          }
+          const hex = extractDeclarationHex(decl.value);
+          if (isLightRoot) modeTokens.light.set(prop, { hex, line });
+          if (isDarkRoot) modeTokens.dark.set(prop, { hex, line });
+        },
+      });
+    },
+  });
+
+  for (const mode of ["light", "dark"] as const) {
+    const tokens = modeTokens[mode];
+    for (const pair of LAYER_2B_CONTRAST_PAIRS) {
+      const fgEntry = tokens.get(pair.fg);
+      const bgEntry = tokens.get(pair.bg);
+      if (!fgEntry?.hex || !bgEntry?.hex) {
+        found.push({
+          rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+          file: rel,
+          line: fgEntry?.line ?? bgEntry?.line,
+          message: `Missing or non-hex Layer 2b token pair (${pair.fg} / ${pair.bg}) in ${mode} mode`,
+        });
+        continue;
+      }
+      const ratio = wcagContrastRatio(fgEntry.hex, bgEntry.hex);
+      if (ratio === null || ratio < pair.minRatio) {
+        found.push({
+          rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+          file: rel,
+          line: fgEntry.line ?? bgEntry.line,
+          message: `Layer 2b ${mode} pair ${pair.fg} (${fgEntry.hex}) on ${pair.bg} (${bgEntry.hex}) for ${pair.label} measures ${ratio === null ? "invalid" : `${ratio.toFixed(2)}:1`}, below WCAG 2.2 minimum ${pair.minRatio.toFixed(1)}:1`,
+        });
+      }
+    }
+
+    for (const check of LAYER_2B_INLINE_SURFACE_CHECKS[mode]) {
+      const fgEntry = tokens.get(check.fg);
+      if (!fgEntry?.hex) {
+        found.push({
+          rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+          file: rel,
+          line: fgEntry?.line,
+          message: `Missing or non-hex Layer 2b token ${check.fg} in ${mode} mode`,
+        });
+        continue;
+      }
+      const ratio = wcagContrastRatio(fgEntry.hex, check.surfaceHex);
+      if (ratio === null || ratio < check.minRatio) {
+        found.push({
+          rule: "Rule 19 (css-semantic-color-tokens-and-contrast)",
+          file: rel,
+          line: fgEntry.line,
+          message: `Layer 2b ${mode} token ${check.fg} (${fgEntry.hex}) for ${check.label} measures ${ratio === null ? "invalid" : `${ratio.toFixed(2)}:1`}, below WCAG 2.2 minimum ${check.minRatio.toFixed(1)}:1`,
+        });
+      }
+    }
+  }
+
+  return found;
+}
+
+function checkCssSemanticColorContracts(): void {
+  const tokensPath = path.join(ROOT, "app", "src", "styles", "tokens.css");
+  const tokensRel = relPath(tokensPath);
+  const tokensText = readFileSync(tokensPath, "utf8");
+  for (const v of findSemanticTokenContrastViolations(tokensText, tokensRel)) {
+    violations.push(v);
+  }
+
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) => n.endsWith(".css"))) {
+    const rel = relPath(file);
+    if (isVendorFile(rel)) continue;
+    const text = readFileSync(file, "utf8");
+    for (const v of findSemanticColorTokenViolations(text, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
 if (import.meta.main) {
   checkCrossBoundaryImports();
   checkDomainRedLines();
@@ -3047,6 +3447,7 @@ if (import.meta.main) {
   checkCssUniversalAncestorSelector();
   checkRuntimeNoGlobalMoOrSyncIpc();
   checkCssFormControlContracts();
+  checkCssSemanticColorContracts();
 
   if (violations.length > 0) {
     console.error(
@@ -3059,5 +3460,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 18 rules clean).");
+  console.log("OK: AST architecture guard passed (all 19 rules clean).");
 }

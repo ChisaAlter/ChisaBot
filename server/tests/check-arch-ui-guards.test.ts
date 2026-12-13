@@ -12,10 +12,13 @@ import {
   findLegacyDialectViolations,
   findPcSyncIpcViolations,
   findPcUiTokenSyncViolations,
+  findSemanticColorTokenViolations,
+  findSemanticTokenContrastViolations,
   findStylesCssRatchetViolations,
   findTsxNoLayoutAnimationViolations,
   type ModuleLookup,
   STYLES_CSS_MAX_LINES,
+  wcagContrastRatio,
 } from "../../scripts/check-arch";
 
 function parseTsx(code: string, filename = "app/src/sample.tsx"): ts.SourceFile {
@@ -465,5 +468,120 @@ describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () 
       "app/src/styles.css",
     );
     expect(good).toEqual([]);
+  });
+});
+
+describe("check-arch Rule 19 (css-semantic-color-tokens-and-contrast)", () => {
+  test("rejects raw hex regressions on migrated component selectors and allows semantic tokens", () => {
+    const bad = findSemanticColorTokenViolations(
+      `
+        .computer-files-upload-btn { background: #0ea5e9; color: #ffffff; }
+        .computer-files-upload-btn:hover:not(:disabled) { background: #0284c7; }
+        .computer-files-banner-btn.is-primary { border-color: #0ea5e9; background: #0ea5e9; color: #ffffff; }
+        .glass-bot-star { background: #f5b82e; color: #fff; }
+        .glass-bot-badge { background: #2f7cf6; color: #fff; }
+        [data-slot="button"][data-btn-state="success"][data-variant="default"] { background-color: #16a34a; color: #fff; }
+        .async-raw[data-btn-state="success"] .btn-face[data-face="status"] { color: #16a34a; }
+        .chat-msg-action[data-btn-state="success"] { color: #16a34a; }
+        .page-loader-card[data-btn-state="success"] .page-loader-glyph { color: #16a34a; }
+        .page-loader-steps li[data-step="done"] { color: #16a34a; }
+      `,
+      "app/src/styles.css",
+    );
+    expect(bad.length).toBe(16);
+    expect(
+      bad.every(
+        (v) => v.rule === "Rule 19 (css-semantic-color-tokens-and-contrast)",
+      ),
+    ).toBe(true);
+
+    const good = findSemanticColorTokenViolations(
+      `
+        .computer-files-upload-btn { background: var(--task-info); color: var(--task-info-ink); }
+        .computer-files-upload-btn:hover:not(:disabled) { background: var(--task-info-hover); }
+        .computer-files-banner-btn.is-primary { border-color: var(--task-info); background: var(--task-info); color: var(--task-info-ink); }
+        .glass-bot-star { background: var(--sem-star-bg); color: var(--sem-star-ink); }
+        .glass-bot-badge { background: var(--task-info); color: var(--task-info-ink); }
+        [data-slot="button"][data-btn-state="success"][data-variant="default"] { background-color: var(--sem-success); color: var(--sem-success-ink); border-color: transparent; }
+        .async-raw[data-btn-state="success"] .btn-face[data-face="status"] { color: var(--sem-success); }
+        .chat-msg-action[data-btn-state="success"] { color: var(--sem-success); }
+        .page-loader-card[data-btn-state="success"] .page-loader-glyph { color: var(--sem-success); }
+        .page-loader-steps li[data-step="done"] { color: var(--sem-success); }
+      `,
+      "app/src/styles.css",
+    );
+    expect(good).toEqual([]);
+  });
+
+  test("enforces WCAG 2.2 AA contrast ratios for Layer 2b semantic token pairs and blocks [data-theme] overrides", () => {
+    expect(wcagContrastRatio("#1f5fd6", "#ffffff")).toBeGreaterThan(5.7);
+    expect(wcagContrastRatio("#f5b82e", "#140e04")).toBeGreaterThan(10.0);
+
+    const passingTokens = `
+      :root {
+        --task-info: #1f5fd6;
+        --task-info-hover: #174bb0;
+        --task-info-ink: #ffffff;
+        --sem-success: #116631;
+        --sem-success-ink: #ffffff;
+        --sem-warn: #8a3c00;
+        --sem-warn-ink: #ffffff;
+        --sem-star-bg: #f5b82e;
+        --sem-star-ink: #140e04;
+      }
+      html.dark {
+        --task-info: #8ab4ff;
+        --task-info-hover: #a3c4ff;
+        --task-info-ink: #0b1220;
+        --sem-success: #3ccf8a;
+        --sem-success-ink: #052e16;
+        --sem-warn: #f0b04a;
+        --sem-warn-ink: #140e04;
+        --sem-star-bg: #f0b04a;
+        --sem-star-ink: #140e04;
+      }
+    `;
+    expect(findSemanticTokenContrastViolations(passingTokens)).toEqual([]);
+
+    const failingTokens = `
+      :root {
+        --task-info: #0ea5e9;
+        --task-info-hover: #0284c7;
+        --task-info-ink: #ffffff;
+        --sem-success: #16a34a;
+        --sem-success-ink: #ffffff;
+        --sem-warn: #8a3c00;
+        --sem-warn-ink: #ffffff;
+        --sem-star-bg: #f5b82e;
+        --sem-star-ink: #ffffff;
+      }
+      html.dark {
+        --task-info: #8ab4ff;
+        --task-info-hover: #a3c4ff;
+        --task-info-ink: #ffffff;
+        --sem-success: #3ccf8a;
+        --sem-success-ink: #052e16;
+        --sem-warn: #f0b04a;
+        --sem-warn-ink: #140e04;
+        --sem-star-bg: #f0b04a;
+        --sem-star-ink: #140e04;
+      }
+      html[data-theme="aurora"] {
+        --task-info: #7c3aed;
+      }
+    `;
+    const violations = findSemanticTokenContrastViolations(failingTokens);
+    expect(violations.some((v) => v.message.includes("--task-info-ink"))).toBe(
+      true,
+    );
+    expect(violations.some((v) => v.message.includes("--sem-star-ink"))).toBe(
+      true,
+    );
+    expect(violations.some((v) => v.message.includes("--sem-success"))).toBe(
+      true,
+    );
+    expect(violations.some((v) => v.message.includes("[data-theme]"))).toBe(
+      true,
+    );
   });
 });
