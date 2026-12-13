@@ -97,10 +97,17 @@ describe("workspace-files tree helpers", () => {
     ]);
   });
 
-  test("detects binary extensions and NUL bytes", () => {
+  test("detects previewable rich binary extensions, unsupported binary extensions, and NUL bytes", () => {
     expect(lib.isLikelyBinaryFile("uploads/chart.png")).toBe(true);
     expect(lib.isLikelyBinaryFile("docs/report.pdf")).toBe(true);
+    expect(lib.isLikelyBinaryFile("docs/spec.docx")).toBe(true);
+    expect(lib.isLikelyBinaryFile("archives/backup.zip")).toBe(true);
     expect(lib.isLikelyBinaryFile("reports/quarterly-report.md")).toBe(false);
+    expect(lib.previewKindOfFile("uploads/chart.png")).toBe("image");
+    expect(lib.previewKindOfFile("docs/report.pdf")).toBe("pdf");
+    expect(lib.previewKindOfFile("docs/spec.docx")).toBe("docx");
+    expect(lib.previewKindOfFile("archives/backup.zip")).toBe("binary");
+    expect(lib.previewKindOfFile("reports/quarterly-report.md")).toBe("text");
     expect(lib.hasBinaryContent("hello\0world")).toBe(true);
     expect(lib.hasBinaryContent("plain utf-8 text")).toBe(false);
   });
@@ -131,6 +138,7 @@ describe("WorkspaceFilesPanel", () => {
                 },
                 { path: "uploads", kind: "folder" },
                 { path: "uploads/chart.png", kind: "file", bytes: 412_000 },
+                { path: "uploads/archive.zip", kind: "file", bytes: 512_000 },
               ],
             };
           },
@@ -171,8 +179,15 @@ describe("WorkspaceFilesPanel", () => {
     expect(pre?.textContent).toContain("<script>window.__xss=1</script>");
     expect(view.container.querySelector("script")).toBeNull();
 
-    // Click binary file -> direct download prompt, no /files/read call
+    // Click previewable image -> inline image preview, no /files/read call
     fireEvent.click(view.getByText("chart.png"));
+    await waitFor(() => {
+      expect(view.getByTestId("workspace-image-preview")).toBeTruthy();
+    });
+    expect(readCalls).toEqual(["reports/quarterly-report.md"]);
+
+    // Click unsupported binary file -> direct download prompt, no /files/read call
+    fireEvent.click(view.getByText("archive.zip"));
     await waitFor(() => {
       expect(view.getByTestId("workspace-binary-prompt")).toBeTruthy();
     });

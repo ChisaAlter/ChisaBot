@@ -1,6 +1,13 @@
+import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
 import { tryClient } from "@/lib/client";
+import {
+  downloadFileBytes,
+  FileTooLargeError,
+} from "@/lib/rich-previews/files";
 
 export const WORKSPACE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+/** 客户端通过 workspaceDownloadUrl 补全截断文本的最大体积上限（1 MB），防止超大日志卡死主线程。 */
+export const WORKSPACE_FULL_TEXT_MAX_BYTES = 1024 * 1024;
 
 export type WorkspaceEntry = {
   path: string;
@@ -47,7 +54,7 @@ export class WorkspaceApiError extends Error {
   }
 }
 
-const BINARY_EXTENSIONS = new Set([
+export const PREVIEWABLE_IMAGE_EXTENSIONS = new Set([
   "png",
   "jpg",
   "jpeg",
@@ -56,9 +63,15 @@ const BINARY_EXTENSIONS = new Set([
   "bmp",
   "ico",
   "avif",
+]);
+
+export const PREVIEWABLE_PDF_EXTENSIONS = new Set(["pdf"]);
+
+export const PREVIEWABLE_DOCX_EXTENSIONS = new Set(["docx"]);
+
+export const UNSUPPORTED_BINARY_EXTENSIONS = new Set([
   "tif",
   "tiff",
-  "pdf",
   "zip",
   "tar",
   "gz",
@@ -96,11 +109,17 @@ const BINARY_EXTENSIONS = new Set([
   "parquet",
   "xlsx",
   "xls",
-  "docx",
   "doc",
   "pptx",
   "ppt",
 ]);
+
+export type WorkspacePreviewKind =
+  | "text"
+  | "image"
+  | "pdf"
+  | "docx"
+  | "binary";
 
 export function fileExtensionOf(path: string): string {
   const name = path.split("/").pop() ?? "";
@@ -109,8 +128,34 @@ export function fileExtensionOf(path: string): string {
   return name.slice(dot + 1).toLowerCase();
 }
 
+export function previewKindOfFile(path: string): WorkspacePreviewKind {
+  const ext = fileExtensionOf(path);
+  if (PREVIEWABLE_IMAGE_EXTENSIONS.has(ext)) return "image";
+  if (PREVIEWABLE_PDF_EXTENSIONS.has(ext)) return "pdf";
+  if (PREVIEWABLE_DOCX_EXTENSIONS.has(ext)) return "docx";
+  if (UNSUPPORTED_BINARY_EXTENSIONS.has(ext)) return "binary";
+  return "text";
+}
+
+export function isPreviewableImageFile(path: string): boolean {
+  return previewKindOfFile(path) === "image";
+}
+
+export function isPreviewablePdfFile(path: string): boolean {
+  return previewKindOfFile(path) === "pdf";
+}
+
+export function isPreviewableDocxFile(path: string): boolean {
+  return previewKindOfFile(path) === "docx";
+}
+
+export function isUnsupportedBinaryFile(path: string): boolean {
+  return previewKindOfFile(path) === "binary";
+}
+
+/** 非文本文件（包含可在线预览的图片/PDF/DOCX 与不支持预览的二进制），均不走 `/files/read` UTF-8 文本接口。 */
 export function isLikelyBinaryFile(path: string): boolean {
-  return BINARY_EXTENSIONS.has(fileExtensionOf(path));
+  return previewKindOfFile(path) !== "text";
 }
 
 export function hasBinaryContent(text: string): boolean {
@@ -474,4 +519,53 @@ export function uploadWorkspaceFile(
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.send(form);
   });
+}
+
+/**
+ * 通过现有 `workspaceDownloadUrl` 流式拉取截断文本的完整内容（严格限制在 1 MB 内）。
+ */
+export async function readFullWorkspaceTextFile(
+  botId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<WorkspaceReadResult> {
+  const clean = normalizeWorkspacePath(path);
+  const url = workspaceDownloadUrl(botId, clean);
+  try {
+    const { bytes } = await downloadFileBytes(
+      url,
+      WORKSPACE_FULL_TEXT_MAX_BYTES,
+      signal,
+    );
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    return {
+      path: clean,
+      text,
+      truncated: false,
+      bytes: bytes.byteLength,
+    };
+  } catch (error) {
+    if (error instanceof FileTooLargeError) {
+      throw new WorkspaceApiError(
+        "文件超过 1 MB 上限，无法在线加载完整内容，请直接下载查看。",
+        413,
+      );
+    }
+    if (
+      signal?.aborted ||
+      (error instanceof DOMException && error.name === "AbortError")
+    ) {
+      throw error;
+    }
+    const status =
+      error instanceof Error && /^\d{3}$/.test(error.message)
+        ? Number(error.message)
+        : 0;
+    throw new WorkspaceApiError(
+      status > 0
+        ? formatWorkspaceError(status, undefined, undefined)
+        : "无法加载完整文件内容，请重试或直接下载查看。",
+      status,
+    );
+  }
 }

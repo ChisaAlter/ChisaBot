@@ -171,7 +171,7 @@ describe("LiveScreen hidden IME textarea", () => {
     expect(ime.getAttribute("aria-hidden")).toBe("true");
     expect(ime.tabIndex).toBe(-1);
     expect(ime.getAttribute("aria-label")).toBe(
-      "远程浏览器输入区，按 Esc 交还控制并退出",
+      "远程浏览器输入区，按 Shift+Esc 交还控制并退出",
     );
     expect(ime.getAttribute("autocomplete")).toBe("off");
     expect(ime.getAttribute("autocorrect")).toBe("off");
@@ -183,7 +183,7 @@ describe("LiveScreen hidden IME textarea", () => {
     expect(ime.getAttribute("aria-hidden")).toBeNull();
     expect(ime.tabIndex).toBe(0);
     expect(ime.getAttribute("aria-label")).toBe(
-      "远程浏览器输入区，按 Esc 交还控制并退出",
+      "远程浏览器输入区，按 Shift+Esc 交还控制并退出",
     );
     expect(document.activeElement === ime).toBe(true);
 
@@ -577,9 +577,9 @@ describe("LiveScreen hidden IME textarea", () => {
     expect(socket.sent).toEqual([]);
   });
 
-  test("includes Escape exit instruction in browserPresenceFootLabel('driving')", () => {
+  test("includes Shift+Esc exit instruction in browserPresenceFootLabel('driving')", () => {
     const label = browserPresenceFootLabel("driving");
-    expect(label).toContain("Esc");
-    expect(label).toBe("你正在控制浏览器 · 按 Esc 交还并退出");
+    expect(label).toContain("Shift+Esc");
+    expect(label).toBe("你正在控制浏览器 · 按 Shift+Esc 交还并退出");
   });
 });

@@ -735,7 +735,10 @@ export function LiveScreen({
             if (event.code) localKeyUps.current.add(event.code);
             return;
           }
-          if (event.key === "Escape") return; // Escape still closes the view.
+          if (event.key === "Escape" && event.shiftKey) {
+            if (event.code) localKeyUps.current.add(event.code);
+            return; // Shift+Escape exits takeover on the host page.
+          }
           if (isPasteShortcut(event)) {
             if (event.code) localKeyUps.current.add(event.code);
             return;
@@ -759,9 +762,9 @@ export function LiveScreen({
     "keyup",
     driving
       ? (event) => {
-          if (event.key === "Escape") return;
           if (
             localKeyUps.current.delete(event.code) ||
+            (event.key === "Escape" && event.shiftKey) ||
             isPasteShortcut(event) ||
             isComposing(event) ||
             isComposingRef.current ||
@@ -983,7 +986,7 @@ export function LiveScreen({
         <textarea
           ref={imeInputRef}
           aria-hidden={driving ? undefined : true}
-          aria-label="远程浏览器输入区，按 Esc 交还控制并退出"
+          aria-label="远程浏览器输入区，按 Shift+Esc 交还控制并退出"
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"

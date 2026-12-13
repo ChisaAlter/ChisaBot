@@ -57,7 +57,7 @@ export function browserPresenceFootLabel(kind: BrowserPresenceKind): string {
     case "transitioning":
       return "正在完成当前操作，马上交给你…";
     case "driving":
-      return "你正在控制浏览器 · 按 Esc 交还并退出";
+      return "你正在控制浏览器 · 按 Shift+Esc 交还并退出";
     case "bot-busy":
       return "机器人在用浏览器，接管后可以点击和输入";
     case "unavailable":
