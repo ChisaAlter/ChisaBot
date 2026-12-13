@@ -16,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
 import {
   ALL_HOTKEYS,
@@ -229,49 +230,57 @@ export function ShortcutsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex shrink-0 flex-col gap-3 px-6 pb-4">
-          <div className="relative flex items-center">
-            <IconSearch className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
-            <input
-              aria-label="搜索快捷键或功能"
-              className="h-9 w-full rounded-lg border border-input bg-muted/40 pr-3 pl-9 text-foreground text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20"
-              data-testid="shortcuts-search"
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索快捷键或功能…"
-              type="text"
-              value={query}
-            />
+        <Tabs
+          className="flex min-h-0 flex-1 flex-col"
+          onValueChange={(next) =>
+            setActiveCategory(next as HotkeyCategory | "all")
+          }
+          value={activeCategory}
+        >
+          <div className="flex shrink-0 flex-col gap-3 px-6 pb-4">
+            <div className="relative flex items-center">
+              <IconSearch className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
+              <input
+                aria-label="搜索快捷键或功能"
+                className="h-9 w-full rounded-lg border border-input bg-muted/40 pr-3 pl-9 text-foreground text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20"
+                data-testid="shortcuts-search"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="搜索快捷键或功能…"
+                type="text"
+                value={query}
+              />
+            </div>
+
+            <TabsList
+              aria-label="快捷键分类"
+              className="flex items-center gap-1 rounded-lg border border-border/50 bg-muted/50 p-1"
+            >
+              {CATEGORY_TABS.map((tab) => {
+                const active = activeCategory === tab.value;
+                return (
+                  <TabsTrigger
+                    className={cn(
+                      "flex-1 rounded-md px-3 py-1.5 font-medium text-sm transition-colors duration-150",
+                      active
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                    data-testid={`shortcuts-tab-${tab.value}`}
+                    key={tab.value}
+                    value={tab.value}
+                  >
+                    {tab.label}
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
           </div>
 
-          <div
-            className="flex items-center gap-1 rounded-lg border border-border/50 bg-muted/50 p-1"
-            role="tablist"
+          <TabsContent
+            className="flex min-h-0 flex-1 flex-col"
+            value={activeCategory}
           >
-            {CATEGORY_TABS.map((tab) => {
-              const active = activeCategory === tab.value;
-              return (
-                <button
-                  aria-selected={active}
-                  className={cn(
-                    "flex-1 rounded-md px-3 py-1.5 font-medium text-sm transition-colors duration-150",
-                    active
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  data-testid={`shortcuts-tab-${tab.value}`}
-                  key={tab.value}
-                  onClick={() => setActiveCategory(tab.value)}
-                  role="tab"
-                  type="button"
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <DialogBody className="mx-0 flex-1 gap-5 px-6 pb-4">
+            <DialogBody className="mx-0 flex-1 gap-5 px-6 pb-4">
           {sections.length === 0 ? (
             <div
               className="flex flex-col items-center justify-center gap-2 py-12 text-center text-muted-foreground"
@@ -418,7 +427,9 @@ export function ShortcutsDialog({
               </section>
             ))
           )}
-        </DialogBody>
+            </DialogBody>
+          </TabsContent>
+        </Tabs>
 
         <DialogFooter className="justify-between border-border/60 border-t bg-muted/20 px-6 py-3.5">
           <Button

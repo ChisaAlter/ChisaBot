@@ -97,6 +97,10 @@ export interface GlassTabItem<T extends string = string> {
   readonly tone?: GlassTabTone;
   readonly title?: string;
   readonly ariaLabel?: string;
+  /** 可选自定义 tab 元素 ID（优先于 `idPrefix` 生成值）。 */
+  readonly id?: string;
+  /** 可选自定义 `aria-controls` 目标面板 ID（优先于 `getPanelId`/`idPrefix` 生成值）。 */
+  readonly controlsId?: string;
   readonly disabled?: boolean;
   readonly className?: string;
   readonly testId?: string;
@@ -125,6 +129,10 @@ export interface GlassTabsProps<T extends string = string> {
   lensClassName?: string;
   tabClassName?: string;
   testId?: string;
+  /** 为 `role="tablist"` 生成确定性 tab `id` 与 `aria-controls` 前缀（配合面板 `aria-labelledby`）。 */
+  idPrefix?: string;
+  /** 可选自定义每个值对应的受控面板 ID。 */
+  getPanelId?: (value: T) => string;
   /** 透镜相对激活项坐标的内缩偏移（水平默认 0，纵向默认 3px 匹配原型 offsetTop - 3）。 */
   lensInset?: number;
   /** 可选自定义每一项渲染（例如 B 方案微轨含头像、运行绿点与右侧黑胶囊提示）。 */
@@ -156,6 +164,8 @@ export function GlassTabs<T extends string = string>({
   lensClassName,
   tabClassName,
   testId,
+  idPrefix,
+  getPanelId,
   lensInset,
   renderTab,
   id,
@@ -337,10 +347,27 @@ export function GlassTabs<T extends string = string>({
           }
         };
 
+        const tabId =
+          itemRole === "tab"
+            ? (item.id ??
+              (idPrefix ? `${idPrefix}-tab-${item.value}` : undefined))
+            : item.id;
+        const controlsId =
+          itemRole === "tab"
+            ? (item.controlsId ??
+              (getPanelId
+                ? getPanelId(item.value)
+                : idPrefix
+                  ? `${idPrefix}-panel-${item.value}`
+                  : undefined))
+            : undefined;
+
         const tabProps: GlassTabRenderState["tabProps"] = {
           ref: refCallback,
           type: "button",
           role: itemRole,
+          ...(tabId ? { id: tabId } : {}),
+          ...(controlsId ? { "aria-controls": controlsId } : {}),
           ...(itemRole === "tab"
             ? { "aria-selected": active }
             : { "aria-checked": active }),

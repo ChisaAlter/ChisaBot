@@ -40,7 +40,6 @@ import {
   safeTaskUrl,
   taskDate,
 } from "@/components/task-center/labels";
-import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -52,8 +51,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { friendlyError } from "@/lib/chat/friendly-error";
+import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { ClientError } from "@/lib/client";
 import { copyText } from "@/lib/conversations/json-render/rich-context";
 import {
@@ -665,45 +666,32 @@ function TaskDetailModalContent({
               </div>
             ) : null}
 
-            <div
-              aria-label="任务详情分区"
-              className="task-rail-modal-tabs"
-              role="tablist"
+            <Tabs
+              onValueChange={(next) =>
+                setTab(next as "overview" | "events" | "trace")
+              }
+              value={tab}
             >
-              <button
-                aria-selected={tab === "overview"}
-                className="task-rail-modal-tab"
-                data-active={tab === "overview" || undefined}
-                onClick={() => setTab("overview")}
-                role="tab"
-                type="button"
+              <TabsList
+                aria-label="任务详情分区"
+                className="task-rail-modal-tabs"
               >
-                {"概览与成果"}
-              </button>
-              <button
-                aria-selected={tab === "events"}
-                className="task-rail-modal-tab"
-                data-active={tab === "events" || undefined}
-                onClick={() => setTab("events")}
-                role="tab"
-                type="button"
-              >
-                {`执行日志${events.length > 0 ? ` (${events.length})` : ""}`}
-              </button>
-              <button
-                aria-selected={tab === "trace"}
-                className="task-rail-modal-tab"
-                data-active={tab === "trace" || undefined}
-                onClick={() => setTab("trace")}
-                role="tab"
-                type="button"
-              >
-                {"执行轨迹"}
-              </button>
-            </div>
+                <TabsTrigger className="task-rail-modal-tab" value="overview">
+                  {"概览与成果"}
+                </TabsTrigger>
+                <TabsTrigger className="task-rail-modal-tab" value="events">
+                  {`执行日志${events.length > 0 ? ` (${events.length})` : ""}`}
+                </TabsTrigger>
+                <TabsTrigger className="task-rail-modal-tab" value="trace">
+                  {"执行轨迹"}
+                </TabsTrigger>
+              </TabsList>
 
-            <div className="ch-view-enter" key={`${target.taskId}:${tab}`}>
-              {tab === "overview" ? (
+              <TabsContent
+                className="ch-view-enter"
+                key={`${target.taskId}:overview`}
+                value="overview"
+              >
                 <div className="task-rail-modal-sections">
                 {task.summary ? (
                   <section className="task-rail-modal-card task-rail-modal-deliverable">
@@ -873,39 +861,49 @@ function TaskDetailModalContent({
                     <dd className="task-rail-modal-mono">{task.id}</dd>
                   </dl>
                 </details>
-              </div>
-            ) : tab === "events" ? (
-              <div aria-live="polite" className="task-rail-modal-events">
-                {detailQuery.isPending && events.length === 0 ? (
-                  <p className="task-rail-modal-empty">{"正在读取执行日志…"}</p>
-                ) : events.length === 0 ? (
-                  <p className="task-rail-modal-empty">
-                    {"任务启动后，这里会实时记录规划、工具执行和状态变更。"}
-                  </p>
-                ) : (
-                  events.map((event) => (
-                    <article className="task-rail-modal-event" key={event.id}>
-                      <div className="task-rail-modal-event-meta">
-                        <time dateTime={event.createdAt}>
-                          {taskDate(event.createdAt)}
-                        </time>
-                        <span>{event.type}</span>
-                      </div>
-                      <p>{event.message}</p>
-                      {Object.keys(event.data).length > 0 ? (
-                        <details className="task-rail-modal-raw-details">
-                          <summary>{"查看附加上下文"}</summary>
-                          <pre>{JSON.stringify(event.data, null, 2)}</pre>
-                        </details>
-                      ) : null}
-                    </article>
-                  ))
-                )}
-              </div>
-            ) : (
-              <ModalTaskTracePanel task={task} />
-            )}
-            </div>
+                </div>
+              </TabsContent>
+              <TabsContent
+                className="ch-view-enter"
+                key={`${target.taskId}:events`}
+                value="events"
+              >
+                <div aria-live="polite" className="task-rail-modal-events">
+                  {detailQuery.isPending && events.length === 0 ? (
+                    <p className="task-rail-modal-empty">{"正在读取执行日志…"}</p>
+                  ) : events.length === 0 ? (
+                    <p className="task-rail-modal-empty">
+                      {"任务启动后，这里会实时记录规划、工具执行和状态变更。"}
+                    </p>
+                  ) : (
+                    events.map((event) => (
+                      <article className="task-rail-modal-event" key={event.id}>
+                        <div className="task-rail-modal-event-meta">
+                          <time dateTime={event.createdAt}>
+                            {taskDate(event.createdAt)}
+                          </time>
+                          <span>{event.type}</span>
+                        </div>
+                        <p>{event.message}</p>
+                        {Object.keys(event.data).length > 0 ? (
+                          <details className="task-rail-modal-raw-details">
+                            <summary>{"查看附加上下文"}</summary>
+                            <pre>{JSON.stringify(event.data, null, 2)}</pre>
+                          </details>
+                        ) : null}
+                      </article>
+                    ))
+                  )}
+                </div>
+              </TabsContent>
+              <TabsContent
+                className="ch-view-enter"
+                key={`${target.taskId}:trace`}
+                value="trace"
+              >
+                <ModalTaskTracePanel task={task} />
+              </TabsContent>
+            </Tabs>
           </>
         ) : null}
       </DialogBody>
@@ -1409,35 +1407,27 @@ function WorkflowRunModalContent({
               </div>
             </div>
 
-            <div
-              aria-label="工作流详情分区"
-              className="task-rail-modal-tabs"
-              role="tablist"
+            <Tabs
+              onValueChange={(next) => setTab(next as "steps" | "events")}
+              value={tab}
             >
-              <button
-                aria-selected={tab === "steps"}
-                className="task-rail-modal-tab"
-                data-active={tab === "steps" || undefined}
-                onClick={() => setTab("steps")}
-                role="tab"
-                type="button"
+              <TabsList
+                aria-label="工作流详情分区"
+                className="task-rail-modal-tabs"
               >
-                {`步骤与产出 (${totalSteps})`}
-              </button>
-              <button
-                aria-selected={tab === "events"}
-                className="task-rail-modal-tab"
-                data-active={tab === "events" || undefined}
-                onClick={() => setTab("events")}
-                role="tab"
-                type="button"
-              >
-                {`运行记录${run.events?.length ? ` (${run.events.length})` : ""}`}
-              </button>
-            </div>
+                <TabsTrigger className="task-rail-modal-tab" value="steps">
+                  {`步骤与产出 (${totalSteps})`}
+                </TabsTrigger>
+                <TabsTrigger className="task-rail-modal-tab" value="events">
+                  {`运行记录${run.events?.length ? ` (${run.events.length})` : ""}`}
+                </TabsTrigger>
+              </TabsList>
 
-            <div className="ch-view-enter" key={`${target.runId}:${tab}`}>
-              {tab === "steps" ? (
+              <TabsContent
+                className="ch-view-enter"
+                key={`${target.runId}:steps`}
+                value="steps"
+              >
                 <div className="task-rail-modal-sections">
                 {run.output ? (
                   <section className="task-rail-modal-card task-rail-modal-deliverable">
@@ -1524,27 +1514,32 @@ function WorkflowRunModalContent({
                     </dl>
                   </details>
                 ) : null}
-              </div>
-            ) : (
-              <div aria-live="polite" className="task-rail-modal-events">
-                {!run.events?.length ? (
-                  <p className="task-rail-modal-empty">
-                    {"暂无运行事件记录。"}
-                  </p>
-                ) : (
-                  run.events.map((ev) => (
-                    <article className="task-rail-modal-event" key={ev.id}>
-                      <div className="task-rail-modal-event-meta">
-                        <time dateTime={ev.at}>{taskDate(ev.at)}</time>
-                        <span>{ev.kind}</span>
-                      </div>
-                      <p>{ev.message}</p>
-                    </article>
-                  ))
-                )}
-              </div>
-            )}
-            </div>
+                </div>
+              </TabsContent>
+              <TabsContent
+                className="ch-view-enter"
+                key={`${target.runId}:events`}
+                value="events"
+              >
+                <div aria-live="polite" className="task-rail-modal-events">
+                  {!run.events?.length ? (
+                    <p className="task-rail-modal-empty">
+                      {"暂无运行事件记录。"}
+                    </p>
+                  ) : (
+                    run.events.map((ev) => (
+                      <article className="task-rail-modal-event" key={ev.id}>
+                        <div className="task-rail-modal-event-meta">
+                          <time dateTime={ev.at}>{taskDate(ev.at)}</time>
+                          <span>{ev.kind}</span>
+                        </div>
+                        <p>{ev.message}</p>
+                      </article>
+                    ))
+                  )}
+                </div>
+              </TabsContent>
+            </Tabs>
           </>
         ) : null}
       </DialogBody>

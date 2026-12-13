@@ -20,6 +20,7 @@ import { PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
@@ -326,108 +327,113 @@ export function TaskBoard({
       : personalBuckets[col].length;
   }
 
+  const activeSourceTab = activeBoardId || "personal";
+  const activeDocTab = activeDocRelFile || "__board__";
+
   return (
-    <div className="tc-board">
-      <div className="tc-board-switcher" role="tablist" aria-label="看板来源切换">
-        <button
-          aria-selected={activeBoardId === ""}
-          className="tc-board-mode-btn"
-          data-active={activeBoardId === "" || undefined}
-          onClick={() => {
-            setSelectedMode("personal");
-            setSelectedDocFile(null);
-          }}
-          role="tab"
-          type="button"
+    <Tabs
+      className="tc-board"
+      onValueChange={(next) => {
+        setSelectedMode(String(next));
+        setSelectedDocFile(null);
+      }}
+      value={activeSourceTab}
+    >
+      <div className="tc-board-switcher">
+        <TabsList
+          aria-label="看板来源切换"
+          className="flex flex-wrap items-center gap-1.5"
         >
-          <IconLayoutKanban aria-hidden className="size-3.5" />
-          <span>{"个人任务看板"}</span>
-          <span className="tc-board-mode-count">{tasks.length}</span>
-        </button>
+          <TabsTrigger className="tc-board-mode-btn" value="personal">
+            <IconLayoutKanban aria-hidden className="size-3.5" />
+            <span>{"个人任务看板"}</span>
+            <span className="tc-board-mode-count">{tasks.length}</span>
+          </TabsTrigger>
 
-        {boards.map((entry) => (
-          <button
-            aria-selected={activeBoardId === entry.boardId}
-            className="tc-board-mode-btn"
-            data-active={activeBoardId === entry.boardId || undefined}
-            key={entry.boardId}
-            onClick={() => {
-              setSelectedMode(entry.boardId);
-              setSelectedDocFile(null);
-            }}
-            role="tab"
-            type="button"
-          >
-            <IconFileText aria-hidden className="size-3.5" />
-            <span>{entry.label}</span>
-            <span className="tc-board-dialect-badge">
-              {entry.dialect === "chisabot-docs" ? "ROADMAP+BACKLOG" : "Autobahn"}
-            </span>
-            <span className="tc-board-mode-count">{entry.cardCount}</span>
-          </button>
-        ))}
+          {boards.map((entry) => (
+            <TabsTrigger
+              className="tc-board-mode-btn"
+              key={entry.boardId}
+              value={entry.boardId}
+            >
+              <IconFileText aria-hidden className="size-3.5" />
+              <span>{entry.label}</span>
+              <span className="tc-board-dialect-badge">
+                {entry.dialect === "chisabot-docs"
+                  ? "ROADMAP+BACKLOG"
+                  : "Autobahn"}
+              </span>
+              <span className="tc-board-mode-count">{entry.cardCount}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-        {uninitializedRoots.map((root) => (
-          <Button
-            disabled={initBoard.isPending}
-            key={root.path}
-            mutation={initBoard}
-            onClick={() => initBoard.mutate(root.path)}
-            size="xs"
-            type="button"
-            variant="outline"
-          >
-            <IconFolderPlus aria-hidden className="size-3.5" />
-            {`初始化 ${root.label} 看板`}
-          </Button>
-        ))}
+        {uninitializedRoots.length > 0 ||
+        (isAdmin &&
+          boards.length === 0 &&
+          availableRoots.length === 0 &&
+          onOpenSources) ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {uninitializedRoots.map((root) => (
+              <Button
+                disabled={initBoard.isPending}
+                key={root.path}
+                mutation={initBoard}
+                onClick={() => initBoard.mutate(root.path)}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                <IconFolderPlus aria-hidden className="size-3.5" />
+                {`初始化 ${root.label} 看板`}
+              </Button>
+            ))}
 
-        {isAdmin &&
-        boards.length === 0 &&
-        availableRoots.length === 0 &&
-        onOpenSources ? (
-          <Button
-            onClick={onOpenSources}
-            size="xs"
-            type="button"
-            variant="outline"
-          >
-            <IconFolderPlus aria-hidden className="size-3.5" />
-            {"配置授权目录以连接 Markdown 看板"}
-          </Button>
+            {isAdmin &&
+            boards.length === 0 &&
+            availableRoots.length === 0 &&
+            onOpenSources ? (
+              <Button
+                onClick={onOpenSources}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                <IconFolderPlus aria-hidden className="size-3.5" />
+                {"配置授权目录以连接 Markdown 看板"}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
+      <TabsContent className="contents" value={activeSourceTab}>
+      <Tabs
+        className="contents"
+        onValueChange={(next) =>
+          setSelectedDocFile(next === "__board__" ? null : String(next))
+        }
+        value={activeDocTab}
+      >
       {activeBoardId && board ? (
         <div className="tc-board-subbar">
-          <div className="tc-board-doc-tabs" role="tablist" aria-label="文档页签">
-            <button
-              aria-selected={activeDocRelFile === ""}
-              className="tc-board-doc-tab"
-              data-active={activeDocRelFile === "" || undefined}
-              onClick={() => setSelectedDocFile(null)}
-              role="tab"
-              type="button"
-            >
+          <TabsList aria-label="文档页签" className="tc-board-doc-tabs">
+            <TabsTrigger className="tc-board-doc-tab" value="__board__">
               {"看板视图"}
-            </button>
+            </TabsTrigger>
             {board.docs.map((docTab) => (
-              <button
-                aria-selected={activeDocRelFile === docTab.relFile}
+              <TabsTrigger
                 className="tc-board-doc-tab"
-                data-active={activeDocRelFile === docTab.relFile || undefined}
                 key={docTab.relFile}
-                onClick={() => setSelectedDocFile(docTab.relFile)}
-                role="tab"
-                type="button"
+                value={docTab.relFile}
               >
                 {docTab.name}
                 {!docTab.writable ? (
                   <IconLock aria-hidden className="size-3" />
                 ) : null}
-              </button>
+              </TabsTrigger>
             ))}
-          </div>
+          </TabsList>
 
           <div className="tc-board-toolbar-right">
             {activeDocRelFile === "" ? (
@@ -507,38 +513,40 @@ export function TaskBoard({
       ) : null}
 
       {activeBoardId && board && activeDocRelFile ? (
-        <ContentEnter key={`doc:${board.boardId}:${activeDocRelFile}`}>
-          <TaskBoardDocPanel
-            activeDocRelFile={activeDocRelFile}
-            activeDraft={activeDraft}
-            boardId={board.boardId}
-            docPayload={docPayload}
-            isLoading={docQuery.isPending}
-            isSaving={saveDoc.isPending}
-            onChangeDraft={(baseRevision, content) => {
-              if (!docCacheKey) return;
-              setDocDrafts((prev) => ({
-                ...prev,
-                [docCacheKey]: {
-                  baseRevision: prev[docCacheKey]?.baseRevision ?? baseRevision,
+        <TabsContent className="contents" value={activeDocRelFile}>
+          <ContentEnter key={`doc:${board.boardId}:${activeDocRelFile}`}>
+            <TaskBoardDocPanel
+              activeDocRelFile={activeDocRelFile}
+              activeDraft={activeDraft}
+              boardId={board.boardId}
+              docPayload={docPayload}
+              isLoading={docQuery.isPending}
+              isSaving={saveDoc.isPending}
+              onChangeDraft={(baseRevision, content) => {
+                if (!docCacheKey) return;
+                setDocDrafts((prev) => ({
+                  ...prev,
+                  [docCacheKey]: {
+                    baseRevision: prev[docCacheKey]?.baseRevision ?? baseRevision,
+                    content,
+                  },
+                }));
+              }}
+              onDiscardDraft={() => {
+                if (docCacheKey) clearDraft(docCacheKey);
+              }}
+              onSaveWithRevision={(baseRevision, content) => {
+                if (!docPayload) return;
+                saveDoc.mutate({
+                  boardId: board.boardId,
+                  baseRevision,
+                  relFile: docPayload.relFile,
                   content,
-                },
-              }));
-            }}
-            onDiscardDraft={() => {
-              if (docCacheKey) clearDraft(docCacheKey);
-            }}
-            onSaveWithRevision={(baseRevision, content) => {
-              if (!docPayload) return;
-              saveDoc.mutate({
-                boardId: board.boardId,
-                baseRevision,
-                relFile: docPayload.relFile,
-                content,
-              });
-            }}
-          />
-        </ContentEnter>
+                });
+              }}
+            />
+          </ContentEnter>
+        </TabsContent>
       ) : null}
 
       {activeBoardId && board && activeDocRelFile === "" && board.pinned ? (
@@ -569,60 +577,76 @@ export function TaskBoard({
       ) : null}
 
       {!activeBoardId || (board && activeDocRelFile === "") ? (
+        <TabsContent className="contents" value="__board__">
         <ContentEnter key={`board:${activeBoardId || "personal"}`}>
-          <div className="tc-board-mobile-cols" role="tablist" aria-label="看板列切换">
-            {TASK_BOARD_COLUMNS.map((col) => (
-              <button
-                aria-selected={mobileColumn === col}
-                className="tc-board-mobile-col-btn"
-                data-active={mobileColumn === col || undefined}
-                key={col}
-                onClick={() => setMobileColumn(col)}
-                role="tab"
-                type="button"
-              >
-                {`${TASK_BOARD_COLUMN_LABELS[col]} (${columnCount(col)})`}
-              </button>
-            ))}
-          </div>
-
-          <div
-            className="tc-board-columns"
-            onLostPointerCapture={() => finishDrag(false)}
-            onPointerCancel={() => finishDrag(false)}
-            onPointerMove={handleBoardPointerMove}
-            onPointerUp={(e) => {
-              if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-                try {
-                  e.currentTarget.releasePointerCapture(e.pointerId);
-                } catch {
-                  // 忽略已释放指针异常
-                }
-              }
-              finishDrag(true);
-            }}
+          <Tabs
+            className="contents"
+            onValueChange={(next) => setMobileColumn(next as TaskBoardColumn)}
+            value={mobileColumn}
           >
-            {TASK_BOARD_COLUMNS.map((col) => {
-              const horizonCol = isHorizonLane(col) ? col : null;
-              const isDropHere = Boolean(
-                draggingId && dropTarget && dropTarget.lane === col,
-              );
-              const label =
-                activeBoardId && board && horizonCol
-                  ? board.lanes[horizonCol]
-                  : TASK_BOARD_COLUMN_LABELS[col];
-              const count = columnCount(col);
-
-              return (
-                <section
-                  aria-label={`${label} 栏`}
-                  className="tc-board-col"
-                  data-column={col}
-                  data-drop-active={isDropHere || undefined}
-                  data-drop-lane={horizonCol ?? undefined}
-                  data-mobile-active={mobileColumn === col || undefined}
+            <TabsList
+              aria-label="看板列切换"
+              className="tc-board-mobile-cols"
+            >
+              {TASK_BOARD_COLUMNS.map((col) => (
+                <TabsTrigger
+                  className="tc-board-mobile-col-btn"
                   key={col}
+                  value={col}
                 >
+                  {`${TASK_BOARD_COLUMN_LABELS[col]} (${columnCount(col)})`}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+
+            <div
+              className="tc-board-columns"
+              onLostPointerCapture={() => finishDrag(false)}
+              onPointerCancel={() => finishDrag(false)}
+              onPointerMove={handleBoardPointerMove}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // 忽略已释放指针异常
+                  }
+                }
+                finishDrag(true);
+              }}
+            >
+              {TASK_BOARD_COLUMNS.map((col) => {
+                const horizonCol = isHorizonLane(col) ? col : null;
+                const isDropHere = Boolean(
+                  draggingId && dropTarget && dropTarget.lane === col,
+                );
+                const label =
+                  activeBoardId && board && horizonCol
+                    ? board.lanes[horizonCol]
+                    : TASK_BOARD_COLUMN_LABELS[col];
+                const count = columnCount(col);
+
+                return (
+                  <TabsContent
+                    key={col}
+                    keepMounted
+                    preserveVisibility
+                    render={(panelProps, state) => {
+                      const { hidden: _hidden, ...rest } = panelProps;
+                      return (
+                        <section
+                          {...rest}
+                          aria-label={`${label} 栏`}
+                          className="tc-board-col"
+                          data-column={col}
+                          data-drop-active={isDropHere || undefined}
+                          data-drop-lane={horizonCol ?? undefined}
+                          data-mobile-active={!state.hidden || undefined}
+                        />
+                      );
+                    }}
+                    value={col}
+                  >
                   <header className="tc-board-col-head">
                     <h3>{label}</h3>
                     <span className="tc-board-col-count">{count}</span>
@@ -716,12 +740,16 @@ export function TaskBoard({
                       <div className="tc-board-drop-line" />
                     ) : null}
                   </div>
-                </section>
-              );
-            })}
-          </div>
+                  </TabsContent>
+                );
+              })}
+            </div>
+          </Tabs>
         </ContentEnter>
+        </TabsContent>
       ) : null}
+      </Tabs>
+      </TabsContent>
 
       {board ? (
         <>
@@ -757,6 +785,6 @@ export function TaskBoard({
           />
         </>
       ) : null}
-    </div>
+    </Tabs>
   );
 }

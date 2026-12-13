@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { GlassTabs } from "@/components/ui/liquid-glass";
 import { useWindowEvent } from "@/hooks";
 import { markComputerEngaged } from "@/lib/computers/auto-watch";
@@ -53,6 +53,7 @@ export function ComputerViewPanel({
     pendingActivityJump() ? "activity" : "screen",
   );
   const [fileScope, setFileScope] = useState("");
+  const tabIdPrefix = useId();
   const [unread, setUnread] = useState(false);
   const seen = useRef<string | undefined>(undefined);
   const tabRef = useRef(tab);
@@ -115,6 +116,7 @@ export function ComputerViewPanel({
         <GlassTabs<ComputerPanelTab>
           ariaLabel={"画面、活动或文件"}
           className="computer-mobile-tabs"
+          idPrefix={tabIdPrefix}
           items={[
             {
               value: "screen",
@@ -152,7 +154,12 @@ export function ComputerViewPanel({
           </span>
         ) : null}
       </div>
-      <div className="computer-mobile-screen">
+      <div
+        aria-labelledby={`${tabIdPrefix}-tab-screen`}
+        className="computer-mobile-screen"
+        id={`${tabIdPrefix}-panel-screen`}
+        role="tabpanel"
+      >
         <ComputerView
           active={tab === "screen"}
           browserChrome
@@ -164,13 +171,21 @@ export function ComputerViewPanel({
         />
       </div>
       <div
+        aria-labelledby={`${tabIdPrefix}-tab-activity`}
         className={`computer-mobile-activity computer-activity-card lg-card lg-surface ${variant === "rail" ? "computer-rail-activity" : "mt-8"}`}
         data-surface="panel"
+        id={`${tabIdPrefix}-panel-activity`}
+        role="tabpanel"
       >
         <h3 className="activity-heading">{"活动"}</h3>
         <ActivityLog computerId={agentId} onNewest={onNewest} />
       </div>
-      <div className="computer-mobile-files">
+      <div
+        aria-labelledby={`${tabIdPrefix}-tab-files`}
+        className="computer-mobile-files"
+        id={`${tabIdPrefix}-panel-files`}
+        role="tabpanel"
+      >
         <WorkspaceFilesPanel
           active={tab === "files"}
           agentId={agentId}
