@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { canUseComputer } from "../agents/computer-access";
 import type { BotAccessCheck } from "../agents/profile-policy";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
@@ -225,6 +226,13 @@ export function createBrowserBookmarks(
   function routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>) {
     const app = new Hono<{ Variables: AppVariables }>();
     app.use("*", requireUser);
+    app.use(
+      "*",
+      bodyLimit({
+        maxSize: 32 * 1024,
+        onError: (c) => c.json({ error: "请求体过大。" }, 413),
+      }),
+    );
     app.onError((error, c) => {
       if (error instanceof BookmarkError) return c.json({ error: error.message }, error.status);
       console.error("[browser-bookmarks]", error);

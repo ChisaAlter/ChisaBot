@@ -1,6 +1,7 @@
 import type { ContentPart, Message } from "@ag-ui/client";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   IM_PLATFORMS,
   type ImConnectionView,
@@ -2547,6 +2548,13 @@ export function createImService(options: ImServiceOptions) {
 
     const authed = new Hono<{ Variables: AppVariables }>();
     authed.use("*", requireUser);
+    authed.use(
+      "*",
+      bodyLimit({
+        maxSize: 64 * 1024,
+        onError: (c) => c.json({ error: "请求体过大。" }, 413),
+      }),
+    );
     const fail = (c: Context, error: unknown) => {
       if (error instanceof InputError)
         return c.json({ error: error.message }, 400);
