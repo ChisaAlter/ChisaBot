@@ -1,10 +1,6 @@
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  generateKeyPairSync,
-} from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { seal, unseal } from "../auth/signed-value";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 /**
  * Host↔Host 联邦节点身份模块（Wave 10 §1.2）：
@@ -62,7 +58,7 @@ export function hostIdFromPublicKey(publicKeyPem: string): string {
     );
   }
   const der = key.export({ type: "spki", format: "der" });
-  return createHash("sha256").update(der).digest("hex");
+  return sha256Hex(der);
 }
 
 /** 生成一对全新 Ed25519 联邦节点身份。 */

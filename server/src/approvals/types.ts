@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import type { Message, RunAgentInput } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import type { AuditInitiator } from "../audit";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 /** `handled` answers a hand-off: the person did it themselves, so it is never executed for them. */
 export type ApprovalDecision =
@@ -374,9 +374,7 @@ export function approvalAction(candidate: ApprovalCandidate): ApprovalAction {
     ].every((value) => typeof value === "string" && value.trim())
   )
     throw new ApprovalRefusedError("The action identity is incomplete.");
-  const actionDigest = createHash("sha256")
-    .update(
-      canonical({
+  const actionDigest = sha256Hex(canonical({
         actorId: candidate.actorId,
         botId: candidate.botId,
         toolRef: candidate.toolRef,
@@ -384,9 +382,7 @@ export function approvalAction(candidate: ApprovalCandidate): ApprovalAction {
         scope: candidate.scope,
         args: candidate.args,
         target: candidate.target,
-      }),
-    )
-    .digest("hex");
+      }));
   return {
     ...candidate,
     continuation,

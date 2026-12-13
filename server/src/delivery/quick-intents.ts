@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import type { ChannelStore } from "../channels/routes";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 const INTENTS_BODY_LIMIT_BYTES = 256 * 1024;
 const MAX_TEXT_LENGTH = 64 * 1024;
@@ -101,9 +102,7 @@ function requestDigest(
   text: string,
   channelId: string | undefined,
 ): string {
-  return createHash("sha256")
-    .update(JSON.stringify([agentId, text, channelId ?? ""]))
-    .digest("hex");
+  return sha256Hex(JSON.stringify([agentId, text, channelId ?? ""]));
 }
 
 /**

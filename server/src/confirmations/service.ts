@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -42,6 +42,7 @@ import type { Database } from "../db/client";
 import { ensureConfirmationTables } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceConfirmLink } from "../devices/hub";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   type DecisionOriginMetadata,
@@ -343,9 +344,7 @@ function stable(value: unknown, depth = 0): unknown {
   );
 }
 export const digestOf = (tool: string, args: unknown) =>
-  createHash("sha256")
-    .update(JSON.stringify([tool, stable(args)]))
-    .digest("hex")
+  sha256Hex(JSON.stringify([tool, stable(args)]))
     .slice(0, 32);
 
 /** 能当场答确认卡片的回合：网页聊天挂起等卡，原生 App 自己拉 /api/confirmations 决定；「confirm:」是用户刚确认后接着做的那一轮。 */
@@ -1402,7 +1401,7 @@ export function createConfirmations(
     const filePath = input.filePath?.trim() ?? "";
     const contentHash =
       input.contents !== undefined
-        ? createHash("sha256").update(input.contents).digest("hex")
+        ? sha256Hex(input.contents)
         : undefined;
     return check({
       ownerUserId: input.ownerUserId,

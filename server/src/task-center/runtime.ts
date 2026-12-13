@@ -16,15 +16,10 @@
  *   （local-agents 子系统做审批 / 隔离 / 并发），任务侧心跳续租约，等它终态。
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Message } from "@ag-ui/client";
 import { parseBoardSourceRef } from "../../../shared/task-board-core";
-import {
-  normalizeTopicKey,
-  parseTriageOutcome,
-  type TaskTriageOutcome,
-} from "../../../shared/task-center-proactive";
 import type {
   TaskArtifact,
   TaskCapability,
@@ -44,9 +39,15 @@ import {
   taskCompletionSchema,
   validateTaskPlan,
 } from "../../../shared/task-center";
+import {
+  normalizeTopicKey,
+  parseTriageOutcome,
+  type TaskTriageOutcome,
+} from "../../../shared/task-center-proactive";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { Github } from "../github/service";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { createMemoryNotes } from "../memory-notes/service";
 import type { PersonalSourcesService } from "../personal-sources/service";
 import {
@@ -67,8 +68,8 @@ import {
   taskTurnFailure,
   verifyTaskTurn,
 } from "./outcome";
-import { createTaskCenterRoots } from "./roots";
 import { createTaskCenterProactiveGate } from "./proactive-gate";
+import { createTaskCenterRoots } from "./roots";
 import { createTaskCenterRoutes } from "./routes";
 import {
   createTaskCenter,
@@ -314,9 +315,7 @@ export function createTaskCenterRuntime(
         tokensUsed: 0,
       };
     }
-    const digest = createHash("sha256")
-      .update(discovery.sourceRef)
-      .digest("hex")
+    const digest = sha256Hex(discovery.sourceRef)
       .slice(0, 12);
     const runTag = randomUUID().slice(0, 8);
     const threadId = `task-center:triage:${source.id}:${digest}:${runTag}`;

@@ -7,7 +7,6 @@
  * - 严格 Digest 锚定：草稿只入目录不执行，升级生成新 digest 需重新审阅批准后才允许运行。
  */
 
-import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import {
   type AppConfigField,
@@ -46,6 +45,7 @@ import { type AuditStore, recordAuditEvent } from "../audit";
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 export const RESERVED_APP_IDS: ReadonlySet<string> = new Set([
   "app-builder",
@@ -356,9 +356,7 @@ export function computePackageDigest(
       ? { dependencies: pkg.dependencies }
       : {}),
   };
-  return createHash("sha256")
-    .update(JSON.stringify(canonicalizeValue(canonicalPayload)))
-    .digest("hex");
+  return sha256Hex(JSON.stringify(canonicalizeValue(canonicalPayload)));
 }
 
 function isReservedConfigKey(key: string): boolean {
@@ -613,7 +611,7 @@ export function validateChisaAppPackage(
           );
         }
       }
-      const sha256 = createHash("sha256").update(buf).digest("hex");
+      const sha256 = sha256Hex(buf);
       const entry: AppPackageFile = {
         path: pathCheck.path,
         encoding,
@@ -1509,7 +1507,7 @@ export function buildFilePreviews(
   return pkg.files.map((file) => {
     const buf = Buffer.from(file.content, file.encoding);
     const sha256 =
-      file.sha256 ?? createHash("sha256").update(buf).digest("hex");
+      file.sha256 ?? sha256Hex(buf);
     if (file.encoding !== "utf8") {
       return {
         path: file.path,
@@ -2190,7 +2188,7 @@ function computeHeadersFingerprint(
       .sort()
       .map((k) => [k, config[k]]),
   };
-  return createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  return sha256Hex(JSON.stringify(payload));
 }
 
 function validateHeaderValue(value: string): boolean {

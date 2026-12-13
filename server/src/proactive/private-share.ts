@@ -17,7 +17,7 @@
  * and either throws the returned suspension (headless turns wait and resume on the decision) or
  * answers the model with the message.
  */
-import { createHash } from "node:crypto";
+
 import {
   type ApprovalContinuation,
   type ApprovalStore,
@@ -26,6 +26,7 @@ import {
   currentApprovalContext,
 } from "../approvals/types";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 export const PRIVATE_SHARE_TOOL_REF = "chisabot/share_private_information";
 export const PRIVATE_SHARE_EFFECT = "share_private";
@@ -78,9 +79,7 @@ function audienceScope(audience: ShareAudience) {
   const where = `${audience.kind}:${audience.id}`;
   if (audience.kind !== "group" && audience.kind !== "channel") return where;
   const people = [...new Set(audience.recipientUserIds)].sort();
-  const members = createHash("sha256")
-    .update(people.join("\n"))
-    .digest("hex")
+  const members = sha256Hex(people.join("\n"))
     .slice(0, 16);
   return `${where}:members:${members}`;
 }
@@ -136,9 +135,7 @@ export function createPrivateShareCheck(deps: {
         message:
           "Sharing private information with other people needs your permission, and this send is not part of a run that can ask. It was not sent.",
       };
-    const contentDigest = createHash("sha256")
-      .update(input.content)
-      .digest("hex");
+    const contentDigest = sha256Hex(input.content);
     const candidate = {
       actorId: input.ownerUserId,
       botId: input.botId,

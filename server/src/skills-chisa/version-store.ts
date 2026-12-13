@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   SHARE_LIMITS,
   type SkillAuxFileView,
@@ -7,6 +6,7 @@ import {
   type SkillRevisionView,
 } from "../../../shared/sharing";
 import type { Database } from "../db/client";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   isForbiddenShareFilePath,
   scanSecretsInText,
@@ -305,9 +305,7 @@ function validateAuxFilesBatch(
         400,
       );
     }
-    const sha256 = createHash("sha256")
-      .update(file.content, "utf8")
-      .digest("hex");
+    const sha256 = sha256Hex(file.content);
     validated.push({ path: safePath, content: file.content, sha256, bytes });
   }
 
@@ -339,13 +337,11 @@ export function computeSkillRevisionSha256(snapshot: {
     instructions: snapshot.instructions,
     requiresTools: [...snapshot.requiresTools].sort(),
   });
-  return createHash("sha256").update(payload, "utf8").digest("hex");
+  return sha256Hex(payload);
 }
 
 function makeRevisionId(skillSlug: string, contentSha256: string): string {
-  const hash = createHash("sha256")
-    .update(`${skillSlug}\0${contentSha256}`, "utf8")
-    .digest("hex");
+  const hash = sha256Hex(`${skillSlug}\0${contentSha256}`);
   return `rev_${hash.slice(0, 20)}`;
 }
 

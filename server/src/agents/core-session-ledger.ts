@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import type { Message } from "@ag-ui/client";
 import type { CanonicalTargetId } from "../../../shared/agent-core";
 import type { Database } from "../db/client";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   type AgentCoreStore,
   CoreSessionConflictError,
@@ -120,9 +121,7 @@ export function computeCoreConfigFingerprint(input: {
   protocolMode?: string | null;
   systemPromptSha256?: string | null;
 }): string {
-  return createHash("sha256")
-    .update(
-      stableSerialize({
+  return sha256Hex(stableSerialize({
         target: input.canonicalTarget,
         env: input.environmentId ?? null,
         cwd: input.workspaceRoot ?? null,
@@ -133,9 +132,7 @@ export function computeCoreConfigFingerprint(input: {
         baseUrl: input.baseUrl ?? null,
         proto: input.protocolMode ?? null,
         prompt: input.systemPromptSha256 ?? null,
-      }),
-    )
-    .digest("hex");
+      }));
 }
 
 export type PreparedTurnSession = {

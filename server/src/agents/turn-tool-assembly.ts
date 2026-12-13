@@ -1,5 +1,4 @@
 import type { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import type { AbstractAgent, RunAgentInput } from "@ag-ui/client";
 import { and, eq, isNull } from "drizzle-orm";
 import type { CanonicalTargetId } from "../../../shared/agent-core";
@@ -73,6 +72,7 @@ import { deviceTools } from "../devices/tools";
 import { executeRenderUi, renderUiTools } from "../generative-ui/render-ui";
 import { type ImService, imConnectionOf } from "../im/service";
 import { runWithConcurrency } from "../lib/concurrency";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { LocalAgentService } from "../local-agents/service";
 import {
   createPersonalMemoryLoader,
@@ -1241,16 +1241,12 @@ export function createTurnToolAndResolverAssembly(deps: {
         return {
           refusal: "That question could not reach its source conversation.",
         };
-      const key = createHash("sha256")
-        .update(
-          JSON.stringify([
+      const key = sha256Hex(JSON.stringify([
             question.actorId,
             question.botId,
             question.runId,
             question.question,
-          ]),
-        )
-        .digest("hex");
+          ]));
       const queued = await personQuestions.offer({
         kind: "person.question",
         key,

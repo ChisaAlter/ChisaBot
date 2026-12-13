@@ -10,7 +10,6 @@
  * 5. 按输入 SHA-256 + 策略摘要做有界 LRU 缓存（仅缓存成功分类结果）。
  */
 
-import { createHash } from "node:crypto";
 import { normalizeModelBaseUrl } from "../../../shared/model-base-url";
 import {
   type AdaptiveRoutingPolicy,
@@ -28,6 +27,7 @@ import {
   type RuleClassificationSignals,
   type TaskDifficulty,
 } from "../../../shared/model-routing";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 
 export type ClassificationMessagePart = {
@@ -569,10 +569,6 @@ function policyCacheSignature(
     fallbackModel,
     providerKind,
   });
-}
-
-function sha256Hex(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function withTimeoutSignal(

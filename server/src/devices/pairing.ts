@@ -1,11 +1,11 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import {
   isTailscaleHost,
   isTailscaleOrLanHost,
   isValidE2eePublicKey,
 } from "../../../shared/device-e2ee";
-import { sameTimingSafeString as sameHash } from "../lib/runtime-helpers";
+import { sameTimingSafeString as sameHash, sha256Hex } from "../lib/runtime-helpers";
 
 /**
  * 手机扫码绑定（docs/pc-node.md §10，DESIGN.md §33）。
@@ -70,7 +70,7 @@ export type RedeemResult =
   | { ok: false; reason: "invalid" | "expired" | "used" };
 
 const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
+  sha256Hex(value);
 
 export function isPairingCode(value: unknown): value is string {
   return typeof value === "string" && /^cbp_[A-Za-z0-9_-]{32}$/.test(value);

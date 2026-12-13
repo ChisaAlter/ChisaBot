@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   BUILTIN_DSH_TARGET_ID,
   type CanonicalTargetId,
@@ -60,7 +59,7 @@ import {
   type DeviceStore,
   fullAccessActive,
 } from "../devices/store";
-import { toIsoString as iso } from "../lib/runtime-helpers";
+import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { markUntrusted } from "../untrusted-content";
 import { createAgentInstancesStore, type InstanceRow } from "./instances-store";
 import {
@@ -434,16 +433,12 @@ export function buildFrozenInstanceSnapshot(
     ? row.driver
     : "custom";
   const config = row.config ?? {};
-  const digest = createHash("sha256")
-    .update(
-      canonicalJson({
+  const digest = sha256Hex(canonicalJson({
         id: row.id,
         driver,
         environmentId: row.environment_id,
         config,
-      }),
-    )
-    .digest("hex");
+      }));
   return {
     id: row.id,
     slug: row.slug,

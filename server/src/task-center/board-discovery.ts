@@ -6,11 +6,11 @@ import type {
   MarkdownBoardLinkedTask,
 } from "../../../shared/task-board-core";
 import type { TaskCenterTask, TaskStatus } from "../../../shared/task-center";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   isWritable,
   MAX_BOARD_FILE_BYTES,
   normalizeBoardRel,
-  sha256Hex,
 } from "./file-lock";
 import type { AutobahnConfig } from "./markdown-board-parser";
 import { allowedDocument, resolveTaskSourcePath } from "./sources";

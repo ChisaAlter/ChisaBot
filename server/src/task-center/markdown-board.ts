@@ -26,6 +26,7 @@ import type {
   TaskLevel,
   TaskRisk,
 } from "../../../shared/task-center";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { markUntrusted } from "../untrusted-content";
 import {
   ACTIVE_STATUS_SET,
@@ -42,7 +43,6 @@ import {
   normalizeBoardRel,
   pathEntryExists,
   readBoundedText,
-  sha256Hex,
   withFileLocks,
   writeBoardFilesWithRollback,
 } from "./file-lock";

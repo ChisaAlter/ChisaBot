@@ -15,8 +15,9 @@
  * refusal comes back as a sentence it can say. A thrown error ends the run with nothing said, which
  * reads to the person as the Bot ignoring them.
  */
-import { createHash } from "node:crypto";
+
 import { type AuditStore, recordAuditEvent } from "../audit";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { WorkQueue } from "../work/queue";
 import type { RunAssertion } from "./callback-token";
 import { isBotPaused } from "./lifecycle";
@@ -297,20 +298,14 @@ export function createHandoffDesk(options: {
        * people's dead hops. Hashing removes every character a caller chooses from the prefix while
        * keeping it stable for the run, which is all the cap needs.
        */
-      const runPrefix = `hop:${createHash("sha256")
-        .update(`${from.actorId}\u0000${from.runId}`)
-        .digest("hex")
+      const runPrefix = `hop:${sha256Hex(`${from.actorId}\u0000${from.runId}`)
         .slice(0, 32)}:`;
-      const key = `${runPrefix}${createHash("sha256")
-        .update(
-          JSON.stringify([
+      const key = `${runPrefix}${sha256Hex(JSON.stringify([
             found.id,
             task,
             envelope.constraints ?? "",
             envelope.expecting ?? "",
-          ]),
-        )
-        .digest("hex")
+          ]))
         .slice(0, 32)}`;
 
       const offered = await queue.offer({

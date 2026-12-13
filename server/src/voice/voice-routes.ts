@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -15,6 +15,7 @@ import {
   type VoiceStatusResponse,
 } from "../../../shared/voice-call";
 import type { AppVariables, AuthenticatedActor } from "../auth/guards";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   type VoiceRunBotTurnInput,
   type VoiceRunBotTurnResult,
@@ -135,7 +136,7 @@ export function isVoiceSocketData(data: unknown): data is VoiceSocketData {
 }
 
 function hashTicket(token: string): string {
-  return createHash("sha256").update(token, "utf8").digest("hex");
+  return sha256Hex(token);
 }
 
 function mintRandomTicket(): string {

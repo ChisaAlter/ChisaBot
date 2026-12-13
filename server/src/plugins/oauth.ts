@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { seal, unseal } from "../auth/signed-value";
-import type { CatalogueAuth } from "./catalogue";
-import { reasonWithoutStatement } from "../db/query-failure";
 import { guardedFetchResponse } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
+import { seal, unseal } from "../auth/signed-value";
+import { reasonWithoutStatement } from "../db/query-failure";
+import { sha256Hex } from "../lib/runtime-helpers";
+import type { CatalogueAuth } from "./catalogue";
 
 /**
  * The connect flow: sending a person to a vendor to consent, and believing what comes back.
@@ -136,18 +137,14 @@ export function oauthConfigRevisionFor(input: {
   redirectUri: string;
   scopes?: readonly string[];
 }): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
+  return sha256Hex(JSON.stringify([
         input.serverId,
         input.clientId,
         input.authorizationUrl,
         input.tokenUrl,
         input.redirectUri,
         [...(input.scopes ?? [])].sort(),
-      ]),
-    )
-    .digest("hex")
+      ]))
     .slice(0, 32);
 }
 

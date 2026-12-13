@@ -2,7 +2,7 @@
  * WORKFLOW.md：YAML 前言 = 完整定义（shared/workflows.ts 的 workflowDefinitionSchema），正文 = 给人看
  * 的说明（存进 definition.notes）。导入、导出、预设都走这里，保证同一份文件来回不走样。
  */
-import { createHash } from "node:crypto";
+
 import { parse, stringify } from "yaml";
 import {
   WORKFLOW_FORMAT,
@@ -11,6 +11,7 @@ import {
   workflowDefinitionSchema,
   workflowProblems,
 } from "../../../shared/workflows";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 export class WorkflowFormatError extends Error {
   constructor(
@@ -281,9 +282,7 @@ function deriveTranscriptSlug(name: string, explicitSlug?: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
   if (ascii && /^[a-z0-9][a-z0-9-]*$/.test(ascii)) return ascii;
-  const hash = createHash("sha256")
-    .update(name.trim())
-    .digest("hex")
+  const hash = sha256Hex(name.trim())
     .slice(0, 8);
   return `thread-${hash}`;
 }

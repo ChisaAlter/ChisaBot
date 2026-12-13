@@ -26,6 +26,13 @@ export function sameTimingSafeString(left: string, right: string): boolean {
   return leftBuf.length === rightBuf.length && timingSafeEqual(leftBuf, rightBuf);
 }
 
+/** Compute a lowercase 64-character SHA-256 hex digest from a UTF-8 string or raw bytes. */
+export function sha256Hex(value: string | Uint8Array): string {
+  return typeof value === "string"
+    ? createHash("sha256").update(value, "utf8").digest("hex")
+    : createHash("sha256").update(value).digest("hex");
+}
+
 /** Constant-time secret equality via SHA-256 digests to avoid length leaks. */
 export function sameSecretDigest(presented: string, expected: string): boolean {
   if (!presented || !expected) return false;

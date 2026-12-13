@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { scanContentSafety } from "../../../shared/content-safety-scanner";
 import {
   type BotSharePackageManifest,
@@ -14,6 +13,7 @@ import {
   type ShareSkillEntry,
   type ShareSkillFile,
 } from "../../../shared/sharing";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { decodeZip, encodeZip, normalizeZipEntryPath } from "./zip";
 
 /**
@@ -350,10 +350,6 @@ export function sanitizeImportedSkillContent(
     requiresTools: [...tools].slice(0, 100),
     strippedFrontmatterKeys: [...stripped],
   };
-}
-
-export function sha256Hex(value: string | Uint8Array | Buffer): string {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function sanitizeSlug(raw: string): string {

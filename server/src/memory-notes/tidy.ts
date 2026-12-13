@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   canReadMemoryNote,
   MEMORY_LIMITS,
@@ -12,6 +12,7 @@ import {
   type MemoryVisibility,
   resolveMemoryVisibility,
 } from "../../../shared/memory-notes";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { toVisibilityNote } from "./search";
 
 /**
@@ -219,9 +220,7 @@ export function planTidy(
       content: lines.content,
     });
   }
-  const fingerprint = createHash("sha256")
-    .update(
-      JSON.stringify([
+  const fingerprint = sha256Hex(JSON.stringify([
         groups
           .filter((group) => !group.skipped)
           .map((group) => [
@@ -236,9 +235,7 @@ export function planTidy(
           new Date(dedup.row.updated_at).toISOString(),
           dedup.content,
         ]),
-      ]),
-    )
-    .digest("hex")
+      ]))
     .slice(0, 32);
   return { groups, dedups, fingerprint, total };
 }

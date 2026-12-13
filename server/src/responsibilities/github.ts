@@ -1,7 +1,8 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { sha256Hex } from "../lib/runtime-helpers";
 import type { ResponsibilityEvent, ResponsibilityEventResult } from "./types";
 
 export type GithubResponsibilityBinding = {
@@ -85,7 +86,7 @@ export function createGithubResponsibilityRoutes(options: {
       source: "github",
       // GitHub signs only the body; X-GitHub-Delivery is unsigned, so a captured request replayed
       // with a fresh one would run again. A redelivery resends the same body and still dedupes.
-      externalId: `body-${createHash("sha256").update(raw).digest("hex")}`,
+      externalId: `body-${sha256Hex(raw)}`,
       type: payload.data.action
         ? `${eventType}.${payload.data.action}`
         : eventType,

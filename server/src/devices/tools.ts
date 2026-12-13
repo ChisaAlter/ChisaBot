@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
-import { sniffImageMediaType, tryLoadSharp } from "../runtime/compat";
 import {
   CAPABILITY_INFO,
   capabilityFor,
@@ -19,7 +17,9 @@ import {
   TOOL_STOPPED_ZH,
 } from "../confirmations/context";
 import { emitToolImage } from "../conversations/tool-images";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
+import { sniffImageMediaType, tryLoadSharp } from "../runtime/compat";
 import { sanitizeDesktopSnapshotForModel } from "./desktop-snapshot-store";
 import { type DeviceHub, DeviceRefusedError } from "./hub";
 import { agoText, offlineDeviceRefusal } from "./offline-recovery";
@@ -1313,7 +1313,7 @@ export function deviceTools(options: {
         }
         if (file.bytes.length > 200 * 1024 * 1024)
           return `${REFUSAL_MARKER} 文件超过 200MB。`;
-        const sha256 = createHash("sha256").update(file.bytes).digest("hex");
+        const sha256 = sha256Hex(file.bytes);
         const chunk = 3 * 1024 * 1024;
         let last: unknown = null;
         for (let offset = 0; ; offset += chunk) {

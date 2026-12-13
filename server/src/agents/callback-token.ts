@@ -1,6 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type AuditInitiator, PERSON_INITIATOR } from "../audit";
 import { sign, verify } from "../auth/signed-value";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 /**
  * What an agent presents when it calls a tool back, and on whose behalf.
@@ -49,7 +50,7 @@ export function mintCallbackToken(): string {
 }
 
 export function hashCallbackToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
+  return sha256Hex(token);
 }
 
 /** Is this even shaped like one of ours? Cheap, and keeps obvious rubbish out of a database lookup. */

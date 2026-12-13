@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -25,6 +24,7 @@ import type { AppVariables } from "../auth/guards";
 import { defaultRuntimeEnvironment } from "../config";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { sha256Hex } from "../lib/runtime-helpers";
 import { createModelProviderFetch } from "../net/model-provider-fetch";
 import { assertPublicUrl } from "../web/tools";
 import { type ImageProviderConfig, probeImageModel } from "./image-provider";
@@ -119,11 +119,7 @@ export const httpUrl = z
   );
 
 export function modelKeyOf(config: { baseUrl: string; model: string }) {
-  return createHash("sha256")
-    .update(
-      `${config.baseUrl.trim().replace(/\/+$/, "")}\n${config.model.trim()}`,
-    )
-    .digest("hex")
+  return sha256Hex(`${config.baseUrl.trim().replace(/\/+$/, "")}\n${config.model.trim()}`)
     .slice(0, 24);
 }
 
@@ -917,7 +913,7 @@ export function createMediaModels(
     opts?: VisionCallGuard,
   ): Promise<string> {
     const guardPublic = await shouldGuardVision(config, opts);
-    const key = `${createHash("sha256").update(image.bytes).digest("hex")}:${modelKeyOf(config)}`;
+    const key = `${sha256Hex(image.bytes)}:${modelKeyOf(config)}`;
     const hit = transient.get(key);
     if (hit) return hit;
     const job = askVisionModel(config, image, DESCRIBE_PROMPT, {

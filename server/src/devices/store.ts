@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, notInArray } from "drizzle-orm";
 import {
   BROWSER_EXTENSION_PLATFORM,
@@ -13,7 +13,7 @@ import {
   MOBILE_PLATFORMS,
   normalizeCapabilities,
 } from "../../../shared/devices";
-import { sameTimingSafeString as sameHash } from "../lib/runtime-helpers";
+import { sameTimingSafeString as sameHash, sha256Hex } from "../lib/runtime-helpers";
 
 /** 有人（网页 / 手机 / PC 本机）改过这台电脑配置时写的审计动作。系统自动迁移不算。 */
 export const USER_CONFIG_ACTIONS = [
@@ -46,7 +46,7 @@ export function browserExtensionCapabilities(): DeviceCapabilities {
 }
 
 export function hashDeviceToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
+  return sha256Hex(token);
 }
 
 export function newDeviceToken(): string {

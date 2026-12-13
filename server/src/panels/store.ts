@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import {
   assertBoundedJson,
@@ -30,6 +29,7 @@ import {
   panelStates as states,
   botPanelInstanceVersions as versions,
 } from "../db/schema/panels";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Connection = Database | Tx;
@@ -45,7 +45,7 @@ function definitionState(def: PanelDefinition) {
     throw new PanelError("invalid_initial_state", 400);
 }
 function requestHash(input: unknown) {
-  return createHash("sha256").update(canonicalJson(input)).digest("hex");
+  return sha256Hex(canonicalJson(input));
 }
 async function bound(
   conn: Connection,

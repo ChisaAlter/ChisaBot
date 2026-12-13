@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -31,16 +31,13 @@ import {
 import { checkPublicUrl } from "../../../shared/net/ssrf";
 import { canManageAgent } from "../agents/profile-policy";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
-import type { AuditInitiator } from "../audit";
 import { extractVideoKeyframes } from "../audio/ffmpeg-transcode";
+import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
-import {
-  secretLast4Hint as keyHintOf,
-  toIsoString,
-} from "../lib/runtime-helpers";
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { secretLast4Hint as keyHintOf, sha256Hex, toIsoString } from "../lib/runtime-helpers";
 import { modelProviderFetch } from "../net/model-provider-fetch";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
@@ -1412,18 +1409,14 @@ export function createMediaPoolService(
 
     const requestKey =
       input.requestKey?.trim() ||
-      `vg_${createHash("sha256")
-        .update(
-          JSON.stringify([
+      `vg_${sha256Hex(JSON.stringify([
             owner,
             agentId,
             entry.id,
             input.prompt.trim(),
             refs,
             input.params ?? {},
-          ]),
-        )
-        .digest("hex")
+          ]))
         .slice(0, 24)}`;
 
     const loadedRefs: MediaFileRecord[] = [];

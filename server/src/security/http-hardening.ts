@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import type { Context } from "hono";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 /**
  * HTTP 安全边界与流式防护（Wave 10 §2.3–§2.7）：
@@ -48,7 +48,7 @@ function isLoopbackIp(ip: string): boolean {
 }
 
 function shortHash(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, 16);
+  return sha256Hex(value).slice(0, 16);
 }
 
 function sanitizePrincipalSegment(value: string): string {

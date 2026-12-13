@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { ModelContextPolicyOverride } from "../../shared/context-policy";
 import { normalizeModelBaseUrl } from "../../shared/model-base-url";
 import type {
@@ -7,6 +6,7 @@ import type {
   ModelProviderHealth,
 } from "../../shared/model-selection";
 import { filterActiveCatalogModels } from "../../shared/model-selection";
+import { sha256Hex } from "./lib/runtime-helpers";
 import type { ModelConnectionRuntime } from "./model-settings";
 
 export type ModelCatalogSyncState = {
@@ -599,16 +599,12 @@ export function createModelCatalogService(options: {
           connection.baseUrl,
         );
         // Do not store credentials in cache keys or public projections. Changing either isolates requests.
-        const key = createHash("sha256")
-          .update(
-            JSON.stringify([
+        const key = sha256Hex(JSON.stringify([
               connection.provider,
               baseUrl,
               connection.useApiKey,
               apiKeys,
-            ]),
-          )
-          .digest("hex");
+            ]));
         if (current?.key !== key) current = { key, generation: 0 };
         const cache = current;
         activeCache = cache;

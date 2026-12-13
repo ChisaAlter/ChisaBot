@@ -8,7 +8,7 @@
  * - 仅记录模型名、思考强度、工具名与耗时、HTTP 状态、总耗时、请求 ID 与脱敏后的极短摘要。
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -26,6 +26,7 @@ import {
 import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
+import { sha256Hex } from "../lib/runtime-helpers";
 
 export const MAX_OBSERVATION_RECORDS = 100;
 const MAX_OBSERVED_TOOLS = 64;
@@ -83,10 +84,6 @@ export function sanitizeObservedText(
   return text.replace(/\s+/g, " ").trim().slice(0, maxChars);
 }
 
-function sha256OfBytes(bytes: Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
 function extractImageFromPart(
   part: Record<string, unknown>,
 ): ObservedImageDigest | null {
@@ -98,7 +95,7 @@ function extractImageFromPart(
     if (match?.[1] && match[2]) {
       const bytes = Buffer.from(match[2], "base64");
       return {
-        sha256: sha256OfBytes(bytes),
+        sha256: sha256Hex(bytes),
         mediaType: match[1].toLowerCase(),
         bytes: bytes.length,
       };
@@ -122,7 +119,7 @@ function extractImageFromPart(
       const cleaned = data.replace(/^data:[^;]+;base64,/i, "");
       const bytes = Buffer.from(cleaned, "base64");
       return {
-        sha256: sha256OfBytes(bytes),
+        sha256: sha256Hex(bytes),
         mediaType: mediaType.toLowerCase(),
         bytes: bytes.length,
       };

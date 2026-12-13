@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   CHAT_HISTORY_IMPORT_LIMITS,
@@ -13,6 +13,7 @@ import type { AgentActor } from "../agents/profile-types";
 import { syncDirectThreadSearchMessages } from "../channels/search-index";
 import type { Database } from "../db/client";
 import { localThreads } from "../db/schema/conversations";
+import { sha256Hex } from "../lib/runtime-helpers";
 import {
   ChatHistoryParseError,
   type ParsedHistoryDocument,
@@ -131,7 +132,7 @@ function validateAndDecodeUpload(upload: ChatHistoryUploadInput): {
     );
   }
 
-  const fileDigest = createHash("sha256").update(bytes).digest("hex");
+  const fileDigest = sha256Hex(bytes);
 
   let jsonText: string;
   if (looksZip || ext === ".zip" || normalizedMime === "application/zip" || normalizedMime === "application/x-zip-compressed") {
