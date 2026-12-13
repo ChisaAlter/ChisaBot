@@ -23,6 +23,7 @@ import { useOpenThread } from "@/lib/channels/open-thread";
 import { continuationError } from "@/lib/chat/continuation";
 import { decideConfirmation, retryConfirmation } from "@/lib/confirmations";
 import { agoText } from "@/lib/im";
+import { formatUserError } from "@/lib/user-error";
 import {
   CONFIRM_CATEGORY_INFO,
   type ConfirmCategory,
@@ -91,7 +92,8 @@ export function ConfirmRow({
   const open = useAsyncAction(
     () => openThread(request.agentId, resolvedThreadId),
     {
-      errorToast: (error) => error.message,
+      errorToast: (error) =>
+        formatUserError(error, "暂时无法打开对应对话，请稍后重试。"),
     },
   );
   const approve = useAsyncAction(
@@ -99,14 +101,20 @@ export function ConfirmRow({
       await decideConfirmation(request.id, "approve");
       await onDecided();
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "确认操作未能提交，请稍后重试。"),
+    },
   );
   const deny = useAsyncAction(
     async () => {
       await decideConfirmation(request.id, "deny");
       await onDecided();
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "拒绝操作未能提交，请稍后重试。"),
+    },
   );
   const failure = continuationError(request.continuation);
   const busy = approve.state === "pending" || deny.state === "pending";

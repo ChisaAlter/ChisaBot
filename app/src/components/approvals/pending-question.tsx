@@ -21,6 +21,7 @@ import {
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
+import { formatUserError } from "@/lib/user-error";
 
 export { extractQuestionOptions, StructuredQuestionBody };
 
@@ -82,13 +83,14 @@ export function PendingQuestion({
     },
     onSuccess: settled,
     onError: (error) => {
-      toast.error(`回答没发出去：${error.message}`);
+      toast.error(formatUserError(error, "回答没发出去，请稍后重试。"));
     },
   });
   const dismiss = useMutation({
     mutationFn: dismissPersonQuestion,
     onSuccess: settled,
-    onError: (error) => toast.error(`这个问题没能关掉：${error.message}`),
+    onError: (error) =>
+      toast.error(formatUserError(error, "这个问题没能关掉，请稍后重试。")),
   });
   if (!presence.mounted || !shown) return null;
   const name =

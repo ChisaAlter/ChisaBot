@@ -1,5 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import {
+  canApprovalAllowAlways,
+  canApprovalAllowSession,
+  formatApprovalArgRows,
+  formatApprovalScopeHint,
+  formatApprovalToolLabel,
+  isApprovalBatchEligible,
+  isApprovalPaymentLike,
+} from "../../../shared/approval-presentation";
 export type ApprovalDecision =
   | "allow_once"
   | "allow_session"
@@ -199,24 +208,44 @@ function describeTarget(value: unknown) {
 export function approvalReview({ action }: ApprovalRequest) {
   const handOff = action.policy?.behaviour === "hand_off";
   const scope = action.scope.trim();
-  const payment = /pay|checkout|purchas|付款|支付|下单/i.test(
-    `${action.policy?.reason ?? ""} ${scope} ${action.toolRef}`,
-  );
+  const payment = isApprovalPaymentLike(action);
   const factory = botFactoryApprovalSpec(action.toolRef, action.target);
-  const what = factory?.verb ?? action.toolRef.replace(/^computer_|^host\//, "").replaceAll("_", " ");
-  const target = factory?.subject.value || describeTarget(action.target) || describeTarget(action.args) || scope || what;
+  const what =
+    factory?.verb ?? formatApprovalToolLabel(action.toolRef, action.args);
+  const target =
+    factory?.subject.value ||
+    describeTarget(action.target) ||
+    describeTarget(action.args) ||
+    scope ||
+    what;
   const reason = approvalReason(action.policy?.reason);
-  const batchEligible = !handOff && !payment;
-  const canExtend = batchEligible && action.policy?.source !== "team_rule";
+  const batchEligible = isApprovalBatchEligible(action);
+  const canAllowAlways = canApprovalAllowAlways(action);
+  const canAllowSession = canApprovalAllowSession(action);
+  const scopeHint = canAllowAlways ? formatApprovalScopeHint(scope) : "";
   const primary: ApprovalDecision = handOff ? "handled" : "allow_once";
+  const argRows = factory
+    ? []
+    : formatApprovalArgRows(action.args).filter(
+        (row) => row.value !== target && row.value !== scope,
+      );
   return {
-    handOff, payment, what, target, batchEligible, primary,
+    handOff,
+    payment,
+    what,
+    target,
+    batchEligible,
+    primary,
     primaryLabel: handOff ? "我已自己完成" : "允许一次",
     denyLabel: handOff ? "不要执行" : "拒绝",
-    canAllowAlways: canExtend && Boolean(scope),
-    canAllowSession: canExtend && Boolean(action.threadId?.trim()),
+    canAllowAlways,
+    canAllowSession,
+    scopeHint,
+    argRows,
     details: [
-      ...(factory?.rows.filter((row) => row !== factory.subject && row.value) ?? []),
+      ...(factory?.rows.filter((row) => row !== factory.subject && row.value) ??
+        []),
+      ...argRows,
       ...(scope && scope !== target ? [{ label: "范围", value: scope }] : []),
       ...(reason ? [{ label: "原因", value: reason }] : []),
     ],
