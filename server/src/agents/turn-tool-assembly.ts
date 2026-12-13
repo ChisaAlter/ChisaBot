@@ -1009,8 +1009,7 @@ export function createTurnToolAndResolverAssembly(deps: {
       );
     };
 
-  const loadVendors = async () =>
-    (await pluginStore.listServers()).map((server) => server.id);
+  const loadVendors = async () => pluginStore.serverIds();
 
   const selectionForActor = (actorId: string): ToolSelection => ({
     loadSkills: (botId) => grantedSkills({ store: pluginStore, botId }),

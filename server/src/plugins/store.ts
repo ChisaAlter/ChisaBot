@@ -144,6 +144,7 @@ export function createPluginStore(options: PluginStoreOptions) {
     removeServer: serverLayer.removeServer,
     refreshTools: serverLayer.refreshTools,
     listServers: serverLayer.listServers,
+    serverIds: serverLayer.serverIds,
     serverAddress: serverLayer.serverAddress,
     serverUrls: serverLayer.serverUrls,
     serverExists: serverLayer.serverExists,
