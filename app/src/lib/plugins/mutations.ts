@@ -1,6 +1,9 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
-import type { McpTransportMode } from "../../../../shared/app-packages";
+import type {
+  AdminToolTestResult,
+  McpTransportMode,
+} from "../../../../shared/app-packages";
 import { pluginKeys } from "./queries";
 
 /**
@@ -698,5 +701,31 @@ export function recheckBrokeredConnectionMutationOptions(
       return response.json();
     },
     onSettled: () => invalidatePlugins(queryClient),
+  });
+}
+
+export type { AdminToolTestResult };
+
+export type AdminToolTestInput = {
+  serverId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+};
+
+export function testPluginToolMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (
+      variables: AdminToolTestInput,
+    ): Promise<AdminToolTestResult> => {
+      const response = await client(
+        `/api/plugins/servers/${encodeURIComponent(variables.serverId)}/tools/${encodeURIComponent(variables.toolName)}/test`,
+        {
+          method: "POST",
+          body: { args: variables.args },
+          fallback: "工具测试调用失败，请检查参数与连接状态。",
+        },
+      );
+      return response.json();
+    },
   });
 }

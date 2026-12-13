@@ -230,6 +230,31 @@ export type McpCustomOAuthPublicView = {
   hasClientSecret: boolean;
   hasToken: boolean;
   expiresAt: string | null;
+  lastRefreshError?: string | null;
+  lastRefreshErrorAt?: string | null;
+};
+
+export type AdminToolTestImagePart = {
+  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  data: string;
+};
+
+export type AdminToolTestContentBlock =
+  | { type: "text"; text: string }
+  | {
+      type: "image";
+      mediaType: AdminToolTestImagePart["mediaType"];
+      data: string;
+    };
+
+export type AdminToolTestResult = {
+  ok: boolean;
+  latencyMs: number;
+  isError: boolean;
+  text: string;
+  content: AdminToolTestContentBlock[];
+  images: AdminToolTestImagePart[];
+  error?: string;
 };
 
 export type McpServerEnhancementView = {

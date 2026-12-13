@@ -1060,6 +1060,22 @@ export function McpEnhancementsCard({
   const [headerKey, setHeaderKey] = useState("");
   const [headerVal, setHeaderVal] = useState("");
   const [probeDetailOpen, setProbeDetailOpen] = useState(false);
+  const [oauthAuthUrlDraft, setOauthAuthUrlDraft] = useState<string | null>(
+    null,
+  );
+  const [oauthTokenUrlDraft, setOauthTokenUrlDraft] = useState<string | null>(
+    null,
+  );
+  const [oauthClientIdDraft, setOauthClientIdDraft] = useState<string | null>(
+    null,
+  );
+  const [oauthClientSecret, setOauthClientSecret] = useState("");
+  const [oauthScopesDraft, setOauthScopesDraft] = useState<string | null>(null);
+  const [oauthAccessToken, setOauthAccessToken] = useState("");
+  const [oauthRefreshToken, setOauthRefreshToken] = useState("");
+  const [oauthExpiresAtDraft, setOauthExpiresAtDraft] = useState<string | null>(
+    null,
+  );
 
   if (prevServerId !== serverId) {
     setPrevServerId(serverId);
@@ -1068,6 +1084,14 @@ export function McpEnhancementsCard({
     setHeaderKey("");
     setHeaderVal("");
     setProbeDetailOpen(false);
+    setOauthAuthUrlDraft(null);
+    setOauthTokenUrlDraft(null);
+    setOauthClientIdDraft(null);
+    setOauthClientSecret("");
+    setOauthScopesDraft(null);
+    setOauthAccessToken("");
+    setOauthRefreshToken("");
+    setOauthExpiresAtDraft(null);
   }
 
   const saveMutation = useMutation({
@@ -1082,6 +1106,14 @@ export function McpEnhancementsCard({
       setInstructionsDraft(null);
       setHeaderKey("");
       setHeaderVal("");
+      setOauthAuthUrlDraft(null);
+      setOauthTokenUrlDraft(null);
+      setOauthClientIdDraft(null);
+      setOauthClientSecret("");
+      setOauthScopesDraft(null);
+      setOauthAccessToken("");
+      setOauthRefreshToken("");
+      setOauthExpiresAtDraft(null);
       toast.success("远程扩展高级设置已保存");
     },
     onError: (err: Error) =>
@@ -1127,6 +1159,18 @@ export function McpEnhancementsCard({
   );
   const activeInstructions = instructionsDraft ?? data.customInstructions;
   const disabledSet = new Set(data.disabledTools);
+  const activeOauthAuthUrl =
+    oauthAuthUrlDraft ?? data.oauth?.authorizationUrl ?? "";
+  const activeOauthTokenUrl = oauthTokenUrlDraft ?? data.oauth?.tokenUrl ?? "";
+  const activeOauthClientId = oauthClientIdDraft ?? data.oauth?.clientId ?? "";
+  const activeOauthScopes =
+    oauthScopesDraft ?? (data.oauth?.scopes ?? []).join(" ");
+  const activeOauthExpiresAt =
+    oauthExpiresAtDraft ?? data.oauth?.expiresAt ?? "";
+  const oauthExpired =
+    Boolean(data.oauth?.expiresAt) &&
+    Number.isFinite(Date.parse(data.oauth?.expiresAt ?? "")) &&
+    Date.parse(data.oauth?.expiresAt ?? "") <= Date.now();
 
   return (
     <PageSection
@@ -1288,6 +1332,216 @@ export function McpEnhancementsCard({
           >
             {saveMutation.isPending ? "保存中…" : "保存传输与使用指引"}
           </Button>
+        </div>
+
+        <div
+          className="space-y-3 border-t pt-3"
+          data-testid="mcp-oauth-section"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="font-medium text-xs text-foreground">
+                {"自定义 OAuth2 凭据与令牌"}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {"密文存储于服务端，页面永不回显密钥或令牌明文；令牌临近过期时自动刷新，刷新失败将硬中止而非继续发送过期令牌。"}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <StatusBadge
+                data-testid="mcp-oauth-token-status"
+                size="xs"
+                tone={data.oauth?.hasToken ? "ok" : "neutral"}
+              >
+                {data.oauth?.hasToken ? "已配置令牌" : "未配置令牌"}
+              </StatusBadge>
+              {data.oauth?.hasClientSecret ? (
+                <StatusBadge size="xs" tone="neutral">
+                  {"已存客户端密钥"}
+                </StatusBadge>
+              ) : null}
+              {data.oauth?.expiresAt ? (
+                <StatusBadge
+                  data-testid="mcp-oauth-expiry-status"
+                  size="xs"
+                  tone={oauthExpired ? "danger" : "neutral"}
+                >
+                  {oauthExpired
+                    ? `令牌已过期（${formatDateTime(data.oauth.expiresAt)}）`
+                    : `过期时间：${formatDateTime(data.oauth.expiresAt)}`}
+                </StatusBadge>
+              ) : null}
+            </div>
+          </div>
+
+          {data.oauth?.lastRefreshError ? (
+            <div
+              className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-1"
+              data-testid="mcp-oauth-refresh-error"
+              role="alert"
+            >
+              <div className="font-medium">
+                {"OAuth2 令牌刷新失败，已停止发送过期令牌"}
+              </div>
+              <p className="break-words [overflow-wrap:anywhere]">
+                {data.oauth.lastRefreshError}
+              </p>
+              {data.oauth.lastRefreshErrorAt ? (
+                <p className="text-[11px] opacity-80">
+                  {`记录时间：${formatDateTime(data.oauth.lastRefreshErrorAt)}`}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Field>
+              <FieldLabel>{"Authorization URL"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Authorization URL"
+                data-testid="mcp-oauth-auth-url"
+                onChange={(e) => setOauthAuthUrlDraft(e.target.value)}
+                placeholder="https://auth.example.com/oauth/authorize"
+                value={activeOauthAuthUrl}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"Token URL"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Token URL"
+                data-testid="mcp-oauth-token-url"
+                onChange={(e) => setOauthTokenUrlDraft(e.target.value)}
+                placeholder="https://auth.example.com/oauth/token"
+                value={activeOauthTokenUrl}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"Client ID"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Client ID"
+                data-testid="mcp-oauth-client-id"
+                onChange={(e) => setOauthClientIdDraft(e.target.value)}
+                placeholder="client_id"
+                value={activeOauthClientId}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"Client Secret"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Client Secret"
+                data-testid="mcp-oauth-client-secret"
+                onChange={(e) => setOauthClientSecret(e.target.value)}
+                placeholder={
+                  data.oauth?.hasClientSecret
+                    ? "已保存（留空保持不变）"
+                    : "可选客户端密钥"
+                }
+                type="password"
+                value={oauthClientSecret}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"Scopes"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Scopes"
+                data-testid="mcp-oauth-scopes"
+                onChange={(e) => setOauthScopesDraft(e.target.value)}
+                placeholder="read write（空格或逗号分隔）"
+                value={activeOauthScopes}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"令牌过期时间（ISO 8601，可选）"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 过期时间"
+                data-testid="mcp-oauth-expires-at"
+                onChange={(e) => setOauthExpiresAtDraft(e.target.value)}
+                placeholder="2026-12-31T23:59:59Z"
+                value={activeOauthExpiresAt}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"Access Token"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Access Token"
+                data-testid="mcp-oauth-access-token"
+                onChange={(e) => setOauthAccessToken(e.target.value)}
+                placeholder={
+                  data.oauth?.hasToken
+                    ? "已保存（留空保持不变）"
+                    : "初始访问令牌"
+                }
+                type="password"
+                value={oauthAccessToken}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>{"Refresh Token"}</FieldLabel>
+              <Input
+                aria-label="OAuth2 Refresh Token"
+                data-testid="mcp-oauth-refresh-token"
+                onChange={(e) => setOauthRefreshToken(e.target.value)}
+                placeholder={
+                  data.oauth?.hasToken
+                    ? "已保存（留空保持不变）"
+                    : "用于自动刷新的刷新令牌"
+                }
+                type="password"
+                value={oauthRefreshToken}
+              />
+            </Field>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2">
+            {data.oauth ? (
+              <Button
+                data-testid="mcp-oauth-clear"
+                disabled={saveMutation.isPending}
+                onClick={() => saveMutation.mutate({ oauth: null })}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {"清除 OAuth2 配置"}
+              </Button>
+            ) : null}
+            <Button
+              data-testid="mcp-oauth-save"
+              disabled={
+                saveMutation.isPending ||
+                !activeOauthAuthUrl.trim() ||
+                !activeOauthTokenUrl.trim()
+              }
+              onClick={() => {
+                const scopes = activeOauthScopes
+                  .split(/[\s,]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                saveMutation.mutate({
+                  oauth: {
+                    authorizationUrl: activeOauthAuthUrl.trim(),
+                    tokenUrl: activeOauthTokenUrl.trim(),
+                    scopes,
+                    clientId: activeOauthClientId.trim(),
+                    ...(oauthClientSecret.trim()
+                      ? { clientSecret: oauthClientSecret.trim() }
+                      : {}),
+                    ...(oauthAccessToken.trim()
+                      ? { accessToken: oauthAccessToken.trim() }
+                      : {}),
+                    ...(oauthRefreshToken.trim()
+                      ? { refreshToken: oauthRefreshToken.trim() }
+                      : {}),
+                    expiresAt: activeOauthExpiresAt.trim() || null,
+                  },
+                });
+              }}
+              size="sm"
+              type="button"
+            >
+              {saveMutation.isPending ? "保存中…" : "保存 OAuth2 配置"}
+            </Button>
+          </div>
         </div>
 
         {toolNames.length > 0 ? (

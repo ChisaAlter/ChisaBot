@@ -1,10 +1,18 @@
 import { and, eq, inArray } from "drizzle-orm";
+import type {
+  AdminToolTestContentBlock,
+  AdminToolTestResult,
+} from "../../../shared/app-packages";
 import type { AuditInitiator } from "../audit";
 import type { ToolImagePart } from "../conversations/tool-images";
 import { withoutStatement } from "../db/query-failure";
 import { mcpServers, mcpTools } from "../db/schema";
 import { accessFor } from "./access";
-import { type CatalogueEntry, catalogueEntry } from "./catalogue";
+import {
+  type CatalogueEntry,
+  catalogueEntry,
+  customUrlRefusal,
+} from "./catalogue";
 import { readResource as readMcpResource } from "./mcp";
 import type { McpEnhancementStore } from "./mcp-enhancements";
 import { createPluginAuditStore } from "./store/audit-store";
@@ -20,6 +28,8 @@ import {
 } from "./store/oauth-client-store";
 import { createPluginPolicyStore } from "./store/policy-store";
 import {
+  CatalogueEntryUnknownError,
+  CustomServerRefusedError,
   effectiveUrl,
   PluginRefusedError,
   type PluginStoreOptions,
@@ -610,6 +620,177 @@ export function createPluginStore(options: PluginStoreOptions) {
             error instanceof Error ? withoutStatement(error) : String(error),
         });
         throw error;
+      }
+    },
+
+    /**
+     * Direct admin single-tool test invocation without requiring a Bot grant.
+     * Enforces URL admission, SSRF DNS pinning / redirect blocking (inside MCP transport),
+     * fail-closed OAuth2 connection overlay resolution, secret scrubbing, and Layer 3 audit logging.
+     */
+    async testToolAsAdmin(input: {
+      serverId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      actorId: string;
+      actorLabel: string;
+      initiator?: AuditInitiator;
+      signal?: AbortSignal;
+    }): Promise<AdminToolTestResult> {
+      const serverId = input.serverId.trim();
+      const toolName = input.toolName.trim();
+      const auditActor = input.actorLabel || input.actorId || UNATTRIBUTED_ACTOR;
+      const startedAt = performance.now();
+
+      const { row, entry, access } = await serverLayer.requireServer(serverId);
+      if (row.provenance === "device") {
+        throw new CustomServerRefusedError(
+          "Device-scoped MCP tools cannot be invoked over HTTP from the admin tester.",
+        );
+      }
+
+      const [advertised] = await database
+        .select({ name: mcpTools.name })
+        .from(mcpTools)
+        .where(
+          and(eq(mcpTools.serverId, serverId), eq(mcpTools.name, toolName)),
+        )
+        .limit(1);
+      if (!advertised) {
+        throw new CatalogueEntryUnknownError(`${serverId}/${toolName}`);
+      }
+
+      const targetUrl = effectiveUrl(row, entry);
+      if (row.provenance === "custom") {
+        const refusal = customUrlRefusal(targetUrl);
+        if (refusal) {
+          throw new CustomServerRefusedError(refusal);
+        }
+      }
+
+      let resolvedToken: string | undefined;
+      let resolvedHeaders: Record<string, string> | undefined;
+      const scrubSecrets = (raw: string): string => {
+        let safe = raw;
+        const secrets: string[] = [];
+        if (resolvedToken && resolvedToken.length >= 4) {
+          secrets.push(resolvedToken);
+        }
+        if (resolvedHeaders) {
+          for (const val of Object.values(resolvedHeaders)) {
+            if (val.length >= 6) secrets.push(val);
+            const bearerMatch = /^Bearer\s+(.+)$/i.exec(val);
+            if (bearerMatch?.[1] && bearerMatch[1].length >= 4) {
+              secrets.push(bearerMatch[1]);
+            }
+          }
+        }
+        for (const secret of secrets) {
+          if (safe.includes(secret)) {
+            safe = safe.split(secret).join("[REDACTED]");
+          }
+        }
+        return safe.slice(0, 400);
+      };
+
+      try {
+        const needOverlay = access.transport === "mcp" && Boolean(enhancements);
+        const tokenResult = await oauthLayer.connectionTokenFor(
+          row,
+          entry,
+          input.actorId,
+          access,
+        );
+        resolvedToken = tokenResult.token;
+        const overlay =
+          needOverlay && enhancements
+            ? await enhancements.resolveConnectionOverlay(serverId)
+            : undefined;
+        resolvedHeaders = overlay?.extraHeaders;
+
+        const vendor =
+          injectedVendor ?? transportFor(access.transport).callTool;
+        if (input.signal?.aborted) {
+          const err = new Error("The MCP call was aborted.");
+          err.name = "AbortError";
+          throw err;
+        }
+        const result = await vendor(
+          {
+            url: targetUrl,
+            token: resolvedToken,
+            keyParam: entry?.keyParam,
+            keyHeader: entry?.keyHeader,
+            ...(overlay ? { transport: overlay.transport } : {}),
+            ...(overlay && Object.keys(overlay.extraHeaders).length > 0
+              ? { extraHeaders: overlay.extraHeaders }
+              : {}),
+            actorId: input.actorId,
+          },
+          toolName,
+          input.args,
+          input.signal,
+        );
+        const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+        const images =
+          "images" in result && Array.isArray(result.images)
+            ? result.images
+            : [];
+        const safeText = result.isError
+          ? scrubSecrets(result.text)
+          : result.text;
+        const content: AdminToolTestContentBlock[] = [];
+        if (safeText.length > 0) {
+          content.push({ type: "text", text: safeText });
+        }
+        for (const image of images) {
+          content.push({
+            type: "image",
+            mediaType: image.mediaType,
+            data: image.data,
+          });
+        }
+        await audit.recordAdminToolTested({
+          serverId,
+          toolName,
+          actor: auditActor,
+          initiator: input.initiator,
+          succeeded: !result.isError,
+          latencyMs,
+          ...(result.isError ? { failure: safeText } : {}),
+        });
+        return {
+          ok: !result.isError,
+          latencyMs,
+          isError: result.isError,
+          text: safeText,
+          content,
+          images,
+          ...(result.isError ? { error: safeText } : {}),
+        };
+      } catch (error) {
+        const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+        const rawMessage =
+          error instanceof Error ? withoutStatement(error) : String(error);
+        const safeMessage = scrubSecrets(rawMessage);
+        await audit.recordAdminToolTested({
+          serverId,
+          toolName,
+          actor: auditActor,
+          initiator: input.initiator,
+          succeeded: false,
+          latencyMs,
+          failure: safeMessage,
+        });
+        return {
+          ok: false,
+          latencyMs,
+          isError: true,
+          text: "",
+          content: [],
+          images: [],
+          error: safeMessage,
+        };
       }
     },
   };

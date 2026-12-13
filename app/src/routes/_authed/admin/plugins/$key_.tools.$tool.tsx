@@ -1,6 +1,7 @@
+import { IconChevronRight, IconPlayerPlay } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -8,6 +9,9 @@ import {
   PageShell,
 } from "@/components/layout/page-shell";
 import { PluginQueryState } from "@/components/plugins/plugin-query-state";
+import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import {
   Item,
   ItemActions,
@@ -16,13 +20,141 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { Card } from "@/components/ui/skyglass";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import { toolEffectLabel } from "@/lib/admin-copy";
 import { grantRoster } from "@/lib/agents/grant-roster";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { pageHead } from "@/lib/page-title";
-import { setPluginGrantMutationOptions } from "@/lib/plugins/mutations";
+import {
+  type AdminToolTestResult,
+  setPluginGrantMutationOptions,
+  testPluginToolMutationOptions,
+} from "@/lib/plugins/mutations";
 import { pluginsPageQueryOptions } from "@/lib/plugins/queries";
+import { cn } from "@/lib/utils";
+
+type SchemaParamRow = {
+  name: string;
+  type: string;
+  required: boolean;
+  description: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function formatSchemaType(prop: Record<string, unknown>): string {
+  if (Array.isArray(prop.enum) && prop.enum.length > 0) {
+    const literals = prop.enum
+      .slice(0, 5)
+      .map((item) => JSON.stringify(item))
+      .join(" | ");
+    return prop.enum.length > 5 ? `${literals} | …` : literals;
+  }
+  const rawType = prop.type;
+  if (Array.isArray(rawType)) {
+    return rawType.map(String).join(" | ");
+  }
+  if (rawType === "array" && isRecord(prop.items)) {
+    return `array<${formatSchemaType(prop.items)}>`;
+  }
+  if (typeof rawType === "string" && rawType.trim()) {
+    return rawType;
+  }
+  if (Array.isArray(prop.anyOf) && prop.anyOf.length > 0) {
+    return prop.anyOf
+      .filter(isRecord)
+      .map((branch) => formatSchemaType(branch))
+      .join(" | ");
+  }
+  if (Array.isArray(prop.oneOf) && prop.oneOf.length > 0) {
+    return prop.oneOf
+      .filter(isRecord)
+      .map((branch) => formatSchemaType(branch))
+      .join(" | ");
+  }
+  return "any";
+}
+
+function parseInputSchemaParams(
+  schema: Record<string, unknown> | undefined,
+): SchemaParamRow[] {
+  if (!schema || !isRecord(schema.properties)) return [];
+  const requiredSet = new Set(
+    Array.isArray(schema.required)
+      ? schema.required.filter((item): item is string => typeof item === "string")
+      : [],
+  );
+  return Object.entries(schema.properties).map(([name, rawProp]) => {
+    const prop = isRecord(rawProp) ? rawProp : {};
+    const description =
+      typeof prop.description === "string" && prop.description.trim()
+        ? prop.description.trim()
+        : "";
+    return {
+      name,
+      type: formatSchemaType(prop),
+      required: requiredSet.has(name),
+      description,
+    };
+  });
+}
+
+function buildInitialArgsJson(
+  schema: Record<string, unknown> | undefined,
+): string {
+  if (!schema || !isRecord(schema.properties)) return "{}";
+  const requiredSet = new Set(
+    Array.isArray(schema.required)
+      ? schema.required.filter((item): item is string => typeof item === "string")
+      : [],
+  );
+  const starter: Record<string, unknown> = {};
+  for (const [name, rawProp] of Object.entries(schema.properties)) {
+    if (!requiredSet.has(name)) continue;
+    const prop = isRecord(rawProp) ? rawProp : {};
+    if (prop.default !== undefined) {
+      starter[name] = prop.default;
+      continue;
+    }
+    if (Array.isArray(prop.enum) && prop.enum.length > 0) {
+      starter[name] = prop.enum[0];
+      continue;
+    }
+    const primaryType = Array.isArray(prop.type) ? prop.type[0] : prop.type;
+    switch (primaryType) {
+      case "number":
+      case "integer":
+        starter[name] = 0;
+        break;
+      case "boolean":
+        starter[name] = false;
+        break;
+      case "array":
+        starter[name] = [];
+        break;
+      case "object":
+        starter[name] = {};
+        break;
+      default:
+        starter[name] = "";
+    }
+  }
+  return JSON.stringify(starter, null, 2);
+}
 
 /**
  * One tool, and which Bots hold it.
@@ -67,14 +199,49 @@ function RouteComponent() {
       (one) => one.id === bot.id,
     )?.hasCallbackToken === true;
   const [error, setError] = useState<string | null>(null);
+  const [rawSchemaOpen, setRawSchemaOpen] = useState(false);
+  const [argsDraft, setArgsDraft] = useState<string | null>(null);
+  const [argsError, setArgsError] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<AdminToolTestResult | null>(
+    null,
+  );
+  const [prevToolKey, setPrevToolKey] = useState(`${key}/${toolName}`);
+  if (prevToolKey !== `${key}/${toolName}`) {
+    setPrevToolKey(`${key}/${toolName}`);
+    setRawSchemaOpen(false);
+    setArgsDraft(null);
+    setArgsError(null);
+    setTestResult(null);
+  }
 
   const setGrant = useMutation({
     ...setPluginGrantMutationOptions(queryClient),
     onError: (thrown: Error) => setError(thrown.message),
   });
 
+  const testTool = useMutation({
+    ...testPluginToolMutationOptions(),
+    onSuccess: (result) => {
+      setArgsError(null);
+      setTestResult(result);
+    },
+    onError: (thrown: Error) => {
+      setTestResult(null);
+      setArgsError(thrown.message);
+    },
+  });
+
   const server = plugins.data?.servers.find((row) => row.id === key);
   const tool = server?.tools.find((row) => row.name === toolName);
+  const schemaParams = useMemo(
+    () => parseInputSchemaParams(tool?.inputSchema),
+    [tool?.inputSchema],
+  );
+  const defaultArgsJson = useMemo(
+    () => buildInitialArgsJson(tool?.inputSchema),
+    [tool?.inputSchema],
+  );
+  const effectiveArgsJson = argsDraft ?? defaultArgsJson;
 
   const back = {
     label: server?.title ?? "插件",
@@ -188,6 +355,238 @@ function RouteComponent() {
             </ItemActions>
           </Item>
         </PageRows>
+      </PageSection>
+
+      <PageSection
+        description={
+          "工具声明的输入参数与 JSON Schema，方便在授予机器人前核对字段类型与必填项。"
+        }
+        title={"输入参数"}
+      >
+        <div className="space-y-3">
+          {schemaParams.length === 0 ? (
+            <PageEmpty>{"此工具未声明输入参数。"}</PageEmpty>
+          ) : (
+            <Card variant="table">
+              <Table data-testid="tool-schema-table">
+                <TableCaption>{`${toolName} 工具参数列表`}</TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{"参数名"}</TableHead>
+                    <TableHead>{"类型"}</TableHead>
+                    <TableHead>{"必填"}</TableHead>
+                    <TableHead>{"说明"}</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {schemaParams.map((param) => (
+                    <TableRow key={param.name}>
+                      <TableCell className="font-mono text-xs">
+                        {param.name}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {param.type}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge
+                          size="xs"
+                          tone={param.required ? "accent" : "neutral"}
+                        >
+                          {param.required ? "必填" : "可选"}
+                        </StatusBadge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {param.description || "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </Card>
+          )}
+          <div>
+            <button
+              aria-expanded={rawSchemaOpen}
+              className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground"
+              data-testid="tool-raw-schema-toggle"
+              onClick={() => setRawSchemaOpen((prev) => !prev)}
+              type="button"
+            >
+              <IconChevronRight
+                aria-hidden="true"
+                className={cn(
+                  "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                  rawSchemaOpen && "rotate-90",
+                )}
+              />
+              {rawSchemaOpen ? "收起原始 JSON Schema" : "查看原始 JSON Schema"}
+            </button>
+            {rawSchemaOpen ? (
+              <pre
+                className="mt-2 max-h-80 overflow-auto rounded-lg border border-border/70 bg-muted/40 p-3 font-mono text-xs text-foreground"
+                data-testid="tool-raw-schema"
+              >
+                {JSON.stringify(tool.inputSchema ?? {}, null, 2)}
+              </pre>
+            ) : null}
+          </div>
+        </div>
+      </PageSection>
+
+      <PageSection
+        description={
+          "由管理员直接向连接器发起一次受控测试调用（无需先授权给机器人，每次测试均记入审计日志）。"
+        }
+        title={"直接测试调用"}
+      >
+        {server?.provenance === "device" ? (
+          <PageEmpty>
+            {"本地配对电脑的 MCP 工具需通过设备通道执行，暂不支持从云端直接测试。"}
+          </PageEmpty>
+        ) : (
+          <Card className="space-y-3 p-4">
+            {tool.effect === "write" || tool.destructive ? (
+              <div
+                className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+                data-testid="tool-test-write-warning"
+                role="status"
+              >
+                {tool.destructive
+                  ? "此工具标记为破坏性写入操作，测试调用会在真实远端执行，点击运行前将弹出二次确认。"
+                  : "此工具具有写入效果，测试调用会在真实远端执行，点击运行前将弹出二次确认。"}
+              </div>
+            ) : null}
+
+            <Field>
+              <FieldLabel>{"测试参数（JSON 对象）"}</FieldLabel>
+              <Textarea
+                aria-label="测试参数 JSON"
+                className="min-h-28 font-mono text-xs"
+                data-testid="tool-test-args"
+                onChange={(event) => {
+                  setArgsDraft(event.target.value);
+                  setArgsError(null);
+                }}
+                value={effectiveArgsJson}
+              />
+              <FieldDescription>
+                {"请填写符合上述参数定义的 JSON 对象；无参数可保留 {}。"}
+              </FieldDescription>
+            </Field>
+
+            {argsError ? (
+              <p
+                className="break-words [overflow-wrap:anywhere] text-destructive text-xs"
+                data-testid="tool-test-error"
+                role="alert"
+              >
+                {argsError}
+              </p>
+            ) : null}
+
+            <div className="flex justify-end">
+              <Button
+                data-testid="tool-test-run"
+                disabled={testTool.isPending}
+                onClick={() => {
+                  let parsed: unknown;
+                  try {
+                    parsed = JSON.parse(effectiveArgsJson || "{}");
+                  } catch {
+                    setArgsError("参数不是有效的 JSON，请修正后再试。");
+                    return;
+                  }
+                  if (
+                    !parsed ||
+                    typeof parsed !== "object" ||
+                    Array.isArray(parsed)
+                  ) {
+                    setArgsError("测试参数必须是 JSON 对象（例如 {}）。");
+                    return;
+                  }
+                  const runTest = () => {
+                    setArgsError(null);
+                    testTool.mutate({
+                      serverId: key,
+                      toolName,
+                      args: parsed as Record<string, unknown>,
+                    });
+                  };
+                  if (tool.effect === "write" || tool.destructive) {
+                    void confirmDialog({
+                      title: `确认测试调用写入工具「${toolName}」？`,
+                      description: tool.destructive
+                        ? "此工具声明具有破坏性影响，直接测试会在真实连接器上执行并记录审计日志。"
+                        : "此工具具有写入效果，直接测试会在真实连接器上执行并记录审计日志。",
+                      confirmLabel: "确认运行测试",
+                      destructive: tool.destructive,
+                    }).then((confirmed) => {
+                      if (confirmed) runTest();
+                    });
+                    return;
+                  }
+                  runTest();
+                }}
+                size="sm"
+                type="button"
+              >
+                <IconPlayerPlay aria-hidden="true" className="size-3.5" />
+                {testTool.isPending ? "执行中…" : "运行测试"}
+              </Button>
+            </div>
+
+            {testResult ? (
+              <div
+                className="space-y-2 rounded-lg border border-border/70 bg-muted/30 p-3"
+                data-testid="tool-test-result"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <StatusBadge
+                    size="xs"
+                    tone={testResult.ok ? "ok" : "danger"}
+                  >
+                    {testResult.ok ? "执行成功" : "执行失败"}
+                  </StatusBadge>
+                  <span
+                    className="font-mono text-muted-foreground"
+                    data-testid="tool-test-latency"
+                  >
+                    {`${testResult.latencyMs} ms`}
+                  </span>
+                </div>
+                {testResult.error ? (
+                  <p
+                    className="break-words [overflow-wrap:anywhere] text-destructive text-xs"
+                    role="alert"
+                  >
+                    {testResult.error}
+                  </p>
+                ) : null}
+                {testResult.text ? (
+                  <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/80 p-2.5 font-mono text-xs text-foreground">
+                    {testResult.text}
+                  </pre>
+                ) : !testResult.error && testResult.images.length === 0 ? (
+                  <p className="text-muted-foreground text-xs">
+                    {"工具执行完成，未返回文本内容。"}
+                  </p>
+                ) : null}
+                {testResult.images.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {testResult.images.map((img, idx) => (
+                      <img
+                        alt={`测试返回图像 ${idx + 1}`}
+                        className="max-h-64 rounded-md border border-border/60 object-contain"
+                        key={`${img.mediaType}-${img.data.slice(0, 32)}-${img.data.length}`}
+                        src={`data:${img.mediaType};base64,${img.data}`}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </Card>
+        )}
       </PageSection>
 
       <PageSection

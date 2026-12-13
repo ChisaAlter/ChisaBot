@@ -366,6 +366,32 @@ export function createPluginAuditStore(auditStore: AuditStore) {
             },
       });
     },
+
+    async recordAdminToolTested(input: {
+      serverId: string;
+      toolName: string;
+      actor: string;
+      initiator?: AuditInitiator;
+      succeeded: boolean;
+      latencyMs: number;
+      failure?: string;
+    }): Promise<void> {
+      const ref = `${input.serverId}/${input.toolName}`;
+      await recordAuditEvent(auditStore, {
+        eventType: "mcp.admin_tool_tested",
+        targetType: "mcp_tool",
+        targetId: ref,
+        ...(input.initiator ? { initiator: input.initiator } : {}),
+        payload: {
+          actor: input.actor,
+          server: input.serverId,
+          tool: input.toolName,
+          outcome: input.succeeded ? "succeeded" : "failed",
+          latencyMs: input.latencyMs,
+          ...(input.failure ? { failure: input.failure.slice(0, 400) } : {}),
+        },
+      });
+    },
   };
 }
 

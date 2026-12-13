@@ -602,6 +602,69 @@ export function createPluginRoutes(
   });
 
   /**
+   * Direct admin single-tool test invocation without requiring a Bot grant.
+   * Guarded by `requireAdmin`, enforces URL admission / SSRF / redirect blocking,
+   * scrubs secrets from errors, and writes an audit row for every attempt.
+   */
+  routes.post(
+    "/servers/:id/tools/:tool/test",
+    requireUser,
+    async (context) => {
+      const forbidden = requireAdmin(context);
+      if (forbidden) return forbidden;
+
+      const serverId = context.req.param("id")?.trim() ?? "";
+      const toolName = context.req.param("tool")?.trim() ?? "";
+      if (!serverId || !toolName) {
+        return context.json(
+          { error: "A server id and tool name are required." },
+          400,
+        );
+      }
+
+      const body = (await context.req.json().catch(() => null)) as {
+        args?: unknown;
+      } | null;
+      if (
+        body?.args !== undefined &&
+        (typeof body.args !== "object" ||
+          body.args === null ||
+          Array.isArray(body.args) ||
+          Object.getPrototypeOf(body.args) !== Object.prototype)
+      ) {
+        return context.json(
+          { error: "Tool arguments must be a JSON object." },
+          400,
+        );
+      }
+
+      try {
+        const result = await store.testToolAsAdmin({
+          serverId,
+          toolName,
+          args: (body?.args as Record<string, unknown> | undefined) ?? {},
+          actorId: context.var.actor.id,
+          actorLabel: actorEmail(context),
+          initiator: {
+            kind: "person",
+            surface: "web",
+          },
+          signal: context.req.raw.signal,
+        });
+        return context.json(result);
+      } catch (error) {
+        if (error instanceof CatalogueEntryUnknownError) {
+          return context.json({ error: error.message }, 404);
+        }
+        if (error instanceof CustomServerRefusedError) {
+          return context.json({ error: error.message }, 400);
+        }
+        throw error;
+      }
+    },
+  );
+
+  /**
    * Add a server by URL.
    *
    * Its own endpoint rather than a flag on the one above, so that "an administrator pointed this
