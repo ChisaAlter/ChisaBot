@@ -100,18 +100,24 @@ function isPasteShortcut(event: KeyboardEvent): boolean {
  * select or contenteditable is someone typing into this page while driving: the recorder's
  * workflow name, the secret box under the screen. Taking those keys left the fields dead.
  */
+const LOCAL_INTERACTIVE_SELECTOR =
+  'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="listbox"]';
+
 function isLocalField(
   target: EventTarget | null,
   imeInput: HTMLTextAreaElement | null = null,
 ): boolean {
   if (imeInput && target === imeInput) return false;
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      target.tagName === "INPUT" ||
-      target.tagName === "TEXTAREA" ||
-      target.tagName === "SELECT")
-  );
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.isContentEditable ||
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT"
+  ) {
+    return true;
+  }
+  return Boolean(target.closest(LOCAL_INTERACTIVE_SELECTOR));
 }
 
 type Props = {
@@ -720,6 +726,7 @@ export function LiveScreen({
             event.keyCode === 229;
           if (isCompositionKey) {
             if (event.key === "Escape") {
+              event.preventDefault();
               isComposingRef.current = false;
               if (imeInputRef.current) {
                 imeInputRef.current.value = "";
@@ -976,7 +983,8 @@ export function LiveScreen({
       >
         <textarea
           ref={imeInputRef}
-          aria-hidden="true"
+          aria-hidden={driving ? undefined : true}
+          aria-label="远程浏览器输入区，按 Esc 交还控制并退出"
           autoCapitalize="off"
           autoComplete="off"
           autoCorrect="off"
@@ -1011,7 +1019,7 @@ export function LiveScreen({
             left: `${imePosition.x}px`,
             top: `${imePosition.y}px`,
           }}
-          tabIndex={-1}
+          tabIndex={driving ? 0 : -1}
         />
     <canvas
       ref={canvasRef}

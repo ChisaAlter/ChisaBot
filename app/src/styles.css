@@ -4086,6 +4086,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .computer-urlbar-field input::placeholder { color: var(--ink-4, var(--ink-3)); }
 .computer-urlbar-problem { margin: 0 6px; font-size: 13px; color: var(--destructive, #dc2626); }
 .computer-screen { background: linear-gradient(160deg, rgba(224, 240, 255, 0.9), rgba(246, 250, 255, 0.95)); }
+.computer-screen:focus-within { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .dark .computer-screen { background: linear-gradient(160deg, rgba(56, 78, 110, 0.55), rgba(30, 41, 59, 0.6)); }
 .computer-screen-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--ink-3); animation: rail-pane-in var(--dur-2) var(--ease-out); }
 .computer-screen-wait.is-dim { background: rgba(255, 255, 255, 0.55); color: var(--ink-2); }

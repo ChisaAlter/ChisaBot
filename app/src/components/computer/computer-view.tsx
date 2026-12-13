@@ -1435,10 +1435,18 @@ export function ComputerView({
                       ) : null}
                       <span
                         className="ctk-status"
-                        title={control?.reason ? control.reason : undefined}
+                        title={
+                          wheelHere
+                            ? recordingId
+                              ? `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏） · 按 Esc 退出`
+                              : footPresence
+                            : control?.reason
+                              ? control.reason
+                              : undefined
+                        }
                       >
                         {wheelHere && recordingId ? (
-                          `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏）`
+                          `正在录制示教 · 已录 ${recordedCount} 步（敏感字段自动脱敏） · 按 Esc 退出`
                         ) : control?.requested &&
                           !driving &&
                           !control.transitioning ? (
