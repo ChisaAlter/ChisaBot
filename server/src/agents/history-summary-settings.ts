@@ -8,6 +8,7 @@
 import { eq } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 import type { Database } from "../db/client";
@@ -134,6 +135,13 @@ export function createHistorySummaryModelService(options: {
         context.header("Cache-Control", "no-store");
         await next();
       });
+      routes.use(
+        "*",
+        bodyLimit({
+          maxSize: 16 * 1024,
+          onError: (c) => c.json({ error: "请求体过大。" }, 413),
+        }),
+      );
       routes.get("/", async (context) => context.json(await service.get()));
       routes.put("/", async (context) => {
         const body = await context.req.json().catch(() => null);

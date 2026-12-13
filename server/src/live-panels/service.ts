@@ -14,6 +14,7 @@
  */
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import {
   inspectRenderUiSpec,
@@ -1330,6 +1331,13 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
   function routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>) {
     const app = new Hono<{ Variables: AppVariables }>();
     app.use("*", requireUser);
+    app.use(
+      "*",
+      bodyLimit({
+        maxSize: 64 * 1024,
+        onError: (c) => c.json({ error: "请求体过大。" }, 413),
+      }),
+    );
     const fail = (
       c: { json: (b: unknown, s: number) => Response },
       error: unknown,
