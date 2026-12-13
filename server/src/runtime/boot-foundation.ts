@@ -2,7 +2,10 @@ import { sql } from "drizzle-orm";
 import { configureBotLifecycle } from "../agents/lifecycle";
 import { createBotReset } from "../agents/lifecycle-reset";
 import { createAgentProfileStore } from "../agents/profile-store";
-import { createRuntimeAgentLoader } from "../agents/runtime-agents";
+import {
+  createRuntimeAgentLoader,
+  createRuntimeSingleAgentLoader,
+} from "../agents/runtime-agents";
 import { createSourceResolvers } from "../agents/turn-tool-assembly";
 import { createWakeUpStore } from "../agents/wake-up";
 import { createAuditStore } from "../audit";
@@ -181,6 +184,11 @@ export async function bootCoreFoundation(deps: {
     agentVault,
     config.managedAgent,
   );
+  const loadAgentForActor = createRuntimeSingleAgentLoader(
+    database,
+    agentVault,
+    config.managedAgent,
+  );
   await synchronizeTenantPackage(database, tenantPackage);
 
   const peopleStore = createPeopleStore(
@@ -277,6 +285,7 @@ export async function bootCoreFoundation(deps: {
     auth,
     identity,
     loadAgentsForActor,
+    loadAgentForActor,
     peopleStore,
     bootAuditStore,
     sandboxedStore,
