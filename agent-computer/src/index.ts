@@ -6,7 +6,6 @@ import { isHandoffSource } from "../../shared/computer-control";
 import { downloadHeaders } from "../../shared/file-download";
 import type { Release } from "./action-barrier";
 import {
-  cutAtCodeUnits,
   parseAriaSnapshot,
   type SnapshotElement,
 } from "./aria-snapshot";
@@ -20,7 +19,7 @@ import {
 import { isPlainBotId } from "./bot-id";
 import { browserRuntimeFromEnv } from "./browser-runtime";
 import { CaptureBusyError } from "./capture-gate";
-import { detectChallenge } from "./challenge";
+import { detectChallenge, handoffChallenge } from "./challenge";
 import {
   ControlError,
   ControlRequestError,
@@ -34,17 +33,18 @@ import { type BrowserDownload, DOWNLOAD_SETTLE_WAIT_MS } from "./downloads";
 import { handleEgressPolicyRequest, startEgressFilter } from "./egress";
 import { identity } from "./identity";
 import {
-  collectVisibleNoticeSnapshot,
+  collectActionProbeSnapshot,
   diffNewLimitNotice,
   LIMIT_NOTICE_MAX_LENGTH,
   LIMIT_NOTICE_SELECTOR,
+  type PostActionProbeChallengeSignal,
 } from "./limit-notice";
 import {
   chooseClickedOption,
   chooseNativeOption,
   focusNativeSelect,
   NATIVE_SELECT_HINT,
-  nativeSelectKind,
+  resolveNativeSelectKind,
   SelectOptionError,
 } from "./native-select";
 import {
@@ -58,7 +58,7 @@ import {
   previewShot,
 } from "./preview-shot";
 import { createProfiles, numberFromEnv, VIEWPORT } from "./profiles";
-import { visiblePageText } from "./readable-text";
+import { inspectPage } from "./readable-text";
 import {
   EXEC_MAX_TIMEOUT_MS,
   parseExecTimeout,
@@ -77,7 +77,6 @@ import {
 import { type BotSession, createSessions } from "./sessions";
 import { createShell } from "./shell";
 import { fillSignIn, parseSignInFill } from "./sign-in";
-import { detectSiteBlock } from "./site-block";
 import {
   DEFAULT_START_LINKS,
   ensureStartPage,
@@ -496,37 +495,6 @@ async function currentPage(
 }
 
 /**
- * The page as text, the way a reader sees it.
- *
- * Script and style bodies are dropped rather than included: they are the bulk of a modern page and
- * none of it is what anybody asked about, so leaving them in spends the extract on noise and pushes
- * the actual article past the limit.
- */
-async function readablePageText(
-  target: Page,
-): Promise<{ text: string; truncated: boolean }> {
-  // 只要人看得见的字：藏着的备用提示不算（§101.8，readable-text.ts）。
-  const raw = await target.evaluate(visiblePageText);
-
-  const collapsed = raw.replace(/\n{3,}/g, "\n\n").trim();
-  return {
-    /*
-     * Cut between characters, not through one. #539 fixed this for a control's name and value in the
-     * snapshot and left the page text, which is the same bug at thirty times the length: `slice`
-     * counts UTF-16 code units, an emoji is two, and a limit landing between the halves hands the Bot
-     * a lone high surrogate that reads as U+FFFD — a character that is not on the page.
-     *
-     * More likely to bite here than there, for the reason the limit is bigger. A 200-unit control
-     * name rarely reaches an emoji; 6000 units of somebody's page usually passes through several, and
-     * whether the cut lands mid-character is decided by whatever was above it.
-     */
-    text: cutAtCodeUnits(collapsed, TEXT_EXTRACT_LIMIT),
-    // Unaffected by the line above: dropping one more unit cannot make an over-limit string fit.
-    truncated: collapsed.length > TEXT_EXTRACT_LIMIT,
-  };
-}
-
-/**
  * Describe everything on the page a Bot can act on.
  *
  * Uses Playwright's AI snapshot rather than stamping attributes into the DOM. `ariaSnapshot` keeps
@@ -602,19 +570,20 @@ function locateRef(
  * `count()` resolves immediately rather than waiting, so a ref that names nothing is refused in
  * milliseconds instead of holding the action open for the full timeout.
  */
-async function resolveRef(
+async function resolveRefWithNativeKind(
   session: BotSession,
   target: Page,
   ref: string,
   expectedSnapshotId: number | undefined,
 ) {
   const locator = locateRef(session, target, ref, expectedSnapshotId);
-  if ((await locator.count()) === 0) {
+  const { exists, kind } = await resolveNativeSelectKind(locator);
+  if (!exists) {
     throw new StaleSnapshotError(
       `Nothing on this page has the ref ${ref}. Take a new snapshot and use the refs it returns.`,
     );
   }
-  return locator;
+  return { locator, native: kind };
 }
 
 class StaleSnapshotError extends Error {
@@ -1553,28 +1522,27 @@ serve<StreamData>({
           // Bumping the generation makes an action carrying one fail with "take a new snapshot" rather
           // than fall through to a selector that matches nothing and read as a missing element.
           session.snapshotId += 1;
-          const extract = await readablePageText(target);
-          // 硬拦截页（「Sorry, you have been blocked」）：告诉 BOT 别重试、照实转告，并在页面上盖中文提示。
-          const siteBlock = await detectSiteBlock(target);
+          const inspected = await inspectPage(target, session.control, {
+            textLimit: TEXT_EXTRACT_LIMIT,
+            cfMitigated: response
+              ? await response.headerValue("cf-mitigated")
+              : undefined,
+            toolCallId:
+              typeof body?.toolCallId === "string"
+                ? body.toolCallId
+                : undefined,
+          });
           const riskControl = profiles.recentRisk(botId);
           return json({
-            url: target.url(),
-            title: await target.title(),
-            text: extract.text,
-            truncated: extract.truncated,
+            url: inspected.url,
+            title: inspected.title,
+            text: inspected.text,
+            truncated: inspected.truncated,
             elapsedMs: Date.now() - startedAt,
-            ...(siteBlock ? { siteBlock } : {}),
+            ...(inspected.siteBlock ? { siteBlock: inspected.siteBlock } : {}),
             ...(riskControl ? { riskControl } : {}),
             ...(downloads.length > 0 ? { downloads } : {}),
-            challenge: await detectChallenge(target, session.control, {
-              cfMitigated: response
-                ? await response.headerValue("cf-mitigated")
-                : undefined,
-              toolCallId:
-                typeof body?.toolCallId === "string"
-                  ? body.toolCallId
-                  : undefined,
-            }),
+            challenge: inspected.challenge,
           });
         } catch (error) {
           if (
@@ -1830,17 +1798,18 @@ serve<StreamData>({
       if (url.pathname === "/read" && request.method === "GET") {
         try {
           const target = await currentPage(botId);
-          const extract = await readablePageText(target);
-          const siteBlock = await detectSiteBlock(target);
+          const inspected = await inspectPage(target, session.control, {
+            textLimit: TEXT_EXTRACT_LIMIT,
+          });
           const riskControl = profiles.recentRisk(botId);
           return json({
-            url: target.url(),
-            title: await target.title(),
-            text: extract.text,
-            truncated: extract.truncated,
-            ...(siteBlock ? { siteBlock } : {}),
+            url: inspected.url,
+            title: inspected.title,
+            text: inspected.text,
+            truncated: inspected.truncated,
+            ...(inspected.siteBlock ? { siteBlock: inspected.siteBlock } : {}),
             ...(riskControl ? { riskControl } : {}),
-            challenge: await detectChallenge(target, session.control),
+            challenge: inspected.challenge,
           });
         } catch (error) {
           return json(
@@ -1898,20 +1867,18 @@ serve<StreamData>({
               collect: (sinceCursor, waitMs, abortSignal) =>
                 profiles.waitForDownloads(botId, sinceCursor, waitMs, abortSignal),
             },
+            {
+              checkChallenge:
+                url.pathname === "/click" || url.pathname === "/type",
+              toolCallId:
+                typeof body.toolCallId === "string"
+                  ? body.toolCallId
+                  : undefined,
+            },
           );
-          const challenge =
-            url.pathname === "/click" || url.pathname === "/type"
-              ? await detectChallenge(target, session.control, {
-                  toolCallId:
-                    typeof body.toolCallId === "string"
-                      ? body.toolCallId
-                      : undefined,
-                }).catch(() => undefined)
-              : undefined;
           return json({
             ...detail,
             elapsedMs: Date.now() - startedAt,
-            ...(challenge ? { challenge } : {}),
           });
         } catch (error) {
           /*
@@ -2079,15 +2046,20 @@ type ActionProbe = {
   url: string;
   title: string;
   notices: string[];
+  challengeSignal?: PostActionProbeChallengeSignal;
   ok: boolean;
 };
 
-async function probeActionSignals(target: Page): Promise<ActionProbe> {
+async function probeActionSignals(
+  target: Page,
+  includeChallenge = false,
+): Promise<ActionProbe> {
   const url = target.url();
   const snapshot = await within(
-    target.evaluate(collectVisibleNoticeSnapshot, {
+    target.evaluate(collectActionProbeSnapshot, {
       selector: LIMIT_NOTICE_SELECTOR,
       maxLength: LIMIT_NOTICE_MAX_LENGTH,
+      includeChallenge,
     }),
     ACTION_PROBE_TIMEOUT_MS,
     null,
@@ -2099,6 +2071,9 @@ async function probeActionSignals(target: Page): Promise<ActionProbe> {
     url,
     title: snapshot.title,
     notices: snapshot.notices,
+    ...(snapshot.challengeSignal
+      ? { challengeSignal: snapshot.challengeSignal }
+      : {}),
     ok: true,
   };
 }
@@ -2132,12 +2107,16 @@ async function performAction(
   signal?: AbortSignal,
   getRiskControl?: () => { url: string; reason: string } | undefined,
   downloadTracker?: ActionDownloadTracker,
+  options?: { checkChallenge?: boolean; toolCallId?: string },
 ): Promise<Record<string, unknown>> {
   const actionStartedAt = Date.now();
   const downloadCursor = downloadTracker?.cursor() ?? 0;
-  const before = await probeActionSignals(target);
+  const before = await probeActionSignals(target, false);
   const result = await executeAction(session, target, action, body, signal);
-  const after = await probeActionSignals(target);
+  const after = await probeActionSignals(
+    target,
+    options?.checkChallenge === true,
+  );
   const urlChanged = after.url !== before.url;
   const titleChanged =
     before.ok && after.ok ? after.title !== before.title : false;
@@ -2145,6 +2124,16 @@ async function performAction(
     before.ok && after.ok
       ? diffNewLimitNotice(before.notices, after.notices)
       : undefined;
+  let challenge: ReturnType<typeof handoffChallenge>;
+  if (options?.checkChallenge && after.ok && after.challengeSignal) {
+    try {
+      challenge = handoffChallenge(session.control, after.challengeSignal, {
+        toolCallId: options.toolCallId,
+      });
+    } catch {
+      challenge = undefined;
+    }
+  }
   const riskControl = getRiskControl?.();
   const remainingBudgetMs = Math.max(
     0,
@@ -2164,6 +2153,7 @@ async function performAction(
     ...(limitReached ? { limitReached } : {}),
     ...(riskControl ? { riskControl } : {}),
     ...(downloads.length > 0 ? { downloads } : {}),
+    ...(challenge ? { challenge } : {}),
   };
 }
 
@@ -2182,10 +2172,14 @@ async function executeAction(
 
   if (action === "/click") {
     if (!ref) throw new Error("A click needs the ref of an element to click.");
-    const element = await resolveRef(session, target, ref, expected);
     // 原生下拉框（§100）：点开会弹出页面外的系统列表，之后填写 / 按键都会卡到超时。
     // 点下拉框本身只聚焦并列出选项；点其中一项就直接选中它。
-    const native = await nativeSelectKind(element, ACTION_TIMEOUT_MS);
+    const { locator: element, native } = await resolveRefWithNativeKind(
+      session,
+      target,
+      ref,
+      expected,
+    );
     if (native === "select") {
       const listed = await focusNativeSelect(element, ACTION_TIMEOUT_MS);
       return {
@@ -2210,9 +2204,14 @@ async function executeAction(
     if (typeof body.text !== "string") {
       throw new Error("Typing needs the text to enter.");
     }
-    const field = await resolveRef(session, target, ref, expected);
     // 原生下拉框（§100）：「填写」= 选中文字或值对应的那一项。select 不是输入框，`fill` 会一直等到超时。
-    if ((await nativeSelectKind(field, ACTION_TIMEOUT_MS)) === "select") {
+    const { locator: field, native } = await resolveRefWithNativeKind(
+      session,
+      target,
+      ref,
+      expected,
+    );
+    if (native === "select") {
       const chosen = await chooseNativeOption(field, body.text, acting);
       return {
         action: "select",
@@ -2292,10 +2291,15 @@ async function executeAction(
       throw new Error("A key press needs a key name, such as Enter or Tab.");
     }
     if (ref) {
-      const element = await resolveRef(session, target, ref, expected);
       // 原生下拉框上按键：弹出的系统列表会让按键卡到超时（用户截图里的第二轮）。先收起列表，
       // 结果里提醒机器人用 computer_type 选（§100）。
-      if ((await nativeSelectKind(element, ACTION_TIMEOUT_MS)) === "select") {
+      const { locator: element, native } = await resolveRefWithNativeKind(
+        session,
+        target,
+        ref,
+        expected,
+      );
+      if (native === "select") {
         await element
           .evaluate((el) => (el as HTMLElement).blur(), undefined, {
             timeout: ACTION_TIMEOUT_MS,

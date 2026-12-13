@@ -81,128 +81,148 @@ export function classifyChallenge(signal: Signal): Classification | undefined {
   }
 }
 
-/** Called only on navigate/read/snapshot. Does not solve, click, or reload a challenge. */
-export async function detectChallenge(
-  page: Page,
+/**
+ * 注入页面执行的 challenge DOM 采集函数（传递给 `page.evaluate`，禁止引用外部作用域）。
+ * 对 iframe src、overlay 文本、控件标签先做正则预过滤再读取布局样式，缓存单元素 rect，
+ * 并仅在短页面且含扫码提示时才扫描二维码 DOM。
+ */
+export function collectChallengeDomSignal(): ChallengeSignal {
+  const rectCache = new WeakMap<Element, DOMRect>();
+  const rectOf = (element: Element): DOMRect => {
+    let cached = rectCache.get(element);
+    if (!cached) {
+      cached = element.getBoundingClientRect();
+      rectCache.set(element, cached);
+    }
+    return cached;
+  };
+  const visible = (element: Element) => {
+    const style = getComputedStyle(element);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      Number(style.opacity) === 0
+    ) {
+      return false;
+    }
+    const bounds = rectOf(element);
+    return (
+      bounds.width > 0 &&
+      bounds.height > 0 &&
+      bounds.bottom > 0 &&
+      bounds.right > 0 &&
+      bounds.top < innerHeight &&
+      bounds.left < innerWidth
+    );
+  };
+  const frames = Array.from(document.querySelectorAll("iframe[src]"));
+  let hasChallengeFrame = false;
+  let hasCnFrame = false;
+  for (const frame of frames) {
+    if (hasChallengeFrame && hasCnFrame) break;
+    const src = frame.getAttribute("src") ?? "";
+    if (
+      !hasChallengeFrame &&
+      /(?:google\.com\/recaptcha|recaptcha\.net\/recaptcha|hcaptcha\.com\/|challenges\.cloudflare\.com\/)/i.test(
+        src,
+      ) &&
+      visible(frame)
+    ) {
+      hasChallengeFrame = true;
+    }
+    if (
+      !hasCnFrame &&
+      (/geetest|tcaptcha|captcha\.qq\.com/i.test(src) ||
+        (/alicdn/i.test(src) && /captcha|punish/i.test(src))) &&
+      visible(frame)
+    ) {
+      hasCnFrame = true;
+    }
+  }
+  const cnWidgets = hasCnFrame
+    ? []
+    : Array.from(
+        document.querySelectorAll(
+          [
+            ".geetest_holder",
+            ".geetest_panel_box",
+            "#tcaptcha_iframe",
+            "#tcaptcha_transform_dy",
+            "#nc_1_wrapper",
+            ".nc-container",
+            ".secsdk-captcha-drag-wrapper",
+            ".captcha-verify-container",
+          ].join(", "),
+        ),
+      );
+  const hasCnCaptchaWidget = hasCnFrame || cnWidgets.some(visible);
+  const cnChallengePromptRe =
+    /拖动滑块|请按住滑块|向右滑动完成拼图|完成安全验证|请完成人机验证|请使用手机扫码|扫码登录/;
+  const cnQrPromptRe = /请使用手机扫码|扫码登录/;
+  const overlays = Array.from(
+    document.querySelectorAll(
+      '[role="dialog"], [aria-modal="true"], [class*="captcha" i], [class*="verify" i], [class*="qrcode" i], [class*="login" i], [class*="modal" i], [class*="mask" i], [class*="popup" i]',
+    ),
+  );
+  let hasBlockingOverlay = false;
+  let hasBlockingQrOverlay = false;
+  for (const overlay of overlays) {
+    if (hasBlockingOverlay && hasBlockingQrOverlay) break;
+    const overlayText = overlay.textContent ?? "";
+    if (!cnChallengePromptRe.test(overlayText)) continue;
+    if (!visible(overlay)) continue;
+    const bounds = rectOf(overlay);
+    if (bounds.width < 180 || bounds.height < 120) continue;
+    hasBlockingOverlay = true;
+    if (cnQrPromptRe.test(overlayText)) hasBlockingQrOverlay = true;
+  }
+  const visibleChallengeControl =
+    hasChallengeFrame ||
+    Array.from(
+      document.querySelectorAll(
+        'input[type="checkbox"], [role="checkbox"], button',
+      ),
+    ).some((control) => {
+      const label =
+        control.getAttribute("aria-label") ??
+        control.closest("label")?.textContent ??
+        control.textContent ??
+        "";
+      if (!/human|not a robot|verify|captcha/i.test(label)) return false;
+      return visible(control);
+    });
+  // biome-ignore lint/performance/useDomNodeTextContent: 要的是渲染后的可见正文，textContent 会带上隐藏节点
+  const text = (document.body?.innerText ?? "").slice(0, 20_000);
+  const shouldCheckQrElement =
+    !hasBlockingQrOverlay &&
+    text.trim().length <= 600 &&
+    cnQrPromptRe.test(text);
+  const hasVisibleQrElement = shouldCheckQrElement
+    ? Array.from(
+        document.querySelectorAll(
+          '[class*="qr" i], [class*="scan" i], img[alt*="扫码"], img[alt*="二维码"], img[src*="qr" i], canvas',
+        ),
+      ).some((element) => {
+        if (!visible(element)) return false;
+        const bounds = rectOf(element);
+        return bounds.width >= 60 && bounds.height >= 60;
+      })
+    : false;
+  const hasQrLogin = hasBlockingQrOverlay || hasVisibleQrElement;
+  return {
+    text,
+    visibleChallengeControl,
+    hasCnCaptchaWidget,
+    hasQrLogin,
+    hasBlockingOverlay,
+  };
+}
+
+export function handoffChallenge(
   control: Control,
-  options: { cfMitigated?: string | null; toolCallId?: string } = {},
-): Promise<BrowserChallenge | undefined> {
-  const signal =
-    options.cfMitigated?.trim().toLowerCase() === "challenge"
-      ? {
-          text: "",
-          visibleChallengeControl: false,
-          cfMitigated: options.cfMitigated,
-        }
-      : await page.evaluate(() => {
-          const visible = (element: Element) => {
-            const style = getComputedStyle(element);
-            const bounds = element.getBoundingClientRect();
-            return (
-              style.display !== "none" &&
-              style.visibility !== "hidden" &&
-              Number(style.opacity) !== 0 &&
-              bounds.width > 0 &&
-              bounds.height > 0 &&
-              bounds.bottom > 0 &&
-              bounds.right > 0 &&
-              bounds.top < innerHeight &&
-              bounds.left < innerWidth
-            );
-          };
-          const frames = Array.from(document.querySelectorAll("iframe[src]"));
-          const challengeFrames = frames.filter((frame) => {
-            const src = frame.getAttribute("src") ?? "";
-            return (
-              /(?:google\.com\/recaptcha|recaptcha\.net\/recaptcha|hcaptcha\.com\/|challenges\.cloudflare\.com\/)/i.test(
-                src,
-              ) && visible(frame)
-            );
-          });
-          const cnFrames = frames.some((frame) => {
-            const src = frame.getAttribute("src") ?? "";
-            return (
-              visible(frame) &&
-              (/geetest|tcaptcha|captcha\.qq\.com/i.test(src) ||
-                (/alicdn/i.test(src) && /captcha|punish/i.test(src)))
-            );
-          });
-          const cnWidgets = Array.from(
-            document.querySelectorAll(
-              [
-                ".geetest_holder",
-                ".geetest_panel_box",
-                "#tcaptcha_iframe",
-                "#tcaptcha_transform_dy",
-                "#nc_1_wrapper",
-                ".nc-container",
-                ".secsdk-captcha-drag-wrapper",
-                ".captcha-verify-container",
-              ].join(", "),
-            ),
-          );
-          const hasCnCaptchaWidget = cnFrames || cnWidgets.some(visible);
-          const cnChallengePromptRe =
-            /拖动滑块|请按住滑块|向右滑动完成拼图|完成安全验证|请完成人机验证|请使用手机扫码|扫码登录/;
-          const cnQrPromptRe = /请使用手机扫码|扫码登录/;
-          const overlays = Array.from(
-            document.querySelectorAll(
-              '[role="dialog"], [aria-modal="true"], [class*="captcha" i], [class*="verify" i], [class*="qrcode" i], [class*="login" i], [class*="modal" i], [class*="mask" i], [class*="popup" i]',
-            ),
-          );
-          let hasBlockingOverlay = false;
-          let hasBlockingQrOverlay = false;
-          for (const overlay of overlays) {
-            if (!visible(overlay)) continue;
-            const bounds = overlay.getBoundingClientRect();
-            if (bounds.width < 180 || bounds.height < 120) continue;
-            const overlayText = overlay.textContent ?? "";
-            if (cnChallengePromptRe.test(overlayText)) {
-              hasBlockingOverlay = true;
-              if (cnQrPromptRe.test(overlayText)) hasBlockingQrOverlay = true;
-            }
-          }
-          const hasVisibleQrElement = Array.from(
-            document.querySelectorAll(
-              '[class*="qr" i], [class*="scan" i], img[alt*="扫码"], img[alt*="二维码"], img[src*="qr" i], canvas',
-            ),
-          ).some((element) => {
-            if (!visible(element)) return false;
-            const bounds = element.getBoundingClientRect();
-            return bounds.width >= 60 && bounds.height >= 60;
-          });
-          const controls = Array.from(
-            document.querySelectorAll(
-              'input[type="checkbox"], [role="checkbox"], button',
-            ),
-          );
-          const visibleChallengeControl =
-            challengeFrames.length > 0 ||
-            controls.some(
-              (control) =>
-                visible(control) &&
-                /human|not a robot|verify|captcha/i.test(
-                  control.getAttribute("aria-label") ??
-                    control.closest("label")?.textContent ??
-                    control.textContent ??
-                    "",
-                ),
-            );
-          // biome-ignore lint/performance/useDomNodeTextContent: 要的是渲染后的可见正文，textContent 会带上隐藏节点
-          const text = (document.body?.innerText ?? "").slice(0, 20_000);
-          const hasQrLogin =
-            hasBlockingQrOverlay ||
-            (hasVisibleQrElement &&
-              text.trim().length <= 600 &&
-              cnQrPromptRe.test(text));
-          return {
-            text,
-            visibleChallengeControl,
-            hasCnCaptchaWidget,
-            hasQrLogin,
-            hasBlockingOverlay,
-          };
-        });
+  signal: ChallengeSignal,
+  options: { toolCallId?: string } = {},
+): BrowserChallenge | undefined {
   const result = classifyChallenge(signal);
   if (!result) return undefined;
   const request = control.requestHelp(
@@ -213,4 +233,23 @@ export async function detectChallenge(
   if (!request)
     throw new Error("The challenge handoff did not produce a request.");
   return { ...result, requestId: request.id };
+}
+
+/** Called only on navigate/read/snapshot. Does not solve, click, or reload a challenge. */
+export async function detectChallenge(
+  page: Page,
+  control: Control,
+  options: { cfMitigated?: string | null; toolCallId?: string } = {},
+): Promise<BrowserChallenge | undefined> {
+  const signal: ChallengeSignal =
+    options.cfMitigated?.trim().toLowerCase() === "challenge"
+      ? {
+          text: "",
+          visibleChallengeControl: false,
+          cfMitigated: options.cfMitigated,
+        }
+      : await page.evaluate(collectChallengeDomSignal);
+  return handoffChallenge(control, signal, {
+    toolCallId: options.toolCallId,
+  });
 }
