@@ -65,6 +65,7 @@ import {
 import { toast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
 import { useInterval } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 import {
   ACTION_LABEL,
   bytesText,
@@ -1647,7 +1648,7 @@ export function ThisPcPanel({
   useEffect(() => {
     if (!recordingShortcut) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (isComposing(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (

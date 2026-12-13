@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { isComposing } from "@/lib/composing";
 import {
   type UserFormField,
   validateFieldAnswer,
@@ -430,7 +431,7 @@ export function StructuredQuestionBody({
             if (
               event.key === "Enter" &&
               !event.shiftKey &&
-              !event.nativeEvent.isComposing
+              !isComposing(event)
             ) {
               event.preventDefault();
               submit(text);

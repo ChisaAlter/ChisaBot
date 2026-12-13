@@ -20,6 +20,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useDeferWhileResizing, useIsMobile, useWindowEvent } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 import { isPhone } from "@/lib/device";
 import { keyOf } from "@/lib/hotkeys/hotkeys";
 import { useBackDismiss } from "@/lib/overlay-back";
@@ -234,12 +235,6 @@ function SidebarProvider({
   );
 }
 
-/** 组字中的按键：Chromium 标 isComposing，WebKit 发 keyCode 229。 */
-export function isImeEscape(event: Event | undefined): boolean {
-  const key = event as KeyboardEvent | undefined;
-  return Boolean(key && (key.isComposing || key.keyCode === 229));
-}
-
 function Sidebar({
   side = "left",
   variant = "sidebar",
@@ -303,7 +298,7 @@ function Sidebar({
           if (
             !next &&
             details?.reason === "escape-key" &&
-            isImeEscape(details.event)
+            isComposing(details.event)
           ) {
             details.cancel?.();
             return;

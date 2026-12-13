@@ -87,6 +87,7 @@ import {
   setThreadUi,
   wasJustSent,
 } from "@/lib/chat/ui-memory";
+import { isComposing } from "@/lib/composing";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
 import { newId } from "@/lib/new-id";
@@ -1001,11 +1002,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (
-      event.nativeEvent.isComposing ||
-      isComposingRef.current ||
-      event.keyCode === 229
-    ) {
+    if (isComposing(event) || isComposingRef.current) {
       return;
     }
 

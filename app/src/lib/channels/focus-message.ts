@@ -2,6 +2,7 @@
  * DOG-04：Ctrl+K 正文命中深链到消息 — 滚进可视区并短暂高亮（对齐设置搜索 SettingsFind）。
  * 只用 scrollIntoViewWithin（§98.5），避免原生 scrollIntoView 拖动 keep-alive 聊天。
  */
+import { isComposing } from "@/lib/composing";
 import { scrollIntoViewWithin, scrollParentOf } from "@/lib/scroll-within";
 
 export const MESSAGE_FLASH_CLASS = "message-flash";
@@ -180,8 +181,7 @@ export function holdMessageInView(
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
-      !event.isComposing &&
-      event.keyCode !== 229 &&
+      !isComposing(event) &&
       event.target instanceof HTMLElement &&
       (event.target.tagName === "TEXTAREA" || event.target.isContentEditable)
     )

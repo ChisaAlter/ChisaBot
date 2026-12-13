@@ -2,6 +2,7 @@ import { IconSearch, IconX } from "@tabler/icons-react";
 import { useContext, useRef, useState } from "react";
 import { RailParked } from "@/components/layout/rail-sidebar";
 import { useExternalConnection } from "@/hooks";
+import { isComposing } from "@/lib/composing";
 import {
   onSidebarSearchFocusRequest,
   setSidebarSearch,
@@ -60,7 +61,7 @@ export function SidebarSearchField() {
         className={c.input}
         onChange={(event) => setSidebarSearch(event.target.value)}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          if (isComposing(event)) {
             // CB-106 r2：组字时的 Esc 是输入法在取消候选词，不是要关抽屉（360 宽左栏是抽屉）。
             if (event.key === "Escape") event.stopPropagation();
             return;
