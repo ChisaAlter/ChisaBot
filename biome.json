@@ -24,7 +24,8 @@
       "!android/app/src/main/assets/nsh",
       "!android/nsh/.nsh",
       "!android/nsh/target",
-      "!runtime/dsh/.runtime"
+      "!runtime/dsh/.runtime",
+      "!runtime/dsh/node_modules"
     ]
   },
   "formatter": {

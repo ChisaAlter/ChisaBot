@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: runtime/dsh/package-lock.json
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.bun/install/cache
@@ -40,6 +42,8 @@ jobs:
       - name: Install agent-computer dependencies
         working-directory: agent-computer
         run: bun install --frozen-lockfile --omit=peer
+      - name: Install DSH runtime test dependencies
+        run: npm --prefix runtime/dsh ci --ignore-scripts --no-audit --no-fund
       - name: App build (generates routeTree.gen.ts)
         run: bun run --filter app build
       - name: Cache Playwright Chromium
@@ -67,6 +71,8 @@ jobs:
         run: bun run test:app
       - name: PC client tests
         run: bun run test:pc
+      - name: DSH runtime guardrail tests
+        run: bun run test:dsh
       - name: Agent computer tests
         env:
           COMPUTER_BROWSER_MODE: headless
