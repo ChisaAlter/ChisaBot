@@ -35,6 +35,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { formatDateTime } from "@/lib/relative-time";
 import {
   dryRunScenarioMutationOptions,
   saveScenarioRoutingMutationOptions,
@@ -83,12 +84,6 @@ const OUTCOME_LABELS: Record<
   fallback: { label: "降级接管", tone: "warn" },
   failed: { label: "失败", tone: "danger" },
 };
-
-function formatDateTime(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
-}
 
 function cloneConfig(config: ModelScenarioRoutingConfig) {
   return structuredClone({

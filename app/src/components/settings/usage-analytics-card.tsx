@@ -8,8 +8,8 @@ import {
 } from "@/components/layout/page-shell";
 import {
   SettingsDialog,
-  SettingsTabs,
   type SettingsTabItem,
+  SettingsTabs,
   StatusPill,
 } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
@@ -36,6 +36,7 @@ import {
   usageExtendedQueryOptions,
 } from "@/lib/admin-workbench";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { formatDateTime } from "@/lib/relative-time";
 
 type DimensionKey =
   | "byProvider"
@@ -95,12 +96,6 @@ function formatMs(ms: number): string {
 
 function formatPercent(ratio: number): string {
   return `${(ratio * 100).toFixed(1)}%`;
-}
-
-function formatTime(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
 }
 
 /**
@@ -525,7 +520,7 @@ export function UsageAnalyticsCard({
                   {detailEvents.map((event) => (
                     <TableRow className="border-b border-border/40" key={event.id}>
                       <TableCell className="py-1.5 pr-2 whitespace-nowrap">
-                        {formatTime(event.createdAt)}
+                        {formatDateTime(event.createdAt)}
                       </TableCell>
                       <TableCell className="py-1.5 pr-2">
                         {event.scenario || event.kind}

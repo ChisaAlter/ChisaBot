@@ -71,6 +71,7 @@ import {
   updateMcpEnhancement,
   validateAppPackage,
 } from "@/lib/app-packages";
+import { formatDateTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 
 const RUNTIME_LABELS: Record<AppPackageSummary["runtime"]["kind"], string> = {
@@ -83,12 +84,6 @@ function getAppPackageDisplayName(
   app: Pick<AppPackageSummary, "id" | "name">,
 ): string {
   return app.name["zh-CN"] || app.name.en || app.id;
-}
-
-function formatDateTime(iso: string): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return iso;
-  return new Date(ts).toLocaleString("zh-CN", { hour12: false });
 }
 
 function triggerJsonDownload(filename: string, payload: unknown): void {

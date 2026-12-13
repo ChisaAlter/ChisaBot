@@ -64,6 +64,7 @@ import {
   usageBreakdownQueryOptions,
   workbenchKeys,
 } from "@/lib/admin-workbench";
+import { formatDateTime } from "@/lib/relative-time";
 
 type UsageWindowKey = "today" | "last7Days" | "last30Days";
 
@@ -85,12 +86,6 @@ const COMMON_TIMEZONES = [
 
 function formatNumber(value: number): string {
   return value.toLocaleString("zh-CN");
-}
-
-function formatDateTime(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
 }
 
 /**
