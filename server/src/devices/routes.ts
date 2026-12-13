@@ -21,6 +21,7 @@ import {
   type CompanionSettingsPatch,
   type CompanionStateReport,
   isBrowserPermissionTier,
+  MAX_COMPANION_ATTACHED_TABS,
   normalizeBlockedDomains,
 } from "../../../shared/browser-companion";
 import { isValidE2eePublicKey } from "../../../shared/device-e2ee";
@@ -124,6 +125,7 @@ export type CompanionRouteBridge = {
       runId?: string;
       attached?: boolean;
       attachedTab?: CompanionAttachedTabContext | null;
+      attachedTabs?: CompanionAttachedTabContext[];
       attachments?: CompanionSendAttachment[];
       wantsStream: boolean;
     },
@@ -317,6 +319,24 @@ function parseAttachedTab(
       ? { groupId: obj.groupId }
       : {}),
   };
+}
+
+function parseAttachedTabs(
+  raw: unknown,
+): CompanionAttachedTabContext[] | undefined | "invalid" {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return "invalid";
+  const result: CompanionAttachedTabContext[] = [];
+  const seen = new Set<number>();
+  for (const item of raw) {
+    const parsed = parseAttachedTab(item);
+    if (!parsed || parsed === "invalid") return "invalid";
+    if (seen.has(parsed.tabId)) continue;
+    seen.add(parsed.tabId);
+    result.push(parsed);
+    if (result.length >= MAX_COMPANION_ATTACHED_TABS) break;
+  }
+  return result;
 }
 
 function parseCompanionSettingsPatch(
@@ -978,9 +998,19 @@ export function createDeviceRoutes(options: {
       if (attachedTab === "invalid") {
         return context.json({ error: "attachedTab 格式无效。" }, 400);
       }
+      const attachedTabs = parseAttachedTabs(body.attachedTabs);
+      if (attachedTabs === "invalid") {
+        return context.json({ error: "attachedTabs 格式无效。" }, 400);
+      }
       if (body.attached !== undefined && typeof body.attached !== "boolean") {
         return context.json({ error: "attached 必须是布尔值。" }, 400);
       }
+      const effectiveAttachedTab =
+        attachedTab !== undefined
+          ? attachedTab
+          : attachedTabs && attachedTabs.length > 0
+            ? attachedTabs[0]
+            : undefined;
       const botId =
         typeof body.botId === "string" && body.botId.trim()
           ? body.botId.trim()
@@ -1009,7 +1039,10 @@ export function createDeviceRoutes(options: {
         ...(typeof body.attached === "boolean"
           ? { attached: body.attached }
           : {}),
-        ...(attachedTab !== undefined ? { attachedTab } : {}),
+        ...(effectiveAttachedTab !== undefined
+          ? { attachedTab: effectiveAttachedTab }
+          : {}),
+        ...(attachedTabs !== undefined ? { attachedTabs } : {}),
         ...(parsedAttachments.attachments.length > 0
           ? { attachments: parsedAttachments.attachments }
           : {}),

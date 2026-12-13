@@ -1553,6 +1553,9 @@ export function createTurnToolAndResolverAssembly(deps: {
                       ...(companionProps.attachedTab !== undefined
                         ? { attachedTab: companionProps.attachedTab }
                         : {}),
+                      ...(companionProps.attachedTabs !== undefined
+                        ? { attachedTabs: companionProps.attachedTabs }
+                        : {}),
                       ...(companionProps.preferLocalChrome
                         ? { preferLocalChrome: true }
                         : {}),

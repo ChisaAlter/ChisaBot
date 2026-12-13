@@ -1887,6 +1887,257 @@ html.dark .sp-md-code-head {
   text-overflow: ellipsis;
 }
 
+.sp-tab-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink-on-accent);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sp-tab-chip-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 0;
+  padding: 0 0 2px;
+  list-style: none;
+}
+
+.sp-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 164px;
+  padding: 0 6px 0 7px;
+  border-radius: var(--r-pill);
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--ink-1);
+}
+
+.sp-tab-chip-favicon,
+.sp-tab-picker-favicon {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.sp-tab-chip-icon,
+.sp-tab-picker-icon {
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sp-tab-chip-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.sp-tab-chip-remove {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.sp-tab-chip-remove:hover {
+  background: var(--sem-danger-soft);
+  color: var(--sem-danger);
+}
+
+.sp-tab-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sp-tab-picker-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: min(320px, calc(100vw - 24px));
+  max-height: 260px;
+  padding: 6px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 40;
+}
+
+.sp-tab-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sp-tab-picker-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.sp-tab-picker-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sp-tab-picker-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.sp-tab-picker-clear {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.sp-tab-picker-clear:hover {
+  background: var(--accent-soft);
+}
+
+.sp-tab-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sp-tab-picker-row {
+  width: 100%;
+  box-sizing: border-box;
+  background: transparent;
+  color: var(--ink-1);
+  padding: 6px 8px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.sp-tab-picker-row:hover:not([data-disabled="true"]) {
+  background: var(--hover-wash);
+}
+
+.sp-tab-picker-row[data-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.sp-tab-picker-row[data-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sp-tab-picker-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  cursor: inherit;
+}
+
+.sp-tab-picker-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.sp-tab-picker-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sp-tab-picker-row-title {
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-tab-picker-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  flex-shrink: 0;
+}
+
+.sp-tab-picker-row-sub {
+  font-size: 11px;
+  color: var(--ink-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-tab-picker-row[data-blocked="true"] .sp-tab-picker-row-sub {
+  color: var(--sem-danger);
+}
+
+.sp-tab-picker-empty {
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--ink-4);
+  text-align: center;
+}
+
 .sp-send-btn {
   height: 32px;
   padding: 0 14px;

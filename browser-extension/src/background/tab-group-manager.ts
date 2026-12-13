@@ -1,4 +1,7 @@
-import { MAX_COMPANION_CONTROLLED_TABS } from "../../../shared/browser-companion";
+import {
+  MAX_COMPANION_ATTACHED_TABS,
+  MAX_COMPANION_CONTROLLED_TABS,
+} from "../../../shared/browser-companion";
 import type {
   ChromeApi,
   ChromeTab,
@@ -19,11 +22,14 @@ import type { TabContextSummary } from "../types/protocol";
  */
 
 export const MAX_CONTROLLED_TABS = MAX_COMPANION_CONTROLLED_TABS;
+export const MAX_ATTACHED_TABS = MAX_COMPANION_ATTACHED_TABS;
 const DEFAULT_GROUP_COLOR: ChromeTabGroupColor = "blue";
 
 export interface TabGroupSnapshot {
   attached: boolean;
   activeTab: TabContextSummary | null;
+  attachedTabIds: number[];
+  attachedTabs: TabContextSummary[];
   controlledTabIds: number[];
   tabGroupId: number | null;
   tabGroupBotName: string | null;
@@ -46,6 +52,7 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
   let tabGroupWindowId: number | null = null;
   let tabGroupBotName: string | null = null;
   const controlledTabs = new Set<number>();
+  const attachedTabsMap = new Map<number, TabContextSummary>();
 
   function toSummary(tab: ChromeTab): TabContextSummary | null {
     if (typeof tab.id !== "number") return null;
@@ -65,6 +72,11 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
       activeTab: activeTab
         ? { ...activeTab, inBotGroup: controlledTabs.has(activeTab.tabId) }
         : null,
+      attachedTabIds: [...attachedTabsMap.keys()],
+      attachedTabs: [...attachedTabsMap.values()].map((tab) => ({
+        ...tab,
+        inBotGroup: controlledTabs.has(tab.tabId),
+      })),
       controlledTabIds: [...controlledTabs],
       tabGroupId,
       tabGroupBotName,
@@ -105,6 +117,64 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
 
   function isControlledTab(tabId: number): boolean {
     return controlledTabs.has(tabId);
+  }
+
+  function isAttachedTab(tabId: number): boolean {
+    return attachedTabsMap.has(tabId);
+  }
+
+  /**
+   * 更新本轮显式附着的用户标签页集合（最多 MAX_ATTACHED_TABS 个）；
+   * 严格仅做作用域追踪，绝不移动用户标签进入 Bot 彩色标签组。
+   */
+  function setAttachedTabs(tabs: readonly TabContextSummary[]): void {
+    const nextMap = new Map<number, TabContextSummary>();
+    for (const tab of tabs) {
+      if (nextMap.size >= MAX_ATTACHED_TABS) break;
+      if (
+        typeof tab.tabId !== "number" ||
+        !Number.isInteger(tab.tabId) ||
+        tab.tabId < 0
+      ) {
+        continue;
+      }
+      if (nextMap.has(tab.tabId)) continue;
+      nextMap.set(tab.tabId, {
+        ...tab,
+        inBotGroup: controlledTabs.has(tab.tabId),
+      });
+    }
+    const prevIds = [...attachedTabsMap.keys()];
+    const nextIds = [...nextMap.keys()];
+    const sameOrder =
+      prevIds.length === nextIds.length &&
+      prevIds.every((id, i) => {
+        if (id !== nextIds[i]) return false;
+        const prevItem = attachedTabsMap.get(id);
+        const nextItem = nextMap.get(id);
+        return (
+          prevItem?.url === nextItem?.url &&
+          prevItem?.title === nextItem?.title &&
+          prevItem?.favIconUrl === nextItem?.favIconUrl
+        );
+      });
+    attachedTabsMap.clear();
+    for (const [id, summary] of nextMap) {
+      attachedTabsMap.set(id, summary);
+    }
+    if (!sameOrder) emitChange();
+  }
+
+  function removeAttachedTab(tabId: number): boolean {
+    if (!attachedTabsMap.delete(tabId)) return false;
+    emitChange();
+    return true;
+  }
+
+  function clearAttachedTabs(): void {
+    if (attachedTabsMap.size === 0) return;
+    attachedTabsMap.clear();
+    emitChange();
   }
 
   async function verifyGroupAlive(windowId: number): Promise<boolean> {
@@ -301,15 +371,24 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
     changeInfo: { status?: string; url?: string; title?: string },
     tab: ChromeTab,
   ) => {
-    if (
-      activeTab?.tabId === tabId &&
-      (changeInfo.url !== undefined ||
-        changeInfo.title !== undefined ||
-        changeInfo.status === "complete")
-    ) {
+    const metadataChanged =
+      changeInfo.url !== undefined ||
+      changeInfo.title !== undefined ||
+      changeInfo.status === "complete";
+    if (!metadataChanged) return;
+    let changed = false;
+    if (activeTab?.tabId === tabId) {
       activeTab = toSummary(tab);
-      emitChange();
+      changed = true;
     }
+    if (attachedTabsMap.has(tabId)) {
+      const updated = toSummary(tab);
+      if (updated) {
+        attachedTabsMap.set(tabId, updated);
+        changed = true;
+      }
+    }
+    if (changed) emitChange();
   };
 
   const onCreatedNavigationTarget = (
@@ -337,6 +416,9 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
         tabGroupId = null;
         tabGroupWindowId = null;
       }
+    }
+    if (attachedTabsMap.delete(tabId)) {
+      changed = true;
     }
     if (activeTab?.tabId === tabId) {
       activeTab = null;
@@ -378,6 +460,10 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
     refreshActiveTab,
     setAttached,
     isControlledTab,
+    isAttachedTab,
+    setAttachedTabs,
+    removeAttachedTab,
+    clearAttachedTabs,
     ensureTabInBotGroup,
     openTabInBotGroup,
     listControlledTabs,

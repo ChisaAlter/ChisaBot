@@ -14,9 +14,11 @@ import type {
   CompanionRuntimeState,
   ComposerAttachment,
   DetectedChisaBotTab,
+  OpenTabOption,
   PanelPushMessage,
   PanelRequestMessage,
   PendingQuickAction,
+  TabContextSummary,
   ThreadSummary,
 } from "../types/protocol";
 import { ApprovalCard } from "./components/ApprovalCard";
@@ -35,6 +37,8 @@ const INITIAL_RUNTIME: CompanionRuntimeState = {
   sessionState: "idle",
   attached: true,
   activeTab: null,
+  attachedTabIds: [],
+  attachedTabs: [],
   controlledTabIds: [],
   tabGroupId: null,
   tabGroupBotName: null,
@@ -668,10 +672,34 @@ export function App() {
     }
   }, [reconnecting]);
 
+  const handleListOpenTabs = useCallback(async (): Promise<OpenTabOption[]> => {
+    const resp = await rpc<{ ok: boolean; tabs?: OpenTabOption[] }>({
+      type: "PANEL_LIST_OPEN_TABS",
+    });
+    return resp?.ok && Array.isArray(resp.tabs) ? resp.tabs : [];
+  }, []);
+
+  const handleChangeAttachedTabs = useCallback(
+    (nextTabs: TabContextSummary[]) => {
+      setRuntime((prev) => ({
+        ...prev,
+        attached: nextTabs.length > 0,
+        attachedTabIds: nextTabs.map((item) => item.tabId),
+        attachedTabs: nextTabs,
+      }));
+      void rpc({
+        type: "PANEL_SET_ATTACHED_TABS",
+        tabIds: nextTabs.map((item) => item.tabId),
+      });
+    },
+    [],
+  );
+
   const handleSend = useCallback(
     async (
       text: string,
       attachments?: ComposerAttachment[],
+      attachedTabs?: TabContextSummary[],
     ): Promise<boolean> => {
       const clean = text.trim();
       const hasAttachments = Boolean(attachments && attachments.length > 0);
@@ -710,6 +738,7 @@ export function App() {
                 })),
               }
             : {}),
+          ...(attachedTabs !== undefined ? { attachedTabs } : {}),
         });
         if (turnRef.current !== turn) return resp?.ok === true;
         const early = turn.early ?? [];
@@ -1250,6 +1279,7 @@ export function App() {
         onListDrafts={drawerOpen ? setDraftThreads : undefined}
         attached={runtime.attached}
         activeTab={runtime.activeTab}
+        attachedTabs={runtime.attachedTabs ?? []}
         running={running}
         liveStepLabel={liveStripLabel}
         disabled={runtime.wsState === "revoked" || threadStatus === "loading" || threadStatus === "error"}
@@ -1260,6 +1290,8 @@ export function App() {
         onToggleAttached={() =>
           void rpc({ type: "PANEL_SET_ATTACHED", attached: !runtime.attached })
         }
+        onListOpenTabs={handleListOpenTabs}
+        onChangeAttachedTabs={handleChangeAttachedTabs}
         onCaptureScreenshot={handleCaptureScreenshot}
         onSend={handleSend}
         onStop={() => void handleStop()}
