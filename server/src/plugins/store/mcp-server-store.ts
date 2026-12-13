@@ -394,6 +394,14 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
       return { ...row, authScheme: await lookup.brokeredAppScheme(toolkit) };
     },
 
+    async serverIds(): Promise<string[]> {
+      const rows = await database
+        .select({ id: mcpServers.id })
+        .from(mcpServers)
+        .orderBy(asc(mcpServers.title), asc(mcpServers.id));
+      return rows.map((row) => row.id);
+    },
+
     async serverUrls(): Promise<string[]> {
       const rows = await database
         .select({ url: mcpServers.url })
