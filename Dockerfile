@@ -20,7 +20,7 @@
 # the package alone shipped an image whose agent-computer asked for a Chromium the layer never had
 # and the computer answered every screenshot with "Executable doesn't exist" until rebuilt.
 
-FROM node:24.18.1-bookworm-slim AS node-toolchain
+FROM node:24.18.1-bookworm-slim@sha256:235600a8101ab264e117b1768e925532262668dc9b581ef1dd7d96ced463b8e7 AS node-toolchain
 FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS bun-toolchain
 
 FROM node-toolchain AS dsh-deps
@@ -28,7 +28,7 @@ WORKDIR /runtime/dsh
 COPY runtime/dsh/package.json runtime/dsh/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 
-FROM ubuntu:24.04 AS base
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS base
 
 # The Bun image digest pins the amd64/arm64 release bytes, including if its tag changes.
 # Keep Bun and global installs readable by the runtime's unprivileged user.
@@ -139,21 +139,29 @@ FROM base AS runtime
 # supervised process exits, which is what makes the platform restart it. supervisord stays alive and
 # the container keeps reporting healthy while the API inside it is dead.
 ARG S6_OVERLAY_VERSION=3.2.1.0
+ARG S6_OVERLAY_NOARCH_SHA256=42e038a9a00fc0fef70bf0bc42f625a9c14f8ecdfe77d4ad93281edf717e10c5
+ARG S6_OVERLAY_X86_64_SHA256=8bcbc2cada58426f976b159dcc4e06cbb1454d5f39252b3bb0c778ccf71c9435
+ARG S6_OVERLAY_AARCH64_SHA256=c8fd6b1f0380d399422fc986a1e6799f6a287e2cfa24813ad0b6a4fb4fa755cc
 # `TARGETARCH` is filled in by the builder. s6 names its tarballs by uname, so amd64 and arm64 have
 # to be translated. Hardcoding one of them builds fine on the other and then fails at start with an
 # exec format error, which reads as a broken image rather than a wrong download.
 ARG TARGETARCH
-ADD https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz /tmp/
 RUN case "${TARGETARCH}" in \
-      amd64) S6_ARCH=x86_64 ;; \
-      arm64) S6_ARCH=aarch64 ;; \
+      amd64) S6_ARCH=x86_64; S6_ARCH_SHA256="${S6_OVERLAY_X86_64_SHA256}" ;; \
+      arm64) S6_ARCH=aarch64; S6_ARCH_SHA256="${S6_OVERLAY_AARCH64_SHA256}" ;; \
       *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
+  && curl -fsSL -o /tmp/s6-overlay-noarch.tar.xz \
+    "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" \
   && curl -fsSL -o /tmp/s6-overlay-arch.tar.xz \
     "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${S6_ARCH}.tar.xz" \
+  && printf '%s  %s\n%s  %s\n' \
+    "${S6_OVERLAY_NOARCH_SHA256}" /tmp/s6-overlay-noarch.tar.xz \
+    "${S6_ARCH_SHA256}" /tmp/s6-overlay-arch.tar.xz \
+    | sha256sum -c - \
   && tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz \
   && tar -C / -Jxpf /tmp/s6-overlay-arch.tar.xz \
-  && rm /tmp/s6-overlay-*.tar.xz
+  && rm -f /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-arch.tar.xz
 
 WORKDIR /app
 # Pre-create the empty directory skeleton owned by apiuser so every subsequent COPY --chown
