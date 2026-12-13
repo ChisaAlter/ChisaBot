@@ -10,7 +10,7 @@ import {
 import { vector } from "@electric-sql/pglite-pgvector";
 import { drizzle } from "drizzle-orm/pglite";
 import type { Database } from "./client";
-import { RUNTIME_TABLES_SCHEMA_SQL } from "./ensure-runtime-tables";
+import { ensureAllRuntimeTables } from "./ensure-runtime-tables";
 import * as schema from "./schema";
 
 const PGLITE_SCHEME = "pglite://";
@@ -392,8 +392,10 @@ export async function runPgliteMigrations(
     applied += 1;
   }
 
-  // Idempotently ensure all unified runtime tables (voice, agent-core, local-agents, DSH disposals).
-  await pg.exec(RUNTIME_TABLES_SCHEMA_SQL);
+  // Idempotently ensure all unified runtime tables through the same guarded path as PostgreSQL migrate.ts.
+  await ensureAllRuntimeTables({
+    unsafe: (sqlText, params) => executeUnsafe(pg, sqlText, params),
+  });
 
   return { applied, total: entries.length };
 }

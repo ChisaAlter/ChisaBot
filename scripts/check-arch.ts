@@ -3598,6 +3598,138 @@ function checkCssSemanticColorContracts(): void {
   }
 }
 
+// ── Rule 20: Inline DDL ratchet (server/src/**) ────────────────────────────
+const INLINE_DDL_RE = /\b(?:CREATE|ALTER)\s+TABLE\b/i;
+
+/**
+ * Frozen legacy allowlist of `server/src/**` files that still contain inline
+ * `CREATE TABLE` / `ALTER TABLE` literals outside `server/src/db/runtime-tables/**`.
+ * Strictly shrinking ratchet: removing inline DDL from a listed file requires
+ * removing it here too; adding inline DDL to any unlisted file fails CI.
+ */
+export const LEGACY_INLINE_DDL_ALLOWLIST: ReadonlySet<string> = new Set([
+  "server/src/admin/execution-node-store.ts",
+  "server/src/admin/harness-settings.ts",
+  "server/src/agents/context-policy-store.ts",
+  "server/src/agents/routing-log.ts",
+  "server/src/agents/scenario-route-log.ts",
+  "server/src/audio/speech-settings.ts",
+  "server/src/bot-avatars/service.ts",
+  "server/src/bot-threads.ts",
+  "server/src/browser-bookmarks/service.ts",
+  "server/src/chat-files/library-service.ts",
+  "server/src/chat-files/media-models.ts",
+  "server/src/chat-files/media-pool-service.ts",
+  "server/src/chat-files/service.ts",
+  "server/src/chat-shots.ts",
+  "server/src/composer/index.ts",
+  "server/src/conversations/bindings.ts",
+  "server/src/conversations/commands.ts",
+  "server/src/conversations/interactions.ts",
+  "server/src/conversations/run-journal.ts",
+  "server/src/conversations/tool-operations.ts",
+  "server/src/devices/store.ts",
+  "server/src/github/service.ts",
+  "server/src/im/delivery.ts",
+  "server/src/im/service.ts",
+  "server/src/image-dims/index.ts",
+  "server/src/link-preview/service.ts",
+  "server/src/local-conversations.ts",
+  "server/src/memory-notes/service.ts",
+  "server/src/memory-notes/tidy.ts",
+  "server/src/pages/service.ts",
+  "server/src/personal-sources/delivery.ts",
+  "server/src/personal-sources/service.ts",
+  "server/src/plugins/app-package.ts",
+  "server/src/plugins/mcp-enhancements.ts",
+  "server/src/plugins/store/grant-store.ts",
+  "server/src/prompts/workbench-store.ts",
+  "server/src/quotas/usage-breakdown.ts",
+  "server/src/schedules/service.ts",
+  "server/src/sharing/service.ts",
+  "server/src/skills-chisa/version-store.ts",
+  "server/src/task-center/proactive-gate.ts",
+  "server/src/task-center/roots.ts",
+  "server/src/task-center/service.ts",
+  "server/src/thread-inbox.ts",
+  "server/src/thread-truncate.ts",
+  "server/src/vault/service.ts",
+  "server/src/web/search-settings.ts",
+  "server/src/workers/repository.ts",
+]);
+
+function isPermittedRuntimeDdlFile(relFile: string): boolean {
+  return (
+    relFile.startsWith("server/src/db/runtime-tables/") ||
+    relFile === "server/src/db/pglite-client.ts"
+  );
+}
+
+export function findInlineDdlViolations(
+  sf: ts.SourceFile,
+  relFile: string,
+  allowlist: ReadonlySet<string> = LEGACY_INLINE_DDL_ALLOWLIST,
+): Violation[] {
+  const normalized = toPosix(relFile);
+  if (!normalized.startsWith("server/src/")) return [];
+  if (isPermittedRuntimeDdlFile(normalized)) return [];
+
+  const hitLines: number[] = [];
+  const visit = (node: ts.Node) => {
+    if (isTextNode(node) && INLINE_DDL_RE.test(node.text)) {
+      hitLines.push(lineOf(sf, node));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  const isAllowed = allowlist.has(normalized);
+  if (hitLines.length > 0 && !isAllowed) {
+    return hitLines.map((line) => ({
+      rule: "Rule 20 (inline-ddl-ratchet)",
+      file: normalized,
+      line,
+      message:
+        "Inline CREATE/ALTER TABLE literal forbidden outside server/src/db/runtime-tables/**; place runtime schema DDL in a domain module under server/src/db/runtime-tables/.",
+    }));
+  }
+  if (hitLines.length === 0 && isAllowed) {
+    return [
+      {
+        rule: "Rule 20 (inline-ddl-ratchet)",
+        file: normalized,
+        message:
+          "Legacy inline DDL allowlist entry no longer contains CREATE/ALTER TABLE literals; remove it from LEGACY_INLINE_DDL_ALLOWLIST to tighten the ratchet.",
+      },
+    ];
+  }
+  return [];
+}
+
+function checkInlineDdlRatchet(): void {
+  const serverSrc = path.join(ROOT, "server", "src");
+  const seenFiles = new Set<string>();
+  for (const file of collectFiles(serverSrc, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    seenFiles.add(rel);
+    const { sf } = parseSource(file);
+    for (const v of findInlineDdlViolations(sf, rel)) {
+      violations.push(v);
+    }
+  }
+  for (const entry of LEGACY_INLINE_DDL_ALLOWLIST) {
+    if (!seenFiles.has(entry)) {
+      addViolation(
+        "Rule 20 (inline-ddl-ratchet)",
+        entry,
+        "Stale entry in LEGACY_INLINE_DDL_ALLOWLIST does not exist on disk; remove it.",
+      );
+    }
+  }
+}
+
 if (import.meta.main) {
   checkCrossBoundaryImports();
   checkDomainRedLines();
@@ -3618,6 +3750,7 @@ if (import.meta.main) {
   checkRuntimeNoGlobalMoOrSyncIpc();
   checkCssFormControlContracts();
   checkCssSemanticColorContracts();
+  checkInlineDdlRatchet();
 
   if (violations.length > 0) {
     console.error(
@@ -3630,5 +3763,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 19 rules clean).");
+  console.log("OK: AST architecture guard passed (all 20 rules clean).");
 }

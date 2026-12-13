@@ -1,0 +1,135 @@
+/**
+ * Unified runtime table DDL bootstrap for tables not yet frozen into a numbered Drizzle SQL migration.
+ *
+ * Single source of truth executed by:
+ * - `server/scripts/migrate.ts` (PostgreSQL deployments)
+ * - `server/src/db/pglite-client.ts` (embedded PGlite desktop-local & test runtimes)
+ * - Idempotent store-level `ensure()` entrypoints (delegated here rather than scattering inline DDL)
+ */
+
+import {
+  AGENT_CORE_MIGRATION_SQL,
+  AGENT_CORE_SCHEMA_SQL,
+  ensureAgentCoreTables,
+} from "./agent-core";
+import {
+  CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
+  ensureChannelSearchMessagesTable,
+} from "./channel-search";
+import {
+  CHANNEL_SHARES_SCHEMA_SQL,
+  ensureChannelSharesTable,
+} from "./channel-shares";
+import {
+  CONFIRMATIONS_SCHEMA_SQL,
+  ensureConfirmationTables,
+} from "./confirmations";
+import {
+  DSH_PENDING_DISPOSALS_SCHEMA_SQL,
+  ensureDshPendingDisposalsTable,
+} from "./dsh-disposals";
+import {
+  ensureLocalAgentInstancesTables,
+  ensureLocalAgentSettingsTable,
+  ensureLocalAgentTasksTable,
+  LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
+  LOCAL_AGENT_INSTANCES_SCHEMA_SQL,
+  LOCAL_AGENT_TASKS_SCHEMA_SQL,
+} from "./local-agents";
+import {
+  ensureMcpOAuthLeasesTable,
+  MCP_OAUTH_LEASES_SCHEMA_SQL,
+} from "./mcp-oauth-leases";
+import {
+  ensurePromptTemplatesTable,
+  PROMPT_TEMPLATES_SCHEMA_SQL,
+} from "./prompt-templates";
+import {
+  ensureThreadBranchesTables,
+  THREAD_BRANCHES_SCHEMA_SQL,
+} from "./thread-branches";
+import type { UnsafeSqlRunner } from "./types";
+import { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
+
+export {
+  AGENT_CORE_LOCAL_TASKS_ALTER_SQL,
+  AGENT_CORE_MIGRATION_SQL,
+  AGENT_CORE_SCHEMA_SQL,
+  ensureAgentCoreTables,
+} from "./agent-core";
+export {
+  CHANNEL_SEARCH_INDEX_STATE_SCHEMA_SQL,
+  CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
+  ensureChannelSearchIndexStateTable,
+  ensureChannelSearchMessagesTable,
+} from "./channel-search";
+export {
+  CHANNEL_SHARES_SCHEMA_SQL,
+  ensureChannelSharesTable,
+} from "./channel-shares";
+export {
+  CONFIRMATIONS_SCHEMA_SQL,
+  ensureConfirmationTables,
+} from "./confirmations";
+export {
+  DSH_PENDING_DISPOSALS_SCHEMA_SQL,
+  ensureDshPendingDisposalsTable,
+} from "./dsh-disposals";
+export {
+  ensureLocalAgentInstancesTables,
+  ensureLocalAgentSettingsTable,
+  ensureLocalAgentTasksCapacityActiveColumn,
+  ensureLocalAgentTasksTable,
+  LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
+  LOCAL_AGENT_INSTANCES_SCHEMA_SQL,
+  LOCAL_AGENT_TASKS_CAPACITY_ACTIVE_MIGRATION_SQL,
+  LOCAL_AGENT_TASKS_CORE_COLUMNS_ALTER_SQL,
+  LOCAL_AGENT_TASKS_SCHEMA_SQL,
+} from "./local-agents";
+export {
+  ensureMcpOAuthLeasesTable,
+  MCP_OAUTH_LEASES_SCHEMA_SQL,
+} from "./mcp-oauth-leases";
+export {
+  ensurePromptTemplatesTable,
+  PROMPT_TEMPLATES_SCHEMA_SQL,
+} from "./prompt-templates";
+export {
+  ensureThreadBranchesTables,
+  THREAD_BRANCHES_SCHEMA_SQL,
+} from "./thread-branches";
+export type { UnsafeSqlRunner } from "./types";
+export { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
+
+export const RUNTIME_TABLES_SCHEMA_SQL = [
+  CONFIRMATIONS_SCHEMA_SQL,
+  VOICE_TURNS_SCHEMA_SQL,
+  DSH_PENDING_DISPOSALS_SCHEMA_SQL,
+  AGENT_CORE_SCHEMA_SQL,
+  AGENT_CORE_MIGRATION_SQL,
+  LOCAL_AGENT_INSTANCES_SCHEMA_SQL,
+  LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
+  LOCAL_AGENT_TASKS_SCHEMA_SQL,
+  CHANNEL_SHARES_SCHEMA_SQL,
+  PROMPT_TEMPLATES_SCHEMA_SQL,
+  MCP_OAUTH_LEASES_SCHEMA_SQL,
+  CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
+  THREAD_BRANCHES_SCHEMA_SQL,
+].join("\n");
+
+export async function ensureAllRuntimeTables(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await ensureVoiceTurnsTable(client);
+  await ensureDshPendingDisposalsTable(client);
+  await ensureLocalAgentInstancesTables(client);
+  await ensureLocalAgentSettingsTable(client);
+  await ensureLocalAgentTasksTable(client);
+  await ensureAgentCoreTables(client);
+  await ensureConfirmationTables(client);
+  await ensureChannelSharesTable(client);
+  await ensurePromptTemplatesTable(client);
+  await ensureMcpOAuthLeasesTable(client);
+  await ensureChannelSearchMessagesTable(client);
+  await ensureThreadBranchesTables(client);
+}

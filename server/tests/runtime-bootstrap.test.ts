@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
 import { desc, eq } from "drizzle-orm";
 import { createAuditStore } from "../src/audit";
 import type { ActionPolicy } from "../src/computer/policy";
@@ -10,6 +11,7 @@ import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
 import {
   createPgliteDatabase,
   type PgliteDatabaseHandle,
+  runPgliteMigrations,
 } from "../src/db/pglite-client";
 import { agents, auditEvents, mcpServers, mcpTools } from "../src/db/schema";
 import { createPluginStore, PluginRefusedError } from "../src/plugins/store";
@@ -120,6 +122,57 @@ describe("runtime bootstrap (ensureAllRuntimeTables) & 3-layer plugin store", ()
         ["task-1"],
       ),
     ).toEqual([{ id: "task-1", execution_role: "subagent" }]);
+  });
+
+  test("runPgliteMigrations delegates to ensureAllRuntimeTables and respects the chisabot_local_threads guard", async () => {
+    const bareDir = mkdtempSync(join(tmpdir(), "chisabot-pglite-guard-"));
+    const pg = new PGlite();
+    try {
+      mkdirSync(join(bareDir, "meta"), { recursive: true });
+      writeFileSync(
+        join(bareDir, "meta", "_journal.json"),
+        JSON.stringify({ version: "7", dialect: "postgresql", entries: [] }),
+      );
+
+      // Phase 1: chisabot_local_threads does not exist yet — must succeed without FK error and skip thread branch tables.
+      await runPgliteMigrations(pg, bareDir);
+      const before = await pg.query<{
+        voice: string | null;
+        branches: string | null;
+        search_state: string | null;
+      }>(`
+        SELECT
+          to_regclass('public.chisabot_voice_turns')::text AS voice,
+          to_regclass('public.chisabot_thread_branch_nodes')::text AS branches,
+          to_regclass('public.channel_search_index_state')::text AS search_state
+      `);
+      expect(before.rows[0]?.voice).toBe("chisabot_voice_turns");
+      expect(before.rows[0]?.search_state).toBe("channel_search_index_state");
+      expect(before.rows[0]?.branches).toBeNull();
+
+      // Phase 2: once chisabot_local_threads exists, runPgliteMigrations creates thread branch tables cleanly.
+      await pg.exec(`
+        CREATE TABLE chisabot_local_threads (
+          id text PRIMARY KEY,
+          owner_user_id text NOT NULL,
+          agent_id text NOT NULL
+        );
+      `);
+      await runPgliteMigrations(pg, bareDir);
+      const after = await pg.query<{
+        nodes: string | null;
+        state: string | null;
+      }>(`
+        SELECT
+          to_regclass('public.chisabot_thread_branch_nodes')::text AS nodes,
+          to_regclass('public.chisabot_thread_branch_state')::text AS state
+      `);
+      expect(after.rows[0]?.nodes).toBe("chisabot_thread_branch_nodes");
+      expect(after.rows[0]?.state).toBe("chisabot_thread_branch_state");
+    } finally {
+      await pg.close();
+      rmSync(bareDir, { recursive: true, force: true });
+    }
   });
 
   test("plugin store enforces 3-layer separation (grant -> policy -> audit)", async () => {
