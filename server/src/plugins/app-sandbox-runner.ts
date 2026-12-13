@@ -774,13 +774,43 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
     });
   }
 
+  const toolListCache = new Map<
+    string,
+    { digest: string; tools: ListedTool[] }
+  >();
+  const toolCacheGeneration = new Map<string, number>();
+  const bumpToolCacheGeneration = (appId: string) => {
+    toolListCache.delete(appId);
+    toolCacheGeneration.set(appId, (toolCacheGeneration.get(appId) ?? 0) + 1);
+  };
+
   return {
-    async listTools(appId: string, signal?: AbortSignal): Promise<ListedTool[]> {
+    async listTools(
+      appId: string,
+      signalOrOptions?:
+        | AbortSignal
+        | { signal?: AbortSignal; expectedDigest?: string },
+    ): Promise<ListedTool[]> {
+      const signal =
+        signalOrOptions instanceof AbortSignal
+          ? signalOrOptions
+          : signalOrOptions?.signal;
+      const expectedDigest =
+        signalOrOptions instanceof AbortSignal
+          ? undefined
+          : signalOrOptions?.expectedDigest;
       if (signal?.aborted) {
         const abortErr = new Error("The operation was aborted.");
         abortErr.name = "AbortError";
         throw abortErr;
       }
+      if (expectedDigest) {
+        const cached = toolListCache.get(appId);
+        if (cached && cached.digest === expectedDigest) {
+          return structuredClone(cached.tools);
+        }
+      }
+      const startGen = toolCacheGeneration.get(appId) ?? 0;
       const snapshot = await options.store.getRuntimeSnapshot(appId);
       if (snapshot.pkg.runtime.kind === "skills-only") return [];
       if (snapshot.pkg.runtime.kind !== "node-stdio") {
@@ -788,6 +818,13 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
           `应用 "${appId}" 不是 node-stdio 运行时，请通过远端 MCP 管线调用。`,
           400,
         );
+      }
+      const cachedAfterSnapshot = toolListCache.get(appId);
+      if (
+        cachedAfterSnapshot &&
+        cachedAfterSnapshot.digest === snapshot.digest
+      ) {
+        return structuredClone(cachedAfterSnapshot.tools);
       }
 
       const session = await acquireSessionForCall(snapshot);
@@ -837,6 +874,12 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
           );
         }
         resetIdleTimer(session);
+        if ((toolCacheGeneration.get(appId) ?? 0) === startGen) {
+          toolListCache.set(appId, {
+            digest: snapshot.digest,
+            tools: structuredClone(tools),
+          });
+        }
         return tools;
       } catch (error) {
         if (!isCallerAbortError(error, signal)) {
@@ -922,7 +965,9 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
     },
 
     async closeSession(appId: string): Promise<void> {
+      bumpToolCacheGeneration(appId);
       await withAppLock(appId, async () => {
+        bumpToolCacheGeneration(appId);
         const session = sessions.get(appId);
         if (session) {
           await destroySession(session);
@@ -931,6 +976,9 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
     },
 
     async shutdown(): Promise<void> {
+      for (const appId of toolListCache.keys()) {
+        bumpToolCacheGeneration(appId);
+      }
       const appIds = [...sessions.keys()];
       await Promise.allSettled(appIds.map((appId) => this.closeSession(appId)));
     },

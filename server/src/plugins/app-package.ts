@@ -1573,9 +1573,44 @@ export type SealedOAuthTokens = {
   updatedAt: string;
 };
 
+export type StoredActiveApprovedAppRow = {
+  id: string;
+  status: AppPackageStatus;
+  installed: boolean;
+  enabled: boolean;
+  currentDigest: string;
+  approvedDigest: string;
+  createdBy: string;
+  packageJson: ChisaAppPackage;
+};
+
+export type ActiveApprovedAppTurnRecord = {
+  id: string;
+  status: AppPackageStatus;
+  installed: true;
+  enabled: true;
+  needsReview: false;
+  currentDigest: string;
+  approvedDigest: string;
+  createdBy: string;
+  version: string;
+  name: ChisaAppPackage["name"];
+  runtime: ChisaAppPackage["runtime"];
+  skills: ChisaAppPackage["skills"];
+  files: ChisaAppPackage["files"];
+};
+
 export type AppPackageStorage = {
   ensure(): Promise<void>;
   listApps(): Promise<StoredAppPackageRow[]>;
+  /** 单条 SQL 联合查询：仅返回已安装、已启用且 approved_digest === current_digest 的当前版本（不查历史版本、不查/不解密凭据）。 */
+  listActiveApprovedWithCurrentRevision?(): Promise<
+    StoredActiveApprovedAppRow[]
+  >;
+  /** 批量查询全部应用的当前版本快照（跳过历史版本大体积 package_json）。 */
+  listCurrentRevisions?(): Promise<Map<string, StoredAppRevisionRow>>;
+  /** 批量投影全部历史版本轻量摘要（runtimeKind + fileCount），不回传 package_json 全量正文。 */
+  listAllRevisionSummaries?(): Promise<Map<string, AppPackageRevisionSummary[]>>;
   getApp(id: string): Promise<StoredAppPackageRow | null>;
   upsertApp(row: StoredAppPackageRow): Promise<void>;
   /** 仅定向更新 OAuth 密文与更新时间，防止刷新期间覆盖并发 disable() 或新草稿提交。 */
@@ -1868,6 +1903,111 @@ export function createPgAppPackageStorage(
       return rows.map(mapRevisionRow);
     },
 
+    async listActiveApprovedWithCurrentRevision() {
+      const rows = await sql.unsafe<
+        Array<{
+          id: string;
+          status: string;
+          installed: boolean;
+          enabled: boolean;
+          current_digest: string;
+          approved_digest: string;
+          created_by: string;
+          package_json: unknown;
+        }>
+      >(
+        `SELECT
+           a.id,
+           a.status,
+           a.installed,
+           a.enabled,
+           a.current_digest,
+           a.approved_digest,
+           a.created_by,
+           r.package_json
+         FROM chisabot_app_packages a
+         INNER JOIN chisabot_app_package_revisions r
+           ON r.app_id = a.id AND r.digest = a.current_digest
+         WHERE a.installed = TRUE
+           AND a.enabled = TRUE
+           AND a.approved_digest IS NOT NULL
+           AND a.approved_digest = a.current_digest
+         ORDER BY a.updated_at DESC`,
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        status:
+          row.status === "installed" || row.status === "disabled"
+            ? row.status
+            : "draft",
+        installed: Boolean(row.installed),
+        enabled: Boolean(row.enabled),
+        currentDigest: row.current_digest,
+        approvedDigest: row.approved_digest,
+        createdBy: row.created_by,
+        packageJson: parseJsonColumn<ChisaAppPackage>(row.package_json),
+      }));
+    },
+
+    async listCurrentRevisions() {
+      const rows = await sql.unsafe<PgRevisionRow[]>(
+        `SELECT r.app_id, r.digest, r.version, r.package_json, r.created_by, r.created_at
+         FROM chisabot_app_packages a
+         INNER JOIN chisabot_app_package_revisions r
+           ON r.app_id = a.id AND r.digest = a.current_digest`,
+      );
+      const map = new Map<string, StoredAppRevisionRow>();
+      for (const row of rows) {
+        map.set(row.app_id, mapRevisionRow(row));
+      }
+      return map;
+    },
+
+    async listAllRevisionSummaries() {
+      const rows = await sql.unsafe<
+        Array<{
+          app_id: string;
+          digest: string;
+          version: string;
+          created_by: string;
+          created_at: Date | string;
+          runtime_kind: string | null;
+          file_count: number | string | null;
+        }>
+      >(
+        `SELECT
+           app_id,
+           digest,
+           version,
+           created_by,
+           created_at,
+           package_json->'runtime'->>'kind' AS runtime_kind,
+           COALESCE(jsonb_array_length(package_json->'files'), 0)::int AS file_count
+         FROM chisabot_app_package_revisions
+         ORDER BY created_at DESC`,
+      );
+      const grouped = new Map<string, AppPackageRevisionSummary[]>();
+      for (const row of rows) {
+        const runtimeKind: AppPackageRevisionSummary["runtimeKind"] =
+          row.runtime_kind === "node-stdio" ||
+          row.runtime_kind === "remote-mcp" ||
+          row.runtime_kind === "skills-only"
+            ? row.runtime_kind
+            : "skills-only";
+        const list = grouped.get(row.app_id) ?? [];
+        list.push({
+          digest: row.digest,
+          version: row.version,
+          createdAt: toIso(row.created_at),
+          createdBy: row.created_by,
+          runtimeKind,
+          fileCount: Number(row.file_count) || 0,
+        });
+        grouped.set(row.app_id, list);
+      }
+      return grouped;
+    },
+
     async getRevision(appId, digest) {
       const rows = await sql.unsafe<PgRevisionRow[]>(
         `SELECT app_id, digest, version, package_json, created_by, created_at
@@ -1919,6 +2059,66 @@ export function createMemoryAppPackageStorage(): AppPackageStorage {
       return [...apps.values()]
         .map((row) => ({ ...row, oauthScopes: [...row.oauthScopes] }))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    },
+    async listActiveApprovedWithCurrentRevision() {
+      const result: StoredActiveApprovedAppRow[] = [];
+      const sorted = [...apps.values()].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      );
+      for (const row of sorted) {
+        if (
+          !row.installed ||
+          !row.enabled ||
+          !row.approvedDigest ||
+          row.approvedDigest !== row.currentDigest
+        ) {
+          continue;
+        }
+        const rev = (revisions.get(row.id) ?? []).find(
+          (item) => item.digest === row.currentDigest,
+        );
+        if (!rev) continue;
+        result.push({
+          id: row.id,
+          status: row.status,
+          installed: row.installed,
+          enabled: row.enabled,
+          currentDigest: row.currentDigest,
+          approvedDigest: row.approvedDigest,
+          createdBy: row.createdBy,
+          packageJson: rev.packageJson,
+        });
+      }
+      return result;
+    },
+    async listCurrentRevisions() {
+      const map = new Map<string, StoredAppRevisionRow>();
+      for (const row of apps.values()) {
+        const rev = (revisions.get(row.id) ?? []).find(
+          (item) => item.digest === row.currentDigest,
+        );
+        if (rev) map.set(row.id, rev);
+      }
+      return map;
+    },
+    async listAllRevisionSummaries() {
+      const grouped = new Map<string, AppPackageRevisionSummary[]>();
+      for (const [appId, list] of revisions.entries()) {
+        grouped.set(
+          appId,
+          [...list]
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .map((rev) => ({
+              digest: rev.digest,
+              version: rev.version,
+              createdAt: rev.createdAt,
+              createdBy: rev.createdBy,
+              runtimeKind: rev.packageJson.runtime.kind,
+              fileCount: rev.packageJson.files.length,
+            })),
+        );
+      }
+      return grouped;
     },
     async getApp(id) {
       const found = apps.get(id);
@@ -2052,11 +2252,30 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
   async function buildSummary(
     row: StoredAppPackageRow,
     revs?: StoredAppRevisionRow[],
+    preloaded?: {
+      currentRevision?: StoredAppRevisionRow;
+      revisionSummaries?: AppPackageRevisionSummary[];
+    },
   ): Promise<AppPackageSummary> {
-    const allRevisions = revs ?? (await storage.listRevisions(row.id));
-    const currentRevision =
-      allRevisions.find((rev) => rev.digest === row.currentDigest) ??
-      allRevisions[0];
+    let currentRevision = preloaded?.currentRevision;
+    let revisionSummaries = preloaded?.revisionSummaries;
+    if (!currentRevision || !revisionSummaries) {
+      const allRevisions = revs ?? (await storage.listRevisions(row.id));
+      currentRevision =
+        currentRevision ??
+        allRevisions.find((rev) => rev.digest === row.currentDigest) ??
+        allRevisions[0];
+      revisionSummaries =
+        revisionSummaries ??
+        allRevisions.map((rev) => ({
+          digest: rev.digest,
+          version: rev.version,
+          createdAt: rev.createdAt,
+          createdBy: rev.createdBy,
+          runtimeKind: rev.packageJson.runtime.kind,
+          fileCount: rev.packageJson.files.length,
+        }));
+    }
     if (!currentRevision) {
       throw new AppPackageError(
         `应用 ${row.id} 缺少对应版本快照。`,
@@ -2079,17 +2298,6 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
         nonSecretValues[field.key] = value ?? field.defaultValue ?? "";
       }
     }
-
-    const revisionSummaries: AppPackageRevisionSummary[] = allRevisions.map(
-      (rev) => ({
-        digest: rev.digest,
-        version: rev.version,
-        createdAt: rev.createdAt,
-        createdBy: rev.createdBy,
-        runtimeKind: rev.packageJson.runtime.kind,
-        fileCount: rev.packageJson.files.length,
-      }),
-    );
 
     const needsReview = row.approvedDigest !== row.currentDigest;
 
@@ -2142,6 +2350,149 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
     return { row, rev };
   }
 
+  async function resolveAuthHeadersFromLoaded(
+    row: StoredAppPackageRow,
+    pkg: ChisaAppPackage,
+    preloadedConfig?: Record<string, string>,
+  ): Promise<{
+    headers: Record<string, string>;
+    refreshed: boolean;
+  }> {
+    const oauthSpec = pkg.oauth;
+    if (!oauthSpec) return { headers: {}, refreshed: false };
+
+    let tokenState = await unsealOAuth(row.encryptedOAuth);
+    if (!tokenState) return { headers: {}, refreshed: false };
+
+    let refreshed = false;
+    if (
+      oauthSpec.type === "oauth2" &&
+      tokenState.refreshToken &&
+      tokenState.expiresAt &&
+      Date.parse(tokenState.expiresAt) <= nowFn() + OAUTH_REFRESH_SKEW_MS
+    ) {
+      const configValues =
+        preloadedConfig ?? (await unsealConfig(row.encryptedConfig));
+      const clientId = configValues.OAUTH_CLIENT_ID || oauthSpec.clientId || "";
+      const clientSecret = configValues.OAUTH_CLIENT_SECRET || "";
+      if (clientId) {
+        const params = new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: tokenState.refreshToken,
+          client_id: clientId,
+        });
+        if (clientSecret) params.set("client_secret", clientSecret);
+        const response = options.refreshFetch
+          ? await options.refreshFetch(oauthSpec.tokenUrl, {
+              method: "POST",
+              headers: {
+                "content-type": "application/x-www-form-urlencoded",
+              },
+              body: params.toString(),
+            })
+          : await guardedFetchResponse(oauthSpec.tokenUrl, {
+              method: "POST",
+              headers: {
+                "content-type": "application/x-www-form-urlencoded",
+              },
+              body: params.toString(),
+              manualRedirect: true,
+              maxBytes: 256 * 1024,
+              timeoutMs: 15_000,
+            });
+        if (response.ok) {
+          const body = (await response.json().catch(() => null)) as {
+            access_token?: unknown;
+            refresh_token?: unknown;
+            expires_in?: unknown;
+            token_type?: unknown;
+            scope?: unknown;
+          } | null;
+          if (
+            typeof body?.access_token === "string" &&
+            body.access_token.length > 0 &&
+            validateHeaderValue(body.access_token)
+          ) {
+            const expiresIn =
+              typeof body.expires_in === "number" &&
+              Number.isFinite(body.expires_in) &&
+              body.expires_in > 0
+                ? body.expires_in
+                : 3600;
+            const nextRefresh =
+              typeof body.refresh_token === "string" &&
+              body.refresh_token.length > 0 &&
+              validateHeaderValue(body.refresh_token)
+                ? body.refresh_token
+                : tokenState.refreshToken;
+            const nextTokenType =
+              typeof body.token_type === "string" &&
+              body.token_type.length > 0 &&
+              validateHeaderValue(body.token_type)
+                ? body.token_type
+                : (tokenState.tokenType ?? "Bearer");
+            const nowMs = nowFn();
+            tokenState = {
+              ...tokenState,
+              accessToken: body.access_token,
+              refreshToken: nextRefresh,
+              tokenType: nextTokenType,
+              expiresAt: new Date(nowMs + expiresIn * 1000).toISOString(),
+              scope:
+                typeof body.scope === "string" && body.scope
+                  ? body.scope
+                  : tokenState.scope,
+              updatedAt: new Date(nowMs).toISOString(),
+            };
+            const encryptedOAuth = await encryptSecret(
+              encryptionKey,
+              JSON.stringify(tokenState),
+            );
+            // 仅定向更新 OAuth 密文与更新时间，绝不拿旧 row 全量 upsertApp（防止覆盖并发 disable() 或新草稿并复活已停用应用）
+            await storage.updateOAuthOnly(
+              row.id,
+              encryptedOAuth,
+              tokenState.updatedAt,
+            );
+            refreshed = true;
+          }
+        }
+      }
+    }
+
+    if (
+      !tokenState.accessToken ||
+      !validateHeaderValue(tokenState.accessToken)
+    ) {
+      return { headers: {}, refreshed };
+    }
+
+    if (oauthSpec.type === "api-key") {
+      const headerName = tokenState.headerName || oauthSpec.headerName;
+      return {
+        headers: { [headerName]: tokenState.accessToken },
+        refreshed,
+      };
+    }
+    if (oauthSpec.type === "bearer") {
+      const headerName =
+        tokenState.headerName || oauthSpec.headerName || "Authorization";
+      const value =
+        headerName.toLowerCase() === "authorization" &&
+        !/^(?:bearer|basic)\s+/i.test(tokenState.accessToken)
+          ? `Bearer ${tokenState.accessToken}`
+          : tokenState.accessToken;
+      return { headers: { [headerName]: value }, refreshed };
+    }
+    const scheme = tokenState.tokenType || "Bearer";
+    return {
+      headers: {
+        Authorization: `${scheme} ${tokenState.accessToken}`,
+      },
+      refreshed,
+    };
+  }
+
   return {
     async ensure() {
       await storage.ensure();
@@ -2151,7 +2502,97 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
       return validateChisaAppPackage(raw);
     },
 
+    /**
+     * 回合热路径专用读接口：单条 SQL 投影已安装、已启用且 approved_digest === current_digest 的应用，
+     * 零历史版本查询、零 AES-256-GCM 凭据解密。
+     */
+    async listActiveApprovedForTurn(): Promise<ActiveApprovedAppTurnRecord[]> {
+      if (storage.listActiveApprovedWithCurrentRevision) {
+        const rows = await storage.listActiveApprovedWithCurrentRevision();
+        const out: ActiveApprovedAppTurnRecord[] = [];
+        for (const row of rows) {
+          if (
+            !row.installed ||
+            !row.enabled ||
+            !row.approvedDigest ||
+            row.approvedDigest !== row.currentDigest
+          ) {
+            continue;
+          }
+          const pkg = row.packageJson;
+          out.push({
+            id: row.id,
+            status: row.status,
+            installed: true,
+            enabled: true,
+            needsReview: false,
+            currentDigest: row.currentDigest,
+            approvedDigest: row.approvedDigest,
+            createdBy: row.createdBy,
+            version: pkg.version,
+            name: pkg.name,
+            runtime: pkg.runtime,
+            skills: pkg.skills,
+            files: pkg.files,
+          });
+        }
+        return out;
+      }
+
+      // 兼容自定义测试存储桩的回退路径（仍严格不解密 encryptedConfig / encryptedOAuth）
+      const rows = await storage.listApps();
+      const eligible = rows.filter(
+        (row) =>
+          row.installed &&
+          row.enabled &&
+          Boolean(row.approvedDigest) &&
+          row.approvedDigest === row.currentDigest,
+      );
+      const loaded = await Promise.all(
+        eligible.map(async (row) => {
+          const rev = await storage.getRevision(row.id, row.currentDigest);
+          return rev ? { row, rev } : null;
+        }),
+      );
+      const out: ActiveApprovedAppTurnRecord[] = [];
+      for (const item of loaded) {
+        if (!item?.row.approvedDigest) continue;
+        const pkg = item.rev.packageJson;
+        out.push({
+          id: item.row.id,
+          status: item.row.status,
+          installed: true,
+          enabled: true,
+          needsReview: false,
+          currentDigest: item.row.currentDigest,
+          approvedDigest: item.row.approvedDigest,
+          createdBy: item.row.createdBy,
+          version: pkg.version,
+          name: pkg.name,
+          runtime: pkg.runtime,
+          skills: pkg.skills,
+          files: pkg.files,
+        });
+      }
+      return out;
+    },
+
     async list(): Promise<AppPackageSummary[]> {
+      if (storage.listCurrentRevisions && storage.listAllRevisionSummaries) {
+        const [rows, currentMap, summaryMap] = await Promise.all([
+          storage.listApps(),
+          storage.listCurrentRevisions(),
+          storage.listAllRevisionSummaries(),
+        ]);
+        return Promise.all(
+          rows.map((row) =>
+            buildSummary(row, undefined, {
+              currentRevision: currentMap.get(row.id),
+              revisionSummaries: summaryMap.get(row.id),
+            }),
+          ),
+        );
+      }
       const rows = await storage.listApps();
       return Promise.all(rows.map((row) => buildSummary(row)));
     },
@@ -2576,140 +3017,7 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
       refreshed: boolean;
     }> {
       const { row, rev } = await requireAppAndRevision(appId);
-      const pkg = rev.packageJson;
-      const oauthSpec = pkg.oauth;
-      if (!oauthSpec) return { headers: {}, refreshed: false };
-
-      let tokenState = await unsealOAuth(row.encryptedOAuth);
-      if (!tokenState) return { headers: {}, refreshed: false };
-
-      let refreshed = false;
-      if (
-        oauthSpec.type === "oauth2" &&
-        tokenState.refreshToken &&
-        tokenState.expiresAt &&
-        Date.parse(tokenState.expiresAt) <= nowFn() + OAUTH_REFRESH_SKEW_MS
-      ) {
-        const configValues = await unsealConfig(row.encryptedConfig);
-        const clientId =
-          configValues.OAUTH_CLIENT_ID || oauthSpec.clientId || "";
-        const clientSecret = configValues.OAUTH_CLIENT_SECRET || "";
-        if (clientId) {
-          const params = new URLSearchParams({
-            grant_type: "refresh_token",
-            refresh_token: tokenState.refreshToken,
-            client_id: clientId,
-          });
-          if (clientSecret) params.set("client_secret", clientSecret);
-          const response = options.refreshFetch
-            ? await options.refreshFetch(oauthSpec.tokenUrl, {
-                method: "POST",
-                headers: {
-                  "content-type": "application/x-www-form-urlencoded",
-                },
-                body: params.toString(),
-              })
-            : await guardedFetchResponse(oauthSpec.tokenUrl, {
-                method: "POST",
-                headers: {
-                  "content-type": "application/x-www-form-urlencoded",
-                },
-                body: params.toString(),
-                manualRedirect: true,
-                maxBytes: 256 * 1024,
-                timeoutMs: 15_000,
-              });
-          if (response.ok) {
-            const body = (await response.json().catch(() => null)) as {
-              access_token?: unknown;
-              refresh_token?: unknown;
-              expires_in?: unknown;
-              token_type?: unknown;
-              scope?: unknown;
-            } | null;
-            if (
-              typeof body?.access_token === "string" &&
-              body.access_token.length > 0 &&
-              validateHeaderValue(body.access_token)
-            ) {
-              const expiresIn =
-                typeof body.expires_in === "number" &&
-                Number.isFinite(body.expires_in) &&
-                body.expires_in > 0
-                  ? body.expires_in
-                  : 3600;
-              const nextRefresh =
-                typeof body.refresh_token === "string" &&
-                body.refresh_token.length > 0 &&
-                validateHeaderValue(body.refresh_token)
-                  ? body.refresh_token
-                  : tokenState.refreshToken;
-              const nextTokenType =
-                typeof body.token_type === "string" &&
-                body.token_type.length > 0 &&
-                validateHeaderValue(body.token_type)
-                  ? body.token_type
-                  : (tokenState.tokenType ?? "Bearer");
-              const nowMs = nowFn();
-              tokenState = {
-                ...tokenState,
-                accessToken: body.access_token,
-                refreshToken: nextRefresh,
-                tokenType: nextTokenType,
-                expiresAt: new Date(nowMs + expiresIn * 1000).toISOString(),
-                scope:
-                  typeof body.scope === "string" && body.scope
-                    ? body.scope
-                    : tokenState.scope,
-                updatedAt: new Date(nowMs).toISOString(),
-              };
-              const encryptedOAuth = await encryptSecret(
-                encryptionKey,
-                JSON.stringify(tokenState),
-              );
-              // 仅定向更新 OAuth 密文与更新时间，绝不拿旧 row 全量 upsertApp（防止覆盖并发 disable() 或新草稿并复活已停用应用）
-              await storage.updateOAuthOnly(
-                appId,
-                encryptedOAuth,
-                tokenState.updatedAt,
-              );
-              refreshed = true;
-            }
-          }
-        }
-      }
-
-      if (
-        !tokenState.accessToken ||
-        !validateHeaderValue(tokenState.accessToken)
-      ) {
-        return { headers: {}, refreshed };
-      }
-
-      if (oauthSpec.type === "api-key") {
-        const headerName = tokenState.headerName || oauthSpec.headerName;
-        return {
-          headers: { [headerName]: tokenState.accessToken },
-          refreshed,
-        };
-      }
-      if (oauthSpec.type === "bearer") {
-        const headerName =
-          tokenState.headerName || oauthSpec.headerName || "Authorization";
-        const value =
-          headerName.toLowerCase() === "authorization" &&
-          !/^(?:bearer|basic)\s+/i.test(tokenState.accessToken)
-            ? `Bearer ${tokenState.accessToken}`
-            : tokenState.accessToken;
-        return { headers: { [headerName]: value }, refreshed };
-      }
-      const scheme = tokenState.tokenType || "Bearer";
-      return {
-        headers: {
-          Authorization: `${scheme} ${tokenState.accessToken}`,
-        },
-        refreshed,
-      };
+      return resolveAuthHeadersFromLoaded(row, rev.packageJson);
     },
 
     /**
@@ -2754,7 +3062,11 @@ export function createAppPackageStore(options: AppPackageStoreOptions) {
           if (!field.secret) nonSecretConfig[field.key] = val;
         }
       }
-      const { headers: authHeaders } = await this.resolveAuthHeaders(appId);
+      const { headers: authHeaders } = await resolveAuthHeadersFromLoaded(
+        row,
+        pkg,
+        rawConfig,
+      );
       const authFingerprint = computeHeadersFingerprint(authHeaders, config);
       return {
         appId: row.id,

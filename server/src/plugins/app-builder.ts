@@ -26,7 +26,9 @@ import { requireAdmin } from "../auth/guards";
 import { seal, unseal } from "../auth/signed-value";
 import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
 import { emitToolImage } from "../conversations/tool-images";
+import { runWithConcurrency } from "../lib/concurrency";
 import {
+  type ActiveApprovedAppTurnRecord,
   AppPackageError,
   type AppPackageStore,
   validateChisaAppPackage,
@@ -279,7 +281,10 @@ export function createAppBuilderTools(options: {
 
 /** 按当前可用工具集过滤已启用微应用的捆绑技能（强校验 `requiresTools` 联动）。 */
 export function resolveActiveAppSkills(
-  apps: readonly AppPackageSummary[],
+  apps: readonly Pick<
+    AppPackageSummary,
+    "id" | "installed" | "enabled" | "needsReview" | "skills"
+  >[],
   availableToolNames: ReadonlySet<string>,
 ): Array<{
   appId: string;
@@ -335,14 +340,28 @@ const MAX_SINGLE_APP_SKILL_CHARS = 3_000;
 export async function buildActiveAppSkillsPrompt(options: {
   store: AppPackageStore;
   availableToolNames: ReadonlySet<string>;
-  canExposeApp?: (app: AppPackageSummary) => boolean | Promise<boolean>;
+  /** 可选当轮共享的活跃已批准微应用投影，避免与工具加载重复查库或回查 `store.get()`。 */
+  preloadedApps?: readonly ActiveApprovedAppTurnRecord[];
+  canExposeApp?: (
+    app: Pick<AppPackageSummary, "id" | "createdBy">,
+  ) => boolean | Promise<boolean>;
 }): Promise<string> {
-  const allApps = await options.store.list();
-  const visibleApps: AppPackageSummary[] = [];
+  const allApps =
+    options.preloadedApps ?? (await options.store.listActiveApprovedForTurn());
+  const visibleApps: ActiveApprovedAppTurnRecord[] = [];
+  const filesByAppId = new Map<string, ActiveApprovedAppTurnRecord["files"]>();
   for (const app of allApps) {
-    if (!app.installed || !app.enabled || app.needsReview) continue;
+    if (
+      !app.installed ||
+      !app.enabled ||
+      app.needsReview ||
+      app.approvedDigest !== app.currentDigest
+    ) {
+      continue;
+    }
     if (options.canExposeApp && !(await options.canExposeApp(app))) continue;
     visibleApps.push(app);
+    filesByAppId.set(app.id, app.files);
   }
   const activeSkills = resolveActiveAppSkills(
     visibleApps,
@@ -350,20 +369,12 @@ export async function buildActiveAppSkillsPrompt(options: {
   );
   if (activeSkills.length === 0) return "";
 
-  const detailCache = new Map<
-    string,
-    Awaited<ReturnType<AppPackageStore["get"]>>
-  >();
   const blocks: string[] = [];
   let totalChars = 0;
 
   for (const item of activeSkills) {
-    let detail = detailCache.get(item.appId);
-    if (!detail) {
-      detail = await options.store.get(item.appId).catch(() => undefined);
-      if (detail) detailCache.set(item.appId, detail);
-    }
-    const file = detail?.package.files.find((f) => f.path === item.path);
+    const files = filesByAppId.get(item.appId);
+    const file = files?.find((f) => f.path === item.path);
     const rawBody =
       file?.encoding === "utf8"
         ? file.content.trim()
@@ -387,6 +398,8 @@ export async function buildActiveAppSkillsPrompt(options: {
   return ["## 已激活的自研微应用技能", ...blocks].join("\n\n");
 }
 
+const APP_TOOL_DISCOVERY_CONCURRENCY = 4;
+
 /**
  * 为已审阅并批准（`installed && enabled && approvedDigest === currentDigest`）的 `node-stdio`
  * 微应用挂载可执行工具，并支持通过三层授权守卫（grant / policy / audit 独立校验）桥接调用。
@@ -396,8 +409,12 @@ export async function createApprovedAppTools(options: {
   runner: AppSandboxRunner;
   botId: string;
   actorId: string;
+  /** 可选当轮共享的活跃已批准微应用投影，避免重复查库与密钥解密。 */
+  preloadedApps?: readonly ActiveApprovedAppTurnRecord[];
   /** 可选暴露范围过滤（按管理员角色、创建者归属或显式授权隔离，防止跨用户暴露）。 */
-  canExposeApp?: (app: AppPackageSummary) => boolean | Promise<boolean>;
+  canExposeApp?: (
+    app: Pick<AppPackageSummary, "id" | "createdBy">,
+  ) => boolean | Promise<boolean>;
   /** 可选三层治理桥接：保留 grant / policy / audit 分层，绝不合并。 */
   authorize?: (input: {
     appId: string;
@@ -409,8 +426,9 @@ export async function createApprovedAppTools(options: {
     args: Record<string, unknown>;
   }) => Promise<{ allowed: true } | { allowed: false; reason: string }>;
 }): Promise<GrantedTool[]> {
-  const apps = await options.store.list();
-  const approvedApps: AppPackageSummary[] = [];
+  const apps =
+    options.preloadedApps ?? (await options.store.listActiveApprovedForTurn());
+  const approvedApps: ActiveApprovedAppTurnRecord[] = [];
   for (const app of apps) {
     if (
       app.runtime.kind !== "node-stdio" ||
@@ -426,15 +444,27 @@ export async function createApprovedAppTools(options: {
     }
     approvedApps.push(app);
   }
+
+  const perAppResults = await runWithConcurrency(
+    approvedApps.map(
+      (app) => async () => {
+        try {
+          const listed = await options.runner.listTools(app.id, {
+            expectedDigest: app.approvedDigest,
+          });
+          return { app, listed };
+        } catch {
+          return { app, listed: null };
+        }
+      },
+    ),
+    APP_TOOL_DISCOVERY_CONCURRENCY,
+  );
+
   const tools: GrantedTool[] = [];
 
-  for (const app of approvedApps) {
-    let listed: Awaited<ReturnType<AppSandboxRunner["listTools"]>>;
-    try {
-      listed = await options.runner.listTools(app.id);
-    } catch {
-      continue;
-    }
+  for (const { app, listed } of perAppResults) {
+    if (!listed) continue;
     for (const item of listed) {
       const safeApp = app.id.replace(/[^a-z0-9_]/gi, "_");
       const safeTool = item.name.replace(/[^a-z0-9_]/gi, "_");
