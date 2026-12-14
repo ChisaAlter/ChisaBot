@@ -4,7 +4,11 @@ import {
   IconShare2,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { memo, useState } from "react";
 import { LazyExportShareDialog } from "@/components/channels/export-share-dialog-lazy";
@@ -24,24 +28,39 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useCloseMobileDrawer } from "@/components/ui/sidebar";
+import { agentListQueryOptions } from "@/lib/agents/queries";
+import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
+import { setChannelPinnedMutationOptions } from "@/lib/channels/mutations";
 import {
-  deleteChannelMutationOptions,
-  setChannelPinnedMutationOptions,
-} from "@/lib/channels/mutations";
-import { type ChannelPage, channelKeys } from "@/lib/channels/queries";
+  findLinkedSchedulesForChannel,
+  getOptimisticDeletedChannelIds,
+  getSidebarChannelOrderSnapshot,
+  pickFallbackChannelAfterDelete,
+  stageOptimisticChannelDelete,
+  useOptimisticDeletedChannelIds,
+} from "@/lib/channels/optimistic-delete";
+import {
+  type AgentChannel,
+  type ChannelPage,
+  channelFromRoster,
+  channelKeys,
+} from "@/lib/channels/queries";
+import { scheduleKeys, schedulesQueryOptions } from "@/lib/schedules";
 import type { MessageListEmphasis } from "@/lib/settings/message-list";
 import { useTypedReveal } from "@/lib/typed-reveal";
+import type { ScheduleView } from "../../../../shared/schedules";
 import { ChannelItemContent } from "./channel-item-content";
 
 /**
  * Memoized roster row. `use-channel-events` preserves unchanged row identity, and
  * `content-visibility` keeps off-screen rows cheap without virtualization.
  *
- * Right-click opens Pin and Delete. Deleting is confirmed in a dialog that names the channel,
- * because the row it was invoked on is one of several identical-looking rows.
+ * Right-click opens Pin, Share, and Delete. Ordinary channels hide optimistically with an 8-second
+ * Undo toast; channels bound to active/paused schedules ask for confirmation first.
  */
 export const Channel = memo(function Channel({
   channelId,
+  threadId,
   participantIds,
   name,
   summary,
@@ -53,6 +72,7 @@ export const Channel = memo(function Channel({
   emphasis,
 }: {
   channelId: string;
+  threadId?: string;
   participantIds: string[];
   name: string;
   /** What the conversation is about, once named. The channel name only says which Bot it is. */
@@ -68,6 +88,7 @@ export const Channel = memo(function Channel({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const closeDrawer = useCloseMobileDrawer();
+  const optimisticDeletedIds = useOptimisticDeletedChannelIds();
   // Whether this row's channel is the one on screen, as a boolean, so navigating between
   // channels re-renders the two rows whose answer changed rather than the whole roster.
   const isOpen = useParams({
@@ -79,59 +100,150 @@ export const Channel = memo(function Channel({
   const revealed = useTypedReveal(summary);
   const threadTitle = revealed.text || lastMessage || "新会话";
   const setPinned = useMutation(setChannelPinnedMutationOptions(queryClient));
-  const deleteChannel = useMutation(deleteChannelMutationOptions(queryClient));
-  const [confirming, setConfirming] = useState(false);
+  const [linkedSchedules, setLinkedSchedules] = useState<ScheduleView[] | null>(
+    null,
+  );
+  const [checkingSchedules, setCheckingSchedules] = useState(false);
   const [exportShareOpen, setExportShareOpen] = useState(false);
   const hasMessages = Boolean(lastMessageAt);
   /**
    * Why a pin did not take, said on the row it was asked of.
-   *
-   * Pinning used to fail in total silence: the menu closed, the pin did not move, and nothing on
-   * screen accounted for it — which reads as the app ignoring the click. There is no toast in this
-   * app, and the row is where the person was looking, so the sentence goes here and is replaced by
-   * the next attempt.
    */
   const [pinProblem, setPinProblem] = useState<string | null>(null);
 
-  const confirmDelete = async () => {
-    /*
-     * Away first when this row's channel is the one on screen.
-     *
-     * The roster invalidates the moment the delete lands, so this row — and the dialog living inside
-     * it — unmounts while the rest of this function is still owed. Navigating after the mutation
-     * therefore ran in a component that was already gone, leaving somebody looking at a conversation
-     * that no longer exists. Leaving before asking is safe in the other direction: a refused delete
-     * puts them on the roster with the channel still in it, and says why in the dialog.
-     */
+  if (optimisticDeletedIds.has(channelId)) {
+    return null;
+  }
+
+  const resolveThreadId = (): string | undefined =>
+    threadId ??
+    channelFromRoster(queryClient, channelId)?.threadId ??
+    queryClient.getQueryData<AgentChannel>(channelKeys.detail(channelId))
+      ?.threadId;
+
+  const executeOptimisticDelete = () => {
+    let fallbackTarget: ReturnType<
+      typeof pickFallbackChannelAfterDelete
+    > | null = null;
+
     if (isOpen) {
-      // "/" lands on the Bot's latest conversation, so drop this one from the roster first or the
-      // landing would send them straight back here. A refused delete refetches and restores it.
-      queryClient.setQueryData(
+      const listCache = queryClient.getQueryData<InfiniteData<ChannelPage>>(
         channelKeys.list(),
-        (data: { pages: ChannelPage[]; pageParams: unknown[] } | undefined) =>
-          data && {
-            ...data,
-            pages: data.pages.map((page) => ({
-              ...page,
-              channels: page.channels.filter((channel) => channel.id !== channelId),
-            })),
-          },
       );
-      await navigate({ to: "/" });
+      const snap = getSidebarChannelOrderSnapshot();
+      const allChannels = listCache
+        ? listCache.pages.flatMap((page) => page.channels)
+        : snap.orderedChannels;
+
+      const cachedAgents = queryClient.getQueryData(
+        agentListQueryOptions().queryKey,
+      );
+      const orderedBotIds =
+        snap.orderedBotIds.length > 0
+          ? snap.orderedBotIds
+          : (cachedAgents ?? []).filter((b) => !b.hidden).map((b) => b.id);
+      const knownBotIds =
+        snap.knownBotIds && snap.knownBotIds.size > 0
+          ? snap.knownBotIds
+          : cachedAgents
+            ? new Set(cachedAgents.filter((b) => !b.hidden).map((b) => b.id))
+            : undefined;
+      const cachedAttention = queryClient.getQueryData(
+        botAttentionQueryOptions().queryKey,
+      );
+      const attentionByBotId =
+        snap.attentionByBotId ??
+        (cachedAttention
+          ? new Map(cachedAttention.map((item) => [item.agentId, item]))
+          : undefined);
+
+      fallbackTarget = pickFallbackChannelAfterDelete({
+        deletedChannelId: channelId,
+        channels: allChannels,
+        excludedChannelIds: getOptimisticDeletedChannelIds(),
+        deletedAgentIds: participantIds,
+        orderedBotIds,
+        attentionByBotId,
+        knownBotIds,
+      });
     }
-    try {
-      await deleteChannel.mutateAsync(channelId);
-    } catch {
-      void queryClient.invalidateQueries({ queryKey: channelKeys.list() });
-      // The error is on the mutation and rendered in the dialog; leaving it open says "not done".
+
+    stageOptimisticChannelDelete({
+      channelId,
+      queryClient,
+    });
+
+    if (fallbackTarget) {
+      if (fallbackTarget.to === "/channel/$channelId") {
+        void navigate({
+          to: "/channel/$channelId",
+          params: fallbackTarget.params,
+        });
+      } else if (fallbackTarget.to === "/channel/new") {
+        void navigate({
+          to: "/channel/new",
+          search: fallbackTarget.search,
+        });
+      } else {
+        void navigate({ to: "/" });
+      }
+    }
+  };
+
+  const handleRequestDelete = async () => {
+    if (checkingSchedules) return;
+    const resolvedThreadId = resolveThreadId();
+    const cachedSchedules = queryClient.getQueryData<ScheduleView[]>(
+      scheduleKeys.all,
+    );
+
+    if (cachedSchedules !== undefined) {
+      const linked = findLinkedSchedulesForChannel(cachedSchedules, {
+        channelId,
+        threadId: resolvedThreadId,
+      });
+      if (linked.length > 0) {
+        setLinkedSchedules(linked);
+        return;
+      }
+      executeOptimisticDelete();
       return;
     }
-    setConfirming(false);
+
+    setCheckingSchedules(true);
+    try {
+      const fetched = await queryClient
+        .fetchQuery(schedulesQueryOptions())
+        .catch(() => [] as ScheduleView[]);
+      const linked = findLinkedSchedulesForChannel(fetched, {
+        channelId,
+        threadId: resolvedThreadId,
+      });
+      if (linked.length > 0) {
+        setLinkedSchedules(linked);
+        return;
+      }
+    } finally {
+      setCheckingSchedules(false);
+    }
+
+    executeOptimisticDelete();
   };
 
   return (
     <>
-      <ContextMenu>
+      <ContextMenu
+        onOpenChange={(open) => {
+          if (
+            open &&
+            queryClient.getQueryData(scheduleKeys.all) === undefined
+          ) {
+            void queryClient
+              .prefetchQuery(schedulesQueryOptions())
+              .catch(() => undefined);
+          }
+        }}
+      >
         <ContextMenuTrigger>
           <Link
             to="/channel/$channelId"
@@ -179,15 +291,14 @@ export const Channel = memo(function Channel({
             {hasMessages ? "导出与分享…" : "导出与分享…（暂无消息）"}
           </ContextMenuItem>
           <ContextMenuItem
+            disabled={checkingSchedules}
             variant="destructive"
             onClick={() => {
-              // A refusal from a previous attempt is not news about this one.
-              deleteChannel.reset();
-              setConfirming(true);
+              void handleRequestDelete();
             }}
           >
             <IconTrash />
-            {"删除会话…"}
+            {"删除会话"}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -198,43 +309,61 @@ export const Channel = memo(function Channel({
       ) : null}
       <Dialog
         onOpenChange={(open) => {
-          if (!open) setConfirming(false);
+          if (!open) setLinkedSchedules(null);
         }}
-        open={confirming}
+        open={Boolean(linkedSchedules && linkedSchedules.length > 0)}
       >
-        <DialogContent>
+        <DialogContent data-testid="channel-linked-schedules-dialog">
           <DialogHeader>
-            <DialogTitle>
-              {"删除"}
-              {name}?
-            </DialogTitle>
+            <DialogTitle>{"该对话关联了定时任务"}</DialogTitle>
             <DialogDescription>
-              {"对话将不再对其中任何人显示。"}
+              {`删除此对话后，以下 ${linkedSchedules?.length ?? 0} 个定时任务将无法继续向原对话投递结果，确定要继续删除吗？`}
             </DialogDescription>
           </DialogHeader>
-          {deleteChannel.error ? (
-            <p className="text-destructive text-sm">
-              {deleteChannel.error.message}
-            </p>
+          {linkedSchedules && linkedSchedules.length > 0 ? (
+            <ul
+              aria-label={"受影响的定时任务"}
+              className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm"
+              data-testid="channel-linked-schedules-list"
+            >
+              {linkedSchedules.map((item) => (
+                <li
+                  className="flex items-center justify-between gap-2"
+                  data-testid="channel-linked-schedule-item"
+                  key={item.id}
+                >
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    {item.title}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {item.status === "paused"
+                      ? `${item.schedule} · 已暂停`
+                      : item.schedule}
+                  </span>
+                </li>
+              ))}
+            </ul>
           ) : null}
           <DialogFooter>
             <Button
-              onClick={() => setConfirming(false)}
+              onClick={() => setLinkedSchedules(null)}
               size="sm"
+              type="button"
               variant="ghost"
             >
               {"取消"}
             </Button>
             <Button
-              feedback="delete"
-              mutation={deleteChannel}
+              data-testid="confirm-delete-linked-channel"
               onClick={() => {
-                void confirmDelete();
+                setLinkedSchedules(null);
+                executeOptimisticDelete();
               }}
               size="sm"
+              type="button"
               variant="destructive"
             >
-              {"删除"}
+              {"确认删除"}
             </Button>
           </DialogFooter>
         </DialogContent>
