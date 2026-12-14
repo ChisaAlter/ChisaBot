@@ -188,6 +188,11 @@
   --lh-tight: 1.3;
   --lh: 1.6;
 
+  /* 对话阅读排版令牌（仅作用于聊天正文与代码块，绝不缩放根 html font-size / rem） */
+  --chat-reading-size: 15px;
+  --chat-reading-lh: 1.65;
+  --chat-code-size: calc(var(--chat-reading-size, 15px) * 0.875);
+
   /* 间距与尺寸 */
   --sp-1: 4px;
   --sp-2: 8px;
@@ -485,8 +490,7 @@
   --monolith-border: rgba(0, 0, 0, 0.075);
   --monolith-hl: inset 0 1px 0 rgba(255, 255, 255, 0.98);
   --shadow-shell:
-    0 24px 68px -18px rgba(0, 0, 0, 0.16),
-    0 4px 16px -4px rgba(0, 0, 0, 0.06);
+    0 24px 68px -18px rgba(0, 0, 0, 0.16), 0 4px 16px -4px rgba(0, 0, 0, 0.06);
 
   --island-bg: linear-gradient(
     180deg,
@@ -504,8 +508,7 @@
   --island-border-hover: rgba(37, 99, 235, 0.28);
   --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.98);
   --island-shadow:
-    0 3px 12px -2px rgba(15, 23, 42, 0.09),
-    0 1px 2px rgba(15, 23, 42, 0.05);
+    0 3px 12px -2px rgba(15, 23, 42, 0.09), 0 1px 2px rgba(15, 23, 42, 0.05);
   --island-shadow-hover:
     0 8px 24px -5px rgba(15, 23, 42, 0.14),
     0 2px 6px -1px rgba(15, 23, 42, 0.06);
@@ -514,8 +517,7 @@
     0 6px 18px -4px rgba(15, 23, 42, 0.07);
   --island-shadow-solid: 0 1px 3px rgba(15, 23, 42, 0.08);
   --island-shadow-expanded-solid:
-    0 8px 24px -6px rgba(15, 23, 42, 0.14),
-    0 1px 3px rgba(15, 23, 42, 0.08);
+    0 8px 24px -6px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
   --island-ink-1: var(--ink-1);
   --island-ink-2: var(--ink-3);
   --island-chip-bg: rgba(15, 23, 42, 0.045);
@@ -524,19 +526,19 @@
   --island-aura-opacity: 0.22;
   --island-aura-ring:
     0 0 20px -4px
-      color-mix(
-        in srgb,
-        var(--island-aura-effective, var(--island-aura))
-          calc(var(--island-aura-opacity) * 100%),
-        transparent
-      ),
+    color-mix(
+      in srgb,
+      var(--island-aura-effective, var(--island-aura))
+        calc(var(--island-aura-opacity) * 100%),
+      transparent
+    ),
     0 0 0 0.5px
-      color-mix(
-        in srgb,
-        var(--island-aura-effective, var(--island-aura))
-          calc(var(--island-aura-opacity) * 45%),
-        transparent
-      );
+    color-mix(
+      in srgb,
+      var(--island-aura-effective, var(--island-aura))
+        calc(var(--island-aura-opacity) * 45%),
+      transparent
+    );
   --island-aura-ring-hover: 0 0 24px -3px
     color-mix(
       in srgb,
@@ -684,8 +686,7 @@
   --chat-user-bg-solid: #e3edff;
   --chat-user-border: rgba(37, 99, 235, 0.14);
   --chat-user-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 2px 10px rgba(37, 99, 235, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 2px 10px rgba(37, 99, 235, 0.06);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 18px;
 
@@ -933,8 +934,7 @@ html.dark {
   --monolith-border: rgba(255, 255, 255, 0.11);
   --monolith-hl: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   --shadow-shell:
-    0 28px 72px -16px rgba(0, 0, 0, 0.58),
-    0 2px 12px rgba(0, 0, 0, 0.3);
+    0 28px 72px -16px rgba(0, 0, 0, 0.58), 0 2px 12px rgba(0, 0, 0, 0.3);
 
   /* 深色水晶玻璃材质与镜面高光 */
   --glass-bg: linear-gradient(
@@ -1007,18 +1007,14 @@ html.dark {
   --island-border-hover: rgba(104, 168, 255, 0.42);
   --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.16);
   --island-shadow:
-    0 6px 20px -4px rgba(0, 0, 0, 0.48),
-    0 1px 3px rgba(0, 0, 0, 0.28);
+    0 6px 20px -4px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.28);
   --island-shadow-hover:
-    0 10px 28px -5px rgba(0, 0, 0, 0.58),
-    0 2px 8px -1px rgba(0, 0, 0, 0.34);
+    0 10px 28px -5px rgba(0, 0, 0, 0.58), 0 2px 8px -1px rgba(0, 0, 0, 0.34);
   --island-shadow-expanded:
-    0 28px 64px -10px rgba(0, 0, 0, 0.7),
-    0 8px 22px -4px rgba(0, 0, 0, 0.42);
+    0 28px 64px -10px rgba(0, 0, 0, 0.7), 0 8px 22px -4px rgba(0, 0, 0, 0.42);
   --island-shadow-solid: 0 2px 8px rgba(0, 0, 0, 0.36);
   --island-shadow-expanded-solid:
-    0 12px 32px -6px rgba(0, 0, 0, 0.52),
-    0 2px 6px rgba(0, 0, 0, 0.32);
+    0 12px 32px -6px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
   --island-ink-1: #f8fafc;
   --island-ink-2: #b8c7dc;
   --island-chip-bg: rgba(255, 255, 255, 0.065);
@@ -1029,8 +1025,10 @@ html.dark {
   /* 阴影 */
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.24);
   --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.34), 0 16px 40px rgba(0, 0, 0, 0.34);
-  --shadow-3: 0 20px 48px -10px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.28);
-  --card-shadow: 0 12px 34px -6px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.22);
+  --shadow-3:
+    0 20px 48px -10px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.28);
+  --card-shadow:
+    0 12px 34px -6px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.22);
   --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /* 深色玻璃薄别名 */
@@ -1045,8 +1043,7 @@ html.dark {
   --chat-user-bg-solid: #1e345c;
   --chat-user-border: rgba(116, 174, 255, 0.2);
   --chat-user-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 4px 14px rgba(0, 0, 0, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.24);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 18px;
 
@@ -1109,8 +1106,7 @@ html[data-theme="sky"] {
   --chat-user-bg-solid: #e3edff;
   --chat-user-border: rgba(37, 99, 235, 0.14);
   --chat-user-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 2px 10px rgba(37, 99, 235, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 2px 10px rgba(37, 99, 235, 0.06);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 18px;
 }
@@ -1123,8 +1119,7 @@ html.dark[data-theme="sky"] {
   --chat-user-bg-solid: #1e345c;
   --chat-user-border: rgba(116, 174, 255, 0.2);
   --chat-user-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 4px 14px rgba(0, 0, 0, 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.24);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 18px;
 }
@@ -1206,8 +1201,7 @@ html[data-theme="aurora"] {
   --chat-user-bg-solid: #ddf3ef;
   --chat-user-border: rgba(13, 148, 136, 0.14);
   --chat-user-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.7),
-    0 2px 8px rgba(13, 148, 136, 0.06);
+    inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 2px 8px rgba(13, 148, 136, 0.06);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 18px;
   --chart-1: #5eead4;
@@ -1595,8 +1589,7 @@ html[data-theme="deepseek"] {
   --island-border-hover: rgba(65, 118, 230, 0.32);
   --island-hl: 0 0 0 0 transparent;
   --island-shadow-hover:
-    0 0 0 0.5px rgba(0, 0, 0, 0.16),
-    0 6px 18px rgba(0, 0, 0, 0.06);
+    0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 6px 18px rgba(0, 0, 0, 0.06);
   --island-ink-1: var(--ink-1);
   --island-ink-2: var(--ink-3);
   --island-chip-bg: rgba(38, 49, 72, 0.055);
@@ -1732,14 +1725,13 @@ html.dark[data-theme="deepseek"] {
   --shell-stage-bg: var(--stage-bg);
   --shell-rail-bg: transparent;
   --monolith-elevated: rgba(38, 39, 43, 0.96);
-  --monolith-card: rgba(32, 33, 37, 0.90);
+  --monolith-card: rgba(32, 33, 37, 0.9);
   --monolith-inset: rgba(255, 255, 255, 0.055);
   --island-border: rgba(255, 255, 255, 0.14);
   --island-border-hover: rgba(86, 134, 254, 0.4);
   --island-hl: 0 0 0 0 transparent;
   --island-shadow-hover:
-    0 0 0 0.5px rgba(255, 255, 255, 0.18),
-    0 8px 22px rgba(0, 0, 0, 0.42);
+    0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 8px 22px rgba(0, 0, 0, 0.42);
   --island-ink-1: #f9fafb;
   --island-ink-2: #b1b6bd;
   --island-chip-bg: rgba(255, 255, 255, 0.065);
@@ -1873,8 +1865,7 @@ html[data-theme="claude"] {
   --island-border-hover: rgba(198, 97, 63, 0.36);
   --island-hl: inset 0 1px 0 rgba(255, 252, 244, 0.86);
   --island-shadow-hover:
-    0 8px 22px -5px rgba(42, 32, 20, 0.12),
-    0 2px 6px rgba(42, 32, 20, 0.05);
+    0 8px 22px -5px rgba(42, 32, 20, 0.12), 0 2px 6px rgba(42, 32, 20, 0.05);
   --island-ink-1: var(--ink-1);
   --island-ink-2: var(--ink-3);
   --island-chip-bg: rgba(68, 54, 38, 0.055);
@@ -1909,8 +1900,7 @@ html[data-theme="claude"] {
   --chat-user-bg-solid: #ebe6db;
   --chat-user-border: rgba(68, 54, 38, 0.1);
   --chat-user-shadow:
-    inset 0 1px 0 rgba(255, 252, 244, 0.72),
-    0 2px 8px rgba(42, 32, 20, 0.04);
+    inset 0 1px 0 rgba(255, 252, 244, 0.72), 0 2px 8px rgba(42, 32, 20, 0.04);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 18px;
   --line: rgba(68, 54, 38, 0.1);
@@ -2001,8 +1991,7 @@ html.dark[data-theme="claude"] {
   --island-border-hover: rgba(217, 119, 87, 0.44);
   --island-hl: inset 0 1px 0 rgba(255, 246, 232, 0.09);
   --island-shadow-hover:
-    0 10px 26px -5px rgba(10, 8, 6, 0.56),
-    0 2px 8px rgba(10, 8, 6, 0.32);
+    0 10px 26px -5px rgba(10, 8, 6, 0.56), 0 2px 8px rgba(10, 8, 6, 0.32);
   --island-ink-1: #faf8f4;
   --island-ink-2: #c4bca9;
   --island-chip-bg: rgba(235, 224, 206, 0.065);
@@ -2100,8 +2089,7 @@ html[data-theme="cossui"] {
   --island-border-hover: rgba(9, 9, 11, 0.32);
   --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.75);
   --island-shadow-hover:
-    0 4px 12px -2px rgba(0, 0, 0, 0.09),
-    0 1px 2px rgba(0, 0, 0, 0.05);
+    0 4px 12px -2px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.05);
   --island-ink-1: var(--ink-1);
   --island-ink-2: var(--ink-3);
   --island-chip-bg: rgba(9, 9, 11, 0.055);
@@ -2226,8 +2214,7 @@ html.dark[data-theme="cossui"] {
   --island-border-hover: rgba(244, 244, 245, 0.34);
   --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --island-shadow-hover:
-    0 6px 18px -2px rgba(0, 0, 0, 0.55),
-    0 1px 2px rgba(0, 0, 0, 0.35);
+    0 6px 18px -2px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
   --island-ink-1: #fafafa;
   --island-ink-2: #b6b6c2;
   --island-chip-bg: rgba(255, 255, 255, 0.07);
@@ -2369,7 +2356,11 @@ html.dark[data-canvas="wallpaper"] {
 /* 方案 A v9.3 · 3 档材质（通透 Clear / 实色 Solid）与 Vaso 光学模式降级 */
 html[data-material="clear"] {
   --chrome-bg: color-mix(in srgb, var(--surface-solid-panel) 58%, transparent);
-  --stage-bg: color-mix(in srgb, var(--surface-solid-elevated) 78%, transparent);
+  --stage-bg: color-mix(
+    in srgb,
+    var(--surface-solid-elevated) 78%,
+    transparent
+  );
   --stage-clear-backdrop: color-mix(
     in srgb,
     var(--surface-solid-panel) 58%,
@@ -2398,7 +2389,11 @@ html[data-material="clear"] {
 }
 html.dark[data-material="clear"] {
   --chrome-bg: color-mix(in srgb, var(--surface-solid-panel) 58%, transparent);
-  --stage-bg: color-mix(in srgb, var(--surface-solid-elevated) 76%, transparent);
+  --stage-bg: color-mix(
+    in srgb,
+    var(--surface-solid-elevated) 76%,
+    transparent
+  );
   --stage-clear-backdrop: color-mix(
     in srgb,
     var(--surface-solid-panel) 58%,

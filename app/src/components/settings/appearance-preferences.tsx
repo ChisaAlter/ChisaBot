@@ -5,6 +5,8 @@ import {
   IconChevronRight,
   IconCrop,
   IconDeviceDesktop,
+  IconListDetails,
+  IconMessageChatbot,
   IconMoon,
   IconPalette,
   IconPhoto,
@@ -22,6 +24,7 @@ import {
   useState,
 } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
+import { SettingsRow } from "@/components/settings/settings-primitives";
 import {
   WallpaperCropDialog,
   type WallpaperCropSource,
@@ -33,10 +36,7 @@ import {
   InteractiveSurface,
   InteractiveSurfaceActions,
 } from "@/components/ui/interactive-surface";
-import {
-  type GlassTabItem,
-  GlassTabs,
-} from "@/components/ui/liquid-glass";
+import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import {
   ContentEnter,
   SmoothCollapse,
@@ -86,6 +86,16 @@ import {
   WALLPAPER_SCRIM_MIN,
   type WallpaperCategoryId,
 } from "@/lib/appearance";
+import {
+  getReadingPreviewStyle,
+  isDefaultReadingTypography,
+  READING_SIZE_PRESETS,
+  type ReadingSizeId,
+  resetReadingTypography,
+  setChatCodeWrap,
+  setReadingSize,
+  useReadingTypography,
+} from "@/lib/chat/reading-typography";
 import type { AppearanceMode } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { dataUrlToBlob } from "@/lib/wallpaper-compress";
@@ -170,6 +180,140 @@ const OPTICS_MODE_ITEMS: readonly GlassTabItem<VasoOpticsMode>[] = [
   { value: "flat", label: "纯磨砂", testId: "optics-mode-flat" },
   { value: "none", label: "实色无折射", testId: "optics-mode-none" },
 ];
+
+const READING_SIZE_TAB_ITEMS: readonly GlassTabItem<ReadingSizeId>[] =
+  READING_SIZE_PRESETS.map((preset) => ({
+    value: preset.id,
+    label: `${preset.label} ${preset.px}px`,
+    testId: `reading-size-${preset.id}`,
+  }));
+
+const READING_PREVIEW_CODE =
+  "const stream = createChatTypographyScope({ readingSizePx: 15, lineHeight: 1.65, codeScale: 0.875, wrapLongLines: true, preserveNavigationChrome: true });";
+
+function ReadingTypographySection() {
+  const reading = useReadingTypography();
+  const isReadingDefault = isDefaultReadingTypography(reading);
+  const codeSizeLabel = Number((reading.sizePx * 0.875).toFixed(2));
+
+  return (
+    <PageSection
+      action={
+        !isReadingDefault ? (
+          <Button
+            data-testid="reading-typography-reset"
+            onClick={() => {
+              resetReadingTypography();
+              toast.success("已恢复默认对话阅读排版");
+            }}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            <IconRefresh className="size-3.5" />
+            {"恢复默认"}
+          </Button>
+        ) : null
+      }
+      description={
+        "独立调节对话气泡正文与代码块排版，不改变侧栏、顶部导航及按钮控件尺寸。"
+      }
+      settingItem="general.reading-typography 对话阅读排版 阅读字号 代码折行"
+      title={"对话阅读排版"}
+    >
+      <PageRows>
+        <SettingsRow
+          actions={
+            <GlassTabs<ReadingSizeId>
+              ariaLabel="阅读字号"
+              items={READING_SIZE_TAB_ITEMS}
+              onValueChange={setReadingSize}
+              role="radiogroup"
+              size="default"
+              value={reading.size}
+            />
+          }
+          description={
+            "仅作用于对话正文与 Markdown 文档（代码字号按 0.875 倍自动联动，中文行高 1.65）。"
+          }
+          icon={IconMessageChatbot}
+          kind="control"
+          settingItem="general.reading-size 阅读字号 对话阅读字号"
+          testId="reading-size-row"
+          title={"阅读字号"}
+        />
+
+        <SettingsRow
+          actions={
+            <Switch
+              aria-label="代码块自动折行"
+              checked={reading.codeWrap}
+              data-testid="chat-code-wrap-switch"
+              onCheckedChange={setChatCodeWrap}
+            />
+          }
+          description={
+            "开启后超长代码行在气泡内安全软折行，免去横向拖拽滚动条；关闭时保持横向滚动。"
+          }
+          icon={IconListDetails}
+          kind="control"
+          settingItem="general.code-wrap 代码块自动折行 代码折行"
+          testId="chat-code-wrap-row"
+          title={"代码块自动折行"}
+        />
+
+        <section
+          aria-label="对话阅读排版实时预览"
+          className="chat-doc-flow rounded-xl border border-border/70 bg-card/55 p-4"
+          data-bubble-tier="doc"
+          data-chat-code-wrap={reading.codeWrap ? "on" : "off"}
+          data-chat-reading-size={reading.size}
+          data-testid="reading-typography-preview"
+          style={getReadingPreviewStyle(reading.size)}
+        >
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">
+              {"局部实时预览"}
+            </span>
+            <span
+              className="font-mono text-[11.5px]"
+              data-testid="reading-typography-preview-meta"
+            >
+              {`正文 ${reading.sizePx}px · 行高 1.65 · 代码 ${codeSizeLabel}px · ${reading.codeWrap ? "自动软折行" : "横向滚动"}`}
+            </span>
+          </div>
+          <div className="chat-prose" data-testid="reading-preview-prose">
+            <p>
+              {"中文段落采用 "}
+              <strong>{"1.65 倍最佳阅读行高"}</strong>
+              {" 与局部令牌 "}
+              <code data-streamdown="inline-code">{"--chat-reading-size"}</code>
+              {"，调节字号时侧栏与顶部导航按钮保持稳定不变形。"}
+            </p>
+            <div data-streamdown="code-block">
+              <div
+                className="flex items-center justify-between"
+                data-streamdown="code-block-header"
+              >
+                <span className="font-mono">{"typescript"}</span>
+                <span data-testid="reading-preview-wrap-state">
+                  {reading.codeWrap ? "软折行已开启" : "横向滚动"}
+                </span>
+              </div>
+              <div data-streamdown="code-block-body">
+                <pre data-testid="reading-preview-pre">
+                  <code data-testid="reading-preview-code">
+                    {READING_PREVIEW_CODE}
+                  </code>
+                </pre>
+              </div>
+            </div>
+          </div>
+        </section>
+      </PageRows>
+    </PageSection>
+  );
+}
 
 const DEPTH_MIN = 0.2;
 const DEPTH_MAX = 2.4;
@@ -781,12 +925,17 @@ export function AppearancePreferences({
               <div>
                 <div className="ap-title">{"色彩主题"}</div>
                 <div className="ap-desc">
-                  {"统一决定强调色、面板微染色与净色画布基调，不会改变背景类型。"}
+                  {
+                    "统一决定强调色、面板微染色与净色画布基调，不会改变背景类型。"
+                  }
                 </div>
               </div>
             </div>
 
-            <fieldset aria-label="色彩主题选择" className="ap-theme-grid m-0 border-0 p-0">
+            <fieldset
+              aria-label="色彩主题选择"
+              className="ap-theme-grid m-0 border-0 p-0"
+            >
               {THEMES.map((theme) => {
                 const active = config.theme === theme.id;
                 const variant = dark ? theme.dark : theme.light;
@@ -869,7 +1018,10 @@ export function AppearancePreferences({
               </Button>
 
               <SmoothCollapse open={accentOpen} unmountOnExit>
-                <div className="ap-accent-row mt-2" data-testid="custom-accent-panel">
+                <div
+                  className="ap-accent-row mt-2"
+                  data-testid="custom-accent-panel"
+                >
                   <label className="inline-flex items-center gap-2 text-xs text-foreground">
                     <input
                       aria-label="自定义强调色"
@@ -935,13 +1087,18 @@ export function AppearancePreferences({
             {/* 3a. 净色 */}
             {config.canvas.kind === "pure" ? (
               <p className="ap-hint" data-testid="canvas-pure-hint">
-                {"极简主题微渐变，随当前色彩主题与浅/深模式自动过渡，零动画与 GPU 开销。"}
+                {
+                  "极简主题微渐变，随当前色彩主题与浅/深模式自动过渡，零动画与 GPU 开销。"
+                }
               </p>
             ) : null}
 
             {/* 3b. 动态天空 */}
             {skyCanvas ? (
-              <div className="flex flex-col gap-3" data-testid="canvas-sky-panel">
+              <div
+                className="flex flex-col gap-3"
+                data-testid="canvas-sky-panel"
+              >
                 <div className="ap-subhead">{"天空时刻"}</div>
                 <fieldset
                   aria-label="动态天空时刻选择"
@@ -1010,11 +1167,16 @@ export function AppearancePreferences({
                     />
                   </div>
 
-                  <SmoothCollapse open={skyCanvas.weather.enabled} unmountOnExit>
+                  <SmoothCollapse
+                    open={skyCanvas.weather.enabled}
+                    unmountOnExit
+                  >
                     <div className="flex flex-col gap-2 pt-1">
                       {skyCanvas.scene !== "auto" ? (
                         <p className="ap-hint">
-                          {"当前为固定时刻，实时天气仅在「随时间流动」模式下生效。"}
+                          {
+                            "当前为固定时刻，实时天气仅在「随时间流动」模式下生效。"
+                          }
                         </p>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-2">
@@ -1345,7 +1507,9 @@ export function AppearancePreferences({
               <div>
                 <div className="ap-title">{"界面材质"}</div>
                 <div className="ap-desc">
-                  {"控制侧栏、浮层与对话气泡的透光层次；纯 CSS 驱动，按需零模糊。"}
+                  {
+                    "控制侧栏、浮层与对话气泡的透光层次；纯 CSS 驱动，按需零模糊。"
+                  }
                 </div>
               </div>
             </div>
@@ -1388,7 +1552,9 @@ export function AppearancePreferences({
               <div className="min-w-0 flex-1">
                 <div className="ap-title">{"静止动态背景（省电）"}</div>
                 <div className="ap-desc">
-                  {"仅对动态天空生效：将流云定格在静态画面并停止动画循环，降低电量与 GPU 占用。"}
+                  {
+                    "仅对动态天空生效：将流云定格在静态画面并停止动画循环，降低电量与 GPU 占用。"
+                  }
                 </div>
               </div>
               <Switch
@@ -1403,6 +1569,8 @@ export function AppearancePreferences({
           </div>
         </PageRows>
       </PageSection>
+
+      <ReadingTypographySection />
 
       <WallpaperCropDialog
         onApply={handleApplyCroppedWallpaper}
