@@ -3032,6 +3032,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           ...whenFields,
         }),
         async (args) => {
+          if (input.firing)
+            return `${REFUSAL_MARKER} 定时任务运行的时候不能创建新的定时任务。`;
           const {
             title,
             instruction,
