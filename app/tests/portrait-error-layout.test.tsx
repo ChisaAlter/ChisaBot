@@ -23,7 +23,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { createElement as h, type ReactNode } from "react";
+import { createElement as h, type ReactNode, useState } from "react";
 import type { BotCoreEngineStateView } from "../../shared/agent-core";
 import type { ConfirmRequestView } from "../../shared/confirmations";
 
@@ -33,6 +33,7 @@ type Modules = {
   modelSettingsKeys: typeof import("../src/lib/model-settings/queries").modelSettingsKeys;
   Stopped: typeof import("../src/components/channels/chat-transcript").Stopped;
   ChatTranscript: typeof import("../src/components/channels/chat-transcript").ChatTranscript;
+  ComposerDock: typeof import("../src/components/channels/composer/dock").ComposerDock;
   BotCoreReadinessAlert: typeof import("../src/components/agents/bot-core-selector").BotCoreReadinessAlert;
   InlineRecoveryBanner: typeof import("../src/components/ui/inline-recovery-banner").InlineRecoveryBanner;
   ErrorCard: typeof import("../src/components/ui/skyglass").ErrorCard;
@@ -236,6 +237,7 @@ beforeAll(async () => {
     agentCoreQueriesMod,
     modelSettingsQueriesMod,
     transcriptMod,
+    composerDockMod,
     botCoreSelectorMod,
     inlineBannerMod,
     skyglassMod,
@@ -250,6 +252,7 @@ beforeAll(async () => {
     import("../src/lib/agent-core/queries"),
     import("../src/lib/model-settings/queries"),
     import("../src/components/channels/chat-transcript"),
+    import("../src/components/channels/composer/dock"),
     import("../src/components/agents/bot-core-selector"),
     import("../src/components/ui/inline-recovery-banner"),
     import("../src/components/ui/skyglass"),
@@ -267,6 +270,7 @@ beforeAll(async () => {
     modelSettingsKeys: modelSettingsQueriesMod.modelSettingsKeys,
     Stopped: transcriptMod.Stopped,
     ChatTranscript: transcriptMod.ChatTranscript,
+    ComposerDock: composerDockMod.ComposerDock,
     BotCoreReadinessAlert: botCoreSelectorMod.BotCoreReadinessAlert,
     InlineRecoveryBanner: inlineBannerMod.InlineRecoveryBanner,
     ErrorCard: skyglassMod.ErrorCard,
@@ -575,6 +579,135 @@ describe("Stopped & ChatTranscript error bubble layout and interactions", () => 
     fireEvent.click(view.getByTestId("transcript-withdraw"));
     expect(retried).toBe(1);
     expect(withdrawn).toBe(1);
+  });
+
+  test("ChatTranscript mounting after fallback inside ComposerDock pane syncs bottom padding for tail error card", async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame;
+
+    const makeRect = (
+      left: number,
+      top: number,
+      width: number,
+      height: number,
+    ): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    try {
+      let setLoadedState: ((next: boolean) => void) | null = null;
+      let composerTop = 656;
+
+      const Host = () => {
+        const [loaded, setLoaded] = useState(false);
+        setLoadedState = setLoaded;
+        return h(
+          "div",
+          {
+            className: "flex flex-col flex-1 min-h-0 relative",
+            ref: (el: HTMLDivElement | null) => {
+              if (el) {
+                el.getBoundingClientRect = () => makeRect(0, 0, 1000, 720);
+              }
+            },
+          },
+          loaded
+            ? h(mods.ChatTranscript, {
+                messages: [
+                  {
+                    id: "u-err-1",
+                    role: "user",
+                    content: "你好啊",
+                  },
+                ],
+                onRetry: () => {},
+                onWithdraw: () => {},
+                stopped:
+                  "HTTP 400 invalid_request: 请求参数格式不被当前主模型接受",
+              })
+            : h("div", {
+                className: "chat-scroll-pad",
+                "data-testid": "fallback-pad",
+              }),
+          h(
+            mods.ComposerDock,
+            null,
+            h(
+              "div",
+              { className: "composer-frame" },
+              h("div", {
+                className: "glass-composer glass-composer-pill",
+                ref: (el: HTMLDivElement | null) => {
+                  if (el) {
+                    el.getBoundingClientRect = () =>
+                      makeRect(132, composerTop, 736, 704 - composerTop);
+                  }
+                },
+              }),
+            ),
+          ),
+        );
+      };
+
+      const { view } = await renderWithRouter(h(Host));
+      expect(view.getByTestId("fallback-pad")).toBeTruthy();
+
+      // Switch from fallback skeleton to real ChatTranscript without remounting ComposerDock.
+      await act(async () => {
+        setLoadedState?.(true);
+      });
+
+      const transcript = await view.findByTestId("chat-transcript");
+      const stoppedCard = await view.findByTestId("transcript-stopped");
+      expect(stoppedCard.textContent).toContain("请求被主模型拒绝");
+      expect(view.getByRole("button", { name: "重试" })).toBeTruthy();
+      expect(view.getByTestId("transcript-switch-model")).toBeTruthy();
+
+      await waitFor(() => {
+        expect(transcript.style.paddingBottom).toBe("calc(24px + 64px)");
+        expect(transcript.style.getPropertyValue("--chat-composer-h")).toBe(
+          "64px",
+        );
+      });
+
+      // Expand error detail and verify bottom clearance remains intact.
+      fireEvent.click(view.getByRole("button", { name: "查看详情" }));
+      await waitFor(() => {
+        expect(stoppedCard.querySelector(".chat-error-detail")).toBeTruthy();
+      });
+      expect(transcript.style.paddingBottom).toBe("calc(24px + 64px)");
+
+      // Simulate multiline/attachment composer growth (inset 64px -> 160px).
+      composerTop = 560;
+      const box =
+        view.container.querySelector<HTMLElement>(".chat-composer-box");
+      if (!box) throw new Error("Expected .chat-composer-box");
+      fireEvent.click(box);
+
+      await waitFor(() => {
+        expect(transcript.style.paddingBottom).toBe("calc(24px + 160px)");
+        expect(transcript.style.getPropertyValue("--chat-composer-h")).toBe(
+          "160px",
+        );
+      });
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
   });
 });
 

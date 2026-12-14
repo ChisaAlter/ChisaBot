@@ -41,6 +41,10 @@ export const DOCK_MIN_H = 120;
 export const DOCK_MIN_B = 16;
 /** 贴底停靠护幕生效阈值（px）：仅在靠近底边时开启防透字护幕，拖高悬浮时不遮下文。 */
 export const DOCK_BOTTOM_SCRIM_MAX_B = DOCK_MIN_B + 4;
+/** 聊天区滚动容器挂载或替换时向所属 pane 冒泡请求 ComposerDock 立即同步底部留白与观察目标。 */
+export const COMPOSER_INSET_REQUEST_EVENT = "chisabot:composer-inset-request";
+/** ComposerDock 同步写完 padding-bottom 后通知 SettleAtEnd 同步贴底，绕开 ResizeObserver 深度推迟。 */
+export const COMPOSER_INSET_SYNC_EVENT = "chisabot:composer-inset-sync";
 
 const clamp = (v: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, v));

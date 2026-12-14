@@ -29,6 +29,10 @@ import {
   useState,
 } from "react";
 import type { VirtualizerHandle } from "virtua";
+import {
+  COMPOSER_INSET_REQUEST_EVENT,
+  COMPOSER_INSET_SYNC_EVENT,
+} from "@/components/channels/composer/dock-geometry";
 import { RestoringTranscript } from "@/components/channels/restoring-transcript";
 import {
   TranscriptFindControls,
@@ -1165,8 +1169,6 @@ export const SETTLE_AFTER_HYDRATE_MS = 2500;
 
 /** 外部触发跳转到历史消息时通知 SettleAtEnd 退出 pinned。 */
 const DETACH_PIN_EVENT = "chisabot:scroll-detach-pin";
-/** ComposerDock 同步写完 padding-bottom 后通知 SettleAtEnd 同步贴底，绕开 ResizeObserver 深度推迟。 */
-const COMPOSER_INSET_SYNC_EVENT = "chisabot:composer-inset-sync";
 
 /**
  * 对话滚动单一事实源（Single Source of Truth）：
@@ -1687,6 +1689,10 @@ function SettleAtEndImpl({
       element.addEventListener(COMPOSER_INSET_SYNC_EVENT, pinNow);
       rootEl?.addEventListener("click", onRootClick);
 
+      // 聊天列表通过 lazyPart 替换骨架屏或从空态首次挂载时，通知已挂载的 ComposerDock 立即同步底部留白与观察器。
+      element.dispatchEvent(
+        new Event(COMPOSER_INSET_REQUEST_EVENT, { bubbles: true }),
+      );
       pinNow();
 
       return () => {

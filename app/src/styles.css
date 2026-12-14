@@ -8730,7 +8730,7 @@ html[data-phone] .chat-composer-box:not([data-docked]) { padding-bottom: calc(va
 @media (pointer: coarse) { .chat-dock-handles { display: none; } }
 
 /* 滚动区底部留白：悬浮输入框占据的高度 + 一条 24px 呼吸缝（DESIGN.md §25）。 */
-.chat-scroll-pad { padding-bottom: calc(24px + var(--chat-composer-h, 0px)); }
+.chat-scroll-pad { padding-bottom: calc(24px + var(--chat-composer-h, calc(48px + var(--chat-composer-bottom-gap, 16px) + var(--safe-b, 0px)))); }
 /* 「回到底部」药丸抬到悬浮卡片上方（压过 data-[direction=end]:bottom-4 工具类）。 */
 button.chat-bottom-pill[data-direction="end"],
 .chat-bottom-pill { bottom: calc(16px + var(--chat-composer-h, 0px)); }

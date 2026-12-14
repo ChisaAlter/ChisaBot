@@ -12,6 +12,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import * as React from "react";
 import {
   applyDockDrag,
+  COMPOSER_INSET_REQUEST_EVENT,
+  COMPOSER_INSET_SYNC_EVENT,
   clampDockRect,
   DOCK_BOTTOM_SCRIM_MAX_B,
   DOCK_MIN_B,
@@ -374,6 +376,8 @@ describe("measureViewportScrollbarGutters cross-browser safety", () => {
 describe("ComposerDock MutationObserver scope & message insert isolation", () => {
   let registeredHere = false;
   let ComposerDock: typeof import("../src/components/channels/composer/dock").ComposerDock;
+  let KeptVisibilityContext: typeof import("../src/lib/kept-visible").KeptVisibilityContext;
+  let createKeptVisibility: typeof import("../src/lib/kept-visible").createKeptVisibility;
 
   beforeAll(async () => {
     if (
@@ -383,9 +387,13 @@ describe("ComposerDock MutationObserver scope & message insert isolation", () =>
       GlobalRegistrator.register({ url: "http://localhost/" });
       registeredHere = true;
     }
-    ({ ComposerDock } = await import(
-      "../src/components/channels/composer/dock"
-    ));
+    const [dockMod, keptMod] = await Promise.all([
+      import("../src/components/channels/composer/dock"),
+      import("../src/lib/kept-visible"),
+    ]);
+    ComposerDock = dockMod.ComposerDock;
+    KeptVisibilityContext = keptMod.KeptVisibilityContext;
+    createKeptVisibility = keptMod.createKeptVisibility;
   });
 
   afterAll(async () => {
@@ -477,6 +485,276 @@ describe("ComposerDock MutationObserver scope & message insert isolation", () =>
       });
 
       expect(syncCount).toBeGreaterThan(0);
+    } finally {
+      cleanup();
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  test("re-syncs padding-bottom and bottom-pill when lazy ChatTranscript replaces fallback .chat-scroll-pad", async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame;
+
+    const makeRect = (
+      left: number,
+      top: number,
+      width: number,
+      height: number,
+    ): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    try {
+      let showRealTranscript = false;
+      const renderTree = () =>
+        React.createElement(
+          "div",
+          { className: "chat-pane" },
+          showRealTranscript
+            ? React.createElement(
+                "div",
+                { className: "transcript-host" },
+                React.createElement(
+                  "div",
+                  { "data-slot": "message-scroller-viewport" },
+                  React.createElement(
+                    "div",
+                    {
+                      className: "chat-scroll-pad",
+                      "data-testid": "real-scroll-pad",
+                    },
+                    React.createElement("div", { className: "msg-list" }),
+                  ),
+                ),
+                React.createElement("button", {
+                  className: "chat-bottom-pill",
+                  type: "button",
+                }),
+              )
+            : React.createElement("div", {
+                className: "chat-scroll-pad",
+                "data-testid": "fallback-scroll-pad",
+              }),
+          React.createElement(
+            ComposerDock,
+            null,
+            React.createElement(
+              "div",
+              { className: "composer-frame" },
+              React.createElement("div", { className: "glass-composer" }),
+            ),
+          ),
+        );
+
+      const view = render(renderTree());
+      const pane = view.container.querySelector<HTMLElement>(".chat-pane");
+      const composer =
+        view.container.querySelector<HTMLElement>(".glass-composer");
+      if (!pane || !composer) {
+        throw new Error("Expected pane and composer to be mounted");
+      }
+
+      let composerTop = 636;
+      pane.getBoundingClientRect = () => makeRect(0, 0, 1000, 700);
+      composer.getBoundingClientRect = () =>
+        makeRect(132, composerTop, 736, 684 - composerTop);
+
+      // Simulate lazyPart replacing fallback skeleton with real ChatTranscript viewport + scrollPad + bottomPill.
+      showRealTranscript = true;
+      view.rerender(renderTree());
+
+      const realPad = view.getByTestId("real-scroll-pad");
+      const realViewport = view.container.querySelector<HTMLElement>(
+        '[data-slot="message-scroller-viewport"]',
+      );
+      const bottomPill =
+        view.container.querySelector<HTMLElement>(".chat-bottom-pill");
+      if (!realViewport || !bottomPill) {
+        throw new Error("Expected real viewport and bottom pill");
+      }
+
+      let insetSyncEvents = 0;
+      realViewport.addEventListener(COMPOSER_INSET_SYNC_EVENT, () => {
+        insetSyncEvents += 1;
+      });
+
+      // SettleAtEnd dispatches COMPOSER_INSET_REQUEST_EVENT on mount.
+      realViewport.dispatchEvent(
+        new Event(COMPOSER_INSET_REQUEST_EVENT, { bubbles: true }),
+      );
+
+      expect(realPad.style.paddingBottom).toBe("calc(24px + 64px)");
+      expect(realPad.style.getPropertyValue("--chat-composer-h")).toBe("64px");
+      expect(realPad.style.getPropertyValue("--dock-h")).toBe("64px");
+      expect(bottomPill.style.getPropertyValue("--chat-composer-h")).toBe(
+        "64px",
+      );
+      expect(insetSyncEvents).toBe(1);
+
+      // Message inserts inside the newly mounted transcript still do NOT trigger syncInset.
+      let syncCount = 0;
+      const origRect = composer.getBoundingClientRect;
+      composer.getBoundingClientRect = () => {
+        syncCount += 1;
+        return origRect();
+      };
+      const msgList = realPad.querySelector<HTMLElement>(".msg-list");
+      for (let i = 0; i < 50; i += 1) {
+        const row = document.createElement("div");
+        row.textContent = `row-${i}`;
+        msgList?.appendChild(row);
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(syncCount).toBe(0);
+
+      // Composer growing taller (e.g. multiline/attachments/strip) updates bottom padding dynamically.
+      composerTop = 520;
+      const box =
+        view.container.querySelector<HTMLElement>(".chat-composer-box");
+      const strip = document.createElement("div");
+      strip.className = "parallel-task-strip";
+      strip.getBoundingClientRect = () => makeRect(132, 480, 736, 36);
+      box?.insertBefore(strip, box.firstChild);
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+
+      expect(realPad.style.paddingBottom).toBe("calc(24px + 220px)");
+      expect(realPad.style.getPropertyValue("--chat-composer-h")).toBe("220px");
+      expect(insetSyncEvents).toBeGreaterThanOrEqual(2);
+    } finally {
+      cleanup();
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  test("resyncs newly mounted scrollPad after KeepAliveStage transitions from hidden to visible", async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = (() => {}) as typeof cancelAnimationFrame;
+
+    const makeRect = (
+      left: number,
+      top: number,
+      width: number,
+      height: number,
+    ): DOMRect =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    try {
+      const visibility = createKeptVisibility(false);
+      let visible = false;
+      let hasTranscript = false;
+      const renderTree = () =>
+        React.createElement(
+          KeptVisibilityContext,
+          { value: visibility },
+          React.createElement(
+            "div",
+            {
+              "data-testid": "kept-page",
+              "data-visible": visible ? "true" : "false",
+            },
+            React.createElement(
+              "div",
+              { className: "chat-pane" },
+              hasTranscript
+                ? React.createElement(
+                    "div",
+                    { "data-slot": "message-scroller-viewport" },
+                    React.createElement("div", {
+                      className: "chat-scroll-pad",
+                      "data-testid": "kept-scroll-pad",
+                    }),
+                  )
+                : null,
+              React.createElement(
+                ComposerDock,
+                null,
+                React.createElement(
+                  "div",
+                  { className: "composer-frame" },
+                  React.createElement("div", { className: "glass-composer" }),
+                ),
+              ),
+            ),
+          ),
+        );
+
+      const view = render(renderTree());
+      const pane = view.container.querySelector<HTMLElement>(".chat-pane");
+      const composer =
+        view.container.querySelector<HTMLElement>(".glass-composer");
+      if (!pane || !composer) {
+        throw new Error("Expected pane and composer to be mounted");
+      }
+      pane.getBoundingClientRect = () => makeRect(0, 0, 1000, 700);
+      composer.getBoundingClientRect = () => makeRect(132, 624, 736, 60);
+
+      // Transcript mounts while kept page is hidden: request is skipped while hidden.
+      hasTranscript = true;
+      view.rerender(renderTree());
+      const scrollPad = view.getByTestId("kept-scroll-pad");
+      const viewport = view.container.querySelector<HTMLElement>(
+        '[data-slot="message-scroller-viewport"]',
+      );
+      if (!viewport) throw new Error("Expected viewport");
+
+      let syncEvents = 0;
+      viewport.addEventListener(COMPOSER_INSET_SYNC_EVENT, () => {
+        syncEvents += 1;
+      });
+      viewport.dispatchEvent(
+        new Event(COMPOSER_INSET_REQUEST_EVENT, { bubbles: true }),
+      );
+      expect(scrollPad.style.paddingBottom).toBe("");
+      expect(syncEvents).toBe(0);
+
+      // Switching back to visible immediately syncs bottom clearance.
+      visible = true;
+      view.rerender(renderTree());
+      act(() => {
+        visibility.set(true);
+      });
+
+      expect(scrollPad.style.paddingBottom).toBe("calc(24px + 76px)");
+      expect(scrollPad.style.getPropertyValue("--chat-composer-h")).toBe(
+        "76px",
+      );
+      expect(syncEvents).toBe(1);
     } finally {
       cleanup();
       globalThis.requestAnimationFrame = prevRaf;

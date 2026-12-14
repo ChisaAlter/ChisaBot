@@ -28,9 +28,12 @@ import {
   SpatialStepper,
 } from "@/components/ui/spatial-controls";
 import { useExternalConnection } from "@/hooks";
+import { useKeptVisibility } from "@/lib/kept-visible";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import {
   applyDockDrag,
+  COMPOSER_INSET_REQUEST_EVENT,
+  COMPOSER_INSET_SYNC_EVENT,
   type ComposerShape,
   clampDockRect,
   computeHandlesOverlayBounds,
@@ -205,6 +208,7 @@ export function ComposerDock({
 
   const coarse = useCoarsePointer();
   const narrowViewport = useNarrowDockViewport();
+  const keptVisibility = useKeptVisibility();
   const dockDisabled = coarse || narrowViewport;
   const dockDisabledRef = useRef(dockDisabled);
   dockDisabledRef.current = dockDisabled;
@@ -365,16 +369,20 @@ export function ComposerDock({
       : 0;
     const scrollPad =
       appliedScrollPadRef.current?.isConnected &&
+      appliedScrollPadRef.current.classList.contains("chat-scroll-pad") &&
       pane.contains(appliedScrollPadRef.current)
         ? appliedScrollPadRef.current
         : pane.querySelector<HTMLElement>(".chat-scroll-pad");
     const bottomPill =
       appliedBottomPillRef.current?.isConnected &&
+      appliedBottomPillRef.current.classList.contains("chat-bottom-pill") &&
       pane.contains(appliedBottomPillRef.current)
         ? appliedBottomPillRef.current
         : pane.querySelector<HTMLElement>(".chat-bottom-pill");
     const viewport =
       appliedViewportRef.current?.isConnected &&
+      appliedViewportRef.current.getAttribute("data-slot") ===
+        "message-scroller-viewport" &&
       pane.contains(appliedViewportRef.current)
         ? appliedViewportRef.current
         : pane.querySelector<HTMLElement>(
@@ -438,7 +446,7 @@ export function ComposerDock({
     appliedScrollPadRef.current = scrollPad;
 
     if (viewport) {
-      viewport.dispatchEvent(new Event("chisabot:composer-inset-sync"));
+      viewport.dispatchEvent(new Event(COMPOSER_INSET_SYNC_EVENT));
     }
     appliedViewportRef.current = viewport;
 
@@ -482,6 +490,8 @@ export function ComposerDock({
       const targets = new Set<Element>([box, pane]);
       const viewport =
         appliedViewportRef.current?.isConnected &&
+        appliedViewportRef.current.getAttribute("data-slot") ===
+          "message-scroller-viewport" &&
         pane.contains(appliedViewportRef.current)
           ? appliedViewportRef.current
           : pane.querySelector('[data-slot="message-scroller-viewport"]');
@@ -598,6 +608,28 @@ export function ComposerDock({
     const onBoxClick = () => scheduleSync();
     box.addEventListener("click", onBoxClick);
 
+    const onInsetRequest = () => {
+      if (isKeptHidden()) return;
+      runSync();
+    };
+    pane.addEventListener(COMPOSER_INSET_REQUEST_EVENT, onInsetRequest);
+
+    const offVisibility = keptVisibility.subscribe(() => {
+      if (!keptVisibility.get() || isKeptHidden()) return;
+      if (
+        lastInsetRef.current === null ||
+        !appliedScrollPadRef.current?.isConnected ||
+        !appliedScrollPadRef.current.classList.contains("chat-scroll-pad") ||
+        !appliedViewportRef.current?.isConnected ||
+        appliedViewportRef.current.getAttribute("data-slot") !==
+          "message-scroller-viewport"
+      ) {
+        runSync();
+        return;
+      }
+      scheduleSync();
+    });
+
     runSync();
 
     return () => {
@@ -605,6 +637,8 @@ export function ComposerDock({
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafId);
       }
+      offVisibility();
+      pane.removeEventListener(COMPOSER_INSET_REQUEST_EVENT, onInsetRequest);
       box.removeEventListener("click", onBoxClick);
       mo?.disconnect();
       ro?.disconnect();
@@ -703,6 +737,7 @@ export function ComposerDock({
         saveDockModePref(mode, nextEntry);
         rectRef.current = d.current;
         setRect(d.current);
+        scheduleSyncRef.current();
       }
     },
     [],
