@@ -39,6 +39,49 @@ const FIRST_CHECK_MS = 30 * 1000;
 const INTERVAL_MS = 10 * 60 * 1000;
 const DEFAULT_PUSH_GAP_MS = 15 * 1000;
 const DEFAULT_WAKE_GAP_MS = 5 * 60 * 1000;
+const MAX_UPDATE_REDIRECTS = 5;
+const UPDATE_FETCH_TIMEOUT_MS = 15_000;
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * 允许跨域重定向跳转的受信任发布源与官方 CDN 主机白名单（强制 HTTPS + 标准 443 端口）。
+ * 初始更新源自身的 host 亦自动放行。
+ */
+const DEFAULT_TRUSTED_UPDATE_HOSTS = Object.freeze([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+  "codeload.github.com",
+  "releases.chisabot.com",
+]);
+
+const SENSITIVE_REDIRECT_HEADERS_NORMALIZED = new Set([
+  "authorization",
+  "proxyauthorization",
+  "cookie",
+  "setcookie",
+  "privatetoken",
+  "xapikey",
+  "xauthtoken",
+  "xaccesstoken",
+  "xgitlabtoken",
+  "xcsrftoken",
+]);
+
+const EXECUTOR_GUARDED_SYM = Symbol("chisabot.httpExecutor.guarded");
+const EXECUTOR_INIT_URL_SYM = Symbol("chisabot.httpExecutor.initialUrl");
+const EXECUTOR_PREV_URL_SYM = Symbol("chisabot.httpExecutor.previousUrl");
+const EXECUTOR_SEEN_HTTPS_SYM = Symbol("chisabot.httpExecutor.seenHttps");
+const EXECUTOR_HOPS_SYM = Symbol("chisabot.httpExecutor.hops");
+
+class UpdateRedirectError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "UpdateRedirectError";
+    this.code = code;
+  }
+}
 
 function cleanMessage(error) {
   const text = error?.message
@@ -171,23 +214,579 @@ function parseManifestYaml(text) {
   return parsed;
 }
 
+function isLoopbackUpdateHost(hostname) {
+  const lower = String(hostname || "").toLowerCase();
+  return (
+    lower === "127.0.0.1" ||
+    lower === "localhost" ||
+    lower === "::1" ||
+    lower === "[::1]"
+  );
+}
+
+function parseUpdateUrlSyntax(rawUrl, baseUrl) {
+  let parsed;
+  try {
+    parsed = baseUrl
+      ? new URL(String(rawUrl), baseUrl)
+      : new URL(String(rawUrl));
+  } catch {
+    throw new UpdateRedirectError("ERR_INVALID_UPDATE_URL", "更新地址格式无效");
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new UpdateRedirectError(
+      "ERR_INVALID_UPDATE_URL",
+      `更新地址不支持协议 ${parsed.protocol}`,
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new UpdateRedirectError(
+      "ERR_INVALID_UPDATE_URL",
+      "更新地址不允许包含账号凭据",
+    );
+  }
+  if (!parsed.hostname || parsed.hostname.endsWith(".")) {
+    throw new UpdateRedirectError(
+      "ERR_INVALID_UPDATE_URL",
+      "更新地址主机名无效",
+    );
+  }
+  return parsed;
+}
+
+function parseInitialUpdateUrl(rawUrl) {
+  const parsed = parseUpdateUrlSyntax(rawUrl);
+  if (parsed.protocol !== "https:" && !isLoopbackUpdateHost(parsed.hostname)) {
+    throw new UpdateRedirectError(
+      "ERR_INSECURE_UPDATE_URL",
+      `远程更新源必须使用 HTTPS 协议：${parsed.origin}`,
+    );
+  }
+  return parsed;
+}
+
+function matchesTrustedHostEntry(nextUrl, rawEntry) {
+  if (typeof rawEntry !== "string") return false;
+  const entry = rawEntry.trim();
+  if (!entry) return false;
+  const targetHost = nextUrl.hostname.toLowerCase();
+  const targetPort = nextUrl.port;
+  if (/^https?:\/\//i.test(entry)) {
+    let parsed;
+    try {
+      parsed = new URL(entry);
+    } catch {
+      return false;
+    }
+    if (
+      parsed.protocol !== "https:" &&
+      !(parsed.protocol === "http:" && isLoopbackUpdateHost(parsed.hostname))
+    ) {
+      return false;
+    }
+    return (
+      nextUrl.protocol === parsed.protocol &&
+      targetHost === parsed.hostname.toLowerCase() &&
+      targetPort === parsed.port
+    );
+  }
+  const lower = entry.toLowerCase();
+  if (lower.startsWith("*.")) {
+    const suffix = lower.slice(1);
+    if (suffix.length <= 1 || suffix.includes(":") || suffix.endsWith(".")) {
+      return false;
+    }
+    return (
+      nextUrl.protocol === "https:" &&
+      targetPort === "" &&
+      targetHost.endsWith(suffix) &&
+      targetHost.length > suffix.length
+    );
+  }
+  const bracketMatch = /^(\[[^\]]+\])(?::(\d+))?$/.exec(lower);
+  if (bracketMatch) {
+    const wantHost = bracketMatch[1];
+    const wantPort = bracketMatch[2] === "443" ? "" : bracketMatch[2] || "";
+    return (
+      nextUrl.protocol === "https:" &&
+      targetHost === wantHost &&
+      targetPort === wantPort
+    );
+  }
+  const colonIdx = lower.indexOf(":");
+  if (colonIdx > 0 && lower.indexOf(":", colonIdx + 1) === -1) {
+    const wantHost = lower.slice(0, colonIdx);
+    const rawPort = lower.slice(colonIdx + 1);
+    const wantPort = rawPort === "443" ? "" : rawPort;
+    return (
+      nextUrl.protocol === "https:" &&
+      targetHost === wantHost &&
+      targetPort === wantPort
+    );
+  }
+  return (
+    nextUrl.protocol === "https:" && targetHost === lower && targetPort === ""
+  );
+}
+
+/**
+ * 校验单跳重定向目标 URL：
+ *  1. 严格拦截 HTTPS -> HTTP 跨协议降级；
+ *  2. 非本机回环的跨域重定向强制要求 HTTPS；
+ *  3. 跨域目标主机必须属于初始更新源自身 host、内置官方发布/CDN 白名单或显式配置的 trustedHosts。
+ */
+function validateUpdateRedirect(
+  fromUrl,
+  toLocation,
+  { initialUrl = fromUrl, seenHttps, trustedHosts = [] } = {},
+) {
+  const fromParsed =
+    fromUrl instanceof URL ? fromUrl : parseUpdateUrlSyntax(fromUrl);
+  const initialParsed =
+    initialUrl instanceof URL ? initialUrl : parseInitialUpdateUrl(initialUrl);
+  const nextUrl =
+    toLocation instanceof URL
+      ? parseUpdateUrlSyntax(toLocation.toString())
+      : parseUpdateUrlSyntax(toLocation, fromParsed);
+
+  const hadHttps =
+    Boolean(seenHttps) ||
+    initialParsed.protocol === "https:" ||
+    fromParsed.protocol === "https:";
+  if (hadHttps && nextUrl.protocol !== "https:") {
+    throw new UpdateRedirectError(
+      "ERR_REDIRECT_DOWNGRADE",
+      `已阻断不安全的更新重定向（禁止 HTTPS 降级为 HTTP）：${nextUrl.origin}`,
+    );
+  }
+  if (
+    nextUrl.protocol !== "https:" &&
+    (nextUrl.origin !== initialParsed.origin ||
+      !isLoopbackUpdateHost(nextUrl.hostname))
+  ) {
+    throw new UpdateRedirectError(
+      "ERR_REDIRECT_DOWNGRADE",
+      `已阻断不安全的跨域更新重定向（目标必须使用 HTTPS）：${nextUrl.origin}`,
+    );
+  }
+
+  if (
+    nextUrl.origin === initialParsed.origin ||
+    nextUrl.origin === fromParsed.origin
+  ) {
+    return nextUrl;
+  }
+
+  if (
+    nextUrl.protocol === "https:" &&
+    nextUrl.hostname.toLowerCase() === initialParsed.hostname.toLowerCase() &&
+    (nextUrl.port === initialParsed.port || nextUrl.port === "")
+  ) {
+    return nextUrl;
+  }
+
+  const extra = Array.isArray(trustedHosts) ? trustedHosts : [];
+  const allTrusted = [...DEFAULT_TRUSTED_UPDATE_HOSTS, ...extra];
+  if (allTrusted.some((entry) => matchesTrustedHostEntry(nextUrl, entry))) {
+    return nextUrl;
+  }
+
+  throw new UpdateRedirectError(
+    "ERR_UNTRUSTED_REDIRECT_HOST",
+    `已阻断跳往未受信任域名的更新重定向：${nextUrl.host}`,
+  );
+}
+
+function cloneHeadersObject(inputHeaders) {
+  const out = {};
+  if (!inputHeaders) return out;
+  if (typeof inputHeaders.forEach === "function") {
+    inputHeaders.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(inputHeaders)) {
+    for (const [key, value] of inputHeaders) {
+      if (key != null && value !== undefined) out[String(key)] = value;
+    }
+    return out;
+  }
+  if (typeof inputHeaders === "object") {
+    for (const [key, value] of Object.entries(inputHeaders)) {
+      if (value !== undefined) out[key] = value;
+    }
+  }
+  return out;
+}
+
+function isSensitiveRedirectHeader(headerName) {
+  const normalized = String(headerName || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[-_]/g, "");
+  return SENSITIVE_REDIRECT_HEADERS_NORMALIZED.has(normalized);
+}
+
+/** 跨域重定向时剥离 Authorization、Cookie、API Token 等敏感请求头（返回新对象，不修改原引用）。 */
+function stripSensitiveRedirectHeaders(inputHeaders) {
+  const out = cloneHeadersObject(inputHeaders);
+  for (const key of Object.keys(out)) {
+    if (isSensitiveRedirectHeader(key)) {
+      delete out[key];
+    }
+  }
+  return out;
+}
+
+function readResponseHeader(headers, targetName) {
+  if (!headers) return "";
+  if (typeof headers.get === "function") {
+    return String(headers.get(targetName) || "").trim();
+  }
+  const lower = targetName.toLowerCase();
+  for (const [key, val] of Object.entries(headers)) {
+    if (key.toLowerCase() === lower) {
+      if (Array.isArray(val)) return String(val[val.length - 1] || "").trim();
+      return String(val || "").trim();
+    }
+  }
+  return "";
+}
+
+async function cancelResponseBody(response) {
+  try {
+    await response?.body?.cancel?.();
+  } catch {}
+}
+
+/**
+ * 手动逐步跟随并校验每一次 HTTP 重定向（覆盖更新清单与安装包拉取）：
+ *  - 阻断 HTTPS -> HTTP 降级；
+ *  - 跨域跳转仅放行初始源自身 host、GitHub 官方发布/CDN 域名、`releases.chisabot.com` 与显式白名单；
+ *  - 跨域跳转立即永久剥离 Authorization / Cookie 等敏感头；
+ *  - 使用显式 setTimeout + clearTimeout 绑定 AbortController，规避裸 AbortSignal.timeout 挂起陷阱。
+ */
+async function fetchWithTrustedRedirects(
+  inputUrl,
+  {
+    method = "GET",
+    headers,
+    fetchImpl = fetch,
+    trustedHosts = [],
+    allowedRedirectHosts,
+    maxRedirects = MAX_UPDATE_REDIRECTS,
+    timeoutMs = UPDATE_FETCH_TIMEOUT_MS,
+    signal,
+  } = {},
+) {
+  const effectiveTrustedHosts =
+    Array.isArray(trustedHosts) && trustedHosts.length > 0
+      ? trustedHosts
+      : Array.isArray(allowedRedirectHosts)
+        ? allowedRedirectHosts
+        : [];
+  const initialUrl = parseInitialUpdateUrl(inputUrl);
+  let currentUrl = initialUrl;
+  let seenHttps = initialUrl.protocol === "https:";
+  let currentMethod = String(method || "GET").toUpperCase();
+  let currentHeaders = cloneHeadersObject(headers);
+
+  const controller =
+    typeof AbortController === "function" ? new AbortController() : null;
+  let timeoutId = null;
+  const onCallerAbort = () => {
+    controller?.abort(signal?.reason || new Error("更新请求已取消"));
+  };
+  if (signal) {
+    if (signal.aborted) {
+      onCallerAbort();
+    } else if (typeof signal.addEventListener === "function") {
+      signal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
+  if (controller && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timeoutId = setTimeout(() => {
+      const err = new Error(`更新请求超时（${timeoutMs}ms）`);
+      err.name = "TimeoutError";
+      controller.abort(err);
+    }, timeoutMs);
+    timeoutId.unref?.();
+  }
+
+  try {
+    for (let hop = 0; ; hop += 1) {
+      const response = await fetchImpl(currentUrl.toString(), {
+        method: currentMethod,
+        headers: { ...currentHeaders },
+        redirect: "manual",
+        ...(controller
+          ? { signal: controller.signal }
+          : signal
+            ? { signal }
+            : {}),
+      });
+      const status = Number(response?.status) || 0;
+      if (!REDIRECT_STATUS_CODES.has(status)) {
+        return response;
+      }
+      const location = readResponseHeader(response?.headers, "location");
+      await cancelResponseBody(response);
+      if (!location) {
+        throw new UpdateRedirectError(
+          "ERR_REDIRECT_NO_LOCATION",
+          "更新重定向响应缺少 Location 目标地址",
+        );
+      }
+      if (hop >= maxRedirects) {
+        throw new UpdateRedirectError(
+          "ERR_TOO_MANY_REDIRECTS",
+          `更新重定向次数过多（超过上限 ${maxRedirects} 次）`,
+        );
+      }
+      const nextUrl = validateUpdateRedirect(currentUrl, location, {
+        initialUrl,
+        seenHttps,
+        trustedHosts: effectiveTrustedHosts,
+      });
+      if (
+        nextUrl.origin !== currentUrl.origin ||
+        nextUrl.origin !== initialUrl.origin
+      ) {
+        currentHeaders = stripSensitiveRedirectHeaders(currentHeaders);
+      }
+      if (
+        status === 303 ||
+        ((status === 301 || status === 302) &&
+          currentMethod !== "GET" &&
+          currentMethod !== "HEAD")
+      ) {
+        currentMethod = "GET";
+        for (const key of Object.keys(currentHeaders)) {
+          const lower = key.toLowerCase();
+          if (lower === "content-length" || lower === "content-type") {
+            delete currentHeaders[key];
+          }
+        }
+      }
+      currentUrl = nextUrl;
+      seenHttps = seenHttps || nextUrl.protocol === "https:";
+    }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (signal && typeof signal.removeEventListener === "function") {
+      signal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+}
+
+function validateManifestArtifactUrls(
+  info,
+  feedUrl,
+  { trustedHosts = [] } = {},
+) {
+  if (!info || typeof info !== "object" || !feedUrl) return;
+  const baseStr = String(feedUrl).endsWith("/")
+    ? String(feedUrl)
+    : `${feedUrl}/`;
+  const initialUrl = parseInitialUpdateUrl(baseStr);
+  const seenHttps = initialUrl.protocol === "https:";
+  const candidates = [];
+  if (typeof info.path === "string" && info.path.trim()) {
+    candidates.push(info.path.trim());
+  }
+  if (Array.isArray(info.files)) {
+    for (const file of info.files) {
+      if (typeof file?.url === "string" && file.url.trim()) {
+        candidates.push(file.url.trim());
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    validateUpdateRedirect(initialUrl, candidate, {
+      initialUrl,
+      seenHttps,
+      trustedHosts,
+    });
+  }
+}
+
+function reconstructExecutorOptionsUrl(options) {
+  const protocol = options?.protocol || "https:";
+  const rawHost = String(
+    options?.hostname || options?.host || options?.headers?.Host || "",
+  ).trim();
+  if (!rawHost) {
+    throw new UpdateRedirectError(
+      "ERR_INVALID_UPDATE_URL",
+      "更新请求缺少目标主机名",
+    );
+  }
+  const hostForUrl =
+    rawHost.includes(":") && !rawHost.startsWith("[")
+      ? `[${rawHost}]`
+      : rawHost;
+  const port = options?.port ? `:${options.port}` : "";
+  const rawPath = options?.path ? String(options.path) : "/";
+  const reqPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+  return parseUpdateUrlSyntax(`${protocol}//${hostForUrl}${port}${reqPath}`);
+}
+
+function prepareAndValidateExecutorHop(
+  options,
+  { getFeedUrl, trustedHosts = [], maxRedirects = MAX_UPDATE_REDIRECTS } = {},
+) {
+  if (!options || typeof options !== "object") return;
+  const targetUrl = reconstructExecutorOptionsUrl(options);
+  if (!options[EXECUTOR_INIT_URL_SYM]) {
+    const rawFeed = typeof getFeedUrl === "function" ? getFeedUrl() : "";
+    let initialUrl;
+    if (typeof rawFeed === "string" && rawFeed.trim()) {
+      const feedStr = rawFeed.trim().endsWith("/")
+        ? rawFeed.trim()
+        : `${rawFeed.trim()}/`;
+      initialUrl = parseInitialUpdateUrl(feedStr);
+      validateUpdateRedirect(initialUrl, targetUrl, {
+        initialUrl,
+        seenHttps: initialUrl.protocol === "https:",
+        trustedHosts,
+      });
+    } else {
+      initialUrl = parseInitialUpdateUrl(targetUrl.toString());
+    }
+    if (targetUrl.origin !== initialUrl.origin && options.headers) {
+      options.headers = stripSensitiveRedirectHeaders(options.headers);
+    }
+    options[EXECUTOR_INIT_URL_SYM] = initialUrl;
+    options[EXECUTOR_PREV_URL_SYM] = targetUrl;
+    options[EXECUTOR_SEEN_HTTPS_SYM] =
+      initialUrl.protocol === "https:" || targetUrl.protocol === "https:";
+    options[EXECUTOR_HOPS_SYM] = 0;
+    return;
+  }
+
+  const initialUrl = options[EXECUTOR_INIT_URL_SYM];
+  const fromUrl = options[EXECUTOR_PREV_URL_SYM];
+  const seenHttps = Boolean(options[EXECUTOR_SEEN_HTTPS_SYM]);
+  const hops = (Number(options[EXECUTOR_HOPS_SYM]) || 0) + 1;
+  if (hops > maxRedirects) {
+    throw new UpdateRedirectError(
+      "ERR_TOO_MANY_REDIRECTS",
+      `更新重定向次数过多（超过上限 ${maxRedirects} 次）`,
+    );
+  }
+  validateUpdateRedirect(fromUrl, targetUrl, {
+    initialUrl,
+    seenHttps,
+    trustedHosts,
+  });
+  if (
+    options.headers &&
+    (targetUrl.origin !== fromUrl.origin ||
+      targetUrl.origin !== initialUrl.origin)
+  ) {
+    options.headers = stripSensitiveRedirectHeaders(options.headers);
+  }
+  options[EXECUTOR_PREV_URL_SYM] = targetUrl;
+  options[EXECUTOR_SEEN_HTTPS_SYM] =
+    seenHttps || targetUrl.protocol === "https:";
+  options[EXECUTOR_HOPS_SYM] = hops;
+}
+
+/**
+ * 为 electron-updater 的 `httpExecutor`（ElectronHttpExecutor / HttpExecutor）加装重定向白名单守卫：
+ * 无论是拉取 `latest.yml` 还是下载安装包 / blockmap，在发起每一跳请求前校验目标域名与协议并剥离跨域敏感头。
+ */
+function guardHttpExecutorRedirects(
+  httpExecutor,
+  { getFeedUrl, trustedHosts = [], maxRedirects = MAX_UPDATE_REDIRECTS } = {},
+) {
+  if (
+    !httpExecutor ||
+    typeof httpExecutor !== "object" ||
+    httpExecutor[EXECUTOR_GUARDED_SYM]
+  ) {
+    return httpExecutor;
+  }
+  httpExecutor[EXECUTOR_GUARDED_SYM] = true;
+
+  if (typeof httpExecutor.doApiRequest === "function") {
+    const origDoApiRequest = httpExecutor.doApiRequest;
+    httpExecutor.doApiRequest = function guardedDoApiRequest(options, ...rest) {
+      try {
+        prepareAndValidateExecutorHop(options, {
+          getFeedUrl,
+          trustedHosts,
+          maxRedirects,
+        });
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      return origDoApiRequest.call(this, options, ...rest);
+    };
+  }
+
+  if (typeof httpExecutor.doDownload === "function") {
+    const origDoDownload = httpExecutor.doDownload;
+    httpExecutor.doDownload = function guardedDoDownload(
+      requestOptions,
+      downloadContext,
+      redirectCount,
+    ) {
+      try {
+        prepareAndValidateExecutorHop(requestOptions, {
+          getFeedUrl,
+          trustedHosts,
+          maxRedirects,
+        });
+      } catch (error) {
+        if (typeof downloadContext?.callback === "function") {
+          downloadContext.callback(error);
+          return;
+        }
+        throw error;
+      }
+      return origDoDownload.call(
+        this,
+        requestOptions,
+        downloadContext,
+        redirectCount,
+      );
+    };
+  }
+
+  return httpExecutor;
+}
+
 async function defaultFetchManifest(
   feedUrl,
-  { platform, fetchImpl = fetch } = {},
+  {
+    platform,
+    fetchImpl = fetch,
+    headers,
+    trustedHosts,
+    allowedRedirectHosts,
+    maxRedirects = MAX_UPDATE_REDIRECTS,
+    timeoutMs = UPDATE_FETCH_TIMEOUT_MS,
+    signal,
+  } = {},
 ) {
   const manifestName = platform === "darwin" ? "latest-mac.yml" : "latest.yml";
   const base = String(feedUrl || "").endsWith("/")
     ? String(feedUrl)
     : `${feedUrl}/`;
   const manifestUrl = new URL(manifestName, base).toString();
-  const signal =
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(10_000)
-      : undefined;
-  const response = await fetchImpl(manifestUrl, {
+  const mergedHeaders = {
+    Accept: "text/yaml, text/plain, */*",
+    ...cloneHeadersObject(headers),
+  };
+  const response = await fetchWithTrustedRedirects(manifestUrl, {
     method: "GET",
-    headers: { Accept: "text/yaml, text/plain, */*" },
+    headers: mergedHeaders,
+    fetchImpl,
+    trustedHosts: trustedHosts ?? allowedRedirectHosts,
+    maxRedirects,
+    timeoutMs,
     signal,
   });
   if (!response?.ok) {
@@ -303,7 +902,8 @@ function parseMacSignatureOutput(stdout, stderr) {
 }
 
 function hasStableMacSignature({ execPath, spawnSync = defaultSpawnSync }) {
-  const useCache = spawnSync === defaultSpawnSync && typeof execPath === "string";
+  const useCache =
+    spawnSync === defaultSpawnSync && typeof execPath === "string";
   if (useCache && macSignatureCache.has(execPath)) {
     return macSignatureCache.get(execPath);
   }
@@ -320,7 +920,11 @@ function hasStableMacSignature({ execPath, spawnSync = defaultSpawnSync }) {
 
 /** 异步预热 macOS 签名校验缓存，避免主进程热路径同步 spawnSync 阻塞。 */
 function probeStableMacSignatureAsync({ execPath }) {
-  if (process.platform !== "darwin" || typeof execPath !== "string" || !execPath) {
+  if (
+    process.platform !== "darwin" ||
+    typeof execPath !== "string" ||
+    !execPath
+  ) {
     return Promise.resolve(false);
   }
   if (macSignatureCache.has(execPath)) {
@@ -376,6 +980,8 @@ function createUpdater({
   verifyDownload,
   fetchManifest,
   fetchImpl = fetch,
+  trustedHosts,
+  allowedRedirectHosts,
   removeFile = defaultRemove,
   getAutoUpdate,
   onState,
@@ -411,6 +1017,11 @@ function createUpdater({
         file,
         keys: updateKeys.keys,
       }));
+  const configuredTrustedHosts = Array.isArray(trustedHosts)
+    ? trustedHosts
+    : Array.isArray(allowedRedirectHosts)
+      ? allowedRedirectHosts
+      : [];
   const loadManifest =
     typeof fetchManifest === "function"
       ? async (url) => {
@@ -426,7 +1037,12 @@ function createUpdater({
           }
           return parsed;
         }
-      : (url) => defaultFetchManifest(url, { platform, fetchImpl });
+      : (url) =>
+          defaultFetchManifest(url, {
+            platform,
+            fetchImpl,
+            trustedHosts: configuredTrustedHosts,
+          });
   let activeFeed = feedUrl || "";
   const state = { supported, status: "idle", feedUrl: activeFeed };
   if (updateKeys) state.signing = signing;
@@ -504,6 +1120,15 @@ function createUpdater({
     autoUpdater.allowPrerelease = false;
     autoUpdater.allowDowngrade = false;
     if (logger) autoUpdater.logger = logger;
+    if (
+      autoUpdater.httpExecutor &&
+      typeof autoUpdater.httpExecutor === "object"
+    ) {
+      guardHttpExecutorRedirects(autoUpdater.httpExecutor, {
+        getFeedUrl: () => activeFeed,
+        trustedHosts: configuredTrustedHosts,
+      });
+    }
     // 运行时指定更新源（覆盖打包时的 app-update.yml）；不给就沿用 app-update.yml。
     if (activeFeed)
       autoUpdater.setFeedURL({ provider: "generic", url: activeFeed });
@@ -524,6 +1149,19 @@ function createUpdater({
       if (pending && compareVersion(info?.version || "", pending) <= 0) {
         set({ status: "downloaded", checkedAt: now().toISOString() });
         return;
+      }
+      if (activeFeed) {
+        try {
+          validateManifestArtifactUrls(info, activeFeed, {
+            trustedHosts: configuredTrustedHosts,
+          });
+        } catch (error) {
+          logger?.warn?.(
+            `更新清单安装包地址未通过安全校验（${error?.code || "ERR"}）：${error?.message || error}`,
+          );
+          handleAutoUpdaterError(error);
+          return;
+        }
       }
       if (
         gateByClient &&
@@ -598,10 +1236,7 @@ function createUpdater({
         connecting: false,
         percent: Math.max(0, Math.min(100, Number(progress?.percent) || 0)),
       };
-      if (
-        Number.isFinite(progress?.transferred) &&
-        progress.transferred >= 0
-      ) {
+      if (Number.isFinite(progress?.transferred) && progress.transferred >= 0) {
         next.transferred = Math.round(progress.transferred);
       }
       if (Number.isFinite(progress?.total) && progress.total > 0) {
@@ -726,6 +1361,10 @@ function createUpdater({
             });
             return { ...state };
           }
+
+          validateManifestArtifactUrls(info, activeFeed, {
+            trustedHosts: configuredTrustedHosts,
+          });
 
           if (signing) {
             try {
@@ -1023,6 +1662,14 @@ module.exports = {
   requiresFullInstall,
   requiresClientDownload,
   compareVersion,
+  UpdateRedirectError,
+  validateUpdateRedirect,
+  stripSensitiveRedirectHeaders,
+  fetchWithTrustedRedirects,
+  defaultFetchManifest,
+  guardHttpExecutorRedirects,
+  DEFAULT_TRUSTED_UPDATE_HOSTS,
+  MAX_UPDATE_REDIRECTS,
   FIRST_CHECK_MS,
   INTERVAL_MS,
   DEFAULT_PUSH_GAP_MS,

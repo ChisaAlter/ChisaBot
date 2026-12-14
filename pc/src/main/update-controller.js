@@ -7,11 +7,139 @@ const path = require("node:path");
 const CHAT_UPDATE_PROGRESS_THROTTLE_MS = 1000;
 const UPDATE_REMIND_MS = 4 * 60 * 60 * 1000;
 const UPDATE_REMIND_TICK_MS = 30 * 60 * 1000;
+const DEFAULT_UPDATE_STOP_TIMEOUT_MS = 6000;
 
-function createUpdateController(ctx) {
+function extractHeaderEntries(inputHeaders) {
+  if (!inputHeaders) return [];
+  if (typeof inputHeaders.forEach === "function") {
+    const out = [];
+    inputHeaders.forEach((value, key) => {
+      out.push([key, value]);
+    });
+    return out;
+  }
+  if (Array.isArray(inputHeaders)) return inputHeaders;
+  if (typeof inputHeaders === "object") return Object.entries(inputHeaders);
+  return [];
+}
+
+function toFetchHeaders(rawHeaders) {
+  const out = new Headers();
+  if (!rawHeaders || typeof rawHeaders !== "object") return out;
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item != null) out.append(key, String(item));
+      }
+    } else if (value != null) {
+      out.set(key, String(value));
+    }
+  }
+  return out;
+}
+
+/**
+ * Electron 的 `net.fetch` 在 `redirect: "manual"` 遇到 3xx 时会直接 reject；
+ * 当主进程提供 `electron.net.request` 时，用原生 `net.request({ redirect: "manual" })`
+ * 捕获每一次 3xx Location 交由 `updater.js` 做受信任域名与协议降级校验，同时保留 Chromium 系统代理能力。
+ */
+function electronManualNetFetch(netMod, sessionObj, input, init = {}) {
+  return new Promise((resolve, reject) => {
+    const method = String(init.method || "GET").toUpperCase();
+    const req = netMod.request({
+      url: String(input),
+      method,
+      redirect: "manual",
+      ...(sessionObj ? { session: sessionObj } : {}),
+    });
+    for (const [key, value] of extractHeaderEntries(init.headers)) {
+      if (value !== undefined && value !== null) {
+        req.setHeader(key, String(value));
+      }
+    }
+
+    let settled = false;
+    const signal = init.signal;
+    const finish = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener?.("abort", onAbort);
+      fn(arg);
+    };
+    const onAbort = () => {
+      try {
+        req.abort();
+      } catch {}
+      finish(reject, signal?.reason || new Error("更新请求已取消"));
+    };
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener?.("abort", onAbort, { once: true });
+    }
+
+    req.on("redirect", (statusCode, _method, redirectUrl, responseHeaders) => {
+      const outHeaders = toFetchHeaders(responseHeaders);
+      if (redirectUrl) outHeaders.set("location", String(redirectUrl));
+      try {
+        req.abort();
+      } catch {}
+      finish(
+        resolve,
+        new Response(null, {
+          status:
+            statusCode >= 300 && statusCode < 400 ? Number(statusCode) : 302,
+          headers: outHeaders,
+        }),
+      );
+    });
+
+    req.on("response", (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      res.on("end", () => {
+        const status = Number(res.statusCode) || 200;
+        const outHeaders = toFetchHeaders(res.headers);
+        const noBody =
+          status === 204 ||
+          status === 205 ||
+          status === 304 ||
+          method === "HEAD";
+        finish(
+          resolve,
+          new Response(noBody ? null : Buffer.concat(chunks), {
+            status,
+            headers: outHeaders,
+          }),
+        );
+      });
+      res.on("error", (err) => finish(reject, err));
+    });
+
+    req.on("error", (err) => finish(reject, err));
+    req.end();
+  });
+}
+
+function createUpdateController(ctx, options = {}) {
   const { app, BrowserWindow, Notification, nativeTheme, screen, shell } =
     ctx.electron;
   const { buildConfig, windowChrome } = ctx.deps;
+  const rawStopTimeout =
+    options?.stopTimeoutMs ??
+    ctx?.updateStopTimeoutMs ??
+    DEFAULT_UPDATE_STOP_TIMEOUT_MS;
+  const stopTimeoutMs =
+    typeof rawStopTimeout === "number" &&
+    Number.isFinite(rawStopTimeout) &&
+    rawStopTimeout > 0
+      ? rawStopTimeout
+      : DEFAULT_UPDATE_STOP_TIMEOUT_MS;
+  const stopTimers = options?.timers || { setTimeout, clearTimeout };
 
   let dismissedDownloadVersion = "";
   let dismissedReadyVersion =
@@ -23,6 +151,7 @@ function createUpdateController(ctx) {
   let chatUpdateProgressTimer = null;
   let updatePromptAt = 0;
   let updateRemindTimer = null;
+  let installInFlight = null;
 
   function persistDismissedVersion(version) {
     const next = typeof version === "string" ? version.trim() : "";
@@ -73,20 +202,57 @@ function createUpdateController(ctx) {
   function updateLogger() {
     const write =
       (level) =>
-      (...args) =>
-        ctx.config.appendAudit({
+      (...args) => {
+        const summary = args.map(String).join(" ").slice(0, 300);
+        ctx.logger?.[level]?.(...args);
+        ctx.config?.appendAudit?.({
           at: new Date().toISOString(),
           actor: "本机",
           operation: "update_log",
           outcome: level,
-          summary: args.map(String).join(" ").slice(0, 300),
+          summary,
         });
+      };
     return {
       info: () => {},
       debug: () => {},
       warn: write("warn"),
       error: write("error"),
     };
+  }
+
+  function resolveTrustedUpdateHosts() {
+    const configured = [];
+    const buildHosts = ctx.BUILD?.trustedUpdateHosts;
+    if (Array.isArray(buildHosts)) configured.push(...buildHosts);
+    const localHosts = ctx.config?.peek?.()?.trustedUpdateHosts;
+    if (Array.isArray(localHosts)) configured.push(...localHosts);
+    return configured.filter(
+      (item) => typeof item === "string" && item.trim().length > 0,
+    );
+  }
+
+  function updateFetch(input, init = {}) {
+    const netMod = ctx.electron?.net;
+    if (
+      init?.redirect === "manual" &&
+      netMod &&
+      typeof netMod.request === "function"
+    ) {
+      let ses = null;
+      try {
+        if (
+          typeof ctx.electron?.session?.fromPartition === "function" &&
+          typeof ctx.activePartition === "function"
+        ) {
+          ses = ctx.electron.session.fromPartition(ctx.activePartition());
+        }
+      } catch {}
+      return electronManualNetFetch(netMod, ses, input, init);
+    }
+    const delegate =
+      typeof ctx.netFetch === "function" ? ctx.netFetch : globalThis.fetch;
+    return delegate(input, init);
   }
 
   function updateWindowBackground() {
@@ -159,7 +325,10 @@ function createUpdateController(ctx) {
     const win = ctx.windows.chat;
     if (!win || win.isDestroyed()) return;
     if (typeof win.isVisible === "function" && !win.isVisible()) return;
-    if (ctx.chatOffline || !ctx.isServerUrl(win.webContents?.getURL?.() || "")) {
+    if (
+      ctx.chatOffline ||
+      !ctx.isServerUrl(win.webContents?.getURL?.() || "")
+    ) {
       return;
     }
     const payload = currentUpdatePayload();
@@ -356,7 +525,8 @@ function createUpdateController(ctx) {
       shellHash: ctx.SHELL_HASH,
       clientHash: ctx.CLIENT_HASH,
       updateKeys: updateSignature.loadKeys(),
-      fetchImpl: ctx.netFetch,
+      fetchImpl: updateFetch,
+      trustedHosts: resolveTrustedUpdateHosts(),
       getAutoUpdate: () => ctx.config.peek().autoUpdate !== false,
       logger: updateLogger(),
       onState: (nextState) => {
@@ -446,13 +616,20 @@ function createUpdateController(ctx) {
     const version = typeof st?.version === "string" ? st.version.trim() : "";
     if (!version) return false;
     dismissedDownloadVersion = version;
-    if (typeof snoozeMs === "number" && Number.isFinite(snoozeMs) && snoozeMs > 0) {
+    if (
+      typeof snoozeMs === "number" &&
+      Number.isFinite(snoozeMs) &&
+      snoozeMs > 0
+    ) {
       snoozedUntil = Date.now() + snoozeMs;
       updatePromptAt = Date.now();
       return true;
     }
     snoozedUntil = 0;
-    if (st.status === "downloaded" || (st.status === "available" && st.manualInstall)) {
+    if (
+      st.status === "downloaded" ||
+      (st.status === "available" && st.manualInstall)
+    ) {
       dismissedReadyVersion = version;
       persistDismissedVersion(version);
     }
@@ -485,7 +662,69 @@ function createUpdateController(ctx) {
     }
   }
 
-  function installUpdateNow() {
+  async function awaitServicesStopForUpdate(log) {
+    const tasks = [];
+    if (typeof ctx.localServerManager?.stop === "function") {
+      tasks.push(
+        Promise.resolve()
+          .then(() => ctx.localServerManager.stop())
+          .catch((error) => {
+            const msg = error?.message
+              ? String(error.message)
+              : String(error || "未知错误");
+            log.warn(`更新安装前停止内置本地服务异常，继续安装：${msg}`);
+            ctx.diagnosticsLog?.record?.({
+              category: "update",
+              level: "warn",
+              event: "update_stop_local_server_error",
+              message: msg,
+            });
+          }),
+      );
+    }
+    if (typeof ctx.sshTunnelManager?.disconnect === "function") {
+      tasks.push(
+        Promise.resolve()
+          .then(() => ctx.sshTunnelManager.disconnect())
+          .catch((error) => {
+            const msg = error?.message
+              ? String(error.message)
+              : String(error || "未知错误");
+            log.warn(`更新安装前断开 SSH 隧道异常，继续安装：${msg}`);
+          }),
+      );
+    }
+    if (tasks.length === 0) return { timedOut: false };
+
+    let timer = null;
+    let timedOut = false;
+    const timeoutPromise = new Promise((resolve) => {
+      timer = stopTimers.setTimeout(() => {
+        timedOut = true;
+        resolve("timeout");
+      }, stopTimeoutMs);
+      timer?.unref?.();
+    });
+    try {
+      await Promise.race([Promise.all(tasks), timeoutPromise]);
+    } finally {
+      if (timer) stopTimers.clearTimeout(timer);
+    }
+    if (timedOut) {
+      log.warn(
+        `更新安装前等待内置本地服务退出超时（${stopTimeoutMs}ms），继续执行安装`,
+      );
+      ctx.diagnosticsLog?.record?.({
+        category: "update",
+        level: "warn",
+        event: "update_stop_timeout",
+        message: `Local server stop timed out after ${stopTimeoutMs}ms`,
+      });
+    }
+    return { timedOut };
+  }
+
+  async function installUpdateNow() {
     if (
       ctx.updater?.state.manualInstall &&
       (ctx.updater?.state.status === "available" ||
@@ -496,8 +735,11 @@ function createUpdateController(ctx) {
       return opened;
     }
     if (ctx.updater?.state.status !== "downloaded") return false;
+    if (installInFlight) return installInFlight;
+
+    const log = updateLogger();
     const how = ctx.updater.state.fullInstall ? "重新安装" : "重启并安装";
-    ctx.config.appendAudit({
+    ctx.config?.appendAudit?.({
       at: new Date().toISOString(),
       actor: "本机",
       operation: "update_install",
@@ -506,16 +748,31 @@ function createUpdateController(ctx) {
     });
     ctx.quitting = true;
     stopTimersForQuit();
-    ctx.agent?.stop();
-    void ctx.localServerManager?.stop?.().catch(() => {});
-    void ctx.sshTunnelManager?.disconnect?.().catch(() => {});
-    ctx.windowManager.persistActiveChatWindowBoundsNow();
-    ctx.disposeResidentWinHelper();
-    ctx.config?.flushSync?.();
-    ctx.config?.flushAuditSync?.();
-    const installTimer = setTimeout(() => ctx.updater.install(), 50);
-    installTimer.unref?.();
-    return true;
+    try {
+      ctx.agent?.stop?.();
+    } catch (error) {
+      log.warn(
+        `更新安装前停止设备代理异常：${error?.message ? error.message : error}`,
+      );
+    }
+    ctx.windowManager?.persistActiveChatWindowBoundsNow?.();
+
+    installInFlight = (async () => {
+      try {
+        await awaitServicesStopForUpdate(log);
+        try {
+          ctx.disposeResidentWinHelper?.();
+        } catch {}
+        ctx.config?.flushSync?.();
+        ctx.config?.flushAuditSync?.();
+        ctx.updater?.install?.();
+        return true;
+      } finally {
+        installInFlight = null;
+      }
+    })();
+
+    return installInFlight;
   }
 
   return {
@@ -538,4 +795,7 @@ function createUpdateController(ctx) {
   };
 }
 
-module.exports = { createUpdateController };
+module.exports = {
+  createUpdateController,
+  DEFAULT_UPDATE_STOP_TIMEOUT_MS,
+};
