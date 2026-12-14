@@ -616,7 +616,7 @@ export function FilePreviewDrawer({
                 <button
                   aria-controls={panelId}
                   aria-selected={selected}
-                  className="touch-target flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="relative target-min-24 flex h-full min-w-0 items-center gap-1.5 rounded-l-lg pr-1 pl-2.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   data-testid="file-preview-tab"
                   id={`${baseId}-tab-${index}`}
                   onAuxClick={(event) => {
@@ -698,7 +698,7 @@ export function FilePreviewDrawer({
                 <button
                   aria-label={`关闭 ${tab.name}`}
                   className={cn(
-                    "touch-target mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[color,opacity] duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "relative target-min-24 mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-[color,opacity] duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     !selected &&
                       "opacity-60 group-hover:opacity-100 group-focus-within:opacity-100",
                   )}
@@ -717,7 +717,7 @@ export function FilePreviewDrawer({
         {tabs.length > 1 ? (
           <button
             aria-label="关闭全部标签"
-            className="touch-target inline-flex h-7 shrink-0 items-center justify-center rounded-md px-2 text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative target-min-24 inline-flex h-7 shrink-0 items-center justify-center rounded-md px-2 text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="file-preview-close-all"
             onClick={closeAll}
             title="关闭全部标签"
@@ -765,7 +765,7 @@ export function FilePreviewDrawer({
           ) : null}
           <button
             aria-label={`在对话中追问 ${activeTab.name}`}
-            className="touch-target inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative target-min-24 inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="drawer-followup-btn"
             onClick={() => {
               dispatchComposerQuote({
@@ -783,7 +783,7 @@ export function FilePreviewDrawer({
           </button>
           <a
             aria-label={`下载 ${activeTab.name}`}
-            className="touch-target inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="relative target-min-24 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="drawer-download-link"
             download={activeTab.name}
             href={downloadHref}

@@ -476,7 +476,6 @@ export const ChannelPage = memo(function ChannelPage({
               <LazyAgentProfile agentId={agentId} />
             ) : null
           }
-          detailWidth={showFilePreviewPane ? 480 : undefined}
           onClose={handleCloseActiveDetail}
           // 窄窗口里 DetailPanel 降级为画在 body 上的 Sheet：频道隐藏时一律收起，避免盖在别的页面上。
           open={visible && (showFilePreviewPane || showSettingsPane)}

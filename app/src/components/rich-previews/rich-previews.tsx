@@ -1603,7 +1603,7 @@ function FileCardInner({
       {isPdf || isDocx || isTextDoc ? (
         <button
           aria-label={`预览 ${label}`}
-          className="rp-file-dl touch-target"
+          className="rp-file-dl relative target-min-24"
           data-testid="file-preview"
           onClick={(event) => openFilePreview(event.currentTarget)}
           title="预览"
@@ -1614,7 +1614,7 @@ function FileCardInner({
       ) : null}
       <button
         aria-label={`复制 ${label} 路径`}
-        className="rp-file-dl touch-target"
+        className="rp-file-dl relative target-min-24"
         data-testid="file-copy-path-btn"
         onClick={(event) => {
           event.stopPropagation();
@@ -1630,7 +1630,7 @@ function FileCardInner({
       </button>
       <button
         aria-label={`追问 ${label}`}
-        className="rp-file-dl touch-target"
+        className="rp-file-dl relative target-min-24"
         data-testid="card-followup-btn"
         onClick={(e) => {
           e.stopPropagation();
@@ -1646,7 +1646,7 @@ function FileCardInner({
       </button>
       <a
         aria-label={`下载 ${label}`}
-        className="rp-file-dl touch-target"
+        className="rp-file-dl relative target-min-24"
         download={label}
         href={downloadHref}
         title="下载"
@@ -1681,7 +1681,7 @@ function FileCardInner({
               <div className="chat-doc-dialog-actions mr-7">
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   data-testid="pdf-dialog-followup-btn"
                   onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
@@ -1691,7 +1691,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1720,7 +1720,7 @@ function FileCardInner({
               <div className="chat-doc-dialog-actions mr-7">
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   data-testid="docx-dialog-followup-btn"
                   onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
@@ -1730,7 +1730,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1769,7 +1769,7 @@ function FileCardInner({
                 ) : null}
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   data-testid="text-dialog-followup-btn"
                   onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
@@ -1779,7 +1779,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   download={label}
                   href={downloadHref}
                   title="下载"
