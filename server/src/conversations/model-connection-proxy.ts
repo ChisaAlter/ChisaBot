@@ -50,6 +50,10 @@ export type ModelProxyUsageBreakdownReporter = (input: {
   durationMs?: number;
   status?: "ok" | "error";
   errorKind?: string;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  ttftMs?: number | null;
+  generationMs?: number | null;
 }) => Promise<unknown> | unknown;
 
 export type ModelConnectionProxyOptions = {
@@ -70,10 +74,281 @@ export type ModelConnectionProxyOptions = {
   /** 用量分析维度：产生用量的 agent/bot id 与路由场景名（CB-146）。 */
   agentId?: string;
   scenario?: string;
+  /** Anthropic 原生请求是否自动注入稳定前缀 Prompt Cache 断点（默认 true）。 */
+  autoCacheControl?: boolean;
+  /** 流式响应逐分片空闲超时（毫秒；默认 90_000，设 0 禁用）。 */
+  streamIdleTimeoutMs?: number;
 };
 
 const RETRYABLE_KEY_STATUSES = new Set([429, 402, 401, 403]);
 const MAX_JSON_USAGE_BUFFER_BYTES = 2 * 1024 * 1024;
+export const MAX_ANTHROPIC_CACHE_BREAKPOINTS = 4;
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+const MAX_STREAM_IDLE_TIMEOUT_MS = 3_600_000;
+
+export class ModelStreamIdleTimeoutError extends Error {
+  readonly code = "stream_idle_timeout";
+  readonly errorKind = "timeout";
+  readonly retryable = true;
+  readonly statusCode = 504;
+  readonly idleTimeoutMs: number;
+
+  constructor(idleTimeoutMs: number) {
+    super(
+      `Model stream stalled for more than ${idleTimeoutMs}ms without receiving data.`,
+    );
+    this.name = "ModelStreamIdleTimeoutError";
+    this.idleTimeoutMs = idleTimeoutMs;
+  }
+}
+
+export class AnthropicStreamTruncatedError extends Error {
+  readonly code = "incomplete_stream";
+  readonly errorKind: string;
+  readonly retryable = true;
+  readonly statusCode = 502;
+
+  constructor(
+    message = "Anthropic SSE stream ended before a valid stop_reason and message_stop were received.",
+    errorKind = "incomplete_stream",
+  ) {
+    super(message);
+    this.name = "AnthropicStreamTruncatedError";
+    this.errorKind = errorKind;
+  }
+}
+
+export function resolveStreamIdleTimeoutMs(
+  overrideMs?: number,
+  envRaw: string | undefined = process.env.CHISABOT_MODEL_STREAM_IDLE_MS,
+): number {
+  if (typeof overrideMs === "number") {
+    if (!Number.isFinite(overrideMs) || overrideMs <= 0) return 0;
+    return Math.min(Math.floor(overrideMs), MAX_STREAM_IDLE_TIMEOUT_MS);
+  }
+  const trimmed = envRaw?.trim();
+  if (!trimmed) return DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+  if (trimmed === "0" || trimmed.toLowerCase() === "off") return 0;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+  }
+  return Math.min(Math.floor(parsed), MAX_STREAM_IDLE_TIMEOUT_MS);
+}
+
+function isCacheableAnthropicContentBlock(
+  block: unknown,
+): block is Record<string, unknown> {
+  if (!isRecord(block)) return false;
+  const type = typeof block.type === "string" ? block.type : "";
+  // Anthropic 拒绝在 thinking / redacted_thinking 或空白 text 块上附加 cache_control。
+  if (type === "thinking" || type === "redacted_thinking") return false;
+  if (
+    (type === "text" || ("text" in block && typeof block.text === "string")) &&
+    typeof block.text === "string" &&
+    block.text.length === 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function countAnthropicCacheBreakpoints(body: Record<string, unknown>): number {
+  let total = 0;
+  if (isRecord(body.cache_control)) total += 1;
+
+  if (Array.isArray(body.tools)) {
+    for (const tool of body.tools) {
+      if (isRecord(tool) && isRecord(tool.cache_control)) {
+        total += 1;
+      }
+    }
+  }
+
+  if (Array.isArray(body.system)) {
+    for (const block of body.system) {
+      if (isRecord(block) && isRecord(block.cache_control)) {
+        total += 1;
+      }
+    }
+  }
+
+  if (Array.isArray(body.messages)) {
+    for (const msg of body.messages) {
+      if (!isRecord(msg)) continue;
+      if (isRecord(msg.cache_control)) total += 1;
+      if (!Array.isArray(msg.content)) continue;
+      for (const block of msg.content) {
+        if (!isRecord(block)) continue;
+        if (isRecord(block.cache_control)) total += 1;
+        if (Array.isArray(block.content)) {
+          for (const sub of block.content) {
+            if (isRecord(sub) && isRecord(sub.cache_control)) {
+              total += 1;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return total;
+}
+
+function extractAnthropicToolName(tool: unknown): string {
+  if (!isRecord(tool)) return "";
+  if (typeof tool.name === "string") return tool.name;
+  if (isRecord(tool.function) && typeof tool.function.name === "string") {
+    return tool.function.name;
+  }
+  return "";
+}
+
+/**
+ * 为原生 Anthropic Messages API 请求在稳定前缀处不可变注入 `cache_control: { type: "ephemeral" }`：
+ * - 严格保留调用方已显式携带的所有 `cache_control`，绝不覆盖或原地修改入参对象；
+ * - 注入后全请求 `cache_control` 断点总数严格 `<= 4`；
+ * - 优先覆盖：tools 列表末尾工具、system 提示末尾块、messages 倒数第二条稳定历史前缀块（余量充足时补齐内置/MCP 工具分界点）。
+ */
+export function applyAnthropicCacheControl(
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  if (isRecord(body.cache_control)) return body;
+  const existingCount = countAnthropicCacheBreakpoints(body);
+  let remaining = MAX_ANTHROPIC_CACHE_BREAKPOINTS - existingCount;
+  if (remaining <= 0) return body;
+
+  let nextTools: unknown[] | undefined;
+  let nextSystem: unknown[] | undefined;
+  let nextMessages: unknown[] | undefined;
+
+  // 1. tools 末尾工具（缓存整份工具定义表）
+  if (remaining > 0 && Array.isArray(body.tools) && body.tools.length > 0) {
+    const tailIdx = body.tools.length - 1;
+    const tailTool = body.tools[tailIdx];
+    if (isRecord(tailTool) && !isRecord(tailTool.cache_control)) {
+      nextTools = [...body.tools];
+      nextTools[tailIdx] = {
+        ...tailTool,
+        cache_control: { type: "ephemeral" },
+      };
+      remaining -= 1;
+    }
+  }
+
+  // 2. system 提示块末尾
+  if (remaining > 0) {
+    if (typeof body.system === "string" && body.system.length > 0) {
+      nextSystem = [
+        {
+          type: "text",
+          text: body.system,
+          cache_control: { type: "ephemeral" },
+        },
+      ];
+      remaining -= 1;
+    } else if (Array.isArray(body.system) && body.system.length > 0) {
+      for (let i = body.system.length - 1; i >= 0; i -= 1) {
+        const block = body.system[i];
+        if (!isCacheableAnthropicContentBlock(block)) continue;
+        if (!isRecord(block.cache_control)) {
+          nextSystem = [...body.system];
+          nextSystem[i] = { ...block, cache_control: { type: "ephemeral" } };
+          remaining -= 1;
+        }
+        break;
+      }
+    }
+  }
+
+  // 3. messages 历史稳定前缀块（倒数第二条消息末尾可缓存块，不触碰最后一条当前轮增量消息）
+  if (
+    remaining > 0 &&
+    Array.isArray(body.messages) &&
+    body.messages.length >= 2
+  ) {
+    for (let msgIdx = body.messages.length - 2; msgIdx >= 0; msgIdx -= 1) {
+      const msg = body.messages[msgIdx];
+      if (!isRecord(msg)) continue;
+      if (isRecord(msg.cache_control)) break;
+      const content = msg.content;
+      if (typeof content === "string" && content.length > 0) {
+        nextMessages = [...body.messages];
+        nextMessages[msgIdx] = {
+          ...msg,
+          content: [
+            {
+              type: "text",
+              text: content,
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        };
+        remaining -= 1;
+        break;
+      }
+      if (Array.isArray(content) && content.length > 0) {
+        let targetBlockIdx = -1;
+        for (let bIdx = content.length - 1; bIdx >= 0; bIdx -= 1) {
+          if (isCacheableAnthropicContentBlock(content[bIdx])) {
+            targetBlockIdx = bIdx;
+            break;
+          }
+        }
+        if (targetBlockIdx >= 0) {
+          const block = content[targetBlockIdx] as Record<string, unknown>;
+          if (!isRecord(block.cache_control)) {
+            const clonedContent = [...content];
+            clonedContent[targetBlockIdx] = {
+              ...block,
+              cache_control: { type: "ephemeral" },
+            };
+            nextMessages = [...body.messages];
+            nextMessages[msgIdx] = { ...msg, content: clonedContent };
+            remaining -= 1;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // 4. 若仍有断点余量且存在内置工具与 mcp_ 工具分界点，在最后一个非 mcp_ 工具处补断点
+  const activeTools = nextTools ?? (Array.isArray(body.tools) ? body.tools : undefined);
+  if (remaining > 0 && activeTools && activeTools.length >= 2) {
+    const tailIdx = activeTools.length - 1;
+    let lastBuiltinIdx = -1;
+    for (let i = tailIdx; i >= 0; i -= 1) {
+      if (!extractAnthropicToolName(activeTools[i]).startsWith("mcp_")) {
+        lastBuiltinIdx = i;
+        break;
+      }
+    }
+    if (lastBuiltinIdx >= 0 && lastBuiltinIdx < tailIdx) {
+      const builtinTool = activeTools[lastBuiltinIdx];
+      if (isRecord(builtinTool) && !isRecord(builtinTool.cache_control)) {
+        const clonedTools = nextTools ?? [...activeTools];
+        clonedTools[lastBuiltinIdx] = {
+          ...builtinTool,
+          cache_control: { type: "ephemeral" },
+        };
+        nextTools = clonedTools;
+        remaining -= 1;
+      }
+    }
+  }
+
+  if (!nextTools && !nextSystem && !nextMessages) {
+    return body;
+  }
+
+  return {
+    ...body,
+    ...(nextTools ? { tools: nextTools } : {}),
+    ...(nextSystem ? { system: nextSystem } : {}),
+    ...(nextMessages ? { messages: nextMessages } : {}),
+  };
+}
 
 function pickFiniteNumber(...values: unknown[]): number | undefined {
   for (const value of values) {
@@ -102,6 +377,8 @@ export function buildQuotaExceededResponse(
 
 function createUsageTracker(input: {
   model: string;
+  anthropic: boolean;
+  expectAnthropicSse: boolean;
   requestChars: number;
   quota?: ModelProxyQuotaOptions;
   reservation: QuotaReservation | null;
@@ -115,24 +392,38 @@ function createUsageTracker(input: {
   agentId?: string;
   scenario?: string;
 }) {
-  let inputTokens: number | undefined;
+  let rawInputTokens: number | undefined;
   let outputTokens: number | undefined;
-  let cacheReadTokens = 0;
+  let observedCacheReadTokens: number | null = null;
+  let observedCacheWriteTokens: number | null = null;
+  let sawAnthropicCacheFields = false;
   let reasoningTokens = 0;
   let outputChars = 0;
   let rawTextChars = 0;
   let hasStructuredPayload = false;
   let sawSse = false;
   let sawDone = false;
+  let anthropicStopReason: string | null = null;
+  let sawAnthropicMessageStop = false;
+  let anthropicSseError: { type: string; message: string } | null = null;
+  let firstOutputAt: number | null = null;
+  let markedErrorKind: string | null = null;
+  let flushed = false;
   let lineBuffer = "";
   let jsonBuffer = "";
   let jsonOverflow = false;
   let finalizePromise: Promise<void> | null = null;
   const decoder = new TextDecoder("utf-8");
 
+  const markFirstOutput = () => {
+    if (firstOutputAt === null) {
+      firstOutputAt = input.nowFn();
+    }
+  };
+
   const inspectUsageObject = (usage: Record<string, unknown>) => {
     const inVal = pickFiniteNumber(usage.prompt_tokens, usage.input_tokens);
-    if (inVal !== undefined) inputTokens = inVal;
+    if (inVal !== undefined) rawInputTokens = inVal;
     const outVal = pickFiniteNumber(
       usage.completion_tokens,
       usage.output_tokens,
@@ -151,12 +442,31 @@ function createUsageTracker(input: {
     const outputDetails = isRecord(usage.output_tokens_details)
       ? usage.output_tokens_details
       : undefined;
-    const cacheVal = pickFiniteNumber(
+    if (
+      "cache_read_input_tokens" in usage ||
+      "cache_creation_input_tokens" in usage
+    ) {
+      sawAnthropicCacheFields = true;
+    }
+    const cacheReadVal = pickFiniteNumber(
       promptDetails?.cached_tokens,
       inputDetails?.cached_tokens,
       usage.cache_read_input_tokens,
+      usage.cache_read_tokens,
     );
-    if (cacheVal !== undefined) cacheReadTokens = cacheVal;
+    if (cacheReadVal !== undefined) observedCacheReadTokens = cacheReadVal;
+
+    const cacheWriteVal = pickFiniteNumber(
+      usage.cache_creation_input_tokens,
+      usage.cache_write_input_tokens,
+      usage.cache_write_tokens,
+      promptDetails?.cache_creation_tokens,
+      promptDetails?.cache_write_tokens,
+      inputDetails?.cache_creation_tokens,
+      inputDetails?.cache_write_tokens,
+    );
+    if (cacheWriteVal !== undefined) observedCacheWriteTokens = cacheWriteVal;
+
     const reasoningVal = pickFiniteNumber(
       completionDetails?.reasoning_tokens,
       outputDetails?.reasoning_tokens,
@@ -168,19 +478,29 @@ function createUsageTracker(input: {
   const inspectChoices = (choices: unknown[]) => {
     for (const item of choices) {
       if (!isRecord(item)) continue;
-      const container = isRecord(item.delta)
-        ? item.delta
-        : isRecord(item.message)
-          ? item.message
-          : null;
+      const delta = isRecord(item.delta) ? item.delta : null;
+      const isDelta = delta !== null;
+      const container = delta ?? (isRecord(item.message) ? item.message : null);
       if (!container) continue;
-      if (typeof container.content === "string") {
+      if (
+        typeof container.content === "string" &&
+        container.content.length > 0
+      ) {
         outputChars += container.content.length;
+        if (isDelta) markFirstOutput();
       }
-      if (typeof container.reasoning_content === "string") {
+      if (
+        typeof container.reasoning_content === "string" &&
+        container.reasoning_content.length > 0
+      ) {
         outputChars += container.reasoning_content.length;
+        if (isDelta) markFirstOutput();
       }
-      if (Array.isArray(container.tool_calls)) {
+      if (
+        Array.isArray(container.tool_calls) &&
+        container.tool_calls.length > 0
+      ) {
+        if (isDelta) markFirstOutput();
         for (const call of container.tool_calls) {
           if (!isRecord(call) || !isRecord(call.function)) continue;
           if (typeof call.function.arguments === "string") {
@@ -201,6 +521,12 @@ function createUsageTracker(input: {
     }
   };
 
+  const recordStopReason = (value: unknown) => {
+    if (typeof value === "string" && value.trim().length > 0) {
+      anthropicStopReason = value.trim();
+    }
+  };
+
   const inspectPayload = (payload: unknown) => {
     if (!isRecord(payload)) return;
     hasStructuredPayload = true;
@@ -208,29 +534,73 @@ function createUsageTracker(input: {
     if (isRecord(payload.usage)) {
       inspectUsageObject(payload.usage);
     }
+    if (payload.type === "message_start" && isRecord(payload.message)) {
+      if (isRecord(payload.message.usage)) {
+        inspectUsageObject(payload.message.usage);
+      }
+      recordStopReason(payload.message.stop_reason);
+    }
     if (
-      payload.type === "message_start" &&
-      isRecord(payload.message) &&
-      isRecord(payload.message.usage)
+      payload.type === "content_block_start" &&
+      isRecord(payload.content_block) &&
+      payload.content_block.type === "tool_use"
     ) {
-      inspectUsageObject(payload.message.usage);
+      markFirstOutput();
     }
     if (payload.type === "content_block_delta" && isRecord(payload.delta)) {
-      if (typeof payload.delta.text === "string") {
+      if (
+        typeof payload.delta.text === "string" &&
+        payload.delta.text.length > 0
+      ) {
         outputChars += payload.delta.text.length;
+        markFirstOutput();
       }
-      if (typeof payload.delta.thinking === "string") {
+      if (
+        typeof payload.delta.thinking === "string" &&
+        payload.delta.thinking.length > 0
+      ) {
         outputChars += payload.delta.thinking.length;
+        markFirstOutput();
       }
-      if (typeof payload.delta.partial_json === "string") {
+      if (
+        typeof payload.delta.partial_json === "string" &&
+        payload.delta.partial_json.length > 0
+      ) {
         outputChars += payload.delta.partial_json.length;
+        markFirstOutput();
       }
+    }
+    if (payload.type === "message_delta") {
+      if (isRecord(payload.delta)) {
+        recordStopReason(payload.delta.stop_reason);
+      }
+      recordStopReason(payload.stop_reason);
+    }
+    if (payload.type === "message_stop") {
+      sawAnthropicMessageStop = true;
+      recordStopReason(payload.stop_reason);
+    }
+    if (payload.type === "error") {
+      const errObj = isRecord(payload.error) ? payload.error : null;
+      anthropicSseError = {
+        type:
+          typeof errObj?.type === "string" && errObj.type.trim()
+            ? errObj.type.trim()
+            : "upstream_sse_error",
+        message:
+          typeof errObj?.message === "string" && errObj.message.trim()
+            ? errObj.message.trim()
+            : "Anthropic SSE stream reported an error event.",
+      };
     }
     if (Array.isArray(payload.choices)) {
       inspectChoices(payload.choices);
     }
-    if (payload.type === "message" && Array.isArray(payload.content)) {
-      inspectAnthropicContent(payload.content);
+    if (payload.type === "message") {
+      recordStopReason(payload.stop_reason);
+      if (Array.isArray(payload.content)) {
+        inspectAnthropicContent(payload.content);
+      }
     }
   };
 
@@ -274,35 +644,120 @@ function createUsageTracker(input: {
     }
   };
 
+  const flushBuffers = () => {
+    if (flushed) return;
+    flushed = true;
+    appendText(decoder.decode());
+    if (lineBuffer.trim()) {
+      processLine(lineBuffer);
+      lineBuffer = "";
+    }
+    if (!sawSse && !jsonOverflow && jsonBuffer.trim()) {
+      try {
+        inspectPayload(JSON.parse(jsonBuffer));
+      } catch {
+        // 非标准 JSON 响应体回退到按字符长度估算输出 tokens。
+      }
+    }
+  };
+
   return {
     feedBytes(chunk: Uint8Array) {
       appendText(decoder.decode(chunk, { stream: true }));
     },
+    flush() {
+      flushBuffers();
+    },
     hasSeenDone() {
       return sawDone;
     },
+    isCompletedCleanly() {
+      if (markedErrorKind !== null) return false;
+      if (input.anthropic && (sawSse || input.expectAnthropicSse)) {
+        return (
+          anthropicSseError === null &&
+          Boolean(anthropicStopReason) &&
+          sawAnthropicMessageStop
+        );
+      }
+      return sawDone || !sawSse;
+    },
+    markError(errorKind: string) {
+      if (!markedErrorKind) {
+        markedErrorKind = errorKind || "stream_error";
+      }
+    },
+    validateStreamCompletion(): AnthropicStreamTruncatedError | null {
+      flushBuffers();
+      if (!input.anthropic) return null;
+      if (!sawSse && !input.expectAnthropicSse) return null;
+      // 若调用方传了 stream: true 但上游实际返回了完整非 SSE JSON message（带有效 stop_reason），予以放行。
+      if (
+        !sawSse &&
+        hasStructuredPayload &&
+        anthropicStopReason !== null &&
+        anthropicSseError === null
+      ) {
+        return null;
+      }
+      if (anthropicSseError) {
+        return new AnthropicStreamTruncatedError(
+          anthropicSseError.message,
+          anthropicSseError.type,
+        );
+      }
+      if (!anthropicStopReason) {
+        return new AnthropicStreamTruncatedError(
+          "Anthropic SSE stream ended before a valid stop_reason was received.",
+          "incomplete_stream",
+        );
+      }
+      if (!sawAnthropicMessageStop) {
+        return new AnthropicStreamTruncatedError(
+          "Anthropic SSE stream ended before message_stop was received.",
+          "incomplete_stream",
+        );
+      }
+      return null;
+    },
     finalize(): Promise<void> {
       if (finalizePromise) return finalizePromise;
-      appendText(decoder.decode());
-      if (lineBuffer.trim()) {
-        processLine(lineBuffer);
-        lineBuffer = "";
-      }
-      if (!sawSse && !jsonOverflow && jsonBuffer.trim()) {
-        try {
-          inspectPayload(JSON.parse(jsonBuffer));
-        } catch {
-          // 非标准 JSON 响应体回退到按字符长度估算输出 tokens。
-        }
-      }
+      flushBuffers();
       const effectiveOutputChars = hasStructuredPayload
         ? outputChars
         : rawTextChars;
+      const cacheReadTokens = observedCacheReadTokens ?? 0;
+      const cacheWriteTokens = observedCacheWriteTokens ?? 0;
+      let computedInputTokens: number | undefined;
+      if (
+        (input.anthropic || sawAnthropicCacheFields) &&
+        (rawInputTokens !== undefined ||
+          observedCacheReadTokens !== null ||
+          observedCacheWriteTokens !== null)
+      ) {
+        // Anthropic 的 input_tokens 仅为最后一个断点之后的未缓存部分；逻辑总输入 = input + cache_read + cache_write。
+        computedInputTokens =
+          (rawInputTokens ?? 0) + cacheReadTokens + cacheWriteTokens;
+      } else if (rawInputTokens !== undefined) {
+        computedInputTokens = Math.max(
+          rawInputTokens,
+          cacheReadTokens + cacheWriteTokens,
+        );
+      }
       const finalInputTokens =
-        inputTokens ?? Math.ceil(Math.max(0, input.requestChars) / 4);
+        computedInputTokens ?? Math.ceil(Math.max(0, input.requestChars) / 4);
       const finalOutputTokens =
         outputTokens ?? Math.ceil(Math.max(0, effectiveOutputChars) / 4);
       const settledAt = input.nowFn();
+      const ttftMs =
+        firstOutputAt !== null && typeof input.startedAt === "number"
+          ? Math.max(0, firstOutputAt - input.startedAt)
+          : null;
+      const generationMs =
+        firstOutputAt !== null ? Math.max(0, settledAt - firstOutputAt) : null;
+      const finalStatus: "ok" | "error" =
+        markedErrorKind !== null ? "error" : "ok";
+
       const pending: Promise<unknown>[] = [];
       if (input.quota) {
         const quota = input.quota;
@@ -350,7 +805,12 @@ function createUsageTracker(input: {
               ...(typeof input.startedAt === "number"
                 ? { durationMs: Math.max(0, settledAt - input.startedAt) }
                 : {}),
-              status: "ok",
+              cacheReadTokens: observedCacheReadTokens,
+              cacheWriteTokens: observedCacheWriteTokens,
+              ttftMs,
+              generationMs,
+              status: finalStatus,
+              ...(markedErrorKind ? { errorKind: markedErrorKind } : {}),
             }),
           ).catch(() => {}),
         );
@@ -380,6 +840,9 @@ export function createModelConnectionProxy(
   const models = new Set(modelIds);
   const tools = new Set(toolNames);
   const nowFn = options?.now ?? Date.now;
+  const idleTimeoutMs = resolveStreamIdleTimeoutMs(
+    options?.streamIdleTimeoutMs,
+  );
   const poolCandidates: ModelPoolKey[] = buildConnectionPoolKeys({
     apiKey: connection.apiKey ?? null,
     useApiKey: connection.useApiKey !== false,
@@ -481,6 +944,10 @@ export function createModelConnectionProxy(
         merged[key] = value;
       }
       outboundBody = merged;
+    }
+
+    if (anthropic && options?.autoCacheControl !== false) {
+      outboundBody = applyAnthropicCacheControl(outboundBody);
     }
 
     const bodyText = JSON.stringify(outboundBody);
@@ -693,33 +1160,56 @@ export function createModelConnectionProxy(
         if (value) headers.set(name, value);
       }
 
-      const shouldTrackUsage = Boolean(
-        options?.quota || options?.onUsageBreakdown,
-      );
-      if (!response.ok && options?.onUsageBreakdown) {
-        const breakdownUserId = options.ownerUserId ?? options.quota?.userId;
-        if (breakdownUserId) {
-          Promise.resolve(
-            options.onUsageBreakdown({
-              ownerUserId: breakdownUserId,
-              kind: options.usageKind ?? "chat",
-              modelId: request.model,
-              effort: options.reasoningEffort ?? "default",
-              inputTokens: 0,
-              outputTokens: 0,
-              reasoningTokens: 0,
-              createdAt: nowFn(),
-              provider: connection.provider,
-              ...(options.agentId ? { agentId: options.agentId } : {}),
-              ...(options.scenario ? { scenario: options.scenario } : {}),
-              durationMs: Math.max(0, nowFn() - requestStartedAt),
-              status: "error",
-              errorKind: `http_${response.status}`,
-            }),
-          ).catch(() => {});
+      if (!response.ok) {
+        if (options?.onUsageBreakdown) {
+          const breakdownUserId = options.ownerUserId ?? options.quota?.userId;
+          if (breakdownUserId) {
+            Promise.resolve(
+              options.onUsageBreakdown({
+                ownerUserId: breakdownUserId,
+                kind: options.usageKind ?? "chat",
+                modelId: request.model,
+                effort: options.reasoningEffort ?? "default",
+                inputTokens: 0,
+                outputTokens: 0,
+                reasoningTokens: 0,
+                createdAt: nowFn(),
+                provider: connection.provider,
+                ...(options.agentId ? { agentId: options.agentId } : {}),
+                ...(options.scenario ? { scenario: options.scenario } : {}),
+                durationMs: Math.max(0, nowFn() - requestStartedAt),
+                status: "error",
+                errorKind: `http_${response.status}`,
+              }),
+            ).catch(() => {});
+          }
         }
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
       }
-      if (!shouldTrackUsage || !response.ok) {
+
+      const contentType = (
+        response.headers.get("content-type") ?? ""
+      ).toLowerCase();
+      const isStreamResponse =
+        outboundBody.stream === true ||
+        contentType.includes("text/event-stream") ||
+        contentType.includes("application/x-ndjson");
+      const expectAnthropicSse =
+        anthropic &&
+        (outboundBody.stream === true ||
+          contentType.includes("text/event-stream"));
+      const shouldInspectBody = Boolean(
+        options?.quota ||
+          options?.onUsageBreakdown ||
+          isStreamResponse ||
+          expectAnthropicSse,
+      );
+
+      if (!shouldInspectBody) {
         return new Response(response.body, {
           status: response.status,
           statusText: response.statusText,
@@ -729,6 +1219,8 @@ export function createModelConnectionProxy(
 
       const tracker = createUsageTracker({
         model: request.model,
+        anthropic,
+        expectAnthropicSse,
         requestChars,
         ...(options?.quota ? { quota: options.quota } : {}),
         reservation,
@@ -749,6 +1241,23 @@ export function createModelConnectionProxy(
       reservation = null;
 
       if (!response.body) {
+        const truncationError = tracker.validateStreamCompletion();
+        if (truncationError) {
+          tracker.markError(truncationError.errorKind);
+          await tracker.finalize();
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.error(truncationError);
+              },
+            }),
+            {
+              status: response.status,
+              statusText: response.statusText,
+              headers,
+            },
+          );
+        }
         await tracker.finalize();
         return new Response(null, {
           status: response.status,
@@ -758,11 +1267,94 @@ export function createModelConnectionProxy(
       }
 
       const upstreamReader = response.body.getReader();
+      const effectiveChunkIdleMs = isStreamResponse ? idleTimeoutMs : 0;
+
+      type UpstreamReadResult = Awaited<
+        ReturnType<typeof upstreamReader.read>
+      >;
+      const readNextChunk = async (): Promise<UpstreamReadResult> => {
+        if (effectiveChunkIdleMs <= 0) {
+          return upstreamReader.read();
+        }
+        const deadlinePerfMs = performance.now() + effectiveChunkIdleMs;
+        for (;;) {
+          if (combinedSignal.aborted) {
+            throw (
+              combinedSignal.reason ??
+              new DOMException("The operation was aborted.", "AbortError")
+            );
+          }
+          const remainingMs = Math.max(
+            1,
+            Math.ceil(deadlinePerfMs - performance.now()),
+          );
+          let idleTimer: ReturnType<typeof setTimeout> | undefined;
+          let onExternalAbort: (() => void) | undefined;
+          try {
+            const next = await new Promise<UpstreamReadResult>(
+              (resolve, reject) => {
+                onExternalAbort = () => {
+                  if (streamAbort.signal.aborted) return;
+                  reject(
+                    combinedSignal.reason ??
+                      new DOMException(
+                        "The operation was aborted.",
+                        "AbortError",
+                      ),
+                  );
+                };
+                combinedSignal.addEventListener("abort", onExternalAbort, {
+                  once: true,
+                });
+                // Bun 运行时陷阱防护：严禁使用唯一活跃的 AbortSignal.timeout，统一使用显式 setTimeout + finally clearTimeout。
+                idleTimer = setTimeout(() => {
+                  const timeoutErr = new ModelStreamIdleTimeoutError(
+                    effectiveChunkIdleMs,
+                  );
+                  streamAbort.abort(timeoutErr);
+                  void upstreamReader.cancel(timeoutErr).catch(() => {});
+                  reject(timeoutErr);
+                }, remainingMs);
+                upstreamReader.read().then(resolve, reject);
+              },
+            );
+            if (next.done) return next;
+            if (next.value && next.value.byteLength > 0) {
+              return next;
+            }
+            if (performance.now() >= deadlinePerfMs) {
+              const timeoutErr = new ModelStreamIdleTimeoutError(
+                effectiveChunkIdleMs,
+              );
+              streamAbort.abort(timeoutErr);
+              void upstreamReader.cancel(timeoutErr).catch(() => {});
+              throw timeoutErr;
+            }
+          } finally {
+            if (idleTimer !== undefined) {
+              clearTimeout(idleTimer);
+              idleTimer = undefined;
+            }
+            if (onExternalAbort) {
+              combinedSignal.removeEventListener("abort", onExternalAbort);
+              onExternalAbort = undefined;
+            }
+          }
+        }
+      };
+
       const readable = new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const { value, done } = await upstreamReader.read();
+            const { value, done } = await readNextChunk();
             if (done) {
+              const truncationError = tracker.validateStreamCompletion();
+              if (truncationError) {
+                tracker.markError(truncationError.errorKind);
+                await tracker.finalize();
+                controller.error(truncationError);
+                return;
+              }
               await tracker.finalize();
               controller.close();
               return;
@@ -773,12 +1365,24 @@ export function createModelConnectionProxy(
             }
             controller.enqueue(value);
           } catch (error) {
+            const errKind =
+              error instanceof ModelStreamIdleTimeoutError
+                ? "timeout"
+                : error instanceof AnthropicStreamTruncatedError
+                  ? error.errorKind
+                  : runSignal.aborted || requestSignal.aborted
+                    ? "aborted"
+                    : "stream_error";
+            tracker.markError(errKind);
             await tracker.finalize();
             controller.error(error);
           }
         },
         async cancel(reason) {
           streamAbort.abort(reason);
+          if (!tracker.isCompletedCleanly()) {
+            tracker.markError("cancelled");
+          }
           const cancelUpstream = upstreamReader.cancel(reason).catch(() => {});
           const settleUsage = tracker.finalize();
           await Promise.all([cancelUpstream, settleUsage]);

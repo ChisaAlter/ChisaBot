@@ -27,6 +27,9 @@ export type ContextUsage = {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  ttftMs?: number;
+  generationMs?: number;
   /** 实际回答这一步的模型 id（提供方返回的，或连接上配置的）。 */
   model?: string;
 };
@@ -57,19 +60,62 @@ export function readStepUsage(
   const cached =
     raw.inputTokens && typeof raw.inputTokens === "object"
       ? count((raw.inputTokens as Record<string, unknown>).cacheRead)
-      : count(raw.cachedInputTokens);
+      : (count(raw.cachedInputTokens) ??
+        count(raw.cacheReadTokens) ??
+        count(raw.cache_read_input_tokens) ??
+        count(raw.cache_read_tokens));
+  const cacheWrite =
+    raw.inputTokens && typeof raw.inputTokens === "object"
+      ? count((raw.inputTokens as Record<string, unknown>).cacheWrite)
+      : (count(raw.cacheWriteTokens) ??
+        count(raw.cacheWriteInputTokens) ??
+        count(raw.cacheCreationInputTokens) ??
+        count(raw.cache_creation_input_tokens) ??
+        count(raw.cache_write_tokens));
+  const ttftMs = count(raw.ttftMs) ?? count(raw.ttft_ms);
+  const generationMs = count(raw.generationMs) ?? count(raw.generation_ms);
   return {
     inputTokens,
     outputTokens: outputTokens ?? 0,
     ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+    ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+    ...(ttftMs !== undefined ? { ttftMs } : {}),
+    ...(generationMs !== undefined ? { generationMs } : {}),
   };
 }
 
-function record(usage: unknown, model: string | undefined) {
+function isStreamOutputChunk(type: string | undefined): boolean {
+  if (!type) return false;
+  return (
+    type === "text-delta" ||
+    type === "reasoning" ||
+    type === "reasoning-delta" ||
+    type === "tool-call" ||
+    type === "tool-result" ||
+    type.startsWith("tool-input")
+  );
+}
+
+function record(
+  usage: unknown,
+  model: string | undefined,
+  timing?: { ttftMs?: number; generationMs?: number },
+) {
   const meter = meters.getStore();
   if (!meter) return;
   const step = readStepUsage(usage);
-  if (step) meter.last = { ...step, ...(model ? { model } : {}) };
+  if (step) {
+    meter.last = {
+      ...step,
+      ...(timing?.ttftMs !== undefined && step.ttftMs === undefined
+        ? { ttftMs: timing.ttftMs }
+        : {}),
+      ...(timing?.generationMs !== undefined && step.generationMs === undefined
+        ? { generationMs: timing.generationMs }
+        : {}),
+      ...(model ? { model } : {}),
+    };
+  }
 }
 
 type StreamResult = { stream: ReadableStream<unknown> } & Record<
@@ -86,38 +132,72 @@ type MeterableModel = {
  * 同一个模型对象，只是每一步结束时记一下用量。不改请求、不改流里的任何一块。
  * 不是对象（网关字符串 id）就原样返回。
  */
-export function meterLanguageModel<T>(model: T): T {
+export function meterLanguageModel<T>(
+  model: T,
+  options?: { now?: () => number },
+): T {
   if (!model || typeof model !== "object") return model;
   const target = model as unknown as MeterableModel;
+  const nowFn = options?.now ?? Date.now;
   return new Proxy(model as unknown as object, {
     get(object, property) {
       if (property === "doStream") {
         const doStream = target.doStream;
         if (typeof doStream === "function") {
-          return async (options: unknown) => {
-            const result = await doStream.call(object, options);
+          return async (callOptions: unknown) => {
+            const startedAt = nowFn();
+            const result = await doStream.call(object, callOptions);
             if (!meters.getStore() || !(result?.stream instanceof ReadableStream))
               return result;
             let responseModel: string | undefined;
-            const stream = result.stream.pipeThrough(
-              new TransformStream<unknown, unknown>({
-                transform(part, controller) {
-                  const chunk = part as {
-                    type?: string;
-                    usage?: unknown;
-                    modelId?: unknown;
-                  };
-                  if (
-                    chunk?.type === "response-metadata" &&
-                    typeof chunk.modelId === "string"
-                  )
-                    responseModel = chunk.modelId;
-                  if (chunk?.type === "finish")
-                    record(chunk.usage, responseModel ?? target.modelId);
-                  controller.enqueue(part);
-                },
-              }),
-            );
+            let firstTokenAt: number | undefined;
+            let upstreamReader: ReadableStreamDefaultReader<unknown> | null =
+              null;
+            const stream = new ReadableStream<unknown>({
+              async pull(controller) {
+                upstreamReader ??= result.stream.getReader();
+                const { value: part, done } = await upstreamReader.read();
+                if (done) {
+                  controller.close();
+                  return;
+                }
+                const chunk = part as {
+                  type?: string;
+                  usage?: unknown;
+                  modelId?: unknown;
+                };
+                if (
+                  firstTokenAt === undefined &&
+                  isStreamOutputChunk(chunk?.type)
+                ) {
+                  firstTokenAt = nowFn();
+                }
+                if (
+                  chunk?.type === "response-metadata" &&
+                  typeof chunk.modelId === "string"
+                ) {
+                  responseModel = chunk.modelId;
+                }
+                if (chunk?.type === "finish") {
+                  const finishedAt = nowFn();
+                  record(
+                    chunk.usage,
+                    responseModel ?? target.modelId,
+                    firstTokenAt !== undefined
+                      ? {
+                          ttftMs: Math.max(0, firstTokenAt - startedAt),
+                          generationMs: Math.max(0, finishedAt - firstTokenAt),
+                        }
+                      : undefined,
+                  );
+                }
+                controller.enqueue(part);
+              },
+              cancel(reason) {
+                if (!upstreamReader) return result.stream.cancel(reason);
+                return upstreamReader.cancel(reason);
+              },
+            });
             return { ...result, stream };
           };
         }
@@ -202,6 +282,10 @@ export type ThreadTurnUsageSummary = {
   tokens: number;
   model?: string;
   costUsd: number | null;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  ttftMs?: number | null;
+  generationMs?: number | null;
 };
 
 export type ThreadSessionSpend = {
@@ -212,6 +296,13 @@ export type ThreadSessionSpend = {
   costUsd: number | null;
   hasUnpricedTurns: boolean;
   recentTurns: ThreadTurnUsageSummary[];
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheReadObservedInputTokens?: number;
+  cacheHitRate?: number | null;
+  avgTtftMs?: number | null;
+  p50TtftMs?: number | null;
+  outputTokensPerSec?: number | null;
 };
 
 /** 读数的来源，界面据此决定要不要写「约」。 */
@@ -221,6 +312,9 @@ export type ThreadContextReading = {
   inputTokens?: number;
   outputTokens?: number;
   cachedInputTokens?: number;
+  cacheWriteTokens?: number;
+  ttftMs?: number;
+  generationMs?: number;
   model?: string;
   /**
    * measured：最后一次模型调用的实测值；
@@ -278,7 +372,48 @@ function turnSummaryFromRunFinished(
     }
   }
 
+  const metadata = row.event.metadata as Record<string, unknown> | undefined;
+  const measured = metadata?.contextUsage as
+    | Record<string, unknown>
+    | undefined;
+  const measuredCacheRead = measured
+    ? (count(measured.cachedInputTokens) ?? count(measured.cacheReadTokens))
+    : undefined;
+  const measuredCacheWrite = measured
+    ? count(measured.cacheWriteTokens)
+    : undefined;
+  const measuredTtft = measured ? count(measured.ttftMs) : undefined;
+  const measuredGen = measured ? count(measured.generationMs) : undefined;
+
   if (hasUsage) {
+    let entryCacheReadSum = 0;
+    let hasEntryCacheRead = false;
+    let entryCacheWriteSum = 0;
+    let hasEntryCacheWrite = false;
+    for (const entry of usageList) {
+      if (!entry || typeof entry !== "object") continue;
+      const cr =
+        count(entry.cacheReadTokens) ??
+        count(entry.cachedInputTokens) ??
+        count(entry.cache_read_input_tokens);
+      if (cr !== undefined) {
+        hasEntryCacheRead = true;
+        entryCacheReadSum += cr;
+      }
+      const cw =
+        count(entry.cacheWriteTokens) ??
+        count(entry.cache_creation_input_tokens);
+      if (cw !== undefined) {
+        hasEntryCacheWrite = true;
+        entryCacheWriteSum += cw;
+      }
+    }
+    const cacheReadTokens = hasEntryCacheRead
+      ? entryCacheReadSum
+      : (measuredCacheRead ?? null);
+    const cacheWriteTokens = hasEntryCacheWrite
+      ? entryCacheWriteSum
+      : (measuredCacheWrite ?? null);
     return {
       at,
       inputTokens,
@@ -286,13 +421,13 @@ function turnSummaryFromRunFinished(
       tokens: inputTokens + outputTokens,
       ...(model ? { model } : {}),
       costUsd: hasUnpriced ? null : knownCost,
+      cacheReadTokens,
+      cacheWriteTokens,
+      ttftMs: measuredTtft ?? null,
+      generationMs: measuredGen ?? null,
     };
   }
 
-  const metadata = row.event.metadata as Record<string, unknown> | undefined;
-  const measured = metadata?.contextUsage as
-    | Record<string, unknown>
-    | undefined;
   if (!measured) return undefined;
   const measuredIn = count(measured.inputTokens) ?? 0;
   const measuredOut = count(measured.outputTokens) ?? 0;
@@ -311,6 +446,10 @@ function turnSummaryFromRunFinished(
     tokens: measuredIn + measuredOut,
     ...(measuredModel ? { model: measuredModel } : {}),
     costUsd,
+    cacheReadTokens: measuredCacheRead ?? null,
+    cacheWriteTokens: measuredCacheWrite ?? null,
+    ttftMs: measuredTtft ?? null,
+    generationMs: measuredGen ?? null,
   };
 }
 
@@ -327,6 +466,12 @@ export function aggregateSessionSpend(
   let pricedTurns = 0;
   let knownCost = 0;
   let hasUnpricedTurns = false;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let cacheReadObservedInputTokens = 0;
+  let totalGenMs = 0;
+  let measuredGenOutTokens = 0;
+  const ttftSamples: number[] = [];
   const recentTurns: ThreadTurnUsageSummary[] = [];
 
   for (const row of rows) {
@@ -335,6 +480,24 @@ export function aggregateSessionSpend(
     turns += 1;
     inputTokens += turn.inputTokens;
     outputTokens += turn.outputTokens;
+    if (turn.cacheReadTokens !== null && turn.cacheReadTokens !== undefined) {
+      cacheReadTokens += turn.cacheReadTokens;
+      cacheReadObservedInputTokens += turn.inputTokens;
+    }
+    if (turn.cacheWriteTokens !== null && turn.cacheWriteTokens !== undefined) {
+      cacheWriteTokens += turn.cacheWriteTokens;
+    }
+    if (turn.ttftMs !== null && turn.ttftMs !== undefined) {
+      ttftSamples.push(turn.ttftMs);
+    }
+    if (
+      turn.generationMs !== null &&
+      turn.generationMs !== undefined &&
+      turn.generationMs > 0
+    ) {
+      totalGenMs += turn.generationMs;
+      measuredGenOutTokens += turn.outputTokens;
+    }
     if (turn.costUsd === null) {
       hasUnpricedTurns = true;
     } else {
@@ -347,6 +510,11 @@ export function aggregateSessionSpend(
   }
 
   if (turns === 0) return undefined;
+  ttftSamples.sort((a, b) => a - b);
+  const p50Index =
+    ttftSamples.length > 0
+      ? Math.min(ttftSamples.length - 1, Math.floor(0.5 * ttftSamples.length))
+      : -1;
   return {
     turns,
     inputTokens,
@@ -355,6 +523,24 @@ export function aggregateSessionSpend(
     costUsd: pricedTurns > 0 ? knownCost : null,
     hasUnpricedTurns,
     recentTurns,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheReadObservedInputTokens,
+    cacheHitRate:
+      cacheReadObservedInputTokens > 0
+        ? cacheReadTokens / cacheReadObservedInputTokens
+        : null,
+    avgTtftMs:
+      ttftSamples.length > 0
+        ? Math.round(
+            ttftSamples.reduce((sum, ms) => sum + ms, 0) / ttftSamples.length,
+          )
+        : null,
+    p50TtftMs: p50Index >= 0 ? (ttftSamples[p50Index] ?? null) : null,
+    outputTokensPerSec:
+      totalGenMs > 0
+        ? Math.round((measuredGenOutTokens / (totalGenMs / 1000)) * 100) / 100
+        : null,
   };
 }
 
@@ -370,13 +556,18 @@ export function readingFromRunFinished(
   const measuredInputTokens = measured ? count(measured.inputTokens) : undefined;
   if (measured && measuredInputTokens) {
     const outputTokens = count(measured.outputTokens) ?? 0;
+    const cached = count(measured.cachedInputTokens);
+    const cacheWrite = count(measured.cacheWriteTokens);
+    const ttftMs = count(measured.ttftMs);
+    const generationMs = count(measured.generationMs);
     return {
       tokens: measuredInputTokens + outputTokens,
       inputTokens: measuredInputTokens,
       outputTokens,
-      ...(count(measured.cachedInputTokens) !== undefined
-        ? { cachedInputTokens: count(measured.cachedInputTokens) }
-        : {}),
+      ...(cached !== undefined ? { cachedInputTokens: cached } : {}),
+      ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+      ...(ttftMs !== undefined ? { ttftMs } : {}),
+      ...(generationMs !== undefined ? { generationMs } : {}),
       ...(typeof measured.model === "string" ? { model: measured.model } : {}),
       source: "measured",
       at,

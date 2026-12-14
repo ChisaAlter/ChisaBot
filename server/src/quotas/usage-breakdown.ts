@@ -26,6 +26,7 @@ import {
 import { clampNonNegativeInt as clampInt } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { ensureUsageEventsTable } from "../db/ensure-runtime-tables";
 import {
   buildUsageAnalytics,
   buildUsageCsv,
@@ -53,6 +54,14 @@ export type UsageEventInput = {
   status?: string;
   /** 失败类别（http_429/timeout/aborted 等脱敏标签），成功记空串。 */
   errorKind?: string;
+  /** Prompt Cache 读取命中 token 数；未上报或模型不支持缓存时为 null/省略（不计入 observed 分母）。 */
+  cacheReadTokens?: number | null;
+  /** Prompt Cache 写入创建 token 数；未上报或模型不支持缓存时为 null/省略（不计入 observed 分母）。 */
+  cacheWriteTokens?: number | null;
+  /** 首字到达耗时 TTFT（毫秒）；非流式或未观测时为 null/省略。 */
+  ttftMs?: number | null;
+  /** 首字之后纯生成阶段耗时（毫秒，不含 TTFT）；未观测时为 null/省略。 */
+  generationMs?: number | null;
 };
 
 export type UsageEventRecord = {
@@ -71,6 +80,10 @@ export type UsageEventRecord = {
   durationMs: number;
   status: "ok" | "error";
   errorKind: string;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  ttftMs?: number | null;
+  generationMs?: number | null;
 };
 
 export type UsageAggregateRow = {
@@ -81,6 +94,14 @@ export type UsageAggregateRow = {
   outputTokens: number;
   reasoningTokens: number;
   requests: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheReadObservedInputTokens?: number;
+  cacheWriteObservedInputTokens?: number;
+  ttftMs?: number;
+  timedRequests?: number;
+  generationMs?: number;
+  measuredOutputTokens?: number;
 };
 
 export type ListUsageEventsOptions = {
@@ -141,6 +162,22 @@ function normalizeLabel(raw: unknown, maxLen = 80): string {
 
 function normalizeStatus(raw: unknown): "ok" | "error" {
   return raw === "error" ? "error" : "ok";
+}
+
+function normalizeOptionalCount(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return null;
+    return clampInt(raw);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return null;
+    return clampInt(parsed);
+  }
+  return null;
 }
 
 /** 校验 IANA 时区字符串；省略时默认 "UTC"，非法时抛出 UsageTimeZoneError（400）。 */
@@ -393,6 +430,10 @@ type UsageEventRow = {
   duration_ms?: number | string | null;
   status?: string | null;
   error_kind?: string | null;
+  cache_read_tokens?: number | string | null;
+  cache_write_tokens?: number | string | null;
+  ttft_ms?: number | string | null;
+  generation_ms?: number | string | null;
 };
 
 function mapEventRow(row: UsageEventRow): UsageEventRecord {
@@ -412,6 +453,10 @@ function mapEventRow(row: UsageEventRow): UsageEventRecord {
     durationMs: clampInt(Number(row.duration_ms ?? 0)),
     status: normalizeStatus(row.status),
     errorKind: normalizeLabel(row.error_kind),
+    cacheReadTokens: normalizeOptionalCount(row.cache_read_tokens),
+    cacheWriteTokens: normalizeOptionalCount(row.cache_write_tokens),
+    ttftMs: normalizeOptionalCount(row.ttft_ms),
+    generationMs: normalizeOptionalCount(row.generation_ms),
   };
 }
 
@@ -423,6 +468,14 @@ type UsageAggregateDbRow = {
   output_tokens: number | string;
   reasoning_tokens: number | string;
   requests: number | string;
+  cache_read_tokens?: number | string | null;
+  cache_write_tokens?: number | string | null;
+  cache_read_observed_input_tokens?: number | string | null;
+  cache_write_observed_input_tokens?: number | string | null;
+  ttft_ms?: number | string | null;
+  timed_requests?: number | string | null;
+  generation_ms?: number | string | null;
+  measured_output_tokens?: number | string | null;
 };
 
 function mapAggregateRow(row: UsageAggregateDbRow): UsageAggregateRow {
@@ -434,6 +487,18 @@ function mapAggregateRow(row: UsageAggregateDbRow): UsageAggregateRow {
     outputTokens: clampInt(Number(row.output_tokens)),
     reasoningTokens: clampInt(Number(row.reasoning_tokens)),
     requests: clampInt(Number(row.requests)),
+    cacheReadTokens: clampInt(Number(row.cache_read_tokens ?? 0)),
+    cacheWriteTokens: clampInt(Number(row.cache_write_tokens ?? 0)),
+    cacheReadObservedInputTokens: clampInt(
+      Number(row.cache_read_observed_input_tokens ?? 0),
+    ),
+    cacheWriteObservedInputTokens: clampInt(
+      Number(row.cache_write_observed_input_tokens ?? 0),
+    ),
+    ttftMs: clampInt(Number(row.ttft_ms ?? 0)),
+    timedRequests: clampInt(Number(row.timed_requests ?? 0)),
+    generationMs: clampInt(Number(row.generation_ms ?? 0)),
+    measuredOutputTokens: clampInt(Number(row.measured_output_tokens ?? 0)),
   };
 }
 
@@ -467,6 +532,7 @@ export function createPgUsageBreakdownStorage(
         ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'ok';
         ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS error_kind text NOT NULL DEFAULT '';
       `);
+      await ensureUsageEventsTable(sql);
     },
 
     async insertEvent(input) {
@@ -477,6 +543,10 @@ export function createPgUsageBreakdownStorage(
           : typeof input.createdAt === "number"
             ? input.createdAt
             : nowFn();
+      const cacheReadTokens = normalizeOptionalCount(input.cacheReadTokens);
+      const cacheWriteTokens = normalizeOptionalCount(input.cacheWriteTokens);
+      const ttftMs = normalizeOptionalCount(input.ttftMs);
+      const generationMs = normalizeOptionalCount(input.generationMs);
       const record: UsageEventRecord = {
         id,
         ownerUserId: input.ownerUserId.trim(),
@@ -493,14 +563,19 @@ export function createPgUsageBreakdownStorage(
         durationMs: clampInt(input.durationMs ?? 0),
         status: normalizeStatus(input.status),
         errorKind: normalizeLabel(input.errorKind),
+        cacheReadTokens,
+        cacheWriteTokens,
+        ttftMs,
+        generationMs,
       };
       await sql.unsafe(
         `INSERT INTO chisabot_usage_events (
            id, owner_user_id, kind, model_id, effort,
            input_tokens, output_tokens, reasoning_tokens, created_at,
-           provider, agent_id, scenario, duration_ms, status, error_kind
+           provider, agent_id, scenario, duration_ms, status, error_kind,
+           cache_read_tokens, cache_write_tokens, ttft_ms, generation_ms
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
         [
           record.id,
           record.ownerUserId,
@@ -517,6 +592,10 @@ export function createPgUsageBreakdownStorage(
           record.durationMs,
           record.status,
           record.errorKind,
+          cacheReadTokens,
+          cacheWriteTokens,
+          ttftMs,
+          generationMs,
         ],
       );
       return record;
@@ -547,7 +626,8 @@ export function createPgUsageBreakdownStorage(
       const rows = await sql.unsafe<UsageEventRow[]>(
         `SELECT id, owner_user_id, kind, model_id, effort,
                 input_tokens, output_tokens, reasoning_tokens, created_at,
-                provider, agent_id, scenario, duration_ms, status, error_kind
+                provider, agent_id, scenario, duration_ms, status, error_kind,
+                cache_read_tokens, cache_write_tokens, ttft_ms, generation_ms
          FROM chisabot_usage_events
          WHERE ${conditions.join(" AND ")}
          ORDER BY created_at DESC${limitClause}`,
@@ -565,7 +645,15 @@ export function createPgUsageBreakdownStorage(
                 COALESCE(SUM(GREATEST(input_tokens, 0)), 0)::bigint AS input_tokens,
                 COALESCE(SUM(GREATEST(output_tokens, 0)), 0)::bigint AS output_tokens,
                 COALESCE(SUM(GREATEST(reasoning_tokens, 0)), 0)::bigint AS reasoning_tokens,
-                COUNT(*)::bigint AS requests
+                COUNT(*)::bigint AS requests,
+                COALESCE(SUM(GREATEST(cache_read_tokens, 0)), 0)::bigint AS cache_read_tokens,
+                COALESCE(SUM(GREATEST(cache_write_tokens, 0)), 0)::bigint AS cache_write_tokens,
+                COALESCE(SUM(CASE WHEN cache_read_tokens IS NOT NULL THEN GREATEST(input_tokens, 0) ELSE 0 END), 0)::bigint AS cache_read_observed_input_tokens,
+                COALESCE(SUM(CASE WHEN cache_write_tokens IS NOT NULL THEN GREATEST(input_tokens, 0) ELSE 0 END), 0)::bigint AS cache_write_observed_input_tokens,
+                COALESCE(SUM(GREATEST(ttft_ms, 0)), 0)::bigint AS ttft_ms,
+                COUNT(ttft_ms)::bigint AS timed_requests,
+                COALESCE(SUM(GREATEST(generation_ms, 0)), 0)::bigint AS generation_ms,
+                COALESCE(SUM(CASE WHEN generation_ms IS NOT NULL AND generation_ms > 0 THEN GREATEST(output_tokens, 0) ELSE 0 END), 0)::bigint AS measured_output_tokens
          FROM chisabot_usage_events
          WHERE owner_user_id = $1
            AND created_at >= $2
@@ -609,6 +697,10 @@ export function createMemoryUsageBreakdownStorage(options?: {
         durationMs: clampInt(input.durationMs ?? 0),
         status: normalizeStatus(input.status),
         errorKind: normalizeLabel(input.errorKind),
+        cacheReadTokens: normalizeOptionalCount(input.cacheReadTokens),
+        cacheWriteTokens: normalizeOptionalCount(input.cacheWriteTokens),
+        ttftMs: normalizeOptionalCount(input.ttftMs),
+        generationMs: normalizeOptionalCount(input.generationMs),
       };
       rows.push(record);
       return { ...record };
