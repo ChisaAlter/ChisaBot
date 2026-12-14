@@ -220,11 +220,27 @@ describe("compaction projection, session spend aggregation, and worker usage", (
     if (!repo.readUsageByThreadIds) {
       throw new Error("expected readUsageByThreadIds");
     }
+    const origUnsafe = db.$client.unsafe.bind(db.$client);
+    const seenParams: unknown[][] = [];
+    db.$client.unsafe = ((sqlText: string, params?: unknown[]) => {
+      if (params) {
+        // Bun SQL driver rejects raw JS arrays for ANY($1::text[]); must pass PG array literal string.
+        expect(params.some(Array.isArray)).toBe(false);
+        seenParams.push(params);
+      }
+      return origUnsafe(sqlText, params);
+    }) as typeof db.$client.unsafe;
+
     const usageMap = await repo.readUsageByThreadIds([
       "worker-thread-priced",
       "worker-thread-unpriced",
       "worker-thread-empty",
     ]);
+    db.$client.unsafe = origUnsafe;
+    expect(seenParams.length).toBe(1);
+    expect(typeof seenParams[0]?.[0]).toBe("string");
+    expect(String(seenParams[0]?.[0])).toStartWith("{");
+    expect(String(seenParams[0]?.[0])).toEndWith("}");
     const priced = usageMap.get("worker-thread-priced");
     expect(priced?.inputTokens).toBe(300_000);
     expect(priced?.outputTokens).toBe(100_000);

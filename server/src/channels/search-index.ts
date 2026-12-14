@@ -498,7 +498,7 @@ function collectDesiredDirectRows(
 function isRawSearchSqlClient(
   target: SearchIndexSqlClient | DrizzleExecutor,
 ): target is SearchIndexSqlClient {
-  return "unsafe" in target && typeof target.unsafe === "function";
+  return typeof (target as { unsafe?: unknown }).unsafe === "function";
 }
 
 async function syncDirectThreadSearchMessagesDrizzle(
@@ -858,7 +858,7 @@ async function hasGroupSearchTable(
   if (groupSearchTableCache.get(key)) {
     return { knownPresent: true, checkedViaSql: true };
   }
-  if (!("execute" in tx) || typeof tx.execute !== "function") {
+  if (typeof tx.execute !== "function") {
     return { knownPresent: true, checkedViaSql: false };
   }
   const result = (await tx.execute<{ present: boolean }>(

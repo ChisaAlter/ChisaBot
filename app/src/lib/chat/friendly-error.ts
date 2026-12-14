@@ -137,6 +137,16 @@ const RULES: Array<{
     suggestModelSwitch: false,
   },
   {
+    // 服务端内部 JS / 数据库运行时异常（如 Bun SQL 数组字面量错配、TypeError/ReferenceError、PG 结构错误）：
+    // 绝不是模型不可用或被模型拒绝，切换模型无法解决；须放在 malformed / 兜底规则之前避免误导用户。
+    test: /\b(?:is not a function|cannot read propert(?:y|ies) of (?:undefined|null)|is not defined|malformed array literal|invalid input syntax for type|relation "[^"]+" does not exist|column "[^"]+" (?:of relation "[^"]+" )?does not exist|database operation exceeded \d+ms|database client is closed)\b/i,
+    title: "服务器内部处理出错",
+    hint: "这是服务端内部异常，不是模型本身不可用，切换模型无法解决。请点「复制错误详情」发给管理员排查，或稍后点「重试」。",
+    retryable: true,
+    suggestModelSwitch: false,
+    copyable: true,
+  },
+  {
     test: /实名|real[-_ ]?name|identity verification|realname|未认证|身份认证/i,
     title: "模型服务商要求先完成实名认证",
     hint: "请到该模型服务商的控制台完成实名认证，或在下方切换到其他模型后重试。",

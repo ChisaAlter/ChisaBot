@@ -1202,4 +1202,106 @@ describe("channel_search_messages PGlite integration", () => {
     },
     30_000,
   );
+
+  test("recoveringSql proxy exposes has-trap parity and syncDirectThreadSearchMessages succeeds inside begin(tx)", async () => {
+    const isolated = await createPgliteDatabase("pglite://memory", {
+      migrationsDir: MIGRATIONS_DIR,
+    });
+    try {
+      await ensureAllRuntimeTables(isolated.db.$client);
+      await isolated.db.$client.unsafe(
+        `INSERT INTO users (id, email, name)
+         VALUES ('u-proxy', 'proxy@local', 'Proxy User')`,
+      );
+      await isolated.db.$client.unsafe(
+        `INSERT INTO channels (id, name, description, last_message_at)
+         VALUES ('ch-proxy', '代理频道', 'direct', now())`,
+      );
+      await isolated.db.$client.unsafe(
+        `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id)
+         VALUES ('u-proxy', 'ch-proxy', 'th-proxy')`,
+      );
+      await isolated.db.$client.unsafe(
+        `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, messages)
+         VALUES ('th-proxy', 'u-proxy', 'agent-alpha', '[]'::jsonb)`,
+      );
+
+      const rawClient = isolated.db.$client;
+      const pooled = recoveringSql(() => rawClient);
+
+      // Top-level recoveringSql proxy must keep `in` consistent with property access.
+      expect("unsafe" in pooled).toBe(true);
+      expect("begin" in pooled).toBe(true);
+      expect("options" in pooled).toBe(true);
+      expect("then" in pooled).toBe(false);
+      expect("$client" in pooled).toBe(false);
+      expect("insert" in pooled).toBe(false);
+
+      // Real production path: LocalConversationStore.snapshot runs inside `client.begin((tx) => ...)`.
+      const txResult = await pooled.begin(async (tx) => {
+        expect("unsafe" in tx).toBe(true);
+        expect(typeof tx.unsafe).toBe("function");
+        expect("then" in tx).toBe(false);
+        expect("insert" in tx).toBe(false);
+        return syncDirectThreadSearchMessages(tx, {
+          threadId: "th-proxy",
+          ownerUserId: "u-proxy",
+          agentId: "agent-alpha",
+          messages: [
+            {
+              id: "m-proxy-1",
+              role: "user",
+              content: "切换模型后依然能正常保存并索引",
+            },
+          ],
+          cacheKey: pooled,
+        });
+      });
+      expect(txResult).toEqual({ upserted: 1, deleted: 0 });
+
+      // Even a callable proxy without a `has` trap must still take the raw SQL path.
+      const getOnlyProxy = new Proxy((..._args: unknown[]) => {}, {
+        get(_target, key) {
+          if (key === "unsafe") {
+            return rawClient.unsafe.bind(rawClient);
+          }
+          return undefined;
+        },
+      }) as unknown as typeof rawClient;
+      expect("unsafe" in getOnlyProxy).toBe(false);
+      expect(typeof getOnlyProxy.unsafe).toBe("function");
+
+      const proxyResult = await syncDirectThreadSearchMessages(getOnlyProxy, {
+        threadId: "th-proxy",
+        ownerUserId: "u-proxy",
+        agentId: "agent-alpha",
+        messages: [
+          {
+            id: "m-proxy-1",
+            role: "user",
+            content: "切换模型后依然能正常保存并索引",
+          },
+          {
+            id: "m-proxy-2",
+            role: "assistant",
+            content: "已收到并写入搜索索引",
+          },
+        ],
+        cacheKey: rawClient,
+      });
+      expect(proxyResult).toEqual({ upserted: 1, deleted: 0 });
+
+      const indexed = (await rawClient.unsafe(
+        `SELECT message_id, body_text FROM channel_search_messages
+         WHERE source_kind = 'direct' AND thread_id = 'th-proxy'
+         ORDER BY message_ord ASC`,
+      )) as { message_id: string; body_text: string }[];
+      expect(indexed.map((r) => r.message_id)).toEqual([
+        "m-proxy-1",
+        "m-proxy-2",
+      ]);
+    } finally {
+      await isolated.close();
+    }
+  });
 });

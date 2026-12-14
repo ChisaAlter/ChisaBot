@@ -1,4 +1,5 @@
 import type { Message } from "@ag-ui/client";
+import { makePgArray } from "drizzle-orm/pg-core";
 import { aggregateSessionSpend } from "../context-usage";
 import type { Database } from "../db/client";
 import { type DurableTurn, readDurableTurn } from "../turns/durable-outcome";
@@ -343,7 +344,7 @@ export function createPgWorkerRepository(database: Database): WorkerRepository {
          WHERE thread_id = ANY($1::text[]) AND event->>'type' = 'RUN_FINISHED'
          AND (event ? 'usage' OR event->'metadata' ? 'contextUsage')
          ORDER BY sequence DESC`,
-        [unique],
+        [makePgArray(unique)],
       );
       const grouped = new Map<
         string,

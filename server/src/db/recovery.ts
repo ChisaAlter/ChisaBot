@@ -13,6 +13,27 @@ export class DatabaseTimeoutError extends Error {
   }
 }
 
+const CLIENT_PROXY_METHODS = new Set<PropertyKey>([
+  "unsafe",
+  "file",
+  "connect",
+  "reserve",
+  "array",
+  "flush",
+  "begin",
+  "transaction",
+  "savepoint",
+  "beginDistributed",
+  "distributed",
+  "commitDistributed",
+  "rollbackDistributed",
+  "close",
+  "end",
+  "release",
+  Symbol.dispose,
+  Symbol.asyncDispose,
+]);
+
 type Pending = { fail: (error: unknown) => void; cancel?: () => void };
 type Generation = {
   client: SQL;
@@ -302,6 +323,13 @@ export function recoveringSql(
             : (reserved) => Reflect.apply(reserved, reserved, args),
         );
       },
+      has(_target, key) {
+        if (Object.hasOwn(_target, key)) return true;
+        if (key === "then") return false;
+        if (key === "options") return true;
+        if (CLIENT_PROXY_METHODS.has(key)) return true;
+        return Reflect.has(_target, key);
+      },
       get(_target, key, receiver) {
         // SQL is a callable object and callers also decorate it (for example unsafe spies). Keep
         // assigned own properties observable rather than silently accepting and ignoring writes.
@@ -325,27 +353,7 @@ export function recoveringSql(
           };
         }
         if (key === "options") return choose().client.options;
-        const methods = [
-          "unsafe",
-          "file",
-          "connect",
-          "reserve",
-          "array",
-          "flush",
-          "begin",
-          "transaction",
-          "savepoint",
-          "beginDistributed",
-          "distributed",
-          "commitDistributed",
-          "rollbackDistributed",
-          "close",
-          "end",
-          "release",
-          Symbol.dispose,
-          Symbol.asyncDispose,
-        ];
-        if (!methods.includes(key)) return undefined;
+        if (!CLIENT_PROXY_METHODS.has(key)) return undefined;
         return (...args: unknown[]) => {
           const { pool, client } = choose();
           const method = Reflect.get(client, key, client);

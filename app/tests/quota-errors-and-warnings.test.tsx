@@ -291,6 +291,33 @@ describe("account quota classification vs upstream 402/429", () => {
     expect(rateLimited.retryable).toBe(true);
     expect(rateLimited.settingsLink).toBeUndefined();
   });
+
+  test("friendlyError classifies server JS/database internal errors without suggesting model switch", () => {
+    const internalErrors = [
+      "tx.insert is not a function. (In 'tx.insert(channelSearchMessages)', 'tx.insert' is undefined)",
+      'malformed array literal: "你,你链,链,链接"',
+      'relation "channel_search_messages" does not exist',
+      'invalid input syntax for type uuid: "bad-id"',
+      "Database operation exceeded 30000ms. Its outcome may be unknown; it was not retried.",
+    ];
+
+    for (const raw of internalErrors) {
+      const result = mods.friendlyError(raw);
+      expect(result.title).toBe("服务器内部处理出错");
+      expect(Boolean(result.suggestModelSwitch)).toBe(false);
+      expect(result.retryable).toBe(true);
+      expect(result.copyable).toBe(true);
+      expect(result.detail).toBe(raw);
+    }
+
+    // Genuine upstream HTTP 400 / model-not-found errors remain classified as model errors.
+    expect(
+      mods.friendlyError("HTTP 400 invalid_request: malformed JSON body").title,
+    ).toBe("请求被主模型拒绝");
+    expect(
+      mods.friendlyError("Model devin/swe-2-1 does not exist").title,
+    ).toBe("找不到所选模型");
+  });
 });
 
 describe("selectQuotaWarning and myQuotaQueryOptions", () => {
