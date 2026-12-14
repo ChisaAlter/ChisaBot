@@ -4,7 +4,8 @@ import {
   IconInfoCircle,
   IconX,
 } from "@tabler/icons-react";
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useDocumentEvent, useElementEvent } from "@/hooks/use-dom-events";
 import { presentUserError } from "@/lib/user-error";
 
 /**
@@ -13,36 +14,73 @@ import { presentUserError } from "@/lib/user-error";
  */
 type ToastKind = "success" | "error" | "info";
 type ToastAction = { label: string; onClick: () => void };
-type ToastItem = { id: number; kind: ToastKind; text: string; leaving?: boolean; action?: ToastAction };
+type ToastItem = {
+  id: number;
+  kind: ToastKind;
+  text: string;
+  duration: number;
+  leaving?: boolean;
+  action?: ToastAction;
+};
+
+const EXIT_ANIMATION_MS = 180;
 
 let items: ToastItem[] = [];
 let nextId = 1;
+const leavingTimers = new Map<number, number>();
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
 };
 
-function dismiss(id: number) {
-  items = items.map((item) => (item.id === id ? { ...item, leaving: true } : item));
-  emit();
-  window.setTimeout(() => {
-    items = items.filter((item) => item.id !== id);
-    emit();
-  }, 180);
+function clearLeavingTimer(id: number) {
+  const timer = leavingTimers.get(id);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    leavingTimers.delete(id);
+  }
 }
 
-function push(kind: ToastKind, text: string, duration = kind === "error" ? 5200 : 2600, action?: ToastAction) {
+function dismiss(id: number) {
+  const existing = items.find((item) => item.id === id);
+  if (!existing || existing.leaving) return;
+  items = items.map((item) =>
+    item.id === id ? { ...item, leaving: true } : item,
+  );
+  emit();
+  clearLeavingTimer(id);
+  const timer = window.setTimeout(() => {
+    leavingTimers.delete(id);
+    items = items.filter((item) => item.id !== id);
+    emit();
+  }, EXIT_ANIMATION_MS);
+  leavingTimers.set(id, timer);
+}
+
+function push(
+  kind: ToastKind,
+  text: string,
+  duration = kind === "error" ? 5200 : 2600,
+  action?: ToastAction,
+) {
   const id = nextId++;
   // Same sentence twice in a row is one toast, not a stack of identical ones. 带按钮的提示（撤销等）
   // 每条各自对应一次操作，不参与文案去重，也不会被挤掉——否则还在倒计时的删除就没法撤销了。
-  const kept = action ? items : items.filter((item) => item.action || item.text !== text);
-  const next = [...kept, { id, kind, text, action }];
+  const kept = action
+    ? items
+    : items.filter((item) => {
+        const keep = Boolean(item.action) || item.text !== text;
+        if (!keep) clearLeavingTimer(item.id);
+        return keep;
+      });
+  const next: ToastItem[] = [...kept, { id, kind, text, duration, action }];
   const plain = next.filter((item) => !item.action);
-  const dropPlain = new Set(plain.slice(0, Math.max(0, plain.length - 4)).map((item) => item.id));
+  const dropPlain = new Set(
+    plain.slice(0, Math.max(0, plain.length - 4)).map((item) => item.id),
+  );
+  for (const dropId of dropPlain) clearLeavingTimer(dropId);
   items = next.filter((item) => !dropPlain.has(item.id));
   emit();
-  // duration 为 Infinity：不自动消失，由调用方 dismiss（合并的「全部撤销」提示，CB-111）。
-  if (Number.isFinite(duration)) window.setTimeout(() => dismiss(id), duration);
   return id;
 }
 
@@ -89,7 +127,10 @@ export const toast = {
   error: (text: string, action?: ToastAction, duration?: number) =>
     pushError(text, action, duration),
   /** 将任意异常通过共享错误格式化器转为平实中文错误提示，避免暴露原始堆栈或协议细节。 */
-  fromError: (error: unknown, fallbackOrOptions?: string | ToastErrorOptions) => {
+  fromError: (
+    error: unknown,
+    fallbackOrOptions?: string | ToastErrorOptions,
+  ) => {
     const opts: ToastErrorOptions =
       typeof fallbackOrOptions === "string"
         ? { fallback: fallbackOrOptions }
@@ -121,7 +162,12 @@ export const toast = {
     return id;
   },
   /** 带一个按钮的提示（定时任务结果的「查看」，DESIGN.md §55）。 */
-  action: (text: string, label: string, onClick: () => void, duration = 8000) => {
+  action: (
+    text: string,
+    label: string,
+    onClick: () => void,
+    duration = 8000,
+  ) => {
     let id = 0;
     id = push("info", text, duration, {
       label,
@@ -139,6 +185,10 @@ export const toast = {
 
 /** 清空所有提示（只给测试用：模块级状态，同进程跑多个测试文件时不串）。 */
 export function resetToastsForTest() {
+  for (const timer of leavingTimers.values()) {
+    window.clearTimeout(timer);
+  }
+  leavingTimers.clear();
   items = [];
   emit();
 }
@@ -155,39 +205,122 @@ const ICONS = {
   info: IconInfoCircle,
 } as const;
 
+function ToastEntry({ item }: { item: ToastItem }) {
+  const Icon = ICONS[item.kind];
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pageHidden, setPageHidden] = useState(
+    () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden",
+  );
+  const remainingRef = useRef(item.duration);
+
+  useDocumentEvent("visibilitychange", () => {
+    setPageHidden(document.visibilityState === "hidden");
+  });
+
+  useElementEvent(rowRef, "pointerenter", (event) => {
+    if (event.pointerType === "touch") return;
+    setHovered(true);
+  });
+
+  useElementEvent(rowRef, "pointerleave", (event) => {
+    if (event.pointerType === "touch") return;
+    setHovered(false);
+  });
+
+  useElementEvent(
+    rowRef,
+    "focus",
+    () => {
+      setFocused(true);
+    },
+    true,
+  );
+
+  useElementEvent(
+    rowRef,
+    "blur",
+    (event) => {
+      const next = event.relatedTarget as Node | null;
+      if (next && rowRef.current?.contains(next)) return;
+      setFocused(false);
+    },
+    true,
+  );
+
+  // duration 为 Infinity：不自动消失，由调用方 dismiss（合并的「全部撤销」提示，CB-111）。
+  const timed = Number.isFinite(item.duration);
+  const paused = hovered || focused || pageHidden;
+
+  useLayoutEffect(() => {
+    if (!timed || item.leaving || paused) return;
+    const delay = Math.max(0, remainingRef.current);
+    if (delay <= 0) {
+      dismiss(item.id);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => {
+      remainingRef.current = 0;
+      dismiss(item.id);
+    }, delay);
+
+    return () => {
+      window.clearTimeout(timer);
+      const elapsed = Math.max(0, Date.now() - startedAt);
+      remainingRef.current = Math.max(0, remainingRef.current - elapsed);
+    };
+  }, [item.id, item.leaving, paused, timed]);
+
+  return (
+    <div
+      className="glass-toast"
+      data-kind={item.kind}
+      data-leaving={item.leaving ? "true" : undefined}
+      data-paused={timed && !item.leaving && paused ? "true" : undefined}
+      data-surface="elevated"
+      ref={rowRef}
+      role={item.kind === "error" ? "alert" : "status"}
+    >
+      <Icon className="glass-toast-icon size-4 shrink-0" />
+      <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+        {item.text}
+      </span>
+      {item.action ? (
+        <button
+          className="glass-toast-action shrink-0 whitespace-nowrap"
+          onClick={item.action.onClick}
+          type="button"
+        >
+          {item.action.label}
+        </button>
+      ) : null}
+      <button
+        aria-label={"关闭通知"}
+        className="glass-toast-close shrink-0"
+        onClick={() => dismiss(item.id)}
+        type="button"
+      >
+        <IconX className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
 export function Toaster() {
   const list = useSyncExternalStore(subscribe, snapshot, snapshot);
   return (
-    <div aria-live="polite" className="glass-toaster" role="region" aria-label={"通知"}>
-      {list.map((item) => {
-        const Icon = ICONS[item.kind];
-        return (
-          <div
-            className="glass-toast"
-            data-kind={item.kind}
-            data-leaving={item.leaving ? "true" : undefined}
-            data-surface="elevated"
-            key={item.id}
-            role={item.kind === "error" ? "alert" : "status"}
-          >
-            <Icon className="glass-toast-icon size-4 shrink-0" />
-            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{item.text}</span>
-            {item.action ? (
-              <button className="glass-toast-action shrink-0 whitespace-nowrap" onClick={item.action.onClick} type="button">
-                {item.action.label}
-              </button>
-            ) : null}
-            <button
-              aria-label={"关闭通知"}
-              className="glass-toast-close shrink-0"
-              onClick={() => dismiss(item.id)}
-              type="button"
-            >
-              <IconX className="size-3.5" />
-            </button>
-          </div>
-        );
-      })}
+    <div
+      aria-label={"通知"}
+      aria-live="polite"
+      className="glass-toaster"
+      role="region"
+    >
+      {list.map((item) => (
+        <ToastEntry item={item} key={item.id} />
+      ))}
     </div>
   );
 }

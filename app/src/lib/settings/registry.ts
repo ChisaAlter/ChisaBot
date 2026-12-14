@@ -54,12 +54,21 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
   { id: "system", label: "系统" },
 ];
 
+export type SettingsItemReveal = {
+  /** 目标所在的折叠开关标识（支持 data-testid、id 或选择器），定位前若处于折叠态则自动展开。 */
+  disclosure?: string;
+  /** 目标所在的分页标签 id（搜索跳转或定位前自动切换到该标签）。 */
+  tab?: string;
+};
+
 export type SettingsItem = {
   id: string;
   title: string;
   description: string;
   /** 页面上那一块的标题文字；没有就只跳到页面。 */
   find?: string;
+  /** 搜索定位前的声明式展开动作（折叠面板 / 分页标签）。 */
+  reveal?: SettingsItemReveal;
   /** 仅管理员可见的页内子项（在搜索结果中对普通成员过滤）。 */
   admin?: boolean;
   keywords?: readonly string[];
@@ -230,6 +239,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         title: "纯白玻璃光学微调",
         description: "微调 Vaso 超椭圆清透微折射、指针追光边、色散与折射深度",
         find: "纯白玻璃光学微调",
+        reveal: { disclosure: "optics-tuning-toggle" },
         keywords: [
           "光学",
           "光学微调",
@@ -513,7 +523,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       {
         id: "shared-skills",
         title: "部署共享技能列表",
-        description: "创建、编辑或移除全员可通过 / 调用的共享技能并分配机器人授权",
+        description:
+          "创建、编辑或移除全员可通过 / 调用的共享技能并分配机器人授权",
         find: "技能",
         keywords: ["共享技能", "全员共享", "斜杠命令", "skills", "admin"],
       },
@@ -982,7 +993,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       {
         id: "push-webhooks",
         title: "群机器人与随身推送",
-        description: "绑定飞书、钉钉、企业微信群机器人、Server酱或自定义 Webhook",
+        description:
+          "绑定飞书、钉钉、企业微信群机器人、Server酱或自定义 Webhook",
         find: "群机器人与随身推送",
         keywords: [
           "随身推送",
