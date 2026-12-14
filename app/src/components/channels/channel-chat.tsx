@@ -227,7 +227,10 @@ import {
   readMessageCreatedAt,
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
-import { modelMissingFromCatalog, needsChatCredential } from "../../../../shared/model-selection";
+import {
+  modelMissingFromCatalog,
+  needsChatCredential,
+} from "../../../../shared/model-selection";
 
 const VoiceCallSheet = lazyDialog(() =>
   import("@/components/voice/voice-call-sheet").then((m) => m.VoiceCallSheet),
@@ -424,9 +427,7 @@ export function mergeStoredMessages(
   return [
     ...local.flatMap((message) => {
       const stamped = syncedCreatedAt.get(message.id);
-      let current = stamped
-        ? withMessageCreatedAt(message, stamped)
-        : message;
+      let current = stamped ? withMessageCreatedAt(message, stamped) : message;
       if (syncedBranches.has(message.id)) {
         const branch = syncedBranches.get(message.id);
         current = branch
@@ -841,7 +842,9 @@ export function ChannelChat({
   const historyPaginationGeneration = useRef(0);
   /** 记录已加载消息的服务器下标，保证跨锚点多次跳转合并后仍严格保持时间序。 */
   const messageOrderRef = useRef<Map<string, number>>(new Map());
-  const windowLoadInFlightRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const windowLoadInFlightRef = useRef<Map<string, Promise<boolean>>>(
+    new Map(),
+  );
   useExternalConnection(channel.threadId || "__thread__", () => {
     const generation = ++historyPaginationGeneration.current;
     messageOrderRef.current.clear();
@@ -886,7 +889,10 @@ export function ChannelChat({
       )
         .then((page) => {
           if (historyPaginationGeneration.current !== generation) return false;
-          if (page.availability === "unavailable" || page.messages.length === 0) {
+          if (
+            page.availability === "unavailable" ||
+            page.messages.length === 0
+          ) {
             return false;
           }
           const latest = agentRef.current;
@@ -2375,7 +2381,8 @@ export function ChannelChat({
       await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
         sinceSeq: admission.seq,
       });
-      if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
+      if (turnsRef.current > 0)
+        throw new Error("机器人正在回答，等它说完再试。");
       // 从这里到 say 接手：sync 不许再开接入；正在跑的闲置接入先让路（见 say）。
       resendingRef.current = true;
       try {
@@ -2504,8 +2511,7 @@ export function ChannelChat({
       const targetAt = list.findIndex(
         (message) => message.id === assistantMessageId,
       );
-      if (targetAt < 0)
-        throw new Error("这条回答已经不在了，刷新看看。");
+      if (targetAt < 0) throw new Error("这条回答已经不在了，刷新看看。");
       let userAt = -1;
       for (let i = targetAt - 1; i >= 0; i -= 1) {
         if (list[i]?.role === "user") {
@@ -3281,27 +3287,24 @@ export function ChannelChat({
   const activeMessagesLength = activeMessages.length;
   const activeMessagesTailId = activeMessages.at(-1)?.id;
   const activeStructuralVersion = restoring ? 0 : agent.structuralVersion();
-  const heldView = useMemo(
-    () => {
-      void activeMessagesLength;
-      void activeMessagesTailId;
-      void activeStructuralVersion;
-      return hideHeldSupplements(
-        transcriptMessages(activeMessages, seed),
-        heldIds,
-        stoppedTurns,
-      );
-    },
-    [
-      activeMessages,
-      activeMessagesLength,
-      activeMessagesTailId,
-      activeStructuralVersion,
-      seed,
+  const heldView = useMemo(() => {
+    void activeMessagesLength;
+    void activeMessagesTailId;
+    void activeStructuralVersion;
+    return hideHeldSupplements(
+      transcriptMessages(activeMessages, seed),
       heldIds,
       stoppedTurns,
-    ],
-  );
+    );
+  }, [
+    activeMessages,
+    activeMessagesLength,
+    activeMessagesTailId,
+    activeStructuralVersion,
+    seed,
+    heldIds,
+    stoppedTurns,
+  ]);
   // 运行中直插消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
   const displayMessages = useMemo(() => {
     const base = heldView.messages;
@@ -3518,11 +3521,11 @@ export function ChannelChat({
     }
     publishBotTelemetry(runtimeAgentId, null);
   });
-  useExternalConnection(
-    chatBusy ? `stop:${runtimeAgentId}` : false,
-    () => registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
+  useExternalConnection(chatBusy ? `stop:${runtimeAgentId}` : false, () =>
+    registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
   );
-  const canResend = !agentLive && channel.active && !restoring && !sendLocked && !needsSetup;
+  const canResend =
+    !agentLive && channel.active && !restoring && !sendLocked && !needsSetup;
   const retryTaskRef = useRef<() => void>(() => {});
   retryTaskRef.current = () => {
     setRunError(null);
@@ -3684,7 +3687,10 @@ export function ChannelChat({
         ) : null}
         {needsSetup && channelActive ? <ModelSetupHint /> : null}
         {channelActive ? null : (
-          <p className="pb-2 text-sm text-muted-foreground break-words" role="status">
+          <p
+            className="pb-2 text-sm text-muted-foreground break-words"
+            role="status"
+          >
             {"这个机器人已被删除。对话还能看，但它不会再回复。"}
           </p>
         )}
@@ -3744,7 +3750,8 @@ export function ChannelChat({
               modelControl={modelControl}
               leadingControl={leadingControl}
               contextControl={contextControl}
-              sendBlocked={sendLocked || needsSetup || coreNotReady}
+              sendBlocked={sendLocked || coreNotReady}
+              needsModelSetup={needsSetup && channelActive}
               agents={agentOptions}
               channelId={channel.id}
               draftKey={channel.id}
@@ -3992,7 +3999,9 @@ function HistoryNotice({
       data-surface="bubble"
       role="status"
     >
-      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{text}</span>
+      <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+        {text}
+      </span>
       {onRetry ? (
         <Button
           feedback={{

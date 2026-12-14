@@ -4,8 +4,8 @@ import {
   IconPlayerStopFilled,
   IconPlus,
   IconSparkles,
-  IconX,
 } from "@tabler/icons-react";
+import { useRouter } from "@tanstack/react-router";
 import { useReducedMotion } from "motion/react";
 import type { PromptAreaHandle } from "prompt-area";
 import {
@@ -34,12 +34,13 @@ import {
   type ModelPickerOpenRequest,
   ModelPickerOpenRequestContext,
 } from "@/components/agents/model-picker";
-import { attachmentModality } from "@/components/channels/chat-messages";
 import {
-  GlassSweepOverlay,
-  useGlassSweep,
-} from "@/components/ui/liquid-glass";
-import { SmoothCollapse } from "@/components/ui/motion-primitives";
+  useModelSetupReturnTo,
+  useOptionalModelAdmin,
+} from "@/components/agents/model-setup-hint";
+import { attachmentModality } from "@/components/channels/chat-messages";
+import { syncActiveQuoteHighlights } from "@/components/chat/reply-quote";
+import { GlassSweepOverlay, useGlassSweep } from "@/components/ui/liquid-glass";
 import { toast } from "@/components/ui/toast";
 import {
   useDocumentEvent,
@@ -57,6 +58,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_EXTRACTED_CHARACTERS,
   MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
   mayBeTruncatedForModel,
   mediaTypeOf,
   shouldClaimPaste,
@@ -79,6 +81,8 @@ import {
   type ComposerQuotePayload,
   composerTargetPath,
   currentChatTargetPath,
+  formatComposerQuotesForPrompt,
+  mergeComposerQuotes,
   receiveComposerInputs,
 } from "@/lib/chat/quote-event";
 import {
@@ -90,6 +94,7 @@ import {
   listenSendLanded,
   markDraftRejected,
   markDraftSent,
+  type RestoredQuotedSend,
   rememberedDraft,
   setThreadUi,
   stashDraftFiles,
@@ -105,8 +110,13 @@ import { SendDeliveryUnknownError } from "@/lib/conversations/connection-drop";
 import { shouldStopOnEscape } from "@/lib/conversations/held-supplements";
 import { inboxState } from "@/lib/conversations/thread-inbox";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
+import {
+  getImageSizeTransition,
+  type ImageSizeTransition,
+  normalizePickedImages,
+} from "@/lib/image-normalize";
 import { useKeptVisibility } from "@/lib/kept-visible";
-import { DURATION_MS, useRetainedValue } from "@/lib/motion";
+import { DURATION_MS } from "@/lib/motion";
 import { newId } from "@/lib/new-id";
 import { presenceRef } from "@/lib/presence-flag";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
@@ -123,6 +133,7 @@ import {
 } from "./attachments";
 import { ComposerCandidates } from "./candidate-strip";
 import { Collapse } from "./collapse";
+import { ComposerQuotes } from "./composer-quotes";
 import { DictationButton, DictationSurface } from "./dictation-controls";
 import { appendDictation } from "./dictation-draft";
 import { useReportComposerShape } from "./dock";
@@ -265,7 +276,9 @@ export function resolveComposerPlaceholder({
 }): string {
   if (composing) return "";
   if (isBusy && canQueue && !disabled) {
-    return portrait ? "可直接输入插话…" : "正在回复，可直接输入插话…（Esc 停止）";
+    return portrait
+      ? "可直接输入插话…"
+      : "正在回复，可直接输入插话…（Esc 停止）";
   }
   return compact ? "输入消息…" : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
 }
@@ -304,6 +317,12 @@ export type ComposerProps = {
   contextControl?: ReactNode;
   /** A model write blocks sending and parking without disabling draft editing. */
   sendBlocked?: boolean;
+  /** 聊天模型尚未配置：保留输入框可自由打字存草稿，发送槽位切换为管理员「配置模型」主色 CTA 或非管理员提示。 */
+  needsModelSetup?: boolean;
+  /** 可选覆盖管理员判定（独立单测或无 QueryClient 宿主使用；缺省自动从当前认证用户读取）。 */
+  isModelAdmin?: boolean;
+  /** 可选自定义「配置模型」跳转处理器（缺省跳往 `/admin/models?open=1&returnTo=...`）。 */
+  onConfigureModel?: (returnTo: string | undefined) => void;
   /** A homepage composer can expose a model only after its draft explicitly names one BOT. */
   onAgentChange?: (agentId: string | undefined) => void;
   /**
@@ -530,6 +549,9 @@ function ComposerImpl({
   leadingControl,
   contextControl,
   sendBlocked = false,
+  needsModelSetup = false,
+  isModelAdmin,
+  onConfigureModel,
   onAgentChange,
   editorClassName,
   compact = false,
@@ -565,11 +587,17 @@ function ComposerImpl({
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
   const conversationScope = useConversationScope();
+  const router = useRouter({ warn: false });
+  const detectedModelAdmin = useOptionalModelAdmin();
+  const effectiveIsAdmin = isModelAdmin ?? detectedModelAdmin;
+  const configureModelBtnRef = useRef<HTMLButtonElement | null>(null);
   const fileDraft = useRef(new Map<string, PersistedDraftFile>());
+  const normalizedImageSizes = useRef(new Map<string, ImageSizeTransition>());
   const localPreviewUrls = useRef(
     new Map<string, { file: File; url: string }>(),
   );
   const revokePreviewUrl = useCallback((key: string) => {
+    normalizedImageSizes.current.delete(key);
     const entry = localPreviewUrls.current.get(key);
     if (!entry) return;
     localPreviewUrls.current.delete(key);
@@ -688,9 +716,20 @@ function ComposerImpl({
           (current) =>
             retractRestoredDraft(current, restored.bodyText) ?? current,
         );
-        if (restored.quote && replyQuoteRef.current === restored.quote) {
-          replyQuoteRef.current = null;
-          setReplyQuote(null);
+        if (
+          restored.quotes &&
+          JSON.stringify(replyQuotesRef.current) ===
+            JSON.stringify(restored.quotes)
+        ) {
+          replyQuotesRef.current = [];
+          setReplyQuotes([]);
+        } else if (
+          restored.quote &&
+          replyQuotesRef.current.length === 1 &&
+          replyQuotesRef.current[0] === restored.quote
+        ) {
+          replyQuotesRef.current = [];
+          setReplyQuotes([]);
         }
         restoredQuotedSend.current = null;
         uncertainDraft.current = false;
@@ -822,44 +861,95 @@ function ComposerImpl({
         text={segmentsToPlainText(value).trim()}
       />
     );
-  const [replyQuote, setReplyQuote] = useState<ComposerQuotePayload | null>(
-    () => {
-      const draft = threadUi(draftKey);
-      if (!draft?.quote) return null;
-      // JSON restored these as separate objects; share identity only for the same saved quote.
-      return draft.restoredSend?.quote &&
-        JSON.stringify(draft.quote) === JSON.stringify(draft.restoredSend.quote)
-        ? draft.restoredSend.quote
-        : draft.quote;
-    },
-  );
-  const replyQuoteRef = useRef(replyQuote);
-  const savedQuoteRef = useRef(replyQuote);
-  replyQuoteRef.current = replyQuote;
+  const [replyQuotes, setReplyQuotes] = useState<ComposerQuotePayload[]>(() => {
+    const savedDraft = threadUi(draftKey);
+    const initial =
+      savedDraft?.quotes ?? (savedDraft?.quote ? [savedDraft.quote] : []);
+    if (initial.length === 0) return [];
+    const restoredList =
+      savedDraft?.restoredSend?.quotes ??
+      (savedDraft?.restoredSend?.quote
+        ? [savedDraft.restoredSend.quote]
+        : null);
+    return restoredList &&
+      JSON.stringify(initial) === JSON.stringify(restoredList)
+      ? [...restoredList]
+      : [...initial];
+  });
+  const replyQuotesRef = useRef(replyQuotes);
+  const savedQuotesRef = useRef(replyQuotes);
+  replyQuotesRef.current = replyQuotes;
   const quoteRevision = useRef(0);
-  const restoredQuotedSend = useRef<{
-    fullText: string;
-    bodyText: string;
-    quote: ComposerQuotePayload | null;
-  } | null>(threadUi(draftKey)?.restoredSend ?? null);
+  const restoredQuotedSend = useRef<RestoredQuotedSend | null>(
+    threadUi(draftKey)?.restoredSend ?? null,
+  );
   const uncertainDraft = useRef(false);
   useExternalConnection(
-    draftKey
-      ? `${draftKey}\0${replyQuote ? objectConnectionKey(replyQuote) : 0}`
-      : false,
+    draftKey ? `${draftKey}\0${objectConnectionKey(replyQuotes)}` : false,
     () => {
-      if (!draftKey || savedQuoteRef.current === replyQuote) return;
-      savedQuoteRef.current = replyQuote;
+      if (!draftKey || savedQuotesRef.current === replyQuotes) return;
+      savedQuotesRef.current = replyQuotes;
       const restored = restoredQuotedSend.current;
-      const quote =
-        uncertainDraft.current && restored?.quote === replyQuote
-          ? null
-          : replyQuote;
-      setThreadUi(draftKey, { quote: quote ?? undefined });
+      const persistedQuotes =
+        uncertainDraft.current &&
+        restored?.quotes &&
+        JSON.stringify(restored.quotes) === JSON.stringify(replyQuotes)
+          ? []
+          : replyQuotes;
+      setThreadUi(draftKey, {
+        quotes: persistedQuotes.length > 0 ? persistedQuotes : undefined,
+      });
     },
   );
+  const removeReplyQuote = useCallback((index: number) => {
+    quoteRevision.current++;
+    const next = replyQuotesRef.current.filter((_, idx) => idx !== index);
+    replyQuotesRef.current = next;
+    setReplyQuotes(next);
+  }, []);
+  const clearAllReplyQuotes = useCallback(() => {
+    quoteRevision.current++;
+    replyQuotesRef.current = [];
+    setReplyQuotes([]);
+  }, []);
   const visibility = useKeptVisibility();
   const targetPath = composerTargetPath(channelId, draftKey);
+  const modelSetupReturnTo = useModelSetupReturnTo(targetPath);
+  const handleConfigureModel = useCallback(() => {
+    if (onConfigureModel) {
+      onConfigureModel(modelSetupReturnTo);
+      return;
+    }
+    const search = modelSetupReturnTo
+      ? { open: "1" as const, returnTo: modelSetupReturnTo }
+      : { open: "1" as const };
+    if (router) {
+      void router.navigate({ to: "/admin/models", search });
+    } else if (typeof window !== "undefined") {
+      const params = new URLSearchParams({ open: "1" });
+      if (modelSetupReturnTo) params.set("returnTo", modelSetupReturnTo);
+      window.location.assign(`/admin/models?${params.toString()}`);
+    }
+  }, [modelSetupReturnTo, onConfigureModel, router]);
+  const highlightScopeKey = `${targetPath}\0${draftKey ?? ""}`;
+  useExternalConnection(
+    `${disabled ? 1 : 0}\0${highlightScopeKey}\0${objectConnectionKey(replyQuotes)}\0${objectConnectionKey(visibility)}`,
+    () => {
+      const sync = () => {
+        const visible = !disabled && visibility.get();
+        syncActiveQuoteHighlights(
+          highlightScopeKey,
+          visible ? replyQuotes : [],
+        );
+      };
+      sync();
+      const off = visibility.subscribe(sync);
+      return () => {
+        off();
+        syncActiveQuoteHighlights(highlightScopeKey, []);
+      };
+    },
+  );
   const activeComposer = () =>
     visibility.get() && currentChatTargetPath() === targetPath;
   const activeComposerRef = useRef(activeComposer);
@@ -876,12 +966,25 @@ function ComposerImpl({
             setModelPickerOpenRequestId(++modelPickerSeqRef.current);
             return;
           }
+          let shouldFocusEditor = true;
           const addition =
             input.kind === "quote" ? input.quote.prompt?.trim() : input.text;
           if (input.kind === "quote") {
-            quoteRevision.current++;
-            replyQuoteRef.current = input.quote;
-            setReplyQuote(input.quote);
+            shouldFocusEditor = input.quote.mode !== "append";
+            const merged = mergeComposerQuotes(
+              replyQuotesRef.current,
+              input.quote,
+            );
+            if (
+              merged.overBudget &&
+              merged.quotes.length === replyQuotesRef.current.length
+            ) {
+              toast.info("引用内容已达 4000 字上限，请先精简已有引用。");
+            } else if (!merged.duplicate) {
+              quoteRevision.current++;
+              replyQuotesRef.current = merged.quotes;
+              setReplyQuotes(merged.quotes);
+            }
           }
           if (addition) {
             setValue((current) =>
@@ -891,11 +994,13 @@ function ComposerImpl({
               ]),
             );
           }
-          requestAnimationFrame(() => {
-            if (!activeComposerRef.current()) return;
-            promptAreaRef.current?.focus();
-            promptAreaRef.current?.setCursorToEnd();
-          });
+          if (shouldFocusEditor) {
+            requestAnimationFrame(() => {
+              if (!activeComposerRef.current()) return;
+              promptAreaRef.current?.focus();
+              promptAreaRef.current?.setCursorToEnd();
+            });
+          }
         },
       });
       const off = visibility.subscribe(() => {
@@ -1516,7 +1621,17 @@ function ComposerImpl({
       if (disabled) {
         return;
       }
-      const screened = screenPickedFiles(picked, {
+      let filesToScreen: readonly File[] = picked;
+      let normalizedTransitions: Map<File, ImageSizeTransition> | null = null;
+      if (picked.some((file) => file.size > MAX_IMAGE_BYTES)) {
+        const normalizedBatch = await normalizePickedImages(picked);
+        if (disabledRef.current) {
+          return;
+        }
+        filesToScreen = normalizedBatch.files;
+        normalizedTransitions = normalizedBatch.transitions;
+      }
+      const screened = screenPickedFiles(filesToScreen, {
         // What is on the composer, not what the hook is holding: an attachment riding on a send
         // in flight belongs to that message's count, not to the one being built now.
         //
@@ -1549,6 +1664,11 @@ function ComposerImpl({
         const sent = withMediaTypeOnly(file);
         const id = uploadIdentity.assign(sent);
         stagedEntries.push({ id, sent });
+        const sizeTransition =
+          normalizedTransitions?.get(file) ?? getImageSizeTransition(file);
+        if (sizeTransition) {
+          normalizedImageSizes.current.set(id, sizeTransition);
+        }
         fileDraft.current.set(id, { id, file });
         ensurePreviewUrl(id, file);
         const pasted = pastedSources.current.get(file);
@@ -1748,7 +1868,11 @@ function ComposerImpl({
     (event: ReactClipboardEvent<HTMLDivElement>) => {
       const clipboard = event.clipboardData;
       const pasted = clipboard.getData("text/plain");
-      if (pasted && (clipboard.files.length || Array.from(clipboard.items).some((item) => item.kind === "file"))) {
+      if (
+        pasted &&
+        (clipboard.files.length ||
+          Array.from(clipboard.items).some((item) => item.kind === "file"))
+      ) {
         // PromptArea checks images before text. Give only its synthetic event a text payload:
         // native clipboard stays untouched, and the editor keeps selection, chips and undo.
         const textOnly = new DataTransfer();
@@ -2125,23 +2249,33 @@ function ComposerImpl({
   const handOff = useCallback(
     (files: File[]) => {
       if (!handsOff || files.length === 0) return;
-      // 先按 `stageFiles` 同样的规则筛一遍：全被拒（类型不支持、太大、太多）就不建草稿对话，拒收的说法留在这里。
-      const screened = screenPickedFiles(files, {
-        alreadyStaged: 0,
-        allowDocuments: Boolean(chatFileAgentId),
-      });
-      if (screened.rejected.length > 0) {
-        setRejected((current) => [...current, ...screened.rejected]);
-      }
-      if (screened.accepted.length === 0) return;
-      // 字先同步记下（平时是渲染后的 effect 写的），调用方接着就要把它挪到新对话的草稿键下。
-      if (draftKey) {
-        const current = valueRef.current;
-        setThreadUi(draftKey, {
-          draft: isSegmentsEmpty(current) ? undefined : current,
+      const finishHandOff = (candidateFiles: readonly File[]) => {
+        // 先按 `stageFiles` 同样的规则筛一遍：全被拒（类型不支持、太大、太多）就不建草稿对话，拒收的说法留在这里。
+        const screened = screenPickedFiles(candidateFiles, {
+          alreadyStaged: 0,
+          allowDocuments: Boolean(chatFileAgentId),
         });
+        if (screened.rejected.length > 0) {
+          setRejected((current) => [...current, ...screened.rejected]);
+        }
+        if (screened.accepted.length === 0) return;
+        // 字先同步记下（平时是渲染后的 effect 写的），调用方接着就要把它挪到新对话的草稿键下。
+        if (draftKey) {
+          const current = valueRef.current;
+          setThreadUi(draftKey, {
+            draft: isSegmentsEmpty(current) ? undefined : current,
+          });
+        }
+        onAttachWithoutChannel?.([...screened.accepted]);
+      };
+      if (files.some((file) => file.size > MAX_IMAGE_BYTES)) {
+        void normalizePickedImages(files).then(({ files: normalized }) => {
+          if (disabledRef.current) return;
+          finishHandOff(normalized);
+        });
+        return;
       }
-      onAttachWithoutChannel?.([...screened.accepted]);
+      finishHandOff(files);
     },
     [handsOff, draftKey, onAttachWithoutChannel, chatFileAgentId],
   );
@@ -2361,12 +2495,19 @@ function ComposerImpl({
         .filter((attachment) => stagedModality(attachment) === "image")
         .map((attachment) => {
           const progressKey = uploadIdentity.keyOf(attachment);
+          const sizeTransition = normalizedImageSizes.current.get(progressKey);
           return {
             id: attachment.id,
             url: attachment.source.value,
             previewUrl: localPreviewUrls.current.get(progressKey)?.url,
             alt: attachment.filename,
             size: attachment.size,
+            ...(sizeTransition
+              ? {
+                  originalSize: sizeTransition.originalBytes,
+                  compressedSize: sizeTransition.compressedBytes,
+                }
+              : {}),
             loading: attachment.status === "uploading",
             progressKey,
           };
@@ -2605,8 +2746,26 @@ function ComposerImpl({
       // drawn on the button alone would refuse the press and accept the keystroke.
       const rawSubmitted = toDraft(segments, staged);
       if (
+        !disabled &&
+        needsModelSetup &&
+        (canSendDraft(rawSubmitted) || replyQuotesRef.current.length > 0)
+      ) {
+        if (effectiveIsAdmin) {
+          toast.info(
+            "尚未配置聊天模型，草稿已保留，请先点击「配置模型」完成设置。",
+          );
+          configureModelBtnRef.current?.focus();
+        } else {
+          toast.info(
+            "当前尚未配置聊天模型，草稿已保留，请联系管理员配置模型后再发送。",
+          );
+        }
+        return;
+      }
+      if (
         !canSendDraft(rawSubmitted) ||
         overCap(rawSubmitted) ||
+        needsModelSetup ||
         sendBlocked ||
         disabled ||
         dictation.session.getSnapshot().phase !== "idle" ||
@@ -2621,19 +2780,17 @@ function ComposerImpl({
         if (original) fileDraft.current.set(key, { ...original, attachment });
       }
 
-      const quoteLine = replyQuote
-        ? `> ${replyQuote.source && replyQuote.source !== "引用回复" && replyQuote.source !== "我的消息" && replyQuote.source !== "机器人回复" ? `[${replyQuote.source}] ` : ""}${replyQuote.text.replace(/\s+/g, " ").trim()}\n\n`
-        : "";
+      const quoteLine = formatComposerQuotesForPrompt(replyQuotes);
       const submitted = quoteLine
         ? { ...rawSubmitted, text: `${quoteLine}${rawSubmitted.text}` }
         : rawSubmitted;
-      const submittedQuote = replyQuote;
+      const submittedQuotes = replyQuotes;
       const submittedQuoteRevision = quoteRevision.current;
       const clearSubmittedQuote = () => {
         uncertainDraft.current = false;
         restoredQuotedSend.current = null;
-        replyQuoteRef.current = null;
-        setReplyQuote(null);
+        replyQuotesRef.current = [];
+        setReplyQuotes([]);
       };
 
       /*
@@ -2745,21 +2902,22 @@ function ComposerImpl({
          * restored ones go ahead of the newer ones and the person edits the join.
          */
         const restoreQuote =
-          submittedQuote !== null &&
+          submittedQuotes.length > 0 &&
           quoteRevision.current === submittedQuoteRevision;
-        if (restoreQuote && submittedQuote) {
-          replyQuoteRef.current = submittedQuote;
-          setReplyQuote(submittedQuote);
+        if (restoreQuote) {
+          replyQuotesRef.current = submittedQuotes;
+          setReplyQuotes(submittedQuotes);
         }
         // A newer quote belongs to the next draft; retain the failed quote inline instead.
         const restoredSegments =
           quoteLine && !restoreQuote
             ? mergeAdjacentTextSegments([text(quoteLine), ...segments])
             : segments;
-        const restored = {
+        const restored: RestoredQuotedSend = {
           fullText: submitted.text,
           bodyText: toDraft(restoredSegments).text,
-          quote: restoreQuote ? submittedQuote : null,
+          quote: restoreQuote ? (submittedQuotes[0] ?? null) : null,
+          quotes: restoreQuote ? submittedQuotes : null,
         };
         restoredQuotedSend.current = restored;
         uncertainDraft.current = error instanceof SendDeliveryUnknownError;
@@ -2821,6 +2979,8 @@ function ComposerImpl({
       channelId,
       chatFileAgentId,
       disabled,
+      effectiveIsAdmin,
+      needsModelSetup,
       sendBlocked,
       dictation.session,
       dismissRejections,
@@ -2829,7 +2989,7 @@ function ComposerImpl({
       onSubmit,
       releaseStagedRows,
       removeAttachment,
-      replyQuote,
+      replyQuotes,
       staged,
       draftKey,
       uploadIdentity,
@@ -2910,12 +3070,14 @@ function ComposerImpl({
   const canSend =
     !disabled &&
     !sendBlocked &&
+    !needsModelSetup &&
     !dictation.busy &&
     sendable &&
     (!isBusy || canQueue);
   const canSendRecording =
     !disabled &&
     !sendBlocked &&
+    !needsModelSetup &&
     !tooManyStaged &&
     !draft.attachments.some(
       (attachment) => attachment.status === "uploading",
@@ -3060,6 +3222,32 @@ function ComposerImpl({
           <span>{"停止"}</span>
         </span>
       </Button>
+    ) : !disabled && needsModelSetup ? (
+      effectiveIsAdmin ? (
+        <Button
+          aria-label={"配置模型"}
+          className="h-[34px] shrink-0 whitespace-nowrap rounded-full bg-[var(--accent)] px-3.5 font-semibold text-[var(--ink-on-accent)] text-xs shadow-sm transition-[opacity,transform] duration-150 hover:opacity-95"
+          data-return-to={modelSetupReturnTo}
+          data-testid="composer-configure-model-cta"
+          onClick={handleConfigureModel}
+          onMouseDown={preventFocusLoss}
+          ref={configureModelBtnRef}
+          size="sm"
+          title={"前往配置聊天模型，保存后可一键返回继续发送草稿"}
+          type="button"
+        >
+          {"配置模型"}
+        </Button>
+      ) : (
+        <span
+          className="inline-flex h-[32px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-3 text-[var(--ink-3)] text-xs"
+          data-surface="control"
+          data-testid="composer-model-unconfigured-status"
+          role="status"
+        >
+          {"请联系管理员配置模型"}
+        </span>
+      )
     ) : (
       <>
         {compactStopAction}
@@ -3198,60 +3386,17 @@ function ComposerImpl({
     </Collapse>
   );
 
-  const replyQuoteOpen = Boolean(replyQuote);
-  const retainedReplyQuote = useRetainedValue(replyQuote);
+  const replyQuoteOpen = replyQuotes.length > 0;
   const replyQuoteBar = (
-    <SmoothCollapse open={replyQuoteOpen} unmountOnExit>
-      {retainedReplyQuote ? (
-        <div
-          className="composer-quote-bar"
-          data-surface="inset"
-          data-testid={replyQuoteOpen ? "composer-reply-quote" : undefined}
-        >
-          <div className="composer-quote-main">
-            <svg
-              aria-hidden="true"
-              className="composer-quote-icon"
-              fill="none"
-              viewBox="0 0 14 14"
-            >
-              <path
-                d="M3 11.5V6.5C3 4.843 4.343 3.5 6 3.5H11.5"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="1.4"
-              />
-            </svg>
-            {retainedReplyQuote.source ? (
-              <span className="composer-quote-author">
-                {retainedReplyQuote.source}
-              </span>
-            ) : null}
-            <span className="composer-quote-text truncate">
-              {retainedReplyQuote.text}
-            </span>
-          </div>
-          <button
-            aria-label={replyQuoteOpen ? "取消引用" : undefined}
-            className="composer-reply-clear"
-            data-testid={
-              replyQuoteOpen ? "composer-reply-quote-clear" : undefined
-            }
-            disabled={!replyQuoteOpen}
-            onClick={() => {
-              quoteRevision.current++;
-              replyQuoteRef.current = null;
-              setReplyQuote(null);
-            }}
-            title={replyQuoteOpen ? "取消引用" : undefined}
-            type="button"
-          >
-            <IconX className="size-3.5" />
-          </button>
-        </div>
-      ) : null}
-    </SmoothCollapse>
+    <ComposerQuotes
+      onClearAll={clearAllReplyQuotes}
+      onRemove={removeReplyQuote}
+      quotes={replyQuotes}
+    />
   );
+  const focusComposerEditor = useCallback(() => {
+    promptAreaRef.current?.focus();
+  }, []);
 
   const plainText = segmentsToPlainText(value);
   const hasNewline = plainText.includes("\n");
@@ -3383,6 +3528,7 @@ function ComposerImpl({
           onDismissFailed={dismissFailedUpload}
           onRemove={discardAttachment}
           onRetry={retryUpload}
+          onReturnFocusToEditor={focusComposerEditor}
           progress={progressStore}
         />
       }
@@ -3607,9 +3753,7 @@ export function ComposerShell({
           <div
             className={cn(
               "composer-editor-slot min-w-0",
-              isPill
-                ? "glass-composer-bar"
-                : "flex min-h-0 flex-1 flex-col",
+              isPill ? "glass-composer-bar" : "flex min-h-0 flex-1 flex-col",
             )}
           >
             {isPill ? pillLeading : null}
@@ -3719,7 +3863,10 @@ export function StopFailedButton({
   return (
     <Button
       aria-label={"停止失败，重试"}
-      className={cn(className, "w-auto whitespace-nowrap px-3 text-xs font-medium")}
+      className={cn(
+        className,
+        "w-auto whitespace-nowrap px-3 text-xs font-medium",
+      )}
       data-testid="composer-stop-failed"
       onClick={onRetry}
       onMouseDown={(event) => event.preventDefault()}

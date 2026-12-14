@@ -1,11 +1,13 @@
 import {
   IconAdjustmentsHorizontal,
+  IconArrowBackUp,
   IconKey,
   IconNetwork,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback } from "react";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { useCallback, useEffect, useState } from "react";
+import { sanitizeModelSetupReturnTo } from "@/components/agents/model-setup-hint";
 import {
   PageSection,
   PageShell,
@@ -35,6 +37,7 @@ import { useRouteTab } from "@/lib/settings/tab-hash";
 export type ModelsSearchParams = {
   open?: "1";
   preset?: string;
+  returnTo?: string;
 };
 
 export function validateModelsSearch(
@@ -52,6 +55,10 @@ export function validateModelsSearch(
     if (matched) {
       out.preset = matched.id;
     }
+  }
+  const safeReturnTo = sanitizeModelSetupReturnTo(search.returnTo);
+  if (safeReturnTo) {
+    out.returnTo = safeReturnTo;
   }
   return out;
 }
@@ -86,14 +93,33 @@ const MODEL_TAB_ANCHORS: Record<string, ModelTab> = {
 function ModelSettingsPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  const router = useRouter();
   const settings = useQuery(modelSettingsQueryOptions());
-  const catalogReady = settings.data ? canLoadModelCatalog(settings.data) : false;
+  const catalogReady = settings.data
+    ? canLoadModelCatalog(settings.data)
+    : false;
+  const chatModelReady = Boolean(settings.data?.model.trim() && catalogReady);
+  const [retainedReturnTo, setRetainedReturnTo] = useState<string | undefined>(
+    () => sanitizeModelSetupReturnTo(search.returnTo),
+  );
+  useEffect(() => {
+    const valid = sanitizeModelSetupReturnTo(search.returnTo);
+    if (valid) {
+      setRetainedReturnTo(valid);
+    }
+  }, [search.returnTo]);
+  const returnTo =
+    sanitizeModelSetupReturnTo(search.returnTo) ?? retainedReturnTo;
   const [activeTab, setActiveTab] = useRouteTab(MODEL_TAB_ANCHORS, "chat");
   const handleSearchConsumed = useCallback(() => {
     if (search.open !== undefined || search.preset !== undefined) {
-      void navigate({ search: {}, replace: true });
+      const preservedReturnTo = sanitizeModelSetupReturnTo(search.returnTo);
+      void navigate({
+        search: preservedReturnTo ? { returnTo: preservedReturnTo } : {},
+        replace: true,
+      });
     }
-  }, [navigate, search.open, search.preset]);
+  }, [navigate, search.open, search.preset, search.returnTo]);
 
   return (
     <PageShell
@@ -131,6 +157,36 @@ function ModelSettingsPage() {
       description="配置聊天、多模态、语音与联网搜索模型；保存后从下一轮对话生效，无需重启。"
       title="模型"
     >
+      {returnTo && chatModelReady ? (
+        <section
+          aria-label="模型已就绪，返回对话"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[color-mix(in_srgb,var(--sem-success)_35%,var(--line-strong))] bg-[var(--control-bg)] px-4 py-3"
+          data-return-to={returnTo}
+          data-surface="control"
+          data-testid="models-return-to-chat-banner"
+          role="status"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-[var(--ink-1)] text-sm">
+              {"聊天模型已就绪"}
+            </p>
+            <p className="text-[var(--ink-3)] text-xs leading-5">
+              {"现在可以返回刚才的对话，继续发送已保存的草稿。"}
+            </p>
+          </div>
+          <Button
+            data-testid="models-return-to-chat-action"
+            onClick={() => router.history.push(returnTo)}
+            size="sm"
+            type="button"
+            variant="default"
+          >
+            <IconArrowBackUp className="size-4" />
+            {"返回刚才的对话"}
+          </Button>
+        </section>
+      ) : null}
+
       <div className="mt-4">
         <GlassTabs<ModelTab>
           ariaLabel="模型设置分类"
@@ -183,7 +239,10 @@ function ModelSettingsPage() {
             id="fallback-models"
             settingItem="models.fallback-models"
           >
-            <FallbackModelsCard catalogReady={catalogReady} mainModel={settings.data?.model ?? ""} />
+            <FallbackModelsCard
+              catalogReady={catalogReady}
+              mainModel={settings.data?.model ?? ""}
+            />
           </PageSection>
 
           <PageSection

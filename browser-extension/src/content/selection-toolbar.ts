@@ -56,8 +56,7 @@ const TOOLBAR_STYLES = `
   padding: 4px 6px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   border: 1px solid rgba(148, 163, 184, 0.32);
   box-shadow:
     0 8px 24px -4px rgba(15, 23, 42, 0.14),
@@ -138,8 +137,7 @@ const TOOLBAR_STYLES = `
   padding: 5px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(16px);
   border: 1px solid rgba(148, 163, 184, 0.32);
   box-shadow: 0 10px 28px -4px rgba(15, 23, 42, 0.16);
   display: flex;

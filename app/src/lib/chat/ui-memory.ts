@@ -19,13 +19,15 @@
 import { toast } from "@/components/ui/toast";
 import type { PanelLayout } from "@/lib/panels/panel-layout";
 import { DRAFT_TTL_MS, type DraftFileSubmission } from "./draft-constants";
+import type { ComposerQuotePayload } from "./quote-event";
 import { DraftMemory, type TextDraft } from "./text-draft-memory";
 
 export { DRAFT_TTL_MS, type DraftFileSubmission };
 
 /** Read-only upgrade source. Never write a new cross-account snapshot. */
 export const UI_MEMORY_KEY = "chisabot-ui-memory:v1";
-const viewKey = () => `chisabot-ui-memory:v2:${JSON.stringify(draftFileAccount)}`;
+const viewKey = () =>
+  `chisabot-ui-memory:v2:${JSON.stringify(draftFileAccount)}`;
 
 const DAY = 24 * 60 * 60 * 1000;
 export const BOT_TTL_MS = 30 * DAY;
@@ -69,7 +71,40 @@ type ThreadView = {
   at: number;
 };
 
-export type ThreadUi = ThreadView & Partial<TextDraft>;
+export type RestoredQuotedSend = {
+  fullText: string;
+  bodyText: string;
+  quote: ComposerQuotePayload | null;
+  quotes?: ComposerQuotePayload[] | null;
+};
+
+export type ThreadUi = Omit<ThreadView & Partial<TextDraft>, "restoredSend"> & {
+  quotes?: ComposerQuotePayload[];
+  restoredSend?: RestoredQuotedSend;
+};
+
+function isStoredQuotePayload(value: unknown): value is ComposerQuotePayload {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    typeof (value as { text?: unknown }).text === "string" &&
+    (value as { text: string }).text.trim().length > 0
+  );
+}
+
+function resolveStoredQuotes(
+  rawQuotes: unknown,
+  legacyQuote: ComposerQuotePayload | undefined,
+): ComposerQuotePayload[] | undefined {
+  if (Array.isArray(rawQuotes)) {
+    const valid = rawQuotes.filter(isStoredQuotePayload);
+    return valid.length > 0 ? valid : undefined;
+  }
+  if (isStoredQuotePayload(legacyQuote)) {
+    return [legacyQuote];
+  }
+  return undefined;
+}
 
 export type WorkUi = { open?: boolean; seconds?: number; at: number };
 
@@ -269,11 +304,20 @@ export function setBotUi(
 export function threadUi(threadKey: string | undefined): ThreadUi | undefined {
   if (!threadKey) return undefined;
   const view = load().threads[threadKey];
-  const draft = drafts?.get(threadKey);
+  const draft = drafts?.get(threadKey) as
+    | (Partial<TextDraft> & {
+        quotes?: unknown;
+        restoredSend?: RestoredQuotedSend;
+      })
+    | undefined;
   if (!draft && !view) return undefined;
   const scroll = view?.scroll;
+  const normalizedQuotes = resolveStoredQuotes(draft?.quotes, draft?.quote);
   return {
-    ...view, ...draft,
+    ...view,
+    ...draft,
+    quote: draft ? (normalizedQuotes?.[0] ?? draft.quote) : undefined,
+    quotes: draft ? normalizedQuotes : undefined,
     at: Math.max(view?.at ?? 0, draft?.draftAt ?? 0),
     scroll: scroll && now() - scroll.at <= SCROLL_TTL_MS ? scroll : undefined,
   };
@@ -295,7 +339,24 @@ export function setThreadUi(
     s.threads[threadKey] = { ...s.threads[threadKey], ...view };
     patches.threads[threadKey] = { ...patches.threads[threadKey], ...view };
   }
-  if (Object.keys(draft).length) drafts?.patch(threadKey, draft);
+  const normalizedDraft: Record<string, unknown> = { ...draft };
+  if ("quotes" in patch) {
+    const validQuotes =
+      patch.quotes && patch.quotes.length > 0
+        ? patch.quotes.filter(isStoredQuotePayload)
+        : [];
+    normalizedDraft.quotes = validQuotes.length > 0 ? validQuotes : undefined;
+    if (!("quote" in patch)) {
+      normalizedDraft.quote = validQuotes[0];
+    }
+  } else if ("quote" in patch) {
+    normalizedDraft.quotes = isStoredQuotePayload(patch.quote)
+      ? [patch.quote]
+      : undefined;
+  }
+  if (Object.keys(normalizedDraft).length) {
+    drafts?.patch(threadKey, normalizedDraft as TextDraft);
+  }
   schedule();
 }
 
@@ -326,6 +387,7 @@ export function markDraftSent(
   setThreadUi(threadKey, {
     draft: undefined,
     quote: undefined,
+    quotes: undefined,
     restoredSend: undefined,
     sent: text.trim(),
     sentAt: now(),
