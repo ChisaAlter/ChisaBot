@@ -1,5 +1,5 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { isBotsChatPath } from "@/lib/bots-location";
 import {
@@ -17,18 +17,171 @@ import {
 } from "@/lib/notifications/api";
 import { playNotificationSound } from "@/lib/notifications/sounds";
 import { type PcDeepLink, pcBridge } from "@/lib/pc-bridge";
+import { getPrivacyMask, usePrivacyMask } from "@/lib/privacy-mask";
 import { useUserPreferences } from "@/lib/settings/message-list";
 import {
   activeChannelIdFromPath,
+  type NotificationKind,
   type ReplyNotificationEvent,
+  sanitizeNotificationExcerpt,
   shouldNotifyReply,
-  truncateNotificationText,
 } from "../../../shared/notifications";
 import { useDocumentEvent, useWindowEvent } from "./use-dom-events";
 import { useExternalConnection } from "./use-external-connection";
 import { useInterval } from "./use-timers";
 
 export { activeChannelIdFromPath };
+
+export const DESKTOP_NOTIFICATIONS_STORAGE_KEY =
+  "chisabot.desktop-notifications";
+export const NOTIFICATION_EXCERPT_STORAGE_KEY = "chisabot.notification-excerpt";
+
+type LocalBoolStore = {
+  get: () => boolean;
+  set: (enabled: boolean) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+
+function parseStoredBoolean(
+  raw: string | null,
+  defaultValue: boolean,
+): boolean {
+  if (raw === null) return defaultValue;
+  if (raw === "1" || raw === "on" || raw === "true") return true;
+  if (raw === "0" || raw === "off" || raw === "false") return false;
+  return defaultValue;
+}
+
+function createLocalBooleanPreference(
+  storageKey: string,
+  defaultValue: boolean,
+): LocalBoolStore {
+  let memoryFallback = defaultValue;
+  const listeners = new Set<() => void>();
+
+  const handleStorage = (event: StorageEvent) => {
+    if (
+      typeof window !== "undefined" &&
+      event.storageArea &&
+      event.storageArea !== window.localStorage
+    ) {
+      return;
+    }
+    if (event.key !== null && event.key !== storageKey) return;
+    for (const listener of listeners) listener();
+  };
+
+  const get = (): boolean => {
+    if (typeof window === "undefined") return memoryFallback;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      return parseStoredBoolean(raw, defaultValue);
+    } catch {
+      return memoryFallback;
+    }
+  };
+
+  const set = (enabled: boolean): void => {
+    const previous = get();
+    memoryFallback = enabled;
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(storageKey, enabled ? "1" : "0");
+      } catch {
+        // 私密窗口或配额满时保留内存态生效
+      }
+    }
+    if (previous !== enabled) {
+      for (const listener of listeners) listener();
+    }
+  };
+
+  const subscribe = (listener: () => void): (() => void) => {
+    if (listeners.size === 0 && typeof window !== "undefined") {
+      window.addEventListener("storage", handleStorage);
+    }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && typeof window !== "undefined") {
+        window.removeEventListener("storage", handleStorage);
+      }
+    };
+  };
+
+  return { get, set, subscribe };
+}
+
+const desktopNotificationsStore = createLocalBooleanPreference(
+  DESKTOP_NOTIFICATIONS_STORAGE_KEY,
+  true,
+);
+const notificationExcerptStore = createLocalBooleanPreference(
+  NOTIFICATION_EXCERPT_STORAGE_KEY,
+  true,
+);
+
+export function getDesktopNotificationsEnabled(): boolean {
+  return desktopNotificationsStore.get();
+}
+
+export function setDesktopNotificationsEnabled(enabled: boolean): void {
+  desktopNotificationsStore.set(enabled);
+}
+
+export function useDesktopNotificationsEnabled(): boolean {
+  return useSyncExternalStore(
+    desktopNotificationsStore.subscribe,
+    desktopNotificationsStore.get,
+    () => true,
+  );
+}
+
+export function getNotificationExcerptEnabled(): boolean {
+  return notificationExcerptStore.get();
+}
+
+export function setNotificationExcerptEnabled(enabled: boolean): void {
+  notificationExcerptStore.set(enabled);
+}
+
+export function useNotificationExcerptEnabled(): boolean {
+  return useSyncExternalStore(
+    notificationExcerptStore.subscribe,
+    notificationExcerptStore.get,
+    () => true,
+  );
+}
+
+/** 仅当本地开启「在通知中显示消息摘要」且全局隐私遮罩未开启时，才允许在系统通知暴露消息摘要。 */
+export function isNotificationExcerptAllowed(): boolean {
+  return getNotificationExcerptEnabled() && !getPrivacyMask();
+}
+
+export function useNotificationExcerptAllowed(): boolean {
+  const excerptEnabled = useNotificationExcerptEnabled();
+  const privacyMaskActive = usePrivacyMask();
+  return excerptEnabled && !privacyMaskActive;
+}
+
+export function fallbackReplyNotificationBody(kind: NotificationKind): string {
+  if (kind === "needs-input") return "有待处理的确认请求，点击查看";
+  if (kind === "task-complete") return "后台任务已完成，点击查看";
+  return "收到一条新回复";
+}
+
+/** 清洗回复通知正文，或在关闭消息摘要 / 激活隐私遮罩时回退为通用安全提示。 */
+export function formatReplyNotificationBody(
+  event: Pick<ReplyNotificationEvent, "kind" | "preview">,
+  allowExcerpt: boolean = isNotificationExcerptAllowed(),
+): string {
+  const fallback = fallbackReplyNotificationBody(event.kind);
+  if (!allowExcerpt) {
+    return fallback;
+  }
+  const cleaned = sanitizeNotificationExcerpt(event.preview, 140);
+  return cleaned || fallback;
+}
 
 /** 心跳保活周期 25s，小于服务端 60s TTL，确保前台状态平滑续期。 */
 const HEARTBEAT_INTERVAL_MS = 25_000;
@@ -171,13 +324,16 @@ export function useReplyNotifications(): void {
       }
 
       const played = playNotificationSound(currentSound);
+      const cleanAgentName =
+        sanitizeNotificationExcerpt(event.agentName, 60) || "ChisaBot";
       const title =
         event.kind === "needs-input"
-          ? `${event.agentName} 需要你处理`
-          : event.agentName;
-      const body = truncateNotificationText(event.preview, 140);
+          ? `${cleanAgentName} 需要你处理`
+          : cleanAgentName;
+      const body = formatReplyNotificationBody(event);
 
       if (
+        getDesktopNotificationsEnabled() &&
         typeof Notification !== "undefined" &&
         Notification.permission === "granted"
       ) {

@@ -2,6 +2,7 @@ import {
   IconBell,
   IconBellRinging,
   IconDeviceMobile,
+  IconEyeOff,
   IconPlayerPlay,
   IconPlus,
   IconSend,
@@ -9,7 +10,7 @@ import {
   IconVolume,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useId, useState } from "react";
+import { Fragment, useCallback, useId, useRef, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -22,15 +23,32 @@ import {
   SettingsRow,
   SettingsTabs,
   StatusPill,
+  type StatusTone,
 } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useDocumentEvent, useWindowEvent } from "@/hooks/use-dom-events";
+import {
+  useAbortScope,
+  useExternalConnection,
+} from "@/hooks/use-external-connection";
+import {
+  setDesktopNotificationsEnabled,
+  setNotificationExcerptEnabled,
+  useDesktopNotificationsEnabled,
+  useNotificationExcerptEnabled,
+} from "@/hooks/use-reply-notifications";
 import {
   deletePushDeviceMutationOptions,
   notificationPreferencesFrom,
@@ -43,6 +61,8 @@ import {
   testPushDevice,
 } from "@/lib/notifications/api";
 import { playNotificationSound } from "@/lib/notifications/sounds";
+import { pcBridge } from "@/lib/pc-bridge";
+import { usePrivacyMask } from "@/lib/privacy-mask";
 import { useUserPreferences } from "@/lib/settings/message-list";
 import { formatUserError } from "@/lib/user-error";
 import {
@@ -54,13 +74,212 @@ import {
   type PushProvider,
 } from "../../../../shared/notifications";
 
-function readBrowserNotificationPermission():
-  | NotificationPermission
-  | "unsupported" {
-  if (typeof window === "undefined" || typeof Notification === "undefined") {
-    return "unsupported";
+export type BrowserNotificationDiagnosticState =
+  | "insecure"
+  | "ios-pwa-required"
+  | "unsupported"
+  | "denied"
+  | "default"
+  | "paused"
+  | "muted"
+  | "ready";
+
+export type BrowserNotificationSnapshot = {
+  isSecureContext: boolean;
+  isIosNonStandalone: boolean;
+  supported: boolean;
+  permission: NotificationPermission | "unsupported";
+};
+
+export type BrowserNotificationDiagnostic = {
+  state: BrowserNotificationDiagnosticState;
+  badgeLabel: string;
+  badgeTone: StatusTone;
+  badgeDot?: boolean;
+  description: string;
+  switchChecked: boolean;
+  switchDisabled: boolean;
+  canTest: boolean;
+};
+
+export function detectIosNonStandalonePwa(
+  win: Window | undefined = typeof window !== "undefined" ? window : undefined,
+  nav: Navigator | undefined = typeof navigator !== "undefined"
+    ? navigator
+    : undefined,
+): boolean {
+  if (!win || !nav) return false;
+  const ua = nav.userAgent ?? "";
+  const isIosDevice =
+    /\b(?:iPhone|iPad|iPod)\b/i.test(ua) ||
+    (nav.platform === "MacIntel" && (nav.maxTouchPoints ?? 0) > 1);
+  if (!isIosDevice) return false;
+  const navStandalone =
+    (nav as Navigator & { standalone?: boolean }).standalone === true;
+  const mediaStandalone =
+    typeof win.matchMedia === "function" &&
+    Boolean(win.matchMedia("(display-mode: standalone)")?.matches);
+  return !navStandalone && !mediaStandalone;
+}
+
+export function readBrowserNotificationSnapshot(): BrowserNotificationSnapshot {
+  if (typeof window === "undefined") {
+    return {
+      isSecureContext: true,
+      isIosNonStandalone: false,
+      supported: false,
+      permission: "unsupported",
+    };
   }
-  return Notification.permission;
+  const isSecureContext = window.isSecureContext !== false;
+  const isIosNonStandalone = detectIosNonStandalonePwa(
+    window,
+    typeof navigator !== "undefined" ? navigator : undefined,
+  );
+  const supported = typeof Notification !== "undefined";
+  const permission: NotificationPermission | "unsupported" = supported
+    ? Notification.permission
+    : "unsupported";
+  return {
+    isSecureContext,
+    isIosNonStandalone,
+    supported,
+    permission,
+  };
+}
+
+/**
+ * 浏览器系统桌面通知 8 态诊断：
+ * 1. `insecure`：非安全上下文（HTTP 内网连接），引导 HTTPS / localhost
+ * 2. `ios-pwa-required`：iOS / iPadOS Safari 未从主屏幕 PWA 打开，引导「添加到主屏幕」
+ * 3. `unsupported`：运行环境不支持 Notification API，回落站内轻提示
+ * 4. `denied`：通知权限已被浏览器阻止，引导浏览器地址栏开启
+ * 5. `default`：待授权，引导开启并在浏览器弹窗选择允许
+ * 6. `paused`：浏览器已授权但本地关闭了系统弹窗开关
+ * 7. `muted`：浏览器已授权且开关开启，但通知频率设为「静音」
+ * 8. `ready`：已授权且已开启，桌面系统通知就绪
+ */
+export function diagnoseBrowserNotification(
+  snapshot: BrowserNotificationSnapshot,
+  options: {
+    desktopEnabled: boolean;
+    frequency: NotificationFrequency;
+  },
+): BrowserNotificationDiagnostic {
+  if (!snapshot.isSecureContext) {
+    return {
+      state: "insecure",
+      badgeLabel: "需要 HTTPS",
+      badgeTone: "warn",
+      description:
+        "当前处于非安全上下文（HTTP 连接），浏览器已禁用系统通知。请改用 HTTPS 或 localhost 访问后再开启通知。",
+      switchChecked: false,
+      switchDisabled: true,
+      canTest: false,
+    };
+  }
+
+  if (snapshot.isIosNonStandalone) {
+    return {
+      state: "ios-pwa-required",
+      badgeLabel: "需添加到主屏幕",
+      badgeTone: "warn",
+      description:
+        "iOS / iPadOS Safari 需先点击分享按钮并选择「添加到主屏幕」，从主屏幕打开应用后才能开启系统通知。",
+      switchChecked: false,
+      switchDisabled: true,
+      canTest: false,
+    };
+  }
+
+  if (!snapshot.supported || snapshot.permission === "unsupported") {
+    return {
+      state: "unsupported",
+      badgeLabel: "不支持",
+      badgeTone: "neutral",
+      description:
+        "当前运行环境不支持浏览器 Notification API，将自动回落为站内轻提示。",
+      switchChecked: false,
+      switchDisabled: true,
+      canTest: false,
+    };
+  }
+
+  if (snapshot.permission === "denied") {
+    return {
+      state: "denied",
+      badgeLabel: "已拒绝",
+      badgeTone: "warn",
+      description:
+        "浏览器已禁止通知权限，请在浏览器地址栏左侧的站点权限设置中手动允许通知，切回本页后状态将自动刷新。",
+      switchChecked: false,
+      switchDisabled: true,
+      canTest: false,
+    };
+  }
+
+  if (snapshot.permission === "default") {
+    return {
+      state: "default",
+      badgeLabel: "待授权",
+      badgeTone: "neutral",
+      description:
+        "尚未授予浏览器通知权限。开启右侧开关并在浏览器弹窗中选择「允许」，切到其他应用或标签页时也能收到系统提醒。",
+      switchChecked: false,
+      switchDisabled: false,
+      canTest: false,
+    };
+  }
+
+  if (!options.desktopEnabled) {
+    return {
+      state: "paused",
+      badgeLabel: "已关闭",
+      badgeTone: "neutral",
+      description:
+        "浏览器通知权限已就绪，但当前已关闭系统桌面弹窗，仅在页面内显示轻提示。",
+      switchChecked: false,
+      switchDisabled: false,
+      canTest: false,
+    };
+  }
+
+  if (options.frequency === "muted") {
+    return {
+      state: "muted",
+      badgeLabel: "已静音",
+      badgeTone: "neutral",
+      description:
+        "浏览器通知权限已开启，但下方「通知频率」当前处于静音状态，主动桌面提醒已暂停。仍可点击「测试通知」验证系统弹窗链路。",
+      switchChecked: true,
+      switchDisabled: false,
+      canTest: true,
+    };
+  }
+
+  return {
+    state: "ready",
+    badgeLabel: "已就绪",
+    badgeTone: "ok",
+    badgeDot: true,
+    description:
+      "系统弹窗通知已就绪，AI 回复完成或需要确认时将发送桌面提醒，点击通知可直接聚焦并跳转到对应会话。",
+    switchChecked: true,
+    switchDisabled: false,
+    canTest: true,
+  };
+}
+
+function snapshotsEqual(
+  a: BrowserNotificationSnapshot,
+  b: BrowserNotificationSnapshot,
+): boolean {
+  return (
+    a.isSecureContext === b.isSecureContext &&
+    a.isIosNonStandalone === b.isIosNonStandalone &&
+    a.supported === b.supported &&
+    a.permission === b.permission
+  );
 }
 
 function maskKeyPreview(key: string): string {
@@ -82,10 +301,16 @@ const APNS_ENV_TABS: readonly {
   { id: "development", label: "沙盒环境" },
 ];
 
+type NotificationInlineFeedback = {
+  tone: "ok" | "warn" | "neutral";
+  message: string;
+};
+
 /**
  * 设置 → 通知与 Webhook → 通知偏好：
- * - 系统通知权限与通知频率（`SettingsTabs` 分段切换）
- * - 5 种跨平台 WebAudio 提示音选择与试听
+ * - 系统通知 8 态环境诊断、实时权限感知、开关与一键测试通知
+ * - 通知摘要隐私开关（持久化本地偏好并与全局隐私遮罩 `usePrivacyMask` 实时联动）
+ * - 通知频率（`SettingsTabs` 分段切换）与 5 种跨平台 WebAudio 提示音试听
  */
 export function NotificationPreferencesSection() {
   const queryClient = useQueryClient();
@@ -95,9 +320,227 @@ export function NotificationPreferencesSection() {
     saveNotificationPreferencesMutationOptions(queryClient, preferences.userId),
   );
 
-  const [permission, setPermission] = useState(
-    readBrowserNotificationPermission,
+  const abortScope = useAbortScope();
+  const operationRef = useRef(0);
+
+  const [snapshot, setSnapshot] = useState<BrowserNotificationSnapshot>(
+    readBrowserNotificationSnapshot,
   );
+  const [requestingPermission, setRequestingPermission] = useState(false);
+  const [feedback, setFeedback] = useState<NotificationInlineFeedback | null>(
+    null,
+  );
+
+  const desktopEnabled = useDesktopNotificationsEnabled();
+  const excerptEnabled = useNotificationExcerptEnabled();
+  const privacyMaskActive = usePrivacyMask();
+
+  const refreshSnapshot = useCallback(() => {
+    const next = readBrowserNotificationSnapshot();
+    setSnapshot((prev) => {
+      if (snapshotsEqual(prev, next)) return prev;
+      if (prev.permission !== next.permission) {
+        setFeedback(null);
+      }
+      return next;
+    });
+    return next;
+  }, []);
+
+  // 无需刷新页面：聚焦窗口、切换标签页可见性、ServiceWorker 切换或 Permissions API 变更时实时同步权限状态
+  useWindowEvent("focus", () => {
+    refreshSnapshot();
+  });
+  useDocumentEvent("visibilitychange", () => {
+    refreshSnapshot();
+  });
+  useExternalConnection(
+    "browser-notification-permission-watch",
+    (_key, signal) => {
+      refreshSnapshot();
+      const cleanups: Array<() => void> = [];
+
+      if (typeof navigator !== "undefined") {
+        const sw = navigator.serviceWorker;
+        if (sw && typeof sw.addEventListener === "function") {
+          const onControllerChange = () => {
+            refreshSnapshot();
+          };
+          sw.addEventListener("controllerchange", onControllerChange);
+          cleanups.push(() => {
+            sw.removeEventListener("controllerchange", onControllerChange);
+          });
+        }
+
+        const perms = navigator.permissions;
+        if (perms && typeof perms.query === "function") {
+          void Promise.resolve(
+            perms.query({ name: "notifications" as PermissionName }),
+          )
+            .then((status) => {
+              if (!status || signal.aborted) return;
+              const onPermChange = () => {
+                refreshSnapshot();
+              };
+              if (typeof status.addEventListener === "function") {
+                status.addEventListener("change", onPermChange);
+                cleanups.push(() => {
+                  status.removeEventListener("change", onPermChange);
+                });
+              } else {
+                status.onchange = onPermChange;
+                cleanups.push(() => {
+                  if (status.onchange === onPermChange) {
+                    status.onchange = null;
+                  }
+                });
+              }
+              refreshSnapshot();
+            })
+            .catch(() => undefined);
+        }
+      }
+
+      return () => {
+        for (const dispose of cleanups) {
+          dispose();
+        }
+      };
+    },
+  );
+
+  const diagnostic = diagnoseBrowserNotification(snapshot, {
+    desktopEnabled,
+    frequency,
+  });
+
+  const handleDesktopToggle = async (nextChecked: boolean) => {
+    const opId = ++operationRef.current;
+    setFeedback(null);
+
+    if (!nextChecked) {
+      setDesktopNotificationsEnabled(false);
+      return;
+    }
+
+    const latest = refreshSnapshot();
+    if (
+      !latest.isSecureContext ||
+      latest.isIosNonStandalone ||
+      !latest.supported ||
+      latest.permission === "unsupported"
+    ) {
+      return;
+    }
+
+    if (latest.permission === "granted") {
+      setDesktopNotificationsEnabled(true);
+      return;
+    }
+
+    if (latest.permission === "denied") {
+      setFeedback({
+        tone: "warn",
+        message:
+          "浏览器已拦截通知权限，请先在浏览器地址栏左侧的站点设置中允许通知。",
+      });
+      return;
+    }
+
+    if (typeof Notification === "undefined") return;
+    setRequestingPermission(true);
+    try {
+      const nextPermission = await Promise.resolve(
+        Notification.requestPermission(),
+      );
+      if (!abortScope.alive() || opId !== operationRef.current) return;
+      refreshSnapshot();
+      if (nextPermission === "granted") {
+        setDesktopNotificationsEnabled(true);
+        toast.success("已开启桌面系统通知");
+      } else if (nextPermission === "denied") {
+        setDesktopNotificationsEnabled(false);
+        setFeedback({
+          tone: "warn",
+          message:
+            "浏览器已拒绝通知权限，请在浏览器地址栏站点设置中手动允许通知。",
+        });
+        toast.error("浏览器已拦截通知权限，请在浏览器站点设置中重新允许。");
+      } else {
+        setDesktopNotificationsEnabled(false);
+        setFeedback({
+          tone: "neutral",
+          message:
+            "尚未完成授权。请重新打开开关，并在浏览器弹出的权限请求中选择「允许」。",
+        });
+      }
+    } catch {
+      if (!abortScope.alive() || opId !== operationRef.current) return;
+      refreshSnapshot();
+      setFeedback({
+        tone: "warn",
+        message: "无法请求浏览器通知权限，请检查当前浏览器设置后重试。",
+      });
+      toast.error("无法请求浏览器通知权限");
+    } finally {
+      if (abortScope.alive() && opId === operationRef.current) {
+        setRequestingPermission(false);
+      }
+    }
+  };
+
+  const handleSendTestNotification = () => {
+    const latest = refreshSnapshot();
+    if (
+      !latest.isSecureContext ||
+      latest.isIosNonStandalone ||
+      !latest.supported ||
+      latest.permission !== "granted" ||
+      typeof Notification === "undefined"
+    ) {
+      setFeedback({
+        tone: "warn",
+        message: "当前通知权限未就绪，请先确认浏览器已允许通知后再试。",
+      });
+      return;
+    }
+
+    const body =
+      privacyMaskActive || !excerptEnabled
+        ? "测试桌面通知已送达（当前已开启摘要隐藏保护，真实消息正文不会暴露在弹窗中）。"
+        : "这是一条测试桌面通知。看到此弹窗即代表浏览器与系统通知链路畅通。";
+
+    try {
+      const notice = new Notification("ChisaBot 测试通知", {
+        body,
+        tag: `chisabot-test-notification-${Date.now()}`,
+      });
+      notice.onclick = () => {
+        try {
+          window.focus();
+        } catch {
+          // 忽略无焦点权限环境
+        }
+        void pcBridge()
+          ?.focusWindow?.()
+          .catch(() => undefined);
+        notice.close?.();
+      };
+      setFeedback({
+        tone: "ok",
+        message:
+          "已触发系统测试通知。若未看到桌面弹窗，请检查操作系统「勿扰 / 专注模式」及浏览器系统通知开关。",
+      });
+      toast.success("测试通知已发送，请留意屏幕弹窗");
+    } catch {
+      setFeedback({
+        tone: "warn",
+        message:
+          "浏览器未能弹出桌面通知，请检查浏览器及操作系统的通知权限设置。",
+      });
+      toast.error("无法发送测试桌面通知，请检查系统通知权限。");
+    }
+  };
 
   const handleFrequencyChange = (next: NotificationFrequency) => {
     if (next === frequency) return;
@@ -106,7 +549,9 @@ export function NotificationPreferencesSection() {
       {
         onSuccess: () => toast.success("通知频率已保存"),
         onError: (error: Error) =>
-          toast.fromError(error, { fallback: "保存通知频率失败，请稍后重试。" }),
+          toast.fromError(error, {
+            fallback: "保存通知频率失败，请稍后重试。",
+          }),
       },
     );
   };
@@ -126,27 +571,14 @@ export function NotificationPreferencesSection() {
     );
   };
 
-  const handleRequestPermission = async () => {
-    if (typeof Notification === "undefined") return;
-    try {
-      const next = await Notification.requestPermission();
-      setPermission(next);
-      if (next === "granted") {
-        toast.success("已开启桌面系统通知");
-      } else if (next === "denied") {
-        toast.error("浏览器已拦截通知权限，请在浏览器站点设置中重新允许。");
-      }
-    } catch {
-      toast.error("无法请求浏览器通知权限");
-    }
-  };
-
   const selectedFreqOption = NOTIFICATION_FREQUENCY_OPTIONS.find(
     (item) => item.id === frequency,
   );
   const selectedSoundOption = NOTIFICATION_SOUND_OPTIONS.find(
     (item) => item.id === sound,
   );
+
+  const effectiveExcerptChecked = excerptEnabled && !privacyMaskActive;
 
   return (
     <PageSection
@@ -158,39 +590,90 @@ export function NotificationPreferencesSection() {
     >
       <PageRows>
         <SettingsRow
-          actions={
-            permission === "granted" ? (
-              <StatusPill dot tone="ok">
-                {"已开启"}
-              </StatusPill>
-            ) : permission === "denied" ? (
-              <StatusPill tone="warn">{"已禁用"}</StatusPill>
-            ) : permission === "unsupported" ? (
-              <StatusPill tone="neutral">{"不支持"}</StatusPill>
-            ) : (
+          badge={
+            <StatusPill
+              data-state={diagnostic.state}
+              data-testid="browser-notification-status-pill"
+              dot={diagnostic.badgeDot}
+              tone={diagnostic.badgeTone}
+            >
+              {diagnostic.badgeLabel}
+            </StatusPill>
+          }
+          checked={diagnostic.switchChecked}
+          description={diagnostic.description}
+          disabled={diagnostic.switchDisabled || requestingPermission}
+          footer={
+            feedback ? (
+              <p
+                aria-live="polite"
+                className={
+                  feedback.tone === "warn"
+                    ? "text-destructive text-xs"
+                    : "text-muted-foreground text-xs"
+                }
+                data-testid="browser-notification-feedback"
+                role="status"
+              >
+                {feedback.message}
+              </p>
+            ) : undefined
+          }
+          icon={IconBellRinging}
+          kind="toggle"
+          onCheckedChange={(next) => {
+            void handleDesktopToggle(next);
+          }}
+          status={
+            diagnostic.canTest ? (
               <Button
-                onClick={() => void handleRequestPermission()}
+                data-testid="test-browser-notification"
+                onClick={handleSendTestNotification}
                 size="sm"
                 type="button"
                 variant="outline"
               >
                 <IconBellRinging className="size-3.5" />
-                {"开启通知"}
+                {"测试通知"}
               </Button>
-            )
+            ) : null
           }
-          description={
-            permission === "granted"
-              ? "已允许发送浏览器 / 桌面通知，点击通知将直接聚焦并跳转到对应会话。"
-              : permission === "denied"
-                ? "浏览器已禁止通知权限，请在浏览器地址栏站点权限中手动开启。"
-                : permission === "unsupported"
-                  ? "当前运行环境不支持浏览器 Notification API，将自动回落为站内轻提示。"
-                  : "开启后，即使切到其他应用或标签页，AI 回复完成时也会收到系统提醒。"
-          }
-          icon={IconBellRinging}
-          kind="control"
+          switchLabel="系统弹窗通知"
+          testId="browser-notification-row"
           title={"系统弹窗通知"}
+        />
+
+        <Separator />
+
+        <SettingsRow
+          badge={
+            privacyMaskActive ? (
+              <StatusPill
+                data-testid="notification-excerpt-masked-pill"
+                tone="warn"
+              >
+                {"已自动隐藏"}
+              </StatusPill>
+            ) : undefined
+          }
+          checked={effectiveExcerptChecked}
+          description={
+            privacyMaskActive
+              ? "全局隐私遮罩模式开启中，系统桌面通知已自动隐藏消息摘要，仅显示通用安全提醒；关闭隐私遮罩后自动恢复原有设置。"
+              : excerptEnabled
+                ? "在系统桌面通知中展示清洗后的单行纯文本摘要（自动剥离推理思考草稿与内联图片数据）。"
+                : "已隐藏具体消息正文，系统桌面通知仅提示收到新回复或任务状态，防止投屏与旁人窥视。"
+          }
+          disabled={privacyMaskActive}
+          icon={IconEyeOff}
+          kind="toggle"
+          onCheckedChange={(next) => {
+            setNotificationExcerptEnabled(next);
+          }}
+          settingItem="notifications.excerpt-preview"
+          switchLabel="在通知中显示消息摘要"
+          testId="notification-excerpt-row"
+          title={"在通知中显示消息摘要"}
         />
 
         <Separator />
@@ -376,7 +859,9 @@ export function PushDevicesSection() {
         setAddOpen(false);
       },
       onError: (error: Error) =>
-        toast.fromError(error, { fallback: "添加推送设备失败，请检查后重试。" }),
+        toast.fromError(error, {
+          fallback: "添加推送设备失败，请检查后重试。",
+        }),
     });
   };
 

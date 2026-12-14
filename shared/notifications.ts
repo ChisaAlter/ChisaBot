@@ -121,6 +121,192 @@ export function truncateNotificationText(
   return `${codePoints.slice(0, maxGraphemes - 1).join("")}…`;
 }
 
+const MAX_EXCERPT_SOURCE_CHARS = 65_536;
+const REASONING_TAG_RE =
+  /<(\/?)(?:think(?:ing)?|thought)(?=[\s/>]|$)(?:[^>]*>)?/gi;
+const TRAILING_PARTIAL_REASONING_TAG_RE =
+  /<\/?(?:t(?:h(?:i(?:n(?:k(?:i(?:n(?:g)?)?)?)?)?|o(?:u(?:g(?:h(?:t)?)?)?)?)?)?)$/i;
+
+/**
+ * 深度追踪剥离 `<think>` / `<thinking>` / `<thought>` 推理块：
+ * - 完整剥离单层与嵌套闭合推理块；
+ * - 剥离头部截断遗留的孤立闭合标签（`...草稿</think>正文`）；
+ * - 剥离流式未闭合的 `<think>...` / `<thought>...` 直至末尾，以及流式半截标签前缀（如 `<thi`）。
+ */
+function stripReasoningBlocks(input: string): string {
+  REASONING_TAG_RE.lastIndex = 0;
+  let depth = 0;
+  let lastEmitEnd = 0;
+  let out = "";
+
+  for (
+    let match = REASONING_TAG_RE.exec(input);
+    match !== null;
+    match = REASONING_TAG_RE.exec(input)
+  ) {
+    const isClosing = match[1] === "/";
+    const matchStart = match.index;
+    const matchEnd = matchStart + match[0].length;
+
+    if (isClosing) {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0) {
+          out += " ";
+          lastEmitEnd = matchEnd;
+        }
+      } else {
+        // 孤立闭合标签意味着前文属于头部被截断的推理草稿，整体丢弃前文
+        out = "";
+        lastEmitEnd = matchEnd;
+      }
+    } else {
+      if (depth === 0) {
+        out += input.slice(lastEmitEnd, matchStart);
+      }
+      depth += 1;
+      if (!match[0].endsWith(">")) {
+        // 起始标签本身在流式末尾被截断（如 `<think attr="1`），后续全部丢弃
+        break;
+      }
+    }
+  }
+
+  if (depth === 0) {
+    out += input.slice(lastEmitEnd);
+  }
+
+  return out.replace(TRAILING_PARTIAL_REASONING_TAG_RE, "");
+}
+
+function cleanInlineMarkdown(line: string): string {
+  let sentinel = "CHISACODESPAN";
+  while (line.includes(sentinel)) {
+    sentinel += "X";
+  }
+
+  const codeSpans: string[] = [];
+  let working = line.replace(/`+([^`\r\n]+?)`+/g, (_match, code: string) => {
+    const idx = codeSpans.length;
+    codeSpans.push(code);
+    return `@@${sentinel}${idx}@@`;
+  });
+  working = working.replace(/`+/g, "");
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    working = working.replace(/(\*{1,3}|~~)(?!\s)(.+?)(?<!\s)\1/g, "$2");
+    working = working.replace(
+      /(^|[^\p{L}\p{N}_])(_{1,2})(?![_\s])(.+?)(?<![_\s])\2(?=$|[^\p{L}\p{N}_])/gu,
+      "$1$3",
+    );
+  }
+
+  if (codeSpans.length > 0) {
+    const restoreRe = new RegExp(`@@${sentinel}(\\d+)@@`, "g");
+    working = working.replace(
+      restoreRe,
+      (_match, rawIdx: string) => codeSpans[Number(rawIdx)] ?? "",
+    );
+  }
+
+  return working;
+}
+
+/**
+ * 通知摘要隐私清洗纯函数：
+ * 1. 彻底剥离闭合、嵌套、头部截断与流式未闭合的 `<think>` / `<thinking>` / `<thought>` 推理内容；
+ * 2. 剥离 `data:image/...` 内联 Base64 串、HTML/Markdown 图片及链接 URL 噪音；
+ * 3. 将围栏代码块、行内代码、标题、引用、列表、粗斜体与删除线清洗为可读的单行纯文本；
+ * 4. 按 Unicode 码点安全截断（不劈开 Emoji 或 CJK 扩展区代理对）。
+ */
+export function sanitizeNotificationExcerpt(
+  raw: string,
+  maxLength = 140,
+): string {
+  if (typeof raw !== "string" || !raw || !Number.isFinite(maxLength)) {
+    return "";
+  }
+  const maxCodePoints = Math.floor(maxLength);
+  if (maxCodePoints <= 0) return "";
+
+  const bounded = raw
+    .slice(0, MAX_EXCERPT_SOURCE_CHARS)
+    .replace(/[\uD800-\uDBFF]$/, "");
+
+  // 1. 剥离推理块与 HTML 注释
+  let text = stripReasoningBlocks(bounded).replace(
+    /<!--[\s\S]*?(?:-->|$)/g,
+    " ",
+  );
+
+  // 2. 剥离 Markdown 图片（含流式未闭合尾部图片）、HTML <img> 与裸 data:image/... Base64 串
+  text = text
+    .replace(
+      /!\[[^[\]\n]*\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)(?:\s+["'][^"'\n]*["'])?\)/g,
+      " ",
+    )
+    .replace(/!\[[^[\]\n]*\]\[[^[\]\n]*\]/g, " ")
+    .replace(/!\[[^[\]\n]*(?:\]\([^)\n]*)?$/g, " ")
+    .replace(/<img\b[^>]*>?/gi, " ")
+    .replace(/\bdata:image\/[^\s)"'<>`]*/gi, " ");
+
+  // 3. 剥离 Markdown 链接 / HTML <a> 的目标 URL 噪音（保留可读锚文本），移除自动链接与引用链接定义
+  text = text
+    .replace(
+      /\[([^[\]\n]*)\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+["'][^"'\n]*["'])?\)/g,
+      "$1",
+    )
+    .replace(/\[([^[\]\n]*)\]\([^)\n]*$/g, "$1")
+    .replace(/<a\b[^>]*>([\s\S]*?)<\/a\s*>/gi, "$1")
+    .replace(/<(?:https?:\/\/|mailto:)[^>\s]+>/gi, " ")
+    .replace(/^\s*\[[^\]\n]+\]:\s*\S+.*$/gm, " ")
+    .replace(/<br\s*\/?>/gi, " ");
+
+  // 4. 逐行清洗代码块围栏、标题、引用、列表、分隔线及粗斜体等行内 Markdown 语法
+  const cleanedLines: string[] = [];
+  for (const rawLine of text.split(/\r\n|[\r\n\u2028\u2029]/)) {
+    let line = rawLine.trim();
+    if (!line) continue;
+    // 代码块围栏（```ts / ~~~）与水平分割线
+    if (/^(?:`{3,}|~{3,})/.test(line)) continue;
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) continue;
+    // Markdown 表格分隔行（如 | --- | :---: |）
+    if (line.includes("|") && /^[|\s:-]+$/.test(line) && line.includes("-")) {
+      continue;
+    }
+
+    line = line
+      .replace(/^(?:>\s*)+/, "")
+      .replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "")
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/\s+#+\s*$/, "")
+      .replace(/^(?:[-+*]|\d+[.)])\s+\[[ xX]\]\s+/, "")
+      .replace(/^(?:[-+*]|\d+[.)])\s+/, "");
+
+    line = cleanInlineMarkdown(line).replace(/\s+/g, " ").trim();
+    if (line) {
+      cleanedLines.push(line);
+    }
+  }
+
+  if (cleanedLines.length === 0) return "";
+  const singleLine = cleanedLines.join(" ").replace(/\s+/g, " ").trim();
+  if (!singleLine) return "";
+
+  // 5. 按 Unicode 码点安全截断
+  const codePoints = Array.from(singleLine);
+  if (codePoints.length <= maxCodePoints) {
+    return singleLine;
+  }
+  if (maxCodePoints === 1) {
+    return "…";
+  }
+  return `${codePoints
+    .slice(0, maxCodePoints - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
 const SAFE_ENTITY_ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
 const BARK_KEY_RE = /^[A-Za-z0-9_-]{8,256}$/;
 
