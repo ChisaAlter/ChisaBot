@@ -3882,6 +3882,382 @@ function checkInlineDdlRatchet(): void {
   }
 }
 
+// ============================================================================
+// Rules 21–23: Frontend UX Copy, Focus-Visible Modality & Feedback Surface Guards
+// ============================================================================
+
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+
+const NON_RENDERED_JSX_ATTRS: ReadonlySet<string> = new Set([
+  "className",
+  "class",
+  "style",
+  "key",
+  "id",
+  "ref",
+  "slot",
+  "d",
+  "viewBox",
+  "points",
+  "transform",
+  "fill",
+  "stroke",
+  "clipPath",
+  "mask",
+  "filter",
+  "xmlns",
+  "href",
+  "src",
+  "srcSet",
+  "to",
+  "from",
+  "params",
+  "search",
+  "hash",
+  "target",
+  "rel",
+  "download",
+  "type",
+  "name",
+  "htmlFor",
+  "for",
+  "form",
+  "pattern",
+  "accept",
+  "autoComplete",
+  "inputMode",
+  "enterKeyHint",
+  "role",
+  "aria-labelledby",
+  "aria-describedby",
+  "aria-controls",
+  "aria-owns",
+  "aria-activedescendant",
+  "testId",
+]);
+
+function isNonRenderedJsxAttrName(attrName: string): boolean {
+  if (NON_RENDERED_JSX_ATTRS.has(attrName)) return true;
+  if (attrName.startsWith("data-")) return true;
+  if (/^on[A-Z]/.test(attrName)) return true;
+  return false;
+}
+
+function hasIsolatedSingleEmDash(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) !== 0x2014) continue;
+    const prevIsEm = i > 0 && text.charCodeAt(i - 1) === 0x2014;
+    const nextIsEm = i + 1 < text.length && text.charCodeAt(i + 1) === 0x2014;
+    if (!prevIsEm && !nextIsEm) return true;
+  }
+  return false;
+}
+
+export function findJsxCjkSingleEmDashViolations(
+  sf: ts.SourceFile,
+  relFile: string,
+): Violation[] {
+  const normalized = toPosix(relFile);
+  if (
+    !normalized.startsWith("app/src/") ||
+    !normalized.endsWith(".tsx") ||
+    isVendorFile(normalized)
+  ) {
+    return [];
+  }
+
+  const found: Violation[] = [];
+  const reportIfMixed = (text: string, node: ts.Node) => {
+    if (CJK_CHAR_RE.test(text) && hasIsolatedSingleEmDash(text)) {
+      found.push({
+        rule: "Rule 21 (jsx-cjk-no-single-em-dash)",
+        file: normalized,
+        line: lineOf(sf, node),
+        message:
+          'JSX Chinese copy must not mix isolated single English em-dash "—" (\\u2014); use standard Chinese punctuation (，/：/——/·) or rewrite naturally',
+      });
+    }
+  };
+
+  const inspectJsxAttributes = (attrs: ts.JsxAttributes) => {
+    for (const prop of attrs.properties) {
+      if (ts.isJsxAttribute(prop)) {
+        if (!prop.initializer) continue;
+        const attrName = prop.name.getText(sf);
+        const rendered = !isNonRenderedJsxAttrName(attrName);
+        visit(prop.initializer, rendered);
+      } else if (ts.isJsxSpreadAttribute(prop)) {
+        visit(prop.expression, false);
+      }
+    }
+  };
+
+  const inspectJsxChildren = (children: ts.NodeArray<ts.JsxChild>) => {
+    for (const child of children) {
+      if (ts.isJsxText(child)) {
+        reportIfMixed(child.text, child);
+      } else if (ts.isJsxExpression(child)) {
+        if (child.expression) visit(child.expression, true);
+      } else {
+        visit(child, false);
+      }
+    }
+  };
+
+  const visit = (node: ts.Node, inRenderedText: boolean) => {
+    if (ts.isJsxElement(node)) {
+      inspectJsxAttributes(node.openingElement.attributes);
+      inspectJsxChildren(node.children);
+      return;
+    }
+    if (ts.isJsxSelfClosingElement(node)) {
+      inspectJsxAttributes(node.attributes);
+      return;
+    }
+    if (ts.isJsxFragment(node)) {
+      inspectJsxChildren(node.children);
+      return;
+    }
+    if (inRenderedText) {
+      if (ts.isStringLiteralLike(node)) {
+        reportIfMixed(node.text, node);
+        return;
+      }
+      if (ts.isTemplateExpression(node)) {
+        const combinedStatic = [
+          node.head.text,
+          ...node.templateSpans.map((span) => span.literal.text),
+        ].join(" ");
+        reportIfMixed(combinedStatic, node);
+        for (const span of node.templateSpans) {
+          visit(span.expression, true);
+        }
+        return;
+      }
+      if (ts.isCallExpression(node)) {
+        visit(node.expression, false);
+        for (const arg of node.arguments) {
+          visit(arg, false);
+        }
+        return;
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, inRenderedText));
+  };
+
+  visit(sf, false);
+  return found;
+}
+
+export const FOCUS_VISIBLE_MATCHES_ALLOWLIST: ReadonlySet<string> = new Set([
+  "app/src/lib/focus-modality.ts",
+  "app/src/components/layout/toggle-tip.tsx",
+  "app/src/components/rich-previews/link-card.tsx",
+]);
+
+function exprContainsFocusVisibleSelector(
+  expr: ts.Expression,
+  stringBindings: ReadonlyMap<string, string>,
+): boolean {
+  const unwrapped = unwrapExpr(expr);
+  if (ts.isStringLiteralLike(unwrapped)) {
+    return unwrapped.text.includes(":focus-visible");
+  }
+  if (ts.isTemplateExpression(unwrapped)) {
+    if (unwrapped.head.text.includes(":focus-visible")) return true;
+    return unwrapped.templateSpans.some((span) =>
+      span.literal.text.includes(":focus-visible"),
+    );
+  }
+  if (ts.isIdentifier(unwrapped)) {
+    const bound = stringBindings.get(unwrapped.text);
+    return bound ? bound.includes(":focus-visible") : false;
+  }
+  return false;
+}
+
+export function findRawFocusVisibleMatchesViolations(
+  sf: ts.SourceFile,
+  relFile: string,
+  allowlist: ReadonlySet<string> = FOCUS_VISIBLE_MATCHES_ALLOWLIST,
+): Violation[] {
+  const normalized = toPosix(relFile);
+  if (!normalized.startsWith("app/src/") || isVendorFile(normalized)) return [];
+  if (allowlist.has(normalized)) return [];
+
+  const stringBindings = new Map<string, string>();
+  const collectStrings = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer
+    ) {
+      const init = unwrapExpr(node.initializer);
+      if (ts.isStringLiteralLike(init)) {
+        stringBindings.set(node.name.text, init.text);
+      }
+    }
+    ts.forEachChild(node, collectStrings);
+  };
+  collectStrings(sf);
+
+  const found: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.arguments.length >= 1) {
+      const callee = unwrapExpr(node.expression);
+      const isMatchesCall =
+        (ts.isPropertyAccessExpression(callee) &&
+          callee.name.text === "matches") ||
+        (ts.isElementAccessExpression(callee) &&
+          callee.argumentExpression !== undefined &&
+          ts.isStringLiteralLike(callee.argumentExpression) &&
+          callee.argumentExpression.text === "matches");
+      const arg0 = node.arguments[0];
+      if (
+        isMatchesCall &&
+        arg0 &&
+        exprContainsFocusVisibleSelector(arg0, stringBindings)
+      ) {
+        found.push({
+          rule: "Rule 22 (ui-no-raw-focus-visible-matches)",
+          file: normalized,
+          line: lineOf(sf, node),
+          message:
+            'Direct DOM .matches(":focus-visible") query is forbidden outside focus/lazy-trigger primitives; use focus-modality or CSS :focus-visible',
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function jsxAttrContainsStringToken(
+  attr: ts.JsxAttribute,
+  predicate: (text: string) => boolean,
+): boolean {
+  if (!attr.initializer) return false;
+  let matched = false;
+  const visit = (node: ts.Node) => {
+    if (matched) return;
+    if (isTextNode(node) && predicate(node.text)) {
+      matched = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(attr.initializer);
+  return matched;
+}
+
+function hasTailwindFixedPositionClass(text: string): boolean {
+  for (const rawToken of text.split(/\s+/)) {
+    if (!rawToken) continue;
+    const base = (rawToken.split(":").pop() ?? rawToken).replace(/^!/, "");
+    if (base === "fixed") return true;
+  }
+  return false;
+}
+
+function jsxStyleAttrHasFixedPosition(attr: ts.JsxAttribute): boolean {
+  if (!attr.initializer || !ts.isJsxExpression(attr.initializer)) return false;
+  let hasFixed = false;
+  const visit = (node: ts.Node) => {
+    if (hasFixed) return;
+    if (
+      ts.isPropertyAssignment(node) &&
+      getPropertyNameText(node.name) === "position"
+    ) {
+      const val = unwrapExpr(node.initializer);
+      if (ts.isStringLiteralLike(val) && val.text.trim() === "fixed") {
+        hasFixed = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(attr.initializer);
+  return hasFixed;
+}
+
+export function findFloatingRawAlertBannerViolations(
+  sf: ts.SourceFile,
+  relFile: string,
+): Violation[] {
+  const normalized = toPosix(relFile);
+  if (!normalized.startsWith("app/src/routes/") || isVendorFile(normalized)) {
+    return [];
+  }
+
+  const found: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tagName = ts.isIdentifier(node.tagName) ? node.tagName.text : null;
+      if (tagName && /^[a-z]/.test(tagName)) {
+        let hasRoleAlert = false;
+        let hasFixedPosition = false;
+
+        for (const prop of node.attributes.properties) {
+          if (!ts.isJsxAttribute(prop)) continue;
+          const attrName = prop.name.getText(sf);
+          if (attrName === "role") {
+            if (
+              jsxAttrContainsStringToken(prop, (txt) =>
+                txt.trim().split(/\s+/).includes("alert"),
+              )
+            ) {
+              hasRoleAlert = true;
+            }
+          } else if (attrName === "className") {
+            if (
+              jsxAttrContainsStringToken(prop, hasTailwindFixedPositionClass)
+            ) {
+              hasFixedPosition = true;
+            }
+          } else if (attrName === "style") {
+            if (jsxStyleAttrHasFixedPosition(prop)) {
+              hasFixedPosition = true;
+            }
+          }
+        }
+
+        if (hasRoleAlert && hasFixedPosition) {
+          found.push({
+            rule: "Rule 23 (ui-no-floating-raw-alert-banner)",
+            file: normalized,
+            line: lineOf(sf, node),
+            message: `Raw floating global alert element <${tagName} role="alert"> with fixed positioning is forbidden in route files; use canonical Toast, ErrorCard, Dialog, or inline field status`,
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function checkFrontendUxCopyAndSurfaceGuards(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrc, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    if (isVendorFile(rel)) continue;
+    const { sf } = parseSource(file);
+    for (const v of findJsxCjkSingleEmDashViolations(sf, rel)) {
+      violations.push(v);
+    }
+    for (const v of findRawFocusVisibleMatchesViolations(sf, rel)) {
+      violations.push(v);
+    }
+    for (const v of findFloatingRawAlertBannerViolations(sf, rel)) {
+      violations.push(v);
+    }
+  }
+}
+
 if (import.meta.main) {
   checkCrossBoundaryImports();
   checkDomainRedLines();
@@ -3903,6 +4279,7 @@ if (import.meta.main) {
   checkCssFormControlContracts();
   checkCssSemanticColorContracts();
   checkInlineDdlRatchet();
+  checkFrontendUxCopyAndSurfaceGuards();
 
   if (violations.length > 0) {
     console.error(
@@ -3915,5 +4292,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 20 rules clean).");
+  console.log("OK: AST architecture guard passed (all 23 rules clean).");
 }

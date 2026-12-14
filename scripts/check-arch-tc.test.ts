@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import ts from "typescript";
 import {
+  FOCUS_VISIBLE_MATCHES_ALLOWLIST,
   findBuiltInThemeAccentContrastViolations,
   findCssSingleOwnerViolations,
+  findFloatingRawAlertBannerViolations,
   findInlineDdlViolations,
+  findJsxCjkSingleEmDashViolations,
   findLegacyDialectViolations,
+  findRawFocusVisibleMatchesViolations,
   guideHeadings,
   LEGACY_INLINE_DDL_ALLOWLIST,
   projectDocsInLine,
@@ -229,5 +233,241 @@ describe("Rule 20: inline DDL ratchet", () => {
     expect(
       LEGACY_INLINE_DDL_ALLOWLIST.has("server/src/channels/search-index.ts"),
     ).toBe(false);
+  });
+});
+
+function parseTsx(source: string, file: string): ts.SourceFile {
+  return ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+}
+
+describe("Rule 21: JSX Chinese copy forbids isolated single English em-dash", () => {
+  const sampleFile = "app/src/routes/_authed/settings/example.tsx";
+
+  test("flags isolated single em-dash mixed with Chinese in JsxText, props, and JSX expressions", () => {
+    expect(
+      findJsxCjkSingleEmDashViolations(
+        parseTsx(
+          "export const View = () => <p>读取失败 — 请重试</p>;",
+          sampleFile,
+        ),
+        sampleFile,
+      ),
+    ).toMatchObject([
+      {
+        rule: "Rule 21 (jsx-cjk-no-single-em-dash)",
+        file: sampleFile,
+        line: 1,
+      },
+    ]);
+
+    expect(
+      findJsxCjkSingleEmDashViolations(
+        parseTsx(
+          'export const View = () => <PageShell description="尚未发布 — 机器人不可见" />;',
+          sampleFile,
+        ),
+        sampleFile,
+      ),
+    ).toHaveLength(1);
+
+    expect(
+      findJsxCjkSingleEmDashViolations(
+        parseTsx(
+          `export const View = ({ code }: { code: number }) => <span>{\`状态 \${code} — 请检查配置\`}</span>;`,
+          sampleFile,
+        ),
+        sampleFile,
+      ),
+    ).toHaveLength(1);
+
+    // Still catches an isolated single em-dash even when the same text also contains a valid double em-dash.
+    expect(
+      findJsxCjkSingleEmDashViolations(
+        parseTsx(
+          "export const View = () => <p>前置说明——补充内容 — 孤立破折号</p>;",
+          sampleFile,
+        ),
+        sampleFile,
+      ),
+    ).toHaveLength(1);
+
+    // Nested JSX inside a non-rendered prop like `render={...}` is still checked.
+    expect(
+      findJsxCjkSingleEmDashViolations(
+        parseTsx(
+          'export const View = () => <Item render={<Button title="保存失败 — 重试" />} />;',
+          sampleFile,
+        ),
+        sampleFile,
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("allows standard Chinese double em-dash (——), comments, standalone fallback placeholders, and non-rendered props", () => {
+    expect(
+      findJsxCjkSingleEmDashViolations(
+        parseTsx(
+          [
+            "// 注释里的单破折号 — 不应报错",
+            "export function View({ tokens, hint }: { tokens?: number; hint: string }) {",
+            "  return (",
+            "    <div",
+            '      className="card"',
+            '      data-debug="调试 — 内部属性"',
+            '      id="section—中文"',
+            '      href="/docs#章节—1"',
+            "    >",
+            "      {/* JSX 注释里的单破折号 — 不应报错 */}",
+            "      <p>已过期——这个问题不再接受回答。</p>",
+            `      <PageShell description={\`机器人建好了——\${hint}\`} />`,
+            `      <span>{\`输入 \${tokens ?? "—"} / 输出 \${tokens ?? "—"}\`}</span>`,
+            '      <svg viewBox="0 0 16 16"><path d="M0 0 L16 16" /></svg>',
+            "    </div>",
+            "  );",
+            "}",
+          ].join("\n"),
+          sampleFile,
+        ),
+        sampleFile,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('Rule 22: disallow raw .matches(":focus-visible") outside focus/lazy-trigger primitives', () => {
+  test("flags direct and indirect .matches(':focus-visible') in business components and routes", () => {
+    const routeFile = "app/src/routes/_authed/settings/custom.tsx";
+    expect(
+      findRawFocusVisibleMatchesViolations(
+        parseTsx(
+          'export const check = (el: Element) => el.matches(":focus-visible");',
+          routeFile,
+        ),
+        routeFile,
+      ),
+    ).toMatchObject([
+      {
+        rule: "Rule 22 (ui-no-raw-focus-visible-matches)",
+        file: routeFile,
+        line: 1,
+      },
+    ]);
+
+    const bizComp = "app/src/components/settings/custom-row.tsx";
+    expect(
+      findRawFocusVisibleMatchesViolations(
+        parseTsx(
+          'const SEL = ":focus-visible";\nexport const check = (el?: Element) => el?.matches(SEL);',
+          bizComp,
+        ),
+        bizComp,
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("permits allowlisted focus/lazy-trigger primitives and unrelated .matches() selectors", () => {
+    for (const allowedFile of FOCUS_VISIBLE_MATCHES_ALLOWLIST) {
+      expect(
+        findRawFocusVisibleMatchesViolations(
+          parseTsx(
+            'export const isKeyboardFocused = (el: Element) => el.matches(":focus-visible");',
+            allowedFile,
+          ),
+          allowedFile,
+        ),
+      ).toEqual([]);
+    }
+
+    const otherFile = "app/src/lib/sidebar-search-nav.ts";
+    expect(
+      findRawFocusVisibleMatchesViolations(
+        parseTsx(
+          '// el.matches(":focus-visible") in comment is ignored\nexport const isAnchor = (el: Element) => el.matches("a[href]");',
+          otherFile,
+        ),
+        otherFile,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 23: forbid raw floating fixed role='alert' banners in route files", () => {
+  const routeFile = "app/src/routes/_authed/settings/connection.tsx";
+
+  test("flags raw intrinsic elements combining role='alert' with fixed positioning in routes", () => {
+    expect(
+      findFloatingRawAlertBannerViolations(
+        parseTsx(
+          'export const Banner = () => <div role="alert" className="fixed right-4 bottom-4 rounded-lg bg-destructive p-3">连接已断开</div>;',
+          routeFile,
+        ),
+        routeFile,
+      ),
+    ).toMatchObject([
+      {
+        rule: "Rule 23 (ui-no-floating-raw-alert-banner)",
+        file: routeFile,
+        line: 1,
+      },
+    ]);
+
+    expect(
+      findFloatingRawAlertBannerViolations(
+        parseTsx(
+          'export const Banner = ({ open }: { open: boolean }) => <div role="alert" className={cn("sm:fixed inset-x-4 top-4", open && "flex")}>更新提示</div>;',
+          routeFile,
+        ),
+        routeFile,
+      ),
+    ).toHaveLength(1);
+
+    expect(
+      findFloatingRawAlertBannerViolations(
+        parseTsx(
+          'export const Banner = ({ err }: { err: boolean }) => <aside role={err ? "alert" : "status"} style={{ position: "fixed", bottom: 16 }}>异常</aside>;',
+          routeFile,
+        ),
+        routeFile,
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("allows inline route validation alerts, table-fixed utility, canonical ErrorCard, and UI primitive files", () => {
+    expect(
+      findFloatingRawAlertBannerViolations(
+        parseTsx(
+          [
+            "export function FormSection({ err }: { err?: string }) {",
+            "  return (",
+            "    <div>",
+            '      {err ? <p role="alert" className="mt-1 text-xs text-destructive">{err}</p> : null}',
+            '      <div role="alert" className="rounded-md border p-3 table-fixed">行内错误摘要</div>',
+            '      <ErrorCard title="加载失败" description="请检查网络后重试。" />',
+            "    </div>",
+            "  );",
+            "}",
+          ].join("\n"),
+          routeFile,
+        ),
+        routeFile,
+      ),
+    ).toEqual([]);
+
+    const uiToastFile = "app/src/components/ui/toast.tsx";
+    expect(
+      findFloatingRawAlertBannerViolations(
+        parseTsx(
+          'export const ToastViewport = () => <div role="alert" className="fixed right-4 bottom-4">Toast</div>;',
+          uiToastFile,
+        ),
+        uiToastFile,
+      ),
+    ).toEqual([]);
   });
 });

@@ -154,7 +154,7 @@ function ApprovalPrefsPage() {
   );
   return (
     <PageShell
-      description="机器人做有后果的事之前——对外发消息、删除东西、付款购买、操作你的电脑——按这里决定先问你还是直接做。问的时候聊天里会出一张确认卡片，点「确认」它才继续；若通过微信 / QQ / 飞书 / Telegram 对话，也可直接回复「允许」或「拒绝」远程审批。你在聊天里说「以后 X 不用问我」，机器人也会记到这里。"
+      description="设置机器人执行敏感操作前是先向你确认还是直接执行。"
       title="权限与审批"
     >
       <BotPermissionsSection />
