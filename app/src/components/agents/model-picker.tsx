@@ -1,10 +1,11 @@
 import {
+  IconArrowBackUp,
   IconChevronDown,
   IconRefresh,
   IconSparkles,
 } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { createContext, memo, useContext, useState } from "react";
 import type { ModelPickerPopoverProps } from "@/components/agents/model-picker-popover";
 import { lazyPart } from "@/components/ui/lazy-part";
@@ -18,6 +19,16 @@ import { useExternalConnection } from "@/hooks";
 import { botCoreQueryOptions } from "@/lib/agent-core/queries";
 import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
+import { useConversationScope } from "@/lib/chat/conversation-scope";
+import {
+  clearThreadModelOverride,
+  getThreadReasoningEffortOption,
+  newTopicThreadKey,
+  syncThreadOverrideAccount,
+  type ThreadReasoningEffort,
+  useThreadModelOverride,
+} from "@/lib/chat/thread-model-overrides";
 import {
   type ModelCatalogBannerState,
   shouldRefetchCatalogOnOpen,
@@ -200,23 +211,86 @@ export const IDLE_MODEL_PICKER_OPEN_REQUEST: ModelPickerOpenRequest = {
 export const ModelPickerOpenRequestContext =
   createContext<ModelPickerOpenRequest>(IDLE_MODEL_PICKER_OPEN_REQUEST);
 
+const THINKING_TICK_HEIGHTS = ["h-1", "h-[7px]", "h-2.5"] as const;
+
+/** 微型三阶思考深度刻度指示器（仅使用 opacity 渲染，零几何布局过渡）。 */
+export function ThinkingTicks({
+  effort,
+  className,
+}: {
+  effort: ThreadReasoningEffort;
+  className?: string;
+}) {
+  const option = getThreadReasoningEffortOption(effort);
+  const isDefault = effort === "default";
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("inline-flex items-end gap-[2px]", className)}
+      data-effort={effort}
+    >
+      {THINKING_TICK_HEIGHTS.map((heightClass, index) => {
+        const active = !isDefault && index < option.ticks;
+        return (
+          <i
+            className={cn(
+              "block w-[2px] rounded-full transition-opacity duration-150",
+              heightClass,
+              active
+                ? "bg-[var(--accent)] opacity-100"
+                : isDefault
+                  ? "bg-current opacity-45"
+                  : "bg-current opacity-25",
+            )}
+            key={heightClass}
+          />
+        );
+      })}
+    </span>
+  );
+}
+
 export function ModelPillContent({
   effectiveProvider,
   effectiveName,
   modelMissing,
   badHealth,
   saving,
+  isThreadModelOverride = false,
+  reasoningEffort = "default",
 }: {
   effectiveProvider: string;
   effectiveName: string;
   modelMissing: boolean;
   badHealth: boolean;
   saving: boolean;
+  isThreadModelOverride?: boolean;
+  reasoningEffort?: ThreadReasoningEffort;
 }) {
+  const effortOption = getThreadReasoningEffortOption(reasoningEffort);
+  const showThinkingBadge = reasoningEffort !== "default";
   return (
     <>
       <ProviderMark provider={effectiveProvider} />
       <span className="model-pill-name truncate">{effectiveName}</span>
+      {isThreadModelOverride ? (
+        <span
+          className="model-pill-tag"
+          data-testid="model-pill-thread-scope-badge"
+        >
+          {"本对话"}
+        </span>
+      ) : null}
+      {showThinkingBadge ? (
+        <span
+          className="model-pill-tag inline-flex items-center gap-1"
+          data-effort={reasoningEffort}
+          data-testid="model-pill-thinking-badge"
+        >
+          <ThinkingTicks effort={reasoningEffort} />
+          <span>{effortOption.shortLabel}</span>
+        </span>
+      ) : null}
       {/*
         被下线的模型要一眼看得出来（2026-10-20）：以前只有颜色和 tooltip，发送照样失败。
         现在药丸上直接写「已失效」，配合发送前的拦截。
@@ -241,6 +315,8 @@ function PillFallbackButton({
   modelMissing,
   badHealth,
   saving,
+  isThreadModelOverride = false,
+  reasoningEffort = "default",
   onOpen,
 }: {
   className: string;
@@ -251,6 +327,8 @@ function PillFallbackButton({
   modelMissing: boolean;
   badHealth: boolean;
   saving: boolean;
+  isThreadModelOverride?: boolean;
+  reasoningEffort?: ThreadReasoningEffort;
   onOpen?: () => void;
 }) {
   return (
@@ -287,7 +365,9 @@ function PillFallbackButton({
         badHealth={badHealth}
         effectiveName={effectiveName}
         effectiveProvider={effectiveProvider}
+        isThreadModelOverride={isThreadModelOverride}
         modelMissing={modelMissing}
+        reasoningEffort={reasoningEffort}
         saving={saving}
       />
     </button>
@@ -306,8 +386,10 @@ function renderModelPickerFallback(
       disabled={props.locked}
       effectiveName={props.effectiveName}
       effectiveProvider={props.effectiveProvider}
+      isThreadModelOverride={Boolean(props.threadOverride.modelId)}
       modelMissing={props.modelMissing}
       onOpen={onOpen}
+      reasoningEffort={props.threadOverride.reasoningEffort ?? "default"}
       saving={props.saving}
       title={titleOverride ?? props.pillTitle}
     />
@@ -361,6 +443,27 @@ function ModelPickerImpl({
   agentId: string;
   disabled?: boolean;
 }) {
+  const queryClient = useQueryClient();
+  const currentUser = queryClient.getQueryData<AuthenticatedUser>(
+    authKeys.currentUser(),
+  );
+  const accountId = currentUser?.id ?? null;
+  const conversationScope = useConversationScope();
+  const pathname = useRouterState({
+    select: (routerState) => routerState.location.pathname,
+  });
+  const threadId =
+    conversationScope?.threadId ||
+    (pathname === "/channel/new" && agentId
+      ? newTopicThreadKey(agentId)
+      : undefined);
+  const hasThreadScope = Boolean(threadId);
+
+  useExternalConnection(accountId, () => {
+    syncThreadOverrideAccount(accountId);
+  });
+  const threadOverride = useThreadModelOverride(threadId, accountId);
+
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
   const agentList = useQuery(agentListQueryOptions());
@@ -416,7 +519,8 @@ function ModelPickerImpl({
           isProviderManaged ||
           state.isError ||
           (state.data !== undefined &&
-            (!state.data.available || !state.data.canManage))
+            (!state.data.available ||
+              (!state.data.canManage && !hasThreadScope)))
         ? "discard"
         : state.data
           ? "open"
@@ -496,26 +600,47 @@ function ModelPickerImpl({
     );
   }
 
-  const effective = state.data.model;
+  const threadModelId = hasThreadScope ? threadOverride.modelId : undefined;
+  const isThreadModelOverride = Boolean(threadModelId);
+  const activeReasoningEffort: ThreadReasoningEffort = hasThreadScope
+    ? (threadOverride.reasoningEffort ?? "default")
+    : "default";
+
+  const effective = threadModelId || state.data.model;
   const effectiveProvider = providerOf(effective, models);
   const effectiveName = shortName(effective, models);
+  const botDefaultName = shortName(state.data.model, models);
   const modelMissing = modelMissingFromCatalog(
     { model: effective },
     catalog.data,
   );
   const catalogFailed = catalog.isError && !catalog.data;
   // 目录暂未返回或失败时不锁定触发按钮，确保用户能点开弹层查看报错、刷新目录或切回部署默认。
-  const locked = disabled || saving || !state.data.canManage;
+  // 在聊天会话（hasThreadScope）内，非管理员/非拥有者仍可调整本次对话思考深度与仅本次对话的临时模型。
+  const locked =
+    disabled || saving || (!state.data.canManage && !hasThreadScope);
+  const hasCompactBadges =
+    isThreadModelOverride || activeReasoningEffort !== "default";
   const pillClassName = cn(
     "model-pill",
+    hasCompactBadges && "max-w-[248px]",
     (modelMissing || catalogFailed) && "model-pill-warn",
     saving && "model-pill-busy",
   );
   const pillTitle = [
-    state.data.overrideModel
-      ? effective
-      : `部署默认 · ${state.data.defaultModel}`,
-    !state.data.canManage ? "只有此机器人的拥有者或管理员可以更改模型" : "",
+    isThreadModelOverride
+      ? `仅本次对话 · ${effective}（机器人默认：${state.data.model}）`
+      : state.data.overrideModel
+        ? effective
+        : `部署默认 · ${state.data.defaultModel}`,
+    activeReasoningEffort !== "default"
+      ? `本次对话思考深度 · ${getThreadReasoningEffortOption(activeReasoningEffort).label}`
+      : "",
+    !state.data.canManage
+      ? hasThreadScope
+        ? "当前可调整本次对话配置；机器人全局默认模型仅拥有者或管理员可改"
+        : "只有此机器人的拥有者或管理员可以更改模型"
+      : "",
     modelMissing ? "当前模型已不可用，请重新选择" : "",
     catalogFailed
       ? catalog.error?.message || "模型列表加载失败，点击展开重试"
@@ -524,45 +649,77 @@ function ModelPickerImpl({
     .filter(Boolean)
     .join("\n");
 
+  const resetThreadModelButton =
+    isThreadModelOverride && !disabled ? (
+      <button
+        aria-label="恢复机器人默认模型"
+        className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-full border border-input bg-[var(--control-bg,rgba(255,255,255,0.55))] px-2 text-xs font-medium text-muted-foreground transition-[transform,opacity] duration-150 hover:text-foreground active:scale-95 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-2"
+        data-testid="model-pill-reset-thread-model"
+        onClick={() => {
+          syncThreadOverrideAccount(accountId);
+          clearThreadModelOverride(threadId, {
+            keepReasoningEffort: true,
+            accountId,
+          });
+        }}
+        title={`恢复机器人默认模型（${botDefaultName}）`}
+        type="button"
+      >
+        <IconArrowBackUp className="size-3.5 shrink-0" />
+        <span>{"恢复默认"}</span>
+      </button>
+    ) : null;
+
   if (!activated) {
     return (
-      <PillFallbackButton
-        badHealth={healthOf(effectiveProvider, catalog.data) === "bad"}
-        className={pillClassName}
-        disabled={locked}
-        effectiveName={effectiveName}
-        effectiveProvider={effectiveProvider}
-        modelMissing={modelMissing}
-        onOpen={() => {
-          setActivated(true);
-          handleOpenChange(true);
-        }}
-        saving={saving}
-        title={pillTitle}
-      />
+      <>
+        <PillFallbackButton
+          badHealth={healthOf(effectiveProvider, catalog.data) === "bad"}
+          className={pillClassName}
+          disabled={locked}
+          effectiveName={effectiveName}
+          effectiveProvider={effectiveProvider}
+          isThreadModelOverride={isThreadModelOverride}
+          modelMissing={modelMissing}
+          onOpen={() => {
+            setActivated(true);
+            handleOpenChange(true);
+          }}
+          reasoningEffort={activeReasoningEffort}
+          saving={saving}
+          title={pillTitle}
+        />
+        {resetThreadModelButton}
+      </>
     );
   }
 
   return (
-    <LazyModelPickerPopover
-      agentId={agentId}
-      catalogData={catalog.data}
-      catalogDataUpdatedAt={catalog.dataUpdatedAt}
-      catalogError={catalog.error}
-      catalogFetching={catalog.isFetching}
-      effectiveName={effectiveName}
-      effectiveProvider={effectiveProvider}
-      key={agentId}
-      locked={locked}
-      modelMissing={modelMissing}
-      models={models}
-      onOpenChange={handleOpenChange}
-      open={open}
-      pillClassName={pillClassName}
-      pillTitle={pillTitle}
-      saving={saving}
-      stateData={state.data}
-    />
+    <>
+      <LazyModelPickerPopover
+        accountId={accountId}
+        agentId={agentId}
+        catalogData={catalog.data}
+        catalogDataUpdatedAt={catalog.dataUpdatedAt}
+        catalogError={catalog.error}
+        catalogFetching={catalog.isFetching}
+        effectiveName={effectiveName}
+        effectiveProvider={effectiveProvider}
+        key={agentId}
+        locked={locked}
+        modelMissing={modelMissing}
+        models={models}
+        onOpenChange={handleOpenChange}
+        open={open}
+        pillClassName={pillClassName}
+        pillTitle={pillTitle}
+        saving={saving}
+        stateData={state.data}
+        threadId={threadId}
+        threadOverride={threadOverride}
+      />
+      {resetThreadModelButton}
+    </>
   );
 }
 

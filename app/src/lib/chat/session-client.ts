@@ -29,7 +29,44 @@ import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment
 import { conversationCommandId } from "../../../../shared/conversation-command";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
 import { TurnIdentity } from "../conversations/turn-stop";
+import {
+  adoptNewTopicThreadOverride,
+  getThreadModelOverride,
+  toForwardedThreadOverride,
+} from "./thread-model-overrides";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
+
+export function injectThreadOverrideForwardedProps(
+  input: RunAgentInput,
+  runtimeAgentId?: string,
+  fallbackThreadId?: string,
+): RunAgentInput {
+  const targetThreadId = input.threadId || fallbackThreadId;
+  if (!targetThreadId) return input;
+  const isInitialTurn = !input.messages.some(
+    (message) => message.role === "assistant" || message.role === "tool",
+  );
+  if (isInitialTurn && runtimeAgentId) {
+    adoptNewTopicThreadOverride(runtimeAgentId, targetThreadId);
+  }
+  const payload = toForwardedThreadOverride(
+    getThreadModelOverride(targetThreadId),
+  );
+  if (!payload) return input;
+  const existingProps =
+    input.forwardedProps &&
+    typeof input.forwardedProps === "object" &&
+    !Array.isArray(input.forwardedProps)
+      ? (input.forwardedProps as Record<string, unknown>)
+      : {};
+  return {
+    ...input,
+    forwardedProps: {
+      ...existingProps,
+      chisabotThreadOverride: payload,
+    },
+  };
+}
 
 const ConversationTransport = createContext<"commands">("commands");
 export type ConversationConnection = "online" | "reconnecting";
@@ -1244,6 +1281,9 @@ export class ConversationSession extends HttpAgent {
         this.activeLiveMessageIds.clear();
         this.activeLiveReasoningIds.clear();
         this.activeLiveToolCallIds.clear();
+        if (event.messages.length === 0 && this.threadId) {
+          adoptNewTopicThreadOverride(this.runtimeAgentId, this.threadId);
+        }
         syncLiveMessagesFromSnapshot(this.threadId, event.messages);
         for (const message of event.messages)
           if (message.role === "user") this.acceptedCommands.add(message.id);
@@ -1357,7 +1397,12 @@ export class ConversationSession extends HttpAgent {
       if (this.turn === turn) this.setConnection("online");
     }
   }
-  override run(input: RunAgentInput): Observable<BaseEvent> {
+  override run(rawInput: RunAgentInput): Observable<BaseEvent> {
+    const input = injectThreadOverrideForwardedProps(
+      rawInput,
+      this.runtimeAgentId,
+      this.threadId,
+    );
     return new Observable((observer) => {
       const abort = new AbortController();
       const parentSignal = this.abortController?.signal;
