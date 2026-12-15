@@ -25,7 +25,7 @@
 ## 领域红线（Domain Red Lines）
 
 1. **插件存储物理三层分离**：[server/src/plugins/store.ts](server/src/plugins/store.ts) 下严格保持 [grant-store.ts](server/src/plugins/store/grant-store.ts)（Layer 1 授权与技能）→ [policy-store.ts](server/src/plugins/store/policy-store.ts)（Layer 2 策略与审批门禁）→ [audit-store.ts](server/src/plugins/store/audit-store.ts)（Layer 3 追加式审计）物理分离，严禁合并层级或绕过 `callTool` 执行链。
-2. **会话运行死锁高危区**：[server/src/local-conversations.ts](server/src/local-conversations.ts) 与 [server/src/conversation-runtime.ts](server/src/conversation-runtime.ts) 涉及回合租约（turn lease）、停止（stop）与崩溃恢复（recovery），改动须保持最小面并配套回归测试。
+2. **会话运行死锁高危区**：[server/src/local-conversations.ts](server/src/local-conversations.ts) 及其拆分目录 `server/src/local-conversations/` 与 [server/src/conversation-runtime.ts](server/src/conversation-runtime.ts) 涉及回合租约（turn lease）、停止（stop）与崩溃恢复（recovery），改动须保持最小面并配套回归测试。
 3. **纯 Wiring Root 与统一 DDL**：[server/src/index.ts](server/src/index.ts) 仅作依赖装配与生命周期入口（严格 ≤ 800 行，禁止内联业务逻辑及 SQL/DDL）；未冻结进 Drizzle SQL 迁移的运行时表 DDL 必须统一维护在 [server/src/db/ensure-runtime-tables.ts](server/src/db/ensure-runtime-tables.ts)。
 4. **桌面自更新链验证**：改动 `pc/src/update-*.js` 或 [pc/src/updater.js](pc/src/updater.js) 时，必须验证 `previous -> current` 完整自更新链路（含 Ed25519 验签、`chisabotShell` / `chisabotClient` 分流与完整重装）。
 5. **不可信内容与身份边界**：任何进入模型提示词的外部不可信内容必须经 `markUntrusted` 包裹；严禁信任请求体中的 bot/user 身份字段，必须依赖签名身份断言与服务端会话解析。

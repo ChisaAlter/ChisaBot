@@ -72,7 +72,7 @@ flowchart LR
   9. `social-and-voice-services.ts`（回复通知、分享服务与实时语音会话）
   10. `server-assembly.ts`（HTTP/WS 服务挂载、静默排空 `quiesce.ts` 与优雅关闭）
 - **HTTP 入口**：[server/src/app.ts](../server/src/app.ts) 统一注册中间件（请求耗时监控、SSE 非缓冲头、会话增量、单用户/认证守卫）与各领域路由，并在配置 `APP_DIST_DIR` 时托管静态前端。
-- **回合计时**：[执行器](../server/src/local-conversations.ts) 在一次已接纳的执行结束时写一条 `run-timing` JSON。`queueMs` 记录从请求到达到执行器接手的时间，`assembleMs` 包含历史准备与工具装配。`firstTextMs` 和 `totalMs` 都从请求到达算起，分别截止首次文本事件和执行结束。没有请求的后台回合从执行器接手算起。未经过的阶段为 `null`。断线恢复可能让同一个 `runId` 出现多次执行记录。日志不含消息和工具参数。
+- **回合计时**：[执行器](../server/src/local-conversations.ts)（实现拆分在 `server/src/local-conversations/`）在一次已接纳的执行结束时写一条 `run-timing` JSON。`queueMs` 记录从请求到达到执行器接手的时间，`assembleMs` 包含历史准备与工具装配。`firstTextMs` 和 `totalMs` 都从请求到达算起，分别截止首次文本事件和执行结束。没有请求的后台回合从执行器接手算起。未经过的阶段为 `null`。断线恢复可能让同一个 `runId` 出现多次执行记录。日志不含消息和工具参数。
 
 ### 3.2 `plugins/store/` 物理三层分离
 

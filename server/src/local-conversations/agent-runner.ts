@@ -1,0 +1,1261 @@
+import {
+  type AbstractAgent,
+  type BaseEvent,
+  EventType,
+  type Message,
+} from "@ag-ui/client";
+import { Observable, ReplaySubject, Subject } from "rxjs";
+import { concatMap, take } from "rxjs/operators";
+import {
+  capConnectMessages,
+  snapshotSince,
+} from "../../../shared/connect-snapshot";
+import { RunTimer } from "../agents/run-timing";
+import { buildStopSummaryFromDb } from "../agents/stop-summary";
+import {
+  CAPACITY_WAIT_MESSAGE,
+  createExecutionCapacity,
+  reportCapacityState,
+} from "../conversations/capacity";
+import { createConversationCommands } from "../conversations/commands";
+import { agentAcknowledgesStop } from "../conversations/dsh-settlement-kernel";
+import { stripInboxContext } from "../conversations/inbox-message";
+import { createConversationInteractions } from "../conversations/interactions";
+import { assertConversationAdmissionOpen } from "../conversations/maintenance";
+import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
+import { createDshRunJournal } from "../conversations/run-journal";
+import {
+  type AgentRunnerConnectRequest,
+  type AgentRunnerRunRequest,
+  type AgentRunnerStopRequest,
+  type ConversationRunner,
+  createEventLifecycles,
+} from "../conversations/runner";
+import { sanitizeWireEvent } from "../conversations/wire-events";
+import { imageDimsFor } from "../image-dims";
+import { messageTimestampsFor } from "../message-timestamps";
+import { publicErrorMessage } from "../public-error";
+import { beginTurn } from "../runtime/quiesce";
+import { annotateMessagesWithBranches } from "../thread-branches";
+import {
+  classifyMidTurnIntent,
+  isWorkerResult,
+  type ThreadInbox,
+  textOfMessage,
+} from "../thread-inbox";
+import { dropTombstoned, tombstones } from "../thread-truncate";
+import type { LocalConversationClient } from "./conversation-client";
+import type { ConversationStore, EventRow } from "./conversation-store";
+import { LocalConversationError } from "./message-preparation";
+import { executeRun, type RunExecutionHost } from "./run-execution";
+import {
+  type ActiveRun,
+  FRONTEND_CLOSE_GIVE_UP_MS,
+  type FrontendRelay,
+  type LiveEvent,
+  pendingFrontendCalls,
+  RESUME_WAIT_MS,
+  STOP_GRACE_MS,
+  withRunStartedAck,
+} from "./run-support";
+
+export type WorkerWaitingNotice = {
+  workerId: string;
+  title: string;
+  originTaskId: string;
+  originTaskTitle: string;
+  originMessageId: string | null;
+  originMessageExcerpt: string | null;
+  replyToMessageId: string | null;
+  replyToExcerpt: string | null;
+  requestId?: string;
+  kind?: string;
+  message?: string;
+};
+
+export class PostgresAgentRunner implements ConversationRunner {
+  readonly ownsThreadLease = true;
+  private readonly active = new Map<string, ActiveRun>();
+  /** 全局单调递增栅栏代次，彻底替代无限增长的 threadEpochs Map。 */
+  private nextEpoch = 0;
+  /** Kept between wire runs, until all dispatched frontend results arrive or the turn is stopped. */
+  private readonly frontend = new Map<string, FrontendRelay>();
+  /** Observers of persisted capacity waits, not execution slots or thread owners. */
+  private readonly capacityWaits = new Map<string, ReplaySubject<BaseEvent>>();
+  private clearFrontend(threadId: string): FrontendRelay | undefined {
+    const relay = this.frontend.get(threadId);
+    if (relay) clearTimeout(relay.timer);
+    this.frontend.delete(threadId);
+    return relay;
+  }
+  /** Keep the old relay busy until its durable pause is committed, before any fresh turn starts. */
+  private closeFrontend(
+    threadId: string,
+    relay: FrontendRelay,
+    outcome: "owed" | "stopped",
+    recordStop = false,
+  ): Promise<void> {
+    if (relay.closing) return relay.closing;
+    clearTimeout(relay.timer);
+    relay.closing = (async () => {
+      const giveUpAt = Date.now() + FRONTEND_CLOSE_GIVE_UP_MS;
+      while (this.frontend.get(threadId) === relay) {
+        try {
+          // These state transitions are idempotent, including an unknown COMMIT result.
+          for (const runId of relay.inboxRunIds)
+            await this.inbox.settle(threadId, runId, outcome);
+          if (recordStop)
+            await this.store.database.$client.unsafe(
+              "UPDATE chisabot_local_runs SET status = 'stopped', finished_at = now() WHERE thread_id = $1 AND run_id = $2",
+              [threadId, relay.runId],
+            );
+          if (this.frontend.get(threadId) === relay)
+            this.clearFrontend(threadId);
+          return;
+        } catch (error) {
+          if (Date.now() >= giveUpAt) {
+            /*
+             * 收尾写可以重试但不是没有上限：以前每秒重试、永不落地，等它的 /run 全部静默吊死，
+             * 这条对话看起来永远忙碌。到点让位：腾出槽位让新回合进得来；
+             * 没收尾的收件箱行维持原状（queued 的由下一轮 claim 读走，read 的留痕可查）。
+             */
+            console.warn(
+              JSON.stringify({
+                type: "frontend-close-gave-up",
+                threadId,
+                runId: relay.runId,
+                outcome,
+                error: publicErrorMessage(error, "unknown").slice(0, 200),
+              }),
+            );
+            if (this.frontend.get(threadId) === relay)
+              this.clearFrontend(threadId);
+            return;
+          }
+          // The database bounds each attempt. Keep one closing owner while it recovers;
+          // retry only inbox/Stop bookkeeping, never a model request or tool execution.
+          await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+        }
+      }
+    })();
+    return relay.closing;
+  }
+  private pendingFrontend(
+    entry: ActiveRun,
+    tools: readonly { name: string }[],
+  ): string[] {
+    const fresh = entry.agent.messages.filter(
+      (message) => !entry.inputMessageIds.has(message.id),
+    );
+    return pendingFrontendCalls(fresh, tools);
+  }
+  private readonly observers = new Map<
+    string,
+    Set<(event: BaseEvent) => void>
+  >();
+  private onRunCommitted?: (event: { threadId: string; runId: string }) => void;
+  private readonly executionHost: RunExecutionHost;
+  setRunCommittedListener(
+    listener:
+      | ((event: { threadId: string; runId: string }) => void)
+      | undefined,
+  ): void {
+    this.onRunCommitted = listener;
+  }
+  constructor(
+    private readonly store: ConversationStore,
+    private readonly client: LocalConversationClient,
+    readonly inbox: ThreadInbox,
+  ) {
+    const runner = this;
+    this.executionHost = {
+      active: this.active,
+      frontend: this.frontend,
+      observers: this.observers,
+      store,
+      client,
+      inbox,
+      get onRunCommitted() {
+        return runner.onRunCommitted;
+      },
+      clearFrontend: (threadId) => runner.clearFrontend(threadId),
+      closeFrontend: (threadId, relay, outcome, recordStop) =>
+        runner.closeFrontend(threadId, relay, outcome, recordStop),
+      pendingFrontend: (entry, tools) => runner.pendingFrontend(entry, tools),
+      steerActive: (threadId, message, options) =>
+        runner.steerActive(threadId, message, options),
+    };
+  }
+
+  /** Includes browser tools running between two server requests in the same logical turn. */
+  isActive(threadId: string): boolean {
+    return this.active.has(threadId) || this.frontend.has(threadId);
+  }
+
+  activeRunId(threadId: string) {
+    return (
+      this.active.get(threadId)?.runId ?? this.frontend.get(threadId)?.runId
+    );
+  }
+
+  /** Stop was accepted for the running turn; it is only winding down (CB-104). */
+  isStopping(threadId: string): boolean {
+    return Boolean(this.active.get(threadId)?.stopped);
+  }
+
+  /**
+   * 用户在运行中途发来「打断之前需求的新指令」（classifyMidTurnIntent === "interrupt"）：
+   * 立即中止当前正在执行的分段（停掉旧方向的模型生成和工具调用），不把整轮标成 stopped，
+   * 让分段循环立刻进入下一段读取收件箱里的新指令并执行。
+   */
+  interruptSegment(threadId: string): boolean {
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) return false;
+    entry.segmentInterrupted = true;
+    try {
+      entry.segmentAbort?.abort(new Error("segment_interrupted_by_user"));
+    } catch {
+      /* ignore */
+    }
+    try {
+      entry.agent.abortRun();
+    } catch {
+      /* ignore */
+    }
+    return true;
+  }
+
+  /** 在活跃回合内存态登记一条已正式落库的直插用户消息，防止运行中 checkpoint/finalize 将其覆盖丢失。 */
+  recordPersistedUserMessage(threadId: string, message: Message): void {
+    const entry = this.active.get(threadId);
+    if (!entry) return;
+    const clean = stripInboxContext(message);
+    const idx = entry.persistedTranscriptMessages.findIndex(
+      (item) => item.id === clean.id,
+    );
+    if (idx >= 0) {
+      entry.persistedTranscriptMessages[idx] = clean;
+    } else {
+      entry.persistedTranscriptMessages.push(clean);
+    }
+  }
+
+  removePersistedUserMessage(threadId: string, messageId: string): void {
+    const entry = this.active.get(threadId);
+    if (!entry) return;
+    const idx = entry.persistedTranscriptMessages.findIndex(
+      (item) => item.id === messageId,
+    );
+    if (idx >= 0) {
+      entry.persistedTranscriptMessages.splice(idx, 1);
+    }
+  }
+
+  /** 将一条补充指令即时引导进正在运行的回合（DSH 走阶段感知抢占且绝不裸切分段；Classic 仅极窄硬急停才切分段）。 */
+  async steerActive(
+    threadId: string,
+    message: Message,
+    options?: { mode?: "steer" | "queue" },
+  ): Promise<{ action: "cut" | "next-step" | "segment-cut" | "queued" }> {
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) return { action: "queued" };
+    const mode = options?.mode ?? "steer";
+    if (isWorkerResult(message)) {
+      entry.onDeliveryInjected?.(message);
+    }
+    const pushMidTurn = (
+      entry.agent as AbstractAgent & {
+        pushMidTurn?: (input: {
+          id: string;
+          message: Message;
+          mode: "steer" | "queue";
+        }) => Promise<{
+          delivered: boolean;
+          action?: "cut" | "next-step" | "queued";
+        }>;
+      }
+    ).pushMidTurn;
+    if (typeof pushMidTurn === "function") {
+      const result = await pushMidTurn.call(entry.agent, {
+        id: message.id,
+        message,
+        mode,
+      });
+      if (result.delivered) {
+        await this.inbox
+          .merge(threadId, entry.runId, [message.id])
+          .catch(() => {});
+        return { action: result.action ?? "queued" };
+      }
+      // DSH 下绝不裸调 interruptSegment()（否则会 abortRun 破坏 chisabot_dsh_runs 状态），
+      // 保留在收件箱由 pre-step /steer 或后续分段安全消费。
+      return { action: "queued" };
+    }
+    if (mode === "queue") {
+      return { action: "queued" };
+    }
+    // Classic 内核仅对极窄无歧义硬急停切分分段；其余插话留给 steerLanguageModel 软注入。
+    if (classifyMidTurnIntent(textOfMessage(message)) !== "interrupt") {
+      return { action: "queued" };
+    }
+    return this.interruptSegment(threadId)
+      ? { action: "segment-cut" }
+      : { action: "queued" };
+  }
+
+  /** 同步更新运行中会话待处理队列里的某条消息。 */
+  async updateActiveQueueItem(
+    threadId: string,
+    input: {
+      itemId: string;
+      action:
+        | { kind: "steer" }
+        | { kind: "remove" }
+        | { kind: "edit"; text: string };
+    },
+  ): Promise<{
+    updated: boolean;
+    action?: "cut" | "next-step" | "queued";
+  }> {
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) return { updated: false };
+    const updateMidTurnQueue = (
+      entry.agent as AbstractAgent & {
+        updateMidTurnQueue?: (input: {
+          itemId: string;
+          action:
+            | { kind: "steer" }
+            | { kind: "remove" }
+            | { kind: "edit"; text: string };
+        }) => Promise<{
+          updated: boolean;
+          action?: "cut" | "next-step" | "queued";
+        }>;
+      }
+    ).updateMidTurnQueue;
+    if (typeof updateMidTurnQueue === "function") {
+      return updateMidTurnQueue.call(entry.agent, input);
+    }
+    return { updated: false };
+  }
+
+  /** 查询当前活跃回合的执行阶段，供阶段自适应分诊使用（绝不触碰租约）。 */
+  inspectActivePhase(threadId: string): TriageExecutionPhase {
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) return "boundary";
+    const inspect = (
+      entry.agent as AbstractAgent & {
+        inspectExecutionPhase?: () => TriageExecutionPhase;
+      }
+    ).inspectExecutionPhase;
+    if (typeof inspect === "function") {
+      try {
+        return inspect.call(entry.agent);
+      } catch {
+        return "boundary";
+      }
+    }
+    return "boundary";
+  }
+
+  /** 向父对话广播后台任务等待审批的来源归属通知（纯事件，零锁、零 DB 写）。 */
+  notifyWorkerWaiting(parentThreadId: string, info: WorkerWaitingNotice): void {
+    const event = {
+      type: EventType.CUSTOM,
+      name: "chisabot.worker.waiting",
+      value: info,
+    } as BaseEvent;
+    const listeners = this.observers.get(parentThreadId);
+    if (listeners) {
+      for (const listener of listeners) {
+        try {
+          listener(event);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    const active = this.active.get(parentThreadId);
+    if (active && !active.stopped) {
+      active.live.next({
+        sequence: null,
+        liveOrder: ++active.liveOrder,
+        event,
+      });
+    }
+  }
+
+  /** 在进程内旁听一个对话的事件（后台任务卡片读它的步骤）。返回取消函数。 */
+  observe(threadId: string, listener: (event: BaseEvent) => void): () => void {
+    let set = this.observers.get(threadId);
+    if (!set) {
+      set = new Set();
+      this.observers.set(threadId, set);
+    }
+    const listeners = set;
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size && this.observers.get(threadId) === listeners)
+        this.observers.delete(threadId);
+    };
+  }
+
+  /**
+   * 等一个收尾中的承诺落地后重进 run()（内存回合 done / 前端接力 closing）。等待必须有界：
+   * 以前死等，closing 卡住时这条请求在流上一片死寂；超时如实报错——此刻消息确实没被受理，
+   * 让浏览器去重发，而不是陪着一个可能死掉的前置承诺挂下去。
+   */
+  private resumeAfter(
+    request: AgentRunnerRunRequest,
+    pending: Promise<unknown>,
+  ): Observable<BaseEvent> {
+    return withRunStartedAck(
+      request,
+      request.input.runId,
+      new Observable<BaseEvent>((subscriber) => {
+        let subscription: { unsubscribe(): void } | undefined;
+        let closed = false;
+        const timer = setTimeout(() => {
+          if (!closed)
+            subscriber.error(
+              new LocalConversationError("上一轮收尾超时，请再发一次", 409),
+            );
+        }, RESUME_WAIT_MS);
+        timer.unref?.();
+        void pending
+          .then(() => {
+            if (!closed) subscription = this.run(request).subscribe(subscriber);
+          })
+          .catch((error) => subscriber.error(error));
+        return () => {
+          closed = true;
+          clearTimeout(timer);
+          subscription?.unsubscribe();
+        };
+      }),
+    );
+  }
+
+  run(request: AgentRunnerRunRequest): Observable<BaseEvent> {
+    if (!request.recover) assertConversationAdmissionOpen();
+    if (request.input.threadId !== request.threadId || !request.input.runId)
+      throw new LocalConversationError(
+        "Run thread and runId are required",
+        400,
+      );
+    if (
+      request.execution?.kind === "background" &&
+      !request.capacityReserved &&
+      !request.recover
+    )
+      return this.waitForCapacity(request, request.execution);
+    const running = this.active.get(request.threadId);
+    if (
+      request.join === false &&
+      (running || this.frontend.has(request.threadId))
+    )
+      throw new LocalConversationError("Thread already running", 409);
+    // 正在回答时又发来消息：不拒绝、不打断。新的用户消息进收件箱（下一步读进去），这个请求接上正在跑的那一轮。
+    if (running) {
+      // RUN_FINISHED can reach the browser a few awaits before execute's cleanup finishes.
+      // A frontend result in that window must resume after cleanup, rather than join and lose it.
+      const pending = this.pendingFrontend(running, request.input.tools);
+      const answered = new Set(
+        request.input.messages.flatMap((message) =>
+          message.role === "tool" ? [message.toolCallId] : [],
+        ),
+      );
+      if (pending.length && pending.every((id) => answered.has(id)))
+        return this.resumeAfter(request, running.done);
+      return withRunStartedAck(
+        request,
+        running.runId,
+        this.join(request, running),
+      );
+    }
+    const relay = this.frontend.get(request.threadId);
+    if (relay) {
+      if (relay.closing) return this.resumeAfter(request, relay.closing);
+      const answered = new Set(
+        request.input.messages.flatMap((message) =>
+          message.role === "tool" ? [message.toolCallId] : [],
+        ),
+      );
+      // A concurrent user send is not a tool continuation. Park it without replaying the old
+      // tool events (which would dispatch those tools again on the joining browser).
+      if (!relay.callIds.every((id) => answered.has(id))) {
+        return withRunStartedAck(
+          request,
+          request.input.runId,
+          new Observable<BaseEvent>((subscriber) => {
+            void (async () => {
+              const row = await this.store.thread(request.threadId);
+              const known = new Set(row.messages.map((message) => message.id));
+              const dead = await tombstones(
+                this.store.database,
+                request.threadId,
+              );
+              for (const message of dropTombstoned(
+                request.input.messages,
+                dead,
+              )) {
+                if (message.role !== "user" || known.has(message.id)) continue;
+                await this.inbox.enqueue({
+                  threadId: request.threadId,
+                  ownerUserId: row.owner_user_id,
+                  message,
+                });
+              }
+              subscriber.next({
+                type: EventType.RUN_STARTED,
+                threadId: request.threadId,
+                runId: request.input.runId,
+              } as BaseEvent);
+              subscriber.next({
+                type: EventType.RUN_FINISHED,
+                threadId: request.threadId,
+                runId: request.input.runId,
+              } as BaseEvent);
+              subscriber.complete();
+            })().catch((error) => subscriber.error(error));
+          }),
+        );
+      }
+    }
+    // 先通过排空准入登记（recover 恢复回合亦计入 runningTurns 以便排空等待完成），再清理前端中继状态。
+    const releaseQuiesceTurn = beginTurn(request.input.runId, {
+      allowDuringQuiesce: Boolean(request.recover),
+    });
+    let entry: ActiveRun;
+    try {
+      if (relay) {
+        this.clearFrontend(request.threadId);
+      }
+      const epoch = ++this.nextEpoch;
+      let markInputReady = () => {};
+      const inputReady = new Promise<void>((resolve) => {
+        markInputReady = resolve;
+      });
+      entry = {
+        runId: request.input.runId,
+        epoch,
+        agent: request.agent,
+        stream: new ReplaySubject<BaseEvent>(),
+        live: new Subject<LiveEvent>(),
+        stopped: false,
+        settled: false,
+        liveOrder: 0,
+        flushedLiveOrderHighWater: 0,
+        dbSeqToLiveOrder: new Map(),
+        flushDurable: () => Promise.resolve(),
+        abort: new AbortController(),
+        done: Promise.resolve(),
+        inputReady,
+        markInputReady,
+        injections: [],
+        persistedTranscriptMessages: [],
+        inboxRunIds: [...(relay?.inboxRunIds ?? []), request.input.runId],
+        inputMessageIds: new Set(),
+      };
+      this.active.set(request.threadId, entry);
+      const timer = new RunTimer(entry.runId);
+      entry.done = timer
+        .run(() => this.execute(request, entry, timer))
+        .finally(() => {
+          entry.settled = true;
+          entry.markInputReady();
+        })
+        .finally(releaseQuiesceTurn);
+    } catch (error) {
+      releaseQuiesceTurn();
+      throw error;
+    }
+    // Do not let a fast frontend continuation overtake the old lease cleanup.
+    return withRunStartedAck(
+      request,
+      request.input.runId,
+      entry.stream.pipe(
+        concatMap(async (event) => {
+          if (
+            event.type === EventType.RUN_FINISHED ||
+            event.type === EventType.RUN_ERROR
+          )
+            await entry.done;
+          return event;
+        }),
+      ),
+    );
+  }
+
+  private waitForCapacity(
+    request: AgentRunnerRunRequest,
+    execution: NonNullable<AgentRunnerRunRequest["execution"]>,
+  ): Observable<BaseEvent> {
+    const key = `${request.threadId}:${request.input.runId}`;
+    let stream = this.capacityWaits.get(key);
+    if (stream) {
+      // The shared wait is created before its INSERT. Its first real frame follows durable
+      // enqueue; the synthetic subscriber acknowledgement must not complete the handoff.
+      if (request.onAdmitted)
+        stream.pipe(take(1)).subscribe({
+          next: request.onAdmitted,
+          error: () => {},
+        });
+      return withRunStartedAck(request, request.input.runId, stream);
+    }
+    stream = new ReplaySubject<BaseEvent>();
+    this.capacityWaits.set(key, stream);
+    const pending = stream;
+    void (async () => {
+      const identity = await this.store.threadMeta(request.threadId);
+      if (request.agent.agentId && request.agent.agentId !== identity.agent_id)
+        throw new LocalConversationError(
+          "Thread belongs to a different agent",
+          409,
+        );
+      const capacity = createExecutionCapacity(this.store.database);
+      await capacity.enqueue(request.threadId, request.input.runId, {
+        ...execution,
+        input: request.input,
+        ...(request.persistedInputMessages
+          ? { persistedInputMessages: request.persistedInputMessages }
+          : {}),
+        ...(request.continuationRunId
+          ? { continuationRunId: request.continuationRunId }
+          : {}),
+      });
+      request.onAdmitted?.();
+      let announced = false;
+      for (;;) {
+        if (
+          request.continuationRunId &&
+          (await createDshRunJournal(this.store.database).continuationRefusal(
+            request.threadId,
+            request.continuationRunId,
+          ))
+        )
+          await capacity.stop(request.threadId, request.input.runId);
+        const result = await capacity.claim(
+          identity.owner_user_id,
+          request.threadId,
+          request.input.runId,
+          this.isActive(request.threadId),
+        );
+        if (result === "stopped") {
+          pending.next({
+            type: EventType.RUN_FINISHED,
+            threadId: request.threadId,
+            runId: request.input.runId,
+            outcome: { type: "cancelled" },
+          } as BaseEvent);
+          pending.complete();
+          return;
+        }
+        if (result === "claimed") {
+          reportCapacityState("admitted");
+          pending.next({
+            type: EventType.CUSTOM,
+            name: "chisabot.capacity",
+            value: { status: "admitted" },
+          } as BaseEvent);
+          this.capacityWaits.delete(key);
+          try {
+            this.run({
+              ...request,
+              capacityReserved: true,
+              onAdmitted: undefined,
+            }).subscribe(pending);
+          } catch (error) {
+            await capacity.releaseReservation(
+              request.threadId,
+              request.input.runId,
+            );
+            throw error;
+          }
+          return;
+        }
+        if (!announced) {
+          reportCapacityState("waiting");
+          const event = {
+            type: EventType.CUSTOM,
+            name: "chisabot.capacity",
+            value: { status: "queued", message: CAPACITY_WAIT_MESSAGE },
+          } as BaseEvent;
+          await this.store.database.$client.unsafe(
+            `INSERT INTO chisabot_local_events(thread_id,run_id,event)
+            SELECT $1,$2,$3::text::jsonb WHERE EXISTS(SELECT 1 FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2 AND status='capacity_wait')`,
+            [request.threadId, request.input.runId, JSON.stringify(event)],
+          );
+          pending.next(event);
+          for (const listener of this.observers.get(request.threadId) ?? [])
+            listener(event);
+          announced = true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    })()
+      .catch((error) => pending.error(error))
+      .finally(() => {
+        if (this.capacityWaits.get(key) === pending)
+          this.capacityWaits.delete(key);
+      });
+    return withRunStartedAck(request, request.input.runId, pending);
+  }
+
+  private join(
+    request: AgentRunnerRunRequest,
+    running: ActiveRun,
+  ): Observable<BaseEvent> {
+    return new Observable<BaseEvent>((subscriber) => {
+      let subscription: { unsubscribe(): void } | undefined;
+      let closed = false;
+      void (async () => {
+        const row = await this.store.thread(request.threadId);
+        const known = new Set([
+          ...row.messages.map((message) => message.id),
+          ...running.injections.map((item) => item.message.id),
+        ]);
+        // 截断过的消息（旧设备还拿着）不进收件箱（DESIGN.md §67）。
+        const dead = await tombstones(this.store.database, request.threadId);
+        for (const message of dropTombstoned(request.input.messages, dead)) {
+          if (known.has(message.id) || message.role !== "user") continue;
+          const inserted = await this.inbox.enqueue({
+            threadId: request.threadId,
+            ownerUserId: row.owner_user_id,
+            message,
+            deliveryMode: "steer",
+          });
+          if (inserted) {
+            await this.steerActive(request.threadId, message).catch(() => {});
+          }
+        }
+        await createConversationCommands(this.store.database).join(
+          request.threadId,
+          request.input.runId,
+          running.runId,
+        );
+        if (closed) return;
+        subscription = running.stream
+          .pipe(
+            concatMap(async (event) => {
+              if (
+                event.type === EventType.RUN_FINISHED ||
+                event.type === EventType.RUN_ERROR
+              )
+                await running.done;
+              return event;
+            }),
+          )
+          .subscribe(subscriber);
+      })().catch((error) => subscriber.error(error));
+      return () => {
+        closed = true;
+        subscription?.unsubscribe();
+      };
+    });
+  }
+
+  private async execute(
+    request: AgentRunnerRunRequest,
+    entry: ActiveRun,
+    timer: RunTimer,
+  ): Promise<void> {
+    return executeRun(this.executionHost, request, entry, timer);
+  }
+
+  connect(request: AgentRunnerConnectRequest): Observable<BaseEvent> {
+    return new Observable<BaseEvent>((subscriber) => {
+      const entry = this.active.get(request.threadId);
+      const pending: LiveEvent[] = [];
+      let ready = false;
+      let lastSequence = 0n;
+      let maxSeenLiveOrder = 0;
+      let coveredLiveOrder = 0;
+      let doneHooked = false;
+      let observedRunId: string | undefined;
+      let streamRunId: string | undefined;
+      let syntheticStreamRunId: string | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let checking = false;
+      let recheckNeeded = false;
+      const lifecycles = createEventLifecycles();
+      const publish = (item: LiveEvent) => {
+        if (item.sequence === null) {
+          if (item.liveOrder !== undefined) {
+            if (item.liveOrder <= Math.max(coveredLiveOrder, maxSeenLiveOrder))
+              return;
+            maxSeenLiveOrder = Math.max(maxSeenLiveOrder, item.liveOrder);
+          }
+        } else {
+          if (item.sequence <= lastSequence) return;
+          lastSequence = item.sequence;
+          const mappedOrder = entry?.dbSeqToLiveOrder.get(item.sequence);
+          if (mappedOrder !== undefined) {
+            if (mappedOrder <= maxSeenLiveOrder) return;
+            maxSeenLiveOrder = Math.max(maxSeenLiveOrder, mappedOrder);
+          }
+        }
+        // The durable run row, rather than the HTTP/live subscription, decides completion.
+        if (
+          (
+            [
+              EventType.RUN_STARTED,
+              EventType.RUN_FINISHED,
+              EventType.RUN_ERROR,
+            ] as readonly string[]
+          ).includes(item.event.type)
+        )
+          return;
+        const event = sanitizeWireEvent(item.event);
+        if (lifecycles.accept(event)) subscriber.next(event);
+      };
+      const selectRun = (runId: string | undefined) => {
+        if (!runId || runId === observedRunId) return;
+        observedRunId = runId;
+        if (!streamRunId) {
+          streamRunId = runId;
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: request.threadId,
+            runId,
+          } as BaseEvent);
+        }
+        subscriber.next({
+          type: EventType.CUSTOM,
+          name: "chisabot.execution",
+          value: { threadId: request.threadId, runId },
+        } as BaseEvent);
+      };
+      // Subscribe before reading; sequence IDs remove overlap without losing a live event.
+      const live = entry?.live.subscribe({
+        next: (item) => {
+          if (!ready) pending.push(item);
+          else publish(item);
+        },
+        error: () => {
+          /* Read persisted state; another observer can recover the execution. */
+        },
+      });
+      const check = async () => {
+        if (subscriber.closed) return;
+        if (checking) {
+          recheckNeeded = true;
+          return;
+        }
+        checking = true;
+        recheckNeeded = false;
+        try {
+          const [command] = request.commandId
+            ? await this.store.database.$client.unsafe<
+                {
+                  status: string;
+                  run_id: string;
+                  execution_run_id: string | null;
+                }[]
+              >(
+                "SELECT status,run_id,execution_run_id FROM chisabot_conversation_commands WHERE thread_id=$1 AND command_id=$2",
+                [request.threadId, request.commandId],
+              )
+            : [];
+          const [run] = await this.store.database.$client.unsafe<
+            { run_id: string; status: string; pending: boolean }[]
+          >(
+            `SELECT r.run_id,r.status,EXISTS(SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=r.thread_id AND d.run_id=r.run_id AND d.status IN ('admitting','observing','projecting')) AS pending
+             FROM chisabot_local_runs r WHERE r.thread_id=$1 AND ($2::text IS NULL OR r.run_id=$2) ORDER BY r.created_at DESC LIMIT 1`,
+            [
+              request.threadId,
+              command?.execution_run_id ??
+                command?.run_id ??
+                request.runId ??
+                observedRunId ??
+                null,
+            ],
+          );
+          selectRun(run?.run_id);
+          const uncovered = await this.store.database.$client.unsafe<
+            EventRow[]
+          >(
+            "SELECT sequence,event FROM chisabot_local_events WHERE thread_id=$1 AND sequence>$2::bigint ORDER BY sequence",
+            [request.threadId, String(lastSequence)],
+          );
+          for (const item of uncovered)
+            publish({
+              sequence: BigInt(item.sequence),
+              event: item.event,
+            });
+          const commandPending =
+            command &&
+            ["accepted", "queued", "dispatched"].includes(command.status);
+          if (commandPending || run?.pending || run?.status === "running")
+            return;
+          for (const closing of lifecycles.closeStreams()) {
+            if (lifecycles.accept(closing)) subscriber.next(closing);
+          }
+          if (run) {
+            const [terminal] = await this.store.database.$client.unsafe<
+              { event: BaseEvent }[]
+            >(
+              "SELECT event FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 AND event->>'type' IN ('RUN_FINISHED','RUN_ERROR') ORDER BY sequence DESC LIMIT 1",
+              [request.threadId, run.run_id],
+            );
+            if (terminal) {
+              const event = sanitizeWireEvent(terminal.event);
+              subscriber.next(
+                event.type === EventType.RUN_FINISHED
+                  ? ({
+                      ...event,
+                      runId: streamRunId,
+                      threadId: request.threadId,
+                    } as BaseEvent)
+                  : event,
+              );
+            } else
+              subscriber.next({
+                type: EventType.RUN_ERROR,
+                code: "RUN_INTERRUPTED",
+                message: "这一轮缺少完成记录，请查看已保存的输出后再继续。",
+              } as BaseEvent);
+          } else if (command)
+            subscriber.next({
+              type: EventType.RUN_ERROR,
+              code: "ADMISSION_FAILED",
+              message: "消息已保存，但执行未能开始。",
+            } as BaseEvent);
+          else if (syntheticStreamRunId) {
+            subscriber.next({
+              type: EventType.RUN_FINISHED,
+              threadId: request.threadId,
+              runId: syntheticStreamRunId,
+            } as BaseEvent);
+          }
+          subscriber.complete();
+        } catch (error) {
+          subscriber.error(error);
+        } finally {
+          checking = false;
+          if (!subscriber.closed) {
+            if (recheckNeeded) {
+              recheckNeeded = false;
+              void check();
+            } else if (entry && !entry.settled) {
+              if (!doneHooked) {
+                doneHooked = true;
+                void entry.done.finally(() => {
+                  if (!subscriber.closed) void check();
+                });
+              }
+            } else {
+              timer = setTimeout(() => void check(), 500);
+            }
+          }
+        }
+      };
+      void (async () => {
+        if (entry && !entry.settled) {
+          await entry.inputReady;
+        }
+        if (subscriber.closed) return;
+        if (entry && entry.liveOrder > 0) {
+          await entry.flushDurable();
+        }
+        /*
+         * DOG-01 follow-up（2026-10-18）：长对话的事件日志可达数千条 / ~1MB。旧逻辑把 slimReplay 后的
+         * 全量事件回放给浏览器——实测 星灵 一条对话 connect 仍 ~825KB、3882 条事件。浏览器主线程解析 /
+         * apply 这些事件时，发消息的 `/run` 被拖住（busy/activity 已发出、/run 迟迟不到 nginx），乐观气泡
+         * 干等几十秒；sync 仍 200，v0.1.18 的「连不上」路径也不会触发。
+         *
+         * 存档消息列才是权威快照（和 GET .../messages 同源）。接入时发一条 MESSAGES_SNAPSHOT + STATE，
+         * 再接上正在跑的那一轮的 live 事件即可；历史事件日志不再整段下发。仍保留 events() 给调试接口。
+         */
+        const row = await this.store.thread(request.threadId);
+        if (request.agentId && row.agent_id !== request.agentId)
+          throw new LocalConversationError("Thread not found", 404);
+        const [command] = request.commandId
+          ? await this.store.database.$client.unsafe<
+              { run_id: string; execution_run_id: string | null }[]
+            >(
+              "SELECT run_id,execution_run_id FROM chisabot_conversation_commands WHERE thread_id=$1 AND command_id=$2",
+              [request.threadId, request.commandId],
+            )
+          : [];
+        const [previous] =
+          !entry && !request.runId && !row.run_id && !command
+            ? await this.store.database.$client.unsafe<{ run_id: string }[]>(
+                "SELECT run_id FROM chisabot_local_runs WHERE thread_id=$1 ORDER BY created_at DESC LIMIT 1",
+                [request.threadId],
+              )
+            : [];
+        selectRun(
+          command?.execution_run_id ??
+            entry?.runId ??
+            request.runId ??
+            row.run_id ??
+            command?.run_id ??
+            previous?.run_id,
+        );
+        lastSequence = BigInt(row.snapshot_sequence ?? 0);
+        if (entry) {
+          for (const [seq, order] of entry.dbSeqToLiveOrder) {
+            if (seq <= lastSequence && order > coveredLiveOrder) {
+              coveredLiveOrder = order;
+            }
+          }
+        }
+        const dims = imageDimsFor(this.store.database);
+        const timestamps = messageTimestampsFor(this.store.database);
+        /*
+         * Track B：长对话压力——全量 annotate 上千条再一次塞进浏览器仍会拖住 `/run`。
+         * 先按条数/体积封顶，只给最近一段标宽高；完整历史仍走 GET .../messages。
+         */
+        const since = snapshotSince(row.messages ?? [], request.snapshotAfter);
+        const capped = capConnectMessages(since ?? row.messages ?? [], {
+          ...(request.snapshotLimit
+            ? { maxMessages: request.snapshotLimit }
+            : {}),
+        });
+        if (since)
+          console.info(
+            JSON.stringify({
+              type: "connect-snapshot-delta",
+              thread: request.threadId,
+              sent: capped.messages.length,
+              total: row.messages?.length ?? 0,
+            }),
+          );
+        else if (capped.truncated) {
+          console.info(
+            JSON.stringify({
+              type: "connect-snapshot-capped",
+              thread: request.threadId,
+              kept: capped.messages.length,
+              dropped: capped.dropped,
+            }),
+          );
+        }
+        const messages = await annotateMessagesWithBranches(
+          this.store.database,
+          request.threadId,
+          await timestamps.annotateMessages(
+            request.threadId,
+            await dims.annotateMessages(capped.messages),
+          ),
+        );
+        if (!streamRunId) {
+          syntheticStreamRunId = `connect:${request.threadId}:${crypto.randomUUID()}`;
+          streamRunId = syntheticStreamRunId;
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: request.threadId,
+            runId: streamRunId,
+          } as BaseEvent);
+        }
+        subscriber.next({
+          type: EventType.MESSAGES_SNAPSHOT,
+          messages,
+        } as BaseEvent);
+        subscriber.next({
+          type: EventType.STATE_SNAPSHOT,
+          snapshot: row.state ?? {},
+        } as BaseEvent);
+        if (observedRunId) {
+          const before = await this.store.database.$client.unsafe<
+            { event: BaseEvent }[]
+          >(
+            "SELECT event FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 AND sequence<=$3::bigint AND event->>'type' IN (SELECT jsonb_array_elements_text($4::text::jsonb)) ORDER BY sequence",
+            [
+              request.threadId,
+              observedRunId,
+              String(lastSequence),
+              JSON.stringify(lifecycles.eventTypes),
+            ],
+          );
+          for (const item of before) lifecycles.accept(item.event);
+          for (const opening of lifecycles.openings()) subscriber.next(opening);
+        }
+        // Fill the snapshot suffix before releasing buffered live frames.
+        await check();
+        ready = true;
+        for (const item of pending) publish(item);
+      })().catch((error) => subscriber.error(error));
+      return () => {
+        clearTimeout(timer);
+        live?.unsubscribe();
+      };
+    });
+  }
+
+  async isRunning({ threadId }: { threadId: string }): Promise<boolean> {
+    if (this.isActive(threadId)) return true;
+    const rows = await this.store.database.$client.unsafe(
+      "SELECT id FROM chisabot_local_threads WHERE id = $1 AND ((run_id IS NOT NULL AND lock_expires_at > now()) OR EXISTS(SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=$1 AND d.status IN ('admitting','observing','projecting')))",
+      [threadId],
+    );
+    return rows.length > 0;
+  }
+
+  /** A failed frontend handler has a real result, but conversation runtime does not open a follow-up run. */
+  async finishFrontend(
+    threadId: string,
+    results: readonly Message[],
+  ): Promise<boolean> {
+    const relay = this.frontend.get(threadId);
+    if (!relay) return false;
+    const allowed = new Set(relay.callIds);
+    const accepted = results.filter(
+      (message): message is Message & { role: "tool"; toolCallId: string } =>
+        message.role === "tool" && allowed.has(message.toolCallId),
+    );
+    const answered = new Set(accepted.map((message) => message.toolCallId));
+    if (!relay.callIds.every((id) => answered.has(id))) return false;
+    const row = await this.store.thread(threadId);
+    if (this.frontend.get(threadId) !== relay) return false;
+    // Preserve call/result adjacency without inventing a second model run just to persist an error.
+    const messages = [...row.messages];
+    for (const result of accepted) {
+      if (
+        messages.some(
+          (message) =>
+            message.id === result.id ||
+            (message.role === "tool" &&
+              message.toolCallId === result.toolCallId),
+        )
+      )
+        continue;
+      const at = messages.findIndex(
+        (message) =>
+          message.role === "assistant" &&
+          message.toolCalls?.some((call) => call.id === result.toolCallId),
+      );
+      if (at < 0) continue;
+      let insertAt = at + 1;
+      while (messages[insertAt]?.role === "tool") insertAt++;
+      messages.splice(insertAt, 0, result);
+    }
+    const changed = await this.store.database.$client.unsafe(
+      `UPDATE chisabot_local_threads t SET messages = $2::text::jsonb, updated_at = now()
+       WHERE t.id = $1 AND t.run_id IS NULL AND t.messages = $3::text::jsonb
+       AND EXISTS (SELECT 1 FROM chisabot_local_runs r WHERE r.thread_id = t.id
+         AND r.run_id = $4 AND r.status = 'finished')
+       AND (SELECT r.run_id FROM chisabot_local_runs r WHERE r.thread_id = t.id
+         ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1) = $4
+       RETURNING t.id`,
+      [
+        threadId,
+        JSON.stringify(messages),
+        JSON.stringify(row.messages),
+        relay.runId,
+      ],
+    );
+    if (!changed.length || this.frontend.get(threadId) !== relay) return false;
+    await this.closeFrontend(threadId, relay, "owed");
+    return true;
+  }
+
+  async stop({ threadId, runId }: AgentRunnerStopRequest): Promise<boolean> {
+    // CB-104: winding down starts the moment Stop is accepted, before the durable bookkeeping
+    // below; a message sent in that window is told to wait instead of being queued and held.
+    const current = this.active.get(threadId);
+    const claimed =
+      current !== undefined &&
+      !current.stopped &&
+      (runId === undefined || current.runId === runId);
+    if (claimed) {
+      current.stopped = true;
+      current.freezeStopped?.();
+    }
+    const queued = await createExecutionCapacity(this.store.database).stop(
+      threadId,
+      runId,
+    );
+    const persistent = await createDshRunJournal(this.store.database).stop(
+      threadId,
+      runId,
+    );
+    await createConversationInteractions(this.store.database).cancel(
+      threadId,
+      runId,
+    );
+    const entry = this.active.get(threadId);
+    if (!entry) {
+      if (persistent) {
+        await this.inbox.pause(threadId, runId);
+        // 在开事务锁前预计算规则停止摘要，避免持锁期间执行额外聚合查询。
+        const candidateRuns = await this.store.database.$client
+          .unsafe<{ run_id: string }[]>(
+            `SELECT r.run_id
+             FROM chisabot_local_runs r
+             JOIN chisabot_dsh_runs d ON d.thread_id=r.thread_id AND d.run_id=r.run_id
+             WHERE d.thread_id=$1 AND ($2::text IS NULL OR d.run_id=$2)
+               AND d.stop_requested AND d.status='settled' AND r.status<>'stopped'`,
+            [threadId, runId ?? null],
+          )
+          .catch(() => []);
+        const summaryByRunId = new Map<string, string>();
+        for (const candidate of candidateRuns) {
+          summaryByRunId.set(
+            candidate.run_id,
+            await buildStopSummaryFromDb(this.store.database, {
+              threadId,
+              runId: candidate.run_id,
+              baseMessage: "用户已停止这一轮。",
+            }),
+          );
+        }
+        await this.store.database.$client.begin(async (tx) => {
+          const stopped = await tx.unsafe<{ run_id: string }[]>(
+            `UPDATE chisabot_local_runs r SET status='stopped',finished_at=now()
+            FROM chisabot_dsh_runs d WHERE d.thread_id=$1 AND d.thread_id=r.thread_id AND d.run_id=r.run_id
+              AND ($2::text IS NULL OR d.run_id=$2)
+              AND d.stop_requested AND d.status='settled' AND r.status<>'stopped' RETURNING r.run_id`,
+            [threadId, runId ?? null],
+          );
+          for (const run of stopped) {
+            await tx.unsafe(
+              "INSERT INTO chisabot_local_events(thread_id,run_id,event) VALUES($1,$2,$3::text::jsonb)",
+              [
+                threadId,
+                run.run_id,
+                JSON.stringify({
+                  type: EventType.RUN_ERROR,
+                  code: "DSH_RUN_CANCELLED",
+                  message:
+                    summaryByRunId.get(run.run_id) ?? "用户已停止这一轮。",
+                }),
+              ],
+            );
+            await tx.unsafe(
+              "UPDATE chisabot_conversation_commands SET status='stopped',updated_at=now() WHERE thread_id=$1 AND run_id=$2",
+              [threadId, run.run_id],
+            );
+          }
+        });
+        return true;
+      }
+      const relay = this.frontend.get(threadId);
+      if (relay && runId !== undefined && relay.runId !== runId) return false;
+      if (relay) {
+        await this.closeFrontend(threadId, relay, "stopped", true);
+        return true;
+      }
+      // Stop in a browser tool/idle gap still durably holds unseen supplements.
+      if (runId === undefined) await this.inbox.pause(threadId);
+      return (await this.client.releaseOrphanedLock(threadId, runId)) || queued;
+    }
+    if (!claimed || entry !== current) return queued;
+    entry.abort.abort();
+    entry.agent.abortRun();
+    await this.inbox.pause(threadId, entry.runId);
+    // Persistent kernels confirm their own termination. Keep the observer/lease until that fact.
+    if (agentAcknowledgesStop(entry.agent)) return true;
+    // A runtime that ignores the abort must not hold the Stop request open (CB-104).
+    const detached = Promise.resolve(entry.agent.detachActiveRun()).catch(
+      () => {},
+    );
+    await Promise.race([
+      detached,
+      new Promise((resolve) => setTimeout(resolve, STOP_GRACE_MS).unref?.()),
+    ]);
+    return true;
+  }
+}
