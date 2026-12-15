@@ -3192,15 +3192,9 @@ html.dark .jr-card {
    最大化、贴靠、拖边调整大小都是系统行为。Windows 10 上是方角。 */
 html[data-desktop] .glass-topbar { -webkit-app-region: drag; app-region: drag; pointer-events: auto; }
 html[data-desktop] .glass-topbar :is(a, button, input, label, kbd, [role="menu"], [role="toolbar"] > *) { -webkit-app-region: no-drag; app-region: no-drag; }
-/* macOS：原生红绿灯在窗口左上角（hiddenInset），顶栏与左栏（展开/收起浮岛）让位。 */
+/* macOS：原生红绿灯在窗口左上角（hiddenInset），由顶栏让位；左栏位于顶栏下方，无需再让。 */
 html[data-desktop="darwin"] .glass-topbar { padding-left: 84px; }
 html[data-desktop="darwin"] .glass-topbar-start { width: auto; }
-html[data-desktop="darwin"] .glass-shell [data-slot="sidebar"]:not([data-collapsible="icon"]) > [data-slot="sidebar-container"].glass-sidebar-container {
-  padding-top: 40px;
-}
-html[data-desktop="darwin"] .glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-container"].glass-sidebar-container {
-  padding: calc((var(--glass-top, 64px) - 40px) / 2) 0 0 84px;
-}
 /* darwin 右上只剩「小窗模式」一个按钮（34px / 窄窗 32px）。 */
 @media (min-width: 768px) {
   html[data-desktop="darwin"] .glass-topbar[data-winctrls="1"] { padding-right: calc(38px + 12px); }
