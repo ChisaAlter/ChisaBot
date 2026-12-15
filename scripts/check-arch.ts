@@ -16,6 +16,7 @@ const SKIP_DIRS = new Set([
   "build-stage",
   "out",
   "release",
+  "web-bundle",
 ]);
 const SQL_KEYWORDS = ["CREATE TABLE", "SELECT ", "UPDATE "] as const;
 
