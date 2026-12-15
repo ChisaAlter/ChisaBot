@@ -146,12 +146,12 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
           description={
             allUnavailable
               ? "当前指定的备用模型都不可用，暂时只使用主模型，请移除后重选。"
-              : "主模型额度耗尽或异常时依次切换；未指定时自动挑选同一平台的可用模型。"
+              : undefined
           }
           icon={IconRoute}
           kind="action"
           onClick={() => setOpen(true)}
-          title="备用模型"
+          title="模型顺序"
           value={summaryValue}
         />
       </PageRows>

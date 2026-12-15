@@ -9,7 +9,7 @@
  *   elevated — 全部 Base UI 弹窗、菜单、抽屉、Spotlight、Toast、浮层（glass 12px / clear 12px / solid none）
  *   bubble   — 普通 AI/用户气泡、对话卡片（零模糊半透明实底，杜绝滚动区几十个并发模糊层）
  *   inset    — 侧栏行衬底、内嵌任务卡、分段槽、左栏搜索槽（零模糊，纯半透明衬底 + 1px 描边）
- *   control  — 顶栏小按钮、药丸、设置卡 .sg-card/.page-rows（零模糊，轻填充 + 描边）
+ *   control  — 顶栏小按钮与药丸（零模糊，轻填充 + 描边）
  *   bare     — 裸代码块气泡、透明灯箱、PC .win-ctrls（透明无底无模糊）
  *
  * 性能与门禁红线：
@@ -409,8 +409,6 @@
     .glass-pill,
     .glass-newchat,
     .glass-icon-btn,
-    .page-rows,
-    .sg-card,
     .rp-file,
     .hark-action-pill,
     .page-section > form,
@@ -902,15 +900,13 @@ html
   box-shadow: var(--surface-shadow);
 }
 
-/* control：小按钮、药丸、右边缘把手、设置页卡片、文件卡与自适应胶囊（零模糊） */
+/* control：小按钮、药丸、右边缘把手、文件卡与自适应胶囊（零模糊；设置页卡片由 composer-rail-v93.css 直接绘制） */
 html
   :is(
-    [data-surface="control"],
+    [data-surface="control"]:not(.page-rows):not(.sg-card),
     .glass-pill,
     .glass-newchat,
     .glass-icon-btn,
-    .page-rows,
-    .sg-card,
     .rp-file,
     .hark-action-pill,
     .page-section > form,

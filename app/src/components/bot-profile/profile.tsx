@@ -299,7 +299,7 @@ function StatusLine({
         </StatusPill>
       ) : null}
       {modelLabel ? (
-        <span className="bp-status-item" title={modelId ?? undefined}>
+        <span className="bp-status-item" title={modelLabel}>
           {modelLabel}
         </span>
       ) : null}

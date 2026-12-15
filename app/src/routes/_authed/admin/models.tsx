@@ -186,8 +186,10 @@ function ModelSettingsPage() {
           )}
 
           <PageSection
+            description="主模型额度耗尽或异常时依次切换；未指定时自动挑选同一平台的可用模型。"
             id="fallback-models"
             settingItem="models.fallback-models"
+            title="备用模型"
           >
             <FallbackModelsCard catalogReady={catalogReady} mainModel={settings.data?.model ?? ""} />
           </PageSection>

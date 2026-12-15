@@ -1837,7 +1837,7 @@ html [data-streamdown="code-block"] {
 
 /* ---------- Settings / admin pages ---------- */
 .page-title { color: var(--glass-ink); }
-.page-section-title { color: var(--glass-ink); letter-spacing: 0.01em; }
+.page-section-title { color: var(--ink-1); letter-spacing: 0.01em; }
 .page-rows {
   border-radius: 20px;
 }
@@ -2337,7 +2337,7 @@ html [data-streamdown="code-block"] {
 .ph + .page-section { margin-top: 0; }
 .sh { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; color: var(--ink-1); }
 .sh > :not(.sh-actions) { min-width: 0; flex: 1 1 min(100%, 14rem); }
-.sh-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
+.sh-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
 .sh-desc { margin: 2px 0 0; max-width: 620px; font-size: 13px; line-height: 1.55; color: var(--ink-3); text-wrap: pretty; overflow-wrap: anywhere; }
 .sh-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; max-width: 100%; }
 .page-rows,
@@ -2346,7 +2346,7 @@ html [data-streamdown="code-block"] {
   border-radius: 16px;
 }
 .ph + .page-rows, .ph + .sg-card { margin-top: 0; }
-html .page-rows [data-slot="separator"] { background: var(--line); }
+html .page-rows [data-slot="separator"] { background: color-mix(in srgb, var(--ink-1) 6%, transparent); }
 .page-rows > [data-slot="item"],
 .page-rows > * > [data-slot="item"],
 .page-rows [data-slot="item"] {
@@ -2363,11 +2363,11 @@ html .page-rows [data-slot="separator"] { background: var(--line); }
 .page-rows [data-slot="item-title"] { font-size: 15px; font-weight: 500; line-height: 1.45; color: var(--ink-1); }
 .page-rows [data-slot="item-description"] { font-size: var(--fs-13); line-height: 1.55; color: var(--ink-3); }
 .page-rows [data-slot="item-media"][data-variant="icon"] {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: var(--glass-2);
-  border: 1px solid var(--stroke);
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink-1) 4%, transparent);
+  border: 0;
   color: var(--ink-2);
 }
 .page-empty {
@@ -7032,9 +7032,15 @@ html:not([data-focus-modality="pointer"]) .glass-composer:has(:is([contenteditab
 .ph.has-media .ph-desc { margin-top: 2px; }
 .bp-status { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--ink-3); white-space: nowrap; }
 .bp-status-item { display: inline-flex; align-items: center; min-width: 0; }
-.bp-status-item:first-child:not(.bp-state) { overflow: hidden; text-overflow: ellipsis; display: block; }
+.bp-status-item:not(.bp-state) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .bp-status-item + .bp-status-item { flex: none; }
 .bp-status-item + .bp-status-item::before { content: "·"; margin: 0 8px; color: var(--ink-4); }
+.bot-core-native-summary {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ink-1) 8%, transparent);
+  background: transparent;
+  box-shadow: none;
+}
 .bp-state-dot { margin-right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex: none; }
 .bp-state.is-paused { color: var(--warn); }
 .bp-state.is-paused .bp-state-dot { background: var(--warn); }
@@ -7044,7 +7050,6 @@ html:not([data-focus-modality="pointer"]) .glass-composer:has(:is([contenteditab
 .bot-profile .page-section { margin-top: 24px; }
 .bot-profile .ph + div > .page-section, .bot-profile .ph + .page-section { margin-top: 0; }
 .bot-profile .sh { margin-bottom: 8px; }
-.bot-profile .sh-title { font-size: 13px; font-weight: 600; color: var(--ink-3); letter-spacing: 0.02em; }
 .bp-card { padding: 0; overflow: hidden; }
 .bp-row { display: flex; align-items: baseline; gap: 16px; padding: 14px 20px; min-height: 52px; }
 .bp-row + .bp-row { border-top: 1px solid var(--line); }
@@ -7639,7 +7644,6 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 .media-personal-link:hover { text-decoration: underline; }
 
 /* §61 设置 → 模型 →「备用模型」：排好顺序的列表 + 添加 / 保存。 */
-.fb-models { margin-top: 16px; }
 .fb-list { padding: 4px 0; }
 .fb-empty { padding: 16px 20px; font-size: 13px; color: var(--ink-3); }
 .fb-rank { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; background: var(--glass-2); font-size: 13px; font-weight: 500; color: var(--ink-2); }
@@ -10345,7 +10349,7 @@ html.dark .rail-tabs-thumb {
   gap: 6px;
   padding: 8px;
   border-radius: var(--r-md, 12px);
-  border: 1px solid var(--control-border);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 10%, transparent);
   background: var(--fill-tertiary);
   color: var(--ink-1);
   text-align: left;
@@ -10357,14 +10361,14 @@ html.dark .rail-tabs-thumb {
   outline-offset: 2px;
 }
 .ap-theme-card:hover {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--ink-1) 18%, transparent);
   transform: translateY(-1px);
 }
 .ap-theme-card.is-active,
 .ap-theme-card[aria-pressed="true"] {
   border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--stage-bg));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .ap-theme-preview {
   position: relative;
@@ -10461,7 +10465,7 @@ html[data-theme="claude"] [data-align="end"] > [data-slot="bubble-content"] {
   gap: 4px;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid var(--control-border);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 10%, transparent);
   background: var(--fill-tertiary);
   text-align: left;
   cursor: pointer;
@@ -10472,13 +10476,13 @@ html[data-theme="claude"] [data-align="end"] > [data-slot="bubble-content"] {
   outline-offset: 2px;
 }
 .ap-material-card:hover {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--ink-1) 18%, transparent);
 }
 .ap-material-card.is-active,
 .ap-material-card[aria-pressed="true"] {
   border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--stage-bg));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .ap-material-name {
   font-size: 13.5px;
@@ -10593,11 +10597,11 @@ html[data-theme="claude"] [data-align="end"] > [data-slot="bubble-content"] {
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
-  border: 1px solid var(--control-border);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 10%, transparent);
   background: var(--fill-tertiary);
   text-align: left;
   cursor: pointer;
-  transition: transform var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-std);
+  transition: transform var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-std), background-color var(--dur-1) var(--ease-std);
 }
 .appearance-wallpaper-card:focus-visible {
   outline: 2px solid var(--focus-line);
@@ -10605,12 +10609,12 @@ html[data-theme="claude"] [data-align="end"] > [data-slot="bubble-content"] {
 }
 .appearance-wallpaper-card:hover {
   transform: translateY(-2px);
-  border-color: var(--accent);
-  box-shadow: var(--shadow-1);
+  border-color: color-mix(in srgb, var(--ink-1) 18%, transparent);
 }
 .appearance-wallpaper-card.is-active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-1);
+  background: color-mix(in srgb, var(--accent) 6%, var(--stage-bg));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .appearance-wallpaper-thumb {
   position: relative;

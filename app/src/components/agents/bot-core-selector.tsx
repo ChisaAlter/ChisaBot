@@ -484,7 +484,7 @@ function BotCoreSelectorImpl({
         </div>
       ) : (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--stage-bg)] px-3 py-2"
+          className="bot-core-native-summary flex flex-wrap items-center justify-between gap-2 px-3 py-2"
           data-testid="bot-core-native-summary"
         >
           <div className="flex min-w-0 items-center gap-2">
