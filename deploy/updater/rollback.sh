@@ -77,12 +77,12 @@ rollback_image() {
   fi
   docker compose -p "$PROJECT" -f "$COMPOSE_FILE" config --quiet || fail "回滚配置校验失败"
   if DRIFT=$(compose_network_drift); then
-    echo "网络配置变了（$DRIFT）：使用 --force-recreate"
+    echo "网络配置变了（${DRIFT}）：使用 --force-recreate"
     RECREATE=(--force-recreate)
   fi
   dsh_prepare_candidate_reader "$PREV" || fail "无法保存回滚读取器要求，未切换"
   SWAP_PHASE=switching
-  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]}" --wait --wait-timeout 180 "$SERVICE" || fail "回滚容器启动失败"
+  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]:0}" --wait --wait-timeout 180 "$SERVICE" || fail "回滚容器启动失败"
   if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_replace "$PREV" || fail "回滚账号运行时失败"; fi
 }
 pushd "$COMPOSE_DIR" >/dev/null || fail "无法打开 compose 目录"

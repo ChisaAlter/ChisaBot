@@ -899,11 +899,15 @@ export async function runRenderBudgetSuite(
     // 2) 随手问呼出与关闭（等待 AfterIdle 懒加载 QuickSpotlight 挂载并预热一次）
     const openSpotlightViaHotkey = async () => {
       await page.evaluate(() => {
+        const isMac = /mac|iphone|ipad/i.test(
+          navigator.platform || navigator.userAgent,
+        );
         window.dispatchEvent(
           new KeyboardEvent("keydown", {
             key: " ",
             code: "Space",
-            ctrlKey: true,
+            ctrlKey: !isMac,
+            metaKey: isMac,
             shiftKey: true,
             bubbles: true,
             cancelable: true,
@@ -925,7 +929,7 @@ export async function runRenderBudgetSuite(
       await page.waitForTimeout(250);
     }
     if (!spotlightReady) {
-      throw new Error("QuickSpotlight 在 AfterIdle 后未能通过 Alt+Space 呼出");
+      throw new Error("QuickSpotlight 在 AfterIdle 后未能通过 CommandOrControl+Shift+Space 呼出");
     }
     await page.keyboard.press("Escape");
     await page.waitForSelector('[data-testid="quick-spotlight"]', {

@@ -30,4 +30,4 @@ sed -e "s#/live/chisabot\.example\.com/#/live/$C/#g" \
     -e "s#chisabot\.example\.com#$CHISABOT_DOMAIN#g" \
     "$HERE/nginx.conf" > "$HERE/nginx.generated.conf.tmp"
 mv "$HERE/nginx.generated.conf.tmp" "$HERE/nginx.generated.conf"
-echo "已生成 $HERE/nginx.generated.conf：https://$OP（ChisaBot）、https://$OM（Magpie 管理）"
+echo "已生成 $HERE/nginx.generated.conf：https://${OP}（ChisaBot）、https://${OM}（Magpie 管理）"

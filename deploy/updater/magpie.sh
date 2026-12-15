@@ -246,7 +246,7 @@ prepare_files() {
   if [ ! -f "$MAGPIE_COMPOSE" ]; then
     cp "$MAGPIE_TEMPLATE" "$MAGPIE_COMPOSE.new.$$" && chmod 644 "$MAGPIE_COMPOSE.new.$$" \
       && mv -f "$MAGPIE_COMPOSE.new.$$" "$MAGPIE_COMPOSE" || return 1
-    log "已写入 $MAGPIE_COMPOSE（来自随版本发布的模板）"
+    log "已写入 ${MAGPIE_COMPOSE}（来自随版本发布的模板）"
   fi
   if ! valid_key "$(env_key)"; then
     local key
@@ -255,7 +255,7 @@ prepare_files() {
     ( umask 077; { [ -f "$MAGPIE_ENV_FILE" ] && grep -v '^MAGPIE_WEB_KEY=' "$MAGPIE_ENV_FILE"; printf 'MAGPIE_WEB_KEY=%s\n' "$key"; } \
       > "$MAGPIE_ENV_FILE.new.$$" ) && chmod 600 "$MAGPIE_ENV_FILE.new.$$" && mv -f "$MAGPIE_ENV_FILE.new.$$" "$MAGPIE_ENV_FILE" \
       || return 1
-    log "已生成 Magpie 管理密钥（只保存在 $MAGPIE_ENV_FILE，root 可读）"
+    log "已生成 Magpie 管理密钥（只保存在 ${MAGPIE_ENV_FILE}，root 可读）"
   fi
   own "$MAGPIE_DATA_UID:$MAGPIE_DATA_UID" "$MAGPIE_DIR/magpie-data" || return 1
   [ -f "$MAGPIE_MARKER" ] || printf 'installedBy=chisabot\nstartedAt=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$MAGPIE_MARKER" || return 1
@@ -318,7 +318,7 @@ verify_image() {
   if [ "$MAGPIE_VERIFY" = required ]; then
     fail "宿主机没有 gh 或 cosign，做不了签名校验（MAGPIE_VERIFY=required）；装上其中一个再重试"
   fi
-  log "宿主机没有 gh 或 cosign，跳过签名校验；已核对来源是官方仓库 $MAGPIE_OFFICIAL_REPO，摘要与镜像仓库公布的一致"
+  log "宿主机没有 gh 或 cosign，跳过签名校验；已核对来源是官方仓库 ${MAGPIE_OFFICIAL_REPO}，摘要与镜像仓库公布的一致"
   VERIFIED=digest
 }
 
@@ -363,11 +363,11 @@ do_install() {
   local repo want got
   repo=$(image_repo "$MAGPIE_IMAGE")
   if [ "$repo" != "$MAGPIE_OFFICIAL_REPO" ] && [ "$MAGPIE_INSTALL_ALLOW_CUSTOM" != 1 ]; then
-    fail "MAGPIE_IMAGE 指向 $repo，不是官方镜像 $MAGPIE_OFFICIAL_REPO；一键安装只装官方镜像（确实要用别的，设 MAGPIE_INSTALL_ALLOW_CUSTOM=1）"
+    fail "MAGPIE_IMAGE 指向 ${repo}，不是官方镜像 ${MAGPIE_OFFICIAL_REPO}；一键安装只装官方镜像（确实要用别的，设 MAGPIE_INSTALL_ALLOW_CUSTOM=1）"
   fi
   command -v docker >/dev/null 2>&1 || fail "宿主机上没有 docker"
-  [ -f "$MAGPIE_TEMPLATE" ] || fail "更新程序目录里没有 Magpie 的安装模板（$MAGPIE_TEMPLATE）；先在「系统更新」里更新一次"
-  prepare_files || fail "写不了安装目录 $MAGPIE_DIR（磁盘满了或者权限不对）"
+  [ -f "$MAGPIE_TEMPLATE" ] || fail "更新程序目录里没有 Magpie 的安装模板（${MAGPIE_TEMPLATE}）；先在「系统更新」里更新一次"
+  prepare_files || fail "写不了安装目录 ${MAGPIE_DIR}（磁盘满了或者权限不对）"
   docker network inspect "$MAGPIE_NETWORK" >/dev/null 2>&1 || docker network create "$MAGPIE_NETWORK" >/dev/null 2>&1 \
     || fail "建不了 Docker 网络 $MAGPIE_NETWORK"
 
@@ -403,7 +403,7 @@ do_install() {
   fi
 
   step connect "接入 ChisaBot"
-  handoff || fail "Magpie 已经在运行，但没能把管理密钥交给 ChisaBot（写不了 $KEY_OUT）；修好权限后点重试即可"
+  handoff || fail "Magpie 已经在运行，但没能把管理密钥交给 ChisaBot（写不了 ${KEY_OUT}）；修好权限后点重试即可"
   set_marker installedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   step "done" "完成"
@@ -417,7 +417,7 @@ do_update() {
   # 宿主机上还没有 Magpie（没有 compose、也没有容器）→ 一键安装；ChisaBot 装过但上次没装完
   # （有标记、没容器）→ 接着装。别人自己装的 Magpie（有容器、没有 compose）照旧报错，不去动它。
   if [ ! -f "$MAGPIE_COMPOSE" ]; then
-    installed && fail "找不到 Magpie 的 compose 文件 $MAGPIE_COMPOSE（设 MAGPIE_DIR 或 MAGPIE_COMPOSE）"
+    installed && fail "找不到 Magpie 的 compose 文件 ${MAGPIE_COMPOSE}（设 MAGPIE_DIR 或 MAGPIE_COMPOSE）"
     do_install
     return
   fi
@@ -471,7 +471,7 @@ do_update() {
 
   # ChisaBot 装的这套：顺手把管理密钥文件补齐（被误删、或者从旧版升级上来时还没有）。
   if [ -f "$MAGPIE_MARKER" ] && ! handoff; then
-    log "警告：没能把管理密钥交给 ChisaBot（$KEY_OUT），Magpie 本身已更新"
+    log "警告：没能把管理密钥交给 ChisaBot（${KEY_OUT}），Magpie 本身已更新"
   fi
 
   step "done" "完成"

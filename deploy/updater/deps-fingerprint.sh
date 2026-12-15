@@ -12,4 +12,6 @@ G="git --git-dir=$U/mirror.git"
     deploy/Dockerfile.zh deploy/updater/Dockerfile.update
   echo "package.json (without version):"
   $G show "$1:package.json" | sed '/^  "version": /d'
-} | sha256sum | cut -d' ' -f1
+} | {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi
+} | cut -d' ' -f1

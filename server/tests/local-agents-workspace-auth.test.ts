@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -279,7 +280,9 @@ describe("local-agents/workspace-auth", () => {
       "dev-ws-ok",
     );
     expect(res.ok).toBe(true);
-    expect(res.workspaceRoot).toBe(path.join(baseDir, "workspaces", "default"));
+    expect(res.workspaceRoot).toBe(
+      path.join(realpathSync(baseDir), "workspaces", "default"),
+    );
     expect(res.settings.workspaceRoots).toContain(res.workspaceRoot);
     expect(audits.some((a) => a.action === "default_workspace_authorized")).toBe(
       true,

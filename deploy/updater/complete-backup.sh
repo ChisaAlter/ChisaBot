@@ -95,7 +95,7 @@ RECOVERY_REQUIRED=1 API_STOPPED=1
 docker exec "$CONTAINER" /command/s6-svc -d /run/service/api
 docker exec "$CONTAINER" /command/s6-svwait -d -t 30000 /run/service/api
 # Embedded browser profiles are live databases; close their owning process before archiving them.
-if docker exec "$CONTAINER" /command/s6-svstat -u /run/service/computer | grep -qx true; then
+if docker exec "$CONTAINER" /command/s6-svstat -u /run/service/computer | grep -x true >/dev/null; then
   COMPUTER_STOPPED=1
   docker exec "$CONTAINER" /command/s6-svc -d /run/service/computer
   docker exec "$CONTAINER" /command/s6-svwait -d -t 30000 /run/service/computer

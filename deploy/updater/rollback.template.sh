@@ -30,7 +30,7 @@ bash -c 'U="$1"; . "$U/dsh-release.sh"; CONTAINER="$2"; COMPOSE_DIR="$PWD"; dsh_
 if [ -f .image.before-@NEW_TAG@ ]; then
   # deploy/start.sh deployment: the image lives in .env (CHISABOT_IMAGE), compose.yaml is the repository's.
   if grep -q '^CHISABOT_IMAGE=' .env; then
-    sed -i "s#^CHISABOT_IMAGE=.*#CHISABOT_IMAGE=@PREV@#" .env
+    sed -i.bak "s#^CHISABOT_IMAGE=.*#CHISABOT_IMAGE=@PREV@#" .env && rm -f .env.bak
   else
     printf 'CHISABOT_IMAGE=%s\n' @PREV@ >> .env
   fi
@@ -39,7 +39,7 @@ else
   if [ -f @COMPOSE_FILE@.before-@NEW_TAG@ ]; then
     cp -p @COMPOSE_FILE@.before-@NEW_TAG@ @COMPOSE_FILE@
   else
-    sed -i "s#image: @NEW@#image: @PREV@#" @COMPOSE_FILE@
+    sed -i.bak "s#image: @NEW@#image: @PREV@#" @COMPOSE_FILE@ && rm -f @COMPOSE_FILE@.bak
   fi
   grep -q "image: @PREV@" @COMPOSE_FILE@
 fi

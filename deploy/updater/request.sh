@@ -59,7 +59,7 @@ EXPECT=""
 if [ "$ACTION" = update ]; then
   EXPECT=$(git --git-dir="$U/mirror.git" rev-parse refs/heads/main)
   if [ -n "$PIN" ] && [ "$EXPECT" != "$PIN" ]; then
-    echo "main 已变更，未提交更新请求。期望 $PIN，实际 $EXPECT" >&2
+    echo "main 已变更，未提交更新请求。期望 ${PIN}，实际 $EXPECT" >&2
     exit 1
   fi
 fi
@@ -68,7 +68,7 @@ printf '{"id":"%s","action":"%s","actor":"%s"%s%s}\n' "$ID" "$ACTION" "$ACTOR" \
   "${EXPECT:+,\"expectCommit\":\"$EXPECT\"}" "${MODE:+,\"mode\":\"$MODE\"}" > "$TMP"
 chown 1002:1002 "$TMP" 2>/dev/null || true
 mv "$TMP" "$REQ/$ID.json"
-echo "已排队 $ID（$ACTION${MODE:+ $MODE}）。看进度：$0 status，或打开 管理后台 → 系统更新"
+echo "已排队 ${ID}（$ACTION${MODE:+ $MODE}）。看进度：$0 status，或打开 管理后台 → 系统更新"
 if [ -n "$PIN" ]; then
   python3 - "$STATE" "$ID" "$PIN" <<'PY'
 import json, sys, time

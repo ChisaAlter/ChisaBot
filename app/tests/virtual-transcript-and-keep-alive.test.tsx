@@ -9,13 +9,6 @@ import {
 import type { Message } from "@ag-ui/core";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
 import { createElement as h, Profiler, type ReactNode } from "react";
 
 type TestMods = {
@@ -27,6 +20,12 @@ type TestMods = {
   resolveVirtualTranscript: typeof import("../src/lib/chat/virtual-transcript-flag").resolveVirtualTranscript;
   VIRTUAL_TAIL_ROWS: typeof import("../src/lib/chat/virtual-transcript").VIRTUAL_TAIL_ROWS;
 };
+
+let act: typeof import("@testing-library/react").act;
+let cleanup: typeof import("@testing-library/react").cleanup;
+let fireEvent: typeof import("@testing-library/react").fireEvent;
+let render: typeof import("@testing-library/react").render;
+let waitFor: typeof import("@testing-library/react").waitFor;
 
 let mods: TestMods;
 let registeredHere = false;
@@ -82,15 +81,29 @@ beforeAll(async () => {
       headers: { "content-type": "application/json" },
     })) as unknown as typeof fetch;
 
-  const [transcript, virtualMod, keepAlive, tooltip, flagMod, pureVirtual] =
-    await Promise.all([
-      import("../src/components/channels/chat-transcript"),
-      import("../src/components/channels/virtual-transcript"),
-      import("../src/components/layout/keep-alive"),
-      import("../src/components/ui/tooltip"),
-      import("../src/lib/chat/virtual-transcript-flag"),
-      import("../src/lib/chat/virtual-transcript"),
-    ]);
+  const [
+    rtl,
+    transcript,
+    virtualMod,
+    keepAlive,
+    tooltip,
+    flagMod,
+    pureVirtual,
+  ] = await Promise.all([
+    import("@testing-library/react/pure"),
+    import("../src/components/channels/chat-transcript"),
+    import("../src/components/channels/virtual-transcript"),
+    import("../src/components/layout/keep-alive"),
+    import("../src/components/ui/tooltip"),
+    import("../src/lib/chat/virtual-transcript-flag"),
+    import("../src/lib/chat/virtual-transcript"),
+  ]);
+
+  act = rtl.act;
+  cleanup = rtl.cleanup;
+  fireEvent = rtl.fireEvent;
+  render = rtl.render;
+  waitFor = rtl.waitFor;
 
   mods = {
     ChatTranscript: transcript.ChatTranscript,
@@ -125,9 +138,9 @@ describe("virtualTranscript default-on & 200-message regression", () => {
     expect(mods.resolveVirtualTranscript({ url: "0" })).toBe(false);
     expect(mods.resolveVirtualTranscript({ stored: "off" })).toBe(false);
     expect(mods.resolveVirtualTranscript({ buildDefault: "0" })).toBe(false);
-    expect(
-      mods.resolveVirtualTranscript({ url: "1", stored: "off" }),
-    ).toBe(true);
+    expect(mods.resolveVirtualTranscript({ url: "1", stored: "off" })).toBe(
+      true,
+    );
     expect(
       mods.resolveVirtualTranscript({ stored: "on", buildDefault: "0" }),
     ).toBe(true);
@@ -160,9 +173,7 @@ describe("virtualTranscript default-on & 200-message regression", () => {
     );
     expect(view.container.textContent).toContain("长对话消息序号 #199");
     expect(view.container.textContent).toContain("长对话消息序号 #196");
-    expect(
-      view.container.querySelector('[data-message-id="m-0"]'),
-    ).toBeNull();
+    expect(view.container.querySelector('[data-message-id="m-0"]')).toBeNull();
 
     // 锁底态 data-cb-pinned="true" 拦截反向 scrollTo({ top: 0 })。
     const viewport = view.container.querySelector<HTMLElement>(
@@ -306,6 +317,9 @@ describe("KeepAliveStage zero-sync-scan & same-key re-entry", () => {
 
     // 离开页面时同步不阻塞驱逐；空闲异步采样回报权重（200 + 12*40 = 680 > 300）后驱逐。
     view.rerender(renderTree(null));
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
     await waitFor(() => {
       expect(view.queryByTestId("kept-heavy-1")).toBeNull();
     });

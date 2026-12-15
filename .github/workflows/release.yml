@@ -97,7 +97,7 @@ jobs:
           version=$(node -p "require('./pc/package.json').version")
           code=$(sed -n 's/^ *versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
           # 签名 job 的 Environment pc-release 只允许 v* 标签：手动发布要在「Use workflow from」里选这个标签。
-          if [ -n "$tag" ] && { [ "$REF_TYPE" != tag ] || [ "$REF_NAME" != "$tag" ]; }; then echo "::error::发布 $tag 必须从标签 $tag 运行（现在是 $REF_TYPE $REF_NAME）"; exit 1; fi
+          if [ -n "$tag" ] && { [ "$REF_TYPE" != tag ] || [ "$REF_NAME" != "$tag" ]; }; then echo "::error::发布 $tag 必须从标签 $tag 运行（现在是 $REF_TYPE ${REF_NAME}）"; exit 1; fi
           if [ -n "$tag" ]; then
             previous=$(git tag --merged HEAD --sort=-version:refname --list 'v*' |
               awk -v current="$tag" '$0 != current && /^v[0-9]+\.[0-9]+\.[0-9]+$/ && !found {print; found=1}')
@@ -117,7 +117,7 @@ jobs:
             macos-15)       mac_fallback="macos-15-intel" ;;
             macos-26-intel) mac_fallback="macos-26" ;;
             macos-26)       mac_fallback="macos-26-intel" ;;
-            *) echo "::error::不支持的 mac_runner：$mac_primary（仅允许 macos-15-intel / macos-15 / macos-26-intel / macos-26）"; exit 1 ;;
+            *) echo "::error::不支持的 mac_runner：${mac_primary}（仅允许 macos-15-intel / macos-15 / macos-26-intel / macos-26）"; exit 1 ;;
           esac
           {
             echo "tag=$tag"
@@ -127,7 +127,7 @@ jobs:
             echo "mac_primary_runner=$mac_primary"
             echo "mac_fallback_runner=$mac_fallback"
           } >> "$GITHUB_OUTPUT"
-          echo "版本 $version（$code），标签 ${tag:-（不发布）}，构建 $flavors，macOS 池 $mac_primary -> $mac_fallback"
+          echo "版本 ${version}（${code}），标签 ${tag:-（不发布）}，构建 ${flavors}，macOS 池 $mac_primary -> $mac_fallback"
 
   # 前端只构建一次（Linux），供 Windows / macOS 各 flavor 复用，避免 4 次重复 bun install + vite build。
   # 注意：发版工作流按 zizmor cache-poisoning（commit 8fd5de8a / 5780deed）保持各构建 job 禁缓存。
@@ -438,7 +438,7 @@ jobs:
             # JKS 魔数 feedfeed，其它（PKCS12 等 ASN.1）交给 AGP 按类型声明
             if [ "$(head -c4 "$RUNNER_TEMP/release.ks" | od -An -tx1 | tr -d ' ')" = "feedfeed" ]; then t=JKS; else t=PKCS12; fi
             echo "ANDROID_KEYSTORE_TYPE=$t" >> "$GITHUB_ENV"
-            echo "签名：仓库 Secrets（$t）"
+            echo "签名：仓库 Secrets（${t}）"
           else
             echo "::warning::没有配置 ANDROID_KEYSTORE_BASE64，产出未签名 APK"
           fi
@@ -490,15 +490,15 @@ jobs:
             fi
             if [ -n "$expected_abi" ]; then
               native_line=$(grep -m1 '^native-code:' /tmp/badging || true)
-              if ! printf '%s\n' "$native_line" | grep -q "'$expected_abi'"; then
+              if ! grep -q "'$expected_abi'" <<<"$native_line"; then
                 cat /tmp/badging
-                echo "::error::$apk_path 的 native-code 缺少目标架构 $expected_abi（实际: $native_line）"
+                echo "::error::$apk_path 的 native-code 缺少目标架构 ${expected_abi}（实际: ${native_line}）"
                 exit 1
               fi
               for other_abi in $TARGET_ABIS; do
-                if [ "$other_abi" != "$expected_abi" ] && printf '%s\n' "$native_line" | grep -q "'$other_abi'"; then
+                if [ "$other_abi" != "$expected_abi" ] && grep -q "'$other_abi'" <<<"$native_line"; then
                   cat /tmp/badging
-                  echo "::error::$apk_path 包含非预期架构 $other_abi（拆包未生效或混包: $native_line）"
+                  echo "::error::$apk_path 包含非预期架构 ${other_abi}（拆包未生效或混包: ${native_line}）"
                   exit 1
                 fi
               done

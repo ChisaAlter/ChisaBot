@@ -30,19 +30,19 @@ ok "/health 200"
 
 # 2) /api/version：有 version/buildId；不泄密钥
 V=$(curl -s --max-time 10 "$LOCAL_URL/api/version" || true)
-echo "$V" | grep -q '"version"' || fail "/api/version missing version: $V"
-echo "$V" | grep -q '"buildId"' || fail "/api/version missing buildId: $V"
-echo "$V" | grep -qiE 'api[_-]?key|sk-[a-zA-Z0-9]|password|secret|DATABASE_URL|BEGIN (RSA |OPENSSH )?PRIVATE' \
+grep -q '"version"' <<<"$V" || fail "/api/version missing version: $V"
+grep -q '"buildId"' <<<"$V" || fail "/api/version missing buildId: $V"
+grep -qiE 'api[_-]?key|sk-[a-zA-Z0-9]|password|secret|DATABASE_URL|BEGIN (RSA |OPENSSH )?PRIVATE' <<<"$V" \
   && fail "/api/version looks like it leaked a secret"
 if [ -n "$EXPECT_BUILD" ]; then
-  echo "$V" | grep -q "\"buildId\":\"$EXPECT_BUILD\"" || fail "/api/version buildId != $EXPECT_BUILD ($V)"
+  grep -q "\"buildId\":\"$EXPECT_BUILD\"" <<<"$V" || fail "/api/version buildId != $EXPECT_BUILD ($V)"
 fi
 ok "/api/version $V"
 
 # 3) /api/capabilities：无密钥字段
 CAP=$(curl -s --max-time 10 "$LOCAL_URL/api/capabilities" || true)
-echo "$CAP" | grep -q '"mode"' || fail "/api/capabilities missing mode"
-echo "$CAP" | grep -qiE 'api[_-]?key|sk-[a-zA-Z0-9]|license-token|tenant-api-key|password|DATABASE_URL' \
+grep -q '"mode"' <<<"$CAP" || fail "/api/capabilities missing mode"
+grep -qiE 'api[_-]?key|sk-[a-zA-Z0-9]|license-token|tenant-api-key|password|DATABASE_URL' <<<"$CAP" \
   && fail "/api/capabilities looks like it leaked a secret"
 ok "/api/capabilities (no secrets)"
 
@@ -58,7 +58,7 @@ fi
 # 4) 聚合健康面（管理员 / Local-Caller）
 
 HCODE=$(curl -s -o "$SMOKE_TMP/admin-health.json" -w '%{http_code}' --max-time 20 \
-  "${HDR_CALLER[@]}" "$LOCAL_URL/api/admin/health" || echo 000)
+  "${HDR_CALLER[@]:0}" "$LOCAL_URL/api/admin/health" || echo 000)
 case "$HCODE" in
   200|503) ;;
   401|403)
@@ -73,12 +73,12 @@ esac
 if [ "$HCODE" = 200 ] || [ "$HCODE" = 503 ]; then
   HBODY=$(cat "$SMOKE_TMP/admin-health.json")
   echo "aggregate health: $HBODY" | head -c 800; echo
-  echo "$HBODY" | grep -q '"localCaller"' || fail "aggregate missing localCaller check"
+  grep -q '"localCaller"' <<<"$HBODY" || fail "aggregate missing localCaller check"
   # Top-level ok only (nested checks.app.ok must not fool grep).
   if command -v python3 >/dev/null 2>&1; then
     echo "$HBODY" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("ok") is True else 1)'       || fail "aggregate health top-level ok!=true (HTTP $HCODE)"
   else
-    echo "$HBODY" | grep -qE '"ok"[[:space:]]*:[[:space:]]*true' || fail "aggregate health not ok (HTTP $HCODE)"
+    grep -qE '"ok"[[:space:]]*:[[:space:]]*true' <<<"$HBODY" || fail "aggregate health not ok (HTTP $HCODE)"
     # Prefer start-of-object: fragile without python — require HTTP 200 as well
     [ "$HCODE" = 200 ] || fail "aggregate health HTTP $HCODE without python parser"
   fi
@@ -89,11 +89,11 @@ fi
 # 5) 可选：模型往返（默认告警；STRICT_MODEL_SMOKE=1 硬失败）
 if [ "${SKIP_MODEL_SMOKE:-0}" != 1 ]; then
   SCODE=$(curl -s -o "$SMOKE_TMP/model.json" -w '%{http_code}' --max-time 60 -X POST \
-    -H 'content-type: application/json' "${HDR_CALLER[@]}" -d '{}' \
+    -H 'content-type: application/json' "${HDR_CALLER[@]:0}" -d '{}' \
     "$LOCAL_URL/api/admin/smoke" || echo 000)
   SBODY=$(cat "$SMOKE_TMP/model.json" 2>/dev/null || echo "")
   echo "model smoke HTTP $SCODE: $(echo "$SBODY" | head -c 400)"
-  if echo "$SBODY" | grep -q '"ok":true' && echo "$SBODY" | grep -q '"persisted":false'; then
+  if grep -q '"ok":true' <<<"$SBODY" && grep -q '"persisted":false' <<<"$SBODY"; then
     ok "model smoke"
   else
     echo "::error:: post-deploy-smoke: model smoke failed (HTTP $SCODE)"

@@ -19,13 +19,13 @@ for _ in $(seq 1 36); do
   sleep 5
 done
 IMG=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null)
-echo "容器 $H，镜像 $IMG"
+echo "容器 ${H}，镜像 $IMG"
 [ "$H" = healthy ] && [ "$IMG" = "$IMAGE" ] || { echo "容器不健康或镜像不对"; exit 1; }
 R0=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
 sleep 20
 R1=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
 H=$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER")
-[ "$R0" = "$R1" ] && [ "$H" = healthy ] || { echo "20 秒内重启过（$R0 → $R1）或不再健康（$H）"; exit 1; }
+[ "$R0" = "$R1" ] && [ "$H" = healthy ] || { echo "20 秒内重启过（$R0 → ${R1}）或不再健康（${H}）"; exit 1; }
 C=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$LOCAL_URL/health")
 echo "本机 /health $C"
 [ "$C" = 200 ] || exit 1
@@ -47,7 +47,7 @@ esac
 if [ -n "$TAG" ]; then
   V=$(curl -s --max-time 10 "$LOCAL_URL/api/version")
   echo "/api/version $V"
-  echo "$V" | grep -q "\"buildId\":\"$TAG\"" || { echo "/api/version 不是新构建 $TAG"; exit 1; }
+  grep -q "\"buildId\":\"$TAG\"" <<<"$V" || { echo "/api/version 不是新构建 $TAG"; exit 1; }
 fi
 # 部署后硬烟雾（docs/deploy.md）：version / capabilities / 聚合健康。失败 → 整次健康检查失败 → 更新器回滚。
 # 模型往返默认仍只告警（STRICT_MODEL_SMOKE=1 才硬失败），避免上游额度抖动误回滚。
@@ -56,7 +56,7 @@ if [ -n "$TAG" ]; then
     bash "$U/post-deploy-smoke.sh" "$TAG" || { echo "部署后烟雾失败"; exit 1; }
   else
     echo "warn: post-deploy-smoke.sh 未安装，回退到旧的模型自检（仅记录）"
-    S=$(curl -s --max-time 60 -X POST -H 'content-type: application/json' "${HDR_CALLER[@]}" -d '{}' "$LOCAL_URL/api/admin/smoke" | head -c 400)
+    S=$(curl -s --max-time 60 -X POST -H 'content-type: application/json' "${HDR_CALLER[@]:0}" -d '{}' "$LOCAL_URL/api/admin/smoke" | head -c 400)
     echo "模型自检（不影响结果）$S"
   fi
 fi

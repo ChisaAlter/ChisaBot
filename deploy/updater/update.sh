@@ -53,6 +53,9 @@ backup_state() {
   if [ "$BACKUP_STATE_AVAILABLE" = 1 ]; then "$BACKUP_NODE" "$U/backup-state.mjs" "$@"
   else echo '（宿主未安装 Node，保留现有更新备份且跳过自动轮换；完整 DSH 备份需要其既有 Node 运行时）' >&2; fi
 }
+mv_replace_file() {
+  if mv --version >/dev/null 2>&1; then mv -fT "$1" "$2"; else [ ! -d "$2" ] && mv -f "$1" "$2"; fi
+}
 
 JOB="" TARGET="" DRY=0 BUILD_ONLY=0 TAG="" MODE_REQ=auto
 while [ $# -gt 0 ]; do
@@ -168,7 +171,7 @@ elif [ ! -d "${NODE_MODULES_BASE:-/nonexistent}" ]; then
   MODE=full WHY="依赖树 ${NODE_MODULES_BASE:-（未配置）} 不存在"
 fi
 if [ "$MODE" = full ] && [ "$MODE_REQ" = code ]; then
-  fail "这次更新需要完整构建（$WHY），但指定了 --code-only"
+  fail "这次更新需要完整构建（${WHY}），但指定了 --code-only"
 fi
 echo "::mode:: $MODE"
 if [ "$MODE" = full ]; then
@@ -176,7 +179,7 @@ if [ "$MODE" = full ]; then
   docker buildx version >/dev/null 2>&1 || fail "没有 docker buildx（完整构建需要 Docker 的 buildx 插件）"
   NEED_KB=12000000
 else
-  echo "依赖未变，底座 $BASE_IMAGE：快速更新"
+  echo "依赖未变，底座 ${BASE_IMAGE}：快速更新"
   NEED_KB=2500000
 fi
 for disk_path in /var/lib/docker "$U"; do
@@ -209,7 +212,7 @@ else
   done
   echo "$CUR_IMAGE" > "$BK/image.txt"
   echo "::backup:: $BK"
-  echo "数据库备份 $(stat -c %s "$BK/chisabot.dump") 字节 → $BK"
+  echo "数据库备份 $(stat -c %s "$BK/chisabot.dump" 2>/dev/null || stat -f %z "$BK/chisabot.dump") 字节 → $BK"
 fi
 
 if ! rm -rf "$B" || ! mkdir -p "$B/src"; then fail "无法准备构建目录"; fi
@@ -224,12 +227,12 @@ BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 if [ "$MODE" = full ]; then
   # ---------- build（完整）----------
-  step build "完整构建：安装依赖、构建前端、构建镜像（限内存 $FULL_BUILD_MEMORY）"
+  step build "完整构建：安装依赖、构建前端、构建镜像（限内存 ${FULL_BUILD_MEMORY}）"
   # 构建器的设置（内存上限、并行数）变了就重建它（层缓存随之清空）。
   printf '[worker.oci]\n  max-parallelism = %s\n' "$FULL_BUILD_PARALLELISM" > "$U/buildkitd.toml"
   WANT="memory=$FULL_BUILD_MEMORY parallelism=$FULL_BUILD_PARALLELISM"
   if docker buildx inspect "$FULL_BUILDER" >/dev/null 2>&1 && [ "$(cat "$U/.builder-config" 2>/dev/null)" != "$WANT" ]; then
-    echo "构建器设置变了（$(cat "$U/.builder-config" 2>/dev/null || echo 旧) → $WANT），重建 $FULL_BUILDER"
+    echo "构建器设置变了（$(cat "$U/.builder-config" 2>/dev/null || echo 旧) → ${WANT}），重建 $FULL_BUILDER"
     docker buildx rm "$FULL_BUILDER" >/dev/null 2>&1 || true
   fi
   if ! docker buildx inspect "$FULL_BUILDER" >/dev/null 2>&1; then
@@ -238,7 +241,7 @@ if [ "$MODE" = full ]; then
       --driver-opt "memory=$FULL_BUILD_MEMORY,memory-swap=$FULL_BUILD_MEMORY" --bootstrap >/dev/null 2>&1 \
       || fail "无法创建构建器 $FULL_BUILDER"
     echo "$WANT" > "$U/.builder-config"
-    echo "已创建构建器 $FULL_BUILDER（内存上限 $FULL_BUILD_MEMORY，无 swap；同时最多 $FULL_BUILD_PARALLELISM 步）"
+    echo "已创建构建器 ${FULL_BUILDER}（内存上限 ${FULL_BUILD_MEMORY}，无 swap；同时最多 $FULL_BUILD_PARALLELISM 步）"
   else
     FULL_BUILDER_USED=1
     docker buildx inspect --bootstrap "$FULL_BUILDER" >/dev/null 2>&1 || fail "构建器 $FULL_BUILDER 启动失败"
@@ -259,12 +262,12 @@ if [ "$MODE" = full ]; then
         /ERROR:|error:|failed to solve/ { print substr($0, 1, 300); fflush() }'
   CODE=${PIPESTATUS[0]}
   if [ "$CODE" != 0 ]; then
-    echo "构建日志（最后 25 行，完整的在 $BLOG）："
+    echo "构建日志（最后 25 行，完整的在 ${BLOG}）："
     grep -v '^#[0-9]* \(sha256\|extracting\|transferring\)' "$BLOG" | tail -n 25 | cut -c1-300
     if grep -q 'cannot allocate memory\|ResourceExhausted\|signal: killed\|exit code: 137' "$BLOG"; then
-      fail "完整构建内存不够（FULL_BUILD_MEMORY=$FULL_BUILD_MEMORY）：在 config.env 调大它或调小 FULL_BUILD_PARALLELISM，再点一次"
+      fail "完整构建内存不够（FULL_BUILD_MEMORY=${FULL_BUILD_MEMORY}）：在 config.env 调大它或调小 FULL_BUILD_PARALLELISM，再点一次"
     fi
-    fail "完整构建失败（docker buildx 退出码 $CODE）"
+    fail "完整构建失败（docker buildx 退出码 ${CODE}）"
   fi
   step load "导入完成，检查镜像"
   docker image inspect "$NEW_IMAGE" >/dev/null 2>&1 || fail "镜像 $NEW_IMAGE 没有导入 Docker"
@@ -287,7 +290,7 @@ if [ "$MODE" = full ]; then
   echo "::image:: $NEW_IMAGE"
 else
   # ---------- frontend（快速）----------
-  step frontend "构建前端（限内存 $BUILD_MEMORY）"
+  step frontend "构建前端（限内存 ${BUILD_MEMORY}）"
   cp -al "$NODE_MODULES_BASE" "$B/src/node_modules" || fail "准备 node_modules 失败"
   # 完整构建导出的依赖树里还有各工作区自己的 node_modules（bun 的 isolated 布局），一起硬链接过来。
   NM_ROOT=$(dirname "$NODE_MODULES_BASE")
@@ -322,7 +325,7 @@ exit $code
   echo "前端构建完成"
 
   # ---------- image（快速）----------
-  step image "构建镜像 $NEW_IMAGE（底座 $BASE_IMAGE）"
+  step image "构建镜像 ${NEW_IMAGE}（底座 ${BASE_IMAGE}）"
   C="$B/ctx"
   mkdir -p "$C/app" "$C/server" "$C/examples" "$C/agent-computer"
   cp -a "$B/src/app/dist" "$C/app/dist"
@@ -423,7 +426,7 @@ if ! sed -e "s#@NEW@#$NEW_IMAGE#g" -e "s#@NEW_TAG@#$TAG#g" -e "s#@PREV@#$CUR_IMA
   -e "s#@COMPOSE_DIR@#$COMPOSE_DIR#g" -e "s#@COMPOSE_FILE@#$COMPOSE_FILE#g" -e "s#@PROJECT@#$PROJECT#g" \
   -e "s#@SERVICE@#$SERVICE#g" -e "s#@CONTAINER@#$CONTAINER#g" \
   -e "s#@LOCAL_URL@#${LOCAL_URL:-http://127.0.0.1:3001}#g" -e "s#@PUBLIC_HEALTH_URL@#${PUBLIC_HEALTH_URL:-}#g" "$U/rollback.template.sh" > "$RB_TMP" \
-  || [ ! -s "$RB_TMP" ] || ! sh -n "$RB_TMP" || ! chmod 755 "$RB_TMP" || ! mv -fT "$RB_TMP" "$RB"; then
+  || [ ! -s "$RB_TMP" ] || ! sh -n "$RB_TMP" || ! chmod 755 "$RB_TMP" || ! mv_replace_file "$RB_TMP" "$RB"; then
   fail "写回滚脚本失败"
 fi
 RB_TMP=""
@@ -449,13 +452,13 @@ swap_image() {
   docker compose -p "$PROJECT" -f "$COMPOSE_FILE" config --quiet || fail "新镜像配置校验失败"
   # CB-100：默认网络（名字 / 子网）和正在运行的容器不一致时强制重建，否则 up 会失败或把容器留在旧网络上。
   if DRIFT=$(compose_network_drift); then
-    echo "网络配置变了（$DRIFT）：使用 --force-recreate"
+    echo "网络配置变了（${DRIFT}）：使用 --force-recreate"
     RECREATE=(--force-recreate)
   fi
   dsh_prepare_candidate_reader "$NEW_IMAGE" || fail "无法持久保存候选读取器要求，未启动候选"
   # Set in the parent shell, immediately before the first command that can change running containers.
   SWAP_PHASE=switching
-  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]}" --wait --wait-timeout 240 "$SERVICE" || return 10
+  docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --no-deps --pull never "${RECREATE[@]:0}" --wait --wait-timeout 240 "$SERVICE" || return 10
   if [ "$DSH_ENABLED" = 1 ]; then dsh_accounts_replace "$NEW_IMAGE" || return 11; fi
   return 0
 }
@@ -473,9 +476,9 @@ if [ "$SWAP" = 0 ] && bash "$U/health.sh" "$NEW_IMAGE" "$TAG"; then
 fi
 if [ "$OK" != 1 ]; then
   if [ "$SWAP" = 11 ]; then
-    echo "::error:: DSH 账号运行时替换失败（退出码 $SWAP，非健康检查失败）；仅在 $CUR_IMAGE 满足持久读取器要求时回滚"
+    echo "::error:: DSH 账号运行时替换失败（退出码 ${SWAP}，非健康检查失败）；仅在 $CUR_IMAGE 满足持久读取器要求时回滚"
   elif [ "$SWAP" != 0 ]; then
-    echo "::error:: 新版本容器切换失败（退出码 $SWAP，未进入健康检查）；仅在 $CUR_IMAGE 满足持久读取器要求时回滚"
+    echo "::error:: 新版本容器切换失败（退出码 ${SWAP}，未进入健康检查）；仅在 $CUR_IMAGE 满足持久读取器要求时回滚"
   else
     echo "::error:: 新版本健康检查没通过；仅在 $CUR_IMAGE 满足持久读取器要求时回滚"
   fi
@@ -486,7 +489,7 @@ if [ "$OK" != 1 ]; then
     RESULT=rolled_back
     exit 3
   fi
-  echo "::error:: 自动回滚被兼容门槛阻止或未恢复健康；保持接纳暂停，使用兼容当前读取器的镜像恢复（回滚脚本 $RB，备份 ${BK:-无}）"
+  echo "::error:: 自动回滚被兼容门槛阻止或未恢复健康；保持接纳暂停，使用兼容当前读取器的镜像恢复（回滚脚本 ${RB}，备份 ${BK:-无}）"
   exit 4
 fi
 
@@ -511,7 +514,7 @@ if [ "$MODE" = full ]; then
     } > "$U/base.env.tmp" && mv "$U/base.env.tmp" "$U/base.env"
     echo "$FP" > "$U/base-deps.sha256.tmp" && mv "$U/base-deps.sha256.tmp" "$U/base-deps.sha256"
     BASE_IMAGE=$NEW_IMAGE
-    echo "新底座 $NEW_IMAGE（之后依赖不变的更新走快速更新）"
+    echo "新底座 ${NEW_IMAGE}（之后依赖不变的更新走快速更新）"
     # 只留现在和上一份依赖树。
     find "$U" -mindepth 1 -maxdepth 1 -type d -name 'deps-*' ! -name '*.partial' -printf '%T@ %p\n' 2>/dev/null \
       | sort -rn | tail -n +3 | cut -d' ' -f2- | xargs -r rm -rf
@@ -530,7 +533,7 @@ fi
 # deploy/start.sh 部署的（env 模式）：仓库检出没有本地改动、能快进时快进到这次的提交，和正在运行的版本保持一致
 # （下次手动 start.sh 用的 compose.yaml 也是新的）。归 root 的检出才动，失败只记一行。
 REPO_DIR=$(dirname "$COMPOSE_DIR")
-if [ "$IMAGE_MODE" = env ] && [ -d "$REPO_DIR/.git" ] && [ "$(stat -c %u "$REPO_DIR")" = 0 ]; then
+if [ "$IMAGE_MODE" = env ] && [ -d "$REPO_DIR/.git" ] && [ "$(stat -c %u "$REPO_DIR" 2>/dev/null || stat -f %u "$REPO_DIR")" = 0 ]; then
   if [ -z "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ] \
     && git -C "$REPO_DIR" fetch -q "$U/mirror.git" "$TARGET" 2>/dev/null \
     && git -C "$REPO_DIR" merge -q --ff-only "$TARGET" >/dev/null 2>&1; then
@@ -545,13 +548,13 @@ rm -rf "$B"
 # 只保留最近 KEEP_IMAGES 个一键更新镜像；不动正在用的、上一版（回滚目标）、底座和手动发布的 glass-* 等。
 docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}' "$IMAGE_REPO" | awk '$1 ~ /:auto-/' | sort -k2 -r | awk '{print $1}' \
   | {
-  declare -A retained_ids=()
+  retained_ids=""
   retained_count=0
   while read -r img; do
     image_id=$(docker image inspect -f '{{.Id}}' "$img" 2>/dev/null) || continue
-    if [ -n "${retained_ids[$image_id]:-}" ]; then continue; fi
+    case " $retained_ids " in *" $image_id "*) continue ;; esac
     if [ "$retained_count" -lt "$KEEP_IMAGES" ]; then
-      retained_ids[$image_id]=1
+      retained_ids="${retained_ids:+$retained_ids }$image_id"
       retained_count=$((retained_count + 1))
       continue
     fi

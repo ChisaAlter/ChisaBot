@@ -21,10 +21,10 @@ case "${0##*/}" in
     [ "$SCENARIO" != chown ] ;;
   chmod)
     if [ "$SCENARIO" = chmod ] && [ "$1" = 755 ]; then exit 1; fi
-    exec /usr/bin/chmod "$@" ;;
+    exec /bin/chmod "$@" ;;
   mv)
     if [ "$SCENARIO" = publish ] && [[ "${!#}" = */rollback-to-old.sh ]]; then exit 1; fi
-    exec /usr/bin/mv "$@" ;;
+    exec /bin/mv "$@" ;;
   node)
     case "$1" in
       *vite.js) mkdir -p dist/assets; echo '<main/>' > dist/index.html; echo new > dist/assets/build.js ;;
@@ -89,7 +89,7 @@ case "${0##*/}" in
                 done
               fi ;;
             COPY)
-              if [ "${args[-1]}" = "/app/$dist" ] && [ "${args[-2]}" = "$dist" ]; then
+              if [ "${args[${#args[@]}-1]}" = "/app/$dist" ] && [ "${args[${#args[@]}-2]}" = "$dist" ]; then
                 cp -a "$context/$dist/." "$U/image/$dist/"
               fi ;;
           esac

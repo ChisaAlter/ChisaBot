@@ -579,7 +579,11 @@ describe("desktop updater non-intrusive UX, dismissal, mode copy, and tray recov
       electron: {
         Menu: { buildFromTemplate: (tpl) => tpl },
         Tray: class {},
-        nativeImage: { createFromPath: () => ({}) },
+        nativeImage: {
+          createFromPath() {
+            return { resize() { return this; } };
+          },
+        },
       },
       ASSETS: path.resolve(__dirname, "../assets"),
       tray: fakeTray,

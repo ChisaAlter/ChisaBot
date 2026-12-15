@@ -129,11 +129,11 @@ NEED=0
 [ "$HAS_MOUNT" != no ] || NEED=1
 
 if [ "$CHECK" = 1 ]; then
-  say "已安装：$([ "$INSTALLED" = 1 ] && echo "是（版本 ${HAVE_VERSION:-?}，仓库里是 $WANT_VERSION）" || echo 否)；服务：${ACTIVE:-无}"
+  say "已安装：$([ "$INSTALLED" = 1 ] && echo "是（版本 ${HAVE_VERSION:-?}，仓库里是 ${WANT_VERSION}）" || echo 否)；服务：${ACTIVE:-无}"
   [ -z "$STALE" ] || say "和仓库不一样的文件：$STALE"
   [ "$FIX_HEALTH" = 0 ] || say "PUBLIC_HEALTH_URL 是空的或还是示例域名，会改成 $HEALTH_URL"
   [ -n "$CUR_HEALTH" ] || [ "$INSTALLED" = 0 ] || say "PUBLIC_HEALTH_URL 为空：健康检查跳过公网登录页"
-  [ "$INSTALLED" = 1 ] || say "会生成 config.env：COMPOSE_DIR=$HERE，PUBLIC_HEALTH_URL=${HEALTH_URL:-（空，deploy/.env 没有 CHISABOT_DOMAIN）}，GITHUB_REPO=$(github_repo_from_git)"
+  [ "$INSTALLED" = 1 ] || say "会生成 config.env：COMPOSE_DIR=${HERE}，PUBLIC_HEALTH_URL=${HEALTH_URL:-（空，deploy/.env 没有 CHISABOT_DOMAIN）}，GITHUB_REPO=$(github_repo_from_git)"
   [ "$HAS_MOUNT" != no ] || say "容器 $CONTAINER 没有挂更新目录（CHISABOT_UPDATER_DIR），会$([ "${COMPOSE_DIR_CFG:-$HERE}" = "$HERE" ] && echo "用当前镜像重建一次容器" || echo "提示在 $COMPOSE_DIR_CFG 的 compose 里加挂载")"
   if [ "$NEED" = 1 ]; then say "需要安装 / 升级（--check 模式，未做任何改动）"; exit 10; fi
   say "已是最新"
@@ -141,7 +141,7 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 if [ "$NEED" = 0 ]; then
-  [ "$QUIET" = 1 ] || say "chisabot-updater 已是最新（版本 $HAVE_VERSION），无需改动"
+  [ "$QUIET" = 1 ] || say "chisabot-updater 已是最新（版本 ${HAVE_VERSION}），无需改动"
   exit 0
 fi
 
@@ -158,7 +158,7 @@ for c in python3 python2 python; do
 done
 [ -n "$PY" ] || die "没有可用的 Python（需要 python3 3.6+，或 python2.7）：Debian/Ubuntu：apt install -y python3；CentOS/Rocky：yum install -y python3" 5
 for c in docker git flock curl; do
-  command -v "$c" >/dev/null 2>&1 || die "缺少命令 $c，先安装它" 5
+  command -v "$c" >/dev/null 2>&1 || die "缺少命令 ${c}，先安装它" 5
 done
 docker compose version >/dev/null 2>&1 || die "缺少 Docker Compose v2（docker compose），先安装 docker-compose-plugin" 5
 if [ -f "$U/update.lock" ] && ! flock -n "$U/update.lock" true 2>/dev/null; then
@@ -180,17 +180,17 @@ if [ "$INSTALLED" = 0 ] && [ ! -f "$U/config.env" ]; then
       -e "s#^FULL_BUILD_PARALLELISM=.*#FULL_BUILD_PARALLELISM=$par#" \
       "$SRC/config.env" > "$U/config.env.tmp"
   chmod 0644 "$U/config.env.tmp" && mv "$U/config.env.tmp" "$U/config.env"
-  say "已生成 $U/config.env（COMPOSE_DIR=$HERE，GITHUB_REPO=$repo，完整构建内存上限 $mem）"
+  say "已生成 $U/config.env（COMPOSE_DIR=${HERE}，GITHUB_REPO=${repo}，完整构建内存上限 ${mem}）"
   COMPOSE_DIR_CFG=$HERE
 elif [ "$FIX_HEALTH" = 1 ]; then
   cp -p "$U/config.env" "$U/config.env.bak-$(date -u +%Y%m%d%H%M%S)"
   sed -i "s#^PUBLIC_HEALTH_URL=.*#PUBLIC_HEALTH_URL=$HEALTH_URL#" "$U/config.env"
-  say "PUBLIC_HEALTH_URL 改成 $HEALTH_URL（原来是空的或示例域名；原文件备份为 config.env.bak-*）"
+  say "PUBLIC_HEALTH_URL 改成 ${HEALTH_URL}（原来是空的或示例域名；原文件备份为 config.env.bak-*）"
 fi
 
 # ---------- 脚本、mirror.git、systemd ----------
 CHISABOT_PYTHON=$PY bash "$SRC/install.sh"
-say "chisabot-updater 版本 $WANT_VERSION 已安装（$PY）"
+say "chisabot-updater 版本 $WANT_VERSION 已安装（${PY}）"
 
 # ---------- 容器挂载 ----------
 if [ "$HAS_MOUNT" = no ]; then

@@ -20,14 +20,14 @@ set_image() {
   if [ "$(image_mode)" = env ]; then
     f="$COMPOSE_DIR/.env"
     if grep -q '^CHISABOT_IMAGE=' "$f" 2>/dev/null; then
-      sed -i "s#^CHISABOT_IMAGE=.*#CHISABOT_IMAGE=$1#" "$f"
+      sed -i.bak "s#^CHISABOT_IMAGE=.*#CHISABOT_IMAGE=$1#" "$f" && rm -f "$f.bak"
     else
       printf 'CHISABOT_IMAGE=%s\n' "$1" >> "$f"
     fi
     grep -q "^CHISABOT_IMAGE=$1\$" "$f"
   else
     f="$COMPOSE_DIR/$COMPOSE_FILE"
-    sed -i "s#^\(    image: \)$IMAGE_REPO:[A-Za-z0-9._-]*#\1$1#" "$f"
+    sed -i.bak "s#^\(    image: \)$IMAGE_REPO:[A-Za-z0-9._-]*#\1$1#" "$f" && rm -f "$f.bak"
     grep -q "^    image: $1\$" "$f"
   fi
 }

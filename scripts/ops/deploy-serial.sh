@@ -151,7 +151,7 @@ python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["source"].get
 HEAD=$(git --git-dir="$U/mirror.git" rev-parse --verify -q "$WANT^{commit}") ||
   { echo "提交不存在或前缀不唯一 $WANT" >&2; exit 5; }
 MAIN=$(git --git-dir="$U/mirror.git" rev-parse refs/heads/main) || exit 5
-[ "$HEAD" = "$MAIN" ] || { echo "期望 $HEAD，当前 main 为 $MAIN，未部署" >&2; exit 5; }
+[ "$HEAD" = "$MAIN" ] || { echo "期望 ${HEAD}，当前 main 为 ${MAIN}，未部署" >&2; exit 5; }
 running_revision() { docker inspect -f '{{index .Config.Labels "chisabot.commit"}} {{.State.Health.Status}}' "$APP"; }
 if [ "$(running_revision)" != "$HEAD healthy" ]; then
   ACTOR=$WHO sh "$U/request.sh" update-exact "$HEAD" || exit 6

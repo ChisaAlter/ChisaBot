@@ -268,8 +268,17 @@ describe("stage-local-server verifyLocalServerDir layouts & regression guard", (
       () =>
         stageLocalServer.verifyLocalServerDir(stageRoot, {
           requireDshRuntime: true,
+          targetPlatform: "win32",
         }),
       /MAX_PATH/,
+    );
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(stageRoot, {
+          requireDshRuntime: true,
+          targetPlatform: "darwin",
+        }),
+      /应裁剪的无用目录/,
     );
   });
 
