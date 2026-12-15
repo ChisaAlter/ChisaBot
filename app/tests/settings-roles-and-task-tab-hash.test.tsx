@@ -66,6 +66,40 @@ describe("settings registry member visibility and search filtering", () => {
     expect(withoutExtra.some((p) => p.id === "share")).toBe(true);
   });
 
+
+  test("shows Magpie for admins on server deployments but hides it in desktop-local mode", () => {
+    const adminServer = {
+      admin: true,
+      extras: [],
+      accountsUi: true,
+    };
+    const adminDesktopLocal = {
+      ...adminServer,
+      desktopLocal: true,
+    };
+
+    expect(visiblePages(adminServer).some((page) => page.id === "magpie")).toBe(
+      true,
+    );
+    expect(
+      visiblePages(adminDesktopLocal).some((page) => page.id === "magpie"),
+    ).toBe(false);
+    expect(
+      navGroups(adminDesktopLocal)
+        .find((group) => group.group.id === "models")
+        ?.pages.some((page) => page.id === "magpie"),
+    ).toBe(false);
+
+    expect(
+      searchSettings("Magpie", adminServer).some((hit) => hit.id === "magpie"),
+    ).toBe(true);
+    expect(
+      searchSettings("Magpie", adminDesktopLocal).some(
+        (hit) => hit.id === "magpie" || hit.id.startsWith("magpie."),
+      ),
+    ).toBe(false);
+  });
+
   test("filters admin-only share-invite item from searchSettings for non-admin members", () => {
     const memberInviteHits = searchSettings(
       "邀请进你的实例",

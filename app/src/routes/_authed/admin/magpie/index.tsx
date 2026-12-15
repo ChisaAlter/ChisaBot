@@ -3,6 +3,7 @@ import {
   IconArrowRight,
   IconBrain,
   IconClock,
+  IconCloudUpload,
   IconExternalLink,
   IconNetwork,
   IconPlugConnected,
@@ -29,6 +30,14 @@ import {
   StatusPill,
 } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { ErrorCard, StatTile } from "@/components/ui/skyglass";
 import {
@@ -42,6 +51,7 @@ import {
   modelSelectionKeys,
 } from "@/lib/model-selection/queries";
 import { notifyModelSelectionChanged } from "@/lib/model-selection/sync";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { pageHead } from "@/lib/page-title";
 import { systemUpdateQueryOptions } from "@/lib/system-update";
 import type { MagpieOverview } from "../../../../../../shared/model-selection";
@@ -57,9 +67,15 @@ const SYNC_FEEDBACK = {
   error: "同步失败",
 };
 
-export function magpiePageDescription(overview?: MagpieOverview): string {
+export function magpiePageDescription(
+  overview?: MagpieOverview,
+  desktopLocal?: boolean,
+): string {
   if (!overview) {
     return "管理自托管的 Magpie 模型网关状态、模型同步与控制台入口。";
+  }
+  if (!overview.configured && desktopLocal) {
+    return "本地模式下模型请求直接发往「模型设置」里配置的接口；Magpie 网关仅在云端 VPS 部署中可用。";
   }
   if (!overview.configured) {
     return "自托管的 Magpie 模型网关可统一管理模型服务、账户与调用密钥。安装并配置后，可在这里查看网关状态与模型同步。";
@@ -75,6 +91,9 @@ export function magpiePageDescription(overview?: MagpieOverview): string {
  */
 function MagpiePage() {
   const queryClient = useQueryClient();
+  const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
+  const desktopLocal =
+    capabilities.data?.deploymentMode === "desktop-local";
   const overview = useQuery(magpieOverviewQueryOptions());
   const refreshOverview = useMutation(
     refreshMagpieOverviewMutationOptions(queryClient),
@@ -116,7 +135,7 @@ function MagpiePage() {
           ) : null}
         </div>
       }
-      description={magpiePageDescription(overview.data)}
+      description={magpiePageDescription(overview.data, desktopLocal)}
       title="模型平台 Magpie"
     >
       {overview.isPending ? (
@@ -140,6 +159,7 @@ function MagpiePage() {
       ) : (
         <Overview
           data={overview.data}
+          desktopLocal={desktopLocal}
           onRefresh={() => void overview.refetch()}
           onSync={syncModels}
         />
@@ -148,16 +168,58 @@ function MagpiePage() {
   );
 }
 
+function MagpieLocalNotice() {
+  return (
+    <PageSection title="Magpie 网关">
+      <PageRows>
+        <Item data-testid="magpie-local-notice" size="sm">
+          <ItemMedia variant="icon">
+            <IconServer className="size-4" />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>
+              <span>{"Magpie 仅适用于云端 VPS 部署"}</span>
+              <StatusPill dot tone="ok">
+                {"本地模式"}
+              </StatusPill>
+            </ItemTitle>
+            <ItemDescription className="line-clamp-none">
+              {
+                "Magpie 是运行在服务器 Docker 里的模型网关，由服务器上的更新程序安装。桌面本地模式不会安装它：请直接在「模型设置」里填写模型接口地址与密钥。需要 Magpie 时，可把 ChisaBot 部署到 VPS。"
+              }
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              nativeButton={false}
+              render={<Link to="/settings/connection" />}
+              size="sm"
+            >
+              <IconCloudUpload />
+              {"部署到 VPS"}
+            </Button>
+          </ItemActions>
+        </Item>
+      </PageRows>
+    </PageSection>
+  );
+}
+
 function Overview({
   data,
+  desktopLocal,
   onRefresh,
   onSync,
 }: {
   data: MagpieOverview;
+  desktopLocal: boolean;
   onRefresh: () => void;
   onSync: () => Promise<void>;
 }) {
-  const update = useQuery(systemUpdateQueryOptions());
+  const update = useQuery({
+    ...systemUpdateQueryOptions(),
+    enabled: !desktopLocal,
+  });
   const enabled = data.providers.filter((provider) => provider.enabled);
   const ready = enabled.filter((provider) => provider.ready).length;
   const disabled = data.providers.length - enabled.length;
@@ -166,7 +228,7 @@ function Overview({
   if (!data.configured) {
     return (
       <>
-        <MagpieInstallSection />
+        {desktopLocal ? <MagpieLocalNotice /> : <MagpieInstallSection />}
         <ConnectionSection data={data} onSync={onSync} />
       </>
     );

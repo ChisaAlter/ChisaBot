@@ -27,8 +27,18 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const { data: user } = useQuery(currentUserQueryOptions());
   const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
   const viewer: SettingsViewer = useMemo(
-    () => ({ admin: user?.role === "admin", extras: capabilities?.extras ?? [], accountsUi: capabilities?.accountsUi !== false }),
-    [user?.role, capabilities?.extras, capabilities?.accountsUi],
+    () => ({
+      admin: user?.role === "admin",
+      extras: capabilities?.extras ?? [],
+      accountsUi: capabilities?.accountsUi !== false,
+      desktopLocal: capabilities?.deploymentMode === "desktop-local",
+    }),
+    [
+      user?.role,
+      capabilities?.extras,
+      capabilities?.accountsUi,
+      capabilities?.deploymentMode,
+    ],
   );
   const groups: RailGroup[] = useMemo(
     () =>

@@ -25,6 +25,7 @@ import { WebSearchSettingsSection } from "@/components/settings/web-search-setti
 import { Button } from "@/components/ui/button";
 import { GlassTabs } from "@/components/ui/liquid-glass";
 import { ErrorCard } from "@/components/ui/skyglass";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { mediaAdminQueryOptions } from "@/lib/media-models";
 import { canLoadModelCatalog } from "@/lib/model-settings/form";
 import { MODEL_PROVIDER_PRESETS } from "@/lib/model-settings/presets";
@@ -87,6 +88,9 @@ function ModelSettingsPage() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const settings = useQuery(modelSettingsQueryOptions());
+  const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
+  const desktopLocal =
+    capabilities.data?.deploymentMode === "desktop-local";
   const catalogReady = settings.data ? canLoadModelCatalog(settings.data) : false;
   const [activeTab, setActiveTab] = useRouteTab(MODEL_TAB_ANCHORS, "chat");
   const handleSearchConsumed = useCallback(() => {
@@ -108,15 +112,17 @@ function ModelSettingsPage() {
             <IconKey />
             {"模型密钥"}
           </Button>
-          <Button
-            nativeButton={false}
-            render={<Link to="/admin/magpie" />}
-            size="sm"
-            variant="outline"
-          >
-            <IconNetwork />
-            {"Magpie 网关"}
-          </Button>
+          {desktopLocal ? null : (
+            <Button
+              nativeButton={false}
+              render={<Link to="/admin/magpie" />}
+              size="sm"
+              variant="outline"
+            >
+              <IconNetwork />
+              {"Magpie 网关"}
+            </Button>
+          )}
           <Button
             nativeButton={false}
             render={<Link to="/admin/enterprise" />}

@@ -23,6 +23,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { deploymentKeys } from "@/lib/deployment/queries";
 import { MAGPIE_CONSOLE_PATH } from "@/lib/magpie";
 import { navGroups, type SettingsViewer } from "@/lib/settings/registry";
 import { systemUpdateKeys } from "@/lib/system-update";
@@ -611,6 +612,101 @@ describe("MagpiePage header copy, plain-language copy, collapsible commands, and
     });
     expect(pageView.container.textContent).not.toContain("MAGPIE_ADMIN_URL");
     expect(pageView.container.textContent).not.toContain("MAGPIE_WEB_KEY_FILE");
+  });
+});
+
+describe("MagpiePage desktop-local mode", () => {
+  test("renders the local-mode notice instead of VPS install instructions in desktop-local mode", async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.includes("/api/admin/magpie")) {
+        return new Response(
+          JSON.stringify(
+            makeMagpieOverview({
+              configured: false,
+              managementAvailable: false,
+              reachable: false,
+              version: undefined,
+              gatewayOn: false,
+              connection: {
+                viaMagpie: false,
+                protocol: "openai",
+                baseUrl: "https://api.openai.com/v1",
+                defaultModel: "grok-4.7",
+                source: "saved",
+              },
+              catalog: { autoRefreshMinutes: 15 },
+            }),
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/capabilities")) {
+        return new Response(
+          JSON.stringify({
+            deploymentMode: "desktop-local",
+            extras: [],
+            generativeUi: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(makeSystemUpdate()), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    activeClients.push(queryClient);
+    queryClient.setQueryData(deploymentKeys.capabilities(), {
+      deploymentMode: "desktop-local",
+      extras: [],
+      generativeUi: false,
+    });
+
+    const OverviewPage = mods.MagpieRoute.options.component;
+    expect(OverviewPage).toBeDefined();
+    if (!OverviewPage) return;
+
+    const view = await renderInRouter(
+      <OverviewPage />,
+      queryClient,
+      "/admin/magpie",
+    );
+
+    await waitFor(() => {
+      expect(view.getByTestId("magpie-local-notice")).toBeTruthy();
+    });
+    const text = view.container.textContent ?? "";
+    expect(text).toContain("Magpie 仅适用于云端 VPS 部署");
+    expect(text).toContain(
+      "本地模式下模型请求直接发往「模型设置」里配置的接口；Magpie 网关仅在云端 VPS 部署中可用。",
+    );
+    expect(text).not.toContain("install-updater.sh");
+    expect(text).not.toContain("这台服务器还没有 Magpie");
+    expect(view.container.querySelector('a[href="/settings/connection"]')).not.toBeNull();
+    expect(
+      requestedUrls.some((url) => url.includes("/api/admin/system-update")),
+    ).toBe(false);
+  });
+
+  test("uses local-aware unconfigured header copy only when desktopLocal is true", () => {
+    const unconfigured = makeMagpieOverview({
+      configured: false,
+      connection: null,
+    });
+
+    expect(mods.magpiePageDescription(unconfigured, true)).toBe(
+      "本地模式下模型请求直接发往「模型设置」里配置的接口；Magpie 网关仅在云端 VPS 部署中可用。",
+    );
+    expect(mods.magpiePageDescription(unconfigured, false)).toContain(
+      "自托管的 Magpie 模型网关",
+    );
   });
 });
 

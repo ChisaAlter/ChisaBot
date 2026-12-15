@@ -85,6 +85,8 @@ export type SettingsPage = {
   extra?: string;
   /** 默认显示，设为 CHISABOT_ACCOUNTS_UI=0 可隐藏。 */
   accountsUi?: boolean;
+  /** 仅在 VPS / 服务端部署有意义；后端报告 deploymentMode 为 desktop-local 时隐藏。 */
+  serverOnly?: boolean;
   keywords: readonly string[];
   items: readonly SettingsItem[];
 };
@@ -1564,6 +1566,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     icon: IconRoute,
     to: "/admin/magpie",
     admin: true,
+    serverOnly: true,
     keywords: ["magpie", "网关", "gateway", "模型平台"],
     items: [
       {
@@ -1746,6 +1749,7 @@ export type SettingsViewer = {
   admin: boolean;
   extras: readonly string[];
   accountsUi: boolean;
+  desktopLocal?: boolean;
 };
 
 /** 这个人能看到的页（管理员 / 部署开关过滤后），按登记顺序。 */
@@ -1754,7 +1758,8 @@ export function visiblePages(viewer: SettingsViewer): SettingsPage[] {
     (page) =>
       (!page.admin || viewer.admin) &&
       (!page.extra || viewer.extras.includes(page.extra)) &&
-      (!page.accountsUi || viewer.accountsUi),
+      (!page.accountsUi || viewer.accountsUi) &&
+      (!page.serverOnly || !viewer.desktopLocal),
   );
 }
 
