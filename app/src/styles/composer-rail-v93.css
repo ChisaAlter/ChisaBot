@@ -875,7 +875,7 @@ html .a-monolith .glass-composer {
   padding: 10px 15px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border-strong);
-  box-shadow: var(--glass-shadow-lg);
+  box-shadow: var(--composer-shadow, var(--glass-shadow-lg));
   --surface-blur: var(--filter-card);
   transition:
     border-radius 220ms var(--ease-out),
@@ -1080,8 +1080,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   min-width: 34px;
   border-radius: 50%;
   border: 0;
-  background: var(--ink-primary);
-  color: var(--on-primary);
+  background: var(--accent);
+  color: var(--ink-on-accent);
   box-shadow:
     0 3px 10px -2px rgba(0, 0, 0, 0.3),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
@@ -1093,7 +1093,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 .a-monolith .glass-composer .glass-composer-send:hover:not(:disabled) {
-  background: var(--ink-primary-hover);
+  background: var(--accent);
   transform: scale(1.06);
   box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.36);
 }
@@ -1121,7 +1121,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 .a-monolith .glass-composer .glass-composer-send:disabled {
-  opacity: 0.48;
+  opacity: 1;
+  background: color-mix(in srgb, var(--ink-1) 12%, transparent);
+  color: var(--ink-3);
   box-shadow: none;
   transform: none;
 }
@@ -2369,18 +2371,32 @@ html.dark .cf-tok-comment { color: #94a3b8; }
 }
 
 /* ==========================================================================================
- * 5. 欢迎空态 4 张快捷卡（清透液态玻璃卡，对齐 visual_params_v93.md §4.5）
+ * 5. 欢迎空态 2×2 快捷卡（纯色舞台卡 + 主题色图标芯片）
  * ========================================================================================== */
 
-.a-monolith .chat-intro-ava-frame.lg-card {
+.a-monolith .chat-intro-ava-frame {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 10px;
-  border-radius: 22px;
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
+}
+
+.a-monolith .chat-intro-ava-frame::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--accent-soft), transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.a-monolith .chat-intro-ava-frame > * {
+  position: relative;
+  z-index: 1;
 }
 
 .a-monolith .chat-intro-tries {
@@ -2388,63 +2404,102 @@ html.dark .cf-tok-comment { color: #94a3b8; }
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 22px;
-  max-width: 676px;
-  gap: 12px;
+  max-width: min(600px, calc(100% - 32px));
+  gap: 10px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 640px) {
   .a-monolith .chat-intro-tries {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.a-monolith .chat-intro-try.lg-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+.a-monolith .chat-intro-try {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
   text-align: left;
-  padding: 15px 16px;
-  border-radius: 16px;
-  gap: 6px;
-  background: var(--glass-bg);
-  --surface-blur: var(--filter-card);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow-sm);
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--stage-bg);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   transition:
-    transform 220ms var(--ease-gel),
-    box-shadow 180ms,
-    border-color 160ms,
-    background 150ms;
+    transform var(--dur-1) var(--ease-out),
+    box-shadow var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    background-color var(--dur-1) var(--ease-out);
 }
 
 @media (max-width: 767px), (max-height: 720px) {
   .a-monolith .chat-intro-tries { gap: 8px; margin-top: 14px; }
-  .a-monolith .chat-intro-try.lg-card { padding: 11px 14px; gap: 4px; border-radius: 13px; }
+  .a-monolith .chat-intro-try { padding: 11px 14px; border-radius: 13px; }
 }
 
-.a-monolith .chat-intro-try.lg-card:hover:not(:disabled) {
-  transform: translateY(-2px);
-  border-color: var(--glass-border-strong);
-  background: var(--glass-bg-hover);
-  box-shadow: var(--glass-shadow-md);
+.a-monolith .chat-intro-try:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: 0 8px 20px -10px rgba(30, 45, 90, 0.22);
 }
 
-.a-monolith .chat-intro-try.lg-card:active:not(:disabled) {
-  transform: translateY(0) scale(0.992);
+html.dark .a-monolith .chat-intro-try {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+html.dark .a-monolith .chat-intro-try:hover:not(:disabled) {
+  box-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.55);
+}
+
+.a-monolith .chat-intro-try:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+}
+
+.a-monolith .chat-intro-try-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.a-monolith .chat-intro-try-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .a-monolith .chat-intro-try-tag {
-  font-size: var(--fs-13);
-  font-weight: 620;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ink-3);
   line-height: 1.35;
 }
 
 .a-monolith .chat-intro-try-text {
-  font-size: var(--fs-14);
-  font-weight: 520;
+  font-size: 14px;
+  font-weight: 500;
   line-height: 1.48;
   color: var(--ink-1);
+}
+
+/* 输入框位置/尺寸按钮：白台上的无框幽灵圆钮。 */
+.a-monolith [data-testid="composer-dock-layout-trigger"] {
+  width: 32px;
+  height: 32px;
+  margin: -2px;
+  border-radius: 50%;
+  color: var(--ink-3);
+}
+
+.a-monolith [data-testid="composer-dock-layout-trigger"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink-1) 6%, transparent);
+  color: var(--ink-3);
 }
 
 /* ==========================================================================================
@@ -2628,7 +2683,7 @@ html.dark
   .a-monolith .glass-composer .glass-composer-icon,
   .a-monolith .glass-composer .model-pill,
   .a-monolith .glass-composer .glass-composer-send,
-  .a-monolith .chat-intro-try.lg-card {
+  .a-monolith .chat-intro-try {
     transition: none;
   }
 

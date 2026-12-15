@@ -3119,27 +3119,26 @@ html.dark .jr-card {
 /* ---------- Chat: the chosen Bot, quietly, before the first message ---------- */
 .chat-intro {
   position: absolute;
-  inset: 0 0 auto 0;
-  top: 26%;
+  inset: 0 0 var(--chat-intro-bottom, 152px) 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: safe center;
   gap: 4px;
+  padding: 20px 24px;
+  overflow-y: auto;
   pointer-events: none;
   /* 叠在消息滚动区上面：本身不吃点击，只有「试试这样问」可点（§61）。 */
   z-index: 2;
   animation: page-in var(--dur-3) var(--ease-out);
 }
-.chat-intro-name { margin-top: 8px; font-size: 20px; font-weight: 600; color: var(--ink-1); }
+.chat-intro-name { margin-top: 8px; font-size: 24px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink-1); }
 .chat-intro-sub { font-size: 14px; color: var(--ink-3); }
 /* 空聊天的「试试这样问」（成熟度扫查 F2）：浮层里唯一可点的部分，点了就把这句发出去。 */
-.chat-intro-tries { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: min(560px, calc(100% - 32px)); pointer-events: auto; }
-.chat-intro-try { padding: 7px 14px; border-radius: var(--r-pill); border: 1px solid var(--glass-line, rgba(255,255,255,.5)); background: var(--glass-2); color: var(--ink-2); font-size: 13px; line-height: 1.4; cursor: pointer; transition: background var(--dur-2) var(--ease-out), color var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
-.chat-intro-try:hover { background: var(--glass-3); color: var(--ink-1); }
-.chat-intro-try:active { transform: scale(.97); }
+.chat-intro-tries { margin-top: 18px; pointer-events: auto; }
+.chat-intro-try { cursor: pointer; }
 .chat-intro-try:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
 .chat-intro-try:disabled { opacity: .5; cursor: default; }
-@media (prefers-reduced-motion: reduce) { .chat-intro-try { transition: none; } }
 .field-optional { margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--ink-4); }
 
 /* ---------- Right panel column: one header row, handle only on hover ---------- */
@@ -3544,13 +3543,13 @@ html[data-desktop] .glass-topbar { padding-right: calc(38px * 3 + 12px); }
 .side-search-row .side-search { flex: 1; min-width: 0; margin: 0; }
 .side-search-row .glass-list-add { width: 36px; height: 36px; flex: none; border-radius: var(--r-md); }
 .side-search-row .glass-list-add:disabled { opacity: 0.45; cursor: default; }
-html .glass-side-card :is(.side-search, .glass-list-add) {
+html .glass-side-card .glass-list-add {
   --surface-border: transparent;
   border-color: var(--surface-border);
 }
 html .glass-side-card .side-search:focus-within {
-  background: var(--glass-3);
-  --surface-border: var(--line);
+  background: var(--stage-bg);
+  --surface-border: color-mix(in srgb, var(--accent) 45%, transparent);
   border-color: var(--surface-border);
 }
 html .glass-side-card .glass-list-add:focus-visible {
@@ -3570,16 +3569,15 @@ html .glass-side-card .glass-list-add:focus-visible {
   margin: 0 0 10px;
   padding: 0 8px 0 11px;
   flex: none;
-  border-radius: var(--r-md);
-  background: var(--glass-1);
-  border: 1px solid var(--input);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
   color: var(--ink-3);
   cursor: text;
   transition: background var(--dur-2) var(--ease-std), border-color var(--dur-2) var(--ease-std), box-shadow var(--dur-2) var(--ease-out);
 }
-.side-search:hover { background: var(--glass-2); }
-.side-search:focus-within { background: var(--glass-3); border-color: var(--input); color: var(--ink-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-1) 6%, transparent); }
-.dark .side-search:focus-within { border-color: var(--input); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-1) 10%, transparent); }
+.side-search:hover { background: color-mix(in srgb, var(--stage-bg) 82%, transparent); }
+.side-search:focus-within { background: var(--stage-bg); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink-2); box-shadow: 0 0 0 3px var(--accent-soft); }
 html:not([data-focus-modality="pointer"]) .side-search:has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .side-search-ico { width: 16px; height: 16px; flex: none; }
 .side-search-input { flex: 1; min-width: 0; height: 100%; background: transparent; outline: none; font-size: 13px; color: var(--ink-1); }
@@ -12507,6 +12505,7 @@ html:is([data-perf="on"], [data-static-bg="on"]) :is(
 html .glass-shell .a-monolith {
   border-radius: 0;
   background: var(--chrome-bg, var(--shell-bg));
+  background-image: var(--chrome-wash, none);
   backdrop-filter: none;
   border: 0;
   box-shadow: none;
@@ -12868,6 +12867,9 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
   .glass-main.a-stage {
   background: transparent;
 }
+html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
+  background-image: none;
+}
 .a-monolith.rail-closed .glass-main.a-stage {
   border-top-right-radius: 0;
   border-right-width: 0;
@@ -13010,24 +13012,21 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
   height: 34px;
   padding: 0 10px;
   border-radius: 10px;
-  background: var(--monolith-inset);
-  border: 1px solid var(--input);
+  background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
   color: var(--ink-4);
   font-size: var(--fs-14);
   line-height: 1;
 }
 .a-monolith .side-search-wrap .side-search:hover {
-  border-color: var(--input);
+  background: color-mix(in srgb, var(--stage-bg) 82%, transparent);
   color: var(--ink-2);
 }
 .a-monolith .side-search-wrap .side-search:focus-within {
-  background: var(--monolith-elevated);
-  border-color: var(--input);
+  background: var(--stage-bg);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--ink-1);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-1) 6%, transparent);
-}
-html.dark .a-monolith .side-search-wrap .side-search:focus-within {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink-1) 10%, transparent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 html:not([data-focus-modality="pointer"]) .a-monolith .side-search-wrap .side-search:has(:focus-visible) {
   outline: 2px solid var(--focus-line);
@@ -13053,11 +13052,11 @@ html:not([data-focus-modality="pointer"]) .a-monolith .side-search-wrap .side-se
 }
 .side-sec-label {
   padding: 12px 12px 6px;
-  font-size: var(--fs-13);
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.02em;
-  color: var(--ink-4);
+  color: var(--ink-3);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -13096,13 +13095,21 @@ html .a-monolith .side-sec-label .side-sec-add:hover {
   transition: background 130ms, border-color 130ms, box-shadow 130ms;
 }
 :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row:hover {
-  background: var(--hover, var(--hover-wash));
+  background: color-mix(in srgb, var(--stage-bg) 55%, transparent);
 }
 html :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row.is-on {
-  background: var(--active-row, var(--monolith-elevated));
-  border-color: var(--active-row-border, transparent);
-  box-shadow: var(--active-row-shadow);
+  background: var(--stage-bg);
+  border-color: transparent;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 6px 14px -8px rgba(30, 45, 90, 0.16);
   color: var(--ink-1);
+}
+html.dark :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row.is-on {
+  background: var(--stage-bg);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 6px 16px -8px rgba(0, 0, 0, 0.5);
 }
 :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-link {
   padding: 8px 6px 8px 10px;
@@ -13545,8 +13552,16 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
   margin: 6px 10px 6px;
   height: 34px;
   border-radius: 10px;
-  background: var(--monolith-inset);
-  border-color: var(--input);
+  background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
+  border-color: color-mix(in srgb, var(--ink-1) 7%, transparent);
+}
+.a-monolith .a-sidebar-card .settings-search:hover {
+  background: color-mix(in srgb, var(--stage-bg) 82%, transparent);
+}
+.a-monolith .a-sidebar-card .settings-search:focus-within {
+  background: var(--stage-bg);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .a-monolith .a-sidebar-card .rail-scroll {
   margin: 0;
@@ -13557,21 +13572,6 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
   margin: 0;
   padding: 4px 10px 8px;
   border-top: 0;
-}
-
-/* 新话题欢迎空态：弹性垂直居中于输入框上方，告别矮屏 top: 26% 下沉压底（卡片视觉由 composer-rail-v93.css 统一承接） */
-.a-monolith .chat-intro {
-  top: 0;
-  bottom: 92px;
-  justify-content: safe center;
-  padding: 20px 24px;
-  overflow-y: auto;
-}
-.a-monolith .chat-intro-name {
-  margin-top: 14px;
-  font-size: 21px;
-  font-weight: 700;
-  line-height: 1.25;
 }
 
 /* 右栏外框壳体去边去重底（内部分段、空态卡与计算机预览视觉统一由 composer-rail-v93.css 承接） */
@@ -13763,9 +13763,6 @@ html[data-desktop]
     border-left-width: 0;
     border-right-width: 0;
     box-shadow: none;
-  }
-  .a-monolith .chat-intro-tries {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 379px) {

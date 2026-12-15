@@ -987,12 +987,11 @@ export function ComposerDock({
                 render={
                   <Button
                     aria-label="输入框尺寸与位置菜单"
-                    className="shadow-xs"
                     data-testid="composer-dock-layout-trigger"
                     size="icon-sm"
                     title="调整输入框尺寸与位置"
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                   />
                 }
               >

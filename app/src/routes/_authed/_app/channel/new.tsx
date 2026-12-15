@@ -1,8 +1,13 @@
 import type { Message } from "@ag-ui/core";
 import {
   IconArrowsExchange,
+  IconBrain,
+  IconDeviceDesktop,
+  IconMessageCircle,
   IconPlayerPlay,
+  IconSparkles,
   IconStarFilled,
+  IconWorld,
 } from "@tabler/icons-react";
 import {
   useInfiniteQuery,
@@ -106,6 +111,20 @@ const INTRO_TRY_TAGS = [
 export interface ResolvedIntroPrompt {
   tag: string;
   text: string;
+}
+
+function introPromptIcon(tag: string) {
+  const Icon =
+    tag === "能力概览"
+      ? IconSparkles
+      : tag === "实时资讯"
+        ? IconWorld
+        : tag === "电脑协同"
+          ? IconDeviceDesktop
+          : tag === "习惯记忆"
+            ? IconBrain
+            : IconMessageCircle;
+  return <Icon aria-hidden className="size-[18px]" />;
 }
 
 /** 优先展示机器人自带的开场提问（最多 4 条），未配置时回退到默认 4 条推荐提问。 */
@@ -501,11 +520,8 @@ function BotChat({
       {chosen && !sent ? (
         // Quiet identity of the Bot picked in the left column, until the first message replaces it.
         <div className="chat-intro">
-          <div
-            className="chat-intro-ava-frame lg-card lg-surface"
-            data-surface="panel"
-          >
-            <ChannelAvatar participantIds={[chosen.id]} size={48} />
+          <div className="chat-intro-ava-frame">
+            <ChannelAvatar participantIds={[chosen.id]} size={72} />
           </div>
           <h1 className="chat-intro-name flex items-center justify-center gap-1.5">
             <span>{chosen.name}</span>
@@ -579,8 +595,7 @@ function BotChat({
           >
             {resolveIntroPrompts(chosen?.starterPrompts).map((prompt) => (
               <button
-                className="chat-intro-try lg-card interactive lg-surface"
-                data-surface="panel"
+                className="chat-intro-try"
                 disabled={
                   pending ||
                   sendLocked ||
@@ -591,8 +606,11 @@ function BotChat({
                 onClick={() => void start(prompt.text, true).catch(() => undefined)}
                 type="button"
               >
-                <span className="chat-intro-try-tag">{prompt.tag}</span>
-                <span className="chat-intro-try-text">{prompt.text}</span>
+                <span className="chat-intro-try-icon">{introPromptIcon(prompt.tag)}</span>
+                <span className="chat-intro-try-copy">
+                  <span className="chat-intro-try-tag">{prompt.tag}</span>
+                  <span className="chat-intro-try-text">{prompt.text}</span>
+                </span>
               </button>
             ))}
           </div>
