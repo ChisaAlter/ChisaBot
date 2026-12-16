@@ -13,10 +13,12 @@
  *   bun --env-file=.env scripts/stitch-sync.ts --mode=append --days=30
  */
 
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { SQL } from "bun";
+import { fileURLToPath } from "node:url";
 import { buildUsageAnalytics } from "../server/src/quotas/usage-analytics";
 import type { UsageEventRecord } from "../server/src/quotas/usage-breakdown";
 import type { UsageKind } from "../shared/admin-workbench";
@@ -83,7 +85,8 @@ type SyncStreamResult = {
   stitchResponse?: unknown;
 };
 
-const ROOT = path.resolve(import.meta.dir, "..");
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(SCRIPT_DIR, "..");
 const STATE_PATH = path.join(ROOT, ".stitch", "sync-state.json");
 const PROJECT_STITCH_CONFIG_PATH = path.join(ROOT, ".stitch.json");
 const ALL_STREAMS: readonly StreamName[] = [
@@ -265,47 +268,77 @@ async function runProcess(
   cmd: string[],
   options?: { cwd?: string; timeoutMs?: number },
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const proc = Bun.spawn(cmd, {
-    cwd: options?.cwd ?? ROOT,
-    env: buildChildEnv(),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  if (options?.timeoutMs) {
-    timer = setTimeout(() => {
-      try {
-        proc.kill();
-      } catch {}
-    }, options.timeoutMs);
+  const [command, ...args] = cmd;
+  if (!command) {
+    return { exitCode: 127, stdout: "", stderr: "Empty command" };
   }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (timer) clearTimeout(timer);
-  return { exitCode, stdout, stderr };
+  return await new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: options?.cwd ?? ROOT,
+      env: buildChildEnv(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (exitCode: number, extraStderr?: string) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderrBase = Buffer.concat(stderrChunks).toString("utf8");
+      const stderr = extraStderr
+        ? `${stderrBase}${stderrBase ? "\n" : ""}${extraStderr}`
+        : stderrBase;
+      resolve({ exitCode, stdout, stderr });
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    child.on("error", (err) => {
+      finish(127, err instanceof Error ? err.message : String(err));
+    });
+    child.on("close", (code) => {
+      finish(typeof code === "number" ? code : 1);
+    });
+
+    if (options?.timeoutMs) {
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGTERM");
+        } catch {}
+        finish(124, `Process timed out after ${options.timeoutMs}ms`);
+      }, options.timeoutMs);
+    }
+  });
 }
 
 let cachedStitchCommandPrefix: string[] | null = null;
 
 async function resolveStitchCommandPrefix(): Promise<string[]> {
   if (cachedStitchCommandPrefix) return cachedStitchCommandPrefix;
+  if (process.env.STITCH_BIN?.trim()) {
+    cachedStitchCommandPrefix = [process.env.STITCH_BIN.trim()];
+    return cachedStitchCommandPrefix;
+  }
   if (process.platform === "win32") {
     const candidates: string[] = [];
     if (process.env.APPDATA) {
-      candidates.push(
-        path.join(
-          process.env.APPDATA,
-          "npm",
-          "node_modules",
-          "@google",
-          "stitch",
-          "dist",
-          "cli.js",
-        ),
-      );
+      for (const entry of ["stitch.js", "cli.js"]) {
+        candidates.push(
+          path.join(
+            process.env.APPDATA,
+            "npm",
+            "node_modules",
+            "@google",
+            "stitch",
+            "dist",
+            entry,
+          ),
+        );
+      }
     }
     const npmRoot = await runProcess(["cmd", "/c", "npm", "root", "-g"], {
       timeoutMs: 8_000,
@@ -314,6 +347,7 @@ async function resolveStitchCommandPrefix(): Promise<string[]> {
       const rootDir = npmRoot.stdout.trim();
       if (rootDir) {
         candidates.unshift(
+          path.join(rootDir, "@google", "stitch", "dist", "stitch.js"),
           path.join(rootDir, "@google", "stitch", "dist", "cli.js"),
         );
       }
@@ -512,8 +546,9 @@ async function collectOpsHealth(
 
   const budgetCandidates = [
     process.env.CHISABOT_OPS_METRICS_PATH?.trim(),
-    "C:/workspace/.chisabot-ops/budgets.json",
+    path.join(os.homedir(), ".chisabot-ops", "budgets.json"),
     "/workspace/.chisabot-ops/budgets.json",
+    "C:/workspace/.chisabot-ops/budgets.json",
     path.join(ROOT, ".data", "budgets.json"),
   ].filter((candidate): candidate is string => Boolean(candidate));
 
@@ -660,10 +695,29 @@ async function collectUsageAnalytics(
       reason:
         "DATABASE_URL is missing or not a PostgreSQL URL; skipped direct SQL aggregation.",
     };
+  } else if (typeof (globalThis as { Bun?: unknown }).Bun === "undefined") {
+    databaseState = {
+      reachable: false,
+      scheme: dbScheme,
+      reason:
+        "Running under Node without Bun runtime; run with `bun --env-file=.env scripts/stitch-sync.ts` to execute PostgreSQL aggregation.",
+    };
   } else {
-    let client: SQL | null = null;
+    type BunSqlClient = {
+      unsafe(query: string, params?: unknown[]): Promise<unknown>;
+      close(): Promise<void>;
+    };
+    let client: BunSqlClient | null = null;
     try {
-      client = new SQL({
+      const bunMod = (await import("bun")) as {
+        SQL: new (opts: {
+          url: string;
+          max: number;
+          connectionTimeout: number;
+          idleTimeout: number;
+        }) => BunSqlClient;
+      };
+      client = new bunMod.SQL({
         url: dbUrl,
         max: 1,
         connectionTimeout: 5,
@@ -1285,4 +1339,7 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
