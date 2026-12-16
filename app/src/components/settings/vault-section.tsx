@@ -8,7 +8,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -76,8 +76,10 @@ export function VaultSection({ embedded = false }: { embedded?: boolean }) {
     open: boolean;
     secret: VaultSecretView | null;
   }>({ open: false, secret: null });
-  const [hidden, setHidden] = useState<string | null>(null);
-  const secrets = (list.data ?? []).filter((secret) => secret.id !== hidden);
+  const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(new Set());
+  const secrets = (list.data ?? []).filter(
+    (secret) => !hiddenIds.has(secret.id),
+  );
   async function remove(secret: VaultSecretView) {
     const ok = await confirmDialog({
       title: `删除「${secret.label}」？`,
@@ -87,7 +89,11 @@ export function VaultSection({ embedded = false }: { embedded?: boolean }) {
       destructive: true,
     });
     if (!ok) return;
-    setHidden(secret.id);
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      next.add(secret.id);
+      return next;
+    });
     try {
       await deleteVaultSecret(secret.id);
       await queryClient.invalidateQueries({ queryKey: vaultKeys.all });
@@ -95,7 +101,12 @@ export function VaultSection({ embedded = false }: { embedded?: boolean }) {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "删除失败");
     } finally {
-      setHidden(null);
+      setHiddenIds((prev) => {
+        if (!prev.has(secret.id)) return prev;
+        const next = new Set(prev);
+        next.delete(secret.id);
+        return next;
+      });
     }
   }
 
@@ -292,6 +303,13 @@ function SecretDialog({
     form.label.trim() &&
     domainsOk &&
     (secret || form.value.trim());
+  const closeTimerRef = useRef<number | null>(null);
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
   const save = useAsyncAction(
     async () => {
       await saveVaultSecret({
@@ -302,7 +320,11 @@ function SecretDialog({
       });
       setForm((current) => ({ ...current, value: "" }));
       await queryClient.invalidateQueries({ queryKey: vaultKeys.all });
-      window.setTimeout(() => onOpenChange(false), 600);
+      clearCloseTimer();
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        onOpenChange(false);
+      }, 600);
     },
     { errorToast: (error) => error.message },
   );
@@ -312,6 +334,7 @@ function SecretDialog({
       ? `${secret ? objectConnectionKey(secret) : "new"}:${objectConnectionKey(resetSave)}`
       : false,
     () => {
+      clearCloseTimer();
       setForm(
         secret
           ? {
@@ -323,6 +346,7 @@ function SecretDialog({
           : { name: "", label: "", domains: "", value: "" },
       );
       resetSave();
+      return clearCloseTimer;
     },
   );
   const dirty = Boolean(
@@ -345,7 +369,12 @@ function SecretDialog({
       footer={
         <>
           <Button
-            onClick={() => onOpenChange(false)}
+            disabled={save.state === "pending"}
+            onClick={() => {
+              if (save.state === "pending") return;
+              clearCloseTimer();
+              onOpenChange(false);
+            }}
             type="button"
             variant="ghost"
           >
@@ -362,7 +391,11 @@ function SecretDialog({
         </>
       }
       onOpenChange={(next) => {
-        if (!next) resetSave();
+        if (!next) {
+          if (save.state === "pending") return;
+          clearCloseTimer();
+          resetSave();
+        }
         onOpenChange(next);
       }}
       onSubmit={(event) => {

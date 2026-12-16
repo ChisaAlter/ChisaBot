@@ -173,6 +173,7 @@ export function SkillVersionsPanel({
   }
 
   async function handleAddAuxFile() {
+    if (filesQuery.isPending || filesQuery.isError) return;
     const cleanPath = newFilePath.trim();
     if (!cleanPath) {
       toast.error("请填写辅助文件相对路径（例如 templates/report.md）。");
@@ -205,6 +206,7 @@ export function SkillVersionsPanel({
   }
 
   async function handleDeleteAuxFile(targetPath: string) {
+    if (filesQuery.isPending || filesQuery.isError) return;
     const ok = await confirmDialog({
       title: `移除辅助文件「${targetPath}」？`,
       description: "移除后机器人将无法再通过 skill_read_file 读取此文件。",
@@ -429,6 +431,28 @@ export function SkillVersionsPanel({
           <div className="text-muted-foreground text-xs">
             {"加载附属文件中…"}
           </div>
+        ) : filesQuery.isError ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            data-testid="skill-aux-files-error"
+            role="alert"
+          >
+            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+              {filesQuery.error instanceof Error && filesQuery.error.message
+                ? `加载附属文件失败：${filesQuery.error.message}`
+                : "加载附属文件失败，为避免覆盖已有文件，已暂停编辑。"}
+            </span>
+            <Button
+              data-testid="skill-aux-files-retry"
+              disabled={filesQuery.isFetching}
+              onClick={() => void filesQuery.refetch()}
+              size="xs"
+              type="button"
+              variant="outline"
+            >
+              {filesQuery.isFetching ? "重试中…" : "重试"}
+            </Button>
+          </div>
         ) : files.length === 0 ? (
           <div className="text-muted-foreground text-xs">
             {"尚未附带辅助脚本或模板文件。"}
@@ -462,7 +486,11 @@ export function SkillVersionsPanel({
                       <button
                         aria-label={`移除 ${file.path}`}
                         className="ml-1 text-muted-foreground hover:text-destructive"
-                        disabled={savingFiles}
+                        disabled={
+                          savingFiles ||
+                          filesQuery.isPending ||
+                          filesQuery.isError
+                        }
                         onClick={() => void handleDeleteAuxFile(file.path)}
                         type="button"
                       >
@@ -510,7 +538,12 @@ export function SkillVersionsPanel({
             <div className="flex justify-end">
               <Button
                 data-testid="skill-aux-file-save-btn"
-                disabled={savingFiles || !newFilePath.trim()}
+                disabled={
+                  savingFiles ||
+                  filesQuery.isPending ||
+                  filesQuery.isError ||
+                  !newFilePath.trim()
+                }
                 onClick={() => void handleAddAuxFile()}
                 size="sm"
                 type="button"

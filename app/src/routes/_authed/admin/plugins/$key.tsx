@@ -275,6 +275,10 @@ function ConnectionStateUnreadable({
 
 function RouteComponent() {
   const { key } = useParams({ from: "/_authed/admin/plugins/$key" });
+  return <PluginDetailPage key={key} pluginKey={key} />;
+}
+
+function PluginDetailPage({ pluginKey: key }: { pluginKey: string }) {
   const queryClient = useQueryClient();
   const plugins = useQuery(pluginsPageQueryOptions());
   /*
@@ -322,6 +326,7 @@ function RouteComponent() {
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [grantDialogError, setGrantDialogError] = useState<string | null>(null);
   const [isSavingDialog, setIsSavingDialog] = useState(false);
   const [token, setToken] = useState("");
   const [instanceHost, setInstanceHost] = useState("");
@@ -472,6 +477,8 @@ function RouteComponent() {
       setInstanceHost(instanceHostFromUrl(server?.url));
     } else if (next === "token") {
       setToken("");
+    } else if (next === "client") {
+      setClient({ clientId: "", clientSecret: "" });
     } else if (next === "custom" && server) {
       setCustomTitle(server.title);
       setCustomUrl(server.url);
@@ -481,8 +488,16 @@ function RouteComponent() {
     setDialog(next);
   };
 
+  const closeConfigDialog = () => {
+    setDialog(null);
+    setDialogError(null);
+    setClient({ clientId: "", clientSecret: "" });
+    setToken("");
+    setCustomReplacementToken("");
+  };
+
   /** Adding is two writes when a token was typed: the credential, then the record pointing at it. */
-  const add = async () => {
+  const add = async (options?: { registerOAuthClient?: boolean }) => {
     setError(null);
     try {
       const credentialId =
@@ -494,8 +509,17 @@ function RouteComponent() {
         instanceHost: instanceHost || undefined,
         credentialId,
       });
-      if (auth === "user-oauth" && client.clientId && client.clientSecret) {
-        await registerClient.mutateAsync({ serverId: key, ...client });
+      if (
+        options?.registerOAuthClient &&
+        auth === "user-oauth" &&
+        client.clientId.trim() &&
+        client.clientSecret.trim()
+      ) {
+        await registerClient.mutateAsync({
+          serverId: key,
+          clientId: client.clientId.trim(),
+          clientSecret: client.clientSecret.trim(),
+        });
       }
       setToken("");
       setClient({ clientId: "", clientSecret: "" });
@@ -520,7 +544,7 @@ function RouteComponent() {
     if (!server) {
       setIsSavingDialog(true);
       try {
-        await add();
+        await add({ registerOAuthClient: dialog === "client" });
       } finally {
         setIsSavingDialog(false);
       }
@@ -623,6 +647,7 @@ function RouteComponent() {
    */
   const grantSelected = async () => {
     setError(null);
+    setGrantDialogError(null);
     const total = selectedBots.size * selectedRefs.size;
     setGranting({ done: 0, total });
     let done = 0;
@@ -634,9 +659,11 @@ function RouteComponent() {
           setGranting({ done, total });
         }
       }
-      setDialog(null);
+      setDialog((current) => (current === "grant" ? null : current));
     } catch (thrown) {
-      setError((thrown as Error).message);
+      const message =
+        thrown instanceof Error ? thrown.message : "批量授权失败，请重试。";
+      setGrantDialogError(message);
     } finally {
       await invalidatePlugins(queryClient);
       setGranting(null);
@@ -1186,6 +1213,7 @@ function RouteComponent() {
                   onClick={() => {
                     setSelectedBots(new Set());
                     setSelectedRefs(new Set());
+                    setGrantDialogError(null);
                     setDialog("grant");
                   }}
                   size="sm"
@@ -1396,8 +1424,7 @@ function RouteComponent() {
       <Dialog
         onOpenChange={(open) => {
           if (!open && !isDialogPending) {
-            setDialog(null);
-            setDialogError(null);
+            closeConfigDialog();
           }
         }}
         open={dialog !== null && dialog !== "grant"}
@@ -1590,10 +1617,7 @@ function RouteComponent() {
           <DialogFooter className="mt-4">
             <Button
               disabled={isDialogPending}
-              onClick={() => {
-                setDialog(null);
-                setDialogError(null);
-              }}
+              onClick={closeConfigDialog}
               size="sm"
               type="button"
               variant="ghost"
@@ -1627,7 +1651,13 @@ function RouteComponent() {
        */}
       {server ? (
         <Dialog
-          onOpenChange={(open) => setDialog(open ? dialog : null)}
+          onOpenChange={(open) => {
+            if (!open && granting !== null) return;
+            if (!open) {
+              setGrantDialogError(null);
+              setDialog(null);
+            }
+          }}
           open={dialog === "grant"}
         >
           <DialogContent>
@@ -1640,6 +1670,15 @@ function RouteComponent() {
               </DialogDescription>
             </DialogHeader>
             <DialogBody className="mt-4 space-y-5">
+              {grantDialogError ? (
+                <p
+                  className="break-words [overflow-wrap:anywhere] rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive text-xs"
+                  data-testid="plugin-grant-dialog-error"
+                  role="alert"
+                >
+                  {grantDialogError}
+                </p>
+              ) : null}
               {/*
                * Each set of tickboxes is a group named by its own heading, so a screen reader
                * reaching a bare tool name is told which list it is in. "Changes things" is the whole
@@ -1791,7 +1830,17 @@ function RouteComponent() {
                   )}
                 </p>
               ) : null}
-              <Button onClick={() => setDialog(null)} size="sm" variant="ghost">
+              <Button
+                disabled={granting !== null}
+                onClick={() => {
+                  if (granting !== null) return;
+                  setGrantDialogError(null);
+                  setDialog(null);
+                }}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
                 {"取消"}
               </Button>
               <Button

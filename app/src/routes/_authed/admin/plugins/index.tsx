@@ -137,8 +137,10 @@ function summaryFor(
   auth: CatalogueItem["auth"] | undefined,
   youConnected: boolean,
   connectionsFailed = false,
+  connectionsPending = false,
 ): string {
   if (auth === "user-oauth" && connectionsFailed) return "连接状态读取失败";
+  if (auth === "user-oauth" && connectionsPending) return "读取中…";
   if (auth === "user-oauth" && !youConnected) return "未连接";
   if (server.tools.length === 0) {
     return server.provenance === "device" ? "本地电脑 MCP · 尚无工具" : "尚无工具";
@@ -323,6 +325,7 @@ function RouteComponent() {
                               authByKey.get(server.id),
                               connected.has(server.id),
                               connectionsFailed,
+                              connections.isPending,
                             )}
                           </span>
                           <IconChevronRight className="size-4 shrink-0 text-muted-foreground" />

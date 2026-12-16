@@ -71,7 +71,7 @@ function RouteComponent() {
     );
   }
 
-  return <ConnectorAccountPage connectorKey={key} />;
+  return <ConnectorAccountPage key={key} connectorKey={key} />;
 }
 
 function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {

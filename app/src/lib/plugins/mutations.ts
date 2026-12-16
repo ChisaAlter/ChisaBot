@@ -1,4 +1,5 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
+import { chisaSkillKeys } from "@/lib/chisa-skills";
 import { client } from "@/lib/client";
 import type {
   AdminToolTestResult,
@@ -132,6 +133,14 @@ const FALLBACK = "操作失败，请重试。";
  */
 export function invalidatePlugins(queryClient: QueryClient) {
   return queryClient.invalidateQueries({ queryKey: pluginKeys.all });
+}
+
+function invalidatePluginSkills(queryClient: QueryClient) {
+  return Promise.all([
+    invalidatePlugins(queryClient),
+    queryClient.invalidateQueries({ queryKey: chisaSkillKeys.all }),
+    queryClient.invalidateQueries({ queryKey: chisaSkillKeys.hub }),
+  ]);
 }
 
 /**
@@ -355,7 +364,7 @@ export function saveSkillMutationOptions(queryClient: QueryClient) {
          */
         fallback: "技能无法保存。",
       }),
-    onSettled: () => invalidatePlugins(queryClient),
+    onSettled: () => invalidatePluginSkills(queryClient),
   });
 }
 
@@ -535,7 +544,7 @@ export function removeSkillMutationOptions(queryClient: QueryClient) {
         fallback: FALLBACK,
       });
     },
-    onSettled: () => invalidatePlugins(queryClient),
+    onSettled: () => invalidatePluginSkills(queryClient),
   });
 }
 

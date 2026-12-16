@@ -111,9 +111,27 @@ function RouteComponent() {
     total: number;
   } | null>(null);
 
+  const [pendingGrantKeys, setPendingGrantKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+
   const setGrant = useMutation({
     ...setPluginGrantMutationOptions(queryClient),
+    onMutate: (variables) => {
+      const rowKey = `${variables.agentId}:${variables.ref}`;
+      setPendingGrantKeys((held) => new Set(held).add(rowKey));
+    },
     onError: (thrown: Error) => setError(thrown.message),
+    onSettled: (_data, _error, variables) => {
+      const rowKey = `${variables.agentId}:${variables.ref}`;
+      setPendingGrantKeys((held) => {
+        if (!held.has(rowKey)) return held;
+        const next = new Set(held);
+        next.delete(rowKey);
+        return next;
+      });
+      return invalidatePlugins(queryClient);
+    },
   });
 
   const server = plugins.data?.servers.find((row) => row.id === key);
@@ -317,7 +335,7 @@ function RouteComponent() {
                 checked={held(tool)}
                 disabled={
                   granting !== null ||
-                  (setGrant.isPending && setGrant.variables?.ref === tool.ref)
+                  pendingGrantKeys.has(`${agentId}:${tool.ref}`)
                 }
                 onCheckedChange={(next) => {
                   setError(null);

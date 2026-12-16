@@ -84,6 +84,7 @@ import {
 } from "@/lib/chisa-skills";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { pageHead } from "@/lib/page-title";
+import { pluginKeys } from "@/lib/plugins/queries";
 import { sharingKeys } from "@/lib/sharing";
 import {
   normalizeSlugInput,
@@ -174,7 +175,7 @@ function SkillsPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: chisaSkillKeys.all }),
       queryClient.invalidateQueries({ queryKey: chisaSkillKeys.hub }),
-      queryClient.invalidateQueries({ queryKey: ["plugins"] }),
+      queryClient.invalidateQueries({ queryKey: pluginKeys.all }),
     ]);
   };
   const openSkillInChat = (skill: { slug: string; title: string }) => {
@@ -237,6 +238,7 @@ function SkillsPage() {
           title: skill.title,
           summary: skill.summary,
           instructions: skill.instructions,
+          requiresTools: skill.requiresTools,
           create: true,
           shared: !skill.mine,
         });
@@ -821,6 +823,8 @@ function SkillDialog({
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: chisaSkillKeys.all }),
+        queryClient.invalidateQueries({ queryKey: chisaSkillKeys.hub }),
+        queryClient.invalidateQueries({ queryKey: pluginKeys.all }),
         queryClient.invalidateQueries({
           queryKey: sharingKeys.skillRevisions(form.slug),
         }),
@@ -1015,7 +1019,7 @@ function SkillDialog({
                         setSlugTouched(slug !== "");
                         setForm({
                           ...form,
-                          slug: slug || slugFromTitle(form.title),
+                          slug,
                         });
                       }}
                       placeholder={"weekly-report"}

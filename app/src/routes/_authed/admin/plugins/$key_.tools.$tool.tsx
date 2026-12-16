@@ -1,7 +1,7 @@
 import { IconChevronRight, IconPlayerPlay } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useParams } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -33,12 +33,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useExternalConnection } from "@/hooks";
 import { toolEffectLabel } from "@/lib/admin-copy";
 import { grantRoster } from "@/lib/agents/grant-roster";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { pageHead } from "@/lib/page-title";
 import {
   type AdminToolTestResult,
+  invalidatePlugins,
   setPluginGrantMutationOptions,
   testPluginToolMutationOptions,
 } from "@/lib/plugins/mutations";
@@ -205,34 +207,84 @@ function RouteComponent() {
   const [testResult, setTestResult] = useState<AdminToolTestResult | null>(
     null,
   );
-  const [prevToolKey, setPrevToolKey] = useState(`${key}/${toolName}`);
-  if (prevToolKey !== `${key}/${toolName}`) {
-    setPrevToolKey(`${key}/${toolName}`);
+  const [pendingGrantKeys, setPendingGrantKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const toolKey = `${key}/${toolName}`;
+  const currentToolKeyRef = useRef(toolKey);
+  currentToolKeyRef.current = toolKey;
+  const [prevToolKey, setPrevToolKey] = useState(toolKey);
+  if (prevToolKey !== toolKey) {
+    setPrevToolKey(toolKey);
+    setError(null);
     setRawSchemaOpen(false);
     setArgsDraft(null);
     setArgsError(null);
     setTestResult(null);
   }
 
+  const server = plugins.data?.servers.find((row) => row.id === key);
+  const tool = server?.tools.find((row) => row.name === toolName);
+  const currentToolRefRef = useRef(tool?.ref ?? toolKey);
+  currentToolRefRef.current = tool?.ref ?? toolKey;
+
   const setGrant = useMutation({
     ...setPluginGrantMutationOptions(queryClient),
-    onError: (thrown: Error) => setError(thrown.message),
+    onMutate: (variables) => {
+      const rowKey = `${variables.ref}:${variables.agentId}`;
+      setPendingGrantKeys((held) => new Set(held).add(rowKey));
+    },
+    onError: (thrown: Error, variables) => {
+      if (currentToolRefRef.current !== variables.ref) return;
+      setError(thrown.message);
+    },
+    onSettled: (_data, _error, variables) => {
+      const rowKey = `${variables.ref}:${variables.agentId}`;
+      setPendingGrantKeys((held) => {
+        if (!held.has(rowKey)) return held;
+        const next = new Set(held);
+        next.delete(rowKey);
+        return next;
+      });
+      return invalidatePlugins(queryClient);
+    },
   });
 
   const testTool = useMutation({
     ...testPluginToolMutationOptions(),
-    onSuccess: (result) => {
+    onSuccess: (result, variables) => {
+      if (
+        currentToolKeyRef.current !==
+        `${variables.serverId}/${variables.toolName}`
+      ) {
+        return;
+      }
       setArgsError(null);
       setTestResult(result);
     },
-    onError: (thrown: Error) => {
+    onError: (thrown: Error, variables) => {
+      if (
+        currentToolKeyRef.current !==
+        `${variables.serverId}/${variables.toolName}`
+      ) {
+        return;
+      }
       setTestResult(null);
       setArgsError(thrown.message);
     },
   });
 
-  const server = plugins.data?.servers.find((row) => row.id === key);
-  const tool = server?.tools.find((row) => row.name === toolName);
+  const lastToolKeyRef = useRef(toolKey);
+  useExternalConnection(`tool:${toolKey}`, () => {
+    if (lastToolKeyRef.current === toolKey) return;
+    lastToolKeyRef.current = toolKey;
+    testTool.reset();
+  });
+
+  const isTestingCurrentTool =
+    testTool.isPending &&
+    testTool.variables?.serverId === key &&
+    testTool.variables?.toolName === toolName;
   const schemaParams = useMemo(
     () => parseInputSchemaParams(tool?.inputSchema),
     [tool?.inputSchema],
@@ -501,7 +553,7 @@ function RouteComponent() {
             <div className="flex justify-end">
               <Button
                 data-testid="tool-test-run"
-                disabled={testTool.isPending}
+                disabled={isTestingCurrentTool}
                 onClick={() => {
                   let parsed: unknown;
                   try {
@@ -545,7 +597,7 @@ function RouteComponent() {
                 type="button"
               >
                 <IconPlayerPlay aria-hidden="true" className="size-3.5" />
-                {testTool.isPending ? "执行中…" : "运行测试"}
+                {isTestingCurrentTool ? "执行中…" : "运行测试"}
               </Button>
             </div>
 
@@ -640,10 +692,9 @@ function RouteComponent() {
                       <Switch
                         aria-label={`让 ${bot.name} 调用 ${toolName}`}
                         checked={held}
-                        disabled={
-                          setGrant.isPending &&
-                          setGrant.variables?.agentId === bot.id
-                        }
+                        disabled={pendingGrantKeys.has(
+                          `${tool.ref}:${bot.id}`,
+                        )}
                         onCheckedChange={(next) => {
                           setError(null);
                           setGrant.mutate({

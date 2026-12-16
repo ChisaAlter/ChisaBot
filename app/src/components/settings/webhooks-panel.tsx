@@ -568,7 +568,21 @@ export function WebhooksPanel() {
     secret: string;
   } | null>(null);
   const [pasteTarget, setPasteTarget] = useState<WebhookRuleView | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
+
+  const markBusy = (id: string) =>
+    setBusyIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  const unmarkBusy = (id: string) =>
+    setBusyIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
 
   const runsQuery = useQuery(
     webhookRunsQueryOptions({
@@ -587,7 +601,7 @@ export function WebhooksPanel() {
   );
 
   async function handleToggle(rule: WebhookRuleView, enabled: boolean) {
-    setBusyId(rule.id);
+    markBusy(rule.id);
     try {
       const res = await toggleWebhookRule(rule.id, enabled);
       await refreshAll();
@@ -601,7 +615,7 @@ export function WebhooksPanel() {
     } catch (error) {
       toast.fromError(error, { fallback: "切换状态失败，请稍后重试。" });
     } finally {
-      setBusyId(null);
+      unmarkBusy(rule.id);
     }
   }
 
@@ -619,7 +633,7 @@ export function WebhooksPanel() {
       destructive: true,
     });
     if (!ok) return;
-    setBusyId(rule.id);
+    markBusy(rule.id);
     try {
       const rotated = await rotateWebhookSecret(rule.id);
       await refreshAll();
@@ -634,7 +648,7 @@ export function WebhooksPanel() {
     } catch (error) {
       toast.fromError(error, { fallback: "重置密钥失败，请稍后重试。" });
     } finally {
-      setBusyId(null);
+      unmarkBusy(rule.id);
     }
   }
 
@@ -647,7 +661,7 @@ export function WebhooksPanel() {
       destructive: true,
     });
     if (!ok) return;
-    setBusyId(rule.id);
+    markBusy(rule.id);
     try {
       const res = await deleteWebhookRule(rule.id);
       if (selectedRuleId === rule.id) setSelectedRuleId("all");
@@ -660,7 +674,7 @@ export function WebhooksPanel() {
     } catch (error) {
       toast.fromError(error, { fallback: "删除规则失败，请稍后重试。" });
     } finally {
-      setBusyId(null);
+      unmarkBusy(rule.id);
     }
   }
 
@@ -724,7 +738,7 @@ export function WebhooksPanel() {
             {rules.map((rule, index) => {
               const vendor = WEBHOOK_VENDOR_META[rule.kind];
               const ingressUrl = fullIngressUrl(rule.ingressPath);
-              const busy = busyId === rule.id;
+              const busy = busyIds.has(rule.id);
               return (
                 <div key={rule.id}>
                   {index > 0 ? <Separator /> : null}

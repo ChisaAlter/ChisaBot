@@ -1,6 +1,6 @@
 import { IconArrowUpRight } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ConnectionFields } from "@/components/plugins/connection-fields";
 import { Button } from "@/components/ui/button";
 import {
@@ -315,91 +315,55 @@ export function useBrokeredAccount(input: {
    * the row falls back to whatever we recorded — so the question can only ever be a wasted request
    * that ends in the one state this row has a sentence for anyway.
    */
+  const currentServerIdRef = useRef(serverId);
+  currentServerIdRef.current = serverId;
+
   const confirmation = useMutation(
     confirmBrokeredConnectionMutationOptions(queryClient),
   );
   const confirmAccount = confirmation.mutate;
-  /*
-   * The confirmed answer is thrown away whenever an action changes the account underneath it.
-   *
-   * A mutation's `data` is not query state: invalidating the queries refetches the recorded row and
-   * leaves this answer exactly where it was, and the effect above does not run again because none
-   * of its dependencies changed. So a successful disconnect kept its dot, its word and its
-   * Disconnect button, the person read that as a failure and pressed again, and the second DELETE
-   * wrote a second `mcp.account_disconnected` entry about an account that was already gone.
-   *
-   * Cleared on connect for the same reason in the other direction. That path ends in a full page
-   * navigation, so the held answer is usually thrown away with the document — but a navigation the
-   * browser declines to make, or one somebody comes back from, would otherwise leave a "not
-   * connected" answer from before the consent deciding a row about the account it granted.
-   */
   const forgetConfirmation = confirmation.reset;
-  useExternalConnection(
-    brokered && configured ? `confirm:${serverId}` : false,
-    () => {
-      confirmAccount(serverId);
-    },
-  );
 
-  /*
-   * Find out whether the key still works, when somebody presses for it and at no other time.
-   *
-   * Deliberately not a second effect beside the confirm above. Composio never re-checks a key once
-   * it has taken it, so the only way to learn whether one works is to spend a real read-only call at
-   * the vendor with it — and a verify-on-render would spend the person's own rate limit there, on
-   * every mount of every screen that draws this row, to redraw a word that was already written down.
-   * So the row says when it last checked, and the person decides when to check again.
-   */
   const recheck = useMutation({
     ...recheckBrokeredConnectionMutationOptions(queryClient),
-    onError: (thrown: Error) =>
-      report(formatUserError(thrown, "检查账号连接状态失败，请稍后重试。")),
+    onError: (thrown: Error, targetServerId: string) => {
+      if (currentServerIdRef.current !== targetServerId) return;
+      report(formatUserError(thrown, "检查账号连接状态失败，请稍后重试。"));
+    },
   });
-  /*
-   * The check's answer is thrown away whenever an action changes the account it was about.
-   *
-   * THE SAME DEFECT `forgetConfirmation` ABOVE EXISTS FOR, in the same shape and for the same
-   * reason: a mutation's `data` is not query state, so invalidating the queries refetches the
-   * recorded row and leaves this verdict exactly where it was. Disconnecting would leave the row
-   * saying a key was "last checked" an hour ago about an account that no longer exists, and
-   * connecting a fresh key would inherit the old key's verdict — a row reading "last checked"
-   * about a value nothing has ever tried.
-   *
-   * RESET RATHER THAN A GUARD AT THE DRAWING. Hiding it behind `connected` in the render would fix
-   * the disconnect and not the reconnect, and would leave the hook handing `verified: true` to any
-   * other reader — the honest thing is for the answer to stop existing when the thing it answered
-   * about does.
-   */
   const forgetRecheck = recheck.reset;
+
+  const submission = useMutation({
+    ...connectBrokeredWithFieldsMutationOptions(queryClient),
+    onError: (thrown: Error, variables) => {
+      if (currentServerIdRef.current !== variables.serverId) return;
+      report(formatUserError(thrown, "保存账号连接失败，请稍后重试。"));
+      forgetConfirmation();
+      forgetRecheck();
+    },
+    onSuccess: (_data, variables) => {
+      if (currentServerIdRef.current !== variables.serverId) return;
+      forgetConfirmation();
+      forgetRecheck();
+    },
+  });
+  const forgetSubmission = submission.reset;
+
+  const forgetAnswers = () => {
+    forgetConfirmation();
+    forgetRecheck();
+    forgetSubmission();
+  };
 
   const connect = useMutation({
     ...connectAccountMutationOptions(returnTo),
-    onError: (thrown: Error) =>
-      report(formatUserError(thrown, "发起账号连接失败，请稍后重试。")),
-    /*
-     * A full page navigation, not a fetch. The consent screen is the vendor's own and has to be
-     * shown to this person in their own browser; there is deliberately nothing here that could
-     * complete it for them, and nothing about being an administrator changes that.
-     */
-    onSuccess: (authorizationUrl) => {
-      forgetConfirmation();
-      forgetRecheck();
-      /*
-       * NO URL IS AN ANSWER, NOT A URL TO FOLLOW.
-       *
-       * The route this pressed serves both kinds of brokered app and answers a field list to the
-       * kind whose key somebody types — so a 200 with nothing to leave for means this press went to
-       * a key app that `kindOf` above read as consent, which is what happens the day Composio names
-       * a typed scheme this app's copy of `FIELD_SCHEMES` does not carry. Assigning that nothing
-       * navigated: the browser resolved the string `undefined` against the current document and
-       * followed it, putting the person on a page of that name on this deployment's own origin,
-       * with no sentence anywhere saying why.
-       *
-       * Reported rather than recovered from. This hook could press the other half of the route and
-       * open the form, but a screen that quietly repaired a disagreement between the two lists
-       * would leave nobody any reason to correct it — and the sentence names the one act that ends
-       * the state, which is a reload against a deployment whose app has caught up.
-       */
+    onError: (thrown: Error, targetServerId: string) => {
+      if (currentServerIdRef.current !== targetServerId) return;
+      report(formatUserError(thrown, "发起账号连接失败，请稍后重试。"));
+    },
+    onSuccess: (authorizationUrl, targetServerId) => {
+      if (currentServerIdRef.current !== targetServerId) return;
+      forgetAnswers();
       if (authorizationUrl === null) {
         report(
           "这个应用是靠你手里的密钥连上的，不走对方的授权页，所以没有可以送你过去的页面，这次也什么都没连上。刷新这个页面，再按一次「连接」。",
@@ -410,256 +374,119 @@ export function useBrokeredAccount(input: {
     },
   });
 
-  /*
-   * The two held answers, dropped whenever an act has been MADE against this account — which is not
-   * the same event as an act that succeeded.
-   *
-   * THE REFETCH ALONE CANNOT DO THIS, and that is why it is a function rather than a line in a
-   * callback. `confirmation.data` and `recheck.data` are mutation state: invalidating the plugin
-   * queries refetches the recorded row and leaves both of them exactly where they were, and they
-   * both win over the row by design — an answer from the vendor beats our own record. So a write
-   * that changed the account at Composio while these still hold what it said BEFORE leaves the row
-   * drawn from a stale answer over a freshly-correct read, which is the same defect the refetch
-   * fixes, one layer up and immune to it.
-   *
-   * ON BOTH OUTCOMES, FOR THE REASON `invalidatePlugins` SPELLS OUT: none of these endpoints is
-   * atomic, so a refusal is not evidence that the account is as it was. A submission refused because
-   * Composio would not take back the account it had just made is precisely a held "not connected"
-   * answer that has stopped being true, and a disconnect that revoked at the vendor and then failed
-   * is the same thing in the other direction.
-   */
-  const forgetAnswers = () => {
-    forgetConfirmation();
-    forgetRecheck();
-  };
-
-  /*
-   * The refetch is the mutation's own and is NOT declared here, which is what the `onSettled` on it
-   * buys this file.
-   *
-   * IT USED TO BE AN `onSuccess` AND THIS SPREAD HAD TO CHAIN IT BY HAND — `disconnectOptions
-   * .onSuccess?.(...args)` at the end of a second `onSuccess`, because declaring one over a spread
-   * silently replaces it. That is a refetch one careless edit away from being dropped, and it only
-   * ever ran on the outcome that needed it least. `onSettled` sits in a different slot from both
-   * callbacks below, so what this component declares cannot shadow it and cannot forget to call it —
-   * which is also why the forgetting above is spelled into both of them rather than into a third
-   * `onSettled` here, where it WOULD shadow the refetch.
-   */
   const disconnect = useMutation({
     ...disconnectBrokeredMutationOptions(queryClient),
-    onError: (thrown: Error) => {
+    onError: (thrown: Error, targetServerId: string) => {
+      if (currentServerIdRef.current !== targetServerId) return;
       report(formatUserError(thrown, "断开账号连接失败，请稍后重试。"));
       forgetAnswers();
     },
-    onSuccess: forgetAnswers,
+    onSuccess: (_data, targetServerId) => {
+      if (currentServerIdRef.current !== targetServerId) return;
+      forgetAnswers();
+    },
   });
 
-  /*
-   * The first press on an app nobody consents to: what does it want typed in?
-   *
-   * A question about the app rather than about anybody's account, which is why it writes nothing
-   * and refetches nothing. Nothing anybody TYPES is held here — that lives in the form and in the
-   * request that carries it, and leaving the screen forgets it — and what is kept below is the
-   * vendor's published list, which is metadata about the app and nobody's secret.
-   */
   const fieldsRequest = useMutation({
     ...brokeredConnectionFieldsMutationOptions(),
-    onError: (thrown: Error) =>
-      report(formatUserError(thrown, "读取连接配置项失败，请稍后重试。")),
+    onError: (thrown: Error, targetServerId: string) => {
+      if (currentServerIdRef.current !== targetServerId) return;
+      report(formatUserError(thrown, "读取连接配置项失败，请稍后重试。"));
+    },
   });
 
-  /*
-   * The last list this app answered with, kept across the next time it is asked.
-   *
-   * NOT `fieldsRequest.data`, WHICH IS EMPTY AT EXACTLY THE MOMENT IT IS WANTED. A mutation clears
-   * its own `data` as it fires — `query-core` dispatches `pending` with `data: void 0` — and the
-   * press that opens this dialog is the same press that asks the app again. So the list was null on
-   * every open, the dialog drew its waiting line, and `ConnectionFields` was mounted fresh on
-   * whatever came back. That made the whole of that file's list-changed-under-the-form machinery —
-   * the previous list it keeps, and the reconcile that carries typed values onto a new one —
-   * unreachable from the product, and its docblock's account of a form "mounted on the old list and
-   * handed the new one a moment later" a description of something that could not happen.
-   *
-   * ADJUSTED DURING RENDER RATHER THAN IN AN EFFECT, which is what React asks for when state has to
-   * follow something else: the new list is drawn in this paint rather than one frame later, under
-   * somebody's cursor. The same pattern, for the same reason, as `published` in `connection-fields
-   * .tsx` — which this is what feeds.
-   *
-   * ONLY A SUCCESS WRITES HERE, AND A SUCCESS ANSWERING NOTHING CLEARS IT. `null` is a real answer
-   * from this route — the app takes no typed fields at all — so it has to be able to take the held
-   * list away, which a `??` could not. A REFUSAL leaves the list alone, because a refusal is not an
-   * answer about the app; what the dialog does about it is decided where the dialog is drawn.
-   */
+  const [prevServerId, setPrevServerId] = useState(serverId);
   const [published, setPublished] = useState<BrokerField[] | null>(null);
-  if (fieldsRequest.isSuccess && fieldsRequest.data !== published) {
+  if (prevServerId !== serverId) {
+    setPrevServerId(serverId);
+    setPublished(null);
+  } else if (
+    fieldsRequest.isSuccess &&
+    fieldsRequest.variables === serverId &&
+    fieldsRequest.data !== published
+  ) {
     setPublished(fieldsRequest.data);
   }
 
-  /*
-   * The second press, with the values on it. The refetch rides on the mutation's own `onSettled`,
-   * for the reason the disconnect above gives.
-   *
-   * The confirmed answer is dropped here too. A row that connects this way arrived with a "not
-   * connected" answer from the mount, and nothing about typing a key changes the dependencies of
-   * the effect that asked — so without this the account would go on reading as not connected
-   * however well the vendor accepted it.
-   *
-   * AND ON THE REFUSAL AS WELL, WHICH IS THE STATE THAT MADE THAT ANSWER DANGEROUS RATHER THAN
-   * MERELY STALE. Where the check this press makes does not come back clean, the store RECORDS the
-   * connection — unverified, naming the action it spent — leaves the account standing, and then
-   * raises with what the app said. Keeping the mount's "not connected" answer over that leaves the
-   * row offering Connect for an app they now have a live account at, which is the one press
-   * guaranteed to be refused, and withholds the Re-check and Disconnect buttons the sentence names.
-   */
-  const submission = useMutation({
-    ...connectBrokeredWithFieldsMutationOptions(queryClient),
-    onError: (thrown: Error) => {
-      report(formatUserError(thrown, "保存账号连接失败，请稍后重试。"));
-      forgetAnswers();
-    },
-    onSuccess: forgetAnswers,
+  const lastServerIdRef = useRef(serverId);
+  useExternalConnection(`reset:${serverId}`, () => {
+    if (lastServerIdRef.current === serverId) return;
+    lastServerIdRef.current = serverId;
+    confirmation.reset();
+    recheck.reset();
+    connect.reset();
+    disconnect.reset();
+    fieldsRequest.reset();
+    submission.reset();
+    setPublished(null);
   });
 
-  /*
-   * The freshest thing either check has WRITTEN DOWN about this key, or nothing at all.
-   *
-   * Two answers name a probe — a re-check, and a key just handed over — and the newer of the two
-   * wins for the reason `verified` below gives: an answer beats the record, and these two cannot
-   * both be new. A submission clears the re-check's answer as it lands, and opening the form clears
-   * the submission's, so whichever is present is the one that was actually last said.
-   *
-   * AND A RE-CHECK THAT SPENT NOTHING IS NOT ONE OF THEM, which is the whole of why this is a
-   * branch rather than a `??`. `recheckBrokeredConnection` answers `probe: null` on exactly one
-   * outcome — the app published nothing safe to spend the key on — and on that outcome it returns
-   * BEFORE its writer, deliberately, so that a check which could try nothing writes nothing at all.
-   * The row it read is untouched and `probe_action` still names whatever the last real check spent.
-   *
-   * SO THE TWO NULLS ARE NOT THE SAME NULL. The connections read's null is a record: the last check
-   * spent nothing. This route's null is a press: THIS check spent nothing, about a record it did
-   * not touch. Letting it through as though it were the first is a browser unwriting a verdict no
-   * request ever unwrote — the row flips from "a check was made and did not come back clean, and
-   * the account still stands at Composio", which names two ways out, to "accepted without being
-   * checked … that is about the app, not about your key", which is an absolution nothing
-   * established.
-   *
-   * AND THERE IS NO WAY BACK FROM IT, which is what makes it worse than a stale render. That
-   * outcome arises exactly when `probeActionFor` answers null, and the connections listing draws
-   * `checkable` from the same read — so the refetch this very press makes withdraws the Re-check
-   * button. The one control that could ask again goes with the sentence it would have corrected.
-   *
-   * A SUBMISSION'S NULL IS KEPT, and the asymmetry is the server's rather than a preference:
-   * `connectBrokeredWithFields` hands `probeAction: probe` to the writer on every path that answers
-   * at all, null included. Its null IS the new record. The one path where it writes a name and then
-   * raises never reaches here — a refusal clears both answers — so what is left is authoritative.
-   */
+  useExternalConnection(
+    brokered && configured ? `confirm:${serverId}` : false,
+    () => {
+      confirmAccount(serverId);
+    },
+  );
+
+  const activeConfirmation =
+    confirmation.variables === serverId ? confirmation.data : undefined;
+  const activeRecheck =
+    recheck.variables === serverId ? recheck.data : undefined;
+  const activeSubmissionData =
+    submission.variables?.serverId === serverId ? submission.data : undefined;
+
   const answered =
-    recheck.data && recheck.data.probe !== null
-      ? recheck.data
-      : submission.data;
+    activeRecheck && activeRecheck.probe !== null
+      ? activeRecheck
+      : activeSubmissionData;
 
   return {
-    /*
-     * What the vendor last answered, and only our own record until it has answered anything. The
-     * answer wins once there is one, in both directions — an account ended at Composio by somebody
-     * else reads as not connected here too. A confirm still in flight, or one that could not be
-     * made at all, leaves the recorded row standing rather than inventing either answer.
-     */
-    connected: confirmation.data?.connected ?? recorded,
-    /*
-     * What the last re-check found, and only our own record until one has been made here — the same
-     * rule `connected` follows above: the answer wins once there is one.
-     *
-     * Both read off the one `recheck.data` rather than each falling back on its own, because
-     * `verifiedAt` is legitimately null in a fresh answer — a check that came back not verified
-     * records no time — and a `??` on it would pair that answer with the time of the check before,
-     * leaving the row saying a key failed as of an hour before it was asked.
-     *
-     * AND THESE TWO TAKE EVERY ANSWER, INCLUDING THE PRESS `probe` BELOW REFUSES, which is not an
-     * inconsistency between neighbouring lines but the shape of what the route answers with. On the
-     * outcome where nothing was tried, `recheckBrokeredConnection` RE-READS the row and echoes what
-     * it holds — `verified: held.verified, verifiedAt: iso(held.verifiedAt)` — so the answer carries
-     * the record on these two and is, if anything, fresher than what this render was passed. It is
-     * only `probe` that the same branch answers a press with rather than a record.
-     */
-    verified: recheck.data ? recheck.data.verified : verified,
-    verifiedAt: recheck.data ? recheck.data.verifiedAt : verifiedAt,
-    /*
-     * The name off whichever answer WROTE ONE DOWN, and THE READ'S OWN RECORD OTHERWISE — nearly
-     * the rule `connected` and `verified` follow above, and narrowed at exactly one place: the
-     * answers this reads are the ones that changed the record, and `answered` above is where a
-     * press that changed nothing is dropped. See the argument there for why that is not the same
-     * question as which answer is newest.
-     *
-     * BOTH SIDES OF THIS BRANCH ARE THEREFORE THE SAME KIND OF FACT, which is what makes it sound.
-     * The connections read carries what the last check SPENT, written down by that check; an answer
-     * that reached its writer carries what the check just made spent and wrote. A newer record of
-     * one thing replacing an older record of the same thing — so its null is the server saying that
-     * check spent nothing, exactly as the read's null is. That is why it is passed straight through
-     * rather than flattened to undefined: undefined is the absence of any record at all, and it is
-     * what remains for a row whose read carried no such field. See {@link BrokeredAccount.probe}.
-     */
+    connected: activeConfirmation?.connected ?? recorded,
+    verified: activeRecheck ? activeRecheck.verified : verified,
+    verifiedAt: activeRecheck ? activeRecheck.verifiedAt : verifiedAt,
     probe: answered ? answered.probe : probe,
-    /*
-     * AND THE READ'S ANSWER ALONE, WITH NO ANSWER ALLOWED TO OVERRULE IT — deliberately not the
-     * rule every field above follows, because this is not the same kind of fact as any of them.
-     *
-     * AN ANSWER REPORTS A CHECK; THIS IS A QUESTION ABOUT THE APP. What a re-check or a submitted
-     * key comes back with is `probe`: the action that press SPENT. It is tempting to read a null
-     * there as "so there was nothing to spend", and at the instant of the press that is even true —
-     * the same chooser answered both. But a mutation's `data` is not query state. It persists until
-     * something resets it, while the connections read behind it refetches on every one of these
-     * mutations, so `answered.probe === null` winning here would PIN the gate shut against every
-     * later read that learns the app has published something. That is this very deadlock rebuilt
-     * one layer up, out of the same mistake: a record of a past check asked what is true now.
-     *
-     * AND NOTHING IS LOST BY REFUSING IT. Every mutation in this hook invalidates the plugin
-     * queries, so the read that owns this field is refetched the moment any press lands; the most a
-     * press can cost is one render on the previous read's answer, and a stale gate is a button
-     * offered or withheld for an instant, not a sentence anybody is told.
-     */
     checkable,
     recheck: () => {
       report(null);
+      forgetSubmission();
       recheck.mutate(serverId);
     },
-    rechecking: recheck.isPending,
+    rechecking: recheck.isPending && recheck.variables === serverId,
     configured,
     connect: () => {
       report(null);
       connect.mutate(serverId);
     },
-    connecting: connect.isPending,
+    connecting: connect.isPending && connect.variables === serverId,
     disconnect: () => {
       report(null);
       disconnect.mutate(serverId);
     },
-    disconnecting: disconnect.isPending,
-    /*
-     * A disconnect this person made, rather than an account that was never there. Held by the
-     * mutation because that is where the fact is: the recorded row says only that there is nothing,
-     * which is equally true of an app nobody ever connected.
-     */
-    disconnected: disconnect.isSuccess,
+    disconnecting: disconnect.isPending && disconnect.variables === serverId,
+    disconnected: disconnect.isSuccess && disconnect.variables === serverId,
     kind: kindOf(authScheme),
-    fields: published,
+    fields: prevServerId === serverId ? published : null,
     requestFields: () => {
       report(null);
-      /*
-       * A fresh attempt, so the last one's refusal goes with it. This press is also what opens the
-       * form, and a mutation's error outlives the dialog that showed it: without this, reopening
-       * would present the sentence the previous key was refused with, above an empty field.
-       */
-      submission.reset();
+      forgetSubmission();
       fieldsRequest.mutate(serverId);
     },
-    requestingFields: fieldsRequest.isPending,
-    fieldsError: fieldsRequest.error?.message ?? null,
+    requestingFields:
+      fieldsRequest.isPending && fieldsRequest.variables === serverId,
+    fieldsError:
+      fieldsRequest.variables === serverId
+        ? (fieldsRequest.error?.message ?? null)
+        : null,
     submitFields: (values: Record<string, string>) => {
       report(null);
       submission.mutate({ serverId, values });
     },
-    submittingFields: submission.isPending,
-    submissionError: submission.error?.message ?? null,
+    submittingFields:
+      submission.isPending && submission.variables?.serverId === serverId,
+    submissionError:
+      submission.variables?.serverId === serverId
+        ? (submission.error?.message ?? null)
+        : null,
   };
 }
 

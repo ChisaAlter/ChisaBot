@@ -175,11 +175,11 @@ function parseStdioEntry(
     (typeof entry.title === "string" && entry.title.trim()) ||
     (typeof entry.name === "string" && entry.name.trim()) ||
     sourceKey;
-  const rawId =
-    (typeof entry.id === "string" && entry.id.trim()) ||
-    sourceKey ||
-    command;
-  const normalizedId = normalizeMcpServerId(rawId);
+  const normalizedId =
+    (typeof entry.id === "string" ? normalizeMcpServerId(entry.id) : "") ||
+    normalizeMcpServerId(sourceKey) ||
+    normalizeMcpServerId(command) ||
+    "custom-mcp";
 
   return {
     sourceKey,
@@ -279,12 +279,11 @@ function parseSingleEntry(
     (typeof entry.title === "string" && entry.title.trim()) ||
     (typeof entry.name === "string" && entry.name.trim()) ||
     sourceKey;
-  const rawId =
-    (typeof entry.id === "string" && entry.id.trim()) ||
-    sourceKey ||
-    parsedUrl.hostname.split(".")[0] ||
+  const normalizedId =
+    (typeof entry.id === "string" ? normalizeMcpServerId(entry.id) : "") ||
+    normalizeMcpServerId(sourceKey) ||
+    normalizeMcpServerId(parsedUrl.hostname.split(".")[0] ?? "") ||
     "custom-mcp";
-  const normalizedId = normalizeMcpServerId(rawId);
 
   return {
     entry: {
