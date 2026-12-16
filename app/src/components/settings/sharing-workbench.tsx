@@ -12,7 +12,7 @@ import {
   IconUpload,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
 import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
@@ -37,12 +37,15 @@ import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { agentKeys, agentListQueryOptions } from "@/lib/agents/queries";
 import { chisaSkillKeys } from "@/lib/chisa-skills";
+import { memoryNoteKeys } from "@/lib/memory-notes";
+import { scheduleKeys } from "@/lib/schedules";
 import {
   commitImportZip,
   createExportDraft,
   downloadExportZip,
   previewImportZip,
 } from "@/lib/sharing";
+import { taskCenterKeys } from "@/lib/task-center-api";
 import { cn } from "@/lib/utils";
 import type {
   ShareExportDraft,
@@ -126,6 +129,58 @@ function SafetyBanner({
   );
 }
 
+export function computeEffectiveExportSafety(
+  draft: Pick<
+    ShareExportDraft,
+    "skills" | "schedules" | "safetyFindings" | "blocked"
+  >,
+  selectedSkillSlugs: readonly string[],
+  selectedScheduleIndices: readonly number[],
+): { findings: ShareSafetyFinding[]; blocked: boolean } {
+  const allSkillSlugs = new Set(draft.skills.map((skill) => skill.slug));
+  const selectedSkillSet = new Set(selectedSkillSlugs);
+  const allScheduleLocations = new Set<string>();
+  const selectedScheduleLocations = new Set<string>();
+  const selectedScheduleSet = new Set(selectedScheduleIndices);
+  draft.schedules.forEach((sched, idx) => {
+    const titleLoc = `定时任务「${sched.title}」`;
+    const instructionLoc = `定时任务「${sched.title}」指令`;
+    allScheduleLocations.add(titleLoc);
+    allScheduleLocations.add(instructionLoc);
+    if (selectedScheduleSet.has(idx)) {
+      selectedScheduleLocations.add(titleLoc);
+      selectedScheduleLocations.add(instructionLoc);
+    }
+  });
+
+  const findings = draft.safetyFindings.filter((finding) => {
+    const loc = finding.location;
+    if (!loc) return true;
+    if (loc.startsWith("技能 /")) {
+      const slug = loc.slice("技能 /".length).split(" ")[0] ?? "";
+      if (slug && allSkillSlugs.has(slug)) {
+        return selectedSkillSet.has(slug);
+      }
+    }
+    if (loc.startsWith("skills/")) {
+      const slug = loc.slice("skills/".length).split("/")[0] ?? "";
+      if (slug && allSkillSlugs.has(slug)) {
+        return selectedSkillSet.has(slug);
+      }
+    }
+    if (allScheduleLocations.has(loc)) {
+      return selectedScheduleLocations.has(loc);
+    }
+    return true;
+  });
+
+  const blocked =
+    draft.safetyFindings.length === 0
+      ? draft.blocked
+      : findings.some((finding) => finding.severity === "block");
+  return { findings, blocked };
+}
+
 /**
  * Bot 配方与多文件技能脱敏分享工作台（Wave 5）：
  * - 导出：选机器人 → 组装脱敏草稿 → 安全扫描 → 记忆默认全不选逐条 opt-in → 定时任务强制暂停 → 下载 .zip
@@ -139,6 +194,7 @@ export function SharingWorkbench() {
   const [mode, setMode] = useState<WorkbenchMode>("export");
 
   // ── 导出状态 ───────────────────────────────────────────
+  const draftSeqRef = useRef(0);
   const [selectedBotId, setSelectedBotId] = useState("");
   const [draft, setDraft] = useState<ShareExportDraft | null>(null);
   const [draftLoading, setDraftLoading] = useState(false);
@@ -150,6 +206,8 @@ export function SharingWorkbench() {
 
   // ── 导入状态 ───────────────────────────────────────────
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewSeqRef = useRef(0);
+  const commitSeqRef = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ShareImportPreview | null>(null);
@@ -163,29 +221,43 @@ export function SharingWorkbench() {
     useState<ShareImportCommitResult | null>(null);
 
   const effectiveBotId = selectedBotId || bots[0]?.id || "";
+  const effectiveExportSafety = useMemo(
+    () =>
+      draft
+        ? computeEffectiveExportSafety(draft, exportSkills, exportSchedules)
+        : null,
+    [draft, exportSkills, exportSchedules],
+  );
+  const importMemoriesLocked = Boolean(commitResult) || committing;
 
   async function handleBuildDraft() {
     if (!effectiveBotId) {
       toast.error("请先选择一个要导出的机器人。");
       return;
     }
+    if (draftLoading || downloading) return;
+    const seq = ++draftSeqRef.current;
     setDraftLoading(true);
     try {
       const next = await createExportDraft(effectiveBotId);
+      if (seq !== draftSeqRef.current) return;
       setDraft(next);
       setExportSkills(next.selectedSkillSlugs);
       setExportSchedules(next.selectedScheduleIndices);
       // 强制归零，绝不沿用上次记忆勾选
       setExportMemories([]);
     } catch (error) {
+      if (seq !== draftSeqRef.current) return;
       toast.error(error instanceof Error ? error.message : "组装导出草稿失败");
     } finally {
-      setDraftLoading(false);
+      if (seq === draftSeqRef.current) {
+        setDraftLoading(false);
+      }
     }
   }
 
   async function handleDownloadZip() {
-    if (!draft) return;
+    if (!draft || effectiveExportSafety?.blocked || downloading) return;
     setDownloading(true);
     try {
       const packed = await downloadExportZip({
@@ -204,26 +276,39 @@ export function SharingWorkbench() {
   }
 
   async function handleInspectZipFile(file: File) {
+    if (committing) return;
+    const seq = ++previewSeqRef.current;
+    commitSeqRef.current += 1;
     setImportFile(file);
     setPreview(null);
+    setImportId("");
     setCommitResult(null);
     setCommitFailed(null);
     setImportMemories([]);
     setPreviewLoading(true);
     try {
       const result = await previewImportZip(file);
+      if (seq !== previewSeqRef.current) return;
       setPreview(result);
       setImportId(result.suggestedImportId);
       setImportMemories([]);
     } catch (error) {
+      if (seq !== previewSeqRef.current) return;
+      setImportFile(null);
+      setImportId("");
       toast.error(error instanceof Error ? error.message : "解析配方 ZIP 失败");
     } finally {
-      setPreviewLoading(false);
+      if (seq === previewSeqRef.current) {
+        setPreviewLoading(false);
+      }
     }
   }
 
   async function handleCommitImport() {
-    if (!importFile || !preview || !importId) return;
+    if (!importFile || !preview || !importId || previewLoading || committing) {
+      return;
+    }
+    const seq = ++commitSeqRef.current;
     setCommitting(true);
     setCommitFailed(null);
     try {
@@ -233,22 +318,38 @@ export function SharingWorkbench() {
         packageDigest: preview.packageDigest,
         selectedMemoryIndices: importMemories,
       });
+      if (seq !== commitSeqRef.current) return;
       setCommitResult(result);
-      await Promise.all([
+      const invalidations: Promise<unknown>[] = [
         queryClient.invalidateQueries({ queryKey: agentKeys.all }),
         queryClient.invalidateQueries({ queryKey: chisaSkillKeys.all }),
-      ]);
+      ];
+      if (result.memoriesImportedCount > 0) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: memoryNoteKeys.all }),
+        );
+      }
+      if (result.schedulesImported.length > 0) {
+        invalidations.push(
+          queryClient.invalidateQueries({ queryKey: scheduleKeys.all }),
+          queryClient.invalidateQueries({ queryKey: taskCenterKeys.all }),
+        );
+      }
+      await Promise.all(invalidations);
       toast.success(
         result.reused
           ? "已从断点续导完成（未重复创建已有项）"
           : "配方包导入成功，所有定时任务已保持暂停态",
       );
     } catch (error) {
+      if (seq !== commitSeqRef.current) return;
       const msg = error instanceof Error ? error.message : "导入中途失败";
       setCommitFailed(msg);
       toast.error(msg);
     } finally {
-      setCommitting(false);
+      if (seq === commitSeqRef.current) {
+        setCommitting(false);
+      }
     }
   }
 
@@ -283,6 +384,7 @@ export function SharingWorkbench() {
   };
 
   const toggleImportMemory = (index: number, checked: boolean) => {
+    if (importMemoriesLocked) return;
     setImportMemories((prev) =>
       checked
         ? prev.includes(index)
@@ -345,9 +447,15 @@ export function SharingWorkbench() {
                     {"选择要打包分享的机器人"}
                   </label>
                   <Select
-                    disabled={botsQuery.isPending || bots.length === 0}
+                    disabled={
+                      botsQuery.isPending ||
+                      bots.length === 0 ||
+                      draftLoading ||
+                      downloading
+                    }
                     onValueChange={(next) => {
                       if (!next) return;
+                      draftSeqRef.current += 1;
                       setSelectedBotId(next);
                       setDraft(null);
                       setExportMemories([]);
@@ -403,9 +511,9 @@ export function SharingWorkbench() {
                   data-testid="sharing-export-draft"
                 >
                   <SafetyBanner
-                    blocked={draft.blocked}
+                    blocked={Boolean(effectiveExportSafety?.blocked)}
                     cleanLabel="密钥与禁传文件体检通过（未检测到 API 密钥、私钥或敏感数据库文件）"
-                    findings={draft.safetyFindings}
+                    findings={effectiveExportSafety?.findings ?? draft.safetyFindings}
                   />
 
                   <div className="rounded-lg border border-border/50 bg-background/60 p-3">
@@ -607,7 +715,7 @@ export function SharingWorkbench() {
                   <div className="flex flex-wrap items-center justify-end gap-2 border-border/50 border-t pt-3">
                     <Button
                       data-testid="sharing-download-zip-btn"
-                      disabled={draft.blocked || downloading}
+                      disabled={Boolean(effectiveExportSafety?.blocked) || downloading}
                       onClick={() => void handleDownloadZip()}
                       size="sm"
                       type="button"
@@ -626,9 +734,12 @@ export function SharingWorkbench() {
                 accept=".zip,application/zip"
                 className="hidden"
                 data-testid="sharing-import-file-input"
+                disabled={previewLoading || committing}
                 onChange={(event) => {
                   const picked = event.target.files?.[0];
-                  if (picked) void handleInspectZipFile(picked);
+                  if (picked && !previewLoading && !committing) {
+                    void handleInspectZipFile(picked);
+                  }
                   event.target.value = "";
                 }}
                 ref={fileInputRef}
@@ -636,13 +747,13 @@ export function SharingWorkbench() {
               />
               <button
                 className={cn(
-                  "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-6 text-center transition-colors",
+                  "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-6 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-70",
                   dragActive
                     ? "border-primary bg-primary/10"
                     : "border-border/70 bg-muted/15 hover:bg-muted/25",
                 )}
                 data-testid="sharing-import-dropzone"
-                disabled={previewLoading}
+                disabled={previewLoading || committing}
                 onClick={() => fileInputRef.current?.click()}
                 onDragLeave={(event) => {
                   if (
@@ -655,12 +766,14 @@ export function SharingWorkbench() {
                 }}
                 onDragOver={(event) => {
                   event.preventDefault();
+                  if (previewLoading || committing) return;
                   event.dataTransfer.dropEffect = "copy";
                   if (!dragActive) setDragActive(true);
                 }}
                 onDrop={(event) => {
                   event.preventDefault();
                   setDragActive(false);
+                  if (previewLoading || committing) return;
                   const dropped = event.dataTransfer.files[0];
                   if (dropped) void handleInspectZipFile(dropped);
                 }}
@@ -806,13 +919,19 @@ export function SharingWorkbench() {
                           const checked = importMemories.includes(mem.index);
                           return (
                             <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              className={cn(
+                                "flex items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs",
+                                importMemoriesLocked
+                                  ? "cursor-not-allowed opacity-70"
+                                  : "cursor-pointer",
+                              )}
                               key={`imp-mem-${mem.index}-${mem.subject ?? mem.kind}`}
                             >
                               <Checkbox
                                 checked={checked}
                                 className="mt-0.5"
                                 data-testid={`sharing-import-mem-${mem.index}`}
+                                disabled={importMemoriesLocked}
                                 onCheckedChange={(val) =>
                                   toggleImportMemory(mem.index, Boolean(val))
                                 }

@@ -13,7 +13,7 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageRows } from "@/components/layout/page-shell";
 import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
@@ -48,10 +48,12 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useGuardedOpenChange } from "@/components/ui/unsaved-guard";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { tryClient } from "@/lib/client";
 import { agoText } from "@/lib/im";
 import {
+  chunkMemoryNoteIds,
   createMemoryNote,
   deleteMemoryNotes,
   type MemoryNoteInput,
@@ -284,19 +286,32 @@ export function NoteDialog({
   const needsSubject = SUBJECT_KINDS.includes(form.kind);
   const save = useAsyncAction(
     async () => {
+      const shouldSendShared = isAdmin && (!note || form.shared !== initial.shared);
       const input: MemoryNoteInput = {
         kind: form.kind,
         subject: form.subject.trim() || null,
         content: form.content,
         context: form.context.trim() || null,
-        ...(isAdmin ? { shared: form.shared } : {}),
+        ...(shouldSendShared ? { shared: form.shared } : {}),
       };
       if (note) await updateMemoryNote(note.id, input);
       else await createMemoryNote(input);
       await queryClient.invalidateQueries({ queryKey: memoryNoteKeys.all });
       onOpenChange(false);
+      return true;
     },
     { errorToast: (error) => error.message },
+  );
+  const { reset: resetSave } = save;
+  useEffect(() => {
+    if (open) resetSave();
+  }, [open, resetSave]);
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (!next) resetSave();
+      onOpenChange(next);
+    },
+    [onOpenChange, resetSave],
   );
   const valid =
     form.content.trim().length > 0 &&
@@ -305,6 +320,7 @@ export function NoteDialog({
     !note && preset?.subject?.startsWith("[知识库]"),
   );
   const dirty = open && save.state !== "success" && formDirty(initial, form);
+  const guardedCancel = useGuardedOpenChange(dirty, handleOpenChange);
 
   return (
     <SettingsDialog
@@ -320,10 +336,8 @@ export function NoteDialog({
       footer={
         <>
           <Button
-            onClick={() => {
-              save.reset();
-              onOpenChange(false);
-            }}
+            disabled={save.state === "pending"}
+            onClick={() => guardedCancel(false, { reason: "close-press" })}
             type="button"
             variant="ghost"
           >
@@ -339,13 +353,14 @@ export function NoteDialog({
           </Button>
         </>
       }
-      onOpenChange={(next) => {
-        if (!next) save.reset();
-        onOpenChange(next);
-      }}
+      onOpenChange={handleOpenChange}
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && save.state !== "pending") void save.run();
+        if (valid && save.state !== "pending") {
+          void save.run().then((saved) => {
+            if (saved) resetSave();
+          });
+        }
       }}
       open={open}
       testId="memory-note-dialog"
@@ -474,12 +489,16 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
   const queryClient = useQueryClient();
   const bots = useQuery(agentListQueryOptions());
   const [local, setLocal] = useState<Record<string, boolean>>({});
+  const [pendingBots, setPendingBots] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const roster = useMemo(() => bots.data ?? [], [bots.data]);
   if (!roster.length) return null;
   return (
     <PageRows>
       {roster.map((bot, index) => {
         const on = local[bot.id] ?? !disabled.has(bot.id);
+        const pending = pendingBots.has(bot.id);
         return (
           <div key={bot.id}>
             {index > 0 ? <Separator /> : null}
@@ -499,7 +518,14 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
                     on ? `关掉「${bot.name}」的记忆` : `打开「${bot.name}」的记忆`
                   }
                   checked={on}
+                  disabled={pending}
                   onCheckedChange={async (next) => {
+                    if (pendingBots.has(bot.id)) return;
+                    setPendingBots((current) => {
+                      const updated = new Set(current);
+                      updated.add(bot.id);
+                      return updated;
+                    });
                     setLocal((current) => ({ ...current, [bot.id]: next }));
                     try {
                       await setMemoryBot(bot.id, next);
@@ -507,10 +533,21 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
                         queryKey: memoryNoteKeys.all,
                       });
                     } catch (error) {
-                      setLocal((current) => ({ ...current, [bot.id]: !next }));
                       toast.error(
                         error instanceof Error ? error.message : "保存失败",
                       );
+                    } finally {
+                      setLocal((current) => {
+                        if (!(bot.id in current)) return current;
+                        const { [bot.id]: _, ...rest } = current;
+                        return rest;
+                      });
+                      setPendingBots((current) => {
+                        if (!current.has(bot.id)) return current;
+                        const updated = new Set(current);
+                        updated.delete(bot.id);
+                        return updated;
+                      });
                     }
                   }}
                 />
@@ -554,6 +591,7 @@ type PendingDelete = {
   refresh: () => Promise<unknown>;
 };
 const pendingDeletes = new Map<number, PendingDelete>();
+const committingIds = new Map<number, string[]>();
 const flushedIds = new Set<string>();
 const flushedRefreshes = new Set<() => Promise<unknown>>();
 let pendingSeq = 0;
@@ -563,6 +601,7 @@ const pendingListeners = new Set<() => void>();
 function emitPending() {
   pendingHidden = new Set([
     ...[...pendingDeletes.values()].flatMap((entry) => entry.ids),
+    ...[...committingIds.values()].flat(),
     ...flushedIds,
   ]);
   for (const listener of pendingListeners) listener();
@@ -602,20 +641,22 @@ export const pendingMemoryDeletes = {
 async function commitDelete(key: number) {
   const entry = pendingDeletes.get(key);
   if (!entry) return;
+  pendingDeletes.delete(key);
+  committingIds.set(key, entry.ids);
+  forgetToast(key, true);
+  emitPending();
   try {
     await deleteMemoryNotes(entry.ids);
   } catch (error) {
     // 删除失败：放开隐藏，记录回到列表，并报错。
-    pendingDeletes.delete(key);
-    forgetToast(key);
+    committingIds.delete(key);
     emitPending();
     toast.error(deleteErrorText(error));
     return;
   }
   // 列表刷新完再放开隐藏，免得已删的那条闪回来。
   await entry.refresh().catch(() => undefined);
-  pendingDeletes.delete(key);
-  forgetToast(key);
+  committingIds.delete(key);
   emitPending();
 }
 
@@ -624,14 +665,19 @@ export function flushOnPageHide() {
   for (const [key, entry] of pendingDeletes) {
     clearTimeout(entry.timer);
     pendingDeletes.delete(key);
-    forgetToast(key);
+    forgetToast(key, true);
     for (const id of entry.ids) flushedIds.add(id);
     flushedRefreshes.add(entry.refresh);
-    void tryClient("/api/memory-notes/forget", {
-      method: "POST",
-      keepalive: true,
-      body: { ids: entry.ids },
-    })
+    const batches = chunkMemoryNoteIds(entry.ids);
+    void Promise.all(
+      batches.map((batch) =>
+        tryClient("/api/memory-notes/forget", {
+          method: "POST",
+          keepalive: true,
+          body: { ids: batch },
+        }),
+      ),
+    )
       .then(() => entry.refresh().catch(() => undefined))
       .catch(() => undefined)
       .finally(() => {
@@ -707,8 +753,12 @@ function cancelPending(key: number) {
 }
 
 /** 待删除结束（撤销/真删/失败/关页）后，把它从提示里拿掉。 */
-function forgetToast(key: number) {
+function forgetToast(key: number, dismissSingle = false) {
+  const toastId = singleToasts.get(key);
   singleToasts.delete(key);
+  if (dismissSingle && toastId && toast.isOpen(toastId)) {
+    toast.dismiss(toastId);
+  }
   if (mergedKeys.delete(key)) syncMergedToast();
 }
 

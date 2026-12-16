@@ -85,16 +85,36 @@ export function updateMemoryNote(
   });
 }
 
+export const MEMORY_FORGET_BATCH_SIZE = 500;
+
+export function chunkMemoryNoteIds(
+  ids: readonly string[],
+  size = MEMORY_FORGET_BATCH_SIZE,
+): string[][] {
+  if (ids.length === 0) return [];
+  const batchSize = Math.max(1, Math.floor(size));
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += batchSize) {
+    chunks.push(ids.slice(i, i + batchSize));
+  }
+  return chunks;
+}
+
 export async function deleteMemoryNotes(ids: string[]): Promise<number> {
-  const response = await client("/api/memory-notes/forget", {
-    method: "POST",
-    body: { ids },
-    fallback: "删除失败，请重试",
-  });
-  const body = (await response.json().catch(() => null)) as {
-    removed?: number;
-  } | null;
-  return body?.removed ?? 0;
+  if (ids.length === 0) return 0;
+  let totalRemoved = 0;
+  for (const batch of chunkMemoryNoteIds(ids)) {
+    const response = await client("/api/memory-notes/forget", {
+      method: "POST",
+      body: { ids: batch },
+      fallback: "删除失败，请重试",
+    });
+    const body = (await response.json().catch(() => null)) as {
+      removed?: number;
+    } | null;
+    totalRemoved += body?.removed ?? 0;
+  }
+  return totalRemoved;
 }
 
 export async function setMemoryBot(agentId: string, enabled: boolean) {

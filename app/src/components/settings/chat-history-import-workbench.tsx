@@ -76,6 +76,7 @@ export function ChatHistoryImportWorkbench({
   const bots = botsQuery.data ?? [];
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewSeqRef = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ChatHistoryImportPreview | null>(null);
@@ -115,13 +116,20 @@ export function ChatHistoryImportWorkbench({
 
     if (chosen.size > CHAT_HISTORY_IMPORT_LIMITS.maxUploadBytes) {
       setErrorMessage("文件大小超出 25 MB 同步导入上限，请拆分导出文件后重试。");
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       return;
     }
 
+    const seq = ++previewSeqRef.current;
     setFile(chosen);
+    setPreview(null);
+    setSelectedIndices(new Set());
     setPreviewLoading(true);
     try {
       const nextPreview = await previewChatHistoryImport(chosen);
+      if (seq !== previewSeqRef.current) return;
       setPreview(nextPreview);
       // 非重复项默认勾选，已存在重复项默认不勾选
       const initialSelected = new Set<number>();
@@ -134,6 +142,7 @@ export function ChatHistoryImportWorkbench({
       setSearchQuery("");
       setHideDuplicates(false);
     } catch (error) {
+      if (seq !== previewSeqRef.current) return;
       setPreview(null);
       setFile(null);
       const msg =
@@ -142,7 +151,9 @@ export function ChatHistoryImportWorkbench({
           : "无法解析该文件，请确认上传的是有效的聊天记录导出文件。";
       setErrorMessage(msg);
     } finally {
-      setPreviewLoading(false);
+      if (seq === previewSeqRef.current) {
+        setPreviewLoading(false);
+      }
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -150,6 +161,8 @@ export function ChatHistoryImportWorkbench({
   };
 
   const resetWorkbench = () => {
+    previewSeqRef.current += 1;
+    setPreviewLoading(false);
     setFile(null);
     setPreview(null);
     setErrorMessage(null);
@@ -157,6 +170,9 @@ export function ChatHistoryImportWorkbench({
     setSelectedIndices(new Set());
     setSearchQuery("");
     setHideDuplicates(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
   };
 
   const filteredConversations = useMemo(() => {
@@ -182,6 +198,25 @@ export function ChatHistoryImportWorkbench({
     return { count, messages };
   }, [preview, selectedIndices]);
 
+  const visibleSelectionSummary = useMemo(() => {
+    let count = 0;
+    let messages = 0;
+    for (const conv of filteredConversations) {
+      if (selectedIndices.has(conv.index)) {
+        count += 1;
+        messages += conv.messageCount;
+      }
+    }
+    return { count, messages };
+  }, [filteredConversations, selectedIndices]);
+
+  const hasActiveFilter = searchQuery.trim().length > 0 || hideDuplicates;
+  const hiddenSelectedCount =
+    selectionSummary.count - visibleSelectionSummary.count;
+  const allVisibleSelected =
+    filteredConversations.length > 0 &&
+    visibleSelectionSummary.count === filteredConversations.length;
+
   const toggleIndex = (index: number, checked: boolean) => {
     setSelectedIndices((prev) => {
       const next = new Set(prev);
@@ -191,19 +226,63 @@ export function ChatHistoryImportWorkbench({
     });
   };
 
+  const handleHideDuplicatesChange = (checked: boolean) => {
+    setHideDuplicates(checked);
+    if (checked && preview) {
+      setSelectedIndices((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const conv of preview.conversations) {
+          if (conv.isDuplicate && next.has(conv.index)) {
+            next.delete(conv.index);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  };
+
+  const toggleVisibleSelection = () => {
+    if (filteredConversations.length === 0) return;
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const conv of filteredConversations) next.delete(conv.index);
+      } else {
+        for (const conv of filteredConversations) next.add(conv.index);
+      }
+      return next;
+    });
+  };
+
+  const clearAllSelection = () => {
+    setSelectedIndices(new Set());
+  };
+
   const handleCommit = async () => {
-    if (!file || !preview || !selectedBotId || selectedIndices.size === 0) {
+    if (
+      previewLoading ||
+      committing ||
+      !file ||
+      !preview ||
+      !selectedBotId ||
+      selectedIndices.size === 0
+    ) {
       return;
     }
     setErrorMessage(null);
     setCommitting(true);
     try {
+      const hasSelectedDuplicate = preview.conversations.some(
+        (conv) => conv.isDuplicate && selectedIndices.has(conv.index),
+      );
       const result = await commitChatHistoryImport({
         file,
         agentId: selectedBotId,
         selectedIndices: [...selectedIndices].sort((a, b) => a - b),
         fileDigest: preview.fileDigest,
-        skipDuplicates: true,
+        skipDuplicates: !hasSelectedDuplicate,
       });
       setCommitResult(result);
       void queryClient.invalidateQueries({
@@ -501,7 +580,9 @@ export function ChatHistoryImportWorkbench({
             <label className="inline-flex shrink-0 cursor-pointer select-none items-center gap-2.5">
               <Switch
                 checked={hideDuplicates}
-                onCheckedChange={(checked) => setHideDuplicates(Boolean(checked))}
+                onCheckedChange={(checked) =>
+                  handleHideDuplicatesChange(Boolean(checked))
+                }
               />
               <span className="font-medium text-foreground text-sm">
                 {"隐藏已导入重复项"}
@@ -514,6 +595,47 @@ export function ChatHistoryImportWorkbench({
             className="overflow-hidden rounded-xl border border-border/80 bg-card/80"
             data-surface="control"
           >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-border/60 border-b px-4 py-2.5 text-xs sm:px-5">
+              <span className="text-muted-foreground tabular-nums">
+                {hasActiveFilter
+                  ? `当前筛选命中 ${filteredConversations.length} 段（可见已选 ${visibleSelectionSummary.count} 段）`
+                  : `共 ${preview.conversations.length} 段（已选 ${selectionSummary.count} 段）`}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  data-testid="chat-history-toggle-visible-btn"
+                  disabled={
+                    filteredConversations.length === 0 ||
+                    previewLoading ||
+                    committing
+                  }
+                  onClick={toggleVisibleSelection}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {allVisibleSelected
+                    ? hasActiveFilter
+                      ? "取消当前筛选"
+                      : "取消全选"
+                    : hasActiveFilter
+                      ? "全选当前筛选"
+                      : "全选"}
+                </Button>
+                {selectionSummary.count > 0 ? (
+                  <Button
+                    data-testid="chat-history-clear-selection-btn"
+                    disabled={previewLoading || committing}
+                    onClick={clearAllSelection}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {"清空已选"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
             {filteredConversations.length === 0 ? (
               <div className="px-6 py-10 text-center text-muted-foreground text-sm">
                 {"没有符合当前筛选条件的对话。"}
@@ -566,12 +688,17 @@ export function ChatHistoryImportWorkbench({
 
           {/* 4. Bottom Action Bar */}
           <footer className="flex flex-col justify-end gap-4 pt-1 sm:flex-row sm:items-center">
-            <span className="text-muted-foreground text-xs tabular-nums sm:mr-auto">
-              {`已选 ${selectionSummary.count} 段对话（${selectionSummary.messages} 条消息）`}
+            <span
+              className="text-muted-foreground text-xs tabular-nums sm:mr-auto"
+              data-testid="chat-history-selection-summary"
+            >
+              {hiddenSelectedCount > 0
+                ? `已选 ${selectionSummary.count} 段对话（${selectionSummary.messages} 条消息；当前可见 ${visibleSelectionSummary.count} 段，另有 ${hiddenSelectedCount} 段被筛选隐藏）`
+                : `已选 ${selectionSummary.count} 段对话（${selectionSummary.messages} 条消息）`}
             </span>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <Button
-                disabled={committing}
+                disabled={previewLoading || committing}
                 onClick={resetWorkbench}
                 type="button"
                 variant="ghost"
@@ -580,6 +707,7 @@ export function ChatHistoryImportWorkbench({
               </Button>
               <Button
                 disabled={
+                  previewLoading ||
                   committing ||
                   selectionSummary.count === 0 ||
                   !selectedBotId

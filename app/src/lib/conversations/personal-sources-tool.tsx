@@ -4,7 +4,7 @@ import {
   IconCircleCheck,
   IconMail,
 } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { memo, useRef, useState } from "react";
 import { z } from "zod";
 import { DecisionCard } from "@/components/chat/decision-card";
@@ -18,10 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useRenderTool } from "@/lib/chat/renderers";
 import { useConversation } from "@/lib/conversations/conversation";
-import {
-  personalSourcesKeys,
-  personalSourcesStatusQueryOptions,
-} from "@/lib/personal-sources/queries";
+import { personalSourcesStatusQueryOptions } from "@/lib/personal-sources/queries";
 import type { PersonalSourcesStatusView } from "../../../../shared/personal-sources";
 
 const parameters = z.looseObject({});
@@ -125,7 +122,6 @@ export const PersonalSourceConnectCard = memo(
     const [open, setOpen] = useState(false);
     const openedWhileConnectedRef = useRef(false);
     const conversation = useConversation();
-    const queryClient = useQueryClient();
     const status = useQuery(personalSourcesStatusQueryOptions());
 
     const meta = SOURCE_META[kind];
@@ -136,7 +132,6 @@ export const PersonalSourceConnectCard = memo(
     const sub = details.connected ? details.connectedSub : meta.disconnectedSub;
 
     const handleSaved = (next: PersonalSourcesStatusView) => {
-      queryClient.setQueryData(personalSourcesKeys.all, next);
       conversation?.ask(
         formatPersonalSourceConnectedPrompt(
           kind,
@@ -186,6 +181,7 @@ export const PersonalSourceConnectCard = memo(
         ) : kind === "email" ? (
           <EmailConnectDialog
             connection={status.data?.email ?? null}
+            key={status.data?.email?.connectedAt ?? "new-email"}
             onOpenChange={setOpen}
             onSaved={handleSaved}
             open={open}

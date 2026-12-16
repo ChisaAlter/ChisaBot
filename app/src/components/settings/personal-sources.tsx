@@ -12,7 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -36,6 +36,11 @@ const LazyBotBubbles = lazy(() =>
   })),
 );
 
+import {
+  SecretInput,
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import {
   useAsyncAction,
   useMutationFeedback,
@@ -64,11 +69,6 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import {
-  SecretInput,
-  SettingsDialog,
-  StatusPill,
-} from "@/components/settings/settings-primitives";
 import { agoText } from "@/lib/im";
 import { useRetainedValue } from "@/lib/motion";
 import {
@@ -206,20 +206,11 @@ export function PersonalSourcesSection() {
       settingItem="connected-accounts.personal-calendar connected-accounts.personal-email connected-accounts.morning-brief"
       title="日程、收件箱与每日晨报"
     >
-      <CalendarConnectDialog
-        onOpenChange={setCalOpen}
-        onSaved={(next) =>
-          queryClient.setQueryData(personalSourcesKeys.all, next)
-        }
-        open={calOpen}
-      />
+      <CalendarConnectDialog onOpenChange={setCalOpen} open={calOpen} />
       <EmailConnectDialog
         key={mail?.connectedAt ?? "new-email"}
         connection={mail}
         onOpenChange={setMailOpen}
-        onSaved={(next) =>
-          queryClient.setQueryData(personalSourcesKeys.all, next)
-        }
         open={mailOpen}
       />
       <SettingsDialog
@@ -616,13 +607,7 @@ export function PersonalPushWebhookSection() {
       settingItem="notifications.push-webhooks connected-accounts.notify-webhook"
       title="群机器人与随身推送"
     >
-      <NotifyWebhookDialog
-        onOpenChange={setNotifyOpen}
-        onSaved={(next) =>
-          queryClient.setQueryData(personalSourcesKeys.all, next)
-        }
-        open={notifyOpen}
-      />
+      <NotifyWebhookDialog onOpenChange={setNotifyOpen} open={notifyOpen} />
       {status.isPending ? (
         <PageSkeleton rows={1} />
       ) : status.isError ? (
@@ -869,18 +854,43 @@ export function CalendarConnectDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: (next: PersonalSourcesStatusView) => void;
+  onSaved?: (next: PersonalSourcesStatusView) => void;
 }) {
+  const defaultTimeZone = () =>
+    Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
   const [label, setLabel] = useState("我的日程");
   const [icsUrl, setIcsUrl] = useState("");
   const [icsText, setIcsText] = useState("");
-  const [timeZone, setTimeZone] = useState(
-    Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
-  );
+  const [timeZone, setTimeZone] = useState(defaultTimeZone);
 
   const queryClient = useQueryClient();
   const save = useMutation(connectCalendarMutationOptions(queryClient));
+  const { reset: resetSave } = save;
   const saveState = useMutationFeedback(save);
+
+  useEffect(() => {
+    if (!open) {
+      setLabel("我的日程");
+      setIcsUrl("");
+      setIcsText("");
+      setTimeZone(
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
+      );
+      resetSave();
+    }
+  }, [open, resetSave]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setLabel("我的日程");
+      setIcsUrl("");
+      setIcsText("");
+      setTimeZone(defaultTimeZone());
+      resetSave();
+    }
+    onOpenChange(next);
+  };
+
   const submit = () => {
     save.mutate(
       {
@@ -891,9 +901,9 @@ export function CalendarConnectDialog({
       },
       {
         onSuccess: (data) => {
-          onSaved(data);
+          onSaved?.(data);
           toast.success("日历已连接");
-          onOpenChange(false);
+          handleOpenChange(false);
         },
         onError: (error: Error) =>
           toast.fromError(error, { fallback: "连接日历失败，请检查后重试。" }),
@@ -914,7 +924,7 @@ export function CalendarConnectDialog({
       footer={
         <>
           <Button
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
             type="button"
             variant="ghost"
           >
@@ -935,7 +945,7 @@ export function CalendarConnectDialog({
           </Button>
         </>
       }
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       onSubmit={(e) => {
         e.preventDefault();
         if (valid && saveState !== "pending") submit();
@@ -963,7 +973,11 @@ export function CalendarConnectDialog({
             className="font-mono text-xs"
             data-testid="calendar-url-input"
             id="calendar-url-input"
-            onChange={(e) => setIcsUrl(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setIcsUrl(next);
+              if (next) setIcsText("");
+            }}
             placeholder="https://calendar.google.com/calendar/ical/.../basic.ics 或 webcal://..."
             value={icsUrl}
           />
@@ -988,7 +1002,11 @@ export function CalendarConnectDialog({
             className="min-h-[110px] font-mono text-xs"
             data-testid="calendar-ics-textarea"
             id="calendar-ics-textarea"
-            onChange={(e) => setIcsText(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setIcsText(next);
+              if (next) setIcsUrl("");
+            }}
             placeholder="BEGIN:VCALENDAR..."
             value={icsText}
           />
@@ -1006,7 +1024,7 @@ export function EmailConnectDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: (next: PersonalSourcesStatusView) => void;
+  onSaved?: (next: PersonalSourcesStatusView) => void;
   connection: EmailConnectionView | null;
 }) {
   const [email, setEmail] = useState(connection?.email ?? "");
@@ -1023,7 +1041,17 @@ export function EmailConnectDialog({
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (!open) {
+    if (open) {
+      setEmail(connection?.email ?? "");
+      setImapHost(connection?.imapHost ?? "");
+      setImapPort(String(connection?.imapPort ?? 993));
+      setPassword("");
+      setConfigureSmtp(Boolean(connection?.smtpCheckedAt));
+      setSmtpHost(connection?.smtpHost ?? "");
+      setSmtpPort(String(connection?.smtpPort ?? 465));
+      setSmtpUser(connection?.smtpUser ?? "");
+      setSmtpPassword("");
+    } else {
       setPassword("");
       setSmtpPassword("");
     }
@@ -1031,8 +1059,9 @@ export function EmailConnectDialog({
 
   function setSmtpPreset(domain: string) {
     const preset = SMTP_PRESETS[domain];
-    setSmtpHost(preset?.host ?? "");
-    setSmtpPort(String(preset?.port ?? 465));
+    if (!preset) return;
+    setSmtpHost(preset.host);
+    setSmtpPort(String(preset.port));
   }
 
   function handleEmailChange(val: string) {
@@ -1047,7 +1076,22 @@ export function EmailConnectDialog({
 
   const queryClient = useQueryClient();
   const save = useMutation(connectEmailMutationOptions(queryClient));
+  const { reset: resetSave } = save;
   const saveState = useMutationFeedback(save);
+
+  useEffect(() => {
+    if (!open) resetSave();
+  }, [open, resetSave]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setPassword("");
+      setSmtpPassword("");
+      resetSave();
+    }
+    onOpenChange(next);
+  };
+
   const submit = () => {
     save.mutate(
       {
@@ -1068,13 +1112,11 @@ export function EmailConnectDialog({
       } satisfies EmailConnectionInput,
       {
         onSuccess: (data) => {
-          onSaved(data);
-          setPassword("");
-          setSmtpPassword("");
+          onSaved?.(data);
           toast.success(
             configureSmtp ? "收信与发信连接已验证" : "邮箱收件箱已连接",
           );
-          onOpenChange(false);
+          handleOpenChange(false);
         },
         onError: (error: Error) =>
           toast.fromError(error, { fallback: "连接邮箱失败，请检查后重试。" }),
@@ -1097,7 +1139,7 @@ export function EmailConnectDialog({
       footer={
         <>
           <Button
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
             type="button"
             variant="ghost"
           >
@@ -1118,7 +1160,7 @@ export function EmailConnectDialog({
           </Button>
         </>
       }
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       onSubmit={(e) => {
         e.preventDefault();
         if (valid && saveState !== "pending") submit();
@@ -1298,14 +1340,33 @@ export function NotifyWebhookDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: (next: PersonalSourcesStatusView) => void;
+  onSaved?: (next: PersonalSourcesStatusView) => void;
 }) {
   const [label, setLabel] = useState("我的随身通知");
   const [url, setUrl] = useState("");
 
   const queryClient = useQueryClient();
   const save = useMutation(bindNotifyWebhookMutationOptions(queryClient));
+  const { reset: resetSave } = save;
   const saveState = useMutationFeedback(save);
+
+  useEffect(() => {
+    if (!open) {
+      setLabel("我的随身通知");
+      setUrl("");
+      resetSave();
+    }
+  }, [open, resetSave]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setLabel("我的随身通知");
+      setUrl("");
+      resetSave();
+    }
+    onOpenChange(next);
+  };
+
   const submit = () => {
     save.mutate(
       {
@@ -1314,9 +1375,9 @@ export function NotifyWebhookDialog({
       },
       {
         onSuccess: (data) => {
-          onSaved(data);
+          onSaved?.(data);
           toast.success("随身通知推送已绑定");
-          onOpenChange(false);
+          handleOpenChange(false);
         },
         onError: (error: Error) =>
           toast.fromError(error, {
@@ -1337,7 +1398,7 @@ export function NotifyWebhookDialog({
       footer={
         <>
           <Button
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleOpenChange(false)}
             type="button"
             variant="ghost"
           >
@@ -1358,7 +1419,7 @@ export function NotifyWebhookDialog({
           </Button>
         </>
       }
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       onSubmit={(e) => {
         e.preventDefault();
         if (valid && saveState !== "pending") submit();

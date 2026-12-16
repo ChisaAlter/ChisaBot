@@ -5,7 +5,13 @@ import { personalSourcesKeys } from "./queries";
 
 function setStatus(queryClient: QueryClient) {
   return (next: PersonalSourcesStatusView) =>
-    queryClient.setQueryData(personalSourcesKeys.all, next);
+    queryClient.setQueryData<PersonalSourcesStatusView>(
+      personalSourcesKeys.all,
+      (prev) => ({
+        ...next,
+        deliveries: next.deliveries ?? prev?.deliveries,
+      }),
+    );
 }
 
 export type CalendarConnectInput = {
