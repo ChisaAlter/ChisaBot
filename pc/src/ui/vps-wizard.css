@@ -52,11 +52,6 @@ body.wizard-page { overflow: hidden; }
   transition: background-color var(--dur-1), color var(--dur-1);
 }
 .seg-tab.is-active { background: var(--glass-strong); color: var(--ink-1); box-shadow: var(--shadow-1); }
-.seg-tab:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
 
 .wizard-step, .pane, .sub-fields { display: flex; flex-direction: column; gap: 12px; }
 .field-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -125,10 +120,6 @@ body.wizard-page { overflow: hidden; }
 .optional-box summary, .log-box summary {
   cursor: pointer; font-size: var(--fs-13); font-weight: 500; color: var(--ink-2);
   border-radius: 6px; user-select: none;
-}
-.optional-box summary:focus-visible, .log-box summary:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
 }
 .optional-body { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 

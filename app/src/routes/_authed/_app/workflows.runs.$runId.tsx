@@ -135,9 +135,44 @@ function RunPage() {
     );
 
   const stages = stagesOf(run.steps);
-  const tokenPct = Math.min(100, Math.round((run.usage.tokens / run.limits.maxTokens) * 100));
-  const timePct = Math.min(100, Math.round((run.usage.elapsedMs / (run.limits.timeLimitMinutes * 60_000)) * 100));
   const doneSteps = run.steps.filter((s) => s.status === "succeeded").length;
+  const usedTokens = Number.isFinite(run.usage?.tokens)
+    ? Math.max(0, run.usage.tokens)
+    : 0;
+  const usedSteps = Number.isFinite(run.usage?.steps)
+    ? Math.max(0, run.usage.steps)
+    : doneSteps;
+  const usedElapsedMs = Number.isFinite(run.usage?.elapsedMs)
+    ? Math.max(0, run.usage.elapsedMs)
+    : 0;
+  const maxTokens =
+    Number.isFinite(run.limits?.maxTokens) && run.limits.maxTokens > 0
+      ? run.limits.maxTokens
+      : 0;
+  const maxSteps =
+    Number.isFinite(run.limits?.maxSteps) && run.limits.maxSteps > 0
+      ? run.limits.maxSteps
+      : Math.max(run.steps.length, 1);
+  const timeLimitMinutes =
+    Number.isFinite(run.limits?.timeLimitMinutes) &&
+    run.limits.timeLimitMinutes > 0
+      ? run.limits.timeLimitMinutes
+      : 0;
+  const tokenPct =
+    maxTokens > 0
+      ? Math.min(100, Math.round((usedTokens / maxTokens) * 100))
+      : 0;
+  const stepPct =
+    maxSteps > 0
+      ? Math.min(100, Math.round((usedSteps / maxSteps) * 100))
+      : 0;
+  const timePct =
+    timeLimitMinutes > 0
+      ? Math.min(
+          100,
+          Math.round((usedElapsedMs / (timeLimitMinutes * 60_000)) * 100),
+        )
+      : 0;
 
   return (
     <PageShell
@@ -229,21 +264,21 @@ function RunPage() {
           </div>
         </div>
         <div className="wf-meters">
-          <Meter done={run.status === "succeeded"} icon={<IconCoins className="size-3.5" />} label="Token（估算）" pct={tokenPct} value={`${tokensText(run.usage.tokens)} / ${tokensText(run.limits.maxTokens)}`} />
+          <Meter done={run.status === "succeeded"} icon={<IconCoins className="size-3.5" />} label="Token（估算）" pct={tokenPct} value={`${tokensText(usedTokens)} / ${tokensText(maxTokens)}`} />
           <Meter
             icon={<IconListNumbers className="size-3.5" />}
             label="步骤"
             done={run.status === "succeeded"}
             progress
-            pct={Math.round((run.usage.steps / run.limits.maxSteps) * 100)}
-            value={`${run.usage.steps} / ${run.limits.maxSteps}`}
+            pct={stepPct}
+            value={`${usedSteps} / ${maxSteps}`}
           />
           <Meter
             icon={<IconClock className="size-3.5" />}
             label="用时"
             done={run.status === "succeeded"}
             pct={timePct}
-            value={`${durationText(run.usage.elapsedMs)} / ${run.limits.timeLimitMinutes} 分钟`}
+            value={`${durationText(usedElapsedMs)} / ${timeLimitMinutes} 分钟`}
           />
         </div>
       </Card>
@@ -360,6 +395,7 @@ function stageTone(stage: WorkflowStepState[]) {
  * 变红，看起来像出错）。`progress`：这条是进度（步骤），成功结束时画成完成色。
  */
 function Meter({ icon, label, value, pct, done = false, progress = false }: { icon: React.ReactNode; label: string; value: string; pct: number; done?: boolean; progress?: boolean }) {
+  const safePct = Number.isFinite(pct) ? Math.min(100, Math.max(0, Math.round(pct))) : 0;
   return (
     <div className="wf-meter">
       <div className="wf-meter-k">
@@ -368,14 +404,14 @@ function Meter({ icon, label, value, pct, done = false, progress = false }: { ic
         <span className="flex-1" />
         <span className="wf-meter-v">{value}</span>
       </div>
-      <div className="wf-meter-bar" role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div className="wf-meter-bar" role="progressbar" aria-label={label} aria-valuenow={safePct} aria-valuemin={0} aria-valuemax={100}>
         <span
           className={cn(
             done && progress && "is-done",
-            !done && pct >= 90 && "is-danger",
-            !(done && progress) && pct >= 70 && (done || pct < 90) && "is-warn",
+            !done && safePct >= 90 && "is-danger",
+            !(done && progress) && safePct >= 70 && (done || safePct < 90) && "is-warn",
           )}
-          style={{ width: `${Math.max(2, pct)}%` }}
+          style={{ width: `${safePct > 0 ? Math.max(2, safePct) : 0}%` }}
         />
       </div>
     </div>

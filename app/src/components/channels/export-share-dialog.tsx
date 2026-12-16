@@ -542,7 +542,7 @@ export function ExportShareDialog({
                 <div className="relative min-w-[10rem] flex-1">
                   <select
                     aria-label="链接有效期"
-                    className="w-full appearance-none rounded-lg border border-border bg-background px-3.5 py-2 pr-9 text-sm text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="w-full appearance-none rounded-lg border border-border bg-background px-3.5 py-2 pr-9 text-sm text-foreground outline-none disabled:cursor-not-allowed disabled:opacity-50"
                     disabled={shareCreateDisabled}
                     onChange={(event) =>
                       setExpiresIn(event.target.value as ShareExpiryOption)

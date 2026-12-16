@@ -6,6 +6,7 @@ import {
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErrorCard } from "@/components/ui/skyglass";
@@ -175,20 +176,17 @@ function BoundariesPage() {
         }
         title={"命中规则时"}
       >
-        <div className="mt-2 flex gap-2">
-          {(["enforce", "dry-run"] as PolicyMode[]).map((mode) => (
-            <Button
-              key={mode}
-              aria-pressed={policy.mode === mode}
-              className={policy.mode === mode ? "bg-foreground/5" : undefined}
-              disabled={saving}
-              onClick={() => void save({ ...policy, mode })}
-              size="sm"
-              variant="outline"
-            >
-              {mode === "enforce" ? "拦下" : "只记录"}
-            </Button>
-          ))}
+        <div className="mt-2">
+          <SettingsTabs<PolicyMode>
+            ariaLabel="命中规则时处理方式"
+            disabled={saving}
+            items={[
+              { id: "enforce", label: "拦下" },
+              { id: "dry-run", label: "只记录" },
+            ]}
+            onChange={(mode) => void save({ ...policy, mode })}
+            value={policy.mode}
+          />
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
           {policy.mode === "enforce"
@@ -239,7 +237,7 @@ function BoundariesPage() {
           </ul>
         )}
 
-        <div className="mt-3 flex gap-2">
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input
             aria-label={"规则，用 CEL 编写"}
             autoCapitalize="off"
@@ -261,21 +259,23 @@ function BoundariesPage() {
             }
             value={draft}
           />
-          <Button
-            disabled={testing || draft.trim().length === 0}
-            onClick={() => void testRule(draft)}
-            size="sm"
-            variant="outline"
-          >
-            {testing ? "测试中…" : "先测试"}
-          </Button>
-          <Button
-            disabled={saving || draft.trim().length === 0}
-            onClick={() => addRule(draft)}
-            size="sm"
-          >
-            {"添加规则"}
-          </Button>
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            <Button
+              disabled={testing || draft.trim().length === 0}
+              onClick={() => void testRule(draft)}
+              size="sm"
+              variant="outline"
+            >
+              {testing ? "测试中…" : "先测试"}
+            </Button>
+            <Button
+              disabled={saving || draft.trim().length === 0}
+              onClick={() => addRule(draft)}
+              size="sm"
+            >
+              {"添加规则"}
+            </Button>
+          </div>
         </div>
 
         {tested ? <DryRunResult report={tested.report} /> : null}

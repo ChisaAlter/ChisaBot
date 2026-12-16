@@ -41,8 +41,8 @@ import {
   createPayloadOf,
   defaultCreateForm,
   detectLocalTimeZone,
-  EVERY_MINUTES_OPTIONS,
   type EditRepeat,
+  EVERY_MINUTES_OPTIONS,
   editFormOf,
   editPatchOf,
   type ScheduleCreatePayload,
@@ -547,7 +547,7 @@ function ScheduleEditor({
                       <button
                         aria-pressed={active}
                         className={cn(
-                          "rounded-lg px-2.5 py-1.5 font-medium text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                          "rounded-lg px-2.5 py-1.5 font-medium text-xs transition-colors outline-none disabled:opacity-50",
                           active
                             ? "bg-primary text-primary-foreground shadow-xs"
                             : "border border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",

@@ -50,18 +50,17 @@ export function TaskStatusBadge({ task }: { task: TaskCenterTask }) {
 export function TaskDetail({
   id,
   allTasks,
-  onClose,
   onSelect,
 }: {
   id: string;
   allTasks: TaskCenterTask[];
-  onClose: () => void;
+  onClose?: () => void;
   onSelect: (id: string) => void;
 }) {
   const query = useQuery(taskCenterDetailOptions(id));
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"overview" | "events" | "trace">("overview");
-  const heading = useRef<HTMLHeadingElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const control = useMutation({
     mutationFn: (action: TaskControl) => taskCenterApi.controlTask(id, action),
     onSuccess: () =>
@@ -74,7 +73,7 @@ export function TaskDetail({
       queryClient.invalidateQueries({ queryKey: taskCenterKeys.all }),
   });
   useExternalConnection(`focus:${id}`, () => {
-    heading.current?.focus();
+    sectionRef.current?.focus();
   });
   const task = query.data?.task;
   const actions: Array<[TaskControl, string]> = task
@@ -107,20 +106,12 @@ export function TaskDetail({
     capabilities: TaskCapability[];
   }>(taskCenterKeys.capabilities)?.capabilities;
   return (
-    <section className="tc-detail" aria-labelledby="tc-detail-title">
-      <div className="tc-detail-heading">
-        <h2 id="tc-detail-title" ref={heading} tabIndex={-1}>
-          任务详情
-        </h2>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="关闭任务详情"
-          onClick={onClose}
-        >
-          <IconX />
-        </Button>
-      </div>
+    <section
+      aria-label="任务详情"
+      className="tc-detail outline-none"
+      ref={sectionRef}
+      tabIndex={-1}
+    >
       {query.isPending ? <PageSkeleton rows={3} /> : null}
       {query.error ? (
         <ErrorCard

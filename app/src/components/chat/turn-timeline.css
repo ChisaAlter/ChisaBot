@@ -41,11 +41,6 @@ button.reply-quote-pill:hover {
   background: var(--control-bg);
 }
 
-.reply-quote-pill:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
-
 .reply-quote-elbow {
   width: 14px;
   height: 14px;
@@ -180,11 +175,6 @@ button.reply-quote-pill:hover {
 
 .tl-trigger:hover {
   color: var(--ink-1);
-}
-
-.tl-trigger:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 .tl-chevron {
@@ -550,11 +540,6 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   background: var(--hover-wash);
 }
 
-.tl-browser-action:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
-
 .tl-browser-action:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -614,11 +599,6 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 .tl-inline-btn:hover {
   background: var(--hover-wash);
   color: var(--ink-1);
-}
-
-.tl-inline-btn:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 /* --------------------------------------------------------------------------
@@ -706,11 +686,6 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 
 .decision-origin-jump:hover {
   color: var(--ink-1);
-}
-
-.decision-origin-jump:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 .decision-head {
@@ -985,11 +960,6 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   color: var(--ink-1);
 }
 
-.pq-pill:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
-
 .pq-pill:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -1077,11 +1047,6 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 .browse-chip-v2:hover {
   border-color: var(--line-strong);
   color: var(--ink-1);
-}
-
-.browse-chip-v2:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 .browse-chip-v2[data-state="failed"] .browse-chip-icon {

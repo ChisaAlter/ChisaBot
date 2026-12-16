@@ -324,12 +324,6 @@ html[data-frame="clip"] body.update-page::after {
   color: #f5f5f7;
 }
 
-.update-download-link:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
-
 @media (max-height: 440px) {
   .update-stage {
     padding: 44px 20px 20px;

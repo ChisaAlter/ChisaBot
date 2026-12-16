@@ -250,15 +250,18 @@ export async function downloadWorkflow(id: string, slug: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2_000);
 }
 
-export function durationText(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
+export function durationText(ms: number | null | undefined): string {
+  const safeMs = typeof ms === "number" && Number.isFinite(ms) ? ms : 0;
+  const s = Math.max(0, Math.round(safeMs / 1000));
   if (s < 60) return `${s} 秒`;
   const m = Math.floor(s / 60);
   return `${m} 分 ${s % 60} 秒`;
 }
 
-export function tokensText(n: number): string {
-  return n >= 10_000
-    ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k`
-    : String(n);
+export function tokensText(n: number | null | undefined): string {
+  const safe =
+    typeof n === "number" && Number.isFinite(n) ? Math.max(0, n) : 0;
+  return safe >= 10_000
+    ? `${(safe / 1000).toFixed(safe >= 100_000 ? 0 : 1)}k`
+    : String(Math.round(safe));
 }

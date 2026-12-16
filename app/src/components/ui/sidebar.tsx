@@ -313,10 +313,9 @@ function Sidebar({
           data-slot="sidebar"
           data-mobile="true"
           data-surface="elevated"
-          // 统一抽屉表面与拓扑：手机沿用 hk-drawer 全高右圆角抽屉；窄桌面/小窗采用 top: var(--topbar-h) 贴边 .sidebar-drawer。
+          // 统一抽屉表面与拓扑：所有移动端/窄窗（isMobile <=768px）统一采用全高 .hk-drawer，干净覆盖顶栏与灵动岛。
           className={cn(
-            "sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 p-0 text-sidebar-foreground",
-            phone ? "glass hk-drawer bg-sidebar" : "sidebar-drawer",
+            "sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 p-0 text-sidebar-foreground glass hk-drawer bg-sidebar",
           )}
           overlayClassName="hk-drawer-overlay"
           showCloseButton={false}
@@ -521,7 +520,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm ring-sidebar-ring outline-hidden transition-[width,height,padding] [[data-sidebar=menu-item]:has([data-sidebar=menu-action])_&]:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden transition-[width,height,padding] [[data-sidebar=menu-item]:has([data-sidebar=menu-action])_&]:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:font-medium data-active:text-sidebar-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
   {
     variants: {
       variant: {

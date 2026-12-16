@@ -53,7 +53,8 @@
       .boot-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(59,63,72,.25); border-top-color: currentColor; animation: boot-spin .9s linear infinite; }
       @keyframes boot-spin { to { transform: rotate(360deg); } }
       @keyframes boot-in { to { opacity: 1; } }
-      .boot-note button { height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: #16181d; color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+      .boot-note button { height: 30px; padding: 0 14px; border: 0; border-radius: 999px; background: #16181d; color: #fff; font: inherit; font-size: 13px; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+      .boot-note button:focus, .boot-note button:focus-visible { outline: none; }
       html.dark .boot-note button { background: #e8ecf3; color: #10161f; }
       .boot-note button[hidden] { display: none; }
       @keyframes boot-sh { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }

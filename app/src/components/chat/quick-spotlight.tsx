@@ -390,7 +390,7 @@ export function QuickSpotlight() {
             </kbd>
             <DialogPrimitive.Close
               aria-label="关闭快捷浮窗"
-              className="chat-spotlight-close focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+              className="chat-spotlight-close outline-none"
               data-testid="quick-spotlight-close"
               type="button"
             >
@@ -406,7 +406,7 @@ export function QuickSpotlight() {
             >
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
                 <button
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground outline-none"
                   data-testid="spotlight-brief-back-btn"
                   onClick={() => setBriefMarkdown(null)}
                   type="button"
@@ -415,7 +415,7 @@ export function QuickSpotlight() {
                   {"返回快捷指令列表"}
                 </button>
                 <button
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 outline-none"
                   data-testid="spotlight-brief-quote-btn"
                   onClick={() =>
                     submitToComposer(SPOTLIGHT_PROMPTS.briefFollowup)
@@ -440,7 +440,7 @@ export function QuickSpotlight() {
                 return (
                   <button
                     className={cn(
-                      "chat-spotlight-action focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-[-2px]",
+                      "chat-spotlight-action outline-none",
                       isActive && "bg-[var(--active-wash)]",
                     )}
                     data-active={isActive ? "true" : undefined}

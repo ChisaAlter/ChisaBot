@@ -7,7 +7,8 @@ body{display:grid;place-items:center;background:linear-gradient(160deg,var(--bg1
 h1{font-size:20px;margin:16px 0 8px;font-weight:600}
 p{margin:0 0 20px;color:var(--ink2);font-size:15px}
 .u-ring{width:36px;height:36px;margin:0 auto;border-radius:50%;border:3px solid color-mix(in srgb,var(--acc) 25%,transparent);border-top-color:var(--acc);animation:u-spin .9s linear infinite}
-button{appearance:none;border:1px solid var(--line);background:var(--glass);color:var(--ink);border-radius:999px;padding:8px 18px;font:inherit;font-size:14px;cursor:pointer;transition:transform .15s,background .15s}
+button{appearance:none;border:1px solid var(--line);background:var(--glass);color:var(--ink);border-radius:999px;padding:8px 18px;font:inherit;font-size:14px;cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent;transition:transform .15s,background .15s}
 button:hover{transform:translateY(-1px)}
+:is(button,a,input,select,textarea,[tabindex]):is(:focus,:focus-visible){outline:none}
 @keyframes u-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.u-ring{animation-duration:2.4s}button{transition:none}}

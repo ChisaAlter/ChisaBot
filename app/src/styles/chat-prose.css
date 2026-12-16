@@ -396,7 +396,22 @@ html[data-a11y-motion="reduce"] .chat-wait-dot {
 
 @media (max-width: 640px) {
   .reply-guide-bar {
-    top: 52px;
+    top: 6px;
+    align-items: flex-end;
+    padding: 0 8px;
+  }
+
+  .reply-guide-capsule {
+    height: 26px;
+    max-width: calc(100% - 16px);
+    padding: 0 3px 0 6px;
+    font-size: 11px;
+  }
+
+  .reply-guide-btn {
+    height: 20px;
+    padding: 0 5px;
+    font-size: 11px;
   }
 }
 
@@ -445,11 +460,6 @@ html[data-a11y-motion="reduce"] .chat-wait-dot {
   color: var(--ink-1);
 }
 
-.reply-guide-btn:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 1px;
-}
-
 .reply-guide-popover {
   pointer-events: auto;
   min-width: 240px;
@@ -496,11 +506,6 @@ html[data-a11y-motion="reduce"] .chat-wait-dot {
 .reply-guide-item:hover {
   background: var(--hover-wash);
   color: var(--ink-1);
-}
-
-.reply-guide-item:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: -1px;
 }
 
 /* ── 3. AI 正文 Markdown 排版系统（短聊 / 文档 / 群聊嵌入共用统一字阶韵律） ────────────── */
@@ -739,12 +744,6 @@ html[data-theme="claude"] .chat-prose {
 
 .chat-prose .chat-prose-link:hover {
   text-decoration-color: var(--accent);
-}
-
-.chat-prose .chat-prose-link:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-  border-radius: 3px;
 }
 
 /* 引用块：中性极细左线无背景重框，与无彩条回复引用锚点明确区隔，取消中文伪斜体 */

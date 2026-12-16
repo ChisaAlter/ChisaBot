@@ -20,14 +20,28 @@ export const Route = createFileRoute("/_authed/sign-in/$requestId")({
 function SignInPage() {
   const { requestId } = Route.useParams();
   const request = useQuery(signInRequestQueryOptions(requestId));
+  const reason =
+    request.data?.reason ??
+    "您的机器人需要登录才能继续。您在此输入的内容将发送到其浏览器，而非对话。";
   return (
     <PageShell
       asMain
-      title={request.data ? `登录到 ${request.data.origin}` : "登录"}
       description={
-        request.data?.reason ??
-        "您的机器人需要登录才能继续。您在此输入的内容将发送到其浏览器，而非对话。"
+        request.data?.origin ? (
+          <span className="flex flex-col items-start gap-2">
+            <span
+              className="inline-flex max-w-full items-center rounded-md border border-border/70 bg-muted/50 px-2 py-0.5 font-mono text-[12.5px] text-foreground leading-5 [overflow-wrap:anywhere]"
+              data-testid="sign-in-origin"
+            >
+              {request.data.origin}
+            </span>
+            <span>{reason}</span>
+          </span>
+        ) : (
+          reason
+        )
       }
+      title="登录授权"
     >
       <SignInForm requestId={requestId} />
     </PageShell>

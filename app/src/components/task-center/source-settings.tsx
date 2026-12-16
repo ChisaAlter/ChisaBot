@@ -14,6 +14,13 @@ import { type ReactNode, type SubmitEvent, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { agentListQueryOptions } from "@/lib/agents/queries";
@@ -62,8 +69,7 @@ const SOURCE_HELP: Record<TaskSourceKind, string> = {
   webhook: "整理已经接收到的 Webhook 消息。连接地址在已连接账号中管理。",
 };
 
-const selectClass =
-  "h-11 w-full min-w-0 rounded-[14px] border border-input bg-transparent px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 [&>option]:bg-background";
+const UNASSIGNED_AGENT_VALUE = "__unassigned__";
 const formatTime = (value: string | null) =>
   value
     ? new Date(value).toLocaleString("zh-CN", {
@@ -152,7 +158,7 @@ export function SourceSettings({
               使用你的已连接账号。
             </p>
             <Link
-              className="inline-block text-sm text-primary underline-offset-4 hover:underline focus-visible:underline"
+              className="inline-block text-sm text-primary underline underline-offset-4 hover:opacity-80"
               to="/settings/connected-accounts"
             >
               管理已连接账号
@@ -862,12 +868,10 @@ function SourceEditor({
       <fieldset className="space-y-5" disabled={save.isPending}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id={`${id}-kind`} label="来源类型">
-            <select
-              className={selectClass}
-              id={`${id}-kind`}
-              value={draft.kind}
-              onChange={(event) => {
-                const nextKind = event.target.value as TaskSourceKind;
+            <Select
+              onValueChange={(next) => {
+                if (!next) return;
+                const nextKind = next as TaskSourceKind;
                 setDraft({
                   ...draft,
                   kind: nextKind,
@@ -879,13 +883,19 @@ function SourceEditor({
                 setFileNames("");
                 setThreadIds("");
               }}
+              value={draft.kind}
             >
-              {visibleSourceKinds.map((kind) => (
-                <option key={kind} value={kind}>
-                  {SOURCE_LABELS[kind]}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger className="w-full" id={`${id}-kind`}>
+                <SelectValue>{SOURCE_LABELS[draft.kind]}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {visibleSourceKinds.map((kind) => (
+                  <SelectItem key={kind} value={kind}>
+                    {SOURCE_LABELS[kind]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </Field>
           <Field id={`${id}-label`} label="名称">
             <Input
@@ -923,17 +933,26 @@ function SourceEditor({
         ) : null}
         {draft.kind === "documents" ? (
           <Field id={`${id}-mode`} label="文档位置">
-            <select
-              className={selectClass}
-              id={`${id}-mode`}
-              onChange={(event) =>
-                setDraft({ ...draft, config: { mode: event.target.value } })
-              }
+            <Select
+              onValueChange={(next) => {
+                if (next) setDraft({ ...draft, config: { mode: next } });
+              }}
               value={effectiveDocMode}
             >
-              {isAdmin ? <option value="files">服务器本地文件</option> : null}
-              <option value="pages">ChisaBot 页面</option>
-            </select>
+              <SelectTrigger className="w-full" id={`${id}-mode`}>
+                <SelectValue>
+                  {effectiveDocMode === "files"
+                    ? "服务器本地文件"
+                    : "ChisaBot 页面"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {isAdmin ? (
+                  <SelectItem value="files">{"服务器本地文件"}</SelectItem>
+                ) : null}
+                <SelectItem value="pages">{"ChisaBot 页面"}</SelectItem>
+              </SelectContent>
+            </Select>
           </Field>
         ) : null}
         {fileMode ? (
@@ -1051,55 +1070,82 @@ function SourceEditor({
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id={`${id}-executor`} label="执行方式">
-            <select
-              className={selectClass}
-              id={`${id}-executor`}
-              onChange={(event) =>
-                setDraft({ ...draft, executor: event.target.value })
-              }
+            <Select
+              onValueChange={(next) => {
+                if (next) setDraft({ ...draft, executor: next });
+              }}
               value={draft.executor}
             >
-              <option value="bot">ChisaBot 机器人</option>
-              {executors
-                .filter((item) => item.id !== "bot")
-                .map((item) => (
-                  <option
-                    disabled={!item.available}
-                    key={item.id}
-                    value={item.id}
-                  >
-                    {item.name}
-                    {item.available ? "" : "（未就绪）"}
-                  </option>
-                ))}
-              {draft.executor !== "bot" &&
-              !executors.some((item) => item.id === draft.executor) ? (
-                <option value={draft.executor}>
-                  {draft.executor}（当前未发现）
-                </option>
-              ) : null}
-            </select>
+              <SelectTrigger className="w-full" id={`${id}-executor`}>
+                <SelectValue>
+                  {(() => {
+                    if (draft.executor === "bot") return "ChisaBot 机器人";
+                    const matched = executors.find(
+                      (item) => item.id === draft.executor,
+                    );
+                    if (matched) {
+                      return `${matched.name}${matched.available ? "" : "（未就绪）"}`;
+                    }
+                    return `${draft.executor}（当前未发现）`;
+                  })()}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="bot">{"ChisaBot 机器人"}</SelectItem>
+                {executors
+                  .filter((item) => item.id !== "bot")
+                  .map((item) => (
+                    <SelectItem
+                      disabled={!item.available}
+                      key={item.id}
+                      value={item.id}
+                    >
+                      {`${item.name}${item.available ? "" : "（未就绪）"}`}
+                    </SelectItem>
+                  ))}
+                {draft.executor !== "bot" &&
+                !executors.some((item) => item.id === draft.executor) ? (
+                  <SelectItem value={draft.executor}>
+                    {`${draft.executor}（当前未发现）`}
+                  </SelectItem>
+                ) : null}
+              </SelectContent>
+            </Select>
           </Field>
           <Field id={`${id}-agent`} label="负责的机器人">
-            <select
-              className={selectClass}
-              id={`${id}-agent`}
-              onChange={(event) =>
-                setDraft({ ...draft, agentId: event.target.value })
-              }
-              value={draft.agentId}
+            <Select
+              onValueChange={(next) => {
+                if (next === null) return;
+                setDraft({
+                  ...draft,
+                  agentId: next === UNASSIGNED_AGENT_VALUE ? "" : next,
+                });
+              }}
+              value={draft.agentId || UNASSIGNED_AGENT_VALUE}
             >
-              <option value="">尚未指定</option>
-              {(agents.data ?? []).map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-              {draft.agentId &&
-              !agents.data?.some((agent) => agent.id === draft.agentId) ? (
-                <option value={draft.agentId}>{draft.agentId}</option>
-              ) : null}
-            </select>
+              <SelectTrigger className="w-full" id={`${id}-agent`}>
+                <SelectValue>
+                  {draft.agentId
+                    ? (agents.data?.find((a) => a.id === draft.agentId)?.name ??
+                      draft.agentId)
+                    : "尚未指定"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={UNASSIGNED_AGENT_VALUE}>
+                  {"尚未指定"}
+                </SelectItem>
+                {(agents.data ?? []).map((agent) => (
+                  <SelectItem key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </SelectItem>
+                ))}
+                {draft.agentId &&
+                !agents.data?.some((agent) => agent.id === draft.agentId) ? (
+                  <SelectItem value={draft.agentId}>{draft.agentId}</SelectItem>
+                ) : null}
+              </SelectContent>
+            </Select>
           </Field>
         </div>
         {agents.error || capabilities.error ? (

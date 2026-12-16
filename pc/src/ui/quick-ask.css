@@ -2,6 +2,26 @@
   box-sizing: border-box;
 }
 
+button,
+input,
+select,
+textarea {
+  outline: none;
+}
+
+a,
+button,
+input,
+select,
+textarea,
+[tabindex] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(a, button, input, select, textarea, [tabindex]):is(:focus, :focus-visible) {
+  outline: none;
+}
+
 html,
 body {
   margin: 0;
@@ -77,7 +97,8 @@ body {
 }
 
 .qa-input::placeholder {
-  color: var(--ink-3);
+  color: color-mix(in srgb, var(--ink-1) 40%, transparent);
+  opacity: 1;
 }
 
 .qa-header-right {
@@ -128,12 +149,6 @@ body {
 .qa-close:hover {
   background: var(--hover-wash);
   color: var(--ink-1);
-}
-
-.qa-close:focus-visible,
-.qa-item:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: -2px;
 }
 
 .qa-divider {

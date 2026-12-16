@@ -32,7 +32,7 @@ export function InteractiveSurface({
   return (
     <div
       className={cn(
-        "relative has-[[data-slot=interactive-surface-trigger]:focus-visible]:outline-2 has-[[data-slot=interactive-surface-trigger]:focus-visible]:outline-solid has-[[data-slot=interactive-surface-trigger]:focus-visible]:-outline-offset-2 has-[[data-slot=interactive-surface-trigger]:focus-visible]:outline-[var(--focus-line)]",
+        "relative",
         className,
       )}
       data-slot="interactive-surface"

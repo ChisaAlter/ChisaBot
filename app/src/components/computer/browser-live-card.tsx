@@ -573,7 +573,7 @@ function BrowserLiveCardImpl({
         {activeSrc ? (
           <button
             aria-label={`放大查看${displayPageTitle || "网页"}预览图`}
-            className="browser-live-stage-btn relative block size-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-[-2px]"
+            className="browser-live-stage-btn relative block size-full cursor-pointer border-0 bg-transparent p-0 outline-none"
             data-testid="browser-live-thumb-btn"
             onClick={() => setLightboxOpen(true)}
             title="点击放大查看网页画面"

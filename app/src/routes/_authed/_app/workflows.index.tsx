@@ -1,6 +1,5 @@
-import { pageHead } from "@/lib/page-title";
-import { requireExtra } from "@/lib/deployment/extras";
 import {
+  IconArrowsSplit2,
   IconCopy,
   IconDots,
   IconDownload,
@@ -11,15 +10,11 @@ import {
   IconShieldCheck,
   IconTrash,
   IconUsers,
-  IconArrowsSplit2,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import type { WorkflowRunView, WorkflowSummary } from "../../../../../shared/workflows";
 import { PageSection, PageShell } from "@/components/layout/page-shell";
-import { RunStatusBadge } from "@/components/workflows/run-status";
-import { RunWorkflowDialog } from "@/components/workflows/run-dialog";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -30,9 +25,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Card, EmptyState, ErrorCard } from "@/components/ui/skyglass";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Card, EmptyState, ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
+import { RunWorkflowDialog } from "@/components/workflows/run-dialog";
+import { RunStatusBadge } from "@/components/workflows/run-status";
+import { requireExtra } from "@/lib/deployment/extras";
+import { pageHead } from "@/lib/page-title";
 import { relativeTime } from "@/lib/relative-time";
 import {
   downloadWorkflow,
@@ -42,6 +41,7 @@ import {
   workflowLibraryQueryOptions,
   workflowsApi,
 } from "@/lib/workflows";
+import type { WorkflowRunView, WorkflowSummary } from "../../../../../shared/workflows";
 
 export const Route = createFileRoute("/_authed/_app/workflows/")({
   head: () => pageHead("工作流"),
@@ -194,8 +194,10 @@ function RunRow({ run }: { run: WorkflowRunView }) {
           {" · "}
           {`${done}/${run.steps.length} 步`}
           {" · "}
-          {`约 ${tokensText(run.usage.tokens)} token`}
-          {run.usage.elapsedMs ? ` · ${durationText(run.usage.elapsedMs)}` : ""}
+          {`约 ${tokensText(run.usage?.tokens)} token`}
+          {Number.isFinite(run.usage?.elapsedMs) && run.usage.elapsedMs > 0
+            ? ` · ${durationText(run.usage.elapsedMs)}`
+            : ""}
         </span>
       </span>
       <RunStatusBadge status={run.status} />

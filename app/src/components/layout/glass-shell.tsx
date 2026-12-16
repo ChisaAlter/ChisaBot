@@ -90,6 +90,7 @@ const MonolithFrame = memo(function MonolithFrame({
     sidebarCtx && !mobile && sidebarCtx.state === "collapsed",
   );
   const railClosed = rightHidden || !right || !wideForRail || !railOpen;
+  const hasWorkbench = scope === "app" && !mobile && Boolean(right) && !rightHidden;
   return (
     <div
       className={cn(
@@ -98,6 +99,7 @@ const MonolithFrame = memo(function MonolithFrame({
         railClosed && "rail-closed",
       )}
       data-collapse-style="rail"
+      data-has-workbench={hasWorkbench ? "true" : undefined}
       data-mobile={mobile ? "true" : undefined}
       data-rail-closed={railClosed ? "true" : undefined}
       data-scope={scope}

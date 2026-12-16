@@ -149,7 +149,7 @@ export function AgentProvidersRail({
                       key={eng.target}
                     >
                       <button
-                        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                        className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none"
                         onClick={() => {
                           if (
                             eng.target === "dsh" ||
@@ -328,7 +328,7 @@ export function AgentProvidersRail({
                     key={inst.id}
                   >
                     <button
-                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                      className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none"
                       onClick={() =>
                         selectTargetByUser({
                           kind: "instance",

@@ -257,7 +257,7 @@ function RouteComponent() {
                   </ItemMedia>
                   <ItemContent>
                     <button
-                      className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="block w-full rounded-sm text-left outline-none"
                       onClick={() => openEditDialog(skill)}
                       type="button"
                     >

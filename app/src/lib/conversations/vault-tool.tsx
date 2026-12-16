@@ -135,7 +135,7 @@ const VaultCard = memo(function VaultCard({
             <input
               aria-label={label || "密钥"}
               autoComplete="off"
-              className="vault-card-in h-8 min-w-[180px] flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+              className="vault-card-in h-8 min-w-[180px] flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
               data-1p-ignore
               disabled={!pending}
               onChange={(event) => setValue(event.target.value)}

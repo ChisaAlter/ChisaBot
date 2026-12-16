@@ -64,6 +64,11 @@ const ACTION_LABELS: Record<string, string> = {
   "restore-previous": "回滚上一版",
 };
 
+/** 去掉标签尾部括号内的英文角色键，保证 7 角色页签在 1440px 桌面端完整展示不截断。 */
+function shortPromptRoleLabel(label: string): string {
+  return label.replace(/\s*[（(][^）)]+[）)]\s*$/, "").trim() || label;
+}
+
 function PromptRoleEditor({
   detail,
   onDirtyChange,
@@ -529,7 +534,11 @@ export function PromptWorkbench() {
             ariaLabel="内置系统提示词角色"
             items={rolesQuery.data.map((item) => ({
               id: item.role,
-              label: item.label,
+              label: (
+                <span title={item.label}>
+                  {shortPromptRoleLabel(item.label)}
+                </span>
+              ),
               badge: item.modified ? (
                 <StatusPill tone="accent">{`v${item.revision}`}</StatusPill>
               ) : undefined,

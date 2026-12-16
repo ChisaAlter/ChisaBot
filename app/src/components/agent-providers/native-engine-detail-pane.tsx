@@ -183,11 +183,11 @@ export function NativeEngineDetailPane({
         </div>
 
         {/* 段 2：角色与能力双卡 */}
-        <div>
+        <div className="@container">
           <h4 className="mb-2 text-[13.5px] font-semibold text-[var(--ink-1)]">
             {"角色与能力"}
           </h4>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 @min-[460px]:grid-cols-2">
             <div className="flex flex-col justify-between gap-2.5 rounded-[14px] border border-[var(--line)] bg-[var(--stage-bg)] p-3.5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -283,7 +283,7 @@ export function NativeEngineDetailPane({
           <div className="rounded-[14px] border border-[var(--glass-border)] bg-[var(--inset-soft)]">
             <button
               aria-expanded={advancedOpen}
-              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left outline-none"
               data-testid="native-engine-advanced-runtime-toggle"
               onClick={() => setAdvancedOpen((prev) => !prev)}
               type="button"

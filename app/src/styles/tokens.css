@@ -466,7 +466,8 @@
   --card-border: rgba(15, 23, 42, 0.09);
   --control-bg: #f3f4f7;
   --control-border: rgba(15, 23, 42, 0.5);
-  --prompt-area-placeholder: var(--ink-4);
+  --text-placeholder: color-mix(in srgb, var(--ink-1) 42%, transparent);
+  --prompt-area-placeholder: var(--text-placeholder);
   --hover: rgba(0, 0, 0, 0.042);
   --active-row: #ffffff;
   --active-row-border: rgba(0, 0, 0, 0.065);
@@ -921,7 +922,8 @@ html.dark {
   --card-border: rgba(248, 250, 252, 0.1);
   --control-bg: #1a273f;
   --control-border: rgba(248, 250, 252, 0.42);
-  --prompt-area-placeholder: var(--ink-4);
+  --text-placeholder: color-mix(in srgb, var(--ink-1) 38%, transparent);
+  --prompt-area-placeholder: var(--text-placeholder);
   --hover: rgba(248, 250, 252, 0.06);
   --active-row: rgba(255, 255, 255, 0.1);
   --active-row-border: rgba(148, 185, 255, 0.2);

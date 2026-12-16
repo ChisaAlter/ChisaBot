@@ -311,6 +311,34 @@ describe("legacy /tasks deep-link redirects", () => {
   });
 });
 
+async function openSelectOptions(trigger: HTMLElement): Promise<HTMLElement[]> {
+  await act(async () => {
+    fireEvent.click(trigger);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+  const listId = trigger.getAttribute("aria-controls");
+  const root =
+    (listId ? document.getElementById(listId) : null) ??
+    document.querySelector<HTMLElement>(
+      '[data-slot="select-content"][data-open]',
+    ) ??
+    document;
+  return [...root.querySelectorAll<HTMLElement>('[role="option"]')];
+}
+
+async function selectOption(option: HTMLElement): Promise<void> {
+  await act(async () => {
+    fireEvent.pointerMove(option);
+    fireEvent.mouseMove(option);
+    fireEvent.pointerDown(option);
+    fireEvent.mouseDown(option);
+    fireEvent.pointerUp(option);
+    fireEvent.mouseUp(option);
+    fireEvent.click(option);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 describe("TaskCenter full-page workspace", () => {
   beforeEach(() => {
     globalThis.fetch = (async () =>
@@ -463,23 +491,29 @@ describe("TaskCenter full-page workspace", () => {
     ).toBe(false);
 
     fireEvent.click(srcView.view.getByRole("button", { name: "添加来源" }));
-    const kindSelect = srcView.view.getByLabelText(
-      "来源类型",
-    ) as HTMLSelectElement;
-    const optionValues = [...kindSelect.querySelectorAll("option")].map(
-      (opt) => opt.value,
+    const kindTrigger = srcView.view.getByRole("combobox", {
+      name: "来源类型",
+    });
+    expect(kindTrigger.textContent).not.toContain("本地仓库");
+    const kindOptions = await openSelectOptions(kindTrigger);
+    expect(kindOptions.map((opt) => opt.textContent?.trim())).not.toContain(
+      "本地仓库",
     );
-    expect(optionValues).not.toContain("repository");
-    expect(kindSelect.value).not.toBe("repository");
+    const docsOption = kindOptions.find(
+      (opt) => opt.textContent?.trim() === "文档",
+    );
+    expect(docsOption).toBeTruthy();
+    if (!docsOption) throw new Error("Missing 文档 option");
+    await selectOption(docsOption);
 
-    fireEvent.change(kindSelect, { target: { value: "documents" } });
-    const docModeSelect = srcView.view.getByLabelText(
-      "文档位置",
-    ) as HTMLSelectElement;
-    expect(
-      [...docModeSelect.querySelectorAll("option")].map((opt) => opt.value),
-    ).toEqual(["pages"]);
-    expect(docModeSelect.value).toBe("pages");
+    const docModeTrigger = srcView.view.getByRole("combobox", {
+      name: "文档位置",
+    });
+    expect(docModeTrigger.textContent).toContain("ChisaBot 页面");
+    const docModeOptions = await openSelectOptions(docModeTrigger);
+    expect(docModeOptions.map((opt) => opt.textContent?.trim())).toEqual([
+      "ChisaBot 页面",
+    ]);
   });
 
   test("admin user in SourceSettings renders host roots section and repository option without defaulting new source to repository", async () => {
@@ -509,11 +543,12 @@ describe("TaskCenter full-page workspace", () => {
     expect(view.getByText("/srv/docs")).toBeTruthy();
 
     fireEvent.click(view.getByRole("button", { name: "添加来源" }));
-    const kindSelect = view.getByLabelText("来源类型") as HTMLSelectElement;
-    expect(kindSelect.value).not.toBe("repository");
-    expect(
-      [...kindSelect.querySelectorAll("option")].map((opt) => opt.value),
-    ).toContain("repository");
+    const kindTrigger = view.getByRole("combobox", { name: "来源类型" });
+    expect(kindTrigger.textContent).not.toContain("本地仓库");
+    const kindOptions = await openSelectOptions(kindTrigger);
+    expect(kindOptions.map((opt) => opt.textContent?.trim())).toContain(
+      "本地仓库",
+    );
   });
 });
 

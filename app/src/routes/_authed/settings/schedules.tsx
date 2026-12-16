@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconAlarm,
   IconBell,
@@ -60,11 +59,12 @@ import { useOpenThread } from "@/lib/channels/open-thread";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { agoText } from "@/lib/im";
 import { agentInstancesQueryOptions } from "@/lib/local-agents";
+import { useRetainedValue } from "@/lib/motion";
+import { pageHead } from "@/lib/page-title";
 import {
   type SchedulePresetInitial,
   scheduleZone,
 } from "@/lib/schedule-edit";
-import { useRetainedValue } from "@/lib/motion";
 import {
   deleteSchedule,
   patchSchedule,
@@ -471,7 +471,7 @@ function ScheduleRow({
       <ItemContent>
         <button
           aria-label={`查看「${s.title}」的详情`}
-          className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="block w-full rounded-sm text-left outline-none"
           onClick={onOpen}
           type="button"
         >
@@ -671,7 +671,6 @@ function ScheduleDialog({
             <Button
               data-testid="schedule-detail-edit"
               onClick={() => onEdit(retained.id)}
-              size="sm"
               type="button"
               variant="outline"
             >

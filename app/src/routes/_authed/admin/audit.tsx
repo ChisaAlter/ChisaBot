@@ -132,26 +132,26 @@ function AuditPage() {
         ) : (
           <ContentEnter key={search}>
             <Card className="mt-4 overflow-x-auto" variant="table">
-              <Table className="audit-table w-full min-w-[1020px] table-fixed text-left text-sm">
+              <Table className="audit-table w-full min-w-[700px] table-fixed text-left text-sm">
                 <TableCaption>{"活动审计日志"}</TableCaption>
                 <TableHeader className="text-muted-foreground text-xs uppercase">
                   <TableRow className="border-border border-b">
-                    <TableHead className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">
+                    <TableHead className="w-[88px] whitespace-nowrap px-3 py-2 font-medium lg:w-[100px] lg:px-4">
                       {"时间"}
                     </TableHead>
-                    <TableHead className="w-[128px] px-4 py-2 font-medium">
+                    <TableHead className="w-[132px] px-3 py-2 font-medium lg:w-[152px] lg:px-4">
                       {"操作"}
                     </TableHead>
-                    <TableHead className="w-[280px] px-4 py-2 font-medium">
+                    <TableHead className="w-[26%] px-3 py-2 font-medium lg:px-4">
                       {"对象"}
                     </TableHead>
-                    <TableHead className="w-[104px] px-4 py-2 font-medium">
+                    <TableHead className="w-[108px] px-3 py-2 font-medium lg:w-[120px] lg:px-4">
                       {"机器人"}
                     </TableHead>
-                    <TableHead className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">
+                    <TableHead className="w-[76px] whitespace-nowrap px-3 py-2 font-medium lg:w-[88px] lg:px-4">
                       {"谁发起"}
                     </TableHead>
-                    <TableHead className="px-4 py-2 font-medium">{"结果"}</TableHead>
+                    <TableHead className="px-3 py-2 font-medium lg:px-4">{"结果"}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -259,10 +259,10 @@ function Row({
 
   return (
     <TableRow className="border-border border-t align-top">
-      <TableCell className="whitespace-nowrap px-4 py-2 text-muted-foreground">
+      <TableCell className="whitespace-nowrap px-3 py-2 text-muted-foreground tabular-nums lg:px-4">
         {new Date(event.createdAt).toLocaleTimeString("zh-CN")}
       </TableCell>
-      <TableCell className="min-w-[7.5rem] px-4 py-2 font-medium">
+      <TableCell className="break-words px-3 py-2 font-medium [overflow-wrap:anywhere] lg:px-4">
         {/* 电脑工具名中文化（DOG-02）；原始 computer_* 仍在 payload。 */}
         {typeof payload.action === "string" ? (
           computerActionLabel(payload.action)
@@ -271,7 +271,7 @@ function Row({
           <span title={event.eventType}>{eventLabel(event.eventType)}</span>
         )}
       </TableCell>
-      <TableCell className="min-w-[9rem] break-words px-4 py-2">
+      <TableCell className="break-words px-3 py-2 [overflow-wrap:anywhere] lg:px-4">
         {/*
          * A routing row's subject is the coworker it went to, and it is the only thing on the row
          * worth reading. Its target type is `agent`, which is not a named target because everywhere
@@ -333,7 +333,7 @@ function Row({
           </div>
         ) : null}
       </TableCell>
-      <TableCell className="min-w-[6rem] px-4 py-2 text-muted-foreground">
+      <TableCell className="break-words px-3 py-2 text-muted-foreground [overflow-wrap:anywhere] lg:px-4">
         {typeof payload.bot === "string" ? (
           // Keep the immutable bot id available even when names collide.
           <span title={payload.bot}>{nameFor(payload.bot)}</span>
@@ -341,10 +341,10 @@ function Row({
           "-"
         )}
       </TableCell>
-      <TableCell className="whitespace-nowrap px-4 py-2">
+      <TableCell className="whitespace-nowrap px-3 py-2 lg:px-4">
         <StartedBy event={event} nameFor={nameFor} />
       </TableCell>
-      <TableCell className="min-w-[9rem] break-words px-4 py-2">
+      <TableCell className="break-words px-3 py-2 [overflow-wrap:anywhere] lg:px-4">
         <span
           className={
             refused
@@ -524,7 +524,15 @@ const EVENT_LABELS: Record<string, string> = {
   "computer.control_taken": "接管电脑",
   "computer.control_released": "交还电脑",
   "computer.help_requested": "请求帮忙",
+  "computer.sign_in_requested": "请求代登录",
+  "computer.secret_requested": "请求密钥",
+  "computer.secret_supplied": "提供密钥",
   "computer.reset": "重置电脑",
+  "approval.rule_changed": "修改审批规则",
+  "approval.settings_changed": "修改审批设置",
+  "approval.requested": "发起审批",
+  "approval.approved": "批准审批",
+  "approval.denied": "拒绝审批",
   "bot.created": "新建机器人",
   "bot.deleted": "删除机器人",
   "bot.updated": "修改机器人",
@@ -558,6 +566,7 @@ const EVENT_NOUNS: Record<string, string> = {
   routines: "定时任务",
   session: "登录",
   memory: "记忆",
+  approval: "审批",
 };
 const EVENT_VERBS: Record<string, string> = {
   created: "新建",

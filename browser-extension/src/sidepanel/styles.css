@@ -59,6 +59,7 @@
   --ink-2: #172234;
   --ink-3: #253348;
   --ink-4: #4b5d78;
+  --placeholder-ink: color-mix(in srgb, var(--ink-1) 40%, transparent);
   --ink-on-accent: #ffffff;
 
   --accent: #2563eb;
@@ -763,6 +764,24 @@ textarea,
 select {
   font: inherit;
   color: inherit;
+  outline: none;
+}
+
+a,
+button,
+input,
+textarea,
+select,
+summary,
+[tabindex] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:is(a, button, input, textarea, select, summary, [tabindex]):is(
+  :focus,
+  :focus-visible
+) {
+  outline: none;
 }
 
 .sp-shell {
@@ -1289,10 +1308,6 @@ html.dark .sp-md-code-head {
 .sp-md-code-copy:hover {
   background: rgba(71, 85, 105, 0.85);
 }
-.sp-md-code-copy:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 1px;
-}
 .sp-md-code-block pre {
   margin: 0;
   border-radius: 0;
@@ -1612,11 +1627,6 @@ html.dark .sp-md-code-head {
   gap: 8px;
 }
 
-.sp-composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
 .sp-textarea {
   width: 100%;
   min-height: 44px;
@@ -1629,18 +1639,14 @@ html.dark .sp-md-code-head {
   color: var(--ink-1);
 }
 
-.sp-textarea:focus {
+.sp-textarea:focus,
+.sp-textarea:focus-visible {
   outline: none;
 }
 
-.sp-textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 6px;
-}
-
 .sp-textarea::placeholder {
-  color: var(--ink-4);
+  color: var(--placeholder-ink);
+  opacity: 1;
 }
 
 .sp-composer-bar {
@@ -2242,9 +2248,14 @@ html.dark .sp-md-code-head {
   font-size: 13px;
 }
 
-.sp-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+.sp-input::placeholder {
+  color: var(--placeholder-ink);
+  opacity: 1;
+}
+
+.sp-input:focus,
+.sp-input:focus-visible {
+  outline: none;
 }
 
 /* ── 抽屉与设置弹层 ── */

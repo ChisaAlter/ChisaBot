@@ -39,7 +39,7 @@ export function CandidateStrip({
       {candidates.map((candidate) => (
         <button
           aria-label={`填入候选：${candidate.text}`}
-          className="max-w-full truncate rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-left text-[var(--ink-2)] text-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-ink)] focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-1"
+          className="max-w-full truncate rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-left text-[var(--ink-2)] text-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-ink)] outline-none"
           data-surface="control"
           key={candidate.text}
           onClick={() => onAccept(candidate.text)}

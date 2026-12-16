@@ -20,10 +20,6 @@
   user-select: none;
   cursor: crosshair;
 }
-.wallpaper-crop-stage:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--focus-line);
-}
 
 .wallpaper-crop-img {
   position: absolute;
@@ -91,10 +87,6 @@
   transform: translate(-50%, -50%);
   touch-action: none;
   border-radius: 6px;
-}
-.wallpaper-crop-handle:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 .wallpaper-crop-handle::after {
   content: "";

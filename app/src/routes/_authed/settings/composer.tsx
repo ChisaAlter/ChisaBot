@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -71,6 +70,7 @@ import {
   type QuickPhrase,
   quickPhrasesQueryOptions,
 } from "@/lib/composer/queries";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/settings/composer")({
   head: () => pageHead("输入助手"),
@@ -548,7 +548,7 @@ function ComposerSettingsPage() {
                       </ItemMedia>
                       <ItemContent>
                         <button
-                          className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className="block w-full rounded-sm text-left outline-none"
                           onClick={() => openEditTemplate(template)}
                           type="button"
                         >
@@ -666,7 +666,7 @@ function ComposerSettingsPage() {
                   >
                     <ItemContent>
                       <button
-                        className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="block w-full rounded-sm text-left outline-none"
                         onClick={() => {
                           setEditing(phrase);
                           setEditText(phrase.text);
@@ -730,7 +730,7 @@ function ComposerSettingsPage() {
               <ItemContent>
                 <Input
                   aria-label={"新快捷短语"}
-                  className="h-8 border-transparent bg-transparent px-1 shadow-none focus-visible:border-border"
+                  className="h-8 border-transparent bg-transparent px-1 shadow-none"
                   onChange={(event) => setNewPhrase(event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") submitNewPhrase();

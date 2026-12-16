@@ -415,9 +415,9 @@ export function SkillVersionsPanel({
 
       {/* 多文件只读辅助资源列表 */}
       <div className="flex flex-col gap-2.5 rounded-xl border border-border/60 bg-muted/15 p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-medium text-sm">
-            <IconFileCode className="size-4" />
+            <IconFileCode className="size-4 shrink-0" />
             <span>{`多文件只读资源包（${files.length}）`}</span>
           </div>
           <span className="text-muted-foreground text-xs">

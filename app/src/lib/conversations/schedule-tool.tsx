@@ -101,7 +101,7 @@ const ScheduleCard = memo(function ScheduleCard({
       </div>
       {!pending ? (
         <Link
-          className="schedule-card-a shrink-0 rounded-lg border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--line-strong)] focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-2"
+          className="schedule-card-a shrink-0 rounded-lg border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--line-strong)] outline-none"
           to="/settings/schedules"
         >
           {"管理"}

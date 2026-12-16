@@ -140,11 +140,6 @@ html:is(
     border-color 150ms;
 }
 
-.lg-btn:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .lg-btn:hover:not(:disabled) {
   background: var(--glass-bg-hover);
   border-color: var(--glass-border-strong);
@@ -242,11 +237,6 @@ html:is(
 
 .lg-group-item:hover {
   color: var(--ink-1);
-}
-
-.lg-group-item:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
 }
 
 .lg-group-sep {
@@ -352,11 +342,6 @@ html .lg-lens {
   color: var(--ink-1);
 }
 
-.lg-tab:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
 .lg-tab.on,
 .lg-tab[aria-selected="true"],
 .lg-tab[aria-checked="true"] {
@@ -427,11 +412,6 @@ html .lg-lens {
     border-color 160ms;
 }
 
-.lg-card.interactive:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .lg-card.interactive {
   cursor: pointer;
 }
@@ -498,11 +478,6 @@ html.dark .lg-switch[aria-checked="true"] .lg-switch-thumb {
   width: 24px;
 }
 
-.lg-switch:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .lg-check {
   width: 19px;
   height: 19px;
@@ -518,11 +493,6 @@ html.dark .lg-switch[aria-checked="true"] .lg-switch-thumb {
     transform 200ms var(--ease-gel),
     background 150ms,
     border-color 150ms;
-}
-
-input:focus-visible + .lg-check {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .lg-check.on {
@@ -553,11 +523,6 @@ input:focus-visible + .lg-check {
   touch-action: none;
   user-select: none;
   border-radius: 999px;
-}
-
-.lg-slider:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .lg-slider-track {
@@ -682,11 +647,6 @@ input:focus-visible + .lg-check {
   padding: 0;
 }
 
-.lg-slide-thumb:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .lg-slide-thumb:active {
   cursor: grabbing;
 }
@@ -713,19 +673,9 @@ input:focus-visible + .lg-check {
   cursor: pointer;
 }
 
-.lg-acc-head:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
 .lg-acc-chev {
   transition: transform 220ms var(--ease-gel);
   color: var(--ink-4);
-}
-
-.lg-accordion.open .lg-acc-head:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 .lg-acc-chev {
@@ -788,7 +738,7 @@ html:not([data-canvas="wallpaper"])
   left: 0;
   right: 0;
   bottom: -2px;
-  height: calc(100% - 10px);
+  height: calc(100% + 2px);
   background: var(--stage-scrim-bg, var(--stage-bg));
   z-index: -1;
   pointer-events: none;
@@ -805,7 +755,7 @@ html:not([data-canvas="wallpaper"])
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(100% - 12px);
+  bottom: 100%;
   height: 28px;
   background: linear-gradient(
     180deg,
@@ -831,7 +781,7 @@ html:not([data-canvas="wallpaper"])
   .a-monolith
   .chat-composer-box[data-docked][data-bottom-scrim="true"]::before {
   bottom: calc((var(--dock-scrim-bottom, 16px) + 2px) * -1);
-  height: calc(100% + var(--dock-scrim-bottom, 16px) - 10px);
+  height: calc(100% + var(--dock-scrim-bottom, 16px) + 2px);
 }
 
 /* 壁纸画布：独立安全区，关闭底实底与渐隐护幕，不遮挡壁纸 */
@@ -887,12 +837,6 @@ html .a-monolith .glass-composer.glass-composer-pill {
   min-height: 48px;
   padding: 6px 6px 6px 15px;
   --surface-blur: var(--filter-pill);
-}
-
-/* 键盘聚焦对话输入框同步显示 2px 外轮廓（指针/自动聚焦保持柔和中性玻璃边框与静息投影，零刺眼蓝圈） */
-html:not([data-focus-modality="pointer"]) .a-monolith .glass-composer:has(:is([contenteditable="true"], textarea, input):focus-visible) {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 /* DeepSeek 0.5px 发丝边保底 */
@@ -1034,13 +978,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
 .a-monolith .glass-composer .glass-composer-icon:active:not(:disabled) {
   transform: scale(0.92);
-}
-
-.a-monolith .glass-composer .glass-composer-icon:focus-visible,
-.a-monolith .glass-composer .model-pill:focus-visible,
-.a-monolith .glass-composer .glass-composer-send:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 /* 模型选择器胶囊（.perm-chip 由 styles.css 单一权威源统一声明，保留高危 is-full 警示态） */
@@ -1247,13 +1184,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
 .bot-profile .bp-status {
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 6px 14px;
   margin-top: 5px;
   white-space: normal;
-}
-
-.bot-profile .bp-status-item + .bp-status-item::before {
-  margin: 0 6px 0 0;
 }
 
 .subagent-list {
@@ -1536,12 +1469,7 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
 }
 
 .computer-files-search-input::placeholder {
-  color: var(--ink-3);
-}
-
-.computer-files-search-input:focus {
-  border-color: #0ea5e9;
-  box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.16);
+  color: var(--text-placeholder);
 }
 
 .computer-files-upload-btn {
@@ -2648,15 +2576,18 @@ html.dark
   gap: 8px;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .optics-setting-row:not(.is-stack) {
+    flex-direction: row;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
   }
 
   .optics-setting-row:not(.is-stack) > :first-child {
     min-width: 0;
-    flex: 1 1 min(100%, 12rem);
+    flex: 1 1 min(100%, 11rem);
   }
 }
 

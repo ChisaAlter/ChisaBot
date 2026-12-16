@@ -139,7 +139,7 @@ export function ScreenshotCard({
   return (
     <>
       <button
-        className="shot-card relative block w-full max-w-[420px] overflow-hidden rounded-xl border border-[var(--inset-border)] bg-[var(--inset-bg)] text-left focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-2"
+        className="shot-card relative block w-full max-w-[420px] overflow-hidden rounded-xl border border-[var(--inset-border)] bg-[var(--inset-bg)] text-left outline-none"
         data-surface="inset"
         onClick={() => setOpen(true)}
         title="点开看大图"

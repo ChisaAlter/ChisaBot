@@ -163,6 +163,7 @@ function installViewport(width: number) {
 let activeQueryClients: QueryClient[] = [];
 let cleanups: (() => void)[] = [];
 let registeredHere = false;
+let savedFetch: typeof globalThis.fetch | null = null;
 
 async function renderIslandShell(qc: QueryClient, width = 1280) {
   installViewport(width);
@@ -228,6 +229,12 @@ beforeEach(() => {
   activeQueryClients = [];
   cleanups = [];
   installViewport(1280);
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as unknown as typeof fetch;
 });
 
 afterEach(() => {
@@ -242,6 +249,10 @@ afterEach(() => {
   cleanup();
   for (const qc of activeQueryClients) qc.clear();
   activeQueryClients = [];
+  if (savedFetch) {
+    globalThis.fetch = savedFetch;
+    savedFetch = null;
+  }
 });
 
 describe("灵动岛 v7 高维文案与遥测引擎", () => {

@@ -243,7 +243,7 @@ export function ShortcutsDialog({
               <IconSearch className="pointer-events-none absolute left-3 size-4 text-muted-foreground" />
               <input
                 aria-label="搜索快捷键或功能"
-                className="h-9 w-full rounded-lg border border-input bg-muted/40 pr-3 pl-9 text-foreground text-sm outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20"
+                className="h-9 w-full rounded-lg border border-input bg-muted/40 pr-3 pl-9 text-foreground text-sm outline-none transition-colors placeholder:text-[var(--text-placeholder)]"
                 data-testid="shortcuts-search"
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索快捷键或功能…"
@@ -388,7 +388,7 @@ export function ShortcutsDialog({
                                 ) : null}
                                 <button
                                   aria-label={`修改「${hotkey.label}」快捷键`}
-                                  className="group cursor-pointer rounded-md p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                                  className="group cursor-pointer rounded-md p-0.5 outline-none"
                                   data-testid={`shortcut-bind-${hotkey.id}`}
                                   onClick={() => {
                                     setRecordingId(hotkey.id as HotkeyId);

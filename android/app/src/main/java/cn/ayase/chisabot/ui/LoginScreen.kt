@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,9 +30,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -161,17 +163,28 @@ fun LoginScreen(vm: AppViewModel, activity: MainActivity) {
 @Composable
 private fun Field(label: String, value: String, onChange: (String) -> Unit, placeholder: String = "", password: Boolean = false, type: KeyboardType = KeyboardType.Text) {
     val sky = LocalSky.current
-    OutlinedTextField(
-        value, onChange, label = { Text(label) }, singleLine = true,
+    val shape = RoundedCornerShape(14.dp)
+    TextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
         placeholder = { if (placeholder.isNotEmpty()) Text(placeholder, color = sky.ink4) },
         visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else type),
-        shape = RoundedCornerShape(14.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = sky.accent, unfocusedBorderColor = sky.ink4.copy(alpha = 0.5f),
-            focusedContainerColor = sky.glass3, unfocusedContainerColor = sky.glass2,
-            focusedTextColor = sky.ink1, unfocusedTextColor = sky.ink1, focusedLabelColor = sky.accent, unfocusedLabelColor = sky.ink3,
+        shape = shape,
+        colors = TextFieldDefaults.colors(
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+            errorIndicatorColor = Color.Transparent,
+            focusedContainerColor = sky.glass3,
+            unfocusedContainerColor = sky.glass2,
+            focusedTextColor = sky.ink1,
+            unfocusedTextColor = sky.ink1,
+            focusedLabelColor = sky.ink3,
+            unfocusedLabelColor = sky.ink3,
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().border(1.dp, sky.ink4.copy(alpha = 0.45f), shape),
     )
 }

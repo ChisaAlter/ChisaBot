@@ -227,10 +227,6 @@
     0 18px 32px -14px rgba(0, 0, 0, 0.52);
 }
 
-.task-rail-item:focus-within {
-  border-color: var(--focus-line);
-}
-
 .task-rail-item-link {
   display: block;
   width: 100%;
@@ -252,15 +248,6 @@
 
 .task-rail-item-head {
   padding-right: 32px;
-}
-
-.task-rail-item-link:focus-visible,
-.task-rail-new-btn:focus-visible,
-.task-rail-more-btn:focus-visible,
-.task-rail-center-link:focus-visible,
-.task-rail-empty button:focus-visible {
-  outline: 2px solid var(--accent-blue);
-  outline-offset: 2px;
 }
 
 .task-rail-more-slot {

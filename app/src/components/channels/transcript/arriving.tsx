@@ -171,7 +171,7 @@ export function ResponsibilityFiring({
         </p>
         <p className="whitespace-pre-wrap">{turn.instruction}</p>
         <details className="group mt-1">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none [&::-webkit-details-marker]:hidden">
             {"详情"}
             <IconChevronDown
               aria-hidden
@@ -213,7 +213,7 @@ export function FollowUpFiring({
           <p className="whitespace-pre-wrap">{turn.instruction}</p>
         ) : null}
         <details className="group mt-1">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none [&::-webkit-details-marker]:hidden">
             {"详情"}
             <IconChevronDown
               aria-hidden

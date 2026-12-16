@@ -367,27 +367,41 @@ function RouteComponent() {
           {schemaParams.length === 0 ? (
             <PageEmpty>{"此工具未声明输入参数。"}</PageEmpty>
           ) : (
-            <Card variant="table">
-              <Table data-testid="tool-schema-table">
+            <Card className="overflow-x-auto" variant="table">
+              <Table
+                className="w-full min-w-[560px] text-left text-sm"
+                data-testid="tool-schema-table"
+              >
                 <TableCaption>{`${toolName} 工具参数列表`}</TableCaption>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{"参数名"}</TableHead>
-                    <TableHead>{"类型"}</TableHead>
-                    <TableHead>{"必填"}</TableHead>
-                    <TableHead>{"说明"}</TableHead>
+                <TableHeader className="text-muted-foreground text-xs">
+                  <TableRow className="border-border border-b">
+                    <TableHead className="whitespace-nowrap px-4 py-2.5 text-left font-medium">
+                      {"参数名"}
+                    </TableHead>
+                    <TableHead className="whitespace-nowrap px-4 py-2.5 text-left font-medium">
+                      {"类型"}
+                    </TableHead>
+                    <TableHead className="whitespace-nowrap px-4 py-2.5 text-left font-medium">
+                      {"必填"}
+                    </TableHead>
+                    <TableHead className="px-4 py-2.5 text-left font-medium">
+                      {"说明"}
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {schemaParams.map((param) => (
-                    <TableRow key={param.name}>
-                      <TableCell className="font-mono text-xs">
+                    <TableRow
+                      className="border-border border-t align-top"
+                      key={param.name}
+                    >
+                      <TableCell className="whitespace-nowrap px-4 py-2.5 font-mono text-xs">
                         {param.name}
                       </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
+                      <TableCell className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted-foreground">
                         {param.type}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap px-4 py-2.5">
                         <StatusBadge
                           size="xs"
                           tone={param.required ? "accent" : "neutral"}
@@ -395,7 +409,7 @@ function RouteComponent() {
                           {param.required ? "必填" : "可选"}
                         </StatusBadge>
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
+                      <TableCell className="min-w-[200px] break-words px-4 py-2.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                         {param.description || "—"}
                       </TableCell>
                     </TableRow>

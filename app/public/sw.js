@@ -339,7 +339,7 @@ async function trim(cache) {
 const CARD_STYLE = `html,body{margin:0;height:100%}body{display:grid;place-items:center;padding:24px;box-sizing:border-box;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#16181d;background:linear-gradient(180deg,#6f9bc7 0%,#9dbddc 38%,#c9dbeb 68%,#e4ecf3 100%)}
 .card{max-width:340px;width:100%;box-sizing:border-box;padding:28px 24px 24px;border-radius:24px;background:rgba(255,255,255,.62);border:1px solid rgba(255,255,255,.75);box-shadow:0 12px 34px rgba(40,70,110,.14);backdrop-filter:saturate(160%) blur(22px);text-align:center}
 h1{margin:0 0 8px;font-size:20px;line-height:28px;font-weight:600}p{margin:0 0 20px;font-size:14px;line-height:22px;color:#3b3f48}#hint{margin-top:-8px;font-size:13px;color:#5a606b}
-#relogin{margin-right:8px}button{height:44px;padding:0 24px;border:0;border-radius:999px;background:#16181d;color:#fff;font:inherit;font-size:15px;cursor:pointer}
+#relogin{margin-right:8px}button{height:44px;padding:0 24px;border:0;border-radius:999px;background:#16181d;color:#fff;font:inherit;font-size:15px;cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}button:focus,button:focus-visible{outline:none}
 @media (prefers-color-scheme:dark){body{color:#e8ecf3;background:linear-gradient(180deg,#0c1626,#12203a 38%,#172a46 68%,#1b304d)}.card{background:rgba(30,42,60,.72);border-color:rgba(255,255,255,.08)}p{color:#c7cedb}#hint{color:#aab3c2}button{background:#e8ecf3;color:#10161f}}`;
 
 function card(kind, title, body, script) {

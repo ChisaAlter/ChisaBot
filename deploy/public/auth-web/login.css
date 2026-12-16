@@ -12,12 +12,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input { font: inherit; }
-button, a, input { -webkit-tap-highlight-color: transparent; }
+button, a, input, select, textarea, [tabindex] { -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; }
 a { color: inherit; }
-button:focus-visible, a:focus-visible {
-  outline: 3px solid #5b8068;
-  outline-offset: 4px;
+:is(button, a, input, select, textarea, [tabindex]):is(:focus, :focus-visible) {
+  outline: none;
 }
 
 .login-page {
@@ -98,8 +97,9 @@ button:focus-visible, a:focus-visible {
   outline: none;
   transition: border-color .16s, box-shadow .16s, background .16s;
 }
+.field input::placeholder { color: rgba(32, 40, 32, 0.4); opacity: 1; }
 .field input:hover { border-color: #a9b6a2; }
-.field input:focus { border-color: #587960; box-shadow: 0 0 0 3px #5879601c; background: #fff; }
+.field input:focus { background: #fff; outline: none; }
 .field input[aria-invalid="true"] { border-color: #ad5141; }
 .password-control { position: relative; }
 .password-control input { padding-right: 72px; }
@@ -119,8 +119,7 @@ button:focus-visible, a:focus-visible {
 .password-toggle:hover { background: #edf1e7; color: #30482f; }
 .login-options { display: flex; align-items: center; margin-top: -1px; }
 .remember { display: inline-flex; align-items: center; gap: 9px; min-height: 28px; font-size: 13px; color: #616d5b; cursor: pointer; }
-.remember input { margin: 0; width: 16px; height: 16px; accent-color: #365e41; cursor: pointer; }
-.remember input:focus-visible { outline: 3px solid #5b8068; outline-offset: 3px; }
+.remember input { margin: 0; width: 16px; height: 16px; accent-color: #365e41; cursor: pointer; outline: none; }
 .login-error { margin: 14px 0 0; color: #a14335; font-size: 13px; line-height: 1.7; }
 .login-error:empty { display: none; }
 .login-submit {
@@ -168,7 +167,11 @@ button:focus-visible, a:focus-visible {
   font-size: 12px;
   line-height: 1.5;
   cursor: pointer;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
 }
+.workspace-signout:focus,
+.workspace-signout:focus-visible { outline: none; }
 .workspace-signout:hover { background: #edf1e7; border-color: #a9b6a2; color: #30482f; }
 .workspace-signout:disabled { cursor: wait; opacity: .7; }
 
@@ -213,7 +216,7 @@ button:focus-visible, a:focus-visible {
  * =================================================================== */
 html.chisabot-login { background: #e4ecf3; scroll-padding-block: 16px; }
 body.chisabot {
-  --ink-1: #16181d; --ink-2: #3b3f48; --ink-3: #5f6673; --ink-4: #9aa1ad;
+  --ink-1: #16181d; --ink-2: #3b3f48; --ink-3: #5f6673; --ink-4: #9aa1ad; --placeholder-ink: rgba(22, 24, 29, 0.38);
   --glass-1: rgba(255, 255, 255, .5); --glass-2: rgba(255, 255, 255, .62); --glass-3: rgba(255, 255, 255, .82);
   --stroke: rgba(255, 255, 255, .62); --line: rgba(22, 24, 29, .09); --line-strong: rgba(22, 24, 29, .14);
   --primary: #16181d; --primary-hover: #2a2e36; --on-primary: #fff;
@@ -227,7 +230,7 @@ body.chisabot {
 @media (prefers-color-scheme: dark) {
   html.chisabot-login { background: #1a2a4a; }
   body.chisabot {
-    --ink-1: #e8ecf3; --ink-2: #c7cedb; --ink-3: #97a1b2; --ink-4: #6f7a8c;
+    --ink-1: #e8ecf3; --ink-2: #c7cedb; --ink-3: #97a1b2; --ink-4: #6f7a8c; --placeholder-ink: rgba(232, 236, 243, 0.4);
     --glass-1: rgba(16, 25, 44, .55); --glass-2: rgba(255, 255, 255, .06); --glass-3: rgba(255, 255, 255, .1);
     --stroke: rgba(255, 255, 255, .09); --line: rgba(255, 255, 255, .08); --line-strong: rgba(255, 255, 255, .14);
     --primary: #e8ecf3; --primary-hover: #ffffff; --on-primary: #10161f;
@@ -237,7 +240,7 @@ body.chisabot {
     --glow: radial-gradient(560px 480px at 80% 10%, rgba(170, 190, 240, .16), transparent 62%);
   }
 }
-body.chisabot :focus-visible { outline: 2px solid var(--ink-2); outline-offset: 3px; }
+body.chisabot :is(button, a, input, select, textarea, [tabindex]):is(:focus, :focus-visible) { outline: none; }
 body.chisabot .login-page { max-width: 1440px; border: 0 !important; }
 
 /* 左：品牌，直接放在天空上 */
@@ -290,12 +293,11 @@ body.chisabot .field input {
   height: 46px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--glass-2); color: var(--ink-1);
   transition: border-color .18s ease-out, box-shadow .18s ease-out, background .18s ease-out;
 }
-body.chisabot .field input::placeholder { color: var(--ink-3); opacity: 1; }
+body.chisabot .field input::placeholder { color: var(--placeholder-ink); opacity: 1; }
 body.chisabot .field input:hover { border-color: var(--focus-line); }
-body.chisabot .field input:focus { border-color: var(--focus-line); box-shadow: 0 0 0 3px var(--focus); background: var(--glass-3); }
+body.chisabot .field input:focus { background: var(--glass-3); outline: none; }
 body.chisabot .field input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
 body.chisabot .password-toggle { top: 1px; height: 44px; border-radius: 12px; color: var(--ink-3); font-size: 13px; transition: background .15s, color .15s; }
-body.chisabot .password-toggle:focus-visible { outline-offset: -3px; }
 body.chisabot .password-toggle:hover { background: var(--glass-3); color: var(--ink-1); }
 body.chisabot .remember { min-height: 44px; color: var(--ink-2); font-size: 14px; }
 body.chisabot .login-options { margin-block: -9px -8px; }

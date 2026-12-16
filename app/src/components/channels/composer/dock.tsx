@@ -1,5 +1,6 @@
 import { IconArrowsMaximize, IconRefresh } from "@tabler/icons-react";
 import {
+  type CSSProperties,
   createContext,
   type PointerEvent,
   type ReactNode,
@@ -58,6 +59,8 @@ const DIRS: readonly DockDir[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
 const NARROW_DOCK_QUERY = "(max-width: 767px)";
 const DOCK_TRIGGER_SIZE = 28;
 const DOCK_TRIGGER_GAP = 8;
+/** Minimum symmetric gutter on desktop (>= 768px) undocked composer so the dock layout trigger always sits inline beside the pill. */
+const DOCK_TRIGGER_GUTTER = DOCK_TRIGGER_SIZE + DOCK_TRIGGER_GAP + 12;
 
 function narrowDockMediaQuery(): MediaQueryList | undefined {
   if (
@@ -301,8 +304,9 @@ export function ComposerDock({
             triggerWrap.style.left = `${Math.round(bounds.left + bounds.width + DOCK_TRIGGER_GAP)}px`;
             triggerWrap.style.top = `${Math.round(bounds.top + offsetY)}px`;
           } else {
+            // Docked full-width fallback: place above the entire composer box so it never collides with ModelSetupHint above .composer-frame.
             triggerWrap.style.left = `${Math.round(bounds.left + bounds.width - DOCK_TRIGGER_SIZE)}px`;
-            triggerWrap.style.top = `${Math.round(bounds.top - DOCK_TRIGGER_SIZE - 6)}px`;
+            triggerWrap.style.top = `${Math.round(Math.min(bounds.top, 0) - DOCK_TRIGGER_SIZE - 6)}px`;
           }
           triggerWrap.style.right = "auto";
           triggerWrap.style.bottom = "auto";
@@ -972,7 +976,11 @@ export function ComposerDock({
                 maxWidth: "none",
                 padding: 0,
               }
-            : undefined
+            : !dockDisabled
+              ? ({
+                  "--chat-gutter": `${DOCK_TRIGGER_GUTTER}px`,
+                } as CSSProperties)
+              : undefined
         }
       >
         {children}

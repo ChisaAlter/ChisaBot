@@ -17,6 +17,13 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Card, ErrorCard, StatTile } from "@/components/ui/skyglass";
 import {
   Table,
@@ -83,7 +90,7 @@ function formatNumber(value: number): string {
 }
 
 function formatCost(costUsd: number | null): string {
-  if (costUsd === null) return "未收录单价";
+  if (costUsd === null) return "未收录";
   if (costUsd < 0.01) return `$${costUsd.toFixed(4)}`;
   return `$${costUsd.toFixed(2)}`;
 }
@@ -326,7 +333,11 @@ export function UsageAnalyticsCard({
                 value={formatPercent(report.summary.failureRate)}
               />
               <StatTile
-                delta="内置单价表估算"
+                delta={
+                  report.summary.costUsd === null
+                    ? "未收录模型单价"
+                    : "内置单价表估算"
+                }
                 label="成本估算"
                 value={formatCost(report.summary.costUsd)}
               />
@@ -338,12 +349,35 @@ export function UsageAnalyticsCard({
             </div>
 
             <Card className="space-y-3 p-4">
-              <SettingsTabs
-                ariaLabel="聚合维度"
-                items={DIMENSION_TABS}
-                onChange={setDimension}
-                value={dimension}
-              />
+              <div className="sm:hidden">
+                <Select
+                  onValueChange={(next) => {
+                    if (next) setDimension(next as DimensionKey);
+                  }}
+                  value={dimension}
+                >
+                  <SelectTrigger aria-label="聚合维度" className="h-9 w-full">
+                    <SelectValue>
+                      {DIMENSION_TABS.find((t) => t.id === dimension)?.label}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DIMENSION_TABS.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="hidden sm:block">
+                <SettingsTabs
+                  ariaLabel="聚合维度"
+                  items={DIMENSION_TABS}
+                  onChange={setDimension}
+                  value={dimension}
+                />
+              </div>
               {buckets.length === 0 ? (
                 <PageEmpty>
                   {

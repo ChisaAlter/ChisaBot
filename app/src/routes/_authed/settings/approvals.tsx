@@ -282,7 +282,7 @@ function ApprovalPrefsPage() {
             )}
           </PageSection>
 
-          <Link className="pending-prefs-link" to="/approvals">
+          <Link className="pending-prefs-link mt-4" to="/approvals">
             <span>
               <span className="pending-prefs-t">{"待处理与确认历史"}</span>
               <span className="pending-prefs-s">
@@ -439,7 +439,6 @@ function RuleDialog({
         <>
           <Button
             onClick={() => onOpenChange(false)}
-            size="sm"
             type="button"
             variant="ghost"
           >

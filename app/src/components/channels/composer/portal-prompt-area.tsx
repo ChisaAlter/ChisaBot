@@ -142,7 +142,7 @@ function TriggerPortalMenu({
               <button
                 aria-selected={selected}
                 className={cn(
-                  "flex w-full items-start gap-2 rounded-[10px] px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]",
+                  "flex w-full items-start gap-2 rounded-[10px] px-2.5 py-2 text-left text-sm transition-colors outline-none",
                   selected
                     ? "bg-[var(--active-wash)] text-[var(--ink-1)]"
                     : "text-[var(--ink-2)] hover:bg-[var(--hover-wash)] hover:text-[var(--ink-1)]",
@@ -418,8 +418,8 @@ export function PortalPromptArea({
         {isEmpty && placeholderText ? (
           <div
             aria-hidden="true"
-            className="prompt-area-placeholder pointer-events-none absolute inset-x-0 top-0 select-none opacity-85"
-            style={{ color: "var(--prompt-area-placeholder, var(--ink-4))" }}
+            className="prompt-area-placeholder pointer-events-none absolute inset-x-0 top-0 select-none"
+            style={{ color: "var(--prompt-area-placeholder, var(--text-placeholder))" }}
           >
             {placeholderText}
           </div>

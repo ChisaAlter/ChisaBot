@@ -212,7 +212,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
           )}
           <button
             aria-label="关闭提示"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-sm:size-11"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground outline-none max-sm:size-11"
             data-testid="workspace-setup-dismiss"
             onClick={handleDismiss}
             type="button"

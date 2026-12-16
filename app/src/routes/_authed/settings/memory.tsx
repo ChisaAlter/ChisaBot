@@ -159,42 +159,7 @@ function MemoryPage() {
       />
       <PageShell
         action={
-          <div className="flex flex-wrap gap-2">
-            {isAdmin ? (
-              <Button
-                data-testid="memory-add-shared-knowledge-btn"
-                onClick={() =>
-                  openNoteDialog(null, {
-                    kind: "note",
-                    subject: "[知识库] ",
-                    context: "公共知识库 · 管理员统一配置",
-                    shared: true,
-                  })
-                }
-                size="sm"
-                variant="outline"
-              >
-                <IconWorld />
-                {"录入公共知识库"}
-              </Button>
-            ) : null}
-            <Button
-              data-setting-item="memory.knowledge-base"
-              data-testid="memory-add-knowledge-btn"
-              onClick={() =>
-                openNoteDialog(null, {
-                  kind: "note",
-                  subject: "[知识库] ",
-                  context: "个人知识库 · 手动录入",
-                  shared: false,
-                })
-              }
-              size="sm"
-              variant="outline"
-            >
-              <IconBook />
-              {"录入个人知识库"}
-            </Button>
+          <div className="flex flex-wrap gap-2" data-setting-item="memory.knowledge-base">
             <Button
               data-testid="memory-add-note-btn"
               onClick={() => openNoteDialog(null, null)}
@@ -213,6 +178,37 @@ function MemoryPage() {
                 }
               />
               <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  data-testid="memory-add-knowledge-btn"
+                  onClick={() =>
+                    openNoteDialog(null, {
+                      kind: "note",
+                      subject: "[知识库] ",
+                      context: "个人知识库 · 手动录入",
+                      shared: false,
+                    })
+                  }
+                >
+                  <IconBook />
+                  {"录入个人知识库"}
+                </DropdownMenuItem>
+                {isAdmin ? (
+                  <DropdownMenuItem
+                    data-testid="memory-add-shared-knowledge-btn"
+                    onClick={() =>
+                      openNoteDialog(null, {
+                        kind: "note",
+                        subject: "[知识库] ",
+                        context: "公共知识库 · 管理员统一配置",
+                        shared: true,
+                      })
+                    }
+                  >
+                    <IconWorld />
+                    {"录入公共知识库"}
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuSeparator />
                 <DropdownMenuItem data-testid="memory-dream-btn" disabled={tidyAction.state === "pending"} onClick={() => void tidyAction.run()}>
                   <IconSparkles />
                   {"整理记忆…"}

@@ -177,7 +177,7 @@ export function ConnectionRow({ connection, botName, onEdit, onLogs }: { connect
         <PlatformIcon platform={connection.platform} />
       </ItemMedia>
       <ItemContent>
-        <button className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onEdit} type="button">
+        <button className="block w-full rounded-sm text-left outline-none" onClick={onEdit} type="button">
           <ItemTitle className="flex flex-wrap items-center gap-2">
             <span>{connection.name}</span>
             <StatusPill tone="neutral">

@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import ts from "typescript";
 import {
   findBuiltInThemeAccentContrastViolations,
+  findCssNoFocusBorderViolations,
   findCssSingleOwnerViolations,
   findInlineDdlViolations,
   findLegacyDialectViolations,
+  findTsxNoFocusBorderViolations,
   guideHeadings,
   LEGACY_INLINE_DDL_ALLOWLIST,
   projectDocsInLine,
@@ -229,5 +231,156 @@ describe("Rule 20: inline DDL ratchet", () => {
     expect(
       LEGACY_INLINE_DDL_ALLOWLIST.has("server/src/channels/search-index.ts"),
     ).toBe(false);
+  });
+});
+
+describe("Rule 21: project-wide prohibition on focus borders, outlines, and rings", () => {
+  function tsxFocusCheck(source: string, file = "app/src/components/sample.tsx") {
+    return findTsxNoFocusBorderViolations(
+      ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX,
+      ),
+      file,
+    );
+  }
+
+  test("CSS: rejects outlines, outline sub-properties, box-shadow rings, and border highlights on :focus, :focus-visible, :focus-within, and :has(:focus*)", () => {
+    const bad = findCssNoFocusBorderViolations(
+      `
+        .btn:focus-visible {
+          outline: 2px solid var(--focus-line);
+          outline-offset: 2px;
+        }
+        .field input:focus {
+          border-color: var(--accent);
+          box-shadow: 0 0 0 3px var(--focus);
+        }
+        .card:focus-within {
+          border: 1px solid #2563eb;
+          box-shadow: var(--glass-shadow-sm), 0 0 0 2px var(--focus);
+        }
+        .search-wrap:has(:focus-visible) {
+          outline-style: solid;
+          outline-width: 2px;
+          outline-color: Highlight;
+        }
+        .row:hover,
+        .row:focus-visible {
+          border-bottom-color: var(--focus-line);
+        }
+        @media (forced-colors: active) {
+          html:not(#chisabot-no-blur) :focus-visible {
+            outline: 2px solid Highlight;
+          }
+        }
+      `,
+      "app/src/styles.css",
+    );
+    expect(bad).toHaveLength(11);
+    expect(bad.every((v) => v.rule === "Rule 21 (no-focus-border)")).toBe(true);
+    expect(bad.some((v) => v.message.includes("outline: 2px solid"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("outline-offset: 2px"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("border-color: var(--accent)"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("box-shadow: 0 0 0 3px"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("border-bottom-color"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("Highlight"))).toBe(true);
+  });
+
+  test("CSS: allows outline/shadow/border suppression, non-focus resting/hover borders, :not(:focus*), and non-border focus styles", () => {
+    const good = findCssNoFocusBorderViolations(
+      `
+        input, textarea, select, button {
+          border: 1px solid var(--input);
+        }
+        input:hover {
+          border-color: var(--line-strong);
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+        }
+        input:focus,
+        input:focus-visible,
+        .wrap:focus-within {
+          outline: none;
+          outline-style: none;
+          outline-width: 0;
+          outline-color: transparent;
+          outline-offset: 0;
+          box-shadow: none;
+          border-color: transparent;
+          border-radius: 8px;
+          background: var(--glass-3);
+        }
+        .alt-reset:focus {
+          outline: 0;
+          box-shadow: 0 0 #0000;
+          border: none;
+        }
+        .grid-cell:not(:focus-visible) {
+          border-color: var(--line);
+          outline: 1px solid var(--a11y-edge);
+        }
+        .selected[aria-selected="true"] {
+          border-color: var(--accent);
+        }
+      `,
+      "pc/src/ui/ui.css",
+    );
+    expect(good).toEqual([]);
+  });
+
+  test("CSS: handles nested focus rules", () => {
+    const nested = findCssNoFocusBorderViolations(
+      `
+        .composer:focus-within {
+          .inner {
+            outline: 2px solid var(--focus-line);
+          }
+        }
+        .card {
+          &:focus-visible {
+            box-shadow: 0 0 0 2px var(--focus);
+          }
+        }
+      `,
+      "deploy/public/auth-web/login.css",
+    );
+    expect(nested).toHaveLength(2);
+    expect(nested.every((v) => v.rule === "Rule 21 (no-focus-border)")).toBe(true);
+  });
+
+  test("TSX: rejects Tailwind focus/focus-visible/focus-within/has-[:focus*] outline, ring, and border utilities", () => {
+    const bad = tsxFocusCheck(`
+      const variants = cva("outline-none focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-2");
+      export function Sample() {
+        return (
+          <div className="focus-within:border-ring has-[[data-slot=input-group-control]:focus-visible]:ring-2 peer-focus-visible:ring-ring">
+            <input className="focus:border-primary focus:ring-2 focus:ring-primary/20 focus-visible:shadow-[0_0_0_2px_var(--focus)]" />
+          </div>
+        );
+      }
+    `);
+    expect(bad).toHaveLength(10);
+    expect(bad.every((v) => v.rule === "Rule 21 (no-focus-border)")).toBe(true);
+    expect(bad.some((v) => v.message.includes("focus-visible:outline-2"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("focus-within:border-ring"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("has-[[data-slot=input-group-control]:focus-visible]:ring-2"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("focus:border-primary"))).toBe(true);
+    expect(bad.some((v) => v.message.includes("focus-visible:shadow-[0_0_0_2px_var(--focus)]"))).toBe(true);
+  });
+
+  test("TSX: allows focus suppression utilities, non-border focus styles, and non-focus borders", () => {
+    const good = tsxFocusCheck(`
+      export function Clean() {
+        return (
+          <div className="border border-input hover:border-ring focus-within:ring-0 focus:outline-none focus-visible:outline-0 focus-visible:border-transparent focus-visible:bg-muted focus:shadow-md aria-invalid:border-destructive aria-invalid:ring-3">
+            <input className="outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0 focus-visible:border-none" />
+          </div>
+        );
+      }
+    `);
+    expect(good).toEqual([]);
   });
 });

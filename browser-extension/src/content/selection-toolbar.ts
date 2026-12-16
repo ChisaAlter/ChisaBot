@@ -69,6 +69,8 @@ const TOOLBAR_STYLES = `
 .cb-sel-btn {
   appearance: none;
   border: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
   background: transparent;
   color: #131b2e;
   font-family: inherit;
@@ -111,6 +113,8 @@ const TOOLBAR_STYLES = `
 .cb-sel-icon-btn {
   appearance: none;
   border: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
   background: transparent;
   color: #515f74;
   width: 24px;
@@ -154,6 +158,8 @@ const TOOLBAR_STYLES = `
 .cb-sel-menu-item {
   appearance: none;
   border: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
   background: transparent;
   color: #131b2e;
   font-family: inherit;
@@ -169,6 +175,11 @@ const TOOLBAR_STYLES = `
 .cb-sel-menu-item:hover {
   background: rgba(219, 225, 255, 0.6);
   color: #004ac6;
+}
+
+button:focus,
+button:focus-visible {
+  outline: none;
 }
 
 @media (prefers-color-scheme: dark) {

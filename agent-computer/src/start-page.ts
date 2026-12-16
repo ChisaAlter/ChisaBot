@@ -120,9 +120,11 @@ const START_PAGE_TEMPLATE = `<!doctype html>
   form{width:100%;display:flex;gap:10px;padding:8px;border-radius:20px;
     background:rgba(255,255,255,.55);border:1px solid rgba(255,255,255,.8);
     box-shadow:0 10px 40px rgba(30,90,160,.18)}
+  a,button,input{-webkit-tap-highlight-color:transparent}
+  :is(a,button,input,[tabindex]):is(:focus,:focus-visible){outline:none}
   input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:18px;padding:10px 14px;color:#0b2545}
-  input::placeholder{color:rgba(15,42,74,.45)}
-  button{border:0;border-radius:14px;padding:0 22px;font-size:16px;font-weight:600;color:#fff;
+  input::placeholder{color:rgba(15,42,74,.4);opacity:1}
+  button{border:0;outline:none;border-radius:14px;padding:0 22px;font-size:16px;font-weight:600;color:#fff;
     background:linear-gradient(180deg,#3b8cf0,#2a74d6);cursor:pointer}
   .links{display:flex;flex-wrap:wrap;justify-content:center;gap:12px}
   .links a{display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:14px;text-decoration:none;

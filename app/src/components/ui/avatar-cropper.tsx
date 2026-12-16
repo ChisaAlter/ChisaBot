@@ -322,7 +322,7 @@ export function AvatarCropper({
       <div
         aria-label="头像取景区域：拖动或方向键移动画面（Shift 加大步长），滚轮、滑杆或 + / − 键缩放，按 0 重置"
         className={cn(
-          "relative overflow-hidden select-none touch-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]",
+          "relative overflow-hidden select-none touch-none outline-none",
           stageClassName,
         )}
         data-testid={stageTestId}

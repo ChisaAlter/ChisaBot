@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/item";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { ErrorCard, StatTile } from "@/components/ui/skyglass";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import {
   agoText,
   MAGPIE_CONSOLE_PATH,
@@ -51,7 +52,6 @@ import {
   modelSelectionKeys,
 } from "@/lib/model-selection/queries";
 import { notifyModelSelectionChanged } from "@/lib/model-selection/sync";
-import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { pageHead } from "@/lib/page-title";
 import { systemUpdateQueryOptions } from "@/lib/system-update";
 import type { MagpieOverview } from "../../../../../../shared/model-selection";
@@ -472,7 +472,9 @@ function ConnectionSection({
             <StatusPill tone={catalog.lastError ? "warn" : "ok"}>
               {catalog.lastError
                 ? "同步异常"
-                : `${agoText(catalog.fetchedAt)}同步`}
+                : catalog.fetchedAt
+                  ? `${agoText(catalog.fetchedAt)}同步`
+                  : "尚未同步"}
             </StatusPill>
           }
           description={

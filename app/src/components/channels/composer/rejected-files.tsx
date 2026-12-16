@@ -80,7 +80,7 @@ export function RejectedFiles({
                   ? "关闭这条提示"
                   : `关闭这 ${rejected.length} 条提示`
               }
-              className="touch-target relative -m-1 shrink-0 rounded-full p-1 text-[var(--sem-danger)] opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+              className="touch-target relative -m-1 shrink-0 rounded-full p-1 text-[var(--sem-danger)] opacity-75 transition-opacity hover:opacity-100 outline-none"
               onClick={onDismiss}
               type="button"
             >

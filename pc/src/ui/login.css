@@ -85,11 +85,6 @@ body.login-page { overflow: hidden; }
 }
 .mode-card:hover { background: var(--glass-3); border-color: var(--line-strong); }
 .mode-card:active { translate: 0 1px; }
-.mode-card:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
 .mode-card:disabled { opacity: .6; pointer-events: none; }
 .mode-card.is-primary {
   background: color-mix(in oklch, var(--accent-blue) 12%, var(--glass-2));
@@ -162,11 +157,6 @@ body.login-page { overflow: hidden; }
   transition: color var(--dur-1), background-color var(--dur-1);
 }
 .back-link:hover { color: var(--ink-1); background: var(--glass-hover); }
-.back-link:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
 .back-link svg { width: 16px; height: 16px; }
 
 /* ---------- 云端登录表单 ---------- */
@@ -185,11 +175,6 @@ body.login-page { overflow: hidden; }
 .combo-btn svg { width: 18px; height: 18px; transition: rotate var(--dur-2) var(--ease-out); }
 .combo-btn[aria-expanded="true"] svg { rotate: 180deg; }
 .combo-btn:hover, .pw-toggle:hover { color: var(--ink-1); background: var(--glass-hover); }
-.combo-btn:focus-visible, .pw-toggle:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
 
 .history {
   position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 6px; list-style: none;
@@ -203,12 +188,8 @@ body.login-page { overflow: hidden; }
 @keyframes pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px) scale(.98); } }
 .history [role="row"] { display: flex; align-items: center; gap: 4px; border-radius: 10px; overflow: hidden; max-height: 44px; }
 .history [role="row"][aria-selected="true"], .history [role="row"]:hover { background: var(--glass-hover); }
-.history [role="gridcell"]:not(:focus-visible) { outline: none; }
-.history [role="gridcell"].is-active-cell,
-.history .pick:focus-visible,
-.history .del:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: -2px;
+.history [role="gridcell"] { outline: none; }
+.history [role="gridcell"].is-active-cell {
   background: var(--glass-hover);
 }
 .history .pick {
@@ -245,11 +226,6 @@ body.login-page { overflow: hidden; }
 }
 .check .box svg { width: 14px; height: 14px; }
 .check input:checked + .box { background: var(--accent-blue); border-color: var(--accent-blue); color: var(--ink-on-accent); }
-.check input:focus-visible + .box {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
 .check-text { display: flex; flex-direction: column; font-size: var(--fs-14); color: var(--ink-1); line-height: 1.35; }
 .check-text small { margin-top: 2px; font-size: var(--fs-12); color: var(--ink-3); }
 

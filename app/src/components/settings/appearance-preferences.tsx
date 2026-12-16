@@ -23,6 +23,10 @@ import {
 } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
 import {
+  type SettingsTabItem,
+  SettingsTabs,
+} from "@/components/settings/settings-primitives";
+import {
   WallpaperCropDialog,
   type WallpaperCropSource,
 } from "@/components/settings/wallpaper-crop-dialog";
@@ -33,10 +37,7 @@ import {
   InteractiveSurface,
   InteractiveSurfaceActions,
 } from "@/components/ui/interactive-surface";
-import {
-  type GlassTabItem,
-  GlassTabs,
-} from "@/components/ui/liquid-glass";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import {
   ContentEnter,
   SmoothCollapse,
@@ -164,11 +165,11 @@ function materialTitle(id: MaterialId, name: string): string {
   return name;
 }
 
-const OPTICS_MODE_ITEMS: readonly GlassTabItem<VasoOpticsMode>[] = [
-  { value: "crisp", label: "清透微折射", testId: "optics-mode-crisp" },
-  { value: "vivid", label: "明显折射", testId: "optics-mode-vivid" },
-  { value: "flat", label: "纯磨砂", testId: "optics-mode-flat" },
-  { value: "none", label: "实色无折射", testId: "optics-mode-none" },
+const OPTICS_MODE_ITEMS: readonly SettingsTabItem<VasoOpticsMode>[] = [
+  { id: "crisp", label: "清透微折射", testId: "optics-mode-crisp" },
+  { id: "vivid", label: "明显折射", testId: "optics-mode-vivid" },
+  { id: "flat", label: "纯磨砂", testId: "optics-mode-flat" },
+  { id: "none", label: "实色无折射", testId: "optics-mode-none" },
 ];
 
 const DEPTH_MIN = 0.2;
@@ -276,11 +277,11 @@ function OpticsTuningDisclosure({
             </Button>
           </div>
 
-          <div className="optics-setting-row">
-            <GlassTabs<VasoOpticsMode>
+          <div className="optics-setting-row is-stack">
+            <SettingsTabs<VasoOpticsMode>
               ariaLabel="Vaso 折射光学预设"
               items={OPTICS_MODE_ITEMS}
-              onValueChange={(mode) => setOptics({ mode })}
+              onChange={(mode) => setOptics({ mode })}
               value={optics.mode}
             />
           </div>
@@ -489,6 +490,9 @@ export function AppearancePreferences({
         ? "waterlily-pond"
         : remembered;
     setWallpaperSource(target);
+    if (!dark) {
+      setWallpaperAdjustments({ scrim: 58 });
+    }
   };
 
   const busy = uploading || cropSaving;

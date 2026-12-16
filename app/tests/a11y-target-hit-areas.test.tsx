@@ -83,7 +83,8 @@ describe("WCAG 2.2 SC 2.5.8 target hit areas", () => {
     expect(cls).toContain("size-4");
     expect(cls).toContain("after:absolute");
     expect(cls).toContain("after:-inset-1");
-    expect(cls).toContain("focus-visible:outline-2");
+    expect(cls).toContain("outline-none");
+    expect(cls).not.toContain("focus-visible:outline-2");
     expect(cls).not.toContain("touch-target");
     expect(checkbox.getAttribute("aria-checked")).toBe("false");
 

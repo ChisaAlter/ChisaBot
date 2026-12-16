@@ -193,7 +193,7 @@ export function GlobalCoreSummary({
                 <button
                   aria-pressed={isSelected}
                   className={cn(
-                    "group flex min-w-0 cursor-pointer flex-col gap-[7px] rounded-[13px] border px-3 py-[11px] text-left transition-[border-color,box-shadow,transform,background-color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-60",
+                    "group flex min-w-0 cursor-pointer flex-col gap-[7px] rounded-[13px] border px-3 py-[11px] text-left transition-[border-color,box-shadow,transform,background-color] duration-150 outline-none disabled:cursor-not-allowed disabled:opacity-60",
                     isSelected
                       ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent-soft)_55%,var(--stage-bg))] shadow-[0_0_0_1px_color-mix(in_srgb,var(--accent)_26%,transparent),var(--glass-shadow-sm)]"
                       : isCoreEligible && engine.readiness.ready

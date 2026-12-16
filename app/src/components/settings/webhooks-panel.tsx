@@ -861,18 +861,44 @@ export function WebhooksPanel() {
           </div>
 
           <div data-testid="webhook-status-filters">
-            <SettingsTabs
-              ariaLabel="按执行状态筛选"
-              items={[
-                { id: "all", label: "全部" },
-                ...WEBHOOK_RUN_STATUSES.map((status) => ({
-                  id: status,
-                  label: `${WEBHOOK_RUN_STATUS_LABELS[status]} (${counts?.[status] ?? 0})`,
-                })),
-              ]}
-              onChange={(next) => setSelectedStatus(next as WebhookRunStatus | "all")}
-              value={selectedStatus}
-            />
+            <div className="sm:hidden">
+              <Select
+                onValueChange={(next) => {
+                  if (next) setSelectedStatus(next as WebhookRunStatus | "all");
+                }}
+                value={selectedStatus}
+              >
+                <SelectTrigger aria-label="按执行状态筛选" className="h-9 w-full">
+                  <SelectValue>
+                    {selectedStatus === "all"
+                      ? "全部状态"
+                      : `${WEBHOOK_RUN_STATUS_LABELS[selectedStatus]} (${counts?.[selectedStatus] ?? 0})`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{"全部状态"}</SelectItem>
+                  {WEBHOOK_RUN_STATUSES.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {`${WEBHOOK_RUN_STATUS_LABELS[status]} (${counts?.[status] ?? 0})`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="hidden sm:block">
+              <SettingsTabs
+                ariaLabel="按执行状态筛选"
+                items={[
+                  { id: "all", label: "全部" },
+                  ...WEBHOOK_RUN_STATUSES.map((status) => ({
+                    id: status,
+                    label: `${WEBHOOK_RUN_STATUS_LABELS[status]} (${counts?.[status] ?? 0})`,
+                  })),
+                ]}
+                onChange={(next) => setSelectedStatus(next as WebhookRunStatus | "all")}
+                value={selectedStatus}
+              />
+            </div>
           </div>
 
           {runsQuery.isPending ? (

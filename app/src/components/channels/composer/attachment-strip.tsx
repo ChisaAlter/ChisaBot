@@ -317,7 +317,7 @@ export function AttachmentStrip({
                   <div className="relative size-20">
                     <button
                       aria-label={`预览 ${imageLabel}`}
-                      className="block size-20 cursor-zoom-in overflow-hidden rounded-xl border border-[var(--control-border)] bg-[var(--control-bg)] p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-line)] focus-visible:ring-inset disabled:cursor-default"
+                      className="block size-20 cursor-zoom-in overflow-hidden rounded-xl border border-[var(--control-border)] bg-[var(--control-bg)] p-0 outline-none disabled:cursor-default"
                       data-surface="control"
                       disabled={image.disabled}
                       onClick={() => {

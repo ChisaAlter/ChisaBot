@@ -5,6 +5,7 @@ import {
   findComponentCssAllowlistViolations,
   findCssFormControlContractViolations,
   findCssGpuBackdropBudgetViolations,
+  findCssNoFocusBorderViolations,
   findCssNoLayoutAnimationViolations,
   findCssSingleOwnerViolations,
   findCssUniversalAncestorViolations,
@@ -15,6 +16,7 @@ import {
   findSemanticColorTokenViolations,
   findSemanticTokenContrastViolations,
   findStylesCssRatchetViolations,
+  findTsxNoFocusBorderViolations,
   findTsxNoLayoutAnimationViolations,
   type ModuleLookup,
   STYLES_CSS_MAX_LINES,
@@ -409,7 +411,7 @@ describe("check-arch Rule 17 (runtime-no-global-mo-or-sync-ipc)", () => {
 });
 
 describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () => {
-  test("rejects unlayered faint border overrides on form slots and :focus-visible outline removals without a visible indicator", () => {
+  test("rejects unlayered faint border overrides on form slots", () => {
     const bad = findCssFormControlContractViolations(
       `
         [data-slot="input"],
@@ -420,20 +422,13 @@ describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () 
         .dark [data-slot="input"] {
           border-color: rgba(255, 255, 255, 0.12);
         }
-        .jr-control:focus-visible {
-          outline: none;
-          box-shadow: none;
-        }
-        input:is(:focus, :focus-visible) {
-          outline: none;
-        }
       `,
       "app/src/styles.css",
     );
-    expect(bad).toHaveLength(4);
+    expect(bad).toHaveLength(2);
   });
 
-  test("allows layered defaults, pointer-only focus suppression, visible :focus-visible indicators, and delegated composite inner inputs", () => {
+  test("allows layered defaults and focus outline suppression", () => {
     const good = findCssFormControlContractViolations(
       `
         @layer components {
@@ -442,23 +437,9 @@ describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () 
         .page .border-dashed:not([data-slot="input"]) {
           border-color: rgba(255, 255, 255, 0.16);
         }
-        input:focus:not(:focus-visible) {
+        input:is(:focus, :focus-visible) {
           outline: none;
-        }
-        input:focus-visible {
-          outline: 2px solid var(--focus-line);
-          outline-offset: 2px;
-        }
-        .custom-btn:focus-visible {
-          outline: none;
-          box-shadow: 0 0 0 2px var(--focus-line);
-        }
-        .side-search input:is(:focus, :focus-visible) {
-          outline: none;
-        }
-        .side-search:has(:focus-visible) {
-          outline: 2px solid var(--focus-line);
-          outline-offset: 2px;
+          box-shadow: none;
         }
         [data-slot="input-group"] input:is(:focus, :focus-visible) {
           outline: none;
@@ -466,6 +447,49 @@ describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () 
         }
       `,
       "app/src/styles.css",
+    );
+    expect(good).toEqual([]);
+  });
+});
+
+describe("check-arch Rule 21 (no-focus-border)", () => {
+  test("forbids CSS focus outlines, box-shadow rings, and border highlights while allowing suppression", () => {
+    const bad = findCssNoFocusBorderViolations(
+      `
+        .btn:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+        .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+        .box:focus-within { border: 1px solid var(--focus-line); }
+      `,
+      "app/src/styles.css",
+    );
+    expect(bad).toHaveLength(5);
+    expect(bad.every((v) => v.rule === "Rule 21 (no-focus-border)")).toBe(true);
+
+    const good = findCssNoFocusBorderViolations(
+      `
+        .input { border: 1px solid var(--input); }
+        .input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+        .wrap:focus-within { background: var(--glass-3); }
+      `,
+      "app/src/styles.css",
+    );
+    expect(good).toEqual([]);
+  });
+
+  test("forbids TSX Tailwind focus outline/ring/border classes while allowing suppression", () => {
+    const bad = findTsxNoFocusBorderViolations(
+      parseTsx(
+        `<input className="focus:border-primary focus-visible:ring-2 focus-visible:outline-2" />`,
+      ),
+      "app/src/components/sample.tsx",
+    );
+    expect(bad).toHaveLength(3);
+
+    const good = findTsxNoFocusBorderViolations(
+      parseTsx(
+        `<input className="border border-input outline-none focus:outline-none focus-visible:ring-0 focus-visible:border-transparent" />`,
+      ),
+      "app/src/components/sample.tsx",
     );
     expect(good).toEqual([]);
   });

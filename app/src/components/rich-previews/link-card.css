@@ -317,10 +317,6 @@ a.lc-card[href]:hover {
   background: var(--accent-blue);
   border-color: var(--accent-blue);
 }
-.lc-card:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
 /* 浮层按钮只在用户「表达了要看」时出现：鼠标悬停（下段媒体查询）、键盘 :focus-visible、
    触屏长按（JS 给卡片打 [data-reveal]）；平常卡面上什么按钮都没有。 */
 .lc-card:focus-visible .lc-go,

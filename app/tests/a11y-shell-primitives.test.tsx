@@ -375,7 +375,8 @@ describe("SkipToMainLink & GlassShell landmark", () => {
     expect(skipLink.className).toContain("sr-only");
     expect(skipLink.className).toContain("focus:not-sr-only");
     expect(skipLink.className).toContain("focus:z-toast");
-    expect(skipLink.className).toContain("focus:ring-[var(--focus-line)]");
+    expect(skipLink.className).toContain("focus:outline-none");
+    expect(skipLink.className).not.toContain("focus:ring-");
     expect(skipLink.className).not.toContain("z-[100]");
 
     // Must be the very first focusable element inside the workspace monolith.

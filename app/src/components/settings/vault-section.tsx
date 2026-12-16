@@ -132,7 +132,7 @@ export function VaultSection({ embedded = false }: { embedded?: boolean }) {
               </ItemMedia>
               <ItemContent>
                 <button
-                  className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="block w-full rounded-sm text-left outline-none"
                   onClick={() =>
                     secret.managedBy
                       ? void navigate({ to: "/settings/connected-accounts" })
@@ -417,12 +417,7 @@ function SecretDialog({
           </Field>
         </div>
         <Field>
-          <FieldLabel htmlFor="vault-domains">
-            {"只允许发往"}
-            <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-              {"域名，多个用逗号隔开；子域名写 *.example.com"}
-            </span>
-          </FieldLabel>
+          <FieldLabel htmlFor="vault-domains">{"只允许发往"}</FieldLabel>
           <Input
             className="font-mono"
             id="vault-domains"
@@ -432,11 +427,11 @@ function SecretDialog({
             placeholder={"api.openai.com"}
             value={form.domains}
           />
-          {form.domains && !domainsOk ? (
-            <FieldDescription>
-              {"域名格式不对，例如 api.openai.com 或 *.example.com。"}
-            </FieldDescription>
-          ) : null}
+          <FieldDescription>
+            {form.domains && !domainsOk
+              ? "域名格式不对，例如 api.openai.com 或 *.example.com。"
+              : "域名，多个用逗号隔开；子域名写 *.example.com。"}
+          </FieldDescription>
         </Field>
         <Field>
           <FieldLabel htmlFor="vault-value">

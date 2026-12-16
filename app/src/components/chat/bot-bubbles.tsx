@@ -1876,7 +1876,9 @@ export function buildHtmlSandboxDoc(
     --inset-bg: ${theme.insetBg};
     --accent: ${theme.accent};
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; outline: none; }
+  *:focus, *:focus-visible, *:focus-within { outline: none; }
+  ::placeholder { color: color-mix(in srgb, var(--ink-1) 40%, transparent); opacity: 1; }
   html, body {
     background-color: var(--stage-bg);
     color: var(--ink-1);

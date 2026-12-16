@@ -6,17 +6,15 @@
  */
 *, *::before, *::after { box-sizing: border-box; }
 :root {
-  --focus-ring-width: 2px;
-  --focus-ring-offset: 2px;
-  --focus-ring-color: var(--focus-line);
+  --placeholder-ink: color-mix(in srgb, var(--ink-1) 40%, transparent);
 }
 html { font-size: 16px; }
 html, body { height: 100%; }
 body { overflow: hidden; transition: none !important; } /* 本机窗口一打开就是最终天空，不从默认色渐变过来 */
-button, input { font: inherit; color: inherit; }
-:is(a[href], button, summary, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
+button, input, select, textarea { font: inherit; color: inherit; outline: none; }
+a, button, summary, input, select, textarea, [tabindex] { -webkit-tap-highlight-color: transparent; }
+:is(a, button, summary, input, select, textarea, [tabindex]):is(:focus, :focus-visible) {
+  outline: none;
 }
 ::selection { background: var(--accent-blue-soft); }
 
@@ -66,11 +64,6 @@ button, input { font: inherit; color: inherit; }
 }
 .btn:hover { background: var(--ink-primary-hover); }
 .btn:active { translate: 0 1px; }
-.btn:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  box-shadow: 0 0 0 3px var(--focus);
-}
 .btn:disabled { opacity: .5; pointer-events: none; }
 .btn.outline { color: var(--ink-1); background: var(--surface-solid-control); border-color: var(--line-strong); box-shadow: none; }
 .btn.outline:hover { background: var(--hover-wash); }
@@ -105,14 +98,9 @@ button, input { font: inherit; color: inherit; }
   transition: border-color var(--dur-1), box-shadow var(--dur-1), background var(--dur-1);
 }
 .dark .input { background: var(--surface-solid-control); }
-.input::placeholder { color: var(--ink-4); }
-.input:focus { border-color: var(--focus-line, var(--line-strong)); background: var(--glass-3); }
-.input:focus:not(:focus-visible) { outline: none; }
-.input:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: 1px;
-  box-shadow: 0 0 0 3px var(--focus);
-}
+.input::placeholder { color: var(--placeholder-ink); opacity: 1; }
+.input:focus,
+.input:focus-visible { background: var(--glass-3); outline: none; }
 .hint { font-size: var(--fs-12); color: var(--ink-3); }
 .alert { padding: 10px 14px; border-radius: var(--r-md); font-size: var(--fs-13); color: var(--danger); background: var(--danger-soft); }
 
@@ -135,21 +123,6 @@ button, input { font: inherit; color: inherit; }
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; animation-delay: 0s !important; }
 }
 @media (forced-colors: active) {
-  :is(a[href], button, summary, input, select, textarea, [tabindex]:not([tabindex="-1"])):focus-visible,
-  .btn:focus-visible,
-  .input:focus-visible,
-  .mode-card:focus-visible,
-  .back-link:focus-visible,
-  .combo-btn:focus-visible,
-  .pw-toggle:focus-visible,
-  .seg-tab:focus-visible,
-  .win-ctrl:focus-visible,
-  .update-download-link:focus-visible,
-  .check input:focus-visible + .box,
-  .history [role="gridcell"].is-active-cell {
-    outline: var(--focus-ring-width) solid Highlight;
-    box-shadow: none;
-  }
   .btn,
   .check .box {
     border: 1px solid ButtonText;

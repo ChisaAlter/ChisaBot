@@ -234,6 +234,8 @@ export function GlassTabs<T extends string = string>({
   const handleResize = useCallback(() => {
     measure(false);
   }, [measure]);
+  const handleResizeRef = useRef(handleResize);
+  handleResizeRef.current = handleResize;
 
   const tabObserveKey = items.map((i) => i.value).join("\0");
 
@@ -244,7 +246,7 @@ export function GlassTabs<T extends string = string>({
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(handleResize);
+      ro = new ResizeObserver(() => handleResizeRef.current());
       ro.observe(container);
       for (const btn of buttonRefs.current.values()) {
         ro.observe(btn);
@@ -253,7 +255,7 @@ export function GlassTabs<T extends string = string>({
 
     if (typeof document !== "undefined" && document.fonts?.ready) {
       void document.fonts.ready.then(() => {
-        if (!signal.aborted) handleResize();
+        if (!signal.aborted) handleResizeRef.current();
       });
     }
 

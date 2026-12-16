@@ -1,9 +1,8 @@
-import { pageHead } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AdminComponentPreview } from "@/components/component-preview";
-import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { ComputerPlaceholder } from "@/components/computer/placeholder";
+import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import {
   Empty,
   EmptyDescription,
@@ -14,6 +13,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { componentListQueryOptions } from "@/lib/components/queries";
 import { LazyConversationToolsProvider } from "@/lib/conversations/lazy-provider";
 import { requireExtra } from "@/lib/deployment/extras";
+import { pageHead } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 
 /**
@@ -75,7 +75,7 @@ function RouteComponent() {
              * the preview is `aria-hidden`, so nothing inside it reaches the accessible name.
              */
             <Link
-              className="flex aspect-square flex-col overflow-hidden rounded-lg border border-border bg-card text-left outline-none transition-colors hover:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
+              className="flex aspect-square flex-col overflow-hidden rounded-lg border border-border bg-card text-left outline-none transition-colors hover:border-ring"
               data-testid={`component-${component.name}`}
               key={component.name}
               params={{ name: component.name }}

@@ -24,6 +24,7 @@
     --input: rgba(15, 23, 42, 0.58);
     --focus: rgba(15, 23, 42, 0.88);
     --focus-line: #0f172a;
+    --text-placeholder: color-mix(in srgb, var(--ink-1) 62%, transparent);
     --a11y-edge: rgba(15, 23, 42, 0.58);
   }
 
@@ -40,6 +41,7 @@
     --input: rgba(248, 250, 252, 0.58);
     --focus: rgba(248, 250, 252, 0.88);
     --focus-line: #f8fafc;
+    --text-placeholder: color-mix(in srgb, var(--ink-1) 62%, transparent);
     --a11y-edge: rgba(248, 250, 252, 0.58);
   }
 
@@ -102,11 +104,6 @@
 
   html:not(#chisabot-no-blur) [data-surface="bare"] {
     outline: none;
-  }
-
-  html:not(#chisabot-no-blur) :focus-visible {
-    outline: 2px solid var(--focus-line);
-    outline-offset: 2px;
   }
 }
 
@@ -203,12 +200,6 @@
   }
   html:not(#chisabot-no-blur) .appearance-range::-moz-range-track {
     border: 1px solid CanvasText;
-  }
-
-  /* 焦点环放在最后压过上方轮廓 */
-  html:not(#chisabot-no-blur) :focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
   }
 }
 

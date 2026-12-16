@@ -29,7 +29,7 @@ export function SandboxSurface({ content }: { content: SandboxContent }) {
       "<\\/script",
     );
     const reporter = `const report=()=>parent.postMessage({type:'chisabot:sandbox-height',channel:${JSON.stringify(channel)},height:Math.ceil(document.documentElement.getBoundingClientRect().height)},'*');new ResizeObserver(report).observe(document.documentElement);report();`;
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{margin:0;padding:0;min-height:0;overflow-wrap:anywhere}body{font:15px/1.5 system-ui,sans-serif}${css}</style></head><body>${html}<script>${script}</script><script>${reporter}</script></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{margin:0;padding:0;min-height:0;overflow-wrap:anywhere}body{font:15px/1.5 system-ui,sans-serif}*:focus,*:focus-visible{outline:none}${css}</style></head><body>${html}<script>${script}</script><script>${reporter}</script></body></html>`;
   }, [content.html, content.css, content.jsFunctions, channel]);
   useWindowEvent("message", (event: MessageEvent) => {
     if (

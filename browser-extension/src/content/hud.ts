@@ -179,6 +179,8 @@ const HUD_STYLES = `
 .cb-hud-resume {
   appearance: none;
   border: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
   border-radius: 999px;
   background: #2563eb;
   color: #ffffff;
@@ -203,6 +205,8 @@ const HUD_STYLES = `
   width: 24px;
   height: 24px;
   border: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   color: #e2e8f0;
@@ -219,6 +223,11 @@ const HUD_STYLES = `
 .cb-hud-close:hover {
   background: rgba(239, 68, 68, 0.85);
   color: #ffffff;
+}
+
+button:focus,
+button:focus-visible {
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

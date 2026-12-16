@@ -11,7 +11,7 @@ import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { CapabilitiesSettings } from "@/components/task-center/capabilities-settings";
 import { ContextSettings } from "@/components/task-center/context-settings";
 import { SourceSettings } from "@/components/task-center/source-settings";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { pageHead } from "@/lib/page-title";
@@ -20,7 +20,6 @@ import {
   taskCenterKeys,
   taskCenterSnapshotOptions,
 } from "@/lib/task-center-api";
-import "@/components/task-center/task-center.css";
 
 export type TaskSettingsTab = "sources" | "context" | "capabilities";
 
@@ -86,16 +85,16 @@ function TaskSettingsPage() {
   return (
     <PageShell
       action={
-        <Link
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-          search={{ view: "inbox" }}
-          to="/tasks"
+        <Button
+          nativeButton={false}
+          render={<Link search={{ view: "inbox" }} to="/tasks" />}
+          size="sm"
+          variant="outline"
         >
-          前往任务中心
+          {"前往任务中心"}
           <IconArrowUpRight />
-        </Link>
+        </Button>
       }
-      className="tc-page"
       description="配置任务中心的后台巡检信息源、个人工作上下文，以及可用执行器与工具。"
       title="任务设置"
       width="wide"

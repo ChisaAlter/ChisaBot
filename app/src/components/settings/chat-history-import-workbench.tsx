@@ -242,6 +242,7 @@ export function ChatHistoryImportWorkbench({
       {errorMessage ? (
         <div
           className="flex items-start gap-2.5 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-destructive text-sm"
+          data-slot="banner"
           role="alert"
         >
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
@@ -330,7 +331,11 @@ export function ChatHistoryImportWorkbench({
           ) : null}
 
           {commitResult.failed.length > 0 ? (
-            <div className="break-words rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive text-xs [overflow-wrap:anywhere]">
+            <div
+              className="break-words rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive text-xs [overflow-wrap:anywhere]"
+              data-slot="banner"
+              role="alert"
+            >
               <p className="font-medium">{"以下对话导入失败："}</p>
               <ul className="mt-1 list-disc pl-4">
                 {commitResult.failed.map((fail) => (
@@ -351,7 +356,6 @@ export function ChatHistoryImportWorkbench({
               ? "border-primary bg-primary/5"
               : "border-border/80 hover:border-border",
           )}
-          data-surface="control"
           data-testid="chat-history-import-dropzone"
           disabled={previewLoading}
           onClick={() => fileInputRef.current?.click()}
@@ -478,7 +482,7 @@ export function ChatHistoryImportWorkbench({
                 </Select>
               </div>
 
-              <div className="relative w-full min-w-0 flex-1 sm:min-w-[200px] sm:max-w-xs">
+              <div className="relative w-full min-w-0 flex-none sm:min-w-[200px] sm:max-w-xs sm:flex-1">
                 <IconSearch
                   aria-hidden
                   className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-3 size-4 text-muted-foreground"

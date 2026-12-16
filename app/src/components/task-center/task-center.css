@@ -35,10 +35,6 @@
 .tc-service-state::-webkit-details-marker {
   display: none;
 }
-.tc-service-state:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 4px;
-}
 .tc-service-help {
   position: relative;
 }
@@ -521,14 +517,9 @@
 .tc-create-dialog {
   max-width: 620px;
 }
-.tc-page :is(button, a, select, input, textarea, summary):focus-visible,
-.tc-create-dialog :is(select, input, textarea):focus-visible {
-  outline: 2px solid var(--accent-color);
-  outline-offset: 3px;
-}
 .tc-page :is(input, textarea)::placeholder,
 .tc-create-dialog :is(input, textarea)::placeholder {
-  color: var(--tc-muted);
+  color: var(--text-placeholder);
 }
 .tc-page ::selection {
   background: var(--accent-blue-soft);
@@ -776,7 +767,7 @@
   align-items: start;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1159px) {
   .tc-board-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1017,6 +1008,7 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .tc-board-check-stat {
@@ -1223,7 +1215,7 @@
 }
 
 .tc-md-overlay-input::placeholder {
-  color: var(--tc-muted);
+  color: var(--text-placeholder);
 }
 
 .tc-md-tok-heading {

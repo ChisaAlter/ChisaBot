@@ -76,7 +76,10 @@ function SafetyBanner({
 }) {
   if (findings.length === 0) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-emerald-700 text-xs dark:text-emerald-300">
+      <div
+        className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-emerald-700 text-xs dark:text-emerald-300"
+        data-slot="banner"
+      >
         <IconShieldCheck className="size-4 shrink-0" />
         <span>{cleanLabel}</span>
       </div>
@@ -90,6 +93,7 @@ function SafetyBanner({
           ? "border-destructive/40 bg-destructive/10 text-destructive"
           : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200",
       )}
+      data-slot="banner"
     >
       <div className="flex items-center gap-2 font-medium">
         {blocked ? (
@@ -555,7 +559,10 @@ export function SharingWorkbench() {
                         </Button>
                       ) : null}
                     </div>
-                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-xs dark:text-amber-200">
+                    <div
+                      className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-xs dark:text-amber-200"
+                      data-slot="banner"
+                    >
                       {
                         "隐私保护默认：导出包不包含任何记忆。仅当某条背景知识确实适合分享时，请逐条勾选并确认不含个人敏感信息或密钥。"
                       }
@@ -833,6 +840,7 @@ export function SharingWorkbench() {
                   {commitFailed ? (
                     <div
                       className="break-words rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs [overflow-wrap:anywhere]"
+                      data-slot="banner"
                       role="alert"
                     >
                       {`上次导入中途中断：${commitFailed}。同一导入会话（${importId.slice(0, 8)}）已保存断点，点击下方按钮可安全续导且不重复创建已成功项。`}
@@ -842,6 +850,7 @@ export function SharingWorkbench() {
                   {commitResult ? (
                     <div
                       className="flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-emerald-800 text-xs dark:text-emerald-200"
+                      data-slot="banner"
                       data-testid="sharing-import-result"
                     >
                       <IconCheck className="mt-0.5 size-4 shrink-0" />

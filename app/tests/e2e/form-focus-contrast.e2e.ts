@@ -189,7 +189,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             type="button"
             data-slot="select-trigger"
             data-test="select-trigger"
-            class="flex w-full min-w-0 max-w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
+            class="flex w-full min-w-0 max-w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none"
           >OpenAI 兼容接口</button>
         </div>
 
@@ -200,7 +200,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             data-slot="input"
             data-test="base-url-input"
             value="https://api.openai.com/v1"
-            class="h-10 w-full min-w-0 rounded-[14px] border border-input bg-transparent px-3.5 py-1 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)] aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20"
+            class="h-10 w-full min-w-0 rounded-[14px] border border-input bg-transparent px-3.5 py-1 text-sm outline-none aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20"
           />
         </div>
 
@@ -212,7 +212,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             data-test="invalid-input"
             aria-invalid="true"
             value="not-a-valid-url"
-            class="h-10 w-full min-w-0 rounded-[14px] border border-input bg-transparent px-3.5 py-1 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)] aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20"
+            class="h-10 w-full min-w-0 rounded-[14px] border border-input bg-transparent px-3.5 py-1 text-sm outline-none aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20"
           />
         </div>
 
@@ -222,7 +222,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             data-slot="textarea"
             data-test="textarea"
             rows="2"
-            class="flex min-h-16 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
+            class="flex min-h-16 w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none"
           >你是一个严谨的工程助手。</textarea>
         </div>
 
@@ -232,7 +232,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             data-slot="input-group"
             data-test="input-group"
             role="group"
-            class="group/input-group relative flex h-9 w-full min-w-0 items-center rounded-lg border border-input outline-none has-[[data-slot=input-group-control]:focus-visible]:border-[var(--focus-line)] has-[[data-slot=input-group-control]:focus-visible]:outline-2 has-[[data-slot=input-group-control]:focus-visible]:outline-solid has-[[data-slot=input-group-control]:focus-visible]:outline-offset-2 has-[[data-slot=input-group-control]:focus-visible]:outline-[var(--focus-line)]"
+            class="group/input-group relative flex h-9 w-full min-w-0 items-center rounded-lg border border-input outline-none"
           >
             <input data-slot="input-group-control" data-test="input-group-control" class="flex-1 bg-transparent px-3 text-sm outline-none" value="sk-live-****" />
           </div>
@@ -261,7 +261,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             <label class="fixture-label">Inline Local Agent Input</label>
             <input
               data-test="inline-agent-input"
-              class="h-8 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
+              class="h-8 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
               value="继续分析"
             />
           </div>
@@ -269,7 +269,7 @@ function buildFixtureHtml(cssLinks: string[]): string {
             <label class="fixture-label">Inline Worker Steering Input</label>
             <input
               data-test="inline-worker-input"
-              class="h-8 min-w-[9rem] flex-1 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
+              class="h-8 min-w-[9rem] flex-1 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
               value="只看 2026 年的"
             />
           </div>
@@ -544,16 +544,6 @@ export async function runFormFocusContrastE2E(options?: {
           delete root.dataset.themeSwitching;
         }, dark);
 
-        const expectedFocusColor = await page.evaluate(() => {
-          const probe = document.createElement("div");
-          probe.style.display = "none";
-          probe.style.color = "var(--focus-line)";
-          document.body.appendChild(probe);
-          const color = getComputedStyle(probe).color;
-          probe.remove();
-          return color;
-        });
-
         for (const { focusTarget, outlineHost } of focusPairs) {
           await tabToSelector(page, focusTarget);
           const style = await page.evaluate((sel) => {
@@ -563,17 +553,12 @@ export async function runFormFocusContrastE2E(options?: {
             return {
               outlineStyle: cs.outlineStyle,
               outlineWidth: cs.outlineWidth,
-              outlineColor: cs.outlineColor,
             };
           }, outlineHost);
 
-          if (
-            style.outlineStyle !== "solid" ||
-            style.outlineWidth !== "2px" ||
-            style.outlineColor !== expectedFocusColor
-          ) {
+          if (style.outlineStyle !== "none") {
             throw new Error(
-              `[dark=${dark}, reducedMotion=${reducedMotion}] Keyboard focus failed on ${outlineHost}: got ${JSON.stringify(style)}, expected 2px solid ${expectedFocusColor}`,
+              `[dark=${dark}, reducedMotion=${reducedMotion}] Focus outline must be suppressed on ${outlineHost}: got ${JSON.stringify(style)}`,
             );
           }
         }
