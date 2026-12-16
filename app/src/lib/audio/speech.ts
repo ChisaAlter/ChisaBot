@@ -155,6 +155,7 @@ export async function saveSpeechSettings(
 
 export function saveSpeechSettingsMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: SpeechSettingsInput) => saveSpeechSettings(input),
     onSuccess: () =>
       Promise.all([

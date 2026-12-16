@@ -300,7 +300,9 @@ export function useChatModelForm(options: UseChatModelFormOptions = {}) {
       if (Object.keys(validation).length > 0) return null;
 
       try {
-        const result = await testModel.mutateAsync(modelSettingsInput(draft));
+        const result = await testModel.mutateAsync(
+          modelSettingsInput(draft, { includePooledKeys: false }),
+        );
         setFeedback({
           ok: result.ok,
           message: `${result.message}${result.ok ? `（${Math.round(result.latencyMs)} 毫秒）` : ""}`,
@@ -325,7 +327,9 @@ export function useChatModelForm(options: UseChatModelFormOptions = {}) {
       if (Object.keys(validation).length > 0) return null;
 
       try {
-        const saved = await saveModel.mutateAsync(modelSettingsInput(draft));
+        const saved = await saveModel.mutateAsync(
+          modelSettingsInput(draft, { includePooledKeys: false }),
+        );
         userEditedRef.current = false;
         setCurrent(saved);
         setDraft(draftFromModelConfig(saved));

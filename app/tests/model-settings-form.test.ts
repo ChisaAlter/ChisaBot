@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  canReuseSavedModelApiKey,
   type ModelSettingsCurrent,
   type ModelSettingsDraft,
+  modelSettingsInput,
   modelSettingsValidation,
   pooledKeysInputFromDraft,
   pooledKeysSaveValidation,
@@ -257,5 +259,59 @@ describe("pooledKeysInputFromDraft", () => {
       { id: "pool-3", label: "旧备用", remove: true },
       { label: "新增备用", apiKey: "sk-new-1" },
     ]);
+  });
+});
+
+describe("canReuseSavedModelApiKey and modelSettingsInput scope", () => {
+  test("only permits reusing saved API key when provider and normalized baseUrl match", () => {
+    expect(
+      canReuseSavedModelApiKey(
+        { provider: "openai", baseUrl: "https://api.openai.com/v1/" },
+        SAVED_WITH_KEY,
+      ),
+    ).toBe(true);
+    expect(
+      canReuseSavedModelApiKey(
+        { provider: "anthropic", baseUrl: "https://api.openai.com/v1" },
+        SAVED_WITH_KEY,
+      ),
+    ).toBe(false);
+    expect(
+      canReuseSavedModelApiKey(
+        { provider: "openai", baseUrl: "https://api.openkodo.ai/v1" },
+        SAVED_WITH_KEY,
+      ),
+    ).toBe(false);
+    expect(
+      canReuseSavedModelApiKey(
+        { provider: "openai", baseUrl: "https://api.openai.com/v1" },
+        { ...SAVED_WITH_KEY, hasApiKey: false },
+      ),
+    ).toBe(false);
+  });
+
+  test("omits pooledKeys when includePooledKeys is false for chat model saves", () => {
+    const draft = makeDraft({
+      baseUrl: "https://api.openkodo.ai/v1",
+      model: "grok-4.7",
+      apiKey: "sk-new-key",
+      pooledKeys: [
+        {
+          kind: "existing",
+          id: "pool-1",
+          label: "备用通道 1",
+          hasApiKey: true,
+          newApiKey: "",
+          removed: false,
+        },
+      ],
+    });
+
+    const chatPayload = modelSettingsInput(draft, { includePooledKeys: false });
+    expect(chatPayload.pooledKeys).toBeUndefined();
+    expect(chatPayload.apiKey).toBe("sk-new-key");
+
+    const poolPayload = modelSettingsInput(draft, { includePooledKeys: true });
+    expect(poolPayload.pooledKeys).toEqual([{ id: "pool-1", label: "备用通道 1" }]);
   });
 });

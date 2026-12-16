@@ -1,18 +1,6 @@
 import { IconEye, IconPhoto } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import {
-  IMAGE_PROVIDER_PRESETS,
-  type ImageProviderKind,
-  type ImageSettingsView,
-} from "../../../../shared/chat-files";
-import {
-  type MediaDefaultsSummary,
-  type PersonalImageView,
-  type PersonalVisionView,
-  VISION_PRESET,
-  type VisionSettingsView,
-} from "../../../../shared/media-models";
+import { useEffect, useState } from "react";
 import { PageRows } from "@/components/layout/page-shell";
 import { useAsyncAction, useMutationFeedback } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
@@ -38,6 +26,18 @@ import {
   testImageModel,
   testVisionModel,
 } from "@/lib/media-models";
+import {
+  IMAGE_PROVIDER_PRESETS,
+  type ImageProviderKind,
+  type ImageSettingsView,
+} from "../../../../shared/chat-files";
+import {
+  type MediaDefaultsSummary,
+  type PersonalImageView,
+  type PersonalVisionView,
+  VISION_PRESET,
+  type VisionSettingsView,
+} from "../../../../shared/media-models";
 import {
   SecretInput,
   SettingsDialog,
@@ -119,6 +119,7 @@ function ImageFields({
             baseUrl: next.baseUrl,
             model: next.model,
             editModel: "",
+            apiKey: "",
           },
     );
   }
@@ -251,7 +252,10 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
     form.editModel !== initialForm.editModel ||
     form.apiKey !== "";
   const fieldsValid = validUrl(form.baseUrl) && form.model.trim() !== "";
-  const canSave = !current.enabled || fieldsValid;
+  const urlOk = !form.baseUrl.trim() || validUrl(form.baseUrl);
+  const canSave = current.enabled ? fieldsValid : urlOk;
+  const effectiveKeySource =
+    form.provider === current.provider ? current.keySource : "none";
 
   const updateForm = (next: ImageForm) => {
     if (
@@ -267,15 +271,22 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
 
   const testAction = useAsyncAction(
     async () => {
-      const result = await testImageModel({
-        scope: "default",
-        provider: form.provider,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
-      });
-      setProbe(result);
-      if (!result.ok) throw new Error(result.message);
+      try {
+        const result = await testImageModel({
+          scope: "default",
+          provider: form.provider,
+          baseUrl: form.baseUrl.trim(),
+          model: form.model.trim(),
+          ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+        });
+        setProbe(result);
+        if (!result.ok) throw new Error(result.message);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "检查失败，请重试";
+        setProbe({ ok: false, message });
+        throw error;
+      }
     },
     { errorToast: false },
   );
@@ -283,7 +294,16 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
   function openDialog() {
     setForm(imageFormFromDefault(current));
     setProbe(null);
+    saveMutation.reset();
+    testAction.reset();
     setOpen(true);
+  }
+
+  function closeDialog() {
+    setOpen(false);
+    setProbe(null);
+    saveMutation.reset();
+    testAction.reset();
   }
 
   async function submitDialog() {
@@ -300,9 +320,9 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
       setForm((prev) => ({ ...prev, apiKey: "" }));
       setProbe(null);
       toast.success("已保存生图模型配置");
-      setOpen(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      closeDialog();
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -329,8 +349,8 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
 
   const note = keyNote(
     form.apiKey,
-    current.keySource,
-    current.keyHint,
+    effectiveKeySource,
+    effectiveKeySource === "none" ? "" : current.keyHint,
     form.provider === "minimax"
       ? "没有密钥：填一个，或在部署环境变量里配置 MINIMAX_API_KEY。"
       : "没有密钥：填一个，或在部署环境变量里配置 IMAGE_API_KEY。",
@@ -382,7 +402,6 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
         footer={
           <>
             <Button
-              className="mr-auto"
               disabled={!fieldsValid}
               feedback="test"
               onClick={() => void testAction.run()}
@@ -392,25 +411,30 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
             >
               {"检查（不生成图片）"}
             </Button>
-            <Button
-              onClick={() => setOpen(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="image-save"
-              disabled={!canSave || saveMutation.isPending}
-              feedback="save"
-              state={saveState}
-              type="submit"
-            >
-              {"保存"}
-            </Button>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button
+                onClick={closeDialog}
+                type="button"
+                variant="ghost"
+              >
+                {"取消"}
+              </Button>
+              <Button
+                data-testid="image-save"
+                disabled={!canSave || saveMutation.isPending}
+                feedback="save"
+                state={saveState}
+                type="submit"
+              >
+                {"保存"}
+              </Button>
+            </div>
           </>
         }
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setOpen(true);
+          else closeDialog();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           void submitDialog();
@@ -422,7 +446,7 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
           <ImageFields
             form={form}
             idPrefix="img"
-            keyEmpty={current.keySource === "none"}
+            keyEmpty={effectiveKeySource === "none"}
             keyText={note}
             setForm={updateForm}
           />
@@ -473,22 +497,32 @@ export function ImagePersonalCard({
     setForm(next);
   };
 
-  const hasKey = form.apiKey.trim() !== "" || current.keySource === "saved";
+  const effectiveKeySource =
+    form.provider === current.provider ? current.keySource : "none";
+  const hasKey =
+    form.apiKey.trim() !== "" || effectiveKeySource === "saved";
   const valid =
     mode === "default" ||
     (validUrl(form.baseUrl) && form.model.trim() !== "" && hasKey);
 
   const testAction = useAsyncAction(
     async () => {
-      const result = await testImageModel({
-        scope: "personal",
-        provider: form.provider,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
-      });
-      setProbe(result);
-      if (!result.ok) throw new Error(result.message);
+      try {
+        const result = await testImageModel({
+          scope: "personal",
+          provider: form.provider,
+          baseUrl: form.baseUrl.trim(),
+          model: form.model.trim(),
+          ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+        });
+        setProbe(result);
+        if (!result.ok) throw new Error(result.message);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "检查失败，请重试";
+        setProbe({ ok: false, message });
+        throw error;
+      }
     },
     { errorToast: false },
   );
@@ -497,7 +531,16 @@ export function ImagePersonalCard({
     setMode(current.mode);
     setForm(imageFormFromPersonal(current));
     setProbe(null);
+    saveMutation.reset();
+    testAction.reset();
     setOpen(true);
+  }
+
+  function closeDialog() {
+    setOpen(false);
+    setProbe(null);
+    saveMutation.reset();
+    testAction.reset();
   }
 
   async function submitDialog() {
@@ -518,9 +561,9 @@ export function ImagePersonalCard({
       setForm((prev) => ({ ...prev, apiKey: "" }));
       setProbe(null);
       toast.success("已保存我的生图设置");
-      setOpen(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      closeDialog();
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -556,7 +599,6 @@ export function ImagePersonalCard({
           <>
             {mode === "custom" ? (
               <Button
-                className="mr-auto"
                 disabled={
                   !validUrl(form.baseUrl) || !form.model.trim() || !hasKey
                 }
@@ -569,25 +611,30 @@ export function ImagePersonalCard({
                 {"检查（不生成图片）"}
               </Button>
             ) : null}
-            <Button
-              onClick={() => setOpen(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="my-image-save"
-              disabled={!valid || saveMutation.isPending}
-              feedback="save"
-              state={saveState}
-              type="submit"
-            >
-              {"保存"}
-            </Button>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button
+                onClick={closeDialog}
+                type="button"
+                variant="ghost"
+              >
+                {"取消"}
+              </Button>
+              <Button
+                data-testid="my-image-save"
+                disabled={!valid || saveMutation.isPending}
+                feedback="save"
+                state={saveState}
+                type="submit"
+              >
+                {"保存"}
+              </Button>
+            </div>
           </>
         }
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setOpen(true);
+          else closeDialog();
+        }}
         onSubmit={(event) => {
           event.preventDefault();
           void submitDialog();
@@ -614,11 +661,11 @@ export function ImagePersonalCard({
             <ImageFields
               form={form}
               idPrefix="my-img"
-              keyEmpty={current.keySource === "none"}
+              keyEmpty={effectiveKeySource === "none"}
               keyText={keyNote(
                 form.apiKey,
-                current.keySource,
-                current.keyHint,
+                effectiveKeySource,
+                effectiveKeySource === "none" ? "" : current.keyHint,
                 "填你自己的密钥。",
               )}
               setForm={updateForm}
@@ -755,17 +802,32 @@ function VisionConfigDialog<Mode extends string>({
 
   const testAction = useAsyncAction(
     async () => {
-      const result = await testVisionModel({
-        scope,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
-      });
-      setProbe(result);
-      if (!result.ok) throw new Error(result.message);
+      try {
+        const result = await testVisionModel({
+          scope,
+          baseUrl: form.baseUrl.trim(),
+          model: form.model.trim(),
+          ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+        });
+        setProbe(result);
+        if (!result.ok) throw new Error(result.message);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "检查失败，请重试";
+        setProbe({ ok: false, message });
+        throw error;
+      }
     },
     { errorToast: false },
   );
+
+  const resetTest = testAction.reset;
+  useEffect(() => {
+    if (!open) {
+      setProbe(null);
+      resetTest();
+    }
+  }, [open, resetTest]);
 
   return (
     <SettingsDialog
@@ -776,7 +838,6 @@ function VisionConfigDialog<Mode extends string>({
         <>
           {mode === "custom" ? (
             <Button
-              className="mr-auto"
               disabled={!fieldsOk}
               feedback="test"
               onClick={() => void testAction.run()}
@@ -787,20 +848,22 @@ function VisionConfigDialog<Mode extends string>({
               {"检查（发一张小图）"}
             </Button>
           ) : null}
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid={`${idPrefix}-save`}
-            disabled={!valid || saving}
-            type="submit"
-          >
-            {saving ? "保存中…" : "保存"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => onOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid={`${idPrefix}-save`}
+              disabled={!valid || saving}
+              type="submit"
+            >
+              {saving ? "保存中…" : "保存"}
+            </Button>
+          </div>
         </>
       }
       onOpenChange={onOpenChange}
@@ -865,7 +928,13 @@ export function VisionDefaultCard({ current }: { current: VisionSettingsView }) 
   function openDialog() {
     setMode(current.mode);
     setForm({ baseUrl: current.baseUrl, model: current.model, apiKey: "" });
+    saveMutation.reset();
     setOpen(true);
+  }
+
+  function closeDialog() {
+    setOpen(false);
+    saveMutation.reset();
   }
 
   async function save() {
@@ -882,9 +951,9 @@ export function VisionDefaultCard({ current }: { current: VisionSettingsView }) 
       );
       setForm((prev) => ({ ...prev, apiKey: "" }));
       toast.success("已保存识图模型配置");
-      setOpen(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      closeDialog();
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -919,7 +988,10 @@ export function VisionDefaultCard({ current }: { current: VisionSettingsView }) 
             ? "图片直接发给聊天模型。聊天模型看不了图时，机器人会提示配置识图模型。"
             : VISION_EXPLAIN
         }
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setOpen(true);
+          else closeDialog();
+        }}
         onSave={save}
         open={open}
         options={[
@@ -959,7 +1031,13 @@ export function VisionPersonalCard({
   function openDialog() {
     setMode(current.mode);
     setForm({ baseUrl: current.baseUrl, model: current.model, apiKey: "" });
+    saveMutation.reset();
     setOpen(true);
+  }
+
+  function closeDialog() {
+    setOpen(false);
+    saveMutation.reset();
   }
 
   async function save() {
@@ -976,9 +1054,9 @@ export function VisionPersonalCard({
       );
       setForm((prev) => ({ ...prev, apiKey: "" }));
       toast.success("已保存我的识图设置");
-      setOpen(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      closeDialog();
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -1028,7 +1106,10 @@ export function VisionPersonalCard({
               ? "图片直接发给你的聊天模型，不用识图模型。"
               : `${VISION_EXPLAIN}这个设置只对你的机器人生效。`
         }
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setOpen(true);
+          else closeDialog();
+        }}
         onSave={save}
         open={open}
         options={[

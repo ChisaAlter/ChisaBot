@@ -17,7 +17,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import type { ModelSettingsDraft } from "@/lib/model-settings/form";
+import {
+  canReuseSavedModelApiKey,
+  type ModelSettingsDraft,
+} from "@/lib/model-settings/form";
 import type { ChatModelFormController } from "@/lib/model-settings/use-chat-model-form";
 
 export function ChatModelFormFields({
@@ -55,6 +58,8 @@ export function ChatModelFormFields({
     updateField,
     handleDiscover,
   } = form;
+
+  const canReuseSavedKey = canReuseSavedModelApiKey(draft, current);
 
   return (
     <FieldGroup>
@@ -157,7 +162,7 @@ export function ChatModelFormFields({
             id={`${idPrefix}-api-key`}
             onChange={(event) => updateField("apiKey", event.target.value)}
             placeholder={
-              current.hasApiKey ? "留空保留当前密钥" : "填写此接口的 API Key"
+              canReuseSavedKey ? "留空保留当前密钥" : "填写此接口的 API Key"
             }
             value={draft.apiKey}
           />

@@ -1,6 +1,7 @@
 import {
   IconArrowDown,
   IconArrowUp,
+  IconPlus,
   IconRoute,
   IconX,
 } from "@tabler/icons-react";
@@ -9,6 +10,7 @@ import { useMemo, useState } from "react";
 import { PageRows, PageSkeleton } from "@/components/layout/page-shell";
 import { useMutationFeedback } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import {
   Item,
   ItemActions,
@@ -17,19 +19,17 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { ErrorCard } from "@/components/ui/skyglass";
-import { toast } from "@/components/ui/toast";
 import { modelCatalogQueryOptions } from "@/lib/model-selection/queries";
 import { saveFallbackModelsMutationOptions } from "@/lib/model-settings/mutations";
 import { fallbackModelsQueryOptions } from "@/lib/model-settings/queries";
-import { SettingsDialog, SettingsRow, StatusPill } from "./settings-primitives";
+import {
+  ModelIdCombobox,
+  type ModelIdOption,
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+} from "./settings-primitives";
 
 /**
  * 设置 → 模型 →「备用模型」（DESIGN.md §61）：主模型额度用完或暂时不可用时，按这个顺序换下一个。
@@ -56,16 +56,32 @@ export function moveModel(
   return next;
 }
 
-export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainModel: string; catalogReady?: boolean }) {
+function isValidManualModelId(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 200 && !/\s/u.test(trimmed);
+}
+
+export function FallbackModelsCard({
+  mainModel,
+  catalogReady = true,
+}: {
+  mainModel: string;
+  catalogReady?: boolean;
+}) {
   const queryClient = useQueryClient();
   const saved = useQuery(fallbackModelsQueryOptions());
-  const catalog = useQuery({ ...modelCatalogQueryOptions(), enabled: catalogReady });
+  const catalog = useQuery({
+    ...modelCatalogQueryOptions(),
+    enabled: catalogReady,
+  });
   const catalogData = catalogReady ? catalog.data : undefined;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string[] | null>(null);
   const [pick, setPick] = useState<string>("");
+  const [pickError, setPickError] = useState<string | null>(null);
 
-  const list = draft ?? saved.data?.models ?? [];
+  const savedList = saved.data?.models ?? [];
+  const list = draft ?? savedList;
   const labels = useMemo(
     () =>
       new Map((catalogData?.models ?? []).map((m) => [m.id, m.label || m.id])),
@@ -81,22 +97,53 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
     (m) => m.supportsTools !== false && m.id !== mainModel,
   );
   const addable = eligible.filter((m) => !list.includes(m.id));
+  const addableOptions: ModelIdOption[] = addable.map((m) => ({
+    id: m.id,
+    label: m.label && m.label !== m.id ? m.label : undefined,
+  }));
   const emptyAddHint =
     list.length < MAX_FALLBACK_MODELS && addable.length === 0
       ? !catalogReady
-        ? "请先在「编辑主模型」中配置模型接口，再选择备用模型。"
+        ? "请先在「编辑主模型」中配置模型接口，或直接输入模型 ID 手动添加。"
         : catalog.isPending
-        ? "正在加载可用模型目录…"
-        : catalog.isError
-          ? "暂时无法加载模型目录，请稍后重试。"
-          : eligible.length === 0
-            ? "当前模型目录中没有其它支持工具调用的候选模型可添加。"
-            : "目录中所有可用的候选模型都已加入备用列表。"
+          ? "正在加载可用模型目录… 也可直接输入模型 ID 手动添加。"
+          : catalog.isError
+            ? "暂时无法加载模型目录，可直接输入模型 ID 手动添加。"
+            : eligible.length === 0
+              ? "当前模型目录中没有其它支持工具调用的候选模型，可直接输入模型 ID 手动添加。"
+              : "目录中所有可用的候选模型都已加入备用列表，仍可手动输入其它模型 ID。"
       : null;
-  const dirty =
-    JSON.stringify(list) !== JSON.stringify(saved.data?.models ?? []);
+  const dirty = JSON.stringify(list) !== JSON.stringify(savedList);
   const save = useMutation(saveFallbackModelsMutationOptions(queryClient));
   const saveState = useMutationFeedback(save);
+
+  const closeDialog = () => {
+    setOpen(false);
+    setDraft(null);
+    setPick("");
+    setPickError(null);
+    save.reset();
+  };
+
+  const addModel = (raw: string) => {
+    const id = raw.trim();
+    if (!id) return;
+    if (!isValidManualModelId(id)) {
+      setPickError("模型 ID 不能包含空白字符，且不超过 200 个字符。");
+      return;
+    }
+    if (list.length >= MAX_FALLBACK_MODELS) {
+      setPickError(`备用模型最多 ${MAX_FALLBACK_MODELS} 个。`);
+      return;
+    }
+    if (list.includes(id)) {
+      setPickError("该模型已在备用列表中。");
+      return;
+    }
+    setPickError(null);
+    setDraft([...list, id]);
+    setPick("");
+  };
 
   const submit = () => {
     const sent = list;
@@ -104,7 +151,6 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
       // 保存期间仍可调整顺序；响应只清掉本次提交的草稿，保留后续修改。
       onSuccess: () =>
         setDraft((current) => (current === sent ? null : current)),
-      onError: (error: Error) => toast.error(error.message),
     });
   };
 
@@ -127,30 +173,42 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
     );
   }
 
+  const savedAllUnavailable =
+    checked &&
+    savedList.length > 0 &&
+    savedList.every((id) => !available.has(id));
   const allUnavailable =
     checked && list.length > 0 && list.every((id) => !available.has(id));
   const summaryValue =
-    list.length === 0
+    savedList.length === 0
       ? "自动"
-      : `${list.length} 个（${list.slice(0, 2).join(" → ")}${list.length > 2 ? " …" : ""}）`;
+      : `${savedList.length} 个（${savedList.slice(0, 2).join(" → ")}${savedList.length > 2 ? " …" : ""}）`;
+
+  const atLimit = list.length >= MAX_FALLBACK_MODELS;
+  const trimmedPick = pick.trim();
 
   return (
     <div className="fb-models" data-testid="fallback-models">
       <PageRows>
         <SettingsRow
           badge={
-            allUnavailable ? (
+            savedAllUnavailable ? (
               <StatusPill tone="warn">{"全部不可用"}</StatusPill>
             ) : undefined
           }
           description={
-            allUnavailable
+            savedAllUnavailable
               ? "当前指定的备用模型都不可用，暂时只使用主模型，请移除后重选。"
               : undefined
           }
           icon={IconRoute}
           kind="action"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            save.reset();
+            setPick("");
+            setPickError(null);
+            setOpen(true);
+          }}
           title="模型顺序"
           value={summaryValue}
         />
@@ -162,16 +220,12 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
         error={save.error?.message ?? null}
         footer={
           <>
-            <Button
-              onClick={() => setOpen(false)}
-              type="button"
-              variant="ghost"
-            >
+            <Button onClick={closeDialog} type="button" variant="ghost">
               {"关闭"}
             </Button>
             <Button
               data-testid="fallback-save"
-              disabled={!dirty && saveState === "idle"}
+              disabled={!dirty || save.isPending}
               feedback="save"
               onClick={submit}
               state={saveState}
@@ -181,7 +235,10 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
             </Button>
           </>
         }
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setOpen(true);
+          else closeDialog();
+        }}
         open={open}
         title="备用模型顺序"
       >
@@ -254,34 +311,50 @@ export function FallbackModelsCard({ mainModel, catalogReady = true }: { mainMod
             </div>
           )}
 
-          <Select
-            disabled={list.length >= MAX_FALLBACK_MODELS || addable.length === 0}
-            onValueChange={(value) => {
-              if (typeof value === "string" && value && !list.includes(value))
-                setDraft([...list, value]);
-              setPick("");
-            }}
-            value={pick}
-          >
-            <SelectTrigger
-              aria-label="添加备用模型"
-              className="w-full"
-              data-testid="fallback-add"
-            >
-              <SelectValue>
-                {list.length >= MAX_FALLBACK_MODELS
-                  ? `最多 ${MAX_FALLBACK_MODELS} 个`
-                  : "＋ 添加备用模型"}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {addable.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  {m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Field data-invalid={Boolean(pickError)}>
+            <FieldLabel htmlFor="fallback-model-add">{"添加备用模型"}</FieldLabel>
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <ModelIdCombobox
+                  ariaInvalid={Boolean(pickError)}
+                  ariaLabel="添加备用模型"
+                  disabled={atLimit}
+                  id="fallback-model-add"
+                  onChange={(next) => {
+                    setPick(next);
+                    if (pickError) setPickError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && trimmedPick) {
+                      event.preventDefault();
+                      addModel(trimmedPick);
+                    }
+                  }}
+                  onSelectOption={(picked) => addModel(picked)}
+                  options={addableOptions}
+                  placeholder={
+                    atLimit
+                      ? `最多 ${MAX_FALLBACK_MODELS} 个`
+                      : "选择目录模型或直接输入模型 ID"
+                  }
+                  testId="fallback-add"
+                  value={pick}
+                />
+              </div>
+              <Button
+                data-testid="fallback-add-confirm"
+                disabled={atLimit || !trimmedPick}
+                onClick={() => addModel(trimmedPick)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <IconPlus className="size-4" />
+                {"添加"}
+              </Button>
+            </div>
+            {pickError ? <FieldError>{pickError}</FieldError> : null}
+          </Field>
 
           {emptyAddHint ? (
             <p

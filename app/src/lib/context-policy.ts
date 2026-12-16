@@ -1,5 +1,7 @@
 import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { modelSelectionKeys } from "@/lib/model-selection/queries";
+import { notifyModelSelectionChanged } from "@/lib/model-selection/sync";
 import {
   defaultSummaryThresholdFor,
   formatTokenShorthand,
@@ -84,16 +86,30 @@ export async function deleteContextPolicy(
 
 export function saveContextPolicyMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: ModelContextPolicyInput) => saveContextPolicy(input),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(contextPolicyKeys.all, saved.policies);
+      notifyModelSelectionChanged();
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all }),
+        queryClient.invalidateQueries({ queryKey: modelSelectionKeys.catalog }),
+      ]);
+    },
   });
 }
 
 export function deleteContextPolicyMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (modelId: string) => deleteContextPolicy(modelId),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all }),
+    onSuccess: (policies) => {
+      queryClient.setQueryData(contextPolicyKeys.all, policies);
+      notifyModelSelectionChanged();
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all }),
+        queryClient.invalidateQueries({ queryKey: modelSelectionKeys.catalog }),
+      ]);
+    },
   });
 }

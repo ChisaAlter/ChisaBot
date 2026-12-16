@@ -1,15 +1,14 @@
 "use client";
 
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-
-import { cn } from "@/lib/utils";
+import { IconCheck, IconChevronDown, IconX } from "@tabler/icons-react";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import { IconChevronDown, IconX, IconCheck } from "@tabler/icons-react";
+import { cn } from "@/lib/utils";
 
 const Combobox = ComboboxPrimitive.Root;
 
@@ -52,10 +51,12 @@ function ComboboxInput({
   disabled = false,
   showTrigger = true,
   showClear = false,
+  keepTriggerWithClear = false,
   ...props
 }: ComboboxPrimitive.Input.Props & {
   showTrigger?: boolean;
   showClear?: boolean;
+  keepTriggerWithClear?: boolean;
 }) {
   return (
     <InputGroup className={cn("w-auto", className)}>
@@ -64,6 +65,7 @@ function ComboboxInput({
         {...props}
       />
       <InputGroupAddon align="inline-end">
+        {showClear && <ComboboxClear disabled={disabled} />}
         {showTrigger && (
           <InputGroupButton
             size="icon-xs"
@@ -73,11 +75,14 @@ function ComboboxInput({
              * call site here that draws a link. See the note in `button.tsx`. */
             nativeButton
             data-slot="input-group-button"
-            className="[[data-slot=input-group]:has([data-slot=combobox-clear])_&]:hidden data-pressed:bg-transparent"
+            className={cn(
+              "data-pressed:bg-transparent",
+              !keepTriggerWithClear &&
+                "[[data-slot=input-group]:has([data-slot=combobox-clear])_&]:hidden",
+            )}
             disabled={disabled}
           />
         )}
-        {showClear && <ComboboxClear disabled={disabled} />}
       </InputGroupAddon>
       {children}
     </InputGroup>
@@ -176,10 +181,10 @@ function ComboboxEmpty({ className, ...props }: ComboboxPrimitive.Empty.Props) {
 
 export {
   Combobox,
-  ComboboxInput,
   ComboboxContent,
-  ComboboxList,
-  ComboboxItem,
   ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
   ComboboxTrigger,
 };

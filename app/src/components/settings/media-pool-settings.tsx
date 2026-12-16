@@ -275,7 +275,7 @@ function MediaPoolEntryDialog({
         <>
           {form.id ? (
             <Button
-              className="mr-auto text-destructive"
+              className="text-destructive"
               disabled={deleteMutation.isPending || activeSave.isPending}
               onClick={() => void remove()}
               type="button"
@@ -285,22 +285,24 @@ function MediaPoolEntryDialog({
               {"删除条目"}
             </Button>
           ) : null}
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid="media-pool-save"
-            disabled={!canSubmit || activeSave.isPending}
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存条目"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => onOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid="media-pool-save"
+              disabled={!canSubmit || activeSave.isPending}
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存条目"}
+            </Button>
+          </div>
         </>
       }
       onOpenChange={onOpenChange}

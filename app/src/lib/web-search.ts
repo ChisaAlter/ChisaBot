@@ -97,6 +97,7 @@ export async function saveWebSearchSettings(
 
 export function saveWebSearchSettingsMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: WebSearchSettingsInput) => saveWebSearchSettings(input),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: webSearchKeys.all }),

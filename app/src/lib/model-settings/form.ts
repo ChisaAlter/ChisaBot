@@ -199,6 +199,20 @@ export function modelDiscoveryInput(
   };
 }
 
+export function canReuseSavedModelApiKey(
+  draft: Pick<ModelSettingsDraft, "provider" | "baseUrl">,
+  current: Pick<
+    ModelSettingsCurrent,
+    "provider" | "baseUrl" | "useApiKey" | "hasApiKey"
+  >,
+): boolean {
+  if (!current.useApiKey || !current.hasApiKey) return false;
+  if (draft.provider !== current.provider) return false;
+  const endpoint = normalizedEndpoint(draft.baseUrl, draft.provider);
+  if (!endpoint) return false;
+  return endpoint === normalizedEndpoint(current.baseUrl, current.provider);
+}
+
 export function modelDiscoveryValidation(
   draft: ModelSettingsDraft,
   current: ModelSettingsCurrent,
@@ -212,10 +226,7 @@ export function modelDiscoveryValidation(
   if (
     draft.useApiKey &&
     !draft.apiKey.trim() &&
-    (!current.useApiKey ||
-      !current.hasApiKey ||
-      draft.provider !== current.provider ||
-      endpoint !== normalizedEndpoint(current.baseUrl, current.provider))
+    !canReuseSavedModelApiKey(draft, current)
   ) {
     errors.apiKey = "请先填写 API Key，或关闭“需要 API Key”后再获取模型列表。";
   }
@@ -224,9 +235,13 @@ export function modelDiscoveryValidation(
 
 export function modelSettingsInput(
   draft: ModelSettingsDraft,
+  options: { includePooledKeys?: boolean } = {},
 ): ModelSettingsInput {
   const apiKey = draft.apiKey.trim();
-  const pooledKeys = pooledKeysInputFromDraft(draft);
+  const includePooledKeys = options.includePooledKeys ?? true;
+  const pooledKeys = includePooledKeys
+    ? pooledKeysInputFromDraft(draft)
+    : undefined;
   return {
     provider: draft.provider,
     model: draft.model.trim(),
@@ -288,10 +303,7 @@ export function modelSettingsValidation(
   if (
     draft.useApiKey &&
     !draft.apiKey.trim() &&
-    (!current.useApiKey ||
-      !current.hasApiKey ||
-      draft.provider !== current.provider ||
-      endpoint !== normalizedEndpoint(current.baseUrl, current.provider))
+    !canReuseSavedModelApiKey(draft, current)
   ) {
     errors.apiKey = "请为此接口填写 API Key，或关闭“此接口需要 API Key”。";
   }

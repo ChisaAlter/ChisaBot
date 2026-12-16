@@ -15,15 +15,22 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import { resetToastsForTest, Toaster } from "@/components/ui/toast";
+import { contextPolicyKeys } from "@/lib/context-policy";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
 import type { ModelSettingsCurrent } from "@/lib/model-settings/form";
 import { saveModelSettingsMutationOptions } from "@/lib/model-settings/mutations";
 import { modelSettingsKeys } from "@/lib/model-settings/queries";
+import { createAppQueryClient } from "@/query-client";
+import type { ImageSettingsView } from "../../shared/chat-files";
 import type { ModelCatalog } from "../../shared/model-selection";
 
 type LoadedModules = {
   ChatModelSection: typeof import("@/components/settings/chat-model-section").ChatModelSection;
   FallbackModelsCard: typeof import("@/components/settings/fallback-models").FallbackModelsCard;
+  HistorySummaryModelCard: typeof import("@/components/settings/history-summary-model").HistorySummaryModelCard;
+  ContextPolicyPanel: typeof import("@/components/settings/context-policy-panel").ContextPolicyPanel;
+  ImageDefaultCard: typeof import("@/components/settings/media-models").ImageDefaultCard;
 };
 
 let mods: LoadedModules;
@@ -68,18 +75,26 @@ beforeAll(async () => {
     GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
-  const [modelsMod, fallbackMod] = await Promise.all([
-    import("@/components/settings/chat-model-section"),
-    import("@/components/settings/fallback-models"),
-  ]);
+  const [modelsMod, fallbackMod, summaryMod, contextMod, mediaMod] =
+    await Promise.all([
+      import("@/components/settings/chat-model-section"),
+      import("@/components/settings/fallback-models"),
+      import("@/components/settings/history-summary-model"),
+      import("@/components/settings/context-policy-panel"),
+      import("@/components/settings/media-models"),
+    ]);
   mods = {
     ChatModelSection: modelsMod.ChatModelSection,
     FallbackModelsCard: fallbackMod.FallbackModelsCard,
+    HistorySummaryModelCard: summaryMod.HistorySummaryModelCard,
+    ContextPolicyPanel: contextMod.ContextPolicyPanel,
+    ImageDefaultCard: mediaMod.ImageDefaultCard,
   };
 });
 
 afterEach(async () => {
   cleanup();
+  resetToastsForTest();
   globalThis.fetch = realFetch;
   while (activeClients.length > 0) {
     activeClients.pop()?.clear();
@@ -385,5 +400,258 @@ describe("FallbackModelsCard empty-selector guidance", () => {
 
     const { queryByTestId } = openFallbackDialog(queryClient, "gpt-4o");
     expect(queryByTestId("fallback-add-hint")).toBeNull();
+  });
+
+  test("allows manual model ID entry without catalog and resets draft on close", async () => {
+    const queryClient = createClient();
+    queryClient.setQueryData(modelSettingsKeys.fallbacks, { models: [] });
+
+    const view = openFallbackDialog(queryClient, "gpt-4o", false);
+    const input = view.getByTestId("fallback-add") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "grok-4.7" } });
+    fireEvent.click(view.getByTestId("fallback-add-confirm"));
+
+    expect(view.getAllByTestId("fallback-row")).toHaveLength(1);
+    expect(view.getByTestId("fallback-row").textContent).toContain("grok-4.7");
+
+    // Closing without saving discards the unsaved draft and never leaks to the summary row
+    const closeFooterBtn = view
+      .getAllByRole("button", { name: "关闭" })
+      .find((btn) => btn.getAttribute("data-slot") === "button");
+    if (!closeFooterBtn) throw new Error("Expected footer close button");
+    fireEvent.click(closeFooterBtn);
+    expect(view.getByTestId("fallback-models").textContent).toContain("自动");
+    expect(view.getByTestId("fallback-models").textContent).not.toContain(
+      "grok-4.7",
+    );
+  });
+});
+
+describe("Model settings regressions (bugs #1-#12)", () => {
+  test("Bug #1: test connection HTTP 400 renders pinned outside DialogBody and emits no global toast", async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ error: "接口地址不能使用该地址：不能访问内网地址" }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const queryClient = createAppQueryClient();
+    activeClients.push(queryClient);
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <Toaster />
+        <mods.ChatModelSection config={BASE_CONFIG} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(view.getByTestId("chat-model-edit"));
+    fireEvent.click(view.getByText("测试连接"));
+
+    await waitFor(() => {
+      const alert = view.getByRole("alert");
+      expect(alert.textContent).toContain("不能访问内网地址");
+      // Error alert must be pinned outside the scrollable dialog body
+      expect(alert.closest('[data-slot="dialog-body"]')).toBeNull();
+    });
+    expect(document.querySelectorAll(".glass-toast")).toHaveLength(0);
+  });
+
+  test("Bug #2 & #6: switching Base URL with pooled keys updates API Key placeholder and omits pooledKeys on save", async () => {
+    const sentBodies: Record<string, unknown>[] = [];
+    const savedConfig: ModelSettingsCurrent = {
+      provider: "openai",
+      model: "grok-4.7",
+      baseUrl: "https://api.openkodo.ai/v1",
+      useApiKey: true,
+      hasApiKey: true,
+      source: "saved",
+      pooledKeys: [],
+    };
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        sentBodies.push(
+          JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>,
+        );
+      }
+      return new Response(JSON.stringify({ config: savedConfig }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const queryClient = createClient();
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <mods.ChatModelSection config={BASE_CONFIG} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(view.getByTestId("chat-model-edit"));
+    const apiKeyInput = view.getByLabelText("API Key") as HTMLInputElement;
+    expect(apiKeyInput.placeholder).toBe("留空保留当前密钥");
+
+    fireEvent.change(view.getByLabelText("接口地址（Base URL）"), {
+      target: { value: "https://api.openkodo.ai/v1" },
+    });
+    expect(apiKeyInput.placeholder).toBe("填写此接口的 API Key");
+
+    fireEvent.change(apiKeyInput, { target: { value: "sk-new-openkodo" } });
+    fireEvent.change(view.getByTestId("admin-model-input"), {
+      target: { value: "grok-4.7" },
+    });
+    fireEvent.click(view.getByTestId("chat-model-save"));
+
+    await waitFor(() => {
+      expect(sentBodies.length).toBe(1);
+    });
+    expect(sentBodies[0]?.baseUrl).toBe("https://api.openkodo.ai/v1");
+    expect(sentBodies[0]?.apiKey).toBe("sk-new-openkodo");
+    expect(sentBodies[0]?.pooledKeys).toBeUndefined();
+  });
+
+  test("Bug #4: ModelIdCombobox keeps trigger visible and shows full discovered list unfiltered when value is pre-filled", async () => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          models: [
+            { id: "alpha-model", label: "Alpha" },
+            { id: "beta-model", label: "Beta" },
+          ],
+          latencyMs: 12,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as unknown as typeof fetch;
+
+    const queryClient = createClient();
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <mods.ChatModelSection config={BASE_CONFIG} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(view.getByTestId("chat-model-edit"));
+    fireEvent.click(view.getByTestId("admin-model-fetch"));
+
+    await waitFor(() => {
+      expect(view.getByTestId("admin-model-status").textContent).toContain("2");
+      expect(document.body.textContent).toContain("alpha-model");
+      expect(document.body.textContent).toContain("beta-model");
+    });
+
+    const trigger = document.querySelector(
+      '[data-slot="input-group-button"]',
+    );
+    expect(trigger).not.toBeNull();
+    expect(trigger?.className).not.toContain("has([data-slot=combobox-clear])");
+  });
+
+  test("Bug #5 & #11: HistorySummaryModelCard allows manual ID entry and resets unsaved draft on close", () => {
+    const queryClient = createClient();
+    queryClient.setQueryData(modelSettingsKeys.historySummary, { model: null });
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <mods.HistorySummaryModelCard catalogReady={false} />
+      </QueryClientProvider>,
+    );
+
+    const rowButton = view.container.querySelector("button");
+    if (!rowButton) throw new Error("Expected summary row button");
+    fireEvent.click(rowButton);
+
+    const input = view.getByTestId(
+      "history-summary-model-select",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "deepseek-chat" } });
+    expect(
+      (view.getByTestId("history-summary-model-save") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    const closeFooterBtn = view
+      .getAllByRole("button", { name: "关闭" })
+      .find((btn) => btn.getAttribute("data-slot") === "button");
+    if (!closeFooterBtn) throw new Error("Expected footer close button");
+    fireEvent.click(closeFooterBtn);
+    expect(view.getByTestId("history-summary-model").textContent).toContain(
+      "跟随主模型",
+    );
+    expect(view.getByTestId("history-summary-model").textContent).not.toContain(
+      "deepseek-chat",
+    );
+  });
+
+  test("Bug #10a: ContextPolicyPanel leaves summaryThresholdRaw blank by default so changing window to 128K stays valid", () => {
+    const queryClient = createClient();
+    queryClient.setQueryData(contextPolicyKeys.all, []);
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <mods.ContextPolicyPanel catalogReady={false} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(view.getByTestId("ctx-policy-add"));
+    fireEvent.change(view.getByTestId("ctx-policy-model"), {
+      target: { value: "grok-4.7" },
+    });
+    fireEvent.change(view.getByTestId("ctx-policy-window"), {
+      target: { value: "128K" },
+    });
+
+    const summaryInput = view.getByTestId(
+      "ctx-policy-summary",
+    ) as HTMLInputElement;
+    expect(summaryInput.value).toBe("");
+    expect(view.queryByTestId("ctx-policy-error")).toBeNull();
+    expect(
+      (view.getByTestId("ctx-policy-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  test("Bug #3 & #12: ImageDefaultCard displays thrown probe HTTP error inline and validates baseUrl when disabled", async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "生图接口地址被安全策略拦截" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    const current: ImageSettingsView = {
+      enabled: false,
+      ready: false,
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-image-1",
+      editModel: "",
+      keySource: "saved",
+      keyHint: "1234",
+      updatedAt: null,
+    };
+
+    const queryClient = createClient();
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <mods.ImageDefaultCard current={current} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(view.getByText("生图接口与模型"));
+    fireEvent.click(view.getByRole("button", { name: /检查/ }));
+
+    await waitFor(() => {
+      expect(view.getByTestId("image-probe").textContent).toContain(
+        "生图接口地址被安全策略拦截",
+      );
+    });
+
+    // Malformed baseUrl disables Save even when enabled === false
+    fireEvent.change(view.getByTestId("img-base"), {
+      target: { value: "not-a-valid-url" },
+    });
+    expect(
+      (view.getByTestId("image-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

@@ -8,7 +8,7 @@ import {
   IconVolume,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -207,20 +207,46 @@ function AsrConfigDialog({
 
   const testAction = useAsyncAction(
     async () => {
-      const result = await testSpeechAsr({
-        baseUrl: draft.baseUrl.trim(),
-        model: draft.model.trim(),
-        ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
-      });
-      const suffix =
-        result.ok && result.latencyMs !== undefined
-          ? `（${Math.round(result.latencyMs)} ms）`
-          : "";
-      setAsrProbe({ ok: result.ok, message: `${result.message}${suffix}` });
-      if (!result.ok) throw new Error(result.message);
+      try {
+        const result = await testSpeechAsr({
+          baseUrl: draft.baseUrl.trim(),
+          model: draft.model.trim(),
+          ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
+        });
+        const suffix =
+          result.ok && result.latencyMs !== undefined
+            ? `（${Math.round(result.latencyMs)} ms）`
+            : "";
+        setAsrProbe({ ok: result.ok, message: `${result.message}${suffix}` });
+        if (!result.ok) throw new Error(result.message);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "语音识别连通性测试失败，请检查配置。";
+        setAsrProbe({ ok: false, message });
+        throw error;
+      }
     },
     { errorToast: false },
   );
+
+  const resetSave = saveMutation.reset;
+  const resetTest = testAction.reset;
+  useEffect(() => {
+    if (!open) {
+      resetSave();
+      resetTest();
+    }
+  }, [open, resetSave, resetTest]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      resetSave();
+      resetTest();
+    }
+    onOpenChange(nextOpen);
+  };
 
   async function submit() {
     if (!canSave || saveMutation.isPending) return;
@@ -240,9 +266,9 @@ function AsrConfigDialog({
       });
       setDraft((prev) => ({ ...prev, apiKey: "", clearApiKey: false }));
       toast.success("语音识别（ASR）设置已保存。");
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      handleOpenChange(false);
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -254,7 +280,6 @@ function AsrConfigDialog({
       footer={
         <>
           <Button
-            className="mr-auto"
             data-testid="speech-asr-test"
             disabled={!canTest}
             feedback="test"
@@ -265,25 +290,27 @@ function AsrConfigDialog({
           >
             {"测试连通性"}
           </Button>
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid="speech-asr-save"
-            disabled={!canSave || saveMutation.isPending}
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => handleOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid="speech-asr-save"
+              disabled={!canSave || saveMutation.isPending}
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存"}
+            </Button>
+          </div>
         </>
       }
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -489,6 +516,13 @@ function TtsConfigDialog({
   const saveMutation = useMutation(saveSpeechSettingsMutationOptions(queryClient));
   const saveState = useMutationFeedback(saveMutation);
 
+  const resetTtsSave = saveMutation.reset;
+  useEffect(() => {
+    if (!open) {
+      resetTtsSave();
+    }
+  }, [open, resetTtsSave]);
+
   async function submit() {
     if (!canSave || parsedSpeed === null || saveMutation.isPending) return;
     try {
@@ -510,9 +544,10 @@ function TtsConfigDialog({
       });
       setDraft((prev) => ({ ...prev, apiKey: "", clearApiKey: false }));
       toast.success("语音合成（TTS）设置已保存。");
+      resetTtsSave();
       onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -530,7 +565,6 @@ function TtsConfigDialog({
       footer={
         <>
           <Button
-            className="mr-auto"
             data-testid="speech-tts-preview"
             disabled={!canPreview}
             onClick={() => {
@@ -560,26 +594,31 @@ function TtsConfigDialog({
                 ? "停止试听"
                 : "试听当前配置"}
           </Button>
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid="speech-settings-save"
-            disabled={!canSave || saveMutation.isPending}
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => onOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid="speech-settings-save"
+              disabled={!canSave || saveMutation.isPending}
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存"}
+            </Button>
+          </div>
         </>
       }
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) playback.stop();
+        if (!nextOpen) {
+          playback.stop();
+          resetTtsSave();
+        }
         onOpenChange(nextOpen);
       }}
       onSubmit={(event) => {
@@ -870,7 +909,10 @@ function VoiceBrowserDialog({
       className="sm:max-w-xl"
       description="内置 OpenAI 常用音色；保存并启用 Fish Audio 后自动融合搜索其公共音色库。"
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) playback.stop();
+        if (!nextOpen) {
+          playback.stop();
+          saveMutation.reset();
+        }
         onOpenChange(nextOpen);
       }}
       open={open}

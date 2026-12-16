@@ -94,6 +94,26 @@ export function ChatModelSection({
     syncToConfig(config);
   }
 
+  function openChatDialog() {
+    syncDraftToCurrent();
+    saveAction.reset();
+    testAction.reset();
+    setChatDialogOpen(true);
+  }
+
+  function closeChatDialog() {
+    setChatDialogOpen(false);
+    syncDraftToCurrent();
+    saveAction.reset();
+    testAction.reset();
+  }
+
+  function closePoolDialog() {
+    setPoolDialogOpen(false);
+    syncDraftToCurrent();
+    savePoolAction.reset();
+  }
+
   function addPooledKey() {
     nextPooledKeyRef.current += 1;
     const clientKey = `new-${nextPooledKeyRef.current}`;
@@ -158,7 +178,9 @@ export function ChatModelSection({
         throw new Error("请先修正标出的字段");
       }
     }
-    const input = modelSettingsInput(draft);
+    const input = modelSettingsInput(draft, {
+      includePooledKeys: scope === "pool",
+    });
     try {
       if (action === "test") {
         const result = await testConnection.mutateAsync(input);
@@ -210,10 +232,7 @@ export function ChatModelSection({
       action={
         <Button
           data-testid="chat-model-edit"
-          onClick={() => {
-            syncDraftToCurrent();
-            setChatDialogOpen(true);
-          }}
+          onClick={openChatDialog}
           size="sm"
           type="button"
           variant="outline"
@@ -237,10 +256,7 @@ export function ChatModelSection({
             description={`${config.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${config.baseUrl || "未填写接口地址"}`}
             icon={IconBrain}
             kind="action"
-            onClick={() => {
-              syncDraftToCurrent();
-              setChatDialogOpen(true);
-            }}
+            onClick={openChatDialog}
             testId="chat-model-row"
             title={config.model || "未设置默认模型"}
             value="编辑"
@@ -313,7 +329,6 @@ export function ChatModelSection({
           footer={
             <>
               <Button
-                className="mr-auto"
                 disabled={busy || saveAction.state === "pending"}
                 feedback="test"
                 onClick={() => void testAction.run()}
@@ -323,28 +338,30 @@ export function ChatModelSection({
               >
                 {"测试连接"}
               </Button>
-              <Button
-                disabled={busy}
-                onClick={() => setChatDialogOpen(false)}
-                type="button"
-                variant="ghost"
-              >
-                {"取消"}
-              </Button>
-              <Button
-                data-testid="chat-model-save"
-                disabled={busy || testAction.state === "pending"}
-                feedback="save"
-                state={saveAction.state}
-                type="submit"
-              >
-                {"保存设置"}
-              </Button>
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                <Button
+                  disabled={busy}
+                  onClick={closeChatDialog}
+                  type="button"
+                  variant="ghost"
+                >
+                  {"取消"}
+                </Button>
+                <Button
+                  data-testid="chat-model-save"
+                  disabled={busy || testAction.state === "pending"}
+                  feedback="save"
+                  state={saveAction.state}
+                  type="submit"
+                >
+                  {"保存设置"}
+                </Button>
+              </div>
             </>
           }
           onOpenChange={(open) => {
-            setChatDialogOpen(open);
-            if (!open) syncDraftToCurrent();
+            if (open) setChatDialogOpen(true);
+            else closeChatDialog();
           }}
           onSubmit={(event) => {
             event.preventDefault();
@@ -394,8 +411,8 @@ export function ChatModelSection({
             )
           }
           onOpenChange={(open) => {
-            setPoolDialogOpen(open);
-            if (!open) syncDraftToCurrent();
+            if (open) setPoolDialogOpen(true);
+            else closePoolDialog();
           }}
           onRemoveNew={removeNewPooledKey}
           onSave={async () => {

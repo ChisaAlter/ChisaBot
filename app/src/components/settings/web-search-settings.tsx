@@ -8,7 +8,7 @@ import {
   IconWorld,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -181,20 +181,45 @@ function SearchProviderDialog({
 
   const testAction = useAsyncAction(
     async () => {
-      const result = await testWebSearch({
-        query: testQuery.trim() || "ChisaBot",
-        count: current.maxResults || DEFAULT_WEB_SEARCH_MAX_RESULTS,
-        provider: kind,
-        baseUrl: baseUrl.trim(),
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-        fallbackToBuiltin: current.fallbackToBuiltin,
-        timeoutMs: current.timeoutMs || DEFAULT_WEB_SEARCH_TIMEOUT_MS,
-      });
-      setTestResult(result);
-      if (!result.ok) throw new Error(result.message);
+      try {
+        const result = await testWebSearch({
+          query: testQuery.trim() || "ChisaBot",
+          count: current.maxResults || DEFAULT_WEB_SEARCH_MAX_RESULTS,
+          provider: kind,
+          baseUrl: baseUrl.trim(),
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          fallbackToBuiltin: current.fallbackToBuiltin,
+          timeoutMs: current.timeoutMs || DEFAULT_WEB_SEARCH_TIMEOUT_MS,
+        });
+        setTestResult(result);
+        if (!result.ok) throw new Error(result.message);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "联网试搜失败，请检查接口地址与密钥。";
+        setTestResult({
+          ok: false,
+          provider: kind,
+          usedFallback: false,
+          latencyMs: 0,
+          message,
+          hits: [],
+        });
+        throw error;
+      }
     },
     { errorToast: false },
   );
+
+  const resetSave = saveMutation.reset;
+  const resetTest = testAction.reset;
+  useEffect(() => {
+    if (!open) {
+      resetSave();
+      resetTest();
+    }
+  }, [open, resetSave, resetTest]);
 
   async function submit() {
     if (!endpointValid || saveMutation.isPending) return;
@@ -219,9 +244,10 @@ function SearchProviderDialog({
       setApiKey("");
       setClearApiKey(false);
       toast.success(`已保存 ${preset.label} 凭据配置。`);
+      resetSave();
       onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -234,7 +260,6 @@ function SearchProviderDialog({
       footer={
         <>
           <Button
-            className="mr-auto"
             data-testid={`web-search-provider-test-${kind}`}
             disabled={!endpointValid || !testQuery.trim()}
             feedback="test"
@@ -246,22 +271,24 @@ function SearchProviderDialog({
             <IconSearch className="size-4" />
             {"测试此供应商"}
           </Button>
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid={`web-search-provider-save-${kind}`}
-            disabled={!endpointValid || saveMutation.isPending}
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => onOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid={`web-search-provider-save-${kind}`}
+              disabled={!endpointValid || saveMutation.isPending}
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存"}
+            </Button>
+          </div>
         </>
       }
       onOpenChange={onOpenChange}
@@ -424,21 +451,46 @@ function SearchLimitsTestDialog({
         targetProvider === "builtin"
           ? null
           : current.providers[targetProvider];
-      const result = await testWebSearch({
-        query: testQuery.trim() || "ChisaBot",
-        count: maxResultsValid
-          ? Math.round(parsedMaxResults)
-          : DEFAULT_WEB_SEARCH_MAX_RESULTS,
-        provider: targetProvider,
-        ...(targetSlot ? { baseUrl: targetSlot.baseUrl } : {}),
-        fallbackToBuiltin: current.fallbackToBuiltin,
-        ...(timeoutValid ? { timeoutMs: Math.round(parsedTimeout) } : {}),
-      });
-      setTestResult(result);
-      if (!result.ok) throw new Error(result.message);
+      try {
+        const result = await testWebSearch({
+          query: testQuery.trim() || "ChisaBot",
+          count: maxResultsValid
+            ? Math.round(parsedMaxResults)
+            : DEFAULT_WEB_SEARCH_MAX_RESULTS,
+          provider: targetProvider,
+          ...(targetSlot ? { baseUrl: targetSlot.baseUrl } : {}),
+          fallbackToBuiltin: current.fallbackToBuiltin,
+          ...(timeoutValid ? { timeoutMs: Math.round(parsedTimeout) } : {}),
+        });
+        setTestResult(result);
+        if (!result.ok) throw new Error(result.message);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "联网试搜失败，请检查接口地址与密钥。";
+        setTestResult({
+          ok: false,
+          provider: targetProvider,
+          usedFallback: false,
+          latencyMs: 0,
+          message,
+          hits: [],
+        });
+        throw error;
+      }
     },
     { errorToast: false },
   );
+
+  const resetLimitsSave = saveMutation.reset;
+  const resetLimitsTest = testAction.reset;
+  useEffect(() => {
+    if (!open) {
+      resetLimitsSave();
+      resetLimitsTest();
+    }
+  }, [open, resetLimitsSave, resetLimitsTest]);
 
   async function submit() {
     if (!timeoutValid || !maxResultsValid || saveMutation.isPending) return;
@@ -451,9 +503,10 @@ function SearchLimitsTestDialog({
         modelOverrides: current.modelOverrides,
       });
       toast.success("已更新检索参数。");
+      resetLimitsSave();
       onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -465,7 +518,6 @@ function SearchLimitsTestDialog({
       footer={
         <>
           <Button
-            className="mr-auto"
             data-testid="web-search-test-btn"
             disabled={!testQuery.trim()}
             feedback="test"
@@ -477,24 +529,26 @@ function SearchLimitsTestDialog({
             <IconSearch className="size-4" />
             {"用默认源试搜"}
           </Button>
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid="web-search-save-btn"
-            disabled={
-              !timeoutValid || !maxResultsValid || saveMutation.isPending
-            }
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => onOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid="web-search-save-btn"
+              disabled={
+                !timeoutValid || !maxResultsValid || saveMutation.isPending
+              }
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存"}
+            </Button>
+          </div>
         </>
       }
       onOpenChange={onOpenChange}
@@ -609,6 +663,13 @@ function SearchOverrideDialog({
   );
   const saveState = useMutationFeedback(saveMutation);
 
+  const resetOverrideSave = saveMutation.reset;
+  useEffect(() => {
+    if (!open) {
+      resetOverrideSave();
+    }
+  }, [open, resetOverrideSave]);
+
   async function submit() {
     if (!valid || saveMutation.isPending) return;
     const nextEntry: WebSearchModelOverride =
@@ -630,9 +691,10 @@ function SearchOverrideDialog({
         modelOverrides: nextOverrides,
       });
       toast.success("已保存模型联网覆写策略。");
+      resetOverrideSave();
       onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -656,9 +718,10 @@ function SearchOverrideDialog({
         ),
       });
       toast.success(`已移除「${editing.modelId}」的联网覆写。`);
+      resetOverrideSave();
       onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "移除失败，请重试");
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -671,7 +734,7 @@ function SearchOverrideDialog({
         <>
           {editing ? (
             <Button
-              className="mr-auto text-destructive"
+              className="text-destructive"
               disabled={saveMutation.isPending}
               onClick={() => void remove()}
               type="button"
@@ -681,21 +744,23 @@ function SearchOverrideDialog({
               {"移除覆写"}
             </Button>
           ) : null}
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            disabled={!valid || saveMutation.isPending}
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => onOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              disabled={!valid || saveMutation.isPending}
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存"}
+            </Button>
+          </div>
         </>
       }
       onOpenChange={onOpenChange}

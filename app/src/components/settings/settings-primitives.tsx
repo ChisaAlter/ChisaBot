@@ -1,7 +1,7 @@
 import { IconChevronRight, IconExternalLink, IconEye, IconEyeOff } from "@tabler/icons-react";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type * as React from "react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Combobox,
@@ -88,8 +88,50 @@ export function SettingsTabs<T extends string>({
   className?: string;
   disabled?: boolean;
 }) {
+  const barRef = useRef<HTMLDivElement>(null);
+  const [scrollEdges, setScrollEdges] = useState<{
+    left: boolean;
+    right: boolean;
+  }>({ left: false, right: false });
+
+  const syncScrollEdges = useCallback(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const nextLeft = el.scrollLeft > 1;
+    const nextRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setScrollEdges((prev) =>
+      prev.left === nextLeft && prev.right === nextRight
+        ? prev
+        : { left: nextLeft, right: nextRight },
+    );
+  }, []);
+
+  const itemsKey = items.map((item) => item.id).join("\0");
+
+  useEffect(() => {
+    void itemsKey;
+    const el = barRef.current;
+    if (!el) return;
+    syncScrollEdges();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncScrollEdges);
+    ro.observe(el);
+    if (el.firstElementChild) {
+      ro.observe(el.firstElementChild);
+    }
+    return () => {
+      ro.disconnect();
+    };
+  }, [itemsKey, syncScrollEdges]);
+
   return (
-    <div className={cn("settings-tabs-bar", className)}>
+    <div
+      className={cn("settings-tabs-bar", className)}
+      data-scroll-left={scrollEdges.left ? "true" : undefined}
+      data-scroll-right={scrollEdges.right ? "true" : undefined}
+      onScroll={syncScrollEdges}
+      ref={barRef}
+    >
       <GlassTabs<T>
         ariaLabel={ariaLabel}
         disabled={disabled}
@@ -256,9 +298,18 @@ export function SettingsRow(props: SettingsRowProps) {
     ) : null;
   }
 
+  const isInlineRow =
+    !footer &&
+    (props.kind === "action" ||
+      props.kind === "info" ||
+      props.kind === "toggle");
+
   return (
     <Item
-      className={className}
+      className={cn(isInlineRow && "flex-nowrap", className)}
+      data-has-footer={footer ? "true" : undefined}
+      data-has-media={mediaNode ? "true" : undefined}
+      data-row-kind={props.kind}
       data-setting-item={settingItem}
       data-testid={testId}
       id={id}
@@ -326,18 +377,20 @@ export function SettingsDialog({
 
   const body = (
     <>
-      <DialogBody className="mt-4">
-        {error ? (
-          <p
-            className="break-words rounded-lg bg-destructive/10 px-3 py-2 text-destructive text-sm [overflow-wrap:anywhere]"
-            role="alert"
-          >
-            {error}
-          </p>
-        ) : null}
-        {children}
-      </DialogBody>
-      {footer ? <DialogFooter className="mt-4">{footer}</DialogFooter> : null}
+      <DialogBody className="mt-3 pb-2">{children}</DialogBody>
+      {error ? (
+        <p
+          className="mt-3 shrink-0 break-words rounded-lg bg-destructive/10 px-3 py-2 text-destructive text-sm [overflow-wrap:anywhere]"
+          role="alert"
+        >
+          {error}
+        </p>
+      ) : null}
+      {footer ? (
+        <DialogFooter className="mt-3 border-t border-border/60 pt-3">
+          {footer}
+        </DialogFooter>
+      ) : null}
     </>
   );
 
@@ -413,6 +466,8 @@ export function ModelIdCombobox({
   id,
   value,
   onChange,
+  onSelectOption,
+  onKeyDown,
   options,
   placeholder = "例如 claude-sonnet-4",
   disabled,
@@ -422,11 +477,14 @@ export function ModelIdCombobox({
   onOpenChange,
   ariaDescribedBy,
   ariaInvalid,
+  ariaLabel,
   footer,
 }: {
   id?: string;
   value: string;
   onChange: (next: string) => void;
+  onSelectOption?: (picked: string) => void;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
   options: readonly ModelIdOption[];
   placeholder?: string;
   disabled?: boolean;
@@ -436,15 +494,24 @@ export function ModelIdCombobox({
   onOpenChange?: (open: boolean) => void;
   ariaDescribedBy?: string;
   ariaInvalid?: boolean;
+  ariaLabel?: string;
   footer?: React.ReactNode;
 }) {
+  const [filtering, setFiltering] = useState(false);
   const items = options.map((item) => item.id);
   const labels = new Map(options.map((item) => [item.id, item.label]));
+
+  useEffect(() => {
+    if (open === false) {
+      setFiltering(false);
+    }
+  }, [open]);
 
   return (
     <Combobox
       disabled={disabled}
       filter={(item, query) => {
+        if (!filtering) return true;
         const needle = query.trim().toLowerCase();
         if (!needle) return true;
         return (
@@ -455,17 +522,32 @@ export function ModelIdCombobox({
       inputValue={value}
       items={items}
       onInputValueChange={(nextInput, details) => {
-        if (
-          details.reason === "input-change" ||
+        if (details.reason === "input-change") {
+          setFiltering(true);
+          onChange(nextInput);
+        } else if (
           details.reason === "input-clear" ||
           details.reason === "clear-press"
         ) {
+          setFiltering(false);
           onChange(nextInput);
         }
       }}
-      onOpenChange={onOpenChange}
+      onOpenChange={(nextOpen, details) => {
+        if (!nextOpen || details?.reason !== "input-change") {
+          setFiltering(false);
+        }
+        onOpenChange?.(nextOpen);
+      }}
       onValueChange={(picked) => {
-        if (typeof picked === "string") onChange(picked);
+        if (typeof picked === "string") {
+          setFiltering(false);
+          if (onSelectOption) {
+            onSelectOption(picked);
+          } else {
+            onChange(picked);
+          }
+        }
       }}
       open={open}
       value={value || null}
@@ -473,13 +555,16 @@ export function ModelIdCombobox({
       <ComboboxInput
         aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
+        aria-label={ariaLabel}
         className={cn("w-full font-mono", className)}
         data-testid={testId}
         disabled={disabled}
         id={id}
+        keepTriggerWithClear
+        onKeyDown={onKeyDown}
         placeholder={placeholder}
-        showClear={Boolean(value)}
-        showTrigger={items.length > 0}
+        showClear={!disabled && Boolean(value)}
+        showTrigger={!disabled && items.length > 0}
         spellCheck={false}
       />
       {items.length > 0 ? (

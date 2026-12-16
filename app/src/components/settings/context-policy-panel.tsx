@@ -1,6 +1,6 @@
 import { IconAdjustments, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   PageEmpty,
   PageRows,
@@ -141,7 +141,7 @@ function ContextPolicyDialog({
     : "200K";
   const initialSummary = editing
     ? formatTokenShorthand(editing.summaryThresholdTokens)
-    : "140K";
+    : "";
   const dirty =
     modelId !== (editing?.modelId ?? "") ||
     contextWindowRaw !== initialWindow ||
@@ -159,6 +159,23 @@ function ContextPolicyDialog({
   );
   const saveState = useMutationFeedback(saveMutation);
 
+  const resetSave = saveMutation.reset;
+  const resetDelete = deleteMutation.reset;
+  useEffect(() => {
+    if (!open) {
+      resetSave();
+      resetDelete();
+    }
+  }, [open, resetDelete, resetSave]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      resetSave();
+      resetDelete();
+    }
+    onOpenChange(nextOpen);
+  };
+
   async function submit() {
     if (
       !check.valid ||
@@ -175,9 +192,9 @@ function ContextPolicyDialog({
         summaryThresholdTokens: check.summaryThresholdTokens,
       });
       toast.success(`已保存模型「${target}」的上下文策略。`);
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      handleOpenChange(false);
+    } catch {
+      // SettingsDialog displays saveMutation.error inline above the footer.
     }
   }
 
@@ -193,9 +210,9 @@ function ContextPolicyDialog({
     try {
       await deleteMutation.mutateAsync(editing.modelId);
       toast.success(`已移除「${editing.modelId}」的上下文覆写。`);
-      onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "移除失败，请重试");
+      handleOpenChange(false);
+    } catch {
+      // SettingsDialog displays deleteMutation.error inline above the footer.
     }
   }
 
@@ -210,7 +227,7 @@ function ContextPolicyDialog({
         <>
           {editing ? (
             <Button
-              className="mr-auto text-destructive"
+              className="text-destructive"
               disabled={deleteMutation.isPending || saveMutation.isPending}
               onClick={() => void remove()}
               type="button"
@@ -220,25 +237,27 @@ function ContextPolicyDialog({
               {"移除覆写"}
             </Button>
           ) : null}
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid="ctx-policy-save"
-            disabled={!check.valid || saveMutation.isPending}
-            feedback="save"
-            state={saveState}
-            type="submit"
-          >
-            {"保存覆写"}
-          </Button>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              onClick={() => handleOpenChange(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid="ctx-policy-save"
+              disabled={!check.valid || saveMutation.isPending}
+              feedback="save"
+              state={saveState}
+              type="submit"
+            >
+              {"保存覆写"}
+            </Button>
+          </div>
         </>
       }
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       onSubmit={(event) => {
         event.preventDefault();
         if (check.valid && !saveMutation.isPending) {
@@ -326,7 +345,7 @@ export function ContextPolicyPanel({ catalogReady = true }: { catalogReady?: boo
   const [editing, setEditing] = useState<ModelContextPolicyOverride | null>(null);
   const [modelId, setModelId] = useState("");
   const [contextWindowRaw, setContextWindowRaw] = useState("200K");
-  const [summaryThresholdRaw, setSummaryThresholdRaw] = useState("140K");
+  const [summaryThresholdRaw, setSummaryThresholdRaw] = useState("");
 
   const catalogModels = catalogReady ? catalog.data?.models ?? [] : [];
 
@@ -334,7 +353,7 @@ export function ContextPolicyPanel({ catalogReady = true }: { catalogReady?: boo
     setEditing(null);
     setModelId("");
     setContextWindowRaw("200K");
-    setSummaryThresholdRaw("140K");
+    setSummaryThresholdRaw("");
     setDialogOpen(true);
   }
 

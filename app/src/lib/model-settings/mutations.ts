@@ -34,6 +34,7 @@ export type ModelDiscoveryResult = {
 export function saveModelSettingsMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     gcTime: 0,
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: ModelSettingsInput) =>
       client<ModelSettingsCurrent>("/api/admin/model-settings", "config", {
         method: "PUT",
@@ -67,6 +68,7 @@ export async function testModelConnection(
 export function testModelConnectionMutationOptions() {
   return mutationOptions({
     gcTime: 0,
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: ModelSettingsInput) => testModelConnection(input),
   });
 }
@@ -85,13 +87,15 @@ export async function discoverModels(
 export function discoverModelsMutationOptions() {
   return mutationOptions({
     gcTime: 0,
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: ModelDiscoverySubmission) => discoverModels(input),
   });
 }
 
-/** 保存「备用模型」顺序并通过 invalidateQueries 刷新服务器视图。 */
+/** 保存「备用模型」顺序并通过 setQueryData + invalidateQueries 刷新服务器视图。 */
 export function saveFallbackModelsMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: async (models: string[]): Promise<{ models: string[] }> => {
       const response = await client("/api/admin/model-fallbacks", {
         method: "PUT",
@@ -105,16 +109,21 @@ export function saveFallbackModelsMutationOptions(queryClient: QueryClient) {
         throw new Error("保存失败，请重试");
       return { models: parsed.models };
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: modelSettingsKeys.fallbacks }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(modelSettingsKeys.fallbacks, saved);
+      return queryClient.invalidateQueries({
+        queryKey: modelSettingsKeys.fallbacks,
+      });
+    },
   });
 }
 
-/** 保存「摘要模型」（null = 跟随主模型）并通过 invalidateQueries 刷新服务器视图。 */
+/** 保存「摘要模型」（null = 跟随主模型）并通过 setQueryData + invalidateQueries 刷新服务器视图。 */
 export function saveHistorySummaryModelMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: async (
       model: string | null,
     ): Promise<{ model: string | null }> => {
@@ -133,9 +142,11 @@ export function saveHistorySummaryModelMutationOptions(
         throw new Error("保存失败，请重试");
       return { model: parsed.model ?? null };
     },
-    onSuccess: () =>
-      queryClient.invalidateQueries({
+    onSuccess: (saved) => {
+      queryClient.setQueryData(modelSettingsKeys.historySummary, saved);
+      return queryClient.invalidateQueries({
         queryKey: modelSettingsKeys.historySummary,
-      }),
+      });
+    },
   });
 }

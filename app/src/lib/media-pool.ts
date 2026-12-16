@@ -89,6 +89,7 @@ export async function deleteMediaPoolEntry(id: string): Promise<void> {
 
 export function createMediaPoolEntryMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (input: MediaPoolModelInput) => createMediaPoolEntry(input),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all }),
@@ -97,6 +98,7 @@ export function createMediaPoolEntryMutationOptions(queryClient: QueryClient) {
 
 export function updateMediaPoolEntryMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: ({ id, input }: { id: string; input: MediaPoolModelInput }) =>
       updateMediaPoolEntry(id, input),
     onSuccess: () =>
@@ -106,6 +108,7 @@ export function updateMediaPoolEntryMutationOptions(queryClient: QueryClient) {
 
 export function deleteMediaPoolEntryMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: (id: string) => deleteMediaPoolEntry(id),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all }),
