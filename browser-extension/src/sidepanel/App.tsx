@@ -224,6 +224,8 @@ export function App() {
   const threadReqRef = useRef(0);
   const turnRef = useRef<PanelTurn | null>(null);
   const [syncTurn, setSyncTurn] = useState<PanelTurn | null>(null);
+  const runningRef = useRef(running);
+  runningRef.current = running;
   const settingsSyncReqRef = useRef(0);
   const lastThreadRequestRef = useRef<{
     bot: BotSummary;
@@ -484,65 +486,159 @@ export function App() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [activeThreadId, selectedBot, running, threadStatus, syncTurn]);
 
-  // 建立与 Service Worker 的长连接，接收状态同步与实时事件
+  // 建立与 Service Worker 的长连接，接收状态同步与实时事件；SW 回收断连后自动指数退避重连
   useEffect(() => {
-    let port: ChromePort | null = null;
-    try {
-      port = chrome.runtime.connect({ name: "sidepanel" });
-    } catch {
-      return undefined;
-    }
+    let mounted = true;
+    let activePort: ChromePort | null = null;
+    let activeCleanup: (() => void) | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempt = 0;
 
-    let snapshotReceived = false;
-    const onMessage = (raw: unknown) => {
-      const msg = raw as PanelPushMessage | null;
-      if (!msg || typeof msg !== "object") return;
-      if (msg.type === "STATE_SNAPSHOT") {
-        snapshotReceived = true;
-        setRuntime(msg.state);
-      } else if (msg.type === "LIVE_CARD_UPDATE" || msg.type === "CHAT_STREAM_EVENT") {
-        const turn = turnRef.current;
-        if (!turn || (msg.channelId && msg.channelId !== turn.threadId)) return;
-        if (msg.streamId && msg.streamId !== turn.streamId) return;
-        if (msg.type === "LIVE_CARD_UPDATE") {
-          if (msg.channelId || msg.card.botId === selectedBotIdRef.current) setLiveCard(msg.card);
-          return;
-        }
-        if (msg.runId && turn.runId && turn.runId !== msg.runId &&
-          !(msg.event.type === "CUSTOM" && msg.event.name === "chisabot.execution")) return;
-        if (msg.runId) turn.runId = msg.runId;
-        if (turn.early) turn.early.push(msg.event);
-        else handleStreamEvent(msg.event);
-      } else if (msg.type === "PENDING_ACTION") {
-        if (!handledActionIdsRef.current.has(msg.action.id)) {
-          if (msg.action.error) {
-            handledActionIdsRef.current.add(msg.action.id);
-            setQuickActionNotice(msg.action.error);
-            void rpc({
-              type: "PANEL_ACK_PENDING_ACTION",
-              actionId: msg.action.id,
-            });
-          } else {
-            setPendingActions((prev) =>
-              prev.some((item) => item.id === msg.action.id)
-                ? prev
-                : [...prev, msg.action],
-            );
-          }
-        }
-      }
+    const scheduleReconnect = () => {
+      if (!mounted || reconnectTimer !== null) return;
+      const delayMs = Math.min(5_000, 250 * 2 ** Math.min(reconnectAttempt, 4));
+      reconnectAttempt += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectPort(true);
+      }, delayMs);
     };
 
-    port.onMessage.addListener(onMessage);
-    void rpc<{ ok: boolean; state?: CompanionRuntimeState }>({
-      type: "PANEL_GET_STATE",
-    }).then((res) => {
-      if (!snapshotReceived && res.ok && res.state) setRuntime(res.state);
-    });
+    const connectPort = (isReconnect: boolean) => {
+      if (!mounted) return;
+      let port: ChromePort;
+      try {
+        port = chrome.runtime.connect({ name: "sidepanel" });
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+
+      activePort = port;
+      let snapshotReceived = false;
+      let reconciled = false;
+
+      const reconcileActiveTurn = () => {
+        if (!isReconnect || reconciled || !mounted) return;
+        reconciled = true;
+        const activeTurn = turnRef.current;
+        if (runningRef.current && activeTurn && !activeTurn.early) {
+          setSyncTurn(activeTurn);
+        }
+      };
+
+      const onMessage = (raw: unknown) => {
+        if (!mounted || activePort !== port) return;
+        const msg = raw as PanelPushMessage | null;
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "STATE_SNAPSHOT") {
+          snapshotReceived = true;
+          reconnectAttempt = 0;
+          setRuntime(msg.state);
+          reconcileActiveTurn();
+        } else if (
+          msg.type === "LIVE_CARD_UPDATE" ||
+          msg.type === "CHAT_STREAM_EVENT"
+        ) {
+          const turn = turnRef.current;
+          if (!turn || (msg.channelId && msg.channelId !== turn.threadId)) {
+            return;
+          }
+          if (msg.streamId && msg.streamId !== turn.streamId) return;
+          if (msg.type === "LIVE_CARD_UPDATE") {
+            if (msg.channelId || msg.card.botId === selectedBotIdRef.current) {
+              setLiveCard(msg.card);
+            }
+            return;
+          }
+          if (
+            msg.runId &&
+            turn.runId &&
+            turn.runId !== msg.runId &&
+            !(
+              msg.event.type === "CUSTOM" &&
+              msg.event.name === "chisabot.execution"
+            )
+          ) {
+            return;
+          }
+          if (msg.runId) turn.runId = msg.runId;
+          if (turn.early) turn.early.push(msg.event);
+          else handleStreamEvent(msg.event);
+        } else if (msg.type === "PENDING_ACTION") {
+          if (!handledActionIdsRef.current.has(msg.action.id)) {
+            if (msg.action.error) {
+              handledActionIdsRef.current.add(msg.action.id);
+              setQuickActionNotice(msg.action.error);
+              void rpc({
+                type: "PANEL_ACK_PENDING_ACTION",
+                actionId: msg.action.id,
+              });
+            } else {
+              setPendingActions((prev) =>
+                prev.some((item) => item.id === msg.action.id)
+                  ? prev
+                  : [...prev, msg.action],
+              );
+            }
+          }
+        }
+      };
+
+      const detachListeners = () => {
+        port.onMessage.removeListener(onMessage);
+        port.onDisconnect?.removeListener(onDisconnect);
+      };
+
+      const onDisconnect = () => {
+        detachListeners();
+        if (activePort === port) {
+          activePort = null;
+          activeCleanup = null;
+        }
+        if (mounted) {
+          scheduleReconnect();
+        }
+      };
+
+      activeCleanup = () => {
+        detachListeners();
+        try {
+          port.disconnect();
+        } catch {
+          // 忽略已断开的端口异常
+        }
+      };
+
+      port.onMessage.addListener(onMessage);
+      port.onDisconnect?.addListener(onDisconnect);
+      void rpc<{ ok: boolean; state?: CompanionRuntimeState }>({
+        type: "PANEL_GET_STATE",
+      })
+        .then((res) => {
+          if (!mounted || activePort !== port) return;
+          if (res?.ok && res.state) {
+            reconnectAttempt = 0;
+            if (!snapshotReceived) {
+              setRuntime(res.state);
+            }
+            reconcileActiveTurn();
+          }
+        })
+        .catch(() => {});
+    };
+
+    connectPort(false);
 
     return () => {
-      port?.onMessage.removeListener(onMessage);
-      port?.disconnect();
+      mounted = false;
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      activeCleanup?.();
+      activeCleanup = null;
+      activePort = null;
     };
   }, [handleStreamEvent]);
 
@@ -820,8 +916,11 @@ export function App() {
   useEffect(() => {
     if (
       !runtime.auth ||
+      runtime.wsState === "revoked" ||
       bootstrapStatus !== "ready" ||
-      threadStatus !== "ready" || !activeThreadId || running ||
+      threadStatus !== "ready" ||
+      !activeThreadId ||
+      running ||
       pendingActions.length === 0
     ) {
       return;
@@ -839,15 +938,23 @@ export function App() {
     void rpc({ type: "PANEL_ACK_PENDING_ACTION", actionId: next.id });
 
     if (next.autoSend) {
-      if (!runtime.attached) {
-        void rpc({ type: "PANEL_SET_ATTACHED", attached: true });
-      }
-      void handleSend(next.prompt, next.attachments);
+      const needsAttach = !runtime.attached;
+      const selectionSeq = threadReqRef.current;
+      void (async () => {
+        if (needsAttach) {
+          await rpc({ type: "PANEL_SET_ATTACHED", attached: true }).catch(
+            () => {},
+          );
+        }
+        if (threadReqRef.current !== selectionSeq) return;
+        await handleSend(next.prompt, next.attachments);
+      })();
     } else {
       setPrefillAction(next);
     }
   }, [
     runtime.auth,
+    runtime.wsState,
     runtime.attached,
     bootstrapStatus,
     threadStatus,

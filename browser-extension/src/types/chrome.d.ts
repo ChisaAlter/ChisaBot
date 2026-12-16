@@ -82,6 +82,13 @@ export interface ChromeWebNavigationTargetDetails {
   timeStamp: number;
 }
 
+export interface ChromeWebNavigationCommittedDetails {
+  tabId: number;
+  url: string;
+  frameId: number;
+  timeStamp: number;
+}
+
 export interface ChromeContextMenuCreateProperties {
   id: string;
   parentId?: string;
@@ -129,6 +136,7 @@ export interface ChromeApi {
     >;
     onConnect: ChromeEvent<(port: ChromePort) => void>;
     onInstalled: ChromeEvent<(details: { reason: string }) => void>;
+    onStartup?: ChromeEvent<() => void>;
   };
   action?: {
     onClicked: ChromeEvent<(tab: ChromeTab) => void>;
@@ -246,6 +254,21 @@ export interface ChromeApi {
     onCreatedNavigationTarget: ChromeEvent<
       (details: ChromeWebNavigationTargetDetails) => void
     >;
+    onCommitted?: ChromeEvent<
+      (details: ChromeWebNavigationCommittedDetails) => void
+    >;
+  };
+  alarms?: {
+    create(
+      name: string,
+      alarmInfo: {
+        delayInMinutes?: number;
+        periodInMinutes?: number;
+        when?: number;
+      },
+    ): Promise<void> | undefined;
+    clear(name?: string): Promise<boolean> | undefined;
+    onAlarm: ChromeEvent<(alarm: { name: string }) => void>;
   };
   contextMenus?: {
     create(

@@ -22,7 +22,12 @@ const HOST_ID = "chisabot-companion-hud-root";
 
 const HUD_STYLES = `
 :host {
-  all: initial;
+  all: initial !important;
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
 }
 
 .cb-hud-layer {

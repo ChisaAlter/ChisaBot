@@ -32,7 +32,12 @@ const HUD_HOST_ID = "chisabot-companion-hud-root";
 
 const TOOLBAR_STYLES = `
 :host {
-  all: initial;
+  all: initial !important;
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483646 !important;
+  pointer-events: none !important;
 }
 
 .cb-sel-wrap {
@@ -523,15 +528,19 @@ function installSelectionToolbar(): void {
     }
   });
 
-  window.addEventListener(
-    "scroll",
-    () => {
-      if (wrapEl?.getAttribute("data-visible") === "true") {
-        hideToolbar();
-      }
-    },
-    { passive: true },
-  );
+  const hideIfVisible = () => {
+    if (wrapEl?.getAttribute("data-visible") === "true") {
+      hideToolbar();
+    }
+  };
+
+  window.addEventListener("scroll", hideIfVisible, {
+    passive: true,
+    capture: true,
+  });
+  window.addEventListener("resize", hideIfVisible, { passive: true });
+  window.addEventListener("popstate", hideIfVisible);
+  window.addEventListener("hashchange", hideIfVisible);
 
   try {
     chrome.storage.onChanged?.addListener((changes, areaName) => {

@@ -256,6 +256,8 @@ export function ChatComposer({
   const captureWrapRef = useRef<HTMLDivElement | null>(null);
   const tabPickerWrapRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
 
   const multiTabMode = Boolean(onListOpenTabs || attachedTabs !== undefined);
   const explicitTabs = attachedTabs ?? [];
@@ -288,25 +290,37 @@ export function ChatComposer({
     if (!prefillAction) return;
     if (prefillAction.prompt) {
       const prompt = prefillAction.prompt;
-      setRevision((prev) => ({ text: prev.text ? `${prev.text}\n${prompt}` : prompt }));
+      setRevision((prev) => ({
+        text: prev.text ? `${prev.text}\n${prompt}` : prompt,
+      }));
     }
     const incomingAttachments = prefillAction.attachments;
+    let overflowError: string | null = null;
     if (incomingAttachments && incomingAttachments.length > 0) {
-      setAttachments((prev) => {
-        const room = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
-        if (room <= 0) {
-          setAttachmentError(
-            `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件。`,
-          );
-          return prev;
+      const room = MAX_ATTACHMENTS_PER_MESSAGE - attachmentsRef.current.length;
+      if (room <= 0) {
+        overflowError = `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件。`;
+      } else {
+        if (incomingAttachments.length > room) {
+          overflowError = `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件，已保留前 ${room} 个。`;
         }
-        return [...prev, ...incomingAttachments.slice(0, room)];
-      });
+        setAttachments((prev) => {
+          const currentRoom = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
+          if (currentRoom <= 0) return prev;
+          return [...prev, ...incomingAttachments.slice(0, currentRoom)];
+        });
+      }
     }
-    setAttachmentError(null);
+    setAttachmentError(overflowError);
     onPrefillConsumed?.(prefillAction.id);
     textareaRef.current?.focus();
-  }, [prefillAction, onPrefillConsumed, setRevision, setAttachments, setAttachmentError]);
+  }, [
+    prefillAction,
+    onPrefillConsumed,
+    setRevision,
+    setAttachments,
+    setAttachmentError,
+  ]);
 
   useEffect(() => {
     if (!captureMenuOpen) return undefined;

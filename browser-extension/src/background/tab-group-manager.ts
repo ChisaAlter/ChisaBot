@@ -39,6 +39,7 @@ export interface TabGroupManagerOptions {
   chromeApi?: ChromeApi;
   maxTabs?: number;
   initialAttached?: boolean;
+  canAdoptTab?: (tab: ChromeTab, candidateUrl?: string) => boolean;
   onChange?: (snapshot: TabGroupSnapshot) => void;
   onControlledTabRemoved?: (tabId: number) => void;
 }
@@ -52,6 +53,7 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
   let tabGroupWindowId: number | null = null;
   let tabGroupBotName: string | null = null;
   const controlledTabs = new Set<number>();
+  const adoptingTabs = new Set<number>();
   const attachedTabsMap = new Map<number, TabContextSummary>();
 
   function toSummary(tab: ChromeTab): TabContextSummary | null {
@@ -199,7 +201,13 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
     color: ChromeTabGroupColor = DEFAULT_GROUP_COLOR,
   ): Promise<{ groupId: number | null; tab: ChromeTab }> {
     const tab = await api.tabs.get(tabId);
-    if (!controlledTabs.has(tabId) && controlledTabs.size >= maxTabs) {
+    const reservedOthers = adoptingTabs.has(tabId)
+      ? Math.max(0, adoptingTabs.size - 1)
+      : adoptingTabs.size;
+    if (
+      !controlledTabs.has(tabId) &&
+      controlledTabs.size + reservedOthers >= maxTabs
+    ) {
       throw new Error(
         `当前 Bot 标签组已达上限（最多 ${maxTabs} 个受控标签页），请关闭不需要的标签页后再继续。`,
       );
@@ -216,6 +224,7 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
           tabIds: [tabId],
         });
       }
+      tabGroupWindowId = tab.windowId;
     } else {
       nextGroupId = await api.tabs.group({
         tabIds: [tabId],
@@ -251,16 +260,45 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
     botName: string,
     opts: { active?: boolean } = {},
   ): Promise<ChromeTab> {
-    if (controlledTabs.size >= maxTabs) {
+    if (controlledTabs.size + adoptingTabs.size >= maxTabs) {
       throw new Error(
         `当前 Bot 标签组已达上限（最多 ${maxTabs} 个受控标签页），无法继续打开新标签页。`,
       );
     }
-    const created = await api.tabs.create({
-      url,
-      active: opts.active ?? false,
-      ...(tabGroupWindowId !== null ? { windowId: tabGroupWindowId } : {}),
-    });
+    let targetWindowId = tabGroupWindowId;
+    if (targetWindowId !== null && tabGroupId !== null && api.tabGroups) {
+      try {
+        const group = await api.tabGroups.get(tabGroupId);
+        if (group && typeof group.windowId === "number") {
+          targetWindowId = group.windowId;
+          tabGroupWindowId = group.windowId;
+        } else {
+          tabGroupId = null;
+          tabGroupWindowId = null;
+          targetWindowId = null;
+        }
+      } catch {
+        tabGroupId = null;
+        tabGroupWindowId = null;
+        targetWindowId = null;
+      }
+    }
+    let created: ChromeTab;
+    try {
+      created = await api.tabs.create({
+        url,
+        active: opts.active ?? false,
+        ...(targetWindowId !== null ? { windowId: targetWindowId } : {}),
+      });
+    } catch (error) {
+      if (targetWindowId === null) throw error;
+      tabGroupId = null;
+      tabGroupWindowId = null;
+      created = await api.tabs.create({
+        url,
+        active: opts.active ?? false,
+      });
+    }
     if (typeof created.id === "number") {
       await ensureTabInBotGroup(created.id, botName);
     }
@@ -335,21 +373,47 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
   async function adoptChildTab(
     sourceTabId: number,
     childTabId: number,
+    candidateUrl?: string,
   ): Promise<boolean> {
     // 严格隔离：仅当来源标签属于当前受控标签集合时才吸纳，绝不触碰组外标签
     if (!controlledTabs.has(sourceTabId)) return false;
     if (controlledTabs.has(childTabId)) return true;
-    if (controlledTabs.size >= maxTabs) return false;
+    if (adoptingTabs.has(childTabId)) return false;
+    if (controlledTabs.size + adoptingTabs.size >= maxTabs) return false;
+    adoptingTabs.add(childTabId);
     try {
+      const tab = await api.tabs.get(childTabId);
+      if (options.canAdoptTab && !options.canAdoptTab(tab, candidateUrl)) {
+        return false;
+      }
       await ensureTabInBotGroup(childTabId, tabGroupBotName ?? "ChisaBot");
       return true;
     } catch {
       return false;
+    } finally {
+      adoptingTabs.delete(childTabId);
     }
+  }
+
+  function removeControlledTab(tabId: number): boolean {
+    const removedControlled = controlledTabs.delete(tabId);
+    const removedAttached = attachedTabsMap.delete(tabId);
+    if (removedControlled && controlledTabs.size === 0) {
+      tabGroupId = null;
+      tabGroupWindowId = null;
+    }
+    if (removedControlled && typeof api.tabs.ungroup === "function") {
+      void Promise.resolve(api.tabs.ungroup(tabId)).catch(() => {});
+    }
+    if (removedControlled || removedAttached) {
+      emitChange();
+    }
+    return removedControlled;
   }
 
   function clearSessionGroupState(): void {
     controlledTabs.clear();
+    adoptingTabs.clear();
     tabGroupId = null;
     tabGroupWindowId = null;
     tabGroupBotName = null;
@@ -394,7 +458,7 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
   const onCreatedNavigationTarget = (
     details: ChromeWebNavigationTargetDetails,
   ) => {
-    void adoptChildTab(details.sourceTabId, details.tabId);
+    void adoptChildTab(details.sourceTabId, details.tabId, details.url);
   };
 
   const onTabCreated = (tab: ChromeTab) => {
@@ -403,7 +467,7 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
       typeof tab.openerTabId === "number" &&
       controlledTabs.has(tab.openerTabId)
     ) {
-      void adoptChildTab(tab.openerTabId, tab.id);
+      void adoptChildTab(tab.openerTabId, tab.id, tab.url ?? tab.pendingUrl);
     }
   };
 
@@ -469,6 +533,7 @@ export function createTabGroupManager(options: TabGroupManagerOptions = {}) {
     listControlledTabs,
     focusTab,
     adoptChildTab,
+    removeControlledTab,
     clearSessionGroupState,
     dispose,
   };

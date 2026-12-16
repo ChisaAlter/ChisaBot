@@ -14,7 +14,8 @@
     "storage",
     "activeTab",
     "webNavigation",
-    "contextMenus"
+    "contextMenus",
+    "alarms"
   ],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {

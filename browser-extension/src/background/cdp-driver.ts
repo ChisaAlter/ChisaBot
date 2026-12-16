@@ -167,6 +167,16 @@ export class StaleSnapshotError extends Error {
   }
 }
 
+export class BlockedOriginError extends Error {
+  readonly code = "BLOCKED_ORIGIN";
+  readonly url: string;
+  constructor(message: string, url: string) {
+    super(message);
+    this.name = "BlockedOriginError";
+    this.url = url;
+  }
+}
+
 /**
  * 与 agent-computer/src/aria-snapshot.ts 同构的 UTF-16 安全截断，避免截断半个 surrogate pair。
  */
@@ -432,6 +442,7 @@ interface SnapshotCacheRecord {
 export interface CdpDriverOptions {
   chromeApi?: ChromeApi;
   idleDetachMs?: number;
+  checkUrlAllowed?: (url: string) => string | null;
   onBeforeSyntheticInput?: (tabId: number, durationMs: number) => Promise<void>;
   onBeforeScreenshot?: (tabId: number) => Promise<void>;
   onAfterScreenshot?: (tabId: number) => Promise<void>;
@@ -448,9 +459,20 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
 
   const attachedTabs = new Set<number>();
   const attachingPromises = new Map<number, Promise<void>>();
+  const tabDetachGen = new Map<number, number>();
   const latestSnapshots = new Map<number, SnapshotCacheRecord>();
   const idleTimers = new Map<number, ReturnType<typeof setTimeout>>();
   let snapshotSeq = 0;
+
+  function currentDetachGen(tabId: number): number {
+    return tabDetachGen.get(tabId) ?? 0;
+  }
+
+  function bumpDetachGen(tabId: number): number {
+    const next = currentDetachGen(tabId) + 1;
+    tabDetachGen.set(tabId, next);
+    return next;
+  }
 
   function targetOf(tabId: number): ChromeDebuggee {
     return { tabId };
@@ -476,12 +498,15 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
   const handleDebuggerDetach = (source: ChromeDebuggee, reason: string) => {
     const tabId = source.tabId;
     if (typeof tabId !== "number") return;
-    if (!attachedTabs.has(tabId)) return;
-    attachedTabs.delete(tabId);
-    attachingPromises.delete(tabId);
+    const wasAttached = attachedTabs.delete(tabId);
+    const wasAttaching = attachingPromises.has(tabId);
+    if (!wasAttached && !wasAttaching) return;
+    bumpDetachGen(tabId);
     latestSnapshots.delete(tabId);
     clearIdleTimer(tabId);
-    options.onExternalDetach?.(tabId, reason);
+    if (wasAttached) {
+      options.onExternalDetach?.(tabId, reason);
+    }
   };
 
   api.debugger.onDetach.addListener(handleDebuggerDetach);
@@ -493,13 +518,22 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
     }
     const inflight = attachingPromises.get(tabId);
     if (inflight) {
+      const waitGen = currentDetachGen(tabId);
       await inflight;
+      if (currentDetachGen(tabId) !== waitGen || !attachedTabs.has(tabId)) {
+        throw new Error("调试器附着已断开。");
+      }
       touchIdleTimer(tabId);
       return;
     }
     const target = targetOf(tabId);
+    const myGen = currentDetachGen(tabId);
     const promise = (async () => {
       await api.debugger.attach(target, CDP_PROTOCOL_VERSION);
+      if (currentDetachGen(tabId) !== myGen) {
+        await api.debugger.detach(target).catch(() => {});
+        throw new Error("调试器附着已被取消。");
+      }
       attachedTabs.add(tabId);
       try {
         await Promise.all([
@@ -511,6 +545,12 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
         ]);
       } catch {
         // 某些受限帧域可能部分返回错误，保持 attach 状态并在具体命令中处理
+      }
+      if (currentDetachGen(tabId) !== myGen || !attachedTabs.has(tabId)) {
+        attachedTabs.delete(tabId);
+        clearIdleTimer(tabId);
+        await api.debugger.detach(target).catch(() => {});
+        throw new Error("调试器附着已被取消。");
       }
       touchIdleTimer(tabId);
     })();
@@ -535,8 +575,13 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
   }
 
   async function detach(tabId: number): Promise<void> {
+    bumpDetachGen(tabId);
     clearIdleTimer(tabId);
     latestSnapshots.delete(tabId);
+    const inflight = attachingPromises.get(tabId);
+    if (inflight) {
+      await inflight.catch(() => {});
+    }
     if (!attachedTabs.has(tabId)) return;
     attachedTabs.delete(tabId);
     try {
@@ -547,8 +592,11 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
   }
 
   async function detachAll(): Promise<void> {
-    const tabs = [...attachedTabs];
-    await Promise.all(tabs.map((tabId) => detach(tabId)));
+    const tabs = new Set<number>([
+      ...attachedTabs,
+      ...attachingPromises.keys(),
+    ]);
+    await Promise.all([...tabs].map((tabId) => detach(tabId)));
   }
 
   function isAttached(tabId: number): boolean {
@@ -703,13 +751,42 @@ export function createCdpDriver(options: CdpDriverOptions = {}) {
   async function navigate(
     tabId: number,
     url: string,
+    opts?: { checkUrlAllowed?: (landedUrl: string) => string | null },
   ): Promise<CdpNavigateResult> {
     const startedAt = Date.now();
+    const checkUrl = opts?.checkUrlAllowed ?? options.checkUrlAllowed;
     latestSnapshots.delete(tabId);
     await send(tabId, "Page.navigate", { url });
     await sleep(250);
     await waitTabComplete(tabId, 15_000);
+    if (checkUrl) {
+      try {
+        const tab = await api.tabs.get(tabId);
+        const tabUrl = tab.url ?? tab.pendingUrl ?? "";
+        if (tabUrl) {
+          const blockedByTab = checkUrl(tabUrl);
+          if (blockedByTab) {
+            throw new BlockedOriginError(blockedByTab, tabUrl);
+          }
+        }
+      } catch (err) {
+        if (err instanceof BlockedOriginError) throw err;
+      }
+      const meta = await readPageMeta(tabId);
+      if (meta.url) {
+        const blockedByMeta = checkUrl(meta.url);
+        if (blockedByMeta) {
+          throw new BlockedOriginError(blockedByMeta, meta.url);
+        }
+      }
+    }
     const content = await read(tabId);
+    if (checkUrl && content.url) {
+      const blockedAfterRead = checkUrl(content.url);
+      if (blockedAfterRead) {
+        throw new BlockedOriginError(blockedAfterRead, content.url);
+      }
+    }
     return {
       ...content,
       elapsedMs: Date.now() - startedAt,

@@ -74,6 +74,9 @@ export interface CompanionWsClientOptions {
   heartbeatMs?: number;
   silenceMs?: number;
   backoffBaseMs?: number;
+  maxBackoffMs?: number;
+  scheduleAlarmReconnect?: (delayMs: number) => void;
+  clearAlarmReconnect?: () => void;
 }
 
 export function buildDeviceWsUrl(serverUrl: string, token: string): string {
@@ -86,10 +89,13 @@ export function buildDeviceWsUrl(serverUrl: string, token: string): string {
   return url.toString();
 }
 
+const DEFAULT_MAX_RECONNECT_MS = 20_000;
+
 export function createCompanionWsClient(options: CompanionWsClientOptions) {
   const heartbeatMs = options.heartbeatMs ?? 25_000;
   const silenceMs = options.silenceMs ?? 70_000;
   const backoffBaseMs = options.backoffBaseMs ?? 1_000;
+  const maxBackoffMs = options.maxBackoffMs ?? DEFAULT_MAX_RECONNECT_MS;
 
   let socket: WsLike | null = null;
   let state: WsConnectionState = "offline";
@@ -178,13 +184,16 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
     if (stopped || state === "revoked") return;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     const exp = Math.min(attempt, 5);
-    const base = Math.min(30 * backoffBaseMs, backoffBaseMs * 2 ** exp);
+    const rawBase = Math.min(30 * backoffBaseMs, backoffBaseMs * 2 ** exp);
+    const base = Math.min(maxBackoffMs, rawBase);
     const jitter = Math.round(base * (0.15 * Math.random()));
+    const delayMs = Math.min(maxBackoffMs, base + jitter);
     attempt += 1;
+    options.scheduleAlarmReconnect?.(delayMs);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connect();
-    }, base + jitter);
+    }, delayMs);
   }
 
   async function handleCall(call: WsCallPayload) {
@@ -272,6 +281,7 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
       }
       case "welcome": {
         attempt = 0;
+        options.clearAlarmReconnect?.();
         setState("online", null);
         if (msg.device && typeof msg.device === "object") {
           options.onRemoteConfig?.(msg.device as Record<string, unknown>);
@@ -310,6 +320,7 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
         stopped = true;
         cancelAllRunningCalls();
         clearTimers();
+        options.clearAlarmReconnect?.();
         setState("revoked", "该浏览器扩展已在服务端被撤销，请重新登录绑定。");
         try {
           socket?.close(4401, "revoked");
@@ -471,6 +482,7 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
       if (code === 4401) {
         stopped = true;
         cancelAllRunningCalls();
+        options.clearAlarmReconnect?.();
         setState("revoked", "设备令牌已被撤销或失效，请重新登录。");
         options.onRevoked?.();
         return;
@@ -489,6 +501,19 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
   function start() {
     stopped = false;
     attempt = 0;
+    options.clearAlarmReconnect?.();
+    connect();
+  }
+
+  function ensureConnected(opts?: { resetBackoff?: boolean }) {
+    if (stopped || state === "revoked") return;
+    if (socket && (socket.readyState === 0 || socket.readyState === 1)) {
+      return;
+    }
+    if (opts?.resetBackoff) {
+      attempt = 0;
+    }
+    options.clearAlarmReconnect?.();
     connect();
   }
 
@@ -496,6 +521,7 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
     stopped = true;
     cancelAllRunningCalls();
     clearTimers();
+    options.clearAlarmReconnect?.();
     if (socket) {
       const s = socket;
       socket = null;
@@ -514,6 +540,7 @@ export function createCompanionWsClient(options: CompanionWsClientOptions) {
 
   return {
     start,
+    ensureConnected,
     stop,
     getState,
     sendCompanionState,

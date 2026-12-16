@@ -313,6 +313,25 @@ export function createExtensionAuth(deps: AuthDependencies = {}) {
     origin: string,
   ): Promise<CompanionAuthRecord> {
     const normalizedOrigin = normalizeServerUrl(origin);
+    let currentTabUrl = "";
+    try {
+      const tab = await api.tabs.get(tabId);
+      currentTabUrl = tab.url ?? tab.pendingUrl ?? "";
+    } catch {
+      throw new Error("目标标签页已关闭或不可访问，请重新探测后认领。");
+    }
+    let currentOrigin = "";
+    try {
+      currentOrigin = new URL(currentTabUrl).origin;
+    } catch {
+      throw new Error("目标标签页地址无效或已跳转，请重新探测后认领。");
+    }
+    if (currentOrigin !== normalizedOrigin) {
+      throw new Error(
+        "目标标签页已跳转到其他站点，出于安全原因已取消免密认领。",
+      );
+    }
+
     const payload = buildEnrollPayload();
 
     const results = await api.scripting.executeScript<
@@ -322,12 +341,19 @@ export function createExtensionAuth(deps: AuthDependencies = {}) {
         token?: string;
         device?: { id: string; name: string; ownerUserId?: string };
       },
-      [typeof payload]
+      [typeof payload, string]
     >({
       target: { tabId },
-      args: [payload],
-      func: async (enrollBody) => {
+      args: [payload, normalizedOrigin],
+      func: async (enrollBody, expectedOrigin) => {
         try {
+          if (window.location.origin !== expectedOrigin) {
+            return {
+              ok: false,
+              error:
+                "目标标签页已跳转到其他站点，出于安全原因已取消免密认领。",
+            };
+          }
           const resp = await fetch("/api/devices/enroll", {
             method: "POST",
             credentials: "include",

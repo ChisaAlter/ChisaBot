@@ -8,6 +8,7 @@ import type {
   ChromeMessageSender,
   ChromePort,
   ChromeTab,
+  ChromeWebNavigationCommittedDetails,
 } from "../types/chrome";
 import {
   type BrowserCompanionOperation,
@@ -33,7 +34,7 @@ import {
   evaluateLocalCallRisk,
   planSafeNavigationTarget,
 } from "./call-guard";
-import { createCdpDriver } from "./cdp-driver";
+import { BlockedOriginError, createCdpDriver } from "./cdp-driver";
 import { createCompanionApi } from "./companion-api";
 import {
   type BrowserCompanionEvent,
@@ -47,6 +48,7 @@ import {
   createCompanionStorage,
   defaultSettings,
   normalizeSettings,
+  SETTINGS_KEY,
 } from "./storage";
 import { createTabGroupManager } from "./tab-group-manager";
 import {
@@ -67,8 +69,22 @@ import {
  */
 
 const HUD_SCRIPT_PATH = "content/hud.js";
+const WS_RECONNECT_ALARM = "chisabot-ws-reconnect";
 const PENDING_ACTION_TTL_MS = 60_000;
 const MAX_PENDING_QUICK_ACTIONS = 10;
+
+export function normalizeSnapshotId(raw: unknown): number | null {
+  if (typeof raw === "number") {
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
 
 export const CONTEXT_MENU_IDS = {
   ROOT: "chisabot-root",
@@ -216,6 +232,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
 
   let auth: CompanionAuthRecord | null = null;
   let settings: CompanionLocalSettings = defaultSettings();
+  let hasLocalAppearance = false;
   let session: BrowserCompanionSession = createInitialBrowserCompanionSession({
     sessionId: `ext-${Date.now()}`,
     deviceId: null,
@@ -497,11 +514,52 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     }
   }
 
+  async function evictBlockedTab(tabId: number): Promise<void> {
+    hudInjectedTabs.delete(tabId);
+    await sendHudMessage(tabId, { type: "HUD_REMOVE" }).catch(() => {});
+    await cdp.detach(tabId).catch(() => {});
+    tabGroups.removeControlledTab(tabId);
+  }
+
+  async function assertTabUrlNotBlocked(
+    tabId: number,
+    observedUrl?: string | null,
+  ): Promise<void> {
+    const urlsToCheck: string[] = [];
+    if (observedUrl) urlsToCheck.push(observedUrl);
+    try {
+      const tab = await api.tabs.get(tabId);
+      const tabUrl = tab.url ?? tab.pendingUrl ?? "";
+      if (tabUrl && tabUrl !== observedUrl) urlsToCheck.push(tabUrl);
+    } catch {
+      // 忽略标签读取异常，继续校验已观测地址
+    }
+    for (const candidate of urlsToCheck) {
+      const blocked = getBlockedUrlReason(candidate, settings.blockedDomains);
+      if (blocked) {
+        await evictBlockedTab(tabId);
+        throw new Error(blocked);
+      }
+    }
+  }
+
   // ---- 同步注册所有标签组与 CDP 监听器（零 await 前置） ----
 
   const tabGroups = createTabGroupManager({
     chromeApi: api,
     initialAttached: settings.attachedByDefault,
+    canAdoptTab: (tab, candidateUrl) => {
+      const urls = [tab.url, tab.pendingUrl, candidateUrl].filter(
+        (u): u is string => typeof u === "string" && u.length > 0,
+      );
+      for (const url of urls) {
+        if (url === "about:blank") continue;
+        if (getBlockedUrlReason(url, settings.blockedDomains)) {
+          return false;
+        }
+      }
+      return true;
+    },
     onChange: () => {
       pushStateSnapshot();
     },
@@ -513,6 +571,8 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
 
   const cdp = createCdpDriver({
     chromeApi: api,
+    checkUrlAllowed: (url) =>
+      getBlockedUrlReason(url, settings.blockedDomains),
     onBeforeSyntheticInput: async (tabId, durationMs) => {
       await sendHudMessage(tabId, {
         type: "HUD_SYNTHETIC_WINDOW",
@@ -725,6 +785,12 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       "ChisaBot";
     const stepLabel = humanReadableStep(call.operation, call.args);
 
+    if (session.killSwitched) {
+      throw new Error(
+        "设备当前处于紧急停止状态，请在侧边栏重新开启附着后再继续。",
+      );
+    }
+
     if (call.operation === "browser_control") {
       const action = String(call.args.action ?? "");
       if (action === "detach") {
@@ -783,12 +849,6 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         };
       }
       return { ok: true, state: session.state };
-    }
-
-    if (session.killSwitched) {
-      throw new Error(
-        "设备当前处于紧急停止状态，请在侧边栏重新开启附着后再继续。",
-      );
     }
 
     if (call.operation === "browser_tabs") {
@@ -1000,6 +1060,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
       switch (call.operation) {
         case "browser_snapshot": {
           const snap = await cdp.snapshot(targetTabId);
+          await assertTabUrlNotBlocked(targetTabId, snap.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1032,6 +1093,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
               ? call.args.maxChars
               : undefined;
           const result = await cdp.read(targetTabId, maxChars);
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1062,7 +1124,20 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           const url = String(call.args.url ?? "").trim();
           const blocked = getBlockedUrlReason(url, settings.blockedDomains);
           if (blocked) throw new Error(blocked);
-          const result = await cdp.navigate(targetTabId, url);
+          let result: Awaited<ReturnType<typeof cdp.navigate>>;
+          try {
+            result = await cdp.navigate(targetTabId, url, {
+              checkUrlAllowed: (landedUrl) =>
+                getBlockedUrlReason(landedUrl, settings.blockedDomains),
+            });
+          } catch (err) {
+            if (err instanceof BlockedOriginError) {
+              await evictBlockedTab(targetTabId);
+              throw new Error(err.message);
+            }
+            throw err;
+          }
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           hudInjectedTabs.delete(targetTabId);
           dispatchSession({
             type: "tool_step",
@@ -1092,9 +1167,11 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         }
 
         case "browser_click": {
-          const snapshotId = Number(call.args.snapshotId);
+          const snapshotId =
+            normalizeSnapshotId(call.args.snapshotId) ?? Number.NaN;
           const ref = String(call.args.ref ?? "");
           const result = await cdp.click(targetTabId, snapshotId, ref);
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1122,14 +1199,17 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         }
 
         case "browser_hover": {
+          const normalizedSnapshotId = normalizeSnapshotId(
+            call.args.snapshotId,
+          );
           const hasRef =
             typeof call.args.ref === "string" &&
             call.args.ref.trim().length > 0 &&
-            typeof call.args.snapshotId === "number";
+            normalizedSnapshotId !== null;
           const result = hasRef
             ? await cdp.hover(
                 targetTabId,
-                Number(call.args.snapshotId),
+                normalizedSnapshotId,
                 String(call.args.ref),
               )
             : await cdp.hoverAt(
@@ -1137,6 +1217,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
                 Number(call.args.x ?? 640),
                 Number(call.args.y ?? 360),
               );
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1164,7 +1245,8 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         }
 
         case "browser_type": {
-          const snapshotId = Number(call.args.snapshotId);
+          const snapshotId =
+            normalizeSnapshotId(call.args.snapshotId) ?? Number.NaN;
           const ref = String(call.args.ref ?? "");
           const text = String(call.args.text ?? "");
           const submit = call.args.submit === true;
@@ -1175,6 +1257,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             text,
             submit,
           );
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1204,12 +1287,11 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
         case "browser_key": {
           const rawKey = String(call.args.key ?? "");
           const snapshotId =
-            typeof call.args.snapshotId === "number"
-              ? call.args.snapshotId
-              : undefined;
+            normalizeSnapshotId(call.args.snapshotId) ?? undefined;
           const ref =
             typeof call.args.ref === "string" ? call.args.ref : undefined;
           const result = await cdp.key(targetTabId, rawKey, snapshotId, ref);
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1242,6 +1324,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           const deltaX =
             typeof call.args.deltaX === "number" ? call.args.deltaX : 0;
           const result = await cdp.scroll(targetTabId, deltaY, deltaX);
+          await assertTabUrlNotBlocked(targetTabId, result.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1273,6 +1356,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             typeof call.args.quality === "number" ? call.args.quality : 78;
           const fullPage = call.args.fullPage === true;
           const shot = await cdp.screenshot(targetTabId, { quality, fullPage });
+          await assertTabUrlNotBlocked(targetTabId, shot.url);
           dispatchSession({
             type: "tool_step",
             stepLabel,
@@ -1323,10 +1407,30 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     getClientVersion: getExtensionVersion,
     getCompanionState: buildCompanionStateReport,
     createWebSocket: deps.createWebSocket,
+    scheduleAlarmReconnect: (delayMs) => {
+      try {
+        void api.alarms?.create(WS_RECONNECT_ALARM, {
+          delayInMinutes: Math.max(0.5, delayMs / 60_000),
+        });
+      } catch {
+        // 忽略无 alarms 权限的环境
+      }
+    },
+    clearAlarmReconnect: () => {
+      try {
+        void api.alarms?.clear(WS_RECONNECT_ALARM);
+      } catch {
+        // 忽略无 alarms 权限的环境
+      }
+    },
     evaluateLocalRisk: async (call) => {
       await readyPromise;
       const explicitTabId = extractExplicitTabId(call.args);
-      const candidateTabId = resolveCandidateTabId(call.args);
+      let candidateTabId = resolveCandidateTabId(call.args);
+      if (candidateTabId === null && explicitTabId === null) {
+        await tabGroups.refreshActiveTab();
+        candidateTabId = resolveCandidateTabId(call.args);
+      }
       const targetUrl =
         typeof call.args.url === "string" ? call.args.url : undefined;
       let currentTabUrl: string | undefined;
@@ -1339,15 +1443,12 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           // 忽略读取失败
         }
       }
+      const snapshotId = normalizeSnapshotId(call.args.snapshotId);
       const element =
         candidateTabId !== null &&
-        typeof call.args.snapshotId === "number" &&
+        snapshotId !== null &&
         typeof call.args.ref === "string"
-          ? cdp.lookupElement(
-              candidateTabId,
-              call.args.snapshotId,
-              call.args.ref,
-            )
+          ? cdp.lookupElement(candidateTabId, snapshotId, call.args.ref)
           : null;
 
       return evaluateLocalCallRisk({
@@ -1419,7 +1520,12 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     onStateChange: (nextState, error) => {
       wsState = nextState;
       wsError = error;
-      if (nextState === "offline" && session.state === "controlling") {
+      const hasActiveControlSession =
+        session.state === "controlling" ||
+        session.state === "yielded_to_human" ||
+        session.state === "awaiting_approval" ||
+        cdp.getAttachedTabIds().length > 0;
+      if (nextState === "offline" && hasActiveControlSession) {
         void detachAllAndClearHud({
           stopRemoteRun: false,
           event: { type: "remote_disconnect" },
@@ -1704,6 +1810,66 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
   };
   api.runtime.onInstalled.addListener(handleInstalled);
 
+  const handleStartup = () => {
+    registerContextMenus(api);
+  };
+  api.runtime.onStartup?.addListener(handleStartup);
+
+  const handleAlarm = (alarm: { name: string }) => {
+    if (alarm.name !== WS_RECONNECT_ALARM) return;
+    void readyPromise.then(() => {
+      if (auth) {
+        wsClient.ensureConnected();
+      }
+    });
+  };
+  api.alarms?.onAlarm.addListener(handleAlarm);
+
+  const handleOnline = () => {
+    void readyPromise.then(() => {
+      if (auth) {
+        wsClient.ensureConnected({ resetBackoff: true });
+      }
+    });
+  };
+  if (typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("online", handleOnline);
+  }
+
+  const handleNavigationCommitted = (
+    details: ChromeWebNavigationCommittedDetails,
+  ) => {
+    if (details.frameId !== 0) return;
+    if (!tabGroups.isControlledTab(details.tabId)) return;
+    hudInjectedTabs.delete(details.tabId);
+    void readyPromise
+      .then(async () => {
+        if (!tabGroups.isControlledTab(details.tabId)) return;
+        const blocked = getBlockedUrlReason(
+          details.url,
+          settings.blockedDomains,
+        );
+        if (blocked) {
+          await evictBlockedTab(details.tabId);
+          return;
+        }
+        if (session.hudVisible) {
+          await sendHudMessage(details.tabId, {
+            type: "HUD_UPDATE",
+            payload: {
+              state: session.state,
+              botName: session.botName || "ChisaBot",
+              botAvatarUrl: activeBotAvatarUrl,
+              stepLabel: session.currentStepLabel ?? "正在浏览页面…",
+              yieldReason: yieldNotice,
+            },
+          });
+        }
+      })
+      .catch(() => {});
+  };
+  api.webNavigation?.onCommitted?.addListener(handleNavigationCommitted);
+
   const handleActionClick = (tab: { windowId?: number }) => {
     if (typeof tab.windowId === "number") {
       void api.sidePanel?.open({ windowId: tab.windowId }).catch(() => {});
@@ -1987,6 +2153,9 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           return { ok };
         }
         case "PANEL_UPDATE_SETTINGS": {
+          if (msg.patch.appearance) {
+            hasLocalAppearance = true;
+          }
           settings = normalizeSettings({
             ...settings,
             ...msg.patch,
@@ -1995,10 +2164,11 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
               : settings.appearance,
           });
           await storage.saveSettings(settings);
-          dispatchSession({
-            type: "attach",
+          session = {
+            ...session,
             allowRemoteDispatch: settings.allowRemoteDispatch,
-          });
+            updatedAt: Date.now(),
+          };
           pushStateSnapshot();
           let syncError: string | undefined;
           if (auth) {
@@ -2029,11 +2199,18 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             selectedBotId: msg.botId,
           });
           await storage.saveSettings(settings);
-          dispatchSession({
-            type: "attach",
-            botId: msg.botId,
-            botName: msg.botName,
-          });
+          if (
+            session.state === "detached" ||
+            session.state === "idle" ||
+            session.killSwitched
+          ) {
+            session = {
+              ...session,
+              botId: msg.botId,
+              botName: msg.botName,
+              updatedAt: Date.now(),
+            };
+          }
           pushStateSnapshot();
           return { ok: true };
         }
@@ -2047,8 +2224,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
                 error: "实时连接已断开，无法提交审批，请重试。",
               };
             }
-          }
-          if (auth) {
+          } else if (auth) {
             try {
               await companionApi.decideApproval(auth, msg.id, msg.decision);
             } catch (err) {
@@ -2061,7 +2237,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
                 ),
               };
             }
-          } else if (target?.source !== "ws") {
+          } else {
             return { ok: false, error: "尚未登录，无法提交审批。" };
           }
           pendingApprovals = pendingApprovals.filter((a) => a.id !== msg.id);
@@ -2088,7 +2264,10 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             };
             await storage.saveAuth(auth);
           }
-          if (data.companionConfig || data.appearance) {
+          const applyServerAppearance = Boolean(
+            data.appearance && !hasLocalAppearance,
+          );
+          if (data.companionConfig || applyServerAppearance) {
             settings = normalizeSettings({
               ...settings,
               ...(data.companionConfig?.tier
@@ -2103,7 +2282,7 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
                       data.companionConfig.allowRemoteDispatch,
                   }
                 : {}),
-              ...(data.appearance
+              ...(applyServerAppearance && data.appearance
                 ? { appearance: { ...settings.appearance, ...data.appearance } }
                 : {}),
             });
@@ -2176,18 +2355,37 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           return { ok: true };
         }
         case "PANEL_SEND_MESSAGE": {
-          if (!auth) return { ok: false, error: "尚未登录。" };
-          const threadId = msg.channelId || msg.botId;
-          if (chats.has(threadId)) return { ok: false, error: "这段对话还在回复，请稍后发送。" };
+          const currentAuth = auth;
+          if (!currentAuth) return { ok: false, error: "尚未登录。" };
+          const initialThreadKey = msg.channelId || msg.botId;
+          if (chats.has(initialThreadKey)) {
+            return { ok: false, error: "这段对话还在回复，请稍后发送。" };
+          }
           const controller = new AbortController();
-          const chat: ChatStream = { threadId, botId: msg.botId, streamId: msg.streamId || crypto.randomUUID(), controller };
-          chats.set(threadId, chat);
+          const chat: ChatStream = {
+            threadId: initialThreadKey,
+            botId: msg.botId,
+            streamId: msg.streamId || crypto.randomUUID(),
+            controller,
+          };
+          let activeThreadKey = initialThreadKey;
+          chats.set(activeThreadKey, chat);
+          const cleanupCurrentChat = () => {
+            if (chats.get(activeThreadKey) === chat) {
+              chats.delete(activeThreadKey);
+            }
+          };
           const snap = tabGroups.snapshot();
           let resolvedAttachedTabs: TabContextSummary[] | undefined;
           if (Array.isArray(msg.attachedTabs)) {
             const verified = await verifyAttachableTabs(
               msg.attachedTabs.map((item) => item.tabId),
             );
+            if (auth !== currentAuth || chats.get(activeThreadKey) !== chat) {
+              cleanupCurrentChat();
+              controller.abort();
+              return { ok: false, error: auth ? "会话已切换。" : "尚未登录。" };
+            }
             tabGroups.setAttachedTabs(verified);
             if (verified.length > 0 && (!snap.attached || !session.attached)) {
               tabGroups.setAttached(true);
@@ -2199,10 +2397,21 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
             }
             resolvedAttachedTabs = verified;
           } else if (snap.attachedTabs.length > 0) {
-            resolvedAttachedTabs = await verifyAttachableTabs(
+            const verified = await verifyAttachableTabs(
               snap.attachedTabs.map((item) => item.tabId),
             );
+            if (auth !== currentAuth || chats.get(activeThreadKey) !== chat) {
+              cleanupCurrentChat();
+              controller.abort();
+              return { ok: false, error: auth ? "会话已切换。" : "尚未登录。" };
+            }
+            resolvedAttachedTabs = verified;
             tabGroups.setAttachedTabs(resolvedAttachedTabs);
+          }
+          if (auth !== currentAuth || chats.get(activeThreadKey) !== chat) {
+            cleanupCurrentChat();
+            controller.abort();
+            return { ok: false, error: auth ? "会话已切换。" : "尚未登录。" };
           }
           const latestSnap = tabGroups.snapshot();
           const hasExplicitTabs =
@@ -2210,64 +2419,137 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
           const attached = Array.isArray(msg.attachedTabs)
             ? hasExplicitTabs
             : latestSnap.attached && session.attached;
+          const safeActiveTab =
+            latestSnap.activeTab &&
+            isHttpPageUrl(latestSnap.activeTab.url) &&
+            !getBlockedUrlReason(
+              latestSnap.activeTab.url,
+              settings.blockedDomains,
+            )
+              ? latestSnap.activeTab
+              : null;
           const primaryAttachedTab = hasExplicitTabs
             ? (resolvedAttachedTabs?.[0] ?? null)
             : attached
-              ? latestSnap.activeTab
+              ? safeActiveTab
               : null;
           let accepted: Awaited<ReturnType<typeof companionApi.openMessageStream>>;
           try {
-            accepted = await companionApi.openMessageStream(auth, {
-              botId: msg.botId,
-              threadId: msg.channelId,
-              messageId: chat.streamId,
-              text: msg.text,
-              attached,
-              attachedTab: primaryAttachedTab,
-              ...(hasExplicitTabs ? { attachedTabs: resolvedAttachedTabs } : {}),
-              ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
-            }, controller.signal);
+            accepted = await companionApi.openMessageStream(
+              currentAuth,
+              {
+                botId: msg.botId,
+                threadId: msg.channelId,
+                messageId: chat.streamId,
+                text: msg.text,
+                attached,
+                attachedTab: primaryAttachedTab,
+                ...(hasExplicitTabs ? { attachedTabs: resolvedAttachedTabs } : {}),
+                ...(msg.attachments?.length ? { attachments: msg.attachments } : {}),
+              },
+              controller.signal,
+            );
           } catch (error) {
-            if (chats.get(threadId) === chat) chats.delete(threadId);
-            return { ok: false, error: controller.signal.aborted ? "已取消发送。"
-              : error instanceof Error && error.message ? error.message : "发送消息失败。" };
+            cleanupCurrentChat();
+            return {
+              ok: false,
+              error: controller.signal.aborted
+                ? "已取消发送。"
+                : error instanceof Error && error.message
+                  ? error.message
+                  : "发送消息失败。",
+            };
           }
-          if (chats.get(threadId) !== chat) return { ok: false, error: "会话已切换。" };
+          if (auth !== currentAuth || chats.get(activeThreadKey) !== chat) {
+            cleanupCurrentChat();
+            controller.abort();
+            return { ok: false, error: auth ? "会话已切换。" : "尚未登录。" };
+          }
+          const channelId = accepted.threadId || activeThreadKey;
+          if (channelId !== activeThreadKey) {
+            cleanupCurrentChat();
+            activeThreadKey = channelId;
+            chat.threadId = channelId;
+            chats.set(activeThreadKey, chat);
+          }
           chat.runId = accepted.runId;
           if (attached) {
             controllingChat = chat;
-            currentPhaseBadge = msg.text.slice(0, 14) || (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
+            currentPhaseBadge =
+              msg.text.slice(0, 14) ||
+              (msg.attachments?.length ? `附件(${msg.attachments.length})` : "");
             liveCard = null;
           }
-          const channelId = accepted.threadId || threadId;
           let terminal = false;
           const publish = (event: Record<string, unknown>) => {
-            if (terminal || controller.signal.aborted || chats.get(threadId) !== chat) return;
+            if (
+              terminal ||
+              controller.signal.aborted ||
+              chats.get(activeThreadKey) !== chat
+            ) {
+              return;
+            }
             if (event.threadId && event.threadId !== channelId) return;
             if (event.type === "CUSTOM" && event.name === "chisabot.execution") {
-              const execution = (event.value as { runId?: unknown } | undefined)?.runId;
-              if (typeof execution === "string" && execution) chat.runId = execution;
+              const execution = (event.value as { runId?: unknown } | undefined)
+                ?.runId;
+              if (typeof execution === "string" && execution) {
+                chat.runId = execution;
+              }
             }
             terminal = event.type === "RUN_FINISHED" || event.type === "RUN_ERROR";
-            broadcastToPanels({ type: "CHAT_STREAM_EVENT", channelId, streamId: chat.streamId, runId: chat.runId, event });
+            broadcastToPanels({
+              type: "CHAT_STREAM_EVENT",
+              channelId,
+              streamId: chat.streamId,
+              runId: chat.runId,
+              event,
+            });
           };
-          void accepted.consume(publish).catch((error) => {
-            publish({ type: "RUN_ERROR", interrupted: true, message: error instanceof Error && error.message ? error.message : "响应流中断。" });
-          }).finally(() => {
-            if (chats.get(threadId) !== chat) return;
-            publish({ type: "RUN_ERROR", interrupted: true, message: "消息已接收，正在同步回复。" });
-            chats.delete(threadId);
-            if (controllingChat !== chat) return;
-            if (liveCard) {
-              liveCard = { ...liveCard, running: false };
-              broadcastToPanels({ type: "LIVE_CARD_UPDATE", ...cardOwner(), card: liveCard });
-            }
-            controllingChat = null;
-            if (session.state === "controlling") {
-              dispatchSession({ type: "turn_complete" });
-              void syncHudOnTabs();
-            }
-          });
+          void accepted
+            .consume(publish)
+            .catch((error) => {
+              publish({
+                type: "RUN_ERROR",
+                interrupted: true,
+                message:
+                  error instanceof Error && error.message
+                    ? error.message
+                    : "响应流中断。",
+              });
+            })
+            .finally(() => {
+              if (chats.get(activeThreadKey) !== chat) return;
+              publish({
+                type: "RUN_ERROR",
+                interrupted: true,
+                message: "消息已接收，正在同步回复。",
+              });
+              chats.delete(activeThreadKey);
+              if (controllingChat !== chat) return;
+              if (liveCard) {
+                liveCard = { ...liveCard, running: false };
+                broadcastToPanels({
+                  type: "LIVE_CARD_UPDATE",
+                  ...cardOwner(),
+                  card: liveCard,
+                });
+              }
+              controllingChat = null;
+              wakeYieldWaiters(false);
+              if (session.state === "controlling") {
+                dispatchSession({ type: "turn_complete" });
+                void syncHudOnTabs();
+              } else if (
+                session.state === "yielded_to_human" ||
+                session.state === "awaiting_approval"
+              ) {
+                void detachAllAndClearHud({
+                  stopRemoteRun: false,
+                  event: { type: "detach", reason: "user_close_hud" },
+                });
+              }
+            });
           return { ok: true, streamId: chat.streamId, runId: chat.runId, channelId };
         }
         case "PANEL_STOP_RUN": {
@@ -2318,10 +2600,22 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
   // ---- 后台异步恢复状态（不阻塞上述同步监听器注册） ----
 
   const readyPromise = (async () => {
-    const [loadedAuth, loadedSettings] = await Promise.all([
+    const [loadedAuth, rawSettingsRecord] = await Promise.all([
       storage.loadAuth().catch(() => null),
-      storage.loadSettings().catch(() => defaultSettings()),
+      api.storage.local.get(SETTINGS_KEY).catch(() => ({})),
     ]);
+    const rawSettings = (rawSettingsRecord as Record<string, unknown>)[
+      SETTINGS_KEY
+    ];
+    hasLocalAppearance = Boolean(
+      rawSettings &&
+        typeof rawSettings === "object" &&
+        "appearance" in rawSettings &&
+        (rawSettings as { appearance?: unknown }).appearance &&
+        typeof (rawSettings as { appearance?: unknown }).appearance ===
+          "object",
+    );
+    const loadedSettings = normalizeSettings(rawSettings);
     auth = loadedAuth;
     settings = loadedSettings;
     tabGroups.setAttached(settings.attachedByDefault);
@@ -2344,7 +2638,6 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     }
 
     await tabGroups.refreshActiveTab();
-    registerContextMenus(api);
     if (auth) {
       wsClient.start();
     }
@@ -2356,6 +2649,12 @@ export function initializeBackgroundRuntime(deps: BackgroundRuntimeDeps = {}) {
     tabGroups.dispose();
     cdp.dispose();
     api.runtime.onInstalled.removeListener(handleInstalled);
+    api.runtime.onStartup?.removeListener(handleStartup);
+    api.alarms?.onAlarm.removeListener(handleAlarm);
+    if (typeof globalThis.removeEventListener === "function") {
+      globalThis.removeEventListener("online", handleOnline);
+    }
+    api.webNavigation?.onCommitted?.removeListener(handleNavigationCommitted);
     api.action?.onClicked.removeListener(handleActionClick);
     api.contextMenus?.onClicked.removeListener(handleContextMenuClick);
     api.commands?.onCommand.removeListener(handleCommand);
