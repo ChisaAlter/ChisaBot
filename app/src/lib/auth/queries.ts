@@ -1,7 +1,8 @@
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import {
   clearLoginRedirectMark,
+  clearSignRedirectState,
   goToLogin,
   isGatewayLoginRequired,
 } from "@/lib/auth/login-redirect";
@@ -88,8 +89,11 @@ async function currentUser({ signal }: { signal: AbortSignal }): Promise<Authent
         }
         if (!response.ok) throw new Error(`无法加载当前用户 (${response.status})`);
         const body = (await response.json()) as { user: AuthenticatedUser };
-        // 登录确认有效：重置 /login 循环保护的 30 秒窗口（见 login-redirect.ts）。
-        if (typeof window !== "undefined") clearLoginRedirectMark();
+        // 登录确认有效：重置 /login 循环保护的 30 秒窗口及非网关 /sign 跳转标记（见 login-redirect.ts）。
+        if (typeof window !== "undefined") {
+          clearLoginRedirectMark();
+          clearSignRedirectState();
+        }
         return body.user;
       })(),
       aborted,
@@ -108,4 +112,22 @@ export function currentUserQueryOptions() {
     staleTime: 60_000,
     retry: false,
   });
+}
+
+/**
+ * 收到非网关业务接口 401 时复检当前会话：强制拉取最新 /api/me 更新 React Query 缓存，
+ * 仅在明确返回 401（user === null）时报告会话已失效。
+ */
+export function createCurrentUserRevalidator(queryClient: QueryClient) {
+  return async (): Promise<boolean> => {
+    try {
+      const user = await queryClient.fetchQuery({
+        ...currentUserQueryOptions(),
+        staleTime: 0,
+      });
+      return user === null;
+    } catch {
+      return false;
+    }
+  };
 }

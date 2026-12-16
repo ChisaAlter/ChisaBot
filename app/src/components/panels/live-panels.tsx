@@ -1255,7 +1255,6 @@ export const LivePanelList = memo(function LivePanelList({
 }) {
   const list = useLivePanels(botId, { active });
   const queryClient = useQueryClient();
-  const key = livePanelKeys.list(botId);
   // 撤销可能在删除请求回来之前就点了：先等删除落地，再恢复，服务端顺序不会反。
   const deleting = useRef(new Map<string, Promise<unknown>>());
   const restore = useMutation({
@@ -1267,15 +1266,19 @@ export const LivePanelList = memo(function LivePanelList({
       });
     },
     onMutate: async ({ panel, index }) => {
-      await queryClient.cancelQueries({ queryKey: key });
-      queryClient.setQueryData<LivePanel[]>(key, (old = []) =>
+      const panelKey = livePanelKeys.list(panel.botId);
+      await queryClient.cancelQueries({ queryKey: panelKey });
+      queryClient.setQueryData<LivePanel[]>(panelKey, (old = []) =>
         old.some((o) => o.id === panel.id)
           ? old
           : [...old.slice(0, index), panel, ...old.slice(index)],
       );
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "撤销失败"),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSettled: (_data, _error, { panel }) =>
+      queryClient.invalidateQueries({
+        queryKey: livePanelKeys.list(panel.botId),
+      }),
   });
   const remove = useMutation({
     mutationFn: (p: LivePanel) => {
@@ -1290,10 +1293,11 @@ export const LivePanelList = memo(function LivePanelList({
       return request;
     },
     onMutate: async (p) => {
-      await queryClient.cancelQueries({ queryKey: key });
-      const before = queryClient.getQueryData<LivePanel[]>(key);
+      const panelKey = livePanelKeys.list(p.botId);
+      await queryClient.cancelQueries({ queryKey: panelKey });
+      const before = queryClient.getQueryData<LivePanel[]>(panelKey);
       const index = Math.max(0, before?.findIndex((o) => o.id === p.id) ?? 0);
-      queryClient.setQueryData<LivePanel[]>(key, (old) =>
+      queryClient.setQueryData<LivePanel[]>(panelKey, (old) =>
         old?.filter((o) => o.id !== p.id),
       );
       toast.undo(`已删除「${p.title}」`, () =>
@@ -1302,10 +1306,15 @@ export const LivePanelList = memo(function LivePanelList({
       return { before };
     },
     onError: (e, p, ctx) => {
-      if (ctx?.before) queryClient.setQueryData(key, ctx.before);
+      if (ctx?.before) {
+        queryClient.setQueryData(livePanelKeys.list(p.botId), ctx.before);
+      }
       toast.error(e instanceof Error ? e.message : `「${p.title}」删除失败`);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSettled: (_data, _error, p) =>
+      queryClient.invalidateQueries({
+        queryKey: livePanelKeys.list(p.botId),
+      }),
   });
   const removeMutate = remove.mutate;
   const handleRemove = useCallback(
@@ -1334,12 +1343,14 @@ export const LivePanelList = memo(function LivePanelList({
     ),
     [active, handleRemove],
   );
+  const panels = list.data ?? EMPTY_PANELS;
+  if (panels.length === 0) return null;
   return (
     <PanelBoard
       botId={botId}
       drawer={drawer}
       key={botId}
-      panels={list.data ?? EMPTY_PANELS}
+      panels={panels}
       width={width}
       renderCard={renderCard}
     />

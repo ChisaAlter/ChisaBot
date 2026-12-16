@@ -637,40 +637,6 @@ const PanelRailBody = memo(function PanelRailBody({
             <RailNote>
               {rosterPending ? "正在加载机器人…" : "还没有可用的机器人。"}
             </RailNote>
-          ) : liveList.isPending && !liveMounted && !hasLive ? (
-            <div
-              aria-busy="true"
-              className="flex flex-col gap-3 p-1"
-              data-testid="rail-panels-skeleton"
-              role="status"
-            >
-              <Skeleton className="h-28 w-full rounded-2xl" />
-              <Skeleton className="h-20 w-full rounded-2xl" />
-            </div>
-          ) : liveList.isError && !liveMounted && !hasLive ? (
-            <ErrorCard
-              action={
-                <Button
-                  className="mt-2"
-                  data-testid="rail-panels-retry"
-                  disabled={liveList.isFetching}
-                  onClick={() => void liveList.refetch()}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {liveList.isFetching ? "重试中…" : "重试"}
-                </Button>
-              }
-              className="m-1"
-              description={"刷新一下再试；不会影响聊天和已有对话。"}
-              detail={
-                liveList.error instanceof Error
-                  ? liveList.error.message
-                  : undefined
-              }
-              title={"面板暂时无法加载"}
-            />
           ) : (
             <>
               {liveMounted || hasLive ? (
@@ -681,7 +647,41 @@ const PanelRailBody = memo(function PanelRailBody({
                   width={width}
                 />
               ) : null}
-              {liveList.isSuccess && (liveList.data?.length ?? 0) === 0 ? (
+              {liveList.isPending && !liveList.data ? (
+                <div
+                  aria-busy="true"
+                  className="flex flex-col gap-3 p-1"
+                  data-testid="rail-panels-skeleton"
+                  role="status"
+                >
+                  <Skeleton className="h-28 w-full rounded-2xl" />
+                  <Skeleton className="h-20 w-full rounded-2xl" />
+                </div>
+              ) : liveList.isError && !liveList.data ? (
+                <ErrorCard
+                  action={
+                    <Button
+                      className="mt-2"
+                      data-testid="rail-panels-retry"
+                      disabled={liveList.isFetching}
+                      onClick={() => void liveList.refetch()}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      {liveList.isFetching ? "重试中…" : "重试"}
+                    </Button>
+                  }
+                  className="m-1"
+                  description={"刷新一下再试；不会影响聊天和已有对话。"}
+                  detail={
+                    liveList.error instanceof Error
+                      ? liveList.error.message
+                      : undefined
+                  }
+                  title={"面板暂时无法加载"}
+                />
+              ) : liveList.isSuccess && (liveList.data?.length ?? 0) === 0 ? (
                 <div
                   className="rail-empty lg-card lg-surface flex flex-col items-center gap-3"
                   data-surface="panel"

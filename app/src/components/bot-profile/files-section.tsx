@@ -1,16 +1,18 @@
 import { IconArrowUpRight, IconWorld } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Fragment, useState } from "react";
-import type { ChatFileView } from "../../../../shared/chat-files";
-import type { PageView } from "../../../../shared/pages";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { PageSection } from "@/components/layout/page-shell";
 import { FileCard } from "@/components/rich-previews/rich-previews";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/skyglass";
+import { toast } from "@/components/ui/toast";
 import { botChatFilesQueryOptions, fetchBotChatFiles } from "@/lib/chat-files";
 import { agoText } from "@/lib/im";
 import { pagesQueryOptions } from "@/lib/pages";
+import { formatUserError } from "@/lib/user-error";
+import type { ChatFileView } from "../../../../shared/chat-files";
+import type { PageView } from "../../../../shared/pages";
 
 /**
  * 机器人资料页「文件与页面」分区（CB-092，DESIGN.md §47、§113）。
@@ -91,11 +93,22 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
   const [extraFiles, setExtraFiles] = useState<ChatFileView[]>([]);
   const [hasMore, setHasMore] = useState(() => firstBatch.length > PAGE_SIZE);
   const [loadingMore, setLoadingMore] = useState(false);
+  const activeAgentIdRef = useRef(agentId);
+  const loadEpochRef = useRef(0);
+  activeAgentIdRef.current = agentId;
+
+  useEffect(() => {
+    return () => {
+      loadEpochRef.current += 1;
+    };
+  }, []);
 
   if (resetKey !== prevResetKey) {
     setPrevResetKey(resetKey);
+    loadEpochRef.current += 1;
     setExtraFiles([]);
     setHasMore(firstBatch.length > PAGE_SIZE);
+    setLoadingMore(false);
   }
 
   const files = [
@@ -110,16 +123,36 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
   const loadMore = async () => {
     const last = files.at(-1);
     if (!last || loadingMore) return;
+    const requestedAgentId = agentId;
+    const epoch = ++loadEpochRef.current;
     setLoadingMore(true);
     try {
-      const next = await fetchBotChatFiles(agentId, {
+      const next = await fetchBotChatFiles(requestedAgentId, {
         limit: PAGE_SIZE + 1,
         before: last.createdAt,
       });
+      if (
+        activeAgentIdRef.current !== requestedAgentId ||
+        loadEpochRef.current !== epoch
+      ) {
+        return;
+      }
       setExtraFiles((prev) => [...prev, ...next.slice(0, PAGE_SIZE)]);
       setHasMore(next.length > PAGE_SIZE);
+    } catch (error) {
+      if (
+        activeAgentIdRef.current === requestedAgentId &&
+        loadEpochRef.current === epoch
+      ) {
+        toast.error(formatUserError(error, "加载更多文件失败，请稍后重试。"));
+      }
     } finally {
-      setLoadingMore(false);
+      if (
+        activeAgentIdRef.current === requestedAgentId &&
+        loadEpochRef.current === epoch
+      ) {
+        setLoadingMore(false);
+      }
     }
   };
 

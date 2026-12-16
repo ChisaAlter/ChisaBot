@@ -192,8 +192,10 @@ export function PendingInbox() {
         succeeded: number;
         failed: number;
       }>[] = [];
+      const taskMeta: { kind: "confirm" | "approval"; count: number }[] = [];
       if (confirmIds.length > 0) {
         const confirmDecision = mode === "deny" ? "deny" : "approve";
+        taskMeta.push({ kind: "confirm", count: confirmIds.length });
         tasks.push(
           bulkDecideConfirmations(confirmIds, confirmDecision).then((res) => ({
             kind: "confirm" as const,
@@ -208,6 +210,7 @@ export function PendingInbox() {
             : mode === "allow_session"
               ? "allow_session"
               : "allow_once";
+        taskMeta.push({ kind: "approval", count: approvalIds.length });
         tasks.push(
           bulkDecideApprovals(approvalIds, approvalDecision).then((res) => ({
             kind: "approval" as const,
@@ -215,13 +218,24 @@ export function PendingInbox() {
           })),
         );
       }
-      const batches = await Promise.all(tasks);
+      const settled = await Promise.allSettled(tasks);
       let succeeded = 0;
       let failed = 0;
       const failedErrors: string[] = [];
       const resolvedConfirmIds = new Set<string>();
       const resolvedApprovalIds = new Set<string>();
-      for (const batch of batches) {
+      for (let i = 0; i < settled.length; i += 1) {
+        const outcome = settled[i];
+        const meta = taskMeta[i];
+        if (!outcome || !meta) continue;
+        if (outcome.status === "rejected") {
+          failed += meta.count;
+          failedErrors.push(
+            formatUserError(outcome.reason, "部分批量审批未能完成"),
+          );
+          continue;
+        }
+        const batch = outcome.value;
         succeeded += batch.succeeded;
         failed += batch.failed;
         for (const item of batch.results) {
@@ -779,6 +793,7 @@ function QuestionCard({
     async (input: { response: string; answers?: Record<string, unknown> }) => {
       await answerPersonQuestion(question.id, input.response, input.answers);
       await onDone();
+      return true as const;
     },
     {
       errorToast: (error) =>
@@ -848,8 +863,9 @@ function QuestionCard({
           onSubmitFields={(answers) => {
             if (!busy) void send.run({ response: "", answers });
           }}
-          onSubmitText={(response) => {
-            if (!busy) void send.run({ response });
+          onSubmitText={async (response) => {
+            if (busy) return false;
+            return (await send.run({ response })) === true;
           }}
           placeholder="你的回答"
           questionText={question.question}

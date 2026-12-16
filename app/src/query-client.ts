@@ -1,5 +1,11 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
+import {
+  isAuthRedirecting,
+  isLoginLoopDetected,
+  registerUnauthorizedRevalidator,
+} from "@/lib/auth/login-redirect";
+import { createCurrentUserRevalidator } from "@/lib/auth/queries";
 import { ClientError } from "@/lib/client";
 import { redactDiagnosticText } from "@/lib/diagnostics/ring-buffer";
 import { presentUserError } from "@/lib/user-error";
@@ -25,8 +31,10 @@ function isIgnoredGlobalError(error: unknown): boolean {
   ) {
     return true;
   }
-  // 401 is handled centrally by the login redirect flow.
-  if (error instanceof ClientError && error.status === 401) return true;
+  // 401 is suppressed only when a login / sign-in redirect (or loop notice) is active.
+  if (error instanceof ClientError && error.status === 401) {
+    return isAuthRedirecting() || isLoginLoopDetected();
+  }
   return false;
 }
 
@@ -76,3 +84,4 @@ export function createAppQueryClient(): QueryClient {
 }
 
 export const queryClient = createAppQueryClient();
+registerUnauthorizedRevalidator(createCurrentUserRevalidator(queryClient));

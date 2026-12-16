@@ -216,6 +216,137 @@ function ToolRuleSeg({ group, current, onPick, disabled }: { group: WorkflowTool
   );
 }
 
+function parseOptionList(raw: string): string[] {
+  return raw
+    .split(/[,，、]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function OptionsListInput({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string[] | undefined;
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+}) {
+  const joined = (value ?? []).join("，");
+  const [draft, setDraft] = useState(joined);
+  const [focused, setFocused] = useState(false);
+  const [prevJoined, setPrevJoined] = useState(joined);
+
+  if (!focused && joined !== prevJoined) {
+    setPrevJoined(joined);
+    setDraft(joined);
+  }
+
+  return (
+    <Input
+      disabled={disabled}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = parseOptionList(draft);
+        const normalized = parsed.join("，");
+        setDraft(normalized);
+        setPrevJoined(normalized);
+        onChange(parsed);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const parsed = parseOptionList(raw);
+        setPrevJoined(parsed.join("，"));
+        onChange(parsed);
+      }}
+      onFocus={() => setFocused(true)}
+      value={draft}
+    />
+  );
+}
+
+function formatFiniteNumber(value: number | undefined): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : "";
+}
+
+function parseDraftNumber(
+  raw: string,
+  integer: boolean,
+): { kind: "empty" } | { kind: "valid"; value: number } | { kind: "invalid" } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { kind: "empty" };
+  if (integer && !/^-?\d+$/.test(trimmed)) return { kind: "invalid" };
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return { kind: "invalid" };
+  return { kind: "valid", value: integer ? Math.round(parsed) : parsed };
+}
+
+function NumericDraftInput({
+  value,
+  onChange,
+  integer = false,
+  disabled,
+  placeholder,
+}: {
+  value: number | undefined;
+  onChange: (next: number | undefined) => void;
+  integer?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
+}) {
+  const formatted = formatFiniteNumber(value);
+  const [draft, setDraft] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+  const [prevFormatted, setPrevFormatted] = useState(formatted);
+
+  if (!focused && formatted !== prevFormatted) {
+    setPrevFormatted(formatted);
+    setDraft(formatted);
+  }
+
+  return (
+    <Input
+      disabled={disabled}
+      inputMode={integer ? "numeric" : "decimal"}
+      onBlur={() => {
+        setFocused(false);
+        const result = parseDraftNumber(draft, integer);
+        if (result.kind === "empty") {
+          setDraft("");
+          setPrevFormatted("");
+          onChange(undefined);
+        } else if (result.kind === "valid") {
+          const normalized = String(result.value);
+          setDraft(normalized);
+          setPrevFormatted(normalized);
+          onChange(result.value);
+        } else {
+          setDraft(formatted);
+          setPrevFormatted(formatted);
+        }
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const result = parseDraftNumber(raw, integer);
+        if (result.kind === "empty") {
+          setPrevFormatted("");
+          onChange(undefined);
+        } else if (result.kind === "valid") {
+          setPrevFormatted(String(result.value));
+          onChange(result.value);
+        }
+      }}
+      onFocus={() => setFocused(true)}
+      placeholder={placeholder}
+      value={draft}
+    />
+  );
+}
+
 export function WorkflowEditor({
   value,
   onChange,
@@ -250,7 +381,6 @@ export function WorkflowEditor({
   const setInput = (index: number, patch: Partial<WorkflowInput>) => set({ inputs: def.inputs.map((s, i) => (i === index ? { ...s, ...patch } : s)) });
   const constraints = def.constraints ?? {};
   const setConstraints = (patch: Partial<WorkflowDefinition["constraints"]>) => set({ constraints: { ...constraints, ...patch } });
-  const num = (text: string) => (text.trim() === "" ? undefined : Math.round(Number(text)));
 
   return (
     <div className="wf-editor">
@@ -434,7 +564,31 @@ export function WorkflowEditor({
                   />
                 </Field>
                 <Field label="默认值">
-                  <Input disabled={readOnly} onChange={(e) => setInput(index, { default: e.target.value === "" ? undefined : input.type === "number" ? Number(e.target.value) : e.target.value })} value={input.default === undefined ? "" : String(input.default)} />
+                  {input.type === "number" ? (
+                    <NumericDraftInput
+                      disabled={readOnly}
+                      onChange={(next) => setInput(index, { default: next })}
+                      value={
+                        typeof input.default === "number" &&
+                        Number.isFinite(input.default)
+                          ? input.default
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <Input
+                      disabled={readOnly}
+                      onChange={(e) =>
+                        setInput(index, {
+                          default:
+                            e.target.value === "" ? undefined : e.target.value,
+                        })
+                      }
+                      value={
+                        input.default === undefined ? "" : String(input.default)
+                      }
+                    />
+                  )}
                 </Field>
                 <label
                   className="wf-field is-inline wf-field-switch"
@@ -451,7 +605,11 @@ export function WorkflowEditor({
                 </label>
                 {input.type === "select" ? (
                   <Field className="wf-span-3" hint="用逗号或顿号分隔" label="选项">
-                    <Input disabled={readOnly} onChange={(e) => setInput(index, { options: e.target.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) })} value={(input.options ?? []).join("，")} />
+                    <OptionsListInput
+                      disabled={readOnly}
+                      onChange={(options) => setInput(index, { options })}
+                      value={input.options}
+                    />
                   </Field>
                 ) : (
                   <Field className="wf-span-3" label="提示文字">
@@ -556,16 +714,16 @@ export function WorkflowEditor({
         <CardHeader description="服务器强制执行：超出就停下并记进运行记录和审计。" title="约束" />
         <CardBody className="wf-grid-2">
           <Field hint={`留空 = 步骤数（${def.steps.length}）`} label="最多步骤数">
-            <Input disabled={readOnly} inputMode="numeric" onChange={(e) => setConstraints({ maxSteps: num(e.target.value) })} placeholder={String(def.steps.length)} value={constraints.maxSteps ?? ""} />
+            <NumericDraftInput disabled={readOnly} integer onChange={(maxSteps) => setConstraints({ maxSteps })} placeholder={String(def.steps.length)} value={constraints.maxSteps} />
           </Field>
           <Field hint="估算：输入 + 输出；留空 = 60000" label="Token 预算">
-            <Input disabled={readOnly} inputMode="numeric" onChange={(e) => setConstraints({ maxTokens: num(e.target.value) })} placeholder="60000" value={constraints.maxTokens ?? ""} />
+            <NumericDraftInput disabled={readOnly} integer onChange={(maxTokens) => setConstraints({ maxTokens })} placeholder="60000" value={constraints.maxTokens} />
           </Field>
           <Field hint="不含等待审批的时间；留空 = 20" label="时间上限（分钟）">
-            <Input disabled={readOnly} inputMode="numeric" onChange={(e) => setConstraints({ timeLimitMinutes: num(e.target.value) })} placeholder="20" value={constraints.timeLimitMinutes ?? ""} />
+            <NumericDraftInput disabled={readOnly} integer onChange={(timeLimitMinutes) => setConstraints({ timeLimitMinutes })} placeholder="20" value={constraints.timeLimitMinutes} />
           </Field>
           <Field hint="1–5；留空 = 5" label="单步时间上限（分钟）">
-            <Input disabled={readOnly} inputMode="numeric" onChange={(e) => setConstraints({ stepTimeoutMinutes: num(e.target.value) })} placeholder="5" value={constraints.stepTimeoutMinutes ?? ""} />
+            <NumericDraftInput disabled={readOnly} integer onChange={(stepTimeoutMinutes) => setConstraints({ stepTimeoutMinutes })} placeholder="5" value={constraints.stepTimeoutMinutes} />
           </Field>
           <Field label="最终输出格式">
             <SimpleSelect
@@ -577,7 +735,7 @@ export function WorkflowEditor({
             />
           </Field>
           <Field hint="超出会截断；留空不限" label="最终输出最多字数">
-            <Input disabled={readOnly} inputMode="numeric" onChange={(e) => setConstraints({ output: { ...constraints.output, maxChars: num(e.target.value) } })} value={constraints.output?.maxChars ?? ""} />
+            <NumericDraftInput disabled={readOnly} integer onChange={(maxChars) => setConstraints({ output: { ...constraints.output, maxChars } })} value={constraints.output?.maxChars} />
           </Field>
           <Field className="wf-span-2" label="对最终输出的要求">
             <Input disabled={readOnly} maxLength={1000} onChange={(e) => setConstraints({ output: { ...constraints.output, instructions: e.target.value || undefined } })} placeholder="例如：先给表格，再给结论" value={constraints.output?.instructions ?? ""} />

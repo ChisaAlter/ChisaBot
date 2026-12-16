@@ -304,7 +304,7 @@ export function UserFormFields({
             ) : null}
 
             {field.type === "confirm" ? (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Switch
                   aria-describedby={describedBy}
                   aria-invalid={hasError ? true : undefined}
@@ -314,9 +314,35 @@ export function UserFormFields({
                   id={controlId}
                   onCheckedChange={(checked) => set(field.id, checked)}
                 />
-                <span className="text-sm text-[var(--ink-3)]">
-                  {answers[field.id] === true ? "是" : "否"}
-                </span>
+                <div className="inline-flex items-center gap-1">
+                  <Button
+                    aria-pressed={answers[field.id] === true}
+                    data-confirm-choice="yes"
+                    disabled={busy || expired}
+                    onClick={() => set(field.id, true)}
+                    size="xs"
+                    type="button"
+                    variant={answers[field.id] === true ? "secondary" : "ghost"}
+                  >
+                    {"是"}
+                  </Button>
+                  <Button
+                    aria-pressed={answers[field.id] === false}
+                    data-confirm-choice="no"
+                    disabled={busy || expired}
+                    onClick={() => set(field.id, false)}
+                    size="xs"
+                    type="button"
+                    variant={answers[field.id] === false ? "secondary" : "ghost"}
+                  >
+                    {"否"}
+                  </Button>
+                </div>
+                {answers[field.id] === undefined ? (
+                  <span className="text-xs text-[var(--ink-4)]">
+                    {"未选择"}
+                  </span>
+                ) : null}
               </div>
             ) : null}
 
@@ -360,13 +386,15 @@ export function StructuredQuestionBody({
   placeholder?: string;
   submitLabel?: string;
   extraActions?: React.ReactNode;
-  onSubmitText: (response: string) => void;
+  onSubmitText: (response: string) => unknown;
   onSubmitFields: (answers: Record<string, unknown>) => void;
 }) {
   const [text, setText] = useState("");
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const options = extractQuestionOptions(questionText);
   const hasFields = Boolean(fields && fields.length > 0);
+  const isBusy = busy || submitting;
 
   if (expired) {
     return (
@@ -397,12 +425,23 @@ export function StructuredQuestionBody({
     );
   }
 
-  const submit = (value: string, option?: string) => {
+  const submit = async (value: string, option?: string) => {
     const trimmed = value.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || isBusy) return;
     if (option) setSelectedOption(option);
-    setText("");
-    onSubmitText(trimmed);
+    setSubmitting(true);
+    try {
+      const outcome = await onSubmitText(trimmed);
+      if (outcome === false) {
+        if (option) setSelectedOption(null);
+        return;
+      }
+      setText("");
+    } catch {
+      if (option) setSelectedOption(null);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -411,8 +450,8 @@ export function StructuredQuestionBody({
         <DecisionOptionGroup
           ariaLabel="快捷选项"
           className="chat-question-opts"
-          disabled={busy}
-          onSelect={(opt) => submit(opt, opt)}
+          disabled={isBusy}
+          onSelect={(opt) => void submit(opt, opt)}
           optionClassName="chat-question-opt"
           options={options.map((opt) => ({ value: opt, label: opt }))}
           selectedValues={
@@ -425,7 +464,7 @@ export function StructuredQuestionBody({
           aria-label="你的回答"
           className="min-h-9 flex-1"
           data-unsent-watch
-          disabled={busy}
+          disabled={isBusy}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (
@@ -434,7 +473,7 @@ export function StructuredQuestionBody({
               !isComposing(event)
             ) {
               event.preventDefault();
-              submit(text);
+              void submit(text);
             }
           }}
           placeholder={placeholder}
@@ -443,12 +482,12 @@ export function StructuredQuestionBody({
         />
         <div className="decision-actions shrink-0">
           <Button
-            disabled={busy || !text.trim()}
-            onClick={() => submit(text)}
+            disabled={isBusy || !text.trim()}
+            onClick={() => void submit(text)}
             size="sm"
             type="button"
           >
-            {sending ? "发送中…" : submitLabel}
+            {sending || submitting ? "发送中…" : submitLabel}
           </Button>
           {extraActions}
         </div>

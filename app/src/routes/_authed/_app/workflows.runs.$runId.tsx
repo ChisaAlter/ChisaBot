@@ -89,12 +89,18 @@ function RunPage() {
     });
     if (!ok) return;
     await workflowsApi.cancel(runId);
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) }),
+      queryClient.invalidateQueries({ queryKey: workflowKeys.library }),
+    ]);
   });
 
   const retryRun = useAsyncAction(async (mode: "targeted_fix" | "full_redo" = "targeted_fix") => {
     await workflowsApi.retry(runId, { mode });
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) }),
+      queryClient.invalidateQueries({ queryKey: workflowKeys.library }),
+    ]);
     toast.success(mode === "targeted_fix" ? "已保留上下文继续重试" : "已从失败步骤全新重跑");
   });
 
@@ -432,7 +438,10 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
 
   const retryStep = useAsyncAction(async () => {
     await workflowsApi.retry(run.id, { stepId: step.id, mode: "targeted_fix" });
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(run.id) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workflowKeys.run(run.id) }),
+      queryClient.invalidateQueries({ queryKey: workflowKeys.library }),
+    ]);
     toast.success(`已从「${step.name}」继续重试`);
   });
 
@@ -442,7 +451,10 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
       mode: "targeted_fix",
       singleStep: true,
     });
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(run.id) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workflowKeys.run(run.id) }),
+      queryClient.invalidateQueries({ queryKey: workflowKeys.library }),
+    ]);
     toast.success(`已开始仅重跑「${step.name}」`);
   });
 
@@ -583,7 +595,10 @@ function ApprovalCard({
       comment.trim() || undefined,
       input.rejectTo ? { rejectTo: input.rejectTo } : undefined,
     );
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) }),
+      queryClient.invalidateQueries({ queryKey: workflowKeys.library }),
+    ]);
   });
   return (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了

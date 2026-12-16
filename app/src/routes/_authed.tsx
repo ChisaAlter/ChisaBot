@@ -1,9 +1,13 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { LazyMotion, MotionConfig } from "motion/react";
+import { useEffect } from "react";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
+  goToSign,
   isGoingToLogin,
   isLoginLoopDetected,
+  registerSignNavigator,
 } from "@/lib/auth/login-redirect";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
@@ -62,7 +66,26 @@ export const Route = createFileRoute("/_authed")({
   // The conversation provider is mounted INSIDE the authed boundary (in AuthedShell, around the chat
   // area), not at the root: the runtime endpoint requires a session, so a provider above the sign-in
   // gate would open a run for a visitor who has not signed in yet.
-  component: () => (
+  component: AuthedLayout,
+});
+
+function AuthedLayout() {
+  const navigate = useNavigate();
+  const { data: user } = useQuery(currentUserQueryOptions());
+
+  useEffect(() => {
+    return registerSignNavigator(() => {
+      void navigate({ to: "/sign", replace: true });
+    });
+  }, [navigate]);
+
+  useEffect(() => {
+    if (user === null && !isGoingToLogin() && !isLoginLoopDetected()) {
+      goToSign();
+    }
+  }, [user]);
+
+  return (
     <LazyMotion features={loadMotionFeatures}>
       <MotionConfig reducedMotion="user">
         <TooltipProvider>
@@ -94,5 +117,5 @@ export const Route = createFileRoute("/_authed")({
         </TooltipProvider>
       </MotionConfig>
     </LazyMotion>
-  ),
-});
+  );
+}

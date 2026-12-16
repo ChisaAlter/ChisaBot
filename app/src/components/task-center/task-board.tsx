@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type PointerEvent as ReactPointerEvent,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -134,6 +135,16 @@ export function TaskBoard({
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const dragCandidateRef = useRef<DragCandidate | null>(null);
   const suppressClickIdRef = useRef<string | null>(null);
+  const suppressClickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const { data: currentUser } = useQuery(currentUserQueryOptions());
   const isAdmin = currentUser?.role === "admin";
@@ -240,10 +251,24 @@ export function TaskBoard({
     setDropTarget(null);
     if (!commit || !candidate || !activeId || !target) return;
     suppressClickIdRef.current = activeId;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+    }
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      if (suppressClickIdRef.current === activeId) {
+        suppressClickIdRef.current = null;
+      }
+      suppressClickTimerRef.current = null;
+    }, 0);
 
     if (activeBoardId && board) {
       if (target.lane === candidate.sourceLane && target.beforeId === null) {
-        return;
+        const sourceLaneCards = board.cards.filter(
+          (card) => card.lane === candidate.sourceLane,
+        );
+        if (sourceLaneCards[sourceLaneCards.length - 1]?.id === activeId) {
+          return;
+        }
       }
       moveMarkdownCard.mutate({
         boardId: board.boardId,
@@ -267,6 +292,10 @@ export function TaskBoard({
   function consumeSuppressedClick(id: string): boolean {
     if (suppressClickIdRef.current === id) {
       suppressClickIdRef.current = null;
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
       return true;
     }
     return false;

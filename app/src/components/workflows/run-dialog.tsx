@@ -64,12 +64,10 @@ export function RunWorkflowDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string | null>(null);
 
-  const resetKey = open && def ? `${workflowId ?? ""}` : "";
+  const resetKey = open ? (workflowId ?? "") : "";
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
-  const [prevDef, setPrevDef] = useState(def);
-  if (resetKey !== prevResetKey || def !== prevDef) {
+  if (resetKey !== prevResetKey) {
     setPrevResetKey(resetKey);
-    setPrevDef(def);
     setValuesOverride({});
     setBindingsOverride({});
     setErrors({});

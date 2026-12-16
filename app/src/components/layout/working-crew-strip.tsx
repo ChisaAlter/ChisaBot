@@ -487,6 +487,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const [doneEntry, setDoneEntry] = useState<SettledSnapshot | null>(null);
   const [interruptedEntry, setInterruptedEntry] =
     useState<SettledSnapshot | null>(null);
+  const [errorEntry, setErrorEntry] = useState<SettledSnapshot | null>(null);
   const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(
     null,
   );
@@ -603,19 +604,24 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   );
   const lastBusyActivity = useBotActivity(lastBusy?.botId);
   const lastBusyTelemetry = useBotTelemetry(lastBusy?.botId);
+  const errorEntryTelemetry = useBotTelemetry(errorEntry?.botId);
 
   const errorBotId =
     !primaryBusy && currentChatTelemetry?.interruptedKind === "error"
       ? (idleBot?.botId ?? currentBotChat?.agentId ?? null)
-      : !primaryBusy && lastBusyTelemetry?.interruptedKind === "error"
-        ? lastBusy?.botId ?? null
-        : null;
+      : !primaryBusy && errorEntryTelemetry?.interruptedKind === "error"
+        ? (errorEntry?.botId ?? null)
+        : !primaryBusy && lastBusyTelemetry?.interruptedKind === "error"
+          ? (lastBusy?.botId ?? null)
+          : null;
   const activeErrorTelemetry =
     errorBotId === currentBotChat?.agentId
       ? currentChatTelemetry
-      : errorBotId === lastBusy?.botId
-        ? lastBusyTelemetry
-        : null;
+      : errorBotId === errorEntry?.botId
+        ? errorEntryTelemetry
+        : errorBotId === lastBusy?.botId
+          ? lastBusyTelemetry
+          : null;
   const errorSignature =
     errorBotId && activeErrorTelemetry?.interruptedKind === "error"
       ? `${errorBotId}\0${activeErrorTelemetry.errorTitle ?? ""}\0${activeErrorTelemetry.errorHint ?? ""}`
@@ -647,6 +653,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       );
       if (doneEntry !== null) setDoneEntry(null);
       if (interruptedEntry !== null) setInterruptedEntry(null);
+      if (errorEntry !== null) setErrorEntry(null);
       if (dismissedErrorKey !== null) setDismissedErrorKey(null);
       return;
     }
@@ -657,20 +664,36 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         !stoppedByError &&
         (lastBusyActivity === "interrupted" ||
           lastBusyTelemetry?.interruptedKind === "stopped");
-      if (stoppedByUser) {
+      if (stoppedByError) {
+        setErrorEntry(lastBusy);
+        setDoneEntry(null);
+        setInterruptedEntry(null);
+      } else if (stoppedByUser) {
         residencyDeadlineRef.current = Date.now() + INTERRUPTED_RESIDENCY_MS;
         setInterruptedEntry(lastBusy);
         setDoneEntry(null);
-      } else if (!stoppedByError) {
+        setErrorEntry(null);
+      } else {
         residencyDeadlineRef.current = Date.now() + DONE_RESIDENCY_MS;
         setDoneEntry(lastBusy);
         setInterruptedEntry(null);
+        setErrorEntry(null);
       }
       setLastBusy(null);
+      return;
+    }
+
+    if (
+      errorEntry !== null &&
+      errorEntryTelemetry?.interruptedKind !== "error"
+    ) {
+      setErrorEntry(null);
     }
   }, [
     dismissedErrorKey,
     doneEntry,
+    errorEntry,
+    errorEntryTelemetry?.interruptedKind,
     interruptedEntry,
     lastBusy,
     lastBusyActivity,
@@ -737,6 +760,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const errorHeroBot = useMemo(() => {
     if (!hasLiveError || !errorBotId) return null;
     if (idleBot && idleBot.botId === errorBotId) return idleBot;
+    if (errorEntry && errorEntry.botId === errorBotId) return errorEntry;
     if (lastBusy && lastBusy.botId === errorBotId) return lastBusy;
     const agents = agentsQuery.data ?? [];
     const channels = channelsQuery.data ?? [];
@@ -748,7 +772,15 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       seed: profile?.avatarSeed ?? errorBotId,
       channelId: latest?.id ?? null,
     };
-  }, [agentsQuery.data, channelsQuery.data, errorBotId, hasLiveError, idleBot, lastBusy]);
+  }, [
+    agentsQuery.data,
+    channelsQuery.data,
+    errorBotId,
+    errorEntry,
+    hasLiveError,
+    idleBot,
+    lastBusy,
+  ]);
 
   const heroBot =
     focusedBusy ??
@@ -1239,15 +1271,38 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     }
   };
 
-  const handleSingleStopClick = (event: MouseEvent) => {
+  const singleFocusedWorker =
+    focusedWorkers.length === 1 ? (focusedWorkers[0] ?? null) : null;
+  const canStopSingle = canStopFocused || singleFocusedWorker !== null;
+
+  const handleSingleStopClick = async (event: MouseEvent) => {
     event.stopPropagation();
     if (!focusedBusy) return;
+    if (!canStopSingle) {
+      setArmedSingleStop(false);
+      navigateToEntry(focusedBusy);
+      return;
+    }
     if (!armedSingleStop) {
       setArmedSingleStop(true);
       return;
     }
     setArmedSingleStop(false);
-    if (stopBotActivity(focusedBusy.botId)) {
+    let stopped = canStopFocused ? stopBotActivity(focusedBusy.botId) : false;
+    if (singleFocusedWorker) {
+      const resp = await tryClient(
+        workersApi(singleFocusedWorker.parentThreadId),
+        {
+          method: "POST",
+          body: { workerId: singleFocusedWorker.id, action: "cancel" },
+        },
+      ).catch(() => null);
+      if (resp?.ok) {
+        stopped = true;
+        void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
+      }
+    }
+    if (stopped) {
       collapseExpanded(false);
       toast.success(`已停止 ${focusedBusy.name}`);
       return;
@@ -1438,7 +1493,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       : idleBot?.topicTitle
                       ? `当前话题：${idleBot.topicTitle}`
                       : heroBot
-                        ? islandState === "idle" ? "在线待命 · 随时开始对话" : compactSummary.compactLine
+                        ? islandState === "idle" ? "在线待命 · 随时开始对话" : expandedSummary.compactLine
                         : `${pendingCount} 项操作等待你的确认`}
                   </span>
                 </div>
@@ -1449,14 +1504,16 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   <div className="dyn-stop-single-row">
                     <button
                       className="dyn-stop-btn"
-                      data-armed={armedSingleStop ? "true" : "false"}
+                      data-armed={
+                        armedSingleStop && canStopSingle ? "true" : "false"
+                      }
                       data-testid="living-island-stop-single"
-                      onClick={handleSingleStopClick}
+                      onClick={(event) => void handleSingleStopClick(event)}
                       type="button"
                     >
-                      {armedSingleStop
+                      {armedSingleStop && canStopSingle
                         ? "确认停止？"
-                        : canStopFocused
+                        : canStopSingle
                           ? "停止任务"
                           : "进对话"}
                     </button>
@@ -1481,7 +1538,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
               <div className="dyn-intent-card">
                 <div className="dyn-intent-head">
                   <span className="dyn-intent-label">
-                    {compactSummary.compactLine}
+                    {expandedSummary.compactLine}
                   </span>
                   {expanded &&
                   elapsedStartedAt !== null &&
@@ -1532,6 +1589,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                         event.stopPropagation();
                         retryBotActivity(heroBot.botId);
                         setInterruptedEntry(null);
+                        setErrorEntry(null);
                         setDismissedErrorKey(null);
                         collapseExpanded(false);
                       }}
@@ -1547,6 +1605,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       onClick={(event) => {
                         event.stopPropagation();
                         clearBotError(heroBot.botId);
+                        setErrorEntry(null);
                         if (errorSignature) setDismissedErrorKey(errorSignature);
                         collapseExpanded(false);
                       }}

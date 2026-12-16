@@ -44,6 +44,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { botCoreQueryOptions } from "@/lib/agent-core/queries";
 import { resolveBotModelMode } from "@/lib/agent-core/selectors";
+import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import {
   duplicateAgentMutationOptions,
   setAgentHiddenMutationOptions,
@@ -106,9 +107,10 @@ function AgentDialogBody({
   onClose: () => void;
 }) {
   const [section, setSection] = useState<SectionId>("general");
+  const deleted = useIsBotDeleted(agentId);
   const agent = useQuery(agentQueryOptions(agentId));
 
-  if (agent.isPending) {
+  if (!deleted && agent.isLoading) {
     return (
       <div className="flex h-[640px] max-h-[80svh] flex-col gap-4 p-6">
         <Skeleton className="h-6 w-44" />
@@ -117,7 +119,7 @@ function AgentDialogBody({
       </div>
     );
   }
-  if (agent.error || !agent.data) {
+  if (deleted || agent.error || !agent.data) {
     return (
       <p className="p-6 text-sm text-destructive" role="alert">
         {"无法加载这个机器人。"}
@@ -226,7 +228,11 @@ function AgentDialogBody({
             ) : section === "connection" ? (
               <ConnectionSection agentId={agentId} profile={profile} />
             ) : (
-              <ManageSection agentId={agentId} profile={profile} />
+              <ManageSection
+                agentId={agentId}
+                onClose={onClose}
+                profile={profile}
+              />
             )}
           </div>
         </main>
@@ -370,7 +376,13 @@ function GeneralSection({
           <ItemDescription>{"打开和这个机器人的对话。"}</ItemDescription>
         </ItemContent>
         <ItemActions>
-          <Button onClick={() => void openChat(agentId)} size="sm">
+          <Button
+            onClick={() => {
+              onClose();
+              void openChat(agentId);
+            }}
+            size="sm"
+          >
             {"去聊天"}
           </Button>
         </ItemActions>
@@ -516,9 +528,11 @@ function ConnectionSection({
 
 function ManageSection({
   agentId,
+  onClose,
   profile,
 }: {
   agentId: string;
+  onClose: () => void;
   profile: AgentProfile;
 }) {
   const queryClient = useQueryClient();
@@ -655,6 +669,7 @@ function ManageSection({
           question keeps the name in it so the wrong tab cannot delete the wrong coworker. */}
       <DeleteBotDialog
         bot={{ id: agentId, name: profile.name }}
+        onDeleted={onClose}
         onOpenChange={setConfirmingDelete}
         open={confirmingDelete}
       />
