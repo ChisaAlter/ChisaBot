@@ -489,6 +489,7 @@ export function resolveBotCoreSelectorView(
     pushUnique(ext);
   }
 
+  const hasMultipleNativeLoops = nativeOptions.length > 1;
   const defaultLabel = defaultOption
     ? `跟随全局默认（${defaultIsNative ? UNIFIED_NATIVE_CORE_LABEL : defaultOption.name}）`
     : "跟随全局默认";
@@ -500,10 +501,11 @@ export function resolveBotCoreSelectorView(
   }
   if (
     state.configuredTarget !== "default" &&
-    !configuredNativeOption &&
     !labelMap[state.configuredTarget]
   ) {
-    labelMap[state.configuredTarget] = state.effectiveName;
+    labelMap[state.configuredTarget] = configuredNativeOption
+      ? UNIFIED_NATIVE_CORE_LABEL
+      : state.effectiveName;
   }
 
   const isEffectiveNative =
@@ -511,10 +513,12 @@ export function resolveBotCoreSelectorView(
     state.effectiveTarget === "builtin" ||
     state.effectiveTarget === "dsh";
   const hasNonDefaultNativeOverride =
-    Boolean(configuredNativeOption) &&
-    configuredNativeOption?.target !== primaryNative?.target;
+    state.configuredTarget !== "default" &&
+    (configuredNativeOption
+      ? configuredNativeOption.target !== primaryNative?.target
+      : isEffectiveNative && state.configuredTarget !== primaryNative?.target);
   const selectValue =
-    defaultIsNative && configuredNativeOption
+    defaultIsNative && configuredNativeOption && hasMultipleNativeLoops
       ? "default"
       : state.configuredTarget;
   const triggerLabel =
@@ -529,7 +533,9 @@ export function resolveBotCoreSelectorView(
       : UNIFIED_NATIVE_CORE_LABEL;
   const canResetSummaryToDefault =
     state.configuredTarget !== "default" &&
-    (!isEffectiveNative || hasNonDefaultNativeOverride);
+    (!isEffectiveNative ||
+      hasNonDefaultNativeOverride ||
+      !hasMultipleNativeLoops);
 
   return {
     defaultOption,
@@ -541,7 +547,7 @@ export function resolveBotCoreSelectorView(
     selectOptions,
     defaultIsNative,
     hasExternalOptions: externalOptions.length > 0,
-    hasMultipleNativeLoops: nativeOptions.length > 1,
+    hasMultipleNativeLoops,
     isEffectiveNative,
     hasNonDefaultNativeOverride,
     selectValue,

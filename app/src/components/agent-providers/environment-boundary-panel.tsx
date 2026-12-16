@@ -13,7 +13,10 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { saveEnvironmentSettingsMutationOptions } from "@/lib/agent-core/mutations";
-import type { AgentEnvironmentSummary } from "@/lib/local-agents";
+import type {
+  AgentEnvironmentSummary,
+  DeviceAgentPatch,
+} from "@/lib/local-agents";
 import {
   AGENT_PROFILES,
   type AgentProfile,
@@ -22,6 +25,51 @@ import {
   type Isolation,
   PROFILE_INFO,
 } from "../../../../shared/local-agents";
+
+type EditableAgentProfile = Exclude<AgentProfile, "full">;
+
+const EDITABLE_PROFILES: readonly EditableAgentProfile[] =
+  AGENT_PROFILES.filter(
+    (p): p is EditableAgentProfile => p !== "full",
+  );
+
+function normalizeEditableProfile(
+  profile: AgentProfile,
+): EditableAgentProfile {
+  return profile === "full" ? "workspace" : profile;
+}
+
+type BoundaryField =
+  | "profile"
+  | "isolation"
+  | "network"
+  | "memberAccess"
+  | "workspaceRoots";
+
+type BoundaryDraft = {
+  profile: EditableAgentProfile;
+  isolation: Isolation;
+  network: boolean;
+  memberAccess: boolean;
+  rootsText: string;
+};
+
+function buildBoundaryDraft(settings: {
+  profile: AgentProfile;
+  isolation: Isolation;
+  network: boolean;
+  workspaceRoots: string[];
+  memberAccess: boolean;
+}): BoundaryDraft {
+  return {
+    profile: normalizeEditableProfile(settings.profile),
+    isolation: settings.isolation,
+    network: settings.network,
+    memberAccess: settings.memberAccess,
+    rootsText: settings.workspaceRoots.join("\n"),
+  };
+}
+
 export function EnvironmentBoundaryPanel({
   env,
   envState,
@@ -49,52 +97,142 @@ export function EnvironmentBoundaryPanel({
   const saveEnvironmentSettingsMutation = useMutation(
     saveEnvironmentSettingsMutationOptions(queryClient),
   );
-  const [profile, setProfile] = useState<AgentProfile>(
-    envState.settings.profile,
-  );
-  const [isolation, setIsolation] = useState<Isolation>(
-    envState.settings.isolation,
-  );
-  const [network, setNetwork] = useState<boolean>(envState.settings.network);
-  const [memberAccess, setMemberAccess] = useState<boolean>(
-    envState.settings.memberAccess,
-  );
-  const [rootsText, setRootsText] = useState<string>(
-    (envState.settings.workspaceRoots.length
-      ? envState.settings.workspaceRoots
-      : envState.effectiveRoots
-    ).join("\n"),
-  );
-  const [prevRootsKey, setPrevRootsKey] = useState(
-    envState.effectiveRoots.join("\n"),
-  );
-  const currentRootsKey = envState.effectiveRoots.join("\n");
-  if (currentRootsKey !== prevRootsKey) {
-    setPrevRootsKey(currentRootsKey);
-    setRootsText(
-      (envState.settings.workspaceRoots.length
-        ? envState.settings.workspaceRoots
-        : envState.effectiveRoots
-      ).join("\n"),
-    );
+  const serverDraft = buildBoundaryDraft(envState.settings);
+  const serverKey = [
+    env.id,
+    serverDraft.profile,
+    serverDraft.isolation,
+    serverDraft.network ? "1" : "0",
+    serverDraft.memberAccess ? "1" : "0",
+    serverDraft.rootsText,
+  ].join("\0");
+
+  const [editor, setEditor] = useState<{
+    draft: BoundaryDraft;
+    dirty: ReadonlySet<BoundaryField>;
+  }>(() => ({
+    draft: serverDraft,
+    dirty: new Set(),
+  }));
+  const [prevSync, setPrevSync] = useState({ envId: env.id, serverKey });
+
+  if (prevSync.envId !== env.id) {
+    setPrevSync({ envId: env.id, serverKey });
+    setEditor({ draft: serverDraft, dirty: new Set() });
+  } else if (prevSync.serverKey !== serverKey) {
+    setPrevSync({ envId: env.id, serverKey });
+    setEditor((prev) => ({
+      draft: {
+        profile: prev.dirty.has("profile")
+          ? prev.draft.profile
+          : serverDraft.profile,
+        isolation: prev.dirty.has("isolation")
+          ? prev.draft.isolation
+          : serverDraft.isolation,
+        network: prev.dirty.has("network")
+          ? prev.draft.network
+          : serverDraft.network,
+        memberAccess: prev.dirty.has("memberAccess")
+          ? prev.draft.memberAccess
+          : serverDraft.memberAccess,
+        rootsText: prev.dirty.has("workspaceRoots")
+          ? prev.draft.rootsText
+          : serverDraft.rootsText,
+      },
+      dirty: prev.dirty,
+    }));
   }
+
+  const { draft, dirty } = editor;
+  const updateField = <K extends keyof BoundaryDraft>(
+    field: BoundaryField,
+    key: K,
+    value: BoundaryDraft[K],
+  ) => {
+    setEditor((prev) => {
+      const nextDirty = new Set(prev.dirty);
+      nextDirty.add(field);
+      return {
+        draft: { ...prev.draft, [key]: value },
+        dirty: nextDirty,
+      };
+    });
+  };
   const saving = saveEnvironmentSettingsMutation.isPending;
+  const controlsDisabled = readOnly || saving;
 
   const handleSave = async () => {
-    try {
-      const workspaceRoots = rootsText
+    if (saving) return;
+    const patch: DeviceAgentPatch = {};
+    const submitted = { ...draft };
+    const legacyFullNeedsCoercion = envState.settings.profile === "full";
+    if (dirty.has("profile") || legacyFullNeedsCoercion) {
+      patch.profile = submitted.profile;
+    }
+    if (dirty.has("isolation")) {
+      patch.isolation = submitted.isolation;
+    }
+    if (dirty.has("network")) {
+      patch.network = submitted.network;
+    }
+    if (env.kind === "server" && dirty.has("memberAccess")) {
+      patch.memberAccess = submitted.memberAccess;
+    }
+    if (dirty.has("workspaceRoots")) {
+      patch.workspaceRoots = submitted.rootsText
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
-      await saveEnvironmentSettingsMutation.mutateAsync({
+    }
+    if (Object.keys(patch).length === 0) {
+      toast.info("没有需要保存的修改");
+      return;
+    }
+    try {
+      const savedSettings = await saveEnvironmentSettingsMutation.mutateAsync({
         envId: env.id,
-        patch: {
-          profile,
-          isolation,
-          network,
-          workspaceRoots,
-          ...(env.kind === "server" ? { memberAccess } : {}),
-        },
+        patch,
+      });
+      const committed = buildBoundaryDraft(savedSettings);
+      setEditor((prev) => {
+        const nextDirty = new Set(prev.dirty);
+        const nextDraft = { ...prev.draft };
+        if (
+          patch.profile !== undefined &&
+          prev.draft.profile === submitted.profile
+        ) {
+          nextDraft.profile = committed.profile;
+          nextDirty.delete("profile");
+        }
+        if (
+          patch.isolation !== undefined &&
+          prev.draft.isolation === submitted.isolation
+        ) {
+          nextDraft.isolation = committed.isolation;
+          nextDirty.delete("isolation");
+        }
+        if (
+          patch.network !== undefined &&
+          prev.draft.network === submitted.network
+        ) {
+          nextDraft.network = committed.network;
+          nextDirty.delete("network");
+        }
+        if (
+          patch.memberAccess !== undefined &&
+          prev.draft.memberAccess === submitted.memberAccess
+        ) {
+          nextDraft.memberAccess = committed.memberAccess;
+          nextDirty.delete("memberAccess");
+        }
+        if (
+          patch.workspaceRoots !== undefined &&
+          prev.draft.rootsText === submitted.rootsText
+        ) {
+          nextDraft.rootsText = committed.rootsText;
+          nextDirty.delete("workspaceRoots");
+        }
+        return { draft: nextDraft, dirty: nextDirty };
       });
       toast.success("已保存当前运行环境的工作区与隔离设置");
     } catch (error) {
@@ -147,17 +285,20 @@ export function EnvironmentBoundaryPanel({
             {"权限档位"}
           </div>
           <Select
-            disabled={readOnly}
-            onValueChange={(v) => v && setProfile(v as AgentProfile)}
-            value={profile}
+            disabled={controlsDisabled}
+            onValueChange={(v) =>
+              v &&
+              updateField("profile", "profile", v as EditableAgentProfile)
+            }
+            value={draft.profile}
           >
             <SelectTrigger className="w-full" size="sm">
               <SelectValue>
-                {PROFILE_INFO[profile]?.label ?? profile}
+                {PROFILE_INFO[draft.profile]?.label ?? draft.profile}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {AGENT_PROFILES.map((p) => (
+              {EDITABLE_PROFILES.map((p) => (
                 <SelectItem key={p} value={p}>
                   {`${PROFILE_INFO[p].label} — ${PROFILE_INFO[p].description}`}
                 </SelectItem>
@@ -171,13 +312,15 @@ export function EnvironmentBoundaryPanel({
             {"默认隔离方式"}
           </div>
           <Select
-            disabled={readOnly}
-            onValueChange={(v) => v && setIsolation(v as Isolation)}
-            value={isolation}
+            disabled={controlsDisabled}
+            onValueChange={(v) =>
+              v && updateField("isolation", "isolation", v as Isolation)
+            }
+            value={draft.isolation}
           >
             <SelectTrigger className="w-full" size="sm">
               <SelectValue>
-                {ISOLATION_INFO[isolation]?.label ?? isolation}
+                {ISOLATION_INFO[draft.isolation]?.label ?? draft.isolation}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -200,9 +343,11 @@ export function EnvironmentBoundaryPanel({
             </div>
           </div>
           <Switch
-            checked={network}
-            disabled={readOnly}
-            onCheckedChange={(v) => setNetwork(Boolean(v))}
+            checked={draft.network}
+            disabled={controlsDisabled}
+            onCheckedChange={(v) =>
+              updateField("network", "network", Boolean(v))
+            }
           />
         </div>
       </div>
@@ -220,9 +365,11 @@ export function EnvironmentBoundaryPanel({
             </div>
           </div>
           <Switch
-            checked={memberAccess}
-            disabled={readOnly}
-            onCheckedChange={(v) => setMemberAccess(Boolean(v))}
+            checked={draft.memberAccess}
+            disabled={controlsDisabled}
+            onCheckedChange={(v) =>
+              updateField("memberAccess", "memberAccess", Boolean(v))
+            }
           />
         </div>
       ) : null}
@@ -231,16 +378,35 @@ export function EnvironmentBoundaryPanel({
         <div className="text-xs font-medium text-[var(--ink-3)]">
           {"允许智能体访问的工作目录（每行一个绝对路径）"}
         </div>
+        {envState.envRoots.length > 0 ? (
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--stage-bg)] px-3 py-2 text-[11px] text-[var(--ink-3)]">
+            <div className="font-medium text-[var(--ink-2)]">
+              {"环境变量预设目录（自动继承生效，无需重复写入下方）"}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[11px] text-[var(--ink-2)]">
+              {envState.envRoots.map((root) => (
+                <code
+                  className="rounded bg-[var(--inset-soft)] px-1.5 py-0.5"
+                  key={root}
+                >
+                  {root}
+                </code>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <Textarea
           className="min-h-[72px] font-mono text-xs"
-          disabled={readOnly}
-          onChange={(e) => setRootsText(e.target.value)}
+          disabled={controlsDisabled}
+          onChange={(e) =>
+            updateField("workspaceRoots", "rootsText", e.target.value)
+          }
           placeholder={
             env.platform === "win32"
               ? "例如：C:\\Projects\\MyApp"
               : "例如：/srv/workspaces/my-app"
           }
-          value={rootsText}
+          value={draft.rootsText}
         />
       </div>
     </div>

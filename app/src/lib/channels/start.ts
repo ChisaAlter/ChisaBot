@@ -9,6 +9,26 @@ import {
 } from "./mutations";
 import { channelKeys } from "./queries";
 
+const firstMessageSkillInstructions = new Map<string, string[]>();
+
+export function stashFirstMessageSkillInstructions(
+  channelId: string,
+  skillInstructions: readonly string[],
+): void {
+  const cleaned = skillInstructions.filter(Boolean);
+  if (cleaned.length > 0) {
+    firstMessageSkillInstructions.set(channelId, cleaned);
+  } else {
+    firstMessageSkillInstructions.delete(channelId);
+  }
+}
+
+export function takeFirstMessageSkillInstructions(channelId: string): string[] {
+  const instructions = firstMessageSkillInstructions.get(channelId) ?? [];
+  firstMessageSkillInstructions.delete(channelId);
+  return instructions;
+}
+
 /**
  * Start a channel from a just-submitted first message, then navigate there.
  *
@@ -25,10 +45,17 @@ export function useStartChannel() {
    * `watch`: the empty chat already had the Bot's 计算机 open in the right column (DESIGN.md §79);
    * carry it into the new conversation so the screen does not close under the first message.
    */
-  const start = async (agentId: string, text: string, options: { watch?: boolean } = {}) => {
+  const start = async (
+    agentId: string,
+    text: string,
+    options: { watch?: boolean; skillInstructions?: readonly string[] } = {},
+  ) => {
     const channel = await createChannel.mutateAsync([agentId]);
     queryClient.setQueryData(channelKeys.detail(channel.id), channel);
     stashFirstMessage(channel.id, text);
+    if (options.skillInstructions?.length) {
+      stashFirstMessageSkillInstructions(channel.id, options.skillInstructions);
+    }
     await navigate({
       params: { channelId: channel.id },
       replace: true,

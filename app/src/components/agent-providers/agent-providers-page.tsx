@@ -82,6 +82,7 @@ import {
   type SelectedWorkbenchTarget,
 } from "./instance-draft";
 import { NativeEngineDetailPane } from "./native-engine-detail-pane";
+
 export { nextUniqueProviderSlug } from "./add-provider-dialog";
 export { InstanceDetailPane } from "./instance-detail-pane";
 export {
@@ -354,6 +355,11 @@ export function AgentProvidersPage() {
     }
   };
 
+  const [togglingEnabledIds, setTogglingEnabledIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const togglingEnabledIdsRef = useRef<Set<string>>(new Set());
+
   const handleToggleEnabled = async (
     inst: AgentInstanceView,
     enabled: boolean,
@@ -362,11 +368,33 @@ export function AgentProvidersPage() {
       toast.error("只有管理员可以修改服务器本机的智能体提供方设置。");
       return;
     }
+    if (togglingEnabledIdsRef.current.has(inst.id)) return;
+    togglingEnabledIdsRef.current.add(inst.id);
+    setTogglingEnabledIds(new Set(togglingEnabledIdsRef.current));
     try {
-      await updateAgentInstance(inst.id, { enabled });
-      await syncEnvironmentProviders(activeEnvId);
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      const updated = await updateAgentInstance(inst.id, { enabled });
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      const patchList = (prev: AgentInstanceView[] | undefined) =>
+        prev?.map((item) => (item.id === updated.id ? updated : item));
+      queryClient.setQueryData<AgentInstanceView[]>(
+        localAgentKeys.instances(inst.environmentId),
+        patchList,
+      );
+      queryClient.setQueryData<AgentInstanceView[]>(
+        localAgentKeys.instances(),
+        patchList,
+      );
+      await syncEnvironmentProviders(inst.environmentId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "切换状态失败");
+    } finally {
+      togglingEnabledIdsRef.current.delete(inst.id);
+      setTogglingEnabledIds(new Set(togglingEnabledIdsRef.current));
     }
   };
 
@@ -734,6 +762,7 @@ export function AgentProvidersPage() {
             selectTargetByUser={selectTargetByUser}
             setAddOpen={setAddOpen}
             setRailFilter={setRailFilter}
+            togglingEnabledIds={togglingEnabledIds}
           />
 
           {/* 右栏：内置内核详情 或 选中外部实例详情 */}
@@ -757,7 +786,8 @@ export function AgentProvidersPage() {
                   ) ||
                   globalCore.dshHealth.status === "unavailable"
                 }
-                canManageDshSubagent={
+                canManageDshSubagent={globalCore.canManageDeployment}
+                canProbeDsh={
                   globalCore.canManageDeployment || globalCore.desktopLocal
                 }
                 coreCatalog={coreCatalog}

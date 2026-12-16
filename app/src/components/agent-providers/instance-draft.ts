@@ -159,6 +159,44 @@ export function formatArgsText(args: readonly string[] | undefined): string {
     .join(" ");
 }
 
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * 校验环境变量草稿行：阻断非法变量名、重复变量名以及有值无名的行，
+ * 避免与服务端 `encodeEnvVars` 的静默过滤产生落差。
+ */
+export function validateEnvRows(
+  rows: readonly DraftEnvRow[],
+): { ok: true } | { ok: false; message: string } {
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const cleanName = row.name.trim();
+    if (!cleanName) {
+      if (row.value.trim().length > 0 || (row.hasExistingSecret && !row.dirtySecret)) {
+        return {
+          ok: false,
+          message: "存在未填写变量名的环境变量行，请补充变量名或移除该行",
+        };
+      }
+      continue;
+    }
+    if (!ENV_VAR_NAME_RE.test(cleanName)) {
+      return {
+        ok: false,
+        message: `环境变量名「${cleanName}」格式无效，仅支持字母、数字与下划线且不能以数字开头`,
+      };
+    }
+    if (seen.has(cleanName)) {
+      return {
+        ok: false,
+        message: `环境变量名「${cleanName}」重复，请合并或移除重复项`,
+      };
+    }
+    seen.add(cleanName);
+  }
+  return { ok: true };
+}
+
 export function buildDraftFromInstance(inst: AgentInstanceView): InstanceDraft {
   const cfg = inst.config ?? {};
   return {

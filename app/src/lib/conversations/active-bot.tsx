@@ -2,6 +2,7 @@ import { createContext, type ReactNode, useContext, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { useKeptVisibility } from "@/lib/kept-visible";
 
 /**
  * Which Bot the surface in front of you is driving.
@@ -60,14 +61,44 @@ export function withRunBot<T>(
   }
 }
 
+type BotOwnerToken = symbol;
+
 class RunScopedHolder implements BotHolder {
   base = DEFAULT_BOT_ID;
   run: string | undefined = undefined;
+  private owners: Array<{ token: BotOwnerToken; botId: string }> = [];
+  private readonly onBaseChange?: (botId: string) => void;
+
+  constructor(onBaseChange?: (botId: string) => void) {
+    this.onBaseChange = onBaseChange;
+  }
+
   get current() {
     return this.run ?? this.base;
   }
   set current(value: string) {
     this.base = value;
+  }
+
+  claim(token: BotOwnerToken, botId: string) {
+    this.owners = this.owners.filter((entry) => entry.token !== token);
+    this.owners.push({ token, botId });
+    this.syncBase();
+  }
+
+  release(token: BotOwnerToken) {
+    const next = this.owners.filter((entry) => entry.token !== token);
+    if (next.length === this.owners.length) return;
+    this.owners = next;
+    this.syncBase();
+  }
+
+  private syncBase() {
+    const next = this.owners.at(-1)?.botId ?? DEFAULT_BOT_ID;
+    if (this.base !== next) {
+      this.base = next;
+      this.onBaseChange?.(next);
+    }
   }
 }
 
@@ -78,8 +109,8 @@ const ActiveBotAnnounceContext = createContext<
 const ActiveBotIdContext = createContext<string>(DEFAULT_BOT_ID);
 
 export function ActiveBotProvider({ children }: { children: ReactNode }) {
-  const [holder] = useState<BotHolder>(() => new RunScopedHolder());
   const [botId, setBotId] = useState(DEFAULT_BOT_ID);
+  const [holder] = useState<BotHolder>(() => new RunScopedHolder(setBotId));
 
   return (
     <ActiveBotContext value={holder}>
@@ -93,27 +124,59 @@ export function ActiveBotProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Declare the Bot this surface drives, for as long as it is mounted.
+ * Declare the Bot this surface drives, for as long as it is mounted and visible.
  *
- * Restores what it found on unmount, so leaving a channel does not leave its Bot addressed by
- * whatever mounts next.
+ * Uses a token stack gated by `useKeptVisibility()` so KeepAlive switches and out-of-order
+ * TTL evictions never leave a stale Bot active or clobber a newer visible surface.
  */
 export function useActiveBot(botId: string | undefined): void {
   const holder = useContext(ActiveBotContext);
   const announce = useContext(ActiveBotAnnounceContext);
+  const visibility = useKeptVisibility();
   useExternalConnection(
     holder
-      ? `${objectConnectionKey(holder)}:${announce ? objectConnectionKey(announce) : "0"}:${botId === undefined ? "u" : `s:${botId}`}`
+      ? `${objectConnectionKey(holder)}:${objectConnectionKey(visibility)}:${announce ? objectConnectionKey(announce) : "0"}:${botId === undefined ? "u" : `s:${botId}`}`
       : false,
     () => {
       if (!holder) return;
-      const previous =
-        holder instanceof RunScopedHolder ? holder.base : holder.current;
-      holder.current = botId ?? DEFAULT_BOT_ID;
-      announce?.(botId ?? DEFAULT_BOT_ID);
+      const resolved = botId ?? DEFAULT_BOT_ID;
+      if (holder instanceof RunScopedHolder) {
+        const token: BotOwnerToken = Symbol("active-bot");
+        const sync = () => {
+          if (visibility.get()) {
+            holder.claim(token, resolved);
+          } else {
+            holder.release(token);
+          }
+        };
+        sync();
+        const unsubscribe = visibility.subscribe(sync);
+        return () => {
+          unsubscribe();
+          holder.release(token);
+        };
+      }
+      const previous = holder.current;
+      let active = false;
+      const sync = () => {
+        if (visibility.get()) {
+          active = true;
+          holder.current = resolved;
+          announce?.(resolved);
+        } else if (active) {
+          active = false;
+          holder.current = previous;
+          announce?.(previous);
+        }
+      };
+      sync();
+      const unsubscribe = visibility.subscribe(sync);
       return () => {
-        holder.current = previous;
-        announce?.(previous);
+        unsubscribe();
+        if (active) {
+          holder.current = previous;
+          announce?.(previous);
+        }
       };
     },
   );

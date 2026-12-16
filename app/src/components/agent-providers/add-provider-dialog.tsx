@@ -201,6 +201,26 @@ export function AddProviderDialog({
                 <div className="py-6 text-center text-xs text-muted-foreground">
                   {"正在检索扩展智能体目录…"}
                 </div>
+              ) : acpQuery.isError ? (
+                <div
+                  className="flex flex-col items-center gap-2 py-6 text-center text-xs text-[var(--sem-danger)]"
+                  role="alert"
+                >
+                  <span>
+                    {acpQuery.error instanceof Error
+                      ? acpQuery.error.message
+                      : "加载扩展智能体目录失败，请重试。"}
+                  </span>
+                  <Button
+                    disabled={acpQuery.isFetching}
+                    onClick={() => void acpQuery.refetch()}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    {acpQuery.isFetching ? "重试中…" : "重试"}
+                  </Button>
+                </div>
               ) : (acpQuery.data?.entries ?? []).length === 0 ? (
                 <div className="py-6 text-center text-xs text-muted-foreground">
                   {"没有找到匹配的扩展智能体。"}

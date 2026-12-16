@@ -536,11 +536,20 @@ export function InstanceEnvironmentSection({
                       const nextName = e.target.value;
                       setDraft((prev) => ({
                         ...prev,
-                        envRows: prev.envRows.map((item, i) =>
-                          i === idx
-                            ? { ...item, name: nextName, dirty: true }
-                            : item,
-                        ),
+                        envRows: prev.envRows.map((item, i) => {
+                          if (i !== idx) return item;
+                          const renamedAway =
+                            item.originName !== null &&
+                            nextName.trim() !== item.originName;
+                          return {
+                            ...item,
+                            name: nextName,
+                            ...(renamedAway
+                              ? { hasExistingSecret: false, dirtySecret: true }
+                              : {}),
+                            dirty: true,
+                          };
+                        }),
                       }));
                     }}
                     placeholder="OPENAI_API_KEY"
@@ -569,8 +578,10 @@ export function InstanceEnvironmentSection({
                       }));
                     }}
                     placeholder={
-                      row.sensitive && row.hasExistingSecret && !row.dirtySecret
-                        ? "••••••••（已加密保存，留空保持不变）"
+                      row.hasExistingSecret && !row.dirtySecret
+                        ? row.sensitive
+                          ? "••••••••（已加密保存，留空保持不变）"
+                          : "已保存值（留空保持不变；输入新值可覆盖）"
                         : "变量值"
                     }
                     type={row.sensitive && !revealed ? "password" : "text"}
@@ -615,7 +626,9 @@ export function InstanceEnvironmentSection({
                               ? {
                                   ...item,
                                   sensitive: !item.sensitive,
-                                  dirtySecret: true,
+                                  dirtySecret: item.hasExistingSecret
+                                    ? item.dirtySecret
+                                    : true,
                                   dirty: true,
                                 }
                               : item,

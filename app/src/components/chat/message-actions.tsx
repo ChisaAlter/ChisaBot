@@ -387,7 +387,7 @@ export function MessageEditor({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      onClose();
+      if (send.state !== "pending") onClose();
       return;
     }
     if (event.key === "Enter" && !event.shiftKey && !isComposing(event)) {

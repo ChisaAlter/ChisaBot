@@ -9,7 +9,8 @@ import {
   IconRotateClockwise,
   IconTrash,
 } from "@tabler/icons-react";
-import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -27,6 +28,7 @@ import {
   deleteAgentInstance,
   instanceAllowsCore,
   instanceAllowsSubagent,
+  localAgentKeys,
   probeAgentInstance,
   SERVER_ENVIRONMENT_ID,
   type UpdateAgentInstancePatch,
@@ -54,6 +56,7 @@ import {
   isCreatableProviderDriver,
   mergeInstanceDraft,
   parseArgsText,
+  validateEnvRows,
 } from "./instance-draft";
 export function InstanceDetailPane({
   instance,
@@ -89,6 +92,9 @@ export function InstanceDetailPane({
     targetEnvName: string,
   ) => Promise<void>;
 }) {
+  const queryClient = useQueryClient();
+  const currentInstanceIdRef = useRef(instance.id);
+  currentInstanceIdRef.current = instance.id;
   const spec = AGENT_DRIVER_SPECS[instance.driver];
   const fields = spec.fields;
   const statusInfo = describeInstanceStatus(instance);
@@ -231,11 +237,26 @@ export function InstanceDetailPane({
       ? coreCatalogItem.readiness.ready
       : statusInfo.tone === "ok");
 
+  const syncInstanceCache = (updated: AgentInstanceView) => {
+    const patchList = (prev: AgentInstanceView[] | undefined) =>
+      prev?.map((item) => (item.id === updated.id ? updated : item));
+    queryClient.setQueryData<AgentInstanceView[]>(
+      localAgentKeys.instances(updated.environmentId),
+      patchList,
+    );
+    queryClient.setQueryData<AgentInstanceView[]>(
+      localAgentKeys.instances(),
+      patchList,
+    );
+  };
+
   const handleToggleRole = async (
     role: "core" | "subagent",
     nextValue: boolean,
   ) => {
     if (readOnly || togglingRole || saving) return;
+    const targetId = instance.id;
+    const targetEnvId = instance.environmentId;
     setTogglingRole(role);
     setRoleFlags((prev) => ({
       ...prev,
@@ -244,38 +265,54 @@ export function InstanceDetailPane({
         : { allowAsSubagent: nextValue }),
     }));
     try {
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
       const updated = await updateAgentInstance(
-        instance.id,
+        targetId,
         role === "core"
           ? { allowAsCore: nextValue }
           : { allowAsSubagent: nextValue },
       );
-      const nextRoles = {
-        allowAsCore: instanceAllowsCore(updated),
-        allowAsSubagent: instanceAllowsSubagent(updated),
-      };
-      setRoleFlags(nextRoles);
-      setPrevRoleSnapshot(nextRoles);
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      syncInstanceCache(updated);
+      if (currentInstanceIdRef.current === targetId) {
+        const nextRoles = {
+          allowAsCore: instanceAllowsCore(updated),
+          allowAsSubagent: instanceAllowsSubagent(updated),
+        };
+        setRoleFlags(nextRoles);
+        setPrevRoleSnapshot(nextRoles);
+        setPrevInstance(updated);
+      }
       toast.success(
         role === "core"
           ? nextValue
-            ? `已允许「${instance.name}」作为 Bot 核心引擎`
-            : `已关闭「${instance.name}」的 Bot 核心能力`
+            ? `已允许「${updated.name}」作为 Bot 核心引擎`
+            : `已关闭「${updated.name}」的 Bot 核心能力`
           : nextValue
-            ? `已允许「${instance.name}」作为派任务子代理`
-            : `已关闭「${instance.name}」的子代理派发能力`,
+            ? `已允许「${updated.name}」作为派任务子代理`
+            : `已关闭「${updated.name}」的子代理派发能力`,
       );
-      onUpdated();
+      if (targetEnvId === updated.environmentId) {
+        onUpdated();
+      }
     } catch (error) {
-      setRoleFlags((prev) => ({
-        ...prev,
-        ...(role === "core"
-          ? { allowAsCore: !nextValue }
-          : { allowAsSubagent: !nextValue }),
-      }));
+      if (currentInstanceIdRef.current === targetId) {
+        setRoleFlags((prev) => ({
+          ...prev,
+          ...(role === "core"
+            ? { allowAsCore: !nextValue }
+            : { allowAsSubagent: !nextValue }),
+        }));
+      }
       toast.error(error instanceof Error ? error.message : "更新角色能力失败");
     } finally {
-      setTogglingRole(null);
+      if (currentInstanceIdRef.current === targetId) {
+        setTogglingRole(null);
+      }
     }
   };
 
@@ -292,9 +329,17 @@ export function InstanceDetailPane({
 
   const handleProbe = async () => {
     if (probing || saving) return;
+    const targetId = instance.id;
     setProbing(true);
     try {
-      const updated = await probeAgentInstance(instance.id);
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      const updated = await probeAgentInstance(targetId);
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      syncInstanceCache(updated);
       const nextStatus = describeInstanceStatus(updated);
       if (nextStatus.tone === "warn") {
         toast.error(`${updated.name}：${nextStatus.text}`);
@@ -305,7 +350,9 @@ export function InstanceDetailPane({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "探活失败");
     } finally {
-      setProbing(false);
+      if (currentInstanceIdRef.current === targetId) {
+        setProbing(false);
+      }
     }
   };
 
@@ -332,6 +379,15 @@ export function InstanceDetailPane({
     if (!draft.name.trim()) {
       toast.error("请填写显示名称");
       return;
+    }
+    const hasEnvChanges =
+      draft.envRows.some((row) => row.dirty) || editor.deletedEnvNames.size > 0;
+    if (hasEnvChanges) {
+      const envValidation = validateEnvRows(draft.envRows);
+      if (!envValidation.ok) {
+        toast.error(envValidation.message);
+        return;
+      }
     }
     setSaving(true);
     try {
@@ -393,23 +449,19 @@ export function InstanceDetailPane({
         configPatch.requireStartApproval = draft.requireStartApproval;
       }
 
-      const hasEnvChanges =
-        draft.envRows.some((row) => row.dirty) ||
-        editor.deletedEnvNames.size > 0;
       const envVars: AgentEnvVarInput[] | undefined = hasEnvChanges
         ? draft.envRows
             .filter((row) => row.name.trim().length > 0)
             .map((row) => {
               const cleanName = row.name.trim();
               if (
-                row.sensitive &&
                 row.hasExistingSecret &&
                 !row.dirtySecret &&
                 row.originName === cleanName
               ) {
                 return {
                   name: cleanName,
-                  sensitive: true,
+                  sensitive: row.sensitive,
                   keepExisting: true,
                 };
               }
@@ -437,26 +489,49 @@ export function InstanceDetailPane({
         ...(envVars !== undefined ? { envVars } : {}),
       };
 
-      const saved = await updateAgentInstance(instance.id, patch);
+      const targetId = instance.id;
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      const saved = await updateAgentInstance(targetId, patch);
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.instancesAll(),
+      });
+      syncInstanceCache(saved);
 
       // PUT 确认后立即按脱敏返回重建草稿并清除所有敏感明文与显示状态，不依赖后续重读。
-      setEditor({
-        draft: buildDraftFromInstance(saved),
-        dirtyKeys: new Set(),
-        deletedEnvNames: new Set(),
-      });
-      setRevealedIds({});
-      const savedRoles = {
-        allowAsCore: instanceAllowsCore(saved),
-        allowAsSubagent: instanceAllowsSubagent(saved),
-      };
-      setRoleFlags(savedRoles);
-      setPrevRoleSnapshot(savedRoles);
+      if (currentInstanceIdRef.current === targetId) {
+        setPrevInstance(saved);
+        setEditor({
+          draft: buildDraftFromInstance(saved),
+          dirtyKeys: new Set(),
+          deletedEnvNames: new Set(),
+        });
+        setRevealedIds({});
+        const savedRoles = {
+          allowAsCore: instanceAllowsCore(saved),
+          allowAsSubagent: instanceAllowsSubagent(saved),
+        };
+        setRoleFlags(savedRoles);
+        setPrevRoleSnapshot(savedRoles);
+      }
 
-      if (instance.environmentOnline) {
-        setProbing(true);
+      if (saved.environmentOnline) {
+        if (currentInstanceIdRef.current === targetId) {
+          setProbing(true);
+        }
         try {
-          const probed = await probeAgentInstance(instance.id);
+          await queryClient.cancelQueries({
+            queryKey: localAgentKeys.instancesAll(),
+          });
+          const probed = await probeAgentInstance(targetId);
+          await queryClient.cancelQueries({
+            queryKey: localAgentKeys.instancesAll(),
+          });
+          syncInstanceCache(probed);
+          if (currentInstanceIdRef.current === targetId) {
+            setPrevInstance(probed);
+          }
           const nextStatus = describeInstanceStatus(probed);
           if (nextStatus.tone === "warn") {
             toast.error(`提供方配置已保存 · ${nextStatus.text}`);
@@ -466,7 +541,9 @@ export function InstanceDetailPane({
         } catch {
           toast.info("提供方配置已保存（自动检测未完成，可稍后点击重新检测）");
         } finally {
-          setProbing(false);
+          if (currentInstanceIdRef.current === targetId) {
+            setProbing(false);
+          }
         }
       } else {
         toast.success("提供方配置已保存");
@@ -478,6 +555,8 @@ export function InstanceDetailPane({
       setSaving(false);
     }
   };
+
+  const formDisabled = readOnly || saving;
 
   return (
     <div className="flex h-full flex-col justify-between">
@@ -803,6 +882,7 @@ export function InstanceDetailPane({
               <Button
                 aria-label="新增同类型提供方实例"
                 className="size-8 shrink-0 p-0"
+                disabled={saving}
                 onClick={onClone}
                 size="sm"
                 title="新增一个同提供方的独立账号实例"
@@ -813,7 +893,7 @@ export function InstanceDetailPane({
               </Button>
             ) : null}
             <Input
-              disabled={readOnly}
+              disabled={formDisabled}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, name: e.target.value }))
               }
@@ -840,7 +920,7 @@ export function InstanceDetailPane({
             <div className="flex items-center gap-2">
               <Input
                 className="font-mono text-xs"
-                disabled={readOnly}
+                disabled={formDisabled}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, slug: e.target.value }))
                 }
@@ -850,7 +930,7 @@ export function InstanceDetailPane({
               <Switch
                 aria-label="暴露为独立机器人工具"
                 checked={draft.exposeAsTool}
-                disabled={readOnly}
+                disabled={formDisabled}
                 onCheckedChange={(v) =>
                   setDraft((prev) => ({ ...prev, exposeAsTool: Boolean(v) }))
                 }
@@ -863,7 +943,7 @@ export function InstanceDetailPane({
               {"职责与擅长场景（供主机器人选型参考）"}
             </div>
             <Input
-              disabled={readOnly}
+              disabled={formDisabled}
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, description: e.target.value }))
               }
@@ -877,14 +957,14 @@ export function InstanceDetailPane({
           driver={instance.driver}
           draft={draft}
           fields={fields}
-          readOnly={readOnly}
+          readOnly={formDisabled}
           setDraft={setDraft}
           specLabel={spec.label}
         />
 
         <InstanceEnvironmentSection
           envRows={draft.envRows}
-          readOnly={readOnly}
+          readOnly={formDisabled}
           removeEnvRow={removeEnvRow}
           revealedIds={revealedIds}
           setDraft={setDraft}

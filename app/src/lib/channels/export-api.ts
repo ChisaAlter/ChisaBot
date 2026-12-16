@@ -1,11 +1,11 @@
 import { queryOptions } from "@tanstack/react-query";
+import { client } from "@/lib/client";
 import type {
   ChannelExportFormat,
   ChannelShareSummaryResponse,
   ChannelShareView,
   ShareExpiryOption,
 } from "../../../../shared/channel-export";
-import { client } from "@/lib/client";
 
 export const channelShareKeys = {
   summary: (channelId: string) => ["channels", "shares", channelId] as const,
@@ -15,10 +15,12 @@ export function channelShareSummaryQueryOptions(channelId: string) {
   return queryOptions({
     queryKey: channelShareKeys.summary(channelId),
     enabled: Boolean(channelId),
-    queryFn: async (): Promise<ChannelShareSummaryResponse> => {
+    staleTime: 0,
+    refetchOnMount: "always",
+    queryFn: async ({ signal }): Promise<ChannelShareSummaryResponse> => {
       const response = await client(
         `/api/channels/${encodeURIComponent(channelId)}/shares`,
-        { fallback: "无法加载只读链接信息" },
+        { fallback: "无法加载只读链接信息", signal },
       );
       return (await response.json()) as ChannelShareSummaryResponse;
     },

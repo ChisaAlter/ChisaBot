@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
+import { validateEnvRows } from "../src/components/agent-providers/instance-draft";
 import {
   beginBotCoreAdmission,
   botCoreSaveMutationKey,
@@ -10,6 +11,13 @@ import {
   trackBotCoreSave,
   waitForBotCoreSave,
 } from "../src/lib/agent-core/core-admission";
+import {
+  authorizeDefaultWorkspaceMutationOptions,
+  probeDshRuntimeMutationOptions,
+  saveBotCoreMutationOptions,
+  saveEnvironmentSettingsMutationOptions,
+  saveGlobalAgentCoreMutationOptions,
+} from "../src/lib/agent-core/mutations";
 import type {
   BotCoreEngineStateView,
   BotCoreSummaryView,
@@ -31,7 +39,16 @@ import {
   selectPrimaryNativeEngine,
   UNIFIED_NATIVE_CORE_LABEL,
 } from "../src/lib/agent-core/selectors";
+import { agentKeys } from "../src/lib/agents/queries";
 import type { AuthenticatedUser } from "../src/lib/auth/keys";
+import {
+  cancelAntigravityInstallMutationOptions,
+  cancelAntigravityLoginMutationOptions,
+  logoutAntigravityMutationOptions,
+  startAntigravityInstallMutationOptions,
+  startAntigravityLoginMutationOptions,
+  submitAntigravityLoginMutationOptions,
+} from "../src/lib/local-agents/antigravity";
 import {
   instanceAllowsCore,
   instanceAllowsSubagent,
@@ -39,6 +56,10 @@ import {
   localAgentKeys,
   SERVER_ENVIRONMENT_ID,
 } from "../src/lib/local-agents/keys";
+import {
+  invalidateAgentProviderQueries,
+  saveBotAgentGrantMutationOptions,
+} from "../src/lib/local-agents/providers-mutations";
 
 function makeOption(
   over: Partial<UnifiedEngineCatalogItem> = {},
@@ -770,5 +791,239 @@ describe("local-agents keys & capability helpers", () => {
     expect(instanceAllowsCore({ allowAsCore: false })).toBe(false);
     expect(instanceAllowsSubagent({ allowAsSubagent: true })).toBe(true);
     expect(instanceAllowsSubagent({ allowAsSubagent: false })).toBe(false);
+    expect(localAgentKeys.environmentSettings("e1").slice(0, 2)).toEqual([
+      ...localAgentKeys.environmentSettingsAll(),
+    ]);
+  });
+
+  test("waitForBotCoreSave ignores a superseded failed save when a newer queued save succeeds", async () => {
+    const qc = new QueryClient();
+    const adm = beginBotCoreAdmission(qc, "bot-superseded");
+
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    const firstP = new Promise<void>((_resolve, reject) => {
+      rejectFirst = reject;
+    });
+    const secondP = new Promise<void>((resolve) => {
+      resolveSecond = resolve;
+    });
+
+    const tracked1 = trackBotCoreSave(qc, "bot-superseded", firstP);
+    const tracked2 = trackBotCoreSave(qc, "bot-superseded", secondP);
+    tracked1.catch(() => {});
+
+    const waitP = waitForBotCoreSave(qc, "bot-superseded", {
+      sinceSeq: adm.seq,
+    });
+
+    rejectFirst(new Error("old save failed"));
+    await Promise.resolve();
+    resolveSecond();
+
+    await expect(waitP).resolves.toBeUndefined();
+    await tracked2;
+    adm.release();
+  });
+
+  test("resolveBotCoreSelectorView avoids single-native-loop override trap", () => {
+    const builtin = makeOption({
+      target: "builtin",
+      canonicalId: "native:builtin",
+      driver: "classic",
+      name: UNIFIED_NATIVE_CORE_LABEL,
+      isDefaultCore: true,
+    });
+    const claude = makeOption({
+      target: "instance:claude-1",
+      canonicalId: "instance:claude-1",
+      kind: "instance",
+      driver: "claude",
+      name: "Claude Code",
+      isDefaultCore: false,
+    });
+
+    const withExternal = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "builtin",
+        effectiveTarget: "builtin",
+        effectiveName: UNIFIED_NATIVE_CORE_LABEL,
+        effectiveDriver: "classic",
+        options: [builtin, claude],
+      }),
+    );
+    expect(withExternal.hasMultipleNativeLoops).toBe(false);
+    expect(withExternal.selectValue).toBe("builtin");
+    expect(withExternal.labelMap.builtin).toBe(UNIFIED_NATIVE_CORE_LABEL);
+
+    const withoutExternal = resolveBotCoreSelectorView(
+      makeState({
+        configuredTarget: "builtin",
+        effectiveTarget: "builtin",
+        effectiveName: UNIFIED_NATIVE_CORE_LABEL,
+        effectiveDriver: "classic",
+        options: [builtin],
+      }),
+    );
+    expect(withoutExternal.hasExternalOptions).toBe(false);
+    expect(withoutExternal.canResetSummaryToDefault).toBe(true);
+  });
+
+  test("all 12 agent-core, antigravity, and bot-grant mutations suppress global error toasts", () => {
+    const qc = new QueryClient();
+    const allOptions = [
+      saveGlobalAgentCoreMutationOptions(qc),
+      probeDshRuntimeMutationOptions(qc),
+      saveBotCoreMutationOptions(qc, "bot-1"),
+      authorizeDefaultWorkspaceMutationOptions(qc),
+      saveEnvironmentSettingsMutationOptions(qc),
+      startAntigravityInstallMutationOptions(qc),
+      cancelAntigravityInstallMutationOptions(qc),
+      startAntigravityLoginMutationOptions(qc),
+      submitAntigravityLoginMutationOptions(qc),
+      cancelAntigravityLoginMutationOptions(qc),
+      logoutAntigravityMutationOptions(qc),
+      saveBotAgentGrantMutationOptions(qc, "bot-1"),
+    ];
+    expect(allOptions).toHaveLength(12);
+    for (const opts of allOptions) {
+      expect(
+        (opts.meta as { suppressGlobalErrorToast?: boolean } | undefined)
+          ?.suppressGlobalErrorToast,
+      ).toBe(true);
+    }
+  });
+
+  test("invalidateAgentProviderQueries invalidates agentKeys.all and broad env/runtime keys when envId omitted", async () => {
+    const qc = new QueryClient();
+    const invalidated: unknown[][] = [];
+    const origInvalidate = qc.invalidateQueries.bind(qc);
+    qc.invalidateQueries = ((filters?: { queryKey?: readonly unknown[] }) => {
+      if (filters?.queryKey) invalidated.push([...filters.queryKey]);
+      return origInvalidate(filters);
+    }) as typeof qc.invalidateQueries;
+
+    await invalidateAgentProviderQueries(qc);
+    expect(invalidated).toContainEqual([...agentKeys.all]);
+    expect(invalidated).toContainEqual([
+      ...localAgentKeys.environmentSettingsAll(),
+    ]);
+    expect(invalidated).toContainEqual([
+      ...localAgentKeys.antigravityRuntimeAll(),
+    ]);
+  });
+
+  test("logoutAntigravityMutationOptions guards login cache wipe on result.ok and cancels in-flight login queries", async () => {
+    const qc = new QueryClient();
+    const loginKey = localAgentKeys.antigravityLogin("inst-1");
+    const existingSession = {
+      sessionId: "s-1",
+      status: "succeeded",
+      authenticated: true,
+    };
+    qc.setQueryData(loginKey, existingSession);
+
+    const cancelled: unknown[][] = [];
+    const origCancel = qc.cancelQueries.bind(qc);
+    qc.cancelQueries = ((filters?: { queryKey?: readonly unknown[] }) => {
+      if (filters?.queryKey) cancelled.push([...filters.queryKey]);
+      return origCancel(filters);
+    }) as typeof qc.cancelQueries;
+
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ ok: false, error: "busy" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+    try {
+      const opts = logoutAntigravityMutationOptions(qc);
+      const result = await opts.mutationFn?.(
+        { instanceId: "inst-1", environmentId: "env-1" },
+        {} as never,
+      );
+      expect(result?.ok).toBe(false);
+      if (result) {
+        opts.onSuccess?.(
+          result,
+          { instanceId: "inst-1", environmentId: "env-1" },
+          undefined,
+          {} as never,
+        );
+      }
+      expect(qc.getQueryData(loginKey)).toEqual(existingSession);
+      expect(cancelled).toContainEqual([...loginKey]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  test("validateEnvRows blocks invalid names, duplicates, and unnamed values", () => {
+    expect(
+      validateEnvRows([
+        {
+          id: "1",
+          originName: null,
+          name: "OPENAI_API_KEY",
+          value: "sk-1",
+          sensitive: true,
+          hasExistingSecret: false,
+          dirtySecret: true,
+          dirty: true,
+        },
+      ]),
+    ).toEqual({ ok: true });
+
+    const invalid = validateEnvRows([
+      {
+        id: "1",
+        originName: null,
+        name: "123_BAD",
+        value: "v",
+        sensitive: false,
+        hasExistingSecret: false,
+        dirtySecret: true,
+        dirty: true,
+      },
+    ]);
+    expect(invalid.ok).toBe(false);
+
+    const dup = validateEnvRows([
+      {
+        id: "1",
+        originName: null,
+        name: "FOO",
+        value: "1",
+        sensitive: false,
+        hasExistingSecret: false,
+        dirtySecret: true,
+        dirty: true,
+      },
+      {
+        id: "2",
+        originName: null,
+        name: "FOO",
+        value: "2",
+        sensitive: false,
+        hasExistingSecret: false,
+        dirtySecret: true,
+        dirty: true,
+      },
+    ]);
+    expect(dup.ok).toBe(false);
+
+    const unnamed = validateEnvRows([
+      {
+        id: "1",
+        originName: null,
+        name: "   ",
+        value: "secret-without-name",
+        sensitive: true,
+        hasExistingSecret: false,
+        dirtySecret: true,
+        dirty: true,
+      },
+    ]);
+    expect(unnamed.ok).toBe(false);
   });
 });

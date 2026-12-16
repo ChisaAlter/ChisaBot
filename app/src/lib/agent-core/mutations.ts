@@ -148,6 +148,7 @@ export async function invalidateAgentCoreQueries(
 export function saveGlobalAgentCoreMutationOptions(queryClient: QueryClient) {
   const resourceKey = "global";
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationKey: agentCoreKeys.globalMutation(),
     mutationFn: async (
       input: UpdateGlobalAgentCoreInput,
@@ -186,6 +187,7 @@ export function saveGlobalAgentCoreMutationOptions(queryClient: QueryClient) {
 export function probeDshRuntimeMutationOptions(queryClient: QueryClient) {
   const resourceKey = "global";
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationKey: [...agentCoreKeys.globalMutation(), "probe-dsh"] as const,
     mutationFn: async (): Promise<DshPassiveHealthView> =>
       runOrderedResourceMutation(
@@ -212,6 +214,7 @@ export function probeDshRuntimeMutationOptions(queryClient: QueryClient) {
       ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: agentCoreKeys.all });
+      void queryClient.invalidateQueries({ queryKey: agentKeys.all });
       void queryClient.invalidateQueries({
         queryKey: localAgentKeys.botGrantsAll(),
       });
@@ -226,6 +229,7 @@ export function saveBotCoreMutationOptions(
 ) {
   const resourceKey = `bot:${agentId}`;
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationKey: agentCoreKeys.botMutation(agentId),
     mutationFn: async (
       input: UpdateBotCoreInput,
@@ -278,6 +282,7 @@ export function authorizeDefaultWorkspaceMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: async (
       envId: string,
     ): Promise<DefaultWorkspaceAuthorizationResult> =>
@@ -315,6 +320,7 @@ export function saveEnvironmentSettingsMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: async (input: {
       envId: string;
       patch: DeviceAgentPatch;

@@ -1,8 +1,12 @@
 import type { Message } from "@ag-ui/core";
+import type { QueryClient } from "@tanstack/react-query";
 import type * as React from "react";
 import { useCallback, useState } from "react";
 import { toMessageContent } from "@/components/channels/attachment-parts";
-import type { ComposerDraft } from "@/components/channels/composer";
+import type {
+  CommandOption,
+  ComposerDraft,
+} from "@/components/channels/composer";
 import { toast } from "@/components/ui/toast";
 import { useWindowEvent } from "@/hooks";
 import type { BotCoreAdmissionHandle } from "@/lib/agent-core/core-admission";
@@ -28,6 +32,7 @@ import {
   type QueueMessageResponse,
   queueMessage,
   type RestoredInboxTriage,
+  restoreFailedQueue,
   restoreQueue,
   sendPausedMessage,
   useRestoredInboxTriage,
@@ -58,7 +63,7 @@ type UseChannelInboxParams = {
     get: () => boolean;
     subscribe: (listener: () => void) => () => void;
   };
-  modelQueryClient: import("/Users/chisa/ai/ChisaBot/node_modules/@tanstack/query-core/build/modern/hydration-Bf0oMcwO").on;
+  modelQueryClient: QueryClient;
   noteRunProgress: React.RefObject<() => void>;
   onOpenSideChatRef: React.RefObject<
     ((initialQuestion?: string) => void) | undefined
@@ -79,6 +84,7 @@ type UseChannelInboxParams = {
   sendInFlightRef: React.RefObject<boolean>;
   setRunsInFlight: (value: React.SetStateAction<number>) => void;
   setTurnsInFlight: (value: React.SetStateAction<number>) => void;
+  skillCommands: readonly CommandOption[];
   stopRequestedRef: React.RefObject<boolean>;
   turnFailure: React.RefObject<string | null>;
   turnsInFlight: number;
@@ -100,6 +106,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     sendInFlightRef,
     setRunsInFlight,
     setTurnsInFlight,
+    skillCommands,
     stopRequestedRef,
     turnFailure,
     turnsInFlight,
@@ -251,11 +258,36 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       ).then((outcome) => {
         if (outcome === "send") {
           const text = item.text.trim();
-          if (text) void sayRef.current(text).catch(() => undefined);
+          const contentOverride = item.message?.content;
+          if (!text && contentOverride === undefined) return;
+          const resolvedSkillInstructions = (item.skillIds ?? [])
+            .map(
+              (id) =>
+                skillCommands.find((command) => command.id === id)?.prompt,
+            )
+            .filter((instruction): instruction is string =>
+              Boolean(instruction),
+            );
+          const skillInstructions =
+            resolvedSkillInstructions.length > 0
+              ? resolvedSkillInstructions
+              : (item.message?.metadata?.chisabotInbox?.skillInstructions ??
+                []);
+          void sayRef
+            .current(text, skillInstructions, [], contentOverride, item.id)
+            .catch((error) => {
+              const reason =
+                error instanceof Error && error.message
+                  ? error.message
+                  : "发送失败，请稍后重试。";
+              restoreFailedQueue(channel.threadId, [
+                { ...item, status: "failed", error: reason },
+              ]);
+            });
         }
       });
     },
-    [channel.threadId, recordInboxTriage, sayRef],
+    [channel.threadId, recordInboxTriage, sayRef, skillCommands],
   );
 
   const sendPausedInboxItem = useCallback(

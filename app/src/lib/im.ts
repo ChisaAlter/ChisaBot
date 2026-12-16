@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { ImConnectionView, ImLogEntry } from "../../../shared/im";
 import { client } from "@/lib/client";
+import type { ImConnectionView, ImLogEntry } from "../../../shared/im";
 
 /** 设置 → IM 接入（DESIGN.md §49，docs/im.md）。列表每 5 秒刷新：状态和「最后消息」几乎实时。 */
 
@@ -118,15 +118,19 @@ export type ImQrStartResult = {
   qrKind?: "url" | "image";
 };
 
-export async function startImQr(input: {
-  platform: string;
-  baseUrl?: string;
-  domain?: string;
-}): Promise<ImQrStartResult> {
+export async function startImQr(
+  input: {
+    platform: string;
+    baseUrl?: string;
+    domain?: string;
+  },
+  signal?: AbortSignal,
+): Promise<ImQrStartResult> {
   const response = await client("/api/im/qr/start", {
     method: "POST",
     body: input,
     fallback: "获取二维码失败",
+    signal,
   });
   return response.json();
 }

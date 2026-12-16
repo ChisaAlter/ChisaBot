@@ -7,9 +7,11 @@ import {
   type BotCoreAdmissionHandle,
   takeSeedBotCoreAdmission,
 } from "@/lib/agent-core/core-admission";
+import { takeFirstMessageSkillInstructions } from "@/lib/channels/start";
 import type { Attachment } from "@/lib/chat/attachment-state";
 
 type UseChannelSeedFlushParams = {
+  channelId: string;
   modelQueryClient: QueryClient;
   runtimeAgentId: string;
   sayRef: React.RefObject<
@@ -31,6 +33,7 @@ type UseChannelSeedFlushParams = {
 
 export function useChannelSeedFlush(params: UseChannelSeedFlushParams) {
   const {
+    channelId,
     modelQueryClient,
     runtimeAgentId,
     sayRef,
@@ -50,6 +53,7 @@ export function useChannelSeedFlush(params: UseChannelSeedFlushParams) {
     seedRef.current = null;
     const pendingText =
       typeof pending.content === "string" ? pending.content : "";
+    const skillInstructions = takeFirstMessageSkillInstructions(channelId);
     const inheritedAdmission = takeSeedBotCoreAdmission(
       modelQueryClient,
       runtimeAgentId,
@@ -60,7 +64,7 @@ export function useChannelSeedFlush(params: UseChannelSeedFlushParams) {
     void sayRef
       .current(
         pendingText,
-        [],
+        skillInstructions,
         [],
         undefined,
         undefined,

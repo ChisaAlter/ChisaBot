@@ -49,12 +49,13 @@ export type AntigravityLogoutResult = {
 export async function fetchAntigravityRuntime(
   envId: string,
   checkLatest = false,
+  signal?: AbortSignal,
 ): Promise<AntigravityRuntimeState> {
   const qs = checkLatest ? "?checkLatest=1" : "";
   return (
     await client(
       `/api/local-agents/environments/${encodeURIComponent(envId)}/antigravity/runtime${qs}`,
-      { fallback: ANTIGRAVITY_FALLBACK },
+      { fallback: ANTIGRAVITY_FALLBACK, signal },
     )
   ).json();
 }
@@ -65,8 +66,8 @@ export function antigravityRuntimeQueryOptions(
 ) {
   return queryOptions({
     queryKey: localAgentKeys.antigravityRuntime(envId),
-    queryFn: (): Promise<AntigravityRuntimeState> =>
-      fetchAntigravityRuntime(envId, checkLatest),
+    queryFn: ({ signal }): Promise<AntigravityRuntimeState> =>
+      fetchAntigravityRuntime(envId, checkLatest, signal),
     refetchInterval: (query) =>
       query.state.data?.installJob?.status === "running" ? 1000 : false,
     staleTime: 3000,
@@ -88,9 +89,9 @@ export function useAntigravityRuntime(
   return useQuery({
     ...antigravityRuntimeQueryOptions(targetEnvId),
     enabled: Boolean(envId) && (options?.enabled ?? true),
-    queryFn: async (): Promise<AntigravityRuntimeState> => {
+    queryFn: async ({ signal }): Promise<AntigravityRuntimeState> => {
       const prev = queryClient.getQueryData<AntigravityRuntimeState>(queryKey);
-      const next = await fetchAntigravityRuntime(targetEnvId);
+      const next = await fetchAntigravityRuntime(targetEnvId, false, signal);
       const prevJob = prev?.installJob;
       const nextJob = next.installJob;
       if (
@@ -139,19 +140,20 @@ export async function cancelAntigravityInstall(
 
 export async function fetchAntigravityLogin(
   instanceId: string,
+  signal?: AbortSignal,
 ): Promise<AntigravityLoginSessionView | null> {
   return client<AntigravityLoginSessionView | null>(
     `/api/local-agents/instances/${encodeURIComponent(instanceId)}/antigravity/login`,
     "session",
-    { fallback: ANTIGRAVITY_FALLBACK },
+    { fallback: ANTIGRAVITY_FALLBACK, signal },
   );
 }
 
 export function antigravityLoginQueryOptions(instanceId: string) {
   return queryOptions({
     queryKey: localAgentKeys.antigravityLogin(instanceId),
-    queryFn: (): Promise<AntigravityLoginSessionView | null> =>
-      fetchAntigravityLogin(instanceId),
+    queryFn: ({ signal }): Promise<AntigravityLoginSessionView | null> =>
+      fetchAntigravityLogin(instanceId, signal),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
       return status === "running" || status === "awaiting_auth" ? 1200 : false;
@@ -177,10 +179,10 @@ export function useAntigravityLogin(
   return useQuery({
     ...antigravityLoginQueryOptions(targetId),
     enabled: Boolean(instanceId) && (options?.enabled ?? true),
-    queryFn: async (): Promise<AntigravityLoginSessionView | null> => {
+    queryFn: async ({ signal }): Promise<AntigravityLoginSessionView | null> => {
       const prev =
         queryClient.getQueryData<AntigravityLoginSessionView | null>(queryKey);
-      const next = await fetchAntigravityLogin(targetId);
+      const next = await fetchAntigravityLogin(targetId, signal);
       const wasActive =
         prev?.status === "running" || prev?.status === "awaiting_auth";
       const isTerminal =
@@ -253,15 +255,21 @@ export function startAntigravityInstallMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
-    mutationFn: (input: {
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: async (input: {
       environmentId: string;
       force?: boolean;
       version?: string;
-    }): Promise<AntigravityInstallJobView> =>
-      startAntigravityInstall(input.environmentId, {
+    }): Promise<AntigravityInstallJobView> => {
+      const runtimeKey = localAgentKeys.antigravityRuntime(input.environmentId);
+      await queryClient.cancelQueries({ queryKey: runtimeKey });
+      const job = await startAntigravityInstall(input.environmentId, {
         ...(input.force !== undefined ? { force: input.force } : {}),
         ...(input.version !== undefined ? { version: input.version } : {}),
-      }),
+      });
+      await queryClient.cancelQueries({ queryKey: runtimeKey });
+      return job;
+    },
     onSuccess: (installJob, input) => {
       queryClient.setQueryData<AntigravityRuntimeState>(
         localAgentKeys.antigravityRuntime(input.environmentId),
@@ -282,10 +290,16 @@ export function cancelAntigravityInstallMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
-    mutationFn: (
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: async (
       environmentId: string,
-    ): Promise<AntigravityInstallJobView | null> =>
-      cancelAntigravityInstall(environmentId),
+    ): Promise<AntigravityInstallJobView | null> => {
+      const runtimeKey = localAgentKeys.antigravityRuntime(environmentId);
+      await queryClient.cancelQueries({ queryKey: runtimeKey });
+      const job = await cancelAntigravityInstall(environmentId);
+      await queryClient.cancelQueries({ queryKey: runtimeKey });
+      return job;
+    },
     onSuccess: (installJob, environmentId) => {
       queryClient.setQueryData<AntigravityRuntimeState>(
         localAgentKeys.antigravityRuntime(environmentId),
@@ -304,18 +318,24 @@ export function cancelAntigravityInstallMutationOptions(
 
 export function startAntigravityLoginMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
-    mutationFn: (input: {
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: async (input: {
       instanceId: string;
       environmentId?: string;
       authMethodId?: string;
       restart?: boolean;
-    }): Promise<AntigravityLoginSessionView> =>
-      startAntigravityLogin(input.instanceId, {
+    }): Promise<AntigravityLoginSessionView> => {
+      const loginKey = localAgentKeys.antigravityLogin(input.instanceId);
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      const session = await startAntigravityLogin(input.instanceId, {
         ...(input.authMethodId !== undefined
           ? { authMethodId: input.authMethodId }
           : {}),
         ...(input.restart !== undefined ? { restart: input.restart } : {}),
-      }),
+      });
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      return session;
+    },
     onSuccess: (session, input) => {
       queryClient.setQueryData(
         localAgentKeys.antigravityLogin(input.instanceId),
@@ -332,18 +352,24 @@ export function submitAntigravityLoginMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
-    mutationFn: (input: {
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: async (input: {
       instanceId: string;
       environmentId?: string;
       code: string;
       sessionId?: string;
-    }): Promise<AntigravityLoginSessionView> =>
-      submitAntigravityLoginCode(input.instanceId, {
+    }): Promise<AntigravityLoginSessionView> => {
+      const loginKey = localAgentKeys.antigravityLogin(input.instanceId);
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      const session = await submitAntigravityLoginCode(input.instanceId, {
         code: input.code,
         ...(input.sessionId !== undefined
           ? { sessionId: input.sessionId }
           : {}),
-      }),
+      });
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      return session;
+    },
     onSuccess: (session, input) => {
       queryClient.setQueryData(
         localAgentKeys.antigravityLogin(input.instanceId),
@@ -360,10 +386,16 @@ export function cancelAntigravityLoginMutationOptions(
   queryClient: QueryClient,
 ) {
   return mutationOptions({
-    mutationFn: (
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: async (
       instanceId: string,
-    ): Promise<AntigravityLoginSessionView | null> =>
-      cancelAntigravityLogin(instanceId),
+    ): Promise<AntigravityLoginSessionView | null> => {
+      const loginKey = localAgentKeys.antigravityLogin(instanceId);
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      const session = await cancelAntigravityLogin(instanceId);
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      return session;
+    },
     onSuccess: (session, instanceId) => {
       queryClient.setQueryData(
         localAgentKeys.antigravityLogin(instanceId),
@@ -378,12 +410,19 @@ export function cancelAntigravityLoginMutationOptions(
 
 export function logoutAntigravityMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
-    mutationFn: (input: {
+    meta: { suppressGlobalErrorToast: true },
+    mutationFn: async (input: {
       instanceId: string;
       environmentId?: string;
-    }): Promise<AntigravityLogoutResult> =>
-      logoutAntigravityInstance(input.instanceId),
-    onSuccess: (_result, input) => {
+    }): Promise<AntigravityLogoutResult> => {
+      const loginKey = localAgentKeys.antigravityLogin(input.instanceId);
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      const result = await logoutAntigravityInstance(input.instanceId);
+      await queryClient.cancelQueries({ queryKey: loginKey });
+      return result;
+    },
+    onSuccess: (result, input) => {
+      if (!result.ok) return;
       queryClient.setQueryData(
         localAgentKeys.antigravityLogin(input.instanceId),
         null,

@@ -13,18 +13,12 @@ export function useThreadLocalTasks(threadId: string | null | undefined) {
   return useQuery({
     queryKey: localAgentKeys.thread(threadId ?? ""),
     enabled: Boolean(threadId),
-    queryFn: async (): Promise<LocalAgentTaskView[]> => {
-      try {
-        return await client(
-          `/api/local-agents/threads/${encodeURIComponent(threadId ?? "")}/tasks`,
-          "tasks",
-          { fallback: LOCAL_AGENT_FALLBACK },
-        );
-      } catch {
-        // 任务列表读不到时按「没有任务」处理：卡片区什么都不画，比一条错误更不打扰聊天。
-        return [];
-      }
-    },
+    queryFn: ({ signal }): Promise<LocalAgentTaskView[]> =>
+      client(
+        `/api/local-agents/threads/${encodeURIComponent(threadId ?? "")}/tasks`,
+        "tasks",
+        { fallback: LOCAL_AGENT_FALLBACK, signal },
+      ),
     refetchInterval: (query) =>
       (query.state.data ?? []).some((task) =>
         ACTIVE_LOCAL_TASK.includes(task.status),
@@ -33,6 +27,7 @@ export function useThreadLocalTasks(threadId: string | null | undefined) {
         : false,
     refetchOnWindowFocus: true,
     staleTime: 800,
+    meta: { silentError: true },
   });
 }
 
@@ -44,9 +39,10 @@ export type FullLocalTask = LocalAgentTaskView & {
 export function localTaskQueryOptions(taskId: string) {
   return queryOptions({
     queryKey: localAgentKeys.task(taskId),
-    queryFn: (): Promise<FullLocalTask> =>
+    queryFn: ({ signal }): Promise<FullLocalTask> =>
       client(`/api/local-agents/tasks/${encodeURIComponent(taskId)}`, "task", {
         fallback: LOCAL_AGENT_FALLBACK,
+        signal,
       }),
     staleTime: 1000,
   });

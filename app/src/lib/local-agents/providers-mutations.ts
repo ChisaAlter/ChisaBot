@@ -3,6 +3,7 @@ import {
   agentCoreKeys,
   broadcastAgentCoreChange,
 } from "@/lib/agent-core/queries";
+import { agentKeys } from "@/lib/agents/queries";
 import { client } from "@/lib/client";
 import type {
   AgentInstanceView,
@@ -71,6 +72,7 @@ export function saveBotAgentGrantMutationOptions(
   botId: string,
 ) {
   return mutationOptions({
+    meta: { suppressGlobalErrorToast: true },
     mutationFn: async (patch: SaveBotAgentGrantPatch) => {
       await queryClient.cancelQueries({
         queryKey: localAgentKeys.botGrant(botId),
@@ -113,6 +115,7 @@ export async function invalidateAgentProviderQueries(
     queryClient.invalidateQueries({ queryKey: localAgentKeys.environments() }),
     queryClient.invalidateQueries({ queryKey: localAgentKeys.botGrantsAll() }),
     queryClient.invalidateQueries({ queryKey: agentCoreKeys.all }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.all }),
     ...(environmentId
       ? [
           queryClient.invalidateQueries({
@@ -125,7 +128,15 @@ export async function invalidateAgentProviderQueries(
             queryKey: localAgentKeys.antigravityRuntime(environmentId),
           }),
         ]
-      : [queryClient.invalidateQueries({ queryKey: localAgentKeys.devices() })]),
+      : [
+          queryClient.invalidateQueries({ queryKey: localAgentKeys.devices() }),
+          queryClient.invalidateQueries({
+            queryKey: localAgentKeys.environmentSettingsAll(),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: localAgentKeys.antigravityRuntimeAll(),
+          }),
+        ]),
   ]);
 }
 

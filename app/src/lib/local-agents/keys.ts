@@ -71,6 +71,8 @@ export const localAgentKeys = {
   acpRegistry: (query: string) =>
     ["local-agents", "acp-registry", query] as const,
   environments: () => ["local-agents", "environments"] as const,
+  environmentSettingsAll: () =>
+    ["local-agents", "environment-settings"] as const,
   environmentSettings: (envId: string) =>
     ["local-agents", "environment-settings", envId] as const,
   instancesAll: () => ["local-agents", "instances"] as const,

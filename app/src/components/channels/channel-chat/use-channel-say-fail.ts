@@ -128,7 +128,10 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
       await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
         sinceSeq: activeAdmission.seq,
       });
-      if (stopRequestedRef.current) return "";
+      if (stopRequestedRef.current) {
+        stopRequestedRef.current = false;
+        throw new Error("已停止发送。");
+      }
 
       /*
        * sync 自己开的闲置接入（补消息 / 核对顺序，不是在跟一轮回答）不算「在处理另一个请求」：先断开它、

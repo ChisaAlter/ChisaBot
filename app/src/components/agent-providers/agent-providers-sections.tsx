@@ -71,6 +71,7 @@ export function AgentProvidersRail({
   readOnlyServer,
   catalogByInstanceId,
   handleToggleEnabled,
+  togglingEnabledIds,
   canAddProvider,
   setAddOpen,
 }: {
@@ -96,6 +97,7 @@ export function AgentProvidersRail({
     inst: AgentInstanceView,
     enabled: boolean,
   ) => Promise<void>;
+  togglingEnabledIds: ReadonlySet<string>;
   canAddProvider: boolean;
   setAddOpen: Dispatch<SetStateAction<boolean>>;
 }) {
@@ -437,7 +439,9 @@ export function AgentProvidersRail({
                     <Switch
                       aria-label={`启用 ${inst.name}`}
                       checked={inst.enabled}
-                      disabled={readOnlyServer}
+                      disabled={
+                        readOnlyServer || togglingEnabledIds.has(inst.id)
+                      }
                       onCheckedChange={(checked) =>
                         void handleToggleEnabled(inst, Boolean(checked))
                       }

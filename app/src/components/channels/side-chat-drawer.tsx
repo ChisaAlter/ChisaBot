@@ -176,6 +176,8 @@ export function SideChatDrawer({
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const activeRequestRef = useRef<ActiveSideRequest | null>(null);
   const requestSeqRef = useRef(0);
+  const currentParentIdRef = useRef(parentThreadId);
+  currentParentIdRef.current = parentThreadId;
 
   if (prevParentId !== parentThreadId) {
     setPrevParentId(parentThreadId);
@@ -231,6 +233,8 @@ export function SideChatDrawer({
 
   const createReset = createMutation.reset;
   const askReset = askMutation.reset;
+  const deleteReset = deleteMutation.reset;
+  const steerReset = steerMutation.reset;
   const resetSideMutations = useCallback(() => {
     createReset();
     askReset();
@@ -269,14 +273,18 @@ export function SideChatDrawer({
     prevOpenRef.current = isOpen;
   }, [isOpen, abortActiveRequest]);
 
+  const consumedQuestionKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     void parentThreadId;
+    consumedQuestionKeyRef.current = null;
+    steerReset();
+    deleteReset();
     return () => {
       abortActiveRequest({ restoreDraft: false });
     };
-  }, [parentThreadId, abortActiveRequest]);
+  }, [parentThreadId, abortActiveRequest, steerReset, deleteReset]);
 
-  const consumedQuestionKeyRef = useRef<string | null>(null);
   const createMutate = createMutation.mutate;
   const onInitialQuestionConsumedRef = useRef(onInitialQuestionConsumed);
   onInitialQuestionConsumedRef.current = onInitialQuestionConsumed;
@@ -462,6 +470,8 @@ export function SideChatDrawer({
 
   const handleDeleteActive = async () => {
     if (!activeSideThreadId || deleteMutation.isPending) return;
+    const targetParentId = parentThreadId;
+    const targetSideId = activeSideThreadId;
     const threadTitle = activeSummary?.title ?? activeThread?.title;
     const ok = await confirmDialog({
       title: threadTitle
@@ -471,13 +481,15 @@ export function SideChatDrawer({
       confirmLabel: "删除",
       destructive: true,
     });
-    if (!ok) return;
+    if (!ok || currentParentIdRef.current !== targetParentId) return;
     deleteMutation.mutate(
-      { sideThreadId: activeSideThreadId, parentThreadId },
+      { sideThreadId: targetSideId, parentThreadId: targetParentId },
       {
         onSuccess: () => {
-          setSelectedId(null);
-          setDraftingNew(false);
+          if (currentParentIdRef.current === targetParentId) {
+            setSelectedId((prev) => (prev === targetSideId ? null : prev));
+            setDraftingNew(false);
+          }
           toast.success("已删除该侧边问答");
         },
         onError: (error) => {
@@ -490,15 +502,19 @@ export function SideChatDrawer({
   const submitSteer = () => {
     const text = steerDraft.trim();
     if (!text || !parentThreadId || steerMutation.isPending) return;
+    const targetParentId = parentThreadId;
     steerMutation.mutate(
-      { threadId: parentThreadId, text },
+      { threadId: targetParentId, text },
       {
         onSuccess: (result) => {
           const notice = steerNoticeText(result);
+          if (result.kind === "queued") {
+            void restoreQueue(targetParentId);
+          }
+          if (currentParentIdRef.current !== targetParentId) return;
           setSteerFeedback(notice);
           if (result.kind === "queued") {
             setSteerDraft("");
-            void restoreQueue(parentThreadId);
             toast.success("已插入补充指令");
           } else {
             toast.info(notice);
@@ -506,6 +522,7 @@ export function SideChatDrawer({
           onSteerSent?.(result, text);
         },
         onError: (error) => {
+          if (currentParentIdRef.current !== targetParentId) return;
           const msg = formatUserError(error, SIDE_STEER_FALLBACK);
           setSteerFeedback(msg);
           toast.error(msg);

@@ -140,10 +140,12 @@ export function ExportShareDialog({
   });
 
   const summary = summaryQuery.data;
-  const isSummaryReady = summaryQuery.isSuccess && summary !== undefined;
+  const isSummaryReady =
+    summaryQuery.isSuccess && summary !== undefined && !summaryQuery.isFetching;
   const resolvedTitle = summary?.title || channelTitle || "当前会话";
   const messageCount = summary?.messageCount ?? (isEmpty ? 0 : undefined);
-  const hasNoMessages = isEmpty || (summary !== undefined && summary.messageCount === 0);
+  const hasNoMessages =
+    summary !== undefined ? summary.messageCount === 0 : isEmpty;
   const secretFindings = summary?.secretFindings ?? [];
   const activeShares = summary?.shares ?? [];
 

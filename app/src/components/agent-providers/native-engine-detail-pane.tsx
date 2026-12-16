@@ -41,6 +41,7 @@ export function NativeEngineDetailPane({
   dshHealth,
   dshSubagent,
   canManageDshSubagent,
+  canProbeDsh = canManageDshSubagent,
   isProbingDsh,
   isSavingCore,
   onSelectNativeDefault,
@@ -54,6 +55,7 @@ export function NativeEngineDetailPane({
   dshHealth: DshPassiveHealthView;
   dshSubagent: DshSubagentConfig;
   canManageDshSubagent: boolean;
+  canProbeDsh?: boolean;
   isProbingDsh: boolean;
   isSavingCore: boolean;
   onSelectNativeDefault: (target: NativeCoreKind, name: string) => void;
@@ -147,7 +149,7 @@ export function NativeEngineDetailPane({
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {hasDshSupport ? (
               <Button
-                disabled={isProbingDsh || !canManageDshSubagent}
+                disabled={isProbingDsh || !canProbeDsh}
                 onClick={() => void onProbeDsh()}
                 size="xs"
                 type="button"
@@ -502,14 +504,16 @@ export function NativeEngineDetailPane({
                             <Button
                               disabled={isSavingCore}
                               onClick={() => {
+                                const submittedDesc = dshDesc;
+                                const submittedMaxDepth = dshMaxDepth;
                                 const patch: Partial<DshSubagentConfig> = {};
                                 if (dshEditor.dirtyDesc) {
                                   patch.description =
-                                    dshDesc.trim() ||
+                                    submittedDesc.trim() ||
                                     DEFAULT_DSH_SUBAGENT_DESCRIPTION;
                                 }
                                 if (dshEditor.dirtyMaxDepth) {
-                                  patch.maxDepth = dshMaxDepth;
+                                  patch.maxDepth = submittedMaxDepth;
                                 }
                                 if (Object.keys(patch).length === 0) {
                                   toast.info("没有需要保存的修改");
@@ -517,17 +521,28 @@ export function NativeEngineDetailPane({
                                 }
                                 void onSaveDshSubagent(patch).then((saved) => {
                                   if (!saved) return;
-                                  setDshEditor((prev) => ({
-                                    ...prev,
-                                    dirtyDesc:
-                                      patch.description !== undefined
+                                  setDshEditor((prev) => {
+                                    const commitDesc =
+                                      patch.description !== undefined &&
+                                      prev.desc === submittedDesc;
+                                    const commitDepth =
+                                      patch.maxDepth !== undefined &&
+                                      prev.maxDepth === submittedMaxDepth;
+                                    return {
+                                      desc: commitDesc
+                                        ? (patch.description ?? prev.desc)
+                                        : prev.desc,
+                                      maxDepth: commitDepth
+                                        ? (patch.maxDepth ?? prev.maxDepth)
+                                        : prev.maxDepth,
+                                      dirtyDesc: commitDesc
                                         ? false
                                         : prev.dirtyDesc,
-                                    dirtyMaxDepth:
-                                      patch.maxDepth !== undefined
+                                      dirtyMaxDepth: commitDepth
                                         ? false
                                         : prev.dirtyMaxDepth,
-                                  }));
+                                    };
+                                  });
                                 });
                               }}
                               size="sm"

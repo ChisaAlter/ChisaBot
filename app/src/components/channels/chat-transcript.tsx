@@ -127,6 +127,7 @@ import {
 } from "./transcript/transcript-turns";
 import type { DrawsCard } from "./transcript/turn-compaction";
 import { compactTurns, toolDrawsCard } from "./transcript/turn-compaction";
+
 export { MessageTimestamp } from "@/components/chat/message-footer";
 export { Stopped } from "./transcript/assistant-bubbles";
 export type { LegacyQuoteIndex } from "./transcript/legacy-quotes";
@@ -1082,7 +1083,9 @@ function ChatTranscriptImpl({
     cancelAnimationFrame(jumpFrameRef.current);
     jumpFrameRef.current = requestAnimationFrame(wait);
   });
+  const jumpRequestSeqRef = useRef(0);
   useExternalConnection(true, () => () => {
+    jumpRequestSeqRef.current += 1;
     cancelAnimationFrame(jumpFrameRef.current);
   });
 
@@ -1105,6 +1108,11 @@ function ChatTranscriptImpl({
     [],
   );
 
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const onLoadMessageWindowRef = useRef(onLoadMessageWindow);
+  onLoadMessageWindowRef.current = onLoadMessageWindow;
+
   const handleJumpToMessage = useCallback(
     (targetId: string, fallbackExcerpt?: string) => {
       const normalizedId =
@@ -1113,31 +1121,54 @@ function ChatTranscriptImpl({
           ? (findLegacyQuotedMessageId(fallbackExcerpt) ?? "")
           : "");
       if (!normalizedId) return;
+      const jumpSeq = ++jumpRequestSeqRef.current;
       viewportRef.current?.dispatchEvent(new Event(DETACH_PIN_EVENT));
-      if (jumpToQuotedMessage(normalizedId)) {
+      const tryJump = () =>
+        jumpToQuotedMessage(normalizedId, { root: viewportRef.current });
+      if (tryJump()) {
         onJumpToMessage?.(normalizedId);
         return;
       }
-      if (virtualRef.current) {
-        dataLayerRef.current?.scrollToMessage(normalizedId, {
-          align: "center",
-          behavior: preferredScrollBehavior("smooth"),
-        });
-      } else {
-        mountAllRef.current();
-      }
-      const started = performance.now();
-      const retry = () => {
-        if (jumpToQuotedMessage(normalizedId)) {
+      const scrollAndRetry = () => {
+        if (jumpRequestSeqRef.current !== jumpSeq) return;
+        if (tryJump()) {
           onJumpToMessage?.(normalizedId);
           return;
         }
-        if (performance.now() - started < 1500) {
-          jumpFrameRef.current = requestAnimationFrame(retry);
+        if (virtualRef.current) {
+          dataLayerRef.current?.scrollToMessage(normalizedId, {
+            align: "center",
+            behavior: preferredScrollBehavior("smooth"),
+          });
+        } else {
+          mountAllRef.current();
         }
+        const started = performance.now();
+        const retry = () => {
+          if (jumpRequestSeqRef.current !== jumpSeq) return;
+          if (tryJump()) {
+            onJumpToMessage?.(normalizedId);
+            return;
+          }
+          if (performance.now() - started < 1500) {
+            jumpFrameRef.current = requestAnimationFrame(retry);
+          }
+        };
+        cancelAnimationFrame(jumpFrameRef.current);
+        jumpFrameRef.current = requestAnimationFrame(retry);
       };
-      cancelAnimationFrame(jumpFrameRef.current);
-      jumpFrameRef.current = requestAnimationFrame(retry);
+      const hasLoadedTarget = itemsRef.current.some(
+        (item) => item.id === normalizedId,
+      );
+      if (!hasLoadedTarget && onLoadMessageWindowRef.current) {
+        void onLoadMessageWindowRef.current(normalizedId).then((loaded) => {
+          if (!loaded || jumpRequestSeqRef.current !== jumpSeq) return;
+          cancelAnimationFrame(jumpFrameRef.current);
+          jumpFrameRef.current = requestAnimationFrame(scrollAndRetry);
+        });
+        return;
+      }
+      scrollAndRetry();
     },
     [findLegacyQuotedMessageId, onJumpToMessage],
   );

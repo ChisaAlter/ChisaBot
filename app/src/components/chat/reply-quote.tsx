@@ -77,16 +77,24 @@ export function jumpToQuotedMessage(
   options?: {
     excerpt?: string | null;
     selfRow?: Element | null;
+    root?: ParentNode | null;
   },
 ): boolean {
   if (typeof document === "undefined") return false;
+  const scope: ParentNode =
+    options?.root ??
+    options?.selfRow?.closest?.(
+      '[data-channel-visible], [data-testid="chat-transcript"]',
+    ) ??
+    document.querySelector("[data-channel-visible]") ??
+    document;
   const trimmedId = targetMessageId?.trim();
   if (trimmedId) {
     const escaped =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
         ? CSS.escape(trimmedId)
         : trimmedId.replace(/["\\]/g, "\\$&");
-    const target = document.querySelector(`[data-message-id="${escaped}"]`);
+    const target = scope.querySelector(`[data-message-id="${escaped}"]`);
     if (!target) return false;
     flashQuotedElement(target);
     return true;
@@ -98,9 +106,14 @@ export function jumpToQuotedMessage(
   const needle = (stripped || rawExcerpt).replace(/\s+/g, " ").trim();
   if (!needle) return false;
 
+  const isTranscriptRoot =
+    scope instanceof Element &&
+    scope.matches('[data-testid="chat-transcript"]');
   const rows = Array.from(
-    document.querySelectorAll<HTMLElement>(
-      '[data-testid="chat-transcript"] [data-message-id]',
+    scope.querySelectorAll<HTMLElement>(
+      isTranscriptRoot
+        ? "[data-message-id]"
+        : '[data-testid="chat-transcript"] [data-message-id]',
     ),
   ).reverse();
   const userRows = rows.filter(

@@ -307,8 +307,27 @@ function FieldInput({ field, value, saved, onChange }: { field: ImField; value: 
   );
 }
 
+const IM_QR_POLL_INTERVAL_MS = 1_500;
+const IM_QR_FAST_POLL_THRESHOLD_MS = 1_000;
+const IM_QR_MAX_POLL_ROUNDS = 60;
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /** 多平台统一扫码授权（微信 / QQ 机器人 / 企业微信智能机器人 / 钉钉 / 飞书）：令牌留在服务器，浏览器只拿一次性键。 */
-function PlatformQrLogin({
+export function PlatformQrLogin({
   platform,
   hint,
   baseUrl,
@@ -316,6 +335,7 @@ function PlatformQrLogin({
   done,
   account,
   onDone,
+  pollIntervalMs = IM_QR_POLL_INTERVAL_MS,
 }: {
   platform: ImPlatform;
   hint?: string;
@@ -324,29 +344,35 @@ function PlatformQrLogin({
   done: boolean;
   account?: string | null;
   onDone: (loginKey: string, account: string | null, config?: Record<string, string>) => void;
+  /** 仅用于测试加速轮询间隔；默认 1.5s。 */
+  pollIntervalMs?: number;
 }) {
   const [qr, setQr] = useState<ImQrStartResult | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "wait" | "scanned" | "expired" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const scope = useAbortScope();
   const activeRun = useRef<AbortController | null>(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
   const start = async () => {
     const controller = scope.fork(activeRun.current);
     activeRun.current = controller;
     setStatus("loading");
     setError(null);
     try {
-      const next = await startImQr({ platform, baseUrl, domain });
+      const next = await startImQr({ platform, baseUrl, domain }, controller.signal);
       if (controller.signal.aborted) return;
       setQr(next);
       setStatus("wait");
-      for (let round = 0; round < 60 && !controller.signal.aborted; round++) {
-        const result = await pollImQr(next.qrcode);
+      const sessionId = next.session || next.qrcode;
+      for (let round = 0; round < IM_QR_MAX_POLL_ROUNDS && !controller.signal.aborted; round++) {
+        const pollStartedAt = Date.now();
+        const result = await pollImQr(sessionId, controller.signal);
         if (controller.signal.aborted) return;
         if (result.status === "confirmed" && result.loginKey) {
           setQr(null);
           setStatus("idle");
-          onDone(result.loginKey, result.account ?? null, result.config);
+          onDoneRef.current(result.loginKey, result.account ?? null, result.config);
           return;
         }
         if (result.status === "expired") {
@@ -354,6 +380,14 @@ function PlatformQrLogin({
           return;
         }
         setStatus(result.status === "scanned" ? "scanned" : "wait");
+        if (round + 1 < IM_QR_MAX_POLL_ROUNDS) {
+          const elapsed = Date.now() - pollStartedAt;
+          if (platform !== "weixin") {
+            await waitAbortable(pollIntervalMs, controller.signal);
+          } else if (elapsed < IM_QR_FAST_POLL_THRESHOLD_MS) {
+            await waitAbortable(Math.max(0, pollIntervalMs - elapsed), controller.signal);
+          }
+        }
       }
       if (!controller.signal.aborted) setStatus("expired");
     } catch (err) {
@@ -367,7 +401,7 @@ function PlatformQrLogin({
       <div className="im-wx is-done">
         <IconCheck className="size-5" />
         <span className="flex-1">{account ? `已扫码绑定（${account}）。保存后即可开始对话。` : "已授权。保存后即可开始收发消息。"}</span>
-        <Button onClick={() => void start()} size="sm" variant="outline">
+        <Button onClick={() => void start()} size="sm" type="button" variant="outline">
           {"重新扫码"}
         </Button>
       </div>
@@ -644,13 +678,18 @@ export function ConnectionDialog({
                     domain={form.config.domain}
                     done={Boolean(form.qrLogin || hasSavedSecrets)}
                     hint={info.qrHint}
+                    key={platform}
                     onDone={(loginKey, account, nextConfig) =>
-                      setForm({
-                        ...form,
-                        qrLogin: loginKey,
-                        qrAccount: account,
-                        config: nextConfig ? { ...form.config, ...nextConfig } : form.config,
-                      })
+                      setForm((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              qrLogin: loginKey,
+                              qrAccount: account,
+                              config: nextConfig ? { ...prev.config, ...nextConfig } : prev.config,
+                            }
+                          : prev,
+                      )
                     }
                     platform={platform}
                   />

@@ -277,12 +277,20 @@ export async function waitForBotCoreSave(
     const state = botCoreSaveTrackers.get(queryClient)?.get(agentId);
     if (!state || state.pendingSaves.size === 0) break;
     const snapshot = [...state.pendingSaves];
-    const results = await Promise.all(snapshot.map((entry) => entry.settled));
-    const failed = results.find(
-      (result): result is { ok: false; error: unknown } => !result.ok,
+    const settled = await Promise.all(
+      snapshot.map(async (entry) => ({
+        seq: entry.seq,
+        result: await entry.settled,
+      })),
     );
-    if (failed) {
-      throw formatBotCoreSaveFailure(failed.error);
+    const currentLatestSeq =
+      botCoreSaveTrackers.get(queryClient)?.get(agentId)?.latestSeq ??
+      state.latestSeq;
+    const latestFailed = settled.find(
+      (item) => item.seq === currentLatestSeq && !item.result.ok,
+    );
+    if (latestFailed && !latestFailed.result.ok) {
+      throw formatBotCoreSaveFailure(latestFailed.result.error);
     }
   }
   const latestState = botCoreSaveTrackers.get(queryClient)?.get(agentId);

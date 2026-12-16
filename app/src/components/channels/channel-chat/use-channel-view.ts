@@ -1,4 +1,5 @@
 import type { Message } from "@ag-ui/core";
+import type { UseQueryResult } from "@tanstack/react-query";
 import type * as React from "react";
 import { useMemo } from "react";
 import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
@@ -30,27 +31,7 @@ type UseChannelViewParams = {
   sendPausedInboxItem: (id: string) => void;
   setTriageClock: (value: React.SetStateAction<number>) => void;
   stoppedTurns: Set<string>;
-  threadWorkers:
-    | import("/Users/chisa/ai/ChisaBot/node_modules/@tanstack/query-core/build/modern/hydration-Bf0oMcwO")._<
-        WorkerView[],
-        Error
-      >
-    | import("/Users/chisa/ai/ChisaBot/node_modules/@tanstack/query-core/build/modern/hydration-Bf0oMcwO").Ot<
-        WorkerView[],
-        Error
-      >
-    | import("/Users/chisa/ai/ChisaBot/node_modules/@tanstack/query-core/build/modern/hydration-Bf0oMcwO").kt<
-        WorkerView[],
-        Error
-      >
-    | import("/Users/chisa/ai/ChisaBot/node_modules/@tanstack/query-core/build/modern/hydration-Bf0oMcwO").jt<
-        WorkerView[],
-        Error
-      >
-    | import("/Users/chisa/ai/ChisaBot/node_modules/@tanstack/query-core/build/modern/hydration-Bf0oMcwO").Mt<
-        WorkerView[],
-        Error
-      >;
+  threadWorkers: UseQueryResult<WorkerView[], Error>;
   triageClock: number;
   withdrawInboxItem: (id: string) => void;
 };

@@ -1,11 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
 import type * as React from "react";
 import { useRef, useState } from "react";
+import { useAbortScope } from "@/hooks";
 import { recordChannelActivityMutationOptions } from "@/lib/channels/mutations";
 import type { ConversationSession } from "@/lib/chat/session-client";
 import { sendLanded } from "@/lib/chat/ui-memory";
 import { storedTurnAnswered } from "@/lib/conversations/connection-drop";
-import { afterMs } from "@/lib/conversations/join-thread";
 import { readThreadMessages } from "@/lib/conversations/thread-messages";
 import type { ChannelActivitySignature } from "./chat-helpers";
 
@@ -24,6 +24,7 @@ type UseChannelRunStateParams = {
 
 export function useChannelRunState(params: UseChannelRunStateParams) {
   const { agentRef, channel, runtimeAgentId } = params;
+  const abortScope = useAbortScope();
 
   // The server replays the latest terminal event when this conversation is reopened.
   const [runError, setRunError] = useState<string | null>(null);
@@ -121,9 +122,11 @@ export function useChannelRunState(params: UseChannelRunStateParams) {
     onGiveUp?: () => void,
   ): void => {
     void (async () => {
+      const signal = abortScope.signal;
       const deadline = Date.now() + 90_000;
       let landed = false;
-      while (!landed && Date.now() < deadline) {
+      while (!signal.aborted && !landed && Date.now() < deadline) {
+        if (turnFailure.current !== reason) return;
         const list = agentRef.current?.messages ?? [];
         const at = list.findIndex((message) => message.id === userMessageId);
         if (at >= 0) {
@@ -136,20 +139,34 @@ export function useChannelRunState(params: UseChannelRunStateParams) {
                     message.role === "assistant" || message.role === "tool",
                 );
         }
-        if (!landed) {
+        if (!landed && !signal.aborted) {
           const stored = await readThreadMessages(
             channel.threadId,
             runtimeAgentId,
             { from: userMessageId },
           ).catch(() => null);
+          if (signal.aborted) return;
           if (stored?.availability === "ready") {
             landed = answeredOnly
               ? storedTurnAnswered(stored.messages, userMessageId)
               : stored.messages.some((message) => message.id === userMessageId);
           }
         }
-        if (!landed) await afterMs(2_000);
+        if (!landed && !signal.aborted) {
+          await new Promise<void>((resolve) => {
+            const onAbort = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = setTimeout(() => {
+              signal.removeEventListener("abort", onAbort);
+              resolve();
+            }, 2_000);
+            signal.addEventListener("abort", onAbort, { once: true });
+          });
+        }
       }
+      if (signal.aborted) return;
       /*
        * 挂着的还是这次失败才动：用户已点重试 / 新一轮失败盖住了（`deliver` 开头把 turnFailure 清零、
        * 失败时再写成它自己的），就不动屏幕、也不清理——新发送自己的回合不能替旧的挨刀。

@@ -1,8 +1,10 @@
 import type { AbstractAgent } from "@ag-ui/client";
+import type { Message } from "@ag-ui/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
+import { syncLiveMessagesFromSnapshot } from "@/lib/chat/session-client";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
@@ -821,6 +823,10 @@ export function useConversationSync(
               e.messages as readonly ComparableMsg[],
               snapshotContinuations,
             );
+            syncLiveMessagesFromSnapshot(
+              threadId,
+              next as readonly Message[],
+            );
             if (next === current || messagesStructurallyEqual(next, current)) {
               return { stopPropagation: true };
             }
@@ -850,7 +856,16 @@ export function useConversationSync(
                 hasResult(e.toolCallId)))
           )
             return { stopPropagation: true };
-          if (tail) return tailReplayPatch(e, messages as never, tail) as never;
+          if (tail) {
+            const patch = tailReplayPatch(e, messages as never, tail);
+            if (patch?.stopPropagation) {
+              syncLiveMessagesFromSnapshot(
+                threadId,
+                (patch.messages ?? messages) as readonly Message[],
+              );
+            }
+            return patch as never;
+          }
           return;
         },
         onRunStartedEvent: () => {

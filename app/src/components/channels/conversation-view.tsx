@@ -744,14 +744,19 @@ export function ConversationView({
       ?.focus();
   }, []);
   const withdrawTurn = useCallback(() => latest.current.onWithdrawTurn?.(), []);
-  const jumpToMessage = useCallback((messageId: string) => {
-    if (!messageId) return;
-    if (!jumpToQuotedMessage(messageId)) {
-      window.dispatchEvent(
-        new CustomEvent(REVEAL_MESSAGE_EVENT, { detail: { messageId } }),
-      );
-    }
-  }, []);
+  const jumpToMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      if (!jumpToQuotedMessage(messageId)) {
+        window.dispatchEvent(
+          new CustomEvent(REVEAL_MESSAGE_EVENT, {
+            detail: channelId ? { messageId, channelId } : { messageId },
+          }),
+        );
+      }
+    },
+    [channelId],
+  );
   const removeQueued = useCallback(
     (id: string) => {
       apply({ id, type: "remove" });

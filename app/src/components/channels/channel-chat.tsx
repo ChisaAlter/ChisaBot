@@ -629,7 +629,10 @@ export function ChannelChat({
     await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
       sinceSeq: admissionSeq,
     });
-    if (stopRequestedRef.current) return "";
+    if (stopRequestedRef.current) {
+      stopRequestedRef.current = false;
+      throw new Error("已停止发送。");
+    }
     const target = agentRef.current;
     const existingMessageIds = new Set(
       target.messages.map((message) => message.id),
@@ -1090,12 +1093,14 @@ export function ChannelChat({
     sendInFlightRef,
     setRunsInFlight,
     setTurnsInFlight,
+    skillCommands,
     stopRequestedRef,
     turnFailure,
     turnsInFlight,
     turnsRef,
   });
   const { joining, setJoined } = useChannelSeedFlush({
+    channelId: channel.id,
     modelQueryClient,
     runtimeAgentId,
     sayRef,

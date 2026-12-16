@@ -57,7 +57,11 @@ type LiveKeyedChannel = {
   getThread: (threadId: string) => LiveThreadStore;
   setEntry: (threadId: string, key: string, text: string) => void;
   finishEntry: (threadId: string, key?: string, finalText?: string) => void;
-  syncEntries: (threadId: string, byKey: ReadonlyMap<string, string>) => void;
+  syncEntries: (
+    threadId: string,
+    byKey: ReadonlyMap<string, string>,
+    preserveActive?: ReadonlySet<string>,
+  ) => void;
   pruneEntries: (
     threadId: string,
     committedByKey: ReadonlyMap<string, string | undefined>,
@@ -165,17 +169,18 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
   const syncEntries = (
     threadId: string,
     byKey: ReadonlyMap<string, string>,
+    preserveActive?: ReadonlySet<string>,
   ) => {
     const store = threads.get(threadId);
     if (!store) return;
-    if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(store.rafId);
-    }
-    store.rafId = null;
-    store.microtaskScheduled = false;
-    store.dirty.clear();
+    let preservedAny = false;
     const changed: string[] = [];
     for (const [id, entry] of [...store.entries]) {
+      if (entry.streaming && preserveActive?.has(id)) {
+        preservedAny = true;
+        continue;
+      }
+      store.dirty.delete(id);
       const snapshotText = byKey.get(id);
       if (snapshotText !== undefined) {
         if (entry.text !== snapshotText || entry.streaming) {
@@ -186,6 +191,14 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
         store.entries.delete(id);
         changed.push(id);
       }
+    }
+    if (!preservedAny) {
+      if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(store.rafId);
+      }
+      store.rafId = null;
+      store.microtaskScheduled = false;
+      store.dirty.clear();
     }
     if (changed.length > 0) notifyListeners(store, changed);
     if (store.entries.size === 0 && store.listeners.size === 0) {
@@ -487,9 +500,14 @@ function finishLiveMessageText(
   liveTextChannel.finishEntry(threadId, messageId, finalText);
 }
 
-function syncLiveMessagesFromSnapshot(
+export function syncLiveMessagesFromSnapshot(
   threadId: string,
   messages: readonly Message[],
+  preserve?: {
+    textIds?: ReadonlySet<string>;
+    reasoningIds?: ReadonlySet<string>;
+    toolCallIds?: ReadonlySet<string>;
+  },
 ) {
   const byId = new Map<string, string>();
   const reasoningById = new Map<string, string>();
@@ -513,9 +531,17 @@ function syncLiveMessagesFromSnapshot(
       }
     }
   }
-  liveTextChannel.syncEntries(threadId, byId);
-  liveReasoningChannel.syncEntries(threadId, reasoningById);
-  liveToolCallArgsChannel.syncEntries(threadId, toolArgsById);
+  liveTextChannel.syncEntries(threadId, byId, preserve?.textIds);
+  liveReasoningChannel.syncEntries(
+    threadId,
+    reasoningById,
+    preserve?.reasoningIds,
+  );
+  liveToolCallArgsChannel.syncEntries(
+    threadId,
+    toolArgsById,
+    preserve?.toolCallIds,
+  );
 }
 
 function pruneSettledLiveMessages(
@@ -1015,6 +1041,11 @@ export class ConversationSession extends HttpAgent {
     this.lastDeltaKind = "none";
     this.structureVersion++;
     super.setMessages(messages);
+    syncLiveMessagesFromSnapshot(this.threadId, messages, {
+      textIds: this.activeLiveMessageIds,
+      reasoningIds: this.activeLiveReasoningIds,
+      toolCallIds: this.activeLiveToolCallIds,
+    });
   }
   structuralSignature(): string {
     return this.messages
@@ -1348,7 +1379,11 @@ export class ConversationSession extends HttpAgent {
     const turn = this.turn;
     this.abortController?.abort();
     this.activeLiveMessageIds.clear();
+    this.activeLiveReasoningIds.clear();
+    this.activeLiveToolCallIds.clear();
     finishLiveMessageText(this.threadId);
+    finishLiveReasoningText(this.threadId);
+    finishLiveToolCallArgs(this.threadId);
     stopLiveStreamActivity(this.threadId);
     try {
       await super.detachActiveRun();

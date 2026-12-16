@@ -331,7 +331,11 @@ function BotChat({
     [chosenId],
   );
 
-  const start = async (text: string, example = false) => {
+  const start = async (
+    text: string,
+    example = false,
+    commandIds: readonly string[] = [],
+  ) => {
     const recipient = recipients[0];
     // 正在建草稿对话（加了附件）：这段字会跟着草稿过去，不另建一段对话。
     if (attachingRef.current) return;
@@ -377,9 +381,17 @@ function BotChat({
           admission,
         );
         handedOff = true;
+        const skillInstructions = commandIds
+          .map(
+            (id) => skillCommands.find((command) => command.id === id)?.prompt,
+          )
+          .filter((instruction): instruction is string => Boolean(instruction));
         // Recorded, then started: a coworker picked here is as much a choice as an `@` on the
         // home screen, and the trail has to say so for both.
-        await startChosen(recipient.id, text, { watch: isWatching });
+        await startChosen(recipient.id, text, {
+          watch: isWatching,
+          skillInstructions,
+        });
       } catch (caught) {
         if (handedOff) {
           const reclaimed = takeSeedBotCoreAdmission(
@@ -694,7 +706,7 @@ function BotChat({
             ) : null}
           </>
         }
-        onSubmit={(draft) => start(draft.text)}
+        onSubmit={(draft) => start(draft.text, false, draft.commandIds)}
         pending={pending || attaching}
       />
     </div>
