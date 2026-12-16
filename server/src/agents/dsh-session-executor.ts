@@ -21,10 +21,6 @@ import type {
   DshModelChoice,
 } from "../../../runtime/dsh/src/client.mjs";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../shared/local-agents";
-import {
-  IMPORTED_HISTORY_UNTRUSTED_SOURCE,
-  isImportedHistoryMessage,
-} from "../imported-history";
 import type { AuditInitiator } from "../audit";
 import { sharedDshClientPool } from "../conversations/dsh-client-pool";
 import {
@@ -40,6 +36,10 @@ import type {
 } from "../conversations/tool-gateway";
 import type { Database } from "../db/client";
 import { DSH_PENDING_DISPOSALS_SCHEMA_SQL } from "../db/ensure-runtime-tables";
+import {
+  IMPORTED_HISTORY_UNTRUSTED_SOURCE,
+  isImportedHistoryMessage,
+} from "../imported-history";
 import type { GrantedTool } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 
@@ -250,6 +250,7 @@ export async function reconnectVerifiedDshHost(input: {
   getCurrentClient: () => DshHostClient;
   setCurrentClient: (client: DshHostClient, endpoint: string) => void;
   signal: AbortSignal;
+  stopSignal?: AbortSignal;
   maxDurationMs?: number;
   onReconnecting?: () => void;
   onHostRestarted?: (current: DshHealthResponse) => Promise<void> | void;
@@ -259,6 +260,11 @@ export async function reconnectVerifiedDshHost(input: {
   let backoffMs = 250;
   const startedAt = Date.now();
   while (!input.signal.aborted) {
+    if (input.stopSignal?.aborted) {
+      throw new Error(
+        "执行内核当前不可达，已停止等待重连。已记录停止请求，待内核恢复后将自动收尾。",
+      );
+    }
     if (
       input.maxDurationMs !== undefined &&
       Date.now() - startedAt > input.maxDurationMs
@@ -303,9 +309,31 @@ export async function reconnectVerifiedDshHost(input: {
       ) {
         throw error;
       }
+      if (input.stopSignal?.aborted) {
+        throw new Error(
+          "执行内核当前不可达，已停止等待重连。已记录停止请求，待内核恢复后将自动收尾。",
+        );
+      }
+      const remainingMs =
+        input.maxDurationMs !== undefined
+          ? input.maxDurationMs - (Date.now() - startedAt)
+          : undefined;
+      if (remainingMs !== undefined && remainingMs <= 0) {
+        continue;
+      }
+      const waitMs =
+        remainingMs !== undefined ? Math.min(backoffMs, remainingMs) : backoffMs;
+      const delaySignal = input.stopSignal
+        ? AbortSignal.any([input.signal, input.stopSignal])
+        : input.signal;
       try {
-        await delay(backoffMs, undefined, { signal: input.signal });
+        await delay(waitMs, undefined, { signal: delaySignal });
       } catch {
+        if (input.stopSignal?.aborted) {
+          throw new Error(
+            "执行内核当前不可达，已停止等待重连。已记录停止请求，待内核恢复后将自动收尾。",
+          );
+        }
         return false;
       }
       backoffMs = Math.min(backoffMs * 2, 5000);
@@ -1158,6 +1186,7 @@ export async function runIsolatedDshSession(
             endpoint = nextEndpoint;
           },
           signal: followAbort.signal,
+          stopSignal: internalAbort.signal,
           maxDurationMs: 60_000,
         });
       })().finally(() => {

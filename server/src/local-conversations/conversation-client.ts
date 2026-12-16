@@ -199,13 +199,17 @@ export class LocalConversationClient {
    * Track B：进程存活期间周期性清「已过期仍占着 run_id」的锁，以及把对应 running 标成 interrupted。
    * 启动时的 releaseOrphanedLocks 管重启；这里管运行中 renewal 停了却没走到 finally 的边角。
    */
-  async sweepExpiredLocks(): Promise<{ threads: number; runs: number }> {
+  async sweepExpiredLocks(): Promise<{
+    threads: number;
+    runs: number;
+    closed: number;
+  }> {
     const runs = await this.store.database.$client.unsafe<
       { thread_id: string; run_id: string }[]
     >(
       `UPDATE chisabot_local_runs r SET status = 'interrupted', finished_at = now()
        FROM chisabot_local_threads t
-       WHERE r.thread_id = t.id AND r.run_id = t.run_id AND r.status = 'running'
+       WHERE r.thread_id = t.id AND r.run_id = t.run_id AND r.status IN ('running', 'reserved')
          AND NOT EXISTS(SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=r.thread_id AND d.run_id=r.run_id AND d.status IN ('admitting','observing','projecting'))
          AND (t.lock_expires_at IS NULL OR t.lock_expires_at <= now())
        RETURNING r.thread_id, r.run_id`,
@@ -216,6 +220,25 @@ export class LocalConversationClient {
        AND NOT EXISTS(SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=chisabot_local_threads.id AND d.run_id=chisabot_local_threads.run_id AND d.status IN ('admitting','observing','projecting'))
        RETURNING id`,
     );
-    return { threads: threads.length, runs: runs.length };
+    let closed = 0;
+    for (const run of runs) {
+      try {
+        if (
+          await closeInterruptedRun(
+            this.store.database,
+            run.thread_id,
+            run.run_id,
+          )
+        )
+          closed++;
+      } catch (error) {
+        console.warn(
+          "closing swept interrupted run failed",
+          run.run_id,
+          publicErrorMessage(error),
+        );
+      }
+    }
+    return { threads: threads.length, runs: runs.length, closed };
   }
 }

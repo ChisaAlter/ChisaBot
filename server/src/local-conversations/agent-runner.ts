@@ -425,9 +425,13 @@ export class PostgresAgentRunner implements ConversationRunner {
         timer.unref?.();
         void pending
           .then(() => {
+            clearTimeout(timer);
             if (!closed) subscription = this.run(request).subscribe(subscriber);
           })
-          .catch((error) => subscriber.error(error));
+          .catch((error) => {
+            clearTimeout(timer);
+            if (!closed) subscriber.error(error);
+          });
         return () => {
           closed = true;
           clearTimeout(timer);
@@ -664,6 +668,7 @@ export class PostgresAgentRunner implements ConversationRunner {
             this.run({
               ...request,
               capacityReserved: true,
+              join: false,
               onAdmitted: undefined,
             }).subscribe(pending);
           } catch (error) {

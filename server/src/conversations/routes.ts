@@ -246,7 +246,8 @@ export function createConversationRoutes(options: {
           },
         });
     } catch (error) {
-      logDispatchError(error);
+      await markCommandFailed(error);
+      throw error;
     }
   }
   async function admit(
@@ -471,7 +472,7 @@ export function createConversationRoutes(options: {
             : undefined,
         );
       if (record && agent && !alreadyAccepted) {
-        await dispatch(record, agent);
+        await dispatch(record, agent).catch(() => {});
       }
       return context.json({
         resolved: true,

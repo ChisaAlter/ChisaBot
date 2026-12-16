@@ -136,7 +136,9 @@ export function createResponsibilityEngine(options: {
             }
           }
         } catch (error) {
-          if (error instanceof HeadlessToolSuspension) {
+          if (lostLease) {
+            report.failed.push({ runId, error: errorText(lostLease) });
+          } else if (error instanceof HeadlessToolSuspension) {
             await store.settleRun(runId, {
               status: "waiting",
               waiting: error.waiting,
@@ -152,7 +154,9 @@ export function createResponsibilityEngine(options: {
           stopped = true;
           if (timer) clearTimeout(timer);
           await renewing;
-          await finish(item.key);
+          if (!lostLease) {
+            await finish(item.key);
+          }
         }
       }
       return report;

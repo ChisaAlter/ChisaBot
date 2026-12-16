@@ -2076,35 +2076,46 @@ export function createWorkflowEngine(deps: WorkflowEngineDeps) {
   }
 
   async function cancel(ownerUserId: string, runId: string) {
-    const run = await store.getOwnRun(ownerUserId, runId);
-    if (!run) throw new WorkflowRunError("找不到这次运行。", 404);
-    if (!ACTIVE_RUN_STATUSES.includes(run.status)) return;
-    const slot = active.get(runId);
-    if (slot) {
-      slot.controller.abort(new UserCancelled());
-      return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const run = await store.getOwnRun(ownerUserId, runId);
+      if (!run) throw new WorkflowRunError("找不到这次运行。", 404);
+      if (!ACTIVE_RUN_STATUSES.includes(run.status)) return;
+      const slot = active.get(runId);
+      if (slot) {
+        slot.controller.abort(new UserCancelled());
+        return;
+      }
+      for (const s of run.state.steps)
+        if (
+          s.status === "pending" ||
+          s.status === "waiting_approval" ||
+          s.status === "running"
+        )
+          s.status = "cancelled";
+      const won = await store.transitionRun(run.id, [run.status], {
+        status: "cancelled",
+        state: run.state,
+        error: "已被手动停止。",
+        finishedAt: now(),
+        resumeTokenHash: null,
+        resumeReason: null,
+        resumeExpiresAt: null,
+      });
+      if (won) {
+        await event(run.id, "run_cancelled", "运行已停止", null);
+        await audit(run, "workflow.run_finished", {
+          status: "cancelled",
+          reason: "cancelled",
+        });
+        return;
+      }
+      // 并发状态切换（例如刚 approve 进入 queued/running）：重检本地槽位或重读再试一次，绝不覆写终态。
+      const lateSlot = active.get(runId);
+      if (lateSlot) {
+        lateSlot.controller.abort(new UserCancelled());
+        return;
+      }
     }
-    for (const s of run.state.steps)
-      if (
-        s.status === "pending" ||
-        s.status === "waiting_approval" ||
-        s.status === "running"
-      )
-        s.status = "cancelled";
-    await store.saveRun(run.id, {
-      status: "cancelled",
-      state: run.state,
-      error: "已被手动停止。",
-      finishedAt: now(),
-      resumeTokenHash: null,
-      resumeReason: null,
-      resumeExpiresAt: null,
-    });
-    await event(run.id, "run_cancelled", "运行已停止", null);
-    await audit(run, "workflow.run_finished", {
-      status: "cancelled",
-      reason: "cancelled",
-    });
   }
 
   async function remove(ownerUserId: string, runId: string) {

@@ -2432,6 +2432,12 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                   "UPDATE chisabot_schedules SET last_status='waiting',last_result='等待原确认卡片的决定',updated_at=now() WHERE id=$1",
                   [row.id],
                 );
+                dedupLedger.markFinished(
+                  row.id,
+                  runId,
+                  "completed",
+                  now().getTime(),
+                );
                 return;
               }
               await rollbackConditionIfNeeded();
@@ -2777,11 +2783,18 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           "failed",
           state.error ?? "原执行中断，请核对结果。",
         );
-      else if (state?.status === "waiting")
+      else if (state?.status === "waiting") {
         await sql.unsafe(
           "UPDATE chisabot_schedule_runs SET status='waiting',result='等待原确认卡片的决定' WHERE id=$1",
           [run.id],
         );
+        dedupLedger.markFinished(
+          run.schedule_id,
+          run.id,
+          "completed",
+          now().getTime(),
+        );
+      }
     }
   }
 

@@ -252,12 +252,20 @@ export function createExecutionCapacity(
       const pinner = resolvePinner();
       const rows = await sql.begin(async (tx) => {
         const stopped = await tx.unsafe<{ run_id: string }[]>(
-          "UPDATE chisabot_local_runs SET status='stopped',finished_at=now() WHERE thread_id=$1 AND ($2::text IS NULL OR run_id=$2) AND status='capacity_wait' RETURNING run_id",
+          "UPDATE chisabot_local_runs SET status='stopped',finished_at=now() WHERE thread_id=$1 AND ($2::text IS NULL OR run_id=$2) AND status IN ('capacity_wait','reserved') RETURNING run_id",
           [threadId, runId ?? null],
         );
-        if (stopped.length && pinner?.cancelRunPin) {
+        if (stopped.length) {
           for (const item of stopped) {
-            await pinner.cancelRunPin(item.run_id, tx).catch(() => {});
+            await tx.unsafe(
+              `UPDATE chisabot_local_threads SET run_id=NULL,lock_expires_at=NULL
+               WHERE id=$1 AND run_id=$2
+               AND NOT EXISTS(SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=$1 AND d.run_id=$2 AND d.status IN ('admitting','observing','projecting'))`,
+              [threadId, item.run_id],
+            );
+            if (pinner?.cancelRunPin) {
+              await pinner.cancelRunPin(item.run_id, tx).catch(() => {});
+            }
           }
         }
         return stopped;

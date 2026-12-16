@@ -491,31 +491,50 @@ export function createVoiceCallService(
     };
   }
 
-  function handleOpen(ws: VoiceSocketLike, data: VoiceSocketData): void {
-    const session = new VoiceSession({
-      ws,
-      callId: data.callId,
-      userId: data.userId,
-      botId: data.botId,
-      channelId: data.channelId,
-      audioProcessing: data.audioProcessing,
-      ...(data.voice ? { voice: data.voice } : {}),
-      ...(data.speed !== undefined ? { speed: data.speed } : {}),
-      transcribe: deps.transcribe,
-      synthesizeStream: deps.synthesizeStream,
-      runBotTurn: deps.runBotTurn,
-      ...(deps.recordSpokenTurn
-        ? { recordSpokenTurn: deps.recordSpokenTurn }
-        : {}),
-      now,
-      ...deps.sessionDefaults,
-      onClose: () => {
-        unregisterSession(data.userId, session);
-      },
-    });
-    data.session = session;
-    registerSession(data.userId, session);
+  const releasedUpgradeSlots = new WeakSet<VoiceSocketData>();
+
+  function releaseUpgradeSlotOnce(data: VoiceSocketData): void {
+    if (releasedUpgradeSlots.has(data)) return;
+    releasedUpgradeSlots.add(data);
     releaseUpgradeSlot(data.userId);
+  }
+
+  function handleOpen(ws: VoiceSocketLike, data: VoiceSocketData): void {
+    let session: VoiceSession | undefined;
+    let closedDuringInit = false;
+    try {
+      session = new VoiceSession({
+        ws,
+        callId: data.callId,
+        userId: data.userId,
+        botId: data.botId,
+        channelId: data.channelId,
+        audioProcessing: data.audioProcessing,
+        ...(data.voice ? { voice: data.voice } : {}),
+        ...(data.speed !== undefined ? { speed: data.speed } : {}),
+        transcribe: deps.transcribe,
+        synthesizeStream: deps.synthesizeStream,
+        runBotTurn: deps.runBotTurn,
+        ...(deps.recordSpokenTurn
+          ? { recordSpokenTurn: deps.recordSpokenTurn }
+          : {}),
+        now,
+        ...deps.sessionDefaults,
+        onClose: () => {
+          if (session) {
+            unregisterSession(data.userId, session);
+          } else {
+            closedDuringInit = true;
+          }
+        },
+      });
+      data.session = session;
+      if (!closedDuringInit && !session.isClosed) {
+        registerSession(data.userId, session);
+      }
+    } finally {
+      releaseUpgradeSlotOnce(data);
+    }
   }
 
   function handleMessage(
@@ -539,13 +558,13 @@ export function createVoiceCallService(
       void data.session.close("ws-closed");
     } else {
       // 握手成功但 open 未触发就关闭时释放占位槽位。
-      releaseUpgradeSlot(data.userId);
+      releaseUpgradeSlotOnce(data);
     }
   }
 
   function releaseFailedUpgrade(data: VoiceSocketData): void {
     if (!data.session) {
-      releaseUpgradeSlot(data.userId);
+      releaseUpgradeSlotOnce(data);
     }
   }
 

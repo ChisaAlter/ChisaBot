@@ -196,6 +196,8 @@ export type DshRuntimeConfiguration = {
   coreStore?: AgentCoreStore;
   /** 可选覆盖：当前核心配置指纹。 */
   coreConfigFingerprint?: string;
+  /** 可选覆盖：DSH 断线重连最长等待时间（毫秒，默认 5 分钟）。 */
+  reconnectMaxDurationMs?: number;
 };
 
 type Configuration = DshRuntimeConfiguration;
@@ -1211,7 +1213,9 @@ export class DshRuntimeAgent
                 active.endpoint = nextEndpoint;
               },
               signal: follow.signal,
-              ...(recovered ? { maxDurationMs: 5 * 60_000 } : {}),
+              stopSignal: active.abort.signal,
+              maxDurationMs:
+                this.configuration.reconnectMaxDurationMs ?? 5 * 60_000,
               onReconnecting: () => {
                 if (!awaitingCatchup) {
                   awaitingCatchup = true;

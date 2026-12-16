@@ -17,6 +17,7 @@ import {
 import type { RunTimer } from "../agents/run-timing";
 import { buildStopSummaryFromDb } from "../agents/stop-summary";
 import { withConfirmTurn, withToolAbort } from "../confirmations/context";
+import { createExecutionCapacity } from "../conversations/capacity";
 import { createConversationCommands } from "../conversations/commands";
 import {
   agentAcknowledgesStop,
@@ -1679,6 +1680,10 @@ export async function executeRun(
       } catch (error) {
         streamError ??= error;
       }
+    } else if (request.capacityReserved) {
+      await createExecutionCapacity(host.store.database)
+        .releaseReservation(threadId, entry.runId)
+        .catch(() => {});
     }
     if (host.active.get(threadId) === entry) host.active.delete(threadId);
     if (
