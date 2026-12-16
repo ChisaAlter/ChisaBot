@@ -283,4 +283,176 @@ describe("createLocalServerManager", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("cancels startup cleanly without forking an orphan when stop() is called during pre-fork async work", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-lsm-race-"));
+    let forkCalls = 0;
+    let releaseProxy;
+    let proxyCalled;
+    const proxyEntered = new Promise((resolve) => {
+      proxyCalled = resolve;
+    });
+    const proxyGate = new Promise((resolve) => {
+      releaseProxy = resolve;
+    });
+
+    try {
+      const mgr = createLocalServerManager({
+        userDataDir: tmpDir,
+        devRoot: tmpDir,
+        preferredPort: 18460,
+        portRangeEnd: 18465,
+        readyTimeoutMs: 2000,
+        stopTimeoutMs: 60,
+        baseEnv: { PATH: process.env.PATH || "" },
+        getMasterKey: async () => "k".repeat(64),
+        resolveSystemProxy: async () => {
+          proxyCalled();
+          return proxyGate;
+        },
+        fsImpl: makeFakeFsImpl(true),
+        netImpl: makeFakeNetImpl(),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        forkImpl: () => {
+          forkCalls += 1;
+          return new FakeChildProcess();
+        },
+      });
+
+      const startP = mgr.start();
+      await proxyEntered;
+      const stopP = mgr.stop();
+      releaseProxy("DIRECT");
+
+      await assert.rejects(startP, /启动已取消/);
+      await stopP;
+      assert.equal(forkCalls, 0);
+      assert.equal(mgr.status().status, "stopped");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("coalesces concurrent stop() calls until the child process actually exits", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-lsm-stop-"));
+    const children = [];
+
+    try {
+      const mgr = createLocalServerManager({
+        userDataDir: tmpDir,
+        devRoot: tmpDir,
+        preferredPort: 18470,
+        portRangeEnd: 18475,
+        readyTimeoutMs: 2000,
+        stopTimeoutMs: 2000,
+        getMasterKey: () => "s".repeat(64),
+        fsImpl: makeFakeFsImpl(true),
+        netImpl: makeFakeNetImpl(),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        forkImpl: () => {
+          const proc = new FakeChildProcess();
+          children.push(proc);
+          queueMicrotask(() => {
+            proc.emit("message", { type: "ready", port: 18470 });
+          });
+          return proc;
+        },
+      });
+
+      await mgr.start();
+      assert.equal(children.length, 1);
+
+      let releaseExit;
+      const exitGate = new Promise((resolve) => {
+        releaseExit = resolve;
+      });
+      children[0].send = (msg) => {
+        children[0].sentMessages.push(msg);
+        if (msg.type === "shutdown") {
+          void exitGate.then(() => children[0].simulateExit(0, null));
+        }
+      };
+
+      let s1Done = false;
+      let s2Done = false;
+      const s1 = mgr.stop().then(() => {
+        s1Done = true;
+      });
+      const s2 = mgr.stop().then(() => {
+        s2Done = true;
+      });
+
+      await waitMs(25);
+      assert.equal(s1Done, false);
+      assert.equal(s2Done, false);
+
+      releaseExit();
+      await Promise.all([s1, s2]);
+      assert.equal(s1Done, true);
+      assert.equal(s2Done, true);
+      assert.equal(mgr.status().status, "stopped");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("propagates rejection to concurrent start() callers when an auto-restart attempt fails", async () => {
+    const tmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "chisabot-lsm-restart-err-"),
+    );
+    const children = [];
+    let keyCalls = 0;
+    let enteredSecondKey;
+    const secondKeyEntered = new Promise((resolve) => {
+      enteredSecondKey = resolve;
+    });
+    let rejectSecondKey;
+    const secondKeyGate = new Promise((_resolve, reject) => {
+      rejectSecondKey = reject;
+    });
+
+    try {
+      const mgr = createLocalServerManager({
+        userDataDir: tmpDir,
+        devRoot: tmpDir,
+        preferredPort: 18480,
+        portRangeEnd: 18485,
+        maxRestarts: 2,
+        readyTimeoutMs: 2000,
+        stopTimeoutMs: 60,
+        restartDelayMs: 15,
+        getMasterKey: async () => {
+          keyCalls += 1;
+          if (keyCalls === 1) return "r".repeat(64);
+          enteredSecondKey();
+          return secondKeyGate;
+        },
+        fsImpl: makeFakeFsImpl(true),
+        netImpl: makeFakeNetImpl(),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        forkImpl: () => {
+          const proc = new FakeChildProcess();
+          children.push(proc);
+          queueMicrotask(() => {
+            proc.emit("message", { type: "ready", port: 18480 });
+          });
+          return proc;
+        },
+      });
+
+      await mgr.start();
+      assert.equal(children.length, 1);
+
+      // Crash child 0 to trigger auto-restart, then join start() while restart is in flight
+      children[0].simulateExit(1, null);
+      await secondKeyEntered;
+      const concurrentStart = mgr.start();
+      rejectSecondKey(new Error("restart-key-boom"));
+
+      await assert.rejects(concurrentStart, /restart-key-boom/);
+      await mgr.stop();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

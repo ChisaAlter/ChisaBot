@@ -31,6 +31,7 @@ function createFakeCtx(overrides = {}) {
     refreshTray: 0,
     ensureSession: [],
     openChat: 0,
+    openChatPaths: [],
     openApp: 0,
     clearOfflineInfo: 0,
     cancelChatRetry: 0,
@@ -244,8 +245,9 @@ function createFakeCtx(overrides = {}) {
       },
       persistActiveChatWindowBoundsNow: () => {},
       disposePrewarmedChatWindow: () => {},
-      openChat: () => {
+      openChat: (pathname) => {
         calls.openChat += 1;
+        calls.openChatPaths.push(pathname);
       },
       openApp: async () => {
         calls.openApp += 1;
@@ -281,7 +283,7 @@ function createFakeCtx(overrides = {}) {
 }
 
 describe("createProfileOrchestrator", () => {
-  it("ensureLocalServerManager detects local server restart with new origin and re-injects cookie & navigates chat window", async () => {
+  it("ensureLocalServerManager detects local server restart with new origin and re-injects cookie & rebuilds chat window via openChat", async () => {
     const harness = createFakeCtx({ initialProfileId: "local" });
     const orch = createProfileOrchestrator(harness.ctx);
     orch.ensureLocalServerManager();
@@ -293,7 +295,7 @@ describe("createProfileOrchestrator", () => {
     });
     assert.equal(harness.calls.cookiesSet.length, 0);
 
-    // Restart on a new port & session token -> re-injects cookie, enrolls device, and loads updated origin
+    // Restart on a new port & session token -> re-injects cookie, enrolls device, and recreates chat window for updated --chisabot-origin
     harness.setLocalState("http://127.0.0.1:18432", "tok-restarted");
     harness.emitLocalStatus({
       status: "ready",
@@ -307,9 +309,8 @@ describe("createProfileOrchestrator", () => {
           c.url === "http://127.0.0.1:18432/" && c.value === "tok-restarted",
       ),
     );
-    assert.deepEqual(harness.calls.chatLoadUrls, [
-      "http://127.0.0.1:18432/c/abc",
-    ]);
+    assert.deepEqual(harness.calls.openChatPaths, ["/c/abc"]);
+    assert.deepEqual(harness.calls.chatLoadUrls, []);
   });
 
   it("activateSshProfile connects tunnel with secret and configures partition session", async () => {
@@ -399,5 +400,79 @@ describe("createProfileOrchestrator", () => {
     assert.equal(harness.getActiveProfileId(), "local");
     assert.equal(harness.calls.localStart, 1);
     assert.equal(harness.ctx.profileSwitchEpoch, 3);
+  });
+
+  it("switchProfile to cloud-ssh preserves previous local profile, window, local server, and agent when SSH connect fails", async () => {
+    const harness = createFakeCtx({ initialProfileId: "local" });
+    harness.ctx.getSshTunnelMod = () => ({
+      createSshTunnelManager: () => ({
+        connect: async () => {
+          throw new Error("SSH auth failed");
+        },
+        disconnect: async () => {
+          harness.calls.sshDisconnect += 1;
+        },
+        localOrigin: () => "",
+      }),
+    });
+    const orch = createProfileOrchestrator(harness.ctx);
+    orch.ensureLocalServerManager();
+
+    let stoppedAgent = 0;
+    harness.ctx.agent = {
+      stop: () => {
+        stoppedAgent += 1;
+      },
+    };
+    const originalChatWin = harness.ctx.windows.chat;
+
+    const res = await orch.switchProfile("vps-1", { openWindow: true });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /SSH auth failed/);
+    assert.equal(harness.getActiveProfileId(), "local");
+    assert.equal(stoppedAgent, 0);
+    assert.equal(harness.calls.localStop, 0);
+    assert.equal(originalChatWin.isDestroyed(), false);
+    assert.equal(harness.calls.openChat, 0);
+  });
+
+  it("switchProfile from cloud-ssh A to cloud-ssh B attempts restoring tunnel A on failure without tearing down A", async () => {
+    const harness = createFakeCtx({ initialProfileId: "vps-1" });
+    harness.ctx.config.listProfiles().push({
+      id: "vps-2",
+      kind: "cloud-ssh",
+      name: "备用 VPS",
+      ssh: { host: "vps2.example.com", username: "root", authMethod: "key" },
+    });
+    const connectAttempts = [];
+    harness.ctx.getSshTunnelMod = () => ({
+      createSshTunnelManager: () => ({
+        connect: async (profile) => {
+          connectAttempts.push(profile.id);
+          if (profile.id === "vps-2") {
+            throw new Error("vps-2 unreachable");
+          }
+          return {
+            ok: true,
+            localPort: 18501,
+            localOrigin: "http://127.0.0.1:18501",
+          };
+        },
+        disconnect: async () => {
+          harness.calls.sshDisconnect += 1;
+        },
+        localOrigin: () => "http://127.0.0.1:18501",
+      }),
+    });
+    const orch = createProfileOrchestrator(harness.ctx);
+    const originalChatWin = harness.ctx.windows.chat;
+
+    const res = await orch.switchProfile("vps-2", { openWindow: true });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /vps-2 unreachable/);
+    assert.equal(harness.getActiveProfileId(), "vps-1");
+    assert.deepEqual(connectAttempts, ["vps-2", "vps-1"]);
+    assert.equal(originalChatWin.isDestroyed(), false);
+    assert.equal(harness.calls.openChat, 0);
   });
 });

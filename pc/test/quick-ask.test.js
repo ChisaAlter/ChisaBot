@@ -460,6 +460,19 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       chatWin.sent[1].payload.text,
       findQuickAskAction("email").prompt,
     );
+    assert.equal(chatWin.sent[1].payload.mode, "prefill");
+
+    // Brief action preserves submitMode === "brief" so renderer auto-triggers morning brief
+    const briefOk = submitHandler(
+      { senderFrame: { parent: null, url: localUrl } },
+      { actionId: "brief" },
+    );
+    assert.equal(briefOk, true);
+    assert.equal(
+      chatWin.sent[2].payload.text,
+      findQuickAskAction("brief").prompt,
+    );
+    assert.equal(chatWin.sent[2].payload.mode, "brief");
 
     const navOk = submitHandler(
       { senderFrame: { parent: null, url: localUrl } },

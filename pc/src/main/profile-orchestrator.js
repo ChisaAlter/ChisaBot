@@ -230,7 +230,7 @@ function createProfileOrchestrator(ctx) {
                     );
                   }
                 } else if (originChanged) {
-                  void win.loadURL(`${status.origin}${ctx.lastWebPath || "/"}`);
+                  ctx.windowManager?.openChat?.(ctx.lastWebPath || "/");
                 } else {
                   win.webContents.reload();
                 }
@@ -397,10 +397,7 @@ function createProfileOrchestrator(ctx) {
     return started;
   }
 
-  async function activateSshProfile(profile) {
-    const mgr = ensureSshTunnelManager();
-    const secret = ctx.config.getProfileSshSecret(profile.id) || "";
-    const connected = await mgr.connect(profile, secret);
+  async function finalizeSshProfileActivation(profile, connected) {
     ctx.ensureSessionConfigured(ctx.partitionForProfile(profile));
     ctx.refreshEgressPolicy();
     await ctx.localWeb
@@ -420,6 +417,13 @@ function createProfileOrchestrator(ctx) {
     else void repairDevice();
     ctx.trayController.refreshTray({ forceBroadcast: true });
     return connected;
+  }
+
+  async function activateSshProfile(profile) {
+    const mgr = ensureSshTunnelManager();
+    const secret = ctx.config.getProfileSshSecret(profile.id) || "";
+    const connected = await mgr.connect(profile, secret);
+    return finalizeSshProfileActivation(profile, connected);
   }
 
   async function recoverActiveProfile({
@@ -639,7 +643,29 @@ function createProfileOrchestrator(ctx) {
     if (!target) {
       return { ok: false, error: `找不到运行环境：${id}` };
     }
+    const prevProfile = ctx.config.getActiveProfile?.() || null;
     try {
+      let sshConnected = null;
+      if (target.kind === "cloud-ssh") {
+        // 先建立并验证目标 SSH 隧道，失败时保留原运行环境、原窗口与 activeProfileId 不变。
+        const mgr = ensureSshTunnelManager();
+        const secret = ctx.config.getProfileSshSecret(target.id) || "";
+        try {
+          sshConnected = await mgr.connect(target, secret);
+        } catch (sshErr) {
+          if (
+            prevProfile &&
+            prevProfile.kind === "cloud-ssh" &&
+            prevProfile.id !== target.id
+          ) {
+            const prevSecret =
+              ctx.config.getProfileSshSecret(prevProfile.id) || "";
+            await mgr.connect(prevProfile, prevSecret).catch(() => {});
+          }
+          throw sshErr;
+        }
+      }
+
       clearInterval(ctx.chatRetryTimer);
       ctx.chatRetryTimer = null;
       ctx.windowManager.cancelChatRetry();
@@ -657,7 +683,9 @@ function createProfileOrchestrator(ctx) {
       }
       ctx.windows.chat = null;
 
-      await ctx.sshTunnelManager?.disconnect?.().catch(() => {});
+      if (target.kind !== "cloud-ssh") {
+        await ctx.sshTunnelManager?.disconnect?.().catch(() => {});
+      }
       if (!keepLocalRunning && ctx.localServerManager) {
         await ctx.localServerManager.stop().catch(() => {});
       }
@@ -669,7 +697,7 @@ function createProfileOrchestrator(ctx) {
       ctx.refreshEgressPolicy();
 
       if (target.kind === "cloud-ssh") {
-        await activateSshProfile(target);
+        await finalizeSshProfileActivation(target, sshConnected);
         if (openWindow) {
           if (ctx.windows.login && !ctx.windows.login.isDestroyed()) {
             ctx.windows.login.close();

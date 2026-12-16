@@ -15,7 +15,6 @@ const electron = require("electron");
 const {
   app,
   Menu,
-  globalShortcut,
   nativeImage,
   nativeTheme,
   powerMonitor,
@@ -26,7 +25,10 @@ const { APP_USER_MODEL_ID, createAppContext } = require("./main/app-context");
 const { createWindowManager } = require("./main/window-manager");
 const { createTrayController } = require("./main/tray");
 const { createProfileOrchestrator } = require("./main/profile-orchestrator");
-const { createUpdateController } = require("./main/update-controller");
+const {
+  createBeforeQuitHandler,
+  createUpdateController,
+} = require("./main/update-controller");
 const { createShellShortcutsController } = require("./main/shell-shortcuts");
 const {
   createQuickAskShortcutController,
@@ -288,9 +290,11 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     },
   });
 
-  let quitCleanupDone = false;
-  let quitCleanupStarted = false;
-  let quitHoldActive = false;
+  const quitCoordinator = createBeforeQuitHandler(ctx, {
+    runAsyncQuitCleanup,
+    app,
+  });
+  ctx.releaseQuitHold = quitCoordinator.releaseQuitHold;
 
   app.on("open-url", (event, url) => {
     event.preventDefault();
@@ -310,73 +314,7 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
   app.on("window-all-closed", () => {
     /* 常驻托盘 */
   });
-  app.on("before-quit", (event) => {
-    ctx.quitting = true;
-    ctx.windowManager.persistActiveChatWindowBoundsNow();
-    if (quitCleanupDone) {
-      ctx.config?.flushSync?.();
-      ctx.config?.flushAuditSync?.();
-      return;
-    }
-    if (quitCleanupStarted) {
-      event.preventDefault();
-      return;
-    }
-    quitCleanupStarted = true;
-    ctx.windowManager.disposePrewarmedChatWindow();
-    ctx.updateController.stopTimersForQuit();
-    try {
-      ctx.quickAskShortcut?.dispose?.();
-      globalShortcut?.unregisterAll?.();
-    } catch {}
-    ctx.agent?.stop();
-    if (ctx.activeVpsDeploy) {
-      try {
-        ctx.activeVpsDeploy.cancel();
-      } catch {}
-      ctx.activeVpsDeploy = null;
-    }
-    ctx.disposeResidentWinHelper();
-    const outcome = ctx.updater?.installOnQuit();
-    if (outcome && outcome !== "hold") {
-      ctx.config?.appendAudit({
-        at: new Date().toISOString(),
-        actor: "本机",
-        operation: "update_install",
-        outcome: "succeeded",
-        summary: `${ctx.updater.state.fullInstall ? "退出时重新安装" : "退出时安装"} ${ctx.updater.state.version || ""}`,
-      });
-    }
-    if (outcome === "hold") {
-      quitHoldActive = true;
-      event.preventDefault();
-      void runAsyncQuitCleanup(ctx).finally(() => {
-        ctx.config?.flushSync?.();
-        ctx.config?.flushAuditSync?.();
-        quitCleanupDone = true;
-      });
-      return;
-    }
-    if (
-      !ctx.localServerManager &&
-      !ctx.sshTunnelManager &&
-      !ctx.activeAgentRuntime?.runtime &&
-      typeof ctx.config?.flush !== "function" &&
-      typeof ctx.config?.flushAudit !== "function"
-    ) {
-      quitCleanupDone = true;
-      ctx.config?.flushSync?.();
-      ctx.config?.flushAuditSync?.();
-      return;
-    }
-    event.preventDefault();
-    void runAsyncQuitCleanup(ctx).finally(() => {
-      ctx.config?.flushSync?.();
-      ctx.config?.flushAuditSync?.();
-      quitCleanupDone = true;
-      if (!quitHoldActive) app.quit();
-    });
-  });
+  app.on("before-quit", quitCoordinator.handleBeforeQuit);
 
   app.whenReady().then(() => {
     ctx.refreshEgressPolicy();

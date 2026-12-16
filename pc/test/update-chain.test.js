@@ -13,7 +13,10 @@ const signUpdate = require("../scripts/sign-update");
 const shellRefresh = require("../src/shell-refresh");
 const updateSig = require("../src/update-signature");
 const updater = require("../src/updater");
-const { createUpdateController } = require("../src/main/update-controller");
+const {
+  createBeforeQuitHandler,
+  createUpdateController,
+} = require("../src/main/update-controller");
 const { createTrayController } = require("../src/main/tray");
 const { deriveUpdateView } = require("../src/ui/update");
 
@@ -630,5 +633,209 @@ describe("desktop updater non-intrusive UX, dismissal, mode copy, and tray recov
     assert.ok(errItem, "error tray should include actionable error recovery item");
     errItem.click();
     assert.equal(openedFocus, 1);
+  });
+
+  test("installUpdateNow awaits localServerManager.stop and sshTunnelManager.disconnect before updater.install", async () => {
+    const h = createControllerHarness({ activeProfileKind: "local" });
+    const events = [];
+    let releaseLocalStop;
+    const localStopGate = new Promise((resolve) => {
+      releaseLocalStop = resolve;
+    });
+    h.ctx.localServerManager = {
+      stop: async () => {
+        events.push("local-stop-start");
+        await localStopGate;
+        events.push("local-stop-end");
+      },
+    };
+    h.ctx.sshTunnelManager = {
+      disconnect: async () => {
+        events.push("ssh-disconnect");
+      },
+    };
+    h.ctx.config.flushSync = () => {
+      events.push("config-flush");
+    };
+    h.fakeUpdater.state = {
+      status: "downloaded",
+      version: "0.1.230",
+      fullInstall: false,
+    };
+    h.fakeUpdater.install = () => {
+      events.push("updater-install");
+      return true;
+    };
+
+    try {
+      const p1 = h.controller.installUpdateNow();
+      // Duplicate call while first is in flight should coalesce/ignore
+      const p2 = h.controller.installUpdateNow();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.deepEqual(events, ["local-stop-start", "ssh-disconnect"]);
+
+      releaseLocalStop();
+      const [r1, r2] = await Promise.all([p1, p2]);
+      assert.equal(r1, true);
+      assert.equal(r2, false);
+      // updater.install() is scheduled 50ms after cleanup finishes so IPC can resolve cleanly
+      await new Promise((r) => setTimeout(r, 80));
+      assert.deepEqual(events, [
+        "local-stop-start",
+        "ssh-disconnect",
+        "local-stop-end",
+        "config-flush",
+        "updater-install",
+      ]);
+    } finally {
+      h.controller.stopTimersForQuit();
+    }
+  });
+
+  test("createBeforeQuitHandler resolves macOS hold re-entry during async cleanup and releases hold on error", async () => {
+    // Scenario A: before-quit re-enters (MacUpdater calling app.quit()) before async cleanup completes
+    let releaseCleanup;
+    const cleanupGate = new Promise((resolve) => {
+      releaseCleanup = resolve;
+    });
+    let quitCalls = 0;
+    const ctxA = {
+      quitting: false,
+      electron: { globalShortcut: { unregisterAll: () => {} } },
+      updater: { installOnQuit: () => "hold" },
+      updateController: { stopTimersForQuit: () => {} },
+      windowManager: {
+        persistActiveChatWindowBoundsNow: () => {},
+        disposePrewarmedChatWindow: () => {},
+      },
+      config: { flushSync: () => {} },
+    };
+    const fakeAppA = {
+      quit: () => {
+        quitCalls += 1;
+      },
+    };
+    const qA = createBeforeQuitHandler(ctxA, {
+      app: fakeAppA,
+      runAsyncQuitCleanup: () => cleanupGate,
+    });
+
+    let prevented1 = false;
+    qA.handleBeforeQuit({ preventDefault: () => (prevented1 = true) });
+    assert.equal(prevented1, true);
+    assert.equal(ctxA.quitting, true);
+
+    // Re-entrant before-quit arrives while cleanup is still running -> held until cleanup resolves
+    let prevented2 = false;
+    qA.handleBeforeQuit({ preventDefault: () => (prevented2 = true) });
+    assert.equal(prevented2, true);
+    assert.equal(quitCalls, 0);
+
+    // Finishing cleanup triggers app.quit(), and the subsequent before-quit lets Electron exit
+    releaseCleanup();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(quitCalls, 1);
+
+    let prevented3 = false;
+    qA.handleBeforeQuit({ preventDefault: () => (prevented3 = true) });
+    assert.equal(prevented3, false);
+
+    // Scenario B: updater degrades to error after cleanup finished while on macOS hold -> releaseQuitHold quits
+    let quitCallsB = 0;
+    const ctxB = {
+      quitting: false,
+      electron: { globalShortcut: { unregisterAll: () => {} } },
+      updater: { installOnQuit: () => "hold" },
+      updateController: { stopTimersForQuit: () => {} },
+      windowManager: {
+        persistActiveChatWindowBoundsNow: () => {},
+        disposePrewarmedChatWindow: () => {},
+      },
+      config: { flushSync: () => {} },
+    };
+    const qB = createBeforeQuitHandler(ctxB, {
+      app: {
+        quit: () => {
+          quitCallsB += 1;
+        },
+      },
+      runAsyncQuitCleanup: async () => {},
+    });
+
+    let prevB1 = false;
+    qB.handleBeforeQuit({ preventDefault: () => (prevB1 = true) });
+    assert.equal(prevB1, true);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(quitCallsB, 0);
+
+    qB.releaseQuitHold();
+    assert.equal(quitCallsB, 1);
+    let prevB2 = false;
+    qB.handleBeforeQuit({ preventDefault: () => (prevB2 = true) });
+    assert.equal(prevB2, false);
+  });
+
+  test("updater.installOnQuit catches sync throw from macOS quitAndInstall and falls back to normal exit", async () => {
+    const { EventEmitter } = require("node:events");
+    const fakeAutoUpdater = new EventEmitter();
+    fakeAutoUpdater.setFeedURL = () => {};
+    fakeAutoUpdater.checkForUpdates = async () => ({
+      updateInfo: { version: "0.1.230" },
+    });
+    fakeAutoUpdater.downloadUpdate = async () => {};
+    fakeAutoUpdater.quitAndInstall = () => {
+      throw new Error("Squirrel proxy failed to bind");
+    };
+
+    const warnings = [];
+    const u = updater.createUpdater({
+      autoUpdater: fakeAutoUpdater,
+      feedUrl: "https://updates.example.com",
+      currentVersion: "0.1.220",
+      isPackaged: true,
+      platform: "darwin",
+      execPath: "/Applications/ChisaBot.app/Contents/MacOS/ChisaBot",
+      spawnSync: () => ({ status: 0, stdout: "Signature size=4096\n", stderr: "" }),
+      updateKeys: { enforce: true, keys: [{ keyId: "k1", publicKey: "dummy" }] },
+      verifyDownload: async () => ({ keyId: "k1" }),
+      fetchManifest: async () => ({
+        version: "0.1.230",
+        path: "ChisaBot-0.1.230-mac.zip",
+        sha512: "abc",
+      }),
+      logger: { info: () => {}, warn: (m) => warnings.push(m) },
+    });
+
+    assert.equal(u.supported, true);
+    assert.equal(u.signing, true);
+    fakeAutoUpdater.emit("update-downloaded", {
+      version: "0.1.230",
+      downloadedFile: "/tmp/fake.zip",
+    });
+    await u.settled();
+    assert.equal(u.state.status, "downloaded");
+
+    assert.equal(u.installOnQuit(), false);
+    assert.ok(warnings.some((m) => m.includes("Squirrel proxy failed to bind")));
+  });
+
+  test("createUpdateController lazily reads dismissedUpdateVersion when ctx.config is attached after construction", () => {
+    const h = createControllerHarness({ activeProfileKind: "local" });
+    const deferredConfig = h.ctx.config;
+    h.configData.dismissedUpdateVersion = "0.1.230";
+
+    const lateCtx = { ...h.ctx, config: null };
+    const ctrl = createUpdateController(lateCtx);
+    lateCtx.config = deferredConfig;
+    lateCtx.updater = {
+      state: { status: "downloaded", version: "0.1.230", fullInstall: false },
+    };
+
+    try {
+      assert.equal(ctrl.isVersionDismissed("0.1.230"), true);
+      assert.equal(ctrl.promptUpdate("0.1.230"), false);
+    } finally {
+      ctrl.stopTimersForQuit();
+    }
   });
 });

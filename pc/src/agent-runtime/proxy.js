@@ -318,8 +318,15 @@ function createProxyAgent(
             const servername =
               options.servername ||
               (net.isIP(target.host) ? undefined : target.host);
+            const rawSocket = socket;
+            if (rawSocket.destroyed || !rawSocket.readable) {
+              try {
+                rawSocket.destroy();
+              } catch {}
+              throw new Error("TLS 握手完成前连接已关闭");
+            }
             socket = tls.connect({
-              socket,
+              socket: rawSocket,
               servername,
               ALPNProtocols: options.ALPNProtocols || ["http/1.1"],
               ...(options.rejectUnauthorized === false
@@ -327,8 +334,39 @@ function createProxyAgent(
                 : {}),
             });
             await new Promise((resolve, reject) => {
-              socket.once("secureConnect", resolve);
-              socket.once("error", reject);
+              let settled = false;
+              const timer = setTimeout(() => {
+                finish(
+                  new Error(`TLS 握手超时（${target.host}:${target.port}）`),
+                );
+              }, timeoutMs);
+              timer.unref?.();
+              const onConnect = () => finish(null);
+              const onError = (err) => finish(err);
+              const onClose = () =>
+                finish(new Error("TLS 握手完成前连接已关闭"));
+              function finish(err) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                socket.removeListener("secureConnect", onConnect);
+                socket.removeListener("error", onError);
+                socket.removeListener("close", onClose);
+                if (err) {
+                  try {
+                    socket.destroy();
+                  } catch {}
+                  try {
+                    rawSocket.destroy();
+                  } catch {}
+                  reject(err);
+                } else {
+                  resolve();
+                }
+              }
+              socket.once("secureConnect", onConnect);
+              socket.once("error", onError);
+              socket.once("close", onClose);
             });
             socket.removeAllListeners("error");
           }
@@ -370,68 +408,161 @@ function normalizeHeaders(inputHeaders) {
   return headers;
 }
 
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const CROSS_ORIGIN_STRIPPED_HEADERS = new Set([
+  "authorization",
+  "cookie",
+  "proxy-authorization",
+  "x-device-token",
+  "x-chisabot-local-token",
+]);
+
+function stripHeaderKeys(headers, keysToStrip) {
+  const next = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (!keysToStrip.has(k.toLowerCase())) next[k] = v;
+  }
+  return next;
+}
+
+function toBodyBuffer(rawBody) {
+  if (rawBody == null) return null;
+  if (Buffer.isBuffer(rawBody)) return rawBody;
+  if (ArrayBuffer.isView(rawBody)) {
+    return Buffer.from(rawBody.buffer, rawBody.byteOffset, rawBody.byteLength);
+  }
+  if (rawBody instanceof ArrayBuffer) {
+    return Buffer.from(rawBody);
+  }
+  return Buffer.from(String(rawBody));
+}
+
 /**
  * 最小的 fetch：走 https.request + 上面的 Agent，返回标准 Response（auth.js 只用 status / ok / json / text /
- * headers.get / headers.getSetCookie）。不跟随重定向（auth.js 都是 redirect: "manual"）。
- * 无代理时优先使用传入的 directFetch（默认退回全局 fetch）。
+ * headers.get / headers.getSetCookie）。默认支持有界重定向跟随（≤5 跳，跨源剥离认证/Cookie 头），
+ * `redirect: "manual"` 时原样返回 3xx。无代理时优先使用传入的 directFetch（默认退回全局 fetch）。
  */
 function createAgentFetch(getAgent, { directFetch } = {}) {
   const fallbackFetch = typeof directFetch === "function" ? directFetch : fetch;
   return async function agentFetch(input, init = {}) {
-    const url = new URL(String(input));
-    const agent = await getAgent(url);
-    if (!agent) return fallbackFetch(input, init);
-    const lib = url.protocol === "http:" ? http : https;
-    const headers = normalizeHeaders(init.headers);
-    const body = init.body == null ? null : Buffer.from(String(init.body));
-    if (body) headers["Content-Length"] = String(body.length);
-    return await new Promise((resolve, reject) => {
-      const request = lib.request(
-        url,
-        { method: init.method || "GET", headers, agent },
-        (response) => {
-          const chunks = [];
-          response.on("data", (c) => chunks.push(c));
-          response.on("end", () => {
-            const out = new Headers();
-            for (let i = 0; i < response.rawHeaders.length; i += 2)
-              out.append(response.rawHeaders[i], response.rawHeaders[i + 1]);
-            const status = response.statusCode || 0;
-            const payload =
-              status === 204 ||
-              status === 205 ||
-              status === 304 ||
-              init.method === "HEAD"
-                ? null
-                : Buffer.concat(chunks);
-            resolve(
-              new Response(payload, {
-                status: status < 200 ? 502 : status,
-                headers: out,
-              }),
-            );
-          });
-          response.on("error", reject);
-        },
-      );
-      request.on("error", reject);
-      const signal = init.signal;
-      if (signal) {
-        if (signal.aborted)
-          request.destroy(signal.reason || new Error("aborted"));
-        else
-          signal.addEventListener(
-            "abort",
-            () =>
+    const redirectMode = init.redirect || "follow";
+    let currentUrl = new URL(String(input));
+    let currentMethod = String(init.method || "GET").toUpperCase();
+    let currentHeaders = normalizeHeaders(init.headers);
+    let currentBody = toBodyBuffer(init.body);
+
+    for (let hop = 0; ; hop += 1) {
+      const agent = await getAgent(currentUrl);
+      if (!agent) {
+        return fallbackFetch(currentUrl.toString(), {
+          ...init,
+          method: currentMethod,
+          headers: currentHeaders,
+          body: currentBody,
+        });
+      }
+      const lib = currentUrl.protocol === "http:" ? http : https;
+      const reqHeaders = { ...currentHeaders };
+      if (currentBody) reqHeaders["Content-Length"] = String(currentBody.length);
+      const response = await new Promise((resolve, reject) => {
+        const signal = init.signal;
+        let onAbort = null;
+        const cleanupSignal = () => {
+          if (signal && onAbort) {
+            signal.removeEventListener("abort", onAbort);
+            onAbort = null;
+          }
+        };
+        const request = lib.request(
+          currentUrl,
+          { method: currentMethod, headers: reqHeaders, agent },
+          (res) => {
+            const chunks = [];
+            res.on("data", (c) => chunks.push(c));
+            res.on("end", () => {
+              cleanupSignal();
+              const out = new Headers();
+              for (let i = 0; i < res.rawHeaders.length; i += 2)
+                out.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+              const status = res.statusCode || 0;
+              const payload =
+                status === 204 ||
+                status === 205 ||
+                status === 304 ||
+                currentMethod === "HEAD"
+                  ? null
+                  : Buffer.concat(chunks);
+              resolve(
+                new Response(payload, {
+                  status: status < 200 ? 502 : status,
+                  headers: out,
+                }),
+              );
+            });
+            res.on("error", (err) => {
+              cleanupSignal();
+              reject(err);
+            });
+          },
+        );
+        request.on("error", (err) => {
+          cleanupSignal();
+          reject(err);
+        });
+        if (signal) {
+          if (signal.aborted) {
+            request.destroy(signal.reason || new Error("aborted"));
+          } else {
+            onAbort = () =>
               request.destroy(
                 Object.assign(new Error("请求超时"), { name: "TimeoutError" }),
-              ),
-            { once: true },
-          );
+              );
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
+        }
+        if (currentBody) request.write(currentBody);
+        request.end();
+      });
+
+      const location = response.headers.get("location");
+      if (
+        redirectMode === "manual" ||
+        !REDIRECT_STATUSES.has(response.status) ||
+        !location
+      ) {
+        return response;
       }
-      if (body) request.write(body);
-      request.end();
-    });
+      if (redirectMode === "error") {
+        throw new TypeError("请求被重定向，但当前模式禁止跟随重定向。");
+      }
+      if (hop >= MAX_REDIRECTS) {
+        throw new Error(`重定向次数过多（超过 ${MAX_REDIRECTS} 次）`);
+      }
+      const nextUrl = new URL(location, currentUrl);
+      if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
+        throw new Error(`不支持的重定向协议：${nextUrl.protocol}`);
+      }
+      if (nextUrl.origin !== currentUrl.origin) {
+        currentHeaders = stripHeaderKeys(
+          currentHeaders,
+          CROSS_ORIGIN_STRIPPED_HEADERS,
+        );
+      }
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) &&
+          currentMethod === "POST")
+      ) {
+        currentMethod = "GET";
+        currentBody = null;
+        currentHeaders = stripHeaderKeys(
+          currentHeaders,
+          new Set(["content-length", "content-type"]),
+        );
+      }
+      currentUrl = nextUrl;
+    }
   };
 }
 

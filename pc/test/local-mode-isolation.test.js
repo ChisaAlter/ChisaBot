@@ -323,10 +323,18 @@ describe("pc/src/local-server/manager.js childEnv isolation & NO_PROXY", () => {
 
   it("proxyEnvFromPacSpec and hasExplicitProxyEnv translate Electron PAC strings cleanly", () => {
     assert.deepEqual(proxyEnvFromPacSpec("DIRECT"), {});
+    assert.deepEqual(proxyEnvFromPacSpec("DIRECT; PROXY 127.0.0.1:7890"), {});
     assert.deepEqual(proxyEnvFromPacSpec("PROXY 127.0.0.1:7890; DIRECT"), {
       HTTP_PROXY: "http://127.0.0.1:7890",
       HTTPS_PROXY: "http://127.0.0.1:7890",
     });
+    assert.deepEqual(
+      proxyEnvFromPacSpec("SOCKS5 127.0.0.1:7891; PROXY 127.0.0.1:7890; DIRECT"),
+      {
+        HTTP_PROXY: "http://127.0.0.1:7890",
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+      },
+    );
     assert.deepEqual(
       proxyEnvFromPacSpec("SOCKS5 u:p@127.0.0.1:7891; DIRECT"),
       { ALL_PROXY: "socks5h://u:p@127.0.0.1:7891" },

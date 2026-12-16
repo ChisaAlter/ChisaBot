@@ -7,6 +7,117 @@ const path = require("node:path");
 const CHAT_UPDATE_PROGRESS_THROTTLE_MS = 1000;
 const UPDATE_REMIND_MS = 4 * 60 * 60 * 1000;
 const UPDATE_REMIND_TICK_MS = 30 * 60 * 1000;
+const INSTALL_CLEANUP_TIMEOUT_MS = 5500;
+
+/**
+ * Electron `before-quit` 协调器：
+ * - 兼容 macOS 签名构建的 `"hold"` 更新流程，避免 `MacUpdater` 在异步清理结束前调用 `app.quit()` 导致进程永久挂死；
+ * - 若 `"hold"` 期间更新器报错，调用 `releaseQuitHold()` 立即恢复退出。
+ */
+function createBeforeQuitHandler(ctx, { runAsyncQuitCleanup, app } = {}) {
+  const electronApp = app || ctx.electron?.app;
+  let quitCleanupDone = false;
+  let quitCleanupStarted = false;
+  let quitHoldActive = false;
+  let pendingQuitAfterCleanup = false;
+
+  function releaseQuitHold() {
+    if (!quitHoldActive) return;
+    quitHoldActive = false;
+    if (quitCleanupDone) {
+      electronApp?.quit?.();
+    } else {
+      pendingQuitAfterCleanup = true;
+    }
+  }
+
+  function handleBeforeQuit(event) {
+    ctx.quitting = true;
+    ctx.windowManager?.persistActiveChatWindowBoundsNow?.();
+    if (quitCleanupDone) {
+      ctx.config?.flushSync?.();
+      ctx.config?.flushAuditSync?.();
+      return;
+    }
+    if (quitCleanupStarted) {
+      pendingQuitAfterCleanup = true;
+      event?.preventDefault?.();
+      return;
+    }
+    quitCleanupStarted = true;
+    ctx.windowManager?.disposePrewarmedChatWindow?.();
+    ctx.updateController?.stopTimersForQuit?.();
+    try {
+      ctx.quickAskShortcut?.dispose?.();
+      ctx.electron?.globalShortcut?.unregisterAll?.();
+    } catch {}
+    ctx.agent?.stop?.();
+    if (ctx.activeVpsDeploy) {
+      try {
+        ctx.activeVpsDeploy.cancel();
+      } catch {}
+      ctx.activeVpsDeploy = null;
+    }
+    ctx.disposeResidentWinHelper?.();
+    const outcome = ctx.updater?.installOnQuit?.();
+    if (outcome && outcome !== "hold") {
+      ctx.config?.appendAudit?.({
+        at: new Date().toISOString(),
+        actor: "本机",
+        operation: "update_install",
+        outcome: "succeeded",
+        summary: `${ctx.updater.state.fullInstall ? "退出时重新安装" : "退出时安装"} ${ctx.updater.state.version || ""}`,
+      });
+    }
+    if (outcome === "hold") {
+      quitHoldActive = true;
+      event?.preventDefault?.();
+      void Promise.resolve(runAsyncQuitCleanup(ctx)).finally(() => {
+        ctx.config?.flushSync?.();
+        ctx.config?.flushAuditSync?.();
+        quitCleanupDone = true;
+        if (pendingQuitAfterCleanup) {
+          pendingQuitAfterCleanup = false;
+          electronApp?.quit?.();
+        }
+      });
+      return;
+    }
+    if (
+      !ctx.localServerManager &&
+      !ctx.sshTunnelManager &&
+      !ctx.activeAgentRuntime?.runtime &&
+      typeof ctx.config?.flush !== "function" &&
+      typeof ctx.config?.flushAudit !== "function"
+    ) {
+      quitCleanupDone = true;
+      ctx.config?.flushSync?.();
+      ctx.config?.flushAuditSync?.();
+      return;
+    }
+    event?.preventDefault?.();
+    void Promise.resolve(runAsyncQuitCleanup(ctx)).finally(() => {
+      ctx.config?.flushSync?.();
+      ctx.config?.flushAuditSync?.();
+      quitCleanupDone = true;
+      if (!quitHoldActive || pendingQuitAfterCleanup) {
+        pendingQuitAfterCleanup = false;
+        electronApp?.quit?.();
+      }
+    });
+  }
+
+  return {
+    handleBeforeQuit,
+    releaseQuitHold,
+    getState: () => ({
+      quitCleanupDone,
+      quitCleanupStarted,
+      quitHoldActive,
+      pendingQuitAfterCleanup,
+    }),
+  };
+}
 
 function createUpdateController(ctx) {
   const { app, BrowserWindow, Notification, nativeTheme, screen, shell } =
@@ -14,15 +125,24 @@ function createUpdateController(ctx) {
   const { buildConfig, windowChrome } = ctx.deps;
 
   let dismissedDownloadVersion = "";
-  let dismissedReadyVersion =
-    typeof ctx.config?.peek === "function"
-      ? String(ctx.config.peek()?.dismissedUpdateVersion || "")
-      : "";
+  let dismissedReadyVersion = null;
   let snoozedUntil = 0;
   let lastChatUpdateProgressAt = 0;
   let chatUpdateProgressTimer = null;
   let updatePromptAt = 0;
   let updateRemindTimer = null;
+  let installInFlight = false;
+
+  function getDismissedReadyVersion() {
+    if (dismissedReadyVersion !== null) return dismissedReadyVersion;
+    if (typeof ctx.config?.peek === "function") {
+      dismissedReadyVersion = String(
+        ctx.config.peek()?.dismissedUpdateVersion || "",
+      ).trim();
+      return dismissedReadyVersion;
+    }
+    return "";
+  }
 
   function persistDismissedVersion(version) {
     const next = typeof version === "string" ? version.trim() : "";
@@ -38,7 +158,7 @@ function createUpdateController(ctx) {
   function isVersionDismissed(version, now = Date.now()) {
     const target = typeof version === "string" ? version.trim() : "";
     if (!target) return false;
-    if (dismissedReadyVersion === target) return true;
+    if (getDismissedReadyVersion() === target) return true;
     if (dismissedDownloadVersion === target && snoozedUntil > now) return true;
     return false;
   }
@@ -361,6 +481,14 @@ function createUpdateController(ctx) {
       logger: updateLogger(),
       onState: (nextState) => {
         sendUpdateState();
+        if (
+          ctx.quitting &&
+          typeof ctx.releaseQuitHold === "function" &&
+          (nextState?.status === "error" ||
+            (nextState?.status === "available" && nextState?.manualInstall))
+        ) {
+          ctx.releaseQuitHold();
+        }
         const manualNow = Boolean(nextState?.manualInstall);
         const nextKey = `${nextState?.status || ""}|${nextState?.version || ""}|${nextState?.fullInstall ? 1 : 0}|${manualNow ? 1 : 0}|${nextState?.error || ""}`;
         if (nextKey !== lastUpdaterTrayKey) {
@@ -390,10 +518,11 @@ function createUpdateController(ctx) {
       onDownloaded: (version) => {
         const normalizedVersion =
           typeof version === "string" ? version.trim() : "";
+        const prevDismissed = getDismissedReadyVersion();
         if (
-          dismissedReadyVersion &&
+          prevDismissed &&
           normalizedVersion &&
-          dismissedReadyVersion !== normalizedVersion
+          prevDismissed !== normalizedVersion
         ) {
           dismissedReadyVersion = "";
           persistDismissedVersion("");
@@ -485,7 +614,7 @@ function createUpdateController(ctx) {
     }
   }
 
-  function installUpdateNow() {
+  async function installUpdateNow() {
     if (
       ctx.updater?.state.manualInstall &&
       (ctx.updater?.state.status === "available" ||
@@ -495,7 +624,10 @@ function createUpdateController(ctx) {
       ctx.updateWindow?.close();
       return opened;
     }
-    if (ctx.updater?.state.status !== "downloaded") return false;
+    if (ctx.updater?.state.status !== "downloaded" || installInFlight) {
+      return false;
+    }
+    installInFlight = true;
     const how = ctx.updater.state.fullInstall ? "重新安装" : "重启并安装";
     ctx.config.appendAudit({
       at: new Date().toISOString(),
@@ -507,13 +639,47 @@ function createUpdateController(ctx) {
     ctx.quitting = true;
     stopTimersForQuit();
     ctx.agent?.stop();
-    void ctx.localServerManager?.stop?.().catch(() => {});
-    void ctx.sshTunnelManager?.disconnect?.().catch(() => {});
-    ctx.windowManager.persistActiveChatWindowBoundsNow();
-    ctx.disposeResidentWinHelper();
+    const teardownTasks = [];
+    if (ctx.localServerManager && typeof ctx.localServerManager.stop === "function") {
+      teardownTasks.push(
+        Promise.resolve()
+          .then(() => ctx.localServerManager.stop())
+          .catch(() => {}),
+      );
+    }
+    if (
+      ctx.sshTunnelManager &&
+      typeof ctx.sshTunnelManager.disconnect === "function"
+    ) {
+      teardownTasks.push(
+        Promise.resolve()
+          .then(() => ctx.sshTunnelManager.disconnect())
+          .catch(() => {}),
+      );
+    }
+    if (teardownTasks.length > 0) {
+      let teardownTimer = null;
+      await Promise.race([
+        Promise.allSettled(teardownTasks),
+        new Promise((resolve) => {
+          teardownTimer = setTimeout(resolve, INSTALL_CLEANUP_TIMEOUT_MS);
+          teardownTimer.unref?.();
+        }),
+      ]).finally(() => {
+        if (teardownTimer) clearTimeout(teardownTimer);
+      });
+    }
+    ctx.windowManager?.persistActiveChatWindowBoundsNow?.();
+    ctx.disposeResidentWinHelper?.();
     ctx.config?.flushSync?.();
     ctx.config?.flushAuditSync?.();
-    const installTimer = setTimeout(() => ctx.updater.install(), 50);
+    const installTimer = setTimeout(() => {
+      try {
+        ctx.updater.install();
+      } catch {
+        installInFlight = false;
+      }
+    }, 50);
     installTimer.unref?.();
     return true;
   }
@@ -538,4 +704,4 @@ function createUpdateController(ctx) {
   };
 }
 
-module.exports = { createUpdateController };
+module.exports = { createUpdateController, createBeforeQuitHandler };

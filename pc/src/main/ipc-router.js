@@ -463,7 +463,7 @@ function registerIpc(ctx) {
     if (action && typeof action.prompt === "string" && action.prompt.trim()) {
       return wm.deliverQuickAskPrompt({
         text: action.prompt,
-        mode: "prefill",
+        mode: action.submitMode === "brief" ? "brief" : "prefill",
       });
     }
 

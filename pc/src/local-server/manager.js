@@ -157,14 +157,22 @@ function hasExplicitProxyEnv(baseEnv = {}) {
 
 /**
  * 把 Electron `session.resolveProxy()` 返回的 PAC 列表转换成子进程代理环境变量：
- * - HTTP/HTTPS 代理 → `{ HTTP_PROXY, HTTPS_PROXY }`
- * - SOCKS5 代理 → `{ ALL_PROXY: "socks5h://..." }`（域名交由代理解析）
- * - 仅 DIRECT 或不可解析 → `{}`
+ * - 首位即为 DIRECT → `{}`（尊重 PAC 直连优先）；
+ * - 在遇到 DIRECT 之前若存在 HTTP/HTTPS 代理 → 优先返回 `{ HTTP_PROXY, HTTPS_PROXY }`
+ *   （Node `NODE_USE_ENV_PROXY=1` 仅识别 HTTP(S)_PROXY，忽略 ALL_PROXY）；
+ * - 仅存在 SOCKS5 代理 → `{ ALL_PROXY: "socks5h://..." }`（域名交由代理解析）；
+ * - 仅 DIRECT 或不可解析 → `{}`。
  */
 function proxyEnvFromPacSpec(spec) {
   const list = parseProxyList(spec);
-  for (const item of list) {
-    if (!item || item.type === "direct") continue;
+  let socksUrl = "";
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (!item) continue;
+    if (item.type === "direct") {
+      if (i === 0) return {};
+      break;
+    }
     const host =
       item.host.includes(":") && !item.host.startsWith("[")
         ? `[${item.host}]`
@@ -179,12 +187,11 @@ function proxyEnvFromPacSpec(spec) {
       const url = `${item.type}://${auth}${host}:${item.port}`;
       return { HTTP_PROXY: url, HTTPS_PROXY: url };
     }
-    if (item.type === "socks5") {
-      const url = `socks5h://${auth}${host}:${item.port}`;
-      return { ALL_PROXY: url };
+    if (item.type === "socks5" && !socksUrl) {
+      socksUrl = `socks5h://${auth}${host}:${item.port}`;
     }
   }
-  return {};
+  return socksUrl ? { ALL_PROXY: socksUrl } : {};
 }
 
 /**
@@ -711,6 +718,7 @@ function createLocalServerManager({
   let child = null;
   let stopping = false;
   let startPromise = null;
+  let stopPromise = null;
   let restartTimer = null;
   let healthyTimer = null;
   let diskRefreshPromise = null;
@@ -848,8 +856,13 @@ function createLocalServerManager({
             });
     } catch (keyErr) {
       const msg = keyErr?.message ? keyErr.message : "本地加密主密钥不可用。";
-      setState("error", { error: msg });
+      if (!stopping && myGen === generation) {
+        setState("error", { error: msg });
+      }
       throw keyErr instanceof Error ? keyErr : new Error(msg);
+    }
+    if (myGen !== generation || stopping) {
+      throw new Error("本地服务启动已取消。");
     }
     if (!masterKey || masterKey.length < 32) {
       const msg = "本地加密主密钥不可用。";
@@ -891,6 +904,9 @@ function createLocalServerManager({
       } finally {
         if (proxyTimer) clearTimeout(proxyTimer);
       }
+    }
+    if (myGen !== generation || stopping) {
+      throw new Error("本地服务启动已取消。");
     }
 
     const childEnv = buildLocalServerChildEnv(baseEnv, {
@@ -945,7 +961,14 @@ function createLocalServerManager({
       };
 
       const onReadyPayload = async (msg) => {
-        if (settled || myGen !== generation || stopping) return;
+        if (settled) return;
+        if (myGen !== generation || stopping) {
+          finishReject(new Error("本地服务启动已取消。"));
+          try {
+            proc.kill("SIGTERM");
+          } catch {}
+          return;
+        }
         const reportedPort = Number(msg?.port);
         if (
           Number.isInteger(reportedPort) &&
@@ -966,7 +989,14 @@ function createLocalServerManager({
           } catch {}
           return;
         }
-        if (settled || myGen !== generation || stopping) return;
+        if (settled) return;
+        if (myGen !== generation || stopping) {
+          finishReject(new Error("本地服务启动已取消。"));
+          try {
+            proc.kill("SIGTERM");
+          } catch {}
+          return;
+        }
         settled = true;
         if (readyTimer) {
           clearTimeout(readyTimer);
@@ -1073,11 +1103,13 @@ function createLocalServerManager({
           restartTimer = setTimeout(() => {
             restartTimer = null;
             if (stopping || myGen !== generation) return;
-            startPromise = launchOnce({ isRestart: true })
-              .catch(() => {})
-              .finally(() => {
+            const restartRun = launchOnce({ isRestart: true }).finally(() => {
+              if (startPromise === restartRun) {
                 startPromise = null;
-              });
+              }
+            });
+            startPromise = restartRun;
+            restartRun.catch(() => {});
           }, delay);
           restartTimer.unref?.();
         } else {
@@ -1119,6 +1151,9 @@ function createLocalServerManager({
   }
 
   async function start() {
+    if (stopPromise) {
+      await stopPromise;
+    }
     if (state === "ready" && child && activePort > 0) {
       return {
         origin: `http://127.0.0.1:${activePort}`,
@@ -1130,68 +1165,80 @@ function createLocalServerManager({
     }
     if (startPromise) return startPromise;
     restartCount = 0;
-    startPromise = launchOnce({ isRestart: false }).finally(() => {
-      startPromise = null;
+    const startRun = launchOnce({ isRestart: false }).finally(() => {
+      if (startPromise === startRun) {
+        startPromise = null;
+      }
     });
-    return startPromise;
+    startPromise = startRun;
+    return startRun;
   }
 
   async function stop() {
     stopping = true;
     generation += 1;
     clearTimers();
+    if (stopPromise) return stopPromise;
     const proc = child;
     child = null;
-    if (proc && proc.exitCode === null && !proc.killed) {
-      await new Promise((resolve) => {
-        let done = false;
-        let termTimer = null;
-        let killTimer = null;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          if (termTimer) clearTimeout(termTimer);
-          if (killTimer) clearTimeout(killTimer);
-          resolve();
-        };
-        proc.once("exit", finish);
-        try {
-          if (proc.connected && typeof proc.send === "function") {
-            proc.send({ type: "shutdown" });
-          } else {
-            proc.kill("SIGTERM");
-          }
-        } catch {
+    const runStop = (async () => {
+      if (proc && proc.exitCode === null && !proc.killed) {
+        await new Promise((resolve) => {
+          let done = false;
+          let termTimer = null;
+          let killTimer = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (termTimer) clearTimeout(termTimer);
+            if (killTimer) clearTimeout(killTimer);
+            resolve();
+          };
+          proc.once("exit", finish);
           try {
-            proc.kill("SIGTERM");
-          } catch {}
-        }
-        const termDelay = Math.min(
-          stopTimeoutMs,
-          Math.max(20, Math.floor(stopTimeoutMs * 0.6)),
-        );
-        termTimer = setTimeout(() => {
-          if (!done && proc.exitCode === null) {
+            if (proc.connected && typeof proc.send === "function") {
+              proc.send({ type: "shutdown" });
+            } else {
+              proc.kill("SIGTERM");
+            }
+          } catch {
             try {
               proc.kill("SIGTERM");
             } catch {}
           }
-        }, termDelay);
-        killTimer = setTimeout(() => {
-          if (!done && proc.exitCode === null) {
-            try {
-              proc.kill("SIGKILL");
-            } catch {}
-          }
-          finish();
-        }, stopTimeoutMs);
-      });
-    }
-    activePort = 0;
-    activeVersion = "";
-    localSessionToken = "";
-    startPromise = null;
-    setState("stopped");
+          const termDelay = Math.min(
+            stopTimeoutMs,
+            Math.max(20, Math.floor(stopTimeoutMs * 0.6)),
+          );
+          termTimer = setTimeout(() => {
+            if (!done && proc.exitCode === null) {
+              try {
+                proc.kill("SIGTERM");
+              } catch {}
+            }
+          }, termDelay);
+          killTimer = setTimeout(() => {
+            if (!done && proc.exitCode === null) {
+              try {
+                proc.kill("SIGKILL");
+              } catch {}
+            }
+            finish();
+          }, stopTimeoutMs);
+        });
+      }
+      activePort = 0;
+      activeVersion = "";
+      localSessionToken = "";
+      startPromise = null;
+      setState("stopped");
+    })().finally(() => {
+      if (stopPromise === runStop) {
+        stopPromise = null;
+      }
+    });
+    stopPromise = runStop;
+    return runStop;
   }
 
   return {

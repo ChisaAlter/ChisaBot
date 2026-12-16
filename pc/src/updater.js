@@ -985,7 +985,15 @@ function createUpdater({
       if (!signing) return false;
       autoUpdater.autoRunAppAfterInstall = false;
       installing = true;
-      autoUpdater.quitAndInstall(true, true);
+      try {
+        autoUpdater.quitAndInstall(true, true);
+      } catch (error) {
+        installing = false;
+        logger?.warn?.(
+          `退出时触发 macOS 更新失败，改为正常退出：${cleanMessage(error)}`,
+        );
+        return false;
+      }
       return "hold";
     }
     if (state.fullInstall) return runFullInstaller({ runAfter: false });
