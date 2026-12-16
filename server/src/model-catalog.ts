@@ -8,6 +8,7 @@ import type {
 import { filterActiveCatalogModels } from "../../shared/model-selection";
 import { sha256Hex } from "./lib/runtime-helpers";
 import type { ModelConnectionRuntime } from "./model-settings";
+import { createModelProviderFetch } from "./net/model-provider-fetch";
 
 export type ModelCatalogSyncState = {
   /** When the last successful sync finished, if any. */
@@ -490,8 +491,14 @@ export function createModelCatalogService(options: {
   /** 可选：上游目录拉取超时（毫秒，默认 15000）。 */
   timeoutMs?: number;
 }): ModelCatalogService {
-  const request = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? CATALOG_TIMEOUT_MS;
+  const request =
+    options.fetch ??
+    createModelProviderFetch({
+      allowPrivate: true,
+      maxBytes: MAX_BYTES,
+      timeoutMs,
+    });
   async function projectCatalogView(
     catalog: ModelCatalog,
     refresh = false,

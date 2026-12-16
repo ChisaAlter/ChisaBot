@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { createPlatformAdminRoutes } from "../src/admin/platform-routes";
+import { createModelKeyPool } from "../src/conversations/key-pool";
 import { encryptSecret } from "../src/credentials";
 import {
   createModelSettingsService,
   type ModelSettingsSnapshot,
   type ModelSettingsStore,
   ModelSettingsValidationError,
+  modelPoolId,
 } from "../src/model-settings";
 
 const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
@@ -676,5 +678,291 @@ describe("model settings draft discovery", () => {
       "https://gateway.example.com/v1/models",
       "https://gateway.example.com/v1/chat/completions",
     ]);
+  });
+
+  test("discover follows Anthropic after_id pagination, deduplicates, caps pages, and preserves page 1 on page 2 failure", async () => {
+    const requestedUrls: string[] = [];
+    const service = createService({
+      fetch: mockFetch(async (url) => {
+        const href = String(url);
+        requestedUrls.push(href);
+        if (!href.includes("after_id=")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: "claude-opus-4", display_name: "Claude Opus 4" },
+                { id: "claude-sonnet-4", display_name: "Claude Sonnet 4" },
+              ],
+              has_more: true,
+              last_id: "claude-sonnet-4",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (href.includes("after_id=claude-sonnet-4")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                // Duplicate across pages must be deduplicated.
+                { id: "claude-sonnet-4", display_name: "Claude Sonnet 4" },
+                { id: "claude-haiku-4", display_name: "Claude Haiku 4" },
+              ],
+              has_more: false,
+              last_id: "claude-haiku-4",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("unexpected", { status: 500 });
+      }),
+    });
+
+    const result = await service.discover({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      useApiKey: true,
+      apiKey: "sk-ant-test",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(requestedUrls).toEqual([
+      "https://api.anthropic.com/v1/models",
+      "https://api.anthropic.com/v1/models?after_id=claude-sonnet-4",
+    ]);
+    expect(result.models.map((m) => m.id)).toEqual([
+      "claude-opus-4",
+      "claude-sonnet-4",
+      "claude-haiku-4",
+    ]);
+
+    // Cap at 5 pages even if upstream keeps reporting has_more: true.
+    let pageCalls = 0;
+    const cappedService = createService({
+      fetch: mockFetch(async () => {
+        pageCalls += 1;
+        return new Response(
+          JSON.stringify({
+            data: [{ id: `claude-page-${pageCalls}` }],
+            has_more: true,
+            last_id: `claude-page-${pageCalls}`,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    });
+    const capped = await cappedService.discover({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      useApiKey: true,
+      apiKey: "sk-ant-test",
+    });
+    expect(capped.ok).toBe(true);
+    expect(pageCalls).toBe(5);
+    expect(capped.models.map((m) => m.id)).toEqual([
+      "claude-page-1",
+      "claude-page-2",
+      "claude-page-3",
+      "claude-page-4",
+      "claude-page-5",
+    ]);
+
+    // If a relay rejects after_id on page 2, keep page 1 results without failing.
+    const partialService = createService({
+      fetch: mockFetch(async (url) => {
+        if (String(url).includes("after_id=")) {
+          return new Response("Bad Request", { status: 400 });
+        }
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "claude-sonnet-4" }],
+            has_more: true,
+            last_id: "claude-sonnet-4",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    });
+    const partial = await partialService.discover({
+      provider: "anthropic",
+      baseUrl: "https://relay.example.com/v1",
+      useApiKey: true,
+      apiKey: "sk-ant-test",
+    });
+    expect(partial.ok).toBe(true);
+    expect(partial.models.map((m) => m.id)).toEqual(["claude-sonnet-4"]);
+  });
+
+  test("test() uses max_completion_tokens for provider-prefixed GPT-5/o-series and accepts reasoning + Anthropic redacted_thinking responses", async () => {
+    const sentPayloads: Array<Record<string, unknown>> = [];
+    const openaiService = createService({
+      fetch: mockFetch(async (_url, init) => {
+        sentPayloads.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  reasoning: "Thinking before replying OK.",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }),
+    });
+
+    for (const prefixedModel of [
+      "openai/gpt-5",
+      "openai/o3-mini",
+      "openrouter/openai/o4-mini",
+    ]) {
+      const res = await openaiService.test({
+        provider: "openai",
+        baseUrl: "https://openrouter.ai/api/v1",
+        model: prefixedModel,
+        useApiKey: true,
+        apiKey: "sk-or-test",
+      });
+      expect(res.ok).toBe(true);
+    }
+    const gpt4Res = await openaiService.test({
+      provider: "openai",
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: "openai/gpt-4o",
+      useApiKey: true,
+      apiKey: "sk-or-test",
+    });
+    expect(gpt4Res.ok).toBe(true);
+
+    expect(sentPayloads[0]?.max_completion_tokens).toBe(128);
+    expect(sentPayloads[0]?.max_tokens).toBeUndefined();
+    expect(sentPayloads[1]?.max_completion_tokens).toBe(128);
+    expect(sentPayloads[2]?.max_completion_tokens).toBe(128);
+    expect(sentPayloads[3]?.max_tokens).toBe(32);
+    expect(sentPayloads[3]?.max_completion_tokens).toBeUndefined();
+
+    // Anthropic extended-thinking responses with redacted_thinking must succeed.
+    const anthropicMixed = createService({
+      fetch: mockFetch(
+        async () =>
+          new Response(
+            JSON.stringify({
+              type: "message",
+              content: [
+                { type: "redacted_thinking", data: "opaque-blob" },
+                { type: "text", text: "OK" },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    });
+    const antMixedRes = await anthropicMixed.test({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-sonnet-4-20250514",
+      useApiKey: true,
+      apiKey: "sk-ant-test",
+    });
+    expect(antMixedRes.ok).toBe(true);
+
+    const anthropicInvalid = createService({
+      fetch: mockFetch(
+        async () =>
+          new Response(
+            JSON.stringify({
+              type: "message",
+              content: [{ type: "unknown_block" }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+      ),
+    });
+    const antInvalidRes = await anthropicInvalid.test({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-sonnet-4-20250514",
+      useApiKey: true,
+      apiKey: "sk-ant-test",
+    });
+    expect(antInvalidRes.ok).toBe(false);
+  });
+
+  test("save() evicts old endpoint keys from keyPool when switching endpoints with a new key, disabling useApiKey, or leaving env fallback", async () => {
+    const keyPool = createModelKeyPool();
+    const store = createMemoryStore();
+    const service = createModelSettingsService({
+      store,
+      encryptionKey: ENCRYPTION_KEY,
+      fallback: {
+        provider: "openai",
+        model: "gpt-4o",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+      },
+      fallbackApiKey: async () => "sk-env-fallback",
+      fetch: mockFetch(async () => new Response("{}")),
+      keyPool,
+    });
+
+    // 1. Seed keyPool from environment fallback via resolve().
+    await service.resolve();
+    const fallbackPid = modelPoolId({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+    });
+    expect(keyPool.selectKey(fallbackPid, "t1").key?.apiKey).toBe(
+      "sk-env-fallback",
+    );
+
+    // 2. Save first endpoint with a brand-new apiKey: old fallback pool must be deleted.
+    await service.save({
+      provider: "openai",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      useApiKey: true,
+      apiKey: "sk-deepseek-1",
+    });
+    const deepseekPid = modelPoolId({
+      provider: "openai",
+      baseUrl: "https://api.deepseek.com/v1",
+    });
+    expect(keyPool.selectKey(fallbackPid, "t1").key).toBeNull();
+    expect(keyPool.selectKey(deepseekPid, "t1").key?.apiKey).toBe(
+      "sk-deepseek-1",
+    );
+
+    // 3. Switch to another authenticated endpoint with a brand-new apiKey: DeepSeek pool must be deleted.
+    await service.save({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      model: "claude-sonnet-4-20250514",
+      useApiKey: true,
+      apiKey: "sk-ant-1",
+    });
+    const anthropicPid = modelPoolId({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+    });
+    expect(keyPool.selectKey(deepseekPid, "t1").key).toBeNull();
+    expect(keyPool.selectKey(anthropicPid, "t1").key?.apiKey).toBe("sk-ant-1");
+
+    // 4. Switch to an unauthenticated local endpoint (useApiKey: false): Anthropic pool must be deleted.
+    await service.save({
+      provider: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen2.5:14b",
+      useApiKey: false,
+    });
+    const ollamaPid = modelPoolId({
+      provider: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+    });
+    expect(keyPool.selectKey(anthropicPid, "t1").key).toBeNull();
+    expect(keyPool.selectKey(ollamaPid, "t1").key).toBeNull();
   });
 });

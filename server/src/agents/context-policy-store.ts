@@ -90,6 +90,28 @@ function projectRow(row: ContextPolicyRow): ModelContextPolicyOverride {
   };
 }
 
+function dedupeCaseVariants(
+  policies: readonly ModelContextPolicyOverride[],
+): ModelContextPolicyOverride[] {
+  const byLower = new Map<string, ModelContextPolicyOverride>();
+  for (const entry of policies) {
+    const key = entry.modelId.toLowerCase();
+    const existing = byLower.get(key);
+    if (!existing) {
+      byLower.set(key, entry);
+      continue;
+    }
+    const existingMs = existing.updatedAt ? Date.parse(existing.updatedAt) : -1;
+    const entryMs = entry.updatedAt ? Date.parse(entry.updatedAt) : -1;
+    if (entryMs > existingMs) {
+      byLower.set(key, entry);
+    }
+  }
+  return [...byLower.values()].sort((a, b) =>
+    a.modelId.localeCompare(b.modelId),
+  );
+}
+
 function matchOverride(
   policies: readonly ModelContextPolicyOverride[],
   modelId: string,
@@ -147,9 +169,9 @@ export function createContextPolicyStore(
     const rows = await sql.unsafe<ContextPolicyRow[]>(
       `SELECT model_id, context_window_tokens, summary_threshold_tokens, updated_at, updated_by
        FROM chisabot_model_context_overrides
-       ORDER BY model_id ASC`,
+       ORDER BY updated_at DESC, model_id ASC`,
     );
-    const policies = rows.map(projectRow);
+    const policies = dedupeCaseVariants(rows.map(projectRow));
     cache = { at: now(), policies };
     return policies.map((item) => ({ ...item }));
   }
@@ -201,7 +223,11 @@ export function createContextPolicyStore(
     }
 
     const rows = await sql.unsafe<ContextPolicyRow[]>(
-      `INSERT INTO chisabot_model_context_overrides (
+      `WITH removed AS (
+         DELETE FROM chisabot_model_context_overrides
+         WHERE LOWER(model_id) = LOWER($1) AND model_id <> $1
+       )
+       INSERT INTO chisabot_model_context_overrides (
          model_id,
          context_window_tokens,
          summary_threshold_tokens,
@@ -240,7 +266,7 @@ export function createContextPolicyStore(
     if (!trimmed) return false;
     const rows = await sql.unsafe<{ model_id: string }[]>(
       `DELETE FROM chisabot_model_context_overrides
-       WHERE model_id = $1
+       WHERE LOWER(model_id) = LOWER($1)
        RETURNING model_id`,
       [trimmed],
     );

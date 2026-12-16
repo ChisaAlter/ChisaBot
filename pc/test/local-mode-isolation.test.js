@@ -9,7 +9,10 @@ const path = require("node:path");
 const { createConfig } = require("../src/config");
 const {
   buildLocalServerChildEnv,
+  createLocalServerManager,
+  hasExplicitProxyEnv,
   mergeNoProxyLoopback,
+  proxyEnvFromPacSpec,
 } = require("../src/local-server/manager");
 const {
   createTrayController,
@@ -316,6 +319,113 @@ describe("pc/src/local-server/manager.js childEnv isolation & NO_PROXY", () => {
     });
     const items = merged.split(",").map((s) => s.toLowerCase());
     assert.deepEqual(items, ["127.0.0.1", "example.local", "localhost", ".corp", "::1"]);
+  });
+
+  it("proxyEnvFromPacSpec and hasExplicitProxyEnv translate Electron PAC strings cleanly", () => {
+    assert.deepEqual(proxyEnvFromPacSpec("DIRECT"), {});
+    assert.deepEqual(proxyEnvFromPacSpec("PROXY 127.0.0.1:7890; DIRECT"), {
+      HTTP_PROXY: "http://127.0.0.1:7890",
+      HTTPS_PROXY: "http://127.0.0.1:7890",
+    });
+    assert.deepEqual(
+      proxyEnvFromPacSpec("SOCKS5 u:p@127.0.0.1:7891; DIRECT"),
+      { ALL_PROXY: "socks5h://u:p@127.0.0.1:7891" },
+    );
+    assert.deepEqual(proxyEnvFromPacSpec("HTTPS [::1]:8443"), {
+      HTTP_PROXY: "https://[::1]:8443",
+      HTTPS_PROXY: "https://[::1]:8443",
+    });
+    assert.equal(hasExplicitProxyEnv({}), false);
+    assert.equal(hasExplicitProxyEnv({ https_proxy: "http://127.0.0.1:7890" }), true);
+    assert.equal(hasExplicitProxyEnv({ ALL_PROXY: "socks5://127.0.0.1:1080" }), true);
+  });
+
+  it("createLocalServerManager injects NODE_USE_ENV_PROXY=1 and falls back to resolveSystemProxy only when host env has no proxy", async () => {
+    const EventEmitter = require("node:events");
+    const tmpDir = makeTempDir("chisabot-local-proxy-");
+    const devRoot = path.join(tmpDir, "repo");
+    fs.mkdirSync(path.join(devRoot, "build-stage", "local-server"), { recursive: true });
+    fs.mkdirSync(path.join(devRoot, "server", "drizzle", "meta"), { recursive: true });
+    fs.mkdirSync(path.join(devRoot, "examples", "zh-CN"), { recursive: true });
+    fs.writeFileSync(path.join(devRoot, "build-stage", "local-server", "server.mjs"), "");
+    fs.writeFileSync(path.join(devRoot, "server", "drizzle", "meta", "_journal.json"), "{}");
+
+    const makeFakeFork = (capturedEnvs) => (_entry, _args, opts) => {
+      capturedEnvs.push(opts.env);
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.killed = false;
+      child.send = (msg) => {
+        if (msg?.type === "init") {
+          setImmediate(() => {
+            child.emit("message", {
+              type: "ready",
+              port: Number(opts.env.PORT),
+              version: "0.1.0-test",
+            });
+          });
+        }
+        if (msg?.type === "shutdown") {
+          setImmediate(() => child.emit("exit", 0, null));
+        }
+      };
+      child.kill = () => {
+        child.killed = true;
+        setImmediate(() => child.emit("exit", 0, "SIGTERM"));
+      };
+      return child;
+    };
+
+    try {
+      // Case 1: No proxy in host env -> resolves OS system proxy and injects NODE_USE_ENV_PROXY=1
+      const envsNoHostProxy = [];
+      const mgr1 = createLocalServerManager({
+        userDataDir: path.join(tmpDir, "ud1"),
+        devRoot,
+        baseEnv: { PATH: process.env.PATH || "" },
+        resolveSystemProxy: async () => "PROXY 127.0.0.1:7890; DIRECT",
+        forkImpl: makeFakeFork(envsNoHostProxy),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        getMasterKey: async () => "a".repeat(44),
+      });
+      await mgr1.start();
+      await mgr1.stop();
+      assert.equal(envsNoHostProxy.length, 1);
+      assert.equal(envsNoHostProxy[0].NODE_USE_ENV_PROXY, "1");
+      assert.equal(envsNoHostProxy[0].HTTP_PROXY, "http://127.0.0.1:7890");
+      assert.equal(envsNoHostProxy[0].HTTPS_PROXY, "http://127.0.0.1:7890");
+      assert.ok(envsNoHostProxy[0].NO_PROXY.includes("127.0.0.1"));
+      assert.ok(envsNoHostProxy[0].NO_PROXY.includes("localhost"));
+      assert.ok(envsNoHostProxy[0].NO_PROXY.includes("::1"));
+
+      // Case 2: Explicit proxy in host env -> preserves host proxy, does not call resolveSystemProxy
+      const envsWithHostProxy = [];
+      let resolveCalls = 0;
+      const mgr2 = createLocalServerManager({
+        userDataDir: path.join(tmpDir, "ud2"),
+        devRoot,
+        baseEnv: {
+          PATH: process.env.PATH || "",
+          HTTPS_PROXY: "http://127.0.0.1:9999",
+        },
+        resolveSystemProxy: async () => {
+          resolveCalls += 1;
+          return "PROXY 127.0.0.1:7890; DIRECT";
+        },
+        forkImpl: makeFakeFork(envsWithHostProxy),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        getMasterKey: async () => "a".repeat(44),
+      });
+      await mgr2.start();
+      await mgr2.stop();
+      assert.equal(resolveCalls, 0);
+      assert.equal(envsWithHostProxy[0].NODE_USE_ENV_PROXY, "1");
+      assert.equal(envsWithHostProxy[0].HTTPS_PROXY, "http://127.0.0.1:9999");
+      assert.equal(envsWithHostProxy[0].HTTP_PROXY, undefined);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

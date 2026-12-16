@@ -43,20 +43,25 @@ const V6_BLOCKED: readonly [string, number][] = [
 ];
 
 /**
- * 自托管 IM 协议端的「放行内网」名单（RV-01 放宽项）：管理员给某个连接显式开了「允许内网地址」后，
- * 那个连接自己配置的协议端可以指向本机 / RFC1918。除此之外一切照拦——尤其是云元数据
- * （169.254.0.0/16 整段、阿里 100.64.0.0/10、AWS IPv6 元数据 fd00:ec2::254、GCP fd20:ce::254），
- * 就算开关开着也绝不放行。ULA fc00::/7 也整段拦：云厂商的 IPv6 元数据地址就住在里面，
- * 放行它等于把开关变成元数据后门；IPv6 内网协议端请走反向 WebSocket。
+ * 管理员/自托管端点的「放行内网」名单（RV-01 放宽项）：管理员配置的模型/自托管服务可以指向本机、
+ * RFC1918、Tailscale（100.64.0.0/10）、IPv6 ULA（含 Tailscale fd7a:115c:a1e0::/48 与常见局域网 ULA）、
+ * 以及代理 TUN Fake-IP（198.18.0.0/15、fc00::/18）。
+ *
+ * 云厂商元数据与链路本地仍绝对阻断：
+ * - IPv4：169.254.0.0/16（AWS/GCP/Azure/Tencent/DO/Oracle）、100.100.100.200/32（阿里云 IMDS）、
+ *   100.96.0.96/32（火山引擎 IMDS）、0.0.0.0/8、文档/组播/保留段；
+ * - IPv6：fd00:ec2::/32（AWS IMDSv2 IPv6 fd00:ec2::254）、fd20:ce::254/128（GCP IPv6 元数据）、
+ *   fe80::/10、fec0::/10、ff00::/8、::/128、隧道/文档/丢弃段；
+ * - 任意嵌入 IPv4 形式（::ffff:0:0/96、::ffff:0:0:0/96、64:ff9b::/96、64:ff9b:1::/48、::/96）会递归解包再判。
  */
 const V4_BLOCKED_ALLOW_PRIVATE: readonly [string, number][] = [
   ["0.0.0.0", 8],
-  ["100.64.0.0", 10],
+  ["100.96.0.96", 32], // 火山引擎云元数据
+  ["100.100.100.200", 32], // 阿里云 ECS 元数据
   ["169.254.0.0", 16],
   ["192.0.0.0", 24],
   ["192.0.2.0", 24],
   ["192.88.99.0", 24],
-  ["198.18.0.0", 15],
   ["198.51.100.0", 24],
   ["203.0.113.0", 24],
   ["224.0.0.0", 4],
@@ -64,12 +69,12 @@ const V4_BLOCKED_ALLOW_PRIVATE: readonly [string, number][] = [
 ];
 
 const V6_BLOCKED_ALLOW_PRIVATE: readonly [string, number][] = [
-  ["64:ff9b:1::", 48],
   ["100::", 64],
   ["2001::", 32],
   ["2001:db8::", 32],
   ["2002::", 16],
-  ["fc00::", 7], // 唯一本地整段：云厂商 IPv6 元数据住在里面（fd00:ec2::254、fd20:ce::254），不能放
+  ["fd00:ec2::", 32], // AWS IMDSv2 IPv6（fd00:ec2::254）
+  ["fd20:ce::254", 128], // GCP IPv6 元数据
   ["fe80::", 10],
   ["fec0::", 10],
   ["ff00::", 8],
@@ -88,8 +93,13 @@ for (const [address, prefix] of V4_BLOCKED_ALLOW_PRIVATE)
 const v6PrivateList = new BlockList();
 for (const [address, prefix] of V6_BLOCKED_ALLOW_PRIVATE)
   v6PrivateList.addSubnet(address, prefix, "ipv6");
-// ::/96 整段放行了（::1 是回环）：单拦未指定地址（云元数据特例已由 fc00::/7 兜住）。
+// ::/96 整段放行了（::1 是回环）：单拦未指定地址。
 v6PrivateList.addAddress("::", "ipv6");
+
+const fakeIpV4List = new BlockList();
+fakeIpV4List.addSubnet("198.18.0.0", 15, "ipv4");
+const fakeIpV6List = new BlockList();
+fakeIpV6List.addSubnet("fc00::", 18, "ipv6");
 
 /** 把任意写法的 IPv6 展开成 8 组 16 位数字；不是 IPv6 返回 null。 */
 export function expandIpv6(input: string): number[] | null {
@@ -137,13 +147,31 @@ export function embeddedIpv4(address: string): string | null {
   if (zeros(0, 5) && g[5] === 0xffff) return v4FromGroups(g6, g7);
   if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0)
     return v4FromGroups(g6, g7);
-  // 64:ff9b::/96 NAT64
+  // 64:ff9b::/96 (RFC 6052) 与 64:ff9b:1::/48 (RFC 8215 本地 NAT64，后缀 32 位为嵌入 IPv4)
   if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6))
+    return v4FromGroups(g6, g7);
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1)
     return v4FromGroups(g6, g7);
   // ::a.b.c.d（IPv4 兼容，已废弃；内网放行模式里 ::/96 不再整段拦，要把里面的 IPv4 取出来判）。
   // :: 和 ::1 不是兼容写法（未指定 / 回环），别错认成 IPv4。
   if (zeros(0, 6) && (g[6] !== 0 || g7 > 1)) return v4FromGroups(g6, g7);
   return null;
+}
+
+/**
+ * 判断 IP 是否属于常见代理 TUN Fake-IP 池：IPv4 `198.18.0.0/15`（RFC 2544，Clash/Mihomo/Surge/sing-box 默认）
+ * 或 IPv6 `fc00::/18`（sing-box/Mihomo 默认 IPv6 Fake-IP，不含 `fd00::/8` 云元数据）。
+ * 仅在桌面本地模式或显式开启 Fake-IP 容忍时、且目标为非字面量公网域名时放行。
+ */
+export function isFakeIpAddress(input: string): boolean {
+  const address = input.trim().replace(/^\[|\]$/g, "");
+  const clean = address.split("%")[0] ?? "";
+  const version = isIP(clean);
+  if (version === 4) return fakeIpV4List.check(clean, "ipv4");
+  if (version !== 6) return false;
+  const v4 = embeddedIpv4(clean);
+  if (v4 !== null && fakeIpV4List.check(v4, "ipv4")) return true;
+  return fakeIpV6List.check(clean, "ipv6");
 }
 
 /** 这个 IP 是不是不能连（内网、本机、元数据、保留……）。不是合法 IP 的一律当作不能连。 */

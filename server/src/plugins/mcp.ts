@@ -8,7 +8,10 @@ import {
   BlockedUrlError,
   resolvePublic,
 } from "../../../shared/net/guarded-fetch";
-import { checkPublicUrl } from "../../../shared/net/ssrf";
+import {
+  checkPublicUrl,
+  isBlockedAddressAllowPrivate,
+} from "../../../shared/net/ssrf";
 import { cutAtCodeUnits } from "../channels/text";
 import type { ToolImagePart } from "../conversations/tool-images";
 import {
@@ -552,7 +555,9 @@ async function withClient<T>(
   try {
     pinned = await resolvePublic(
       target.hostname,
-      connection.allowPrivateHost ? { isBlocked: () => false } : {},
+      connection.allowPrivateHost
+        ? { isBlocked: isBlockedAddressAllowPrivate }
+        : {},
     );
   } catch (error) {
     if (error instanceof BlockedUrlError) {

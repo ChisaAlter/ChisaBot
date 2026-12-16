@@ -134,7 +134,20 @@ const POOLED_CREDENTIAL_KEY_PREFIX = `${CREDENTIAL_KEY_ID}:`;
 const MAX_POOLED_KEYS = 32;
 const PROBE_TIMEOUT_MS = 20_000;
 const DISCOVER_TIMEOUT_MS = 15_000;
+const MAX_DISCOVER_PAGES = 5;
+const MAX_DISCOVER_MODELS = 10_000;
 const RESOLVE_CACHE_TTL_MS = 5_000;
+
+function nextDiscoverCursor(body: unknown): string | undefined {
+  return isObject(body) &&
+    body.has_more === true &&
+    typeof body.last_id === "string" &&
+    body.last_id.length > 0 &&
+    body.last_id.length <= 200 &&
+    !hasControlCharacters(body.last_id)
+    ? body.last_id
+    : undefined;
+}
 
 function cloneModelConnectionRuntime(
   runtime: ModelConnectionRuntime,
@@ -1013,7 +1026,9 @@ export function createModelSettingsService(options: {
             )
           : undefined;
       invalidateResolveCache();
+      let previousConnection: ModelConnectionConfig | null = null;
       const saved = await options.store.update(async (current) => {
+        previousConnection = current?.connection ?? null;
         const currentPoolById = new Map(
           (current?.pooledKeys ?? []).map((item) => [item.id, item]),
         );
@@ -1085,12 +1100,10 @@ export function createModelSettingsService(options: {
       }, actorUserId);
       invalidateResolveCache();
       if (options.keyPool) {
-        if (previouslySaved) {
-          const oldPid = poolIdFor(previouslySaved.connection);
-          const newPid = poolIdFor(saved.connection);
-          if (oldPid !== newPid) {
-            options.keyPool.deletePool(oldPid);
-          }
+        const oldPid = poolIdFor(previousConnection ?? fallback);
+        const newPid = poolIdFor(saved.connection);
+        if (oldPid !== newPid) {
+          options.keyPool.deletePool(oldPid);
         }
         syncPoolFromRuntime(await runtimeFrom(saved));
       }
@@ -1134,11 +1147,14 @@ export function createModelSettingsService(options: {
         headers["anthropic-version"] = "2023-06-01";
         if (apiKey) headers["x-api-key"] = apiKey;
       } else if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      const modelTail = input.model.includes("/")
+        ? input.model.slice(input.model.lastIndexOf("/") + 1) || input.model
+        : input.model;
       const payload = {
         model: input.model,
         messages: [{ role: "user", content: "Reply with OK." }],
         ...(input.provider === "openai" &&
-        /^(?:gpt-5|o[134])(?:[-.]|$)/u.test(input.model)
+        /^(?:gpt-5|o[134])(?:[-.]|$)/iu.test(modelTail)
           ? { max_completion_tokens: 128 }
           : { max_tokens: 32 }),
         stream: false,
@@ -1179,18 +1195,24 @@ export function createModelSettingsService(options: {
               Array.isArray(body.content) &&
               body.content.length > 0 &&
               body.content.every(
+                (block) => isObject(block) && typeof block.type === "string",
+              ) &&
+              body.content.some(
                 (block) =>
                   isObject(block) &&
                   ((block.type === "text" && typeof block.text === "string") ||
                     (block.type === "thinking" &&
-                      typeof block.thinking === "string")),
+                      typeof block.thinking === "string") ||
+                    (block.type === "redacted_thinking" &&
+                      typeof block.data === "string")),
               )
             : Array.isArray(body.choices) &&
               body.choices.length > 0 &&
               isObject(body.choices[0]) &&
               isObject(body.choices[0].message) &&
               (typeof body.choices[0].message.content === "string" ||
-                typeof body.choices[0].message.reasoning_content === "string"));
+                typeof body.choices[0].message.reasoning_content === "string" ||
+                typeof body.choices[0].message.reasoning === "string"));
         return valid
           ? finish(true, "连接成功，模型接口可以正常响应。")
           : finish(false, "接口返回格式不符合所选协议，请检查接口地址和协议。");
@@ -1267,6 +1289,53 @@ export function createModelSettingsService(options: {
         }
         const body = await readCatalogJson(response, controller.signal);
         const models = projectCatalogModels(body, { allowPartial: true });
+        let cursor = nextDiscoverCursor(body);
+        if (cursor && models.length < MAX_DISCOVER_MODELS) {
+          const seenIds = new Set(models.map((entry) => entry.id));
+          const seenCursors = new Set<string>();
+          for (
+            let page = 1;
+            page < MAX_DISCOVER_PAGES &&
+            cursor &&
+            !seenCursors.has(cursor) &&
+            models.length < MAX_DISCOVER_MODELS;
+            page += 1
+          ) {
+            seenCursors.add(cursor);
+            try {
+              const nextResponse = await request(
+                `${input.baseUrl}/models?after_id=${encodeURIComponent(cursor)}`,
+                {
+                  method: "GET",
+                  headers,
+                  redirect: "error",
+                  signal: controller.signal,
+                },
+              );
+              if (!nextResponse.ok) {
+                await nextResponse.body?.cancel().catch(() => {});
+                break;
+              }
+              const nextBody = await readCatalogJson(
+                nextResponse,
+                controller.signal,
+              );
+              const nextModels = projectCatalogModels(nextBody, {
+                allowPartial: true,
+              });
+              for (const entry of nextModels) {
+                if (models.length >= MAX_DISCOVER_MODELS) break;
+                if (seenIds.has(entry.id)) continue;
+                seenIds.add(entry.id);
+                models.push(entry);
+              }
+              cursor = nextDiscoverCursor(nextBody);
+            } catch (err) {
+              if (err instanceof BlockedUrlError) throw err;
+              break;
+            }
+          }
+        }
         if (models.length === 0 && canFallbackOllama) {
           const ollamaModels = await fetchOllamaTags(
             request,

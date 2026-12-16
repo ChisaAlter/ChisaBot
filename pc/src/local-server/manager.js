@@ -15,7 +15,16 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
+const { parseProxyList } = require("../agent-runtime/proxy");
 const { hardenWindowsFileAcl } = require("../safe-fs");
+
+const SYSTEM_PROXY_PROBE_URL = "https://api.openai.com/";
+const SYSTEM_PROXY_RESOLVE_TIMEOUT_MS = 2_000;
+const EXPLICIT_PROXY_ENV_KEYS = new Set([
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+]);
 
 const DEFAULT_PREFERRED_PORT = 18431;
 const DEFAULT_PORT_RANGE_END = 18460;
@@ -129,6 +138,53 @@ function mergeNoProxyLoopback(baseEnv = {}) {
     pushToken(host);
   }
   return entries.join(",");
+}
+
+/** 判断宿主环境变量里是否已经显式设置了 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY。 */
+function hasExplicitProxyEnv(baseEnv = {}) {
+  if (!baseEnv || typeof baseEnv !== "object") return false;
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (
+      EXPLICIT_PROXY_ENV_KEYS.has(String(key).toUpperCase()) &&
+      typeof value === "string" &&
+      value.trim().length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 把 Electron `session.resolveProxy()` 返回的 PAC 列表转换成子进程代理环境变量：
+ * - HTTP/HTTPS 代理 → `{ HTTP_PROXY, HTTPS_PROXY }`
+ * - SOCKS5 代理 → `{ ALL_PROXY: "socks5h://..." }`（域名交由代理解析）
+ * - 仅 DIRECT 或不可解析 → `{}`
+ */
+function proxyEnvFromPacSpec(spec) {
+  const list = parseProxyList(spec);
+  for (const item of list) {
+    if (!item || item.type === "direct") continue;
+    const host =
+      item.host.includes(":") && !item.host.startsWith("[")
+        ? `[${item.host}]`
+        : item.host;
+    const hasAuth =
+      (typeof item.username === "string" && item.username.length > 0) ||
+      (typeof item.password === "string" && item.password.length > 0);
+    const auth = hasAuth
+      ? `${encodeURIComponent(item.username || "")}:${encodeURIComponent(item.password || "")}@`
+      : "";
+    if (item.type === "http" || item.type === "https") {
+      const url = `${item.type}://${auth}${host}:${item.port}`;
+      return { HTTP_PROXY: url, HTTPS_PROXY: url };
+    }
+    if (item.type === "socks5") {
+      const url = `socks5h://${auth}${host}:${item.port}`;
+      return { ALL_PROXY: url };
+    }
+  }
+  return {};
 }
 
 /**
@@ -624,6 +680,8 @@ function createLocalServerManager({
   getMasterKey,
   legacyMasterKeyProvider,
   onLegacyMasterKeyMigrated,
+  resolveSystemProxy,
+  baseEnv = process.env,
   preferredPort = DEFAULT_PREFERRED_PORT,
   portRangeEnd = DEFAULT_PORT_RANGE_END,
   maxRestarts = DEFAULT_MAX_RESTARTS,
@@ -810,9 +868,36 @@ function createLocalServerManager({
         : "正在启动本地服务…",
     });
 
-    const childEnv = buildLocalServerChildEnv(process.env, {
+    let systemProxyOverrides = {};
+    if (
+      typeof resolveSystemProxy === "function" &&
+      !hasExplicitProxyEnv(baseEnv)
+    ) {
+      let proxyTimer = null;
+      try {
+        const spec = await Promise.race([
+          Promise.resolve(resolveSystemProxy(SYSTEM_PROXY_PROBE_URL)),
+          new Promise((resolveTimeout) => {
+            proxyTimer = setTimeout(
+              () => resolveTimeout("DIRECT"),
+              SYSTEM_PROXY_RESOLVE_TIMEOUT_MS,
+            );
+            proxyTimer.unref?.();
+          }),
+        ]);
+        systemProxyOverrides = proxyEnvFromPacSpec(spec);
+      } catch {
+        systemProxyOverrides = {};
+      } finally {
+        if (proxyTimer) clearTimeout(proxyTimer);
+      }
+    }
+
+    const childEnv = buildLocalServerChildEnv(baseEnv, {
+      ...systemProxyOverrides,
       ELECTRON_RUN_AS_NODE: "1",
       NODE_ENV: "production",
+      NODE_USE_ENV_PROXY: "1",
       PORT: String(port),
       CHISABOT_BIND_HOST: "127.0.0.1",
       CHISABOT_DESKTOP_LOCAL: "true",
@@ -1130,6 +1215,8 @@ module.exports = {
   computeDirectoryBytes,
   ensureLocalKeyEncryptionKey,
   mergeNoProxyLoopback,
+  hasExplicitProxyEnv,
+  proxyEnvFromPacSpec,
   buildLocalServerChildEnv,
   createLocalServerManager,
 };

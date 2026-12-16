@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { configureGuardedFetchPolicy } from "../../shared/net/guarded-fetch";
 import { buildDesktopLocalAllowedOrigins } from "./auth/desktop-local-guard";
 import { readRunningBuild } from "./build-info";
 import {
@@ -85,6 +86,10 @@ function isDirectCliEntry(): boolean {
 export async function startDesktopLocalServer(
   options: StartDesktopLocalServerOptions = {},
 ): Promise<StartedChisaBotServer & { version: string }> {
+  // Desktop-local runs on the user's own machine where Clash/Mihomo/Surge/sing-box TUN
+  // frequently resolves public domains to Fake-IP (198.18.0.0/15, fc00::/18).
+  configureGuardedFetchPolicy({ allowFakeIpForHostnames: true });
+
   const config =
     options.config ??
     buildDesktopLocalConfig({

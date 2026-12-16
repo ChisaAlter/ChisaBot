@@ -144,17 +144,65 @@ describe("markUntrusted & cross-core / subagent prompt boundaries", () => {
 describe("SSRF guards (ssrf.ts & guarded-fetch.ts)", () => {
   test("blocks private, loopback, metadata, IPv6-embedded IPv4 & bad URLs", () => {
     const deny =
-      "127.0.0.1 10.0.0.5 172.16.0.1 192.168.1.10 169.254.169.254 100.100.100.200 ::1 fd00:ec2::254 ::ffff:127.0.0.1 ::ffff:169.254.169.254 64:ff9b::169.254.169.254";
+      "127.0.0.1 10.0.0.5 172.16.0.1 192.168.1.10 198.18.0.42 100.64.0.1 100.80.1.2 100.96.0.96 169.254.169.254 100.100.100.200 ::1 fc00::1 fd12::1 fd00:ec2::254 fd20:ce::254 ::ffff:127.0.0.1 ::ffff:169.254.169.254 64:ff9b::169.254.169.254 64:ff9b:1::1.2.3.4";
     for (const ip of deny.split(" "))
       expect(ssrf.isBlockedAddress(ip)).toBe(true);
     expect(ssrf.isBlockedAddress("8.8.8.8")).toBe(false);
     expect(ssrf.isBlockedAddress("2606:4700:4700::1111")).toBe(false);
 
-    for (const ip of ["127.0.0.1", "192.168.1.2", "::1"]) {
+    // ALLOW_PRIVATE permits loopback, RFC1918, Tailscale CGNAT, Fake-IP TUN (198.18/15, fc00::/18),
+    // non-metadata ULA, and local-use NAT64 to non-metadata IPv4.
+    for (const ip of [
+      "127.0.0.1",
+      "192.168.1.2",
+      "100.80.1.2",
+      "198.18.0.42",
+      "198.19.255.1",
+      "::1",
+      "fc00::1",
+      "fd12:3456::1",
+      "fd7a:115c:a1e0::1",
+      "64:ff9b:1::1.2.3.4",
+      "64:ff9b:1::192.168.1.5",
+    ]) {
       expect(ssrf.isBlockedAddressAllowPrivate(ip)).toBe(false);
     }
-    for (const ip of ["169.254.169.254", "100.100.100.200", "fd00:ec2::254"]) {
+    // ALLOW_PRIVATE must still hard-block all cloud metadata, link-local, unspecified, and embedded IMDS.
+    for (const ip of [
+      "0.0.0.0",
+      "169.254.169.254",
+      "100.100.100.200",
+      "100.96.0.96",
+      "::",
+      "fe80::1",
+      "fd00:ec2::254",
+      "fd20:ce::254",
+      "::ffff:169.254.169.254",
+      "::ffff:100.100.100.200",
+      "64:ff9b::169.254.169.254",
+      "64:ff9b:1::169.254.169.254",
+      "64:ff9b:1::100.100.100.200",
+    ]) {
       expect(ssrf.isBlockedAddressAllowPrivate(ip)).toBe(true);
+    }
+    for (const fakeIp of [
+      "198.18.0.1",
+      "198.19.255.254",
+      "::ffff:198.18.0.42",
+      "fc00::1",
+      "fc00:3fff::1",
+    ]) {
+      expect(ssrf.isFakeIpAddress(fakeIp)).toBe(true);
+    }
+    for (const nonFakeIp of [
+      "8.8.8.8",
+      "127.0.0.1",
+      "169.254.169.254",
+      "fd00:ec2::254",
+      "fd20:ce::254",
+      "fd12::1",
+    ]) {
+      expect(ssrf.isFakeIpAddress(nonFakeIp)).toBe(false);
     }
     expect(ssrf.isBlockedHostname("localhost")).toBe(true);
     expect(ssrf.isBlockedHostname("metadata.google.internal")).toBe(true);

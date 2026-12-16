@@ -177,6 +177,21 @@ function createProfileOrchestrator(ctx) {
       legacyMasterKeyProvider: () => ctx.config.inspectLegacyLocalMasterKey(),
       onLegacyMasterKeyMigrated: (migratedKey) =>
         ctx.config.clearLegacyLocalMasterKeyAsync({ expectedKey: migratedKey }),
+      resolveSystemProxy: async (probeUrl) => {
+        try {
+          const targetSession =
+            typeof session?.fromPartition === "function" &&
+            typeof ctx.activePartition === "function"
+              ? session.fromPartition(ctx.activePartition())
+              : session?.defaultSession;
+          if (typeof targetSession?.resolveProxy !== "function") {
+            return "DIRECT";
+          }
+          return await targetSession.resolveProxy(String(probeUrl));
+        } catch {
+          return "DIRECT";
+        }
+      },
       onStatusChange: (status) => {
         ctx.refreshEgressPolicy();
         sendLocalStatus(status);

@@ -137,7 +137,10 @@ describe("createModelProviderFetch transport guards", () => {
     for (const metadataIp of [
       "169.254.169.254",
       "100.100.100.200",
+      "100.96.0.96",
       "fd00:ec2::254",
+      "fd20:ce::254",
+      "64:ff9b:1::169.254.169.254",
     ]) {
       const family = metadataIp.includes(":") ? 6 : 4;
       const guarded = createModelProviderFetch({
@@ -148,8 +151,8 @@ describe("createModelProviderFetch transport guards", () => {
       ).rejects.toBeInstanceOf(BlockedUrlError);
     }
 
-    let seenContentType = "";
-    let seenBody = "";
+    // Public domain resolving to TUN Fake-IP (198.18/15, fc00::/18) or Tailscale (100.64/10)
+    // alongside loopback must NOT be rejected with BlockedUrlError.
     const srv = await startHttpServer((req, res) => {
       seenContentType = String(req.headers["content-type"] ?? "");
       const chunks: Buffer[] = [];
@@ -160,7 +163,24 @@ describe("createModelProviderFetch transport guards", () => {
         res.end(JSON.stringify({ text: "hello" }));
       });
     });
+    let seenContentType = "";
+    let seenBody = "";
     try {
+      const fakeIpDualStack = createModelProviderFetch({
+        resolve: async () => [
+          { address: "127.0.0.1", family: 4 },
+          { address: "198.18.0.42", family: 4 },
+          { address: "100.80.1.2", family: 4 },
+          { address: "fc00::42", family: 6 },
+        ],
+      });
+      const fakeIpRes = await fakeIpDualStack(
+        `http://api.openkodo.ai:${srv.port}/v1/models`,
+        { method: "GET" },
+      );
+      expect(fakeIpRes.status).toBe(200);
+      expect(await fakeIpRes.json()).toEqual({ text: "hello" });
+
       const guarded = createModelProviderFetch();
       const form = new FormData();
       form.set("model", "whisper-1");
