@@ -1,12 +1,11 @@
-import { IconX } from "@tabler/icons-react";
 import { type Segment, segmentsToPlainText } from "prompt-area/helpers";
 import type * as React from "react";
-import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useElementSync } from "@/hooks";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
-import { useRetainedValue } from "@/lib/motion";
+import { ComposerQuotes } from "./composer-quotes";
 
 type UseComposerReplyQuoteBarParams = {
+  clearAllReplyQuotes: () => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
   failedTiles: { id: string; name: string; reason: string }[];
   files: {
@@ -25,16 +24,13 @@ type UseComposerReplyQuoteBarParams = {
     previewUrl: string | undefined;
     alt: string | undefined;
     size: number | undefined;
+    originalSize?: number | undefined;
+    compressedSize?: number | undefined;
     loading: boolean;
     progressKey: string;
   }[];
-  quoteRevision: React.RefObject<number>;
-  replyQuote: ComposerQuotePayload | null;
-  replyQuoteOpen: boolean;
-  replyQuoteRef: React.RefObject<ComposerQuotePayload | null>;
-  setReplyQuote: (
-    value: React.SetStateAction<ComposerQuotePayload | null>,
-  ) => void;
+  removeReplyQuote: (index: number) => void;
+  replyQuotes: ComposerQuotePayload[];
   setWrappedMultiline: (value: React.SetStateAction<boolean>) => void;
   value: Segment[];
 };
@@ -43,71 +39,23 @@ export function useComposerReplyQuoteBar(
   params: UseComposerReplyQuoteBarParams,
 ) {
   const {
+    clearAllReplyQuotes,
     containerRef,
     failedTiles,
     files,
     images,
-    quoteRevision,
-    replyQuote,
-    replyQuoteOpen,
-    replyQuoteRef,
-    setReplyQuote,
+    removeReplyQuote,
+    replyQuotes,
     setWrappedMultiline,
     value,
   } = params;
 
-  const retainedReplyQuote = useRetainedValue(replyQuote);
   const replyQuoteBar = (
-    <SmoothCollapse open={replyQuoteOpen} unmountOnExit>
-      {retainedReplyQuote ? (
-        <div
-          className="composer-quote-bar"
-          data-surface="inset"
-          data-testid={replyQuoteOpen ? "composer-reply-quote" : undefined}
-        >
-          <div className="composer-quote-main">
-            <svg
-              aria-hidden="true"
-              className="composer-quote-icon"
-              fill="none"
-              viewBox="0 0 14 14"
-            >
-              <path
-                d="M3 11.5V6.5C3 4.843 4.343 3.5 6 3.5H11.5"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeWidth="1.4"
-              />
-            </svg>
-            {retainedReplyQuote.source ? (
-              <span className="composer-quote-author">
-                {retainedReplyQuote.source}
-              </span>
-            ) : null}
-            <span className="composer-quote-text truncate">
-              {retainedReplyQuote.text}
-            </span>
-          </div>
-          <button
-            aria-label={replyQuoteOpen ? "取消引用" : undefined}
-            className="composer-reply-clear"
-            data-testid={
-              replyQuoteOpen ? "composer-reply-quote-clear" : undefined
-            }
-            disabled={!replyQuoteOpen}
-            onClick={() => {
-              quoteRevision.current++;
-              replyQuoteRef.current = null;
-              setReplyQuote(null);
-            }}
-            title={replyQuoteOpen ? "取消引用" : undefined}
-            type="button"
-          >
-            <IconX className="size-3.5" />
-          </button>
-        </div>
-      ) : null}
-    </SmoothCollapse>
+    <ComposerQuotes
+      onClearAll={clearAllReplyQuotes}
+      onRemove={removeReplyQuote}
+      quotes={replyQuotes}
+    />
   );
 
   const plainText = segmentsToPlainText(value);

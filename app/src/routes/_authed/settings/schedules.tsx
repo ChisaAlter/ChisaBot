@@ -19,7 +19,13 @@ import {
   useNavigate,
 } from "@tanstack/react-router";
 import { useId, useState } from "react";
-import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { ScheduleEditDialog } from "@/components/schedules/edit-dialog";
 import {
   SCHEDULE_PRESETS,
@@ -56,17 +62,17 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { agentKeys, agentListQueryOptions } from "@/lib/agents/queries";
 import { useOpenThread } from "@/lib/channels/open-thread";
+import {
+  stageOptimisticScheduleDelete,
+  useOptimisticDeletedScheduleIds,
+} from "@/lib/channels/optimistic-delete";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { agoText } from "@/lib/im";
 import { agentInstancesQueryOptions } from "@/lib/local-agents";
 import { useRetainedValue } from "@/lib/motion";
 import { pageHead } from "@/lib/page-title";
+import { type SchedulePresetInitial, scheduleZone } from "@/lib/schedule-edit";
 import {
-  type SchedulePresetInitial,
-  scheduleZone,
-} from "@/lib/schedule-edit";
-import {
-  deleteSchedule,
   patchSchedule,
   purgeOrphanSchedules,
   runScheduleNow,
@@ -87,7 +93,10 @@ import {
 export const Route = createFileRoute("/_authed/settings/schedules")({
   head: () => pageHead("定时任务"),
   beforeLoad: ({ location }) => {
-    if (decodeURIComponent(location.hash.replace(/^#/, "")) === "find=schedules.webhooks") {
+    if (
+      decodeURIComponent(location.hash.replace(/^#/, "")) ===
+      "find=schedules.webhooks"
+    ) {
       throw redirect({
         to: "/settings/notifications",
         search: { tab: "webhooks" },
@@ -112,7 +121,7 @@ function SchedulesPage() {
       bot.name,
     ]),
   );
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const hidden = useOptimisticDeletedScheduleIds();
   const [detail, setDetail] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState<{
@@ -191,15 +200,6 @@ function SchedulesPage() {
           <ScheduleRow
             botName={botName.get(s.agentId) ?? "已删除的机器人"}
             instanceLabel={instanceLabelOf(s)}
-            onHide={(id) => setHidden((h) => new Set([...h, id]))}
-            onUnhide={(id) =>
-              setHidden((h) => {
-                if (!h.has(id)) return h;
-                const next = new Set(h);
-                next.delete(id);
-                return next;
-              })
-            }
             onEdit={() => setEditing(s.id)}
             onOpen={() => setDetail(s.id)}
             schedule={s}
@@ -383,16 +383,12 @@ function ScheduleRow({
   instanceLabel,
   onOpen,
   onEdit,
-  onHide,
-  onUnhide,
 }: {
   schedule: ScheduleView;
   botName: string;
   instanceLabel: string | null;
   onOpen: () => void;
   onEdit: () => void;
-  onHide: (id: string) => void;
-  onUnhide: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
   const openThread = useOpenThread();
@@ -440,31 +436,22 @@ function ScheduleRow({
       toast.error(error instanceof Error ? error.message : "跳过失败");
     }
   }
-  async function remove() {
-    const ok = await confirmDialog({
-      title: `删除「${s.title}」？`,
-      description:
-        "删除后不会再运行，运行记录也一起删掉，不能撤销。只是暂时不要的话，把开关关掉就行。",
-      confirmLabel: "删除",
-      destructive: true,
+  function remove() {
+    stageOptimisticScheduleDelete({
+      schedule: s,
+      queryClient,
     });
-    if (!ok) return;
-    onHide(s.id);
-    try {
-      await deleteSchedule(s.id);
-      await refresh();
-      toast.success(`已删除「${s.title}」`);
-    } catch (error) {
-      onUnhide(s.id);
-      toast.error(error instanceof Error ? error.message : "删除失败");
-    }
   }
   const running = s.running || s.lastStatus === "running";
   const runHintId = useId();
   const last = scheduleLastLineZh(s, s.lastRunAt ? agoText(s.lastRunAt) : null);
   const lastTone = scheduleLastTone(s);
   return (
-    <Item className={cn(ended && "opacity-70")} data-testid="schedule-row" size="sm">
+    <Item
+      className={cn(ended && "opacity-70")}
+      data-testid="schedule-row"
+      size="sm"
+    >
       <ItemMedia variant="icon">
         <IconAlarm className="size-4" />
       </ItemMedia>
@@ -627,10 +614,11 @@ function ScheduleRow({
             <DropdownMenuSeparator className="glass-sep" />
             <DropdownMenuItem
               className="glass-mi is-danger"
-              onClick={() => void remove()}
+              data-testid={`schedule-delete-${s.id}`}
+              onClick={remove}
             >
               <IconTrash className="size-[18px] shrink-0 opacity-80" />
-              <span className="min-w-0 flex-1">{"删除…"}</span>
+              <span className="min-w-0 flex-1">{"删除"}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -664,7 +652,11 @@ function ScheduleDialog({
       }
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
             {"关闭"}
           </Button>
           {retained && !ended ? (

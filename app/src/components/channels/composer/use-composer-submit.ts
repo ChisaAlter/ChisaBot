@@ -7,13 +7,18 @@ import {
 } from "prompt-area/helpers";
 import type * as React from "react";
 import { useCallback } from "react";
+import { toast } from "@/components/ui/toast";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import type { PersistedDraftFile } from "@/lib/chat/draft-attachment-store";
 import { sendTargetsStaleChannel } from "@/lib/chat/pending-switch";
-import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
+import {
+  type ComposerQuotePayload,
+  formatComposerQuotesForPrompt,
+} from "@/lib/chat/quote-event";
 import {
   markDraftRejected,
   markDraftSent,
+  type RestoredQuotedSend,
   setThreadUi,
 } from "@/lib/chat/ui-memory";
 import { recordComposerHabit } from "@/lib/composer/mutations";
@@ -25,6 +30,7 @@ import { type ComposerDraft, canSendDraft, toDraft } from "./draft";
 type UseComposerSubmitParams = {
   channelId: string | undefined;
   chatFileAgentId: string | null | undefined;
+  configureModelBtnRef: React.RefObject<HTMLButtonElement | null>;
   dictation: {
     session: DictationSession;
     state: DictationState;
@@ -35,8 +41,10 @@ type UseComposerSubmitParams = {
   disabled: boolean;
   dismissRejections: () => void;
   draftKey: string | undefined;
+  effectiveIsAdmin: boolean;
   fileDraft: React.RefObject<Map<string, PersistedDraftFile>>;
   isBusy: boolean;
+  needsModelSetup: boolean;
   onQueue: ((draft: ComposerDraft) => void) | undefined;
   onSubmit: ((draft: ComposerDraft) => void | Promise<void>) | undefined;
   promptAreaRef: React.RefObject<PromptAreaHandle | null>;
@@ -46,19 +54,13 @@ type UseComposerSubmitParams = {
     accepted?: boolean,
   ) => void;
   removeAttachment: (id: string) => void;
-  replyQuote: ComposerQuotePayload | null;
-  replyQuoteRef: React.RefObject<ComposerQuotePayload | null>;
-  restoredQuotedSend: React.RefObject<{
-    fullText: string;
-    bodyText: string;
-    quote: ComposerQuotePayload | null;
-  } | null>;
+  replyQuotes: ComposerQuotePayload[];
+  replyQuotesRef: React.RefObject<ComposerQuotePayload[]>;
+  restoredQuotedSend: React.RefObject<RestoredQuotedSend | null>;
   saveFileDraft: () => void;
   sendBlocked: boolean;
   setIsSubmitting: (value: React.SetStateAction<boolean>) => void;
-  setReplyQuote: (
-    value: React.SetStateAction<ComposerQuotePayload | null>,
-  ) => void;
+  setReplyQuotes: (value: React.SetStateAction<ComposerQuotePayload[]>) => void;
   setSending: (value: React.SetStateAction<readonly string[]>) => void;
   setValue: (value: React.SetStateAction<Segment[]>) => void;
   staged: Attachment[];
@@ -81,25 +83,28 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
   const {
     channelId,
     chatFileAgentId,
+    configureModelBtnRef,
     dictation,
     disabled,
     dismissRejections,
     draftKey,
+    effectiveIsAdmin,
     fileDraft,
     isBusy,
+    needsModelSetup,
     onQueue,
     onSubmit,
     promptAreaRef,
     quoteRevision,
     releaseStagedRows,
     removeAttachment,
-    replyQuote,
-    replyQuoteRef,
+    replyQuotes,
+    replyQuotesRef,
     restoredQuotedSend,
     saveFileDraft,
     sendBlocked,
     setIsSubmitting,
-    setReplyQuote,
+    setReplyQuotes,
     setSending,
     setValue,
     staged,
@@ -125,8 +130,26 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
       // drawn on the button alone would refuse the press and accept the keystroke.
       const rawSubmitted = toDraft(segments, staged);
       if (
+        !disabled &&
+        needsModelSetup &&
+        (canSendDraft(rawSubmitted) || replyQuotesRef.current.length > 0)
+      ) {
+        if (effectiveIsAdmin) {
+          toast.info(
+            "尚未配置聊天模型，草稿已保留，请先点击「配置模型」完成设置。",
+          );
+          configureModelBtnRef.current?.focus();
+        } else {
+          toast.info(
+            "当前尚未配置聊天模型，草稿已保留，请联系管理员配置模型后再发送。",
+          );
+        }
+        return;
+      }
+      if (
         !canSendDraft(rawSubmitted) ||
         overCap(rawSubmitted) ||
+        needsModelSetup ||
         sendBlocked ||
         disabled ||
         dictation.session.getSnapshot().phase !== "idle" ||
@@ -141,19 +164,17 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
         if (original) fileDraft.current.set(key, { ...original, attachment });
       }
 
-      const quoteLine = replyQuote
-        ? `> ${replyQuote.source && replyQuote.source !== "引用回复" && replyQuote.source !== "我的消息" && replyQuote.source !== "机器人回复" ? `[${replyQuote.source}] ` : ""}${replyQuote.text.replace(/\s+/g, " ").trim()}\n\n`
-        : "";
+      const quoteLine = formatComposerQuotesForPrompt(replyQuotes);
       const submitted = quoteLine
         ? { ...rawSubmitted, text: `${quoteLine}${rawSubmitted.text}` }
         : rawSubmitted;
-      const submittedQuote = replyQuote;
+      const submittedQuotes = replyQuotes;
       const submittedQuoteRevision = quoteRevision.current;
       const clearSubmittedQuote = () => {
         uncertainDraft.current = false;
         restoredQuotedSend.current = null;
-        replyQuoteRef.current = null;
-        setReplyQuote(null);
+        replyQuotesRef.current = [];
+        setReplyQuotes([]);
       };
 
       /*
@@ -265,21 +286,22 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
          * restored ones go ahead of the newer ones and the person edits the join.
          */
         const restoreQuote =
-          submittedQuote !== null &&
+          submittedQuotes.length > 0 &&
           quoteRevision.current === submittedQuoteRevision;
-        if (restoreQuote && submittedQuote) {
-          replyQuoteRef.current = submittedQuote;
-          setReplyQuote(submittedQuote);
+        if (restoreQuote) {
+          replyQuotesRef.current = submittedQuotes;
+          setReplyQuotes(submittedQuotes);
         }
         // A newer quote belongs to the next draft; retain the failed quote inline instead.
         const restoredSegments =
           quoteLine && !restoreQuote
             ? mergeAdjacentTextSegments([text(quoteLine), ...segments])
             : segments;
-        const restored = {
+        const restored: RestoredQuotedSend = {
           fullText: submitted.text,
           bodyText: toDraft(restoredSegments).text,
-          quote: restoreQuote ? submittedQuote : null,
+          quote: restoreQuote ? (submittedQuotes[0] ?? null) : null,
+          quotes: restoreQuote ? submittedQuotes : null,
         };
         restoredQuotedSend.current = restored;
         uncertainDraft.current = error instanceof SendDeliveryUnknownError;
@@ -340,7 +362,10 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
     [
       channelId,
       chatFileAgentId,
+      configureModelBtnRef,
       disabled,
+      effectiveIsAdmin,
+      needsModelSetup,
       sendBlocked,
       dictation.session,
       dismissRejections,
@@ -349,7 +374,7 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
       onSubmit,
       releaseStagedRows,
       removeAttachment,
-      replyQuote,
+      replyQuotes,
       staged,
       draftKey,
       uploadIdentity,
@@ -359,13 +384,13 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
       submitInFlight,
       setValue,
       setSending,
-      setReplyQuote,
+      setReplyQuotes,
       setIsSubmitting,
       restoredQuotedSend,
       promptAreaRef,
       fileDraft,
       quoteRevision,
-      replyQuoteRef,
+      replyQuotesRef,
     ],
   );
 

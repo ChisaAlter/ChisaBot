@@ -2,10 +2,16 @@ import type * as React from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { useReportPendingAttachments } from "@/lib/activity";
+import { MAX_IMAGE_BYTES } from "@/lib/channels/attachments";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import type { PersistedDraftFile } from "@/lib/chat/draft-attachment-store";
 import { deleteChatFile } from "@/lib/chat-files";
 import { objectConnectionKey } from "@/lib/connection-key";
+import {
+  getImageSizeTransition,
+  type ImageSizeTransition,
+  normalizePickedImages,
+} from "@/lib/image-normalize";
 import { chatFileRowId, stagedRowId } from "./attachments";
 import { discardStagedAttachment, withMediaTypeOnly } from "./composer-helpers";
 import { screenPickedFiles } from "./picked-files";
@@ -18,9 +24,11 @@ type UseComposerStagingParams = {
   channelId: string | undefined;
   chatFileAgentId: string | null | undefined;
   disabled: boolean;
+  disabledRef: React.RefObject<boolean>;
   draftKey: string | undefined;
   ensurePreviewUrl: (key: string, file: File) => void;
   fileDraft: React.RefObject<Map<string, PersistedDraftFile>>;
+  normalizedImageSizes: React.RefObject<Map<string, ImageSizeTransition>>;
   onAttachWithoutChannel: ((files: File[]) => void) | undefined;
   pastedSources: React.RefObject<WeakMap<File, string>>;
   pastedTexts: React.RefObject<Map<string, string>>;
@@ -56,9 +64,11 @@ export function useComposerStaging(params: UseComposerStagingParams) {
     channelId,
     chatFileAgentId,
     disabled,
+    disabledRef,
     draftKey,
     ensurePreviewUrl,
     fileDraft,
+    normalizedImageSizes,
     onAttachWithoutChannel,
     pastedSources,
     pastedTexts,
@@ -318,7 +328,17 @@ export function useComposerStaging(params: UseComposerStagingParams) {
       if (disabled) {
         return;
       }
-      const screened = screenPickedFiles(picked, {
+      let filesToScreen: readonly File[] = picked;
+      let normalizedTransitions: Map<File, ImageSizeTransition> | null = null;
+      if (picked.some((file) => file.size > MAX_IMAGE_BYTES)) {
+        const normalizedBatch = await normalizePickedImages(picked);
+        if (disabledRef.current) {
+          return;
+        }
+        filesToScreen = normalizedBatch.files;
+        normalizedTransitions = normalizedBatch.transitions;
+      }
+      const screened = screenPickedFiles(filesToScreen, {
         // What is on the composer, not what the hook is holding: an attachment riding on a send
         // in flight belongs to that message's count, not to the one being built now.
         //
@@ -351,6 +371,11 @@ export function useComposerStaging(params: UseComposerStagingParams) {
         const sent = withMediaTypeOnly(file);
         const id = uploadIdentity.assign(sent);
         stagedEntries.push({ id, sent });
+        const sizeTransition =
+          normalizedTransitions?.get(file) ?? getImageSizeTransition(file);
+        if (sizeTransition) {
+          normalizedImageSizes.current.set(id, sizeTransition);
+        }
         fileDraft.current.set(id, { id, file });
         ensurePreviewUrl(id, file);
         const pasted = pastedSources.current.get(file);

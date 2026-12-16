@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconAlertTriangle,
   IconChevronRight,
@@ -14,12 +13,12 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { AdminComponentPreview } from "@/components/component-preview";
+import { ComputerPlaceholder } from "@/components/computer/placeholder";
 import {
   PageRows,
   PageSection,
   PageShell,
 } from "@/components/layout/page-shell";
-import { ComputerPlaceholder } from "@/components/computer/placeholder";
 import { RouteSkeleton } from "@/components/startup-status";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,7 +36,6 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { ErrorCard } from "@/components/ui/skyglass";
 import {
   Item,
   ItemActions,
@@ -47,6 +45,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { agentListQueryOptions } from "@/lib/agents/queries";
@@ -65,6 +64,7 @@ import {
 import { RENDERABLE_NAMES } from "@/lib/conversations/gallery-registry";
 import { LazyConversationToolsProvider } from "@/lib/conversations/lazy-provider";
 import { requireExtra } from "@/lib/deployment/extras";
+import { pageHead } from "@/lib/page-title";
 import { queryClient } from "@/query-client";
 
 /**
@@ -118,10 +118,10 @@ function RouteComponent() {
 
   if (components.error) {
     return (
-      <PageShell backButton={BACK} title={"组件"}>
+      <PageShell backButton={BACK} title={"UI 组件"}>
         <ErrorCard
           className="mt-8"
-          description="无法加载组件。"
+          description="无法获取组件列表，请检查网络连接后重试。"
           onRetry={() => void components.refetch()}
           title="组件读取失败"
         />
@@ -137,14 +137,14 @@ function RouteComponent() {
     return (
       <PageShell
         backButton={BACK}
-        description={"此处没有匹配该名称的"}
-        title={"不存在此组件"}
+        description={"当前部署中没有同名组件。"}
+        title={"未找到该组件"}
       >
         <Empty className="mt-12 min-h-[30dvh] border border-dashed">
           <EmptyHeader>
             <EmptyTitle>{name}</EmptyTitle>
             <EmptyDescription className="text-pretty">
-              {"它可能已被重命名，或者此部署可能不再包含它。"}
+              {"该组件可能已更名，或未包含在当前部署中。"}
             </EmptyDescription>
           </EmptyHeader>
           <Button
@@ -152,7 +152,7 @@ function RouteComponent() {
             size="sm"
             variant="outline"
           >
-            {"返回组件"}
+            {"返回组件列表"}
           </Button>
         </Empty>
       </PageShell>
@@ -289,26 +289,25 @@ function ComponentDetail({
 
   const grantSummary =
     bots.length === 0
-      ? "还没有机器人"
+      ? "暂无机器人"
       : granted.length === bots.length
-        ? `All ${bots.length} Bots`
+        ? `全部 ${bots.length} 个机器人`
         : granted.length === 0
-          ? "没有机器人"
-          : `${granted.length} of ${bots.length} Bots`;
+          ? "未授权任何机器人"
+          : `已授权 ${granted.length} / ${bots.length} 个机器人`;
 
   const functionSummary =
     dataFunctions.length === 0
-      ? "This deployment grants no data functions"
+      ? "当前部署未提供数据函数"
       : held.length === 0
-        ? "Nothing — it draws only what the model hands it"
+        ? "无，仅渲染模型传入的数据"
         : held.map((fn) => fn.name).join(", ");
 
   return (
     <PageShell
       backButton={BACK}
       description={
-        component.publishedDescription ??
-        "未发布任何内容，因此未告知机器人此信息。"
+        component.publishedDescription ?? "尚未发布组件说明，机器人暂不可见。"
       }
       title={component.title}
     >
@@ -326,7 +325,7 @@ function ComponentDetail({
       </div>
 
       <PageSection
-        description={"这个组件是做什么的，以及哪些机器人被允许使用它回答。"}
+        description={"管理组件的发布状态、调用说明与访问权限。"}
         title={"配置"}
       >
         <PageRows>
@@ -341,9 +340,11 @@ function ComponentDetail({
                   <IconAlertTriangle className="text-amber-600 dark:text-amber-400" />
                 </ItemMedia>
                 <ItemContent>
-                  <ItemTitle>{"此构建中不存在"}</ItemTitle>
+                  <ItemTitle>{"当前版本未内置"}</ItemTitle>
                   <ItemDescription>
-                    {"此处无法绘制它，无论其他设置如何。"}
+                    {
+                      "当前构建不包含此组件的界面实现，无论下方如何配置都无法渲染。"
+                    }
                   </ItemDescription>
                 </ItemContent>
               </Item>
@@ -359,10 +360,10 @@ function ComponentDetail({
               <ItemTitle>{"已发布"}</ItemTitle>
               <ItemDescription>
                 {component.published
-                  ? "机器人可能用它回答。"
-                  : "机器人不得使用它。"}
+                  ? "获授权的机器人可在回复中使用此组件。"
+                  : "停用后机器人无法使用此组件。"}
                 {component.hasUnpublishedChanges
-                  ? "描述有未发布的更改。"
+                  ? "（说明有未发布的修改）"
                   : null}
               </ItemDescription>
             </ItemContent>
@@ -390,7 +391,7 @@ function ComponentDetail({
 
           <SheetRow
             icon={<IconUsers />}
-            label={"可用于"}
+            label={"授权机器人"}
             onOpen={() => setSheet("grants")}
             summary={grantSummary}
             testId={`grants-${component.name}`}
@@ -400,7 +401,7 @@ function ComponentDetail({
 
           <SheetRow
             icon={<IconDatabase />}
-            label={"可读取"}
+            label={"可读数据"}
             onOpen={() => setSheet("functions")}
             summary={functionSummary}
             testId={`functions-${component.name}`}
@@ -414,7 +415,7 @@ function ComponentDetail({
             {component.kind}
           </FactRow>
           <Separator />
-          <FactRow icon={<IconCode />} label={"称为"}>
+          <FactRow icon={<IconCode />} label={"组件标识"}>
             <code className="rounded bg-foreground/5 px-1.5 py-0.5 text-xs">
               {component.name}
             </code>
@@ -422,7 +423,7 @@ function ComponentDetail({
           <Separator />
           <FactRow icon={<IconClock />} label={"最后修改"}>
             {new Date(component.updatedAt).toLocaleString("zh-CN")}
-            {component.updatedBy ? `由 ${component.updatedBy}` : null}
+            {component.updatedBy ? ` · ${component.updatedBy}` : null}
           </FactRow>
         </PageRows>
       </PageSection>
@@ -445,7 +446,9 @@ function ComponentDetail({
           <DialogHeader>
             <DialogTitle>{"描述"}</DialogTitle>
             <DialogDescription>
-              {"模型在决定调用此操作时读取什么。直到组件发布前它什么都不改变。"}
+              {
+                "供模型判断何时以及如何调用此组件。保存为草稿后，需发布组件才会对机器人生效。"
+              }
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="mt-4">
@@ -487,18 +490,16 @@ function ComponentDetail({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{"可用于"}</DialogTitle>
+            <DialogTitle>{"授权机器人"}</DialogTitle>
             <DialogDescription>
               {
-                "关闭 Bot 后，它永远不会被告知此组件存在，因此无法请求它，也不会为没有它而道歉。每次更改立即生效。"
+                "关闭后，该机器人不会知晓此组件的存在，也无法调用它。更改立即生效。"
               }
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="mt-4">
             {bots.length === 0 ? (
-              <p className="text-muted-foreground text-sm">
-                {"还没有机器人。"}
-              </p>
+              <p className="text-muted-foreground text-sm">{"暂无机器人。"}</p>
             ) : (
               <div className="flex flex-col">
                 {bots.map((bot, index) => {
@@ -539,17 +540,17 @@ function ComponentDetail({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{"可读取"}</DialogTitle>
+            <DialogTitle>{"可读数据"}</DialogTitle>
             <DialogDescription>
               {
-                "单独的授权，与 Available 不同且不隐含：它决定谁可以提取此项，以及此项决定它可以去取什么来提取自己。直到其中一个开启，它只显示机器人传递的，直到它做的每次读取都是审计中的一行。每次更改立即生效。"
+                "独立于机器人授权：机器人授权决定谁能调用此组件，此处决定组件渲染时可主动读取哪些数据函数。未开启时仅显示模型传入的数据；每次数据读取均会记入审计日志。更改立即生效。"
               }
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="mt-4">
             {dataFunctions.length === 0 ? (
               <p className="text-muted-foreground text-sm">
-                {"此部署不授予任何数据功能。"}
+                {"当前部署未提供数据函数。"}
               </p>
             ) : (
               <div className="flex flex-col">

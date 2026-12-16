@@ -22,6 +22,7 @@ type UseComposerSendabilityParams = {
     attachments: Attachment[];
   };
   isBusy: boolean;
+  needsModelSetup: boolean;
   onQueue: ((draft: ComposerDraft) => void) | undefined;
   onStop: (() => void) | undefined;
   onSubmit: ((draft: ComposerDraft) => void | Promise<void>) | undefined;
@@ -54,6 +55,7 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
     disabled,
     draft,
     isBusy,
+    needsModelSetup,
     onQueue,
     onStop,
     onSubmit,
@@ -87,12 +89,14 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
   const canSend =
     !disabled &&
     !sendBlocked &&
+    !needsModelSetup &&
     !dictation.busy &&
     sendable &&
     (!isBusy || canQueue);
   const canSendRecording =
     !disabled &&
     !sendBlocked &&
+    !needsModelSetup &&
     !tooManyStaged &&
     !draft.attachments.some(
       (attachment) => attachment.status === "uploading",

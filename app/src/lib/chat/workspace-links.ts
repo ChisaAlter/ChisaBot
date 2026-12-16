@@ -8,6 +8,26 @@
  * 其它链接（http、mailto、页内 #）不动；代码块里不动。
  */
 const LINK = /\]\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g;
+const RELATIVE_URL_ORIGIN = "https://chisabot.invalid";
+const WORKSPACE_DOWNLOAD_PATH_RE =
+  /^\/api\/computers\/([^/]+)\/files\/download$/;
+
+export type ParsedWorkspaceDownloadUrl = {
+  botId: string;
+  relativePath: string;
+  workspacePath: string;
+  fileName: string;
+  canonicalUrl: string;
+};
+
+export type FileCopyTargets = {
+  /** 首选「复制文件路径」对应的值：工作区文件为 `/workspace/...`，普通附件为规范路径或地址。 */
+  primaryPath: string;
+  workspacePath: string | null;
+  relativePath: string | null;
+  fileName: string;
+  downloadUrl: string;
+};
 
 export function workspaceDownloadUrl(
   botId: string,
@@ -15,6 +35,176 @@ export function workspaceDownloadUrl(
   origin = "",
 ): string {
   return `${origin}/api/computers/${encodeURIComponent(botId)}/files/download?path=${encodeURIComponent(path)}`;
+}
+
+function normalizeSafeRelativeWorkspacePath(raw: string): string | null {
+  let clean = raw.trim();
+  try {
+    clean = decodeURIComponent(clean);
+  } catch {
+    // 保持原样（searchParams.get 已做过一次解码；若路径本身包含百分号字面量则保留）
+  }
+  clean = clean
+    .replace(/^\/?workspace\//i, "")
+    .replace(/^\.\//, "")
+    .replace(/^\/+/, "");
+  if (
+    !clean ||
+    clean.endsWith("/") ||
+    clean.includes("..") ||
+    /[\r\n\t<>]/.test(clean)
+  ) {
+    return null;
+  }
+  return clean;
+}
+
+/**
+ * 解析同源 `/api/computers/<botId>/files/download?path=...` 下载地址，还原规范工作区路径与文件名。
+ * 拒绝跨站地址、协议相对地址或包含 `..` 的非法路径。
+ */
+export function parseWorkspaceDownloadUrl(
+  rawUrl: string,
+): ParsedWorkspaceDownloadUrl | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return null;
+  }
+  let parsed: URL;
+  if (trimmed.startsWith("/")) {
+    try {
+      parsed = new URL(trimmed, RELATIVE_URL_ORIGIN);
+      if (parsed.origin !== RELATIVE_URL_ORIGIN) return null;
+    } catch {
+      return null;
+    }
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      parsed = new URL(trimmed);
+      const currentOrigin =
+        typeof window !== "undefined" ? window.location?.origin : undefined;
+      if (
+        currentOrigin &&
+        currentOrigin !== "null" &&
+        parsed.origin !== currentOrigin
+      ) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  const match = WORKSPACE_DOWNLOAD_PATH_RE.exec(parsed.pathname);
+  if (!match?.[1]) return null;
+
+  let botId = match[1];
+  try {
+    botId = decodeURIComponent(botId);
+  } catch {
+    return null;
+  }
+  if (!botId) return null;
+
+  const rawQueryPath = parsed.searchParams.get("path");
+  if (!rawQueryPath) return null;
+  const relativePath = normalizeSafeRelativeWorkspacePath(rawQueryPath);
+  if (!relativePath) return null;
+
+  const workspacePath = `/workspace/${relativePath}`;
+  const fileName = relativePath.split("/").pop() || relativePath;
+  const canonicalUrl = workspaceDownloadUrl(botId, relativePath);
+  return {
+    botId,
+    relativePath,
+    workspacePath,
+    fileName,
+    canonicalUrl,
+  };
+}
+
+function fallbackFileNameFromUrl(rawUrl: string): string {
+  const raw = rawUrl.split("#")[0]?.split("?")[0]?.split("/").pop() ?? "";
+  if (!raw) return "未命名文件";
+  try {
+    return decodeURIComponent(raw) || "未命名文件";
+  } catch {
+    return raw;
+  }
+}
+
+function toFullDownloadUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    const origin =
+      typeof window !== "undefined" ? (window.location?.origin ?? "") : "";
+    if (origin && origin !== "null") {
+      return `${origin}${trimmed}`;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * 统一解析文件卡片与工作区路径芯片的可复制目标（工作区路径、相对路径、文件名、下载链接）。
+ */
+export function resolveFileCopyTargets(input: {
+  url: string;
+  name?: string | undefined;
+  workspacePath?: string | undefined;
+}): FileCopyTargets {
+  const parsedWs = parseWorkspaceDownloadUrl(input.url);
+  if (parsedWs) {
+    const fileName = input.name?.trim() || parsedWs.fileName;
+    return {
+      primaryPath: parsedWs.workspacePath,
+      workspacePath: parsedWs.workspacePath,
+      relativePath: parsedWs.relativePath,
+      fileName,
+      downloadUrl: toFullDownloadUrl(parsedWs.canonicalUrl),
+    };
+  }
+
+  const explicitRel = input.workspacePath
+    ? normalizeSafeRelativeWorkspacePath(input.workspacePath)
+    : null;
+  if (explicitRel) {
+    const workspacePath = `/workspace/${explicitRel}`;
+    const fileName =
+      input.name?.trim() || explicitRel.split("/").pop() || explicitRel;
+    return {
+      primaryPath: workspacePath,
+      workspacePath,
+      relativePath: explicitRel,
+      fileName,
+      downloadUrl: toFullDownloadUrl(input.url),
+    };
+  }
+
+  const trimmedUrl = input.url.trim();
+  let cleanPathname = trimmedUrl.split("#")[0]?.split("?")[0] || trimmedUrl;
+  if (/^https?:\/\//i.test(trimmedUrl)) {
+    try {
+      const parsed = new URL(trimmedUrl);
+      const currentOrigin =
+        typeof window !== "undefined" ? window.location?.origin : undefined;
+      if (currentOrigin && parsed.origin === currentOrigin) {
+        cleanPathname = parsed.pathname;
+      }
+    } catch {
+      // 保留原字符串
+    }
+  }
+  const fileName = input.name?.trim() || fallbackFileNameFromUrl(trimmedUrl);
+  return {
+    primaryPath: cleanPathname || fileName,
+    workspacePath: null,
+    relativePath: null,
+    fileName,
+    downloadUrl: toFullDownloadUrl(trimmedUrl),
+  };
 }
 
 export function workspacePathOf(target: string): string | null {

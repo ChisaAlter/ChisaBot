@@ -49,6 +49,10 @@ import {
   THREAD_BRANCHES_SCHEMA_SQL,
 } from "./thread-branches";
 import type { UnsafeSqlRunner } from "./types";
+import {
+  ensureUsageEventsTable,
+  USAGE_EVENTS_SCHEMA_SQL,
+} from "./usage-events";
 import { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
 
 export {
@@ -99,6 +103,11 @@ export {
   THREAD_BRANCHES_SCHEMA_SQL,
 } from "./thread-branches";
 export type { UnsafeSqlRunner } from "./types";
+export {
+  ensureUsageEventsTable,
+  USAGE_EVENTS_CACHE_TIMING_MIGRATION_SQL,
+  USAGE_EVENTS_SCHEMA_SQL,
+} from "./usage-events";
 export { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
 
 export const RUNTIME_TABLES_SCHEMA_SQL = [
@@ -115,6 +124,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   MCP_OAUTH_LEASES_SCHEMA_SQL,
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
   THREAD_BRANCHES_SCHEMA_SQL,
+  USAGE_EVENTS_SCHEMA_SQL,
 ].join("\n");
 
 export async function ensureAllRuntimeTables(
@@ -132,4 +142,5 @@ export async function ensureAllRuntimeTables(
   await ensureMcpOAuthLeasesTable(client);
   await ensureChannelSearchMessagesTable(client);
   await ensureThreadBranchesTables(client);
+  await ensureUsageEventsTable(client);
 }

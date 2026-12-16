@@ -9,13 +9,23 @@ import {
 } from "../../../shared/connect-snapshot";
 import { conversationCommandId } from "../../../shared/conversation-command";
 import { ToolOutcomeResolutionSchema } from "../../../shared/conversations";
+import { isPlainRecord } from "../../../shared/record-guards";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { AgentCoreError } from "../agents/core-engine-service";
+import type { AgentActor } from "../agents/profile-types";
 import {
   type HeadlessTool,
   HeadlessToolsMiddleware,
 } from "../computer/headless-tools";
-import type { IdentifyActor } from "../conversation-runtime";
+import {
+  authorizeThreadModelOverride,
+  type IdentifyActor,
+  isRemoteConversationAgent,
+  parseThreadTurnOverride,
+  type ThreadModelCatalogSnapshot,
+  ThreadTurnOverrideError,
+  withThreadTurnOverride,
+} from "../conversation-runtime";
 import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
 import { admitCommandWithCorePin } from "./admit-with-core-pin";
@@ -191,6 +201,14 @@ export function createConversationRoutes(options: {
     input: import("@ag-ui/client").RunAgentInput,
   ) => Promise<readonly HeadlessTool[]>;
   checkQuota?: (actor: { id: string; isAdmin: boolean }) => Promise<void>;
+  listAvailableModels?: (
+    actor: AgentActor,
+  ) => Promise<ThreadModelCatalogSnapshot>;
+  admitModelForActor?: (params: {
+    actor: AgentActor;
+    agentId: string;
+    model: string;
+  }) => Promise<void>;
 }) {
   const routes = new Hono();
   const { backend, resolver, identifyActor } = options;
@@ -253,19 +271,61 @@ export function createConversationRoutes(options: {
   async function admit(
     request: Request,
     agentId: string,
-    input: import("@ag-ui/client").RunAgentInput,
+    rawInput: import("@ag-ui/client").RunAgentInput,
   ) {
     await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
     const actor = await resolveActor(request);
+    const threadOverride = parseThreadTurnOverride(rawInput.forwardedProps);
     await options.checkQuota?.({
       id: actor.id,
       isAdmin: actor.role === "admin",
     });
-    const baseAgent = await resolver.resolveAgentForActor(actor, agentId, {
-      initiator: { kind: "person" },
-    });
+    if (threadOverride?.model) {
+      await authorizeThreadModelOverride({
+        actor,
+        agentId,
+        model: threadOverride.model,
+        listAvailableModels: options.listAvailableModels,
+        admitModelForActor: options.admitModelForActor,
+      });
+    }
+    const sanitizedForwardedProps = threadOverride
+      ? {
+          ...(isPlainRecord(rawInput.forwardedProps)
+            ? rawInput.forwardedProps
+            : {}),
+          chisabotThreadOverride: {
+            reasoningEffort: threadOverride.reasoningEffort,
+            ...(threadOverride.model ? { model: threadOverride.model } : {}),
+          },
+        }
+      : rawInput.forwardedProps;
+    const input: import("@ag-ui/client").RunAgentInput =
+      sanitizedForwardedProps !== rawInput.forwardedProps
+        ? {
+            ...rawInput,
+            forwardedProps: sanitizedForwardedProps,
+          }
+        : rawInput;
+    const baseAgent = await withThreadTurnOverride(threadOverride, () =>
+      resolver.resolveAgentForActor(actor, agentId, {
+        initiator: { kind: "person" },
+        ...(threadOverride?.model
+          ? { modelOverride: threadOverride.model }
+          : {}),
+      }),
+    );
+    if (threadOverride?.model && isRemoteConversationAgent(baseAgent)) {
+      throw new ThreadTurnOverrideError(
+        "此机器人在外部服务运行，不支持单会话模型覆盖。",
+        409,
+        "remote_agent_model_override_unsupported",
+      );
+    }
     const customAgent = options.overrideAgent
-      ? await options.overrideAgent(actor.id, agentId, input)
+      ? await withThreadTurnOverride(threadOverride, () =>
+          options.overrideAgent?.(actor.id, agentId, input),
+        )
       : null;
     const agent = customAgent ?? baseAgent;
     const messageId = input.messages.findLast(
@@ -334,10 +394,13 @@ export function createConversationRoutes(options: {
     try {
       receipt = await admit(context.req.raw, body.agentId, input);
     } catch (error) {
-      if (error instanceof AgentCoreError) {
+      if (
+        error instanceof AgentCoreError ||
+        error instanceof ThreadTurnOverrideError
+      ) {
         return context.json(
           {
-            error: error.message,
+            error: publicConversationError(error),
             ...(error.code ? { code: error.code } : {}),
           },
           error.status,
@@ -559,10 +622,13 @@ export function createConversationRoutes(options: {
     try {
       receipt = await admit(context.req.raw, agentId, input);
     } catch (error) {
-      if (error instanceof AgentCoreError) {
+      if (
+        error instanceof AgentCoreError ||
+        error instanceof ThreadTurnOverrideError
+      ) {
         return context.json(
           {
-            error: error.message,
+            error: publicConversationError(error),
             ...(error.code ? { code: error.code } : {}),
           },
           error.status,

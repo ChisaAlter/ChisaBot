@@ -78,6 +78,425 @@ export function toolCarriedGuidance(tools: readonly GrantedTool[]): string[] {
   return [...seen];
 }
 
+const MAX_SCHEMA_REF_DEPTH = 32;
+
+const SINGLE_SUBSCHEMA_KEYS = new Set([
+  "items",
+  "additionalItems",
+  "additionalProperties",
+  "contains",
+  "propertyNames",
+  "not",
+  "if",
+  "then",
+  "else",
+  "contentSchema",
+]);
+
+const ARRAY_SUBSCHEMA_KEYS = new Set([
+  "prefixItems",
+  "allOf",
+  "anyOf",
+  "oneOf",
+]);
+
+const MAP_SUBSCHEMA_KEYS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+]);
+
+const ANNOTATION_ONLY_KEYS = new Set([
+  "title",
+  "description",
+  "default",
+  "examples",
+  "readOnly",
+  "writeOnly",
+  "deprecated",
+  "$comment",
+  "$id",
+  "id",
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function decodePointerSegment(raw: string): string {
+  return raw.replace(/~1/g, "/").replace(/~0/g, "~");
+}
+
+function resolveLocalSchemaRef(
+  root: Record<string, unknown>,
+  ref: string,
+): { canonicalRef: string; target: unknown } | null {
+  if (!ref.startsWith("#")) return null;
+  let pointer: string;
+  try {
+    pointer = decodeURIComponent(ref.slice(1));
+  } catch {
+    return null;
+  }
+  if (pointer === "") {
+    return { canonicalRef: "#", target: root };
+  }
+  if (!pointer.startsWith("/")) return null;
+
+  let current: unknown = root;
+  const canonicalSegments: string[] = [];
+  for (const rawPart of pointer.slice(1).split("/")) {
+    const part = decodePointerSegment(rawPart);
+    canonicalSegments.push(
+      part.replace(/~/g, "~0").replace(/\//g, "~1"),
+    );
+    if (isPlainRecord(current)) {
+      if (!Object.hasOwn(current, part)) return null;
+      current = current[part];
+    } else if (Array.isArray(current) && /^\d+$/.test(part)) {
+      const idx = Number(part);
+      if (idx < 0 || idx >= current.length) return null;
+      current = current[idx];
+    } else {
+      return null;
+    }
+  }
+  return {
+    canonicalRef: `#/${canonicalSegments.join("/")}`,
+    target: current,
+  };
+}
+
+function isNullBranch(branch: unknown): boolean {
+  if (!isPlainRecord(branch)) return false;
+  const keys = Object.keys(branch).filter((k) => !ANNOTATION_ONLY_KEYS.has(k));
+  if (keys.length !== 1) return false;
+  if (branch.type === "null") return true;
+  if (
+    Array.isArray(branch.type) &&
+    branch.type.length === 1 &&
+    branch.type[0] === "null"
+  ) {
+    return true;
+  }
+  if (branch.const === null) return true;
+  if (
+    Array.isArray(branch.enum) &&
+    branch.enum.length === 1 &&
+    branch.enum[0] === null
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isUnconstrainedSchema(node: Record<string, unknown>): boolean {
+  return Object.keys(node).every((k) => ANNOTATION_ONLY_KEYS.has(k));
+}
+
+function makeSchemaNullable(
+  node: Record<string, unknown>,
+): Record<string, unknown> {
+  if (isUnconstrainedSchema(node)) return node;
+  if (node.type === "null" || node.const === null) return node;
+
+  if (Array.isArray(node.enum)) {
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "type" || k === "nullable") continue;
+      next[k] = v;
+    }
+    next.enum = node.enum.includes(null) ? [...node.enum] : [...node.enum, null];
+    return next;
+  }
+
+  if (node.const !== undefined) {
+    const inner: Record<string, unknown> = {};
+    const outer: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "nullable") continue;
+      if (ANNOTATION_ONLY_KEYS.has(k)) outer[k] = v;
+      else inner[k] = v;
+    }
+    return { ...outer, anyOf: [inner, { type: "null" }] };
+  }
+
+  const hasComposition =
+    node.anyOf !== undefined ||
+    node.oneOf !== undefined ||
+    node.allOf !== undefined ||
+    node.not !== undefined;
+
+  if (!hasComposition) {
+    if (typeof node.type === "string") {
+      return { ...node, type: [node.type, "null"] };
+    }
+    if (Array.isArray(node.type)) {
+      const types = node.type.filter((t): t is string => typeof t === "string");
+      return {
+        ...node,
+        type: types.includes("null") ? types : [...types, "null"],
+      };
+    }
+    if (
+      isPlainRecord(node.properties) ||
+      Array.isArray(node.required) ||
+      node.additionalProperties !== undefined
+    ) {
+      return { ...node, type: ["object", "null"] };
+    }
+    if (node.items !== undefined || Array.isArray(node.prefixItems)) {
+      return { ...node, type: ["array", "null"] };
+    }
+  }
+
+  if (
+    Array.isArray(node.anyOf) &&
+    node.type === undefined &&
+    node.oneOf === undefined &&
+    node.allOf === undefined
+  ) {
+    if (node.anyOf.some(isNullBranch)) return node;
+    return { ...node, anyOf: [...node.anyOf, { type: "null" }] };
+  }
+
+  const inner: Record<string, unknown> = {};
+  const outer: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "nullable") continue;
+    if (ANNOTATION_ONLY_KEYS.has(k)) outer[k] = v;
+    else inner[k] = v;
+  }
+  return { ...outer, anyOf: [inner, { type: "null" }] };
+}
+
+function normalizeNullableAndImplicitType(
+  raw: Record<string, unknown>,
+  isRoot: boolean,
+): Record<string, unknown> {
+  let node: Record<string, unknown> = { ...raw };
+  let wantsNull = node.nullable === true;
+  if ("nullable" in node) {
+    delete node.nullable;
+  }
+
+  for (const key of ["anyOf", "oneOf"] as const) {
+    const rawOptions = node[key];
+    if (!Array.isArray(rawOptions)) continue;
+    const sawNull = rawOptions.some(isNullBranch);
+    if (!sawNull) continue;
+    const nonNull = rawOptions.filter((opt) => !isNullBranch(opt));
+    const otherUnionKey = key === "anyOf" ? "oneOf" : "anyOf";
+
+    if (nonNull.length === 0) {
+      const rest: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        if (k !== key) rest[k] = v;
+      }
+      node = { ...rest, type: "null" };
+      wantsNull = false;
+      break;
+    }
+
+    if (
+      nonNull.length === 1 &&
+      isPlainRecord(nonNull[0]) &&
+      node[otherUnionKey] === undefined
+    ) {
+      const branch = nonNull[0];
+      const rest: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        if (k === key) continue;
+        if (k === "type" && (v === branch.type || branch.type !== undefined)) {
+          continue;
+        }
+        rest[k] = v;
+      }
+      node = { ...branch, ...rest };
+      wantsNull = true;
+      break;
+    }
+
+    if (key === "oneOf" && node.anyOf === undefined) {
+      const rest: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        if (k !== "oneOf") rest[k] = v;
+      }
+      node = { ...rest, anyOf: [...nonNull, { type: "null" }] };
+      wantsNull = false;
+      break;
+    }
+  }
+
+  if (
+    Array.isArray(node.type) &&
+    node.type.includes("null") &&
+    Array.isArray(node.enum)
+  ) {
+    node = makeSchemaNullable(node);
+    wantsNull = false;
+  }
+
+  const hasComposition =
+    node.anyOf !== undefined ||
+    node.oneOf !== undefined ||
+    node.allOf !== undefined ||
+    node.not !== undefined;
+
+  if (
+    node.type === undefined &&
+    node.enum === undefined &&
+    node.const === undefined &&
+    !hasComposition
+  ) {
+    if (
+      isPlainRecord(node.properties) ||
+      Array.isArray(node.required) ||
+      node.additionalProperties !== undefined
+    ) {
+      node = { ...node, type: "object" };
+    } else if (node.items !== undefined || Array.isArray(node.prefixItems)) {
+      node = { ...node, type: "array" };
+    } else if (isRoot) {
+      node = { ...node, type: "object", properties: {} };
+    }
+  }
+
+  if (node.type === "object" && node.properties === undefined && isRoot) {
+    node = { ...node, properties: {} };
+  }
+
+  if (wantsNull) {
+    node = makeSchemaNullable(node);
+  }
+
+  return node;
+}
+
+/**
+ * Normalize an external MCP tool JSON Schema before handing it to `z.fromJSONSchema`:
+ * - Resolves and inlines local JSON Pointer `$ref` targets (`#/$defs/...`, `#/definitions/...`, nested paths),
+ *   degrading self-referential cycles or unresolved refs to `{}` so the tool's parameter table never blows the
+ *   stack or silently falls back to an empty catch-all object.
+ * - Flattens/normalizes `anyOf` / `oneOf` nullable unions and OpenAPI `nullable: true` into Zod v4 compatible forms.
+ * - Fills in a missing root `type: "object"` when omitted by an MCP server.
+ */
+export function normalizeMcpJsonSchema(
+  schema: unknown,
+): Record<string, unknown> {
+  if (!isPlainRecord(schema)) {
+    return { type: "object", properties: {} };
+  }
+  const root = schema;
+
+  function transformValue(
+    value: unknown,
+    activeRefs: ReadonlySet<string>,
+    depth: number,
+    isRoot: boolean,
+  ): unknown {
+    if (typeof value === "boolean") return value;
+    if (!isPlainRecord(value)) return value;
+
+    let current: Record<string, unknown> = value;
+    let nextActive = activeRefs;
+    let nextDepth = depth;
+
+    if (typeof current.$ref === "string") {
+      if (depth >= MAX_SCHEMA_REF_DEPTH) return {};
+      const resolved = resolveLocalSchemaRef(root, current.$ref);
+      if (!resolved || activeRefs.has(resolved.canonicalRef)) {
+        const siblings: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(current)) {
+          if (k === "$ref" || k === "$defs" || k === "definitions") continue;
+          siblings[k] = v;
+        }
+        // Circular `$ref`: degrade this sub-property cleanly to `{}` so outer fields stay validated.
+        if (!resolved && !isUnconstrainedSchema(siblings)) {
+          current = siblings;
+        } else {
+          return isRoot ? { type: "object", properties: {} } : {};
+        }
+      } else {
+        const branchRefs = new Set(activeRefs);
+        branchRefs.add(resolved.canonicalRef);
+        nextActive = branchRefs;
+        nextDepth = depth + 1;
+        if (typeof resolved.target === "boolean") {
+          return resolved.target ? {} : { not: {} };
+        }
+        if (!isPlainRecord(resolved.target)) {
+          return isRoot ? { type: "object", properties: {} } : {};
+        }
+        const expandedTarget = transformValue(
+          resolved.target,
+          nextActive,
+          nextDepth,
+          false,
+        );
+        if (!isPlainRecord(expandedTarget)) {
+          return isRoot ? { type: "object", properties: {} } : {};
+        }
+        if (
+          Object.keys(expandedTarget).length === 0 &&
+          typeof resolved.target.$ref === "string"
+        ) {
+          return isRoot ? { type: "object", properties: {} } : {};
+        }
+        const siblings: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(current)) {
+          if (k === "$ref" || k === "$defs" || k === "definitions") continue;
+          siblings[k] = v;
+        }
+        if (Object.keys(siblings).length === 0) {
+          return isRoot
+            ? normalizeNullableAndImplicitType(expandedTarget, true)
+            : expandedTarget;
+        }
+        current = { ...expandedTarget, ...siblings };
+      }
+    }
+
+    const out: Record<string, unknown> = {};
+    for (const [key, rawChild] of Object.entries(current)) {
+      if (key === "$defs" || key === "definitions") continue;
+      if (SINGLE_SUBSCHEMA_KEYS.has(key)) {
+        if (Array.isArray(rawChild)) {
+          out[key] = rawChild.map((item) =>
+            transformValue(item, nextActive, nextDepth, false),
+          );
+        } else if (isPlainRecord(rawChild) || typeof rawChild === "boolean") {
+          out[key] = transformValue(rawChild, nextActive, nextDepth, false);
+        } else {
+          out[key] = rawChild;
+        }
+      } else if (ARRAY_SUBSCHEMA_KEYS.has(key) && Array.isArray(rawChild)) {
+        out[key] = rawChild.map((item) =>
+          transformValue(item, nextActive, nextDepth, false),
+        );
+      } else if (MAP_SUBSCHEMA_KEYS.has(key) && isPlainRecord(rawChild)) {
+        const mapped: Record<string, unknown> = {};
+        for (const [propName, propSchema] of Object.entries(rawChild)) {
+          mapped[propName] =
+            isPlainRecord(propSchema) || typeof propSchema === "boolean"
+              ? transformValue(propSchema, nextActive, nextDepth, false)
+              : propSchema;
+        }
+        out[key] = mapped;
+      } else {
+        out[key] = rawChild;
+      }
+    }
+
+    return normalizeNullableAndImplicitType(out, isRoot);
+  }
+
+  const normalized = transformValue(root, new Set(["#"]), 0, true);
+  return isPlainRecord(normalized)
+    ? normalized
+    : { type: "object", properties: {} };
+}
+
 /**
  * A vendor's JSON Schema as something the model can be handed.
  *
@@ -87,7 +506,8 @@ export function toolCarriedGuidance(tools: readonly GrantedTool[]): string[] {
  */
 export function parametersFor(inputSchema: Record<string, unknown>): z.ZodType {
   try {
-    const converted = z.fromJSONSchema(inputSchema as never);
+    const normalized = normalizeMcpJsonSchema(inputSchema);
+    const converted = z.fromJSONSchema(normalized as never);
     if (converted instanceof z.ZodObject) return converted;
   } catch {}
   return z.object({}).catchall(z.unknown());

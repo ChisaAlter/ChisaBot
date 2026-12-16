@@ -89,6 +89,11 @@ import {
   hasUnseenActivity,
   latestChannelFor,
 } from "@/lib/channels/latest";
+import {
+  filterOptimisticDeletedChannels,
+  setSidebarChannelOrderSnapshot,
+  useOptimisticDeletedChannelIds,
+} from "@/lib/channels/optimistic-delete";
 import { prefetchBotChat, usePrefetchBotChats } from "@/lib/channels/prefetch";
 import {
   type ChannelSummary,
@@ -318,6 +323,7 @@ function ChannelRow({
       <Channel
         emphasis={emphasis}
         channelId={channel.id}
+        threadId={channel.threadId}
         participantIds={channel.agentIds}
         name={channel.name}
         summary={channel.summary ?? undefined}
@@ -645,7 +651,10 @@ const BotRow = memo(function BotRow({
         {paused ? (
           <span className="glass-item-s">{"已暂停"}</span>
         ) : bot.title ? (
-          <span className={cn("glass-item-s", busy && "is-busy")} data-private="">
+          <span
+            className={cn("glass-item-s", busy && "is-busy")}
+            data-private=""
+          >
             {bot.title}
           </span>
         ) : null}
@@ -875,10 +884,7 @@ function BotMenuContent({
         chat={chat}
         onDone={finishNavigation}
       />
-      <DropdownMenuItem
-        className="glass-mi"
-        onClick={() => void openPanels()}
-      >
+      <DropdownMenuItem className="glass-mi" onClick={() => void openPanels()}>
         <IconLayoutDashboard className={icon} />
         <span className="min-w-0 flex-1">
           <span className="block">{"面板"}</span>
@@ -1072,6 +1078,11 @@ function HiddenBotRow({
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const emphasis = useMessageListEmphasis();
   const channels = useInfiniteQuery(channelListQueryOptions());
+  const hiddenChannelIds = useOptimisticDeletedChannelIds();
+  const visibleChannelsData = useMemo(
+    () => filterOptimisticDeletedChannels(channels.data, hiddenChannelIds),
+    [channels.data, hiddenChannelIds],
+  );
   // One socket for the app, opened where the roster is kept live.
   useChannelEvents();
   const search = useSidebarSearch();
@@ -1103,11 +1114,20 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     () => new Set(roster.map((bot) => bot.id)),
     [roster],
   );
+  useLayoutEffect(() => {
+    setSidebarChannelOrderSnapshot({
+      orderedBotIds: orderedIds,
+      orderedChannels: visibleChannelsData,
+      attentionByBotId: attentionById,
+      knownBotIds: knownIds,
+    });
+  }, [orderedIds, visibleChannelsData, attentionById, knownIds]);
   // 预建 botId → 应打开会话索引，将侧栏渲染从 O(B×C) 线性全扫降至 O(C+B)。
   // 未读会话优先于最新单聊；服务器给出的 unreadChannelId 覆盖未加载分页与群聊。
   const conversationTargetByBot = useMemo(
-    () => botConversationTargetsFor(orderedIds, channels.data, attentionById),
-    [orderedIds, channels.data, attentionById],
+    () =>
+      botConversationTargetsFor(orderedIds, visibleChannelsData, attentionById),
+    [orderedIds, visibleChannelsData, attentionById],
   );
   // 空闲时预取主机器人和左栏前几个的对话，切过去就是现成的（DESIGN.md §83）。
   usePrefetchBotChats(orderedIds, conversationTargetByBot, routeBotId);
@@ -1122,8 +1142,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   );
   const channelById = useMemo(
     () =>
-      new Map((channels.data ?? []).map((channel) => [channel.id, channel])),
-    [channels.data],
+      new Map(
+        (visibleChannelsData ?? []).map((channel) => [channel.id, channel]),
+      ),
+    [visibleChannelsData],
   );
   const routeParams = useParams({ strict: false }) as { channelId?: string };
   const activeChannelId = routeParams.channelId ?? null;
@@ -1175,13 +1197,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     searching && !hasActiveFilters ? matchingBots(ordered, search) : [];
   const titleMatches =
     searching && !hasActiveFilters
-      ? pinnedFirst(matchingChannels(channels.data, search, botNameById))
+      ? pinnedFirst(matchingChannels(visibleChannelsData, search, botNameById))
       : [];
   const contentSearch = useChannelMessageSearch(search, searchFilters);
-  const contentHits =
+  const rawContentHits =
     contentSearch.debouncedQuery === trimmedSearch
       ? (contentSearch.data ?? [])
       : [];
+  const contentHits =
+    hiddenChannelIds.size > 0
+      ? rawContentHits.filter((hit) => !hiddenChannelIds.has(hit.channelId))
+      : rawContentHits;
   const contentHitByChannelId = new Map(
     contentHits.map((hit) => [hit.channelId, hit]),
   );
@@ -1318,9 +1344,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         : "机器人"}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="min-w-36">
-                      <DropdownMenuItem
-                        onClick={() => setFilterAgentId(null)}
-                      >
+                      <DropdownMenuItem onClick={() => setFilterAgentId(null)}>
                         {"全部机器人"}
                       </DropdownMenuItem>
                       {ordered.map((bot) => (
@@ -1952,9 +1976,7 @@ function BotMiniRail({
                       working={busy}
                     />
                   </span>
-                  {busy ? (
-                    <span aria-hidden className="mini-live-dot" />
-                  ) : null}
+                  {busy ? <span aria-hidden className="mini-live-dot" /> : null}
                   {waiting > 0 ? (
                     <span className="mini-badge">
                       {waiting > 99 ? "99+" : waiting}

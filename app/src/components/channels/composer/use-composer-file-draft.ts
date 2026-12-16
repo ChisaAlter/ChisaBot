@@ -10,6 +10,7 @@ import {
   writeDraftAttachments,
 } from "@/lib/chat/draft-attachment-store";
 import { currentDraftFileAccount, rememberedDraft } from "@/lib/chat/ui-memory";
+import type { ImageSizeTransition } from "@/lib/image-normalize";
 import { isPromptSegment } from "./composer-helpers";
 import { toDraft } from "./draft";
 
@@ -31,10 +32,12 @@ export function useComposerFileDraft(params: UseComposerFileDraftParams) {
   disabledRef.current = disabled;
   const conversationScope = useConversationScope();
   const fileDraft = useRef(new Map<string, PersistedDraftFile>());
+  const normalizedImageSizes = useRef(new Map<string, ImageSizeTransition>());
   const localPreviewUrls = useRef(
     new Map<string, { file: File; url: string }>(),
   );
   const revokePreviewUrl = useCallback((key: string) => {
+    normalizedImageSizes.current.delete(key);
     const entry = localPreviewUrls.current.get(key);
     if (!entry) return;
     localPreviewUrls.current.delete(key);
@@ -140,6 +143,7 @@ export function useComposerFileDraft(params: UseComposerFileDraftParams) {
     fileDraftReadKey,
     lastSeenDraftKey,
     localPreviewUrls,
+    normalizedImageSizes,
     persistFileDraft,
     removedDuringRestore,
     reportFileStorageError,

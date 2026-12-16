@@ -141,7 +141,9 @@ function WritableSkillProposal({
         await respond({ kind: "save-skill", values });
       }
     } catch (cause) {
-      onRefusal(cause instanceof Error ? cause.message : "技能未保存。");
+      onRefusal(
+        cause instanceof Error ? cause.message : "保存技能失败，请重试。",
+      );
     } finally {
       busyRef.current = false;
       setBusyAction(null);
@@ -166,16 +168,12 @@ function WritableSkillProposal({
     <DecisionCard
       actions={
         <>
-          <Button
-            disabled={busy}
-            onClick={() => void handleCreate()}
-            size="sm"
-          >
+          <Button disabled={busy} onClick={() => void handleCreate()} size="sm">
             {busyAction === "create"
-              ? "正在保存…"
+              ? "保存中…"
               : replaces
-                ? "替换它"
-                : "创建"}
+                ? "确认替换"
+                : "创建技能"}
           </Button>
           <Button
             disabled={busy}
@@ -183,21 +181,19 @@ function WritableSkillProposal({
             size="sm"
             variant="outline"
           >
-            {busyAction === "decline" ? "…" : "不要保存"}
+            {busyAction === "decline" ? "处理中…" : "不保存"}
           </Button>
         </>
       }
       eyebrow="需要你确认 · 技能草稿"
       icon={<IconWand className="size-4" />}
       subtitle={
-        replaces
-          ? `这将替换 ${replaces.title}，它是 ${replaces.ownership}。`
-          : "直到按下按钮才会保存任何内容。"
+        replaces ? describeReplacement(replaces) : "确认前不会保存任何更改。"
       }
       testId="proposed-skill-card"
       title={titleFor(values.slug, replaces)}
       tone="warn"
-      trailing={<Badge tone="caution">{"等待您"}</Badge>}
+      trailing={<Badge tone="caution">{"待确认"}</Badge>}
     >
       <DecisionInsetSlot>
         <dl className="grid grid-cols-[minmax(0,6.5rem)_1fr] gap-x-3 gap-y-1.5 text-xs">
@@ -211,7 +207,7 @@ function WritableSkillProposal({
           </dd>
           {values.summary ? (
             <>
-              <dt className="truncate text-[var(--ink-4)]">{"单行命令"}</dt>
+              <dt className="truncate text-[var(--ink-4)]">{"简介"}</dt>
               <dd className="min-w-0 break-words text-[var(--ink-2)]">
                 {values.summary}
               </dd>
@@ -219,7 +215,7 @@ function WritableSkillProposal({
           ) : null}
           {values.tools.length > 0 ? (
             <>
-              <dt className="truncate text-[var(--ink-4)]">{"需要"}</dt>
+              <dt className="truncate text-[var(--ink-4)]">{"依赖工具"}</dt>
               <dd className="min-w-0 break-words font-mono text-[11px] text-[var(--ink-2)]">
                 {values.tools.join(", ")}
               </dd>
@@ -229,7 +225,7 @@ function WritableSkillProposal({
 
         <div className="flex flex-col gap-1 border-t border-[var(--line)] pt-2">
           <p className="text-[11.5px] font-medium text-[var(--ink-4)]">
-            {"指令"}
+            {"方法说明"}
           </p>
           <p className="tl-inset-output max-h-56 text-xs">
             {values.instructions}
@@ -239,7 +235,7 @@ function WritableSkillProposal({
         {values.tools.length > 0 ? (
           <p className="text-[11.5px] text-[var(--ink-4)]">
             {
-              "命名工具不会授予任何权限。只有管理员已授予机器人这些工具时，机器人才能使用。"
+              "声明依赖工具不会自动授予权限；仅当管理员已为机器人授权相应工具时才可调用。"
             }
           </p>
         ) : null}
@@ -252,6 +248,22 @@ function WritableSkillProposal({
       </DecisionInsetSlot>
     </DecisionCard>
   );
+}
+
+function describeReplacement(replaces: {
+  title: string;
+  ownership: string;
+}): string {
+  switch (replaces.ownership) {
+    case "yours":
+      return `将覆盖你现有的「${replaces.title}」技能。`;
+    case "the deployment's":
+      return `将覆盖当前部署共享的「${replaces.title}」技能。`;
+    case "someone else's":
+      return `同名技能「${replaces.title}」归他人所有。`;
+    default:
+      return `将覆盖现有的「${replaces.title}」（${replaces.ownership}）。`;
+  }
 }
 
 function titleFor(
@@ -269,7 +281,7 @@ function PutItOnABot({ slug }: { slug: string }) {
       search={{ edit: slug }}
       to="/settings/skills"
     >
-      {"将其放在机器人上"}
+      {"配置技能"}
     </Link>
   );
 }
@@ -292,10 +304,10 @@ function Unwritable({
     <DecisionCard
       icon={<IconAlertTriangle className="size-4" />}
       settled
-      settledSummary="机器人的草稿不是有效的技能，因此未保存任何内容。已告知如何修复。"
+      settledSummary="机器人生成的技能格式有误，未保存；已自动反馈错误原因供其修正。"
       state="failed"
       testId="proposed-skill-card"
-      title="技能"
+      title="技能草稿无效"
       tone="danger"
       trailing={<Badge tone="negative">{"未保存"}</Badge>}
     />

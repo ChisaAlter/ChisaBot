@@ -6,15 +6,22 @@ import {
   text,
 } from "prompt-area/helpers";
 import type * as React from "react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { syncActiveQuoteHighlights } from "@/components/chat/reply-quote";
+import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import {
   type ComposerQuotePayload,
   composerTargetPath,
   currentChatTargetPath,
+  mergeComposerQuotes,
   receiveComposerInputs,
 } from "@/lib/chat/quote-event";
-import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
+import {
+  type RestoredQuotedSend,
+  setThreadUi,
+  threadUi,
+} from "@/lib/chat/ui-memory";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
 
@@ -41,44 +48,78 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
     setValue,
   } = params;
 
-  const [replyQuote, setReplyQuote] = useState<ComposerQuotePayload | null>(
-    () => {
-      const draft = threadUi(draftKey);
-      if (!draft?.quote) return null;
-      // JSON restored these as separate objects; share identity only for the same saved quote.
-      return draft.restoredSend?.quote &&
-        JSON.stringify(draft.quote) === JSON.stringify(draft.restoredSend.quote)
-        ? draft.restoredSend.quote
-        : draft.quote;
-    },
-  );
-  const replyQuoteRef = useRef(replyQuote);
-  const savedQuoteRef = useRef(replyQuote);
-  replyQuoteRef.current = replyQuote;
+  const [replyQuotes, setReplyQuotes] = useState<ComposerQuotePayload[]>(() => {
+    const savedDraft = threadUi(draftKey);
+    const initial =
+      savedDraft?.quotes ?? (savedDraft?.quote ? [savedDraft.quote] : []);
+    if (initial.length === 0) return [];
+    const restoredList =
+      savedDraft?.restoredSend?.quotes ??
+      (savedDraft?.restoredSend?.quote
+        ? [savedDraft.restoredSend.quote]
+        : null);
+    return restoredList &&
+      JSON.stringify(initial) === JSON.stringify(restoredList)
+      ? [...restoredList]
+      : [...initial];
+  });
+  const replyQuotesRef = useRef(replyQuotes);
+  const savedQuotesRef = useRef(replyQuotes);
+  replyQuotesRef.current = replyQuotes;
   const quoteRevision = useRef(0);
-  const restoredQuotedSend = useRef<{
-    fullText: string;
-    bodyText: string;
-    quote: ComposerQuotePayload | null;
-  } | null>(threadUi(draftKey)?.restoredSend ?? null);
+  const restoredQuotedSend = useRef<RestoredQuotedSend | null>(
+    threadUi(draftKey)?.restoredSend ?? null,
+  );
   const uncertainDraft = useRef(false);
   useExternalConnection(
-    draftKey
-      ? `${draftKey}\0${replyQuote ? objectConnectionKey(replyQuote) : 0}`
-      : false,
+    draftKey ? `${draftKey}\0${objectConnectionKey(replyQuotes)}` : false,
     () => {
-      if (!draftKey || savedQuoteRef.current === replyQuote) return;
-      savedQuoteRef.current = replyQuote;
+      if (!draftKey || savedQuotesRef.current === replyQuotes) return;
+      savedQuotesRef.current = replyQuotes;
       const restored = restoredQuotedSend.current;
-      const quote =
-        uncertainDraft.current && restored?.quote === replyQuote
-          ? null
-          : replyQuote;
-      setThreadUi(draftKey, { quote: quote ?? undefined });
+      const persistedQuotes =
+        uncertainDraft.current &&
+        restored?.quotes &&
+        JSON.stringify(restored.quotes) === JSON.stringify(replyQuotes)
+          ? []
+          : replyQuotes;
+      setThreadUi(draftKey, {
+        quotes: persistedQuotes.length > 0 ? persistedQuotes : undefined,
+      });
     },
   );
+  const removeReplyQuote = useCallback((index: number) => {
+    quoteRevision.current++;
+    const next = replyQuotesRef.current.filter((_, idx) => idx !== index);
+    replyQuotesRef.current = next;
+    setReplyQuotes(next);
+  }, []);
+  const clearAllReplyQuotes = useCallback(() => {
+    quoteRevision.current++;
+    replyQuotesRef.current = [];
+    setReplyQuotes([]);
+  }, []);
   const visibility = useKeptVisibility();
   const targetPath = composerTargetPath(channelId, draftKey);
+  const highlightScopeKey = `${targetPath}\0${draftKey ?? ""}`;
+  useExternalConnection(
+    `${disabled ? 1 : 0}\0${highlightScopeKey}\0${objectConnectionKey(replyQuotes)}\0${objectConnectionKey(visibility)}`,
+    () => {
+      const sync = () => {
+        const visible = !disabled && visibility.get();
+        syncActiveQuoteHighlights(
+          highlightScopeKey,
+          visible ? replyQuotes : [],
+        );
+      };
+      sync();
+      const off = visibility.subscribe(sync);
+      return () => {
+        off();
+        syncActiveQuoteHighlights(highlightScopeKey, []);
+      };
+    },
+  );
   const activeComposer = () =>
     visibility.get() && currentChatTargetPath() === targetPath;
   const activeComposerRef = useRef(activeComposer);
@@ -95,12 +136,25 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
             setModelPickerOpenRequestId(++modelPickerSeqRef.current);
             return;
           }
+          let shouldFocusEditor = true;
           const addition =
             input.kind === "quote" ? input.quote.prompt?.trim() : input.text;
           if (input.kind === "quote") {
-            quoteRevision.current++;
-            replyQuoteRef.current = input.quote;
-            setReplyQuote(input.quote);
+            shouldFocusEditor = input.quote.mode !== "append";
+            const merged = mergeComposerQuotes(
+              replyQuotesRef.current,
+              input.quote,
+            );
+            if (
+              merged.overBudget &&
+              merged.quotes.length === replyQuotesRef.current.length
+            ) {
+              toast.info("引用内容已达 4000 字上限，请先精简已有引用。");
+            } else if (!merged.duplicate) {
+              quoteRevision.current++;
+              replyQuotesRef.current = merged.quotes;
+              setReplyQuotes(merged.quotes);
+            }
           }
           if (addition) {
             setValue((current) =>
@@ -110,11 +164,13 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
               ]),
             );
           }
-          requestAnimationFrame(() => {
-            if (!activeComposerRef.current()) return;
-            promptAreaRef.current?.focus();
-            promptAreaRef.current?.setCursorToEnd();
-          });
+          if (shouldFocusEditor) {
+            requestAnimationFrame(() => {
+              if (!activeComposerRef.current()) return;
+              promptAreaRef.current?.focus();
+              promptAreaRef.current?.setCursorToEnd();
+            });
+          }
         },
       });
       const off = visibility.subscribe(() => {
@@ -131,11 +187,14 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
 
   return {
     activeComposerRef,
+    clearAllReplyQuotes,
     quoteRevision,
-    replyQuote,
-    replyQuoteRef,
+    removeReplyQuote,
+    replyQuotes,
+    replyQuotesRef,
     restoredQuotedSend,
-    setReplyQuote,
+    setReplyQuotes,
+    targetPath,
     uncertainDraft,
   };
 }

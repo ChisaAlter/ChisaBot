@@ -24,6 +24,7 @@ type UseComposerActionSectionsParams = {
   canStop: boolean;
   canStopWhileRunning: boolean;
   chatFileAgentId: string | null | undefined;
+  configureModelBtnRef: React.RefObject<HTMLButtonElement | null>;
   disabled: boolean;
   draft: {
     text: string;
@@ -32,21 +33,25 @@ type UseComposerActionSectionsParams = {
     isEmpty: boolean;
     attachments: Attachment[];
   };
+  effectiveIsAdmin: boolean;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   handOff: (files: File[]) => void;
   handOffInputRef: React.RefObject<HTMLInputElement | null>;
+  handleConfigureModel: () => void;
   handleDragOver: (event: DragEvent) => void;
   handleDrop: (event: DragEvent<HTMLDivElement>) => void;
   handleDropZoneLeave: (event: DragEvent<HTMLDivElement>) => void;
   handlePickedFiles: (event: ChangeEvent<HTMLInputElement>) => void;
   handsOff: boolean;
+  modelSetupReturnTo: string | undefined;
+  needsModelSetup: boolean;
   onRetryStop: (() => void) | undefined;
   onStop: (() => void) | undefined;
   parking: boolean;
   preventFocusLoss: (event: { preventDefault: () => void }) => void;
   refuseDragOver: (event: DragEvent<HTMLDivElement>) => void;
   refuseDrop: (event: DragEvent<HTMLDivElement>) => void;
-  replyQuote: ComposerQuotePayload | null;
+  replyQuotes: ComposerQuotePayload[];
   sendLabel: string;
   stopFailed: boolean;
   stopping: boolean;
@@ -64,23 +69,28 @@ export function useComposerActionSections(
     canStop,
     canStopWhileRunning,
     chatFileAgentId,
+    configureModelBtnRef,
     disabled,
     draft,
+    effectiveIsAdmin,
     fileInputRef,
     handOff,
     handOffInputRef,
+    handleConfigureModel,
     handleDragOver,
     handleDrop,
     handleDropZoneLeave,
     handlePickedFiles,
     handsOff,
+    modelSetupReturnTo,
+    needsModelSetup,
     onRetryStop,
     onStop,
     parking,
     preventFocusLoss,
     refuseDragOver,
     refuseDrop,
-    replyQuote,
+    replyQuotes,
     sendLabel,
     stopFailed,
     stopping,
@@ -166,6 +176,32 @@ export function useComposerActionSections(
           <span>{"停止"}</span>
         </span>
       </Button>
+    ) : !disabled && needsModelSetup ? (
+      effectiveIsAdmin ? (
+        <Button
+          aria-label={"配置模型"}
+          className="h-[34px] shrink-0 whitespace-nowrap rounded-full bg-[var(--accent)] px-3.5 font-semibold text-[var(--ink-on-accent)] text-xs shadow-sm transition-[opacity,transform] duration-150 hover:opacity-95"
+          data-return-to={modelSetupReturnTo}
+          data-testid="composer-configure-model-cta"
+          onClick={handleConfigureModel}
+          onMouseDown={preventFocusLoss}
+          ref={configureModelBtnRef}
+          size="sm"
+          title={"前往配置聊天模型，保存后可一键返回继续发送草稿"}
+          type="button"
+        >
+          {"配置模型"}
+        </Button>
+      ) : (
+        <span
+          className="inline-flex h-[32px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-3 text-[var(--ink-3)] text-xs"
+          data-surface="control"
+          data-testid="composer-model-unconfigured-status"
+          role="status"
+        >
+          {"请联系管理员配置模型"}
+        </span>
+      )
     ) : (
       <>
         {compactStopAction}
@@ -304,7 +340,7 @@ export function useComposerActionSections(
     </Collapse>
   );
 
-  const replyQuoteOpen = Boolean(replyQuote);
+  const replyQuoteOpen = replyQuotes.length > 0;
 
   return {
     dropZone,

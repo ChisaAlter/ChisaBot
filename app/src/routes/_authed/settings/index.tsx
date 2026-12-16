@@ -1,10 +1,5 @@
-import { pageHead } from "@/lib/page-title";
 import { IconKeyboard } from "@tabler/icons-react";
-import {
-  createFileRoute,
-  redirect,
-  useRouterState,
-} from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import {
   PageRows,
   PageSection,
@@ -27,6 +22,7 @@ import {
   useHotkeyOverrides,
 } from "@/lib/hotkeys/hotkeys";
 import { openShortcutsDialog } from "@/lib/hotkeys/use-hotkey";
+import { pageHead } from "@/lib/page-title";
 
 const CHEATSHEET_HOTKEYS = [...ALL_HOTKEYS, ...LIGHTBOX_HOTKEYS];
 
@@ -49,9 +45,6 @@ export const Route = createFileRoute("/_authed/settings/")({
 });
 
 function RouteComponent() {
-  const hash = useRouterState({ select: (state) => state.location.hash });
-  const opticsTargeted =
-    decodeURIComponent(hash.replace(/^#/, "")) === "find=general.optics";
   const overrides = useHotkeyOverrides();
   const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const customizedCount = Object.keys(overrides).length;
@@ -74,7 +67,7 @@ function RouteComponent() {
       description={"外观与对话偏好保存在此浏览器，常驻指令跟随账号。"}
       title={"通用"}
     >
-      <AppearancePreferences defaultOpticsOpen={opticsTargeted} />
+      <AppearancePreferences />
       <PageSection
         description={"对话显示偏好与屏幕敏感信息遮罩，保存在此浏览器。"}
         title={"对话与隐私"}

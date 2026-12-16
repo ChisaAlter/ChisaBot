@@ -184,6 +184,12 @@ export type ComposerProps = {
   contextControl?: ReactNode;
   /** A model write blocks sending and parking without disabling draft editing. */
   sendBlocked?: boolean;
+  /** 聊天模型尚未配置：保留输入框可自由打字存草稿，发送槽位切换为管理员「配置模型」主色 CTA 或非管理员提示。 */
+  needsModelSetup?: boolean;
+  /** 可选覆盖管理员判定（独立单测或无 QueryClient 宿主使用；缺省自动从当前认证用户读取）。 */
+  isModelAdmin?: boolean;
+  /** 可选自定义「配置模型」跳转处理器（缺省跳往 `/admin/models?open=1&returnTo=...`）。 */
+  onConfigureModel?: (returnTo: string | undefined) => void;
   /** A homepage composer can expose a model only after its draft explicitly names one BOT. */
   onAgentChange?: (agentId: string | undefined) => void;
   /**

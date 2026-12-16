@@ -2,7 +2,9 @@ import { isSegmentsEmpty, type Segment } from "prompt-area/helpers";
 import type * as React from "react";
 import { type ChangeEvent, type DragEvent, useCallback, useRef } from "react";
 import { useDocumentEvent } from "@/hooks";
+import { MAX_IMAGE_BYTES } from "@/lib/channels/attachments";
 import { setThreadUi } from "@/lib/chat/ui-memory";
+import { normalizePickedImages } from "@/lib/image-normalize";
 import { newId } from "@/lib/new-id";
 import {
   claimedClipboardFiles,
@@ -16,6 +18,7 @@ type UseComposerDragDropParams = {
   chatFileAgentId: string | null | undefined;
   containerRef: React.RefObject<HTMLDivElement | null>;
   disabled: boolean;
+  disabledRef: React.RefObject<boolean>;
   draftKey: string | undefined;
   handleDragLeave: (event: DragEvent) => void;
   handsOff: boolean;
@@ -31,6 +34,7 @@ export function useComposerDragDrop(params: UseComposerDragDropParams) {
     chatFileAgentId,
     containerRef,
     disabled,
+    disabledRef,
     draftKey,
     handleDragLeave,
     handsOff,
@@ -54,25 +58,42 @@ export function useComposerDragDrop(params: UseComposerDragDropParams) {
   const handOff = useCallback(
     (files: File[]) => {
       if (!handsOff || files.length === 0) return;
-      // 先按 `stageFiles` 同样的规则筛一遍：全被拒（类型不支持、太大、太多）就不建草稿对话，拒收的说法留在这里。
-      const screened = screenPickedFiles(files, {
-        alreadyStaged: 0,
-        allowDocuments: Boolean(chatFileAgentId),
-      });
-      if (screened.rejected.length > 0) {
-        setRejected((current) => [...current, ...screened.rejected]);
-      }
-      if (screened.accepted.length === 0) return;
-      // 字先同步记下（平时是渲染后的 effect 写的），调用方接着就要把它挪到新对话的草稿键下。
-      if (draftKey) {
-        const current = valueRef.current;
-        setThreadUi(draftKey, {
-          draft: isSegmentsEmpty(current) ? undefined : current,
+      const finishHandOff = (candidateFiles: readonly File[]) => {
+        // 先按 `stageFiles` 同样的规则筛一遍：全被拒（类型不支持、太大、太多）就不建草稿对话，拒收的说法留在这里。
+        const screened = screenPickedFiles(candidateFiles, {
+          alreadyStaged: 0,
+          allowDocuments: Boolean(chatFileAgentId),
         });
+        if (screened.rejected.length > 0) {
+          setRejected((current) => [...current, ...screened.rejected]);
+        }
+        if (screened.accepted.length === 0) return;
+        // 字先同步记下（平时是渲染后的 effect 写的），调用方接着就要把它挪到新对话的草稿键下。
+        if (draftKey) {
+          const current = valueRef.current;
+          setThreadUi(draftKey, {
+            draft: isSegmentsEmpty(current) ? undefined : current,
+          });
+        }
+        onAttachWithoutChannel?.([...screened.accepted]);
+      };
+      if (files.some((file) => file.size > MAX_IMAGE_BYTES)) {
+        void normalizePickedImages(files).then(({ files: normalized }) => {
+          if (disabledRef.current) return;
+          finishHandOff(normalized);
+        });
+        return;
       }
-      onAttachWithoutChannel?.([...screened.accepted]);
+      finishHandOff(files);
     },
-    [handsOff, draftKey, onAttachWithoutChannel, chatFileAgentId, setRejected],
+    [
+      handsOff,
+      draftKey,
+      onAttachWithoutChannel,
+      chatFileAgentId,
+      setRejected,
+      disabledRef,
+    ],
   );
   const handOffPastedImage = useCallback(
     (file: File) => handOff([file]),

@@ -1,6 +1,11 @@
+import { useRouter } from "@tanstack/react-router";
 import { hasChips, isSegmentsEmpty, type Segment } from "prompt-area/helpers";
 import { memo, useCallback, useRef, useState } from "react";
 import { ModelPickerOpenRequestContext } from "@/components/agents/model-picker";
+import {
+  useModelSetupReturnTo,
+  useOptionalModelAdmin,
+} from "@/components/agents/model-setup-hint";
 import { useElementSync, useExternalConnection } from "@/hooks";
 import {
   attachmentIdsInContent,
@@ -77,6 +82,9 @@ function ComposerImpl({
   leadingControl,
   contextControl,
   sendBlocked = false,
+  needsModelSetup = false,
+  isModelAdmin,
+  onConfigureModel,
   onAgentChange,
   editorClassName,
   compact = false,
@@ -104,6 +112,10 @@ function ComposerImpl({
   queuedAttachmentCount = 0,
   onShapeChange,
 }: ComposerProps) {
+  const router = useRouter({ warn: false });
+  const detectedModelAdmin = useOptionalModelAdmin();
+  const effectiveIsAdmin = isModelAdmin ?? detectedModelAdmin;
+  const configureModelBtnRef = useRef<HTMLButtonElement | null>(null);
   const {
     acceptedDuringRestore,
     accountId,
@@ -119,6 +131,7 @@ function ComposerImpl({
     fileDraftReadKey,
     lastSeenDraftKey,
     localPreviewUrls,
+    normalizedImageSizes,
     persistFileDraft,
     removedDuringRestore,
     reportFileStorageError,
@@ -162,9 +175,20 @@ function ComposerImpl({
           (current) =>
             retractRestoredDraft(current, restored.bodyText) ?? current,
         );
-        if (restored.quote && replyQuoteRef.current === restored.quote) {
-          replyQuoteRef.current = null;
-          setReplyQuote(null);
+        if (
+          restored.quotes &&
+          JSON.stringify(replyQuotesRef.current) ===
+            JSON.stringify(restored.quotes)
+        ) {
+          replyQuotesRef.current = [];
+          setReplyQuotes([]);
+        } else if (
+          restored.quote &&
+          replyQuotesRef.current.length === 1 &&
+          replyQuotesRef.current[0] === restored.quote
+        ) {
+          replyQuotesRef.current = [];
+          setReplyQuotes([]);
         }
         restoredQuotedSend.current = null;
         uncertainDraft.current = false;
@@ -211,11 +235,14 @@ function ComposerImpl({
   });
   const {
     activeComposerRef,
+    clearAllReplyQuotes,
     quoteRevision,
-    replyQuote,
-    replyQuoteRef,
+    removeReplyQuote,
+    replyQuotes,
+    replyQuotesRef,
     restoredQuotedSend,
-    setReplyQuote,
+    setReplyQuotes,
+    targetPath,
     uncertainDraft,
   } = useComposerReplyQuote({
     channelId,
@@ -227,6 +254,26 @@ function ComposerImpl({
     setModelPickerOpenRequestId,
     setValue,
   });
+  const modelSetupReturnTo = useModelSetupReturnTo(targetPath);
+  const handleConfigureModel = useCallback(() => {
+    if (onConfigureModel) {
+      onConfigureModel(modelSetupReturnTo);
+      return;
+    }
+    const search = modelSetupReturnTo
+      ? { open: "1" as const, returnTo: modelSetupReturnTo }
+      : { open: "1" as const };
+    if (router) {
+      void router.navigate({ to: "/admin/models", search });
+    } else if (typeof window !== "undefined") {
+      const params = new URLSearchParams({ open: "1" });
+      if (modelSetupReturnTo) params.set("returnTo", modelSetupReturnTo);
+      window.location.assign(`/admin/models?${params.toString()}`);
+    }
+  }, [modelSetupReturnTo, onConfigureModel, router]);
+  const focusComposerEditor = useCallback(() => {
+    promptAreaRef.current?.focus();
+  }, [promptAreaRef]);
   /*
    * IME state, kept outside React.
    *
@@ -359,9 +406,11 @@ function ComposerImpl({
     channelId,
     chatFileAgentId,
     disabled,
+    disabledRef,
     draftKey,
     ensurePreviewUrl,
     fileDraft,
+    normalizedImageSizes,
     onAttachWithoutChannel,
     pastedSources,
     pastedTexts,
@@ -567,6 +616,7 @@ function ComposerImpl({
     chatFileAgentId,
     containerRef,
     disabled,
+    disabledRef,
     draftKey,
     handleDragLeave,
     handsOff,
@@ -581,6 +631,7 @@ function ComposerImpl({
       commands,
       isSubmitting,
       localPreviewUrls,
+      normalizedImageSizes,
       onAgentChange,
       pastedTexts,
       pending,
@@ -601,25 +652,28 @@ function ComposerImpl({
   const { submitDraft } = useComposerSubmit({
     channelId,
     chatFileAgentId,
+    configureModelBtnRef,
     dictation,
     disabled,
     dismissRejections,
     draftKey,
+    effectiveIsAdmin,
     fileDraft,
     isBusy,
+    needsModelSetup,
     onQueue,
     onSubmit,
     promptAreaRef,
     quoteRevision,
     releaseStagedRows,
     removeAttachment,
-    replyQuote,
-    replyQuoteRef,
+    replyQuotes,
+    replyQuotesRef,
     restoredQuotedSend,
     saveFileDraft,
     sendBlocked,
     setIsSubmitting,
-    setReplyQuote,
+    setReplyQuotes,
     setSending,
     setValue,
     staged,
@@ -658,6 +712,7 @@ function ComposerImpl({
     disabled,
     draft,
     isBusy,
+    needsModelSetup,
     onQueue,
     onStop,
     onSubmit,
@@ -684,23 +739,28 @@ function ComposerImpl({
     canStop,
     canStopWhileRunning,
     chatFileAgentId,
+    configureModelBtnRef,
     disabled,
     draft,
+    effectiveIsAdmin,
     fileInputRef,
     handOff,
     handOffInputRef,
+    handleConfigureModel,
     handleDragOver,
     handleDrop,
     handleDropZoneLeave,
     handlePickedFiles,
     handsOff,
+    modelSetupReturnTo,
+    needsModelSetup,
     onRetryStop,
     onStop,
     parking,
     preventFocusLoss,
     refuseDragOver,
     refuseDrop,
-    replyQuote,
+    replyQuotes,
     sendLabel,
     stopFailed,
     stopping,
@@ -708,15 +768,13 @@ function ComposerImpl({
   });
   const { hasAttachments, hasNewline, plainText, replyQuoteBar } =
     useComposerReplyQuoteBar({
+      clearAllReplyQuotes,
       containerRef,
       failedTiles,
       files,
       images,
-      quoteRevision,
-      replyQuote,
-      replyQuoteOpen,
-      replyQuoteRef,
-      setReplyQuote,
+      removeReplyQuote,
+      replyQuotes,
       setWrappedMultiline,
       value,
     });
@@ -757,6 +815,7 @@ function ComposerImpl({
           onDismissFailed={dismissFailedUpload}
           onRemove={discardAttachment}
           onRetry={retryUpload}
+          onReturnFocusToEditor={focusComposerEditor}
           progress={progressStore}
         />
       }

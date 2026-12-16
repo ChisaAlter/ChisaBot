@@ -19,11 +19,12 @@ export function splitUserQuote(raw: string): {
 } {
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
   let q = 0;
-  while (q < lines.length && /^\s{0,3}>\s?/.test(lines[q] ?? "")) q++;
+  while (q < lines.length && /^\s{0,3}>(?:\s|$)/.test(lines[q] ?? "")) q++;
   if (q > 0 && q < lines.length) {
     const quote = lines
       .slice(0, q)
-      .map((l) => l.replace(/^\s{0,3}>\s?/, ""))
+      .map((l) => l.replace(/^\s{0,3}>\s?/, "").trim())
+      .filter(Boolean)
       .join(" ")
       .trim();
     const rest = lines.slice(q);

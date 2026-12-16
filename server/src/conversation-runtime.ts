@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
 import { AbstractAgent, HttpAgent } from "@ag-ui/client";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -7,7 +8,7 @@ import {
   finalize,
   from,
   fromEvent,
-  type Observable,
+  Observable,
   switchMap,
   takeUntil,
 } from "rxjs";
@@ -17,10 +18,12 @@ import {
   parseBotPersonaConfig,
 } from "../../shared/bot-persona";
 import { PROVENANCE_GUIDANCE } from "../../shared/bot-prompt";
-import type {
-  ModelScenario,
-  ScenarioRoute,
-  ScenarioRouteEventInput,
+import { mapEffortToProviderParams } from "../../shared/model-routing";
+import {
+  defaultScenarioRoute,
+  type ModelScenario,
+  type ScenarioRoute,
+  type ScenarioRouteEventInput,
 } from "../../shared/model-scenario-routing";
 import { isPlainRecord } from "../../shared/record-guards";
 import {
@@ -57,7 +60,10 @@ import {
   fallbackLanguageModel,
 } from "./agents/model-fallback";
 import type { ModelObservationService } from "./agents/model-observation";
-import { modelOverrideFromValue } from "./agents/model-selection";
+import {
+  modelOverrideFromValue,
+  validModelId,
+} from "./agents/model-selection";
 import {
   PLAN_RUN_COMPLETED,
   PlanModel,
@@ -290,10 +296,289 @@ export function currentAgentCoreRuntime(): AgentCoreRuntime | undefined {
   return agentCoreRuntime;
 }
 
+export const ALLOWED_THREAD_REASONING_EFFORTS = [
+  "default",
+  "none",
+  "low",
+  "medium",
+  "high",
+] as const;
+
+export type ThreadTurnReasoningEffort =
+  (typeof ALLOWED_THREAD_REASONING_EFFORTS)[number];
+
+export type ValidatedThreadTurnOverride = {
+  readonly reasoningEffort: ThreadTurnReasoningEffort;
+  readonly model: string | null;
+};
+
+export type ThreadModelCatalogSnapshot =
+  | FallbackCatalog
+  | {
+      readonly models: readonly (
+        | string
+        | { readonly id: string; readonly supportsTools?: boolean }
+      )[];
+      readonly configured?: boolean;
+      readonly stale?: boolean;
+    };
+
+export class ThreadTurnOverrideError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 409 | 429 = 400,
+    readonly code: string = "invalid_thread_override",
+  ) {
+    super(message);
+    this.name = "ThreadTurnOverrideError";
+  }
+}
+
+const ALLOWED_THREAD_OVERRIDE_KEYS = new Set(["reasoningEffort", "model"]);
+
+export function isAllowedThreadReasoningEffort(
+  value: unknown,
+): value is ThreadTurnReasoningEffort {
+  return (
+    typeof value === "string" &&
+    (ALLOWED_THREAD_REASONING_EFFORTS as readonly string[]).includes(value)
+  );
+}
+
+export function isSafeThreadOverrideModelId(value: unknown): value is string {
+  if (typeof value !== "string" || !validModelId(value)) return false;
+  if (value.trim() !== value) return false;
+  if (
+    value.includes("://") ||
+    /^[a-z][a-z0-9+.-]*:/i.test(value) ||
+    value.includes("..") ||
+    value.includes("\\") ||
+    value.includes("@") ||
+    value.includes("?") ||
+    value.includes("#") ||
+    value.includes("//") ||
+    value.startsWith("/") ||
+    value.endsWith("/")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 严格白名单解析并校验 `forwardedProps.chisabotThreadOverride`。
+ * 拒绝任何非法思考深度枚举、未授权额外字段（如 baseUrl/apiKey/endpoint）或疑似外部 URL 的模型标识。
+ */
+export function parseThreadTurnOverride(
+  forwardedProps: unknown,
+): ValidatedThreadTurnOverride | null {
+  if (
+    !isPlainRecord(forwardedProps) ||
+    !Object.hasOwn(forwardedProps, "chisabotThreadOverride") ||
+    forwardedProps.chisabotThreadOverride === undefined ||
+    forwardedProps.chisabotThreadOverride === null
+  ) {
+    return null;
+  }
+  const raw = forwardedProps.chisabotThreadOverride;
+  if (!isPlainRecord(raw)) {
+    throw new ThreadTurnOverrideError(
+      "单会话运行参数格式无效。",
+      400,
+      "invalid_thread_override",
+    );
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_THREAD_OVERRIDE_KEYS.has(key)) {
+      throw new ThreadTurnOverrideError(
+        "单会话运行参数包含未授权字段。",
+        400,
+        "invalid_thread_override",
+      );
+    }
+  }
+  let reasoningEffort: ThreadTurnReasoningEffort = "default";
+  if (raw.reasoningEffort !== undefined) {
+    if (!isAllowedThreadReasoningEffort(raw.reasoningEffort)) {
+      throw new ThreadTurnOverrideError(
+        "单会话思考深度档位无效。",
+        400,
+        "invalid_reasoning_effort",
+      );
+    }
+    reasoningEffort = raw.reasoningEffort;
+  }
+  let model: string | null = null;
+  if (raw.model !== undefined && raw.model !== null) {
+    if (!isSafeThreadOverrideModelId(raw.model)) {
+      throw new ThreadTurnOverrideError(
+        "单会话模型标识不合法。",
+        400,
+        "invalid_thread_model",
+      );
+    }
+    model = raw.model;
+  }
+  return Object.freeze({ reasoningEffort, model });
+}
+
+function parseSafeThreadTurnOverride(
+  forwardedProps: unknown,
+): ValidatedThreadTurnOverride | null {
+  try {
+    return parseThreadTurnOverride(forwardedProps);
+  } catch {
+    return null;
+  }
+}
+
+export async function authorizeThreadModelOverride(input: {
+  actor: AgentActor;
+  agentId: string;
+  model: string;
+  listAvailableModels?: (
+    actor: AgentActor,
+  ) => Promise<ThreadModelCatalogSnapshot>;
+  admitModelForActor?: (params: {
+    actor: AgentActor;
+    agentId: string;
+    model: string;
+  }) => Promise<void>;
+}): Promise<void> {
+  if (!isSafeThreadOverrideModelId(input.model)) {
+    throw new ThreadTurnOverrideError(
+      "单会话模型标识不合法。",
+      400,
+      "invalid_thread_model",
+    );
+  }
+  let snapshot: ThreadModelCatalogSnapshot;
+  try {
+    snapshot = input.listAvailableModels
+      ? await input.listAvailableModels(input.actor)
+      : await fallbackCatalog();
+  } catch {
+    throw new ThreadTurnOverrideError(
+      "模型目录暂时无法加载，请稍后重试。",
+      409,
+      "model_catalog_unavailable",
+    );
+  }
+  if (
+    !Array.isArray(snapshot) &&
+    "configured" in snapshot &&
+    snapshot.configured === false
+  ) {
+    throw new ThreadTurnOverrideError(
+      "模型密钥尚未配置，无法使用单会话模型。",
+      409,
+      "model_catalog_unconfigured",
+    );
+  }
+  const listed = Array.isArray(snapshot)
+    ? snapshot
+    : "models" in snapshot
+      ? snapshot.models
+      : [];
+  const availableIds = new Set(
+    listed.map((entry) => (typeof entry === "string" ? entry : entry.id)),
+  );
+  if (!availableIds.has(input.model)) {
+    throw new ThreadTurnOverrideError(
+      "所选单会话模型不在当前可用模型列表中。",
+      403,
+      "unauthorized_thread_model",
+    );
+  }
+  if (input.admitModelForActor) {
+    await input.admitModelForActor({
+      actor: input.actor,
+      agentId: input.agentId,
+      model: input.model,
+    });
+  }
+}
+
+const turnOverrideStorage =
+  new AsyncLocalStorage<ValidatedThreadTurnOverride | null>();
+
+export function withThreadTurnOverride<T>(
+  override: ValidatedThreadTurnOverride | null,
+  run: () => T,
+): T {
+  return turnOverrideStorage.run(override, run);
+}
+
+export function currentThreadTurnOverride(): ValidatedThreadTurnOverride | null {
+  return turnOverrideStorage.getStore() ?? null;
+}
+
+function injectReasoningEffortIntoRequestBody(
+  rawBody: string,
+  effort: ThreadTurnReasoningEffort,
+  provider: "openai" | "anthropic",
+  fallbackModelId: string,
+): string {
+  if (effort === "default") return rawBody;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return rawBody;
+  }
+  if (!isPlainRecord(parsed)) return rawBody;
+  const requestModel =
+    typeof parsed.model === "string" && parsed.model
+      ? parsed.model
+      : fallbackModelId;
+  const effortParams = mapEffortToProviderParams(
+    effort,
+    provider,
+    requestModel,
+  );
+  const effortKeys = Object.keys(effortParams);
+  if (effortKeys.length === 0) return rawBody;
+
+  const merged: Record<string, unknown> = { ...parsed };
+  const maxTokens =
+    typeof merged.max_tokens === "number" && Number.isFinite(merged.max_tokens)
+      ? Math.floor(merged.max_tokens)
+      : undefined;
+  let mutated = false;
+  for (const [key, value] of Object.entries(effortParams)) {
+    if (merged[key] !== undefined) continue;
+    if (
+      provider === "anthropic" &&
+      key === "thinking" &&
+      isPlainRecord(value) &&
+      value.type === "enabled" &&
+      typeof value.budget_tokens === "number" &&
+      Number.isFinite(value.budget_tokens)
+    ) {
+      if (maxTokens !== undefined) {
+        if (maxTokens <= 1024) continue;
+        const clampedBudget = Math.min(
+          Math.floor(value.budget_tokens),
+          Math.max(1024, maxTokens - 1024),
+        );
+        merged[key] = { ...value, budget_tokens: clampedBudget };
+        mutated = true;
+        continue;
+      }
+    }
+    merged[key] = value;
+    mutated = true;
+  }
+  return mutated ? JSON.stringify(merged) : rawBody;
+}
+
 export function connectionLanguageModel(
   model: RuntimeModel,
   apiKey: string | null,
+  fixedEffort?: ThreadTurnReasoningEffort,
 ) {
+  const capturedEffort =
+    fixedEffort ?? turnOverrideStorage.getStore()?.reasoningEffort;
   const connectionFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const headers = new Headers(
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
@@ -302,9 +587,23 @@ export function connectionLanguageModel(
       headers.delete("authorization");
       headers.delete("x-api-key");
     }
+    const activeEffort =
+      turnOverrideStorage.getStore()?.reasoningEffort ??
+      capturedEffort ??
+      "default";
+    const nextBody =
+      activeEffort !== "default" && typeof init?.body === "string"
+        ? injectReasoningEffortIntoRequestBody(
+            init.body,
+            activeEffort,
+            model.provider,
+            model.defaultModel,
+          )
+        : init?.body;
     // An API endpoint cannot redirect a credential to a different host.
     return trustedEndpointFetch("model-provider", input, {
       ...init,
+      ...(nextBody !== undefined ? { body: nextBody } : {}),
       headers,
       redirect: "error",
     });
@@ -1007,6 +1306,8 @@ export async function buildAgents(
         runtimePolicy?.quota ||
         runtimePolicy?.describeImageForAgent ||
         runtimePolicy?.adaptiveRouter ||
+        runtimePolicy?.scenarioFor ||
+        runtimePolicy?.scenarioLog ||
         runtimePolicy?.modelObserver ||
         runtimePolicy?.usageBreakdown ||
         runtimePolicy?.promptWorkbench ||
@@ -1023,6 +1324,12 @@ export async function buildAgents(
                 : {}),
               ...(runtimePolicy?.adaptiveRouter
                 ? { adaptiveRouter: runtimePolicy.adaptiveRouter }
+                : {}),
+              ...(runtimePolicy?.scenarioFor
+                ? { scenarioFor: runtimePolicy.scenarioFor }
+                : {}),
+              ...(runtimePolicy?.scenarioLog
+                ? { scenarioLog: runtimePolicy.scenarioLog }
                 : {}),
               ...(runtimePolicy?.modelObserver
                 ? { modelObserver: runtimePolicy.modelObserver }
@@ -1462,19 +1769,27 @@ async function buildAgent(
     );
   }
 
+  const scopedTurnOverride = currentThreadTurnOverride();
+  let latestInputOverride: ValidatedThreadTurnOverride | null =
+    scopedTurnOverride;
+
   const prepareInputForRun = async (
     input: RunAgentInput,
-  ): Promise<RunAgentInput> => ({
-    ...input,
-    messages: loadAttachment
-      ? await inlineAttachments(
-          input.messages,
-          loadAttachment,
-          input.threadId,
-          markAttachmentsSent,
-        )
-      : input.messages,
-  });
+  ): Promise<RunAgentInput> => {
+    latestInputOverride =
+      parseSafeThreadTurnOverride(input.forwardedProps) ?? scopedTurnOverride;
+    return {
+      ...input,
+      messages: loadAttachment
+        ? await inlineAttachments(
+            input.messages,
+            loadAttachment,
+            input.threadId,
+            markAttachmentsSent,
+          )
+        : input.messages,
+    };
+  };
 
   const buildSystemPromptText = (
     tools: readonly GrantedTool[],
@@ -1561,9 +1876,30 @@ async function buildAgent(
       ...(runtimePolicy?.adaptiveRouter
         ? { adaptiveRouter: runtimePolicy.adaptiveRouter }
         : {}),
-      ...(runtimePolicy?.scenarioFor
-        ? { scenarioFor: runtimePolicy.scenarioFor }
-        : {}),
+      scenarioFor: async (scenario) => {
+        const baseRoute = runtimePolicy?.scenarioFor
+          ? await runtimePolicy.scenarioFor(scenario)
+          : defaultScenarioRoute();
+        const activeOverride = latestInputOverride ?? scopedTurnOverride;
+        if (scenario !== "chat" || !activeOverride) {
+          return baseRoute;
+        }
+        const hasEffort = activeOverride.reasoningEffort !== "default";
+        const hasModel = Boolean(activeOverride.model);
+        if (!hasEffort && !hasModel) {
+          return baseRoute;
+        }
+        return {
+          ...baseRoute,
+          ...(hasEffort ? { effort: activeOverride.reasoningEffort } : {}),
+          ...(hasModel
+            ? {
+                model: activeOverride.model ?? baseRoute.model,
+                useAdaptive: false,
+              }
+            : {}),
+        };
+      },
       ...(runtimePolicy?.scenarioLog
         ? { scenarioLog: runtimePolicy.scenarioLog }
         : {}),
@@ -1653,6 +1989,7 @@ async function buildAgent(
       ),
       loadAttachment,
       markAttachmentsSent,
+      scopedTurnOverride,
     );
 
   const whole = withTools(granted);
@@ -2137,6 +2474,24 @@ class CloningRemoteAgent extends AbstractAgent {
  * `interruptId` AFTER converting the messages, so a call that a resume is about to answer must
  * survive this pass or the appended result lands on nothing.
  */
+export function isRemoteConversationAgent(agent: AbstractAgent): boolean {
+  return agent instanceof CloningRemoteAgent;
+}
+
+function withTurnOverrideObservable(
+  override: ValidatedThreadTurnOverride | null,
+  buildStream: () => Observable<BaseEvent>,
+): Observable<BaseEvent> {
+  if (!override || override.reasoningEffort === "default") {
+    return buildStream();
+  }
+  return new Observable<BaseEvent>((subscriber) =>
+    turnOverrideStorage.run(override, () =>
+      buildStream().subscribe(subscriber),
+    ),
+  );
+}
+
 class BuiltInAgentWithSaneHistory extends BuiltInAgent {
   /**
    * The configuration, held a second time because the base class keeps its own copy private and
@@ -2156,20 +2511,27 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
    * of THIS class, and a seam lost in a clone is a seam that never runs.
    */
   private readonly markAttachmentsSent: MarkAttachmentsSent | undefined;
+  private readonly turnOverride: ValidatedThreadTurnOverride | null;
 
   constructor(
     configuration: BuiltInAgentConfiguration,
     loadAttachment?: LoadAttachment,
     markAttachmentsSent?: MarkAttachmentsSent,
+    turnOverride: ValidatedThreadTurnOverride | null = null,
   ) {
     super(configuration);
     this.configuration = configuration;
     this.loadAttachment = loadAttachment;
     this.markAttachmentsSent = markAttachmentsSent;
+    this.turnOverride = turnOverride;
   }
 
   run(input: RunAgentInput): Observable<BaseEvent> {
     markRunStage("assembled");
+    const effectiveOverride =
+      parseSafeThreadTurnOverride(input.forwardedProps) ??
+      this.turnOverride ??
+      null;
     const answeredByResume = new Set(
       (input.resume ?? []).map((entry) => entry.interruptId),
     );
@@ -2187,8 +2549,10 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
     const dispatch = (messages: typeof history) => {
       markRunStage("sent");
       const prepared = { ...input, messages };
-      return nativeApprovalRun(prepared, () =>
-        guaranteeFinalAnswer(observeModelConnection(super.run(prepared))),
+      return withTurnOverrideObservable(effectiveOverride, () =>
+        nativeApprovalRun(prepared, () =>
+          guaranteeFinalAnswer(observeModelConnection(super.run(prepared))),
+        ),
       );
     };
     if (!load) return meterRun(() => dispatch(history));
@@ -2227,6 +2591,7 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
       this.configuration,
       this.loadAttachment,
       this.markAttachmentsSent,
+      this.turnOverride,
     );
     type WithMiddlewares = { middlewares: unknown[] };
     (cloned as unknown as WithMiddlewares).middlewares = [
@@ -2548,6 +2913,14 @@ export function mountConversationRuntime(
     onRunBusy?: (input: { threadId: string; busy: boolean }) => void;
     localBackend?: LocalConversationBackend;
     checkQuota?: (actor: { id: string; isAdmin: boolean }) => Promise<void>;
+    listAvailableModels?: (
+      actor: AgentActor,
+    ) => Promise<ThreadModelCatalogSnapshot>;
+    admitModelForActor?: (params: {
+      actor: AgentActor;
+      agentId: string;
+      model: string;
+    }) => Promise<void>;
     overrideAgent?: (
       actorId: string,
       botId: string,
@@ -2580,6 +2953,12 @@ export function mountConversationRuntime(
       identifyActor,
       overrideAgent: options.overrideAgent,
       ...(options.checkQuota ? { checkQuota: options.checkQuota } : {}),
+      ...(options.listAvailableModels
+        ? { listAvailableModels: options.listAvailableModels }
+        : {}),
+      ...(options.admitModelForActor
+        ? { admitModelForActor: options.admitModelForActor }
+        : {}),
       toolOperations: agentCoreRuntime?.dshBinding?.gateway.operations,
       prepareAgent: async (_actorId, agent) => {
         if (agent instanceof CoreRoutedAgent) {

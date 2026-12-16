@@ -1245,7 +1245,8 @@ export function ChannelChat({
               modelControl={modelControl}
               leadingControl={leadingControl}
               contextControl={contextControl}
-              sendBlocked={sendLocked || needsSetup || coreNotReady}
+              sendBlocked={sendLocked || coreNotReady}
+              needsModelSetup={needsSetup && channel.active}
               agents={agentOptions}
               channelId={channel.id}
               draftKey={channel.id}

@@ -5,6 +5,7 @@ import { useExternalConnection } from "@/hooks";
 import { mayBeTruncatedForModel } from "@/lib/channels/attachments";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { objectConnectionKey } from "@/lib/connection-key";
+import type { ImageSizeTransition } from "@/lib/image-normalize";
 import { chatFileRowId } from "./attachments";
 import { overCap, stagedModality } from "./composer-helpers";
 import { type CommandOption, toDraft } from "./draft";
@@ -15,6 +16,7 @@ type UseComposerDerivedDraftParams = {
   commands: readonly CommandOption[];
   isSubmitting: boolean;
   localPreviewUrls: React.RefObject<Map<string, { file: File; url: string }>>;
+  normalizedImageSizes: React.RefObject<Map<string, ImageSizeTransition>>;
   onAgentChange: ((agentId: string | undefined) => void) | undefined;
   pastedTexts: React.RefObject<Map<string, string>>;
   pending: boolean;
@@ -38,6 +40,7 @@ export function useComposerDerivedDraft(params: UseComposerDerivedDraftParams) {
     commands,
     isSubmitting,
     localPreviewUrls,
+    normalizedImageSizes,
     onAgentChange,
     pastedTexts,
     pending,
@@ -79,17 +82,24 @@ export function useComposerDerivedDraft(params: UseComposerDerivedDraftParams) {
         .filter((attachment) => stagedModality(attachment) === "image")
         .map((attachment) => {
           const progressKey = uploadIdentity.keyOf(attachment);
+          const sizeTransition = normalizedImageSizes.current.get(progressKey);
           return {
             id: attachment.id,
             url: attachment.source.value,
             previewUrl: localPreviewUrls.current.get(progressKey)?.url,
             alt: attachment.filename,
             size: attachment.size,
+            ...(sizeTransition
+              ? {
+                  originalSize: sizeTransition.originalBytes,
+                  compressedSize: sizeTransition.compressedBytes,
+                }
+              : {}),
             loading: attachment.status === "uploading",
             progressKey,
           };
         }),
-    [staged, uploadIdentity, localPreviewUrls],
+    [staged, uploadIdentity, localPreviewUrls, normalizedImageSizes],
   );
 
   /**

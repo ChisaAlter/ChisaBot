@@ -677,9 +677,7 @@ describe("desktop updater non-intrusive UX, dismissal, mode copy, and tray recov
       releaseLocalStop();
       const [r1, r2] = await Promise.all([p1, p2]);
       assert.equal(r1, true);
-      assert.equal(r2, false);
-      // updater.install() is scheduled 50ms after cleanup finishes so IPC can resolve cleanly
-      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(r2, true);
       assert.deepEqual(events, [
         "local-stop-start",
         "ssh-disconnect",

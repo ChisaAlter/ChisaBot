@@ -68,6 +68,11 @@ export type FallbackDeps = {
    */
   firstOutputMs?: number;
   /**
+   * 流式响应建立后，相邻两个流分片之间的最大空闲间隔（毫秒；0 = 不限）。每收到一个分片自动重置定时器，
+   * 超时主动中止并抛出可重试的 {@link StreamIdleTimeout}。默认 {@link STREAM_IDLE_MS}。
+   */
+  streamIdleMs?: number;
+  /**
    * 换到候选模型之前，把这次请求按候选模型改一遍（审查 #417：备用模型看不了图时，图片换成识图模型的描述）。
    * 改失败就用原请求。主模型那一次不经过这里。
    */
@@ -99,10 +104,29 @@ export const FIRST_OUTPUT_MS = (() => {
   return Number.isFinite(n) && n >= 0 ? n : 30_000;
 })();
 
+export const STREAM_IDLE_MS = (() => {
+  const raw = defaultRuntimeEnvironment().CHISABOT_MODEL_STREAM_IDLE_MS?.trim();
+  if (!raw) return 90_000;
+  if (raw === "0" || raw.toLowerCase() === "off") return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3_600_000) : 90_000;
+})();
+
 class FirstOutputTimeout extends Error {
   constructor(readonly ms: number) {
     super(`model gave no output in ${Math.round(ms / 1000)}s`);
     this.name = "FirstOutputTimeout";
+  }
+}
+
+export class StreamIdleTimeout extends Error {
+  readonly code = "stream_idle_timeout";
+  readonly errorKind = "timeout";
+  readonly retryable = true;
+
+  constructor(readonly ms: number) {
+    super(`model stream stalled for more than ${ms}ms without receiving data`);
+    this.name = "StreamIdleTimeout";
   }
 }
 
@@ -128,6 +152,80 @@ function isFirstOutputPart(part: { type?: string } | undefined): boolean {
   );
 }
 
+type ReaderChunkResult<T> = Awaited<
+  ReturnType<ReadableStreamDefaultReader<T>["read"]>
+>;
+
+function readStreamPartWithIdleTimeout<T>(
+  reader: ReadableStreamDefaultReader<T>,
+  idleMs: number,
+  onTimeoutAbort?: (error: StreamIdleTimeout) => void,
+): Promise<ReaderChunkResult<T>> {
+  if (idleMs <= 0) return reader.read();
+  let chunkTimer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<ReaderChunkResult<T>>((resolve, reject) => {
+    // Bun 运行时陷阱防护：显式 setTimeout + finally clearTimeout，严禁裸 AbortSignal.timeout。
+    chunkTimer = setTimeout(() => {
+      const err = new StreamIdleTimeout(idleMs);
+      onTimeoutAbort?.(err);
+      void reader.cancel(err).catch(() => {});
+      reject(err);
+    }, idleMs);
+    reader.read().then(resolve, reject);
+  }).finally(() => {
+    if (chunkTimer !== undefined) {
+      clearTimeout(chunkTimer);
+      chunkTimer = undefined;
+    }
+  });
+}
+
+function withStreamChunkIdleTimeout(
+  result: unknown,
+  idleMs: number,
+  parentSignal?: AbortSignal,
+  onStreamError?: () => void,
+): unknown {
+  if (
+    idleMs <= 0 ||
+    !result ||
+    typeof result !== "object" ||
+    typeof (result as StreamResult).stream?.getReader !== "function"
+  ) {
+    return result;
+  }
+  const streamed = result as StreamResult;
+  let reader: ReadableStreamDefaultReader<{ type?: string }> | null = null;
+  let streamErrorNoted = false;
+  const noteStreamError = () => {
+    if (streamErrorNoted || parentSignal?.aborted) return;
+    streamErrorNoted = true;
+    onStreamError?.();
+  };
+  const stream = new ReadableStream<{ type?: string }>({
+    async pull(out) {
+      reader ??= streamed.stream.getReader();
+      try {
+        const next = await readStreamPartWithIdleTimeout(reader, idleMs);
+        if (next.done) {
+          out.close();
+        } else {
+          if (next.value?.type === "error") noteStreamError();
+          out.enqueue(next.value);
+        }
+      } catch (err) {
+        noteStreamError();
+        throw err;
+      }
+    },
+    cancel(reason) {
+      if (!reader) return streamed.stream.cancel(reason);
+      return reader.cancel(reason);
+    },
+  });
+  return { ...streamed, stream };
+}
+
 /**
  * 带「第一段输出」期限地调用主模型。到期就中止这次请求、抛 FirstOutputTimeout；调用方自己的中止（用户点了停止）
  * 原样传下去、不当成超时。流式结果把已经读到的几段放回流的开头，下游看到的是同一条流。
@@ -139,6 +237,7 @@ async function withFirstOutputDeadline(
   property: "doStream" | "doGenerate",
   ms: number,
   onStreamError?: () => void,
+  streamIdleMs = 0,
 ): Promise<unknown> {
   const parent = (options as { abortSignal?: AbortSignal } | null)?.abortSignal;
   const controller = new AbortController();
@@ -214,7 +313,11 @@ async function withFirstOutputDeadline(
       },
       async pull(out) {
         try {
-          const next = await reader.read();
+          const next = await readStreamPartWithIdleTimeout(
+            reader,
+            streamIdleMs,
+            (timeoutErr) => controller.abort(timeoutErr),
+          );
           if (next.done) {
             cleanupParent();
             out.close();
@@ -382,6 +485,14 @@ const UNAVAILABLE_TEXT =
  */
 export function fallbackReason(error: unknown): FallbackReason | null {
   if (isQuotaError(error)) return "quota";
+  if (
+    error instanceof StreamIdleTimeout ||
+    (error !== null &&
+      typeof error === "object" &&
+      (error as { errorKind?: unknown }).errorKind === "timeout")
+  ) {
+    return "unavailable";
+  }
   const { status, text } = errorParts(error);
   if (
     status !== undefined &&
@@ -483,6 +594,7 @@ export function fallbackLanguageModel<T>(
       let reason: FallbackReason = "quota";
       const list = await deps.candidates(primaryId).catch(() => [] as string[]);
       const deadlineMs = deps.firstOutputMs ?? FIRST_OUTPUT_MS;
+      const idleMs = deps.streamIdleMs ?? STREAM_IDLE_MS;
       // 模型明说能收 `file` 文档块才原样发；没说 / 说不能就把文档块换成文字 / 占位
       // （DeepSeek 这类端点对不认识的 part 整单 400）——每一次调用前都换，第一次就在内。
       const prepare = async (
@@ -501,7 +613,7 @@ export function fallbackLanguageModel<T>(
         if (until !== undefined) cooldown.delete(primaryId);
         try {
           // 有备用模型可换时才给主模型设「第一段输出」期限（§101.10）；没得换就照旧等它。
-          const result =
+          const rawResult =
             deadlineMs > 0 && list.some((id) => id !== primaryId)
               ? await withFirstOutputDeadline(
                   primaryCall,
@@ -509,8 +621,19 @@ export function fallbackLanguageModel<T>(
                   property,
                   deadlineMs,
                   midStreamFailure(primaryId),
+                  idleMs,
                 )
               : await primaryCall(primaryOptions);
+          const result =
+            property === "doStream" &&
+            !(deadlineMs > 0 && list.some((id) => id !== primaryId))
+              ? withStreamChunkIdleTimeout(
+                  rawResult,
+                  idleMs,
+                  parentSignal,
+                  midStreamFailure(primaryId),
+                )
+              : rawResult;
           // 主模型答上了：探测恢复，连续失败计数清零。
           failures.delete(primaryId);
           return result;
@@ -545,15 +668,26 @@ export function fallbackLanguageModel<T>(
             );
             parentSignal?.throwIfAborted();
             try {
-              const result =
+              const rawRetryResult =
                 deadlineMs > 0 && list.some((id) => id !== primaryId)
                   ? await withFirstOutputDeadline(
                       primaryCall,
                       cleaned,
                       property,
                       deadlineMs,
+                      undefined,
+                      idleMs,
                     )
                   : await primaryCall(cleaned);
+              const result =
+                property === "doStream" &&
+                !(deadlineMs > 0 && list.some((id) => id !== primaryId))
+                  ? withStreamChunkIdleTimeout(
+                      rawRetryResult,
+                      idleMs,
+                      parentSignal,
+                    )
+                  : rawRetryResult;
               failures.delete(primaryId);
               return result;
             } catch (retryError) {
@@ -620,7 +754,7 @@ export function fallbackLanguageModel<T>(
         const sent = await prepare(id, adapted);
         parentSignal?.throwIfAborted();
         try {
-          const result =
+          const rawFallbackResult =
             deadlineMs > 0
               ? await withFirstOutputDeadline(
                   call,
@@ -628,8 +762,18 @@ export function fallbackLanguageModel<T>(
                   property,
                   deadlineMs,
                   midStreamFailure(id),
+                  idleMs,
                 )
               : await call(sent);
+          const result =
+            property === "doStream" && !(deadlineMs > 0)
+              ? withStreamChunkIdleTimeout(
+                  rawFallbackResult,
+                  idleMs,
+                  parentSignal,
+                  midStreamFailure(id),
+                )
+              : rawFallbackResult;
           failures.delete(id);
           log({
             type: "model-fallback",

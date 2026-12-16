@@ -2,14 +2,21 @@ import { IconBrain, IconInfoCircle, IconX } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
+import { useModelSetupReturnTo } from "@/components/agents/model-setup-hint";
 import {
   openAccountDialog,
   preloadAccountDialog,
 } from "@/components/layout/account-dialogs";
 import type { ShellScope } from "@/components/layout/roster-scope";
 import { Button } from "@/components/ui/button";
-import { type AuthenticatedUser, currentUserQueryOptions } from "@/lib/auth/queries";
-import { canLoadModelCatalog, type ModelSettingsCurrent } from "@/lib/model-settings/form";
+import {
+  type AuthenticatedUser,
+  currentUserQueryOptions,
+} from "@/lib/auth/queries";
+import {
+  canLoadModelCatalog,
+  type ModelSettingsCurrent,
+} from "@/lib/model-settings/form";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 
 export type SetupPromptKind = "model" | "profile";
@@ -113,6 +120,7 @@ export function selectWorkspaceSetupPrompt(input: {
  */
 export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
   const navigate = useNavigate();
+  const returnTo = useModelSetupReturnTo();
   const { data: user } = useQuery(currentUserQueryOptions());
   const shouldCheckModel = scope === "app" && user?.role === "admin";
   const modelSettingsQuery = useQuery({
@@ -188,7 +196,10 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
               className="h-8 px-2.5 text-[13px] max-sm:min-h-11"
               data-testid="workspace-setup-action"
               onClick={() =>
-                void navigate({ to: "/admin/models", search: { open: "1" } })
+                void navigate({
+                  to: "/admin/models",
+                  search: returnTo ? { open: "1", returnTo } : { open: "1" },
+                })
               }
               size="sm"
               type="button"

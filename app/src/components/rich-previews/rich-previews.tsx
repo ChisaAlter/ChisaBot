@@ -1,5 +1,6 @@
 import {
   IconArrowUpRight,
+  IconCopy,
   IconDownload,
   IconEye,
   IconFile,
@@ -15,29 +16,50 @@ import {
 } from "@tabler/icons-react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
+  type ComponentProps,
+  type ComponentType,
   type CSSProperties,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
-import { CopyButton } from "@/components/ui/copy-button";
+import { CopyButton, writeClipboard } from "@/components/ui/copy-button";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
 import { lazyPart } from "@/components/ui/lazy-part";
-import { useImageLoadState } from "@/hooks";
+import { toast } from "@/components/ui/toast";
+import { useElementEvent, useImageLoadState } from "@/hooks";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
-import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
+import {
+  type FileCopyTargets,
+  parseWorkspaceDownloadUrl,
+  resolveFileCopyTargets,
+  workspaceDownloadUrl,
+} from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import { ReportBrokenChatImageContext } from "@/lib/conversations/tool-renderers";
+import {
+  isPreviewableFile,
+  useFilePreviewOpener,
+} from "@/lib/file-preview-store";
+import { markKeyboardFocus } from "@/lib/focus-modality";
 import { readImageDims } from "@/lib/image-dims";
 import { markdownComponents } from "@/lib/markdown";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
@@ -908,7 +930,7 @@ function useResolvedImages(
 // 文件卡
 // ---------------------------------------------------------------------------------------------
 
-function fileIcon(ext: string) {
+export function fileIcon(ext: string) {
   if (ext === "pdf") return IconFileTypePdf;
   if (["doc", "docx", "rtf", "odt"].includes(ext)) return IconFileTypeDoc;
   if (["xls", "xlsx", "csv", "tsv", "ods", "numbers"].includes(ext))
@@ -918,6 +940,8 @@ function fileIcon(ext: string) {
   if (
     [
       "js",
+      "mjs",
+      "cjs",
       "ts",
       "tsx",
       "jsx",
@@ -928,19 +952,25 @@ function fileIcon(ext: string) {
       "c",
       "cpp",
       "h",
+      "hpp",
       "json",
       "yaml",
       "yml",
       "toml",
       "sh",
+      "bash",
+      "zsh",
       "html",
+      "htm",
       "css",
+      "scss",
       "sql",
       "xml",
     ].includes(ext)
   )
     return IconFileCode;
-  if (["txt", "md", "log"].includes(ext)) return IconFileText;
+  if (["txt", "md", "markdown", "mdx", "log"].includes(ext))
+    return IconFileText;
   return IconFile;
 }
 
@@ -979,6 +1009,7 @@ const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 const READABLE_TEXT_EXTS = new Set([
   "md",
   "markdown",
+  "mdx",
   "txt",
   "log",
   "json",
@@ -989,17 +1020,336 @@ const READABLE_TEXT_EXTS = new Set([
   "toml",
   "xml",
   "html",
+  "htm",
   "css",
+  "scss",
   "js",
+  "mjs",
+  "cjs",
   "ts",
   "tsx",
   "jsx",
   "py",
   "go",
   "rs",
+  "java",
+  "c",
+  "cpp",
+  "h",
+  "hpp",
   "sh",
+  "bash",
+  "zsh",
   "sql",
 ]);
+
+export async function copyFileValueWithToast(
+  value: string,
+  successMessage: string,
+): Promise<boolean> {
+  try {
+    await writeClipboard(value);
+    toast.success(successMessage);
+    return true;
+  } catch {
+    toast.error("复制失败，请手动复制。");
+    return false;
+  }
+}
+
+function makePointRect(x: number, y: number): DOMRect {
+  return {
+    x,
+    y,
+    top: y,
+    left: x,
+    right: x,
+    bottom: y,
+    width: 0,
+    height: 0,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+export function FilePathContextMenu({
+  open,
+  onOpenChange,
+  point,
+  targets,
+  opener,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  point: { x: number; y: number };
+  targets: FileCopyTargets;
+  opener?: HTMLElement | null | undefined;
+}) {
+  const firstItemRef = useRef<HTMLDivElement | null>(null);
+  const pointRef = useRef(point);
+  pointRef.current = point;
+  const virtualAnchor = useMemo(
+    () => ({
+      getBoundingClientRect: () =>
+        makePointRect(pointRef.current.x, pointRef.current.y),
+    }),
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const id = window.requestAnimationFrame(() => {
+      const popup = document.querySelector(
+        '[data-slot="dropdown-menu-content"]',
+      );
+      if (
+        popup &&
+        document.activeElement &&
+        popup.contains(document.activeElement)
+      ) {
+        return;
+      }
+      firstItemRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [open]);
+
+  const closeAndRestoreFocus = useCallback(
+    (restoreFocus: boolean) => {
+      onOpenChange(false);
+      if (restoreFocus && opener?.isConnected) {
+        const target = opener;
+        window.requestAnimationFrame(() => {
+          if (target.isConnected) target.focus();
+        });
+      }
+    },
+    [onOpenChange, opener],
+  );
+
+  if (!open) return null;
+
+  return (
+    <DropdownMenu
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (!nextOpen) {
+          const reason = (eventDetails as { reason?: string } | undefined)
+            ?.reason;
+          const restore = reason === "escape-key";
+          closeAndRestoreFocus(restore);
+        } else {
+          onOpenChange(true);
+        }
+      }}
+      open={open}
+    >
+      <DropdownMenuContent
+        align="start"
+        anchor={virtualAnchor}
+        aria-label={`${targets.fileName} 路径操作`}
+        className="w-auto min-w-44"
+        collisionPadding={12}
+        data-testid="file-path-context-menu"
+        side="bottom"
+        sideOffset={4}
+      >
+        <DropdownMenuItem
+          data-testid="copy-file-path-item"
+          onClick={() => {
+            void copyFileValueWithToast(targets.primaryPath, "已复制文件路径");
+            closeAndRestoreFocus(true);
+          }}
+          ref={firstItemRef}
+        >
+          <IconCopy className="size-4" />
+          {"复制文件路径"}
+        </DropdownMenuItem>
+        {targets.relativePath &&
+        targets.relativePath !== targets.primaryPath ? (
+          <DropdownMenuItem
+            data-testid="copy-relative-path-item"
+            onClick={() => {
+              if (targets.relativePath) {
+                void copyFileValueWithToast(
+                  targets.relativePath,
+                  "已复制相对路径",
+                );
+              }
+              closeAndRestoreFocus(true);
+            }}
+          >
+            <IconCopy className="size-4" />
+            {"复制相对路径"}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem
+          data-testid="copy-file-name-item"
+          onClick={() => {
+            void copyFileValueWithToast(targets.fileName, "已复制文件名");
+            closeAndRestoreFocus(true);
+          }}
+        >
+          <IconFileText className="size-4" />
+          {"复制文件名"}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          data-testid="copy-file-link-item"
+          onClick={() => {
+            void copyFileValueWithToast(targets.downloadUrl, "已复制链接");
+            closeAndRestoreFocus(true);
+          }}
+        >
+          <IconDownload className="size-4" />
+          {"复制链接"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * 工作区文件链接芯片：左键优先在侧边多标签预览抽屉打开（无宿主时回退新标签页/下载），
+ * 右键（`onContextMenu`）或键盘 `Shift+F10` / `ContextMenu` 弹出复制路径菜单。
+ */
+export function WorkspaceFileChip({
+  href,
+  workspacePath,
+  name,
+  className,
+  children,
+}: {
+  href: string;
+  workspacePath?: string | undefined;
+  name?: string | undefined;
+  className?: string | undefined;
+  children?: ReactNode;
+}) {
+  const tryOpenPreview = useFilePreviewOpener();
+  const targets = useMemo(
+    () => resolveFileCopyTargets({ url: href, name, workspacePath }),
+    [href, name, workspacePath],
+  );
+  const ext = extensionOf(targets.fileName);
+  const Icon = fileIcon(ext);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPoint, setMenuPoint] = useState({ x: 0, y: 0 });
+  const linkRef = useRef<HTMLAnchorElement | null>(null);
+
+  const openContextMenuAt = useCallback((x: number, y: number) => {
+    setMenuPoint({ x, y });
+    setMenuOpen(true);
+  }, []);
+
+  const handleClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    if (
+      isPreviewableFile({ url: href, name: targets.fileName }) &&
+      tryOpenPreview(
+        {
+          url: href,
+          name: targets.fileName,
+          canonicalPath: targets.workspacePath ?? undefined,
+        },
+        event.currentTarget,
+      )
+    ) {
+      event.preventDefault();
+    }
+  };
+
+  return (
+    <>
+      <a
+        className={cn(
+          "not-prose inline-flex max-w-full items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 align-middle text-xs font-medium leading-tight text-foreground no-underline outline-none transition-colors duration-150 hover:bg-muted/70",
+          className,
+        )}
+        data-surface="control"
+        data-testid="workspace-file-chip"
+        data-workspace-chip=""
+        data-workspace-path={targets.workspacePath ?? undefined}
+        href={href}
+        onClick={handleClick}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openContextMenuAt(event.clientX, event.clientY);
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "ContextMenu" ||
+            (event.key === "F10" && event.shiftKey)
+          ) {
+            markKeyboardFocus(event.currentTarget.ownerDocument);
+            event.preventDefault();
+            event.stopPropagation();
+            const bounds = event.currentTarget.getBoundingClientRect();
+            openContextMenuAt(bounds.left, bounds.bottom);
+          }
+        }}
+        ref={linkRef}
+        rel="noreferrer noopener"
+        target="_blank"
+        title={targets.workspacePath ?? targets.fileName}
+      >
+        <Icon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+        <span className="truncate">{children ?? targets.fileName}</span>
+      </a>
+      <FilePathContextMenu
+        onOpenChange={setMenuOpen}
+        open={menuOpen}
+        opener={linkRef.current}
+        point={menuPoint}
+        targets={targets}
+      />
+    </>
+  );
+}
+
+/**
+ * 为 Markdown `components` 注入工作区下载链接芯片：识别 `/api/computers/<bot>/files/download?path=...`
+ * 并渲染为带右键 / `Shift+F10` 路径菜单与侧边预览联动的 `WorkspaceFileChip`。
+ */
+export function withWorkspaceLinkChips(
+  baseComponents: Record<string, unknown>,
+): Record<string, unknown> {
+  const FallbackAnchor = (baseComponents.a ??
+    markdownComponents.a) as ComponentType<ComponentProps<"a">>;
+  const EnhancedAnchor = ({
+    href,
+    children,
+    ...rest
+  }: ComponentProps<"a">) => {
+    const parsed = href ? parseWorkspaceDownloadUrl(href) : null;
+    if (parsed && href) {
+      return (
+        <WorkspaceFileChip
+          href={href}
+          workspacePath={parsed.workspacePath}
+        >
+          {children}
+        </WorkspaceFileChip>
+      );
+    }
+    return (
+      <FallbackAnchor {...rest} href={href}>
+        {children}
+      </FallbackAnchor>
+    );
+  };
+  return { ...baseComponents, a: EnhancedAnchor };
+}
 
 export function splitFileNameExt(
   name: string,
@@ -1040,6 +1390,7 @@ function FileCardInner({
   mimeType,
   metaSuffix,
   probeSize = true,
+  workspacePath,
 }: {
   url: string;
   name?: string;
@@ -1049,6 +1400,8 @@ function FileCardInner({
   metaSuffix?: string | null;
   /** 调用方自己已经 HEAD 过（频道附件），就别再问一次。 */
   probeSize?: boolean;
+  /** 可选显式工作区路径（如 `/workspace/src/main.ts`），参与侧边多标签去重与右键复制。 */
+  workspacePath?: string;
 }) {
   const label = name || lastSegment(url) || "未命名文件";
   const ext = (
@@ -1064,8 +1417,10 @@ function FileCardInner({
   ]
     .filter(Boolean)
     .join(" · ");
-  // 本站文件才预览（DESIGN.md §56、§111）：位图出缩略图、点开看大图；PDF / .docx 出「预览」；文本/Markdown 点开弹窗阅读。
-  const sameOrigin = url.startsWith("/") && !url.startsWith("//");
+  // 本站文件才预览（DESIGN.md §56、§111）：有侧边宿主时进入多标签抽屉，无侧边宿主或位于独立弹窗内时回退既有弹窗/灯箱。
+  const sameOrigin =
+    (url.startsWith("/") && !url.startsWith("//")) ||
+    parseWorkspaceDownloadUrl(url) !== null;
   const isImage =
     sameOrigin &&
     (/^image\/(png|jpeg|gif|webp)$/.test(mimeType ?? "") || IMAGE_EXTS.has(ext));
@@ -1078,15 +1433,63 @@ function FileCardInner({
     !isDocx &&
     (READABLE_TEXT_EXTS.has(ext) ||
       Boolean(mimeType?.startsWith("text/")) ||
-      mimeType === "application/json");
+      mimeType === "application/json" ||
+      mimeType === "application/xml");
   const isMarkdownDoc =
-    ext === "md" || ext === "markdown" || mimeType === "text/markdown";
+    ext === "md" ||
+    ext === "markdown" ||
+    ext === "mdx" ||
+    mimeType === "text/markdown";
   const downloadHref = url.startsWith("/api/chat-files/")
     ? `${url}?download=1`
     : url;
   const [viewing, setViewing] = useState(false);
   const viewPresence = usePresenceMount(viewing, DURATION_MS.exit);
   const [thumbBroken, setThumbBroken] = useState(false);
+  const tryOpenPreview = useFilePreviewOpener();
+  const copyTargets = useMemo(
+    () => resolveFileCopyTargets({ url, name: label, workspacePath }),
+    [label, url, workspacePath],
+  );
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const menuOpenerRef = useRef<HTMLElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPoint, setMenuPoint] = useState({ x: 0, y: 0 });
+
+  useElementEvent(cardRef, "contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menuOpenerRef.current =
+      event.target instanceof HTMLElement
+        ? (event.target.closest<HTMLElement>("button, a, [tabindex]") ??
+          cardRef.current)
+        : cardRef.current;
+    setMenuPoint({ x: event.clientX, y: event.clientY });
+    setMenuOpen(true);
+  });
+
+  useElementEvent(cardRef, "keydown", (event) => {
+    if (
+      event.key === "ContextMenu" ||
+      (event.key === "F10" && event.shiftKey)
+    ) {
+      markKeyboardFocus(cardRef.current?.ownerDocument);
+      event.preventDefault();
+      event.stopPropagation();
+      const targetEl =
+        event.target instanceof HTMLElement
+          ? event.target
+          : cardRef.current;
+      menuOpenerRef.current = targetEl;
+      const bounds = (targetEl ?? cardRef.current)?.getBoundingClientRect();
+      setMenuPoint({
+        x: bounds?.left ?? 0,
+        y: bounds?.bottom ?? 0,
+      });
+      setMenuOpen(true);
+    }
+  });
+
   const textQuery = useQuery(
     {
       ...fileTextPreviewQueryOptions(url),
@@ -1096,6 +1499,40 @@ function FileCardInner({
   );
   const canPreviewModal =
     (isImage && !thumbBroken) || isPdf || isDocx || isTextDoc;
+
+  const openFilePreview = useCallback(
+    (sourceEl: Element | null) => {
+      if (
+        canPreviewModal &&
+        tryOpenPreview(
+          {
+            url,
+            name: label,
+            size: bytes,
+            mimeType,
+            metaSuffix,
+            canonicalPath: copyTargets.workspacePath ?? workspacePath,
+          },
+          sourceEl,
+        )
+      ) {
+        return;
+      }
+      setViewing(true);
+    },
+    [
+      bytes,
+      canPreviewModal,
+      copyTargets.workspacePath,
+      label,
+      metaSuffix,
+      mimeType,
+      tryOpenPreview,
+      url,
+      workspacePath,
+    ],
+  );
+
   const triggerFileFollowup = useCallback(() => {
     setViewing(false);
     dispatchComposerQuote({
@@ -1118,12 +1555,13 @@ function FileCardInner({
                 : undefined
       }
       data-surface="control"
+      ref={cardRef}
     >
       {isImage && !thumbBroken ? (
         <button
           aria-label={`查看 ${label}`}
           className="rp-file-thumb"
-          onClick={() => setViewing(true)}
+          onClick={(event) => openFilePreview(event.currentTarget)}
           type="button"
         >
           <img
@@ -1143,14 +1581,21 @@ function FileCardInner({
         className="rp-file-text"
         href={url}
         onClick={(event) => {
-          if (canPreviewModal) {
+          if (
+            canPreviewModal &&
+            event.button === 0 &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
             event.preventDefault();
-            setViewing(true);
+            openFilePreview(event.currentTarget);
           }
         }}
         rel="noopener noreferrer"
         target="_blank"
-        title={label}
+        title={copyTargets.workspacePath ?? label}
       >
         <FileNameLabel name={label} />
         <span className="rp-file-meta">{meta}</span>
@@ -1158,9 +1603,9 @@ function FileCardInner({
       {isPdf || isDocx || isTextDoc ? (
         <button
           aria-label={`预览 ${label}`}
-          className="rp-file-dl touch-target"
+          className="rp-file-dl relative target-min-24"
           data-testid="file-preview"
-          onClick={() => setViewing(true)}
+          onClick={(event) => openFilePreview(event.currentTarget)}
           title="预览"
           type="button"
         >
@@ -1168,8 +1613,24 @@ function FileCardInner({
         </button>
       ) : null}
       <button
+        aria-label={`复制 ${label} 路径`}
+        className="rp-file-dl relative target-min-24"
+        data-testid="file-copy-path-btn"
+        onClick={(event) => {
+          event.stopPropagation();
+          void copyFileValueWithToast(
+            copyTargets.primaryPath,
+            "已复制文件路径",
+          );
+        }}
+        title="复制文件路径"
+        type="button"
+      >
+        <IconCopy className="size-4" />
+      </button>
+      <button
         aria-label={`追问 ${label}`}
-        className="rp-file-dl touch-target"
+        className="rp-file-dl relative target-min-24"
         data-testid="card-followup-btn"
         onClick={(e) => {
           e.stopPropagation();
@@ -1185,13 +1646,20 @@ function FileCardInner({
       </button>
       <a
         aria-label={`下载 ${label}`}
-        className="rp-file-dl touch-target"
+        className="rp-file-dl relative target-min-24"
         download={label}
         href={downloadHref}
         title="下载"
       >
         <IconDownload className="size-4" />
       </a>
+      <FilePathContextMenu
+        onOpenChange={setMenuOpen}
+        open={menuOpen}
+        opener={menuOpenerRef.current}
+        point={menuPoint}
+        targets={copyTargets}
+      />
       {viewing && isImage ? (
         <Lightbox
           images={[{ src: url, name: label, alt: label }]}
@@ -1213,7 +1681,7 @@ function FileCardInner({
               <div className="chat-doc-dialog-actions mr-7">
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   data-testid="pdf-dialog-followup-btn"
                   onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
@@ -1223,7 +1691,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1252,7 +1720,7 @@ function FileCardInner({
               <div className="chat-doc-dialog-actions mr-7">
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   data-testid="docx-dialog-followup-btn"
                   onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
@@ -1262,7 +1730,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1301,7 +1769,7 @@ function FileCardInner({
                 ) : null}
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   data-testid="text-dialog-followup-btn"
                   onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
@@ -1311,7 +1779,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl touch-target"
+                  className="rp-file-dl relative target-min-24"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1358,6 +1826,7 @@ export type MessageMedia = {
     size?: number | null;
     mimeType?: string;
     probeSize?: boolean;
+    workspacePath?: string;
   }[];
 };
 
@@ -1536,6 +2005,7 @@ function MessageRichPreviewsInner({
       url: workspaceDownloadUrl(botId, ref.path),
       name: fileNameOfPath(ref.path),
       probeSize: false,
+      workspacePath: `/workspace/${ref.path}`,
     }));
   }, [botId, split]);
   const files = useMemo<NonNullable<MessageMedia["files"]>>(() => {
@@ -1601,7 +2071,7 @@ export const MessageRichPreviews = memo(function MessageRichPreviews(
   );
 });
 
-/** 机器人的 Markdown 正文（频道聊天用）：出卡的链接行拿掉，内联图片不画。 */
+/** 机器人的 Markdown 正文（频道聊天用）：出卡的链接行拿掉，内联图片不画，工作区下载链接画成文件芯片。 */
 export function RichBotStreamdown({
   text,
   components,
@@ -1610,8 +2080,12 @@ export function RichBotStreamdown({
   components: Record<string, unknown>;
 }) {
   const display = useDisplayText(text);
+  const mergedComponents = useMemo(
+    () => withWorkspaceLinkChips(components),
+    [components],
+  );
   return (
-    <SmoothStreamdown components={components as never}>
+    <SmoothStreamdown components={mergedComponents as never}>
       {display}
     </SmoothStreamdown>
   );

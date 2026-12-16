@@ -11,6 +11,7 @@ import type { Database } from "../db/client";
 import { imageDimsFor, imageKeyForUrl } from "../image-dims";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
+import { type SharpFn, tryLoadSharp } from "../runtime/compat";
 import {
   decodeHtml,
   displayDomain,
@@ -88,6 +89,272 @@ const RATE_PER_MINUTE = 40;
 const IMAGE_MIME =
   /^image\/(png|jpe?g|gif|webp|avif|x-icon|vnd\.microsoft\.icon|svg\+xml)$/;
 const ASSET_ID = /^[a-f0-9]{40}$/;
+
+export const PREVIEW_IMAGE_MAX_PIXELS = 8_000_000;
+export const PREVIEW_IMAGE_MAX_WIDTH = 640;
+export const PREVIEW_IMAGE_MAX_HEIGHT = 400;
+export const PREVIEW_IMAGE_MAX_OUTPUT_BYTES = 192 * 1024;
+const ALLOWED_RASTER_SHARP_FORMATS = new Set([
+  "jpeg",
+  "png",
+  "webp",
+  "gif",
+  "heif",
+  "raw",
+]);
+
+type DecodedIcoSource =
+  | { kind: "encoded"; bytes: Uint8Array }
+  | { kind: "raw"; bytes: Uint8Array; width: number; height: number };
+
+function readU16Le(b: Uint8Array, offset: number): number {
+  return (b[offset] ?? 0) | ((b[offset + 1] ?? 0) << 8);
+}
+
+function readU32Le(b: Uint8Array, offset: number): number {
+  return (
+    ((b[offset] ?? 0) |
+      ((b[offset + 1] ?? 0) << 8) |
+      ((b[offset + 2] ?? 0) << 16)) +
+    (b[offset + 3] ?? 0) * 0x1000000
+  );
+}
+
+function readI32Le(b: Uint8Array, offset: number): number {
+  return (
+    (b[offset] ?? 0) |
+    ((b[offset + 1] ?? 0) << 8) |
+    ((b[offset + 2] ?? 0) << 16) |
+    ((b[offset + 3] ?? 0) << 24)
+  );
+}
+
+/**
+ * 解析 ICO 容器中最大的一帧（内嵌 PNG 或未压缩 DIB 位图），供 sharp 统一重编码为 WebP，
+ * 避免 libvips 不识别 `.ico` 容器，同时杜绝透传未经重编码的原始 ICO 字节。
+ */
+function decodeIcoForSharp(bytes: Uint8Array): DecodedIcoSource | null {
+  if (bytes.byteLength < 22) return null;
+  const reserved = readU16Le(bytes, 0);
+  const type = readU16Le(bytes, 2);
+  const count = readU16Le(bytes, 4);
+  if (reserved !== 0 || (type !== 1 && type !== 2)) return null;
+  if (count < 1 || count > 64 || 6 + count * 16 > bytes.byteLength) return null;
+
+  let bestFrame: Uint8Array | null = null;
+  let bestArea = -1;
+  const dirEnd = 6 + count * 16;
+  for (let i = 0; i < count; i += 1) {
+    const entryOffset = 6 + i * 16;
+    const w = (bytes[entryOffset] ?? 0) || 256;
+    const h = (bytes[entryOffset + 1] ?? 0) || 256;
+    const size = readU32Le(bytes, entryOffset + 8);
+    const offset = readU32Le(bytes, entryOffset + 12);
+    if (size < 40 || offset < dirEnd || offset + size > bytes.byteLength) {
+      continue;
+    }
+    const area = w * h;
+    if (area > bestArea) {
+      bestArea = area;
+      bestFrame = bytes.subarray(offset, offset + size);
+    }
+  }
+  if (!bestFrame) return null;
+
+  if (
+    bestFrame[0] === 0x89 &&
+    bestFrame[1] === 0x50 &&
+    bestFrame[2] === 0x4e &&
+    bestFrame[3] === 0x47
+  ) {
+    return { kind: "encoded", bytes: bestFrame };
+  }
+
+  const headerSize = readU32Le(bestFrame, 0);
+  if (headerSize !== 40) return null;
+  const width = readI32Le(bestFrame, 4);
+  const rawHeight = readI32Le(bestFrame, 8);
+  const topDown = rawHeight < 0;
+  const doubledHeight = Math.abs(rawHeight);
+  if (doubledHeight % 2 !== 0) return null;
+  const height = doubledHeight / 2;
+  const bpp = readU16Le(bestFrame, 14);
+  const compression = readU32Le(bestFrame, 16);
+  const clrUsed = readU32Le(bestFrame, 32);
+  if (
+    width < 1 ||
+    width > 256 ||
+    height < 1 ||
+    height > 256 ||
+    compression !== 0 ||
+    (bpp !== 1 && bpp !== 4 && bpp !== 8 && bpp !== 24 && bpp !== 32)
+  ) {
+    return null;
+  }
+
+  const maxColors = bpp <= 8 ? 1 << bpp : 0;
+  const paletteCount =
+    bpp <= 8 ? (clrUsed > 0 && clrUsed <= maxColors ? clrUsed : maxColors) : 0;
+  const xorOffset = 40 + paletteCount * 4;
+  const xorStride = Math.floor((width * bpp + 31) / 32) * 4;
+  const andStride = Math.floor((width + 31) / 32) * 4;
+  const andOffset = xorOffset + xorStride * height;
+  if (andOffset > bestFrame.byteLength) return null;
+  const hasAndMask = andOffset + andStride * height <= bestFrame.byteLength;
+
+  const rgba = new Uint8Array(width * height * 4);
+  let sawNonZeroAlpha = false;
+  for (let y = 0; y < height; y += 1) {
+    const srcRow = topDown ? y : height - 1 - y;
+    const rowBase = xorOffset + srcRow * xorStride;
+    const andBase = andOffset + srcRow * andStride;
+    for (let x = 0; x < width; x += 1) {
+      const dst = (y * width + x) * 4;
+      const masked =
+        hasAndMask &&
+        (((bestFrame[andBase + (x >> 3)] ?? 0) >> (7 - (x & 7))) & 1) === 1;
+      if (bpp === 32) {
+        const px = rowBase + x * 4;
+        const a = bestFrame[px + 3] ?? 0;
+        if (a !== 0) sawNonZeroAlpha = true;
+        rgba[dst] = bestFrame[px + 2] ?? 0;
+        rgba[dst + 1] = bestFrame[px + 1] ?? 0;
+        rgba[dst + 2] = bestFrame[px] ?? 0;
+        rgba[dst + 3] = a;
+      } else if (bpp === 24) {
+        const px = rowBase + x * 3;
+        rgba[dst] = bestFrame[px + 2] ?? 0;
+        rgba[dst + 1] = bestFrame[px + 1] ?? 0;
+        rgba[dst + 2] = bestFrame[px] ?? 0;
+        rgba[dst + 3] = masked ? 0 : 255;
+      } else {
+        let index = 0;
+        if (bpp === 8) {
+          index = bestFrame[rowBase + x] ?? 0;
+        } else if (bpp === 4) {
+          const byte = bestFrame[rowBase + (x >> 1)] ?? 0;
+          index = (x & 1) === 0 ? byte >> 4 : byte & 0x0f;
+        } else {
+          const byte = bestFrame[rowBase + (x >> 3)] ?? 0;
+          index = (byte >> (7 - (x & 7))) & 1;
+        }
+        if (index >= paletteCount) return null;
+        const pal = 40 + index * 4;
+        rgba[dst] = bestFrame[pal + 2] ?? 0;
+        rgba[dst + 1] = bestFrame[pal + 1] ?? 0;
+        rgba[dst + 2] = bestFrame[pal] ?? 0;
+        rgba[dst + 3] = masked ? 0 : 255;
+      }
+    }
+  }
+  if (bpp === 32 && !sawNonZeroAlpha) {
+    for (let y = 0; y < height; y += 1) {
+      const srcRow = topDown ? y : height - 1 - y;
+      const andBase = andOffset + srcRow * andStride;
+      for (let x = 0; x < width; x += 1) {
+        const masked =
+          hasAndMask &&
+          (((bestFrame[andBase + (x >> 3)] ?? 0) >> (7 - (x & 7))) & 1) === 1;
+        rgba[(y * width + x) * 4 + 3] = masked ? 0 : 255;
+      }
+    }
+  }
+  return { kind: "raw", bytes: rgba, width, height };
+}
+
+/**
+ * 落盘远端链接预览栅格位图前的强制安全清洗与重编码：
+ * - `limitInputPixels: 8_000_000` + `failOn: "error"` 拦截解压像素炸弹与损坏/伪造魔数字节；
+ * - `.rotate()` 应用方向后不调用 `.withMetadata()`，彻底剥离 EXIF / ICC / XMP / 动画帧 / 多态尾部字节；
+ * - 限制尺寸上限 640×400（`fit: "inside", withoutEnlargement: true`），重编码为紧凑 WebP（<= 192 KiB）；
+ * - 任何解码失败、超像素上限或超输出预算一律返回 `null`，绝不回退为存储原始栅格字节。
+ */
+export async function sanitizePreviewRasterImage(
+  bytes: Uint8Array,
+  mime: string,
+  loadSharp: () => Promise<SharpFn | null> = tryLoadSharp,
+): Promise<{ bytes: Uint8Array; mime: "image/webp" } | null> {
+  if (bytes.byteLength === 0 || mime === "image/svg+xml") return null;
+  const sniffed = sniffImage(bytes);
+  if (!sniffed || sniffed === "image/svg+xml" || !IMAGE_MIME.test(sniffed)) {
+    return null;
+  }
+  const sharpFn = await loadSharp();
+  if (!sharpFn) return null;
+
+  let makeInstance: () => ReturnType<SharpFn>;
+  if (
+    sniffed === "image/x-icon" ||
+    sniffed === "image/vnd.microsoft.icon" ||
+    mime === "image/x-icon" ||
+    mime === "image/vnd.microsoft.icon"
+  ) {
+    const decoded = decodeIcoForSharp(bytes);
+    if (!decoded) return null;
+    if (decoded.kind === "encoded") {
+      const buf = Buffer.from(decoded.bytes);
+      makeInstance = () =>
+        sharpFn(buf, {
+          limitInputPixels: PREVIEW_IMAGE_MAX_PIXELS,
+          failOn: "error",
+        });
+    } else {
+      const buf = Buffer.from(decoded.bytes);
+      const { width, height } = decoded;
+      makeInstance = () =>
+        sharpFn(buf, {
+          raw: { width, height, channels: 4 },
+          limitInputPixels: PREVIEW_IMAGE_MAX_PIXELS,
+          failOn: "error",
+        });
+    }
+  } else {
+    const buf = Buffer.from(bytes);
+    makeInstance = () =>
+      sharpFn(buf, {
+        limitInputPixels: PREVIEW_IMAGE_MAX_PIXELS,
+        failOn: "error",
+      });
+  }
+
+  try {
+    const meta = await makeInstance().metadata();
+    if (!meta.format || !ALLOWED_RASTER_SHARP_FORMATS.has(meta.format)) {
+      return null;
+    }
+    if (
+      !meta.width ||
+      !meta.height ||
+      meta.width * meta.height > PREVIEW_IMAGE_MAX_PIXELS
+    ) {
+      return null;
+    }
+
+    const encode = (quality: number) =>
+      makeInstance()
+        .rotate()
+        .resize(PREVIEW_IMAGE_MAX_WIDTH, PREVIEW_IMAGE_MAX_HEIGHT, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .webp({ quality })
+        .toBuffer();
+
+    let out = await encode(82);
+    if (out.byteLength > PREVIEW_IMAGE_MAX_OUTPUT_BYTES) {
+      out = await encode(55);
+    }
+    if (out.byteLength === 0 || out.byteLength > PREVIEW_IMAGE_MAX_OUTPUT_BYTES) {
+      return null;
+    }
+    return {
+      bytes: new Uint8Array(out.buffer, out.byteOffset, out.byteLength),
+      mime: "image/webp",
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function normalizePreviewUrl(raw: string): string | null {
   if (typeof raw !== "string" || raw.length > 2048) return null;
@@ -537,15 +804,33 @@ export async function createLinkPreviews(
     return false;
   }
 
-  async function storeAsset(bytes: Uint8Array, mime: string): Promise<string> {
-    const id = sha256Hex(bytes).slice(0, 40);
+  async function storeAsset(
+    bytes: Uint8Array,
+    mime: string,
+  ): Promise<string | null> {
+    let prepared: { bytes: Uint8Array; mime: string } | null;
+    if (mime === "image/svg+xml") {
+      if (
+        bytes.byteLength === 0 ||
+        bytes.byteLength > ICON_MAX ||
+        sniffImage(bytes) !== "image/svg+xml"
+      ) {
+        return null;
+      }
+      prepared = { bytes, mime };
+    } else {
+      prepared = await sanitizePreviewRasterImage(bytes, mime);
+    }
+    if (!prepared) return null;
+
+    const id = sha256Hex(prepared.bytes).slice(0, 40);
     await database.$client.unsafe(
       `INSERT INTO chisabot_link_preview_assets (id, mime, data) VALUES ($1, $2, $3)
        ON CONFLICT (id) DO UPDATE SET used_at = now()`,
-      [id, mime, Buffer.from(bytes)],
+      [id, prepared.mime, Buffer.from(prepared.bytes)],
     );
     rememberAssetTouched(id, Date.now());
-    await imageDimsFor(database).remember(`lp:${id}`, bytes);
+    await imageDimsFor(database).remember(`lp:${id}`, prepared.bytes);
     return `/api/link-preview/asset/${id}`;
   }
 
@@ -599,7 +884,9 @@ export async function createLinkPreviews(
     if (mime === "image/svg+xml" && !allowSvg)
       return { asset: null, reason: "svg-not-allowed" };
     try {
-      return { asset: await storeAsset(res.body, mime) };
+      const asset = await storeAsset(res.body, mime);
+      if (!asset) return { asset: null, reason: "invalid-image" };
+      return { asset };
     } catch (error) {
       return {
         asset: null,
@@ -757,7 +1044,7 @@ export async function createLinkPreviews(
     ) {
       const image =
         directMime && directMime !== "image/svg+xml" && !page.truncated
-          ? await storeAsset(page.body, directMime)
+          ? await storeAsset(page.body, directMime).catch(() => null)
           : null;
       const preview: LinkPreview = {
         url,

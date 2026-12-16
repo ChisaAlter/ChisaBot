@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { LazyBotThreadHistoryDialog } from "@/components/agents/bot-thread-history-lazy";
 import { hasUnseenActivity } from "@/components/app-sidebar/app-sidebar";
@@ -17,10 +17,11 @@ import { MessageFind } from "@/components/channels/message-find";
 import type { PendingSideQuestion } from "@/components/channels/side-chat-drawer";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { DetailPanel } from "@/components/layout/detail-panel";
+import { FilePathContextMenu } from "@/components/rich-previews/rich-previews";
 import { Button } from "@/components/ui/button";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { ErrorCard } from "@/components/ui/skyglass";
-import { useExternalConnection } from "@/hooks";
+import { useElementEvent, useExternalConnection } from "@/hooks";
 import {
   isChannelDeleted,
   useIsChannelOrBotDeleted,
@@ -40,7 +41,19 @@ import {
 } from "@/lib/channels/queries";
 import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
 import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
+import {
+  type FileCopyTargets,
+  parseWorkspaceDownloadUrl,
+  resolveFileCopyTargets,
+} from "@/lib/chat/workspace-links";
 import { useComputerAutoWatch } from "@/lib/computers/auto-watch";
+import {
+  FilePreviewHost,
+  isPreviewableFile,
+  tryOpenInFilePreviewHost,
+  useFilePreviewState,
+} from "@/lib/file-preview-store";
+import { markKeyboardFocus } from "@/lib/focus-modality";
 import { useMarkBotHidden } from "@/lib/kept-visible";
 import { restampOverlayMarker } from "@/lib/overlay-back";
 import {
@@ -62,6 +75,11 @@ const LazyGroupChatView = lazyPart(() =>
 const LazySideChatDrawer = lazyPart(() =>
   import("@/components/channels/side-chat-drawer").then(
     (m) => m.SideChatDrawer,
+  ),
+);
+const LazyFilePreviewDrawer = lazyPart(() =>
+  import("@/components/rich-previews/file-preview-drawer").then(
+    (m) => m.FilePreviewDrawer,
   ),
 );
 
@@ -230,6 +248,166 @@ export const ChannelPage = memo(function ChannelPage({
       });
   }, [navigate]);
 
+  const { state: filePreviewState, closeAll: closeAllPreviews } =
+    useFilePreviewState(channelId);
+  const hasPreviewTabs = filePreviewState.tabs.length > 0;
+  const [prevSettingsProp, setPrevSettingsProp] = useState(isSettingsOpen);
+  const [preferFilesOverSettings, setPreferFilesOverSettings] = useState(false);
+  if (prevSettingsProp !== isSettingsOpen) {
+    setPrevSettingsProp(isSettingsOpen);
+    setPreferFilesOverSettings(false);
+  }
+
+  useLayoutEffect(() => {
+    if (isSettingsOpen && !preferFilesOverSettings && hasPreviewTabs) {
+      closeAllPreviews();
+    }
+  }, [
+    closeAllPreviews,
+    hasPreviewTabs,
+    isSettingsOpen,
+    preferFilesOverSettings,
+  ]);
+
+  const handleFilePreviewOpened = useCallback(() => {
+    if (isSettingsOpen) {
+      setPreferFilesOverSettings(true);
+      if (visibleRef.current) {
+        void navigate({
+          search: (previous) => ({ ...previous, settings: undefined }),
+        });
+      }
+    }
+  }, [isSettingsOpen, navigate]);
+
+  const canShowBotSettings = !isGroupChannel && agentId !== undefined;
+  const showFilePreviewPane =
+    hasPreviewTabs && (!isSettingsOpen || preferFilesOverSettings);
+  const showSettingsPane =
+    !showFilePreviewPane && isSettingsOpen && canShowBotSettings;
+
+  const handleCloseActiveDetail = useCallback(() => {
+    if (showFilePreviewPane) {
+      closeAllPreviews();
+    }
+    if (isSettingsOpen && visibleRef.current) {
+      void navigate({
+        search: (previous) => ({ ...previous, settings: undefined }),
+      });
+    }
+  }, [closeAllPreviews, isSettingsOpen, navigate, showFilePreviewPane]);
+
+  const channelStageRef = useRef<HTMLDivElement | null>(null);
+  const [delegatedMenu, setDelegatedMenu] = useState<{
+    open: boolean;
+    point: { x: number; y: number };
+    targets: FileCopyTargets | null;
+    opener: HTMLElement | null;
+  }>({
+    open: false,
+    point: { x: 0, y: 0 },
+    targets: null,
+    opener: null,
+  });
+
+  useElementEvent(channelStageRef, "click", (event) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    const anchor =
+      event.target instanceof Element
+        ? event.target.closest<HTMLAnchorElement>("a[href]")
+        : null;
+    if (!anchor || anchor.closest(".rp-file, [data-workspace-chip]")) return;
+    const rawHref = anchor.getAttribute("href") ?? anchor.href;
+    const parsed = parseWorkspaceDownloadUrl(rawHref);
+    if (!parsed) return;
+    if (
+      isPreviewableFile({
+        url: parsed.canonicalUrl,
+        name: parsed.fileName,
+      }) &&
+      tryOpenInFilePreviewHost(
+        {
+          url: parsed.canonicalUrl,
+          name: parsed.fileName,
+          canonicalPath: parsed.workspacePath,
+        },
+        {
+          sourceElement: anchor,
+          preferredScopeKey: channelId,
+        },
+      )
+    ) {
+      event.preventDefault();
+    }
+  });
+
+  useElementEvent(channelStageRef, "contextmenu", (event) => {
+    if (event.defaultPrevented) return;
+    const anchor =
+      event.target instanceof Element
+        ? event.target.closest<HTMLAnchorElement>("a[href]")
+        : null;
+    if (!anchor || anchor.closest(".rp-file, [data-workspace-chip]")) return;
+    const rawHref = anchor.getAttribute("href") ?? anchor.href;
+    const parsed = parseWorkspaceDownloadUrl(rawHref);
+    if (!parsed) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDelegatedMenu({
+      open: true,
+      point: { x: event.clientX, y: event.clientY },
+      targets: resolveFileCopyTargets({
+        url: parsed.canonicalUrl,
+        name: parsed.fileName,
+        workspacePath: parsed.workspacePath,
+      }),
+      opener: anchor,
+    });
+  });
+
+  useElementEvent(channelStageRef, "keydown", (event) => {
+    if (
+      event.defaultPrevented ||
+      !(
+        event.key === "ContextMenu" ||
+        (event.key === "F10" && event.shiftKey)
+      )
+    ) {
+      return;
+    }
+    const anchor =
+      event.target instanceof Element
+        ? event.target.closest<HTMLAnchorElement>("a[href]")
+        : null;
+    if (!anchor || anchor.closest(".rp-file, [data-workspace-chip]")) return;
+    const rawHref = anchor.getAttribute("href") ?? anchor.href;
+    const parsed = parseWorkspaceDownloadUrl(rawHref);
+    if (!parsed) return;
+    markKeyboardFocus(anchor.ownerDocument);
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = anchor.getBoundingClientRect();
+    setDelegatedMenu({
+      open: true,
+      point: { x: bounds.left, y: bounds.bottom },
+      targets: resolveFileCopyTargets({
+        url: parsed.canonicalUrl,
+        name: parsed.fileName,
+        workspacePath: parsed.workspacePath,
+      }),
+      opener: anchor,
+    });
+  });
+
   const channelHeading = channel.data?.name?.trim() || "对话";
   const liveChannelName = channel.data?.name?.trim();
 
@@ -274,109 +452,132 @@ export const ChannelPage = memo(function ChannelPage({
   }
 
   return (
-    <div
-      className="contents"
-      data-channel-id={channelId}
-      {...(visible ? { "data-channel-visible": "" } : {})}
+    <FilePreviewHost
+      active={visible && !entityDeleted}
+      onOpen={handleFilePreviewOpened}
+      scopeKey={channelId}
     >
-      {visible ? <h1 className="sr-only">{channelHeading}</h1> : null}
-      {visible ? (
-        <ChannelMarkRead channelId={channelId} visible={visible} />
-      ) : null}
-      <MessageFind channelId={channelId} visible={visible} />
-      <DetailPanel
-        onClose={handleCloseDetail}
-        // 设置窗格在窄窗口里是画在 body 上的抽屉：藏着时关掉，别盖在别的页面上。
-        open={
-          visible && isSettingsOpen && !isGroupChannel && agentId !== undefined
-        }
-        detail={
-          !isGroupChannel && agentId !== undefined ? (
-            <LazyAgentProfile agentId={agentId} />
-          ) : null
-        }
+      <div
+        className="contents"
+        data-channel-id={channelId}
+        ref={channelStageRef}
+        {...(visible ? { "data-channel-visible": "" } : {})}
       >
-        {/* DESIGN v4.1：聊天列没有头部；机器人「⋯」与计算机提示在左栏它那一行。藏着时不登记（§98）。 */}
-        {visible && !isGroupChannel ? (
-          <RegisterBotChat
-            agentId={agentId}
-            computerOpen={isWatching}
-            onComputerChange={setWatching}
-            onNewTopic={() =>
-              agentId
-                ? void navigate({
-                    to: "/channel/new",
-                    search: { agent: agentId, topic: "new" },
-                  })
-                : undefined
-            }
-            onSettingsChange={(open) =>
-              void navigate({
-                search: (previous) => ({
-                  ...previous,
-                  settings: open ? true : undefined,
-                }),
-              })
-            }
-            settingsOpen={isSettingsOpen}
-            onHistory={() => setHistoryOpen(true)}
-            onExportShare={() => setExportShareOpen(true)}
-            exportShareDisabled={!hasChannelMessages}
-          />
+        {visible ? <h1 className="sr-only">{channelHeading}</h1> : null}
+        {visible ? (
+          <ChannelMarkRead channelId={channelId} visible={visible} />
         ) : null}
-        {!isGroupChannel && agentId ? (
-          <LazyBotThreadHistoryDialog
-            agentId={agentId}
-            currentThreadId={channel.data?.threadId}
-            onOpenChange={setHistoryOpen}
-            onPick={(threadId) => void openThread(agentId, threadId)}
-            open={historyOpen}
-          />
-        ) : null}
-        {channel.data ? (
-          <LazyExportShareDialog
-            channelId={channelId}
-            channelTitle={channel.data.name}
-            isEmpty={!hasChannelMessages}
-            onOpenChange={setExportShareOpen}
-            open={exportShareOpen}
-          />
-        ) : null}
-        {!isGroupChannel && agentId && channel.data?.agentIds.length === 1 ? (
-          <BotPausedBanner agentId={agentId} />
-        ) : null}
-        <ChannelBody
-          channel={channel.data}
-          error={channel.error}
-          isPending={channel.isPending || releasedAgent !== null}
-          onBusyChange={setMainBusy}
-          onOpenSideChat={handleOpenSideChat}
-          onRetry={() => void channel.refetch()}
-        />
-      </DetailPanel>
-      {sideEverOpened && !isGroupChannel && channel.data?.threadId ? (
-        <ScopedErrorBoundary
-          channelId={channelId}
-          description="旁白侧边问答渲染出现异常，不影响主对话继续使用。"
-          onDismiss={handleDismissSideError}
-          region="overlay-side-chat"
-          resetKey={`${channelId}:${channel.data.threadId}:${visible && isSideOpen ? "open" : "closed"}`}
-          routePath="overlay:side-chat"
-          scope="overlay"
-          title="侧边问答暂时不可用"
-          variant="overlay"
+        <MessageFind channelId={channelId} visible={visible} />
+        <DetailPanel
+          detail={
+            showFilePreviewPane ? (
+              <LazyFilePreviewDrawer scopeKey={channelId} />
+            ) : canShowBotSettings && agentId !== undefined ? (
+              <LazyAgentProfile agentId={agentId} />
+            ) : null
+          }
+          onClose={handleCloseActiveDetail}
+          // 窄窗口里 DetailPanel 降级为画在 body 上的 Sheet：频道隐藏时一律收起，避免盖在别的页面上。
+          open={visible && (showFilePreviewPane || showSettingsPane)}
+          title={showFilePreviewPane ? "文件预览" : undefined}
         >
-          <LazySideChatDrawer
-            isMainRunning={mainBusy}
-            onInitialQuestionConsumed={clearPendingSideQuestion}
-            onOpenChange={setSideOpen}
-            open={visible && isSideOpen}
-            parentThreadId={channel.data.threadId}
-            pendingInitialQuestion={pendingSideQuestion}
+          {/* DESIGN v4.1：聊天列没有头部；机器人「⋯」与计算机提示在左栏它那一行。藏着时不登记（§98）。 */}
+          {visible && !isGroupChannel ? (
+            <RegisterBotChat
+              agentId={agentId}
+              computerOpen={isWatching}
+              onComputerChange={setWatching}
+              onNewTopic={() =>
+                agentId
+                  ? void navigate({
+                      to: "/channel/new",
+                      search: { agent: agentId, topic: "new" },
+                    })
+                  : undefined
+              }
+              onSettingsChange={(open) => {
+                if (open) {
+                  setPreferFilesOverSettings(false);
+                  closeAllPreviews();
+                }
+                void navigate({
+                  search: (previous) => ({
+                    ...previous,
+                    settings: open ? true : undefined,
+                  }),
+                });
+              }}
+              settingsOpen={showSettingsPane}
+              onHistory={() => setHistoryOpen(true)}
+              onExportShare={() => setExportShareOpen(true)}
+              exportShareDisabled={!hasChannelMessages}
+            />
+          ) : null}
+          {!isGroupChannel && agentId ? (
+            <LazyBotThreadHistoryDialog
+              agentId={agentId}
+              currentThreadId={channel.data?.threadId}
+              onOpenChange={setHistoryOpen}
+              onPick={(threadId) => void openThread(agentId, threadId)}
+              open={historyOpen}
+            />
+          ) : null}
+          {channel.data ? (
+            <LazyExportShareDialog
+              channelId={channelId}
+              channelTitle={channel.data.name}
+              isEmpty={!hasChannelMessages}
+              onOpenChange={setExportShareOpen}
+              open={exportShareOpen}
+            />
+          ) : null}
+          {!isGroupChannel && agentId && channel.data?.agentIds.length === 1 ? (
+            <BotPausedBanner agentId={agentId} />
+          ) : null}
+          <ChannelBody
+            channel={channel.data}
+            error={channel.error}
+            isPending={channel.isPending || releasedAgent !== null}
+            onBusyChange={setMainBusy}
+            onOpenSideChat={handleOpenSideChat}
+            onRetry={() => void channel.refetch()}
           />
-        </ScopedErrorBoundary>
-      ) : null}
-    </div>
+        </DetailPanel>
+        {delegatedMenu.targets ? (
+          <FilePathContextMenu
+            onOpenChange={(nextOpen) =>
+              setDelegatedMenu((prev) => ({ ...prev, open: nextOpen }))
+            }
+            open={delegatedMenu.open}
+            opener={delegatedMenu.opener}
+            point={delegatedMenu.point}
+            targets={delegatedMenu.targets}
+          />
+        ) : null}
+        {sideEverOpened && !isGroupChannel && channel.data?.threadId ? (
+          <ScopedErrorBoundary
+            channelId={channelId}
+            description="旁白侧边问答渲染出现异常，不影响主对话继续使用。"
+            onDismiss={handleDismissSideError}
+            region="overlay-side-chat"
+            resetKey={`${channelId}:${channel.data.threadId}:${visible && isSideOpen ? "open" : "closed"}`}
+            routePath="overlay:side-chat"
+            scope="overlay"
+            title="侧边问答暂时不可用"
+            variant="overlay"
+          >
+            <LazySideChatDrawer
+              isMainRunning={mainBusy}
+              onInitialQuestionConsumed={clearPendingSideQuestion}
+              onOpenChange={setSideOpen}
+              open={visible && isSideOpen}
+              parentThreadId={channel.data.threadId}
+              pendingInitialQuestion={pendingSideQuestion}
+            />
+          </ScopedErrorBoundary>
+        ) : null}
+      </div>
+    </FilePreviewHost>
   );
 });
 

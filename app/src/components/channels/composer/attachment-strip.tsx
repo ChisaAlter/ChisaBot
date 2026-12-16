@@ -13,7 +13,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { motion, useReducedMotion } from "motion/react";
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Lightbox,
   type LightboxImage,
@@ -70,12 +70,33 @@ export type StagedImage = {
   previewUrl?: string;
   alt?: string;
   size?: number;
+  /** 大图后台自动压缩前的原始字节数（与 `compressedSize` 同时存在时渲染 `12.4 MB → 1.8 MB` 标注）。 */
+  originalSize?: number;
+  /** 大图后台自动压缩后的字节数。 */
+  compressedSize?: number;
   loading: boolean;
   /** 禁用该图片的大图预览交互。 */
   disabled?: boolean;
   /** The key its upload's progress is recorded under (the attachment's local id). */
   progressKey?: string;
 };
+
+export function formatCompressedBytesLabel(
+  originalSize?: number,
+  compressedSize?: number,
+): string | undefined {
+  if (
+    typeof originalSize !== "number" ||
+    typeof compressedSize !== "number" ||
+    !Number.isFinite(originalSize) ||
+    !Number.isFinite(compressedSize) ||
+    originalSize <= 0 ||
+    compressedSize <= 0
+  ) {
+    return undefined;
+  }
+  return `${formatByteSize(originalSize)} → ${formatByteSize(compressedSize)}`;
+}
 
 function resolveImagePreviewSrc(image: StagedImage): string | undefined {
   const url = image.url.trim();
@@ -212,6 +233,7 @@ export function AttachmentStrip({
   onDismissFailed,
   onRemove,
   onRetry,
+  onReturnFocusToEditor,
   progress,
 }: {
   /** 内嵌在 20px 圆角输入卡片顶部时收紧底部间距。 */
@@ -222,23 +244,106 @@ export function AttachmentStrip({
   onDismissFailed?: (id: string) => void;
   onRemove: (id: string) => void;
   onRetry?: (id: string) => void;
+  /** 最后一个附件被移除后，将焦点归还给聊天输入框编辑器（避免焦点落回 document.body）。 */
+  onReturnFocusToEditor?: () => void;
   progress?: UploadProgressStore;
 }) {
   const occupied = images.length > 0 || files.length > 0 || failed.length > 0;
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const removeButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusRef = useRef<
+    { kind: "item"; targetId: string } | { kind: "editor" } | null
+  >(null);
+
+  const orderedIds = useMemo(
+    () => [
+      ...images.map((image) => image.id),
+      ...files.map((file) => file.id),
+      ...failed.map((upload) => upload.id),
+    ],
+    [images, files, failed],
+  );
+  const orderedIdsKey = orderedIds.join("\0");
+
+  const bindRemoveButtonRef = useCallback(
+    (id: string, node: HTMLButtonElement | null) => {
+      if (node) {
+        removeButtonRefs.current.set(id, node);
+      } else {
+        removeButtonRefs.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  const scheduleFocusAfterRemoval = useCallback(
+    (removedId: string) => {
+      const removedIndex = orderedIds.indexOf(removedId);
+      const remaining = orderedIds.filter((id) => id !== removedId);
+      if (remaining.length > 0) {
+        const nextIndex =
+          removedIndex >= 0 ? Math.min(removedIndex, remaining.length - 1) : 0;
+        const targetId = remaining[nextIndex];
+        pendingFocusRef.current = targetId
+          ? { kind: "item", targetId }
+          : { kind: "editor" };
+      } else {
+        pendingFocusRef.current = { kind: "editor" };
+      }
+    },
+    [orderedIds],
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: orderedIdsKey 变化代表某张附件卡片刚完成卸载提交，此时同步顺移焦点
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+
+    if (pending.kind === "item") {
+      const targetBtn = removeButtonRefs.current.get(pending.targetId);
+      if (targetBtn?.isConnected) {
+        targetBtn.focus();
+        return;
+      }
+    }
+
+    onReturnFocusToEditor?.();
+    if (
+      typeof document !== "undefined" &&
+      (!document.activeElement || document.activeElement === document.body)
+    ) {
+      const scope =
+        listRef.current?.closest(".composer-frame, form") ??
+        listRef.current?.parentElement;
+      const fallbackEditor = scope?.querySelector<HTMLElement>(
+        '[contenteditable="true"], textarea, input:not([type="file"])',
+      );
+      fallbackEditor?.focus();
+    }
+  }, [orderedIdsKey, onReturnFocusToEditor]);
 
   const previewItems = useMemo(
     () =>
       images.flatMap((image) => {
         const src = resolveImagePreviewSrc(image);
         if (!src || image.disabled) return [];
+        const compressionLabel = formatCompressedBytesLabel(
+          image.originalSize,
+          image.compressedSize,
+        );
+        const displayName =
+          compressionLabel && image.alt
+            ? `${image.alt}（${compressionLabel}）`
+            : image.alt;
         return [
           {
             id: image.id,
             lightbox: {
               src,
               alt: image.alt ?? "附件",
-              name: image.alt,
+              name: displayName,
             } satisfies LightboxImage,
           },
         ];
@@ -282,10 +387,18 @@ export function AttachmentStrip({
               ? "composer-attachments flex flex-wrap items-start gap-1.5 pb-2"
               : "composer-attachments flex flex-wrap items-start gap-2 pb-3"
           }
+          ref={listRef}
         >
           {images.map((image) => {
             const previewSrc = resolveImagePreviewSrc(image);
             const imageLabel = image.alt ?? "附件";
+            const compressionLabel = formatCompressedBytesLabel(
+              image.originalSize,
+              image.compressedSize,
+            );
+            const previewTitle = compressionLabel
+              ? `预览 ${imageLabel}（已压缩：${compressionLabel}）`
+              : `预览 ${imageLabel}`;
             const progressKey =
               image.progressKey ?? uploadKey(image.alt, image.size);
 
@@ -303,7 +416,11 @@ export function AttachmentStrip({
                    */
                   <div className="relative size-20">
                     <Skeleton
-                      aria-label={`${imageLabel}，正在上传`}
+                      aria-label={
+                        compressionLabel
+                          ? `${imageLabel}（${compressionLabel}），正在上传`
+                          : `${imageLabel}，正在上传`
+                      }
                       className="size-20 rounded-xl"
                       role="img"
                     />
@@ -316,7 +433,7 @@ export function AttachmentStrip({
                 ) : (
                   <div className="relative size-20">
                     <button
-                      aria-label={`预览 ${imageLabel}`}
+                      aria-label={previewTitle}
                       className="block size-20 cursor-zoom-in overflow-hidden rounded-xl border border-[var(--control-border)] bg-[var(--control-bg)] p-0 outline-none disabled:cursor-default"
                       data-surface="control"
                       disabled={image.disabled}
@@ -324,7 +441,7 @@ export function AttachmentStrip({
                         if (image.disabled) return;
                         setPreviewImageId(image.id);
                       }}
-                      title={`预览 ${imageLabel}`}
+                      title={previewTitle}
                       type="button"
                     >
                       <img
@@ -341,12 +458,24 @@ export function AttachmentStrip({
                         progressKey={progressKey}
                         store={progress}
                       />
+                    ) : compressionLabel ? (
+                      <span
+                        className="pointer-events-none absolute inset-x-1 bottom-1 truncate rounded bg-background/85 px-1 text-center text-[10px] text-foreground tabular-nums shadow-xs"
+                        data-testid="attachment-compressed-size"
+                        title={`已自动压缩：${compressionLabel}`}
+                      >
+                        {compressionLabel}
+                      </span>
                     ) : null}
                   </div>
                 )}
                 <RemoveButton
+                  buttonRef={(node) => bindRemoveButtonRef(image.id, node)}
                   name={image.alt ?? "附件"}
-                  onRemove={() => onRemove(image.id)}
+                  onRemove={() => {
+                    scheduleFocusAfterRemoval(image.id);
+                    onRemove(image.id);
+                  }}
                 />
               </Staged>
             );
@@ -409,8 +538,12 @@ export function AttachmentStrip({
                 )}
               </div>
               <RemoveButton
+                buttonRef={(node) => bindRemoveButtonRef(file.id, node)}
                 name={file.name}
-                onRemove={() => onRemove(file.id)}
+                onRemove={() => {
+                  scheduleFocusAfterRemoval(file.id);
+                  onRemove(file.id);
+                }}
               />
             </Staged>
           ))}
@@ -448,8 +581,12 @@ export function AttachmentStrip({
                 </button>
               </div>
               <RemoveButton
+                buttonRef={(node) => bindRemoveButtonRef(upload.id, node)}
                 name={upload.name}
-                onRemove={() => onDismissFailed?.(upload.id)}
+                onRemove={() => {
+                  scheduleFocusAfterRemoval(upload.id);
+                  onDismissFailed?.(upload.id);
+                }}
               />
             </Staged>
           ))}
@@ -515,9 +652,11 @@ function Staged({
  * `overflow-hidden` box, and anything outside the tile is clipped while that runs.
  */
 function RemoveButton({
+  buttonRef,
   name,
   onRemove,
 }: {
+  buttonRef?: React.Ref<HTMLButtonElement>;
   name: string;
   onRemove: () => void;
 }) {
@@ -526,11 +665,12 @@ function RemoveButton({
       aria-label={`移除 ${name}`}
       // `touch-target` widens the hit area to 44×44 with a pseudo-element (styles.css) while the
       // drawn circle stays 20px: a finger could not reliably land on the visible dot.
-      className="touch-target absolute top-1 right-1 z-10 grid size-5 place-items-center rounded-full border border-border bg-background/90 text-muted-foreground shadow-sm transition-colors hover:text-foreground"
+      className="touch-target absolute top-1 right-1 z-10 grid size-5 place-items-center rounded-full border border-border bg-background/90 text-muted-foreground shadow-sm outline-none transition-colors hover:text-foreground"
       onClick={(event) => {
         event.stopPropagation();
         onRemove();
       }}
+      ref={buttonRef}
       type="button"
     >
       <IconX className="size-3" />

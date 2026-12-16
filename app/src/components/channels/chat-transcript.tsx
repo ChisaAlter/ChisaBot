@@ -16,6 +16,7 @@ import {
   type VirtualCell,
   VirtualTranscriptRows,
 } from "@/components/channels/virtual-transcript";
+import { AssistantSelectionBar } from "@/components/chat/assistant-selection-bar";
 import {
   confirmResumeId,
   LooseConfirmCards,
@@ -1303,6 +1304,10 @@ function ChatTranscriptImpl({
               viewportRef={viewportRef}
               virtual={virtual}
               virtualIds={virtualCells.map((cell) => cell.id)}
+            />
+            <AssistantSelectionBar
+              containerRef={viewportRef}
+              syncKey={`${channelId ?? scrollKey ?? ""}:${items.length}:${items[items.length - 1]?.id ?? ""}`}
             />
             {BOTTOM_PILL}
             <VisibleApprovalPoll enabled={approvalsEnabled} />

@@ -8,6 +8,8 @@
  *  - 每帧按积压量放字：速度 = 积压 / TAU（指数追赶），积压大就快、积压小就慢，最少 MIN_CPS 字/秒；
  *  - 硬上限：任何一个字从收到到显示不超过 MAX_LAG_MS（落后太多就直接追上），所以不会越拖越慢；
  *  - 切口不落在 Markdown 记号中间（「**」「- 」「1. 」「```」等一起放出），避免一帧里先画成别的样子；
+ *  - 流尾未闭合稳定化（stabilizeStreamingMarkdown）：缓冲半截代码围栏头部、半截未成行 GFM 表头分隔行与未闭合 `\[...`
+ *    块级公式，待结构成型或闭合后平滑露出（纯文本缓冲，零高频模糊动效）；
  *  - 新内容不是旧内容的延续（重新生成、换了一条）就直接整段显示。
  *
  * 纯函数，不碰 DOM / React；节拍和「标签页隐藏 / 减少动态效果时立刻显示」在 use-smooth-text.ts。
@@ -152,6 +154,7 @@ const SYNTAX = new Set([
   "<",
   "&",
   ":",
+  "$",
 ]);
 /** 行首的块记号：列表、标题、引用、有序列表、代码围栏、表格行。 */
 const LINE_MARKER =
@@ -161,7 +164,7 @@ const LINE_MARKER =
  * 把切口挪到一个「画出来不会变样」的位置（只往后挪，最多 24 个字符）：
  *  - 不拆开代理对（emoji、生僻字）；
  *  - 行首记号（「- 」「1. 」「## 」「> 」「```ts」）连同后面第一个正文字一起放出；
- *  - 行内记号（「**」「`」「[」「](」等）连同后面紧跟的一个字一起放出。
+ *  - 行内记号（「**」「`」「[」「](」「\[」「$$」等）连同后面紧跟的一个字一起放出。
  */
 export function snapCut(text: string, cut: number): number {
   const len = text.length;
@@ -195,4 +198,280 @@ export function snapCut(text: string, cut: number): number {
     if (code >= 0xd800 && code <= 0xdbff) c++;
   }
   return Math.min(c, len);
+}
+
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/;
+const PARTIAL_FENCE_HEAD_RE = /^[ \t]{0,3}(?:`{1,2}|~{1,2})$/;
+const PARTIAL_TABLE_DIVIDER_DRAFT_RE = /^[ \t]*\|?[ \t:|-]*$/;
+
+function isEscapedAt(text: string, index: number): boolean {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) {
+    slashes++;
+  }
+  return slashes % 2 === 1;
+}
+
+function skipClosedInlineCode(text: string, start: number): number {
+  let ticks = 0;
+  while (start + ticks < text.length && text[start + ticks] === "`") ticks++;
+  if (ticks === 0) return -1;
+  let pos = start + ticks;
+  while (pos < text.length) {
+    if (text[pos] === "`") {
+      let run = 0;
+      while (pos + run < text.length && text[pos + run] === "`") run++;
+      if (run === ticks) return pos + run;
+      pos += run;
+      continue;
+    }
+    pos++;
+  }
+  return -1;
+}
+
+function splitUnescapedTableCells(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return [];
+  let body = trimmed;
+  if (body.startsWith("|")) body = body.slice(1);
+  if (body.endsWith("|") && !isEscapedAt(body, body.length - 1)) {
+    body = body.slice(0, -1);
+  }
+  const cells: string[] = [];
+  let cellStart = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "|" && !isEscapedAt(body, i)) {
+      cells.push(body.slice(cellStart, i).trim());
+      cellStart = i + 1;
+    }
+  }
+  cells.push(body.slice(cellStart).trim());
+  return cells;
+}
+
+function isTableHeaderRowCandidate(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|") && !trimmed.includes("|")) return false;
+  const cells = splitUnescapedTableCells(trimmed);
+  return cells.length >= 1 && cells.some((c) => c.length > 0);
+}
+
+function isCompleteGfmDelimiterLine(
+  line: string,
+  expectedCols?: number,
+  requireClosingPipe = false,
+): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return false;
+  if (
+    requireClosingPipe &&
+    (!trimmed.endsWith("|") || isEscapedAt(trimmed, trimmed.length - 1))
+  ) {
+    return false;
+  }
+  const cells = splitUnescapedTableCells(trimmed);
+  if (cells.length === 0) return false;
+  if (expectedCols !== undefined && cells.length !== expectedCols) return false;
+  return cells.every((cell) => /^:?-{1,}:?$/.test(cell));
+}
+
+function isEstablishedTableLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|")) return false;
+  return (
+    (trimmed.endsWith("|") && !isEscapedAt(trimmed, trimmed.length - 1)) ||
+    isCompleteGfmDelimiterLine(trimmed)
+  );
+}
+
+/**
+ * 在非围栏代码块、非行内反引号区域查找流尾尚未闭合的 `\[...` 块级公式起点索引。
+ * 返回 `-1` 表示不存在未闭合的 `\[`。
+ */
+function findUnclosedBracketMathStart(source: string): number {
+  let i = 0;
+  let inFence: { char: "`" | "~"; len: number } | null = null;
+  let openBracketMath = -1;
+
+  while (i < source.length) {
+    const atLineStart = i === 0 || source[i - 1] === "\n";
+    if (atLineStart) {
+      const lineEnd = source.indexOf("\n", i);
+      const nextLineIdx = lineEnd === -1 ? source.length : lineEnd + 1;
+      const line = source.slice(i, lineEnd === -1 ? source.length : lineEnd);
+      if (!inFence) {
+        const match = FENCE_OPEN_RE.exec(line);
+        if (match && !(match[1]?.[0] === "`" && match[2]?.includes("`"))) {
+          const fenceToken = match[1] ?? "```";
+          inFence = {
+            char: fenceToken[0] as "`" | "~",
+            len: fenceToken.length,
+          };
+          i = nextLineIdx;
+          continue;
+        }
+      } else {
+        const closeRe = new RegExp(
+          `^[ \\t]{0,3}${inFence.char}{${inFence.len},}[ \\t]*$`,
+        );
+        if (closeRe.test(line)) {
+          inFence = null;
+        }
+        i = nextLineIdx;
+        continue;
+      }
+    }
+
+    if (source[i] === "`" && !isEscapedAt(source, i)) {
+      const closedEnd = skipClosedInlineCode(source, i);
+      if (closedEnd !== -1) {
+        i = closedEnd;
+        continue;
+      }
+      // 流尾未闭合的行内反引号：内部不按块级公式截断
+      break;
+    }
+
+    if (source[i] === "\\" && !isEscapedAt(source, i)) {
+      const nextChar = source[i + 1];
+      if (nextChar === "[" && openBracketMath === -1) {
+        openBracketMath = i;
+        i += 2;
+        continue;
+      }
+      if (nextChar === "]" && openBracketMath !== -1) {
+        openBracketMath = -1;
+        i += 2;
+        continue;
+      }
+    }
+
+    i++;
+  }
+
+  return openBracketMath;
+}
+
+function hasOddUnescapedToken(text: string, token: string): boolean {
+  let odd = false;
+  for (let pos = 0; pos < text.length; ) {
+    const found = text.indexOf(token, pos);
+    if (found < 0) break;
+    if (!isEscapedAt(text, found)) odd = !odd;
+    pos = found + token.length;
+  }
+  return odd;
+}
+
+function hideTrailingIncompleteMarker(text: string): string {
+  if (/(^|[^\\])\\$/.test(text)) return text.slice(0, -1);
+  if (/\\[([]$/.test(text) && !isEscapedAt(text, text.length - 2)) {
+    return text.slice(0, -2);
+  }
+  if (text.endsWith("$$") && hasOddUnescapedToken(text, "$$")) {
+    return text.slice(0, -2);
+  }
+  if (text.endsWith("~~") && hasOddUnescapedToken(text, "~~")) {
+    return text.slice(0, -2);
+  }
+  const runMatch = /(`{1,3}|\*{1,3})$/.exec(text);
+  if (runMatch?.[1]) {
+    const before = text.slice(0, -runMatch[1].length);
+    if (!before || /[\s([{\u2014\u2013-]$/.test(before)) return before;
+  }
+  return text;
+}
+
+/**
+ * 流式渲染期未闭合语法稳定化：
+ * 1. 缓冲/隐藏流尾尚未闭合的半截代码围栏头部（如 ` ``` `、` ```ts ` 或刚换行尚无代码字符的空围栏头）；
+ * 2. 缓冲/隐藏流尾尚未闭合的 `\[...` 块级数学公式，待 `\]` 闭合后一次性渲染为 KaTeX Display Math；
+ * 3. 缓冲/隐藏流尾半截未成行的 GFM 表头与尚未完成的分隔行，待表头分隔行成型后直接渲染完整 `<table>`；
+ * 4. 清理流尾刚露头的孤立半截行内记号。
+ */
+export function stabilizeStreamingMarkdown(
+  source: string,
+  streaming = true,
+): string {
+  if (!streaming || !source) return source;
+
+  const lines = source.split("\n");
+  let openFence: { char: "`" | "~"; len: number; lineIndex: number } | null =
+    null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    if (!openFence) {
+      const match = FENCE_OPEN_RE.exec(line);
+      if (match && !(match[1]?.[0] === "`" && match[2]?.includes("`"))) {
+        const fenceToken = match[1] ?? "```";
+        openFence = {
+          char: fenceToken[0] as "`" | "~",
+          len: fenceToken.length,
+          lineIndex: i,
+        };
+      }
+    } else {
+      const closeRe = new RegExp(
+        `^[ \\t]{0,3}${openFence.char}{${openFence.len},}[ \\t]*$`,
+      );
+      if (closeRe.test(line)) {
+        openFence = null;
+      }
+    }
+  }
+
+  if (openFence) {
+    const body = lines.slice(openFence.lineIndex + 1).join("\n");
+    if (lines.length < openFence.lineIndex + 2 || body.trim().length === 0) {
+      return lines.slice(0, openFence.lineIndex).join("\n").trimEnd();
+    }
+    return source;
+  }
+
+  const lastIdx = lines.length - 1;
+  const lastLine = lines[lastIdx] ?? "";
+
+  if (PARTIAL_FENCE_HEAD_RE.test(lastLine)) {
+    return lines.slice(0, lastIdx).join("\n").trimEnd();
+  }
+
+  const unclosedBracketMathIdx = findUnclosedBracketMathStart(source);
+  if (unclosedBracketMathIdx !== -1) {
+    return source.slice(0, unclosedBracketMathIdx).trimEnd();
+  }
+
+  const prevLine = lastIdx >= 1 ? (lines[lastIdx - 1] ?? "") : "";
+  const prevPrevLine = lastIdx >= 2 ? (lines[lastIdx - 2] ?? "") : "";
+
+  if (
+    /^[ \t]*\|/.test(lastLine) &&
+    !isEstablishedTableLine(prevLine) &&
+    !isCompleteGfmDelimiterLine(prevLine)
+  ) {
+    return lines.slice(0, lastIdx).join("\n").trimEnd();
+  }
+
+  if (
+    lastIdx >= 1 &&
+    /^[ \t]*\|/.test(prevLine) &&
+    isTableHeaderRowCandidate(prevLine) &&
+    !isEstablishedTableLine(prevPrevLine) &&
+    !isCompleteGfmDelimiterLine(prevPrevLine) &&
+    PARTIAL_TABLE_DIVIDER_DRAFT_RE.test(lastLine)
+  ) {
+    const headerCols = splitUnescapedTableCells(prevLine).length;
+    const headerClosesWithPipe = prevLine.trim().endsWith("|");
+    if (
+      !isCompleteGfmDelimiterLine(lastLine, headerCols, headerClosesWithPipe)
+    ) {
+      return lines
+        .slice(0, lastIdx - 1)
+        .join("\n")
+        .trimEnd();
+    }
+  }
+
+  return hideTrailingIncompleteMarker(source);
 }

@@ -452,7 +452,7 @@ describe("check-arch Rule 18 (css-form-control-border-and-focus-contracts)", () 
   });
 });
 
-describe("check-arch Rule 21 (no-focus-border)", () => {
+describe("check-arch Rule 24 (no-focus-border)", () => {
   test("forbids CSS focus outlines, box-shadow rings, and border highlights while allowing suppression", () => {
     const bad = findCssNoFocusBorderViolations(
       `
@@ -463,7 +463,7 @@ describe("check-arch Rule 21 (no-focus-border)", () => {
       "app/src/styles.css",
     );
     expect(bad).toHaveLength(5);
-    expect(bad.every((v) => v.rule === "Rule 21 (no-focus-border)")).toBe(true);
+    expect(bad.every((v) => v.rule === "Rule 24 (no-focus-border)")).toBe(true);
 
     const good = findCssNoFocusBorderViolations(
       `
