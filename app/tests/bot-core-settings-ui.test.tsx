@@ -30,6 +30,7 @@ import type {
   BotCoreReadinessAlert as BotCoreReadinessAlertComponent,
   BotCoreSelector as BotCoreSelectorComponent,
 } from "@/components/agents/bot-core-selector";
+import { resetToastsForTest, Toaster } from "@/components/ui/toast";
 import {
   agentCoreKeys,
   type BotCoreEngineStateView,
@@ -80,6 +81,7 @@ afterEach(async () => {
   for (const client of activeClients.splice(0)) {
     client.clear();
   }
+  resetToastsForTest();
   globalThis.fetch = realFetch;
 });
 
@@ -297,13 +299,15 @@ describe("BotCoreReadinessAlert DSH 恢复动作", () => {
         probeCalls += 1;
         return new Response(
           JSON.stringify({
-            status: "ready",
-            nodeVersion: "v24.10.0",
-            nodeSupported: true,
-            runtimeEntryFound: true,
-            running: true,
-            version: "0.2.2",
-            checkedAt: new Date().toISOString(),
+            dshHealth: {
+              status: "ready",
+              nodeVersion: "v24.10.0",
+              nodeSupported: true,
+              runtimeEntryFound: true,
+              running: true,
+              version: "0.2.2",
+              checkedAt: new Date().toISOString(),
+            },
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -333,8 +337,11 @@ describe("BotCoreReadinessAlert DSH 恢复动作", () => {
       options: [dshDown, makeNativeBuiltin({ isDefaultCore: false })],
     });
 
-    const { getByTestId } = await renderInRouter(
-      <BotCoreReadinessAlert agentId={state.agentId} />,
+    const { getByTestId, findByText } = await renderInRouter(
+      <>
+        <BotCoreReadinessAlert agentId={state.agentId} />
+        <Toaster />
+      </>,
       { coreState: state },
     );
 
@@ -345,6 +352,7 @@ describe("BotCoreReadinessAlert DSH 恢复动作", () => {
     await waitFor(() => {
       expect(probeCalls).toBe(1);
     });
+    await findByText("DSH 探活成功（0.2.2）");
   });
 
   test("无探活权限的普通成员仅看到只读提示而不渲染探活按钮", async () => {
