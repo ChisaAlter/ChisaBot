@@ -272,19 +272,29 @@ function discoverPlaywrightCacheBinaries(): string[] {
   return found;
 }
 
-export function resolveChromiumExecutable(explicit?: string): string {
+export function resolveChromiumExecutable(explicit?: string, preferHeadlessShell = false): string {
   const candidates: string[] = [];
   if (explicit) candidates.push(explicit);
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
     candidates.push(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH);
   }
+  const cached = discoverPlaywrightCacheBinaries();
   try {
     const pwPath = chromium.executablePath();
-    if (pwPath) candidates.push(pwPath);
+    if (pwPath) {
+      const revision = pwPath.match(/[/\\]chromium-(\d+)[/\\]/)?.[1];
+      if (preferHeadlessShell && revision) {
+        const shell = cached.find((file) =>
+          file.includes(`${path.sep}chromium_headless_shell-${revision}${path.sep}`),
+        );
+        if (shell) candidates.push(shell);
+      }
+      candidates.push(pwPath);
+    }
   } catch {
     // 忽略未安装内置二进制的情况，继续探测缓存与系统浏览器
   }
-  candidates.push(...discoverPlaywrightCacheBinaries());
+  candidates.push(...cached);
 
   if (process.platform === "win32") {
     const pf = process.env.ProgramFiles ?? "C:\\Program Files";
@@ -599,7 +609,7 @@ export async function runRenderBudgetSuite(
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const repoRoot = path.resolve(currentDir, "..", "..", "..");
   const distDir = options.distDir ?? path.join(repoRoot, "app", "dist");
-  const executablePath = resolveChromiumExecutable(options.executablePath);
+  const executablePath = resolveChromiumExecutable(options.executablePath, true);
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "chisabot-render-budget-"));
   const screenshots: string[] = [];
 
