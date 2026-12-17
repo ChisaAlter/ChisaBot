@@ -1,14 +1,16 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { EventEmitter } from "node:events";
 import {
-  type ClientRequest,
   Agent as HttpAgent,
   request as httpRequest,
   type IncomingMessage,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP, connect as netConnect, type Socket } from "node:net";
+import type { Readable } from "node:stream";
 import { type TLSSocket, connect as tlsConnect } from "node:tls";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { Client as TunnelClient } from "undici-tunnel";
 import { OPS_CODES } from "../ops-codes";
 import { bumpOps } from "../ops-counters";
 import {
@@ -821,7 +823,9 @@ type Hop = {
   location?: string;
 };
 
-function flatHeaders(message: IncomingMessage): Record<string, string> {
+type HopResponse = Readable & Pick<IncomingMessage, "headers" | "statusCode">;
+
+function flatHeaders(message: HopResponse): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(message.headers)) {
     if (value === undefined) continue;
@@ -879,15 +883,60 @@ class OneShotTunnelAgent extends HttpAgent {
   }
 }
 
+type HopRequest = {
+  on(event: "error", listener: (error: Error) => void): void;
+  end(body?: GuardedFetchOptions["body"]): void;
+  destroy(): void;
+};
+
 function sendViaTransport(
   url: URL,
   transport: HopTransport,
   method: string,
   headers: Record<string, string>,
-  onResponse: (res: IncomingMessage) => void,
-): ClientRequest {
+  onResponse: (res: HopResponse) => void,
+): HopRequest {
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   if (transport.kind === "tunnel") {
+    if (process.versions.bun) {
+      const { socket } = transport;
+      const client = new TunnelClient(url.origin, {
+        pipelining: 0,
+        headersTimeout: 0,
+        bodyTimeout: 0,
+        connect: (_, callback) => {
+          queueMicrotask(() => {
+            if (socket.destroyed) callback(new Error("代理连接已关闭"), null);
+            else callback(null, socket);
+          });
+        },
+      });
+      const events = new EventEmitter();
+      return Object.assign(events, {
+        destroy() {
+          socket.destroy();
+          void client.destroy();
+        },
+        end(body?: GuardedFetchOptions["body"]) {
+          void client
+            .request({
+              path: `${url.pathname}${url.search}`,
+              method,
+              headers,
+              body,
+              idempotent: false,
+            })
+            .then(({ statusCode, headers, body }) => {
+              void client.close();
+              onResponse(Object.assign(body, { statusCode, headers }));
+            })
+            .catch((error) => {
+              void client.destroy();
+              events.emit("error", error);
+            });
+        },
+      });
+    }
     const req = httpRequest(
       {
         protocol: "http:",
@@ -896,13 +945,10 @@ function sendViaTransport(
         path: `${url.pathname}${url.search}`,
         method,
         headers,
-        // Bun ignores `createConnection` when `agent: false`; a single-use HttpAgent
-        // works identically in both Bun and Node.js.
         agent: new OneShotTunnelAgent(transport.socket),
       },
       onResponse,
     );
-    // Bun's node:http does not auto-resume a socket paused during SOCKS5/CONNECT handshake.
     req.once("socket", (socket) => {
       queueMicrotask(() => {
         if (!socket.destroyed) socket.resume();
@@ -990,7 +1036,7 @@ function oneHop(
       return reject(new Error("请求超时"));
     }
     let settled = false;
-    let activeRes: import("node:http").IncomingMessage | undefined;
+    let activeRes: HopResponse | undefined;
     let activeDecoder: ReturnType<typeof decoderFor> | undefined;
     const teardownStream = () => {
       if (activeRes && activeDecoder) {

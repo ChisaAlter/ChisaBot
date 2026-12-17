@@ -272,19 +272,29 @@ function discoverPlaywrightCacheBinaries(): string[] {
   return found;
 }
 
-export function resolveChromiumExecutable(explicit?: string): string {
+export function resolveChromiumExecutable(explicit?: string, preferHeadlessShell = false): string {
   const candidates: string[] = [];
   if (explicit) candidates.push(explicit);
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
     candidates.push(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH);
   }
+  const cached = discoverPlaywrightCacheBinaries();
   try {
     const pwPath = chromium.executablePath();
-    if (pwPath) candidates.push(pwPath);
+    if (pwPath) {
+      const revision = pwPath.match(/[/\\]chromium-(\d+)[/\\]/)?.[1];
+      if (preferHeadlessShell && revision) {
+        const shell = cached.find((file) =>
+          file.includes(`${path.sep}chromium_headless_shell-${revision}${path.sep}`),
+        );
+        if (shell) candidates.push(shell);
+      }
+      candidates.push(pwPath);
+    }
   } catch {
     // 忽略未安装内置二进制的情况，继续探测缓存与系统浏览器
   }
-  candidates.push(...discoverPlaywrightCacheBinaries());
+  candidates.push(...cached);
 
   if (process.platform === "win32") {
     const pf = process.env.ProgramFiles ?? "C:\\Program Files";
@@ -599,7 +609,7 @@ export async function runRenderBudgetSuite(
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const repoRoot = path.resolve(currentDir, "..", "..", "..");
   const distDir = options.distDir ?? path.join(repoRoot, "app", "dist");
-  const executablePath = resolveChromiumExecutable(options.executablePath);
+  const executablePath = resolveChromiumExecutable(options.executablePath, true);
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "chisabot-render-budget-"));
   const screenshots: string[] = [];
 
@@ -654,7 +664,22 @@ export async function runRenderBudgetSuite(
         `${err instanceof Error ? err.message : String(err)}\ndiag=${JSON.stringify(diag)}\npageErrors=${JSON.stringify(pageErrors)}`,
       );
     }
-    await page.waitForSelector('[data-virtual-cell]', { timeout: 15_000 });
+    await page.waitForSelector(
+      '[data-testid="virtual-transcript"]:not(:has([data-virtual-fallback])) [data-virtual-cell]',
+      { timeout: 15_000 },
+    );
+    await page.waitForFunction(() => {
+      const scripts = performance.getEntriesByType("resource").filter(
+        (entry) => new URL(entry.name).pathname.endsWith(".js"),
+      );
+      return scripts.length > 0 && scripts.every(
+        (entry) => performance.now() - entry.startTime - entry.duration > 500,
+      );
+    }, undefined, { timeout: 15_000 });
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestIdleCallback(() => resolve());
+    }));
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await settleFrames(page, 4);
 
     // ── 场景 A：默认 GPU 合成预算 ──
@@ -728,6 +753,13 @@ export async function runRenderBudgetSuite(
 
     // ── 场景 C：左栏折叠布局重排预算（展开 ↔ 58px 微轨） ──
     const measureSidebarToggle = async () => {
+      const toggleBtn = page
+        .locator(
+          '.glass-roster-toggle:visible, button[aria-label="展开机器人列表"]:visible',
+        )
+        .first();
+      await toggleBtn.hover({ timeout: 5_000 });
+      await settleFrames(page, 2);
       await page.evaluate(() => {
         const stage = document.querySelector<HTMLElement>(".a-stage");
         const w = window as unknown as {
@@ -750,18 +782,29 @@ export async function runRenderBudgetSuite(
         }
       });
       await settleFrames(page, 2);
+      await page.evaluate(() => {
+        performance.mark("sidebar-start");
+        document.addEventListener("click", () => performance.mark("sidebar-click"), {
+          once: true,
+          capture: true,
+        });
+      });
       await startLongTaskRecording(page);
-
-      const toggleBtn = page
-        .locator(
-          '.glass-roster-toggle:visible, button[aria-label="展开机器人列表"]:visible',
-        )
-        .first();
-      await toggleBtn.waitFor({ state: "visible", timeout: 5_000 });
       await toggleBtn.click();
       await page.waitForTimeout(400);
 
       const longTasks = await stopLongTaskRecording(page);
+      if (longTasks.length) {
+        const timings = await page.evaluate(() => {
+          const start = performance.getEntriesByName("sidebar-start").at(-1)?.startTime ?? 0;
+          const click = performance.getEntriesByName("sidebar-click").at(-1)?.startTime;
+          const frames = performance.getEntriesByType("long-animation-frame")
+            .filter((frame) => frame.startTime >= start)
+            .map((frame) => frame.toJSON());
+          return { start, click, frames };
+        });
+        console.warn("Sidebar interaction timing (ms)", JSON.stringify(timings));
+      }
       const resizeCount = await page.evaluate(() => {
         const w = window as unknown as {
           __stageResizeCount?: number;
@@ -816,13 +859,16 @@ export async function runRenderBudgetSuite(
       await page.waitForSelector('[data-slot="page-shell"]', {
         timeout: 10_000,
       });
+      await page.waitForSelector('[data-testid="optics-tuning-toggle"]', {
+        timeout: 10_000,
+      });
     } catch (err) {
       const diag = await page.evaluate(() => ({
         url: location.href,
         text: document.body?.textContent?.slice(0, 400) ?? "",
       }));
       throw new Error(
-        `settings page-shell timeout: ${err instanceof Error ? err.message : String(err)} diag=${JSON.stringify(diag)}`,
+        `settings warmup timeout: ${err instanceof Error ? err.message : String(err)} diag=${JSON.stringify(diag)}`,
       );
     }
     await settleFrames(page, 4);
@@ -958,14 +1004,13 @@ export async function runRenderBudgetSuite(
 
     // 3) 经真实用户点击路径切换至设置页再返回对话（跨 scope 整页切换预算：maxLongTask <= 150ms 且 CDP layoutMs <= 25ms）
     await page.locator('[data-testid="sidebar-account-dock"]').first().click();
-    await page
-      .getByRole("menuitem", { name: "设置" })
-      .first()
-      .waitFor({ state: "visible", timeout: 5_000 });
+    const settingsItem = page.getByRole("menuitem", { name: "设置" }).first();
+    await settingsItem.hover({ timeout: 5_000 });
+    await settleFrames(page, 2);
 
     const layoutBeforeSettings = await snapLayoutDurationSec();
     await startLongTaskRecording(page);
-    await page.getByRole("menuitem", { name: "设置" }).first().click();
+    await settingsItem.click();
     await page.waitForSelector('[data-testid="optics-tuning-toggle"]', {
       timeout: 5_000,
     });
@@ -976,9 +1021,12 @@ export async function runRenderBudgetSuite(
       (layoutAfterSettings - layoutBeforeSettings) * 1000,
     );
 
+    const backToChat = page.getByRole("link", { name: "返回聊天" }).first();
+    await backToChat.hover({ timeout: 5_000 });
+    await settleFrames(page, 2);
     const layoutBeforeReturn = await snapLayoutDurationSec();
     await startLongTaskRecording(page);
-    await page.getByRole("link", { name: "返回聊天" }).first().click();
+    await backToChat.click();
     await page.waitForSelector('[data-testid="virtual-transcript"]', {
       timeout: 5_000,
     });

@@ -3560,7 +3560,7 @@ html .glass-side-card .side-search:focus-within {
   flex: none;
   border-radius: 10px;
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
+  border: 1px solid var(--input);
   color: var(--ink-3);
   cursor: text;
   transition: background var(--dur-2) var(--ease-std), border-color var(--dur-2) var(--ease-std), box-shadow var(--dur-2) var(--ease-out);
@@ -12023,7 +12023,7 @@ html[data-phone] .dyn-approval-nav-btn { width: 44px; height: 44px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-perf="on"]):not([data-motion-rest="1"]) {
+  html:not([data-perf="on"]):not([data-motion-rest="1"]) :is(.dyn-shell, .working-bars, .living-island-wave) {
     --island-edge-flow: dynEdgeFlow 2.4s ease-in-out infinite;
     --island-edge-done: dynEdgeDone 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     --island-bars: living-island-bar 1.05s ease-in-out infinite;
@@ -12889,7 +12889,7 @@ html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
   padding: 0 10px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
+  border: 1px solid var(--input);
   color: var(--ink-4);
   font-size: var(--fs-14);
   line-height: 1;
