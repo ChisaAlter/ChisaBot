@@ -658,6 +658,17 @@ export async function runRenderBudgetSuite(
       '[data-testid="virtual-transcript"]:not(:has([data-virtual-fallback])) [data-virtual-cell]',
       { timeout: 15_000 },
     );
+    await page.waitForFunction(() => {
+      const scripts = performance.getEntriesByType("resource").filter(
+        (entry) => new URL(entry.name).pathname.endsWith(".js"),
+      );
+      return scripts.length > 0 && scripts.every(
+        (entry) => performance.now() - entry.startTime - entry.duration > 500,
+      );
+    }, undefined, { timeout: 15_000 });
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      requestIdleCallback(() => resolve());
+    }));
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await settleFrames(page, 4);
 
@@ -761,11 +772,29 @@ export async function runRenderBudgetSuite(
         }
       });
       await settleFrames(page, 2);
+      await page.evaluate(() => {
+        performance.mark("sidebar-start");
+        document.addEventListener("click", () => performance.mark("sidebar-click"), {
+          once: true,
+          capture: true,
+        });
+      });
       await startLongTaskRecording(page);
       await toggleBtn.click();
       await page.waitForTimeout(400);
 
       const longTasks = await stopLongTaskRecording(page);
+      if (longTasks.length) {
+        const timings = await page.evaluate(() => {
+          const start = performance.getEntriesByName("sidebar-start").at(-1)?.startTime ?? 0;
+          const click = performance.getEntriesByName("sidebar-click").at(-1)?.startTime;
+          const frames = performance.getEntriesByType("long-animation-frame")
+            .filter((frame) => frame.startTime >= start)
+            .map((frame) => frame.toJSON());
+          return { start, click, frames };
+        });
+        console.warn("Sidebar interaction timing (ms)", JSON.stringify(timings));
+      }
       const resizeCount = await page.evaluate(() => {
         const w = window as unknown as {
           __stageResizeCount?: number;
