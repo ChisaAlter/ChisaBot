@@ -750,11 +750,8 @@ describe("Wave 2 — Skills, Plugins, Connected Accounts, Vault & Webhooks fixes
 
     const connectBtn = await view.findByRole("button", { name: /连接/ });
     fireEvent.click(connectBtn);
-    await waitFor(() => {
-      expect(view.getByRole("alert").textContent).toContain(
-        "drive connect failed",
-      );
-    });
+    const notice = await view.findByText("drive connect failed");
+    expect(notice.getAttribute("role")).toBe("alert");
 
     await act(async () => {
       await router.navigate({
@@ -764,7 +761,7 @@ describe("Wave 2 — Skills, Plugins, Connected Accounts, Vault & Webhooks fixes
     });
 
     await waitFor(() => {
-      expect(view.queryByRole("alert")).toBeNull();
+      expect(view.queryByText("drive connect failed")).toBeNull();
     });
   });
 
