@@ -68,11 +68,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { openTriggerByLabel, snapAnchor } from "@/components/ui/snap-anchor";
-import {
-  useExternalConnection,
-  useResizeObserver,
-  useWindowEvent,
-} from "@/hooks";
+import { useExternalConnection } from "@/hooks";
 import { useBotChat, useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { openCreateBot } from "@/lib/agents/create-bot";
 import { setAgentPinnedMutationOptions } from "@/lib/agents/mutations";
@@ -1780,15 +1776,11 @@ function BotMiniRail({
 }) {
   const navigate = useNavigate();
   const sidebar = useOptionalSidebar();
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const itemRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
-  const hasMeasuredRef = useRef(false);
-  const prevSelectedRef = useRef<string | null | undefined>(selectedBotId);
-  const [lens, setLens] = useState<{
-    offset: number;
-    ready: boolean;
-    animate: boolean;
-  }>({ offset: 0, ready: false, animate: false });
+  const botSize = 36;
+  const botGap = 4;
+  const activeIndex = bots.findIndex(
+    (bot) => bot.id === (selectedBotId ?? bots[0]?.id),
+  );
   const [tip, setTip] = useState<MiniTipState | null>(null);
 
   const showTip = useCallback((el: HTMLElement, text: string) => {
@@ -1796,36 +1788,6 @@ function BotMiniRail({
     setTip({ text, ...pos });
   }, []);
   const hideTip = useCallback(() => setTip(null), []);
-
-  const measureLens = useCallback(
-    (animate: boolean) => {
-      const targetId = selectedBotId ?? bots[0]?.id;
-      const activeEl = targetId ? itemRefs.current.get(targetId) : undefined;
-      if (!activeEl) {
-        setLens((prev) =>
-          prev.ready ? { ...prev, ready: false, animate: false } : prev,
-        );
-        return;
-      }
-      const nextOffset = Math.max(0, activeEl.offsetTop - 3);
-      setLens((prev) =>
-        prev.ready && prev.offset === nextOffset && prev.animate === animate
-          ? prev
-          : { offset: nextOffset, ready: true, animate },
-      );
-    },
-    [bots, selectedBotId],
-  );
-
-  useLayoutEffect(() => {
-    const changed = prevSelectedRef.current !== selectedBotId;
-    prevSelectedRef.current = selectedBotId;
-    measureLens(hasMeasuredRef.current && changed);
-    hasMeasuredRef.current = true;
-  }, [measureLens, selectedBotId]);
-
-  useResizeObserver(trackRef, () => measureLens(false));
-  useWindowEvent("resize", () => measureLens(false));
 
   return (
     <nav
@@ -1925,14 +1887,14 @@ function BotMiniRail({
           <div
             className="mini-bot-track"
             data-testid="mini-bot-track"
-            ref={trackRef}
+            style={{ gap: botGap }}
           >
             <GlassLens
-              animate={lens.animate}
               className="mini-lens"
-              offset={lens.offset}
+              offset={Math.max(0, activeIndex) * (botSize + botGap)}
               orientation="vertical"
-              visible={lens.ready && bots.length > 0}
+              size={botSize}
+              visible={activeIndex >= 0}
             />
             {bots.map((bot) => {
               const selected = selectedBotId === bot.id;
@@ -1955,10 +1917,6 @@ function BotMiniRail({
                     params: { channelId },
                   });
                 });
-              };
-              const setItemRef = (el: HTMLAnchorElement | null) => {
-                if (el) itemRefs.current.set(bot.id, el);
-                else itemRefs.current.delete(bot.id);
               };
               const tipText = [
                 `${bot.name}${isMain ? " ★" : ""}`,
@@ -2012,7 +1970,7 @@ function BotMiniRail({
                     prefetchBotChat(bot.id, conversation.channel)
                   }
                   params={{ channelId: conversation.channelId }}
-                  ref={setItemRef}
+                  style={{ height: botSize }}
                   to="/channel/$channelId"
                 >
                   {itemContent}
@@ -2031,7 +1989,7 @@ function BotMiniRail({
                     showTip(event.currentTarget, tipText)
                   }
                   onPointerLeave={hideTip}
-                  ref={setItemRef}
+                  style={{ height: botSize }}
                   search={{ agent: bot.id }}
                   to="/channel/new"
                 >

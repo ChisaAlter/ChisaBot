@@ -654,7 +654,11 @@ export async function runRenderBudgetSuite(
         `${err instanceof Error ? err.message : String(err)}\ndiag=${JSON.stringify(diag)}\npageErrors=${JSON.stringify(pageErrors)}`,
       );
     }
-    await page.waitForSelector('[data-virtual-cell]', { timeout: 15_000 });
+    await page.waitForSelector(
+      '[data-testid="virtual-transcript"]:not(:has([data-virtual-fallback])) [data-virtual-cell]',
+      { timeout: 15_000 },
+    );
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await settleFrames(page, 4);
 
     // ── 场景 A：默认 GPU 合成预算 ──
@@ -727,7 +731,6 @@ export async function runRenderBudgetSuite(
     });
 
     // ── 场景 C：左栏折叠布局重排预算（展开 ↔ 58px 微轨） ──
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const measureSidebarToggle = async () => {
       const toggleBtn = page
         .locator(
