@@ -3560,7 +3560,7 @@ html .glass-side-card .side-search:focus-within {
   flex: none;
   border-radius: 10px;
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
+  border: 1px solid var(--input);
   color: var(--ink-3);
   cursor: text;
   transition: background var(--dur-2) var(--ease-std), border-color var(--dur-2) var(--ease-std), box-shadow var(--dur-2) var(--ease-out);
@@ -12889,7 +12889,7 @@ html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
   padding: 0 10px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ink-1) 7%, transparent);
+  border: 1px solid var(--input);
   color: var(--ink-4);
   font-size: var(--fs-14);
   line-height: 1;

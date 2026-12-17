@@ -34,6 +34,7 @@ COPY agent-computer/src ./src
 COPY shared/computer-control.ts shared/egress-policy.ts /shared/
 COPY shared/file-download.ts /shared/file-download.ts
 COPY shared/net /shared/net
+RUN mkdir -p /shared/node_modules && ln -s /app/node_modules/undici-tunnel /shared/node_modules/undici-tunnel
 COPY shared/ops-codes.ts shared/ops-counters.ts shared/format-bytes.ts shared/record-guards.ts /shared/
 
 # Durable working directory. Bot-produced files that must survive replacement live here.
