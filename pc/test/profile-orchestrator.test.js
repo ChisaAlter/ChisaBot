@@ -283,6 +283,18 @@ function createFakeCtx(overrides = {}) {
 }
 
 describe("createProfileOrchestrator", () => {
+  it("allows slower database startup under ARM64 translation", () => {
+    for (const translated of [false, true]) {
+      const { ctx } = createFakeCtx();
+      ctx.electron.app.runningUnderARM64Translation = translated;
+      ctx.getLocalServerMod = () => ({
+        createLocalServerManager: (options) => options,
+      });
+      const manager = createProfileOrchestrator(ctx).ensureLocalServerManager();
+      assert.equal(manager.readyTimeoutMs, translated ? 120_000 : undefined);
+    }
+  });
+
   it("ensureLocalServerManager detects local server restart with new origin and re-injects cookie & rebuilds chat window via openChat", async () => {
     const harness = createFakeCtx({ initialProfileId: "local" });
     const orch = createProfileOrchestrator(harness.ctx);

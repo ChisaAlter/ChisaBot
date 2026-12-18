@@ -367,7 +367,7 @@ export function PendingInbox() {
         />
       ) : total === 0 && !taskDecisionsFailed && !pages.previous ? (
         <EmptyState
-          description="机器人要做有后果的事（对外发消息、删除、付款、操作你的电脑）或后台任务需要关键决策时，会集中留在这里等你确认。"
+          description="机器人需要你批准操作或做决定时，请求会出现在这里。"
           icon={<IconChecks className="size-6" />}
           title="没有等你处理的事"
         />

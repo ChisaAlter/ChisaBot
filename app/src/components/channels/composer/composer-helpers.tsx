@@ -125,6 +125,7 @@ export const PILL_MIN_HEIGHT_PX = 21;
  * - 宽屏保留完整快捷键提示「正在回复，可直接输入插话…（Esc 停止）」。
  */
 export function resolveComposerPlaceholder({
+  agentName,
   composing,
   isBusy,
   canQueue,
@@ -132,6 +133,7 @@ export function resolveComposerPlaceholder({
   compact,
   portrait,
 }: {
+  agentName?: string | undefined;
   composing: boolean;
   isBusy: boolean;
   canQueue: boolean;
@@ -145,6 +147,7 @@ export function resolveComposerPlaceholder({
       ? "可直接输入插话…"
       : "正在回复，可直接输入插话…（Esc 停止）";
   }
+  if (agentName) return `给${agentName}发消息`;
   return compact ? "输入消息…" : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
 }
 
@@ -153,17 +156,13 @@ export function resolveComposerPlaceholder({
  * 还是展开的，直到亲手点收起。测试里 happy-dom 也有 localStorage；没有就当收起。
  */
 export const COMPOSER_EXPANDED_KEY = "chisabot.composer-expanded";
+export const COMPOSER_NARROW_KEY = "chisabot.composer-narrow";
 
-export const EXPAND_COMPOSER_EVENT = "chisabot-expand-composer";
-
-export function requestComposerExpand() {
+export function readComposerNarrow(): boolean {
   try {
-    window.localStorage.setItem(COMPOSER_EXPANDED_KEY, "1");
+    return window.localStorage.getItem(COMPOSER_NARROW_KEY) === "1";
   } catch {
-    /* 存储不可用时仍触发当次页面展开。 */
-  }
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(EXPAND_COMPOSER_EVENT));
+    return false;
   }
 }
 
@@ -176,6 +175,10 @@ export function readComposerExpanded(): boolean {
 }
 
 export type ComposerProps = {
+  agentName?: string | undefined;
+  workspaceControl?: ReactNode;
+  /** 聊天页可切换单行和双行输入框，加号选择附件，工具按钮展开辅助操作。 */
+  conversation?: boolean;
   className?: string;
   modelControl?: ReactNode;
   /** 输入框工具栏左侧、「+」后面的控件（机器人权限「请求批准 / 完全访问」，DESIGN.md §97）。 */

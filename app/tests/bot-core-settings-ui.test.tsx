@@ -396,6 +396,117 @@ describe("BotCoreReadinessAlert DSH 恢复动作", () => {
 });
 
 describe("BotCoreSelector 收敛重复原生选项", () => {
+  test("DSH 对话始终显示当前模型，工具开合和模型切换互不影响", async () => {
+    const { Composer } = await import("@/components/channels/composer");
+    const { ComposerWorkspace } = await import("@/components/agents/bot-core-selector");
+    const { ModelPicker } = await import("@/components/agents/model-picker");
+    const { ConversationScopeProvider } = await import("@/lib/chat/conversation-scope");
+    const { clearThreadModelOverride, getThreadModelOverride } = await import(
+      "@/lib/chat/thread-model-overrides"
+    );
+    const state = makeBotCoreState({
+      effectiveTarget: "dsh",
+      effectiveName: "DSH",
+      effectiveDriver: "dsh",
+    });
+    const threadId = "thread-composer-model";
+    const writes: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "PUT") writes.push(url);
+      if (url.endsWith("/api/models")) {
+        return Response.json({
+          models: [
+            { id: "test/fast", label: "Fast", provider: "test" },
+            { id: "test/pro", label: "Pro", provider: "test" },
+          ],
+          fetchedAt: Date.now(),
+        });
+      }
+      if (url.endsWith("/api/agents/bot-1/model")) {
+        return Response.json({
+          agentId: state.agentId,
+          available: true,
+          canManage: true,
+          model: "test/fast",
+          defaultModel: "test/fast",
+          overrideModel: null,
+        });
+      }
+      return Response.json([]);
+    }) as unknown as typeof fetch;
+    const view = await renderInRouter(
+      <ConversationScopeProvider agentId="channel:1" botId={state.agentId} threadId={threadId}>
+        <Composer
+          agentName="助手"
+          compact
+          conversation
+          draftKey="new:bot-1"
+          modelControl={<ModelPicker agentId={state.agentId} />}
+          onAttachWithoutChannel={() => {}}
+          workspaceControl={<ComposerWorkspace agentId={state.agentId} disabled={false} />}
+        />
+      </ConversationScopeProvider>,
+      { coreState: state },
+    );
+    try {
+      const picker = await view.findByRole("combobox", { name: "模型选择" });
+      expect(picker.textContent).toContain("Fast");
+      expect(view.queryByText("DSH")).toBeNull();
+      expect(view.queryByText("工作区")).toBeNull();
+      expect(view.getByRole("button", { name: "附加文件" })).toBeDefined();
+      fireEvent.click(view.getByRole("button", { name: "展开工具" }));
+      expect(view.getByRole("combobox", { name: "模型选择" })).toBe(picker);
+      fireEvent.click(view.getByRole("button", { name: "收起工具" }));
+      fireEvent.click(picker);
+      fireEvent.click(await view.findByText("Pro"));
+      await waitFor(() => {
+        expect(view.getByRole("combobox", { name: "模型选择" }).textContent).toContain("Pro");
+      });
+      expect(getThreadModelOverride(threadId, "u-admin").modelId).toBe("test/pro");
+      expect(writes).toEqual([]);
+    } finally {
+      view.unmount();
+      clearThreadModelOverride(threadId, { accountId: "u-admin" });
+    }
+  });
+
+  test("切换已授权工作区保留个人核心和只读权限", async () => {
+    const { ComposerWorkspace } = await import("@/components/agents/bot-core-selector");
+    const state = makeBotCoreState({
+      effectiveTarget: "instance:claude-1",
+      effectiveName: "Claude Code",
+      canConfigureWorkspace: true,
+      workspaceEnvironmentId: "server",
+      profileOverride: "readonly",
+      workspaceRoot: "/work/docs",
+      options: [makeExternalClaude()],
+    });
+    const requests: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/environments/server/settings")) {
+        return Response.json({ effectiveRoots: ["/work/docs", "/work/app"] });
+      }
+      if (init?.method === "PUT") requests.push(JSON.parse(String(init.body)));
+      return Response.json({ ...state, workspaceRoot: "/work/app" });
+    }) as unknown as typeof fetch;
+    const view = await renderInRouter(
+      <ComposerWorkspace agentId={state.agentId} disabled={false} />,
+      { coreState: state },
+    );
+    fireEvent.click(view.getByText("docs"));
+    await selectOption(await view.findByText("/work/app"));
+    await waitFor(() => {
+      expect(requests).toEqual([{
+        scope: "personal",
+        target: "instance:claude-1",
+        workspaceRoot: "/work/app",
+        profileOverride: "readonly",
+      }]);
+      expect(view.getByText("app")).toBeDefined();
+    });
+  });
+
   test("未配置外部智能体时展示单一 ChisaBot 内置摘要，并把底层循环收入高级折叠区", async () => {
     const putPayloads: unknown[] = [];
     const state = makeBotCoreState();

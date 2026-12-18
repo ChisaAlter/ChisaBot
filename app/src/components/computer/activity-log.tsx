@@ -699,28 +699,20 @@ function TurnGroup({
 export function ActivityLog({
   computerId,
   threadId,
-  onNewest,
+  historyOnly = false,
 }: {
   computerId: string;
   threadId?: string;
-  /** 最新一步的 id 变了（窄屏「活动」标签的未读点用）。 */
-  onNewest?: (id: string | undefined) => void;
+  historyOnly?: boolean;
 }) {
-  const activity = useComputerActivity(
-    computerId,
-    threadId ? { threadId } : {},
-  );
-  const newestId = activity.steps[0]?.id;
-  useExternalConnection(
-    newestId !== undefined ? `step:${newestId}` : "empty",
-    () => {
-      onNewest?.(newestId);
-    },
-  );
+  const activity = useComputerActivity(computerId, {
+    ...(threadId ? { threadId } : {}),
+    historyOnly,
+  });
   const turns = useMemo(() => groupActivity(activity.steps), [activity.steps]);
   const keptVisible = useKeptVisible();
   const pageVisible = useDocumentVisible();
-  const active = keptVisible && pageVisible;
+  const active = keptVisible && pageVisible && !historyOnly;
 
   const supersededKeys = useMemo(() => {
     const seenThreadRuns = new Map<string, string>();
@@ -911,8 +903,7 @@ export function ActivityLog({
   if (!activity.steps.length) {
     return (
       <p className="activity-empty">
-        {activity.error ??
-          "暂无。机器人在这台电脑上打开网页、点击、输入、运行命令、读写文件，都会按顺序记在这里。"}
+        {activity.error ?? "暂无操作记录"}
       </p>
     );
   }

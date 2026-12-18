@@ -309,7 +309,7 @@ function SignScreen({
     <MotionConfig reducedMotion="user">
       <SkipToMainLink />
       <main
-        className="flex h-dvh w-full flex-col items-center justify-center p-4 outline-none"
+        className="entry-screen flex min-h-dvh w-full flex-col items-center justify-center p-4 outline-none"
         id={MAIN_CONTENT_ID}
         tabIndex={-1}
       >

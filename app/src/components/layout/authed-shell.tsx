@@ -31,6 +31,7 @@ import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
 import { draftKeptTtl } from "@/lib/channels/draft-channel";
 import { useChannelEvents } from "@/lib/channels/use-channel-events";
 import { clearPendingBot } from "@/lib/chat/pending-switch";
+import { desktopWindow } from "@/lib/desktop-window";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
 
 /*
@@ -109,7 +110,17 @@ export function AuthedShell() {
     select: (s) => isStandaloneShellPath(s.location.pathname),
   });
   if (standalone) return <Outlet />;
+  if (desktopWindow()?.settingsWindow) return <SettingsFrame />;
   return <ShellFrame />;
+}
+
+function SettingsFrame() {
+  const scope = useRouterState({ select: (s) => scopeOfPath(s.location.pathname) });
+  return (
+    <GlassShell scope={scope} sidebar={<SettingsSidebar className="glass-sidebar-container" />}>
+      <Outlet />
+    </GlassShell>
+  );
 }
 
 /*
@@ -169,7 +180,7 @@ function ShellFrame() {
   const stageContent = useMemo(
     () => (
       <>
-        <WorkspaceSetupBanner scope={scope} />
+        {conversationRoute && <WorkspaceSetupBanner scope={scope} />}
         {conversationMounted ? (
           <ChatConversation>
             <KeptChatStage />
@@ -179,7 +190,7 @@ function ShellFrame() {
         )}
       </>
     ),
-    [conversationMounted, scope],
+    [conversationMounted, conversationRoute, scope],
   );
   return (
     <GlassShell

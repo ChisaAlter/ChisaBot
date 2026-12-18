@@ -44,7 +44,9 @@ jobs:
         with:
           node-version-file: .nvmrc
       - name: Install Stitch CLI
-        run: npm install -g @google/stitch@0.14.1
+        run: |
+          npm install -g @google/stitch@0.14.1
+          stitch enable loop
       - name: Run Stitch Loop sync
         env:
           STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}

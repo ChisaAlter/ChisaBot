@@ -49,22 +49,8 @@ export type PluginGrantStoreDeps = {
 export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
   const { database, audit, enhancements, requireServer } = deps;
 
-  let globalGrantsEnsured = false;
   let autoGrantCache: { at: number; servers: Set<string> } | null = null;
   let autoGrantFailureLoggedAt = 0;
-
-  async function ensureGlobalGrantsTable() {
-    if (globalGrantsEnsured) return;
-    await database.$client.unsafe(`
-      CREATE TABLE IF NOT EXISTS chisabot_mcp_global_grants (
-        server_id text PRIMARY KEY,
-        enabled boolean NOT NULL DEFAULT false,
-        updated_at timestamptz NOT NULL DEFAULT now()
-      );
-      ALTER TABLE chisabot_mcp_global_grants ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT false;
-    `);
-    globalGrantsEnsured = true;
-  }
 
   /** Never throws: an unreadable switch serves last-known for up to 5m, then empty set. */
   async function globalAutoGrantServers(): Promise<Set<string>> {
@@ -72,7 +58,6 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
     const now = Date.now();
     if (cached && now - cached.at < AUTO_GRANT_TTL_MS) return cached.servers;
     try {
-      await ensureGlobalGrantsTable();
       const rows = await database.$client.unsafe<{ server_id: string }[]>(
         "SELECT server_id FROM chisabot_mcp_global_grants WHERE enabled = true",
       );
@@ -514,7 +499,6 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
           );
         }
       }
-      await ensureGlobalGrantsTable();
       await database.$client.unsafe(
         `INSERT INTO chisabot_mcp_global_grants (server_id, enabled, updated_at)
          VALUES ($1, $2, now())

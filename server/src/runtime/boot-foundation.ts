@@ -73,7 +73,9 @@ export async function bootCoreFoundation(deps: {
     notificationDriver,
     close: closeDatabase,
   } = await host.createDatabase(config);
-  const localBackend = await createLocalConversations(database);
+  const localBackend = await createLocalConversations(database, {
+    releaseLocksOnStart: config.releaseLocksOnStart,
+  });
   configureBotLifecycle({ database });
   await initializeDevActorUser(database, config.singleUser);
 

@@ -29,6 +29,7 @@ import {
   turnStartedAt,
 } from "@/components/chat/work-card";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
+import { ChatActivity } from "@/components/panels/chat-activity";
 import { writeClipboard } from "@/components/ui/copy-button";
 import {
   MessageScroller,
@@ -554,6 +555,14 @@ function ChatTranscriptImpl({
     (confirmations.data ?? []).some(
       (request) => request.status === "pending",
     ) || Boolean(approvals.data?.pending);
+  const waitingCalls = useMemo(() => {
+    const ids = new Set(approvals.data?.toolCallIds);
+    for (const request of confirmations.data ?? []) {
+      if (request.status === "pending" && request.toolCallId)
+        ids.add(request.toolCallId);
+    }
+    return ids;
+  }, [approvals.data, confirmations.data]);
   /*
    * 刷新后照样认得出「发出去但没人回答」的那一轮（P1，2026-10-20）：重开对话时 RUN_ERROR 早没了，
    * 只剩人那条消息。卡片跟着这一条重建，别让它凭空消失、也没有重试的入口。
@@ -1192,6 +1201,17 @@ function ChatTranscriptImpl({
 
   return (
     <TtsReadyContext value={ttsReady}>
+      {channelId && chatConfig?.botId ? (
+        <ChatActivity
+          awaitingPerson={awaitingPerson}
+          botId={chatConfig.botId}
+          channelId={channelId}
+          live={live}
+          onJump={handleJumpToMessage}
+          turns={compact.activityTurns}
+          waitingCalls={waitingCalls}
+        />
+      ) : null}
       <ReportBrokenChatImageContext value={reportBrokenChatImage}>
         <MessageScrollerProvider
           autoScroll={false}
@@ -1212,7 +1232,7 @@ function ChatTranscriptImpl({
                 data-testid="chat-transcript"
                 data-tail-first-pending={tailPending ? "" : undefined}
                 data-tail-first-truncated={tailTruncated ? "" : undefined}
-                className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad"
+                className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-[var(--turn-gap)] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad chat-direct-log"
               >
                 {topNotice ? (
                   <div className="chat-top-notice">{topNotice}</div>

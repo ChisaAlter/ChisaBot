@@ -1,6 +1,5 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import {
-  IconArrowBackUp,
   IconCheck,
   IconRefresh,
   IconSearch,
@@ -15,7 +14,6 @@ import {
   type ModelOption,
   ModelPillContent,
   ProviderMark,
-  ThinkingTicks,
   tailOf,
 } from "@/components/agents/model-picker";
 import {
@@ -54,6 +52,7 @@ export type ModelPickerPopoverProps = {
   models: readonly ModelCatalogEntry[];
   locked: boolean;
   saving: boolean;
+  setupRequired: boolean;
   modelMissing: boolean;
   effectiveProvider: string;
   effectiveName: string;
@@ -75,12 +74,7 @@ const THINKING_EFFORT_TAB_ITEMS: readonly GlassTabItem<ThreadReasoningEffort>[] 
         : `${option.shortLabel}（${option.label}）`,
     title: `${option.label} · ${option.description}`,
     testId: `thinking-effort-${option.value}`,
-    label: (
-      <span className="inline-flex items-center gap-1">
-        <ThinkingTicks effort={option.value} />
-        <span>{option.shortLabel}</span>
-      </span>
-    ),
+    label: option.shortLabel,
   }));
 
 function ThreadThinkingDepthSection({
@@ -94,23 +88,18 @@ function ThreadThinkingDepthSection({
 
   return (
     <div
-      className="mx-2.5 mb-2 rounded-xl border border-input bg-[var(--glass-2,rgba(255,255,255,0.4))] px-2.5 py-2"
+      className="model-popover-effort"
       data-testid="model-popover-thinking-section"
     >
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-        <span className="font-semibold text-foreground">
-          {"本次对话思考深度"}
-        </span>
-        <span
-          className="truncate font-medium text-[var(--accent)]"
-          data-testid="thinking-effort-active-label"
-        >
+      <span title={activeOption.description}>
+        思考深度
+        <span className="sr-only" data-testid="thinking-effort-active-label">
           {activeOption.label}
         </span>
-      </div>
+      </span>
       <GlassTabs<ThreadReasoningEffort>
         ariaLabel="本次对话思考深度"
-        className="w-full border border-input"
+        className="min-w-0 flex-1"
         items={THINKING_EFFORT_TAB_ITEMS}
         onValueChange={onSelect}
         role="radiogroup"
@@ -119,12 +108,6 @@ function ThreadThinkingDepthSection({
         testId="thinking-effort-tabs"
         value={effort}
       />
-      <p
-        className="mt-1.5 truncate text-[11.5px] text-muted-foreground"
-        data-testid="thinking-effort-help"
-      >
-        {activeOption.description}
-      </p>
     </div>
   );
 }
@@ -139,6 +122,7 @@ export function ModelPickerPopover({
   models,
   locked,
   saving,
+  setupRequired,
   modelMissing,
   effectiveProvider,
   effectiveName,
@@ -270,14 +254,24 @@ export function ModelPickerPopover({
     );
   };
 
-  const handleResetThreadModel = () => {
-    if (!threadId) return;
-    syncThreadOverrideAccount(accountId);
-    clearThreadModelOverride(threadId, {
-      keepReasoningEffort: true,
-      accountId,
-    });
-  };
+  const inheritedModel = isThreadScopeActive ? stateData.model : stateData.defaultModel;
+  const inheritedName = models.find((model) => model.id === inheritedModel)?.label || inheritedModel;
+  const refreshButton = (
+    <button
+      aria-busy={refreshState === "pending" || undefined}
+      aria-label="刷新模型列表"
+      className="model-popover-refresh async-raw"
+      data-btn-state={refreshState}
+      disabled={saving || refreshing}
+      onClick={() => refresh.mutate()}
+      title="刷新模型列表"
+      type="button"
+    >
+      <AsyncContent iconOnly labels={FEEDBACK_PRESETS.refresh} state={refreshState}>
+        <IconRefresh className="size-3.5" />
+      </AsyncContent>
+    </button>
+  );
 
   return (
     <ComboboxPrimitive.Root
@@ -380,65 +374,43 @@ export function ModelPickerPopover({
         >
           <ComboboxPrimitive.Popup
             className="model-popover"
+            data-setup-required={setupRequired || undefined}
             data-surface="elevated"
           >
-            <div className="model-popover-search">
-              <IconSearch className="size-4 shrink-0 opacity-50" />
-              <ComboboxPrimitive.Input
-                aria-label="搜索模型"
-                autoFocus
-                className="model-popover-input"
-                placeholder="搜索模型或提供方…"
-              />
-            </div>
-            {hasThreadScope ? (
-              <>
-                <ThreadThinkingDepthSection
-                  effort={activeReasoningEffort}
-                  onSelect={handleSelectEffort}
+            {!setupRequired ? (
+              <div className="model-popover-search">
+                <IconSearch className="size-4 shrink-0 opacity-50" />
+                <ComboboxPrimitive.Input
+                  aria-label="搜索模型"
+                  autoFocus
+                  className="model-popover-input"
+                  placeholder="搜索模型或提供方"
                 />
-                <div
-                  className="mx-2.5 mb-1.5 flex flex-col gap-1"
-                  data-testid="model-popover-scope-section"
-                >
-                  <GlassTabs<ModelSwitchScope>
-                    ariaLabel="模型切换作用域"
-                    className="w-full border border-input"
-                    items={scopeItems}
-                    onValueChange={setScopeMode}
-                    role="radiogroup"
-                    size="sm"
-                    tabClassName="flex-1 justify-center outline-none"
-                    testId="model-scope-tabs"
-                    value={effectiveScope}
-                  />
-                  <div className="flex items-center justify-between gap-2 px-0.5 text-[11.5px] text-muted-foreground">
-                    <span className="min-w-0 truncate">
-                      {isThreadScopeActive
-                        ? hasThreadModel
-                          ? "当前对话使用临时模型 · 不影响其他话题"
-                          : "仅切换本次对话模型，不改动机器人默认"
-                        : "保存为该机器人在所有话题的全局默认模型"}
-                    </span>
-                    {hasThreadModel ? (
-                      <button
-                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-[var(--accent)] outline-none transition-opacity duration-150 hover:opacity-80"
-                        data-testid="popover-reset-thread-model"
-                        onClick={handleResetThreadModel}
-                        type="button"
-                      >
-                        <IconArrowBackUp className="size-3 shrink-0" />
-                        <span>{"恢复默认"}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </>
+                {refreshButton}
+              </div>
+            ) : null}
+            {hasThreadScope && !setupRequired ? (
+              <div
+                className="mx-2.5 mb-1.5"
+                data-testid="model-popover-scope-section"
+              >
+                <GlassTabs<ModelSwitchScope>
+                  ariaLabel="模型切换作用域"
+                  className="w-full"
+                  items={scopeItems}
+                  onValueChange={setScopeMode}
+                  role="radiogroup"
+                  size="sm"
+                  tabClassName="flex-1 justify-center outline-none"
+                  testId="model-scope-tabs"
+                  value={effectiveScope}
+                />
+              </div>
             ) : null}
             {catalogBanner ? (
               <ModelCatalogBanner
                 banner={catalogBanner}
-                className="mx-2.5 mb-1.5 rounded-xl"
+                className="mx-2.5 mb-1.5 rounded-xl border-transparent bg-transparent"
                 isAdmin={isAdmin}
                 onNavigate={() => onOpenChange(false)}
               />
@@ -446,35 +418,21 @@ export function ModelPickerPopover({
             <ComboboxPrimitive.Empty className="model-popover-empty">
               没有匹配的模型
             </ComboboxPrimitive.Empty>
-            <ComboboxPrimitive.List className="model-popover-list min-h-[120px]">
+            <ComboboxPrimitive.List className="model-popover-list" hidden={setupRequired}>
               {(group: ModelGroup) => (
                 <ComboboxPrimitive.Group
                   className="model-popover-group"
                   items={group.items}
                   key={group.value}
                 >
-                  <ComboboxPrimitive.GroupLabel className="model-popover-label">
-                    {group.value === "__default" ? (
-                      group.label
-                    ) : (
-                      <>
-                        <ProviderMark
-                          className="model-provider-mark-sm"
-                          provider={group.value}
-                        />
-                        <span className="truncate">{group.label}</span>
-                        {group.health ? (
-                          <HealthDot health={group.health} />
-                        ) : null}
-                        {group.value !== "__default" &&
-                        group.label.toLowerCase() !==
-                          group.value.toLowerCase() ? (
-                          <span className="model-popover-label-id">
-                            {group.value}
-                          </span>
-                        ) : null}
-                      </>
-                    )}
+                  <ComboboxPrimitive.GroupLabel
+                    className={group.value === "__default" ? "sr-only" : "model-popover-label"}
+                  >
+                    {group.value !== "__default" ? (
+                      <ProviderMark className="model-provider-mark-sm" provider={group.value} />
+                    ) : null}
+                    <span className="truncate">{group.label}</span>
+                    {group.health ? <HealthDot health={group.health} /> : null}
                   </ComboboxPrimitive.GroupLabel>
                   <ComboboxPrimitive.Collection>
                     {(item: ModelOption) => (
@@ -482,41 +440,19 @@ export function ModelPickerPopover({
                         className="model-popover-item"
                         disabled={item.missing}
                         key={item.id || "__inherit"}
+                        title={item.id || inheritedModel}
                         value={item}
                       >
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate">
-                              {item.inherited
-                                ? isThreadScopeActive
-                                  ? "跟随机器人默认"
-                                  : "部署默认"
-                                : item.missing
-                                  ? tailOf(item.id)
-                                  : item.label || tailOf(item.id)}
-                            </span>
-                            {!item.inherited &&
-                            !item.missing &&
-                            item.id &&
-                            item.id ===
-                              (isThreadScopeActive
-                                ? stateData.model
-                                : stateData.defaultModel) ? (
-                              <span className="model-pill-tag">
-                                {isThreadScopeActive ? "机器人默认" : "默认"}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="model-popover-sub truncate">
-                            {item.inherited
-                              ? isThreadScopeActive
-                                ? stateData.model
-                                : stateData.defaultModel
-                              : item.missing
-                                ? "已不在模型列表中"
-                                : item.id}
-                          </span>
+                        <span className="truncate">
+                          {item.missing ? tailOf(item.id) : item.label || tailOf(item.id)}
                         </span>
+                        {item.inherited || item.missing ? (
+                          <span className="model-popover-sub truncate">
+                            {item.missing ? "已不在模型列表中" : inheritedName}
+                          </span>
+                        ) : item.id === inheritedModel ? (
+                          <span className="model-popover-sub">默认</span>
+                        ) : null}
                         <ComboboxPrimitive.ItemIndicator className="model-popover-check">
                           <IconCheck className="size-4" />
                         </ComboboxPrimitive.ItemIndicator>
@@ -526,41 +462,30 @@ export function ModelPickerPopover({
                 </ComboboxPrimitive.Group>
               )}
             </ComboboxPrimitive.List>
-            <div className="model-popover-footer flex-wrap">
-              {footerError ? (
-                <span
-                  className="min-w-0 flex-[1_1_11rem] break-words text-destructive [overflow-wrap:anywhere]"
-                  role="alert"
-                >
-                  {footerError}
-                </span>
-              ) : (
-                <span className="min-w-0 flex-1 truncate">
-                  {catalogData
-                    ? `${catalogData.source === "magpie" ? "Magpie · " : ""}共 ${models.length} 个模型${catalogData.stale ? " · 网关暂不可用，显示上次列表" : " · 下一轮生效"}`
-                    : catalogFetching || refreshing
-                      ? "正在加载模型列表…"
-                      : "模型列表暂不可用 · 点刷新重试"}
-                </span>
-              )}
-              <button
-                aria-busy={refreshState === "pending" || undefined}
-                className="model-popover-refresh async-raw"
-                data-btn-state={refreshState}
-                disabled={saving || refreshing}
-                onClick={() => refresh.mutate()}
-                title="刷新模型列表"
-                type="button"
-              >
-                <AsyncContent
-                  labels={FEEDBACK_PRESETS.refresh}
-                  state={refreshState}
-                >
-                  <IconRefresh className="size-3.5" />
-                  {"刷新"}
-                </AsyncContent>
-              </button>
-            </div>
+            {hasThreadScope && !setupRequired ? (
+              <ThreadThinkingDepthSection
+                effort={activeReasoningEffort}
+                onSelect={handleSelectEffort}
+              />
+            ) : null}
+            {footerError || setupRequired || catalogData?.stale || (!catalogData && catalogFetching) ? (
+              <div className="model-popover-footer">
+                {footerError ? (
+                  <span className="min-w-0 break-words text-destructive [overflow-wrap:anywhere]" role="alert">
+                    {footerError}
+                  </span>
+                ) : (
+                  <span>
+                    {setupRequired
+                      ? "配置后刷新列表"
+                      : catalogData?.stale
+                        ? "网关暂不可用，显示上次列表"
+                        : "正在加载模型列表…"}
+                  </span>
+                )}
+                {setupRequired ? refreshButton : null}
+              </div>
+            ) : null}
           </ComboboxPrimitive.Popup>
         </ComboboxPrimitive.Positioner>
       </ComboboxPrimitive.Portal>

@@ -205,7 +205,7 @@ function ApprovalPrefsPage() {
                 {"添加规则"}
               </Button>
             }
-            description="用你自己的话写一条规则，精准覆盖某一类动作或特定联系人/目录；聊天里让机器人「以后 X 不用问我」也会记到这里。"
+            description="为某类操作、联系人或目录单独设置审批规则。"
             settingItem="permissions.confirm-rules"
             title={rules.length ? `你的规则 · ${rules.length}` : "你的规则"}
           >

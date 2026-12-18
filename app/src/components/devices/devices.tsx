@@ -1033,7 +1033,7 @@ export function AddPhoneCard() {
 export function NoDevices() {
   return (
     <EmptyState
-      description="在电脑上安装 ChisaBot 客户端并用这个账号登录，或用安卓 App 扫「绑定手机」的二维码，它就会出现在这里。电脑关联后你的每个机器人都能在你开启的能力范围内使用它（能力默认「询问」，每次操作要你批准）；手机只用来登录聊天。"
+      description="用同一账号登录电脑客户端，或用安卓 App 扫码绑定手机。电脑操作默认逐次询问，手机仅用于聊天。"
       icon={<IconDeviceDesktop className="size-6" />}
       title="还没有关联的设备"
     />
@@ -1752,7 +1752,7 @@ export function ThisPcPanel({
           <Separator />
           <SettingsRow
             checked={local.autoStart}
-            description="登录 Windows 后自动启动 ChisaBot，保持节点在线。"
+            description="登录电脑后自动启动 ChisaBot，保持节点在线。"
             disabled={busy === "autoStart"}
             kind="toggle"
             onCheckedChange={(value) => void set("autoStart", value)}

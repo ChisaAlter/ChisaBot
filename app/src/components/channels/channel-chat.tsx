@@ -1,8 +1,7 @@
 import type { Message } from "@ag-ui/core";
 import { useRef } from "react";
 import { toMessageContent } from "@/components/channels/attachment-parts";
-import { ChannelAvatar } from "@/components/channels/avatar";
-import { requestComposerExpand } from "@/components/channels/composer/composer";
+import { ChatStarters } from "@/components/channels/chat-intro";
 import { ConversationView } from "@/components/channels/conversation-view";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
@@ -21,6 +20,7 @@ import {
 } from "@/lib/channels/queries";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { ConversationScopeProvider } from "@/lib/chat/conversation-scope";
+import { tryOpenActiveModelPicker } from "@/lib/chat/quote-event";
 import { noteSendWhileBusy } from "@/lib/chat/send-scroll";
 import { conversationClient } from "@/lib/chat/session-client";
 import { objectConnectionKey } from "@/lib/connection-key";
@@ -583,12 +583,12 @@ export function ChannelChat({
       toast.error(message);
       throw new Error(message);
     }
-    // 模型已经不在列表里：这一轮必失败，先挡下来并弹出 toast + 展开工具栏露出模型选择器，别让消息静默回填（P1，2026-10-20）。
+    // 当前模型下线时，保留草稿并直接打开当前对话的模型列表。
     if (modelMissingRef.current) {
       const message =
         "当前模型已失效（不在可用模型列表中），这一条没有发出去，请在下方更换模型后再发送。";
       toast.error(message);
-      requestComposerExpand();
+      tryOpenActiveModelPicker();
       throw new Error(message);
     }
     // An open custom-panel authoring session for this Bot rides along, so the server hands the Bot
@@ -1217,30 +1217,11 @@ export function ChannelChat({
       <ConversationProvider ask={askFromComponent} replyAfter={replyAfter}>
         <MessageActionsContext value={messageActions}>
           <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col">
-            {freshDraft && displayMessages.length === 0 && draftProfile ? (
-              /*
-               * 草稿对话还没说话：接着画新话题页那块机器人名片（同一套 `.chat-intro`），底距联动 `--chat-composer-h`。
-               */
-              <div
-                className="chat-intro"
-                style={{
-                  animation: "none",
-                  bottom: "calc(var(--chat-composer-h, 76px) + 16px)",
-                }}
-              >
-                <div
-                  className="chat-intro-ava-frame lg-card lg-surface"
-                  data-surface="panel"
-                >
-                  <ChannelAvatar participantIds={[draftProfile.id]} size={48} />
-                </div>
-                <p className="chat-intro-name">{draftProfile.name}</p>
-                {draftProfile.title ? (
-                  <p className="chat-intro-sub">{draftProfile.title}</p>
-                ) : null}
-              </div>
-            ) : null}
             <ConversationView
+              agentName={draftProfile?.name}
+              starters={freshDraft && displayMessages.length === 0 && draftProfile ? (
+                <ChatStarters agent={draftProfile} disabled={sendLocked || !channel.active} />
+              ) : null}
               agentId={runtimeAgentId}
               modelControl={modelControl}
               leadingControl={leadingControl}

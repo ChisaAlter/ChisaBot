@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 
 /**
@@ -12,7 +12,7 @@ export type DeploymentCapabilities = {
   mode?: "local";
   /** 部署运行模式：桌面端本地嵌入式服务端 (`desktop-local`) 或标准服务端 (`server`，默认)。 */
   deploymentMode?: "desktop-local" | "server";
-  /** 当前部署是否启用了云端浏览器容器 (`agent-computer`)。 */
+  /** 当前部署已配置内置浏览器、远程执行节点或独立沙箱。 */
   computerAvailable?: boolean;
   /** 当前部署是否支持服务端在线系统更新 (`updaterDir`)。 */
   updaterAvailable?: boolean;
@@ -53,7 +53,7 @@ export const deploymentKeys = {
 export function deploymentCapabilitiesQueryOptions() {
   return queryOptions({
     queryKey: deploymentKeys.capabilities(),
-    // Configuration, not data. It cannot change without the process restarting.
+    // 远程节点热切换时由管理页主动刷新，聊天页也在回到前台时重新确认。
     staleTime: Number.POSITIVE_INFINITY,
     queryFn: async (): Promise<DeploymentCapabilities> => {
       /*
@@ -102,4 +102,15 @@ export function deploymentCapabilitiesQueryOptions() {
       };
     },
   });
+}
+
+/** 旧服务端可能省略该字段。等待首次响应期间不启动接管轮询。 */
+export function useComputerAvailable(): boolean {
+  const capabilities = useQuery({
+    ...deploymentCapabilitiesQueryOptions(),
+    staleTime: 30_000,
+    refetchOnWindowFocus: "always",
+  });
+  const { data } = capabilities;
+  return data?.computerAvailable ?? data?.deploymentMode === "server";
 }

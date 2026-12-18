@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { stashFirstMessage } from "@/lib/channels/transcript-messages";
+import { adoptNewTopicThreadOverride } from "@/lib/chat/thread-model-overrides";
 import { stashDraftFiles } from "@/lib/chat/ui-memory";
 import { markDraftChannel, moveTextDraft } from "./draft-channel";
 import {
@@ -51,6 +52,8 @@ export function useStartChannel() {
     options: { watch?: boolean; skillInstructions?: readonly string[] } = {},
   ) => {
     const channel = await createChannel.mutateAsync([agentId]);
+    // 在第一帧模型展示和发送前校验之前，把新对话的选择交给真实会话。
+    adoptNewTopicThreadOverride(agentId, channel.threadId);
     queryClient.setQueryData(channelKeys.detail(channel.id), channel);
     stashFirstMessage(channel.id, text);
     if (options.skillInstructions?.length) {
@@ -78,6 +81,7 @@ export function useStartChannel() {
     options: { fromKey: string; watch?: boolean },
   ): Promise<string> => {
     const channel = await createDraft.mutateAsync([agentId]);
+    adoptNewTopicThreadOverride(agentId, channel.threadId);
     queryClient.setQueryData(channelKeys.detail(channel.id), channel);
     markDraftChannel(channel.id, options.fromKey);
     moveTextDraft(options.fromKey, channel.id);

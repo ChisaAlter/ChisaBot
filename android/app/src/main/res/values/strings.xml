@@ -4,6 +4,9 @@
     <string name="shortcut_server">切换服务器</string>
     <string name="shortcut_logout">退出登录</string>
     <string name="shortcut_check_update">检查更新</string>
+    <string name="update_downloading">正在下载…</string>
+    <string name="update_download_progress">正在下载… %1$d%%</string>
+    <string name="update_permission_settings_unavailable">无法打开安装权限设置，请在系统设置中允许 ChisaBot 安装应用后重试。</string>
 
     <!-- 聊天恢复、网页回退与会话续期 -->
     <string name="recovery_nsh_runtime_title">原生聊天遇到问题</string>

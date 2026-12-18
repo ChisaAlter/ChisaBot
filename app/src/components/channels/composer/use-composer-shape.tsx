@@ -1,4 +1,10 @@
-import { IconChevronUp, IconPlus, IconSparkles } from "@tabler/icons-react";
+import {
+  IconArrowsMaximize,
+  IconArrowsMinimize,
+  IconChevronUp,
+  IconPlus,
+  IconSparkles,
+} from "@tabler/icons-react";
 import type * as React from "react";
 import { useRef } from "react";
 import { useElementSync } from "@/hooks";
@@ -9,6 +15,8 @@ import type { ComposerShape } from "./dock-geometry";
 type UseComposerShapeParams = {
   attachmentsEnabled: boolean;
   compact: boolean;
+  conversation: boolean;
+  conversationNarrow: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
   disabled: boolean;
   expanded: boolean;
@@ -16,6 +24,7 @@ type UseComposerShapeParams = {
   hasAttachments: boolean;
   hasCandidates: boolean;
   hasNewline: boolean;
+  onConversationNarrowChange: (next: boolean) => void;
   onShapeChange: ((shape: ComposerShape) => void) | undefined;
   openFilePicker: () => void;
   replyQuoteOpen: boolean;
@@ -28,6 +37,8 @@ export function useComposerShape(params: UseComposerShapeParams) {
   const {
     attachmentsEnabled,
     compact,
+    conversation,
+    conversationNarrow,
     containerRef,
     disabled,
     expanded,
@@ -35,6 +46,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
     hasAttachments,
     hasCandidates,
     hasNewline,
+    onConversationNarrowChange,
     onShapeChange,
     openFilePicker,
     replyQuoteOpen,
@@ -44,14 +56,15 @@ export function useComposerShape(params: UseComposerShapeParams) {
   } = params;
 
   // 显式形态机：仅纯单行、非展开、无引用、无附件、无候选条时为 pill（48px / r24）；其余一律 card（20px 圆角）。
-  const shape: ComposerShape =
-    compact &&
-    !expanded &&
+  const pillContentFits =
     !hasNewline &&
     !wrappedMultiline &&
     !replyQuoteOpen &&
     !hasAttachments &&
-    !hasCandidates
+    !hasCandidates;
+  const shape: ComposerShape =
+    (conversation && conversationNarrow && pillContentFits) ||
+    (!conversation && compact && !expanded && pillContentFits)
       ? "pill"
       : "card";
 
@@ -111,6 +124,26 @@ export function useComposerShape(params: UseComposerShapeParams) {
     </Button>
   ) : null;
 
+  const conversationShapeToggle = conversation ? (
+    <Button
+      aria-label={conversationNarrow ? "切换为宽条输入框" : "切换为窄条输入框"}
+      aria-pressed={conversationNarrow}
+      className="glass-composer-icon shrink-0"
+      data-testid="composer-shape-toggle"
+      onClick={() => onConversationNarrowChange(!conversationNarrow)}
+      size="icon"
+      title={conversationNarrow ? "切换为宽条输入框" : "切换为窄条输入框"}
+      type="button"
+      variant="ghost"
+    >
+      {conversationNarrow ? (
+        <IconArrowsMaximize className="size-[16px]" />
+      ) : (
+        <IconArrowsMinimize className="size-[16px]" />
+      )}
+    </Button>
+  ) : null;
+
   const spotlightButton = (
     <Button
       aria-label={"助理快捷指令与随手问 (Alt+Space)"}
@@ -131,6 +164,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
 
   return {
     expandToggle,
+    conversationShapeToggle,
     renderAttachButton,
     shape,
     spotlightButton,

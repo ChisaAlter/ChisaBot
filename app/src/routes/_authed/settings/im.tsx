@@ -41,7 +41,7 @@ function ImPage() {
             {"添加连接"}
           </Button>
         }
-        description="选择消息平台，绑定负责回复的机器人。主人和白名单成员可以聊天，只有主人能在私聊中回复「允许」或「拒绝」处理审批。"
+        description="绑定机器人后，主人和白名单成员可以聊天。仅主人可在私聊中审批。"
         title="IM 接入"
       >
         <PageSection

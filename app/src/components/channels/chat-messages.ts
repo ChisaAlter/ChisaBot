@@ -32,6 +32,7 @@ export type VisibleChatItem =
       kind: "tool";
       id: string;
       toolCall: ToolCall;
+      createdAt?: string;
       /** The result, once there is one. Absent means the call is still in flight. */
       result?: string;
     }
@@ -543,6 +544,7 @@ export function toVisibleChatItems(
           // One assistant message can carry multiple tool calls.
           id: toolCall.id,
           toolCall,
+          ...(createdAt ? { createdAt } : {}),
           ...(results.has(toolCall.id)
             ? { result: results.get(toolCall.id) }
             : {}),

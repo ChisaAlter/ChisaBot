@@ -16,6 +16,11 @@ export type DesktopWindowStatePayload = {
  */
 export type DesktopWindowBridge = {
   platform: string;
+  settingsWindow?: boolean;
+  openSettings?(href: string): Promise<boolean>;
+  openWorkspace?(href: string): Promise<boolean>;
+  prefillChat?(text: string, sourceLabel?: string): Promise<boolean>;
+  onNavigate?(callback: (href: string) => void): () => void;
   minimize(): void;
   toggleMaximize(): void;
   close(): void;
@@ -56,6 +61,7 @@ export function desktopWindow(): DesktopWindowBridge | null {
 export function canCompact(bridge: DesktopWindowBridge | null): boolean {
   return Boolean(
     bridge &&
+      !bridge.settingsWindow &&
       typeof bridge.toggleCompact === "function" &&
       typeof bridge.isCompact === "function",
   );
@@ -133,6 +139,12 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
 
   const root = document.documentElement;
   root.dataset.desktop = bridge.platform || "win32";
+  const syncFocus = () => {
+    root.toggleAttribute("data-window-inactive", !document.hasFocus());
+  };
+  syncFocus();
+  window.addEventListener("focus", syncFocus);
+  window.addEventListener("blur", syncFocus);
   writeDocumentFlags(root, maximizedNow, compactNow);
 
   const updateState = (nextMax: boolean, nextCompact: boolean) => {
@@ -199,6 +211,9 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
   }
 
   teardownActive = () => {
+    window.removeEventListener("focus", syncFocus);
+    window.removeEventListener("blur", syncFocus);
+    root.removeAttribute("data-window-inactive");
     offState();
     offMax();
     offCompact();

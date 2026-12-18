@@ -50,6 +50,8 @@ import {
   probeExecutionNodeDraft,
   updateExecutionNode,
 } from "@/lib/app-packages";
+import { computerKeys } from "@/lib/computers/queries";
+import { deploymentKeys } from "@/lib/deployment/queries";
 
 type NodeFormState = {
   id?: string;
@@ -96,6 +98,11 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
   const refreshNodes = () =>
     queryClient.invalidateQueries({ queryKey: appPackagesKeys.executionNodes });
 
+  const refreshComputer = () => {
+    void queryClient.invalidateQueries({ queryKey: deploymentKeys.capabilities() });
+    void queryClient.invalidateQueries({ queryKey: computerKeys.fleet() });
+  };
+
   const saveMutation = useMutation({
     mutationFn: async (current: NodeFormState) => {
       if (current.id) {
@@ -115,6 +122,7 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
     },
     onSuccess: (node) => {
       void refreshNodes();
+      if (node.isActive) refreshComputer();
       toast.success(`已保存远程执行节点「${node.name}」`);
       setDialogOpen(false);
       setForm(EMPTY_FORM);
@@ -127,6 +135,7 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
     mutationFn: activateExecutionNode,
     onSuccess: (res) => {
       queryClient.setQueryData(appPackagesKeys.executionNodes, res);
+      refreshComputer();
       toast.success("已热切换激活所选远程执行节点，新请求立即生效");
     },
     onError: (err: Error) => toast.error(err.message),
@@ -136,6 +145,7 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
     mutationFn: deactivateExecutionNodes,
     onSuccess: (res) => {
       queryClient.setQueryData(appPackagesKeys.executionNodes, res);
+      refreshComputer();
       toast.success("已切回静态环境变量默认模式");
     },
     onError: (err: Error) => toast.error(err.message),
@@ -175,6 +185,7 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
     mutationFn: deleteExecutionNode,
     onSuccess: () => {
       void refreshNodes();
+      refreshComputer();
       toast.success("已删除远程执行节点");
     },
     onError: (err: Error) => toast.error(err.message),

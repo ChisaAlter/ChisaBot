@@ -500,7 +500,7 @@ export function AgentProvidersPage() {
 
   return (
     <PageShell
-      description="统一管理内置与外部智能体引擎（如 Codex、Claude Code、Antigravity 等）。每个就绪引擎既可设为机器人核心驱动对话，也可授权给机器人作为协作子代理执行任务。"
+      description="选择默认核心，管理可用于对话或协作的智能体。"
       title="智能体提供方"
       width="wide"
     >
@@ -740,7 +740,7 @@ export function AgentProvidersPage() {
         </div>
 
         <Card
-          className="mt-0 grid min-h-[580px] grid-cols-1 overflow-hidden md:grid-cols-[296px_minmax(0,1fr)]"
+          className="provider-settings grid min-w-0 grid-cols-1 overflow-hidden"
           data-setting-item="agent-providers.agent-provider-instances"
         >
           <AgentProvidersRail

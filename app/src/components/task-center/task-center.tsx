@@ -173,17 +173,16 @@ export function TaskCenter({
         title="任务中心"
         width="wide"
         className="tc-page"
-        description="把目标交给机器人，在这里掌握进展与关键决策。"
         action={
           <div className="tc-header-actions">
             <Link
-              className={buttonVariants({ variant: "ghost" })}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
               search={{ tab: "sources" }}
               to="/settings/tasks"
             >
               任务设置
             </Link>
-            <Button ref={createTrigger} onClick={() => setCreateOpen(true)}>
+            <Button ref={createTrigger} onClick={() => setCreateOpen(true)} size="sm">
               <IconPlus />
               新建任务
             </Button>
@@ -223,7 +222,7 @@ export function TaskCenter({
           </Popover.Root>
           {data ? (
             <span className="tc-muted">
-              每人最多并行 {data.concurrency} 个任务
+              最多同时运行 {data.concurrency} 个任务
             </span>
           ) : null}
           <Button

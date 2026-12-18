@@ -151,7 +151,8 @@ export function needsChatCredential(
   core: { modelMode: string; effectiveTarget: string } | undefined,
 ) {
   return state?.available === true && state.missingCredential === true &&
-    core?.modelMode === "chisabot_catalog" && core.effectiveTarget === "builtin";
+    core?.modelMode === "chisabot_catalog" &&
+    (core.effectiveTarget === "builtin" || core.effectiveTarget === "dsh");
 }
 
 /**

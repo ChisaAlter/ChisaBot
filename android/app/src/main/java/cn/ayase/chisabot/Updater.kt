@@ -516,10 +516,13 @@ class Updater(private val activity: Activity) {
     }
 
     private fun openUnknownSourcesSettings(apk: File) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         waitingForPermission = apk
-        activity.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
-        )
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+        runCatching { activity.startActivity(intent) }.onFailure {
+            waitingForPermission = null
+            toast(activity.getString(R.string.update_permission_settings_unavailable))
+        }
     }
 
     private fun download(r: Release) {
@@ -539,7 +542,7 @@ class Updater(private val activity: Activity) {
             max = 100
             isIndeterminate = true
         }
-        val label = TextView(activity).apply { text = "正在下载…" }
+        val label = TextView(activity).apply { setText(R.string.update_downloading) }
         val pad = (20 * activity.resources.displayMetrics.density).toInt()
         val box = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -578,7 +581,7 @@ class Updater(private val activity: Activity) {
                         if (alive() && dialog.isShowing) {
                             bar.isIndeterminate = indeterminate
                             if (indeterminate) {
-                                label.text = "正在下载…"
+                                label.setText(R.string.update_downloading)
                             }
                         }
                     }
@@ -605,7 +608,7 @@ class Updater(private val activity: Activity) {
                                             if (alive() && dialog.isShowing) {
                                                 bar.isIndeterminate = false
                                                 bar.progress = pct
-                                                label.text = "正在下载… $pct%"
+                                                label.text = activity.getString(R.string.update_download_progress, pct)
                                             }
                                         }
                                     }
@@ -718,7 +721,11 @@ class Updater(private val activity: Activity) {
     @Suppress("DEPRECATION")
     private fun readPackageInfo(path: String?): PackageInfo? {
         val pm = activity.packageManager
-        val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val f = PackageManager.PackageInfoFlags.of(flags.toLong())

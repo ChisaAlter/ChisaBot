@@ -202,9 +202,9 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
         this.loadedUrls = [];
         this.webContents = {
           send: (channel, payload) => this.sent.push({ channel, payload }),
-          getURL: () => "https://chisa.example/",
+          getURL: () => this.loadedUrls.at(-1) || "https://chisa.example/",
           on: () => {},
-          once: () => {},
+          once: (event, listener) => this.once(`web:${event}`, listener),
           setWindowOpenHandler: () => {},
         };
         createdWindows.push(this);
@@ -222,8 +222,16 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       loadFile(filePath) {
         this.loadedFile = filePath;
       }
-      loadURL(url) {
+      async loadURL(url) {
         this.loadedUrls.push(url);
+      }
+      getBounds() { return this.bounds; }
+      removeListener(event, fn) {
+        this.listeners.set(event, (this.listeners.get(event) || []).filter((entry) => entry !== fn));
+      }
+      close() {
+        this.destroy();
+        this.emit("closed");
       }
       setMenu() {}
       setTitle() {}
@@ -282,6 +290,7 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
         },
         nativeTheme: { shouldUseDarkColors: false },
         screen: {
+          getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } }),
           getCursorScreenPoint: () => ({ x: 2100, y: 300 }),
           getDisplayNearestPoint: () => ({
             workArea: { x: 1920, y: 0, width: 1920, height: 1040 },
@@ -479,7 +488,62 @@ describe("window-manager quick-ask window & ipc-router fromLocalUi guard", () =>
       { actionId: "skills" },
     );
     assert.equal(navOk, true);
-    assert.equal(chatWin.loadedUrls.at(-1), "https://chisa.example/settings/skills");
+    assert.equal(ctx.windows.settings.loadedUrls.at(-1), "https://chisa.example/settings/skills");
+    assert.equal(chatWin.loadedUrls.length, 0);
+  });
+
+  it("opens device preferences after a cold start without replacing the chat route", () => {
+    const { ctx, wm } = createMockEnv();
+    const chat = wm.openChat("/settings/devices?pair=1");
+    assert.deepEqual(chat.loadedUrls, ["https://chisa.example"]);
+    assert.equal(ctx.windows.settings, undefined);
+    chat.emit("web:did-finish-load");
+    const settings = ctx.windows.settings;
+    assert.deepEqual(settings.loadedUrls, ["https://chisa.example/settings/devices?pair=1"]);
+    chat.close();
+    assert.equal(settings.isDestroyed(), true);
+  });
+
+  it("opens settings once, checks the active window and routes controls back to their sender", () => {
+    const { ctx, createdWindows, ipcHandlers, ipcListeners } = createMockEnv();
+    const chat = new ctx.electron.BrowserWindow({});
+    ctx.windows.chat = chat;
+    const eventFor = (win) => ({
+      sender: win.webContents,
+      senderFrame: { parent: null, url: win.webContents.getURL() },
+    });
+    const open = ipcHandlers.get("window:open-settings");
+    for (const path of ["//evil.example/settings", "/settings/../api", "/administer", "/settings\\evil"]) {
+      assert.equal(open(eventFor(chat), path), false);
+    }
+    const path = "/admin/models?open=1&returnTo=%2Fchannel%2F42#find=models.chat";
+    assert.equal(open(eventFor(chat), path), true);
+    const settings = ctx.windows.settings;
+    assert.deepEqual(settings.loadedUrls, [`https://chisa.example${path}`]);
+    assert.equal(settings.opts.webPreferences.sandbox, true);
+    assert.equal(settings.opts.webPreferences.nodeIntegration, false);
+    assert.equal(open(eventFor(chat), "/settings"), true);
+    assert.equal(open(eventFor(chat), "/settings/devices"), true);
+    assert.equal(createdWindows.length, 2);
+    assert.equal(settings.focused, true);
+    assert.equal(settings.sent.at(-1).payload, "/settings/devices");
+    assert.deepEqual(chat.loadedUrls, []);
+    const state = ipcHandlers.get("pc:state");
+    assert.deepEqual(state(eventFor(settings)), {});
+    const subframe = eventFor(settings);
+    subframe.senderFrame.parent = {};
+    assert.throws(() => state(subframe));
+    const other = new ctx.electron.BrowserWindow({});
+    assert.throws(() => state({ ...eventFor(settings), sender: other.webContents }));
+    assert.throws(() => state({ ...eventFor(settings), senderFrame: { url: "https://chisa.example/api" } }));
+    const back = ipcHandlers.get("window:open-workspace");
+    assert.equal(back(eventFor(settings), "/api"), false);
+    assert.equal(back(eventFor(settings), "/channel/42"), true);
+    assert.equal(chat.sent.at(-1).payload, "/channel/42");
+    ipcListeners.get("window:close")(eventFor(settings));
+    assert.equal(ctx.windows.settings, null);
+    assert.equal(chat.isDestroyed(), false);
+    assert.throws(() => state(eventFor(settings)));
   });
 
   it("never reads OS clipboard on showQuickAsk() or quick-ask:state, and exposes chatReady", async () => {

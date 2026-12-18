@@ -173,6 +173,16 @@ describe("SETTINGS_PAGES and searchSettings consolidation", () => {
 });
 
 describe("notifications hub tab helpers", () => {
+  test("handles encoded links and falls back on incomplete or unknown anchors", async () => {
+    const { resolveTabTarget } = await import("@/lib/settings/tab-hash");
+    const { generalSectionForHash } = await import("@/lib/settings/registry");
+    expect(mods.notificationsTabFromHash("#find%3Dnotifications%2Ewebhooks")).toBe("webhooks");
+    expect(mods.notificationsTabFromHash("#find=notifications.%E0%")).toBeNull();
+    expect(generalSectionForHash("#find%3Dgeneral%2Etheme").id).toBe("appearance");
+    expect(generalSectionForHash("#%E0%").id).toBe("general");
+    expect(resolveTabTarget("#find=general.constructor", {})).toBeNull();
+  });
+
   test("maps legacy and new section anchors to matching tabs", () => {
     expect(mods.normalizeNotificationsTab("channels")).toBe("channels");
     expect(mods.normalizeNotificationsTab("webhooks")).toBe("webhooks");

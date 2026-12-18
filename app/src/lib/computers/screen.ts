@@ -59,13 +59,6 @@ const screenshotListeners = new Map<
   Set<(result: ReadScreenshotResult) => void>
 >();
 const latestScreenshots = new Map<string, { frame: Screenshot; at: number }>();
-const activePollers = new Map<string, number>();
-const activeLocalLiveCasts = new Map<string, number>();
-const controlCastBlocks = new Map<
-  string,
-  "live" | "user_control" | "unreachable"
->();
-
 const inFlightPageFrames = new Map<string, Promise<PageFrame | null>>();
 const emptyPageFrames = new Set<string>();
 const MAX_EMPTY_PAGE_FRAMES = 200;
@@ -87,12 +80,6 @@ export function clearPageFrameCache() {
   latestScreenshots.clear();
 }
 
-function bumpRefCount(map: Map<string, number>, key: string, delta: number) {
-  const next = (map.get(key) ?? 0) + delta;
-  if (next <= 0) map.delete(key);
-  else map.set(key, next);
-}
-
 function emitScreenshotUpdate(
   computerId: string,
   result: ReadScreenshotResult,
@@ -110,42 +97,6 @@ function emitScreenshotUpdate(
   for (const listener of listeners) {
     listener(result);
   }
-}
-
-/** 登记正在活跃轮询 `/screenshot` 的主预览组件（如右栏 ComputerView），避免缩略图卡片重复拉取撞车。 */
-export function registerScreenshotPoller(computerId: string): () => void {
-  if (!computerId) return () => undefined;
-  bumpRefCount(activePollers, computerId, 1);
-  return () => bumpRefCount(activePollers, computerId, -1);
-}
-
-export function isScreenshotPollerActive(computerId: string): boolean {
-  return (activePollers.get(computerId) ?? 0) > 0;
-}
-
-/** 登记本地大屏 LiveScreen 正在推流，期间所有卡片 HTTP `/screenshot` 轮询立即让路。 */
-export function registerLiveCastLocal(computerId: string): () => void {
-  if (!computerId) return () => undefined;
-  bumpRefCount(activeLocalLiveCasts, computerId, 1);
-  return () => bumpRefCount(activeLocalLiveCasts, computerId, -1);
-}
-
-export function isLiveCastLocalActive(computerId: string): boolean {
-  return (activeLocalLiveCasts.get(computerId) ?? 0) > 0;
-}
-
-/** 同步 control 通道观察到的远端直播 / 人工接管 / 不可达状态，供气泡缩略图卡片避让。 */
-export function setComputerControlBlock(
-  computerId: string,
-  block: "live" | "user_control" | "unreachable" | null,
-): void {
-  if (!computerId) return;
-  if (block === null) controlCastBlocks.delete(computerId);
-  else controlCastBlocks.set(computerId, block);
-}
-
-export function isScreenshotCaptureBlocked(computerId: string): boolean {
-  return isLiveCastLocalActive(computerId) || controlCastBlocks.has(computerId);
 }
 
 /** 订阅某台计算机的最新截图轮询结果，供聊天气泡实时卡与右栏共享同一帧。 */

@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import android.webkit.CookieManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -52,6 +53,7 @@ enum class NshHealthState {
 
 /** 测试可替换的网关调用缝，生产默认直接委托给 [GatewayAuth]。 */
 internal interface AppGateway {
+    fun requireDirectAccess(origin: String) = GatewayAuth.requireDirectAccess(origin)
     fun normalize(input: String): String = GatewayAuth.normalize(input)
     fun probe(origin: String, cookie: String?): GatewayAuth.Session = GatewayAuth.probe(origin, cookie)
     fun login(origin: String, username: String, password: String, remember: Boolean): List<String> =
@@ -128,7 +130,7 @@ class AppViewModel internal constructor(
     var nshReturnChat: NshChatTarget? = null
 
     /** 登录会话代数：同源换号/重新扫码绑定/重试原生聊天时递增，确保保活层销毁旧 NshView 并重建干净实例。 */
-    var nshSessionEpoch by mutableStateOf(0L)
+    var nshSessionEpoch by mutableLongStateOf(0L)
         private set
 
     /** NSH 原生聊天层的运行时健康状态：启动失败将自动回退 WebScreen，运行期异常则展示恢复覆盖层。 */
@@ -324,7 +326,7 @@ class AppViewModel internal constructor(
     /** 没有登录网关的服务器（自己部署、本机预览）：只记地址，直接进。 */
     suspend fun openWithoutGateway(serverInput: String) = withContext(ioDispatcher) {
         val o = gateway.normalize(serverInput)
-        gateway.probe(o, null)
+        gateway.requireDirectAccess(o)
         val oldServer = prefs.getString("deviceServer", null)
         val oldToken = prefs.getString("deviceToken", null)
         replaceLogin(o, emptyList())

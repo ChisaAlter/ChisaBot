@@ -81,6 +81,7 @@ import {
   shownNextRun,
   skipScheduleNext,
 } from "@/lib/schedules";
+import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 import { cn } from "@/lib/utils";
 import {
   formatWhen,
@@ -94,7 +95,7 @@ export const Route = createFileRoute("/_authed/settings/schedules")({
   head: () => pageHead("定时任务"),
   beforeLoad: ({ location }) => {
     if (
-      decodeURIComponent(location.hash.replace(/^#/, "")) ===
+      decodeSettingsHash(location.hash) ===
       "find=schedules.webhooks"
     ) {
       throw redirect({
@@ -258,7 +259,7 @@ function SchedulesPage() {
             </Button>
           </div>
         }
-        description="机器人替你设的提醒和定时任务。在任何对话里说「明早 9 点提醒我…」「每个工作日 18:00 帮我…」就会建一个；到点时结果发回原来的对话，并通知你。时间按北京时间，除非你说了别的地方。"
+        description="结果会发回原对话。默认使用北京时间，也可以指定时区。"
         title="定时任务"
       >
         {list.isPending ? (
@@ -320,7 +321,7 @@ function SchedulesPage() {
             <span className="flex flex-col items-center gap-3">
               <span>
                 {
-                  "还没有定时任务。你可以直接点右上角「新建定时任务」，或选一个常用模板快速开始："
+                   "还没有定时任务。选择一个模板开始。"
                 }
               </span>
               <span className="flex flex-wrap items-center justify-center gap-2">
@@ -341,7 +342,6 @@ function SchedulesPage() {
           </PageEmpty>
         )}
         <PageSection
-          description="签名入站 Webhook 规则与执行流水已统一迁至「通知与 Webhook」。"
           settingItem="schedules.webhooks"
           title="入站 Webhook"
         >
@@ -363,7 +363,7 @@ function SchedulesPage() {
                   {"前往通知与 Webhook"}
                 </Button>
               }
-              description="管理 Standard Webhooks / GitHub / Linear / Sentry / PagerDuty 签名入站规则与运行记录。"
+              description="设置外部事件的触发规则，查看运行记录。"
               icon={IconBell}
               kind="control"
               title="管理入站 Webhook 规则"

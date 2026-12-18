@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { createAgentProfileStore } from "../src/agents/profile-store";
 import {
   buildDesktopLocalConfig,
+  federationHostUrl,
   sanitizeDesktopLocalEnvironment,
 } from "../src/config";
 import { createCredentialStore } from "../src/credentials";
@@ -14,6 +15,7 @@ import {
 } from "../src/db/pglite-client";
 import { createDeviceHub } from "../src/devices/hub";
 import type { DeviceRecord } from "../src/devices/store";
+import { createFederationService } from "../src/federation/routes";
 import { createLocalConversations } from "../src/local-conversations";
 import { resolveDshRoot } from "../src/runtime/agent-core-wiring";
 import { createModelRuntimeStack } from "../src/runtime/model-stack";
@@ -22,6 +24,18 @@ import { loadTenantPackage } from "../src/tenant-package";
 const MIGRATIONS_DIR = resolve(import.meta.dir, "..", "drizzle");
 const TEST_ENCRYPTION_KEY = Buffer.alloc(32, 0x37).toString("base64");
 const TEST_LOCAL_TOKEN = "d".repeat(64);
+
+test("local HTTP app origins stay out of the federation identity", () => {
+  const identity = (publicUrl: string) => createFederationService({
+    encryptionKey: TEST_ENCRYPTION_KEY,
+    hostUrl: federationHostUrl(publicUrl),
+  }).identity();
+  for (const host of ["localhost", "127.0.0.1", "[::1]", "192.168.1.2"]) {
+    expect(identity(`http://${host}:3001`).url).toBeUndefined();
+  }
+  expect(identity("https://bot.example.com").url).toBe("https://bot.example.com");
+  expect(() => identity("http://bot.example.com")).toThrow();
+});
 
 function toPgliteUrl(dirPath: string): string {
   const norm = dirPath.replace(/\\/g, "/");

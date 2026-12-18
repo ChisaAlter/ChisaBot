@@ -42,10 +42,7 @@ import {
   userMessageIdForStoppedRun,
 } from "./local-conversations/message-preparation";
 import type { ThreadRoutesContext } from "./local-conversations/route-context";
-import {
-  EMPTY_THREAD_READS,
-  STALE_LOCK_SWEEP_MS,
-} from "./local-conversations/run-support";
+import { EMPTY_THREAD_READS } from "./local-conversations/run-support";
 import {
   handleThreadBranchSelectRoute,
   handleThreadDeleteRoute,
@@ -173,7 +170,10 @@ export type LocalConversationBackend = {
 
 export async function createLocalConversations(
   database: Database,
-  options?: { triageClassifier?: MidTurnTriageClassifier },
+  options?: {
+    triageClassifier?: MidTurnTriageClassifier;
+    releaseLocksOnStart?: boolean;
+  },
 ): Promise<LocalConversationBackend> {
   const commands = createConversationCommands(database);
   await commands.ensure();
@@ -245,7 +245,7 @@ export async function createLocalConversations(
       publicErrorMessage(error),
     );
   }
-  if (readReleaseLocksOnStart()) {
+  if (options?.releaseLocksOnStart ?? readReleaseLocksOnStart()) {
     try {
       const dshJournal = createDshRunJournal(database);
       const retained = await dshJournal.pending();
@@ -277,27 +277,6 @@ export async function createLocalConversations(
         publicErrorMessage(error),
       );
     }
-  }
-  // Track B：存活期间也扫过期锁（启动清锁管重启；这里管 renewal 停了却没 finally 的边角）。
-  if (readReleaseLocksOnStart()) {
-    const sweep = () => {
-      void client
-        .sweepExpiredLocks()
-        .then((report) => {
-          if (report.threads || report.runs)
-            console.info(
-              JSON.stringify({ type: "conversation-locks-swept", ...report }),
-            );
-        })
-        .catch((error) =>
-          console.warn(
-            "sweeping expired conversation locks failed",
-            publicErrorMessage(error),
-          ),
-        );
-    };
-    const sweepTimer = setInterval(sweep, STALE_LOCK_SWEEP_MS);
-    sweepTimer.unref?.();
   }
   /*
    * 输入框「上下文」读数（DESIGN.md §25）：最近一次带用量的 RUN_FINISHED；一条都没有就按消息文字粗估。
@@ -382,7 +361,11 @@ export async function createLocalConversations(
     loadRefs: () => Promise<readonly { id: string; role: string }[]>,
   ): Promise<string[]> => {
     const started = await database.$client.unsafe<
-      { input_ids: unknown[] | null }[]
+      {
+        input_ids: unknown[] | null;
+        command_user_id: string | null;
+        other_reply_id: string | null;
+      }[]
     >(
       `SELECT COALESCE(
          (
@@ -395,22 +378,38 @@ export async function createLocalConversations(
            WHERE m->>'id' IS NOT NULL AND m->>'id' <> ''
          ),
          '[]'::jsonb
-       ) AS input_ids
+       ) AS input_ids,
+       c.payload->'message'->>'id' AS command_user_id,
+       CASE WHEN child.role <> 'user' AND child.run_id IS DISTINCT FROM e.run_id
+                 AND (c.command_id LIKE 'regenerate:%' OR reply.created_at > r.created_at)
+            THEN child.message_id END AS other_reply_id
        FROM chisabot_local_events e
        JOIN chisabot_local_runs r ON r.thread_id = e.thread_id AND r.run_id = e.run_id
+       LEFT JOIN chisabot_conversation_commands c ON c.thread_id = e.thread_id AND c.run_id = e.run_id
+       LEFT JOIN chisabot_thread_branch_nodes parent ON parent.thread_id = e.thread_id
+         AND parent.message_id = c.payload->'message'->>'id'
+       LEFT JOIN chisabot_thread_branch_nodes child ON child.thread_id = e.thread_id
+         AND child.message_id = parent.active_child_id AND child.parent_message_id = parent.message_id
+       LEFT JOIN chisabot_local_runs reply ON reply.thread_id = e.thread_id AND reply.run_id = child.run_id
        WHERE e.thread_id = $1 AND r.status = 'stopped' AND e.event->>'type' = 'RUN_STARTED'
        ORDER BY e.sequence DESC LIMIT 50`,
       [threadId],
     );
     if (!started.length) return [];
     const messages = await loadRefs();
+    const visible = new Set(messages.map((message) => message.id));
     const ids = new Set<string>();
     for (const row of started) {
+      // A regenerated answer shares the parent with its stopped sibling. During
+      // truncation the old child pointer can outlive the visible answer.
+      if (row.other_reply_id && visible.has(row.other_reply_id)) continue;
       const inputIds = Array.isArray(row.input_ids)
         ? row.input_ids.filter(
             (id): id is string => typeof id === "string" && id.length > 0,
           )
         : [];
+      // Regeneration reuses the parent, so RUN_STARTED can have no fresh inputs.
+      if (!inputIds.length && row.command_user_id) inputIds.push(row.command_user_id);
       const userId = userMessageIdForStoppedRun(inputIds, messages);
       if (userId) ids.add(userId);
     }

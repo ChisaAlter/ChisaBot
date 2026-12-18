@@ -156,11 +156,10 @@ function ModelSettingsPage() {
             variant="outline"
           >
             <IconAdjustmentsHorizontal />
-            {"白盒工作台"}
+            {"调优工作台"}
           </Button>
         </div>
       }
-      description="配置聊天、多模态、语音与联网搜索模型；保存后从下一轮对话生效，无需重启。"
       title="模型"
     >
       {returnTo && chatModelReady ? (
@@ -193,14 +192,14 @@ function ModelSettingsPage() {
         </section>
       ) : null}
 
-      <div className="mt-4">
+      <div>
         <GlassTabs<ModelTab>
           ariaLabel="模型设置分类"
           items={[
-            { value: "chat", label: "对话与上下文", testId: "models-tab-chat" },
+            { value: "chat", label: "对话", testId: "models-tab-chat" },
             {
               value: "multimodal",
-              label: "生图与多模态",
+              label: "多模态",
               testId: "models-tab-multimodal",
             },
             { value: "speech", label: "语音服务", testId: "models-tab-speech" },
@@ -242,10 +241,8 @@ function ModelSettingsPage() {
           )}
 
           <PageSection
-            description="主模型额度耗尽或异常时依次切换；未指定时自动挑选同一平台的可用模型。"
             id="fallback-models"
             settingItem="models.fallback-models"
-            title="备用模型"
           >
             <FallbackModelsCard
               catalogReady={catalogReady}
@@ -253,10 +250,7 @@ function ModelSettingsPage() {
             />
           </PageSection>
 
-          <PageSection
-            description="长对话压缩前文时使用的摘要模型，未指定时跟随主模型。"
-            title="历史摘要"
-          >
+          <PageSection>
             <HistorySummaryModelCard catalogReady={catalogReady} />
           </PageSection>
 

@@ -1,7 +1,6 @@
 import { createFileRoute, useNavigate, useRouterState } from "@tanstack/react-router";
 import * as React from "react";
 import { PageShell } from "@/components/layout/page-shell";
-import { pageHead } from "@/lib/page-title";
 import {
   NotificationPreferencesSection,
   PushDevicesSection,
@@ -13,6 +12,8 @@ import {
 import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { WebhooksPanel } from "@/components/settings/webhooks-panel";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import { pageHead } from "@/lib/page-title";
+import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 
 export type NotificationsTab = "preferences" | "channels" | "webhooks";
 
@@ -31,7 +32,7 @@ export function normalizeNotificationsTab(raw: unknown): NotificationsTab {
 }
 
 export function notificationsTabFromHash(hash: string): NotificationsTab | null {
-  const cleaned = decodeURIComponent(hash.replace(/^#/, ""));
+  const cleaned = decodeSettingsHash(hash);
   if (
     cleaned === "find=notifications.push-devices" ||
     cleaned === "find=notifications.push-webhooks" ||
@@ -95,10 +96,7 @@ function NotificationsPage() {
   );
 
   return (
-    <PageShell
-      description="统一管理浏览器提醒、移动端推送设备与外部入站 Webhook。"
-      title="通知与 Webhook"
-    >
+    <PageShell title="通知">
       <div className="mb-6" data-testid="notifications-tabs">
         <SettingsTabs
           ariaLabel="通知与 Webhook 分类"

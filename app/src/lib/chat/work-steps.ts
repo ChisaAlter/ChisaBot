@@ -43,7 +43,7 @@ export type WorkSummary = { count: number; done: number; current: string };
  */
 const PREP = new Set(["skill_list", "skill_load"]);
 
-function parseArgs(raw: string): Record<string, unknown> {
+export function parseWorkArgs(raw: string): Record<string, unknown> {
   try {
     const value = JSON.parse(raw || "{}");
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -83,7 +83,7 @@ export function summarizeWork(calls: readonly WorkCall[]): WorkSummary | null {
   for (let i = calls.length - 1; i >= 0 && !current; i--) {
     const call = calls[i];
     if (!call || PREP.has(call.name)) continue;
-    const line = describeWorkerStep(call.name, parseArgs(call.arguments)) ?? "";
+    const line = describeWorkerStep(call.name, parseWorkArgs(call.arguments)) ?? "";
     // 没有中文说法的工具（skill_load 等）不当「当前步骤」，往前找一个说得出来的；都没有就「正在处理」（§69.3 不给用户看工具名）。
     current = line.startsWith("正在使用 ") ? "" : line;
   }
@@ -170,7 +170,7 @@ export function workStepLines(calls: readonly WorkCall[], live = false): string[
   const steps: string[] = [];
   for (const call of calls) {
     if (NOT_WORK.has(call.name)) continue;
-    const line = describeWorkerStep(call.name, parseArgs(call.arguments));
+    const line = describeWorkerStep(call.name, parseWorkArgs(call.arguments));
     if (!line || line.startsWith("正在使用 ")) continue;
     const marked = stepText(line, workCallState(call, live));
     if (steps[steps.length - 1] !== marked) steps.push(marked);
@@ -243,7 +243,7 @@ export function workTimeline(
   calls.forEach((call, index) => {
     flush(index);
     if (NOT_WORK.has(call.name)) return;
-    const line = describeWorkerStep(call.name, parseArgs(call.arguments));
+    const line = describeWorkerStep(call.name, parseWorkArgs(call.arguments));
     if (!line || line.startsWith("正在使用 ")) return;
     const state = workCallState(call, live);
     const marked = stepText(line, state);

@@ -450,7 +450,19 @@ function handleMockApi(urlPath: string, res: ServerResponse): boolean {
     return true;
   }
   if (urlPath.startsWith("/api/approvals")) {
-    sendJson(res, { approvals: [], pending: [], items: [], count: 0 });
+    // 对话页仅在有待处理事项或错误时显示灵动岛。
+    sendJson(res, {
+      requests: [],
+      questions: [{
+        id: "question-perf",
+        botId: "bot-main",
+        channelId: "ch-long",
+        threadId: "thread-perf-200",
+        question: "周报需要包含哪些项目？",
+        createdAt: new Date().toISOString(),
+      }],
+      nextCursor: null,
+    });
     return true;
   }
   if (urlPath.startsWith("/api/schedules")) {
@@ -827,16 +839,9 @@ export async function runRenderBudgetSuite(
     };
 
     // ── 场景 D：切页、灵动岛展开与随手问预算 ──
-    const islandStyles = await page.evaluate(() => {
-      const shell = document.querySelector<HTMLElement>(".dyn-shell");
-      if (!shell) {
-        return {
-          islandBackdropFilter: "missing",
-          islandFilter: "missing",
-          islandTransitionProperty: "missing",
-          islandTransitionDuration: "missing",
-        };
-      }
+    const island = page.getByTestId("living-island-shell");
+    await island.waitFor({ state: "visible", timeout: 10_000 });
+    const islandStyles = await island.evaluate((shell) => {
       const s = getComputedStyle(shell);
       return {
         islandBackdropFilter: s.backdropFilter,
@@ -856,10 +861,7 @@ export async function runRenderBudgetSuite(
     // 在同一 SPA 会话内预热懒加载设置页与任务中心 chunk 并采样截图（避免整页 reload 丢弃模块缓存）
     await spaNavigate("/settings");
     try {
-      await page.waitForSelector('[data-slot="page-shell"]', {
-        timeout: 10_000,
-      });
-      await page.waitForSelector('[data-testid="optics-tuning-toggle"]', {
+      await page.getByRole("heading", { name: "常规", exact: true }).waitFor({
         timeout: 10_000,
       });
     } catch (err) {
@@ -881,7 +883,7 @@ export async function runRenderBudgetSuite(
     // 截图 02：任务中心统一 PageShell + GlassTabs
     await spaNavigate("/tasks");
     try {
-      await page.waitForSelector('[data-slot="page-shell"]', {
+      await page.getByRole("heading", { name: "任务中心", exact: true }).waitFor({
         timeout: 10_000,
       });
     } catch (err) {
@@ -1003,15 +1005,15 @@ export async function runRenderBudgetSuite(
     };
 
     // 3) 经真实用户点击路径切换至设置页再返回对话（跨 scope 整页切换预算：maxLongTask <= 150ms 且 CDP layoutMs <= 25ms）
-    await page.locator('[data-testid="sidebar-account-dock"]').first().click();
-    const settingsItem = page.getByRole("menuitem", { name: "设置" }).first();
-    await settingsItem.hover({ timeout: 5_000 });
+    const settingsLink = page.getByTestId("sidebar-account-dock")
+      .getByRole("link", { name: "设置", exact: true });
+    await settingsLink.hover({ timeout: 5_000 });
     await settleFrames(page, 2);
 
     const layoutBeforeSettings = await snapLayoutDurationSec();
     await startLongTaskRecording(page);
-    await settingsItem.click();
-    await page.waitForSelector('[data-testid="optics-tuning-toggle"]', {
+    await settingsLink.click();
+    await page.getByRole("heading", { name: "常规", exact: true }).waitFor({
       timeout: 5_000,
     });
     await settleFrames(page, 2);

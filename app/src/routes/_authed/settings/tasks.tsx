@@ -95,7 +95,6 @@ function TaskSettingsPage() {
           <IconArrowUpRight />
         </Button>
       }
-      description="配置任务中心的后台巡检信息源、个人工作上下文，以及可用执行器与工具。"
       title="任务设置"
       width="wide"
     >

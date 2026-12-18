@@ -3,6 +3,7 @@
  * 窗口管理、外观底色同步、离线恢复、深链投递、小窗模式与本机审批/确认弹窗队列。
  */
 const path = require("node:path");
+const { createSettingsWindow } = require("./settings-window");
 
 const APPEARANCE_VALID_THEMES = new Set([
   "sky",
@@ -216,6 +217,11 @@ function createWindowManager(ctx) {
     createCompactController,
   } = ctx.deps;
 
+  const preferences = createSettingsWindow(ctx, {
+    focusMainWindow,
+    sessionExpired,
+    windowBackground,
+  });
   let entering = null;
   let enteringEnv = null;
   let compactController = null;
@@ -242,6 +248,9 @@ function createWindowManager(ctx) {
 
   function refreshWindowBackgrounds(appearanceOverride) {
     const bg = windowBackground(appearanceOverride);
+    if (ctx.windows.settings && !ctx.windows.settings.isDestroyed()) {
+      ctx.windows.settings.setBackgroundColor(bg);
+    }
     if (ctx.windows.chat && !ctx.windows.chat.isDestroyed()) {
       ctx.windows.chat.setBackgroundColor(bg);
     }
@@ -387,6 +396,7 @@ function createWindowManager(ctx) {
       ctx.windows.login,
       ctx.windows.vpsWizard,
       ctx.windows.chat,
+      ctx.windows.settings,
       ctx.windows.quickAsk,
       ctx.approvalWindow,
       ctx.confirmWindow,
@@ -1063,6 +1073,18 @@ function createWindowManager(ctx) {
       typeof session?.fromPartition === "function"
         ? session.fromPartition(partition)
         : null;
+    const requestedPath = pathname || ctx.pendingDeepLink?.pathname || null;
+    const settingsRequested = requestedPath && preferences.isSettingsUrl(`${expectedOrigin}${requestedPath}`);
+    const effectivePath = settingsRequested ? null : requestedPath;
+    // 从托盘冷启动时，先让主窗口建立会话，再在同一会话中打开设置。
+    const openSettingsAfterLoad = (chat) => {
+      if (!settingsRequested) return;
+      chat.webContents.once("did-finish-load", () => {
+        if (ctx.windows.chat === chat && ctx.serverOrigin() === expectedOrigin) {
+          preferences.openSettings(requestedPath);
+        }
+      });
+    };
     const matchesActiveSession = (win) => {
       if (!win || win.isDestroyed()) return false;
       if (
@@ -1102,7 +1124,10 @@ function createWindowManager(ctx) {
       ) {
         disposeUnusedPrewarm();
         ctx.windows.chat.setTitle?.(chatWindowTitle());
-        const effectivePath = pathname || ctx.pendingDeepLink?.pathname || null;
+        if (settingsRequested && preferences.openSettings(requestedPath)) {
+          return ctx.windows.chat;
+        }
+        openSettingsAfterLoad(ctx.windows.chat);
         if (ctx.chatOffline) {
           ctx.chatOffline = false;
           stopChatRetryTimer({ resetBackoff: true });
@@ -1161,6 +1186,9 @@ function createWindowManager(ctx) {
         autoHideMenuBar: true,
         frame: false,
         titleBarStyle: "hiddenInset",
+        ...(process.platform === "darwin"
+          ? { trafficLightPosition: { x: 19, y: 19 } }
+          : {}),
         thickFrame: true,
         backgroundColor: windowBackground(),
         webPreferences: {
@@ -1220,7 +1248,7 @@ function createWindowManager(ctx) {
         );
         win.setBounds(boundsOptionsOf(initialChatBounds));
       }
-      const effectivePath = pathname || ctx.pendingDeepLink?.pathname || null;
+      openSettingsAfterLoad(win);
       const target = effectivePath
         ? `${ctx.serverOrigin()}${effectivePath}`
         : null;
@@ -1259,13 +1287,16 @@ function createWindowManager(ctx) {
       win.once("ready-to-show", revealChatWindow);
       ctx.chatOffline = Boolean(options?.offline);
       if (ctx.chatOffline) {
-        if (pathname) ctx.lastWebPath = pathname;
+        if (effectivePath) ctx.lastWebPath = effectivePath;
         showOffline(win, "连不上服务器");
       } else {
         stopChatRetryTimer({ resetBackoff: true });
         win.loadURL(target || serverUrl);
       }
       win.webContents.setWindowOpenHandler(({ url }) => {
+        if (preferences.isSettingsUrl(url) && preferences.openSettings(url.slice(expectedOrigin.length))) {
+          return { action: "deny" };
+        }
         if (ctx.isServerUrl(url)) {
           return {
             action: "allow",
@@ -1284,6 +1315,10 @@ function createWindowManager(ctx) {
         setImmediate(sessionExpired);
       });
       win.webContents.on("will-navigate", (event, url) => {
+        if (preferences.isSettingsUrl(url) && preferences.openSettings(url.slice(expectedOrigin.length))) {
+          event.preventDefault();
+          return;
+        }
         if (loginUrl(url)) {
           event.preventDefault();
           setImmediate(sessionExpired);
@@ -2045,6 +2080,7 @@ function createWindowManager(ctx) {
     flushPendingDeepLink,
     handleDeepLinkUrl,
     chatWindowTitle,
+    ...preferences,
     openChat,
     openApp,
     openDeviceSettings,

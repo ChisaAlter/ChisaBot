@@ -3,6 +3,7 @@ import {
   IconCheck,
   IconChevronRight,
   IconExternalLink,
+  IconFolder,
   IconFolderCheck,
   IconLoader2,
   IconRefresh,
@@ -13,6 +14,13 @@ import { memo, useMemo, useState } from "react";
 import { DriverIcon } from "@/components/agent-providers/driver-icon";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Select,
@@ -35,6 +43,7 @@ import {
   coreReadinessTone,
   coreResolutionSourceLabel,
   installAgentCoreSync,
+  type UpdateBotCoreInput,
 } from "@/lib/agent-core/queries";
 import {
   hostLabelOf,
@@ -48,6 +57,7 @@ import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { SERVER_ENVIRONMENT_ID } from "@/lib/local-agents/keys";
+import { useEnvironmentSettings } from "@/lib/local-agents/providers-queries";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 
@@ -277,6 +287,112 @@ export function BotCoreReadinessAlert({
   );
 }
 
+/** 资料页和输入框共用保存队列。发送前的接纳门禁会等到写入完成。 */
+function useSaveCore(agentId: string) {
+  const client = useQueryClient();
+  const mutation = useMutation(saveBotCoreMutationOptions(client, agentId));
+  const save = async (input: UpdateBotCoreInput) => {
+    if (mutation.isPending) return;
+    try {
+      const saved = await trackBotCoreSave(
+        client,
+        agentId,
+        mutation.mutateAsync(input),
+      );
+      toast.success(
+        input.workspaceRoot !== undefined
+          ? "工作区已更新，下一轮对话生效"
+          : `核心引擎已切换为「${saved.effectiveName}」，下一轮对话生效`,
+      );
+    } catch (error) {
+      toast.fromError(error, { fallback: "切换核心引擎失败，请重试。" });
+    }
+  };
+  return { save, isPending: mutation.isPending, error: mutation.error };
+}
+
+/** 只列出执行环境已授权的目录。外部核心的工作区覆盖仅对当前用户生效。 */
+export const ComposerWorkspace = memo(function ComposerWorkspace({
+  agentId,
+  disabled,
+}: {
+  agentId: string;
+  disabled: boolean;
+}) {
+  const { data } = useQuery({ ...botCoreQueryOptions(agentId), enabled: false });
+  const [open, setOpen] = useState(false);
+  const { save, isPending } = useSaveCore(agentId);
+  const external = data?.effectiveTarget.startsWith("instance:");
+  const environment = useEnvironmentSettings(
+    open && external && data?.canConfigureWorkspace ? data.workspaceEnvironmentId : null,
+  );
+  if (!data?.available || !external) return null;
+  const root = data.workspaceRoot;
+  const label = root?.split(/[\\/]/).filter(Boolean).at(-1) || root || "工作区";
+  const content = (
+    <>
+      <IconFolder aria-hidden size={17} />
+      <span className="truncate" data-private="">{label}</span>
+    </>
+  );
+  if (!data.canSetPersonalOverride || !data.canConfigureWorkspace || !data.workspaceEnvironmentId) {
+    return (
+      <Link
+        aria-label={root || "管理工作区"}
+        className="composer-workspace"
+        title={root || "管理工作区"}
+        to="/settings/agent-providers"
+      >
+        {content}
+      </Link>
+    );
+  }
+  const roots = environment.data?.effectiveRoots ?? [];
+  const choose = (workspaceRoot: string | null) => {
+    if (workspaceRoot === root) return;
+    void save({
+      scope: "personal",
+      target: data.effectiveTarget,
+      workspaceRoot,
+      profileOverride: data.profileOverride,
+    });
+  };
+  return (
+    <DropdownMenu onOpenChange={setOpen} open={open}>
+      <DropdownMenuTrigger
+        aria-label={`选择工作区，当前为 ${root ?? "默认工作区"}`}
+        className="composer-workspace"
+        disabled={disabled || isPending}
+        title={root || "选择工作区"}
+      >
+        {content}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-w-[min(400px,85vw)]" side="top">
+        <DropdownMenuItem onClick={() => choose(null)}>
+          默认工作区
+          {!root ? <IconCheck className="ml-auto size-4" /> : null}
+        </DropdownMenuItem>
+        {environment.isFetching && !environment.data ? (
+          <DropdownMenuItem disabled>正在加载工作区…</DropdownMenuItem>
+        ) : null}
+        {environment.isError ? (
+          <DropdownMenuItem onClick={() => void environment.refetch()}>重新加载工作区</DropdownMenuItem>
+        ) : null}
+        {roots.map((path) => (
+          <DropdownMenuItem key={path} onClick={() => choose(path)} title={path}>
+            <span className="truncate" data-private="">{path}</span>
+            {path === root ? <IconCheck className="ml-auto size-4" /> : null}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem render={<Link to="/settings/agent-providers" />}>
+          管理工作区
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+});
+
 /**
  * 按机器人配置核心执行引擎的选择器，供 `/bots/$agentId` 的 `RunCard` 与 `AgentDialog` 共用。
  *
@@ -310,9 +426,7 @@ function BotCoreSelectorImpl({
   const capabilitiesQuery = useQuery(deploymentCapabilitiesQueryOptions());
   const isDesktopLocal =
     capabilitiesQuery.data?.deploymentMode === "desktop-local";
-  const saveMutation = useMutation(
-    saveBotCoreMutationOptions(queryClient, agentId),
-  );
+  const saveMutation = useSaveCore(agentId);
 
   const data = coreQuery.data;
   const view = useMemo(() => resolveBotCoreSelectorView(data), [data]);
@@ -382,20 +496,7 @@ function BotCoreSelectorImpl({
     if (!next || next === data.configuredTarget || saveMutation.isPending) {
       return;
     }
-    try {
-      const saved = await trackBotCoreSave(
-        queryClient,
-        agentId,
-        saveMutation.mutateAsync({
-          target: next as CoreEngineTarget,
-        }),
-      );
-      toast.success(
-        `核心引擎已切换为「${saved.effectiveName}」，下一轮对话生效`,
-      );
-    } catch (error) {
-      toast.fromError(error, { fallback: "切换核心引擎失败，请重试。" });
-    }
+    await saveMutation.save({ target: next as CoreEngineTarget });
   };
 
   return (

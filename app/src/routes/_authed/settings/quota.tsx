@@ -1,13 +1,13 @@
-import { pageHead } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { PageShell } from "@/components/layout/page-shell";
 import { UsageBreakdownCard } from "@/components/settings/harness-and-observation";
 import { MyQuotaSection } from "@/components/settings/my-quota-section";
 import {
-  SettingsTabs,
   type SettingsTabItem,
+  SettingsTabs,
 } from "@/components/settings/settings-primitives";
 import { UsageAnalyticsCard } from "@/components/settings/usage-analytics-card";
+import { pageHead } from "@/lib/page-title";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/settings/quota")({
@@ -36,7 +36,7 @@ function QuotaPage() {
 
   return (
     <PageShell
-      description="你的账号今日与本月的模型 Token、请求次数消耗，以及按本地时区、用途和思考预算拆分的用量账本。"
+      description="查看每日和每月的模型用量，以及各项请求的消耗。"
       title="配额与用量"
     >
       <SettingsTabs

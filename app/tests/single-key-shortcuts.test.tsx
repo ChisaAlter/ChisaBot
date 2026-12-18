@@ -38,8 +38,8 @@ import {
   isCharacterOnlyCombo,
   LIGHTBOX_HOTKEYS,
   resetHotkeyOverridesForTest,
-  setHotkeyOverride,
   SHELL_HOTKEYS,
+  setHotkeyOverride,
 } from "@/lib/hotkeys/hotkeys";
 import {
   setShortcutsDialogOpen,
@@ -131,7 +131,7 @@ afterAll(async () => {
   }
 });
 
-async function renderWithRouter(element: ReactNode) {
+async function renderWithRouter(element: ReactNode, location = "/") {
   const { ThemeProvider } = mods;
   const client = new QueryClient({
     defaultOptions: {
@@ -159,7 +159,7 @@ async function renderWithRouter(element: ReactNode) {
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([indexRoute]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryHistory({ initialEntries: [location] }),
   });
   await router.load();
   const result = render(
@@ -496,6 +496,7 @@ describe("Settings 快捷键 section and dialog", () => {
 
     const { getByRole, queryByText, getByText } = await renderWithRouter(
       <SettingsWithGlobalDialog />,
+      "/#shortcuts",
     );
 
     await waitFor(() => {
@@ -508,7 +509,7 @@ describe("Settings 快捷键 section and dialog", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(queryByText(/不可修改/)).toBeNull();
     expect(
-      getByText("共 15 个，其中 5 个单字符快捷键已开启，支持自定义修改。"),
+      getByText("已启用 5 个单字符快捷键，包括 + 和 −。"),
     ).not.toBeNull();
 
     // Toggle off
@@ -516,7 +517,7 @@ describe("Settings 快捷键 section and dialog", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(getSingleKeyShortcutsEnabled()).toBe(false);
     expect(
-      getByText("共 15 个，其中 5 个单字符快捷键已关闭，支持自定义修改。"),
+      getByText("已停用 5 个单字符快捷键，包括 + 和 −。"),
     ).not.toBeNull();
 
     // Open keyboard shortcuts dialog

@@ -250,6 +250,53 @@ describe("local-conversations metadata endpoints SQL projection & cache reuse (P
     expect(totalBytes).toBeLessThan(4_096);
   });
 
+  test("a stop follows the selected answer when a retry shares its parent", async () => {
+    const thread = "thread-stop-regeneration";
+    const sql = handle.db.$client;
+    const user = { role: "user", id: "question", content: "hello" };
+    const answer = { role: "assistant", id: "reply", content: "done" };
+    await sql.unsafe(
+      `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, messages)
+       VALUES ($1, $2, $3, $4::jsonb)`,
+      [thread, OWNER_ID, BOT_ID, JSON.stringify([user, answer])],
+    );
+    await sql.unsafe(
+      `INSERT INTO chisabot_local_runs (thread_id, run_id, status, created_at) VALUES
+       ($1, 'initial', 'stopped', now() - interval '1 minute'),
+       ($1, 'retry', 'finished', now())`,
+      [thread],
+    );
+    await sql.unsafe(
+      `INSERT INTO chisabot_thread_branch_nodes
+        (thread_id, message_id, parent_message_id, role, message, run_id, active_child_id) VALUES
+       ($1, 'question', NULL, 'user', $2::jsonb, NULL, 'reply'),
+       ($1, 'reply', 'question', 'assistant', $3::jsonb, 'retry', NULL)`,
+      [thread, JSON.stringify(user), JSON.stringify(answer)],
+    );
+    for (const run of ["initial", "retry"]) {
+      const messages = run === "initial" ? [user] : [];
+      await sql.unsafe(
+        `INSERT INTO chisabot_conversation_commands
+          (thread_id, command_id, run_id, owner_user_id, bot_id, payload, input)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,'{}')`,
+        [thread, run === "retry" ? "regenerate:1:question" : user.id, run,
+          OWNER_ID, BOT_ID, JSON.stringify({ message: user })],
+      );
+      await sql.unsafe(
+        `INSERT INTO chisabot_local_events (thread_id, run_id, sequence, event)
+         VALUES ($1, $2, $3, $4::jsonb)`,
+        [thread, run, run === "initial" ? 501 : 502,
+          JSON.stringify({ type: "RUN_STARTED", input: { messages } })],
+      );
+    }
+    expect(await callEndpoint(thread, "stopped")).toEqual({ userMessageIds: [] });
+    await sql.unsafe(
+      "UPDATE chisabot_local_runs SET status='stopped' WHERE thread_id=$1 AND run_id='retry'",
+      [thread],
+    );
+    expect(await callEndpoint(thread, "stopped")).toEqual({ userMessageIds: [user.id] });
+  });
+
   test("preserves exact empty-thread handling for uncreated threads", async () => {
     const stopped = await callEndpoint(EMPTY_THREAD_ID, "stopped");
     const fallbacks = await callEndpoint(EMPTY_THREAD_ID, "fallbacks");

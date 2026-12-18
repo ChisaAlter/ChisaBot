@@ -2,6 +2,7 @@ import { useIsMobile } from "@/hooks";
 import { resolveComposerPlaceholder } from "./composer-helpers";
 
 type UseComposerPlaceholderParams = {
+  agentName?: string | undefined;
   canQueue: boolean;
   compact: boolean;
   composing: boolean;
@@ -14,6 +15,7 @@ export function useComposerPlaceholder(params: UseComposerPlaceholderParams) {
 
   const portrait = useIsMobile();
   const placeholder = resolveComposerPlaceholder({
+    agentName: params.agentName,
     composing,
     isBusy,
     canQueue,

@@ -47,12 +47,9 @@ import {
 import {
   readPageFrame,
   readScreenshot,
-  registerLiveCastLocal,
-  registerScreenshotPoller,
   SCREEN_LIVE_CAST_ZH,
   SCREEN_USER_CONTROL_ZH,
   type Screenshot,
-  setComputerControlBlock,
 } from "@/lib/computers/screen";
 import {
   applyScreenshotPollResult,
@@ -493,25 +490,6 @@ export function ComputerView({
   wasLiveScreenRef.current = liveScreenMounted;
 
   useExternalConnection(
-    liveScreenMounted ? `live-cast:${computerId}` : null,
-    () => registerLiveCastLocal(computerId),
-  );
-  const controlBlock =
-    !settled &&
-    (controlState === "live" ||
-      controlState === "user_control" ||
-      controlState === "unreachable")
-      ? controlState
-      : null;
-  useExternalConnection(
-    controlBlock ? `ctrl-block:${computerId}\0${controlBlock}` : null,
-    () => {
-      setComputerControlBlock(computerId, controlBlock);
-      return () => setComputerControlBlock(computerId, null);
-    },
-  );
-
-  useExternalConnection(
     !settled && visualVisible
       ? [
           computerId,
@@ -564,7 +542,6 @@ export function ComputerView({
         setCastingElsewhere(true);
         return;
       }
-      const unregisterPoller = registerScreenshotPoller(computerId);
       const mine = ++generation.current;
       let timer: ReturnType<typeof setTimeout>;
       // Consecutive identical frames observed during post-action settling.
@@ -642,7 +619,6 @@ export function ComputerView({
       return () => {
         generation.current++;
         clearTimeout(timer);
-        unregisterPoller();
       };
     },
   );

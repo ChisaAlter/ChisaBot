@@ -24,6 +24,7 @@ export function SidebarSearchField() {
   const search = useSidebarSearch();
   const searching = search.trim().length > 0;
   const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | undefined>(undefined);
   const [prevSearch, setPrevSearch] = useState(search);
   if (search !== prevSearch) {
@@ -40,6 +41,7 @@ export function SidebarSearchField() {
   useExternalConnection(!parked, () => {
     const focus = () => {
       if (!takeSidebarSearchFocus()) return;
+      setOpen(true);
       // 左栏刚展开时输入框还在过渡里，下一帧再聚焦，光标不会落空。
       requestAnimationFrame(() => {
         input.current?.focus();
@@ -50,6 +52,7 @@ export function SidebarSearchField() {
     return onSidebarSearchFocusRequest(focus);
   });
   return (
+    <div className="side-search-wrap side-search-row" data-open={open || searching}>
     <label className={c.root} data-surface="inset">
       <IconSearch aria-hidden className={c.ico} />
       <input
@@ -59,6 +62,8 @@ export function SidebarSearchField() {
         aria-expanded={searching}
         aria-label={"搜索会话"}
         className={c.input}
+        onBlur={() => setOpen(false)}
+        onFocus={() => setOpen(true)}
         onChange={(event) => setSidebarSearch(event.target.value)}
         onKeyDown={(event) => {
           if (isComposing(event)) {
@@ -99,6 +104,7 @@ export function SidebarSearchField() {
         </kbd>
       )}
     </label>
+    </div>
   );
 }
 

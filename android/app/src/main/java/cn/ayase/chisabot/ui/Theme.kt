@@ -121,7 +121,7 @@ fun Modifier.glass(sky: Sky, shape: Shape = RoundedCornerShape(18.dp), level: In
 
 /** 三个跳动的小点（「思考中」、§78.2 停顿、面板搭建中共用一种）。 */
 @Composable
-fun Dots(color: Color, dot: Dp = 5.dp, modifier: Modifier = Modifier) {
+fun Dots(color: Color, modifier: Modifier = Modifier, dot: Dp = 5.dp) {
     val t = rememberInfiniteTransition(label = "dots")
     val phase by t.animateFloat(0f, 3f, infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart), label = "p")
     Row(modifier) {

@@ -15,6 +15,16 @@ const isLocalPage = location.protocol === "file:";
 function exposeWindowControls() {
   contextBridge.exposeInMainWorld("chisabotWindow", {
     platform: process.platform,
+    settingsWindow: !isLocalPage && process.argv.includes("--chisabot-settings"),
+    openSettings: (href) => ipcRenderer.invoke("window:open-settings", href),
+    openWorkspace: (href) => ipcRenderer.invoke("window:open-workspace", href),
+    prefillChat: (text, sourceLabel) =>
+      ipcRenderer.invoke("window:prefill-chat", { text, sourceLabel }),
+    onNavigate(callback) {
+      const listener = (_event, href) => callback(href);
+      ipcRenderer.on("window:navigate", listener);
+      return () => ipcRenderer.removeListener("window:navigate", listener);
+    },
     minimize: () => ipcRenderer.send("window:minimize"),
     toggleMaximize: () => ipcRenderer.send("window:toggle-maximize"),
     close: () => ipcRenderer.send("window:close"),

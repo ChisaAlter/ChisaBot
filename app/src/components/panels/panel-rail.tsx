@@ -1,12 +1,15 @@
 import {
+  IconActivity,
+  IconArrowLeft,
+  IconBrowser,
   IconChecklist,
-  IconDeviceDesktop,
   IconLayoutGrid,
-  IconLayoutSidebarRightCollapse,
+  IconLayoutSidebarRight,
   IconPlus,
   IconRefresh,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
 import {
   memo,
   type AnimationEvent as ReactAnimationEvent,
@@ -27,7 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { lazyPart } from "@/components/ui/lazy-part";
-import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import {
   Sheet,
   SheetContent,
@@ -42,10 +45,11 @@ import {
   useTimeout,
   useWindowEvent,
 } from "@/hooks";
+import { useBotActivity } from "@/lib/agents/bot-activity";
 import { useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
-import { setBotUi } from "@/lib/chat/ui-memory";
+import { currentDraftFileAccount, setBotUi } from "@/lib/chat/ui-memory";
 import { matchesHotkey } from "@/lib/hotkeys/hotkeys";
 import { KeptVisibleContext, useKeptVisible } from "@/lib/kept-visible";
 import {
@@ -55,17 +59,22 @@ import {
   useBackDismiss,
 } from "@/lib/overlay-back";
 import { usePanelBot } from "@/lib/panels/active-bot";
+import { usePersonalPanels } from "@/lib/panels/personal-panels";
 import {
   openPanelSheet,
   PANEL_RAIL_HOTKEY,
   PANEL_RAIL_HOTKEY_LABEL,
   panelSheetOpenSource,
+  type RailSection,
   setPanelRailOpen,
   setPanelSheetOpen,
+  setRailSection,
   showRailFor,
   togglePanelRail,
   usePanelRailOpen,
   usePanelSheetOpen,
+  usePinnedPanel,
+  useRailSection,
   useWideForRail,
 } from "@/lib/panels/rail-open";
 import { closeRailSheet } from "@/lib/panels/rail-sheet-close";
@@ -74,7 +83,9 @@ import {
   writeStoredPreference,
 } from "@/lib/preference-storage";
 import { cn } from "@/lib/utils";
+import { ActivityOutlet } from "./activity-outlet";
 import { useLivePanels } from "./live-panels-query";
+import type { PersonalPanelsProps } from "./personal-panels";
 import {
   RailTasksActiveContext,
   RailTasksSummaryContext,
@@ -82,9 +93,9 @@ import {
 } from "./rail-tasks-summary";
 
 const WIDTH_KEY = "chisabot-panel-rail-width";
-const MIN_WIDTH = 320;
+const MIN_WIDTH = 240;
 const MAX_WIDTH = 600;
-const DEFAULT_WIDTH = 356;
+const DEFAULT_WIDTH = 256;
 /** 方案 A 连体窗格：常驻右栏无外圈浮动留边，卡片宽度即栏宽。 */
 const CARD_INSET = 0;
 const PANEL_CARD_CLASS =
@@ -243,13 +254,13 @@ export function PanelRail({ className }: { className?: string }) {
   const sheetOpen = usePanelSheetOpen();
   const onScreen = useKeptVisible();
 
-  // Ctrl+Alt+B（⌘⌥B）收起 / 展开面板卡。只在面板栏可见且宽度（≥1280px）足够时生效。
+  // Ctrl+Alt+B（⌘⌥B）切换宽屏右栏。
   useWindowEvent(
     "keydown",
     onScreen
       ? (event) => {
           if (!matchesHotkey(event, PANEL_RAIL_HOTKEY)) return;
-          if (!window.matchMedia("(min-width: 1280px)").matches) return;
+          if (!wide) return;
           event.preventDefault();
           togglePanelRail();
         }
@@ -312,14 +323,10 @@ export function PanelRail({ className }: { className?: string }) {
     setPanelSheetOpen(false);
   });
 
-  /*
-   * 右栏 = 「面板 | 计算机」两个标签（DESIGN.md §23）。计算机是否打开仍由聊天页的 `watch` 参数决定，
-   * 这里只负责：它一打开就把右栏亮出来（宽窗口展开面板卡，窄窗口拉出抽屉）。收起只是把右栏藏起来，
-   * 不动计算机——标签记忆（§88.2）和地址里的 `watch` 都留着，展开时还在「计算机」；和 Ctrl+Alt+B、
-   * 缩窗口收抽屉、划手势关抽屉同一条规则。只有抽屉上的「返回」才算关掉计算机（rail-sheet-close）。
-   */
+  // 浏览器深链接和手动接管共用 watch。退出后回到之前的动态或面板。
   const chat = useCurrentBotChat();
-  const computerOn = Boolean(chat?.canComputer && chat.computerOpen);
+  const computerOn = Boolean(chat?.computerOpen);
+  const computerTitle = chat?.canComputer ? "浏览器与文件" : "操作记录";
   /*
    * 窄屏抽屉的状态模型（CB-098 QA 第三轮）：
    *  - 抽屉只占一条历史记录（overlay-back 的标记）；抽屉里切标签一律 replace。
@@ -341,46 +348,10 @@ export function PanelRail({ className }: { className?: string }) {
   });
   const latestChat = useRef(chat);
   latestChat.current = chat;
-  /*
-   * 机器人刚建了一张面板（新 id、正在搭建）：右栏切到「面板」并亮出来，像 Hark 一样让人看着它搭起来。
-   * 第一次加载时已有的卡片不算。
-   */
   const railBotId = widthBot;
-  // 只观察共享缓存以检测新建面板（轮询节奏统一由当前可见且停在「面板」标签的 PanelRailBody / LivePanelList 控制）。
-  const live = useLivePanels(railBotId, { active: false });
-  const seenPanels = useRef<{ bot?: string; ids: Set<string> } | null>(null);
-  const liveItemsKey = live.data
-    ? live.data.map((p) => `${p.id}:${p.status}`).join("\0")
-    : null;
-  useExternalConnection(
-    liveItemsKey !== null && railBotId
-      ? `${railBotId}\x01${wide}\x01${liveItemsKey}`
-      : null,
-    () => {
-      const items = live.data;
-      if (!items || !railBotId) return;
-      const seen = seenPanels.current;
-      if (!seen || seen.bot !== railBotId) {
-        seenPanels.current = {
-          bot: railBotId,
-          ids: new Set(items.map((p) => p.id)),
-        };
-        return;
-      }
-      const fresh = items.filter((p) => !seen.ids.has(p.id));
-      for (const p of items) seen.ids.add(p.id);
-      if (!onScreen) return;
-      if (!fresh.some((p) => p.status === "building")) return;
-      const current = latestChat.current;
-      if (current?.canComputer && current.computerOpen)
-        current.toggleComputer();
-      if (wide) setPanelRailOpen(true);
-      else openPanelSheet("user");
-    },
-  );
   const closeComputer = useCallback(() => {
     const current = latestChat.current;
-    if (current?.canComputer && current.computerOpen) current.toggleComputer();
+    if (current?.computerOpen) current.toggleComputer();
   }, []);
   const collapseWide = useCallback(() => {
     setPanelRailOpen(false);
@@ -423,7 +394,7 @@ export function PanelRail({ className }: { className?: string }) {
   );
 
   if (!wide) {
-    // 窄窗口（< 1280px）：工作台切换为侧滑抽屉，入口统一收口到顶栏 ◨ 按钮，不再渲染右缘突出把手。
+    // 窄窗口从顶栏打开右侧抽屉。
     return (
       <Sheet
         onOpenChange={(next) =>
@@ -441,10 +412,10 @@ export function PanelRail({ className }: { className?: string }) {
           style={{ width: cardWidth }}
         >
           <SheetTitle className="sr-only">
-            {computerOn ? "计算机" : "自定义面板"}
+            {computerOn ? computerTitle : "动态与面板"}
           </SheetTitle>
           <SheetDescription className="sr-only">
-            {"当前机器人的自定义面板和计算机"}
+            {"当前机器人的执行动态、任务与自定义面板"}
           </SheetDescription>
           {panelBody}
         </SheetContent>
@@ -457,9 +428,9 @@ export function PanelRail({ className }: { className?: string }) {
   return (
     <aside
       aria-hidden={open ? undefined : true}
-      aria-label={"自定义面板栏"}
+      aria-label={"动态与面板"}
       className={cn(
-        "glass-rail a-rail relative hidden h-full min-h-0 shrink-0 flex-col xl:flex",
+        "glass-rail a-rail relative flex h-full min-h-0 shrink-0 flex-col",
         dragging && "select-none is-dragging",
         !open && "is-collapsed",
         className,
@@ -544,67 +515,137 @@ const PanelRailBody = memo(function PanelRailBody({
   const { botId } = usePanelBot();
   // CB-100c：机器人名单还在加载时不说「还没有可用的机器人」（首屏会闪一下这句假话）。
   const rosterPending = useQuery(agentListQueryOptions()).isPending;
-  const chat = useCurrentBotChat();
-  const canComputer = Boolean(chat?.canComputer);
-  const [innerTab, setInnerTab] = useState<"panels" | "tasks">(() =>
-    readStoredPreference("chisabot-panel-rail-subtab") === "tasks"
-      ? "tasks"
-      : "panels",
-  );
-  const tab: RailTab =
-    canComputer && chat?.computerOpen ? "computer" : innerTab;
-  const tasksSummary = useRailTasksSummary(active);
-  const liveList = useLivePanels(botId, {
-    active: active && tab === "panels",
+  const current = useCurrentBotChat();
+  const chat = current?.agentId === botId ? current : null;
+  const channelId = useParams({
+    strict: false,
+    select: (params) => (params as { channelId?: string }).channelId,
   });
+  const section = useRailSection(botId);
+  const activity = useBotActivity(botId);
+  const inProgress = activity === "working" || activity === "thinking";
+  const tab = chat?.computerOpen ? "computer" : section;
+  const tasksSummary = useRailTasksSummary(active);
+  const pinned = usePinnedPanel(botId);
+  const personal = usePersonalPanels(currentDraftFileAccount(), botId);
+  const [createFor, setCreateFor] = useState<string | null>(null);
+  const creating = Boolean(personal.key && createFor === personal.key);
+  const pinnedPersonal = personal.items.some((panel) => panel.id === pinned);
+  const watchingPanels =
+    tab === "panels" ||
+    (tab === "activity" && Boolean(pinned && !pinned.startsWith("local:")));
+  const liveList = useLivePanels(botId, { active: active && watchingPanels });
+  const showPinned =
+    tab === "activity" &&
+    Boolean(pinned) &&
+    (pinnedPersonal ||
+      Boolean(liveList.data?.some((panel) => panel.id === pinned)));
+  const choose = (next: RailSection) => {
+    setRailSection(botId, next);
+    if (chat?.computerOpen) chat.toggleComputer();
+  };
   // 没有面板时不加载卡片渲染（json-render、图表……，按需块）；一旦有过就一直挂着，
   // 删掉最后一张后「撤销」还要靠 LivePanelList 里的 mutation。
   const hasLive = (liveList.data?.length ?? 0) > 0;
-  const [liveMounted, setLiveMounted] = useState(hasLive);
-  if (hasLive && !liveMounted) setLiveMounted(true);
+  const [liveMounted, setLiveMounted] = useState(false);
+  if (hasLive && watchingPanels && !liveMounted) setLiveMounted(true);
   // 「任务」卡片连同其 43 KB 样式表与详情弹窗仅在打开任务标签时按需加载，避免拖重全站首屏外壳。
   const [tasksMounted, setTasksMounted] = useState(tab === "tasks");
   if (tab === "tasks" && !tasksMounted) setTasksMounted(true);
 
-  /*
-   * 右栏顶部选项卡：「面板 | 任务 | 计算机（按需）」。
-   * - 「面板」只放自定义实时面板（live_panels，DESIGN.md §29/§43）；
-   * - 「任务」放任务中心与工作流的实时进度及待确认审批；
-   * - 「计算机」放远程桌面与操作流。
-   */
   return (
     <>
       <header className="rail-head">
-        <RailSwitch
-          canComputer={canComputer && Boolean(chat)}
-          needsYou={Boolean(chat?.needsYou) && tab !== "computer"}
-          onChange={(next) => {
-            if (next === "computer") {
-              if (canComputer && chat && !chat.computerOpen) {
-                chat.toggleComputer();
-              }
-              return;
+        {tab === "computer" || tab === "tasks" ? (
+          <button
+            className="rail-return"
+            onClick={() =>
+              tab === "computer" ? chat?.toggleComputer() : choose("activity")
             }
-            setInnerTab(next);
-            writeStoredPreference("chisabot-panel-rail-subtab", next);
-            if (canComputer && chat?.computerOpen) {
-              chat.toggleComputer();
-            }
-          }}
-          tab={tab}
-          tasksCount={tasksSummary.badgeCount}
-          tasksCountTone={tasksSummary.approvalCount > 0 ? "warning" : "info"}
-          tasksNeedsYou={tasksSummary.approvalCount > 0 && tab !== "tasks"}
-        />
+            type="button"
+          >
+            <IconArrowLeft aria-hidden className="size-4" />
+            {tab === "tasks" ? "任务" : chat?.canComputer ? "浏览器与文件" : "操作记录"}
+          </button>
+        ) : (
+          <GlassTabs
+            ariaLabel="右栏内容"
+            className="rail-tabs"
+            items={[
+              {
+                value: "activity",
+                label: (
+                  <>
+                    动态
+                    {chat?.needsYou || (tab !== "activity" && inProgress) ? (
+                      <span
+                        className="rail-tabs-dot"
+                        role="img"
+                        aria-label={chat?.needsYou ? "需要你" : "执行中"}
+                      />
+                    ) : null}
+                  </>
+                ),
+                testId: "rail-tab-activity",
+              },
+              { value: "panels", label: "面板", testId: "rail-tab-panels" },
+            ]}
+            onValueChange={choose}
+            role="radiogroup"
+            tabClassName="rail-tabs-item"
+            value={tab}
+          />
+        )}
         <div className="rail-head-actions">
+          {tab === "activity" && chat?.canComputer && !chat.needsYou ? (
+            <ToggleTip label="浏览器与工作区文件" side="bottom">
+              <button
+                aria-label="浏览器与工作区文件"
+                className="rail-head-icon"
+                data-testid="rail-tab-computer"
+                onClick={chat.toggleComputer}
+                type="button"
+              >
+                <IconBrowser className="size-4" />
+              </button>
+            </ToggleTip>
+          ) : null}
+          {tab !== "tasks" && botId && (drawer || tasksSummary.badgeCount > 0) ? (
+            <ToggleTip label="任务" side="bottom">
+              <button
+                aria-label={
+                  tasksSummary.badgeCount
+                    ? `任务，${tasksSummary.badgeCount} 项待处理`
+                    : "任务"
+                }
+                className="rail-head-icon relative"
+                data-testid="rail-tab-tasks"
+                onClick={() => choose("tasks")}
+                type="button"
+              >
+                <IconChecklist className="size-4" />
+                {tasksSummary.badgeCount > 0 ? (
+                  <span
+                    aria-hidden
+                    className="rail-tabs-count"
+                    data-tone={tasksSummary.approvalCount ? "warning" : "info"}
+                  >
+                    {tasksSummary.badgeCount > 99
+                      ? "99+"
+                      : tasksSummary.badgeCount}
+                  </span>
+                ) : null}
+              </button>
+            </ToggleTip>
+          ) : null}
           {tab === "panels" && botId ? (
-            <>
-              <RailAddPanelMenu
-                drawer={drawer}
-                onCloseDrawer={drawer ? onCollapse : undefined}
-              />
-              <span aria-hidden className="rail-head-div" />
-            </>
+            <RailAddPanelMenu
+              drawer={drawer}
+              onAddPersonal={
+                personal.key ? () => setCreateFor(personal.key) : undefined
+              }
+              onCloseDrawer={drawer ? onCollapse : undefined}
+            />
           ) : null}
           <ToggleTip
             keys={showHotkey ? PANEL_RAIL_HOTKEY_LABEL : undefined}
@@ -620,17 +661,56 @@ const PanelRailBody = memo(function PanelRailBody({
               onClick={onCollapse}
               type="button"
             >
-              <IconLayoutSidebarRightCollapse className="size-4" />
+              <IconLayoutSidebarRight aria-hidden size={18} stroke={1.8} />
             </button>
           </ToggleTip>
         </div>
       </header>
 
+      {tab === "activity" ? (
+        <div
+          className="rail-pane rail-log"
+          data-active="true"
+          key={channelId ?? botId}
+        >
+          {chat?.needsYou ? (
+            <button
+              className="rail-handoff"
+              onClick={chat.toggleComputer}
+              type="button"
+            >
+              <IconBrowser aria-hidden className="size-4" />
+              {"需要你操作 · 查看浏览器"}
+            </button>
+          ) : null}
+          <div className="glass-rail-scroll rail-log-scroll">
+            {active && botId && channelId ? (
+              <ActivityOutlet
+                botId={botId}
+                channelId={channelId}
+                drawer={drawer}
+              />
+            ) : null}
+            <p className="rail-log-empty">
+              <IconActivity aria-hidden size={25} stroke={1.6} />
+              {rosterPending
+                ? "正在加载…"
+                : chat?.freshTopic
+                  ? "等待第一条消息"
+                  : "当前话题暂无动态"}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       <div
-        aria-hidden={tab !== "panels" || undefined}
-        className="rail-pane flex min-h-0 flex-1 flex-col gap-[10px]"
-        data-active={tab === "panels"}
-        hidden={tab !== "panels"}
+        aria-hidden={(tab !== "panels" && !showPinned) || undefined}
+        className={cn(
+          "rail-pane flex min-h-0 flex-1 flex-col gap-[10px]",
+          showPinned && "rail-pinned",
+        )}
+        data-active={tab === "panels" || showPinned}
+        hidden={tab !== "panels" && !showPinned}
       >
         <div className="glass-rail-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {!botId ? (
@@ -639,15 +719,31 @@ const PanelRailBody = memo(function PanelRailBody({
             </RailNote>
           ) : (
             <>
-              {liveMounted || hasLive ? (
+              {active &&
+              (tab === "panels" || (showPinned && pinnedPersonal)) &&
+              (creating || personal.items.length > 0) ? (
+                <PersonalPanels
+                  botId={botId}
+                  channelId={channelId}
+                  creating={creating}
+                  key={personal.key}
+                  onClose={() => setCreateFor(null)}
+                  pinned={pinned}
+                  pinnedOnly={tab === "activity"}
+                  store={personal}
+                />
+              ) : null}
+              {liveMounted || (watchingPanels && hasLive) ? (
                 <LivePanelList
-                  active={active && tab === "panels"}
+                  active={active && (tab === "panels" || Boolean(showPinned))}
                   botId={botId}
                   drawer={drawer}
+                  pinnedOnly={tab === "activity"}
                   width={width}
                 />
               ) : null}
-              {liveList.isPending && !liveList.data ? (
+              {tab !== "panels" ? null : liveList.isPending &&
+                !liveList.data ? (
                 <div
                   aria-busy="true"
                   className="flex flex-col gap-3 p-1"
@@ -681,7 +777,9 @@ const PanelRailBody = memo(function PanelRailBody({
                   }
                   title={"面板暂时无法加载"}
                 />
-              ) : liveList.isSuccess && (liveList.data?.length ?? 0) === 0 ? (
+              ) : liveList.isSuccess &&
+                !personal.items.length &&
+                (liveList.data?.length ?? 0) === 0 ? (
                 <div
                   className="rail-empty lg-card lg-surface flex flex-col items-center gap-3"
                   data-surface="panel"
@@ -691,7 +789,9 @@ const PanelRailBody = memo(function PanelRailBody({
                   </span>
                   <div className="rail-empty-title">{"还没有面板"}</div>
                   <p className="rail-empty-desc">
-                    {"点右上角「＋」选择模板，或在聊天里告诉助手你想持续关注什么。"}
+                    {
+                      "点右上角「＋」添加面板，或在对话里告诉 Bot 你想持续关注什么。"
+                    }
                   </p>
                 </div>
               ) : null}
@@ -715,12 +815,18 @@ const PanelRailBody = memo(function PanelRailBody({
         </div>
       </div>
 
-      {canComputer && chat ? (
+      {chat?.canComputer ? (
         <RailComputerPane
           active={active && tab === "computer"}
           agentId={chat.agentId}
           fallbackName={chat.fallbackName}
+          key={`computer:${chat.agentId}`}
         />
+      ) : active && chat?.computerOpen ? (
+        <div className="rail-pane glass-rail-scroll" data-active="true">
+          <RailNote>{"云端浏览器未启用，可查看已保存的操作记录。"}</RailNote>
+          <ActivityArchive computerId={chat.agentId} historyOnly key={chat.agentId} />
+        </div>
       ) : null}
     </>
   );
@@ -764,94 +870,12 @@ export function panelSheetFinalFocus(
   );
 }
 
-type RailTab = "panels" | "tasks" | "computer";
+const ActivityArchive = lazyPart<{ computerId: string; historyOnly: true }>(
+  () => import("@/components/computer/activity-log").then((m) => m.ActivityLog),
+  <Skeleton className="h-40 w-full" />,
+);
 
-/** 右栏顶部的「面板 | 任务 | 计算机」分段切换（v9.3 GlassTabs + GlassLens 弹性滑动折射透镜）。 */
-function RailSwitch({
-  tab,
-  canComputer,
-  onChange,
-  needsYou,
-  tasksNeedsYou,
-  tasksCount,
-  tasksCountTone = "warning",
-}: {
-  tab: RailTab;
-  canComputer: boolean;
-  onChange: (tab: RailTab) => void;
-  needsYou: boolean;
-  tasksNeedsYou?: boolean;
-  tasksCount?: number;
-  tasksCountTone?: "warning" | "info";
-}) {
-  const item = (
-    value: RailTab,
-    label: string,
-    icon: React.ReactNode,
-    dot?: boolean,
-    count?: number,
-    countTone: "warning" | "info" = "warning",
-  ): GlassTabItem<RailTab> => ({
-    value,
-    testId: `rail-tab-${value}`,
-    label: (
-      <>
-        {icon}
-        <span>{label}</span>
-        {count !== undefined && count > 0 ? (
-          <span
-            aria-label={`${count} 项待处理`}
-            className="rail-tabs-count"
-            data-tone={countTone}
-            role="img"
-          >
-            {count > 99 ? "99+" : count}
-          </span>
-        ) : dot ? (
-          <span aria-label={"需要你"} className="rail-tabs-dot" role="img" />
-        ) : null}
-      </>
-    ),
-  });
-
-  return (
-    <GlassTabs<RailTab>
-      ariaLabel={"右栏内容"}
-      className="rail-tabs"
-      items={[
-        item("panels", "面板", <IconLayoutGrid className="size-[15px]" />),
-        item(
-        "tasks",
-        "任务",
-          <IconChecklist className="size-[15px]" />,
-          tasksNeedsYou,
-          tab === "tasks" ? undefined : tasksCount,
-          tasksCountTone,
-        ),
-        ...(canComputer
-          ? [
-              item(
-                "computer",
-                "计算机",
-                <IconDeviceDesktop className="size-[15px]" />,
-                needsYou,
-              ),
-            ]
-          : []),
-      ]}
-      onValueChange={onChange}
-      role="radiogroup"
-      tabClassName="rail-tabs-item"
-      value={tab}
-    />
-  );
-}
-
-/**
- * 「计算机」标签的内容。第一次切过来才挂载，之后切回「面板」只是隐藏、不卸载：接管状态、
- * 展开的大屏、活动列表都还在；隐藏时画面不可见，截图轮询会自己停（useElementVisible）。
- * 换了机器人就换一份。
- */
+/** 首次打开后保留当前 Bot 的接管状态。隐藏时暂停截图与活动刷新。 */
 function RailComputerPane({
   active,
   agentId,
@@ -863,11 +887,9 @@ function RailComputerPane({
 }) {
   const agents = useQuery(agentListQueryOptions());
   const name = agents.data?.find((a) => a.id === agentId)?.name ?? fallbackName;
-  const [mountedFor, setMountedFor] = useState<string | null>(
-    active ? agentId : null,
-  );
-  if (active && mountedFor !== agentId) setMountedFor(agentId);
-  if (mountedFor !== agentId) return null;
+  const [mounted, setMounted] = useState(active);
+  if (active && !mounted) setMounted(true);
+  if (!mounted) return null;
   return (
     <div
       aria-hidden={!active || undefined}
@@ -898,12 +920,18 @@ const ComputerViewPanel = lazyPart<{
   <Skeleton className="h-40 w-full" />,
 );
 
+const PersonalPanels = lazyPart<PersonalPanelsProps>(
+  () => import("./personal-panels").then((module) => module.PersonalPanels),
+  <Skeleton className="h-24 w-full" />,
+);
+
 /** 实时面板卡片（json-render 渲染、图表、菜单）同理：数据在 live-panels-query 里先取，卡片按需加载。 */
 const LivePanelList = lazyPart<{
   active?: boolean;
   botId: string;
   width?: number;
   drawer?: boolean;
+  pinnedOnly?: boolean;
 }>(
   () => import("./live-panels").then((m) => m.LivePanelList),
   <Skeleton className="h-24 w-full" />,
@@ -933,9 +961,11 @@ function RailNote({ children }: { children: React.ReactNode }) {
 function RailAddPanelMenu({
   drawer,
   onCloseDrawer,
+  onAddPersonal,
 }: {
   drawer: boolean;
   onCloseDrawer?: () => void;
+  onAddPersonal?: (() => void) | undefined;
 }) {
   const [batch, setBatch] = useState(0);
   const presets = panelPresetBatch(batch);
@@ -960,6 +990,15 @@ function RailAddPanelMenu({
         </DropdownMenuTrigger>
       </ToggleTip>
       <DropdownMenuContent align="end" className="glass-pop w-[256px] p-1.5">
+        {onAddPersonal ? (
+          <>
+            <DropdownMenuItem className="glass-mi" onClick={onAddPersonal}>
+              <IconLayoutGrid className="size-4" />
+              {"添加个人面板…"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="glass-sep" />
+          </>
+        ) : null}
         <div className="flex items-center justify-between px-2.5 py-1 text-xs text-muted-foreground">
           <span>{"选择模板，填入聊天框"}</span>
           <button

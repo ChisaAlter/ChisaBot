@@ -133,11 +133,13 @@ describe("createLocalServerManager", () => {
               stage: "migrating",
               message: "正在迁移本地库",
             });
-            proc.emit("message", {
+            const ready = {
               type: "ready",
               port: 18432,
               version: "0.1.222",
-            });
+            };
+            proc.emit("message", ready);
+            proc.stdout.emit("data", `${JSON.stringify(ready)}\n`);
           });
           return proc;
         },
@@ -170,6 +172,80 @@ describe("createLocalServerManager", () => {
       assert.ok(children[0].sentMessages.some((m) => m.type === "shutdown"));
       assert.deepEqual(children[0].killSignals, []);
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("grants one new startup deadline after migration and terminates a stalled child", async (t) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-lsm-timeout-"));
+    const proc = new FakeChildProcess();
+    const { promise: forked, resolve: onFork } = Promise.withResolvers();
+    const mgr = createLocalServerManager({
+      userDataDir: tmpDir,
+      devRoot: tmpDir,
+      readyTimeoutMs: 1000,
+      getMasterKey: () => "k".repeat(64),
+      fsImpl: makeFakeFsImpl(),
+      netImpl: makeFakeNetImpl(),
+      forkImpl: () => {
+        onFork();
+        return proc;
+      },
+    });
+    try {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const failed = assert.rejects(mgr.start(), /启动超时/);
+      await forked;
+      proc.emit("message", { type: "status", stage: "migrating" });
+      t.mock.timers.tick(800);
+      proc.emit("message", { type: "status", stage: "starting" });
+      t.mock.timers.tick(800);
+      assert.deepEqual(proc.killSignals, []);
+      proc.emit("message", { type: "status", stage: "migrating" });
+      proc.emit("message", { type: "status", stage: "starting" });
+      t.mock.timers.tick(200);
+      assert.deepEqual(proc.killSignals, ["SIGKILL"]);
+      proc.simulateExit(1, "SIGKILL");
+      await failed;
+      assert.equal(mgr.status().status, "error");
+      assert.match(mgr.status().error, /启动超时/);
+    } finally {
+      t.mock.timers.reset();
+      proc.simulateExit();
+      await mgr.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels an in-flight health probe when stopping during launch", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-lsm-probe-"));
+    const proc = new FakeChildProcess();
+    let probeSignal;
+    const mgr = createLocalServerManager({
+      userDataDir: tmpDir,
+      devRoot: tmpDir,
+      getMasterKey: () => "k".repeat(64),
+      fsImpl: makeFakeFsImpl(),
+      netImpl: makeFakeNetImpl(),
+      fetchImpl: (_url, { signal }) => new Promise((_, reject) => {
+        probeSignal = signal;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+      forkImpl: () => {
+        queueMicrotask(() => proc.emit("message", { type: "ready" }));
+        return proc;
+      },
+    });
+    try {
+      const failed = assert.rejects(mgr.start());
+      await waitUntil(() => Boolean(probeSignal));
+      const stopping = mgr.stop();
+      assert.equal(probeSignal.aborted, true);
+      proc.simulateExit();
+      await Promise.all([failed, stopping]);
+      assert.equal(mgr.status().status, "stopped");
+    } finally {
+      await mgr.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

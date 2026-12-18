@@ -104,7 +104,7 @@ function WorkflowsPage() {
           </Button>
         </div>
       }
-      description="把几个机器人、技能和约束编排成固定的步骤，像技能一样拿来就能跑。也可以在聊天里说「运行调研报告工作流」。"
+      description="把常用步骤保存为工作流，在聊天中说出名称即可运行。"
       title="工作流"
     >
       {isError && !data ? (
@@ -137,16 +137,10 @@ function WorkflowsPage() {
       ) : null}
 
       {data ? (
-        <PageSection description="你自己写的、导入的，或从预设复制来改的。" title="我的工作流">
+        <PageSection title="我的工作流">
           {data.mine.length === 0 ? (
             <EmptyState
-              action={
-                <Button nativeButton={false} render={<Link params={{ workflowId: "new" }} to="/workflows/$workflowId" />} size="sm" variant="outline">
-                  <IconPlus />
-                  {"新建工作流"}
-                </Button>
-              }
-              description="从下面的预设「复制为我的工作流」改一改最快，也可以导入别人分享的 WORKFLOW.md。"
+              description="复制下方预设开始编辑，或导入已有的 WORKFLOW.md。"
               icon={<IconArrowsSplit2 className="size-6" />}
               title="还没有自己的工作流"
             />
@@ -161,7 +155,7 @@ function WorkflowsPage() {
       ) : null}
 
       {data ? (
-        <PageSection description="ChisaBot 自带。可以直接运行，也可以复制一份再改。" title="预设工作流">
+        <PageSection title="预设工作流">
           <div className="wf-grid mt-3">
             {data.presets.map((workflow) => (
               <WorkflowCard key={workflow.id} onRun={() => void navigate({ search: { run: workflow.id } })} workflow={workflow} />

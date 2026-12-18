@@ -355,7 +355,7 @@ function SkillsPage() {
               variant="outline"
             >
               <IconUsers className="size-3.5" />
-              {installingSlug === "all" ? "安装中…" : "全员共享安装全部"}
+              {installingSlug === "all" ? "安装中…" : "为全员安装"}
             </Button>
           ) : null}
           <Button
@@ -366,13 +366,12 @@ function SkillsPage() {
             variant="outline"
           >
             <IconSparkles className="size-3.5" />
-            {installingSlug === "all" ? "安装中…" : "一键安装全部精选"}
+            {installingSlug === "all" ? "安装中…" : "全部安装"}
           </Button>
         </div>
       }
-      description="开箱即用的个人助理核心技能包（早安管家、收件箱分拣、多源深度调研、PR 审查、服务器巡检、周报蒸馏等）。安装后随时可在聊天中输入 /名字 调用，管理员还可直接设为全员共享。"
       settingItem="skills.curated-hub"
-      title={`✨ 精选技能库（一键安装） · ${hub.data.length}`}
+      title={`精选技能 · ${hub.data.length}`}
     >
       <PageRows data-testid="skill-hub-card">
         {hub.data.map((item, index) => {
@@ -468,7 +467,7 @@ function SkillsPage() {
                 variant="outline"
               >
                 <IconUsers />
-                {"共享技能管理"}
+                {"共享技能"}
               </Button>
             ) : null}
             <Button
@@ -479,7 +478,7 @@ function SkillsPage() {
               variant="outline"
             >
               <IconDownload />
-              {"从 GitHub / SKILL.md 导入"}
+              {"导入技能"}
             </Button>
             <Button
               data-testid="skill-new-btn"
@@ -491,7 +490,7 @@ function SkillsPage() {
             </Button>
           </div>
         }
-        description="技能是你存下来的「某类事怎么做」：步骤、偏好、要用的网站、踩过的坑。你的所有机器人做事前会按需加载对得上的技能；聊天框里输入 / 加名字也能直接用。支持一键安装内置精选技能包，或直接从 GitHub 导入 SKILL.md。"
+        description="机器人会按需使用技能。也可以在聊天中输入 / 和技能名。"
         title="技能"
       >
         {list.isPending ? (
@@ -538,7 +537,7 @@ function SkillsPage() {
                 <PageEmpty>
                   {q
                     ? "没有符合条件的技能。"
-                    : "还没有个人技能。可在上方「精选技能库」一键安装常用技能，或点右上角新建 / 从 GitHub 导入。"}
+                    : "从精选技能中安装，或新建、导入自己的技能。"}
                 </PageEmpty>
               )}
             </PageSection>

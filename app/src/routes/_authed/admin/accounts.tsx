@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconDots,
   IconKey,
@@ -15,8 +14,6 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
-import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
 import {
   PageEmpty,
   PageRows,
@@ -60,6 +57,7 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
+import { useExternalConnection } from "@/hooks";
 import {
   accountKeys,
   accountsQueryOptions,
@@ -77,8 +75,10 @@ import {
   setAccountRole,
   setInvitesEnabled,
 } from "@/lib/accounts";
+import { objectConnectionKey } from "@/lib/connection-key";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { useRetainedValue } from "@/lib/motion";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/admin/accounts")({
   head: () => pageHead("账号管理"),
@@ -305,7 +305,7 @@ function AccountsPage() {
             </div>
           ) : null
         }
-        description="管理实例中的所有用户与管理员账号：支持直接新建账号或发送一次性邀请链接。每个账号的机器人、对话、个人记忆、密钥与设备彼此隔离；管理员在后台配置的公共知识库、全局技能与默认 MCP 可供全员共享。"
+        description="创建账号或发送一次性邀请。每个成员的对话、记忆、密钥和设备相互隔离。"
         title="账号"
       >
         {list.isPending ? (

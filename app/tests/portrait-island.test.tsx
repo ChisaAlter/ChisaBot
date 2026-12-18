@@ -519,6 +519,23 @@ describe("WindowControls 宽屏与竖屏严格同构对称窗控", () => {
 });
 
 describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · 右同构窗控）", () => {
+  test("macOS 三栏聊天由栏内按钮接管，隐藏覆盖标签和折叠按钮的备用窗口拖拽条", async () => {
+    installViewport(1280);
+    window.chisabotWindow = createFakeBridge({ platform: "darwin" }).bridge;
+    const qc = createTestQueryClient();
+    activeQueryClients.push(qc);
+    const view = await renderWithAppProviders(
+      <SidebarProvider>
+        <GlassTopBar scope="app" workbenchAvailable />
+      </SidebarProvider>,
+      { queryClient: qc },
+    );
+    expect(view.container.querySelector(".a-topbar")).toBeNull();
+    expect(document.body.hasAttribute("data-has-topbar")).toBe(true);
+    view.unmount();
+    expect(document.body.hasAttribute("data-has-topbar")).toBe(false);
+  });
+
   test("Windows 桌面竖屏：左 [≡][◨]、右完整 4 键同构窗控，无 ⋯ 菜单，切回宽屏与工作台一键直达", async () => {
     const { bridge, calls, emitState } = createFakeBridge({
       platform: "win32",
@@ -756,6 +773,60 @@ describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · �
 });
 
 describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
+  test("桌面收起整列 Bot，保留右栏，展开按钮和搜索快捷键都可以恢复列表", async () => {
+    const { LeftRail } = await import("@/components/layout/left-rail");
+    const { ThemeProvider } = await import("@/components/theme-provider");
+    const { SIDEBAR_STORAGE_KEY } = await import("@/lib/sidebar");
+    installViewport(1280);
+    window.chisabotWindow = createFakeBridge({ platform: "darwin", compact: false }).bridge;
+    const qc = createTestQueryClient();
+    activeQueryClients.push(qc);
+    const previous = localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    const originalSocket = globalThis.WebSocket;
+    const originalFetch = globalThis.fetch;
+    globalThis.WebSocket = class {
+      close() {}
+    } as unknown as typeof WebSocket;
+    globalThis.fetch = (async () => Response.json({}, { status: 503 })) as unknown as typeof fetch;
+    localStorage.setItem(SIDEBAR_STORAGE_KEY, "expanded");
+    try {
+      const view = await renderWithAppProviders(
+        <ThemeProvider>
+          <GlassShell scope="app" sidebar={<LeftRail />} right={<aside>动态与面板</aside>}>
+            <div>聊天记录</div>
+          </GlassShell>
+        </ThemeProvider>,
+        { queryClient: qc },
+      );
+      const shell = view.getByTestId("workspace-monolith");
+      const roster = view.getByTestId("left-rail");
+      const close = view.getByRole("button", { name: "收起机器人列表" });
+      fireEvent.click(close);
+      const reopen = view.getByRole("button", { name: "展开机器人列表" });
+      expect(reopen.closest("main")).not.toBeNull();
+      expect(roster.closest("[inert]")).not.toBeNull();
+      expect(roster.closest('[data-collapsible="offcanvas"]')).not.toBeNull();
+      expect(view.getByText("动态与面板")).toBeDefined();
+      expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe("collapsed");
+      fireEvent.click(reopen);
+      expect(roster.closest("[inert]")).toBeNull();
+      expect(shell.dataset.sideCollapsed).toBeUndefined();
+      fireEvent.keyDown(window, { key: "b", code: "KeyB", metaKey: true });
+      expect(shell.dataset.sideCollapsed).toBe("true");
+      fireEvent.keyDown(window, { key: "k", code: "KeyK", metaKey: true });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(view.getByRole("combobox", { name: "搜索会话" }));
+      });
+      expect(localStorage.getItem(SIDEBAR_STORAGE_KEY)).toBe("expanded");
+    } finally {
+      cleanup();
+      globalThis.WebSocket = originalSocket;
+      globalThis.fetch = originalFetch;
+      if (previous === null) localStorage.removeItem(SIDEBAR_STORAGE_KEY);
+      else localStorage.setItem(SIDEBAR_STORAGE_KEY, previous);
+    }
+  });
+
   function renderShell(scope: ShellScope, viewportWidth = 390) {
     installViewport(viewportWidth);
     const qc = createTestQueryClient();

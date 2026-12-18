@@ -77,6 +77,20 @@ describe("pluginStore transactional grant/revoke audit under PGlite single-conne
     await closeDb?.();
   });
 
+  test("global MCP grants exist before first access and survive repeated bootstrap", async () => {
+    await db.$client.unsafe(
+      "INSERT INTO chisabot_mcp_global_grants (server_id, enabled) VALUES ('existing', true), ('default', DEFAULT)",
+    );
+    await ensureAllRuntimeTables(db.$client);
+    const rows = await db.$client.unsafe(
+      "SELECT server_id, enabled FROM chisabot_mcp_global_grants ORDER BY server_id",
+    );
+    expect([...rows]).toEqual([
+      { server_id: "default", enabled: false },
+      { server_id: "existing", enabled: true },
+    ]);
+  });
+
   test("grant inside database.transaction(tx) completes without deadlocking and persists audit rows atomically", async () => {
     await withDeadlockGuard(
       "transactional bidirectional bot grant",

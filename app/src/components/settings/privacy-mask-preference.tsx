@@ -1,10 +1,8 @@
-import { IconEyeOff } from "@tabler/icons-react";
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Switch } from "@/components/ui/switch";
@@ -18,15 +16,10 @@ export function PrivacyMaskPreference() {
   const enabled = usePrivacyMask();
   return (
     <Item data-setting-item="general.privacy-mask" size="sm">
-      <ItemMedia variant="icon">
-        <IconEyeOff />
-      </ItemMedia>
       <ItemContent>
         <ItemTitle>{"隐私遮罩模式"}</ItemTitle>
         <ItemDescription>
-          {
-            "录屏、投屏或公共场合使用（快捷键 Ctrl+Shift+P）：自动模糊账号、密钥提示与机器人名称等敏感信息，悬停时轻微显露。"
-          }
+          {"模糊账号、密钥提示和机器人名称等敏感信息。"}
         </ItemDescription>
       </ItemContent>
       <ItemActions>

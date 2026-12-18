@@ -166,6 +166,22 @@ describe("channels/latest pure navigation selectors", () => {
     expect(readTarget?.channelId).toBe("ch-direct");
   });
 
+  test("Bot 列表恢复已打开的单聊，忽略已删除、其他 Bot 和群聊的偏好", () => {
+    const first = makeChannel({ id: "first", agentIds: ["a"], lastMessageAt: "2026-01-01" });
+    const latest = makeChannel({ id: "latest", agentIds: ["a"], lastMessageAt: "2026-02-01" });
+    const group = makeChannel({ id: "group", agentIds: ["a", "b"] });
+    const other = makeChannel({ id: "other", agentIds: ["b"] });
+    const rows = [first, latest, group, other];
+    const target = (id: string) =>
+      botConversationTargetsFor(["a"], rows, undefined, () => id).get("a")?.channelId;
+    expect(target("first")).toBe("first");
+    expect(target("deleted")).toBe("latest");
+    expect(target("group")).toBe("latest");
+    expect(target("other")).toBe("latest");
+    const unread = new Map([["a", { unread: 1, unreadChannelId: "unread" }]]);
+    expect(botConversationTargetsFor(["a"], rows, unread, () => "first").get("a")?.channelId).toBe("unread");
+  });
+
   test("reusableEmptyChannelFor reuses only the newest 1-to-1 channel when empty", () => {
     const usedOlder = makeChannel({
       id: "ch-used",

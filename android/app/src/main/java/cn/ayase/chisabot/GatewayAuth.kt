@@ -161,6 +161,19 @@ object GatewayAuth {
         }
     }
 
+    fun requireDirectAccess(origin: String) {
+        val reply = request("$origin/api/me", "GET", null, null, null, 8000)
+        if (reply.status == 401 || reply.status == 403 || reply.status in 300..399) {
+            throw LoginError("auth", "服务器需要登录，请扫码绑定或使用账号密码。")
+        }
+        if (reply.status >= 500) throw LoginError("server", "服务器暂时不可用（${reply.status}），请稍后再试。")
+        val user = runCatching { JSONObject(reply.body).optJSONObject("user") }.getOrNull()
+        val id = user?.opt("id") as? String
+        if (reply.status != 200 || id.isNullOrBlank()) {
+            throw LoginError("invalid", "无法确认当前用户，请检查 ChisaBot 服务器地址。")
+        }
+    }
+
     fun probe(origin: String, cookie: String?): Session {
         var last: LoginError? = null
         for (path in listOf("/auth/session", "/health", "/api/version")) {

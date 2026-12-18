@@ -1,15 +1,16 @@
-import { IconKeyboard } from "@tabler/icons-react";
-import { createFileRoute, redirect } from "@tanstack/react-router";
 import {
-  PageRows,
-  PageSection,
-  PageShell,
-} from "@/components/layout/page-shell";
+  createFileRoute,
+  redirect,
+  useRouterState,
+} from "@tanstack/react-router";
+import { useState } from "react";
+import { PageRows, PageShell } from "@/components/layout/page-shell";
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
 import { SettingsRow } from "@/components/settings/settings-primitives";
 import { ShowThinkingPreference } from "@/components/settings/show-thinking-preference";
 import { StandingInstructions } from "@/components/settings/standing-instructions";
+import { toast } from "@/components/ui/toast";
 import {
   setSingleKeyShortcutsEnabled,
   useSingleKeyShortcutsEnabled,
@@ -23,14 +24,20 @@ import {
 } from "@/lib/hotkeys/hotkeys";
 import { openShortcutsDialog } from "@/lib/hotkeys/use-hotkey";
 import { pageHead } from "@/lib/page-title";
+import { pcBridge, usePcLocal } from "@/lib/pc-bridge";
+import {
+  DESKTOP_PREFERENCES,
+  generalSectionForHash,
+} from "@/lib/settings/registry";
+import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 
 const CHEATSHEET_HOTKEYS = [...ALL_HOTKEYS, ...LIGHTBOX_HOTKEYS];
 
 export const Route = createFileRoute("/_authed/settings/")({
-  head: () => pageHead("通用设置"),
+  head: () => pageHead("设置"),
   beforeLoad: ({ location }) => {
     if (
-      decodeURIComponent(location.hash.replace(/^#/, "")) ===
+      decodeSettingsHash(location.hash) ===
       "find=general.notifications"
     ) {
       throw redirect({
@@ -45,6 +52,73 @@ export const Route = createFileRoute("/_authed/settings/")({
 });
 
 function RouteComponent() {
+  const section = useRouterState({
+    select: ({ location }) => generalSectionForHash(location.hash),
+  });
+  return (
+    <PageShell key={section.id} title={section.title}>
+      {section.id === "appearance" && <AppearancePreferences />}
+      {section.id === "personalization" && <StandingInstructions />}
+      {section.id === "shortcuts" && <ShortcutPreferences />}
+      {section.id === "general" && (
+        <PageRows className="preference-rows">
+          <DesktopPreferences />
+          <ShowThinkingPreference />
+          <PrivacyMaskPreference />
+        </PageRows>
+      )}
+    </PageShell>
+  );
+}
+
+type DesktopPreference = (typeof DESKTOP_PREFERENCES)[number]["id"];
+
+function DesktopPreferences({ shortcuts = false }: { shortcuts?: boolean }) {
+  const [local, setLocal] = usePcLocal();
+  const [saving, setSaving] = useState(false);
+  const bridge = pcBridge();
+  if (!local || !bridge) return null;
+
+  async function save(id: DesktopPreference, checked: boolean) {
+    if (saving || !bridge) return;
+    setSaving(true);
+    try {
+      setLocal(await bridge.setLocal({ [id]: checked }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "设置保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return DESKTOP_PREFERENCES.map(({ id, title, description }) => {
+    const checked = local[id];
+    if (
+      typeof checked !== "boolean" ||
+      (id === "quickAskEnabled") !== shortcuts
+    )
+      return null;
+    if (id === "autoUpdate" && local.update?.supported === false) return null;
+    return (
+      <SettingsRow
+        checked={checked}
+        description={
+          shortcuts && local.quickAskShortcutLabel
+            ? `在任意应用中按 ${local.quickAskShortcutLabel} 打开随手问。`
+            : description
+        }
+        disabled={saving}
+        key={id}
+        kind="toggle"
+        onCheckedChange={(next) => void save(id, next)}
+        settingItem={`general.${id}`}
+        title={title}
+      />
+    );
+  });
+}
+
+function ShortcutPreferences() {
   const overrides = useHotkeyOverrides();
   const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const customizedCount = Object.keys(overrides).length;
@@ -54,58 +128,30 @@ function RouteComponent() {
         hotkey.combo,
     ),
   ).length;
-  const singleKeyStateText = singleKeyShortcutsEnabled
-    ? `${singleKeyCount} 个单字符快捷键已开启`
-    : `${singleKeyCount} 个单字符快捷键已关闭`;
-  const hotkeysDescription =
-    customizedCount > 0
-      ? `共 ${CHEATSHEET_HOTKEYS.length} 个，已自定义 ${customizedCount} 个，其中 ${singleKeyStateText}，支持自定义修改。`
-      : `共 ${CHEATSHEET_HOTKEYS.length} 个，其中 ${singleKeyStateText}，支持自定义修改。`;
+  const hotkeysDescription = customizedCount
+    ? `共 ${CHEATSHEET_HOTKEYS.length} 个快捷键，已自定义 ${customizedCount} 个。`
+    : `查看或修改全部 ${CHEATSHEET_HOTKEYS.length} 个快捷键。`;
 
   return (
-    <PageShell
-      description={"外观与对话偏好保存在此浏览器，常驻指令跟随账号。"}
-      title={"通用"}
-    >
-      <AppearancePreferences />
-      <PageSection
-        description={"对话显示偏好与屏幕敏感信息遮罩，保存在此浏览器。"}
-        title={"对话与隐私"}
-      >
-        <PageRows>
-          <ShowThinkingPreference />
-          <PrivacyMaskPreference />
-        </PageRows>
-      </PageSection>
-      <StandingInstructions />
-      <PageSection
-        description={"管理应用快捷键与单字符快捷操作，偏好保存在此浏览器。"}
-        title={"快捷键"}
-      >
-        <PageRows>
-          <SettingsRow
-            checked={singleKeyShortcutsEnabled}
-            description={
-              "关闭后将禁用无需 Ctrl / Alt 修饰键的单字符快捷键（Shift+N、Shift+T 及看图缩放键 + / - / 0），避免语音输入或误触触发操作。"
-            }
-            icon={IconKeyboard}
-            kind="toggle"
-            onCheckedChange={setSingleKeyShortcutsEnabled}
-            settingItem="general.single-key-shortcuts"
-            testId="single-key-shortcuts-row"
-            title="启用单字符快捷键"
-          />
-          <SettingsRow
-            description={hotkeysDescription}
-            icon={IconKeyboard}
-            kind="action"
-            onClick={openShortcutsDialog}
-            settingItem="general.hotkeys"
-            title="键盘快捷键"
-            value="查看与自定义"
-          />
-        </PageRows>
-      </PageSection>
-    </PageShell>
+    <PageRows className="preference-rows">
+      <DesktopPreferences shortcuts />
+      <SettingsRow
+        checked={singleKeyShortcutsEnabled}
+        description={`已${singleKeyShortcutsEnabled ? "启用" : "停用"} ${singleKeyCount} 个单字符快捷键，包括 + 和 −。`}
+        kind="toggle"
+        onCheckedChange={setSingleKeyShortcutsEnabled}
+        settingItem="general.single-key-shortcuts"
+        testId="single-key-shortcuts-row"
+        title="启用单字符快捷键"
+      />
+      <SettingsRow
+        description={hotkeysDescription}
+        kind="action"
+        onClick={openShortcutsDialog}
+        settingItem="general.hotkeys"
+        title="键盘快捷键"
+        value="自定义"
+      />
+    </PageRows>
   );
 }

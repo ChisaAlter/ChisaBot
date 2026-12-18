@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configureGuardedFetchPolicy } from "../../shared/net/guarded-fetch";
@@ -73,7 +73,8 @@ function isDirectCliEntry(): boolean {
   const arg1 = process.argv[1];
   if (!arg1) return false;
   try {
-    return resolve(arg1) === resolve(fileURLToPath(import.meta.url));
+    // Electron can pass a symlinked resources path while Node resolves the ESM URL.
+    return realpathSync(arg1) === realpathSync(fileURLToPath(import.meta.url));
   } catch {
     return false;
   }

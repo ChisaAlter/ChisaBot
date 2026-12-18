@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { readSentAt, type SentAtReading } from "@/lib/chat/send-scroll";
 import { tryClient } from "@/lib/client";
@@ -71,27 +71,39 @@ function useTurnEndpoint(
   });
 }
 
-/** 这条会话里被用户停掉的轮次（用开启那一轮的用户消息 id 记），服务器记下的。 */
-export function useStoppedTurnIds(
-  threadId: string | null | undefined,
-): Set<string> {
+/** Stop receipts and history share one set, keyed by the opening user message. */
+export function useStoppedTurns(threadId: string | null | undefined) {
   const [ids, setIds] = useState<Set<string>>(() => new Set());
+  const revision = useRef(0);
+  function mark(userId: string, stopped: boolean) {
+    // An older history read must not undo a confirmed stop or a fresh retry.
+    revision.current++;
+    setIds((previous) => {
+      if (previous.has(userId) === stopped) return previous;
+      const next = new Set(previous);
+      if (stopped) next.add(userId);
+      else next.delete(userId);
+      return next;
+    });
+  }
   useTurnEndpoint(
     threadId,
-    (id, signal) =>
-      tryClient(
+    (id, signal) => {
+      const read = ++revision.current;
+      return tryClient(
         `/api/conversations/threads/${encodeURIComponent(id)}/stopped`,
       )
-        .then((r) => (r.ok ? r.json() : { userMessageIds: [] }))
-        .then((body: { userMessageIds?: string[] }) => {
-          if (signal.aborted) return;
+        .then((r) => (r.ok ? r.json() : null))
+        .then((body: { userMessageIds?: string[] } | null) => {
+          if (!body || signal.aborted || read !== revision.current) return;
           const next = new Set(body.userMessageIds ?? []);
           setIds((previous) => (sameSet(previous, next) ? previous : next));
         })
-        .catch(() => {}),
+        .catch(() => {});
+    },
     () => setIds((previous) => (previous.size === 0 ? previous : new Set())),
   );
-  return ids;
+  return { ids, mark };
 }
 
 function sameSet(a: Set<string>, b: Set<string>) {

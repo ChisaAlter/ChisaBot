@@ -1,12 +1,13 @@
 import { IconLayoutDashboard, IconTrash } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
 import { AgentDialog } from "@/components/agents/agent-dialog";
 import { DeleteBotDialog } from "@/components/agents/delete-bot-dialog";
-import { BotComputerAccess } from "@/components/devices/bot-computer-access";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useBotChat as useChatControls } from "@/lib/agents/bot-chat-context";
 import { agentQueryOptions } from "@/lib/agents/queries";
 import { useBotChat } from "@/lib/channels/bot-chat";
 import { showPanels } from "@/lib/panels/rail-open";
@@ -56,6 +57,7 @@ export function AgentProfile({ agentId }: { agentId: string }) {
   const [managing, setManaging] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const openChat = useBotChat();
+  const controls = useChatControls(agentId);
   const agent = useQuery(agentQueryOptions(agentId));
 
   if (agent.isPending) {
@@ -131,7 +133,10 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         </p>
         <Button
           className="w-full text-sm!"
-          onClick={() => showPanels()}
+          onClick={() => {
+            if (controls?.computerOpen) controls.toggleComputer();
+            showPanels(agentId);
+          }}
           variant="outline"
         >
           <IconLayoutDashboard />
@@ -139,17 +144,9 @@ export function AgentProfile({ agentId }: { agentId: string }) {
         </Button>
       </section>
 
-      <section className="grid min-w-0 grid-cols-1 gap-2">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          {"电脑操作"}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {
-            "你关联的设备由所有机器人共用：它可以使用在线设备，只限每台设备开启的能力和允许的文件夹，每一步都有记录。"
-          }
-        </p>
-        <BotComputerAccess agentId={agentId} botName={profile.name} compact />
-      </section>
+      <Link className="text-sm text-muted-foreground hover:underline" to="/settings/devices">
+        {"管理账号下的设备与权限"}
+      </Link>
 
       {(profile.canDelete ?? profile.canManage) ? (
         <section className="bot-danger grid min-w-0 grid-cols-1 gap-2">

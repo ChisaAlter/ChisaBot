@@ -35,9 +35,15 @@ function MessageTimestampText({
   createdAt: string;
 }) {
   const now = useRelativeNow();
+  const label = formatMessageTime(createdAt, now);
   return (
-    <time className="chat-msg-time" dateTime={createdAt} title={absolute}>
-      {formatMessageTime(createdAt, now)}
+    <time
+      className="chat-msg-time"
+      data-date-size={label.includes("年") ? "year" : label.includes("月") ? "month" : label.includes("天") ? "day" : undefined}
+      dateTime={createdAt}
+      title={absolute}
+    >
+      {label}
     </time>
   );
 }

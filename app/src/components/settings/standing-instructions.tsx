@@ -65,7 +65,7 @@ export function StandingInstructions() {
   return (
     <PageSection
       description={
-        "对你所有的机器人、所有对话都生效。机器人自己的说明决定它做什么；这里写你希望它们怎么做事，比如语气、写作风格、称呼。"
+        "所有机器人都会遵循这些偏好。可以写下你喜欢的语气、称呼和写作风格。"
       }
       settingItem="general.instructions"
       title={"常驻指令"}

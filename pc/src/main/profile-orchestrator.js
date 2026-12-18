@@ -81,13 +81,10 @@ function createProfileOrchestrator(ctx) {
         win.webContents.send("migration:progress", payload);
       }
     }
-    if (
-      ctx.windows.chat &&
-      !ctx.windows.chat.isDestroyed() &&
-      !ctx.chatOffline &&
-      ctx.isServerUrl(ctx.windows.chat.webContents.getURL())
-    ) {
-      ctx.windows.chat.webContents.send("pc:migration-progress", payload);
+    for (const win of [ctx.windows.chat, ctx.windows.settings]) {
+      if (win && !win.isDestroyed() && !ctx.chatOffline && ctx.isServerUrl(win.webContents.getURL())) {
+        win.webContents.send("pc:migration-progress", payload);
+      }
     }
   }
 
@@ -172,6 +169,8 @@ function createProfileOrchestrator(ctx) {
       resourcesPath: app.isPackaged ? process.resourcesPath : "",
       devRoot: path.resolve(ctx.ROOT_DIR, ".."),
       execPath: process.execPath,
+      // PGlite's WASM initialization and migrations can exceed a minute under Rosetta.
+      readyTimeoutMs: app.runningUnderARM64Translation ? 120_000 : undefined,
       fetchImpl: ctx.loopbackFetch,
       preferredPort: ctx.config.peek().localServer?.preferredPort || 18431,
       legacyMasterKeyProvider: () => ctx.config.inspectLegacyLocalMasterKey(),

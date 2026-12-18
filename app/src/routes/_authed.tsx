@@ -14,6 +14,7 @@ import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { setDraftFileAccount } from "@/lib/chat/ui-memory";
 import { setControlAccount } from "@/lib/computers/use-control";
+import { desktopWindow } from "@/lib/desktop-window";
 import { AppHotkeys } from "@/lib/hotkeys/app-hotkeys";
 import { userPreferencesQueryOptions } from "@/lib/settings/message-list";
 import { ScopedErrorBoundary } from "../components/crash-recovery-card";
@@ -54,7 +55,10 @@ export const Route = createFileRoute("/_authed")({
     // CB-107：多标签 control 轮询按账号隔离（锁名 / 频道名 / store）。
     setControlAccount(user.id);
     setDraftFileAccount(user.id);
-    if (location.pathname !== "/onboarding") {
+    if (
+      location.pathname !== "/onboarding" &&
+      !desktopWindow()?.settingsWindow
+    ) {
       void context.queryClient.prefetchQuery(agentListQueryOptions());
       void context.queryClient.prefetchInfiniteQuery(channelListQueryOptions());
       void context.queryClient.prefetchQuery(botAttentionQueryOptions());
@@ -92,28 +96,30 @@ function AuthedLayout() {
           <AppHotkeys />
           <AccountDialogsHost />
           <AuthedShell />
-          <AfterIdle>
-            <ScopedErrorBoundary
-              description="速记浮层渲染出现异常，不影响主工作区使用。"
-              region="overlay-spotlight"
-              routePath="overlay:spotlight"
-              scope="overlay"
-              title="速记浮层暂时不可用"
-              variant="overlay"
-            >
-              <QuickSpotlight />
-            </ScopedErrorBoundary>
-            <ScopedErrorBoundary
-              description="定时任务提醒渲染出现异常，不影响主工作区使用。"
-              region="overlay-schedule-notifier"
-              routePath="overlay:schedule-notifier"
-              scope="overlay"
-              title="任务提醒暂时不可用"
-              variant="overlay"
-            >
-              <ScheduleNotifier />
-            </ScopedErrorBoundary>
-          </AfterIdle>
+          {!desktopWindow()?.settingsWindow && (
+            <AfterIdle>
+              <ScopedErrorBoundary
+                description="速记浮层渲染出现异常，不影响主工作区使用。"
+                region="overlay-spotlight"
+                routePath="overlay:spotlight"
+                scope="overlay"
+                title="速记浮层暂时不可用"
+                variant="overlay"
+              >
+                <QuickSpotlight />
+              </ScopedErrorBoundary>
+              <ScopedErrorBoundary
+                description="定时任务提醒渲染出现异常，不影响主工作区使用。"
+                region="overlay-schedule-notifier"
+                routePath="overlay:schedule-notifier"
+                scope="overlay"
+                title="任务提醒暂时不可用"
+                variant="overlay"
+              >
+                <ScheduleNotifier />
+              </ScopedErrorBoundary>
+            </AfterIdle>
+          )}
         </TooltipProvider>
       </MotionConfig>
     </LazyMotion>

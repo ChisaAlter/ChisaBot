@@ -35,6 +35,7 @@ export type ComposerShellProps = {
   editorNode: ReactNode;
   pillLeading: ReactNode;
   pillTrailing: ReactNode;
+  extraTools?: ReactNode;
   toolbarStart: ReactNode;
   toolbarEnd: ReactNode;
 };
@@ -69,6 +70,7 @@ export function ComposerShell({
   editorNode,
   pillLeading,
   pillTrailing,
+  extraTools,
   toolbarStart,
   toolbarEnd,
 }: ComposerShellProps) {
@@ -120,6 +122,7 @@ export function ComposerShell({
             {editorNode}
             {isPill ? pillTrailing : null}
           </div>
+          {extraTools}
           <Collapse open={!isPill}>
             {!isPill ? (
               <div className="glass-composer-toolbar">

@@ -2,12 +2,13 @@
 /**
  * Shared DSH runtime & desktop embedded local-server staging verification.
  *
- * Runs four fail-fast checks locally and in CI (.github/workflows/chisabot.yml):
+ * Runs fail-fast checks locally and in CI (.github/workflows/chisabot.yml):
  *   1. `node deploy/dsh/compatibility.mjs --print` (Node >= 24.9 & DSH version alignment)
  *   2. ESM import smoke checks for `runtime/dsh/src/{client,readiness,plugin,start}.mjs`
  *      (without starting a long-lived DSH host)
  *   3. `node pc/scripts/stage-local-server.js --target <dir> [--extension-dir <path>]`
  *   4. `node pc/scripts/stage-local-server.js --verify-dir <dir> --target-platform <p> --target-arch <a>`
+ *   5. Boot the native staged server through a linked resources directory.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,6 +19,7 @@ import {
   buildWinCmdInvocation,
   resolveBunCommand,
 } from "../pc/scripts/stage-local-server.js";
+import { createLocalServerManager } from "../pc/src/local-server/manager.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -144,7 +146,37 @@ function buildEsmSmokeCode() {
   `;
 }
 
-function main() {
+async function verifyLinkedStartup(targetDir) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-linked-start-"));
+  const resources = path.join(root, "resources");
+  const localServer = path.join(resources, "local-server");
+  const link = path.join(root, "linked-resources");
+  const manager = createLocalServerManager({
+    userDataDir: path.join(root, "user-data"),
+    resourcesPath: link,
+    devRoot: root,
+    maxRestarts: 0,
+  });
+  try {
+    fs.cpSync(path.join(targetDir, "core"), localServer, { recursive: true });
+    fs.cpSync(path.join(targetDir, "server-deps"), path.join(localServer, "node_modules"), {
+      recursive: true,
+    });
+    fs.cpSync(
+      path.join(targetDir, "dsh-deps"),
+      path.join(localServer, "runtime", "dsh", "node_modules"),
+      { recursive: true },
+    );
+    fs.symlinkSync(resources, link, "junction");
+    await manager.start();
+    console.log("Linked desktop server passed its health check.");
+  } finally {
+    await manager.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function main() {
   const { target, targetPlatform, targetArch, extensionDir } = parseArgs(
     process.argv.slice(2),
   );
@@ -163,7 +195,7 @@ function main() {
   );
 
   // 1. Verify Node >= 24.9 and installed @deepseek-ai/dsh manifest alignment.
-  runStep("1/4 Verify DSH compatibility manifest", process.execPath, [
+  runStep("1/5 Verify DSH compatibility manifest", process.execPath, [
     compatScript,
     "--print",
   ]);
@@ -175,7 +207,7 @@ function main() {
   delete smokeEnv.CHISABOT_DSH_CONFIG;
 
   runStep(
-    "2/4 Verify DSH ESM imports (Node)",
+    "2/5 Verify DSH ESM imports (Node)",
     process.execPath,
     ["--input-type=module", "-e", buildEsmSmokeCode()],
     { env: smokeEnv },
@@ -195,7 +227,7 @@ function main() {
   const command = bun.useCmdShim
     ? buildWinCmdInvocation(bun.file, args)
     : { file: bun.file, args };
-  runStep("2/4 Verify DSH ESM imports (Bun)", command.file, command.args, {
+  runStep("2/5 Verify DSH ESM imports (Bun)", command.file, command.args, {
     env: smokeEnv,
     windowsVerbatimArguments: command.windowsVerbatimArguments,
   });
@@ -208,13 +240,13 @@ function main() {
       stageArgs.push("--extension-dir", resolvedExtensionDir);
     }
     runStep(
-      `3/4 Stage local embedded server -> ${targetDir}`,
+      `3/5 Stage local embedded server -> ${targetDir}`,
       process.execPath,
       stageArgs,
     );
 
     runStep(
-      `4/4 Verify staged local server (${targetPlatform}/${targetArch})`,
+      `4/5 Verify staged local server (${targetPlatform}/${targetArch})`,
       process.execPath,
       [
         stageScript,
@@ -226,6 +258,10 @@ function main() {
         targetArch,
       ],
     );
+    if (targetPlatform === process.platform && targetArch === process.arch) {
+      console.log("\n==> 5/5 Start linked desktop server");
+      await verifyLinkedStartup(targetDir);
+    }
   } finally {
     if (shouldCleanup && tempRoot) {
       fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -239,7 +275,7 @@ const isEntrypoint =
 
 if (isEntrypoint) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error(
       `verify-desktop-staging failed: ${error instanceof Error ? error.message : String(error)}`,

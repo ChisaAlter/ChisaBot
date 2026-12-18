@@ -1,5 +1,5 @@
 import {
-  IconLayoutSidebarRightExpand,
+  IconLayoutSidebarRight,
   IconMenu2,
   IconSearch,
 } from "@tabler/icons-react";
@@ -28,7 +28,7 @@ import {
   useWideForRail,
 } from "@/lib/panels/rail-open";
 import { usePendingActionCount } from "@/lib/pending-actions";
-import { presenceRef } from "@/lib/presence-flag";
+import { usePresenceFlag } from "@/lib/presence-flag";
 import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
 import { cn } from "@/lib/utils";
@@ -107,7 +107,7 @@ const TopBarWindowControls = memo(function TopBarWindowControls() {
 
 /**
  * 顶栏右侧「工作台开关」按钮（◨）：订阅右栏开合与待处理角标，独立 memo 隔离重渲。
- * 宽屏（≥1280px）切换常驻右栏，窄屏切换右侧抽屉；收起且有待审批项时右上显示琥珀点。
+ * 宽屏切换常驻右栏，窄屏切换右侧抽屉。收起且有待审批项时右上显示琥珀点。
  */
 const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
   const wide = useWideForRail();
@@ -166,11 +166,7 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
   );
 });
 
-/**
- * 桌面端白色聊天舞台 `.a-stage` 右上角「展开工作台」按钮：
- * 仅在右栏/抽屉处于收起状态（`!active`）时渲染，图标 `IconLayoutSidebarRightExpand` (16px)；
- * 展开时返回 `null`（彻底隐藏），由右栏右上角 `IconLayoutSidebarRightCollapse` 在同一像素坐标承接收起（ΔX=0, ΔY=0）。
- */
+/** 桌面聊天右栏或抽屉收起时，标题区提供展开入口。 */
 export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton() {
   const wide = useWideForRail();
   const railOpen = usePanelRailOpen();
@@ -200,7 +196,7 @@ export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton()
         onClick={handleOpen}
         type="button"
       >
-        <IconLayoutSidebarRightExpand aria-hidden className="size-4" />
+        <IconLayoutSidebarRight aria-hidden className="size-4" stroke={1.8} />
         {pending > 0 ? <span aria-hidden className="topbar-rail-dot" /> : null}
       </button>
     </ToggleTip>
@@ -225,11 +221,33 @@ export const GlassTopBar = memo(function GlassTopBar({
         ? "设置分区"
         : "管理导航";
   const isMacDesktop = bridge?.platform === "darwin";
+  // macOS 的三栏标题区接管窗框，根页面的备用拖拽条也要让出按钮点击区。
+  usePresenceFlag("has-topbar", "body");
+  if (scope !== "app" && !mobile && (!bridge || bridge.settingsWindow || isMacDesktop)) {
+    return (
+      <header className="preferences-toolbar">
+        <div className="a-top-brand-slot">
+          <RosterToggle scope={scope} />
+        </div>
+      </header>
+    );
+  }
+  if (scope === "app" && workbenchAvailable && !mobile) {
+    // 聊天页由三栏各自的标题区提供拖拽。无原生窗控的平台为按钮留一行。
+    return bridge && !isMacDesktop ? (
+      <header className="glass-topbar a-topbar chat-window-controls">
+        <div className="a-top-stage-left" />
+        <div className="glass-topbar-end a-top-right">
+          <TopBarRuntimeModeBadge />
+          <TopBarWindowControls />
+        </div>
+      </header>
+    ) : null;
+  }
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上
     <header
       className={cn("glass-topbar a-topbar", mobile && "is-portrait-overlay")}
-      ref={presenceRef("has-topbar")}
       data-scope={scope}
       // 左栏收起 / PC 标题按钮个数直接写在顶栏上，CSS 不用挂在整个外壳上的 :has()（流式输出时会触发整页样式重算）。
       data-sidebar={sidebar && !mobile ? sidebar.state : undefined}
@@ -294,19 +312,23 @@ export const GlassTopBar = memo(function GlassTopBar({
       ) : (
         <>
           <div className="a-top-brand-slot glass-topbar-start">
-            <span className="glass-brand">
-              <BrandMark />
-              {PROTO_PREVIEW && !collapsed ? (
-                <span
-                  className="proto-badge"
-                  title={
-                    "这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"
-                  }
-                >
-                  {"原型预览"}
-                </span>
-              ) : null}
-            </span>
+            {scope === "app" && collapsed ? (
+              <RosterToggle className="ico-btn" scope="app" />
+            ) : (
+              <span className="glass-brand">
+                <BrandMark />
+                {PROTO_PREVIEW && !collapsed ? (
+                  <span
+                    className="proto-badge"
+                    title={
+                      "这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"
+                    }
+                  >
+                    {"原型预览"}
+                  </span>
+                ) : null}
+              </span>
+            )}
             {sidebar && !collapsed ? (
               <RosterToggle
                 className="a-top-collapse-btn ico-btn"

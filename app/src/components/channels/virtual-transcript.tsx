@@ -85,8 +85,8 @@ export type VirtualCell = { id: string; node: ReactNode };
 /** 全局一份：按会话 key 存行高快照。KeepAlive（P1-3）卸载会话时调 `release(key)`。 */
 export const transcriptSizeCache = new TranscriptSizeCache<CacheSnapshot>();
 
-/** 每个 cell 下面补的间距，等于 `MessageScrollerContent` 的 gap-5（20px）。 */
-const CELL_CLASS = "min-w-0 pb-5";
+/** 虚拟行和直接渲染的消息共用同一间距。 */
+const CELL_CLASS = "min-w-0 pb-[var(--turn-gap,20px)]";
 
 export function VirtualTranscriptRows({
   cells,

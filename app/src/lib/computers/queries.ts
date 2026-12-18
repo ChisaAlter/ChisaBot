@@ -26,7 +26,7 @@ export function sortComputers(list: ComputerProfile[]): ComputerProfile[] {
   );
 }
 
-/** Whether each Bot has a browser profile of its own, or they share one. */
+/** Execution process and workspace isolation. Browser profiles are per Bot in both modes. */
 export type ComputerIsolation = "per-bot" | "shared";
 
 /** What the list endpoint answers: the computers, and how they are separated. */

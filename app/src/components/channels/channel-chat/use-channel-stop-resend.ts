@@ -1,7 +1,7 @@
 import type { Message } from "@ag-ui/core";
 import type { QueryClient } from "@tanstack/react-query";
 import type * as React from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 import {
   type BotCoreAdmissionHandle,
@@ -27,7 +27,7 @@ import {
 } from "@/lib/conversations/thread-inbox";
 import {
   useLastSentAt,
-  useStoppedTurnIds,
+  useStoppedTurns,
 } from "@/lib/conversations/turn-compaction";
 import type { ConversationSyncControl } from "@/lib/conversations/use-conversation-sync";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
@@ -81,17 +81,9 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     turnsRef,
   } = params;
 
-  // 「已停止」（2026-10-13 第四轮）：本机刚按停止的那一轮 + 服务器记下的（刷新、换设备也在）。
-  const [localStops, setLocalStops] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const serverStops = useStoppedTurnIds(channel.threadId);
+  const { ids: stoppedTurns, mark: markStopped } = useStoppedTurns(channel.threadId);
   // 上一条用户消息的服务器发送时刻（§94：30 分钟内连续发消息不翻页；§94.7 补了「回答中补话」）。
   const lastSentAt = useLastSentAt(channel.threadId);
-  const stoppedTurns = useMemo(
-    () => new Set([...serverStops, ...localStops]),
-    [serverStops, localStops],
-  );
   // CB-104: follow-ups held by Stop are shown once, as held items, not also as transcript bubbles.
   const inboxQueue = useQueuedMessages(channel.threadId);
   const heldIds = useMemo(
@@ -113,7 +105,9 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     stopRestoreTimersRef.current.clear();
   });
   const stopTask = () => {
-    const handle = agentRef.current.captureStop();
+    const target = agentRef.current;
+    const handle = target.captureStop();
+    const userId = target.messages[lastUserIndex(target.messages)]?.id;
     // The server pauses what the stopped turn read or had queued; pick that up promptly.
     const threadId = channel.threadId;
     for (const timerId of stopRestoreTimersRef.current) clearTimeout(timerId);
@@ -128,7 +122,9 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     // Also blocks inbox fallback after Stop during a frontend tool handoff.
     stopRequestedRef.current = true;
     awaitingReply.current = false;
-    stopRequest.send(handle);
+    stopRequest.send(handle, () => {
+      if (userId && agentRef.current === target) markStopped(userId, true);
+    });
   };
 
   /**
@@ -236,13 +232,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         previousMessages.slice(0, sliceEnd) as typeof target.messages,
       );
     setRunError(null);
-    setLocalStops((previous) => {
-      const stopId = keepUserMessageId ?? fromMessageId;
-      if (!previous.has(stopId)) return previous;
-      const next = new Set(previous);
-      next.delete(stopId);
-      return next;
-    });
+    markStopped(keepUserMessageId ?? fromMessageId, false);
     // 发送失败时若尚未进入 run（例如面板读取期再次核心切换失败），还原原始回合保留重试入口。
     try {
       await sayRef.current(
@@ -394,12 +384,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         );
       turnFailure.current = null;
       setRunError(null);
-      setLocalStops((previous) => {
-        if (!previous.has(fromMessageId)) return previous;
-        const next = new Set(previous);
-        next.delete(fromMessageId);
-        return next;
-      });
+      markStopped(fromMessageId, false);
       if (restoredText) dispatchComposerPrefill(restoredText);
     } finally {
       resendingRef.current = false;

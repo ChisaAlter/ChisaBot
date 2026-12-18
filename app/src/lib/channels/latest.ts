@@ -63,12 +63,13 @@ function newer(a: ChannelSummary, b: ChannelSummary | undefined): boolean {
  * message that caused the badge remains elsewhere. The server's `unreadChannelId` is authoritative
  * because it is computed over every membership, not just the roster pages this browser has loaded;
  * the loaded-list fallback keeps older servers opening a group unread instead of a new chat. Only
- * when there is no unread target do entries use the latest one-to-one conversation.
+ * when there is no unread target do entries use the remembered or latest one-to-one conversation.
  */
 export function botConversationTargetsFor(
   botIds: readonly string[],
   channels: ChannelSummary[] | undefined,
   attentionById?: ReadonlyMap<string, BotUnreadAttention>,
+  remembered?: (botId: string) => string | undefined,
 ): Map<string, BotConversationTarget> {
   const rows = channels ?? [];
   const channelById = new Map<string, ChannelSummary>();
@@ -105,8 +106,11 @@ export function botConversationTargetsFor(
       }
     }
     if (!target) {
-      const latest = latestByBot.get(botId);
-      if (latest) target = { channelId: latest.id, channel: latest };
+      const previousId = remembered?.(botId);
+      const previous = previousId ? channelById.get(previousId) : undefined;
+      const channel = previous?.agentIds.length === 1 && previous.agentIds[0] === botId
+        ? previous : latestByBot.get(botId);
+      if (channel) target = { channelId: channel.id, channel };
     }
     if (target) targets.set(botId, target);
   }

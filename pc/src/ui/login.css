@@ -12,15 +12,17 @@ body.login-page { overflow: hidden; }
   padding: 50px 28px 48px; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
   border-radius: 0;
 }
-.login-card.auth-card { border: 0; }
+.login-card.auth-card { border: 0; box-shadow: none; }
 
-/* 标志：品牌头像（logo.png）+ 发带红细环点缀（DESIGN.md §28）。 */
+/* 与聊天标题共用四瓣标志。 */
 .mark {
-  width: 64px; height: 64px; border-radius: 50%; overflow: hidden; flex: none;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 0 0 4px rgba(212, 32, 44, .32), var(--shadow-2);
+  width: 44px; height: 44px; display: grid; grid-template-columns: 1fr 1fr;
+  gap: 2px; rotate: -12deg; flex: none;
 }
-.dark .mark { box-shadow: 0 0 0 2px rgba(255, 255, 255, .18), 0 0 0 4px rgba(255, 77, 90, .4), var(--shadow-2); }
-.mark img { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; }
+.mark i { border-radius: 95% 95% 10% 95%; background: linear-gradient(145deg, #39c8ec, #5872ee); }
+.mark i:nth-child(2) { rotate: 90deg; background: linear-gradient(135deg, #ca8af2, #7163e6); }
+.mark i:nth-child(3) { rotate: -90deg; background: linear-gradient(135deg, #4ad7bc, #2694d4); }
+.mark i:nth-child(4) { rotate: 180deg; background: linear-gradient(145deg, #4473df, #68bdf4); }
 .login-card .t-h1 { margin-top: 16px; }
 .login-card .t-sub { margin-top: 6px; }
 
@@ -68,7 +70,7 @@ body.login-page { overflow: hidden; }
 .qa-pending-sub { margin-top: 2px; font-size: var(--fs-12); color: var(--ink-3); line-height: 1.4; }
 .qa-pending-banner .btn.xs { height: 28px; padding: 0 11px; font-size: var(--fs-12); }
 .login-card.has-offline-banner { padding: 42px 26px 38px; }
-.login-card.has-offline-banner .mark { width: 56px; height: 56px; }
+.login-card.has-offline-banner .mark { width: 36px; height: 36px; }
 .login-card.has-offline-banner .t-h1 { margin-top: 12px; font-size: 22px; }
 .login-card.has-offline-banner .launcher { margin-top: 14px; gap: 9px; }
 .login-card.has-offline-banner .mode-card { padding: 12px 13px; }
@@ -78,8 +80,8 @@ body.login-page { overflow: hidden; }
   width: 100%; margin-top: 20px; display: flex; flex-direction: column; gap: 10px;
 }
 .mode-card {
-  width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px;
-  border-radius: var(--r-lg); border: 1px solid var(--stroke); background: var(--glass-2);
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 15px;
+  border-radius: 14px; border: 1px solid transparent; background: var(--window-group);
   text-align: left; cursor: pointer; color: var(--ink-1);
   transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out), translate var(--dur-1);
 }
@@ -87,9 +89,7 @@ body.login-page { overflow: hidden; }
 .mode-card:active { translate: 0 1px; }
 .mode-card:disabled { opacity: .6; pointer-events: none; }
 .mode-card.is-primary {
-  background: color-mix(in oklch, var(--accent-blue) 12%, var(--glass-2));
-  border-color: color-mix(in oklch, var(--accent-blue) 38%, transparent);
-  box-shadow: var(--shadow-1);
+  background: light-dark(#e7f2fd, #25384f);
 }
 .mode-card.is-primary:hover {
   background: color-mix(in oklch, var(--accent-blue) 18%, var(--glass-2));
@@ -106,10 +106,6 @@ body.login-page { overflow: hidden; }
 .mode-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .mode-card-head { display: flex; align-items: center; gap: 8px; }
 .mode-card-title { font-size: var(--fs-14); font-weight: 600; color: var(--ink-1); }
-.mode-pill {
-  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--r-pill);
-  font-size: 11px; font-weight: 600; color: var(--accent-blue); background: var(--accent-blue-soft);
-}
 .mode-card-desc { font-size: var(--fs-12); line-height: 1.45; color: var(--ink-3); }
 
 /* 本地服务启动进度条 */
@@ -178,8 +174,8 @@ body.login-page { overflow: hidden; }
 
 .history {
   position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 6px; list-style: none;
-  border-radius: var(--r-md); border: 1px solid var(--stroke); background: var(--glass-strong);
-  backdrop-filter: saturate(160%) blur(var(--blur-2)); box-shadow: var(--shadow-3);
+  border-radius: var(--r-md); border: 1px solid var(--stroke);
+  background: var(--surface-solid-control); box-shadow: var(--shadow-2);
   transform-origin: top center; animation: pop var(--dur-2) var(--ease-out) both;
 }
 .history[hidden] { display: none; }

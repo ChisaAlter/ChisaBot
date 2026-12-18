@@ -1,3 +1,4 @@
+import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { useRouter } from "@tanstack/react-router";
 import { hasChips, isSegmentsEmpty, type Segment } from "prompt-area/helpers";
 import { memo, useCallback, useRef, useState } from "react";
@@ -24,10 +25,12 @@ import type { ComposerProps } from "./composer-helpers";
 import {
   COMPACT_MAX_HEIGHT_PX,
   COMPACT_MIN_HEIGHT_PX,
+  COMPOSER_NARROW_KEY,
   draftTrackingId,
   MAX_HEIGHT_PX,
   NO_AGENTS,
   PILL_MIN_HEIGHT_PX,
+  readComposerNarrow,
 } from "./composer-helpers";
 import { ComposerShell } from "./composer-shell";
 import { DictationButton } from "./dictation-controls";
@@ -65,11 +68,9 @@ export type {
 } from "./composer-helpers";
 export {
   clearSubmittedDraftSegments,
-  EXPAND_COMPOSER_EVENT,
   isPromptSegment,
   PASTED_TEXT_NAME,
   pasteTooLongReason,
-  requestComposerExpand,
   resolveComposerPlaceholder,
   StopFailedButton,
 } from "./composer-helpers";
@@ -77,6 +78,9 @@ export type { ComposerShellProps } from "./composer-shell";
 export { ComposerShell } from "./composer-shell";
 
 function ComposerImpl({
+  agentName,
+  workspaceControl,
+  conversation = false,
   className,
   modelControl,
   leadingControl,
@@ -113,6 +117,17 @@ function ComposerImpl({
   onShapeChange,
 }: ComposerProps) {
   const router = useRouter({ warn: false });
+  const [conversationNarrow, setConversationNarrowState] = useState(
+    () => conversation && readComposerNarrow(),
+  );
+  const setConversationNarrow = useCallback((next: boolean) => {
+    setConversationNarrowState(next);
+    try {
+      window.localStorage.setItem(COMPOSER_NARROW_KEY, next ? "1" : "0");
+    } catch {
+      /* 存储不可用时只影响本次挂载，不挡切换。 */
+    }
+  }, []);
   const detectedModelAdmin = useOptionalModelAdmin();
   const effectiveIsAdmin = isModelAdmin ?? detectedModelAdmin;
   const configureModelBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -211,7 +226,7 @@ function ComposerImpl({
     sweeping,
     triggerSweep,
   } = useComposerExpansion({
-    compact,
+    compact: compact && !conversation,
   });
   const {
     acceptInlineCompletion,
@@ -250,7 +265,7 @@ function ComposerImpl({
     draftKey,
     modelPickerSeqRef,
     promptAreaRef,
-    setExpanded,
+    setExpanded: compact && !conversation ? setExpanded : undefined,
     setModelPickerOpenRequestId,
     setValue,
   });
@@ -778,31 +793,51 @@ function ComposerImpl({
       setWrappedMultiline,
       value,
     });
-  const { expandToggle, renderAttachButton, shape, spotlightButton } =
-    useComposerShape({
-      attachmentsEnabled,
-      compact,
-      containerRef,
-      disabled,
-      expanded,
-      handsOff,
-      hasAttachments,
-      hasCandidates,
-      hasNewline,
-      onShapeChange,
-      openFilePicker,
-      replyQuoteOpen,
-      reportDockShape,
-      setExpanded,
-      wrappedMultiline,
-    });
+  const {
+    conversationShapeToggle,
+    expandToggle,
+    renderAttachButton,
+    shape,
+    spotlightButton,
+  } = useComposerShape({
+    attachmentsEnabled,
+    compact: compact && !conversation,
+    conversation,
+    conversationNarrow,
+    containerRef,
+    disabled,
+    expanded,
+    handsOff,
+    hasAttachments,
+    hasCandidates,
+    hasNewline,
+    onConversationNarrowChange: setConversationNarrow,
+    onShapeChange,
+    openFilePicker,
+    replyQuoteOpen,
+    reportDockShape,
+    setExpanded,
+    wrappedMultiline,
+  });
   const { placeholder } = useComposerPlaceholder({
+    agentName,
     canQueue,
     compact,
     composing,
     disabled,
     isBusy,
   });
+
+  const modelPicker = modelControl ? (
+    <div className="glass-composer-model-group flex min-w-0 items-center">
+      <ModelPickerOpenRequestContext value={modelPickerOpenRequest}>
+        {modelControl}
+      </ModelPickerOpenRequestContext>
+    </div>
+  ) : null;
+  const dictationButton = (
+    <DictationButton dictation={dictation} disabled={disabled} />
+  );
 
   return (
     <ComposerShell
@@ -823,6 +858,15 @@ function ComposerImpl({
       canSendRecording={canSendRecording}
       className={className}
       compact={compact}
+      extraTools={
+        conversation && shape === "card" && expanded ? (
+          <div className="chat-composer-tools">
+            {spotlightButton}
+            {leadingControl}
+            {contextControl}
+          </div>
+        ) : null
+      }
       containerRef={containerRef}
       dictation={dictation}
       dragOver={canAttach && dragOver}
@@ -891,8 +935,10 @@ function ComposerImpl({
       pillLeading={renderAttachButton(false)}
       pillTrailing={
         <>
+          {conversation && modelPicker}
           {uploadHint}
-          <DictationButton dictation={dictation} disabled={disabled} />
+          {dictationButton}
+          {conversationShapeToggle}
           {expandToggle}
           {primaryAction}
         </>
@@ -908,26 +954,39 @@ function ComposerImpl({
       sweeping={sweeping}
       toolbarEnd={
         <>
-          {modelControl ? (
-            <div className="glass-composer-model-group flex min-w-0 items-center">
-              <ModelPickerOpenRequestContext value={modelPickerOpenRequest}>
-                {modelControl}
-              </ModelPickerOpenRequestContext>
-            </div>
-          ) : null}
-          {contextControl}
-          <DictationButton dictation={dictation} disabled={disabled} />
-          {uploadHint}
+          {modelPicker}
+          {!conversation && contextControl}
+          {dictationButton}
+          {conversationShapeToggle}
           {expandToggle}
+          {uploadHint}
           {primaryAction}
         </>
       }
       toolbarStart={
-        <>
-          {renderAttachButton(true)}
-          {spotlightButton}
-          {leadingControl}
-        </>
+        conversation ? (
+          <>
+            {renderAttachButton(true)}
+            <button
+              aria-expanded={expanded}
+              aria-label={expanded ? "收起工具" : "展开工具"}
+              className="composer-tools-toggle"
+              data-testid={expanded ? "composer-collapse" : "composer-expand"}
+              onClick={() => setExpanded(!expanded)}
+              type="button"
+            >
+              <IconAdjustmentsHorizontal aria-hidden size={17} stroke={1.8} />
+              <span>工具</span>
+            </button>
+            {workspaceControl}
+          </>
+        ) : (
+          <>
+            {renderAttachButton(true)}
+            {spotlightButton}
+            {leadingControl}
+          </>
+        )
       }
     />
   );

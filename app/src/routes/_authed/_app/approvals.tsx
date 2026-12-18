@@ -11,7 +11,6 @@ function ApprovalsPage() {
   return (
     <PageShell
       title={"待处理"}
-      description="在这里确认操作、回答助手的问题，也可以查看处理记录。"
     >
       <PendingInbox />
     </PageShell>

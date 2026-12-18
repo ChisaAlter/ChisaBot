@@ -105,6 +105,10 @@ class AppViewModelAuthTest {
         val loggedOut = CopyOnWriteArrayList<Pair<String, String?>>()
         val probed = CopyOnWriteArrayList<String>()
 
+        override fun requireDirectAccess(origin: String) {
+            probed += origin
+        }
+
         override fun probe(origin: String, cookie: String?): GatewayAuth.Session {
             probed += origin
             return GatewayAuth.Session(true, true)

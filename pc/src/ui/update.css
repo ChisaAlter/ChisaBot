@@ -8,7 +8,7 @@ body.update-page,
   padding: 0;
   height: 100%;
   min-height: 100vh;
-  background: #ffffff;
+  background: var(--window-paper);
   background-image: none;
   color: #1d1d1f;
   display: flex;
@@ -17,7 +17,7 @@ body.update-page,
 }
 
 .dark body.update-page {
-  background: #111318;
+  background: var(--window-paper);
   background-image: none;
   color: #f5f5f7;
 }

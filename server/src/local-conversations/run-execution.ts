@@ -5,6 +5,10 @@ import {
   type Message,
 } from "@ag-ui/client";
 import {
+  conversationCommandId,
+  regenerationRevision,
+} from "../../../shared/conversation-command";
+import {
   readMessageCreatedAt,
   stampMessageCreatedAt,
   withMessageCreatedAt,
@@ -60,7 +64,7 @@ import {
   weaveMessages,
   withSteering,
 } from "../thread-inbox";
-import { dropTombstoned, tombstones } from "../thread-truncate";
+import { dropTombstoned, nextThreadTruncationRevision, tombstones } from "../thread-truncate";
 import {
   createTurnOriginContext,
   withTurnOriginContext,
@@ -1141,10 +1145,36 @@ export async function executeRun(
           : message,
       );
     } else {
+      const inboxPaused = await host.inbox.isPaused(threadId);
+      // Regenerate keeps the original user message. Only the command admitted
+      // for this run and parent has passed the server-side revision check.
+      const parent = row.messages.at(-1);
+      const revision = regenerationRevision(input.forwardedProps);
+      let admittedRetry = false;
+      if (
+        inboxPaused &&
+        !backgroundDelivery &&
+        !request.recover &&
+        revision &&
+        parent?.role === "user" &&
+        !isWorkerResult(parent) &&
+        incoming.findLast((message) => message.role === "user")?.id === parent.id
+      ) {
+        const db = host.store.database;
+        const command = await createConversationCommands(db).get(
+          row.owner_user_id,
+          threadId,
+          conversationCommandId(parent.id, input.forwardedProps),
+        );
+        admittedRetry =
+          command?.run_id === entry.runId &&
+          regenerationRevision(command.input.forwardedProps) === revision &&
+          String((await nextThreadTruncationRevision(db, threadId)) - 1) === revision;
+      }
       const pauseGate = decideInboxPauseGate({
-        inboxPaused: await host.inbox.isPaused(threadId),
+        inboxPaused,
         hasExplicitResume: false,
-        hasFreshUserMessage: freshUser,
+        hasFreshUserMessage: freshUser || admittedRetry,
         isServerContinuation: Boolean(serverContinuation),
         stopIntent,
         recoveringDshStatus: normalizeDshJournalStatus(recoveringRun?.status),

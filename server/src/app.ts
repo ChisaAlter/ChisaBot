@@ -136,6 +136,7 @@ export function createApp(
   panels?: PanelServices,
   magpie?: MagpieService,
   options: {
+    hasConfiguredComputer?: () => boolean;
     modelCatalogRefreshMinutes?: number;
     extraRoutes?: (deps: {
       requireUser: MiddlewareHandler<{ Variables: AppVariables }>;
@@ -200,7 +201,7 @@ export function createApp(
     return context.json({
       mode: config.runtime.mode,
       deploymentMode: config.desktopLocal ? "desktop-local" : "server",
-      computerAvailable: Boolean(config.computer),
+      computerAvailable: options.hasConfiguredComputer?.() ?? Boolean(config.computer),
       updaterAvailable: !config.desktopLocal && Boolean(config.updaterDir),
       durableHistory: config.runtime.durableHistory,
       learning: false,

@@ -70,11 +70,12 @@ const FRESH_MS = 2_400;
 
 export function useComputerActivity(
   computerId: string,
-  options: { threadId?: string; limit?: number } = {},
+  options: { threadId?: string; limit?: number; historyOnly?: boolean } = {},
 ): ComputerActivityState {
   const keptVisible = useKeptVisible();
   const pageVisible = usePageVisible();
   const active = keptVisible && pageVisible;
+  const subscribe = active && !options.historyOnly;
   const activeRef = useRef(active);
   activeRef.current = active;
   const [steps, setSteps] = useState<ActivityStep[]>([]);
@@ -217,7 +218,7 @@ export function useComputerActivity(
   const running = steps.some((step) => step.status === "running");
   const [live, setLive] = useState(false);
   useExternalConnection(
-    !active || legacy || typeof EventSource === "undefined"
+    !subscribe || legacy || typeof EventSource === "undefined"
       ? false
       : `${base}\0${objectConnectionKey(absorb)}`,
     () => {
@@ -243,7 +244,7 @@ export function useComputerActivity(
 
   useInterval(
     refresh,
-    !active || legacy || live ? null : running ? 3_000 : 15_000,
+    !subscribe || legacy || live ? null : running ? 3_000 : 15_000,
     objectConnectionKey(refresh),
   );
 

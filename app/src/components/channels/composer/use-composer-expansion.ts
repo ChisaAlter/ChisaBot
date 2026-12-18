@@ -5,11 +5,10 @@ import {
   type ModelPickerOpenRequest,
 } from "@/components/agents/model-picker";
 import { useGlassSweep } from "@/components/ui/liquid-glass";
-import { useTimeout, useWindowEvent } from "@/hooks";
+import { useTimeout } from "@/hooks";
 import { DURATION_MS } from "@/lib/motion";
 import {
   COMPOSER_EXPANDED_KEY,
-  EXPAND_COMPOSER_EVENT,
   readComposerExpanded,
 } from "./composer-helpers";
 
@@ -26,7 +25,7 @@ export function useComposerExpansion(params: UseComposerExpansionParams) {
    * 日常收起的横条 ⇄ 完整工具栏（只对 compact 分支生效；hero 输入框没有收起态）。
    * 状态是全局偏好：一次展开对所有 compact 输入框生效、跨刷新保留。
    */
-  const [expanded, setExpandedState] = useState(readComposerExpanded);
+  const [expanded, setExpandedState] = useState(() => compact && readComposerExpanded());
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   /**
@@ -57,19 +56,17 @@ export function useComposerExpansion(params: UseComposerExpansionParams) {
     (next: boolean) => {
       if (!next) setModelPickerOpenRequestId(0);
       if (next === expandedRef.current) return;
-      if (!reduceMotion) setMorphing(true);
       setExpandedState(next);
+      if (!compact) return;
+      if (!reduceMotion) setMorphing(true);
       try {
         window.localStorage.setItem(COMPOSER_EXPANDED_KEY, next ? "1" : "0");
       } catch {
         /* 存储不可用时只影响本次挂载，不挡切换。 */
       }
     },
-    [reduceMotion],
+    [compact, reduceMotion],
   );
-  useWindowEvent(EXPAND_COMPOSER_EVENT, () => {
-    if (compact) setExpanded(true);
-  });
 
   return {
     expanded,

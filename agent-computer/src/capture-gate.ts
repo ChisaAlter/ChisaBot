@@ -1,3 +1,6 @@
+import type { Page } from "playwright";
+import { SENSITIVE_FIELD_SELECTOR } from "./secret-masking";
+
 /**
  * Coordinates HTTP `/screenshot` with LiveScreen screencast (DOG-05 root cause, 0.1.41).
  *
@@ -25,6 +28,39 @@ export const CAPTURE_BUSY_LIVE_CAST =
   "Live screen is streaming; HTTP screenshot paused so they do not fight.";
 export const CAPTURE_BUSY_IN_FLIGHT =
   "Another screenshot is already in progress.";
+
+/** Chromium's first frame can be unavailable while a newly launched window is mapped. */
+export async function captureMaskedScreenshot(
+  page: Page,
+  casting: () => boolean,
+): Promise<Buffer> {
+  const timeout = 15_000;
+  const deadline = performance.now() + timeout;
+  const capture = (timeoutMs: number) =>
+    page.screenshot({
+      type: "png",
+      mask: [page.locator(SENSITIVE_FIELD_SELECTOR)],
+      timeout: timeoutMs,
+    });
+  try {
+    return await capture(timeout);
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !error.message.includes(
+        "(Page.captureScreenshot): Unable to capture screenshot",
+      ) ||
+      page.isClosed()
+    ) {
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    const remaining = Math.floor(deadline - performance.now());
+    if (remaining <= 0 || page.isClosed()) throw error;
+    if (casting()) throw new CaptureBusyError(CAPTURE_BUSY_LIVE_CAST, true);
+    return capture(remaining);
+  }
+}
 
 export type CaptureGate = {
   /**

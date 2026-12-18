@@ -327,7 +327,6 @@ function ConnectionSettingsPage() {
           </Button>
         ) : undefined
       }
-      description="本地服务与云端连接"
       title="运行环境"
     >
       {bridge ? (

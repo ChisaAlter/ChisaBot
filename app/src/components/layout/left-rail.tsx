@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { AppSidebar } from "@/components/app-sidebar/app-sidebar";
 import { InLeftRail, RailParked } from "@/components/layout/rail-sidebar";
-import { Sidebar, SidebarRail } from "@/components/ui/sidebar";
+import { Sidebar, SidebarRail, useOptionalSidebar } from "@/components/ui/sidebar";
 
 /**
  * 登录后的左栏：只有机器人列表（CB-099 删掉了「机器人｜Claude Code」切换，不留空切换器）。
@@ -18,15 +18,19 @@ export const LeftRail = memo(function LeftRail({
   className?: string;
   parked?: boolean;
 }) {
+  const sidebar = useOptionalSidebar();
+  const collapsed = sidebar?.state === "collapsed" && !sidebar.isMobile;
   return (
     <div
+      aria-hidden={collapsed || parked || undefined}
       className={parked ? "hidden" : "contents"}
       data-left-rail-parked={parked ? "true" : undefined}
+      inert={collapsed || parked}
     >
-      <RailParked value={parked}>
+      <RailParked value={parked || collapsed}>
         <Sidebar
           className={className}
-          collapsible="icon"
+          collapsible="offcanvas"
           parked={parked}
           variant="floating"
         >

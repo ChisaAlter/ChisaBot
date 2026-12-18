@@ -978,6 +978,14 @@ function reachOf(raw: string): Reach {
   return privateName ? "private" : "public";
 }
 
+/** Local HTTP origins can serve the app but cannot be advertised to federation peers. */
+export function federationHostUrl(publicUrl?: string): string | undefined {
+  if (publicUrl && /^http:/i.test(publicUrl) && reachOf(publicUrl) !== "public") {
+    return undefined;
+  }
+  return publicUrl;
+}
+
 function url(environment: Environment, name: string): string | undefined {
   const value = optional(environment, name);
   if (!value) {
@@ -1438,6 +1446,15 @@ function computerConfig(environment: Environment): ComputerConfig | undefined {
   const sharedAddress = optional(environment, "AGENT_COMPUTER_URL");
   const sandboxNamespace = optional(environment, "COMPUTER_SANDBOX_NAMESPACE");
   if (!sharedAddress && !sandboxNamespace) {
+    return undefined;
+  }
+  // s6 skips the embedded browser when this switch is off. The image still
+  // supplies its loopback URL, including in installations that used the updater.
+  if (
+    !sandboxNamespace &&
+    (environment.EMBEDDED_COMPUTER || "on") !== "on" &&
+    /^http:\/\/(?:127\.0\.0\.1|localhost):4100\/?$/i.test(sharedAddress ?? "")
+  ) {
     return undefined;
   }
 

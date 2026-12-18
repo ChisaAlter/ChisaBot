@@ -120,6 +120,40 @@ afterAll(async () => {
   }
 });
 
+test("聊天卡片按步骤更新，复用主动预览的截图", async () => {
+  const { BrowserLiveCard } = await import("../src/components/computer/browser-live-card");
+  const { readScreenshot } = await import("../src/lib/computers/screen");
+  const botId = "shared-preview";
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const captures: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.endsWith("/screenshot")) captures.push(url);
+    return Response.json({ base64: pixel, width: 1, height: 1 });
+  }) as unknown as typeof fetch;
+  const view = render(
+    <BrowserLiveCard
+      botId={botId}
+      botName="小松"
+      enableCloudFrameFetch
+      running
+      runKey="preview-call"
+      source="cloud"
+      stepLabel="正在打开网页"
+    />,
+  );
+  expect((await view.findByTestId("browser-live-step")).textContent).toBe("正在打开网页");
+  expect(view.queryByTestId("browser-live-stage")).toBeNull();
+  expect(captures).toHaveLength(0);
+  await act(async () => {
+    await readScreenshot(botId);
+  });
+  expect(captures).toHaveLength(1);
+  expect(view.getByTestId("browser-live-thumb").getAttribute("src")).toBe(
+    `data:image/png;base64,${pixel}`,
+  );
+});
+
 function makeStep(overrides: Partial<ActivityStep>): ActivityStep {
   return {
     id: "step-1",

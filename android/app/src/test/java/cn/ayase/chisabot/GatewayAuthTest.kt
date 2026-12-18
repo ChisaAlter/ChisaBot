@@ -255,6 +255,23 @@ class GatewayAuthTest {
     }
 
     @Test
+    fun directAccess_requiresCurrentUserWithoutCookies() {
+        var response = LoopbackResponse(200, """{"user":{"id":"local-user"}}""")
+        val origin = startServer { req ->
+            if (req.path == "/api/me") response else LoopbackResponse(404)
+        }
+        GatewayAuth.requireDirectAccess(origin)
+        response = LoopbackResponse(200, "<html>Login</html>")
+        assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(200, """{"user":null}""")
+        assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(401)
+        assertLoginError("auth") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(503)
+        assertLoginError("server") { GatewayAuth.requireDirectAccess(origin) }
+    }
+
+    @Test
     fun probe_coversGatewaySessionHealthVersion5xxAndNotChisabot() {
         var mode = "gateway_auth"
         val origin = startServer { req ->

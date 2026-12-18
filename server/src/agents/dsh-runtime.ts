@@ -886,16 +886,15 @@ export class DshRuntimeAgent
         const migrationBudget = summaryThresholds.length
           ? Math.min(contextWindow, ...summaryThresholds)
           : contextWindow;
-        const [primary, ...fallbacks] = definitions.map((model, index) => ({
+        // The connection proxy maps effort to the upstream API. DSH's local
+        // adapter cannot validate reasoning capabilities of custom model IDs.
+        const [primary, ...fallbacks] = definitions.map((model) => ({
           provider: "configured",
           model: model.id,
           maxTokens: capScenarioMaxTokens(
             Math.min(model.maxTokens, Math.floor(contextWindow / 4)),
             scenarioRoute?.maxTokens ?? null,
           ),
-          ...(index === 0 && routedEffort !== "default"
-            ? { reasoningEffort: routedEffort }
-            : {}),
         }));
         if (!primary) throw new Error("没有可用的模型。");
         const primarySupportsImages = Boolean(

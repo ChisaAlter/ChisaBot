@@ -45,7 +45,9 @@ export async function shrinkShotDataUrl(dataUrl: string): Promise<string> {
   if (!dataUrl.startsWith(prefix)) return dataUrl;
   try {
     const shrunk = await shrinkPng(dataUrl.slice(prefix.length));
-    return shrunk.startsWith("data:image/") && shrunk.length < dataUrl.length
+    return shrunk.startsWith("data:image/") &&
+      !shrunk.endsWith(",") &&
+      shrunk.length < dataUrl.length
       ? shrunk
       : dataUrl;
   } catch {

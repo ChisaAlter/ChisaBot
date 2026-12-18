@@ -104,7 +104,7 @@ export function AgentProvidersRail({
   return (
     <>
       {/* 左栏：角色筛选 + 内置内核 + 当前环境外部实例 */}
-      <div className="flex flex-col justify-between border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--inset-soft)_62%,transparent)] md:border-r md:border-b-0">
+      <div className="provider-list flex min-w-0 flex-col justify-between border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--inset-soft)_62%,transparent)]">
         <div className="flex flex-col">
           <div className="flex items-center justify-center border-b border-[var(--line)] px-2.5 py-2">
             <GlassTabs

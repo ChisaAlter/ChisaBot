@@ -75,7 +75,7 @@ export function GlobalCoreSummary({
 
   return (
     <section
-      className="lg-card lg-surface flex flex-col gap-3.5 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-[18px] py-4 shadow-[var(--glass-shadow-sm)]"
+      className="provider-summary flex flex-col gap-3.5 px-[18px] py-4"
       data-setting-item="agent-providers.agent-core-default"
       data-surface="panel"
       data-testid="global-core-summary"
@@ -150,7 +150,7 @@ export function GlobalCoreSummary({
               </div>
               <p className="mt-0.5 text-[12.5px] text-[var(--ink-3)]">
                 {
-                  "新建机器人及选择「跟随全局默认」的机器人使用此核心执行；可在各机器人资料页按 Bot 单独调整。"
+                   "新建机器人默认使用此核心，可在机器人资料里单独更改。"
                 }
               </p>
             </div>

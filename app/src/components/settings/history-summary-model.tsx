@@ -1,4 +1,3 @@
-import { IconSparkles } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { PageRows, PageSkeleton } from "@/components/layout/page-shell";
@@ -118,10 +117,9 @@ export function HistorySummaryModelCard({
           }
           description={
             catalogReady
-              ? "长对话触发上下文压缩时使用此模型生成前情摘要，默认跟随当前主模型。"
-              : "配置聊天模型后，可以单独选择或手动输入摘要模型。"
+              ? "对话较长时，用这个模型总结前文。"
+              : "设置聊天模型后即可选择摘要模型。"
           }
-          icon={IconSparkles}
           kind="action"
           onClick={() => {
             save.reset();

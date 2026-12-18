@@ -43,6 +43,17 @@ export function useBrandName() {
   return { accent, rest };
 }
 
+export function ChatBloom() {
+  return (
+    <span aria-hidden className="chat-bloom">
+      <b />
+      <b />
+      <b />
+      <b />
+    </span>
+  );
+}
+
 export function BrandWordmark({
   accent,
   rest,
@@ -129,7 +140,7 @@ export function BrandDialog({
         </DialogTitle>
         <DialogDescription className="text-xs">
           {
-            "左上角显示的名字。前一段是品牌红粗体，后一段是细体。只对你自己生效。"
+            "自定义左上角显示的名字。只对你自己生效。"
           }
         </DialogDescription>
         {formMount.mounted ? (
@@ -175,7 +186,7 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
       </div>
       <div className="brand-fields">
         <label className="profile-field">
-          <span>{"红色部分"}</span>
+          <span>{"名称前半段"}</span>
           <Input
             autoFocus
             maxLength={24}
@@ -185,7 +196,7 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
           />
         </label>
         <label className="profile-field">
-          <span>{"细体部分"}</span>
+          <span>{"名称后半段"}</span>
           <Input
             maxLength={24}
             onChange={(e) => setRest(e.target.value)}

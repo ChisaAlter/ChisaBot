@@ -1110,6 +1110,82 @@ describe("Wave 2 Workflows (#18, #19, #57)", () => {
 });
 
 describe("Wave 2 Panels Rail & TaskBoard (#20, #21, #58)", () => {
+  test("无执行节点时只读历史，切换节点同步浏览器入口和接管轮询", async () => {
+    const { RegisterBotChat } = await import("@/components/agents/bot-chat-actions");
+    const { useBotComputerTab } = await import("@/lib/chat/use-bot-computer");
+    const { controlStores } = await import("@/lib/computers/use-control");
+    const { deploymentKeys } = await import("@/lib/deployment/queries");
+    const qc = makeQueryClient();
+    const botId = "optional-browser";
+    qc.setQueryData(authKeys.currentUser(), { id: "u1", name: "User" });
+    qc.setQueryData(agentKeys.list(false), [makeAgent(botId, "小松")]);
+    const setAvailable = (computerAvailable: boolean) =>
+      qc.setQueryData(deploymentKeys.capabilities(), {
+        deploymentMode: "server",
+        computerAvailable,
+        generativeUi: false,
+        extras: [],
+      });
+    setAvailable(false);
+    const requests: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/api/computers/")) requests.push(url);
+      if (url.endsWith("/control")) {
+        return Response.json({ state: "none", holder: "bot", requested: false });
+      }
+      if (url.includes("/activity?")) {
+        return Response.json({ steps: [], nextCursor: null, retentionDays: 90 });
+      }
+      return Response.json({ items: [], requests: [], preferences: {} });
+    }) as unknown as typeof fetch;
+
+    function Chat() {
+      const [watch, setWatch] = useState<boolean | undefined>(true);
+      const [open, setOpen, available] = useBotComputerTab(botId, watch, setWatch);
+      return (
+        <>
+          <RegisterBotChat
+            agentId={botId}
+            computerAvailable={available}
+            computerOpen={open}
+            onComputerChange={setOpen}
+          />
+          <PanelRail />
+        </>
+      );
+    }
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const route = createRoute({ getParentRoute: () => rootRoute, path: "/", component: Chat });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([route]),
+      history: createMemoryHistory({ initialEntries: [`/?agent=${botId}`] }),
+    });
+    await router.load();
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await view.findByText("暂无操作记录")).toBeTruthy();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toContain("/activity?");
+    fireEvent.click(view.getByRole("button", { name: "操作记录" }));
+    expect(await view.findByTestId("rail-tab-activity")).toBeTruthy();
+    expect(view.queryByTestId("rail-tab-computer")).toBeNull();
+    act(() => { setAvailable(true); });
+    expect(await view.findByTestId("rail-tab-computer")).toBeTruthy();
+    await waitFor(() => expect(requests.some((url) => url.endsWith("/control"))).toBe(true));
+    act(() => { setAvailable(false); });
+    await waitFor(() => {
+      expect(view.queryByTestId("rail-tab-computer")).toBeNull();
+      expect([...controlStores.keys()].some((key) => key.endsWith(botId))).toBe(false);
+    });
+  });
+
   test("#20 PanelRailBody shows skeleton and ErrorCard when switching to a bot whose panels fail even after another bot had panels", async () => {
     const qc = new QueryClient({
       defaultOptions: {
@@ -1174,15 +1250,26 @@ describe("Wave 2 Panels Rail & TaskBoard (#20, #21, #58)", () => {
       </QueryClientProvider>,
     );
 
-    // Wait for Bot A panel to latch liveMounted
+    // 首选动态，面板按 Bot 独立打开和固定。
+    const activity = await view.findByTestId("rail-tab-activity");
+    expect(activity.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(view.getByTestId("rail-tab-panels"));
     await waitFor(() => {
       expect(view.container.textContent).toContain("A 的面板");
+    });
+    fireEvent.click(view.getByRole("button", { name: "固定到动态下方" }));
+    fireEvent.click(activity);
+    await waitFor(() => {
+      expect(view.container.querySelector(".rail-pinned")?.textContent).toContain("A 的面板");
     });
 
     // Switch to Bot B while its request is pending -> must show skeleton
     await act(async () => {
       await router.navigate({ to: "/", search: { agent: "bot-b" } as never });
     });
+    expect(view.container.querySelector(".rail-pinned")).toBeNull();
+    expect(view.getByTestId("rail-tab-activity").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(view.getByTestId("rail-tab-panels"));
     await waitFor(() => {
       expect(view.getByTestId("rail-panels-skeleton")).toBeTruthy();
     });

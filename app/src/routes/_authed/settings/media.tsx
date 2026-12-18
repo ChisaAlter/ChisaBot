@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -13,6 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { mediaPersonalQueryOptions } from "@/lib/media-models";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/settings/media")({
   head: () => pageHead("生图与识图"),
@@ -31,7 +31,7 @@ function MediaPersonalPage() {
 
   return (
     <PageShell
-      description="你的机器人画图、看图用的模型。不设就用管理员默认；设了只对自己的机器人生效。密钥加密保存，只显示末四位。"
+      description="仅对你的机器人生效，留空时使用管理员默认模型。密钥仅显示末四位。"
       title="生图与识图"
     >
       {media.isPending ? (

@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import {
   IconArrowsExchange,
   IconChevronRight,
@@ -41,15 +40,16 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { lazyDialog } from "@/components/ui/lazy-dialog";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { toast } from "@/components/ui/toast";
 import { createdByLabel } from "@/lib/agents/created-by";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
 import { useBotChat } from "@/lib/channels/bot-chat";
+import { pageHead } from "@/lib/page-title";
 import { useMainBot } from "@/lib/settings/message-list";
 
 const DeleteBotDialog = lazyDialog(() =>
@@ -110,7 +110,6 @@ function BotsPage() {
 
   return (
     <PageShell
-      description={"点一行就打开和这个机器人的对话；箭头进资料。"}
       title={"机器人"}
     >
       {/*

@@ -31,7 +31,7 @@ type UseComposerReplyQuoteParams = {
   draftKey: string | undefined;
   modelPickerSeqRef: React.RefObject<number>;
   promptAreaRef: React.RefObject<PromptAreaHandle | null>;
-  setExpanded: (next: boolean) => void;
+  setExpanded: ((next: boolean) => void) | undefined;
   setModelPickerOpenRequestId: (value: React.SetStateAction<number>) => void;
   setValue: (value: React.SetStateAction<Segment[]>) => void;
 };
@@ -132,7 +132,7 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
         active: () => !disabled && activeComposerRef.current(),
         consume: (input) => {
           if (input.kind === "open-model-picker") {
-            setExpanded(true);
+            setExpanded?.(true);
             setModelPickerOpenRequestId(++modelPickerSeqRef.current);
             return;
           }

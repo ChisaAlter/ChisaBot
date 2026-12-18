@@ -14,6 +14,7 @@ import androidx.annotation.RequiresApi
  * 为 API 31+ `AudioManager.setCommunicationDevice` 选择目标通信音频设备类型：
  * 优先外部耳机（蓝牙 SCO / BLE 耳机 / 有线耳机 / USB 耳机），未连接外设时按 [speakerphoneOn] 切扬声器或听筒。
  */
+@RequiresApi(Build.VERSION_CODES.S)
 internal fun selectPreferredCommunicationDeviceType(
     availableTypes: Collection<Int>,
     speakerphoneOn: Boolean,

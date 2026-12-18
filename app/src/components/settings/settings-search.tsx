@@ -12,6 +12,7 @@ import { scrollIntoViewWithin } from "@/lib/scroll-within";
 import { locateSettingItem, settingTarget } from "@/lib/settings/locate";
 import {
   findEntry,
+  GENERAL_SECTIONS,
   type SettingsItemReveal,
   type SettingsViewer,
 } from "@/lib/settings/registry";
@@ -25,6 +26,7 @@ import {
   requestSettingsSearchFocus,
   takeSettingsSearchFocus,
 } from "@/lib/settings/search-focus";
+import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 import { cn } from "@/lib/utils";
 
 export { requestSettingsSearchFocus };
@@ -287,7 +289,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
             event.preventDefault();
           }
         }}
-        placeholder="搜索设置"
+        placeholder="搜索"
         ref={inputRef}
         role="combobox"
         type="text"
@@ -382,9 +384,11 @@ export function SettingsFind() {
     select: (state) => state.location.pathname,
   });
   useExternalConnection(
-    hash ? `${pathname}#${hash}` : false,
+    hash && !(pathname === "/settings" && GENERAL_SECTIONS.some(({ id }) => id === hash))
+      ? `${pathname}#${hash}`
+      : false,
     (_key, signal) => {
-      const raw = decodeURIComponent(hash.replace(/^#/, ""));
+      const raw = decodeSettingsHash(hash);
       const entry = raw.startsWith("find=") ? findEntry(raw.slice(5)) : null;
       const itemId = entry?.item ? `${entry.page.id}.${entry.item.id}` : null;
       const text = entry?.item?.find ?? null;

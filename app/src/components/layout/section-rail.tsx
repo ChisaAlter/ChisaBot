@@ -58,6 +58,7 @@ export type RailItem = {
   icon: React.ComponentType<{ className?: string }>;
   /** Lights only on its own route — for an entry whose path prefixes the others'. */
   exact?: boolean;
+  selected?: boolean;
 } & (
   | { linkOptions: LinkOptions; href?: never }
   | { href: string; linkOptions?: never }
@@ -99,9 +100,11 @@ export function SectionRail({
   footerLink,
   header,
   body,
+  preferences,
   ...props
 }: {
   ariaLabel: string;
+  preferences?: boolean;
   /** The area's name at the top of the card (偏好设置 / 管理后台). DESIGN-v3 §6.1. */
   title: string;
   groups: RailGroup[];
@@ -143,6 +146,7 @@ export function SectionRail({
     if (box && row) return scrollIntoViewWithinAsync(row, { container: box });
   });
 
+  if (preferences && collapsed) return null;
   if (collapsed) {
     const allItems = groups.flatMap((group) => group.items);
     return (
@@ -162,7 +166,7 @@ export function SectionRail({
   const inlineDrawerClose = isMobileDrawer && props.collapsible === "none";
 
   return (
-    <Sidebar collapsible="icon" variant="floating" {...props}>
+    <Sidebar collapsible={preferences ? "offcanvas" : "icon"} variant="floating" {...props}>
       <SidebarContent
         className="glass-side-full overflow-hidden"
         id={rosterIdForScope(scope)}
@@ -174,7 +178,7 @@ export function SectionRail({
           ref={cardRef}
         >
           {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名；竖屏抽屉不显示品牌头。 */}
-          <div className={cn("rail-title", isMobileDrawer && "rail-title-row")}>
+          {(!preferences || isMobileDrawer) && <div className={cn("rail-title", isMobileDrawer && "rail-title-row")}>
             <span className="rail-title-text">{title}</span>
             {inlineDrawerClose ? (
               <button
@@ -188,7 +192,7 @@ export function SectionRail({
                 <IconX aria-hidden className="size-[18px]" />
               </button>
             ) : null}
-          </div>
+          </div>}
           {header}
           <div className="glass-side-scroll rail-scroll" ref={scrollRef}>
             <div className="ch-view-enter" key={body ? "search" : "groups"}>
@@ -224,10 +228,10 @@ export function SectionRail({
             </div>
           </div>
           <RailFooter link={footerLink} />
-          <AccountDock anchorRef={cardRef} />
+          {!preferences && <AccountDock anchorRef={cardRef} />}
         </nav>
       </SidebarContent>
-      <SidebarRail />
+      {!preferences && <SidebarRail />}
     </Sidebar>
   );
 }
@@ -339,9 +343,10 @@ const NavRow = memo(function NavRow({
   return (
     <Link
       {...item.linkOptions}
-      activeOptions={{ exact: item.exact ?? false }}
-      activeProps={{ className: "is-on" }}
-      className="nav-row"
+      activeOptions={{ exact: item.exact ?? false, includeHash: item.selected !== undefined }}
+      activeProps={{ className: item.selected === false ? "" : "is-on" }}
+      aria-current={item.selected ? "page" : undefined}
+      className={cn("nav-row", item.selected && "is-on")}
       onClick={handleSelect}
       onPointerDown={() => void router.preloadRoute(opts).catch(() => {})}
     >

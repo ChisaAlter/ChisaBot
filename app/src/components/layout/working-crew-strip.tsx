@@ -447,7 +447,7 @@ function CompactIslandContent({
   );
 }
 
-export type WorkingCrewStripMode = "full" | "alert-only";
+export type WorkingCrewStripMode = "full" | "alert-only" | "attention-only";
 
 /**
  * 顶部居中流态灵动伙伴岛（v7 G1 轻盈尺度 · 零强制回流双层架构）：
@@ -810,10 +810,11 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const canStopFocused = useCanStopBot(focusedBusy?.botId);
   const canRetryHero = useCanRetryBot(heroBot?.botId);
 
+  // 三栏聊天在右侧展示执行过程，只有待处理事项和错误需要额外提示。
   const hasActiveAlert =
-    entries.length > 0 || hasLiveError || pendingCount > 0;
+    (mode !== "attention-only" && entries.length > 0) || hasLiveError || pendingCount > 0;
   const hasIsland =
-    mode === "alert-only"
+    mode !== "full"
       ? hasActiveAlert
       : hasActiveAlert ||
         doneEntry !== null ||

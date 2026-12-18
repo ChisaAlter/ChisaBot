@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, jest, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -926,6 +926,22 @@ describe("Wave 1 Server Runtime Bugfix Regressions", () => {
     expect(report.succeeded).toEqual(["run-2"]);
     expect(report.failed).toHaveLength(1);
     expect(report.failed[0]?.runId).toBe("run-1");
+  });
+
+  test("constructing a conversation backend does not start an unmanaged lock sweep", async () => {
+    jest.useFakeTimers();
+    try {
+      const standalone = await createLocalConversations(dbHandle.db);
+      const sweep = spyOn(standalone.client, "sweepExpiredLocks").mockResolvedValue({
+        threads: 0,
+        runs: 0,
+        closed: 0,
+      });
+      jest.advanceTimersByTime(120_000);
+      expect(sweep).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("P2 #9: sweepExpiredLocks() closes expired interrupted runs via closeInterruptedRun (closing dangling tool calls & appending RUN_ERROR)", async () => {

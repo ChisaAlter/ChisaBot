@@ -15,6 +15,7 @@ import { ChannelChat } from "@/components/channels/channel-chat";
 import { LazyExportShareDialog } from "@/components/channels/export-share-dialog-lazy";
 import { MessageFind } from "@/components/channels/message-find";
 import type { PendingSideQuestion } from "@/components/channels/side-chat-drawer";
+import { TopicTitle } from "@/components/channels/topic-title";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { DetailPanel } from "@/components/layout/detail-panel";
 import { FilePathContextMenu } from "@/components/rich-previews/rich-previews";
@@ -39,14 +40,14 @@ import {
   channelListQueryOptions,
   channelQueryOptions,
 } from "@/lib/channels/queries";
-import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
+import { setBotUi, setThreadUi, threadUi } from "@/lib/chat/ui-memory";
 import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import {
   type FileCopyTargets,
   parseWorkspaceDownloadUrl,
   resolveFileCopyTargets,
 } from "@/lib/chat/workspace-links";
-import { useComputerAutoWatch } from "@/lib/computers/auto-watch";
+import { useComputerActivityJump } from "@/lib/computers/auto-watch";
 import {
   FilePreviewHost,
   isPreviewableFile,
@@ -176,8 +177,7 @@ export const ChannelPage = memo(function ChannelPage({
   // 藏着时，全局的组件授权轮询不再为这个机器人跑（DESIGN.md §98.3）。
   useMarkBotHidden(agentId, !visible);
 
-  // 计算机在右栏「面板 | 计算机」里（DESIGN.md §23）；设置窗格仍是聊天旁的详情栏，两者互不挤占。
-  // 按机器人记住选的是哪个标签（DESIGN.md §88）：地址里没有 `watch` 时用上次的。
+  // 右栏临时打开浏览器或文件，原来的动态或面板选择由 Bot 单独保存。
   const writeWatch = useCallback(
     (open: boolean, replace: boolean) => {
       if (!visibleRef.current) return;
@@ -190,14 +190,13 @@ export const ChannelPage = memo(function ChannelPage({
     },
     [navigate],
   );
-  const [isWatching, setWatching] = useBotComputerTab(
+  const [isWatching, setWatching, computerAvailable] = useBotComputerTab(
     agentId,
     watch,
     writeWatch,
     epoch,
   );
-  // 机器人开始用计算机时自动切到「计算机」，停手后自动切回「面板」（用户没动手的话）。
-  useComputerAutoWatch(agentId, isWatching, setWatching);
+  useComputerActivityJump(visible && Boolean(agentId), isWatching, setWatching);
   // 「历史对话」（DESIGN.md §42.6 / §68）：这个机器人的所有对话（频道的、旧 `/bot` 的），点一条在这里打开。
   const [historyOpen, setHistoryOpen] = useState(false);
   const [exportShareOpen, setExportShareOpen] = useState(false);
@@ -205,6 +204,12 @@ export const ChannelPage = memo(function ChannelPage({
   if (!visible && historyOpen) setHistoryOpen(false);
   if (!visible && exportShareOpen) setExportShareOpen(false);
   const hasChannelMessages = Boolean(channel.data?.lastMessageAt);
+  useExternalConnection(
+    visible && channelAgentId && !entityDeleted && hasChannelMessages
+      ? `${channelAgentId}\0${channelId}`
+      : false,
+    () => setBotUi(channelAgentId, { lastChannelId: channelId }),
+  );
   const openThread = useOpenThread();
   const [mainBusy, setMainBusy] = useState(false);
   const [pendingSideQuestion, setPendingSideQuestion] =
@@ -481,11 +486,18 @@ export const ChannelPage = memo(function ChannelPage({
           open={visible && (showFilePreviewPane || showSettingsPane)}
           title={showFilePreviewPane ? "文件预览" : undefined}
         >
-          {/* DESIGN v4.1：聊天列没有头部；机器人「⋯」与计算机提示在左栏它那一行。藏着时不登记（§98）。 */}
+          {agentId && !isGroupChannel ? (
+            <TopicTitle
+              agentId={agentId}
+              title={channelHeading}
+              open={() => setHistoryOpen(true)}
+            />
+          ) : null}
           {visible && !isGroupChannel ? (
             <RegisterBotChat
               agentId={agentId}
               computerOpen={isWatching}
+              computerAvailable={computerAvailable}
               onComputerChange={setWatching}
               onNewTopic={() =>
                 agentId

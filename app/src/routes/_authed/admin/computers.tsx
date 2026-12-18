@@ -90,7 +90,7 @@ function ComputersPage() {
   if (isDesktopLocal) {
     return (
       <PageShell
-        description="云端浏览器容器面向云端 VPS 部署；当前桌面本地模式直接通过本机 PC 设备节点操作浏览器与桌面环境。"
+        description="本地模式通过已连接的电脑操作浏览器。云端浏览器可在 VPS 部署中使用。"
         title="云端浏览器"
       >
         <PageSection title="桌面本地模式说明">
@@ -151,7 +151,8 @@ function ComputersPage() {
     const found = computers?.find((computer) => computer.botId === botId);
     return found ? titleOf(found) : botId ? nameFor(botId) : "";
   };
-  const isolation = fleet.data?.isolation ?? null;
+  // 激活的远程节点使用共享进程，即使静态回退节点是独立沙箱。
+  const isolation = nodesQuery.data?.activeNodeId ? "shared" : fleet.data?.isolation;
   const hasConfiguredComputerBackend = Boolean(
     nodesQuery.data?.activeNodeId ||
       nodesQuery.data?.staticFallbackConfigured ||
@@ -161,7 +162,7 @@ function ComputersPage() {
    * A list that could not be read. A refused stop, reset or update is said beside the buttons
    * instead, because the top of this page is a long scroll away from them.
    */
-  const problem = fleet.error ? "无法列出计算机。" : null;
+  const problem = fleet.error ? "暂时无法列出云端浏览器。" : null;
 
   const runForget = (botId: string) => {
     setBusy(botId);
@@ -183,9 +184,7 @@ function ComputersPage() {
 
   return (
     <PageShell
-      description={
-        "每个机器人的浏览器和它保存的配置文件。配置文件让机器人明天还能保持登录，重置配置文件会让它退出所有内容。"
-      }
+      description="管理执行节点和各个机器人的浏览器登录状态。"
       title={"云端浏览器"}
     >
       {problem ? (
@@ -200,20 +199,20 @@ function ComputersPage() {
       {hasConfiguredComputerBackend && isolation === "shared" ? (
         <p className="mt-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
           {
-            "所有机器人共用这一台云端电脑：登录状态、文件和浏览器配置文件是同一份。一个人自用的部署这样就够了。"
+            "机器人共用执行进程、工作区文件和出口 IP。每个机器人的浏览器配置、登录状态和标签页各自独立。"
           }
         </p>
       ) : hasConfiguredComputerBackend && isolation === "per-bot" ? (
         <p className="mt-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
           {
-            "每个机器人都有自己的计算机：自己的容器、自己的文件和自己的浏览器配置文件。"
+            "每个机器人使用独立沙箱，工作区文件和浏览器配置各自隔离。"
           }
         </p>
       ) : null}
 
       <ExecutionNodePanel settingItem="computers.execution-nodes" />
 
-      <PageSection title={"此部署中的计算机"}>
+      <PageSection title="浏览器实例">
         {setState.error || (forget.error && confirmingForget === null) ? (
           <ErrorCard
             className="mb-3"
@@ -230,7 +229,9 @@ function ComputersPage() {
           <PageEmpty>{"列表无法加载。"}</PageEmpty>
         ) : computers === null ? null : computers.length === 0 ? (
           <PageEmpty>
-            {"尚未有计算机。下次机器人打开页面时会出现一个。"}
+            {hasConfiguredComputerBackend
+              ? "机器人首次访问网页后，浏览器会出现在这里。"
+              : "尚未配置云端浏览器。"}
           </PageEmpty>
         ) : (
           <PageRows>

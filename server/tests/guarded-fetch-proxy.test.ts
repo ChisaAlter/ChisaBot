@@ -319,6 +319,8 @@ describe("guardedFetch and guardedFetchStream outbound proxy support", () => {
   });
 
   test("tunnels HTTP requests through SOCKS5 proxy with RFC 1929 auth and ATYP=0x03 domain connect", async () => {
+    const payload = JSON.stringify({ prompt: "你好" });
+    const requests: string[] = [];
     let seenDomain = "";
     let seenPort = 0;
     let seenCredentials = "";
@@ -368,10 +370,14 @@ describe("guardedFetch and guardedFetchStream outbound proxy support", () => {
         );
 
         // 4. Serve HTTP response directly over the established SOCKS5 tunnel
-        const httpReq = await readUntilBytes(socket, (b) =>
-          b.includes("\r\n\r\n"),
-        );
-        expect(httpReq.toString("latin1")).toContain("GET /v1/models HTTP/1.1");
+        const httpReq = await readUntilBytes(socket, (b) => {
+          const end = b.indexOf("\r\n\r\n");
+          if (end < 0) return false;
+          const header = b.subarray(0, end).toString("latin1");
+          const length = Number(/content-length:\s*(\d+)/i.exec(header)?.[1] ?? 0);
+          return b.length >= end + 4 + length;
+        });
+        requests.push(httpReq.toString());
         const body = JSON.stringify({ via: "socks5", model: "grok-4.7" });
         socket.end(
           `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
@@ -383,7 +389,7 @@ describe("guardedFetch and guardedFetchStream outbound proxy support", () => {
       const env = {
         ALL_PROXY: `socks5h://bob:pw123@127.0.0.1:${socksServer.port}`,
       };
-      const res = await guardedFetch("http://api.openkodo.ai/v1/models", {
+      const res = await guardedFetch("http://model.invalid/v1/models", {
         maxBytes: 64 * 1024,
         timeoutMs: 5_000,
         allowPrivate: true,
@@ -395,19 +401,25 @@ describe("guardedFetch and guardedFetchStream outbound proxy support", () => {
         model: "grok-4.7",
       });
       expect(seenCredentials).toBe("bob:pw123");
-      expect(seenDomain).toBe("api.openkodo.ai");
+      expect(seenDomain).toBe("model.invalid");
       expect(seenPort).toBe(80);
+      expect(requests[0]).toContain("GET /v1/models HTTP/1.1");
 
       // Stream variant works over SOCKS5 too.
       const streamRes = await guardedFetchStream(
-        "http://api.openkodo.ai/v1/models",
+        "http://model.invalid/v1/chat/completions?stream=true",
         {
+          method: "POST",
+          body: payload,
+          headers: { "content-type": "application/json" },
           allowPrivate: true,
           connectTimeoutMs: 5_000,
           env,
         },
       );
       expect(streamRes.status).toBe(200);
+      expect(requests[1]).toContain("POST /v1/chat/completions?stream=true HTTP/1.1");
+      expect(requests[1]?.split("\r\n\r\n")[1]).toBe(payload);
       expect(await streamRes.json()).toEqual({
         via: "socks5",
         model: "grok-4.7",

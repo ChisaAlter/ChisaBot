@@ -7,8 +7,6 @@ import useMeasure from "react-use-measure";
 import { BotAvatar } from "@/components/agents/bot-avatar";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import { Composer } from "@/components/channels/composer";
-import { DesktopIllustration } from "@/components/computer/desktop-illustration";
-import { ComputerPlaceholder } from "@/components/computer/placeholder";
 import {
   MAIN_CONTENT_ID,
   SkipToMainLink,
@@ -20,7 +18,6 @@ import { saveAvatarDraft } from "@/lib/agents/avatars";
 import { createAgentMutationOptions } from "@/lib/agents/mutations";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
-import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { appConfig } from "@/lib/generated/application-config";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import {
@@ -45,16 +42,11 @@ export const Route = createFileRoute("/_authed/onboarding")({
     if (!user) {
       throw redirect({ to: "/" });
     }
-    await Promise.all([
-      context.queryClient
-        .ensureQueryData(deploymentCapabilitiesQueryOptions())
-        .catch(() => undefined),
-      user.role === "admin"
-        ? context.queryClient
-            .ensureQueryData(modelSettingsQueryOptions())
-            .catch(() => undefined)
-        : Promise.resolve(),
-    ]);
+    if (user.role === "admin") {
+      await context.queryClient
+        .ensureQueryData(modelSettingsQueryOptions())
+        .catch(() => undefined);
+    }
   },
   component: OnboardingPage,
 });
@@ -88,30 +80,8 @@ function WelcomeStep() {
           compact
           className="scale-90"
           editorClassName="text-base"
-          initialValue="把任务交给你的代理团队"
+          initialValue="帮我整理今天的待办"
         />
-      </div>
-    </div>
-  );
-}
-
-function ComputerUseStep({ desktopLocal }: { desktopLocal: boolean }) {
-  return (
-    <div className="w-full flex flex-col items-center justify-center">
-      <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
-        {desktopLocal ? "助手已连接你的本机电脑" : "每个机器人都有自己的计算机"}
-      </h1>
-      {desktopLocal ? (
-        <p className="mt-3 max-w-md text-center text-muted-foreground text-sm">
-          {
-            "助手可在你授权的范围内受控访问本机文件、终端、浏览器与编程工具；高风险操作均会先经你确认。"
-          }
-        </p>
-      ) : null}
-      <div className="h-8" />
-      <div className="relative aspect-5/3 w-full max-w-lg rounded-2xl overflow-hidden border border-border">
-        <ComputerPlaceholder className="absolute inset-0 h-full w-full" />
-        <DesktopIllustration />
       </div>
     </div>
   );
@@ -349,7 +319,7 @@ function RosterStep({
   );
 }
 
-type StepKind = "welcome" | "computer" | "model" | "roster";
+type StepKind = "welcome" | "model" | "roster";
 
 /** A pane arrives from the side the journey is moving toward, and leaves out the other. */
 const variants = {
@@ -364,8 +334,6 @@ function OnboardingPage() {
   const complete = useMutation(completeOnboardingMutationOptions(queryClient));
   const createAgent = useMutation(createAgentMutationOptions(queryClient));
   const { data: user } = useQuery(currentUserQueryOptions());
-  const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
-  const desktopLocal = capabilities?.deploymentMode === "desktop-local";
   const isAdmin = user?.role === "admin";
 
   const { data: savedModelSettings } = useQuery({
@@ -380,8 +348,8 @@ function OnboardingPage() {
   });
 
   const steps: readonly StepKind[] = isAdmin
-    ? ["welcome", "computer", "model", "roster"]
-    : ["welcome", "computer", "roster"];
+    ? ["welcome", "model", "roster"]
+    : ["welcome", "roster"];
 
   // Browser state on purpose: the step is not persisted while the wizard is being designed.
   const [step, setStep] = React.useState(0);
@@ -456,8 +424,6 @@ function OnboardingPage() {
     switch (currentStep) {
       case "welcome":
         return <WelcomeStep />;
-      case "computer":
-        return <ComputerUseStep desktopLocal={desktopLocal} />;
       case "model":
         return (
           <LocalModelSetupStep
@@ -488,7 +454,7 @@ function OnboardingPage() {
       <SkipToMainLink />
       <motion.main
         animate={{ opacity: leaving ? 0 : 1 }}
-        className={`relative z-10 min-h-svh overflow-hidden flex flex-col items-center justify-center w-full outline-none ${leaving ? "pointer-events-none" : ""}`}
+        className={`entry-screen relative z-10 min-h-svh flex flex-col items-center justify-center w-full outline-none ${leaving ? "pointer-events-none" : ""}`}
         id={MAIN_CONTENT_ID}
         initial={false}
         onAnimationComplete={() => {

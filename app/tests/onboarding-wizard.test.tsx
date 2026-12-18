@@ -169,15 +169,13 @@ describe("OnboardingPage wizard", () => {
       },
     });
 
-    // Step 1 -> Step 2 -> Step 3 (model)
     expect((await view.findByTestId("onboarding-progress")).textContent).toContain(
-      "1 / 4",
+      "1 / 3",
     );
     fireEvent.click(view.getByRole("button", { name: "继续" }));
     expect((await view.findByTestId("onboarding-progress")).textContent).toContain(
-      "2 / 4",
+      "2 / 3",
     );
-    fireEvent.click(view.getByRole("button", { name: "继续" }));
 
     const baseUrlInput = (await view.findByLabelText(
       "接口地址（Base URL）",
@@ -273,7 +271,6 @@ describe("OnboardingPage wizard", () => {
     });
 
     fireEvent.click(await view.findByRole("button", { name: "继续" }));
-    fireEvent.click(view.getByRole("button", { name: "继续" }));
 
     const providerTrigger = await view.findByTestId("onboarding-model-provider");
     expect(providerTrigger.textContent).toContain("Anthropic");
@@ -329,7 +326,6 @@ describe("OnboardingPage wizard", () => {
     });
 
     fireEvent.click(await view.findByRole("button", { name: "继续" }));
-    fireEvent.click(view.getByRole("button", { name: "继续" }));
 
     const providerTrigger = await view.findByTestId("onboarding-model-provider");
     expect(providerTrigger.textContent).toContain("OpenAI 兼容");
@@ -373,17 +369,12 @@ describe("OnboardingPage wizard", () => {
       deploymentMode: "desktop-local",
     });
 
-    // 3 steps total (welcome -> computer -> roster), no model step
     expect((await view.findByTestId("onboarding-progress")).textContent).toContain(
-      "1 / 3",
+      "1 / 2",
     );
     fireEvent.click(view.getByRole("button", { name: "继续" }));
     expect((await view.findByTestId("onboarding-progress")).textContent).toContain(
-      "2 / 3",
-    );
-    fireEvent.click(view.getByRole("button", { name: "继续" }));
-    expect((await view.findByTestId("onboarding-progress")).textContent).toContain(
-      "3 / 3",
+      "2 / 2",
     );
     expect(
       await view.findByText("选择你的开箱助理，或直接开始"),

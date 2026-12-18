@@ -230,7 +230,7 @@ function RouteComponent() {
           </Button>
         }
         description={
-          "机器人能接入的外部服务和 MCP 服务器。添加后对整个部署生效；具体哪些机器人能用，在插件自己的页面里设置。"
+           "插件对整个部署生效。可在详情中指定哪些机器人有权使用。"
         }
         title={"插件"}
       >
@@ -246,7 +246,6 @@ function RouteComponent() {
           title="插件读取失败"
         >
           <PageSection
-            description={"已经添加的插件。点开可以填配置、选择哪些机器人能用。"}
             settingItem="plugins.custom-mcp"
             title={"已连接"}
           >
@@ -272,7 +271,7 @@ function RouteComponent() {
             ) : null}
             {plugins.data?.servers.length === 0 ? (
               <EmptyState
-                description="可从下方「探索插件」直接添加官方服务，或点击右上角「添加自定义 MCP」接入外部工具。"
+                description="选择下方的服务，或添加自己的 MCP 服务器。"
                 icon={<IconPlug className="size-6" />}
                 title="尚未连接任何插件"
               />
@@ -342,7 +341,6 @@ function RouteComponent() {
           </PageSection>
 
           <PageSection
-            description={"可以直接添加的官方服务。点开即可添加。"}
             title={"探索插件"}
           >
             {explore.length === 0 ? (

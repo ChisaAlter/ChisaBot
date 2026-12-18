@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { useRef, useState } from "react";
 import { ComposerDock } from "@/components/channels/composer/dock";
 import {
@@ -220,7 +226,9 @@ describe("WallpaperCropDialog keyboard handles and single-pointer toolbar", () =
       expect(handle.getAttribute("aria-label")).toContain("方向键");
     }
 
-    const beforeDims = view.getByTestId("wallpaper-crop-dimensions").textContent;
+    const beforeDims = view.getByTestId(
+      "wallpaper-crop-dimensions",
+    ).textContent;
     const seHandle = view.getByTestId("wallpaper-crop-handle-se");
     seHandle.focus();
     fireEvent.keyDown(seHandle, { key: "ArrowLeft", shiftKey: true });
@@ -252,7 +260,7 @@ describe("WallpaperCropDialog keyboard handles and single-pointer toolbar", () =
   });
 });
 
-describe("ComposerDock accessible layout menu", () => {
+describe("ComposerDock drag resizing", () => {
   function renderDockInPane() {
     const view = render(
       <>
@@ -261,6 +269,7 @@ describe("ComposerDock accessible layout menu", () => {
           data-testid="chat-pane"
           style={{ position: "relative", width: 1000, height: 700 }}
         >
+          <div className="chat-scroll-pad" data-testid="chat-scroll-pad" />
           <ComposerDock shape="card">
             <div className="composer-frame">{"输入框内容"}</div>
           </ComposerDock>
@@ -293,82 +302,72 @@ describe("ComposerDock accessible layout menu", () => {
       y: 564,
       toJSON: () => ({}),
     } as DOMRect;
+    const visibleFrameRect = () => {
+      const width = Number.parseFloat(box?.style.width ?? "") || 640;
+      return { ...frameRect, width, right: frameRect.left + width };
+    };
 
     pane.getBoundingClientRect = () => paneRect;
-    if (box) box.getBoundingClientRect = () => frameRect;
-    if (frame) frame.getBoundingClientRect = () => frameRect;
+    if (box) box.getBoundingClientRect = visibleFrameRect;
+    if (frame) frame.getBoundingClientRect = visibleFrameRect;
 
     return { view, box };
   }
 
-  test("provides a single focusable desktop menu button for presets, steppers, persistence, and reset", async () => {
+  test("resizes from the composer edge and keeps the transcript at the same width", async () => {
     const { view, box } = renderDockInPane();
-    const trigger = view.getByTestId("composer-dock-layout-trigger");
-    expect(trigger.tagName).toBe("BUTTON");
-    expect(trigger.className).toContain("size-7");
-
-    // 8 pointer handles remain hidden from AT so the composer gains only one tab stop.
     const handlesLayer = view.container.querySelector("[data-dock-handles]");
+    expect(view.queryByTestId("composer-dock-layout-trigger")).toBeNull();
     expect(handlesLayer?.getAttribute("aria-hidden")).toBe("true");
 
-    // Open menu and apply Wide preset
+    const eastHandle = view.getByTestId("composer-dock-handle-e");
     await act(async () => {
-      fireEvent.click(trigger);
+      fireEvent.pointerDown(eastHandle, {
+        button: 0,
+        pointerId: 1,
+        clientX: 820,
+        clientY: 620,
+      });
+      fireEvent.pointerMove(eastHandle, {
+        pointerId: 1,
+        clientX: 868,
+        clientY: 620,
+      });
+      fireEvent.pointerUp(eastHandle, {
+        pointerId: 1,
+        clientX: 868,
+        clientY: 620,
+      });
       await Promise.resolve();
     });
+
     await waitFor(() => {
-      expect(view.getByTestId("composer-dock-preset-wide")).toBeTruthy();
+      expect(box?.style.width).toBe("736px");
+      expect(
+        view
+          .getByTestId("chat-scroll-pad")
+          .style.getPropertyValue("--chat-content-w"),
+      ).toBe("736px");
     });
-
-    await act(async () => {
-      fireEvent.click(view.getByTestId("composer-dock-preset-wide"));
-      await Promise.resolve();
-    });
-    expect(box?.dataset.docked).toBe("true");
-    const afterWide = readDockPrefs();
-    expect(afterWide.wide?.w).toBe(840);
-
-    // Re-open menu and step width, height, and vertical position
-    await act(async () => {
-      fireEvent.click(trigger);
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(view.getByTestId("composer-dock-width-dec")).toBeTruthy();
-    });
-
-    fireEvent.click(view.getByTestId("composer-dock-width-dec"));
-    expect(readDockPrefs().wide?.w).toBe(792);
-
-    fireEvent.click(view.getByTestId("composer-dock-height-inc"));
-    expect(readDockPrefs().wide?.h).toBe(156);
-
-    fireEvent.click(view.getByTestId("composer-dock-bottom-inc"));
-    expect(readDockPrefs().wide?.b).toBe(48);
-
-    // Reset restores default layout and announces politely
-    await act(async () => {
-      fireEvent.click(view.getByTestId("composer-dock-reset"));
-      await Promise.resolve();
-    });
-    expect(box?.dataset.docked).toBeUndefined();
+    expect(readDockPrefs().wide?.w).toBe(736);
+    expect(box?.style.left).toBe("132px");
+    fireEvent.doubleClick(eastHandle);
     expect(readDockPrefs().wide).toBeUndefined();
-    expect(document.querySelector('[role="status"]')?.textContent).toContain(
-      "恢复默认",
-    );
+    expect(box?.style.width).toBe("");
   });
 
-  test("omits desktop layout menu on coarse-pointer devices", () => {
+  test("omits pointer resizing on coarse-pointer devices and narrow viewports", () => {
     setCoarsePointer(true);
-    const { view } = renderDockInPane();
-    expect(view.queryByTestId("composer-dock-layout-trigger")).toBeNull();
-    expect(view.container.querySelector("[data-dock-handles]")).toBeNull();
-  });
+    const coarse = renderDockInPane();
+    expect(
+      coarse.view.container.querySelector("[data-dock-handles]"),
+    ).toBeNull();
+    coarse.view.unmount();
 
-  test("omits desktop layout menu on narrow viewports (< 768px)", () => {
     setMediaState({ coarse: false, narrow: true });
-    const { view } = renderDockInPane();
-    expect(view.queryByTestId("composer-dock-layout-trigger")).toBeNull();
-    expect(view.container.querySelector("[data-dock-handles]")).toBeNull();
+    const narrow = renderDockInPane();
+    expect(
+      narrow.view.container.querySelector("[data-dock-handles]"),
+    ).toBeNull();
   });
 });

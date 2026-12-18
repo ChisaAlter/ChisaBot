@@ -39,12 +39,16 @@ const MAX_WORK = 400;
 const WRITE_DELAY_MS = 600;
 
 export type BotUi = {
+  lastChannelId?: string;
   /** 右栏选的是「计算机」。 */
   computer?: boolean;
-  /** 宽窗口右栏展开 / 收起。 */
+  /** 旧版可选面板的开合偏好。 */
   railOpen?: boolean;
+  activityRailOpen?: boolean;
   /** 宽窗口右栏宽度（px）。 */
   railWidth?: number;
+  railSection?: "activity" | "panels" | "tasks";
+  pinnedPanelId?: string | null;
   /**
    * 右栏面板的看板布局（2026-10-22）：哪两张并排、分隔条比例、拖高的卡片、折叠了哪些。
    * 结构见 `lib/panels/panel-layout.ts`；服务端只记面板的先后（position），这里记这个人的摆法。

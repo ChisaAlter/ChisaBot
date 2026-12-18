@@ -8,7 +8,7 @@ import type { SpeechSettingsStore } from "../audio/speech-settings";
 import { PERSON_INITIATOR } from "../audit";
 import type { ChannelEventHub } from "../channels/events";
 import type { ChannelStore } from "../channels/routes";
-import type { DeploymentConfig } from "../config";
+import { type DeploymentConfig, federationHostUrl } from "../config";
 import type { Database } from "../db/client";
 import { ensureVoiceTurnsTable } from "../db/ensure-runtime-tables";
 import { channelMemberships, channels } from "../db/schema";
@@ -550,7 +550,7 @@ export async function createSocialAndVoiceServices(deps: {
 
   const federationService = createFederationService({
     encryptionKey: config.keyEncryptionKey,
-    ...(config.publicUrl ? { hostUrl: config.publicUrl } : {}),
+    hostUrl: federationHostUrl(config.publicUrl),
   });
 
   return {

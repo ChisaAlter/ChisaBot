@@ -1,5 +1,4 @@
 import { Button } from "@/components/ui/button";
-import { useExternalConnection } from "@/hooks";
 import { controlHandoffHint } from "@/lib/computers/control";
 import { useComputerControl } from "@/lib/computers/use-control";
 
@@ -53,26 +52,17 @@ export function ComputerControlButton({
 
 /**
  * Whether this Bot's computer needs the person right now (a takeover request, a secret, an
- * interrupted step, or the person already holding control). Each new prompt opens the computer
- * pane once; closing it stays a real dismissal.
+ * interrupted step, or the person already holding control).
  */
 export function useComputerAttention(
   computerId: string | undefined,
-  onOpenChange: (open: boolean) => void,
 ): boolean {
   const { control } = useComputerControl(computerId ?? "", Boolean(computerId));
-  const needsYou = Boolean(
+  return Boolean(
     control &&
       (control.requested ||
         control.holder === "human" ||
         control.request?.status === "interrupted" ||
         control.secretWanted !== undefined),
   );
-  const promptKey = needsYou
-    ? `${computerId}:${control?.secretWanted ?? control?.request?.id ?? "human"}`
-    : null;
-  useExternalConnection(promptKey, () => {
-    onOpenChange(true);
-  });
-  return needsYou;
 }

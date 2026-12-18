@@ -384,6 +384,23 @@ afterEach(async () => {
   window.history.replaceState({}, "", new URL(originalLocationHref).pathname);
 });
 
+test("conversation switches between card and pill without replacing the draft editor", () => {
+  localStorage.removeItem("chisabot.composer-narrow");
+  try {
+    const view = render(<Composer compact conversation initialValue="测试草稿" />);
+    const editor = view.getByRole("combobox");
+    expect(editor.textContent).toContain("测试草稿");
+    fireEvent.click(view.getByLabelText("切换为窄条输入框"));
+    expect(view.getByRole("combobox")).toBe(editor);
+    expect(editor.closest("form")?.dataset.shape).toBe("pill");
+    fireEvent.click(view.getByLabelText("切换为宽条输入框"));
+    expect(editor.closest("form")?.dataset.shape).toBe("card");
+    expect(editor.textContent).toContain("测试草稿");
+  } finally {
+    localStorage.removeItem("chisabot.composer-narrow");
+  }
+});
+
 describe("Wave 2 ① 划词选区工具栏、连续多段引用、超 3 条折叠、点击回跳与 CSS.highlights", () => {
   test("strictly restricts selection toolbar to a single assistant [data-slot='bubble-content'], protects selection on pointerdown, and flips/clamps by visualViewport with zero SVG filters", async () => {
     expect(

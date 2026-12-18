@@ -5,6 +5,7 @@ import {
   StageWorkbenchOpenButton,
 } from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
+import { RosterToggle } from "@/components/layout/roster-toggle";
 import { ServerConnectionBanner } from "@/components/layout/server-connection-banner";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import {
@@ -12,10 +13,12 @@ import {
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
 import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
+import { ActivityOutletProvider } from "@/components/panels/activity-outlet";
 import { ShellBoundary } from "@/components/startup-status";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { useExternalConnection, useWindowEvent } from "@/hooks";
+import { desktopWindow } from "@/lib/desktop-window";
 import { KeptVisibleContext } from "@/lib/kept-visible";
 import { usePanelRailOpen, useWideForRail } from "@/lib/panels/rail-open";
 import { usePresenceFlag } from "@/lib/presence-flag";
@@ -29,12 +32,7 @@ const InstallHint = lazyPart(() =>
   import("@/components/install-hint").then((m) => m.InstallHint),
 );
 
-/**
- * 方案 A v9.3 · 连续 L 形外框 + 14px 内圆角中央舞台（Architectural Unified Monolith）：
- * 顶栏 48px + 左栏 248px/58px + 右栏 356px/0px 无缝共享连续外框底色（零十字切割线），
- * 中央舞台嵌入其中并带 14px 上内圆角与 1px 极细外轮廓（右栏收起或窄屏时右上角平滑平贴窗边）；
- * 顶部居中灵动伙伴岛直接挂载于 .a-monolith 顶层，永不被裁切且通过 ResizeObserver 严格共轴于中央舞台 50% 中点。
- */
+/** 桌面聊天的 Bot 列表、会话与动态栏共用一个窗口。其他页面和抽屉模式保留独立顶栏。 */
 export const GlassShell = memo(function GlassShell({
   scope,
   sidebar,
@@ -55,16 +53,19 @@ export const GlassShell = memo(function GlassShell({
     <SidebarShell
       className="glass-shell a-outer h-svh overflow-hidden"
       iconWidth="58px"
-      width="248px"
+      preferences={scope !== "app"}
+      width={scope === "app" ? "248px" : "224px"}
     >
-      <MonolithFrame
-        right={right}
-        rightHidden={rightHidden}
-        scope={scope}
-        sidebar={sidebar}
-      >
-        {children}
-      </MonolithFrame>
+      <ActivityOutletProvider>
+        <MonolithFrame
+          right={right}
+          rightHidden={rightHidden}
+          scope={scope}
+          sidebar={sidebar}
+        >
+          {children}
+        </MonolithFrame>
+      </ActivityOutletProvider>
     </SidebarShell>
   );
 });
@@ -90,7 +91,8 @@ const MonolithFrame = memo(function MonolithFrame({
     sidebarCtx && !mobile && sidebarCtx.state === "collapsed",
   );
   const railClosed = rightHidden || !right || !wideForRail || !railOpen;
-  const hasWorkbench = scope === "app" && !mobile && Boolean(right) && !rightHidden;
+  const conversation = scope === "app" && Boolean(right) && !rightHidden;
+  const desktopWorkspace = scope === "app" && Boolean(right) && !mobile;
   return (
     <div
       className={cn(
@@ -98,8 +100,10 @@ const MonolithFrame = memo(function MonolithFrame({
         sideCollapsed && "side-collapsed",
         railClosed && "rail-closed",
       )}
-      data-collapse-style="rail"
-      data-has-workbench={hasWorkbench ? "true" : undefined}
+      data-collapse-style="offcanvas"
+      data-preferences={scope !== "app" ? "true" : undefined}
+      data-settings-window={desktopWindow()?.settingsWindow || undefined}
+      data-has-workbench={desktopWorkspace ? "true" : undefined}
       data-mobile={mobile ? "true" : undefined}
       data-rail-closed={railClosed ? "true" : undefined}
       data-scope={scope}
@@ -107,9 +111,8 @@ const MonolithFrame = memo(function MonolithFrame({
       data-testid="workspace-monolith"
     >
       <SkipToMainLink />
-      <GlassTopBar scope={scope} workbenchAvailable={Boolean(right) && !rightHidden} />
-      {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后：对话区为 full，设置/管理区为 alert-only（空闲隐藏、有活跃任务/审批/报错时浮现）。 */}
-      <WorkingCrewStrip mode={scope === "app" ? "full" : "alert-only"} />
+      <GlassTopBar scope={scope} workbenchAvailable={desktopWorkspace || conversation} />
+      {scope === "app" && <WorkingCrewStrip mode={conversation ? "attention-only" : "full"} />}
       <SearchHotkey scope={scope} />
       <DrawerCloser />
       <CloseDrawerOnScope scope={scope} />
@@ -132,12 +135,13 @@ const MonolithFrame = memo(function MonolithFrame({
             <InstallHint />
           </AfterIdle>
           <ServerConnectionBanner />
+          {desktopWorkspace && sideCollapsed ? (
+            <RosterToggle className="stage-roster-toggle" scope="app" />
+          ) : null}
           <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <ShellBoundary>{children}</ShellBoundary>
           </div>
-          {scope === "app" && !mobile && right && !rightHidden ? (
-            <StageWorkbenchOpenButton />
-          ) : null}
+          {desktopWorkspace && conversation ? <StageWorkbenchOpenButton /> : null}
         </main>
         {right ? (
           <div

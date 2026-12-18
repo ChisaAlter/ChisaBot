@@ -1,14 +1,5 @@
 import type { Message } from "@ag-ui/core";
-import {
-  IconArrowsExchange,
-  IconBrain,
-  IconDeviceDesktop,
-  IconMessageCircle,
-  IconPlayerPlay,
-  IconSparkles,
-  IconStarFilled,
-  IconWorld,
-} from "@tabler/icons-react";
+import { IconArrowsExchange, IconPlayerPlay } from "@tabler/icons-react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -19,22 +10,16 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { BotCoreReadinessAlert } from "@/components/agents/bot-core-selector";
+import { LazyBotThreadHistoryDialog } from "@/components/agents/bot-thread-history-lazy";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { ModelSetupHint } from "@/components/agents/model-setup-hint";
-import { ChannelAvatar } from "@/components/channels/avatar";
+import { ChatStarters } from "@/components/channels/chat-intro";
 import { canSend, type Recipient } from "@/components/channels/compose-state";
 import { ConversationView } from "@/components/channels/conversation-view";
+import { TopicTitle } from "@/components/channels/topic-title";
 import { PermissionChip } from "@/components/chat/permission-chip";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import {
@@ -57,12 +42,12 @@ import {
   switchNewChannelRecipient,
 } from "@/lib/channels/draft-channel";
 import { reusableEmptyChannelFor } from "@/lib/channels/latest";
+import { useOpenThread } from "@/lib/channels/open-thread";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { useStartChannel } from "@/lib/channels/start";
 import { seedMessage } from "@/lib/channels/transcript-messages";
 import {
   composerTargetPath,
-  dispatchComposerPrefill,
   transferComposerInputs,
 } from "@/lib/chat/quote-event";
 import {
@@ -81,69 +66,7 @@ import { newId } from "@/lib/new-id";
 import { restampOverlayMarker } from "@/lib/overlay-back";
 import { pageHead } from "@/lib/page-title";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
-import { useMainBot } from "@/lib/settings/message-list";
 import { needsChatCredential } from "../../../../../../shared/model-selection";
-import type { StarterPrompt } from "../../../../../../shared/starter-templates";
-
-/**
- * A Bot's chat before its first conversation exists. There is no "new chat" any more: without
- * `?agent=` this forwards to the landing Bot, and with one whose one-to-one conversation already
- * exists it forwards there, so every "open this Bot" link lands in the same ongoing chat.
- *
- * Creates the channel on first send. The selected coworker stays in the URL so profile links and
- * reloads preserve the pending recipient without creating an empty channel.
- */
-/** 空聊天里的「试试这样问」：都是问问题、不改任何东西的句子（成熟度扫查 F2，DESIGN.md §63.2）。 */
-export const INTRO_TRIES = [
-  "你能帮我做哪些事？",
-  "帮我查一下今天的科技新闻要点",
-  "怎么把我的电脑连上，让你帮我改文件？",
-  "我想让你记住一些我的习惯，该怎么说？",
-] as const;
-
-const INTRO_TRY_TAGS = [
-  "能力概览",
-  "实时资讯",
-  "电脑协同",
-  "习惯记忆",
-] as const;
-
-export interface ResolvedIntroPrompt {
-  tag: string;
-  text: string;
-}
-
-function introPromptIcon(tag: string) {
-  const Icon =
-    tag === "能力概览"
-      ? IconSparkles
-      : tag === "实时资讯"
-        ? IconWorld
-        : tag === "电脑协同"
-          ? IconDeviceDesktop
-          : tag === "习惯记忆"
-            ? IconBrain
-            : IconMessageCircle;
-  return <Icon aria-hidden className="size-[18px]" />;
-}
-
-/** 优先展示机器人自带的开场提问（最多 4 条），未配置时回退到默认 4 条推荐提问。 */
-export function resolveIntroPrompts(
-  starterPrompts?: readonly StarterPrompt[],
-): ResolvedIntroPrompt[] {
-  const custom = (starterPrompts ?? [])
-    .filter((item) => item.text.trim().length > 0)
-    .slice(0, 4)
-    .map((item) => ({
-      tag: item.tag?.trim() || "快速开始",
-      text: item.text.trim(),
-    }));
-  if (custom.length > 0) return custom;
-  return INTRO_TRIES.map((text, index) => ({
-    tag: INTRO_TRY_TAGS[index] ?? "快速开始",
-    text,
-  }));
-}
 
 /** What `GET /api/agents/:id` answers for a Bot this person cannot see. */
 const AGENT_NOT_FOUND = "Agent not found.";
@@ -199,7 +122,8 @@ function BotChat({
     dataUpdatedAt: profilesUpdatedAt,
     isError: rosterError,
   } = useQuery(agentListQueryOptions());
-  const { mainBotId } = useMainBot();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const openThread = useOpenThread();
   const lifecycle = useQuery({
     ...botLifecycleQueryOptions(agent),
     enabled: false,
@@ -241,8 +165,7 @@ function BotChat({
     },
   );
 
-  // 右栏「计算机」开关（DESIGN.md §79）：和对话页一样记在 `watch` 搜索参数里（刷新保留、后退关闭）。
-  // 按机器人记住选的是哪个标签（DESIGN.md §88）：地址里没有 `watch` 时用上次的。
+  // 与已有对话共用浏览器深链接，发出首条消息时将 watch 带进新对话。
   const navigateHere = Route.useNavigate();
   const writeWatch = useCallback(
     (open: boolean, replace: boolean) =>
@@ -254,7 +177,7 @@ function BotChat({
       }),
     [navigateHere],
   );
-  const [isWatching, setWatching] = useBotComputerTab(
+  const [isWatching, setWatching, computerAvailable] = useBotComputerTab(
     // 马上要转到已有对话：交给那边记，这里不补地址（两次导航会互相顶掉）。
     existing ? undefined : agent,
     watch ? true : undefined,
@@ -333,7 +256,6 @@ function BotChat({
 
   const start = async (
     text: string,
-    example = false,
     commandIds: readonly string[] = [],
   ) => {
     const recipient = recipients[0];
@@ -341,9 +263,7 @@ function BotChat({
     if (attachingRef.current) return;
     if (!recipient || !canSend(recipients, text)) return;
     if (needsSetup || coreNotReady) {
-      if (example) {
-        dispatchComposerPrefill(text);
-      } else if (coreNotReady) {
+      if (coreNotReady) {
         toast.error(
           coreBlockedMessage ??
             "当前核心引擎暂时不可用，消息发送已暂停，请先完成上方修复后再发送。",
@@ -483,7 +403,6 @@ function BotChat({
   const fallbackCandidate = otherSwitchCandidates.find(
     (profile) => !attentionById.get(profile.id)?.paused,
   );
-  const isMain = chosen?.id === mainBotId;
 
   const handleSwitchRecipient = async (targetAgentId: string) => {
     if (!targetAgentId || targetAgentId === agent) return;
@@ -519,119 +438,39 @@ function BotChat({
 
   return (
     <div className="relative flex h-full flex-col">
-      {/*
-       * 空聊天也是这个机器人的对话：右栏照样是「面板 | 计算机」（DESIGN.md §23 / §79）。计算机属于机器人、
-       * 不属于某条对话，所以还没发第一条消息也能打开；发出第一条时 `watch` 跟着带进新对话。
-       */}
       <RegisterBotChat
         agentId={chosen?.id}
         computerOpen={isWatching}
+        computerAvailable={computerAvailable}
         freshTopic
         onComputerChange={setWatching}
+        onHistory={() => setHistoryOpen(true)}
       />
-      {chosen && !sent ? (
-        // Quiet identity of the Bot picked in the left column, until the first message replaces it.
-        <div className="chat-intro">
-          <div className="chat-intro-ava-frame">
-            <ChannelAvatar participantIds={[chosen.id]} size={72} />
-          </div>
-          <h1 className="chat-intro-name flex items-center justify-center gap-1.5">
-            <span>{chosen.name}</span>
-            {isMain ? (
-              <span
-                className="lg-badge warn shrink-0"
-                data-testid="new-channel-primary-badge"
-              >
-                <IconStarFilled aria-hidden className="size-2.5" />
-                {"主机器人"}
-              </span>
-            ) : null}
-          </h1>
-          {chosen.title ? (
-            <p className="chat-intro-sub">{chosen.title}</p>
-          ) : null}
-          {otherSwitchCandidates.length > 0 ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    className="mt-2"
-                    data-testid="new-channel-switch-trigger"
-                    size="xs"
-                    type="button"
-                    variant="outline"
-                  />
-                }
-              >
-                <IconArrowsExchange className="size-3.5" />
-                {"切换机器人"}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="center"
-                className="glass-pop w-[220px] p-1.5"
-              >
-                <DropdownMenuLabel>{"切换对话机器人"}</DropdownMenuLabel>
-                <DropdownMenuSeparator className="glass-sep" />
-                {otherSwitchCandidates.map((candidate) => (
-                  <DropdownMenuItem
-                    className="glass-mi"
-                    data-testid={`switch-recipient-${candidate.id}`}
-                    key={candidate.id}
-                    onClick={() => void handleSwitchRecipient(candidate.id)}
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {candidate.name}
-                    </span>
-                    {candidate.id === mainBotId ? (
-                      <span className="ml-2 shrink-0 text-[13px] text-warning">
-                        {"主机器人"}
-                      </span>
-                    ) : null}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          {fresh ? (
-            <p className="chat-intro-topic">
-              {"新话题 · 之前的对话不会发给它"}
-            </p>
-          ) : null}
-          {/* biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了 */}
-          <div
-            className="chat-intro-tries"
-            role="group"
-            aria-label={
-              needsSetup || coreNotReady ? "选择示例填入草稿" : "试试这样问"
-            }
-          >
-            {resolveIntroPrompts(chosen?.starterPrompts).map((prompt) => (
-              <button
-                className="chat-intro-try"
-                disabled={
-                  pending ||
-                  sendLocked ||
-                  Boolean(loadError) ||
-                  waitingForUrlAgent
-                }
-                key={`${prompt.tag}:${prompt.text}`}
-                onClick={() => void start(prompt.text, true).catch(() => undefined)}
-                type="button"
-              >
-                <span className="chat-intro-try-icon">{introPromptIcon(prompt.tag)}</span>
-                <span className="chat-intro-try-copy">
-                  <span className="chat-intro-try-tag">{prompt.tag}</span>
-                  <span className="chat-intro-try-text">{prompt.text}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <h1 className="sr-only">{chosen ? chosen.name : "新对话"}</h1>
-      )}
+      <h1 className="sr-only">{chosen?.name ?? "新对话"}</h1>
+      {chosen ? (
+        <>
+          <TopicTitle
+            agentId={chosen.id}
+            title={chosen.name}
+            open={() => setHistoryOpen(true)}
+          />
+          <LazyBotThreadHistoryDialog
+            agentId={chosen.id}
+            currentThreadId={undefined}
+            onOpenChange={setHistoryOpen}
+            onPick={(threadId) => void openThread(chosen.id, threadId)}
+            open={historyOpen}
+          />
+        </>
+      ) : null}
       <ConversationView
-        {...(chosen ? { agentId: chosen.id } : {})}
+        {...(chosen ? { agentId: chosen.id, agentName: chosen.name } : {})}
+        starters={chosen && !sent ? (
+          <ChatStarters
+            agent={chosen}
+            disabled={pending || sendLocked || Boolean(loadError) || waitingForUrlAgent}
+          />
+        ) : null}
         modelControl={modelControl}
         leadingControl={chosen ? <PermissionChip agentId={chosen.id} /> : null}
         sendBlocked={sendLocked || needsSetup || coreNotReady}
@@ -706,7 +545,7 @@ function BotChat({
             ) : null}
           </>
         }
-        onSubmit={(draft) => start(draft.text, false, draft.commandIds)}
+        onSubmit={(draft) => start(draft.text, draft.commandIds)}
         pending={pending || attaching}
       />
     </div>

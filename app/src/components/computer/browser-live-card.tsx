@@ -37,18 +37,10 @@ import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useExternalConnection } from "@/hooks";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
-  isLiveCastLocalActive,
-  isScreenshotCaptureBlocked,
-  isScreenshotPollerActive,
   latestFreshScreenshot,
   readPageFrame,
-  readScreenshot,
   subscribeScreenshotUpdates,
 } from "@/lib/computers/screen";
-import {
-  LIVE_CAST_PROBE_MS,
-  nextScreenshotPollDelay,
-} from "@/lib/computers/screenshot-poll";
 import {
   openPanelSheet,
   PANEL_RAIL_WIDE_QUERY,
@@ -107,9 +99,6 @@ export type BrowserLiveCardProps = Omit<
     embeddedInTimeline?: boolean;
     className?: string;
   };
-
-const CLOUD_POLL_MS = 2500;
-const MAX_CLOUD_POLL_TICKS = 48;
 
 /** 仅放行 http / https 网址，彻底拒绝 javascript: / data: / file: 等危险协议。 */
 export function safeBrowserHref(raw: string | undefined): string | undefined {
@@ -323,14 +312,13 @@ function BrowserLiveCardImpl({
 
   useExternalConnection(cloudFetchKey, (_key, signal) => {
     if (!botId) return;
-    let alive = true;
     let lastBase64 = "";
     const targetShotId = shotId || runKey;
 
     const persistCloudDataUrl = (rawDataUrl: string, pageUrl?: string) => {
       setCloudFrameSrc(rawDataUrl);
       void shrinkShotDataUrl(rawDataUrl).then((finalUrl) => {
-        if (!alive || signal.aborted) return;
+        if (signal.aborted) return;
         setCloudFrameSrc(finalUrl);
         keepShot(targetShotId, finalUrl, pageUrl || safeUrl, botId);
       });
@@ -340,31 +328,30 @@ function BrowserLiveCardImpl({
       if (!shotId) return;
       void (async () => {
         const frame = await readPageFrame(botId, shotId);
-        if (!alive || signal.aborted) return;
+        if (signal.aborted) return;
         if (frame?.frame) {
           const dataUrl = frame.frame.startsWith("data:")
             ? frame.frame
             : `data:image/png;base64,${frame.frame}`;
-          persistCloudDataUrl(dataUrl, frame.url);
+          setCloudFrameSrc(dataUrl);
           return;
         }
         const exists = await probeChatShot(shotId);
-        if (!alive || signal.aborted || !exists) return;
+        if (signal.aborted || !exists) return;
         setConfirmedServerSrc(`/api/chat-shots/${encodeURIComponent(shotId)}`);
       })();
-      return () => {
-        alive = false;
-      };
+      return;
     }
 
+    // 聊天卡片复用用户打开的浏览器预览。只有预览窗口主动请求实时截图。
     const fresh = latestFreshScreenshot(botId);
     if (fresh?.base64) {
       lastBase64 = fresh.base64;
       persistCloudDataUrl(`data:image/png;base64,${fresh.base64}`, fresh.url);
     }
 
-    const unsubscribe = subscribeScreenshotUpdates(botId, (res) => {
-      if (!alive || signal.aborted || !res.frame?.base64) return;
+    return subscribeScreenshotUpdates(botId, (res) => {
+      if (signal.aborted || !res.frame?.base64) return;
       if (res.frame.base64 === lastBase64) return;
       lastBase64 = res.frame.base64;
       persistCloudDataUrl(
@@ -372,68 +359,6 @@ function BrowserLiveCardImpl({
         res.frame.url,
       );
     });
-
-    let ticks = 0;
-    let failStreak = 0;
-    let timer = 0;
-    const scheduleNext = (delayMs: number) => {
-      if (!alive || signal.aborted || ticks >= MAX_CLOUD_POLL_TICKS) return;
-      timer = window.setTimeout(() => void poll(), delayMs);
-    };
-    const poll = async () => {
-      if (!alive || signal.aborted || ticks >= MAX_CLOUD_POLL_TICKS) return;
-      if (
-        typeof document !== "undefined" &&
-        document.visibilityState === "hidden"
-      ) {
-        scheduleNext(CLOUD_POLL_MS);
-        return;
-      }
-      if (
-        isScreenshotPollerActive(botId) ||
-        isScreenshotCaptureBlocked(botId) ||
-        isLiveCastLocalActive(botId)
-      ) {
-        scheduleNext(CLOUD_POLL_MS);
-        return;
-      }
-      ticks += 1;
-      const res = await readScreenshot(botId);
-      if (!alive || signal.aborted) return;
-      if (res.frame?.base64) {
-        failStreak = 0;
-        if (res.frame.base64 !== lastBase64) {
-          lastBase64 = res.frame.base64;
-          persistCloudDataUrl(
-            `data:image/png;base64,${res.frame.base64}`,
-            res.frame.url,
-          );
-        }
-        scheduleNext(CLOUD_POLL_MS);
-        return;
-      }
-      if (res.status === 404 || res.status === 403) {
-        alive = false;
-        return;
-      }
-      if (res.userControl) {
-        failStreak = 0;
-        scheduleNext(LIVE_CAST_PROBE_MS);
-        return;
-      }
-      failStreak += 1;
-      scheduleNext(
-        nextScreenshotPollDelay(failStreak, CLOUD_POLL_MS, {
-          liveCast: res.liveCast,
-        }),
-      );
-    };
-    void poll();
-    return () => {
-      alive = false;
-      unsubscribe();
-      window.clearTimeout(timer);
-    };
   });
 
   const handleImageError = useCallback(() => {
@@ -499,7 +424,7 @@ function BrowserLiveCardImpl({
     ? `${safeUrl}\n点击打开标签页`
     : source === "extension"
       ? "点击聚焦对应的浏览器标签页"
-      : "点击在右栏「计算机」查看浏览器";
+      : "在右栏查看浏览器";
 
   const slotBody = (
     <section
@@ -565,12 +490,8 @@ function BrowserLiveCardImpl({
         ) : null}
       </header>
 
-      {/* 中部 16:10 单层实时网页帧视口 */}
-      <div
-        className="tl-browser-viewport"
-        data-testid="browser-live-stage"
-      >
-        {activeSrc ? (
+      {activeSrc ? (
+        <div className="tl-browser-viewport" data-testid="browser-live-stage">
           <button
             aria-label={`放大查看${displayPageTitle || "网页"}预览图`}
             className="browser-live-stage-btn relative block size-full cursor-pointer border-0 bg-transparent p-0 outline-none"
@@ -594,32 +515,8 @@ function BrowserLiveCardImpl({
               <IconMaximize className="size-3.5" />
             </span>
           </button>
-        ) : running ? (
-          <div
-            aria-label="正在加载实时网页画面"
-            className="browser-live-skel flex size-full flex-col justify-center gap-2.5 p-4"
-            data-testid="browser-live-skeleton"
-            role="status"
-          >
-            <div className="browser-live-skel-bar h-2.5 w-2/5 rounded-full bg-[var(--line)]" />
-            <div className="browser-live-skel-block flex-1 rounded-lg bg-[var(--line)]" />
-            <div className="browser-live-skel-bar h-2.5 w-3/4 rounded-full bg-[var(--line)]" />
-          </div>
-        ) : (
-          <div
-            className="browser-live-placeholder flex flex-col items-center gap-1.5 px-4 text-center text-[var(--ink-3)]"
-            data-testid="browser-live-placeholder"
-          >
-            <IconWorld aria-hidden="true" className="size-5 opacity-60" />
-            <span className="text-xs font-medium text-[var(--ink-2)]">
-              {displayPageTitle || "浏览器活动已完成"}
-            </span>
-            {safeUrl ? (
-              <span className="tl-browser-url max-w-full">{safeUrl}</span>
-            ) : null}
-          </div>
-        )}
-      </div>
+        </div>
+      ) : null}
 
       {/* 可折叠详细步骤（未展开零 DOM） */}
       {stepCount > 0 ? (

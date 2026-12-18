@@ -55,6 +55,17 @@ import {
 } from "./usage-events";
 import { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
 
+// Bootstrap before any plugin reads. Concurrent CREATE TABLE IF NOT EXISTS on
+// PostgreSQL can still race while registering the table's composite type.
+const MCP_GLOBAL_GRANTS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_mcp_global_grants (
+  server_id text PRIMARY KEY,
+  enabled boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE chisabot_mcp_global_grants ADD COLUMN IF NOT EXISTS enabled boolean NOT NULL DEFAULT false;
+`;
+
 export {
   AGENT_CORE_LOCAL_TASKS_ALTER_SQL,
   AGENT_CORE_MIGRATION_SQL,
@@ -121,6 +132,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
   CHANNEL_SHARES_SCHEMA_SQL,
   PROMPT_TEMPLATES_SCHEMA_SQL,
+  MCP_GLOBAL_GRANTS_SCHEMA_SQL,
   MCP_OAUTH_LEASES_SCHEMA_SQL,
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
   THREAD_BRANCHES_SCHEMA_SQL,
@@ -139,6 +151,7 @@ export async function ensureAllRuntimeTables(
   await ensureConfirmationTables(client);
   await ensureChannelSharesTable(client);
   await ensurePromptTemplatesTable(client);
+  await client.unsafe(MCP_GLOBAL_GRANTS_SCHEMA_SQL);
   await ensureMcpOAuthLeasesTable(client);
   await ensureChannelSearchMessagesTable(client);
   await ensureThreadBranchesTables(client);

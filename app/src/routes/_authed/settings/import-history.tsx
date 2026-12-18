@@ -18,7 +18,7 @@ function ImportHistorySettingsPage() {
 
   return (
     <PageShell
-      description="从 ChatGPT、Open WebUI、LobeChat 或 Cherry Studio 导出文件导入历史对话，保留原始时间并支持跨会话检索。"
+      description="导入后保留原始时间，支持跨对话搜索。"
       title="导入聊天记录"
     >
       <ChatHistoryImportWorkbench initialBotId={botId} />

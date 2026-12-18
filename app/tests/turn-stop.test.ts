@@ -1,8 +1,50 @@
 import { afterEach, expect, test } from "bun:test";
+import { act, renderHook } from "@testing-library/react";
+import { useStopRequest } from "../src/lib/conversations/held-supplements";
+import { useStoppedTurns } from "../src/lib/conversations/turn-compaction";
 import { TurnIdentity } from "../src/lib/conversations/turn-stop";
 
 const original = globalThis.fetch;
 afterEach(() => { globalThis.fetch = original; });
+
+test("a stop receipt updates the transcript before history, and a retry clears it", async () => {
+  const history = Promise.withResolvers<Response>();
+  globalThis.fetch = (async (input) => {
+    if (String(input).endsWith("/stopped")) return history.promise;
+    return Response.json({ running: true, items: [] });
+  }) as typeof fetch;
+  const view = renderHook(() => ({
+    request: useStopRequest("receipt"),
+    turns: useStoppedTurns("receipt"),
+  }));
+  try {
+    const handle = {
+      current: () => true,
+      send: async () => ({ stopped: true }),
+      detach() {},
+    };
+    const { result } = view;
+    await act(async () => {
+      result.current.request.send(handle, () => result.current.turns.mark("u", true));
+    });
+    expect(result.current.turns.ids.has("u")).toBe(true);
+    await act(async () => {
+      history.resolve(Response.json({ userMessageIds: [] }));
+    });
+    expect(result.current.turns.ids.has("u")).toBe(true);
+    act(() => result.current.turns.mark("u", false));
+    expect(result.current.turns.ids.has("u")).toBe(false);
+    await act(async () => {
+      result.current.request.send(
+        { ...handle, send: async () => ({ stopped: false }) },
+        () => result.current.turns.mark("u", true),
+      );
+    });
+    expect(result.current.turns.ids.has("u")).toBe(false);
+  } finally {
+    view.unmount();
+  }
+});
 
 test("a late response and retry keep their click target and never detach the next observer", async () => {
   const turn = new TurnIdentity("cmd");

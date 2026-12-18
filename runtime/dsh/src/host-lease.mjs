@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 const conflict = () =>
   new Error("Another Host still owns this account runtime home.");
 
-/** Lightweight POSIX holder under `flock --no-fork`: prints handshake, then blocks on stdin EOF. */
+/** Both lock helpers run this command only after acquiring the exclusive lock. */
 export const LINUX_LOCK_HOLDER_ARGS = [
   "/bin/sh",
   "-c",
@@ -42,9 +42,14 @@ export async function acquireHostLease(home, onLost) {
     server.unref();
     return () => new Promise((resolve) => server.close(resolve));
   }
-  // flock owns the file descriptor; the POSIX helper exits when the Host's pipe closes, including
-  // SIGKILL/container exit. The lock file stays in place and never needs stale-file deletion.
-  const child = spawn("flock", buildFlockArgs(canonical), {
+  // macOS ships BSD lockf. Keep the same inode (-k) and fail immediately on contention (-t 0).
+  // Both helpers release the lock on stdin EOF, including after a Host crash.
+  const mac = process.platform === "darwin";
+  const args = mac
+    ? ["-k", "-s", "-t", "0", `${canonical}/host.lock`, ...LINUX_LOCK_HOLDER_ARGS]
+    : buildFlockArgs(canonical);
+  const conflictCode = mac ? 75 : 73; // EX_TEMPFAIL from lockf, --conflict-exit-code from flock
+  const child = spawn(mac ? "/usr/bin/lockf" : "flock", args, {
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -56,7 +61,7 @@ export async function acquireHostLease(home, onLost) {
     child.once("exit", (code) => {
       if (!ready)
         reject(
-          code === 73
+          code === conflictCode
             ? conflict()
             : new Error(
                 `Runtime ownership helper exited before acquiring the lock (${code}).`,
@@ -80,6 +85,7 @@ export async function acquireHostLease(home, onLost) {
   child.stderr.unref();
   return async () => {
     released = true;
+    child.ref();
     child.stdin.end();
     await exited;
   };

@@ -264,6 +264,7 @@ export async function bootHttpServerAndLifecycle(deps: {
     panelWorkflow.panels,
     modelStack.magpie,
     {
+      hasConfiguredComputer: infra.hasConfiguredComputer,
       modelCatalogRefreshMinutes: modelStack.modelCatalogRefreshMinutes,
       primaryAgentService,
       agentCoreService,

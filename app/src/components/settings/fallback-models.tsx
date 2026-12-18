@@ -2,7 +2,6 @@ import {
   IconArrowDown,
   IconArrowUp,
   IconPlus,
-  IconRoute,
   IconX,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -199,9 +198,8 @@ export function FallbackModelsCard({
           description={
             savedAllUnavailable
               ? "当前指定的备用模型都不可用，暂时只使用主模型，请移除后重选。"
-              : undefined
+              : "主模型不可用时按顺序切换，默认从同一平台自动选择。"
           }
-          icon={IconRoute}
           kind="action"
           onClick={() => {
             save.reset();
@@ -209,7 +207,7 @@ export function FallbackModelsCard({
             setPickError(null);
             setOpen(true);
           }}
-          title="模型顺序"
+          title="备用模型顺序"
           value={summaryValue}
         />
       </PageRows>

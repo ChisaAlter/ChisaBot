@@ -20,25 +20,27 @@ import {
  * `defaultOpen` to true). Driving it as controlled state is a dozen lines, and three copies of a
  * dozen lines is three chances for one shell to forget the preference the other two remember.
  *
- * `width` is what actually differs between the shells. The app's roster earns 340px because its
- * rows are two-line message previews; admin and settings hold short nav labels and earn 300px.
+ * Settings have a separate, window-local toggle. Only the Bot roster persists across launches.
  */
 export function SidebarShell({
   children,
   className,
   width,
   iconWidth,
+  preferences = false,
 }: {
   children: ReactNode;
   className?: string;
   width: string;
-  /** Width of the collapsed state, for a sidebar drawn with `collapsible="icon"` (the app's avatar rail). */
+  /** Width of the icon navigation in settings and admin. */
   iconWidth?: string;
+  preferences?: boolean;
 }) {
   // Read before the first paint, so a shell somebody left collapsed never flashes open.
   const [open, setOpen] = useState(() =>
     parseStoredSidebarOpen(readStoredPreference(SIDEBAR_STORAGE_KEY)),
   );
+  const [preferencesOpen, setPreferencesOpen] = useState(true);
 
   useDocumentSync(open, (_doc, isOpen) => {
     applySidebarOpen(isOpen, {
@@ -49,8 +51,8 @@ export function SidebarShell({
   return (
     <SidebarProvider
       className={className}
-      onOpenChange={setOpen}
-      open={open}
+      onOpenChange={preferences ? setPreferencesOpen : setOpen}
+      open={preferences ? preferencesOpen : open}
       /*
        * `--sidebar-width-mobile` is set for the shape's sake and currently goes unread: the
        * primitive's mobile branch styles its Sheet from a hardcoded 18rem. Below 768px the sidebar

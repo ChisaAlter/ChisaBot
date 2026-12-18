@@ -48,6 +48,16 @@ export type TurnProcessEntry = WorkEntry & {
   awaitingApproval?: boolean;
 };
 
+/** 右栏使用同一次分轮和结果配对，也包含只在对话里显示为独立卡片的调用。 */
+export type ActivityTurn = {
+  key: string;
+  title: string;
+  calls: (WorkCall & { id: string; createdAt?: string })[];
+  live: boolean;
+  stopped: boolean;
+  answered: boolean;
+};
+
 /** 一轮的干活卡（§75.1 / §90 / §93）。 */
 export type WorkEntry = {
   calls: WorkCall[];
@@ -160,6 +170,7 @@ export function compactTurns(
    * 还在跑时画实时卡；这一轮一结束，那一行整行收起（§123：胶囊只在思考和干活时出现）。
    */
   work: Map<string, WorkEntry>;
+  activityTurns: ActivityTurn[];
   /** 确定性回复引用（无彩条 `╭─` 胶囊）：服务端透传 `replyToMessageId`/`replyToExcerpt` 优先，其次多条插话推断。 */
   replyTo: Map<string, ReplyTarget & { label?: string }>;
   /** 记忆写入微胶囊提示（Memory Pill）：本轮调用了 memory_save / memory_update / memory_log 时挂在回复气泡下方。 */
@@ -206,6 +217,7 @@ export function compactTurns(
   const stoppedAfter = new Set<string>();
   const fallbackAfter = new Map<string, string>();
   const work = new Map<string, WorkEntry>();
+  const activityTurns: ActivityTurn[] = [];
   const replyTo = new Map<string, ReplyTarget & { label?: string }>();
   const memories = new Map<string, MemoryPillItem[]>();
   const noAnswerAfter = new Map<
@@ -258,9 +270,16 @@ export function compactTurns(
   ];
   for (const item of items) {
     if (sent(item)) {
-      if (current.rest.length === 0 && current.users.length > 0)
+      // A stopped turn can have no assistant rows. Its attachment and caption
+      // still belong together, but the next message starts a separate turn.
+      const previous = current.users.at(-1);
+      if (
+        current.rest.length === 0 &&
+        previous &&
+        (!stopped.has(turnOf(previous)) || turnOf(previous) === turnOf(item))
+      ) {
         current.users.push(item);
-      else {
+      } else {
         current = { users: [item], rest: [] };
         turns.push(current);
       }
@@ -378,9 +397,9 @@ export function compactTurns(
     if (browserCard) browserCards.add(browserCard.id);
     if (live) liveKey = turn.users[turn.users.length - 1]?.id ?? null;
     let workAnchor: string | null = null;
+    const calls: ActivityTurn["calls"] = [];
     // 聚合整回合思考与工具步骤：所有独立 reasoning 行全部收编进 hidden，统一由 AI 气泡内部承载，绝不悬空于气泡外。
     {
-      const calls: WorkCall[] = [];
       const reasoningParts: string[] = [];
       const reasoningSegments: LiveReasoningSegment[] = [];
       let anchor: string | null = null;
@@ -408,6 +427,7 @@ export function compactTurns(
             arguments: tool.toolCall.function.arguments,
             done: tool.result !== undefined && !stoppedCall,
             id: tool.toolCall.id,
+            ...(tool.createdAt ? { createdAt: tool.createdAt } : {}),
             failed:
               !stoppedCall &&
               tool.result !== undefined &&
@@ -563,6 +583,18 @@ export function compactTurns(
       );
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
     const isLastTurn = index === turns.length - 1;
+    const origin = turn.users.at(-1);
+    const activityKey = origin?.id ?? calls[0]?.id;
+    if (activityKey && (calls.length || isLastTurn)) {
+      activityTurns.push({
+        key: activityKey,
+        title: userExcerptById.get(activityKey) || "会话活动",
+        calls,
+        live,
+        stopped: isStopped,
+        answered,
+      });
+    }
     if (isLastTurn) {
       hasTailAssistantText = visibleBotTexts.length > 0;
     }
@@ -725,6 +757,7 @@ export function compactTurns(
     stoppedAfter,
     fallbackAfter,
     work,
+    activityTurns,
     replyTo,
     memories,
     noAnswerAfter,

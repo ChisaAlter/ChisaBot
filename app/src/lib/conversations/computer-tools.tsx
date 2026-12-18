@@ -8,7 +8,6 @@ import type { ToolOutcome } from "@/lib/computers/call";
 import {
   describeComputerToolCall,
   lastComputerStatusFor,
-  reportComputerActivity,
   reportComputerStatus,
 } from "@/lib/conversations/computer-activity";
 import {
@@ -696,21 +695,6 @@ export function ComputerTools() {
 }
 
 const lastSyncedStatusKey = new Map<string, string>();
-const BROWSER_VISUAL_TOOLS = new Set([
-  "computer_navigate",
-  "computer_read",
-  "computer_snapshot",
-  "computer_screenshot",
-  "computer_type",
-  "computer_click",
-  "computer_key",
-  "computer_scroll",
-  "computer_tabs",
-  "computer_bookmarks",
-  "computer_request_help",
-  "computer_request_sign_in",
-  "computer_request_secret",
-]);
 
 /**
  * 同步服务端（外部内核 / 无头工具）执行过的 computer_* 工具调用到右栏「计算机」状态行与「活动」列表。
@@ -849,9 +833,6 @@ export function syncComputerMessages(
   lastSyncedStatusKey.set(computerId, stateKey);
 
   if (isLive) {
-    if (BROWSER_VISUAL_TOOLS.has(latestCall.name)) {
-      reportComputerActivity(computerId);
-    }
     if (label) {
       reportComputerStatus(computerId, label, !latestCall.finished);
     }

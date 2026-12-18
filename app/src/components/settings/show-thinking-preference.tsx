@@ -1,10 +1,8 @@
-import { IconBulb } from "@tabler/icons-react";
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Switch } from "@/components/ui/switch";
@@ -21,13 +19,10 @@ export function ShowThinkingPreference() {
   const enabled = useShowThinking();
   return (
     <Item data-setting-item="general.show-thinking" size="sm">
-      <ItemMedia variant="icon">
-        <IconBulb />
-      </ItemMedia>
       <ItemContent>
         <ItemTitle>{"显示思考过程"}</ItemTitle>
         <ItemDescription>
-          {"默认关闭以保持回复简洁；开启后在 AI 回复气泡顶部显示思考过程与耗时。"}
+          {"在回复上方显示思考内容和用时。"}
         </ItemDescription>
       </ItemContent>
       <ItemActions>

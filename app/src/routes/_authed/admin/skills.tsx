@@ -177,7 +177,7 @@ function RouteComponent() {
       }
       backButton={{ label: "技能", linkProps: { to: "/settings/skills" } }}
       description={
-        "给这个部署里所有人用的技能，任何人都能用 / 加名字调用。技能不会给机器人新能力，只是告诉它怎么用已有的。"
+         "所有成员都可输入 / 和技能名调用。技能沿用机器人已有权限。"
       }
       title={"共享技能管理"}
     >

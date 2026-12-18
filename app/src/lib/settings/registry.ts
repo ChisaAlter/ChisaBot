@@ -17,17 +17,20 @@ import {
   IconRobot,
   IconRoute,
   IconServer,
+  IconSettings,
   IconShieldCheck,
   IconShieldLock,
   IconSparkles,
   IconUpload,
   IconUserPlus,
+  IconUserStar,
   IconUsers,
   IconWorld,
   IconWorldWww,
 } from "@tabler/icons-react";
 import type * as React from "react";
 import { THEMES } from "@/lib/appearance";
+import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 
 /**
  * 设置的唯一登记表（DESIGN.md §97）：左栏导航和设置搜索都从这里来，加一页 / 一项只改这里。
@@ -71,6 +74,7 @@ export type SettingsItem = {
   reveal?: SettingsItemReveal;
   /** 仅管理员可见的页内子项（在搜索结果中对普通成员过滤）。 */
   admin?: boolean;
+  desktop?: boolean;
   keywords?: readonly string[];
   /** 同分时往前排（同一个词在别处也有、但这一项才是大家要找的）。 */
   weight?: number;
@@ -100,18 +104,42 @@ export type SettingsPage = {
   items: readonly SettingsItem[];
 };
 
+export const GENERAL_SECTIONS = [
+  { id: "general", title: "常规", icon: IconSettings, items: [] },
+  { id: "appearance", title: "外观", icon: IconAdjustmentsHorizontal,
+    items: ["theme", "palette", "sky", "wallpaper", "material", "optics", "reading-size", "code-wrap"] },
+  { id: "shortcuts", title: "快捷键", icon: IconKeyboard, items: ["hotkeys", "single-key-shortcuts", "quickAskEnabled"] },
+  { id: "personalization", title: "个性化", icon: IconUserStar, items: ["instructions"] },
+];
+
+// 保留原有的 #find=general.* 地址，搜索和左栏始终打开同一分区。
+export function generalSectionForHash(hash: string) {
+  const key = decodeSettingsHash(hash).replace(/^find=general\./i, "");
+  return GENERAL_SECTIONS.find((section) => section.id === key || section.items.includes(key)) ?? GENERAL_SECTIONS[0];
+}
+
+export const DESKTOP_PREFERENCES = [
+  { id: "autoStart", title: "登录时打开", description: "登录电脑后自动启动 ChisaBot。", keywords: ["开机", "自启动"] },
+  { id: "startHidden", title: "启动时隐藏窗口", description: "在后台运行，可从菜单栏或系统托盘打开。", keywords: ["托盘"] },
+  { id: "spellcheck", title: "拼写检查", description: "在输入时标记可能的拼写错误。" },
+  { id: "hardwareAcceleration", title: "硬件加速", description: "使用图形处理器渲染界面，重启后生效。", keywords: ["GPU"] },
+  { id: "autoUpdate", title: "自动更新", description: "自动检查并下载桌面端更新。" },
+  { id: "quickAskEnabled", title: "全局随手问快捷键", description: "在任意应用中打开随手问。" },
+] as const;
+
 export const SETTINGS_PAGES: readonly SettingsPage[] = [
   // ── 通用 ──────────────────────────────────────────────
   {
     id: "general",
     group: "general",
-    title: "通用",
-    sub: "外观、对话偏好、常驻指令与快捷键",
-    icon: IconAdjustmentsHorizontal,
+    title: "常规",
+    sub: "对话显示与隐私偏好",
+    icon: IconSettings,
     to: "/settings",
     exact: true,
-    keywords: ["ty", "tongyong", "general", "preferences", "偏好"],
+    keywords: ["通用", "ty", "tongyong", "general", "preferences", "偏好"],
     items: [
+      ...DESKTOP_PREFERENCES.map((item) => ({ ...item, desktop: true })),
       {
         id: "theme",
         title: "外观模式",
@@ -307,6 +335,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         description: "每次对话都带上的要求",
         find: "常驻指令",
         keywords: [
+          "个性化",
           "指令",
           "系统提示",
           "prompt",
@@ -352,6 +381,11 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
           "blur",
           "ys",
         ],
+      },
+      {
+        id: "single-key-shortcuts",
+        title: "单字符快捷键",
+        description: "控制无需修饰键的快捷操作",
       },
       {
         id: "hotkeys",
@@ -1805,6 +1839,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
 
 export type SettingsViewer = {
   admin: boolean;
+  desktop?: boolean;
   extras: readonly string[];
   accountsUi: boolean;
   desktopLocal?: boolean;

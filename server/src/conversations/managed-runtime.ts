@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, open, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
 import type { DshPassiveHealthView } from "../../../shared/agent-core";
@@ -94,6 +94,24 @@ export function resolveDshNodeBinary(
   return "node";
 }
 
+// Finder 启动时 PATH 往往只包含系统目录。DSH 原生模块需要独立 Node，不能用 Electron 代替。
+function desktopNodeFallbacks(
+  env: Record<string, string | undefined>,
+): string[] {
+  if (process.platform !== "darwin" || env.CHISABOT_DESKTOP_LOCAL !== "true") {
+    return [];
+  }
+  return [
+    ...(env.HOME && isAbsolute(env.HOME)
+      ? [join(env.HOME, ".local/bin/node")]
+      : []),
+    "/opt/homebrew/bin/node",
+    "/usr/local/bin/node",
+    "/opt/homebrew/opt/node@24/bin/node",
+    "/usr/local/opt/node@24/bin/node",
+  ];
+}
+
 export async function readExpectedDshManifest(
   entryPath: string | null,
 ): Promise<DshExpectedManifest | undefined> {
@@ -172,6 +190,10 @@ export function createManagedDshRuntimes(options: {
     node: options.node,
     environment: env,
   });
+  const fallbacks =
+    options.node?.trim() || env.CHISABOT_DSH_NODE?.trim()
+      ? []
+      : desktopNodeFallbacks(env);
   const nodeProbeImpl = options.probeNode ?? defaultExecNodeVersion;
   let cachedNodeProbe: ManagedDshNodeProbe | null = null;
   let inflightNodeProbe: Promise<ManagedDshNodeProbe> | null = null;
@@ -198,7 +220,8 @@ export function createManagedDshRuntimes(options: {
     const looksLikePath =
       nodeBin.includes("/") || nodeBin.includes("\\") || nodeBin.includes(":");
     return (
-      looksLikePath && norm(resolve(nodeBin)) === norm(resolve(process.execPath))
+      looksLikePath &&
+      norm(resolve(nodeBin)) === norm(resolve(process.execPath))
     );
   }
 
@@ -227,43 +250,40 @@ export function createManagedDshRuntimes(options: {
     };
   }
 
+  async function probeBinary(binary: string): Promise<ManagedDshNodeProbe> {
+    const checkedAt = new Date().toISOString();
+    const raw = await nodeProbeImpl(binary).catch(() => ({
+      version: null,
+      error: undefined,
+    }));
+    const version = parseNodeVersion(raw.version)?.version ?? null;
+    const supported = isSupportedDshNodeVersion(version);
+    const result = { binary, version, supported, checkedAt };
+    if (supported) return result;
+    return {
+      ...result,
+      error: version
+        ? `当前 Node.js 版本（${version}）低于 DSH 执行内核所需的 ${MIN_DSH_NODE_VERSION}，请升级 Node.js 后重试。`
+        : (raw.error ??
+          `未检测到可用的 Node.js 运行时（DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}）。`),
+    };
+  }
+
   async function checkNodeVersion(
     opts: { refresh?: boolean } = {},
   ): Promise<ManagedDshNodeProbe> {
     if (!opts.refresh && cachedNodeProbe) return cachedNodeProbe;
     if (!opts.refresh && inflightNodeProbe) return inflightNodeProbe;
     const task = (async (): Promise<ManagedDshNodeProbe> => {
-      const checkedAt = new Date().toISOString();
-      const rawResult = await nodeProbeImpl(nodeBin).catch(() => ({
-        version: null,
-        error: `未检测到可用的 Node.js 运行时（DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}）。`,
-      }));
-      const parsed = parseNodeVersion(rawResult.version);
-      if (!parsed) {
-        const result: ManagedDshNodeProbe = {
-          binary: nodeBin,
-          version: null,
-          supported: false,
-          checkedAt,
-          error:
-            rawResult.error ??
-            `未检测到可用的 Node.js 运行时（DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}）。`,
-        };
-        cachedNodeProbe = result;
-        return result;
+      let result = await probeBinary(nodeBin);
+      for (const binary of fallbacks) {
+        if (result.supported) break;
+        if (!existsSync(binary)) continue;
+        const alternative = await probeBinary(binary);
+        if (alternative.supported || (!result.version && alternative.version)) {
+          result = alternative;
+        }
       }
-      const supported = isSupportedDshNodeVersion(parsed.version);
-      const result: ManagedDshNodeProbe = {
-        binary: nodeBin,
-        version: parsed.version,
-        supported,
-        checkedAt,
-        ...(supported
-          ? {}
-          : {
-              error: `当前 Node.js 版本（${parsed.version}）低于 DSH 执行内核所需的 ${MIN_DSH_NODE_VERSION}，请升级 Node.js 后重试。`,
-            }),
-      };
       cachedNodeProbe = result;
       return result;
     })().finally(() => {
@@ -406,7 +426,7 @@ export function createManagedDshRuntimes(options: {
     );
     // Runtime lifetime outlives a web-server observer. The private home/token is the reconnect path.
     const log = await open(join(home, "host.log"), "a", 0o600);
-    const child = spawn(nodeBin, [source], {
+    const child = spawn(nodeProbe.binary, [source], {
       cwd: home,
       env: environment,
       detached: true,

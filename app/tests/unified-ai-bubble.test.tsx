@@ -1,4 +1,3 @@
-import type { Message } from "@ag-ui/core";
 import {
   afterAll,
   afterEach,
@@ -7,6 +6,7 @@ import {
   expect,
   test,
 } from "bun:test";
+import type { Message } from "@ag-ui/core";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -371,6 +371,28 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
       ui.setShowThinking(false);
     });
     expect(view.queryByTestId("chat-work-done")).toBeNull();
+  });
+
+  test("an empty stopped turn does not mark the next answer as stopped", () => {
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [
+            userMsg("first", "停止这一轮"),
+            userMsg("next", "读取总数"),
+            assistantMsg("answer", "1492"),
+          ],
+          stoppedTurns: new Set(["first"]),
+        }),
+      ),
+    );
+    const answer = view.getByText("1492").closest('[data-slot="bubble"]');
+    expect(answer).not.toBeNull();
+    expect(answer?.textContent).not.toContain("已停止");
+    expect(view.container.textContent).toContain("已停止");
   });
 
   test("error, stopped, and browser-tool turns stay inside AI bubbles with zero above-composer status bar", () => {

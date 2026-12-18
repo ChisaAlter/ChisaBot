@@ -181,7 +181,7 @@ function PagesPage() {
             {"让机器人做个页面"}
           </Button>
         }
-        description="机器人做的网页：行程、邀请函、报告、作品集……每个页面一个不公开列出的链接，拿到链接的人不用登录就能看。在聊天里让机器人「做个页面」或「改一下页面」即可，每次改动都存成新的一版。"
+        description="持有链接的任何人都能直接查看页面。每次修改都会保留历史版本。"
         title="页面"
       >
         {list.isPending ? (
@@ -300,7 +300,7 @@ function PagesPage() {
             <span className="flex flex-col items-center gap-3">
               <span>
                 {
-                  "还没有页面。在聊天里跟机器人说「把这个内容做成一个页面」，或选一个起手句填入输入框补完："
+                   "选一个示例，补充内容后发给机器人生成页面。"
                 }
               </span>
               <span className="flex flex-wrap items-center justify-center gap-2">

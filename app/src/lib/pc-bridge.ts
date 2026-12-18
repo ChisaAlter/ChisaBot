@@ -34,6 +34,8 @@ export type PcLocalState = {
   forceLocalApproval: boolean;
   autoStart: boolean;
   startHidden: boolean;
+  hardwareAcceleration?: boolean;
+  spellcheck?: boolean;
   /** 自动更新（docs/online-update.md §PC）。旧客户端没有这个字段，网页就不显示更新设置。 */
   autoUpdate?: boolean;
   /** 是否启用全局随手问快捷键。 */
@@ -218,6 +220,8 @@ export type PcLocalPatch = Partial<
     | "forceLocalApproval"
     | "autoStart"
     | "startHidden"
+    | "hardwareAcceleration"
+    | "spellcheck"
     | "autoUpdate"
     | "quickAskEnabled"
     | "quickAskShortcut"

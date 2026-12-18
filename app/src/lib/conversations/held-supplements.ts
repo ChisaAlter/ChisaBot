@@ -62,6 +62,7 @@ export function shouldStopOnEscape(event: {
 
 type StopAttempt = {
   handle: StopHandle;
+  onConfirmed: () => void;
   phase: "sending" | "waiting" | "failed";
 };
 
@@ -69,14 +70,20 @@ type StopAttempt = {
 export function useStopRequest(threadId: string) {
   const [attempt, setAttempt] = useState<StopAttempt | null>(null);
   const current = attempt?.handle.current() ? attempt : null;
-  const send = (handle: StopHandle | null) => {
+  const send = (handle: StopHandle | null, onConfirmed: () => void) => {
     if (!handle?.current()) return;
-    const next: StopAttempt = { handle, phase: "sending" };
+    const next: StopAttempt = { handle, onConfirmed, phase: "sending" };
     setAttempt(next);
     const settle = (phase: StopAttempt["phase"]) => {
-      setAttempt((prev) => prev === next ? { handle, phase } : prev);
+      setAttempt((prev) => (prev === next ? { ...next, phase } : prev));
     };
-    void handle.send().then(() => settle("waiting"), () => settle("failed"));
+    void handle.send().then(
+      ({ stopped }) => {
+        if (stopped && handle.current()) onConfirmed();
+        settle("waiting");
+      },
+      () => settle("failed"),
+    );
   };
   // A failed request is retryable until the turn ends. Do not detach an admission in flight.
   useExternalConnection(
@@ -110,6 +117,8 @@ export function useStopRequest(threadId: string) {
     failed: current?.phase === "failed",
     stopping: current?.phase === "sending" || current?.phase === "waiting",
     send,
-    retry: () => send(current?.handle ?? null),
+    retry: () => {
+      if (current) send(current.handle, current.onConfirmed);
+    },
   };
 }

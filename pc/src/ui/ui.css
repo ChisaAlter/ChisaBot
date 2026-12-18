@@ -10,7 +10,26 @@
 }
 html { font-size: 16px; }
 html, body { height: 100%; }
-body { overflow: hidden; transition: none !important; } /* 本机窗口一打开就是最终天空，不从默认色渐变过来 */
+body {
+  color-scheme: light;
+  --window-paper: light-dark(#faf9f9, #202124);
+  --window-group: light-dark(#f1f0f1, #2c2d30);
+  --window-line: light-dark(#dedde0, #45474b);
+  --ink-1: light-dark(#202126, #f2f3f5);
+  --ink-2: light-dark(#43464d, #d0d1d6);
+  --ink-3: light-dark(#646368, #b6b6bb);
+  --surface-solid-elevated: var(--window-paper);
+  --surface-solid-control: light-dark(#fff, #343539);
+  --glass-2: var(--window-group);
+  --line-strong: var(--window-line);
+  --ink-primary: var(--ink-1);
+  --on-primary: var(--window-paper);
+  overflow: hidden;
+  background: var(--window-paper);
+  color: var(--ink-1);
+  transition: none !important;
+}
+.dark body { color-scheme: dark; }
 button, input, select, textarea { font: inherit; color: inherit; outline: none; }
 a, button, summary, input, select, textarea, [tabindex] { -webkit-tap-highlight-color: transparent; }
 :is(a, button, summary, input, select, textarea, [tabindex]):is(:focus, :focus-visible) {
@@ -33,12 +52,12 @@ a, button, summary, input, select, textarea, [tabindex] { -webkit-tap-highlight-
 
 /* ---------- 实色提升面板（与网页单通道设计令牌同值，零无条件 backdrop-filter 模糊）---------- */
 .auth-card {
-  border-radius: var(--r-xl); border: 1px solid var(--line-strong); background: var(--surface-solid-elevated);
-  box-shadow: var(--shadow-2), var(--inset-hl);
+  border-radius: 21px; border: 1px solid var(--window-line); background: var(--window-paper);
+  box-shadow: 0 5px 24px light-dark(#1823360a, #0002);
 }
 .sg-card {
-  border-radius: var(--r-bubble, 16px); border: 1px solid var(--line-strong); background: var(--surface-solid-elevated);
-  box-shadow: var(--shadow-1), var(--inset-hl);
+  border-radius: 14px; border: 0; background: var(--window-group);
+  box-shadow: none;
 }
 .sg-srow { display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 14px 20px; }
 .sg-srow + .sg-srow { border-top: 1px solid var(--line); }

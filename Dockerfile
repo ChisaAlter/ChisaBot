@@ -60,6 +60,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM base AS deps
 
 WORKDIR /src
+# Keep completed downloads across retries and share them with the production install.
+ENV BUN_INSTALL_CACHE_DIR=/var/cache/chisabot/bun
 
 # Manifests first, so editing a source file does not reinstall the world.
 COPY package.json bun.lock ./
@@ -74,7 +76,8 @@ COPY server/package.json server/package.json
 # `shared/` walks up to a root `node_modules` that does not have them and the build fails. The hoisted
 # layout puts every package at the root, which is also the layout the running ChisaBot images have
 # always had (deploy/Dockerfile.zh installs the same way).
-RUN bun install --frozen-lockfile --omit=peer --linker hoisted
+RUN --mount=type=cache,target=/var/cache/chisabot/bun,sharing=locked \
+    bun install --frozen-lockfile --omit=peer --linker hoisted
 
 # The lockfile travels with the manifest, because `--frozen-lockfile` with no lockfile in the context
 # is not an error: bun resolves afresh, succeeds, and the flag has decorated nothing. With both files
@@ -82,11 +85,13 @@ RUN bun install --frozen-lockfile --omit=peer --linker hoisted
 # pinned twenty-odd lines above for the same reason; this is the install below it.
 COPY agent-computer/package.json agent-computer/package.json
 COPY agent-computer/bun.lock agent-computer/bun.lock
-RUN cd agent-computer && bun install --frozen-lockfile
+RUN --mount=type=cache,target=/var/cache/chisabot/bun,sharing=locked \
+    cd agent-computer && bun install --frozen-lockfile
 
 # A second tree with the build-time dependencies left out, for the runtime stage to take. Vite,
 # biome, typescript and the test tooling are a gigabyte that nothing in a running container imports.
-RUN mkdir -p /prod && cp package.json bun.lock /prod/ \
+RUN --mount=type=cache,target=/var/cache/chisabot/bun,sharing=locked \
+    mkdir -p /prod && cp package.json bun.lock /prod/ \
   && cp -r patches /prod/patches \
   && cd /prod && mkdir -p app server agent-computer \
   && cp /src/app/package.json app/package.json \
@@ -178,11 +183,13 @@ RUN mkdir -p /app/server /app/examples /app/runtime/dsh /app/deploy/dsh /app/age
 # `apt-get update` and install named packages, never `sudo cat /proc/1/environ` or arbitrary flags.
 # Run with `--security-opt no-new-privileges` where supported; per-Bot computers + gVisor remain
 # the isolation boundary for untrusted model code.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    --mount=type=cache,target=/var/cache/apt/archives,sharing=locked \
+    apt-get -o Acquire::Retries=4 update \
+  && apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
       postgresql-16 postgresql-16-pgvector \
       python3 python3-pip python3-venv python-is-python3 python3-openpyxl python3-docx \
       sudo \
-  && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/lib/postgresql/data /var/run/postgresql \
   && chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql \
   && python -c 'import openpyxl, docx' \

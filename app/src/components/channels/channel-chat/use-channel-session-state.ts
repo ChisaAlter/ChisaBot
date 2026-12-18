@@ -14,6 +14,7 @@ import {
   takeFirstMessage,
 } from "@/lib/channels/transcript-messages";
 import { useConversationSession } from "@/lib/chat/session-client";
+import { useThreadModelOverride } from "@/lib/chat/thread-model-overrides";
 import { bindAgentBot } from "@/lib/conversations/active-bot";
 import {
   consumePrefetchedInboxState,
@@ -92,8 +93,9 @@ export function useChannelSessionState(params: UseChannelSessionStateParams) {
    */
   const modelState = useQuery(agentModelQueryOptions(runtimeAgentId));
   const modelCatalog = useQuery(modelCatalogQueryOptions());
+  const { modelId } = useThreadModelOverride(channel.threadId);
   const modelMissing = shouldCheckCatalogModelMissing(modelMode)
-    ? modelMissingFromCatalog(modelState.data, modelCatalog.data)
+    ? modelMissingFromCatalog(modelId ? { model: modelId } : modelState.data, modelCatalog.data)
     : false;
   const modelMissingRef = useRef(modelMissing);
   modelMissingRef.current = modelMissing;

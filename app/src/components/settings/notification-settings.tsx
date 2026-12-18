@@ -1,13 +1,10 @@
 import {
-  IconBell,
   IconBellRinging,
   IconDeviceMobile,
-  IconEyeOff,
   IconPlayerPlay,
   IconPlus,
   IconSend,
   IconTrash,
-  IconVolume,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useId, useRef, useState } from "react";
@@ -263,7 +260,7 @@ export function diagnoseBrowserNotification(
     badgeTone: "ok",
     badgeDot: true,
     description:
-      "系统弹窗通知已就绪，AI 回复完成或需要确认时将发送桌面提醒，点击通知可直接聚焦并跳转到对应会话。",
+      "回复完成或需要确认时提醒你，点按通知即可回到对话。",
     switchChecked: true,
     switchDisabled: false,
     canTest: true,
@@ -582,11 +579,7 @@ export function NotificationPreferencesSection() {
 
   return (
     <PageSection
-      description={
-        "AI 回复完成或等待审批时自动提醒。正在查看的当前会话会自动抑制重复弹窗，不吞其他机器人的通知。"
-      }
       settingItem="notifications.preferences general.notifications"
-      title={"通知偏好"}
     >
       <PageRows>
         <SettingsRow
@@ -619,7 +612,6 @@ export function NotificationPreferencesSection() {
               </p>
             ) : undefined
           }
-          icon={IconBellRinging}
           kind="toggle"
           onCheckedChange={(next) => {
             void handleDesktopToggle(next);
@@ -659,13 +651,12 @@ export function NotificationPreferencesSection() {
           checked={effectiveExcerptChecked}
           description={
             privacyMaskActive
-              ? "全局隐私遮罩模式开启中，系统桌面通知已自动隐藏消息摘要，仅显示通用安全提醒；关闭隐私遮罩后自动恢复原有设置。"
+              ? "隐私遮罩模式开启中，关闭后会恢复原来的摘要设置。"
               : excerptEnabled
-                ? "在系统桌面通知中展示清洗后的单行纯文本摘要（自动剥离推理思考草稿与内联图片数据）。"
-                : "已隐藏具体消息正文，系统桌面通知仅提示收到新回复或任务状态，防止投屏与旁人窥视。"
+                ? "在桌面通知中预览一行消息正文。"
+                : "只提示新回复或任务状态。"
           }
           disabled={privacyMaskActive}
-          icon={IconEyeOff}
           kind="toggle"
           onCheckedChange={(next) => {
             setNotificationExcerptEnabled(next);
@@ -695,7 +686,6 @@ export function NotificationPreferencesSection() {
           description={
             selectedFreqOption?.description ?? "选择触发主动提醒的时机。"
           }
-          icon={IconBell}
           kind="control"
           title={"通知频率"}
         />
@@ -733,7 +723,6 @@ export function NotificationPreferencesSection() {
               value={sound}
             />
           }
-          icon={IconVolume}
           kind="control"
           title={"回复提示音"}
         />

@@ -15,6 +15,7 @@ import type {
   DshEvent,
   DshHostClient,
 } from "../../runtime/dsh/src/client.mjs";
+import { defaultScenarioRoute } from "../../shared/model-scenario-routing";
 import { createAgentCoreEngineService } from "../src/agents/core-engine-service";
 import { CoreRoutedAgent } from "../src/agents/core-routed-agent";
 import { createCoreSessionLedger } from "../src/agents/core-session-ledger";
@@ -79,6 +80,7 @@ type FakeSessionState = {
 };
 
 class FakeDshHost {
+  lastPrimary?: DshBindingInput["model"]["primary"];
   readonly sessions = new Map<string, FakeSessionState>();
   disconnectAfterPrompt = false;
   failHealthProbe = false;
@@ -138,6 +140,7 @@ class FakeDshHost {
         return h;
       },
       async bind(binding: DshBindingInput) {
+        host.lastPrimary = binding.model.primary;
         const existing = host.sessions.get(binding.sessionId);
         if (existing) {
           existing.runId = binding.runId;
@@ -365,7 +368,7 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
     };
   }
 
-  function makeCoreRoutedAgent(): CoreRoutedAgent {
+  function makeCoreRoutedAgent(effort: "medium" | "default" = "default"): CoreRoutedAgent {
     const dshBinding = makeDshBinding();
     const runtime: AgentCoreRuntime = {
       coreEngineService,
@@ -408,6 +411,7 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
             supportsImages: false,
           }),
           fallbacks: async () => [],
+          scenarioFor: async () => ({ ...defaultScenarioRoute(), effort }),
           ...(coreMeta ? coreMeta : {}),
         }),
     });
@@ -519,6 +523,37 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
     sharedDshClientPool.release(nextEndpoint, client);
     return nextEndpoint;
   }
+
+  test("an admitted retry of a paused turn reuses its parent and leaves effort mapping to the proxy", async () => {
+    if (!handle) throw new Error("DB not initialized");
+    fakeHost = new FakeDshHost();
+    useHostClient(fakeHost.createClient());
+    const threadId = `th-retry-${Date.now()}`;
+    const messages: Message[] = [{ id: "question", role: "user", content: "你好" }];
+    await backend.client.getOrCreateThread({ threadId, userId: OWNER_ID, agentId: BOT_ID });
+    await handle.db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET messages=$2::text::jsonb WHERE id=$1",
+      [threadId, JSON.stringify(messages)],
+    );
+    await backend.inbox.pause(threadId);
+    const { revision } = await truncateThread(handle.db, {
+      threadId, ownerUserId: OWNER_ID, fromMessageId: "question", mode: "regenerate",
+    });
+    const { record } = await backend.commands.accept(OWNER_ID, BOT_ID, {
+      threadId, runId: "retry", messages, tools: [], context: [], state: {},
+      forwardedProps: { chisabotRegenerateRevision: revision },
+    });
+    const agent = makeCoreRoutedAgent("medium");
+    const pin = await agent.prepareAdmissionPin({ actorId: OWNER_ID, threadId, runId: record.run_id });
+    if (pin) await coreEngineService.commitAdmissionPin(pin);
+    const events = await lastValueFrom(
+      backend.runner.run({ threadId, agent, input: record.input }).pipe(toArray()),
+    );
+    expect(events.some((event) => event.type === EventType.RUN_FINISHED)).toBe(true);
+    expect(await backend.inbox.isPaused(threadId)).toBe(false);
+    expect(fakeHost.lastPrimary?.model).toBe("test-model");
+    expect(fakeHost.lastPrimary?.reasoningEffort).toBeUndefined();
+  }, 20_000);
 
   test("normal send via CoreRoutedAgent settles chisabot_dsh_runs immediately and recovery sweep never emits false edit error", async () => {
     if (!handle) throw new Error("DB not initialized");

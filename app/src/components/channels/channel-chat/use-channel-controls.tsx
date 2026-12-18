@@ -18,6 +18,7 @@ import type { Attachment } from "@/lib/chat/attachment-state";
 import type { ConversationSession } from "@/lib/chat/session-client";
 import type { ThreadActivity } from "@/lib/conversations/bot-thread";
 import { lastUserIndex } from "@/lib/conversations/regenerate";
+import { useComputerAvailable } from "@/lib/deployment/queries";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { HISTORY_UNAVAILABLE_NOTICE, turnAnswered } from "./chat-helpers";
 import { HistoryNotice } from "./history-notice";
@@ -215,6 +216,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
     [historyNotice, handleRetryHistoryRead],
   );
   const noticeReady = isReady && !restoring;
+  const computerAvailable = useComputerAvailable();
   const handoffNoticeReady = noticeReady && channelActive;
   const notice = useMemo(
     () => (
@@ -229,12 +231,14 @@ export function useChannelControls(params: UseChannelControlsParams) {
           channelId={channel.id}
           onAnswer={handlePendingQuestionAnswer}
         />
-        <HandoffResumeNotice
-          botId={runtimeAgentId}
-          agent={agent}
-          ready={handoffNoticeReady}
-          run={handleHandoffResumeRun}
-        />
+        {computerAvailable ? (
+          <HandoffResumeNotice
+            botId={runtimeAgentId}
+            agent={agent}
+            ready={handoffNoticeReady}
+            run={handleHandoffResumeRun}
+          />
+        ) : null}
         <ToolOutcomeNotice
           agent={agent}
           ready={noticeReady}
@@ -258,6 +262,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
       channel.id,
       runtimeAgentId,
       agent,
+      computerAvailable,
       handoffNoticeReady,
       noticeReady,
       channelActive,

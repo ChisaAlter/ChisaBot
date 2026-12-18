@@ -884,9 +884,7 @@ export function AppearancePreferences({
             </Button>
           ) : null
         }
-        description={"外观模式、色彩主题、背景画布与界面材质，保存在此浏览器。"}
         settingItem="外观"
-        title={"外观"}
       >
         <PageRows>
           {/* 1. 外观模式 */}
@@ -895,12 +893,7 @@ export function AppearancePreferences({
             data-setting-item="general.theme 外观模式 主题"
           >
             <div className="ap-row">
-              <div>
-                <div className="ap-title">{"外观模式"}</div>
-                <div className="ap-desc">
-                  {"跟随系统自动切换，或固定为浅色 / 深色（与账号菜单同步）。"}
-                </div>
-              </div>
+              <div className="ap-title">{"外观模式"}</div>
               <GlassTabs<AppearanceMode>
                 ariaLabel="外观模式"
                 items={MODE_OPTIONS.map(({ value, label, Icon }) => ({
@@ -928,16 +921,7 @@ export function AppearancePreferences({
             className="ap-section"
             data-setting-item="general.palette 色彩主题 主题配色 主题色"
           >
-            <div className="ap-head">
-              <div>
-                <div className="ap-title">{"色彩主题"}</div>
-                <div className="ap-desc">
-                  {
-                    "统一决定强调色、面板微染色与净色画布基调，不会改变背景类型。"
-                  }
-                </div>
-              </div>
-            </div>
+            <div className="ap-title">{"色彩主题"}</div>
 
             <fieldset
               aria-label="色彩主题选择"
@@ -1069,12 +1053,7 @@ export function AppearancePreferences({
             data-setting-item="general.sky general.wallpaper 背景画布 动态天空 背景壁纸"
           >
             <div className="ap-head">
-              <div>
-                <div className="ap-title">{"背景画布"}</div>
-                <div className="ap-desc">
-                  {"窗口最底层唯一画布，在净色、动态天空与壁纸间三选一。"}
-                </div>
-              </div>
+              <div className="ap-title">{"背景画布"}</div>
               <div className="ap-actions">
                 <GlassTabs<CanvasKind>
                   ariaLabel="背景画布类型"
@@ -1095,7 +1074,7 @@ export function AppearancePreferences({
             {config.canvas.kind === "pure" ? (
               <p className="ap-hint" data-testid="canvas-pure-hint">
                 {
-                  "极简主题微渐变，随当前色彩主题与浅/深模式自动过渡，零动画与 GPU 开销。"
+                  "背景色随主题和外观模式变化。"
                 }
               </p>
             ) : null}
@@ -1515,7 +1494,7 @@ export function AppearancePreferences({
                 <div className="ap-title">{"界面材质"}</div>
                 <div className="ap-desc">
                   {
-                    "控制侧栏、浮层与对话气泡的透光层次；纯 CSS 驱动，按需零模糊。"
+                    "调整侧栏、浮层和对话气泡的透明度。"
                   }
                 </div>
               </div>
@@ -1560,7 +1539,7 @@ export function AppearancePreferences({
                 <div className="ap-title">{"静止动态背景（省电）"}</div>
                 <div className="ap-desc">
                   {
-                    "仅对动态天空生效：将流云定格在静态画面并停止动画循环，降低电量与 GPU 占用。"
+                    "暂停动态天空中的云层动画，减少耗电。"
                   }
                 </div>
               </div>

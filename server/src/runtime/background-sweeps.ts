@@ -53,6 +53,7 @@ import type { DatabaseNotificationDriver } from "../db/listener";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
+import { STALE_LOCK_SWEEP_MS } from "../local-conversations/run-support";
 import type { SignInService } from "../passwords/service";
 import type { PluginStore } from "../plugins/store";
 import { createPrivateShareCheck } from "../proactive/private-share";
@@ -67,7 +68,7 @@ import type {
 } from "../responsibilities/types";
 import { createTurnRunner } from "../turns/run-turn";
 import { markUntrusted } from "../untrusted-content";
-import { repeatAfterEach } from "../work/loop";
+import { repeatAfterEach, repeatWithBackoff } from "../work/loop";
 import { createWorkQueue, type WorkQueue } from "../work/queue";
 import { startHandoffAndSummarySweeps } from "./handoff-and-summary-sweeps";
 import type { TurnRunnerFn } from "./service-types";
@@ -651,7 +652,26 @@ export async function startBackgroundSweeps(deps: {
       logScenarioRouteEvent,
     });
 
+  const lockSweep = config.releaseLocksOnStart
+    ? repeatWithBackoff({
+        delaysMs: [STALE_LOCK_SWEEP_MS],
+        async run() {
+          const report = await localBackend.client.sweepExpiredLocks();
+          if (report.threads || report.runs) {
+            console.info(
+              JSON.stringify({ type: "conversation-locks-swept", ...report }),
+            );
+          }
+          return Boolean(report.threads || report.runs);
+        },
+        onError(error) {
+          console.warn("sweeping expired conversation locks failed", reasonWithoutStatement(error));
+        },
+      })
+    : undefined;
+
   function stopSyncSweeps() {
+    lockSweep?.stop();
     stopSearchBackfill();
     responsibilitySweep.stop();
     wakeUpSweep.stop();

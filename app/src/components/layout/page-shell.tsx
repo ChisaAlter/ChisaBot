@@ -90,9 +90,10 @@ export const PageHeader = memo(function PageHeader({
       <div className="ph-main">
         {eyebrow && !media ? <div className="ph-eyebrow">{eyebrow}</div> : null}
         <h1 className="ph-title page-title">{title}</h1>
-        {description ? <p className="ph-desc">{description}</p> : null}
+        {media && description ? <p className="ph-desc">{description}</p> : null}
       </div>
       {action ? <div className="ph-actions">{action}</div> : null}
+      {!media && description ? <p className="ph-desc">{description}</p> : null}
     </header>
   );
 });

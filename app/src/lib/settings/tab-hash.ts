@@ -1,5 +1,15 @@
-import { useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
+import { useState } from "react";
+
+export function decodeSettingsHash(hash: string): string {
+  const cleaned = hash.replace(/^#/, "").trim();
+  try {
+    return decodeURIComponent(cleaned);
+  } catch {
+    // A truncated percent escape in a copied link must not break the settings page.
+    return cleaned;
+  }
+}
 
 /**
  * 解析设置 URL hash（`#find=<page.item>` 或 `#<anchor>`），返回其归属的分页标签。
@@ -9,22 +19,14 @@ export function resolveTabTarget<Tab extends string>(
   hash: string,
   anchorToTab: Readonly<Record<string, Tab>>,
 ): Tab | null {
-  const cleaned = hash.replace(/^#/, "").trim();
-  if (!cleaned) return null;
-  let decoded = cleaned;
-  try {
-    decoded = decodeURIComponent(cleaned);
-  } catch {
-    decoded = cleaned;
-  }
+  const decoded = decodeSettingsHash(hash);
   const key = decoded.startsWith("find=") ? decoded.slice(5) : decoded;
   if (!key) return null;
-  const direct = anchorToTab[key];
-  if (direct) return direct;
+  if (Object.hasOwn(anchorToTab, key)) return anchorToTab[key] ?? null;
   const dot = key.indexOf(".");
   if (dot > 0) {
-    const itemOnly = anchorToTab[key.slice(dot + 1)];
-    if (itemOnly) return itemOnly;
+    const item = key.slice(dot + 1);
+    if (Object.hasOwn(anchorToTab, item)) return anchorToTab[item] ?? null;
   }
   return null;
 }

@@ -1,7 +1,6 @@
 import { type ClientRequestBody, tryClient } from "@/lib/client";
 import {
   describeComputerCall,
-  reportComputerActivity,
   reportComputerStatus,
 } from "@/lib/conversations/computer-activity";
 import { normalizeCommandTimeout } from "../../../../shared/command-timeout";
@@ -26,8 +25,6 @@ export async function callComputer(
   init?: { method?: string; body?: ClientRequestBody },
   signal?: AbortSignal,
 ): Promise<ToolOutcome> {
-  // Announce before the call so the screen can open while the action is running.
-  reportComputerActivity(botId);
   const label = describeComputerCall(path, init?.body);
   if (label) reportComputerStatus(botId, label, true);
   try {

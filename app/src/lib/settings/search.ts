@@ -1,4 +1,4 @@
-import { groupLabel, type SettingsItem, type SettingsPage, type SettingsViewer, visiblePages } from "./registry";
+import { generalSectionForHash, groupLabel, type SettingsItem, type SettingsPage, type SettingsViewer, visiblePages } from "./registry";
 
 /**
  * 设置搜索（DESIGN.md §97）：在登记表里搜页和页里的项。标题、说明、同义词（中文 / 拼音首字母 / 英文）、组名都算。
@@ -54,6 +54,8 @@ export function searchSettings(query: string, viewer: SettingsViewer, limit = 12
     if (pageScore) hits.push({ id: page.id, page, title: page.title, description: page.sub, path: group || "设置", score: pageScore });
     for (const item of page.items) {
       if (item.admin && !viewer.admin) continue;
+      if (item.desktop && !viewer.desktop) continue;
+      const section = page.id === "general" ? generalSectionForHash(item.id).title : pagePath;
       // 项也认页的标题（「模型 备用」）：页名命中的词不再要求项自己命中。
       const itemScore = (() => {
         let total = 0;
@@ -67,7 +69,7 @@ export function searchSettings(query: string, viewer: SettingsViewer, limit = 12
         }
         return ownHits ? total + (item.weight ?? 0) : 0;
       })();
-      if (itemScore) hits.push({ id: `${page.id}.${item.id}`, page, item, title: item.title, description: item.description, path: pagePath, score: itemScore });
+      if (itemScore) hits.push({ id: `${page.id}.${item.id}`, page, item, title: item.title, description: item.description, path: section, score: itemScore });
     }
   }
   return hits.sort((a, b) => b.score - a.score || a.title.length - b.title.length).slice(0, limit);

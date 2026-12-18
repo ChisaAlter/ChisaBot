@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { botUi, setBotUi } from "@/lib/chat/ui-memory";
+import { type BotUi, botUi, setBotUi } from "@/lib/chat/ui-memory";
 import { formatHotkey, type HotkeyCombo } from "@/lib/hotkeys/hotkeys";
 import {
   readStoredPreference,
@@ -13,7 +13,8 @@ import {
  * module store both read, persisted in the same `expanded` / `collapsed` vocabulary as the left
  * roster (`lib/sidebar.ts`). Only an exact `collapsed` starts it closed.
  */
-export const PANEL_RAIL_STORAGE_KEY = "chisabot-panel-rail";
+// 旧的可选面板默认收起。动态栏首次使用时展开，此后记住用户的选择。
+export const PANEL_RAIL_STORAGE_KEY = "chisabot-activity-rail";
 
 /** Ctrl+Alt+B (⌘⌥B on a Mac) — Ctrl+B is the left roster's, so the pair reads as one family. */
 export const PANEL_RAIL_HOTKEY: HotkeyCombo = { key: "b", mod: true, alt: true };
@@ -26,7 +27,7 @@ let railBot: string | undefined;
 
 export function setPanelRailOpen(next: boolean) {
   // 按机器人记：哪怕全局的值没变（别的机器人也是这个状态），这个机器人的选择也要记下。
-  if (railBot) setBotUi(railBot, { railOpen: next });
+  if (railBot) setBotUi(railBot, { activityRailOpen: next });
   if (next === open) return;
   open = next;
   writeStoredPreference(PANEL_RAIL_STORAGE_KEY, next ? "expanded" : "collapsed");
@@ -40,8 +41,8 @@ export function setPanelRailOpen(next: boolean) {
 export function showRailFor(botId: string | undefined): number | undefined {
   railBot = botId;
   const memo = botUi(botId);
-  if (memo?.railOpen !== undefined && memo.railOpen !== open) {
-    open = memo.railOpen;
+  if (memo?.activityRailOpen !== undefined && memo.activityRailOpen !== open) {
+    open = memo.activityRailOpen;
     writeStoredPreference(PANEL_RAIL_STORAGE_KEY, open ? "expanded" : "collapsed");
     for (const listener of listeners) listener();
   }
@@ -65,11 +66,38 @@ export function usePanelRailOpen(): boolean {
   );
 }
 
+export type RailSection = NonNullable<BotUi["railSection"]>;
+
+export function setRailSection(botId: string | undefined, section: RailSection) {
+  setBotUi(botId, { railSection: section });
+  for (const listener of listeners) listener();
+}
+
+export function useRailSection(botId: string | undefined): RailSection {
+  return useSyncExternalStore(subscribe, () => {
+    const section = botUi(botId)?.railSection;
+    return section === "panels" || section === "tasks" ? section : "activity";
+  }, () => "activity" as const);
+}
+
+export function setPinnedPanel(botId: string, panelId: string | null) {
+  setBotUi(botId, { pinnedPanelId: panelId });
+  for (const listener of listeners) listener();
+}
+
+export function usePinnedPanel(botId: string | undefined) {
+  return useSyncExternalStore(
+    subscribe,
+    () => botUi(botId)?.pinnedPanelId ?? null,
+    () => null,
+  );
+}
+
 /**
- * 窄窗口（< 1280px）里面板栏放不下，改成从右边滑出的抽屉。它的开合只在本次会话里记，不持久化：
- * 窄窗口每次打开都先看聊天，要看面板时点右边缘的「面板」把手或机器人「⋯ → 自定义面板」。
+ * 窄窗口改成从右边滑出的抽屉。它的开合只在本次会话里记，不持久化：
+ * 窄窗口每次打开都先看聊天，顶栏按钮打开动态与面板。
  */
-export const PANEL_RAIL_WIDE_QUERY = "(min-width: 1280px)";
+export const PANEL_RAIL_WIDE_QUERY = "(min-width: 900px)";
 let sheetOpen = false;
 const sheetListeners = new Set<() => void>();
 
@@ -92,9 +120,7 @@ export function panelSheetOpenSource(): PanelSheetOpenSource {
 }
 
 /**
- * 「用户打开右抽屉」的唯一入口：右边缘「面板」把手、机器人「⋯ → 自定义面板」，以及之后
- * 「在活动里看」这类按钮都走这里。抽屉没开时打开，只压一个返回标记；已经开着时什么都不做、不写
- * history（之后在抽屉里切标签一律 replace）。
+ * 顶栏和「查看操作记录」共用同一个抽屉入口。首次打开只压一个返回标记。
  */
 export function openPanelSheet(source: PanelSheetOpenSource = "user") {
   if (sheetOpen) return;
@@ -113,8 +139,9 @@ export function usePanelSheetOpen(): boolean {
   );
 }
 
-/** 宽窗口展开右侧面板栏，窄窗口打开面板抽屉。机器人「⋯ → 自定义面板」用它。 */
-export function showPanels() {
+/** 从 Bot 资料打开自定义面板。 */
+export function showPanels(botId = railBot) {
+  setRailSection(botId, "panels");
   if (typeof window !== "undefined" && window.matchMedia(PANEL_RAIL_WIDE_QUERY).matches) {
     setPanelRailOpen(true);
   } else {
@@ -122,7 +149,7 @@ export function showPanels() {
   }
 }
 
-/** 当前窗口是否放得下右侧面板栏（≥1280px）。 */
+/** 当前窗口是否放得下右侧面板栏。 */
 export function useWideForRail(): boolean {
   return useSyncExternalStore(
     (listener) => {

@@ -111,7 +111,7 @@ fun LoginScreen(vm: AppViewModel, activity: MainActivity) {
                 catch (e: Exception) { error = e.message ?: "绑定失败"; false }
             }
             Text(
-                if (showPassword) "收起账号密码登录" else "用账号密码登录",
+                if (showPassword) "收起服务器连接" else "输入服务器地址或账号密码",
                 color = sky.accent, fontSize = 14.sp,
                 modifier = Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(8.dp)).clickable { showPassword = !showPassword }.padding(8.dp),
             )
@@ -123,6 +123,17 @@ fun LoginScreen(vm: AppViewModel, activity: MainActivity) {
                         recent.forEach { r ->
                             Text(r.removePrefix("https://"), color = sky.ink2, fontSize = 12.sp, maxLines = 1,
                                 modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(sky.glass1).clickable { server = r }.padding(horizontal = 10.dp, vertical = 5.dp))
+                        }
+                    }
+                    AsyncButton("连接单用户服务器", "连接中…", "已连接", Modifier.fillMaxWidth(), primary = false) {
+                        error = ""
+                        try {
+                            vm.openWithoutGateway(server)
+                            scope.launch { vm.enterApp() }
+                            true
+                        } catch (e: Exception) {
+                            error = e.message ?: "连接失败"
+                            false
                         }
                     }
                     Field("账号", username, { username = it })
@@ -139,17 +150,9 @@ fun LoginScreen(vm: AppViewModel, activity: MainActivity) {
                             scope.launch { kotlinx.coroutines.delay(500); vm.enterApp() }
                             true
                         } catch (e: GatewayAuth.LoginError) {
-                            // 自己部署、没有登录网关的服务器（如本机预览）：两个登录端点都 404 → 只记地址直接进
-                            if (e.kind == "nogw") {
-                                runCatching { vm.openWithoutGateway(server) }.onSuccess { scope.launch { vm.enterApp() } }.isSuccess
-                            } else { error = e.message ?: "登录失败"; false }
+                            error = if (e.kind == "nogw") "此服务器未启用账号登录，请选择连接单用户服务器。" else e.message ?: "登录失败"
+                            false
                         } catch (e: Exception) { error = e.message ?: "登录失败"; false }
-                    }
-                    if (BuildConfig.ALLOW_LOCAL_HTTP) {
-                        AsyncButton("直接打开（无登录网关的服务器）", "连接中…", "已连接", Modifier.fillMaxWidth(), primary = false) {
-                            error = ""
-                            try { vm.openWithoutGateway(server); scope.launch { vm.enterApp() }; true } catch (e: Exception) { error = e.message ?: "连接失败"; false }
-                        }
                     }
                 }
             }

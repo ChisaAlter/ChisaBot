@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { useComputerAvailable } from "@/lib/deployment/queries";
 import {
   lastHistoryEventWasPop,
   noteUserIntent,
@@ -10,15 +11,15 @@ import {
 import { botUi, setBotUi } from "./ui-memory";
 
 /**
- * 右栏「面板 | 计算机」按机器人记住（DESIGN.md §88.2）。
+ * 只在部署提供浏览器时恢复上一次打开的预览。显式 watch 链接始终能进入操作记录。
  *
  * 地址里的 `watch` 照旧（§23 / §79：刷新还在、后退能关、能发链接），但地址里没有它时（从左栏点回来、从设置 /
  * 管理回来、刷新了一个不带参数的地址），用这个机器人上次的选择——第一帧就画对，然后把地址补上
- * （replace，不多一条历史）。打开 / 关上（不管是人点的还是 `useComputerAutoWatch` 自动切的）都记下来。
+ * （replace，不多一条历史）。记住用户主动打开或关上的选择。
  * 浏览器后退把 `watch` 去掉 = 关上，也记下来，所以后退仍然能关。
  *
  * @param writeUrl 改地址：`open` 是否打开，`replace` 只替换当前这条历史。
- * @returns `[打开着吗, 打开 / 关上]`
+ * @returns `[是否打开, 打开或关闭, 能否实时操作]`
  */
 export function useBotComputerTab(
   agentId: string | undefined,
@@ -26,16 +27,17 @@ export function useBotComputerTab(
   writeUrl: (open: boolean, replace: boolean) => void,
   /** 聊天从藏着变回看得见时加一（DESIGN.md §98）：这期间地址的变化不是「浏览器后退关上」。 */
   epoch = 0,
-): [boolean, (open: boolean) => void] {
-  const remembered = botUi(agentId)?.computer === true;
-  const open = watch === true ? true : watch === false ? false : remembered;
+): [boolean, (open: boolean) => void, boolean] {
+  const available = useComputerAvailable();
+  const remembered = available && botUi(agentId)?.computer === true;
+  const open = watch ?? remembered;
 
-  const latest = useRef({ agentId, writeUrl });
-  latest.current = { agentId, writeUrl };
+  const latest = useRef({ agentId, writeUrl, available });
+  latest.current = { agentId, writeUrl, available };
 
   // 地址说开着、记的是关着（例如别人发来的链接、旧版本留下的地址）：以地址为准记下来。
   useExternalConnection(
-    agentId && watch === true && !remembered ? agentId : false,
+    agentId && available && watch === true && !remembered ? agentId : false,
     (id) => {
       setBotUi(id, { computer: true });
     },
@@ -83,7 +85,7 @@ export function useBotComputerTab(
   const setOpen = useCallback((next: boolean) => {
     const { agentId: id, writeUrl: write } = latest.current;
     noteUserIntent();
-    setBotUi(id, { computer: next });
+    if (!next || latest.current.available) setBotUi(id, { computer: next });
     // 手机上右栏抽屉开着时切标签只换地址不加历史（CB-098 QA）：否则后退会在「面板 / 计算机」之间来回，
     // 抽屉被地址重新拉开、又压一条记录，永远退不出页面。
     // 手机网页 / PWA 上 `watch` 一律 replace（CB-098 QA 第三轮）：整个右栏抽屉只占它自己那一条历史记录，
@@ -91,5 +93,5 @@ export function useBotComputerTab(
     write(next, overlayHistoryMode() || overlayHistoryActive());
   }, []);
 
-  return [open, setOpen];
+  return [open, setOpen, available];
 }

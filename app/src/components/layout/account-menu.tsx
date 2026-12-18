@@ -7,6 +7,7 @@ import {
   IconCloud,
   IconCompass,
   IconDeviceDesktop,
+  IconDeviceMobile,
   IconDots,
   IconInbox,
   IconListCheck,
@@ -20,7 +21,7 @@ import {
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   type ComponentProps,
   type ReactNode,
@@ -57,6 +58,7 @@ import {
   type ResolvedRuntimeMode,
   useRuntimeMode,
 } from "@/lib/deployment/runtime-mode";
+import { canCompact, desktopWindow, triggerCompactToggle } from "@/lib/desktop-window";
 import {
   type PcEnvironmentProfile,
   pcBridge,
@@ -170,6 +172,7 @@ export function AccountMenu({
   const pending = usePendingActionCount();
   const runtimeMode = useRuntimeMode();
   const bridge = pcBridge();
+  const desktop = desktopWindow();
   const [pcLocal] = usePcLocal();
   const [open, setOpen] = useState(false);
   const [menuView, setMenuView] = useState<"main" | "env">("main");
@@ -513,6 +516,14 @@ export function AccountMenu({
                     .catch(() => undefined)
                 }
               />
+              {desktop?.platform === "darwin" && canCompact(desktop) && !sidebar?.isMobile ? (
+                <Row
+                  hint="⌘⇧M"
+                  icon={<IconDeviceMobile className={icon} />}
+                  label="切换竖屏小窗"
+                  onClick={() => triggerCompactToggle(desktop)}
+                />
+              ) : null}
               <Row
                 hint={pending > 0 ? `${pending} 项` : undefined}
                 icon={<IconInbox className={icon} />}
@@ -726,11 +737,13 @@ function Row({
 /** 左栏底部的纯净单行账号停靠区（移除环境模式胶囊行，连接管理保留于设置页）。 */
 export function AccountDock({
   anchorRef,
+  shortcuts = false,
   menuSide = "top",
   onOpenChange,
   onAction,
 }: {
   anchorRef?: RefObject<HTMLElement | null>;
+  shortcuts?: boolean;
   menuSide?: "top" | "right";
   onOpenChange?: (open: boolean) => void;
   onAction?: () => void;
@@ -765,6 +778,16 @@ export function AccountDock({
         onNavigate={onAction}
         side={menuSide}
       />
+      {shortcuts ? (
+        <>
+          <Link aria-label="任务" className="chat-shortcut" title="任务" to="/tasks">
+            <IconListCheck aria-hidden size={18} stroke={1.8} />
+          </Link>
+          <Link aria-label="设置" className="chat-shortcut" title="设置" to="/settings">
+            <IconSettings aria-hidden size={18} stroke={1.8} />
+          </Link>
+        </>
+      ) : null}
     </div>
   );
 }

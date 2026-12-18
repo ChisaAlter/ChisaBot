@@ -14,6 +14,7 @@ import { LiveAnnouncer } from "@/components/ui/live-announcer";
 import { PageLoaderHost } from "@/components/ui/page-loader";
 import { Toaster } from "@/components/ui/toast";
 import { useDocumentEvent, useMotionRest } from "@/hooks";
+import { desktopWindow } from "@/lib/desktop-window";
 import { pageHead } from "@/lib/page-title";
 import type { RouterContext } from "../router-context";
 
@@ -149,8 +150,12 @@ function RootComponent() {
         <Toaster />
         <AfterIdle>
           <ConfirmHost />
-          <UpdateBanner />
-          <PcLinkHint />
+          {!desktopWindow()?.settingsWindow && (
+            <>
+              <UpdateBanner />
+              <PcLinkHint />
+            </>
+          )}
         </AfterIdle>
       </ThemeProvider>
     </div>

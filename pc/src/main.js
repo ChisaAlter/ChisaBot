@@ -81,6 +81,12 @@ function setupMacApplicationMenu(ctx) {
             label: `关于 ${ctx.pkg.productName || "ChisaBot"}`,
           },
           { type: "separator" },
+          {
+            label: "设置…",
+            accelerator: "Command+,",
+            click: () => void ctx.windowManager.openApp("/settings"),
+          },
+          { type: "separator" },
           { role: "hide", label: "隐藏 ChisaBot" },
           { role: "hideOthers", label: "隐藏其他" },
           { role: "unhide", label: "全部显示" },

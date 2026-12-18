@@ -275,7 +275,7 @@ export function ModelPillContent({
       <span className="model-pill-name truncate">{effectiveName}</span>
       {isThreadModelOverride ? (
         <span
-          className="model-pill-tag"
+          className="model-pill-tag model-pill-thread"
           data-testid="model-pill-thread-scope-badge"
         >
           {"本对话"}
@@ -430,11 +430,8 @@ const LazyModelPickerPopover = lazyPart<ModelPickerPopoverProps>(
 );
 
 /**
- * The composer's model control (right side of the toolbar, next to the context ring; DESIGN.md §25):
- * one short pill — provider mark, truncated name, chevron; no 「默认」 badge on the trigger — that opens a frosted popover listing the BOT's
- * models grouped by provider, with search, the deployment default, and the catalog refresh. It
- * edits the same per-BOT saved model as the full `BotModelSelector` used in settings.
- * 弹层列表、Base UI Combobox 与保存/刷新逻辑按首次点击懒加载，闭合态仅保留轻量药丸按钮。
+ * 发送键旁常驻当前模型名。展开后可切换本次对话的模型，或更新 Bot 的默认模型。
+ * 弹层列表、Base UI Combobox 与保存、刷新逻辑按首次点击懒加载。
  */
 function ModelPickerImpl({
   agentId,
@@ -540,7 +537,7 @@ function ModelPickerImpl({
 
   if (modelMode.kind === "provider_managed") {
     const displayLabel =
-      modelMode.providerModelLabel || modelMode.effectiveName || "由提供方管理";
+      modelMode.providerModelLabel || "提供方默认模型";
     const tooltipText = `模型由「${modelMode.effectiveName}」提供方管理${modelMode.providerModelLabel ? `（${modelMode.providerModelLabel}）` : ""}，点击前往提供方设置`;
     return (
       <Tooltip>
@@ -595,7 +592,7 @@ function ModelPickerImpl({
         title="此外部机器人的模型由其服务管理。"
       >
         <ProviderMark provider="" />
-        <span className="model-pill-name truncate">外部机器人</span>
+        <span className="model-pill-name truncate">外部服务模型</span>
       </span>
     );
   }
@@ -608,7 +605,9 @@ function ModelPickerImpl({
 
   const effective = threadModelId || state.data.model;
   const effectiveProvider = providerOf(effective, models);
-  const effectiveName = shortName(effective, models);
+  const setupRequired = catalog.data?.configured === false && !models.length &&
+    !threadModelId && !state.data.overrideModel;
+  const effectiveName = setupRequired ? "选择模型" : shortName(effective, models);
   const botDefaultName = shortName(state.data.model, models);
   const modelMissing = modelMissingFromCatalog(
     { model: effective },
@@ -627,7 +626,7 @@ function ModelPickerImpl({
     (modelMissing || catalogFailed) && "model-pill-warn",
     saving && "model-pill-busy",
   );
-  const pillTitle = [
+  const pillTitle = setupRequired ? "配置模型后即可选择" : [
     isThreadModelOverride
       ? `仅本次对话 · ${effective}（机器人默认：${state.data.model}）`
       : state.data.overrideModel
@@ -653,7 +652,7 @@ function ModelPickerImpl({
     isThreadModelOverride && !disabled ? (
       <button
         aria-label="恢复机器人默认模型"
-        className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-full border border-input bg-[var(--control-bg,rgba(255,255,255,0.55))] px-2 text-xs font-medium text-muted-foreground outline-none transition-[transform,opacity] duration-150 hover:text-foreground active:scale-95"
+        className="glass-composer-icon shrink-0"
         data-testid="model-pill-reset-thread-model"
         onClick={() => {
           syncThreadOverrideAccount(accountId);
@@ -665,8 +664,7 @@ function ModelPickerImpl({
         title={`恢复机器人默认模型（${botDefaultName}）`}
         type="button"
       >
-        <IconArrowBackUp className="size-3.5 shrink-0" />
-        <span>{"恢复默认"}</span>
+        <IconArrowBackUp aria-hidden className="size-4" />
       </button>
     ) : null;
 
@@ -714,6 +712,7 @@ function ModelPickerImpl({
         pillClassName={pillClassName}
         pillTitle={pillTitle}
         saving={saving}
+        setupRequired={setupRequired}
         stateData={state.data}
         threadId={threadId}
         threadOverride={threadOverride}

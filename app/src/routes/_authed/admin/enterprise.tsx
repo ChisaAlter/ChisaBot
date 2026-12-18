@@ -1,4 +1,3 @@
-import { pageHead } from "@/lib/page-title";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PageShell } from "@/components/layout/page-shell";
@@ -7,10 +6,11 @@ import { HarnessAndObservationPanel } from "@/components/settings/harness-and-ob
 import { PromptWorkbench } from "@/components/settings/prompt-workbench";
 import { ScenarioRoutingPanel } from "@/components/settings/scenario-routing-panel";
 import {
-  SettingsTabs,
   type SettingsTabItem,
+  SettingsTabs,
 } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import { pageHead } from "@/lib/page-title";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/admin/enterprise")({
@@ -58,8 +58,8 @@ function WhiteboxWorkbenchPage() {
           {"返回模型设置"}
         </Button>
       }
-      description="白盒化调优 AI 推理路由、思考强度、多角色系统提示词版本、内置高影响能力开关与脱敏观测记录。"
-      title="白盒调优工作台"
+      description="管理模型路由、思考强度、角色提示词和运行记录。"
+      title="调优工作台"
     >
       <div className="space-y-6" data-testid="whitebox-workbench-page">
         <SettingsTabs

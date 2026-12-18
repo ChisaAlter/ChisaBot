@@ -11,6 +11,7 @@ import {
   IconDatabase,
   IconDots,
   IconInfoCircle,
+  IconPin,
   IconRefresh,
   IconSearch,
   IconTrash,
@@ -76,6 +77,7 @@ import {
   liveKindText,
   useLiveValues,
 } from "@/lib/panels/live-values";
+import { setPinnedPanel, usePinnedPanel } from "@/lib/panels/rail-open";
 import {
   parseRenderUiSpec,
   sanitizeRenderUiSpec,
@@ -1019,6 +1021,7 @@ const LivePanelCard = memo(function LivePanelCard({
   grip: ReactNode;
 }) {
   const queryClient = useQueryClient();
+  const pinned = usePinnedPanel(panel.botId) === panel.id;
   const [problem, setProblem] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const sourcesMount = usePresenceMount(sourcesOpen);
@@ -1139,6 +1142,16 @@ const LivePanelCard = memo(function LivePanelCard({
             ) : null}
           </span>
         ) : null}
+        <button
+          aria-label={pinned ? "取消固定到动态" : "固定到动态下方"}
+          aria-pressed={pinned}
+          className="rail-head-icon live-panel-pin"
+          onClick={() => setPinnedPanel(panel.botId, pinned ? null : panel.id)}
+          title={pinned ? "取消固定到动态" : "固定到动态下方"}
+          type="button"
+        >
+          <IconPin aria-hidden className="size-4" />
+        </button>
         <DropdownMenu
           onOpenChange={setMenuOpen}
           onOpenChangeComplete={(next) => {
@@ -1246,14 +1259,19 @@ export const LivePanelList = memo(function LivePanelList({
   botId,
   width = 0,
   drawer = false,
+  pinnedOnly,
 }: {
   /** 右栏展开且停在「面板」标签时为 true；折叠、切标签或离屏时暂停列表与直连源轮询。 */
   active?: boolean;
   botId: string;
   width?: number;
   drawer?: boolean;
+  /** 嵌入右栏时列表轮询由 PanelRailBody 统一负责，直连数据仅由当前可见的卡片更新。 */
+  pinnedOnly?: boolean;
 }) {
-  const list = useLivePanels(botId, { active });
+  const list = useLivePanels(botId, { active: pinnedOnly === undefined && active });
+  const pinned = usePinnedPanel(botId);
+  const [collapsedPin, setCollapsedPin] = useState<string | null>(null);
   const queryClient = useQueryClient();
   // 撤销可能在删除请求回来之前就点了：先等删除落地，再恢复，服务端顺序不会反。
   const deleting = useRef(new Map<string, Promise<unknown>>());
@@ -1345,6 +1363,21 @@ export const LivePanelList = memo(function LivePanelList({
   );
   const panels = list.data ?? EMPTY_PANELS;
   if (panels.length === 0) return null;
+  if (pinnedOnly) {
+    const panel = panels.find((item) => item.id === pinned);
+    if (!panel) return null;
+    return (
+      <LivePanelCard
+        active={active}
+        collapsed={collapsedPin === panel.id}
+        grip={null}
+        key={panel.id}
+        onRemove={handleRemove}
+        onToggleCollapse={() => setCollapsedPin(collapsedPin === panel.id ? null : panel.id)}
+        panel={panel}
+      />
+    );
+  }
   return (
     <PanelBoard
       botId={botId}

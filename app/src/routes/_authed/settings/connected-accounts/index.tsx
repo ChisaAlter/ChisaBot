@@ -47,6 +47,7 @@ import {
   type PluginServer,
   pluginsPageQueryOptions,
 } from "@/lib/plugins/queries";
+import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 
 /**
  * The services a Bot reads as you.
@@ -74,7 +75,7 @@ export const Route = createFileRoute("/_authed/settings/connected-accounts/")({
   head: () => pageHead("账号连接"),
   beforeLoad: ({ location }) => {
     if (
-      decodeURIComponent(location.hash.replace(/^#/, "")) ===
+      decodeSettingsHash(location.hash) ===
       "find=connected-accounts.notify-webhook"
     ) {
       throw redirect({
@@ -246,7 +247,7 @@ function RouteComponent() {
   return (
     <PageShell
       className="max-w-4xl @container"
-      description={"GitHub、机器人代表你使用的应用、你保存的网站登录，以及服务器加密保存的 API 密钥。"}
+      description="管理机器人可用的账号、网站登录和 API 密钥。"
       title={"账号连接"}
     >
       <div className="mb-6" data-testid="connected-accounts-tabs">

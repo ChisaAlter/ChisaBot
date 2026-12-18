@@ -1,4 +1,12 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  test,
+} from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -399,7 +407,21 @@ describe("2. Tooltip 350ms anti-flash delay & TruncatedTooltip overflow guard", 
 });
 
 describe("3. Toast countdown pause & remaining-time resume on hover, focus, and visibilitychange", () => {
-  test("pauses toast.undo countdown on pointer hover and resumes with remaining milliseconds after pointer leave", async () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function advance(ms: number) {
+    act(() => {
+      jest.advanceTimersByTime(ms);
+    });
+  }
+
+  test("pauses toast.undo countdown on pointer hover and resumes with remaining milliseconds after pointer leave", () => {
     render(<Toaster />);
     let undone = false;
     let id = 0;
@@ -418,10 +440,8 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
     const toastEl = document.querySelector(".glass-toast") as HTMLElement;
     expect(toastEl !== null).toBe(true);
 
-    // Consume ~60ms of the 160ms budget (~100ms remaining)
-    await act(async () => {
-      await sleep(60);
-    });
+    // Consume 60ms of the 160ms budget (100ms remaining)
+    advance(60);
     expect(toast.isOpen(id)).toBe(true);
 
     // Pointer enters toast -> countdown pauses
@@ -431,32 +451,26 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
     expect(toastEl.getAttribute("data-paused")).toBe("true");
 
     // Stay hovered for 220ms (well past the original 160ms deadline)
-    await act(async () => {
-      await sleep(220);
-    });
+    advance(220);
     expect(toast.isOpen(id)).toBe(true);
 
-    // Pointer leaves -> resumes from ~100ms remaining (still alive right after leave, gone after ~130ms)
+    // Pointer leaves -> resumes with exactly 100ms remaining
     act(() => {
       fireEvent.pointerLeave(toastEl, { pointerType: "mouse" });
     });
     expect(toastEl.getAttribute("data-paused")).toBeNull();
 
-    await act(async () => {
-      await sleep(30);
-    });
+    advance(30);
     expect(toast.isOpen(id)).toBe(true);
 
-    await waitFor(
-      () => {
-        expect(toast.isOpen(id)).toBe(false);
-      },
-      { timeout: 500 },
-    );
+    advance(69);
+    expect(toast.isOpen(id)).toBe(true);
+    advance(1);
+    expect(toast.isOpen(id)).toBe(false);
     expect(undone).toBe(false);
   });
 
-  test("keeps toast.undo clickable while paused on keyboard focus and resumes only after focus leaves the toast", async () => {
+  test("keeps toast.undo clickable while paused on keyboard focus and resumes only after focus leaves the toast", () => {
     const { getByText, getByLabelText } = render(
       <div>
         <button data-testid="outside-btn" type="button">
@@ -481,9 +495,7 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
     const undoBtn = getByText("撤销");
     const closeBtn = getByLabelText("关闭通知");
 
-    await act(async () => {
-      await sleep(50);
-    });
+    advance(50);
 
     // Focus enters the Undo button inside the toast
     act(() => {
@@ -492,9 +504,7 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
     });
 
     // Moving focus between buttons inside the same toast keeps it paused
-    await act(async () => {
-      await sleep(140);
-    });
+    advance(140);
     expect(toast.isOpen(firstId)).toBe(true);
 
     act(() => {
@@ -502,9 +512,7 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
       closeBtn.focus();
       fireEvent.focus(closeBtn);
     });
-    await act(async () => {
-      await sleep(120);
-    });
+    advance(120);
     expect(toast.isOpen(firstId)).toBe(true);
 
     // Clicking Undo still succeeds after waiting well beyond original duration
@@ -523,16 +531,12 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
       secondId = toast.undo("已归档条目二", () => {}, 150);
     });
     const secondUndoBtn = getByText("撤销");
-    await act(async () => {
-      await sleep(60);
-    });
+    advance(60);
     act(() => {
       secondUndoBtn.focus();
       fireEvent.focus(secondUndoBtn);
     });
-    await act(async () => {
-      await sleep(160);
-    });
+    advance(160);
     expect(toast.isOpen(secondId)).toBe(true);
 
     const outsideBtn = document.querySelector(
@@ -542,24 +546,20 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
       fireEvent.blur(secondUndoBtn, { relatedTarget: outsideBtn });
     });
 
-    await waitFor(
-      () => {
-        expect(toast.isOpen(secondId)).toBe(false);
-      },
-      { timeout: 500 },
-    );
+    advance(89);
+    expect(toast.isOpen(secondId)).toBe(true);
+    advance(1);
+    expect(toast.isOpen(secondId)).toBe(false);
   });
 
-  test("pauses countdown when document becomes hidden and resumes remaining duration when visible again", async () => {
+  test("pauses countdown when document becomes hidden and resumes remaining duration when visible again", () => {
     render(<Toaster />);
     let id = 0;
     act(() => {
       id = toast.undo("后台保护测试", () => {}, 160);
     });
 
-    await act(async () => {
-      await sleep(60);
-    });
+    advance(60);
     expect(toast.isOpen(id)).toBe(true);
 
     act(() => {
@@ -567,26 +567,20 @@ describe("3. Toast countdown pause & remaining-time resume on hover, focus, and 
     });
 
     // While tab is in background, countdown stays frozen past 160ms
-    await act(async () => {
-      await sleep(220);
-    });
+    advance(220);
     expect(toast.isOpen(id)).toBe(true);
 
-    // Tab returns to foreground -> remaining ~100ms ticks down
+    // Tab returns to foreground -> remaining 100ms ticks down
     act(() => {
       setDocumentVisibility("visible");
     });
-    await act(async () => {
-      await sleep(30);
-    });
+    advance(30);
     expect(toast.isOpen(id)).toBe(true);
 
-    await waitFor(
-      () => {
-        expect(toast.isOpen(id)).toBe(false);
-      },
-      { timeout: 500 },
-    );
+    advance(69);
+    expect(toast.isOpen(id)).toBe(true);
+    advance(1);
+    expect(toast.isOpen(id)).toBe(false);
   });
 });
 

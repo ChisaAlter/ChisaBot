@@ -8,6 +8,7 @@ import {
   mutatesBrowser,
   offeredToken,
 } from "../src/authorisation";
+import { CaptureBusyError, captureMaskedScreenshot } from "../src/capture-gate";
 import {
   isSensitiveElement,
   MASKED_VALUE,
@@ -18,6 +19,53 @@ import {
   SENSITIVE_FIELD_SELECTOR,
   sensitiveRefs,
 } from "../src/secret-masking";
+
+describe("masked screenshot capture", () => {
+  const unavailable = new Error(
+    "Protocol error (Page.captureScreenshot): Unable to capture screenshot",
+  );
+
+  function pageWithCapture(screenshot: Page["screenshot"]) {
+    return {
+      isClosed: () => false,
+      locator: (selector: string) => selector,
+      screenshot,
+    } as unknown as Page;
+  }
+
+  test("retries an unavailable first frame with masks and the remaining timeout", async () => {
+    const timeouts: number[] = [];
+    const page = pageWithCapture(async (options) => {
+      expect(options?.mask).toHaveLength(1);
+      expect(String(options?.mask?.[0])).toBe(SENSITIVE_FIELD_SELECTOR);
+      timeouts.push(options?.timeout ?? 0);
+      if (timeouts.length === 1) throw unavailable;
+      return Buffer.from("frame");
+    });
+    const result = await captureMaskedScreenshot(page, () => false);
+    expect(result.toString()).toBe("frame");
+    expect(timeouts).toHaveLength(2);
+    expect(timeouts[0]).toBe(15_000);
+    expect(timeouts[1]).toBeGreaterThan(0);
+    expect(timeouts[1]).toBeLessThan(15_000);
+  });
+
+  test("yields to a live cast and propagates unrelated failures immediately", async () => {
+    let attempts = 0;
+    const page = pageWithCapture(async () => {
+      attempts++;
+      if (attempts === 1) throw unavailable;
+      throw new Error("Target page closed");
+    });
+    await expect(
+      captureMaskedScreenshot(page, () => true),
+    ).rejects.toBeInstanceOf(CaptureBusyError);
+    await expect(captureMaskedScreenshot(page, () => false)).rejects.toThrow(
+      "Target page closed",
+    );
+    expect(attempts).toBe(2);
+  });
+});
 
 describe("agent-computer/authorisation", () => {
   test("matchesToken rejects empty, length-mismatched, and content-mismatched tokens", () => {

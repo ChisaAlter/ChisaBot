@@ -18,7 +18,7 @@ import {
   NavStack,
   TextView,
 } from "nsh/base";
-import { apiFetch, apiJson, isUnauthorizedError } from "./src/api";
+import { ApiError, apiFetch, apiJson, isUnauthorizedError } from "./src/api";
 import {
   type ApprovalDecision,
   type ApprovalInbox,
@@ -667,6 +667,22 @@ function ChatPage(props: {
       return "ok";
     } catch (cause) {
       if (disposed || abort.signal.aborted) return "error";
+      if (cause instanceof ApiError && cause.status === 404 && channelId()) {
+        // A channel can exist before its first turn creates a history row.
+        const detail = await apiJson(
+          `/api/channels/${encodeURIComponent(channelId())}`,
+          { signal: abort.signal },
+        ).catch(() => null);
+        if (disposed || abort.signal.aborted) return "error";
+        const channel = asChannel(detail?.channel);
+        if (
+          channel?.id === channelId() && channel.threadId === threadId() &&
+          channel.active && channel.agentIds.includes(props.agentId) &&
+          !channel.lastMessageAt && !channel.lastMessage
+        ) return "ok";
+        error.set("会话已不存在或无法访问，请返回会话列表刷新。");
+        return "error";
+      }
       error.set(cause instanceof Error ? cause.message : String(cause));
       return isUnauthorizedError(cause) ? "unauthorized" : "error";
     } finally {
@@ -1446,7 +1462,7 @@ function ChatPage(props: {
                         <If
                           when={assistant().stoppedNotice === true}
                           else={
-                            <View class="min-w-0 rounded-2xl px-1 py-1">
+                            <View class="min-w-0 max-w-[100%] self-start rounded-2xl border border-border bg-muted px-3 py-2.5">
                               <If when={assistant().text.length > 0}>
                                 <TextView
                                   markdown={assistant().text}

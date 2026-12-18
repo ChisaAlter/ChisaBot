@@ -69,6 +69,8 @@ export function useComposerReplyQuoteBar(
       setWrappedMultiline((prev) => (prev ? false : prev));
       return;
     }
+    // 宽条本身有两行最小高度，不能用它的 scrollHeight 判断单行是否折行。
+    if (container.dataset.shape !== "pill") return;
     const editor = container.querySelector<HTMLElement>("[contenteditable]");
     if (!editor) return;
     const computedLineH = Number.parseFloat(

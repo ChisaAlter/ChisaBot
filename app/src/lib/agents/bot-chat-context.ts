@@ -10,12 +10,14 @@ export type BotChatContext = {
   /** Shown when the Bot is not on the roster (a hidden Bot such as the browser Bot). */
   fallbackName?: string;
   settingsOpen: boolean;
+  /** 显式打开的浏览器视图。无节点时只展示已保存的操作记录。 */
   computerOpen: boolean;
   /** The computer asks for the person (takeover, secret, interrupted run). */
   needsYou: boolean;
   /** Already on an empty topic: 新话题 has nothing to clear. */
   freshTopic: boolean;
   canSettings: boolean;
+  /** 允许显示实时画面和工作区入口。 */
   canComputer: boolean;
   canNewTopic: boolean;
   /** 「历史对话」（DESIGN.md §42.6）：只有正在打开的机器人对话页登记了才有。 */

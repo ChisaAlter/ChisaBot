@@ -1,7 +1,4 @@
-import {
-  IconLayoutSidebarLeftCollapse,
-  IconLayoutSidebarLeftExpand,
-} from "@tabler/icons-react";
+import { IconLayoutSidebar } from "@tabler/icons-react";
 import { useLayoutEffect, useRef } from "react";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { isPhone } from "@/lib/device";
@@ -17,16 +14,12 @@ const MOD_LABEL = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
   : "Ctrl+B";
 
 /**
- * 键盘用户按开关后，展开 / 收起两种状态下的开关是不同的按钮（左栏卡片右上角 ↔ 80px 列顶），
- * 旧按钮随状态切换被卸掉，焦点会掉到 body。点开关时先记一笔「要把焦点交给新开关」，
- * 切换后新出现（或状态变了）的那个开关在 layout effect 里把焦点接过去。
+ * 键盘触发时，在旧按钮卸载后把焦点交给另一侧的开关。
  */
 let focusRequested = false;
 
 /**
- * 左栏开关（Ctrl+B 是 primitive 自己的快捷键）：放在左栏卡片的右上角；收起成 80px 那列时放在列顶。
- * 和右栏「面板」开关一样长在自己那一栏上，不再单独放在顶栏（#374 回退）。手机抽屉用右上角 ×，不画；
- * 窄桌面抽屉仍沿用宽屏卡片里的这颗收起键。
+ * 左栏开关。桌面聊天收起整列后，开关移到会话标题前。手机用抽屉上的关闭键。
  */
 export function RosterToggle({
   scope,
@@ -58,9 +51,6 @@ export function RosterToggle({
         ? "设置分区"
         : "管理导航";
   const label = expanded ? `收起${what}` : `展开${what}`;
-  const Icon = expanded
-    ? IconLayoutSidebarLeftCollapse
-    : IconLayoutSidebarLeftExpand;
   return (
     <ToggleTip keys={MOD_LABEL} label={label} side="bottom">
       <button
@@ -81,7 +71,7 @@ export function RosterToggle({
         ref={ref}
         type="button"
       >
-        <Icon className="glass-ghost-btn-ico" key={open ? "open" : "closed"} />
+        <IconLayoutSidebar aria-hidden className="glass-ghost-btn-ico" stroke={1.8} />
       </button>
     </ToggleTip>
   );

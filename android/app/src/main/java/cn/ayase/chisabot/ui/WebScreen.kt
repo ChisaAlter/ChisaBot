@@ -59,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +71,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -111,7 +114,7 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
     }
     val theme = if (sky.dark) "dark" else "light"
     val scope = rememberCoroutineScope()
-    var progress by remember(origin) { mutableStateOf(0) }
+    var progress by remember(origin) { mutableIntStateOf(0) }
     var loadError by remember(origin) { mutableStateOf<String?>(null) }
     var renewing by remember(origin) { mutableStateOf(false) }
     var web by remember(origin) { mutableStateOf<WebView?>(null) }
@@ -598,7 +601,7 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                     }
                 },
                 // imePadding：edge-to-edge 下 adjustResize 不再缩 WebView，键盘高度只从 insets 来（CB-098）。
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().semantics { paneTitle = title },
                 onRelease = { view ->
                     webDestroyed.set(true)
                     mainFrameUrlHolder.url = null

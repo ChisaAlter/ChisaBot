@@ -1,6 +1,4 @@
-import { IconArrowsMaximize, IconRefresh } from "@tabler/icons-react";
 import {
-  type CSSProperties,
   createContext,
   type PointerEvent,
   type ReactNode,
@@ -13,21 +11,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { measureViewportScrollbarGutters } from "@/components/ui/message-scroller";
-import {
-  announceSpatialStatus,
-  SpatialStepper,
-} from "@/components/ui/spatial-controls";
+import { announceSpatialStatus } from "@/components/ui/spatial-controls";
 import { useExternalConnection } from "@/hooks";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
@@ -36,10 +21,8 @@ import {
   COMPOSER_INSET_REQUEST_EVENT,
   COMPOSER_INSET_SYNC_EVENT,
   type ComposerShape,
-  clampDockRect,
   computeHandlesOverlayBounds,
   DOCK_BOTTOM_SCRIM_MAX_B,
-  DOCK_MIN_B,
   DOCK_MIN_H,
   DOCK_MIN_W,
   type DockDir,
@@ -57,10 +40,6 @@ import {
 
 const DIRS: readonly DockDir[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
 const NARROW_DOCK_QUERY = "(max-width: 767px)";
-const DOCK_TRIGGER_SIZE = 28;
-const DOCK_TRIGGER_GAP = 8;
-/** Minimum symmetric gutter on desktop (>= 768px) undocked composer so the dock layout trigger always sits inline beside the pill. */
-const DOCK_TRIGGER_GUTTER = DOCK_TRIGGER_SIZE + DOCK_TRIGGER_GAP + 12;
 
 function narrowDockMediaQuery(): MediaQueryList | undefined {
   if (
@@ -118,6 +97,26 @@ function visibleFrameOf(box: HTMLElement): HTMLElement {
     if (rect.width > 0 && rect.height > 0) return candidate;
   }
   return box;
+}
+
+// 滚动条可能只占一侧，输入框与消息列共用剩余空间的中线。
+function chatColumn(box: HTMLElement, paneWidth: number) {
+  const style = getComputedStyle(box);
+  const gutter =
+    Number.parseFloat(style.getPropertyValue("--chat-gutter")) || 16;
+  const left =
+    Number.parseFloat(style.getPropertyValue("--chat-scrollbar-left-w")) || 0;
+  const right =
+    Number.parseFloat(style.getPropertyValue("--chat-scrollbar-right-w")) || 0;
+  return {
+    center: (paneWidth + left - right) / 2,
+    maxWidth: Math.max(0, paneWidth - left - right - 2 * gutter),
+  };
+}
+
+function alignColumn(rect: DockRect, column: ReturnType<typeof chatColumn>) {
+  const w = Math.min(column.maxWidth, Math.max(DOCK_MIN_W, rect.w));
+  return { ...rect, w, x: column.center - w / 2 };
 }
 
 function syncDockedBottomScrim(
@@ -185,10 +184,12 @@ function applyDockStyle(
  *   `--chat-composer-h`，废除 `clip-path: inset(...)` 硬切与隐藏态 `bottomPill` 50px 死占位，空闲贴底净空收敛至 24px。
  */
 export function ComposerDock({
+  centered = false,
   dockRef,
   shape: shapeProp,
   children,
 }: {
+  centered?: boolean;
   dockRef?: Ref<HTMLDivElement>;
   /** 显式传入输入栏形态；缺省时自动接收子级 ComposerShell 上报或回退读取 DOM。 */
   shape?: ComposerShape;
@@ -196,11 +197,12 @@ export function ComposerDock({
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const handlesRef = useRef<HTMLDivElement | null>(null);
-  const triggerWrapRef = useRef<HTMLDivElement | null>(null);
   const [rect, setRect] = useState<DockRect | null>(null);
   const rectRef = useRef(rect);
   rectRef.current = rect;
-  const [reportedShape, setReportedShape] = useState<ComposerShape | null>(null);
+  const [reportedShape, setReportedShape] = useState<ComposerShape | null>(
+    null,
+  );
   const [domPill, setDomPill] = useState(false);
 
   const effectiveShape: ComposerShape =
@@ -212,7 +214,7 @@ export function ComposerDock({
   const coarse = useCoarsePointer();
   const narrowViewport = useNarrowDockViewport();
   const keptVisibility = useKeptVisibility();
-  const dockDisabled = coarse || narrowViewport;
+  const dockDisabled = centered || coarse || narrowViewport;
   const dockDisabledRef = useRef(dockDisabled);
   dockDisabledRef.current = dockDisabled;
   const lastInsetRef = useRef<number | null>(null);
@@ -231,6 +233,7 @@ export function ComposerDock({
     current: DockRect;
     moved: boolean;
     contentH: number;
+    column: ReturnType<typeof chatColumn>;
     paneW: number;
     paneH: number;
   } | null>(null);
@@ -240,10 +243,7 @@ export function ComposerDock({
     scheduleSyncRef.current();
   }, []);
 
-  const shapeContextValue = useMemo(
-    () => ({ reportShape }),
-    [reportShape],
-  );
+  const shapeContextValue = useMemo(() => ({ reportShape }), [reportShape]);
 
   const setRefs = useCallback(
     (el: HTMLDivElement | null) => {
@@ -257,64 +257,29 @@ export function ComposerDock({
     [dockRef],
   );
 
-  const syncHandlesToVisibleFrame = useCallback(
-    (box: HTMLDivElement, paneRect?: DOMRect) => {
-      const handles = handlesRef.current;
-      const triggerWrap = triggerWrapRef.current;
-      if (!handles && !triggerWrap) return;
-      const frame = visibleFrameOf(box);
-      const frameRect = frame.getBoundingClientRect();
-      const boxRect = box.getBoundingClientRect();
-      const bounds = computeHandlesOverlayBounds(frameRect, boxRect);
-      if (handles) {
-        if (!bounds) {
-          handles.style.left = "";
-          handles.style.top = "";
-          handles.style.width = "";
-          handles.style.height = "";
-          handles.style.right = "";
-          handles.style.bottom = "";
-        } else {
-          handles.style.left = `${bounds.left}px`;
-          handles.style.top = `${bounds.top}px`;
-          handles.style.width = `${bounds.width}px`;
-          handles.style.height = `${bounds.height}px`;
-          handles.style.right = "auto";
-          handles.style.bottom = "auto";
-        }
-      }
-      if (triggerWrap) {
-        if (!bounds) {
-          triggerWrap.style.left = "";
-          triggerWrap.style.top = "";
-          triggerWrap.style.right = "";
-          triggerWrap.style.bottom = "";
-        } else {
-          const rightGutter = paneRect
-            ? paneRect.right - frameRect.right
-            : boxRect.right - frameRect.right;
-          if (rightGutter >= DOCK_TRIGGER_SIZE + DOCK_TRIGGER_GAP + 4) {
-            const offsetY = Math.max(
-              0,
-              Math.min(
-                10,
-                Math.round((frameRect.height - DOCK_TRIGGER_SIZE) / 2),
-              ),
-            );
-            triggerWrap.style.left = `${Math.round(bounds.left + bounds.width + DOCK_TRIGGER_GAP)}px`;
-            triggerWrap.style.top = `${Math.round(bounds.top + offsetY)}px`;
-          } else {
-            // Docked full-width fallback: place above the entire composer box so it never collides with ModelSetupHint above .composer-frame.
-            triggerWrap.style.left = `${Math.round(bounds.left + bounds.width - DOCK_TRIGGER_SIZE)}px`;
-            triggerWrap.style.top = `${Math.round(Math.min(bounds.top, 0) - DOCK_TRIGGER_SIZE - 6)}px`;
-          }
-          triggerWrap.style.right = "auto";
-          triggerWrap.style.bottom = "auto";
-        }
-      }
-    },
-    [],
-  );
+  const syncHandlesToVisibleFrame = useCallback((box: HTMLDivElement) => {
+    const handles = handlesRef.current;
+    if (!handles) return;
+    const frame = visibleFrameOf(box);
+    const frameRect = frame.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    const bounds = computeHandlesOverlayBounds(frameRect, boxRect);
+    if (!bounds) {
+      handles.style.left = "";
+      handles.style.top = "";
+      handles.style.width = "";
+      handles.style.height = "";
+      handles.style.right = "";
+      handles.style.bottom = "";
+    } else {
+      handles.style.left = `${bounds.left}px`;
+      handles.style.top = `${bounds.top}px`;
+      handles.style.width = `${bounds.width}px`;
+      handles.style.height = `${bounds.height}px`;
+      handles.style.right = "auto";
+      handles.style.bottom = "auto";
+    }
+  }, []);
 
   const syncInset = useCallback(() => {
     const box = boxRef.current;
@@ -327,7 +292,7 @@ export function ComposerDock({
       return;
     }
     const paneRect = pane.getBoundingClientRect();
-    syncHandlesToVisibleFrame(box, paneRect);
+    syncHandlesToVisibleFrame(box);
     // 内容顶边与左右边界 = box 内所有可见子节点极值（含 ParallelTaskStrip 展开态、提示卡、附件条与表单），
     // 把手层不计入；composer-frame 本身占满框，要取它里面的内容。
     let top = paneRect.bottom;
@@ -356,10 +321,7 @@ export function ComposerDock({
       hasContentRect = true;
     };
     for (const child of Array.from(box.children)) {
-      if (
-        (child as HTMLElement).dataset.dockHandles !== undefined ||
-        (child as HTMLElement).dataset.dockLayoutTrigger !== undefined
-      ) {
+      if ((child as HTMLElement).dataset.dockHandles !== undefined) {
         continue;
       }
       if (child.classList.contains("composer-frame")) {
@@ -377,6 +339,17 @@ export function ComposerDock({
       pane.contains(appliedScrollPadRef.current)
         ? appliedScrollPadRef.current
         : pane.querySelector<HTMLElement>(".chat-scroll-pad");
+    const composerWidth = Math.round(
+      visibleFrameOf(box).getBoundingClientRect().width,
+    );
+    if (scrollPad && composerWidth > 0) {
+      const contentWidth = `${composerWidth}px`;
+      if (
+        scrollPad.style.getPropertyValue("--chat-content-w") !== contentWidth
+      ) {
+        scrollPad.style.setProperty("--chat-content-w", contentWidth);
+      }
+    }
     const bottomPill =
       appliedBottomPillRef.current?.isConnected &&
       appliedBottomPillRef.current.classList.contains("chat-bottom-pill") &&
@@ -419,6 +392,9 @@ export function ComposerDock({
       }
       return;
     }
+    const guttersChanged =
+      lastScrollbarLeftWRef.current !== scrollbarLeftW ||
+      lastScrollbarRightWRef.current !== scrollbarRightW;
     lastInsetRef.current = nextInset;
     lastScrollbarLeftWRef.current = scrollbarLeftW;
     lastScrollbarRightWRef.current = scrollbarRightW;
@@ -440,6 +416,7 @@ export function ComposerDock({
       appliedScrollPadRef.current.style.removeProperty("padding-bottom");
       appliedScrollPadRef.current.style.removeProperty("--dock-h");
       appliedScrollPadRef.current.style.removeProperty("--chat-composer-h");
+      appliedScrollPadRef.current.style.removeProperty("--chat-content-w");
     }
     if (scrollPad) {
       // 废除隐藏态 bottomPill 的 50px 死占位与 clip-path 硬切：底留白严格收敛为 24px + 动态 dock 高度。
@@ -449,6 +426,7 @@ export function ComposerDock({
     }
     appliedScrollPadRef.current = scrollPad;
 
+    if (guttersChanged && box.dataset.docked) scheduleSyncRef.current();
     if (viewport) {
       viewport.dispatchEvent(new Event(COMPOSER_INSET_SYNC_EVENT));
     }
@@ -501,10 +479,7 @@ export function ComposerDock({
           : pane.querySelector('[data-slot="message-scroller-viewport"]');
       if (viewport) targets.add(viewport);
       for (const child of Array.from(box.children)) {
-        if (
-          (child as HTMLElement).dataset.dockHandles !== undefined ||
-          (child as HTMLElement).dataset.dockLayoutTrigger !== undefined
-        ) {
+        if ((child as HTMLElement).dataset.dockHandles !== undefined) {
           continue;
         }
         targets.add(child);
@@ -540,11 +515,12 @@ export function ComposerDock({
       const frame = visibleFrameOf(box);
       const contentH =
         Math.ceil(frame.getBoundingClientRect().height) || DOCK_MIN_H;
-      const next = resolveDockRect(
+      const saved = resolveDockRect(
         readDockPrefs(),
         { w: p.width, h: p.height },
         contentH,
       );
+      const next = saved && alignColumn(saved, chatColumn(box, p.width));
       const prev = rectRef.current;
       const changed =
         (next === null) !== (prev === null) ||
@@ -659,6 +635,7 @@ export function ComposerDock({
       appliedScrollPadRef.current?.style.removeProperty("padding-bottom");
       appliedScrollPadRef.current?.style.removeProperty("--dock-h");
       appliedScrollPadRef.current?.style.removeProperty("--chat-composer-h");
+      appliedScrollPadRef.current?.style.removeProperty("--chat-content-w");
       appliedScrollPadRef.current = null;
       appliedViewportRef.current = null;
       appliedBottomPillRef.current?.style.removeProperty("--dock-h");
@@ -697,6 +674,7 @@ export function ComposerDock({
         px: event.clientX,
         py: event.clientY,
         contentH,
+        column: chatColumn(box, paneRect.width),
         paneW: paneRect.width,
         paneH: paneRect.height,
         start,
@@ -711,41 +689,44 @@ export function ComposerDock({
     const d = drag.current;
     const box = boxRef.current;
     if (!d || !box) return;
-    const next = applyDockDrag(
+    const resized = applyDockDrag(
       d.start,
       d.dir,
-      event.clientX - d.px,
+      0,
       event.clientY - d.py,
       { w: d.paneW, h: d.paneH },
       d.contentH,
     );
+    // 两边同步移动，拖动侧跟随指针。窄条调整宽度时保留宽条的高度。
+    const dx = event.clientX - d.px;
+    if (d.dir.includes("e")) resized.w += 2 * dx;
+    if (d.dir.includes("w")) resized.w -= 2 * dx;
+    if (pillRef.current) resized.h = rectRef.current?.h ?? null;
+    const next = alignColumn(resized, d.column);
     d.current = next;
     d.moved = true;
     applyDockStyle(box, next, pillRef.current, d.paneW);
     scheduleSyncRef.current();
   }, []);
 
-  const onHandleEnd = useCallback(
-    (event: PointerEvent<HTMLSpanElement>) => {
-      const d = drag.current;
-      if (!d) return;
-      drag.current = null;
-      try {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      } catch {
-        /* 浏览器已释放 */
-      }
-      if (d.moved) {
-        const mode = dockModeForPane(d.paneW);
-        const nextEntry = dockRectToEntry(d.current, d.paneW);
-        saveDockModePref(mode, nextEntry);
-        rectRef.current = d.current;
-        setRect(d.current);
-        scheduleSyncRef.current();
-      }
-    },
-    [],
-  );
+  const onHandleEnd = useCallback((event: PointerEvent<HTMLSpanElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      /* 浏览器已释放 */
+    }
+    if (d.moved) {
+      const mode = dockModeForPane(d.paneW);
+      const nextEntry = dockRectToEntry(d.current, d.paneW);
+      saveDockModePref(mode, nextEntry);
+      rectRef.current = d.current;
+      setRect(d.current);
+      scheduleSyncRef.current();
+    }
+  }, []);
 
   const resetDock = useCallback(() => {
     const box = boxRef.current;
@@ -760,194 +741,6 @@ export function ComposerDock({
     announceSpatialStatus("输入框已恢复默认尺寸与位置");
   }, []);
 
-  const measureDockContext = useCallback(
-    (vertical: boolean) => {
-      const box = boxRef.current;
-      const pane = paneOf(box);
-      if (!box || !pane) return null;
-      const paneRect = pane.getBoundingClientRect();
-      const frameRect = visibleFrameOf(box).getBoundingClientRect();
-      if (paneRect.width <= 0 || paneRect.height <= 0) return null;
-      const { start, contentH } = measureVisibleDockStartRect(
-        frameRect,
-        paneRect,
-        pillRef.current,
-        vertical,
-        rectRef.current,
-      );
-      return {
-        box,
-        paneW: paneRect.width,
-        paneH: paneRect.height,
-        start,
-        contentH,
-      };
-    },
-    [],
-  );
-
-  const commitDockRect = useCallback(
-    (
-      box: HTMLDivElement,
-      next: DockRect,
-      paneW: number,
-      announcement?: string,
-    ) => {
-      const mode = dockModeForPane(paneW);
-      const nextEntry = dockRectToEntry(next, paneW);
-      saveDockModePref(mode, nextEntry);
-      rectRef.current = next;
-      setRect(next);
-      applyDockStyle(box, next, pillRef.current, paneW);
-      scheduleSyncRef.current();
-      if (announcement) announceSpatialStatus(announcement);
-    },
-    [],
-  );
-
-  const applyDockPreset = useCallback(
-    (preset: "default" | "wide" | "tall") => {
-      if (preset === "default") {
-        resetDock();
-        return;
-      }
-      const ctx = measureDockContext(preset === "tall");
-      if (!ctx) return;
-      const pane = { w: ctx.paneW, h: ctx.paneH };
-      if (preset === "wide") {
-        const targetW = Math.round(
-          Math.min(ctx.paneW - 32, Math.max(DOCK_MIN_W, ctx.paneW * 0.84)),
-        );
-        const next = clampDockRect(
-          {
-            x: Math.round((ctx.paneW - targetW) / 2),
-            b: ctx.start.b,
-            w: targetW,
-            h: ctx.start.h,
-          },
-          pane,
-          ctx.contentH,
-        );
-        commitDockRect(ctx.box, next, ctx.paneW, "已切换为宽幅输入框");
-        return;
-      }
-      const targetH = Math.round(
-        Math.min(
-          Math.max(240, ctx.paneH * 0.38),
-          Math.max(DOCK_MIN_H, ctx.paneH - DOCK_MIN_B - 48),
-        ),
-      );
-      const next = clampDockRect(
-        {
-          x: ctx.start.x,
-          b: ctx.start.b,
-          w: ctx.start.w,
-          h: targetH,
-        },
-        pane,
-        ctx.contentH,
-      );
-      commitDockRect(ctx.box, next, ctx.paneW, "已切换为高框输入框");
-    },
-    [commitDockRect, measureDockContext, resetDock],
-  );
-
-  const stepDockWidth = useCallback(
-    (deltaW: number) => {
-      const ctx = measureDockContext(false);
-      if (!ctx) return;
-      const pane = { w: ctx.paneW, h: ctx.paneH };
-      const dragged = applyDockDrag(
-        ctx.start,
-        "e",
-        deltaW,
-        0,
-        pane,
-        ctx.contentH,
-      );
-      const centerX = ctx.start.x + ctx.start.w / 2;
-      const centered = clampDockRect(
-        {
-          ...dragged,
-          x: Math.round(centerX - dragged.w / 2),
-        },
-        pane,
-        ctx.contentH,
-      );
-      if (Math.abs(centered.w - ctx.start.w) < 1) {
-        announceSpatialStatus(
-          deltaW > 0 ? "输入框已达到最大宽度" : "输入框已达到最小宽度",
-        );
-        return;
-      }
-      commitDockRect(
-        ctx.box,
-        centered,
-        ctx.paneW,
-        `输入框宽度 ${Math.round(centered.w)} 像素`,
-      );
-    },
-    [commitDockRect, measureDockContext],
-  );
-
-  const stepDockHeight = useCallback(
-    (deltaH: number) => {
-      const ctx = measureDockContext(true);
-      if (!ctx) return;
-      const pane = { w: ctx.paneW, h: ctx.paneH };
-      const next = applyDockDrag(
-        ctx.start,
-        "n",
-        0,
-        -deltaH,
-        pane,
-        ctx.contentH,
-      );
-      if (next.h === null || Math.abs(next.h - (ctx.start.h ?? 0)) < 1) {
-        announceSpatialStatus(
-          deltaH > 0 ? "输入框已达到最大高度" : "输入框已达到最小高度",
-        );
-        return;
-      }
-      commitDockRect(
-        ctx.box,
-        next,
-        ctx.paneW,
-        `输入框高度 ${Math.round(next.h)} 像素`,
-      );
-    },
-    [commitDockRect, measureDockContext],
-  );
-
-  const stepDockBottom = useCallback(
-    (deltaB: number) => {
-      const ctx = measureDockContext(false);
-      if (!ctx) return;
-      const pane = { w: ctx.paneW, h: ctx.paneH };
-      const next =
-        ctx.start.h === null
-          ? applyDockDrag(ctx.start, "s", 0, -deltaB, pane, ctx.contentH)
-          : clampDockRect(
-              { ...ctx.start, b: ctx.start.b + deltaB },
-              pane,
-              ctx.contentH,
-            );
-      if (Math.abs(next.b - ctx.start.b) < 1) {
-        announceSpatialStatus(
-          deltaB > 0 ? "输入框已到达顶部边界" : "输入框已贴近底部安全边界",
-        );
-        return;
-      }
-      commitDockRect(
-        ctx.box,
-        next,
-        ctx.paneW,
-        `输入框距底部 ${Math.round(next.b)} 像素`,
-      );
-    },
-    [commitDockRect, measureDockContext],
-  );
-
   const docked = rect !== null && !dockDisabled;
   const effectiveH = pill ? null : (rect?.h ?? null);
   const sized = docked && effectiveH !== null;
@@ -959,7 +752,7 @@ export function ComposerDock({
         className="chat-composer-box"
         data-bottom-scrim={bottomScrim ? "true" : undefined}
         data-docked={docked || undefined}
-        data-floating="true"
+        data-floating={!centered}
         data-shape={effectiveShape}
         data-sized={sized || undefined}
         ref={setRefs}
@@ -976,116 +769,10 @@ export function ComposerDock({
                 maxWidth: "none",
                 padding: 0,
               }
-            : !dockDisabled
-              ? ({
-                  "--chat-gutter": `${DOCK_TRIGGER_GUTTER}px`,
-                } as CSSProperties)
-              : undefined
+            : undefined
         }
       >
         {children}
-        {dockDisabled ? null : (
-          <div
-            className="pointer-events-auto absolute -top-9 right-4 z-10"
-            data-dock-layout-trigger=""
-            ref={triggerWrapRef}
-          >
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    aria-label="输入框尺寸与位置菜单"
-                    data-testid="composer-dock-layout-trigger"
-                    size="icon-sm"
-                    title="调整输入框尺寸与位置"
-                    type="button"
-                    variant="ghost"
-                  />
-                }
-              >
-                <IconArrowsMaximize aria-hidden="true" className="size-3.5" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-60 p-1.5"
-                side="top"
-                sideOffset={6}
-              >
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>{"尺寸预设"}</DropdownMenuLabel>
-                  <DropdownMenuItem
-                    data-testid="composer-dock-preset-default"
-                    onClick={() => applyDockPreset("default")}
-                  >
-                    {"默认"}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="composer-dock-preset-wide"
-                    onClick={() => applyDockPreset("wide")}
-                  >
-                    {"宽幅"}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    data-testid="composer-dock-preset-tall"
-                    onClick={() => applyDockPreset("tall")}
-                  >
-                    {"高框"}
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <fieldset
-                  aria-label="单步微调输入框尺寸与位置"
-                  className="m-0 flex flex-col gap-1.5 border-0 px-1.5 py-1"
-                >
-                  <SpatialStepper
-                    decreaseLabel="减小输入框宽度"
-                    decreaseTestId="composer-dock-width-dec"
-                    increaseLabel="增加输入框宽度"
-                    increaseTestId="composer-dock-width-inc"
-                    label="宽度"
-                    onDecrease={() => stepDockWidth(-48)}
-                    onIncrease={() => stepDockWidth(48)}
-                    valueText={rect ? `${Math.round(rect.w)}px` : undefined}
-                  />
-                  <SpatialStepper
-                    decreaseLabel="减小输入框高度"
-                    decreaseTestId="composer-dock-height-dec"
-                    disableDecrease={pill}
-                    disableIncrease={pill}
-                    increaseLabel="增加输入框高度"
-                    increaseTestId="composer-dock-height-inc"
-                    label="高度"
-                    onDecrease={() => stepDockHeight(-36)}
-                    onIncrease={() => stepDockHeight(36)}
-                    valueText={
-                      effectiveH !== null
-                        ? `${Math.round(effectiveH)}px`
-                        : undefined
-                    }
-                  />
-                  <SpatialStepper
-                    decreaseLabel="下移输入框位置"
-                    decreaseTestId="composer-dock-bottom-dec"
-                    increaseLabel="上移输入框位置"
-                    increaseTestId="composer-dock-bottom-inc"
-                    label="垂直位置"
-                    onDecrease={() => stepDockBottom(-32)}
-                    onIncrease={() => stepDockBottom(32)}
-                    valueText={rect ? `${Math.round(rect.b)}px` : undefined}
-                  />
-                </fieldset>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  data-testid="composer-dock-reset"
-                  onClick={resetDock}
-                >
-                  <IconRefresh aria-hidden="true" className="size-3.5" />
-                  {"重置默认"}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
         {dockDisabled ? null : (
           <div
             aria-hidden="true"
@@ -1097,6 +784,7 @@ export function ComposerDock({
               // biome-ignore lint/a11y/noStaticElementInteractions: 纯指针的悬浮调整把手——不是键盘可达控件，整个把手层已对读屏隐藏
               <span
                 className={`chat-dock-handle chat-dock-${dir}`}
+                data-testid={`composer-dock-handle-${dir}`}
                 key={dir}
                 onDoubleClick={resetDock}
                 onPointerCancel={onHandleEnd}

@@ -122,7 +122,7 @@ function createAppContext({
     updater: null,
     updateWindow: null,
     tray: null,
-    windows: { login: null, chat: null, vpsWizard: null, quickAsk: null },
+    windows: { login: null, chat: null, settings: null, vpsWizard: null, quickAsk: null },
     approvalQueue: [],
     approvalWindow: null,
     currentApproval: null,

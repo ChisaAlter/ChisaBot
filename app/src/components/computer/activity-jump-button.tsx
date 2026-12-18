@@ -26,11 +26,11 @@ function ActivityJumpButtonImpl({
         event.stopPropagation();
         requestActivityJump(toolCallId);
       }}
-      title="在计算机活动记录里查看这一步"
+      title="查看这一步的操作记录"
       type="button"
     >
       <IconListDetails aria-hidden className="size-3.5" />
-      {"在活动里看"}
+      {"查看操作记录"}
     </button>
   );
 }

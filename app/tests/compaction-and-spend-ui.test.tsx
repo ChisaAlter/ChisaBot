@@ -112,6 +112,86 @@ afterAll(async () => {
 });
 
 describe("compaction notice pill, ContextMeter session spend, and WorkerCard usage", () => {
+  test("动态复用聊天投影，工具结果原位更新，切换话题后隔离后台回合", async () => {
+    const { ActivityOutlet, ActivityOutletProvider } = await import(
+      "@/components/panels/activity-outlet"
+    );
+    const client = createTestClient();
+    globalThis.fetch = (async () =>
+      Response.json({ requests: [], items: [] })) as unknown as typeof fetch;
+    const pending: Message[] = [
+      { role: "user", id: "u1", content: "查阅工作区" },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "write1",
+            type: "function",
+            function: {
+              name: "computer_write_file",
+              arguments: JSON.stringify({
+                path: "note.md",
+                content: "private draft",
+              }),
+            },
+          },
+        ],
+      },
+    ];
+    const done: Message[] = [
+      ...pending,
+      {
+        id: "t1",
+        role: "tool",
+        toolCallId: "write1",
+        content: "private result",
+      },
+      { id: "a2", role: "assistant", content: "写好了。" },
+    ];
+    const tree = (messages: Message[], botId: string, channelId: string) => (
+      <Providers client={client}>
+        <ActivityOutletProvider>
+          <mods.ConversationScopeProvider
+            agentId="channel-agent"
+            botId="a"
+            threadId="thread"
+          >
+            <mods.ChatTranscript
+              agentId="a"
+              busy={messages === pending}
+              channelId="channel"
+              messages={messages}
+            />
+          </mods.ConversationScopeProvider>
+          <ActivityOutlet botId={botId} channelId={channelId} drawer={false} />
+        </ActivityOutletProvider>
+      </Providers>
+    );
+    const view = render(tree(pending, "a", "channel"));
+    const log = view.getByLabelText("当前话题动态");
+    expect(log.textContent).toContain("note.md");
+    expect(log.textContent).not.toContain("private draft");
+    expect(log.querySelector('[data-status="running"]')).toBeTruthy();
+    const row = log.querySelector("details");
+    if (!row) throw new Error("缺少动态行");
+    row.open = true;
+    view.rerender(tree(done, "a", "channel"));
+    expect(log.querySelectorAll('[data-status="done"]').length).toBe(1);
+    expect(log.querySelector("details")?.open).toBe(true);
+    expect(log.textContent).toContain("预览文件");
+    expect(log.textContent).not.toContain("private result");
+    view.rerender(tree(done, "a", "other"));
+    expect(view.queryByLabelText("当前话题动态")).toBeNull();
+    view.rerender(tree(done, "b", "channel"));
+    expect(view.queryByLabelText("当前话题动态")).toBeNull();
+    view.rerender(tree(done, "a", "channel"));
+    expect(view.getByLabelText("当前话题动态").textContent).toContain(
+      "note.md",
+    );
+  });
+
   test("formatUsdCost formats priced amounts and marks unpriced models unavailable", () => {
     expect(mods.formatUsdCost(null)).toBe("费用不可用");
     expect(mods.formatUsdCost(undefined)).toBe("费用不可用");

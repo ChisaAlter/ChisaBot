@@ -46,7 +46,7 @@ export const Route = createFileRoute("/_authed/settings/devices/")({
 
 /**
  * 设置 → 设备（模板 B）：待审批 → 设备列表（账号下关联的全部设备）→ 添加一台手机（扫码绑定）→ 添加一台电脑 / 下载 PC 客户端。
- * 设备属于账号，所有机器人共用。机器人「⋯ → 电脑操作…」也指向这里。
+ * 设备属于账号，所有机器人共用。
  */
 function DevicesPage() {
   const { pair } = Route.useSearch();
@@ -85,7 +85,7 @@ function DevicesPage() {
             ) : null}
           </span>
         }
-        description="关联到你账号的全部设备（电脑、Chrome / Edge 浏览器扩展、服务器、手机），由你的所有机器人共用：机器人只能在每台设备开启的能力和允许的文件夹里操作在线设备，「询问」的操作先问你，每一步都有记录，随时可以紧急停止。需要时可以为某台设备打开「完全访问」。"
+        description="所有机器人共用已连接的设备，操作范围由每台设备的授权决定。"
         title="设备"
       >
         {list.isPending ? (
@@ -119,7 +119,7 @@ function DevicesPage() {
             <PageSection
               description={
                 active.length
-                  ? `共 ${active.length} 台，${online ? `${online} 台在线` : "都不在线"}。点一行查看详情、改能力和看操作记录；右侧 ⋯ 可以重命名、撤销或删除。`
+                  ? `共 ${active.length} 台，${online} 台在线`
                   : undefined
               }
               title="设备列表"

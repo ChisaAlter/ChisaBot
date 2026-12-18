@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ComposerWorkspace } from "@/components/agents/bot-core-selector";
 import { toMessageContent } from "@/components/channels/attachment-parts";
 import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
 import {
@@ -26,6 +27,7 @@ import { InteractionRuntimeProvider } from "@/components/chat/interaction-regist
 import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
 import { QuotaWarningStrip } from "@/components/chat/quota-warning-strip";
 import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
+import { ChatBloom } from "@/components/layout/brand-mark";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { toast } from "@/components/ui/toast";
@@ -75,6 +77,8 @@ const ChatTranscript = lazyPart(
 
 export function ConversationView({
   agentId,
+  agentName,
+  starters,
   messages,
   busy = false,
   threadLive = false,
@@ -128,6 +132,8 @@ export function ConversationView({
 }: {
   /** 这段对话的机器人（在想那一行画它的形象头像）。 */
   agentId?: string;
+  agentName?: string | undefined;
+  starters?: ReactNode;
   messages: readonly Message[];
   busy?: boolean;
   /** 服务端说这一段对话还在跑（running / 等待审批）。见 ChatTranscript.threadLive。 */
@@ -880,7 +886,7 @@ export function ConversationView({
   );
 
   const showTranscript = Boolean(
-    channelId ||
+    (channelId && !starters) ||
       displayMessages.length ||
       transcriptNotice ||
       busy ||
@@ -893,6 +899,7 @@ export function ConversationView({
       hasEarlierHistory ||
       earlierHistoryFailed,
   );
+  const welcome = Boolean(starters) && !showTranscript;
 
   return (
     <InteractionRuntimeProvider
@@ -900,8 +907,14 @@ export function ConversationView({
       onAction={handleInteractionAction}
       onFollowup={handleInteractionFollowup}
     >
-      <div className="flex flex-col flex-1 min-h-0 relative">
-        <div className="flex flex-1 min-h-0">
+      <div className="flex flex-col flex-1 min-h-0 relative" data-chat-welcome={welcome || undefined}>
+        <div className={welcome ? "chat-intro" : "flex flex-1 min-h-0"}>
+          {welcome ? (
+            <h2 className="chat-intro-name">
+              <ChatBloom />
+              今天想做点什么？
+            </h2>
+          ) : null}
           {/*
            * The command NAMES, joined, rather than the option objects.
            *
@@ -941,8 +954,8 @@ export function ConversationView({
             />
           ) : null}
         </div>
-        {/* 输入框悬浮在对话底边上：不占排版位，消息能滚到卡片上方（DESIGN.md §24 / §92，styles.css `.chat-composer-box`、`composer/dock.tsx`）。 */}
-        <ComposerDock dockRef={composerBoxRef}>
+        {/* 首条消息前居中，发送后沿用同一个编辑器和草稿，恢复对话的停靠位置。 */}
+        <ComposerDock centered={welcome} dockRef={composerBoxRef}>
           {notice}
           {parallelTasks && parallelTasks.length > 0 ? (
             <ParallelTaskStrip
@@ -953,6 +966,9 @@ export function ConversationView({
           ) : null}
           <QuotaWarningStrip />
           <Composer
+            agentName={agentName}
+            conversation
+            workspaceControl={agentId ? <ComposerWorkspace agentId={agentId} disabled={disabled} /> : null}
             modelControl={modelControl}
             leadingControl={leadingControl}
             contextControl={contextControl}
@@ -1016,6 +1032,7 @@ export function ConversationView({
             stopFailed={stopFailed}
             onRetryStop={onRetryStop ? retryStopRun : undefined}
           />
+          {welcome ? starters : null}
         </ComposerDock>
       </div>
     </InteractionRuntimeProvider>

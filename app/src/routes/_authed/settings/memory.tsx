@@ -232,7 +232,7 @@ function MemoryPage() {
             </DropdownMenu>
           </div>
         }
-        description="机器人记住的关于你的事：你的情况、偏好、身边的人、常去的地方、在做的事、每天的日志与知识库条目（📚 个人知识库 / 🌐 公共知识库）。所有机器人共用这份记忆；管理员配置的公共知识库对全员共享。"
+        description="你的机器人共用个人记忆。公共知识库对所有成员可见。"
         title="记忆"
       >
         {list.isPending ? (

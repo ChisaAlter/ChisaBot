@@ -327,12 +327,12 @@ function ComposerSettingsPage() {
   return (
     <PageShell
       description={
-        "输入时优先匹配你的快捷短语和常用输入，全部在本机服务器完成，不请求模型。"
+         "输入建议由本机生成，优先匹配快捷短语和常用输入。"
       }
       title={"输入助手"}
     >
       <PageSection
-        description={"关掉「学习习惯」后不再记录新习惯，已记录的也不再出候选。"}
+        description="关闭学习习惯后，系统会停止记录和推荐常用输入。"
         settingItem="composer.composer-enabled"
         title={"输入候选"}
       >

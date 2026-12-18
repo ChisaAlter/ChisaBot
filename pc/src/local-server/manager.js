@@ -718,6 +718,7 @@ function createLocalServerManager({
   let child = null;
   let stopping = false;
   let startPromise = null;
+  let healthProbe = null;
   let stopPromise = null;
   let restartTimer = null;
   let healthyTimer = null;
@@ -792,25 +793,25 @@ function createLocalServerManager({
     return diskRefreshPromise;
   }
 
-  async function waitForHealth(port, timeoutMs) {
+  async function waitForHealth(port, signal) {
     if (typeof fetchImpl !== "function") return true;
-    const deadline = Date.now() + Math.min(timeoutMs, 10_000);
-    let lastHealthErr = null;
-    while (Date.now() < deadline) {
+    // The current startup deadline also bounds the first HTTP request.
+    while (!signal.aborted) {
       try {
         const res = await fetchImpl(`http://127.0.0.1:${port}/health`, {
           method: "GET",
           cache: "no-store",
-          signal: AbortSignal.timeout(2000),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
         });
+        await res?.body?.cancel().catch(() => {});
         if (res?.ok) return true;
-        lastHealthErr = new Error(`/health 返回 ${res?.status || "异常"}`);
-      } catch (err) {
-        lastHealthErr = err;
+      } catch {
+        // The listener may still be warming up when the child reports ready.
       }
+      if (signal.aborted) break;
       await new Promise((r) => setTimeout(r, 120));
     }
-    throw lastHealthErr || new Error("本地服务 /health 健康检查超时。");
+    signal.throwIfAborted();
   }
 
   async function launchOnce({ isRestart = false } = {}) {
@@ -944,11 +945,20 @@ function createLocalServerManager({
     return new Promise((resolve, reject) => {
       let settled = false;
       let readyTimer = null;
+      let migrationFinished = false;
       let stdoutBuf = "";
+      const probe = new AbortController();
+      let checkingHealth = false;
+
+      function finishProbe() {
+        if (healthProbe === probe) healthProbe = null;
+        probe.abort();
+      }
 
       const finishReject = (err) => {
         if (settled) return;
         settled = true;
+        finishProbe();
         if (readyTimer) {
           clearTimeout(readyTimer);
           readyTimer = null;
@@ -961,7 +971,8 @@ function createLocalServerManager({
       };
 
       const onReadyPayload = async (msg) => {
-        if (settled) return;
+        // The child announces the same ready payload over IPC and stdout.
+        if (settled || checkingHealth) return;
         if (myGen !== generation || stopping) {
           finishReject(new Error("本地服务启动已取消。"));
           try {
@@ -969,6 +980,8 @@ function createLocalServerManager({
           } catch {}
           return;
         }
+        checkingHealth = true;
+        healthProbe = probe;
         const reportedPort = Number(msg?.port);
         if (
           Number.isInteger(reportedPort) &&
@@ -981,8 +994,9 @@ function createLocalServerManager({
           activeVersion = msg.version.trim();
         }
         try {
-          await waitForHealth(activePort, readyTimeoutMs);
+          await waitForHealth(activePort, probe.signal);
         } catch (healthErr) {
+          if (settled || stopping || myGen !== generation) return;
           finishReject(healthErr);
           try {
             proc.kill("SIGTERM");
@@ -998,6 +1012,7 @@ function createLocalServerManager({
           return;
         }
         settled = true;
+        finishProbe();
         if (readyTimer) {
           clearTimeout(readyTimer);
           readyTimer = null;
@@ -1023,8 +1038,14 @@ function createLocalServerManager({
       const handleChildMessage = (msg) => {
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "status") {
-          if (settled || myGen !== generation || stopping) return;
+          if (settled || checkingHealth || myGen !== generation || stopping) return;
           const stage = msg.stage === "migrating" ? "migrating" : "starting";
+          // PGlite can spend most of the startup budget on the first migration.
+          // Only a completed migration earns a new deadline, at most once.
+          if (!migrationFinished && state === "migrating" && msg.stage === "starting") {
+            migrationFinished = true;
+            armReadyTimer();
+          }
           setState(stage, {
             message:
               typeof msg.message === "string" && msg.message.trim()
@@ -1091,7 +1112,7 @@ function createLocalServerManager({
           finishReject(new Error(exitDesc));
           return;
         }
-        if (stopping || myGen !== generation) return;
+        if (stopping || myGen !== generation || state !== "ready") return;
 
         // 意外崩溃：有界自动重启
         if (restartCount < maxRestarts) {
@@ -1121,7 +1142,7 @@ function createLocalServerManager({
         }
       });
 
-      readyTimer = setTimeout(() => {
+      function onReadyTimeout() {
         const tail = stderrRing.slice(-3).join(" | ");
         finishReject(
           new Error(
@@ -1131,8 +1152,14 @@ function createLocalServerManager({
         try {
           proc.kill("SIGKILL");
         } catch {}
-      }, readyTimeoutMs);
-      readyTimer.unref?.();
+      }
+
+      function armReadyTimer() {
+        if (readyTimer) clearTimeout(readyTimer);
+        readyTimer = setTimeout(onReadyTimeout, readyTimeoutMs);
+        readyTimer.unref?.();
+      }
+      armReadyTimer();
 
       try {
         proc.send?.({
@@ -1177,6 +1204,7 @@ function createLocalServerManager({
   async function stop() {
     stopping = true;
     generation += 1;
+    healthProbe?.abort();
     clearTimers();
     if (stopPromise) return stopPromise;
     const proc = child;

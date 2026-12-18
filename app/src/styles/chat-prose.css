@@ -76,38 +76,13 @@ html[data-canvas="pure"]
   max-width: min(82%, var(--chat-card-sub-w, 560px));
 }
 
-@media (max-width: 480px) {
-  [data-slot="bubble"]:is(.chat-short-flow, .chat-live-status) {
-    max-width: 92%;
-  }
-
-  [data-slot="bubble"].chat-doc-flow
-    > [data-slot="bubble-content"]:not([data-surface="bare"]) {
-    padding: 12px 14px;
-  }
-}
-
 [data-slot="bubble"].chat-doc-flow {
   width: 100%;
   max-width: var(--chat-content-w, 736px);
 }
 
-/* 正文回复去卡片化；等待 / 错误 / 群聊嵌入等非正文状态仍保留可读的状态表面。 */
-html
-  [data-slot="bubble"][data-cb-bubble]:is(
-    .chat-short-flow,
-    .chat-doc-flow,
-    .chat-live-status,
-    .chat-turn-bubble
-  )
-  > [data-slot="bubble-content"][data-surface="bubble"]:not([data-surface="bare"]) {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: var(--ink-1);
-}
-
-[data-slot="bubble"]:not([data-cb-bubble]):is(
+/* 正文、流式回复与等待状态共用同一种气泡材质。 */
+[data-slot="bubble"]:is(
     .chat-short-flow,
     .chat-doc-flow,
     .chat-live-status,
@@ -131,7 +106,7 @@ html
 }
 
 html.dark
-  [data-slot="bubble"]:not([data-cb-bubble]):is(
+  [data-slot="bubble"]:is(
     .chat-short-flow,
     .chat-doc-flow,
     .chat-live-status,
@@ -161,6 +136,17 @@ html.dark
   width: 100%;
   padding: 16px 20px;
   border-radius: var(--r-bot-bubble, 18px);
+}
+
+@media (max-width: 480px) {
+  [data-slot="bubble"]:is(.chat-short-flow, .chat-live-status) {
+    max-width: 92%;
+  }
+
+  [data-slot="bubble"].chat-doc-flow
+    > [data-slot="bubble-content"]:not([data-surface="bare"]) {
+    padding: 12px 14px;
+  }
 }
 
 /* 群聊嵌入态防双层气泡：内部正文字面透明无框无多余内距 */

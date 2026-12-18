@@ -1,17 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  MAX_STARTER_PROMPTS,
+  STARTER_TEMPLATES,
+} from "../../shared/starter-templates";
+import { resolveIntroPrompts } from "../src/components/channels/chat-intro";
+import {
   agentInputFrom,
   profileFormSchema,
   withProfileDefaults,
 } from "../src/lib/agents/form";
-import {
-  INTRO_TRIES,
-  resolveIntroPrompts,
-} from "../src/routes/_authed/_app/channel/new";
-import {
-  MAX_STARTER_PROMPTS,
-  STARTER_TEMPLATES,
-} from "../../shared/starter-templates";
 
 describe("App starter templates, form validation, and empty chat prompts", () => {
   test("profileFormSchema validates starterPrompts count and non-empty text", () => {
@@ -69,28 +66,24 @@ describe("App starter templates, form validation, and empty chat prompts", () =>
     ]);
   });
 
-  test("resolveIntroPrompts uses bot starterPrompts and falls back to INTRO_TRIES", () => {
+  test("resolveIntroPrompts only shows prompts configured for the current Bot", () => {
     const template = STARTER_TEMPLATES[0];
     if (!template) throw new Error("Expected starter template");
 
     const fromBot = resolveIntroPrompts(template.starterPrompts);
     expect(fromBot.length).toBe(template.starterPrompts.length);
     expect(fromBot[0]).toEqual({
-      tag: template.starterPrompts[0]?.tag ?? "快速开始",
+      tag: template.starterPrompts[0]?.tag ?? template.starterPrompts[0]?.text,
       text: template.starterPrompts[0]?.text ?? "",
     });
 
     const untagged = resolveIntroPrompts([{ text: "帮我总结今天的工作" }]);
     expect(untagged).toEqual([
-      { tag: "快速开始", text: "帮我总结今天的工作" },
+      { tag: "帮我总结今天的工作", text: "帮我总结今天的工作" },
     ]);
 
-    const fallbackUndefined = resolveIntroPrompts(undefined);
-    expect(fallbackUndefined.map((item) => item.text)).toEqual([
-      ...INTRO_TRIES,
-    ]);
-
-    const fallbackEmpty = resolveIntroPrompts([]);
-    expect(fallbackEmpty.map((item) => item.text)).toEqual([...INTRO_TRIES]);
+    expect(resolveIntroPrompts()).toEqual([]);
+    expect(resolveIntroPrompts([])).toEqual([]);
+    expect(resolveIntroPrompts([{ text: "   " }])).toEqual([]);
   });
 });

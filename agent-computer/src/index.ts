@@ -18,7 +18,7 @@ import {
 } from "./authorisation";
 import { isPlainBotId } from "./bot-id";
 import { browserRuntimeFromEnv } from "./browser-runtime";
-import { CaptureBusyError } from "./capture-gate";
+import { CaptureBusyError, captureMaskedScreenshot } from "./capture-gate";
 import { detectChallenge, handoffChallenge } from "./challenge";
 import {
   ControlError,
@@ -71,7 +71,6 @@ import {
   markElementSecret,
   maskSensitiveValues,
   SECRET_ATTRIBUTE,
-  SENSITIVE_FIELD_SELECTOR,
   sensitiveRefs,
 } from "./secret-masking";
 import { type BotSession, createSessions } from "./sessions";
@@ -1574,14 +1573,9 @@ serve<StreamData>({
           const target = await currentPage(botId);
           // 空白页先画上起始页，截图才不是一张纯白图。
           await ensureStartPage(target, linksFor(botId));
-          // Sensitive fields are masked in the picture the Bot is handed. See secret-masking.ts.
-          const buffer = await target.screenshot({
-            type: "png",
-            mask: [target.locator(SENSITIVE_FIELD_SELECTOR)],
-            // Bound the fight: a page stuck under screencast load must not hold the default
-            // Playwright timeout and then look like the computer is down.
-            timeout: 15_000,
-          });
+          const buffer = await captureMaskedScreenshot(target, () =>
+            session.viewer.casting(),
+          );
           const size = target.viewportSize() ?? { width: 1280, height: 800 };
           return json({
             base64: buffer.toString("base64"),

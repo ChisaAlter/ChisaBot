@@ -47,6 +47,17 @@ function registerIpc(ctx) {
     );
   }
 
+  function fromSettingsPage(event) {
+    const win = ctx.windows.settings;
+    const chat = ctx.windows.chat;
+    if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+        !chat || chat.isDestroyed() || ctx.chatOffline || !isTopFrame(event)) return false;
+    const session = ctx.electron.session;
+    return event.sender.session === chat.webContents.session &&
+      (!session || event.sender.session === session.fromPartition(ctx.activePartition())) &&
+      wm.isSettingsUrl(event.senderFrame.url) && ctx.isServerUrl(chat.webContents.getURL());
+  }
+
   function fromServerPage(event) {
     const chat = ctx.windows.chat;
     if (!chat || chat.isDestroyed() || event.sender !== chat.webContents) {
@@ -67,19 +78,20 @@ function registerIpc(ctx) {
 
   function handleWeb(channel, fn) {
     ipcMain.handle(channel, (event, payload) => {
-      if (!fromServerPage(event)) {
+      if (!fromServerPage(event) && !fromSettingsPage(event)) {
         throw new Error("拒绝：只有已登录服务器的页面可以使用本机桥。");
       }
       return fn(payload, event);
     });
   }
 
-  function handleChatWindow(channel, fn) {
+  function handleWindow(channel, fn) {
     ipcMain.handle(channel, (event, payload) => {
-      if (!fromServerPage(event) && !fromChatLocalPage(event)) {
-        throw new Error("拒绝：只有主窗口可以控制窗口。");
+      const win = webWindow(event);
+      if (!win) {
+        throw new Error("拒绝：只有应用窗口可以控制自身。");
       }
-      return fn(payload, event);
+      return fn(win, payload);
     });
   }
 
@@ -479,38 +491,51 @@ function registerIpc(ctx) {
   // ---------- 网页本机桥（web-preload.js → window.chisabotPC） ----------
 
   handleWeb("pc:state", () => po.webLocalState());
-  const chatWin = (event) =>
-    fromServerPage(event) || fromChatLocalPage(event) ? ctx.windows.chat : null;
-  ipcMain.on("window:minimize", (event) => chatWin(event)?.minimize());
+  handleWeb("window:open-settings", (href, event) =>
+    fromServerPage(event) && wm.openSettings(href),
+  );
+  handleWeb("window:open-workspace", (href, event) =>
+    fromSettingsPage(event) && wm.openWorkspace(href),
+  );
+  handleWeb("window:prefill-chat", (payload, event) => {
+    if (!fromSettingsPage(event)) return false;
+    const ok = wm.deliverQuickAskPrompt({
+      text: payload?.text,
+      sourceLabel: payload?.sourceLabel,
+      mode: payload?.sourceLabel ? "quote" : "prefill",
+    });
+    if (ok) wm.focusMainWindow(ctx.windows.chat);
+    return ok;
+  });
+  function webWindow(event) {
+    if (fromSettingsPage(event)) return ctx.windows.settings;
+    if (fromServerPage(event) || fromChatLocalPage(event)) return ctx.windows.chat;
+    return null;
+  }
+  ipcMain.on("window:minimize", (event) => webWindow(event)?.minimize());
   ipcMain.on("window:toggle-maximize", (event) => {
-    const win = chatWin(event);
+    const win = webWindow(event);
     if (!win) return;
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   });
-  ipcMain.on("window:close", (event) => chatWin(event)?.close());
-  handleChatWindow("window:is-maximized", () =>
-    Boolean(
-      ctx.windows.chat &&
-        !ctx.windows.chat.isDestroyed() &&
-        ctx.windows.chat.isMaximized(),
-    ),
-  );
+  ipcMain.on("window:close", (event) => webWindow(event)?.close());
+  handleWindow("window:is-maximized", (win) => win.isMaximized());
   ipcMain.on("window:toggle-compact", (event) => {
-    const win = chatWin(event);
-    if (win) {
+    const win = webWindow(event);
+    if (win && win === ctx.windows.chat) {
       ctx.activeChatBoundsTracker?.refreshSnapshot();
       wm.compactWindows().toggle(win);
     }
   });
-  handleChatWindow("window:is-compact", () =>
-    wm.compactWindows().isCompact(ctx.windows.chat),
+  handleWindow("window:is-compact", (win) =>
+    win === ctx.windows.chat && wm.compactWindows().isCompact(win),
   );
   handleWeb("pc:set", (patch) =>
     po.setLocal(patch && typeof patch === "object" ? patch : {}),
   );
-  handleWeb("pc:pick-folders", async () => {
-    const result = await dialog.showOpenDialog(ctx.windows.chat, {
+  handleWeb("pc:pick-folders", async (_, event) => {
+    const result = await dialog.showOpenDialog(webWindow(event), {
       title: "选择允许机器人访问的文件夹",
       properties: [
         "openDirectory",
@@ -597,7 +622,8 @@ function registerIpc(ctx) {
     wm.focusMainWindow(ctx.windows.chat);
     return true;
   });
-  handleWeb("pc:consume-deep-link", () => {
+  handleWeb("pc:consume-deep-link", (_, event) => {
+    if (!fromServerPage(event)) return null;
     if (!ctx.pendingDeepLink) return null;
     const next = {
       kind: ctx.pendingDeepLink.kind,
@@ -612,7 +638,8 @@ function registerIpc(ctx) {
     ctx.pendingDeepLink = null;
     return next;
   });
-  handleWeb("pc:consume-quick-ask-prompt", () => {
+  handleWeb("pc:consume-quick-ask-prompt", (_, event) => {
+    if (!fromServerPage(event)) return null;
     if (!ctx.pendingQuickAskPrompt) return null;
     const next = ctx.pendingQuickAskPrompt;
     ctx.pendingQuickAskPrompt = null;

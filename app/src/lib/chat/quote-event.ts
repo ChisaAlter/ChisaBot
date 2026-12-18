@@ -1,4 +1,5 @@
 import { botsTarget, isBotsChatPath } from "@/lib/bots-location";
+import { desktopWindow } from "@/lib/desktop-window";
 
 export const MAX_SINGLE_QUOTE_CHARS = 2_000;
 export const MAX_TOTAL_QUOTES_CHARS = 4_000;
@@ -287,6 +288,11 @@ export function sendPromptToChat(
 ): void {
   const trimmed = text.trim();
   if (!trimmed || typeof window === "undefined") return;
+  const desktop = desktopWindow();
+  if (desktop?.settingsWindow && desktop.prefillChat) {
+    void desktop.prefillChat(trimmed, sourceLabel);
+    return;
+  }
   const targetPath = targetForChat();
   enqueue(
     sourceLabel

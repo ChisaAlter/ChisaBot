@@ -1,4 +1,4 @@
-import { IconBrain, IconCheck, IconKey } from "@tabler/icons-react";
+import { IconCheck } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
 import { ChatModelFormFields } from "@/components/settings/chat-model-form";
@@ -229,17 +229,6 @@ export function ChatModelSection({
 
   return (
     <PageSection
-      action={
-        <Button
-          data-testid="chat-model-edit"
-          onClick={openChatDialog}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {"编辑主模型"}
-        </Button>
-      }
       settingItem="models.chat-model"
       title="聊天模型"
     >
@@ -254,12 +243,11 @@ export function ChatModelSection({
               </StatusPill>
             }
             description={`${config.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${config.baseUrl || "未填写接口地址"}`}
-            icon={IconBrain}
             kind="action"
             onClick={openChatDialog}
             testId="chat-model-row"
             title={config.model || "未设置默认模型"}
-            value="编辑"
+            value={<span data-testid="chat-model-edit">编辑主模型</span>}
           />
 
           <SettingsRow
@@ -290,13 +278,12 @@ export function ChatModelSection({
             }
             description={
               !config.useApiKey
-                ? "当前已关闭 API Key 鉴权，请先在「聊天模型配置」中开启「此接口需要 API Key」后再管理备选密钥池。"
+                ? "编辑主模型并开启「此接口需要 API Key」后可添加备用密钥。"
                 : pooledCount > 0
-                  ? `已配 ${pooledCount} 个备选 Key，其中 ${healthyPoolCount} 个当前健康（限流或异常时自动轮换）`
-                  : "配置多个备选 API Key 实现粘性故障转移，触发限流或异常时自动切换。"
+                  ? `共 ${pooledCount} 个备用密钥，当前 ${healthyPoolCount} 个可用。`
+                  : "当前密钥受限或出错时，自动切换到备用密钥。"
             }
             disabled={!config.useApiKey}
-            icon={IconKey}
             kind="action"
             onClick={() => {
               if (!config.useApiKey) return;
@@ -304,13 +291,13 @@ export function ChatModelSection({
               setPoolDialogOpen(true);
             }}
             testId="pooled-keys-row"
-            title="主鉴权与备选 API Key 池"
+            title="API 密钥"
             value={
               !config.useApiKey
                 ? "需先开启鉴权"
                 : pooledCount > 0
                   ? `${pooledCount} 个备选`
-                  : "管理密钥池"
+                  : "管理"
             }
           />
         </PageRows>

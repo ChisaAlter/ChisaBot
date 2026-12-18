@@ -122,7 +122,7 @@ describe("TaskDetail relies on DetailPanel for single header/close chrome", () =
 });
 
 describe("ComposerDock desktop gutter reservation", () => {
-  test("reserves inline trigger gutter on desktop and leaves mobile gutter untouched", () => {
+  test("inherits transcript gutters on desktop and mobile", () => {
     setMediaState({ coarse: false, narrow: false });
     const desktop = render(
       <ComposerDock shape="pill">
@@ -131,7 +131,7 @@ describe("ComposerDock desktop gutter reservation", () => {
     );
     const desktopBox =
       desktop.container.querySelector<HTMLElement>(".chat-composer-box");
-    expect(desktopBox?.style.getPropertyValue("--chat-gutter")).toBe("48px");
+    expect(desktopBox?.style.getPropertyValue("--chat-gutter")).toBe("");
     desktop.unmount();
 
     setMediaState({ coarse: false, narrow: true });
