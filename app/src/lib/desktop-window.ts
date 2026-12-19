@@ -58,6 +58,24 @@ export function desktopWindow(): DesktopWindowBridge | null {
 }
 
 /** 这台 PC 客户端支持小窗模式吗（旧客户端没有）。 */
+const PREFERENCES_PATH = /^\/(settings|admin)(\/|$)/;
+const AUTH_PATH = /^\/(sign|login)(\/|$)/;
+
+/**
+ * Decide whether a desktop navigation should cross to the other window.
+ * Auth routes stay in the current window; preference routes belong to the
+ * settings window and everything else belongs to the main workspace window.
+ */
+export function resolveCrossWindowNavigation(
+  isSettingsWindow: boolean,
+  pathname: string,
+): "settings" | "workspace" | null {
+  if (AUTH_PATH.test(pathname)) return null;
+  const isPreferences = PREFERENCES_PATH.test(pathname);
+  if (isSettingsWindow === isPreferences) return null;
+  return isPreferences ? "settings" : "workspace";
+}
+
 export function canCompact(bridge: DesktopWindowBridge | null): boolean {
   return Boolean(
     bridge &&

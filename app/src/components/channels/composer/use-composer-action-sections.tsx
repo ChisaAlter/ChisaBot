@@ -2,7 +2,6 @@ import type * as React from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
-import { cn } from "@/lib/utils";
 import { Button } from "../../ui/button";
 import {
   FILE_PICKER_ACCEPT,
@@ -10,7 +9,10 @@ import {
 } from "./attachments";
 import { Collapse } from "./collapse";
 import {
-  SEND_ICON,
+  ComposerActionButton,
+  type ComposerActionState,
+} from "./composer-action-button";
+import {
   STOP_ICON,
   StopFailedButton,
   tooManyStagedReason,
@@ -134,96 +136,49 @@ export function useComposerActionSections(
         </Button>
       )
     ) : null;
-  const primaryAction =
-    stopFailed && onRetryStop && !parking ? (
-      <StopFailedButton className={actionClassName} onRetry={onRetryStop} />
-    ) : canStop && stopping ? (
-      <Button
-        aria-label={"停止中"}
-        className={cn(
-          actionClassName,
-          "w-auto whitespace-nowrap px-3 text-xs font-medium",
-        )}
-        data-testid="composer-stopping"
-        disabled
-        onMouseDown={preventFocusLoss}
-        size="sm"
-        style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
-        type="button"
-      >
-        {"停止中…"}
-      </Button>
-    ) : canStop ? (
-      <Button
-        aria-label={"停止机器人"}
-        className={cn(
-          actionClassName,
-          "is-streaming w-auto gap-1.5 whitespace-nowrap px-3 text-xs font-medium",
-        )}
-        data-testid="composer-stop"
-        onClick={onStop}
-        onMouseDown={preventFocusLoss}
-        size="sm"
-        style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
-        title={"停止回复 (Esc)"}
-        type="button"
-      >
-        <span
-          key="stop"
-          className="ch-content-enter inline-flex items-center justify-center gap-1.5"
-        >
-          {STOP_ICON}
-          <span>{"停止"}</span>
-        </span>
-      </Button>
-    ) : !disabled && needsModelSetup ? (
-      effectiveIsAdmin ? (
-        <Button
-          aria-label={"配置模型"}
-          className="h-[34px] shrink-0 whitespace-nowrap rounded-full bg-[var(--accent)] px-3.5 font-semibold text-[var(--ink-on-accent)] text-xs shadow-sm transition-[opacity,transform] duration-150 hover:opacity-95"
-          data-return-to={modelSetupReturnTo}
-          data-testid="composer-configure-model-cta"
-          onClick={handleConfigureModel}
-          onMouseDown={preventFocusLoss}
-          ref={configureModelBtnRef}
-          size="sm"
-          title={"前往配置聊天模型，保存后可一键返回继续发送草稿"}
-          type="button"
-        >
-          {"配置模型"}
-        </Button>
-      ) : (
-        <span
-          className="inline-flex h-[32px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-3 text-[var(--ink-3)] text-xs"
-          data-surface="control"
-          data-testid="composer-model-unconfigured-status"
-          role="status"
-        >
-          {"请联系管理员配置模型"}
-        </span>
-      )
-    ) : (
-      <>
-        {compactStopAction}
-        <Button
-          aria-label={sendLabel}
-          className={cn(actionClassName, parking && "is-direct-insert")}
-          data-testid="composer-send"
-          disabled={!canSend}
-          onMouseDown={preventFocusLoss}
-          size="icon"
-          title={parking ? "插话发送 (Enter)" : "发送消息 (Enter)"}
-          type="submit"
-        >
-          <span
-            key="send"
-            className="ch-content-enter inline-flex items-center justify-center"
-          >
-            {SEND_ICON}
-          </span>
-        </Button>
-      </>
-    );
+  const primaryState: ComposerActionState =
+    stopFailed && onRetryStop && !parking
+      ? "retry-stop"
+      : canStop && stopping
+        ? "stopping"
+        : canStop
+          ? "stop"
+          : !disabled && needsModelSetup && effectiveIsAdmin
+            ? "configure-model"
+            : parking
+              ? "direct-insert"
+              : "send";
+
+  const showModelUnconfiguredStatus =
+    !disabled && needsModelSetup && !effectiveIsAdmin && !(stopFailed && onRetryStop && !parking) && !canStop;
+
+  const primaryAction = showModelUnconfiguredStatus ? (
+    <span
+      className="inline-flex h-[32px] shrink-0 items-center whitespace-nowrap rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-3 text-[var(--ink-3)] text-xs"
+      data-surface="control"
+      data-testid="composer-model-unconfigured-status"
+      role="status"
+    >
+      {"请联系管理员配置模型"}
+    </span>
+  ) : (
+    <>
+      {compactStopAction}
+      <ComposerActionButton
+        actionClassName={actionClassName}
+        canSend={canSend}
+        configureModelBtnRef={configureModelBtnRef}
+        key="primary"
+        modelSetupReturnTo={modelSetupReturnTo}
+        onConfigureModel={handleConfigureModel}
+        onRetryStop={onRetryStop}
+        onStop={onStop}
+        preventFocusLoss={preventFocusLoss}
+        sendLabel={sendLabel}
+        state={primaryState}
+      />
+    </>
+  );
 
   /**
    * EVERY COMPOSER IS A DROP TARGET. What changes with `canAttach` is what happens to the file,

@@ -1096,6 +1096,17 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     syncIslandAxis();
   }, [hasIsland, syncIslandAxis]);
 
+  // 桌面工作台无独立顶栏时，将活跃状态同步至外壳，让顶部配置提示条避开灵动岛胶囊。
+  useLayoutEffect(() => {
+    if (!hasIsland) return;
+    const monolith = rootRef.current?.closest<HTMLElement>(".a-monolith");
+    if (!monolith) return;
+    monolith.dataset.islandActive = "true";
+    return () => {
+      delete monolith.dataset.islandActive;
+    };
+  }, [hasIsland]);
+
   const collapseExpanded = useCallback((restoreFocus = false) => {
     setExpanded(false);
     setArmedSingleStop(false);
@@ -1399,9 +1410,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       >
         <div
           className="dyn-compact-shell lg-surface"
+          data-backdrop-isolated={expanded ? undefined : ""}
           data-surface={expanded ? "bare" : "elevated"}
           ref={compactShellRef}
         >
+          {expanded ? null : (
+            <span aria-hidden="true" className="glass-backdrop" />
+          )}
+
           <GlassSweepOverlay />
 
           <button

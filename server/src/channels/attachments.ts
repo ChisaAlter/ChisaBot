@@ -244,7 +244,12 @@ export async function loadAttachmentForTurn(
     .innerJoin(channels, liveChannelJoin)
     .innerJoin(channelMemberships, membershipJoin)
     .where(and(eq(attachments.id, id), turnScopeAndVisibility));
-  return row ?? null;
+  if (!row) return null;
+  const raw: Buffer | Uint8Array = row.bytes;
+  const bytes = Buffer.isBuffer(raw)
+    ? raw
+    : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  return { mimeType: row.mimeType, name: row.name, bytes };
 }
 
 /**

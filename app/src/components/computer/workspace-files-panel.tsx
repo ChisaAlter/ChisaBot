@@ -883,7 +883,10 @@ export function WorkspaceFilesPanel({
           <div className="computer-files-progress-track">
             <div
               className="computer-files-progress-fill"
-              style={{ width: `${Math.max(6, uploadProgress.percent)}%` }}
+              style={{
+                width: "100%",
+                transform: `scaleX(${Math.max(0.06, Math.min(1, uploadProgress.percent / 100))})`,
+              }}
             />
           </div>
         </div>

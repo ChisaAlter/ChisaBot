@@ -257,16 +257,35 @@ class GatewayAuthTest {
     @Test
     fun directAccess_requiresCurrentUserWithoutCookies() {
         var response = LoopbackResponse(200, """{"user":{"id":"local-user"}}""")
+        val seenCookieHeaders = CopyOnWriteArrayList<String?>()
         val origin = startServer { req ->
-            if (req.path == "/api/me") response else LoopbackResponse(404)
+            if (req.path == "/api/me") {
+                seenCookieHeaders += req.headers["cookie"]
+                response
+            } else {
+                LoopbackResponse(404)
+            }
         }
         GatewayAuth.requireDirectAccess(origin)
+        assertEquals(listOf<String?>(null), seenCookieHeaders.toList())
         response = LoopbackResponse(200, "<html>Login</html>")
         assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
         response = LoopbackResponse(200, """{"user":null}""")
         assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(200, """{"user":{"id":""}}""")
+        assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(200, """{"user":{"id":null}}""")
+        assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(200, """{"user":{"id":123}}""")
+        assertLoginError("invalid") { GatewayAuth.requireDirectAccess(origin) }
         response = LoopbackResponse(401)
         assertLoginError("auth") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(403)
+        assertLoginError("auth") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(302, headers = listOf("Location" to "/auth/login"))
+        assertLoginError("auth") { GatewayAuth.requireDirectAccess(origin) }
+        response = LoopbackResponse(429)
+        assertLoginError("rate") { GatewayAuth.requireDirectAccess(origin) }
         response = LoopbackResponse(503)
         assertLoginError("server") { GatewayAuth.requireDirectAccess(origin) }
     }

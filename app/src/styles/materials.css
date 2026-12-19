@@ -429,7 +429,7 @@
 
   /* ── 2. 标准 [data-surface] 正交矩阵（单属性直命中，直接消费预合成色标） ─────────────── */
 
-  /* 2.1 默认材质（glass · 浅色，含未写 data-material 兜底） */
+  /* 2.1 默认材质（glass · 浅/深共用 + inset 差异项，含未写 data-material 兜底） */
   :where(html[data-material="glass"], html:not([data-material]))
     :where([data-surface="panel"]) {
     --surface-bg: linear-gradient(
@@ -492,6 +492,11 @@
     --surface-ink-2: var(--ink-2);
   }
 
+  :where(html.dark[data-material="glass"], html.dark:not([data-material]))
+    :where([data-surface="inset"]) {
+    --surface-bg: rgba(255, 255, 255, 0.065);
+  }
+
   :where(html[data-material="glass"], html:not([data-material]))
     :where([data-surface="control"]) {
     --surface-bg: var(--mat-glass-control);
@@ -504,82 +509,7 @@
     --surface-ink-2: var(--ink-2);
   }
 
-  /* 2.2 默认材质（glass · 深色） */
-  :where(html.dark[data-material="glass"], html.dark:not([data-material]))
-    :where([data-surface="panel"]) {
-    --surface-bg: linear-gradient(
-      145deg,
-      var(--mat-glass-panel-1) 0%,
-      var(--mat-glass-panel-2) 100%
-    );
-    --surface-bg-solid: var(--surface-solid-panel);
-    --surface-bg-hold: var(--mat-glass-panel-hold);
-    --surface-blur: blur(16px) saturate(160%);
-    --surface-border: var(--mat-panel-border);
-    --surface-highlight: var(--mat-panel-hl);
-    --surface-shadow: var(--mat-panel-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  :where(html.dark[data-material="glass"], html.dark:not([data-material]))
-    :where([data-surface="elevated"]) {
-    --surface-bg: linear-gradient(
-      160deg,
-      var(--mat-glass-elevated-1) 0%,
-      var(--mat-glass-elevated-2) 100%
-    );
-    --surface-bg-solid: var(--surface-solid-elevated);
-    --surface-bg-hold: var(--mat-glass-elevated-hold);
-    --surface-blur: blur(12px) saturate(160%);
-    --surface-border: var(--mat-elevated-border);
-    --surface-highlight: var(--mat-elevated-hl);
-    --surface-shadow: var(--mat-elevated-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  :where(html.dark[data-material="glass"], html.dark:not([data-material]))
-    :where([data-surface="bubble"]) {
-    --surface-bg: linear-gradient(
-      145deg,
-      var(--mat-glass-bubble-1) 0%,
-      var(--mat-glass-bubble-2) 100%
-    );
-    --surface-bg-solid: var(--surface-solid-bubble);
-    --surface-blur: none;
-    --surface-border: var(--mat-bubble-border);
-    --surface-highlight: var(--mat-bubble-hl);
-    --surface-shadow: var(--mat-bubble-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  :where(html.dark[data-material="glass"], html.dark:not([data-material]))
-    :where([data-surface="inset"]) {
-    --surface-bg: rgba(255, 255, 255, 0.065);
-    --surface-bg-solid: var(--surface-solid-inset);
-    --surface-blur: none;
-    --surface-border: var(--mat-inset-border);
-    --surface-highlight: var(--mat-inset-hl);
-    --surface-shadow: none;
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  :where(html.dark[data-material="glass"], html.dark:not([data-material]))
-    :where([data-surface="control"]) {
-    --surface-bg: var(--mat-glass-control);
-    --surface-bg-solid: var(--surface-solid-control);
-    --surface-blur: none;
-    --surface-border: var(--mat-control-border);
-    --surface-highlight: var(--mat-control-hl);
-    --surface-shadow: var(--mat-control-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  /* 2.3 通透材质（clear · 浅色） */
+  /* 2.2 通透材质（clear · 浅/深共用 + inset 差异项） */
   :where(html[data-material="clear"]) :where([data-surface="panel"]) {
     --surface-bg: linear-gradient(
       145deg,
@@ -638,77 +568,11 @@
     --surface-ink-2: var(--ink-2);
   }
 
-  :where(html[data-material="clear"]) :where([data-surface="control"]) {
-    --surface-bg: var(--mat-clear-control);
-    --surface-bg-solid: var(--surface-solid-control);
-    --surface-blur: none;
-    --surface-border: var(--mat-control-border);
-    --surface-highlight: var(--mat-control-hl);
-    --surface-shadow: var(--mat-control-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  /* 2.4 通透材质（clear · 深色） */
-  :where(html.dark[data-material="clear"]) :where([data-surface="panel"]) {
-    --surface-bg: linear-gradient(
-      145deg,
-      var(--mat-clear-panel-1) 0%,
-      var(--mat-clear-panel-2) 100%
-    );
-    --surface-bg-solid: var(--surface-solid-panel);
-    --surface-bg-hold: var(--mat-clear-panel-hold);
-    --surface-blur: blur(16px) saturate(180%);
-    --surface-border: var(--mat-panel-border);
-    --surface-highlight: var(--mat-panel-hl);
-    --surface-shadow: var(--mat-panel-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  :where(html.dark[data-material="clear"]) :where([data-surface="elevated"]) {
-    --surface-bg: linear-gradient(
-      160deg,
-      var(--mat-clear-elevated-1) 0%,
-      var(--mat-clear-elevated-2) 100%
-    );
-    --surface-bg-solid: var(--surface-solid-elevated);
-    --surface-bg-hold: var(--mat-clear-elevated-hold);
-    --surface-blur: blur(12px) saturate(175%);
-    --surface-border: var(--mat-elevated-border);
-    --surface-highlight: var(--mat-elevated-hl);
-    --surface-shadow: var(--mat-elevated-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
-  :where(html.dark[data-material="clear"]) :where([data-surface="bubble"]) {
-    --surface-bg: linear-gradient(
-      145deg,
-      var(--mat-clear-bubble-1) 0%,
-      var(--mat-clear-bubble-2) 100%
-    );
-    --surface-bg-solid: var(--surface-solid-bubble);
-    --surface-blur: none;
-    --surface-border: var(--mat-bubble-border);
-    --surface-highlight: var(--mat-bubble-hl);
-    --surface-shadow: var(--mat-bubble-shadow);
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
-  }
-
   :where(html.dark[data-material="clear"]) :where([data-surface="inset"]) {
     --surface-bg: rgba(16, 23, 38, 0.42);
-    --surface-bg-solid: var(--surface-solid-inset);
-    --surface-blur: none;
-    --surface-border: var(--mat-inset-border);
-    --surface-highlight: var(--mat-inset-hl);
-    --surface-shadow: none;
-    --surface-ink: var(--ink-1);
-    --surface-ink-2: var(--ink-2);
   }
 
-  :where(html.dark[data-material="clear"]) :where([data-surface="control"]) {
+  :where(html[data-material="clear"]) :where([data-surface="control"]) {
     --surface-bg: var(--mat-clear-control);
     --surface-bg-solid: var(--surface-solid-control);
     --surface-blur: none;
@@ -851,6 +715,55 @@ html
   border: 1px solid var(--surface-border);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
   color: var(--surface-ink);
+}
+
+/* 隔离背景模糊层（.glass-backdrop）：静态独立子节点承载 backdrop-filter，
+ * 避免光标闪烁、输入重排与按钮悬停失效重绘模糊表面；父级带 data-backdrop-isolated 时强制剥离自身模糊。 */
+html [data-backdrop-isolated][data-surface],
+html .glass-composer[data-backdrop-isolated] {
+  backdrop-filter: none;
+}
+
+.glass-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  backdrop-filter: var(--surface-blur, none);
+}
+
+html .glass-composer.glass-composer-pill[data-backdrop-isolated] {
+  isolation: auto;
+}
+
+html .glass-composer.glass-composer-pill[data-backdrop-isolated] > .glass-backdrop {
+  backdrop-filter: var(--filter-pill);
+}
+
+html
+  .glass-composer[data-backdrop-isolated]
+  > :not(.glass-backdrop):not(.lg-sweep-overlay):not(.sr-only) {
+  position: relative;
+  z-index: 1;
+}
+
+html .dyn-compact-shell[data-backdrop-isolated] {
+  backdrop-filter: none;
+  isolation: auto;
+}
+
+html .dyn-compact-shell[data-backdrop-isolated] > .glass-backdrop {
+  backdrop-filter: var(--filter-pill);
+}
+
+html .dyn-shell[data-expanded="true"] .dyn-compact-shell > .glass-backdrop {
+  backdrop-filter: none;
+}
+
+html .dyn-compact-shell[data-backdrop-isolated] > .dyn-compact-view {
+  position: relative;
+  z-index: 1;
 }
 
 /* bubble：聊天气泡（BubbleContent 已直标 data-surface="bubble"）、对话卡、状态胶囊（零模糊） */
@@ -1098,6 +1011,9 @@ html :is(.jr-card, .live-panel-body) .jr-card {
 }
 .glass-composer[data-morphing] {
   animation: glass-hold var(--dur-2) step-end;
+}
+html .glass-composer[data-backdrop-isolated][data-morphing] > .glass-backdrop {
+  backdrop-filter: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

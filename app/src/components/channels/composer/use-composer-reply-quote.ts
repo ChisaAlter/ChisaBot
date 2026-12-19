@@ -30,8 +30,8 @@ type UseComposerReplyQuoteParams = {
   disabled: boolean;
   draftKey: string | undefined;
   modelPickerSeqRef: React.RefObject<number>;
+  onRevealModelPicker: (() => void) | undefined;
   promptAreaRef: React.RefObject<PromptAreaHandle | null>;
-  setExpanded: ((next: boolean) => void) | undefined;
   setModelPickerOpenRequestId: (value: React.SetStateAction<number>) => void;
   setValue: (value: React.SetStateAction<Segment[]>) => void;
 };
@@ -42,8 +42,8 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
     disabled,
     draftKey,
     modelPickerSeqRef,
+    onRevealModelPicker,
     promptAreaRef,
-    setExpanded,
     setModelPickerOpenRequestId,
     setValue,
   } = params;
@@ -124,6 +124,8 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
     visibility.get() && currentChatTargetPath() === targetPath;
   const activeComposerRef = useRef(activeComposer);
   activeComposerRef.current = activeComposer;
+  const onRevealModelPickerRef = useRef(onRevealModelPicker);
+  onRevealModelPickerRef.current = onRevealModelPicker;
   useExternalConnection(
     `${disabled ? 1 : 0}\0${targetPath}\0${objectConnectionKey(visibility)}`,
     () => {
@@ -132,7 +134,7 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
         active: () => !disabled && activeComposerRef.current(),
         consume: (input) => {
           if (input.kind === "open-model-picker") {
-            setExpanded?.(true);
+            onRevealModelPickerRef.current?.();
             setModelPickerOpenRequestId(++modelPickerSeqRef.current);
             return;
           }

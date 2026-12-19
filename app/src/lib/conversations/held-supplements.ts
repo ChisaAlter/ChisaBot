@@ -79,7 +79,10 @@ export function useStopRequest(threadId: string) {
     };
     void handle.send().then(
       ({ stopped }) => {
-        if (stopped && handle.current()) onConfirmed();
+        const stillSameTurn = handle.sameTurn
+          ? handle.sameTurn()
+          : handle.current();
+        if (stopped && stillSameTurn) onConfirmed();
         settle("waiting");
       },
       () => settle("failed"),

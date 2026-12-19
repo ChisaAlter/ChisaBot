@@ -356,11 +356,69 @@ describe("ComposerDock drag resizing", () => {
     expect(box?.style.width).toBe("");
   });
 
+  test("supports keyboard width/height adjustment and reset via focusable resizer", async () => {
+    const { view, box } = renderDockInPane();
+    const resizer = view.getByTestId("composer-dock-kbd-resizer");
+    expect(resizer.tagName).toBe("BUTTON");
+
+    resizer.focus();
+    await act(async () => {
+      fireEvent.keyDown(resizer, { key: "ArrowRight" });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(box?.style.width).toBe("688px");
+      expect(
+        view
+          .getByTestId("chat-scroll-pad")
+          .style.getPropertyValue("--chat-content-w"),
+      ).toBe("688px");
+    });
+    expect(readDockPrefs().wide?.w).toBe(688);
+
+    await act(async () => {
+      fireEvent.keyDown(resizer, { key: "ArrowLeft", shiftKey: true });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(box?.style.width).toBe("592px");
+    });
+
+    await act(async () => {
+      fireEvent.keyDown(resizer, { key: "ArrowUp" });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(box?.style.height).toBe("156px");
+    });
+    expect(readDockPrefs().wide?.h).toBe(156);
+
+    await act(async () => {
+      fireEvent.keyDown(resizer, { key: "ArrowDown" });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(box?.style.height).toBe("120px");
+    });
+    expect(readDockPrefs().wide?.h).toBe(120);
+
+    await act(async () => {
+      fireEvent.keyDown(resizer, { key: "0" });
+      await Promise.resolve();
+    });
+    expect(readDockPrefs().wide).toBeUndefined();
+    expect(box?.style.width).toBe("");
+    expect(box?.style.height).toBe("");
+  });
+
   test("omits pointer resizing on coarse-pointer devices and narrow viewports", () => {
     setCoarsePointer(true);
     const coarse = renderDockInPane();
     expect(
       coarse.view.container.querySelector("[data-dock-handles]"),
+    ).toBeNull();
+    expect(
+      coarse.view.queryByTestId("composer-dock-kbd-resizer"),
     ).toBeNull();
     coarse.view.unmount();
 
@@ -368,6 +426,9 @@ describe("ComposerDock drag resizing", () => {
     const narrow = renderDockInPane();
     expect(
       narrow.view.container.querySelector("[data-dock-handles]"),
+    ).toBeNull();
+    expect(
+      narrow.view.queryByTestId("composer-dock-kbd-resizer"),
     ).toBeNull();
   });
 });

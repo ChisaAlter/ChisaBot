@@ -83,6 +83,19 @@ export type RailGroup = {
   };
 };
 
+function preloadSidebarForTarget(to: unknown) {
+  if (typeof to !== "string") return;
+  if (to === "/settings" || to.startsWith("/settings/")) {
+    void import("@/components/settings/settings-sidebar").catch(
+      () => undefined,
+    );
+    return;
+  }
+  if (to === "/admin" || to.startsWith("/admin/")) {
+    void import("@/components/admin/admin-sidebar").catch(() => undefined);
+  }
+}
+
 function inGroup(group: RailGroup, pathname: string) {
   return group.items.some((item) => {
     const to = item.linkOptions?.to;
@@ -138,7 +151,7 @@ export function SectionRail({
   const scrollRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLElement>(null);
   // 当前页那一行在可视区外（矮屏、组都展开着）时，打开设置先把它滚进来。
-  useExternalConnection(pathname || "/", () => {
+  useExternalConnection(props.parked ? false : pathname || "/", () => {
     // 只滚左栏自己（§98.5）：原生 scrollIntoView 会连藏在下面的聊天一起挪。
     // 不当场读布局（§41 ④）：等浏览器排完版再算，切分类时不再多一次整页强制布局。
     const box = scrollRef.current;
@@ -155,6 +168,7 @@ export function SectionRail({
           ariaLabel={ariaLabel}
           footerLink={footerLink}
           items={allItems}
+          parked={props.parked}
           pathname={pathname}
           scope={scope}
         />
@@ -169,7 +183,7 @@ export function SectionRail({
     <Sidebar collapsible={preferences ? "offcanvas" : "icon"} variant="floating" {...props}>
       <SidebarContent
         className="glass-side-full overflow-hidden"
-        id={rosterIdForScope(scope)}
+        id={props.parked ? undefined : rosterIdForScope(scope)}
       >
         <nav
           aria-label={ariaLabel}
@@ -340,6 +354,10 @@ const NavRow = memo(function NavRow({
     );
   }
   const opts = item.linkOptions as never;
+  const preloadItem = () => {
+    preloadSidebarForTarget(item.linkOptions?.to);
+    void router.preloadRoute(opts).catch(() => {});
+  };
   return (
     <Link
       {...item.linkOptions}
@@ -348,7 +366,9 @@ const NavRow = memo(function NavRow({
       aria-current={item.selected ? "page" : undefined}
       className={cn("nav-row", item.selected && "is-on")}
       onClick={handleSelect}
-      onPointerDown={() => void router.preloadRoute(opts).catch(() => {})}
+      onFocus={preloadItem}
+      onPointerDown={preloadItem}
+      onPointerEnter={preloadItem}
     >
       {body}
     </Link>
@@ -370,6 +390,15 @@ const RailFooter = memo(function RailFooter({
   const closeDrawer = useCloseMobileDrawer();
   const router = useRouter();
   if (!link) return null;
+  const preloadFooter = () => {
+    preloadSidebarForTarget(link.to);
+    void router
+      .preloadRoute({
+        to: link.to,
+        search: link.search as never,
+      } as never)
+      .catch(() => undefined);
+  };
   return (
     <div className="rail-foot">
       <Link
@@ -378,14 +407,9 @@ const RailFooter = memo(function RailFooter({
           closeDrawer();
           onSelect?.();
         }}
-        onPointerDown={() =>
-          void router
-            .preloadRoute({
-              to: link.to,
-              search: link.search as never,
-            } as never)
-            .catch(() => undefined)
-        }
+        onFocus={preloadFooter}
+        onPointerDown={preloadFooter}
+        onPointerEnter={preloadFooter}
         search={link.search as never}
         to={link.to}
       >
@@ -401,12 +425,14 @@ const RailFooter = memo(function RailFooter({
 function SectionMiniRail({
   ariaLabel,
   items,
+  parked = false,
   pathname,
   scope,
   footerLink,
 }: {
   ariaLabel: string;
   items: RailItem[];
+  parked?: boolean;
   pathname: string;
   scope: "settings" | "admin";
   footerLink?: {
@@ -467,26 +493,37 @@ function SectionMiniRail({
   );
 
   useLayoutEffect(() => {
+    if (parked) return;
     const changed = prevActiveRef.current !== activeTitle;
     prevActiveRef.current = activeTitle;
     measureLens(hasMeasuredRef.current && changed);
     hasMeasuredRef.current = true;
-  }, [activeTitle, measureLens]);
+  }, [activeTitle, measureLens, parked]);
 
-  useResizeObserver(trackRef, () => measureLens(false));
-  useWindowEvent("resize", () => measureLens(false));
+  useResizeObserver(parked ? null : trackRef, () => measureLens(false));
+  useWindowEvent("resize", parked ? null : () => measureLens(false));
 
   const expandLabel = scope === "admin" ? "展开管理导航" : "展开设置分区";
+  const preloadFooter = () => {
+    if (!footerLink) return;
+    preloadSidebarForTarget(footerLink.to);
+    void router
+      .preloadRoute({
+        to: footerLink.to,
+        search: footerLink.search as never,
+      } as never)
+      .catch(() => undefined);
+  };
 
   return (
     <nav
       aria-label={ariaLabel}
       className="a-mini-rail mini-rail glass-mini-rail"
-      id={rosterIdForScope(scope)}
+      id={parked ? undefined : rosterIdForScope(scope)}
     >
       <div className="mini-tool-group">
         <button
-          aria-controls={rosterIdForScope(scope)}
+          aria-controls={parked ? undefined : rosterIdForScope(scope)}
           aria-expanded={false}
           aria-label={expandLabel}
           className="mini-tool-btn"
@@ -508,18 +545,15 @@ function SectionMiniRail({
             className="mini-tool-btn"
             onBlur={hideTip}
             onClick={hideTip}
-            onFocus={(event) => showTip(event.currentTarget, footerLink.label)}
-            onPointerDown={() =>
-              void router
-                .preloadRoute({
-                  to: footerLink.to,
-                  search: footerLink.search as never,
-                } as never)
-                .catch(() => undefined)
-            }
-            onPointerEnter={(event) =>
-              showTip(event.currentTarget, footerLink.label)
-            }
+            onFocus={(event) => {
+              showTip(event.currentTarget, footerLink.label);
+              preloadFooter();
+            }}
+            onPointerDown={preloadFooter}
+            onPointerEnter={(event) => {
+              showTip(event.currentTarget, footerLink.label);
+              preloadFooter();
+            }}
             onPointerLeave={hideTip}
             search={footerLink.search as never}
             to={footerLink.to}
@@ -578,15 +612,26 @@ function SectionMiniRail({
                 )}
                 onBlur={hideTip}
                 onClick={hideTip}
-                onFocus={(event) => showTip(event.currentTarget, item.title)}
-                onPointerDown={() =>
+                onFocus={(event) => {
+                  showTip(event.currentTarget, item.title);
+                  preloadSidebarForTarget(item.linkOptions?.to);
                   void router
                     .preloadRoute(item.linkOptions as never)
-                    .catch(() => {})
-                }
-                onPointerEnter={(event) =>
-                  showTip(event.currentTarget, item.title)
-                }
+                    .catch(() => {});
+                }}
+                onPointerDown={() => {
+                  preloadSidebarForTarget(item.linkOptions?.to);
+                  void router
+                    .preloadRoute(item.linkOptions as never)
+                    .catch(() => {});
+                }}
+                onPointerEnter={(event) => {
+                  showTip(event.currentTarget, item.title);
+                  preloadSidebarForTarget(item.linkOptions?.to);
+                  void router
+                    .preloadRoute(item.linkOptions as never)
+                    .catch(() => {});
+                }}
                 onPointerLeave={hideTip}
                 ref={setItemRef}
               >

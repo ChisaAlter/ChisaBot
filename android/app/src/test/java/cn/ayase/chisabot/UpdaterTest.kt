@@ -6,6 +6,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.URL
 import java.nio.file.Files
 
@@ -189,5 +192,78 @@ class UpdaterTest {
 
         assertTrue(unsupportedSdkMessage("0.2.0", 26).contains("Android 8.0"))
         assertTrue(unsupportedAbiMessage("0.2.0", listOf("armeabi-v7a")).contains("armeabi-v7a"))
+    }
+
+    @Test
+    fun validateConnectedUpdateResponse_enforcesPostRedirectHttpsAndStatus() {
+        val ok = validateConnectedUpdateResponse(200, "https://cdn.example.com/app.apk", "更新包地址")
+        assertEquals("https", ok.protocol)
+        assertEquals("cdn.example.com", ok.host)
+
+        for (badUrl in listOf(
+            "http://downgraded.example.com/app.apk",
+            "https://user:pass@cdn.example.com/app.apk",
+        )) {
+            try {
+                validateConnectedUpdateResponse(200, badUrl, "更新包地址")
+                fail("Expected SecurityException for $badUrl")
+            } catch (_: SecurityException) {
+                // expected
+            }
+        }
+
+        for (redirectCode in listOf(301, 302, 307, 308)) {
+            try {
+                validateConnectedUpdateResponse(redirectCode, "https://cdn.example.com/app.apk", "更新包地址")
+                fail("Expected SecurityException for HTTP $redirectCode")
+            } catch (_: SecurityException) {
+                // expected
+            }
+        }
+
+        for (errCode in listOf(404, 500, 503)) {
+            try {
+                validateConnectedUpdateResponse(errCode, "https://cdn.example.com/app.apk", "更新包地址")
+                fail("Expected IOException for HTTP $errCode")
+            } catch (_: IOException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun copyApkBoundedWithSha256_computesDigestAndEnforcesMaxBytes() {
+        val payload = "hello-chisabot-apk".toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream()
+        val digest = copyApkBoundedWithSha256(
+            input = ByteArrayInputStream(payload),
+            output = out,
+            maxBytes = payload.size.toLong(),
+        )
+        assertEquals(payload.toList(), out.toByteArray().toList())
+        assertEquals("858942d29e1e39f3a3a7818903ec51174747a426e0bb5223195221bd8aea4fab", digest)
+
+        try {
+            copyApkBoundedWithSha256(
+                input = ByteArrayInputStream(ByteArray(128) { 1 }),
+                output = ByteArrayOutputStream(),
+                maxBytes = 64L,
+            )
+            fail("Expected SecurityException when exceeding maxBytes")
+        } catch (_: SecurityException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun verifyUpdateSigner_failsClosedWhenEitherSignerMissingOrMismatched() {
+        val certA = byteArrayOf(1, 2, 3, 4)
+        val certB = byteArrayOf(5, 6, 7, 8)
+        assertNull(verifyUpdateSigner(certA, byteArrayOf(1, 2, 3, 4)))
+        assertNotNull(verifyUpdateSigner(certA, null))
+        assertNotNull(verifyUpdateSigner(certA, ByteArray(0)))
+        assertNotNull(verifyUpdateSigner(null, certA))
+        assertNotNull(verifyUpdateSigner(ByteArray(0), certA))
+        assertNotNull(verifyUpdateSigner(certA, certB))
     }
 }

@@ -2,6 +2,8 @@ type StopTarget = { runId: string } | { commandId: string };
 
 export type StopHandle = {
   current(): boolean;
+  /** True while the session still holds this same turn identity (even after SSE finishes as a result of this stop). */
+  sameTurn?: () => boolean;
   send(): Promise<{ stopped: boolean }>;
   detach(): void;
 };
@@ -22,13 +24,22 @@ export class TurnIdentity {
     this.admission.resolve();
   }
 
-  capture(threadId: string, ownsTurn: () => boolean, detach: () => void): StopHandle | null {
+  capture(
+    threadId: string,
+    ownsTurn: () => boolean,
+    detach: () => void,
+    matchesTurn?: () => boolean,
+  ): StopHandle | null {
     const { runId, commandId } = this;
     const target = runId ? { runId } : commandId ? { commandId } : null;
     if (!target) return null;
     const current = () => ownsTurn() && (!runId || this.runId === runId);
+    const sameTurn = () =>
+      (matchesTurn ? matchesTurn() : ownsTurn()) &&
+      (!runId || this.runId === runId);
     return {
       current,
+      sameTurn,
       detach: () => { if (current()) detach(); },
       send: async () => {
         let response = await requestStop(threadId, target);

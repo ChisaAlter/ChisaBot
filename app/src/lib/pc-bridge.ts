@@ -257,6 +257,8 @@ export type PcBridge = {
   installUpdate?(): Promise<boolean>;
   /** 响应通知点击等场景，把主窗口从托盘/最小化恢复并置顶聚焦。 */
   focusWindow?(): Promise<boolean>;
+  /** 通知桌面主进程当前是否有流式输出（用于动态调节后台节流策略）。 */
+  setStreamingActive?(active: boolean): Promise<boolean>;
   /** 拉取窗口就绪前缓冲的 chisabot:// 深链（消费即清空）。 */
   consumeDeepLink?(): Promise<PcDeepLink | null>;
   /** 拉取窗口就绪前缓冲的原生随手问提交内容（消费即清空）。 */

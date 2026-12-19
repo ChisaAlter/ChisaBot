@@ -262,7 +262,8 @@ a.lc-card[href]:hover {
  */
 @media (prefers-reduced-motion: no-preference) {
   .lc-skel .lc-skel-block,
-  .lc-skel .lc-skel-bar {
+  .lc-skel .lc-skel-bar,
+  .lc-loading .lc-skel-block {
     animation: lc-skel-breathe 1.2s ease-in-out infinite alternate;
   }
 }

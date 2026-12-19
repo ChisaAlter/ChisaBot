@@ -134,6 +134,18 @@ export function MiniTipPortal({ tip }: { tip: MiniTipState | null }) {
   );
 }
 
+function preloadSettingsSidebar() {
+  void import("@/components/settings/settings-sidebar").catch(() => undefined);
+}
+
+function preloadSettingsRoute(
+  router: ReturnType<typeof useRouter>,
+  to: "/settings" | "/settings/connection" | "/settings/schedules",
+) {
+  void router.preloadRoute({ to }).catch(() => undefined);
+  preloadSettingsSidebar();
+}
+
 function nextAppearanceMode(mode: AppearanceMode): AppearanceMode {
   if (mode === "system") return "light";
   if (mode === "light") return "dark";
@@ -218,10 +230,7 @@ export function AccountMenu({
         setMenuView("main");
         // 菜单打开时只预取最高频的设置主入口与设置左栏；其余菜单项在悬停/聚焦/按压时按需预取，
         // 避免一开头像菜单就并发拉起审批/定时任务/弹窗等十余个无关分包拖垮主线程与连接池。
-        void router.preloadRoute({ to: "/settings" }).catch(() => undefined);
-        void import("@/components/settings/settings-sidebar").catch(
-          () => undefined,
-        );
+        preloadSettingsRoute(router, "/settings");
       } else {
         setMenuView("main");
       }
@@ -446,9 +455,7 @@ export function AccountMenu({
                 label={"管理环境与部署…"}
                 onClick={() => go("/settings/connection")}
                 onPrefetch={() =>
-                  void router
-                    .preloadRoute({ to: "/settings/connection" })
-                    .catch(() => undefined)
+                  preloadSettingsRoute(router, "/settings/connection")
                 }
               />
             </DropdownMenuGroup>
@@ -487,14 +494,7 @@ export function AccountMenu({
                 icon={<IconSettings className={icon} />}
                 label={"设置"}
                 onClick={() => go("/settings")}
-                onPrefetch={() => {
-                  void router
-                    .preloadRoute({ to: "/settings" })
-                    .catch(() => undefined);
-                  void import("@/components/settings/settings-sidebar").catch(
-                    () => undefined,
-                  );
-                }}
+                onPrefetch={() => preloadSettingsRoute(router, "/settings")}
               />
               <Row
                 icon={<IconListCheck className={icon} />}
@@ -511,9 +511,7 @@ export function AccountMenu({
                 label={"定时任务"}
                 onClick={() => go("/settings/schedules")}
                 onPrefetch={() =>
-                  void router
-                    .preloadRoute({ to: "/settings/schedules" })
-                    .catch(() => undefined)
+                  preloadSettingsRoute(router, "/settings/schedules")
                 }
               />
               {desktop?.platform === "darwin" && canCompact(desktop) && !sidebar?.isMobile ? (
@@ -608,14 +606,13 @@ export function AccountMenu({
                       }
                     }}
                     onFocus={() =>
-                      void router
-                        .preloadRoute({ to: "/settings/connection" })
-                        .catch(() => undefined)
+                      preloadSettingsRoute(router, "/settings/connection")
+                    }
+                    onPointerDown={() =>
+                      preloadSettingsRoute(router, "/settings/connection")
                     }
                     onPointerEnter={() =>
-                      void router
-                        .preloadRoute({ to: "/settings/connection" })
-                        .catch(() => undefined)
+                      preloadSettingsRoute(router, "/settings/connection")
                     }
                   >
                     <span className="mi-lead">
@@ -748,7 +745,12 @@ export function AccountDock({
   onOpenChange?: (open: boolean) => void;
   onAction?: () => void;
 }) {
+  const router = useRouter();
   const dockRef = useRef<HTMLDivElement>(null);
+  const prefetchTasks = () => {
+    void router.preloadRoute({ to: "/tasks" }).catch(() => undefined);
+  };
+  const prefetchSettings = () => preloadSettingsRoute(router, "/settings");
   const resolvedAnchor = useMemo<AccountAnchor>(
     () => ({
       getBoundingClientRect() {
@@ -780,10 +782,26 @@ export function AccountDock({
       />
       {shortcuts ? (
         <>
-          <Link aria-label="任务" className="chat-shortcut" title="任务" to="/tasks">
+          <Link
+            aria-label="任务"
+            className="chat-shortcut"
+            onFocus={prefetchTasks}
+            onPointerDown={prefetchTasks}
+            onPointerEnter={prefetchTasks}
+            title="任务"
+            to="/tasks"
+          >
             <IconListCheck aria-hidden size={18} stroke={1.8} />
           </Link>
-          <Link aria-label="设置" className="chat-shortcut" title="设置" to="/settings">
+          <Link
+            aria-label="设置"
+            className="chat-shortcut"
+            onFocus={prefetchSettings}
+            onPointerDown={prefetchSettings}
+            onPointerEnter={prefetchSettings}
+            title="设置"
+            to="/settings"
+          >
             <IconSettings aria-hidden size={18} stroke={1.8} />
           </Link>
         </>

@@ -21,14 +21,18 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import type { VirtualizerHandle } from "virtua";
 import { BotAvatar } from "@/components/agents/bot-avatar";
-import { TranscriptFindControls } from "@/components/channels/virtual-transcript";
+import { SettleAtEnd } from "@/components/channels/transcript/settle-at-end";
+import {
+  TranscriptFindControls,
+  type VirtualCell,
+  VirtualTranscriptRows,
+} from "@/components/channels/virtual-transcript";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { LiveStatusBubble } from "@/components/chat/live-status-bubble";
@@ -55,7 +59,6 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
   measureViewportScrollbarGutters,
-  useMessageScroller,
 } from "@/components/ui/message-scroller";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
@@ -87,6 +90,7 @@ import {
   setThreadUi,
   wasJustSent,
 } from "@/lib/chat/ui-memory";
+import { splitVirtualTail } from "@/lib/chat/virtual-transcript";
 import { isComposing } from "@/lib/composing";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
@@ -372,24 +376,6 @@ function findPrecedingUserPrompt(
       return candidate.text;
     }
   }
-  return null;
-}
-
-function GroupAutoScrollInit({ hasMessages }: { hasMessages: boolean }) {
-  const { scrollToEnd } = useMessageScroller();
-  const initializedRef = useRef(false);
-
-  useLayoutEffect(() => {
-    if (!hasMessages) {
-      initializedRef.current = false;
-      return;
-    }
-    if (!initializedRef.current) {
-      initializedRef.current = true;
-      scrollToEnd({ behavior: "instant" });
-    }
-  }, [hasMessages, scrollToEnd]);
-
   return null;
 }
 
@@ -791,7 +777,10 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     [bots, botIndexMap],
   );
 
-  const messages = groupQuery.data?.messages ?? [];
+  const messages = useMemo(
+    () => groupQuery.data?.messages ?? [],
+    [groupQuery.data?.messages],
+  );
 
   const goalDeliverableIds = useMemo(
     () => detectGoalDeliverableIds(messages),
@@ -859,13 +848,16 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     [],
   );
 
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
   const handleInsertMention = useCallback(
     (botName: string) => {
-      const nextDraft = insertBotMention(draft, botName);
+      const nextDraft = insertBotMention(draftRef.current, botName);
       updateDraftAndCursor(nextDraft, nextDraft.length);
       textareaRef.current?.focus();
     },
-    [draft, updateDraftAndCursor],
+    [updateDraftAndCursor],
   );
 
   const handleSelectMentionCandidate = (bot: GroupBotMember) => {
@@ -1052,6 +1044,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
 
   const peopleCount = groupQuery.data?.people.length ?? 0;
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const slackRef = useRef<HTMLDivElement | null>(null);
   const virtualHandleRef = useRef<VirtualizerHandle | null>(null);
   const findDataLayerRef = useRef<TranscriptDataLayer<GroupTranscriptMessage> | null>(
     null,
@@ -1060,6 +1053,74 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     (msg: GroupTranscriptMessage) => msg.text || null,
     [],
   );
+
+  const newestUserMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const msg = messages[i];
+      if (msg && msg.agentId === null) return msg.id;
+    }
+    return null;
+  }, [messages]);
+
+  const lastMessage =
+    messages.length > 0 ? messages[messages.length - 1] : undefined;
+  const settleKey = `${messages.length}:${lastMessage?.id ?? ""}:${lastMessage?.text.length ?? 0}:${lastMessage?.status ?? ""}`;
+
+  const retryDisabled = sendMutation.isPending || isReconciling;
+  const { virtualCells, virtualIds, tailEntries } = useMemo(() => {
+    const { head } = splitVirtualTail(messages.length);
+    const vCells: VirtualCell[] = [];
+    const vIds: string[] = [];
+    const tEntries: Array<{
+      message: GroupTranscriptMessage;
+      retryPrompt: string | null;
+    }> = [];
+    const mentionHandler =
+      channel.active === false ? undefined : handleInsertMention;
+    const retryHandler = channel.active === false ? undefined : handleRetryBot;
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i];
+      if (!message) continue;
+      const retryPrompt =
+        message.status === "failed" ? findPrecedingUserPrompt(messages, i) : null;
+      if (i < head) {
+        vIds.push(message.id);
+        vCells.push({
+          id: message.id,
+          node: (
+            <GroupMessageRow
+              botIndexMap={botIndexMap}
+              botNameMap={botNameMap}
+              bots={bots}
+              isGoalDeliverable={goalDeliverableIds.has(message.id)}
+              markdownComps={groupMarkdownComponents}
+              message={message}
+              now={now}
+              onMentionBot={mentionHandler}
+              onRetryBot={retryHandler}
+              retryDisabled={retryDisabled || !retryPrompt}
+              retryPrompt={retryPrompt}
+            />
+          ),
+        });
+      } else {
+        tEntries.push({ message, retryPrompt });
+      }
+    }
+    return { virtualCells: vCells, virtualIds: vIds, tailEntries: tEntries };
+  }, [
+    messages,
+    channel.active,
+    handleInsertMention,
+    handleRetryBot,
+    botIndexMap,
+    botNameMap,
+    bots,
+    goalDeliverableIds,
+    groupMarkdownComponents,
+    now,
+    retryDisabled,
+  ]);
 
   const handleGroupInteractionFollowup = useCallback(
     (event: InteractionFollowupEvent) => {
@@ -1216,8 +1277,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         </header>
       </div>
 
-      <MessageScrollerProvider autoScroll>
-        <GroupAutoScrollInit hasMessages={messages.length > 0} />
+      <MessageScrollerProvider autoScroll={false}>
         <MessageScroller className="relative min-h-0 flex-1">
           <MessageScrollerViewport
             className="[overflow-anchor:auto]"
@@ -1251,18 +1311,21 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
                   title="还没有群聊记录"
                 />
               ) : (
-                messages.map((message, index) => {
-                  const retryPrompt =
-                    message.status === "failed"
-                      ? findPrecedingUserPrompt(messages, index)
-                      : null;
-                  return (
+                <>
+                  {virtualCells.length > 0 ? (
+                    <VirtualTranscriptRows
+                      cells={virtualCells}
+                      handleRef={virtualHandleRef}
+                      scrollKey={`group:${channel.id}`}
+                      viewportRef={viewportRef}
+                    />
+                  ) : null}
+                  {tailEntries.map(({ message, retryPrompt }) => (
                     <MessageScrollerItem
                       data-group-message-id={message.id}
                       data-message-id={message.id}
                       key={message.id}
                       messageId={message.id}
-                      scrollAnchor={message.agentId === null}
                     >
                       <GroupMessageRow
                         botIndexMap={botIndexMap}
@@ -1280,17 +1343,20 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
                         onRetryBot={
                           channel.active === false ? undefined : handleRetryBot
                         }
-                        retryDisabled={
-                          sendMutation.isPending ||
-                          isReconciling ||
-                          !retryPrompt
-                        }
+                        retryDisabled={retryDisabled || !retryPrompt}
                         retryPrompt={retryPrompt}
                       />
                     </MessageScrollerItem>
-                  );
-                })
+                  ))}
+                </>
               )}
+              <div
+                aria-hidden
+                className="chat-slack"
+                data-chat-slack=""
+                ref={slackRef}
+                style={{ display: "none" }}
+              />
             </MessageScrollerContent>
           </MessageScrollerViewport>
           <TranscriptFindControls
@@ -1300,10 +1366,19 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             layerRef={findDataLayerRef}
             textOf={findTextOf}
             viewportRef={viewportRef}
-            virtual={false}
-            virtualIds={[]}
+            virtual={true}
+            virtualIds={virtualIds}
           />
           {GROUP_BOTTOM_PILL}
+          <SettleAtEnd
+            busy={runningBotIds.size > 0}
+            hydrating={groupQuery.isPending}
+            newestUserMessageId={newestUserMessageId}
+            scrollKey={channel.id}
+            settleKey={settleKey}
+            slack={slackRef}
+            viewport={viewportRef}
+          />
         </MessageScroller>
       </MessageScrollerProvider>
 

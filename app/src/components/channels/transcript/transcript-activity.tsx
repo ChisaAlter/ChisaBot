@@ -3,6 +3,7 @@ import { IconSparkles } from "@tabler/icons-react";
 import { memo, useMemo } from "react";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
+  useRegisteredToolRenderers,
   useRenderActivityMessage,
   useRenderToolCall,
 } from "@/lib/chat/renderers";
@@ -186,34 +187,51 @@ export const TranscriptToolCall = memo(function TranscriptToolCall({
   suppressedFileUrls?: ReadonlySet<string>;
 }) {
   const scope = useConversationScope();
+  const registry = useRegisteredToolRenderers();
+  const hasCustomRenderer = useMemo(
+    () =>
+      registry.some(
+        (entry) =>
+          entry.name === name ||
+          entry.match?.(name) === true ||
+          entry.name === "*",
+      ),
+    [registry, name],
+  );
+  // Skip live arg subscriptions for tools that fall back to ServerToolLine (which ignores args).
   const liveArgs = useLiveToolCallArgs(
-    result === undefined ? scope?.threadId : undefined,
-    result === undefined ? toolCallId : undefined,
+    hasCustomRenderer && result === undefined ? scope?.threadId : undefined,
+    hasCustomRenderer && result === undefined ? toolCallId : undefined,
     args,
   );
   const renderToolCall = useRenderToolCall();
   const toolCall = useMemo(
-    () => ({
-      id: toolCallId,
-      type: "function" as const,
-      function: { name, arguments: liveArgs.text },
-    }),
-    [toolCallId, name, liveArgs.text],
+    () =>
+      hasCustomRenderer
+        ? {
+            id: toolCallId,
+            type: "function" as const,
+            function: { name, arguments: liveArgs.text },
+          }
+        : null,
+    [hasCustomRenderer, toolCallId, name, liveArgs.text],
   );
 
-  const drawn = renderToolCall({
-    toolCall,
-    ...(result === undefined
-      ? {}
-      : {
-          toolMessage: {
-            id: `${toolCallId}-result`,
-            role: "tool",
-            toolCallId,
-            content: result,
-          },
-        }),
-  });
+  const drawn = toolCall
+    ? renderToolCall({
+        toolCall,
+        ...(result === undefined
+          ? {}
+          : {
+              toolMessage: {
+                id: `${toolCallId}-result`,
+                role: "tool",
+                toolCallId,
+                content: result,
+              },
+            }),
+      })
+    : null;
 
   return (
     <Arriving delay={delay}>

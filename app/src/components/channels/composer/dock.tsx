@@ -1,5 +1,6 @@
 import {
   createContext,
+  type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
   type Ref,
@@ -224,7 +225,14 @@ export function ComposerDock({
   const appliedScrollPadRef = useRef<HTMLElement | null>(null);
   const appliedBottomPillRef = useRef<HTMLElement | null>(null);
   const appliedViewportRef = useRef<HTMLElement | null>(null);
-  const scheduleSyncRef = useRef<() => void>(() => {});
+  const scheduleSyncRef = useRef<(immediate?: boolean) => void>(() => {});
+  const settleInsetRef = useRef<{
+    schedule: (candidateInset: number) => void;
+    cancel: () => void;
+  }>({
+    schedule: () => {},
+    cancel: () => {},
+  });
   const drag = useRef<{
     dir: DockDir;
     px: number;
@@ -281,176 +289,203 @@ export function ComposerDock({
     }
   }, []);
 
-  const syncInset = useCallback(() => {
-    const box = boxRef.current;
-    const pane = paneOf(box);
-    if (!box || !pane) return;
-    if (
-      pane.closest<HTMLElement>('[data-testid="kept-page"]')?.dataset
-        .visible === "false"
-    ) {
-      return;
-    }
-    const paneRect = pane.getBoundingClientRect();
-    syncHandlesToVisibleFrame(box);
-    // 内容顶边与左右边界 = box 内所有可见子节点极值（含 ParallelTaskStrip 展开态、提示卡、附件条与表单），
-    // 把手层不计入；composer-frame 本身占满框，要取它里面的内容。
-    let top = paneRect.bottom;
-    let left = paneRect.right;
-    let right = paneRect.left;
-    let hasContentRect = false;
-    const visit = (el: Element) => {
-      const r = el.getBoundingClientRect();
+  const syncInset = useCallback(
+    (options?: { immediate?: boolean; settledTarget?: number | null }) => {
+      const immediate = options?.immediate === true;
+      const settledTarget = options?.settledTarget ?? null;
+      const box = boxRef.current;
+      const pane = paneOf(box);
+      if (!box || !pane) return;
       if (
-        !Number.isFinite(r.top) ||
-        !Number.isFinite(r.bottom) ||
-        r.bottom <= r.top ||
-        r.width <= 0
+        pane.closest<HTMLElement>('[data-testid="kept-page"]')?.dataset
+          .visible === "false"
       ) {
         return;
       }
-      top = Math.min(top, r.top);
+      const paneRect = pane.getBoundingClientRect();
+      syncHandlesToVisibleFrame(box);
+      // 内容顶边与左右边界 = box 内所有可见子节点极值（含 ParallelTaskStrip 展开态、提示卡、附件条与表单），
+      // 把手层不计入；composer-frame 本身占满框，要取它里面的内容。
+      let top = paneRect.bottom;
+      let left = paneRect.right;
+      let right = paneRect.left;
+      let hasContentRect = false;
+      const visit = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        if (
+          !Number.isFinite(r.top) ||
+          !Number.isFinite(r.bottom) ||
+          r.bottom <= r.top ||
+          r.width <= 0
+        ) {
+          return;
+        }
+        top = Math.min(top, r.top);
+        if (
+          Number.isFinite(r.left) &&
+          Number.isFinite(r.right) &&
+          r.right > r.left
+        ) {
+          left = Math.min(left, r.left);
+          right = Math.max(right, r.right);
+        }
+        hasContentRect = true;
+      };
+      for (const child of Array.from(box.children)) {
+        const el = child as HTMLElement;
+        if (
+          el.dataset.dockHandles !== undefined ||
+          el.dataset.dockKbdResizer !== undefined
+        ) {
+          continue;
+        }
+        if (child.classList.contains("composer-frame")) {
+          for (const inner of Array.from(child.children)) visit(inner);
+        } else {
+          visit(child);
+        }
+      }
+      const nextInset = hasContentRect
+        ? Math.max(0, Math.round(paneRect.bottom - top))
+        : 0;
+      const scrollPad =
+        appliedScrollPadRef.current?.isConnected &&
+        appliedScrollPadRef.current.classList.contains("chat-scroll-pad") &&
+        pane.contains(appliedScrollPadRef.current)
+          ? appliedScrollPadRef.current
+          : pane.querySelector<HTMLElement>(".chat-scroll-pad");
+      const composerWidth = Math.round(
+        visibleFrameOf(box).getBoundingClientRect().width,
+      );
+      if (scrollPad && composerWidth > 0) {
+        const contentWidth = `${composerWidth}px`;
+        if (
+          scrollPad.style.getPropertyValue("--chat-content-w") !== contentWidth
+        ) {
+          scrollPad.style.setProperty("--chat-content-w", contentWidth);
+        }
+      }
+      const bottomPill =
+        appliedBottomPillRef.current?.isConnected &&
+        appliedBottomPillRef.current.classList.contains("chat-bottom-pill") &&
+        pane.contains(appliedBottomPillRef.current)
+          ? appliedBottomPillRef.current
+          : pane.querySelector<HTMLElement>(".chat-bottom-pill");
+      const viewport =
+        appliedViewportRef.current?.isConnected &&
+        appliedViewportRef.current.getAttribute("data-slot") ===
+          "message-scroller-viewport" &&
+        pane.contains(appliedViewportRef.current)
+          ? appliedViewportRef.current
+          : pane.querySelector<HTMLElement>(
+              '[data-slot="message-scroller-viewport"]',
+            );
+      const { left: scrollbarLeftW, right: scrollbarRightW } =
+        measureViewportScrollbarGutters(viewport);
+      const pillOriginLeft =
+        bottomPill?.offsetParent instanceof HTMLElement
+          ? bottomPill.offsetParent.getBoundingClientRect().left
+          : paneRect.left;
+      const nextCenterX =
+        box.dataset.docked === "true" &&
+        paneRect.width > 520 &&
+        hasContentRect &&
+        right > left
+          ? Math.round((left + right) / 2 - pillOriginLeft)
+          : null;
+      const scrollPadChanged = appliedScrollPadRef.current !== scrollPad;
+      const bottomPillChanged = appliedBottomPillRef.current !== bottomPill;
+      const viewportChanged = appliedViewportRef.current !== viewport;
+      const insetChanged = lastInsetRef.current !== nextInset;
+      const guttersChanged =
+        lastScrollbarLeftWRef.current !== scrollbarLeftW ||
+        lastScrollbarRightWRef.current !== scrollbarRightW;
+      const centerXChanged = lastBottomPillCenterXRef.current !== nextCenterX;
       if (
-        Number.isFinite(r.left) &&
-        Number.isFinite(r.right) &&
-        r.right > r.left
+        !insetChanged &&
+        !guttersChanged &&
+        !centerXChanged &&
+        !scrollPadChanged &&
+        !bottomPillChanged &&
+        !viewportChanged
       ) {
-        left = Math.min(left, r.left);
-        right = Math.max(right, r.right);
+        settleInsetRef.current.cancel();
+        if (!drag.current) {
+          syncDockedBottomScrim(box, rectRef.current, paneRect.width);
+        }
+        return;
       }
-      hasContentRect = true;
-    };
-    for (const child of Array.from(box.children)) {
-      if ((child as HTMLElement).dataset.dockHandles !== undefined) {
-        continue;
+      // Coalesce repeated height changes across consecutive animation frames so
+      // .chat-scroll-pad paddingBottom writes once per settled height change.
+      const canDeferInset =
+        insetChanged &&
+        !immediate &&
+        !scrollPadChanged &&
+        settledTarget !== nextInset &&
+        typeof requestAnimationFrame === "function";
+      if (canDeferInset) {
+        settleInsetRef.current.schedule(nextInset);
+        return;
       }
-      if (child.classList.contains("composer-frame")) {
-        for (const inner of Array.from(child.children)) visit(inner);
-      } else {
-        visit(child);
-      }
-    }
-    const nextInset = hasContentRect
-      ? Math.max(0, Math.round(paneRect.bottom - top))
-      : 0;
-    const scrollPad =
-      appliedScrollPadRef.current?.isConnected &&
-      appliedScrollPadRef.current.classList.contains("chat-scroll-pad") &&
-      pane.contains(appliedScrollPadRef.current)
-        ? appliedScrollPadRef.current
-        : pane.querySelector<HTMLElement>(".chat-scroll-pad");
-    const composerWidth = Math.round(
-      visibleFrameOf(box).getBoundingClientRect().width,
-    );
-    if (scrollPad && composerWidth > 0) {
-      const contentWidth = `${composerWidth}px`;
-      if (
-        scrollPad.style.getPropertyValue("--chat-content-w") !== contentWidth
-      ) {
-        scrollPad.style.setProperty("--chat-content-w", contentWidth);
-      }
-    }
-    const bottomPill =
-      appliedBottomPillRef.current?.isConnected &&
-      appliedBottomPillRef.current.classList.contains("chat-bottom-pill") &&
-      pane.contains(appliedBottomPillRef.current)
-        ? appliedBottomPillRef.current
-        : pane.querySelector<HTMLElement>(".chat-bottom-pill");
-    const viewport =
-      appliedViewportRef.current?.isConnected &&
-      appliedViewportRef.current.getAttribute("data-slot") ===
-        "message-scroller-viewport" &&
-      pane.contains(appliedViewportRef.current)
-        ? appliedViewportRef.current
-        : pane.querySelector<HTMLElement>(
-            '[data-slot="message-scroller-viewport"]',
-          );
-    const { left: scrollbarLeftW, right: scrollbarRightW } =
-      measureViewportScrollbarGutters(viewport);
-    const pillOriginLeft =
-      bottomPill?.offsetParent instanceof HTMLElement
-        ? bottomPill.offsetParent.getBoundingClientRect().left
-        : paneRect.left;
-    const nextCenterX =
-      box.dataset.docked === "true" &&
-      paneRect.width > 520 &&
-      hasContentRect &&
-      right > left
-        ? Math.round((left + right) / 2 - pillOriginLeft)
-        : null;
-    if (
-      lastInsetRef.current === nextInset &&
-      lastScrollbarLeftWRef.current === scrollbarLeftW &&
-      lastScrollbarRightWRef.current === scrollbarRightW &&
-      lastBottomPillCenterXRef.current === nextCenterX &&
-      appliedScrollPadRef.current === scrollPad &&
-      appliedBottomPillRef.current === bottomPill &&
-      appliedViewportRef.current === viewport
-    ) {
+      settleInsetRef.current.cancel();
+      lastInsetRef.current = nextInset;
+      lastScrollbarLeftWRef.current = scrollbarLeftW;
+      lastScrollbarRightWRef.current = scrollbarRightW;
+      lastBottomPillCenterXRef.current = nextCenterX;
+
+      // 同步写到自身，方便同层定位读取；绝不写到包裹数千消息的 pane 上（防全树 RecalcStyle）。
+      box.style.setProperty("--dock-h", `${nextInset}px`);
+      box.style.setProperty("--chat-composer-h", `${nextInset}px`);
+      box.style.setProperty("--chat-scrollbar-left-w", `${scrollbarLeftW}px`);
+      box.style.setProperty("--chat-scrollbar-right-w", `${scrollbarRightW}px`);
       if (!drag.current) {
         syncDockedBottomScrim(box, rectRef.current, paneRect.width);
       }
-      return;
-    }
-    const guttersChanged =
-      lastScrollbarLeftWRef.current !== scrollbarLeftW ||
-      lastScrollbarRightWRef.current !== scrollbarRightW;
-    lastInsetRef.current = nextInset;
-    lastScrollbarLeftWRef.current = scrollbarLeftW;
-    lastScrollbarRightWRef.current = scrollbarRightW;
-    lastBottomPillCenterXRef.current = nextCenterX;
 
-    // 同步写到自身，方便同层定位读取；绝不写到包裹数千消息的 pane 上（防全树 RecalcStyle）。
-    box.style.setProperty("--dock-h", `${nextInset}px`);
-    box.style.setProperty("--chat-composer-h", `${nextInset}px`);
-    box.style.setProperty("--chat-scrollbar-left-w", `${scrollbarLeftW}px`);
-    box.style.setProperty("--chat-scrollbar-right-w", `${scrollbarRightW}px`);
-    if (!drag.current) {
-      syncDockedBottomScrim(box, rectRef.current, paneRect.width);
-    }
-
-    if (
-      appliedScrollPadRef.current &&
-      appliedScrollPadRef.current !== scrollPad
-    ) {
-      appliedScrollPadRef.current.style.removeProperty("padding-bottom");
-      appliedScrollPadRef.current.style.removeProperty("--dock-h");
-      appliedScrollPadRef.current.style.removeProperty("--chat-composer-h");
-      appliedScrollPadRef.current.style.removeProperty("--chat-content-w");
-    }
-    if (scrollPad) {
-      // 废除隐藏态 bottomPill 的 50px 死占位与 clip-path 硬切：底留白严格收敛为 24px + 动态 dock 高度。
-      scrollPad.style.setProperty("--dock-h", `${nextInset}px`);
-      scrollPad.style.setProperty("--chat-composer-h", `${nextInset}px`);
-      scrollPad.style.paddingBottom = `calc(24px + ${nextInset}px)`;
-    }
-    appliedScrollPadRef.current = scrollPad;
-
-    if (guttersChanged && box.dataset.docked) scheduleSyncRef.current();
-    if (viewport) {
-      viewport.dispatchEvent(new Event(COMPOSER_INSET_SYNC_EVENT));
-    }
-    appliedViewportRef.current = viewport;
-
-    if (
-      appliedBottomPillRef.current &&
-      appliedBottomPillRef.current !== bottomPill
-    ) {
-      appliedBottomPillRef.current.style.removeProperty("--dock-h");
-      appliedBottomPillRef.current.style.removeProperty("--chat-composer-h");
-      appliedBottomPillRef.current.style.removeProperty("inset-inline-start");
-    }
-    if (bottomPill) {
-      bottomPill.style.setProperty("--dock-h", `${nextInset}px`);
-      bottomPill.style.setProperty("--chat-composer-h", `${nextInset}px`);
-      if (nextCenterX !== null) {
-        bottomPill.style.insetInlineStart = `${nextCenterX}px`;
-      } else {
-        bottomPill.style.removeProperty("inset-inline-start");
+      if (
+        appliedScrollPadRef.current &&
+        appliedScrollPadRef.current !== scrollPad
+      ) {
+        appliedScrollPadRef.current.style.removeProperty("padding-bottom");
+        appliedScrollPadRef.current.style.removeProperty("--dock-h");
+        appliedScrollPadRef.current.style.removeProperty("--chat-composer-h");
+        appliedScrollPadRef.current.style.removeProperty("--chat-content-w");
       }
-    }
-    appliedBottomPillRef.current = bottomPill;
-  }, [syncHandlesToVisibleFrame]);
+      if (scrollPad) {
+        // 废除隐藏态 bottomPill 的 50px 死占位与 clip-path 硬切：底留白严格收敛为 24px + 动态 dock 高度。
+        scrollPad.style.setProperty("--dock-h", `${nextInset}px`);
+        scrollPad.style.setProperty("--chat-composer-h", `${nextInset}px`);
+        scrollPad.style.paddingBottom = `calc(24px + ${nextInset}px)`;
+      }
+      appliedScrollPadRef.current = scrollPad;
+
+      if (guttersChanged && box.dataset.docked) scheduleSyncRef.current();
+      if (viewport) {
+        viewport.dispatchEvent(new Event(COMPOSER_INSET_SYNC_EVENT));
+      }
+      appliedViewportRef.current = viewport;
+
+      if (
+        appliedBottomPillRef.current &&
+        appliedBottomPillRef.current !== bottomPill
+      ) {
+        appliedBottomPillRef.current.style.removeProperty("--dock-h");
+        appliedBottomPillRef.current.style.removeProperty("--chat-composer-h");
+        appliedBottomPillRef.current.style.removeProperty("inset-inline-start");
+      }
+      if (bottomPill) {
+        bottomPill.style.setProperty("--dock-h", `${nextInset}px`);
+        bottomPill.style.setProperty("--chat-composer-h", `${nextInset}px`);
+        if (nextCenterX !== null) {
+          bottomPill.style.insetInlineStart = `${nextCenterX}px`;
+        } else {
+          bottomPill.style.removeProperty("inset-inline-start");
+        }
+      }
+      appliedBottomPillRef.current = bottomPill;
+    },
+    [syncHandlesToVisibleFrame],
+  );
 
   useExternalConnection(true, () => {
     const box = boxRef.current;
@@ -458,7 +493,18 @@ export function ComposerDock({
     if (!box || !pane) return;
 
     let rafId: number | null = null;
+    let rafImmediate = false;
+    let settleRafId: number | null = null;
+    let pendingInset: number | null = null;
     const observed = new Set<Element>();
+
+    const cancelSettle = () => {
+      if (settleRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(settleRafId);
+      }
+      settleRafId = null;
+      pendingInset = null;
+    };
 
     const syncDomPill = () => {
       const nextDomPill = Boolean(
@@ -479,7 +525,11 @@ export function ComposerDock({
           : pane.querySelector('[data-slot="message-scroller-viewport"]');
       if (viewport) targets.add(viewport);
       for (const child of Array.from(box.children)) {
-        if ((child as HTMLElement).dataset.dockHandles !== undefined) {
+        const el = child as HTMLElement;
+        if (
+          el.dataset.dockHandles !== undefined ||
+          el.dataset.dockKbdResizer !== undefined
+        ) {
           continue;
         }
         targets.add(child);
@@ -537,7 +587,7 @@ export function ComposerDock({
       }
     };
 
-    const runSync = () => {
+    const runSync = (immediate = false, settledTarget: number | null = null) => {
       if (isKeptHidden()) return;
       syncDomPill();
       observeContent(ro);
@@ -550,19 +600,47 @@ export function ComposerDock({
           syncDockedRect();
         }
       }
-      syncInset();
+      syncInset({ immediate, settledTarget });
     };
 
-    const scheduleSync = () => {
+    const scheduleSettle = (candidateInset: number) => {
+      if (pendingInset === candidateInset && settleRafId !== null) return;
+      cancelSettle();
+      pendingInset = candidateInset;
+      let ranSync = false;
+      const id = requestAnimationFrame(() => {
+        ranSync = true;
+        settleRafId = null;
+        const settledTarget = pendingInset;
+        pendingInset = null;
+        if (isKeptHidden() || settledTarget === null) return;
+        runSync(false, settledTarget);
+      });
+      if (!ranSync) settleRafId = id;
+    };
+    settleInsetRef.current = {
+      schedule: scheduleSettle,
+      cancel: cancelSettle,
+    };
+
+    const scheduleSync = (immediate = false) => {
+      if (immediate) rafImmediate = true;
       if (rafId !== null) return;
       if (typeof requestAnimationFrame !== "function") {
-        runSync();
+        const nextImmediate = rafImmediate;
+        rafImmediate = false;
+        runSync(nextImmediate);
         return;
       }
-      rafId = requestAnimationFrame(() => {
+      let ranSync = false;
+      const id = requestAnimationFrame(() => {
+        ranSync = true;
         rafId = null;
-        runSync();
+        const nextImmediate = rafImmediate;
+        rafImmediate = false;
+        runSync(nextImmediate);
       });
+      if (!ranSync) rafId = id;
     };
     scheduleSyncRef.current = scheduleSync;
 
@@ -590,7 +668,7 @@ export function ComposerDock({
 
     const onInsetRequest = () => {
       if (isKeptHidden()) return;
-      runSync();
+      runSync(true);
     };
     pane.addEventListener(COMPOSER_INSET_REQUEST_EVENT, onInsetRequest);
 
@@ -604,16 +682,18 @@ export function ComposerDock({
         appliedViewportRef.current.getAttribute("data-slot") !==
           "message-scroller-viewport"
       ) {
-        runSync();
+        runSync(true);
         return;
       }
       scheduleSync();
     });
 
-    runSync();
+    runSync(true);
 
     return () => {
       scheduleSyncRef.current = () => {};
+      settleInsetRef.current = { schedule: () => {}, cancel: () => {} };
+      cancelSettle();
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafId);
       }
@@ -724,7 +804,7 @@ export function ComposerDock({
       saveDockModePref(mode, nextEntry);
       rectRef.current = d.current;
       setRect(d.current);
-      scheduleSyncRef.current();
+      scheduleSyncRef.current(true);
     }
   }, []);
 
@@ -737,9 +817,87 @@ export function ComposerDock({
     rectRef.current = null;
     setRect(null);
     if (box) applyDockStyle(box, null, pillRef.current, paneW);
-    scheduleSyncRef.current();
+    scheduleSyncRef.current(true);
     announceSpatialStatus("输入框已恢复默认尺寸与位置");
   }, []);
+
+  const stepDockSize = useCallback((deltaW: number, deltaH: number) => {
+    const box = boxRef.current;
+    const pane = paneOf(box);
+    if (!box || !pane) return;
+    const paneRect = pane.getBoundingClientRect();
+    if (paneRect.width <= 0 || paneRect.height <= 0) return;
+    const frameRect = visibleFrameOf(box).getBoundingClientRect();
+    const vertical = deltaH !== 0;
+    const { start, contentH } = measureVisibleDockStartRect(
+      frameRect,
+      paneRect,
+      pillRef.current,
+      vertical,
+      rectRef.current,
+    );
+    const column = chatColumn(box, paneRect.width);
+    const resized = vertical
+      ? applyDockDrag(
+          start,
+          "n",
+          0,
+          -deltaH,
+          { w: paneRect.width, h: paneRect.height },
+          contentH,
+        )
+      : { ...start, w: start.w + deltaW };
+    if (pillRef.current) resized.h = rectRef.current?.h ?? null;
+    const next = alignColumn(resized, column);
+    if (vertical) {
+      if (next.h === null || Math.abs(next.h - (start.h ?? 0)) < 1) {
+        announceSpatialStatus(
+          deltaH > 0 ? "输入框已达到最大高度" : "输入框已达到最小高度",
+        );
+        return;
+      }
+    } else if (Math.abs(next.w - start.w) < 1) {
+      announceSpatialStatus(
+        deltaW > 0 ? "输入框已达到最大宽度" : "输入框已达到最小宽度",
+      );
+      return;
+    }
+    const mode = dockModeForPane(paneRect.width);
+    saveDockModePref(mode, dockRectToEntry(next, paneRect.width));
+    rectRef.current = next;
+    setRect(next);
+    applyDockStyle(box, next, pillRef.current, paneRect.width);
+    scheduleSyncRef.current(true);
+    announceSpatialStatus(
+      vertical
+        ? `输入框高度 ${Math.round(next.h ?? contentH)} 像素`
+        : `输入框宽度 ${Math.round(next.w)} 像素`,
+    );
+  }, []);
+
+  const onKeyboardResize = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      const stepW = event.shiftKey ? 96 : 48;
+      const stepH = event.shiftKey ? 72 : 36;
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        stepDockSize(stepW, 0);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        stepDockSize(-stepW, 0);
+      } else if (event.key === "ArrowUp" && !pillRef.current) {
+        event.preventDefault();
+        stepDockSize(0, stepH);
+      } else if (event.key === "ArrowDown" && !pillRef.current) {
+        event.preventDefault();
+        stepDockSize(0, -stepH);
+      } else if (event.key === "0" || event.key === "Home") {
+        event.preventDefault();
+        resetDock();
+      }
+    },
+    [resetDock, stepDockSize],
+  );
 
   const docked = rect !== null && !dockDisabled;
   const effectiveH = pill ? null : (rect?.h ?? null);
@@ -773,6 +931,19 @@ export function ComposerDock({
         }
       >
         {children}
+        {dockDisabled ? null : (
+          <button
+            aria-label="调整输入框尺寸：左右方向键调宽，上下方向键调高，按 0 或 Enter 恢复默认"
+            className="chat-dock-kbd-resizer"
+            data-dock-kbd-resizer=""
+            data-testid="composer-dock-kbd-resizer"
+            onClick={resetDock}
+            onKeyDown={onKeyboardResize}
+            type="button"
+          >
+            {"调整输入框宽度 ←/→ · 0 恢复默认"}
+          </button>
+        )}
         {dockDisabled ? null : (
           <div
             aria-hidden="true"

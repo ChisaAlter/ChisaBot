@@ -1532,7 +1532,16 @@ export function createChatFiles(
       `SELECT ${LIST_COLUMNS}${withBytes ? ", bytes" : ""} FROM chisabot_chat_files WHERE id = $1 AND owner_user_id = $2`,
       [id, owner],
     );
-    return rows[0] ?? null;
+    const found = rows[0];
+    if (!found) return null;
+    if (found.bytes && !Buffer.isBuffer(found.bytes)) {
+      const raw: unknown = found.bytes;
+      found.bytes =
+        raw instanceof Uint8Array
+          ? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+          : Buffer.from(raw as ArrayBufferLike);
+    }
+    return found;
   }
 
   async function list(

@@ -10,7 +10,6 @@ import {
   useElementSync,
   useExternalConnection,
 } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
 import {
   anchorShortfall,
   captureScrollAnchor,
@@ -29,6 +28,7 @@ import {
   visibleWindowStart,
   withoutSmoothScroll,
 } from "@/lib/chat/tail-first-paint";
+import { objectConnectionKey } from "@/lib/connection-key";
 
 /** 浏览器原生滚动锚定（Chrome / Edge / Firefox）。Safari 没有，走 JS 兜底。 */
 export function supportsOverflowAnchor(): boolean {
@@ -71,6 +71,8 @@ export function useTailFirstMount(
   /** Same first row means new rows were appended, rather than older history prepended. */
   firstId?: string,
   options?: {
+    /** Attach the bottom-tracking scroll listener (pass `false` for virtualized transcripts). */
+    enabled?: boolean;
     uncapped?: boolean;
     /**
      * 按看得见的行计数（聊天记录消失，2026-11-10）：`marks` 来自 windowMarks（每一格的起点），`total` 传
@@ -282,15 +284,18 @@ export function useTailFirstMount(
     },
   );
 
+  const scrollEnabled = options?.enabled !== false;
   useElementEvent(
     viewport,
     "scroll",
-    () => {
-      const el = viewport.current;
-      if (!el) return;
-      atBottomRef.current =
-        el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    },
+    scrollEnabled
+      ? () => {
+          const el = viewport.current;
+          if (!el) return;
+          atBottomRef.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }
+      : null,
     { passive: true },
   );
   useElementEvent(viewport, MOUNT_ALL_HISTORY_EVENT, mountAll);

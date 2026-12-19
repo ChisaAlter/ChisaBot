@@ -4,6 +4,8 @@ import {
   memo,
   type ReactNode,
   useContext,
+  useEffect,
+  useRef,
   useState,
 } from "react";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
@@ -294,6 +296,79 @@ export const LiveBotBubbles = memo(function LiveBotBubbles({
     />
   );
 });
+const LIVE_PREVIEW_THROTTLE_MS = 250;
+
+function useThrottledStreamingText(text: string, streaming: boolean): string {
+  const [shown, setShown] = useState(text);
+  const latestRef = useRef(text);
+  const shownRef = useRef(shown);
+  const lastCommitRef = useRef(Date.now());
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  latestRef.current = text;
+  shownRef.current = shown;
+
+  useEffect(() => {
+    if (!streaming) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastCommitRef.current = Date.now();
+      if (shownRef.current !== text) setShown(text);
+      return;
+    }
+    if (text === shownRef.current) return;
+    const elapsed = Date.now() - lastCommitRef.current;
+    if (elapsed >= LIVE_PREVIEW_THROTTLE_MS) {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastCommitRef.current = Date.now();
+      setShown(text);
+      return;
+    }
+    if (timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      lastCommitRef.current = Date.now();
+      setShown(latestRef.current);
+    }, LIVE_PREVIEW_THROTTLE_MS - elapsed);
+  }, [text, streaming]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  return streaming ? shown : text;
+}
+
+const LiveMessageRichPreviews = memo(function LiveMessageRichPreviews({
+  align,
+  messageId,
+  text,
+}: {
+  align: "start" | "end";
+  messageId?: string | undefined;
+  text: string;
+}) {
+  const scope = useConversationScope();
+  const live = useLiveMessageText(scope?.threadId, messageId, text);
+  const previewText = useThrottledStreamingText(live.text, live.streaming);
+  return (
+    <MessageRichPreviews
+      align={align}
+      streaming={live.streaming}
+      text={previewText}
+    />
+  );
+});
 export const TranscriptMessage = memo(function TranscriptMessage({
   agentId,
   animate = false,
@@ -533,7 +608,15 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             链接卡 / 图片一摞（DESIGN.md §31）。开场一句也要带：正文里出卡的链接行已经拿掉了（useDisplayText），
             不画卡这行链接就没了；流式时第一段一直是「开场」，以前要等写完才一下子冒出卡片。
           */}
-          <MessageRichPreviews align={align} text={isUser ? said : text} />
+          {isUser ? (
+            <MessageRichPreviews align={align} text={said} />
+          ) : (
+            <LiveMessageRichPreviews
+              align={align}
+              messageId={messageId}
+              text={text}
+            />
+          )}
           {!isUser && memories && memories.length > 0 ? (
             <MemoryPills items={memories} />
           ) : null}

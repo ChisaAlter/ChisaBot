@@ -354,6 +354,11 @@
     border-color: var(--island-border-hover);
     box-shadow: none;
   }
+  html:not(#chisabot-no-blur) .glass-backdrop {
+    backdrop-filter: none;
+    background: transparent;
+  }
+
   html:not(#chisabot-no-blur) .lg-surface::before {
     opacity: 0;
   }
@@ -741,6 +746,11 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .lg-lens {
   border-color: var(--island-border-hover);
   box-shadow: none;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .glass-backdrop {
+  backdrop-filter: none;
+  background: transparent;
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .lg-surface::before {

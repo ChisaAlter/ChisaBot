@@ -46,6 +46,100 @@ export type HistoryPagination = {
 
 export type AppLifecycleState = "active" | "inactive" | "background";
 
+export type InitialHistoryOutcome = "ok" | "unauthorized" | "error";
+
+export type MissingHistoryResolution =
+  | { outcome: "ok" }
+  | { outcome: "unauthorized"; message: string }
+  | { outcome: "error"; message: string };
+
+const CHANNEL_UNAVAILABLE_MESSAGE = "会话已不存在或无法访问，请返回会话列表刷新。";
+
+export function asChannel(value: unknown): Channel | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Partial<Channel>;
+  if (
+    typeof candidate.id !== "string" ||
+    !candidate.id ||
+    typeof candidate.threadId !== "string" ||
+    !candidate.threadId ||
+    !Array.isArray(candidate.agentIds)
+  ) {
+    return null;
+  }
+  return {
+    id: candidate.id,
+    threadId: candidate.threadId,
+    agentIds: candidate.agentIds.filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    ),
+    active: candidate.active !== false,
+    name: typeof candidate.name === "string" ? candidate.name : "会话",
+    summary: candidate.summary ?? null,
+    lastMessage: candidate.lastMessage ?? null,
+    lastMessageAt: candidate.lastMessageAt ?? null,
+    lastMessageAgentId: candidate.lastMessageAgentId ?? null,
+    lastReadAt: candidate.lastReadAt ?? null,
+    ...(typeof candidate.pinned === "boolean"
+      ? { pinned: candidate.pinned }
+      : {}),
+    ...(typeof candidate.busy === "boolean" ? { busy: candidate.busy } : {}),
+  };
+}
+
+function readHttpErrorStatus(cause: unknown): number | null {
+  if (!cause || typeof cause !== "object") return null;
+  const status = (cause as { status?: unknown }).status;
+  return typeof status === "number" && Number.isInteger(status) ? status : null;
+}
+
+/**
+ * When `GET /api/conversations/threads/:tid/messages` returns 404 for an open channel,
+ * inspect `GET /api/channels/:channelId` to distinguish:
+ * - a valid newly-created channel that has no history rows yet (`"ok"`),
+ * - an expired session (`401` -> `"unauthorized"`),
+ * - a deleted/inaccessible/mismatched channel (`404`/`403` or invalid metadata -> `"error"`),
+ * - a transient server/network error (surface original error -> `"error"`).
+ */
+export async function resolveMissingThreadHistory(options: {
+  channelId: string;
+  threadId: string;
+  agentId: string;
+  fetchChannel: (channelId: string) => Promise<{ channel?: unknown }>;
+}): Promise<MissingHistoryResolution> {
+  try {
+    const detail = await options.fetchChannel(options.channelId);
+    const channel = asChannel(detail?.channel);
+    if (
+      channel?.id === options.channelId &&
+      channel.threadId === options.threadId &&
+      channel.active &&
+      channel.agentIds.includes(options.agentId) &&
+      !channel.lastMessageAt &&
+      !channel.lastMessage
+    ) {
+      return { outcome: "ok" };
+    }
+    return { outcome: "error", message: CHANNEL_UNAVAILABLE_MESSAGE };
+  } catch (cause) {
+    const status = readHttpErrorStatus(cause);
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (status === 401) {
+      return { outcome: "unauthorized", message };
+    }
+    if (status === 404 || status === 403) {
+      return { outcome: "error", message: CHANNEL_UNAVAILABLE_MESSAGE };
+    }
+    return { outcome: "error", message };
+  }
+}
+
+export function shouldConnectLiveAfterInitialLoad(
+  outcome: InitialHistoryOutcome,
+): boolean {
+  return outcome === "ok";
+}
+
 export function isGroupChannel(channel: Pick<Channel, "agentIds">): boolean {
   return Array.isArray(channel.agentIds) && channel.agentIds.length > 1;
 }

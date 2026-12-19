@@ -1,6 +1,9 @@
 import { createRouter } from "@tanstack/react-router";
 import { StartupFailure, StartupPending } from "./components/startup-status";
-import { desktopWindow } from "./lib/desktop-window";
+import {
+  desktopWindow,
+  resolveCrossWindowNavigation,
+} from "./lib/desktop-window";
 import type { RouterContext } from "./router-context";
 import { routeTree } from "./routeTree.gen";
 
@@ -29,17 +32,16 @@ if (desktop?.openSettings && desktop.openWorkspace) {
   });
   router.history.block({
     enableBeforeUnload: false,
-    blockerFn: async ({ currentLocation, nextLocation }) => {
-      const preferences = /^\/(settings|admin)(\/|$)/;
-      if (
-        preferences.test(currentLocation.pathname) ===
-        preferences.test(nextLocation.pathname)
-      ) {
+    blockerFn: async ({ nextLocation }) => {
+      const target = resolveCrossWindowNavigation(
+        Boolean(desktop.settingsWindow),
+        nextLocation.pathname,
+      );
+      if (!target) {
         return false;
       }
-      const open = desktop.settingsWindow
-        ? desktop.openWorkspace
-        : desktop.openSettings;
+      const open =
+        target === "settings" ? desktop.openSettings : desktop.openWorkspace;
       const handled = await open?.(nextLocation.href).catch(() => false);
       if (handled) {
         // 完成原窗口中的导航事务，避免链接一直处于待跳转状态。

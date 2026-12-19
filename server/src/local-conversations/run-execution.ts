@@ -1148,13 +1148,15 @@ export async function executeRun(
       const inboxPaused = await host.inbox.isPaused(threadId);
       // Regenerate keeps the original user message. Only the command admitted
       // for this run and parent has passed the server-side revision check.
+      // A restart before `startExplicitTurn` replays the still-accepted command
+      // with `request.recover = true` and no DSH journal row yet.
       const parent = row.messages.at(-1);
       const revision = regenerationRevision(input.forwardedProps);
       let admittedRetry = false;
       if (
         inboxPaused &&
         !backgroundDelivery &&
-        !request.recover &&
+        (!request.recover || !recoveringRun) &&
         revision &&
         parent?.role === "user" &&
         !isWorkerResult(parent) &&
@@ -1168,6 +1170,7 @@ export async function executeRun(
         );
         admittedRetry =
           command?.run_id === entry.runId &&
+          (!request.recover || command.status === "accepted") &&
           regenerationRevision(command.input.forwardedProps) === revision &&
           String((await nextThreadTruncationRevision(db, threadId)) - 1) === revision;
       }

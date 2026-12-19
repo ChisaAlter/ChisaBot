@@ -19,6 +19,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { COMPOSER_INSET_REQUEST_EVENT } from "@/components/channels/composer/dock-geometry";
+import { isFollowSpringGliding } from "@/components/channels/transcript/settle-at-end";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { ToggleTip } from "@/components/layout/toggle-tip";
 import { Button } from "@/components/ui/button";
@@ -48,6 +50,10 @@ import {
 import { useBotActivity } from "@/lib/agents/bot-activity";
 import { useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import {
+  isFollowSpringReducedMotion,
+  roundFollowDevicePx,
+} from "@/lib/chat/follow-spring";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import { currentDraftFileAccount, setBotUi } from "@/lib/chat/ui-memory";
 import { matchesHotkey } from "@/lib/hotkeys/hotkeys";
@@ -68,6 +74,7 @@ import {
   type RailSection,
   setPanelRailOpen,
   setPanelSheetOpen,
+  setPinnedPanel,
   setRailSection,
   showRailFor,
   togglePanelRail,
@@ -100,6 +107,344 @@ const DEFAULT_WIDTH = 256;
 const CARD_INSET = 0;
 const PANEL_CARD_CLASS =
   "glass-card glass-rail-inner rail-card flex h-full min-h-0 flex-col";
+
+/** Transcript width-change reflow glide time constant (ms), matching MonoCode reflow_motion.rs. */
+export const REFLOW_GLIDE_TAU_MS = 85;
+/** Maximum absolute vertical offset (px) applied to any cell during width-change reflow glide. */
+export const REFLOW_GLIDE_MAX_OFFSET_PX = 160;
+/** Sub-pixel threshold (px) below which reflow glide clears inline transforms. */
+export const REFLOW_GLIDE_EPSILON_PX = 0.25;
+const REFLOW_GLIDE_MAX_TARGETS = 64;
+
+/**
+ * Collects top-level mounted transcript rows inside a viewport without double-selecting nested nodes.
+ */
+export function collectReflowGlideTargets(
+  viewport: HTMLElement,
+  maxNodes = REFLOW_GLIDE_MAX_TARGETS,
+): HTMLElement[] {
+  const candidates = viewport.querySelectorAll<HTMLElement>(
+    '[data-virtual-cell], [data-slot="message-scroller-item"]',
+  );
+  const targets: HTMLElement[] = [];
+  for (const el of candidates) {
+    if (targets.length >= maxNodes) break;
+    const parentMatch = el.parentElement?.closest(
+      '[data-virtual-cell], [data-slot="message-scroller-item"]',
+    );
+    if (parentMatch && viewport.contains(parentMatch)) continue;
+    targets.push(el);
+  }
+  return targets;
+}
+
+export type ReflowGlideControllerOptions = {
+  reducedMotion?: () => boolean;
+  isFollowGliding?: (viewport: HTMLElement) => boolean;
+  dpr?: () => number;
+  requestFrame?: (cb: FrameRequestCallback) => number;
+  cancelFrame?: (id: number) => void;
+};
+
+/**
+ * Strictly read-then-write batched GPU transcript reflow glide controller.
+ * - Reads ALL `getBoundingClientRect().top` values before writing ANY `style.transform`.
+ * - Fixed-width scrolling/resizes produce 0px glide.
+ * - Suppressed when reduced-motion is active or when the bottom follow spring is actively gliding.
+ */
+export function createReflowGlideController(
+  options: ReflowGlideControllerOptions = {},
+) {
+  const reducedMotion = options.reducedMotion ?? isFollowSpringReducedMotion;
+  const isFollowGliding = options.isFollowGliding ?? isFollowSpringGliding;
+  const getDpr =
+    options.dpr ??
+    (() =>
+      typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio)
+        ? window.devicePixelRatio
+        : 1);
+  const reqFrame =
+    options.requestFrame ??
+    ((cb: FrameRequestCallback) => requestAnimationFrame(cb));
+  const cancelFrame =
+    options.cancelFrame ?? ((id: number) => cancelAnimationFrame(id));
+
+  let lastWidth: number | null = null;
+  let prevTops = new Map<HTMLElement, number>();
+  const offsets = new Map<HTMLElement, number>();
+  let rafId: number | null = null;
+  let lastTickAt: number | null = null;
+
+  const stopRaf = () => {
+    if (rafId !== null) {
+      cancelFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const clearTransforms = () => {
+    stopRaf();
+    lastTickAt = null;
+    for (const el of offsets.keys()) {
+      if (el.style.transform) el.style.transform = "";
+    }
+    offsets.clear();
+  };
+
+  const snapshot = (viewport: HTMLElement, width: number) => {
+    const targets = collectReflowGlideTargets(viewport);
+    // Phase 1 (read-only batch): capture untransformed layout tops.
+    const nextTops = new Map<HTMLElement, number>();
+    for (const el of targets) {
+      const top = el.getBoundingClientRect().top;
+      const active = offsets.get(el) ?? 0;
+      nextTops.set(el, top - active);
+    }
+    prevTops = nextTops;
+    lastWidth = width;
+  };
+
+  const tick = (now: number) => {
+    rafId = null;
+    if (offsets.size === 0) return;
+    if (reducedMotion()) {
+      clearTransforms();
+      return;
+    }
+    const prevTick = lastTickAt !== null ? lastTickAt : now;
+    const dtMs = Math.max(0, Math.min(100, now - prevTick));
+    lastTickAt = now;
+    const decay = Math.exp(-dtMs / REFLOW_GLIDE_TAU_MS);
+    const dpr = getDpr();
+    // Write-only batch: decay transforms exponentially with zero layout reads.
+    for (const [el, value] of offsets) {
+      if (!el.isConnected) {
+        offsets.delete(el);
+        continue;
+      }
+      const nextValue = value * decay;
+      if (Math.abs(nextValue) < REFLOW_GLIDE_EPSILON_PX) {
+        if (el.style.transform) el.style.transform = "";
+        offsets.delete(el);
+      } else {
+        offsets.set(el, nextValue);
+        el.style.transform = `translateY(${roundFollowDevicePx(nextValue, dpr)}px)`;
+      }
+    }
+    if (offsets.size > 0) {
+      rafId = reqFrame(tick);
+    }
+  };
+
+  const scheduleRaf = () => {
+    if (rafId !== null || offsets.size === 0) return;
+    if (
+      !options.requestFrame &&
+      typeof requestAnimationFrame !== "function"
+    ) {
+      clearTransforms();
+      return;
+    }
+    rafId = reqFrame(tick);
+  };
+
+  const onViewportMeasure = (
+    viewport: HTMLElement,
+    nextWidth: number,
+    now = typeof performance !== "undefined" ? performance.now() : Date.now(),
+  ): number => {
+    if (reducedMotion() || isFollowGliding(viewport)) {
+      clearTransforms();
+      snapshot(viewport, nextWidth);
+      return 0;
+    }
+    if (lastWidth === null) {
+      snapshot(viewport, nextWidth);
+      return 0;
+    }
+    if (Math.abs(nextWidth - lastWidth) < 0.5) {
+      return 0;
+    }
+
+    const targets = collectReflowGlideTargets(viewport);
+    // Phase 1: ALL layout reads before ANY style writes.
+    const nextPrevTops = new Map<HTMLElement, number>();
+    const writes: Array<{ el: HTMLElement; delta: number }> = [];
+    for (const el of targets) {
+      const rectTop = el.getBoundingClientRect().top;
+      const active = offsets.get(el) ?? 0;
+      const nextLayoutTop = rectTop - active;
+      const prevTop = prevTops.get(el);
+      nextPrevTops.set(el, nextLayoutTop);
+      if (prevTop === undefined) continue;
+      const rawDelta = prevTop - nextLayoutTop + active;
+      const clamped = Math.max(
+        -REFLOW_GLIDE_MAX_OFFSET_PX,
+        Math.min(REFLOW_GLIDE_MAX_OFFSET_PX, rawDelta),
+      );
+      if (Math.abs(clamped) >= REFLOW_GLIDE_EPSILON_PX) {
+        writes.push({ el, delta: clamped });
+      }
+    }
+
+    prevTops = nextPrevTops;
+    lastWidth = nextWidth;
+    if (writes.length === 0) {
+      return 0;
+    }
+
+    // Phase 2: ALL style writes after ALL reads.
+    const dpr = getDpr();
+    for (const { el, delta } of writes) {
+      offsets.set(el, delta);
+      el.style.transform = `translateY(${roundFollowDevicePx(delta, dpr)}px)`;
+    }
+    lastTickAt = now;
+    scheduleRaf();
+    return writes.length;
+  };
+
+  const reset = () => {
+    clearTransforms();
+    prevTops.clear();
+    lastWidth = null;
+    lastTickAt = null;
+  };
+
+  return {
+    snapshot,
+    onViewportMeasure,
+    clearTransforms,
+    reset,
+    activeCount: () => offsets.size,
+  };
+}
+
+function resolveVisibleTranscriptViewport(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  return (
+    document.querySelector<HTMLElement>(
+      '.kept-chat[data-visible="true"] [data-slot="message-scroller-viewport"]',
+    ) ??
+    document.querySelector<HTMLElement>('[data-slot="message-scroller-viewport"]')
+  );
+}
+
+/**
+ * Observes the active visible transcript viewport (0 observers on `.a-stage`)
+ * to glide wrapped lines smoothly on sidebar/rail width changes.
+ */
+export function useTranscriptReflowGlide(enabled: boolean, resetKey = "") {
+  const controllerRef = useRef<ReturnType<
+    typeof createReflowGlideController
+  > | null>(null);
+  if (controllerRef.current === null) {
+    controllerRef.current = createReflowGlideController();
+  }
+  const viewportRef = useRef<HTMLElement | null>(null);
+  const bindViewportRef = useRef<(() => HTMLElement | null) | null>(null);
+
+  useExternalConnection(enabled ? `reflow-glide:${resetKey}` : false, () => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    controller.reset();
+    let attached: HTMLElement | null = null;
+    let ro: ResizeObserver | null = null;
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastKnownWidth = 0;
+
+    const detachScroll = () => {
+      if (scrollTimer !== null) {
+        clearTimeout(scrollTimer);
+        scrollTimer = null;
+      }
+      attached?.removeEventListener("scroll", onScroll);
+    };
+
+    const onScroll = () => {
+      if (scrollTimer !== null) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        if (!attached?.isConnected || lastKnownWidth <= 0) return;
+        if (controller.activeCount() === 0) {
+          controller.snapshot(attached, lastKnownWidth);
+        }
+      }, 120);
+    };
+
+    const bindViewport = () => {
+      const next = resolveVisibleTranscriptViewport();
+      if (next === attached) return next;
+      detachScroll();
+      ro?.disconnect();
+      controller.reset();
+      attached = next;
+      viewportRef.current = next;
+      lastKnownWidth = 0;
+      if (!next) return null;
+      if (next.clientWidth > 0) {
+        lastKnownWidth = next.clientWidth;
+        controller.snapshot(next, next.clientWidth);
+      }
+      if (typeof ResizeObserver === "function") {
+        ro = new ResizeObserver((entries) => {
+          const entry = entries[entries.length - 1];
+          const w =
+            entry?.contentRect?.width ??
+            entry?.borderBoxSize?.[0]?.inlineSize ??
+            0;
+          if (w <= 0) return;
+          lastKnownWidth = w;
+          controller.onViewportMeasure(next, w);
+        });
+        ro.observe(next);
+      }
+      next.addEventListener("scroll", onScroll, { passive: true });
+      return next;
+    };
+
+    const onInsetRequest = () => {
+      bindViewport();
+    };
+
+    bindViewportRef.current = bindViewport;
+    bindViewport();
+    if (typeof document !== "undefined") {
+      document.addEventListener(
+        COMPOSER_INSET_REQUEST_EVENT,
+        onInsetRequest,
+        true,
+      );
+    }
+
+    return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener(
+          COMPOSER_INSET_REQUEST_EVENT,
+          onInsetRequest,
+          true,
+        );
+      }
+      bindViewportRef.current = null;
+      detachScroll();
+      ro?.disconnect();
+      controller.reset();
+      viewportRef.current = null;
+    };
+  });
+
+  return useCallback(() => {
+    const vp =
+      bindViewportRef.current?.() ??
+      viewportRef.current ??
+      resolveVisibleTranscriptViewport();
+    const controller = controllerRef.current;
+    if (!vp || !controller) return;
+    viewportRef.current = vp;
+    const width = vp.clientWidth;
+    if (width > 0) controller.snapshot(vp, width);
+  }, []);
+}
 
 export type PanelPreset = {
   label: string;
@@ -182,27 +527,86 @@ export function PanelRail({ className }: { className?: string }) {
   const start = useRef<{ x: number; width: number } | null>(null);
   const railRef = useRef<HTMLElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
-  /** 拖动期真正生效的宽度：指针事件只改它和 DOM，不动 state（见下）。 */
+  /** 拖动期真正生效的宽度：指针事件只改它和 rAF 合批的 DOM，不动 state（见下）。 */
   const liveWidth = useRef(width);
+  const pendingWidthRef = useRef<number | null>(null);
+  const widthRafRef = useRef<number | null>(null);
+  const activeChannelId = useParams({
+    strict: false,
+    select: (params) => (params as { channelId?: string }).channelId ?? "",
+  });
+  const wide = useWideForRail();
+  const wideBodyReady = useDeferWhileResizing(wide);
+  const sheetOpen = usePanelSheetOpen();
+  const onScreen = useKeptVisible();
+  const snapshotReflowGlide = useTranscriptReflowGlide(
+    wide && onScreen,
+    activeChannelId,
+  );
+
+  const commitWidthDom = useCallback((next: number) => {
+    if (railRef.current) railRef.current.style.width = `${next}px`;
+    if (cardRef.current) cardRef.current.style.width = `${next - CARD_INSET}px`;
+  }, []);
+
+  const cancelPendingWidthRaf = useCallback(() => {
+    if (
+      widthRafRef.current !== null &&
+      typeof cancelAnimationFrame === "function"
+    ) {
+      cancelAnimationFrame(widthRafRef.current);
+    }
+    widthRafRef.current = null;
+  }, []);
+
+  const flushWidthDom = useCallback(() => {
+    cancelPendingWidthRaf();
+    if (pendingWidthRef.current !== null) {
+      const next = pendingWidthRef.current;
+      pendingWidthRef.current = null;
+      commitWidthDom(next);
+    }
+  }, [cancelPendingWidthRaf, commitWidthDom]);
+
+  useLayoutEffect(
+    () => () => {
+      cancelPendingWidthRaf();
+    },
+    [cancelPendingWidthRaf],
+  );
 
   /*
    * 拖动期不经过 React。面板栏里挂着实时面板、计算机卡和它们各自的轮询 / 查询，
    * 每帧 setWidth 会把整栏 reconciliation 一遍，正好和聊天列「重新换行 + 贴底」抢同一帧；而宽度真的
-   * 要改的只有两格 inline style（栏 = width，卡 = width − 24）。这里直接写 DOM，松手才 setWidth +
-   * 落盘：一次拖动从 ~60–120 次渲染降到 2 次（开始那一下的 dragging 覆盖层 + 松手）。
+   * 要改的只有两格 inline style（栏 = width，卡 = width − 24）。这里按单帧 rAF 合批写 DOM，松手才 flush +
+   * setWidth + 落盘：一次拖动从 ~60–120 次渲染降到 2 次（开始那一下的 dragging 覆盖层 + 松手）。
    *
    * 不会被 React 覆盖回去：state 在拖动期不变，React 按自己上一次渲染的值 diff inline style，不会重写。
    */
   const applyWidth = (next: number) => {
     liveWidth.current = next;
-    if (railRef.current) railRef.current.style.width = `${next}px`;
-    if (cardRef.current) cardRef.current.style.width = `${next - CARD_INSET}px`;
+    pendingWidthRef.current = next;
+    if (typeof requestAnimationFrame !== "function") {
+      pendingWidthRef.current = null;
+      commitWidthDom(next);
+      return;
+    }
+    if (widthRafRef.current !== null) return;
+    widthRafRef.current = requestAnimationFrame(() => {
+      widthRafRef.current = null;
+      if (pendingWidthRef.current === null) return;
+      const target = pendingWidthRef.current;
+      pendingWidthRef.current = null;
+      commitWidthDom(target);
+    });
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
+    snapshotReflowGlide();
     start.current = { x: event.clientX, width };
     liveWidth.current = width;
+    pendingWidthRef.current = null;
     setDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -227,13 +631,15 @@ export function PanelRail({ className }: { className?: string }) {
   const widthBotRef = useRef(widthBot);
   widthBotRef.current = widthBot;
   useLayoutEffect(() => {
+    cancelPendingWidthRaf();
+    pendingWidthRef.current = null;
     const remembered = showRailFor(widthBot);
     const next =
       (remembered !== undefined ? clampRailWidth(remembered) : null) ??
       storedWidth();
     liveWidth.current = next;
     setWidth(next);
-  }, [widthBot]);
+  }, [widthBot, cancelPendingWidthRaf]);
   const keepWidth = (w: number) => {
     writeStoredPreference(WIDTH_KEY, String(w));
     setBotUi(widthBotRef.current, { railWidth: w });
@@ -242,17 +648,13 @@ export function PanelRail({ className }: { className?: string }) {
   const onPointerUp = () => {
     if (!start.current) return;
     start.current = null;
+    flushWidthDom();
     setDragging(false);
     // 拖动期只写了 DOM：到这里才把最终宽度交给 React + localStorage / 按机器人记的那份。
     const next = liveWidth.current;
     setWidth(next);
     keepWidth(next);
   };
-
-  const wide = useWideForRail();
-  const wideBodyReady = useDeferWhileResizing(wide);
-  const sheetOpen = usePanelSheetOpen();
-  const onScreen = useKeptVisible();
 
   // Ctrl+Alt+B（⌘⌥B）切换宽屏右栏。
   useWindowEvent(
@@ -535,6 +937,17 @@ const PanelRailBody = memo(function PanelRailBody({
     tab === "panels" ||
     (tab === "activity" && Boolean(pinned && !pinned.startsWith("local:")));
   const liveList = useLivePanels(botId, { active: active && watchingPanels });
+  const staleServerPin =
+    Boolean(botId) &&
+    Boolean(pinned && !pinned.startsWith("local:")) &&
+    liveList.isSuccess &&
+    !liveList.data.some((panel) => panel.id === pinned);
+  useExternalConnection(
+    staleServerPin && botId && pinned ? `${botId}\0${pinned}` : false,
+    () => {
+      if (botId) setPinnedPanel(botId, null);
+    },
+  );
   const showPinned =
     tab === "activity" &&
     Boolean(pinned) &&

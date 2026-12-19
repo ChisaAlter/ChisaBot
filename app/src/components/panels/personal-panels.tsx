@@ -242,10 +242,11 @@ export function PersonalPanels({
     onClose();
   };
   const save = (panel: PersonalPanel) => {
-    const saved = store.update((current) => [
-      panel,
-      ...current.filter((item) => item.id !== panel.id),
-    ]);
+    const saved = store.update((current) =>
+      current.some((item) => item.id === panel.id)
+        ? current.map((item) => (item.id === panel.id ? panel : item))
+        : [panel, ...current],
+    );
     if (!saved) return saveError();
     if (!pinned && !store.items.length) setPinnedPanel(botId, panel.id);
     close();

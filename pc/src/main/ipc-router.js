@@ -386,21 +386,54 @@ function registerIpc(ctx) {
     }
     const h = windowChrome.fitHeight(height);
     if (!h) return false;
-    const b = win.getBounds();
-    const width = wm.dialogWidth.get(win) || b.width;
-    if (Math.abs(b.height - h) >= 2 || b.width !== width) {
-      if (win === ctx.approvalWindow) {
-        win.setBounds({ x: b.x, y: b.y + b.height - h, width, height: h });
-      } else {
-        win.setBounds({
-          x: b.x,
-          y: Math.round(b.y + (b.height - h) / 2),
-          width,
-          height: h,
-        });
+    const width = wm.dialogWidth.get(win) || win.getBounds().width;
+    const applyDialogBounds = () => {
+      if (win.isDestroyed()) return;
+      const b = win.getBounds();
+      const contentBounds =
+        typeof win.getContentBounds === "function"
+          ? win.getContentBounds()
+          : null;
+      const chromeDelta = contentBounds
+        ? Math.max(0, b.height - contentBounds.height)
+        : 0;
+      const targetHeight = h + chromeDelta;
+      if (Math.abs(b.height - targetHeight) >= 2 || b.width !== width) {
+        if (win === ctx.approvalWindow) {
+          win.setBounds({
+            x: b.x,
+            y: b.y + b.height - targetHeight,
+            width,
+            height: targetHeight,
+          });
+        } else {
+          win.setBounds({
+            x: b.x,
+            y: Math.round(b.y + (b.height - targetHeight) / 2),
+            width,
+            height: targetHeight,
+          });
+        }
+      }
+    };
+    applyDialogBounds();
+    wm.pendingShow.get(win)?.();
+    // macOS modal sheets (`parent` + `modal: true`) strip titlebar chrome during
+    // `show()` (`NSWindow -beginSheet:`), shrinking the content viewport below `h`.
+    // Re-sync content size immediately after showing so dialog buttons never clip.
+    if (!win.isDestroyed() && typeof win.getContentBounds === "function") {
+      const shownContent = win.getContentBounds();
+      if (
+        Math.abs(shownContent.height - h) >= 2 ||
+        shownContent.width !== width
+      ) {
+        if (typeof win.setContentSize === "function") {
+          win.setContentSize(width, h);
+        } else {
+          applyDialogBounds();
+        }
       }
     }
-    wm.pendingShow.get(win)?.();
     return true;
   });
   handleLocal("confirm:current", () => ctx.confirmCurrent?.request ?? null);
@@ -491,6 +524,11 @@ function registerIpc(ctx) {
   // ---------- 网页本机桥（web-preload.js → window.chisabotPC） ----------
 
   handleWeb("pc:state", () => po.webLocalState());
+  handleWeb("pc:streaming-active", (active, event) => {
+    if (!fromServerPage(event)) return false;
+    if (typeof active !== "boolean") return false;
+    return wm.setStreamingActive?.(active, ctx.windows.chat) ?? false;
+  });
   handleWeb("window:open-settings", (href, event) =>
     fromServerPage(event) && wm.openSettings(href),
   );
@@ -531,8 +569,10 @@ function registerIpc(ctx) {
   handleWindow("window:is-compact", (win) =>
     win === ctx.windows.chat && wm.compactWindows().isCompact(win),
   );
-  handleWeb("pc:set", (patch) =>
-    po.setLocal(patch && typeof patch === "object" ? patch : {}),
+  handleWeb("pc:set", (patch, event) =>
+    po.setLocal(patch && typeof patch === "object" ? patch : {}, {
+      parentWindow: webWindow(event),
+    }),
   );
   handleWeb("pc:pick-folders", async (_, event) => {
     const result = await dialog.showOpenDialog(webWindow(event), {
@@ -546,14 +586,17 @@ function registerIpc(ctx) {
     });
     return result.canceled ? [] : result.filePaths;
   });
-  handleWeb("pc:logout", () => po.confirmLogout());
-  handleWeb("pc:enroll", async () => {
+  handleWeb("pc:logout", (_, event) =>
+    po.confirmLogout({ parentWindow: webWindow(event) }),
+  );
+  handleWeb("pc:enroll", async (_, event) => {
     if (ctx.agent?.state === "revoked" && ctx.agentDetail !== "设备令牌无效") {
       const ok = await wm.confirmLocal({
         title: "重新登记这台电脑？",
         description:
           "这台电脑之前被撤销了关联。重新登记后它会作为新设备出现在设备列表里，能力默认「询问」（每次要你批准）。",
         confirmLabel: "重新登记",
+        parent: webWindow(event),
       });
       if (!ok) {
         return {
@@ -724,11 +767,12 @@ function registerIpc(ctx) {
     return !errText;
   });
   handleWeb("pc:migration-summary", () => po.handleMigrationSummary());
-  handleWeb("pc:migration-run", (input = {}) =>
+  handleWeb("pc:migration-run", (input = {}, event) =>
     po.handleRunMigration({
       targetProfileId: input?.targetProfileId,
       selection: input?.selection,
       fromWeb: true,
+      parentWindow: webWindow(event),
     }),
   );
   voiceAudio.registerVoiceAudioIpc(ipcMain, {

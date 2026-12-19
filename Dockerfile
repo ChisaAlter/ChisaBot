@@ -185,7 +185,10 @@ RUN mkdir -p /app/server /app/examples /app/runtime/dsh /app/deploy/dsh /app/age
 # the isolation boundary for untrusted model code.
 RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     --mount=type=cache,target=/var/cache/apt/archives,sharing=locked \
-    apt-get -o Acquire::Retries=4 update \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+  && printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\n' \
+    > /etc/apt/apt.conf.d/keep-cache \
+  && apt-get -o Acquire::Retries=4 update \
   && apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
       postgresql-16 postgresql-16-pgvector \
       python3 python3-pip python3-venv python-is-python3 python3-openpyxl python3-docx \

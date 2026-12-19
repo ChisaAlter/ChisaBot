@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Outlet,
   useNavigate,
+  useRouter,
   useRouterState,
 } from "@tanstack/react-router";
 import {
   memo,
   useCallback,
   useDeferredValue,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,6 +19,7 @@ import { CHANNEL_ROUTE_ID } from "@/components/channels/chat-search";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { GlassShell, scopeOfPath } from "@/components/layout/glass-shell";
 import { KEPT_TTL_MS, KeepAliveStage } from "@/components/layout/keep-alive";
+import { RailParked } from "@/components/layout/rail-sidebar";
 import type { ShellScope } from "@/components/layout/roster-scope";
 import { WorkspaceSetupBanner } from "@/components/layout/workspace-setup-banner";
 import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
@@ -33,6 +36,7 @@ import { useChannelEvents } from "@/lib/channels/use-channel-events";
 import { clearPendingBot } from "@/lib/chat/pending-switch";
 import { desktopWindow } from "@/lib/desktop-window";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
+import { preloadNavigationWhenIdle } from "@/lib/perf/preload-navigation";
 
 /*
  * 整个聊天（会话客户端、Markdown、工具卡片……）只在地址是一段聊天、或 `/` 正要跳进聊天时才下载（DESIGN.md §41.5）；
@@ -130,7 +134,8 @@ function SettingsFrame() {
 const KeptPanelRail = memo(PanelRail);
 const KEPT_PANEL_RAIL = <KeptPanelRail />;
 
-// AccountMenu and SectionRail preload settings on intent, not during a chat's first render.
+// Double-rAF idle warmup prefetches sidebars and primary routes after first paint;
+// AccountMenu/AccountDock/SectionRail pair intent preloading before click completes.
 
 /**
  * Automatically mark first-run onboarding complete when a new user lands directly in the
@@ -156,6 +161,17 @@ function ShellFrame() {
   useChannelEvents();
   useReplyNotifications();
   useAutoCompleteOnboarding();
+  const router = useRouter();
+  useEffect(() => {
+    return preloadNavigationWhenIdle([
+      () => SettingsSidebar.preload(),
+      () => PanelRail.preload(),
+      () => router.preloadRoute({ to: "/settings" }),
+      () => router.preloadRoute({ to: "/tasks" }),
+      () => router.preloadRoute({ to: "/approvals" }),
+      () => router.preloadRoute({ to: "/bots" }),
+    ]);
+  }, [router]);
   // 外壳仅订阅粗粒度 scope 与 rightHidden，隔离 pathname 变化避免每次切会话/切设置子页都重渲整壳。
   const scope = useRouterState({
     select: (s) => scopeOfPath(s.location.pathname),
@@ -215,6 +231,16 @@ export const ShellSidebar = memo(function ShellSidebar({
 }: {
   scope: ShellScope;
 }) {
+  // 首次访问设置 / 管理后保持侧栏常驻挂载（parked 时 hidden + inert，不占位、不计入 backdrop-filter），
+  // 来回切换聊天与设置 / 管理不再重复卸载挂载。
+  const [settingsMounted, setSettingsMounted] = useState(
+    scope === "settings",
+  );
+  if (scope === "settings" && !settingsMounted) setSettingsMounted(true);
+  const [adminMounted, setAdminMounted] = useState(scope === "admin");
+  if (scope === "admin" && !adminMounted) setAdminMounted(true);
+  const settingsParked = scope !== "settings";
+  const adminParked = scope !== "admin";
   return (
     <>
       <ScopedErrorBoundary
@@ -229,32 +255,57 @@ export const ShellSidebar = memo(function ShellSidebar({
       >
         <LeftRail className="glass-sidebar-container" parked={scope !== "app"} />
       </ScopedErrorBoundary>
-      {scope === "settings" ? (
-        <ScopedErrorBoundary
-          className="glass-sidebar-container"
-          description="设置导航渲染出现异常，右侧内容区仍可正常使用。"
-          region="sidebar-settings"
-          resetKey={scope}
-          routePath="sidebar:settings"
-          scope="sidebar"
-          title="侧边栏暂时无法显示"
-          variant="sidebar"
+      {settingsMounted ? (
+        <div
+          aria-hidden={settingsParked || undefined}
+          className={settingsParked ? "hidden" : "contents"}
+          data-settings-rail-parked={settingsParked ? "true" : undefined}
+          inert={settingsParked}
         >
-          <SettingsSidebar className="glass-sidebar-container" />
-        </ScopedErrorBoundary>
-      ) : scope === "admin" ? (
-        <ScopedErrorBoundary
-          className="glass-sidebar-container"
-          description="管理导航渲染出现异常，右侧内容区仍可正常使用。"
-          region="sidebar-admin"
-          resetKey={scope}
-          routePath="sidebar:admin"
-          scope="sidebar"
-          title="侧边栏暂时无法显示"
-          variant="sidebar"
+          <RailParked value={settingsParked}>
+            <ScopedErrorBoundary
+              className="glass-sidebar-container"
+              description="设置导航渲染出现异常，右侧内容区仍可正常使用。"
+              region="sidebar-settings"
+              resetKey={scope}
+              routePath="sidebar:settings"
+              scope="sidebar"
+              title="侧边栏暂时无法显示"
+              variant="sidebar"
+            >
+              <SettingsSidebar
+                className="glass-sidebar-container"
+                parked={settingsParked}
+              />
+            </ScopedErrorBoundary>
+          </RailParked>
+        </div>
+      ) : null}
+      {adminMounted ? (
+        <div
+          aria-hidden={adminParked || undefined}
+          className={adminParked ? "hidden" : "contents"}
+          data-admin-rail-parked={adminParked ? "true" : undefined}
+          inert={adminParked}
         >
-          <AdminSidebar className="glass-sidebar-container" />
-        </ScopedErrorBoundary>
+          <RailParked value={adminParked}>
+            <ScopedErrorBoundary
+              className="glass-sidebar-container"
+              description="管理导航渲染出现异常，右侧内容区仍可正常使用。"
+              region="sidebar-admin"
+              resetKey={scope}
+              routePath="sidebar:admin"
+              scope="sidebar"
+              title="侧边栏暂时无法显示"
+              variant="sidebar"
+            >
+              <AdminSidebar
+                className="glass-sidebar-container"
+                parked={adminParked}
+              />
+            </ScopedErrorBoundary>
+          </RailParked>
+        </div>
       ) : null}
     </>
   );

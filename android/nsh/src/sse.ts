@@ -47,3 +47,49 @@ export function createSseParser() {
     },
   };
 }
+
+export type SseReader = {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+};
+
+/**
+ * Drain an SSE byte stream through `createSseParser`, stopping cleanly as soon as
+ * a terminal event is delivered or `signal` aborts without flushing trailing bytes.
+ */
+export async function consumeSseStream(options: {
+  reader: SseReader;
+  signal: AbortSignal;
+  onEvent: (event: SseEvent) => void;
+  isTerminal?: (event: SseEvent) => boolean;
+}): Promise<{ terminal: boolean }> {
+  const parser = createSseParser();
+  const decoder = new TextDecoder();
+  let terminal = false;
+  const isTerminal =
+    options.isTerminal ??
+    ((event: SseEvent) =>
+      event.type === "RUN_FINISHED" || event.type === "RUN_ERROR");
+  const dispatch = (list: readonly SseEvent[]) => {
+    for (const event of list) {
+      if (options.signal.aborted || terminal) return;
+      if (isTerminal(event)) {
+        terminal = true;
+      }
+      options.onEvent(event);
+    }
+  };
+  while (!options.signal.aborted && !terminal) {
+    const { done, value } = await options.reader.read();
+    if (done) break;
+    if (value) {
+      dispatch(parser.push(decoder.decode(value, { stream: true })));
+    }
+  }
+  if (!options.signal.aborted && !terminal) {
+    dispatch(parser.push(decoder.decode()));
+  }
+  if (!options.signal.aborted && !terminal) {
+    dispatch(parser.end());
+  }
+  return { terminal };
+}

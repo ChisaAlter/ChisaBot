@@ -30,6 +30,12 @@ import { conversationCommandId } from "../../../../shared/conversation-command";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
 import { TurnIdentity } from "../conversations/turn-stop";
 import {
+  cancelThreadFlushCallback,
+  clearThreadFlushState,
+  flushThreadNow,
+  scheduleThreadFlush,
+} from "./stream-flush";
+import {
   adoptNewTopicThreadOverride,
   getThreadModelOverride,
   toForwardedThreadOverride,
@@ -85,8 +91,7 @@ type LiveThreadStore = {
   entries: Map<string, LiveMessageEntry>;
   listeners: Map<string, Set<() => void>>;
   dirty: Set<string>;
-  rafId: number | null;
-  microtaskScheduled: boolean;
+  flush: () => void;
 };
 
 type LiveKeyedChannel = {
@@ -118,21 +123,6 @@ type LiveKeyedChannel = {
 function createLiveKeyedChannel(): LiveKeyedChannel {
   const threads = new Map<string, LiveThreadStore>();
 
-  const getThread = (threadId: string): LiveThreadStore => {
-    let store = threads.get(threadId);
-    if (!store) {
-      store = {
-        entries: new Map(),
-        listeners: new Map(),
-        dirty: new Set(),
-        rafId: null,
-        microtaskScheduled: false,
-      };
-      threads.set(threadId, store);
-    }
-    return store;
-  };
-
   const notifyListeners = (store: LiveThreadStore, ids: Iterable<string>) => {
     for (const id of ids) {
       const set = store.listeners.get(id);
@@ -141,27 +131,31 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
     }
   };
 
-  const flushThread = (threadId: string) => {
-    const store = threads.get(threadId);
-    if (!store) return;
-    store.rafId = null;
-    store.microtaskScheduled = false;
-    if (store.dirty.size === 0) return;
-    const ids = [...store.dirty];
-    store.dirty.clear();
-    notifyListeners(store, ids);
+  const getThread = (threadId: string): LiveThreadStore => {
+    let store = threads.get(threadId);
+    if (!store) {
+      const flush = () => {
+        const current = threads.get(threadId);
+        if (!current || current.dirty.size === 0) return;
+        const ids = [...current.dirty];
+        current.dirty.clear();
+        notifyListeners(current, ids);
+      };
+      store = {
+        entries: new Map(),
+        listeners: new Map(),
+        dirty: new Set(),
+        flush,
+      };
+      threads.set(threadId, store);
+    }
+    return store;
   };
 
   const scheduleFlush = (threadId: string, key: string) => {
     const store = getThread(threadId);
     store.dirty.add(key);
-    if (store.rafId !== null || store.microtaskScheduled) return;
-    if (typeof requestAnimationFrame === "function") {
-      store.rafId = requestAnimationFrame(() => flushThread(threadId));
-      return;
-    }
-    store.microtaskScheduled = true;
-    queueMicrotask(() => flushThread(threadId));
+    scheduleThreadFlush(threadId, store.flush);
   };
 
   const setEntry = (threadId: string, key: string, text: string) => {
@@ -179,6 +173,9 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
       const existing = store.entries.get(key);
       const text = finalText ?? existing?.text;
       store.dirty.delete(key);
+      if (store.dirty.size === 0) {
+        cancelThreadFlushCallback(threadId, store.flush);
+      }
       if (
         text !== undefined &&
         (existing?.text !== text || existing.streaming !== false)
@@ -188,11 +185,7 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
       }
       return;
     }
-    if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(store.rafId);
-    }
-    store.rafId = null;
-    store.microtaskScheduled = false;
+    cancelThreadFlushCallback(threadId, store.flush);
     store.dirty.clear();
     const changed: string[] = [];
     for (const [id, entry] of store.entries) {
@@ -229,13 +222,9 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
         changed.push(id);
       }
     }
-    if (!preservedAny) {
-      if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(store.rafId);
-      }
-      store.rafId = null;
-      store.microtaskScheduled = false;
-      store.dirty.clear();
+    if (!preservedAny || store.dirty.size === 0) {
+      cancelThreadFlushCallback(threadId, store.flush);
+      if (!preservedAny) store.dirty.clear();
     }
     if (changed.length > 0) notifyListeners(store, changed);
     if (store.entries.size === 0 && store.listeners.size === 0) {
@@ -267,11 +256,12 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
     if (key !== undefined) {
       const existed = store.entries.delete(key);
       store.dirty.delete(key);
+      if (store.dirty.size === 0) {
+        cancelThreadFlushCallback(threadId, store.flush);
+      }
       if (existed) notifyListeners(store, [key]);
       if (store.entries.size === 0 && store.listeners.size === 0) {
-        if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-          cancelAnimationFrame(store.rafId);
-        }
+        cancelThreadFlushCallback(threadId, store.flush);
         threads.delete(threadId);
       }
       return;
@@ -279,11 +269,7 @@ function createLiveKeyedChannel(): LiveKeyedChannel {
     const ids = [...new Set([...store.entries.keys(), ...store.dirty])];
     store.entries.clear();
     store.dirty.clear();
-    if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(store.rafId);
-    }
-    store.rafId = null;
-    store.microtaskScheduled = false;
+    cancelThreadFlushCallback(threadId, store.flush);
     if (ids.length > 0) notifyListeners(store, ids);
     if (store.listeners.size === 0) threads.delete(threadId);
   };
@@ -424,11 +410,11 @@ export function touchLiveStreamActivity(
   now = Date.now(),
 ): void {
   if (!threadId) return;
-  const store = getLiveStreamActivityStore(threadId);
+  const store = liveStreamActivities.get(threadId);
+  if (!store || store.listeners.size === 0) return;
   const streamingChanged = store.snapshot.streaming !== streaming;
   if (!streamingChanged && store.snapshot.lastActivityAt === now) return;
   store.snapshot = { streaming, lastActivityAt: now };
-  if (store.listeners.size === 0) return;
   if (streamingChanged) {
     cancelLiveActivityFlush(store);
     notifyLiveActivityListeners(store);
@@ -1010,6 +996,38 @@ export function isSyntheticConnectRunId(runId: string | undefined): boolean {
   );
 }
 
+const activeStreamingSessions = new Set<ConversationSession>();
+
+function notifyPcStreamingActive(active: boolean): void {
+  if (typeof window === "undefined") return;
+  const bridge = window.chisabotPC as
+    | { setStreamingActive?: (streaming: boolean) => unknown }
+    | undefined;
+  if (typeof bridge?.setStreamingActive !== "function") return;
+  try {
+    void Promise.resolve(bridge.setStreamingActive(active)).catch(() => {});
+  } catch {
+    // Best-effort desktop throttling hint.
+  }
+}
+
+function acquireSessionStreamingActive(session: ConversationSession): void {
+  if (activeStreamingSessions.has(session)) return;
+  const wasIdle = activeStreamingSessions.size === 0;
+  activeStreamingSessions.add(session);
+  if (wasIdle) notifyPcStreamingActive(true);
+}
+
+function releaseSessionStreamingActive(session: ConversationSession): void {
+  if (!activeStreamingSessions.delete(session)) return;
+  if (activeStreamingSessions.size === 0) notifyPcStreamingActive(false);
+}
+
+/** 仅供测试重置模块级流式活跃会话集合。 */
+export function resetStreamingActiveForTest(): void {
+  activeStreamingSessions.clear();
+}
+
 /** An observer has no model or tool loop. The server owns every execution. */
 export class ConversationSession extends HttpAgent {
   private turn = new TurnIdentity();
@@ -1023,6 +1041,14 @@ export class ConversationSession extends HttpAgent {
   private readonly activeLiveToolCallIds = new Set<string>();
   private structureVersion = 0;
   private lastDeltaKind: "none" | "text" | "non-text" = "none";
+  private activityDeltaPending = false;
+  private readonly activityFlushListeners = new Set<() => void>();
+  private readonly flushCoalescedActivity = () => {
+    if (!this.activityDeltaPending) return;
+    this.activityDeltaPending = false;
+    this.structureVersion++;
+    for (const listener of [...this.activityFlushListeners]) listener();
+  };
   private connection: ConversationConnection = "online";
   private readonly connectionListeners = new Set<() => void>();
   readonly connectionSnapshot = () => this.connection;
@@ -1069,6 +1095,19 @@ export class ConversationSession extends HttpAgent {
   isNonTextDeltaPending(): boolean {
     return this.lastDeltaKind === "non-text";
   }
+  isActivityDeltaPending(): boolean {
+    return this.activityDeltaPending;
+  }
+  clearPendingActivityDelta(): void {
+    this.activityDeltaPending = false;
+    cancelThreadFlushCallback(this.threadId, this.flushCoalescedActivity);
+  }
+  subscribeActivityFlush(listener: () => void): () => void {
+    this.activityFlushListeners.add(listener);
+    return () => {
+      this.activityFlushListeners.delete(listener);
+    };
+  }
   override addMessage(message: Message): void {
     this.lastDeltaKind = "none";
     this.structureVersion++;
@@ -1076,6 +1115,8 @@ export class ConversationSession extends HttpAgent {
   }
   override setMessages(messages: Message[]): void {
     this.lastDeltaKind = "none";
+    this.activityDeltaPending = false;
+    cancelThreadFlushCallback(this.threadId, this.flushCoalescedActivity);
     this.structureVersion++;
     super.setMessages(messages);
     syncLiveMessagesFromSnapshot(this.threadId, messages, {
@@ -1141,7 +1182,9 @@ export class ConversationSession extends HttpAgent {
           event.type === "ACTIVITY_SNAPSHOT" ||
           event.type === "ACTIVITY_DELTA"
         ) {
-          this.structureVersion++;
+          this.activityDeltaPending = true;
+          this.lastDeltaKind = "non-text";
+          scheduleThreadFlush(this.threadId, this.flushCoalescedActivity);
         }
       },
       onRunStartedEvent: ({ event }) => {
@@ -1153,6 +1196,7 @@ export class ConversationSession extends HttpAgent {
           this.syntheticConnectActive = false;
           this.liveTurnObserved = true;
           this.turn.observe(event.runId);
+          acquireSessionStreamingActive(this);
         }
         this.setConnection("online");
       },
@@ -1160,6 +1204,7 @@ export class ConversationSession extends HttpAgent {
         this.lastDeltaKind = "none";
         this.structureVersion++;
         this.activeLiveMessageIds.add(event.messageId);
+        if (!this.syntheticConnectActive) acquireSessionStreamingActive(this);
         setLiveMessageText(this.threadId, event.messageId, "");
       },
       onTextMessageContentEvent: ({ event, textMessageBuffer }) => {
@@ -1183,12 +1228,15 @@ export class ConversationSession extends HttpAgent {
           event.messageId,
           textMessageBuffer,
         );
+        flushThreadNow(this.threadId);
       },
       onToolCallStartEvent: ({ event }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
         this.activeLiveToolCallIds.add(event.toolCallId);
+        if (!this.syntheticConnectActive) acquireSessionStreamingActive(this);
         setLiveToolCallArgs(this.threadId, event.toolCallId, "");
+        flushThreadNow(this.threadId);
         this.noteInboundActivity(true);
       },
       onToolCallArgsEvent: ({ event, toolCallBuffer }) => {
@@ -1221,6 +1269,7 @@ export class ConversationSession extends HttpAgent {
           }
         }
         finishLiveToolCallArgs(this.threadId, event.toolCallId, committedArgs);
+        flushThreadNow(this.threadId);
         this.noteInboundActivity(true);
       },
       onToolCallResultEvent: ({ event }) => {
@@ -1228,12 +1277,14 @@ export class ConversationSession extends HttpAgent {
         this.structureVersion++;
         this.activeLiveToolCallIds.delete(event.toolCallId);
         finishLiveToolCallArgs(this.threadId, event.toolCallId);
+        flushThreadNow(this.threadId);
         this.noteInboundActivity(true);
       },
       onReasoningMessageStartEvent: ({ event }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
         this.activeLiveReasoningIds.add(event.messageId);
+        if (!this.syntheticConnectActive) acquireSessionStreamingActive(this);
         setLiveReasoningText(this.threadId, event.messageId, "");
         this.noteInboundActivity(true);
       },
@@ -1262,12 +1313,14 @@ export class ConversationSession extends HttpAgent {
           event.messageId,
           reasoningMessageBuffer,
         );
+        flushThreadNow(this.threadId);
       },
       onReasoningEndEvent: () => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
         this.activeLiveReasoningIds.clear();
         finishLiveReasoningText(this.threadId);
+        flushThreadNow(this.threadId);
       },
       onRunFinishedEvent: () => {
         this.lastDeltaKind = "none";
@@ -1278,7 +1331,9 @@ export class ConversationSession extends HttpAgent {
         finishLiveMessageText(this.threadId);
         finishLiveReasoningText(this.threadId);
         finishLiveToolCallArgs(this.threadId);
+        flushThreadNow(this.threadId);
         stopLiveStreamActivity(this.threadId);
+        releaseSessionStreamingActive(this);
         this.setConnection("online");
       },
       onRunErrorEvent: () => {
@@ -1290,7 +1345,9 @@ export class ConversationSession extends HttpAgent {
         finishLiveMessageText(this.threadId);
         finishLiveReasoningText(this.threadId);
         finishLiveToolCallArgs(this.threadId);
+        flushThreadNow(this.threadId);
         stopLiveStreamActivity(this.threadId);
+        releaseSessionStreamingActive(this);
         this.setConnection("online");
       },
       onRunFinalized: () => {
@@ -1302,7 +1359,9 @@ export class ConversationSession extends HttpAgent {
         finishLiveMessageText(this.threadId);
         finishLiveReasoningText(this.threadId);
         finishLiveToolCallArgs(this.threadId);
+        flushThreadNow(this.threadId);
         stopLiveStreamActivity(this.threadId);
+        releaseSessionStreamingActive(this);
         this.syntheticConnectActive = false;
         this.setConnection("online");
       },
@@ -1316,6 +1375,7 @@ export class ConversationSession extends HttpAgent {
           adoptNewTopicThreadOverride(this.runtimeAgentId, this.threadId);
         }
         syncLiveMessagesFromSnapshot(this.threadId, event.messages);
+        flushThreadNow(this.threadId);
         for (const message of event.messages)
           if (message.role === "user") this.acceptedCommands.add(message.id);
       },
@@ -1334,6 +1394,7 @@ export class ConversationSession extends HttpAgent {
           this.syntheticConnectActive = false;
           this.liveTurnObserved = true;
           this.turn.observe(event.value.runId);
+          acquireSessionStreamingActive(this);
         }
       },
     });
@@ -1387,6 +1448,7 @@ export class ConversationSession extends HttpAgent {
     this.activeMode = "run";
     this.liveTurnObserved = true;
     this.lastEventAt = Date.now();
+    acquireSessionStreamingActive(this);
     try {
       return await super.runAgent(parameters, subscriber);
     } finally {
@@ -1414,6 +1476,7 @@ export class ConversationSession extends HttpAgent {
     this.activeMode = "idle";
     this.liveTurnObserved = false;
     stopLiveStreamActivity(this.threadId);
+    releaseSessionStreamingActive(this);
   }
   override async detachActiveRun(): Promise<void> {
     const turn = this.turn;
@@ -1424,7 +1487,9 @@ export class ConversationSession extends HttpAgent {
     finishLiveMessageText(this.threadId);
     finishLiveReasoningText(this.threadId);
     finishLiveToolCallArgs(this.threadId);
+    flushThreadNow(this.threadId);
     stopLiveStreamActivity(this.threadId);
+    releaseSessionStreamingActive(this);
     try {
       await super.detachActiveRun();
     } finally {
@@ -1450,6 +1515,7 @@ export class ConversationSession extends HttpAgent {
       let subscription: Subscription | undefined;
       const endpoint = `/api/conversations/${encodeURIComponent(this.threadId)}`;
       const turn = this.turn;
+      acquireSessionStreamingActive(this);
       const parent = input.messages.findLast(
         (message) => message.role === "user",
       );
@@ -1542,7 +1608,16 @@ export class ConversationSession extends HttpAgent {
               this.liveTurnObserved = true;
               if (!turn.runId) turn.observe(event.value.runId);
             }
-            observer.next(event);
+            try {
+              observer.next(event);
+            } finally {
+              if (
+                (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") &&
+                this.turn === turn
+              ) {
+                releaseSessionStreamingActive(this);
+              }
+            }
           };
           try {
             if (reader) {
@@ -1642,7 +1717,16 @@ export class ConversationSession extends HttpAgent {
             if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
               eventsSawTerminal = true;
             }
-            observer.next(event);
+            try {
+              observer.next(event);
+            } finally {
+              if (
+                (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") &&
+                this.turn === turn
+              ) {
+                releaseSessionStreamingActive(this);
+              }
+            }
             if (event.type === "RUN_STARTED")
               observer.next({
                 type: "CUSTOM",
@@ -1670,6 +1754,9 @@ export class ConversationSession extends HttpAgent {
         parentSignal?.removeEventListener("abort", onParentAbort);
         abort.abort();
         subscription?.unsubscribe();
+        if (this.turn === turn) {
+          releaseSessionStreamingActive(this);
+        }
       };
     });
   }
@@ -1721,6 +1808,7 @@ export class ConversationSession extends HttpAgent {
       this.threadId,
       () => this.turn === turn && this.activeMode !== "idle",
       () => void this.detachActiveRun().catch(() => {}),
+      () => this.turn === turn,
     );
   }
   /** Capture at submission, not when a delayed watchdog or reconciliation callback fires. */
@@ -1758,6 +1846,8 @@ export function abortSessionsForAgent(agentId: string): void {
       clearLiveReasoningText(entry.agent.threadId);
       clearLiveToolCallArgs(entry.agent.threadId);
       clearLiveStreamActivity(entry.agent.threadId);
+      entry.agent.clearPendingActivityDelta();
+      clearThreadFlushState(entry.agent.threadId);
       void entry.agent.detachActiveRun();
     }
   }
@@ -1771,6 +1861,8 @@ export function abortAllSessions(): void {
     clearLiveReasoningText(entry.agent.threadId);
     clearLiveToolCallArgs(entry.agent.threadId);
     clearLiveStreamActivity(entry.agent.threadId);
+    entry.agent.clearPendingActivityDelta();
+    clearThreadFlushState(entry.agent.threadId);
     void entry.agent.detachActiveRun();
   }
 }
@@ -1792,6 +1884,8 @@ function retainSession(key: string, entry: SessionEntry) {
       clearLiveReasoningText(entry.agent.threadId);
       clearLiveToolCallArgs(entry.agent.threadId);
       clearLiveStreamActivity(entry.agent.threadId);
+      entry.agent.clearPendingActivityDelta();
+      clearThreadFlushState(entry.agent.threadId);
       // This only closes the browser's observer. A server-owned run keeps executing.
       void entry.agent.detachActiveRun();
     });
@@ -1871,6 +1965,7 @@ export function useConversationSession({
       return false;
     };
 
+    const unsubscribeActivity = agent.subscribeActivityFlush(forceRefresh);
     const subscription = agent.subscribe({
       onMessagesChanged: () => {
         const nextVersion = agent.structuralVersion();
@@ -1884,7 +1979,7 @@ export function useConversationSession({
           forceRefresh();
           return;
         }
-        if (agent.isNonTextDeltaPending()) {
+        if (agent.isNonTextDeltaPending() || agent.isActivityDeltaPending()) {
           return;
         }
         if (!agent.hasActiveLiveMessage() && !agent.hasActiveLiveNonText()) {
@@ -1919,6 +2014,7 @@ export function useConversationSession({
       onMessagesSnapshotEvent: forceRefresh,
     });
     return () => {
+      unsubscribeActivity();
       subscription.unsubscribe();
     };
   });
