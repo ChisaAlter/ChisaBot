@@ -264,8 +264,12 @@ function ComposerImpl({
     disabled,
     draftKey,
     modelPickerSeqRef,
+    onRevealModelPicker: conversation
+      ? () => setConversationNarrow(false)
+      : compact
+        ? () => setExpanded(true)
+        : undefined,
     promptAreaRef,
-    setExpanded: compact && !conversation ? setExpanded : undefined,
     setModelPickerOpenRequestId,
     setValue,
   });

@@ -199,18 +199,22 @@ html:is(
 .lg-group-glow {
   position: absolute;
   top: 3px;
+  right: 3px;
   bottom: 3px;
   left: 3px;
-  width: 0;
   border-radius: 999px;
   background: var(--glass-group-glow);
+  clip-path: inset(0px calc(100% - 0px) 0px 0px round 999px);
   opacity: 0;
   pointer-events: none;
   z-index: 0;
   transition:
-    transform 230ms var(--ease-spring),
-    width 230ms var(--ease-spring),
+    clip-path 230ms var(--ease-spring),
     opacity 150ms;
+}
+
+.lg-group-glow:where([data-glow-snap="true"]) {
+  transition: opacity 150ms;
 }
 
 .lg-btn-group.hovering .lg-group-glow {
@@ -831,9 +835,7 @@ html .a-monolith .glass-composer {
   border: 1px solid var(--line);
   box-shadow: var(--shadow-1), 0 5px 24px rgb(var(--surface-edge-rgb) / 0.08);
   --surface-blur: none;
-  transition:
-    border-radius 220ms var(--ease-out),
-    padding 180ms var(--ease-out);
+  transition: border-radius 220ms var(--ease-out);
 }
 
 html .a-monolith .glass-composer.glass-composer-pill {
@@ -1092,6 +1094,72 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   color: var(--ink-3);
   box-shadow: none;
   transform: none;
+}
+
+/* Composer collapse: instant layout commit + GPU translateY/opacity reveal (zero height animation) */
+@keyframes composerCollapseReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.composer-collapse[data-open="false"] {
+  height: 0;
+}
+
+.composer-collapse-inner[data-reveal="true"] {
+  animation: composerCollapseReveal 160ms var(--ease-out) both;
+}
+
+/* Persistent morphing composer action button: rank-ordered GPU vertical roll/fade */
+@keyframes composerActionRollUp {
+  from {
+    opacity: 0;
+    transform: translateY(45%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes composerActionRollDown {
+  from {
+    opacity: 0;
+    transform: translateY(-45%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.composer-action-btn {
+  overflow: hidden;
+  transition:
+    transform 220ms var(--ease-gel),
+    opacity 150ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.composer-action-face[data-morph-dir="up"] {
+  animation: composerActionRollUp 160ms var(--ease-out) both;
+}
+
+.composer-action-face[data-morph-dir="down"] {
+  animation: composerActionRollDown 160ms var(--ease-out) both;
+}
+
+.composer-action-btn[data-reduced-motion="true"],
+.composer-action-btn[data-reduced-motion="true"] .composer-action-face {
+  animation: none;
+  transition: none;
 }
 
 /* 中窄容器（481px–600px，如半屏桌面窗或窄停靠栏）：先收折权限文案与上下文数字、限宽模型胶囊，保持工具栏单行不折行 */
@@ -1816,7 +1884,8 @@ html.dark .computer-files-dropzone svg {
   height: 100%;
   border-radius: 999px;
   background: #0ea5e9;
-  transition: width 120ms ease;
+  transform-origin: left;
+  transition: transform 120ms ease;
 }
 
 .computer-files-banner {
@@ -2687,8 +2756,14 @@ html.dark
   .a-monolith .glass-composer .glass-composer-icon,
   .a-monolith .glass-composer .model-pill,
   .a-monolith .glass-composer .glass-composer-send,
+  .composer-action-btn,
   .a-monolith .chat-intro-try {
     transition: none;
+  }
+
+  .composer-collapse-inner[data-reveal="true"],
+  .composer-action-face[data-morph-dir] {
+    animation: none;
   }
 
   .lg-sweep-overlay {
@@ -2794,6 +2869,19 @@ html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
 
 .a-monolith[data-has-workbench].side-collapsed [data-testid="workspace-setup-banner"] {
   margin-left: calc(var(--roster-control-left) + 39px);
+}
+
+/* 灵动岛浮于桌面聊天舞台顶部居中，存在活跃胶囊时为配置提示条留出垂直净空，避免被岛体遮挡。 */
+.a-monolith[data-has-workbench="true"][data-island-active="true"]
+  [data-testid="workspace-setup-banner"] {
+  margin-top: var(--topbar-h, 48px);
+}
+
+/* Windows/Linux 桌面端已存在 34px 窗控行，仅补足剩余净空即可与 macOS/Web 保持一致。 */
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench="true"][data-island-active="true"]
+  [data-testid="workspace-setup-banner"] {
+  margin-top: 14px;
 }
 
 .a-monolith[data-has-workbench] .a-stage .stage-rail-toggle {

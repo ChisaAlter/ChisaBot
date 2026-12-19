@@ -77,7 +77,11 @@ import {
   liveKindText,
   useLiveValues,
 } from "@/lib/panels/live-values";
-import { setPinnedPanel, usePinnedPanel } from "@/lib/panels/rail-open";
+import {
+  pinnedPanelFor,
+  setPinnedPanel,
+  usePinnedPanel,
+} from "@/lib/panels/rail-open";
 import {
   parseRenderUiSpec,
   sanitizeRenderUiSpec,
@@ -434,7 +438,7 @@ function PanelFoot({
                 key={item.key}
                 rel="noopener noreferrer"
                 target="_blank"
-                title={item.hint}
+                title={item.hint || item.label}
               >
                 {item.label}
               </a>
@@ -443,7 +447,7 @@ function PanelFoot({
               <span
                 className="live-panel-src is-plain"
                 key={item.key}
-                title={item.hint}
+                title={item.hint || item.label}
               >
                 {item.label}
               </span>
@@ -1276,14 +1280,20 @@ export const LivePanelList = memo(function LivePanelList({
   // 撤销可能在删除请求回来之前就点了：先等删除落地，再恢复，服务端顺序不会反。
   const deleting = useRef(new Map<string, Promise<unknown>>());
   const restore = useMutation({
-    mutationFn: async ({ panel }: { panel: LivePanel; index: number }) => {
+    mutationFn: async ({
+      panel,
+    }: {
+      panel: LivePanel;
+      index: number;
+      wasPinned?: boolean;
+    }) => {
       await deleting.current.get(panel.id);
       return client(`/api/live-panels/${panel.id}/restore`, {
         method: "POST",
         fallback: "撤销失败",
       });
     },
-    onMutate: async ({ panel, index }) => {
+    onMutate: async ({ panel, index, wasPinned }) => {
       const panelKey = livePanelKeys.list(panel.botId);
       await queryClient.cancelQueries({ queryKey: panelKey });
       queryClient.setQueryData<LivePanel[]>(panelKey, (old = []) =>
@@ -1291,6 +1301,7 @@ export const LivePanelList = memo(function LivePanelList({
           ? old
           : [...old.slice(0, index), panel, ...old.slice(index)],
       );
+      if (wasPinned) setPinnedPanel(panel.botId, panel.id);
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "撤销失败"),
     onSettled: (_data, _error, { panel }) =>
@@ -1315,18 +1326,21 @@ export const LivePanelList = memo(function LivePanelList({
       await queryClient.cancelQueries({ queryKey: panelKey });
       const before = queryClient.getQueryData<LivePanel[]>(panelKey);
       const index = Math.max(0, before?.findIndex((o) => o.id === p.id) ?? 0);
+      const wasPinned = pinnedPanelFor(p.botId) === p.id;
+      if (wasPinned) setPinnedPanel(p.botId, null);
       queryClient.setQueryData<LivePanel[]>(panelKey, (old) =>
         old?.filter((o) => o.id !== p.id),
       );
       toast.undo(`已删除「${p.title}」`, () =>
-        restore.mutate({ panel: p, index }),
+        restore.mutate({ panel: p, index, wasPinned }),
       );
-      return { before };
+      return { before, wasPinned };
     },
     onError: (e, p, ctx) => {
       if (ctx?.before) {
         queryClient.setQueryData(livePanelKeys.list(p.botId), ctx.before);
       }
+      if (ctx?.wasPinned) setPinnedPanel(p.botId, p.id);
       toast.error(e instanceof Error ? e.message : `「${p.title}」删除失败`);
     },
     onSettled: (_data, _error, p) =>

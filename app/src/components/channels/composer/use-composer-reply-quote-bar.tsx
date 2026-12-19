@@ -1,8 +1,16 @@
 import { type Segment, segmentsToPlainText } from "prompt-area/helpers";
 import type * as React from "react";
-import { useElementSync } from "@/hooks";
+import { useRef } from "react";
+import { useElementSync, useExternalConnection } from "@/hooks";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
 import { ComposerQuotes } from "./composer-quotes";
+
+type LineHeightCache = {
+  editor: HTMLElement;
+  shape: string;
+  viewportW: number;
+  lineHeight: number;
+};
 
 type UseComposerReplyQuoteBarParams = {
   clearAllReplyQuotes: () => void;
@@ -50,6 +58,21 @@ export function useComposerReplyQuoteBar(
     value,
   } = params;
 
+  const lineHeightCacheRef = useRef<LineHeightCache | null>(null);
+
+  useExternalConnection(true, () => {
+    const clearCache = () => {
+      lineHeightCacheRef.current = null;
+    };
+    window.addEventListener("resize", clearCache);
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    fonts?.addEventListener?.("loadingdone", clearCache);
+    return () => {
+      window.removeEventListener("resize", clearCache);
+      fonts?.removeEventListener?.("loadingdone", clearCache);
+    };
+  });
+
   const replyQuoteBar = (
     <ComposerQuotes
       onClearAll={clearAllReplyQuotes}
@@ -69,15 +92,44 @@ export function useComposerReplyQuoteBar(
       setWrappedMultiline((prev) => (prev ? false : prev));
       return;
     }
+    // Explicit newline already forces card shape via `hasNewline` in `useComposerShape`.
+    if (currentText.includes("\n")) return;
+    const shape = container.dataset.shape ?? "";
     // 宽条本身有两行最小高度，不能用它的 scrollHeight 判断单行是否折行。
-    if (container.dataset.shape !== "pill") return;
-    const editor = container.querySelector<HTMLElement>("[contenteditable]");
+    if (shape !== "pill") {
+      if (lineHeightCacheRef.current?.shape !== shape) {
+        lineHeightCacheRef.current = null;
+      }
+      return;
+    }
+
+    const cached = lineHeightCacheRef.current;
+    const editor =
+      cached?.editor.isConnected && container.contains(cached.editor)
+        ? cached.editor
+        : container.querySelector<HTMLElement>("[contenteditable]");
     if (!editor) return;
-    const computedLineH = Number.parseFloat(
-      window.getComputedStyle(editor).lineHeight,
-    );
-    const lineHeight =
-      Number.isFinite(computedLineH) && computedLineH > 0 ? computedLineH : 22;
+
+    const viewportW = typeof window !== "undefined" ? window.innerWidth : 0;
+    let lineHeight: number;
+    if (
+      cached &&
+      cached.editor === editor &&
+      cached.shape === shape &&
+      cached.viewportW === viewportW
+    ) {
+      lineHeight = cached.lineHeight;
+    } else {
+      const computedLineH = Number.parseFloat(
+        window.getComputedStyle(editor).lineHeight,
+      );
+      lineHeight =
+        Number.isFinite(computedLineH) && computedLineH > 0
+          ? computedLineH
+          : 22;
+      lineHeightCacheRef.current = { editor, shape, viewportW, lineHeight };
+    }
+
     if (editor.scrollHeight > lineHeight * 1.65) {
       setWrappedMultiline((prev) => (prev ? prev : true));
     }

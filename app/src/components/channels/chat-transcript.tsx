@@ -921,6 +921,7 @@ function ChatTranscriptImpl({
     viewportRef,
     items[0]?.id,
     {
+      enabled: !virtual,
       uncapped: needsHistory,
       followBottom: !needsHistory,
       marks: tailMarks,

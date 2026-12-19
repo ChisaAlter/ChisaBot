@@ -15,12 +15,14 @@
  * 纯函数，不碰 DOM / React；节拍和「标签页隐藏 / 减少动态效果时立刻显示」在 use-smooth-text.ts。
  */
 
+/** 目标揭示帧间隔（ms）：与 30Hz 流式合并窗口对齐。 */
+export const REVEAL_FRAME_MS = 30;
 /** 指数追赶的时间常数：突发阻塞批次下约落后这么多毫秒。 */
 export const TAU_MS = 90;
 /** 硬上限：收到的字最多晚这么久显示。 */
 export const MAX_LAG_MS = 220;
 /** 积压很少时的最低速度（字/秒），尾巴不会一个字一个字地爬。 */
-export const MIN_CPS = 60;
+export const MIN_CPS = 90;
 
 export type RevealState = {
   /** 当前要显示到的全文。 */
@@ -70,24 +72,18 @@ export function receive(
       : Number.POSITIVE_INFINITY;
   const smoothStreak =
     deltaLen <= 8 && gap < 80 ? (state.smoothStreak ?? 0) + 1 : 0;
-  // 上游已经是高频小包平滑流时直接 0ms 贴合，不再人为滞后一帧以上。
-  if (smoothStreak >= 2) {
-    return {
-      target: text,
-      pos: text.length,
-      cut: text.length,
-      marks: [],
-      last: now,
-      lastReceiveAt: now,
-      smoothStreak,
-    };
-  }
+  // 保持 ~30Hz 匀速节拍与 90 cps 保底推进，不再因连续小包直接 0ms 透传破坏平滑度。
   const caughtUp = state.cut >= state.target.length;
+  const lastMark = state.marks[state.marks.length - 1];
+  const marks =
+    lastMark && lastMark[1] === now
+      ? [...state.marks.slice(0, -1), [text.length, now] as [number, number]]
+      : [...state.marks, [text.length, now] as [number, number]];
   return {
     target: text,
     pos: Math.min(state.pos, text.length),
     cut: Math.min(state.cut, text.length),
-    marks: [...state.marks, [text.length, now]],
+    marks,
     // 之前已经追平：从现在开始计时，免得空闲那段时间被算成一大步。
     last: caughtUp ? now : state.last,
     lastReceiveAt: now,
@@ -474,4 +470,135 @@ export function stabilizeStreamingMarkdown(
   }
 
   return hideTrailingIncompleteMarker(source);
+}
+
+const STABILIZE_SEAL_MIN_CHUNK = 128;
+
+function canSealStabilizeChunk(chunk: string): boolean {
+  let i = 0;
+  let inFence: { char: "`" | "~"; len: number } | null = null;
+  let openBracketMath = false;
+
+  while (i < chunk.length) {
+    const atLineStart = i === 0 || chunk[i - 1] === "\n";
+    if (atLineStart) {
+      const lineEnd = chunk.indexOf("\n", i);
+      const nextLineIdx = lineEnd === -1 ? chunk.length : lineEnd + 1;
+      const line = chunk.slice(i, lineEnd === -1 ? chunk.length : lineEnd);
+      if (!inFence) {
+        const match = FENCE_OPEN_RE.exec(line);
+        if (match && !(match[1]?.[0] === "`" && match[2]?.includes("`"))) {
+          const fenceToken = match[1] ?? "```";
+          inFence = {
+            char: fenceToken[0] as "`" | "~",
+            len: fenceToken.length,
+          };
+          i = nextLineIdx;
+          continue;
+        }
+      } else {
+        const closeRe = new RegExp(
+          `^[ \\t]{0,3}${inFence.char}{${inFence.len},}[ \\t]*$`,
+        );
+        if (closeRe.test(line)) {
+          inFence = null;
+        }
+        i = nextLineIdx;
+        continue;
+      }
+    }
+
+    if (chunk[i] === "`" && !isEscapedAt(chunk, i)) {
+      const closedEnd = skipClosedInlineCode(chunk, i);
+      if (closedEnd === -1) return false;
+      i = closedEnd;
+      continue;
+    }
+
+    if (chunk[i] === "\\" && !isEscapedAt(chunk, i)) {
+      const nextChar = chunk[i + 1];
+      if (nextChar === "[" && !openBracketMath) {
+        openBracketMath = true;
+        i += 2;
+        continue;
+      }
+      if (nextChar === "]" && openBracketMath) {
+        openBracketMath = false;
+        i += 2;
+        continue;
+      }
+    }
+
+    i++;
+  }
+
+  if (inFence !== null || openBracketMath) return false;
+  if (hasOddUnescapedToken(chunk, "$$")) return false;
+  if (hasOddUnescapedToken(chunk, "~~")) return false;
+  return true;
+}
+
+/**
+ * 增量版 `stabilizeStreamingMarkdown`：在安全的 `\n\n` 段落边界封口已闭合前缀，
+ * 后续流式帧仅扫描与稳定化未封口的尾部片段（跟踪围栏、行内反引号、`\[...\]`、`$$` 与 `~~` 状态）。
+ */
+export function createIncrementalStabilizer() {
+  let sealedPrefix = "";
+  let lastRaw = "";
+  let lastOut = "";
+  let hasLast = false;
+
+  const reset = () => {
+    sealedPrefix = "";
+    lastRaw = "";
+    lastOut = "";
+    hasLast = false;
+  };
+
+  const stabilize = (source: string, streaming = true): string => {
+    if (!streaming || !source) {
+      reset();
+      return source;
+    }
+    if (hasLast && source === lastRaw) {
+      return lastOut;
+    }
+    if (sealedPrefix.length > 0 && !source.startsWith(sealedPrefix)) {
+      sealedPrefix = "";
+    }
+    if (source.length - sealedPrefix.length >= STABILIZE_SEAL_MIN_CHUNK) {
+      let searchFrom = source.length - 1;
+      while (searchFrom > sealedPrefix.length + 1) {
+        const boundary = source.lastIndexOf("\n\n", searchFrom);
+        if (boundary <= sealedPrefix.length) break;
+        const candidateEnd = boundary + 2;
+        if (candidateEnd < source.length) {
+          const added = source.slice(sealedPrefix.length, candidateEnd);
+          if (canSealStabilizeChunk(added)) {
+            sealedPrefix = source.slice(0, candidateEnd);
+            break;
+          }
+        }
+        searchFrom = boundary - 1;
+      }
+    }
+    const tail =
+      sealedPrefix.length > 0 ? source.slice(sealedPrefix.length) : source;
+    const stabilizedTail = stabilizeStreamingMarkdown(tail, true);
+    const out =
+      sealedPrefix.length === 0
+        ? stabilizedTail
+        : stabilizedTail.length === 0
+          ? sealedPrefix.trimEnd()
+          : sealedPrefix + stabilizedTail;
+    lastRaw = source;
+    lastOut = out;
+    hasLast = true;
+    return out;
+  };
+
+  return Object.assign(stabilize, {
+    reset,
+    sealedLength: () => sealedPrefix.length,
+  });
 }

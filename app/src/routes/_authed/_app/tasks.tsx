@@ -44,6 +44,23 @@ export const Route = createFileRoute("/_authed/_app/tasks")({
       });
     }
   },
+  loaderDeps: ({ search }) => ({ view: search.view }),
+  loader: ({ context, deps }) => {
+    void import("@/lib/task-center-api")
+      .then(({ taskCenterSnapshotOptions, taskListOptions }) => {
+        void context.queryClient.prefetchQuery(taskCenterSnapshotOptions());
+        if (deps.view !== "board") {
+          const view =
+            deps.view === "active" || deps.view === "history"
+              ? deps.view
+              : "inbox";
+          void context.queryClient.prefetchInfiniteQuery(
+            taskListOptions({ view }),
+          );
+        }
+      })
+      .catch(() => undefined);
+  },
   component: TaskCenterRoute,
 });
 

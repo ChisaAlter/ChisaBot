@@ -17,8 +17,21 @@ import type { UserPreferences } from "../../../../shared/user-preferences";
 // with createDatabase's unnamed extended-query mode; see ./json.ts.
 import { jsonb } from "./json";
 
-const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+const bytea = customType<{
+  data: Buffer;
+  driverData: Buffer | Uint8Array | string;
+}>({
   dataType: () => "bytea",
+  fromDriver(value) {
+    if (Buffer.isBuffer(value)) return value;
+    if (value instanceof Uint8Array) {
+      return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    }
+    if (typeof value === "string" && value.startsWith("\\x")) {
+      return Buffer.from(value.slice(2), "hex");
+    }
+    return Buffer.from(value);
+  },
 });
 
 const createdAt = () =>

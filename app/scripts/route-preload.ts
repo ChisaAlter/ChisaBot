@@ -51,14 +51,49 @@ export const ROUTE_PRELOAD_GROUPS: Record<string, string[]> = {
     "chunk:shell-common",
     "src/components/admin/admin-sidebar.tsx",
   ],
+  tasks: [
+    "chunk:route-shell",
+    "chunk:route-app-secondary",
+    "chunk:shell-chat",
+    "chunk:shell-common",
+    "src/components/layout/left-rail.tsx",
+  ],
+  workflows: [
+    "chunk:route-shell",
+    "chunk:route-app-secondary",
+    "chunk:shell-chat",
+    "chunk:shell-common",
+    "src/components/layout/left-rail.tsx",
+  ],
+  approvals: [
+    "chunk:route-shell",
+    "chunk:shell-chat",
+    "chunk:shell-common",
+    "src/routes/_authed/_app/approvals.tsx?tsr-split=component",
+    "src/components/layout/left-rail.tsx",
+  ],
+  bots: [
+    "chunk:route-shell",
+    "chunk:route-app-secondary",
+    "chunk:shell-chat",
+    "chunk:shell-common",
+    "src/components/layout/left-rail.tsx",
+    "src/components/panels/panel-rail.tsx",
+  ],
 };
 
-/** 路径 → 组。只认这几个首屏；其余路径（登录页、分享页……）不预载任何东西。 */
+/** 路径 → 组。只认这些首屏；其余路径（登录页、分享页……）不预载任何东西。 */
 export function routePreloadGroup(pathname: string): string | null {
   if (pathname === "/" || pathname === "/channel/new") return "compose";
   if (pathname === "/settings" || pathname.startsWith("/settings/"))
     return "settings";
   if (pathname === "/admin" || pathname.startsWith("/admin/")) return "admin";
+  if (pathname === "/tasks" || pathname.startsWith("/tasks/")) return "tasks";
+  if (pathname === "/workflows" || pathname.startsWith("/workflows/"))
+    return "workflows";
+  if (pathname === "/approvals" || pathname.startsWith("/approvals/"))
+    return "approvals";
+  if (pathname === "/bots" || pathname === "/bots/") return "bots";
   if (
     pathname === "/channel" ||
     pathname.startsWith("/channel/")
@@ -70,7 +105,7 @@ export function routePreloadGroup(pathname: string): string | null {
 /** 生成内联脚本。map：组 → 要预载的文件（相对站点根，例如 "assets/x.js"）。 */
 export function routePreloadScript(map: Record<string, string[]>): string {
   // 和 routePreloadGroup 同一套规则（测试里逐条对照）；手写成 ES5 是为了不依赖构建工具怎么序列化函数。
-  return `(function(){var m=${JSON.stringify(map)};var p=location.pathname;function u(b){return p===b||p.indexOf(b+"/")===0}var k=u("/settings")?"settings":u("/admin")?"admin":p==="/"||p==="/channel/new"?"compose":u("/channel")?"chat":"";var g=m[k];if(!g)return;for(var i=0;i<g.length;i++){var l=document.createElement("link");l.rel="modulepreload";l.href="/"+g[i];document.head.appendChild(l)}})();`;
+  return `(function(){var m=${JSON.stringify(map)};var p=location.pathname;function u(b){return p===b||p.indexOf(b+"/")===0}var k=u("/settings")?"settings":u("/admin")?"admin":u("/tasks")?"tasks":u("/workflows")?"workflows":u("/approvals")?"approvals":p==="/bots"||p==="/bots/"?"bots":p==="/"||p==="/channel/new"?"compose":u("/channel")?"chat":"";var g=m[k];if(!g)return;for(var i=0;i<g.length;i++){var l=document.createElement("link");l.rel="modulepreload";l.href="/"+g[i];document.head.appendChild(l)}})();`;
 }
 
 function normalize(id: string): string {

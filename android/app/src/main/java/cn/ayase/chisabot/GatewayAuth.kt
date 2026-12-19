@@ -163,6 +163,9 @@ object GatewayAuth {
 
     fun requireDirectAccess(origin: String) {
         val reply = request("$origin/api/me", "GET", null, null, null, 8000)
+        if (reply.status == 429) {
+            throw LoginError("rate", "尝试次数过多，请稍后再试。")
+        }
         if (reply.status == 401 || reply.status == 403 || reply.status in 300..399) {
             throw LoginError("auth", "服务器需要登录，请扫码绑定或使用账号密码。")
         }

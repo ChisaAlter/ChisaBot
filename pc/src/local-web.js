@@ -416,6 +416,7 @@ function createLocalWebController({
   const fileCache = new Map();
   const inflightReads = new Map();
   let fileCacheBytes = 0;
+  let warmPromise = null;
   const serverBuilds = new Map();
 
   function rememberFileBytes(filePath, bytes) {
@@ -448,8 +449,11 @@ function createLocalWebController({
     }
     const existing = inflightReads.get(filePath);
     if (existing) return existing;
-    const task = fsp
-      .readFile(filePath)
+    const readFileFn =
+      typeof fspImpl.readFile === "function"
+        ? (target) => fspImpl.readFile(target)
+        : (target) => fsp.readFile(target);
+    const task = readFileFn(filePath)
       .then((bytes) => {
         rememberFileBytes(filePath, bytes);
         return bytes;
@@ -459,6 +463,52 @@ function createLocalWebController({
       });
     inflightReads.set(filePath, task);
     return task;
+  }
+
+  function extractEntryAssetPathnames(htmlText) {
+    if (typeof htmlText !== "string" || !htmlText) return [];
+    const seen = new Set();
+    const out = [];
+    const re = /\b(?:src|href)=["'](\/assets\/[^"'?#]+)(?:[?#][^"']*)?["']/gi;
+    let match = re.exec(htmlText);
+    while (match !== null && out.length < 16) {
+      const assetPath = match[1];
+      if (!seen.has(assetPath)) {
+        seen.add(assetPath);
+        out.push(assetPath);
+      }
+      match = re.exec(htmlText);
+    }
+    return out;
+  }
+
+  function warmEntryAssets() {
+    if (!hasLocalBundle || !indexHtmlPath) return Promise.resolve(0);
+    if (warmPromise) return warmPromise;
+    warmPromise = (async () => {
+      try {
+        const htmlBytes = await readBundleBytes(indexHtmlPath);
+        const assetPathnames = extractEntryAssetPathnames(
+          Buffer.isBuffer(htmlBytes)
+            ? htmlBytes.toString("utf8")
+            : String(htmlBytes || ""),
+        );
+        if (assetPathnames.length === 0) return 1;
+        const resolved = await Promise.all(
+          assetPathnames.map((assetPath) =>
+            bundleIndex
+              ? lookupIndexedBundleFile(bundleIndex, assetPath)
+              : resolveBundleFileAsync(resolvedBundleDir, assetPath, fspImpl),
+          ),
+        );
+        const validFiles = resolved.filter(Boolean);
+        await Promise.allSettled(validFiles.map((fp) => readBundleBytes(fp)));
+        return 1 + validFiles.length;
+      } catch {
+        return 0;
+      }
+    })();
+    return warmPromise;
   }
 
   function activeMode(origin) {
@@ -507,6 +557,9 @@ function createLocalWebController({
     timeoutMs = 2500,
   }) {
     if (!origin || typeof fetchImpl !== "function") return null;
+    if (hasLocalBundle && activeMode(origin) === "local") {
+      void warmEntryAssets();
+    }
     try {
       const response = await fetchImpl(`${origin}/api/version`, {
         method: "GET",
@@ -662,23 +715,6 @@ function createLocalWebController({
       filePath = bundleIndex
         ? lookupIndexedBundleFile(bundleIndex, parsed.pathname)
         : resolveBundleFile(resolvedBundleDir, parsed.pathname, fsImpl);
-    }
-    return finalizeBundleDecision(parsed, headers, filePath);
-  }
-
-  async function classifyRequestAsync({ url, method = "GET", headers = {} }) {
-    const pre = classifyPrefixDecision({ url, method });
-    if (!pre.parsed) return pre;
-    const { parsed } = pre;
-    let filePath = null;
-    if (parsed.pathname !== "/") {
-      filePath = bundleIndex
-        ? lookupIndexedBundleFile(bundleIndex, parsed.pathname)
-        : await resolveBundleFileAsync(
-            resolvedBundleDir,
-            parsed.pathname,
-            fspImpl,
-          );
     }
     return finalizeBundleDecision(parsed, headers, filePath);
   }
@@ -927,51 +963,84 @@ function createLocalWebController({
 
     const directFetch = resolveDirectFetch(ses);
 
-    const handle = async (request) => {
-      const decision = await classifyRequestAsync({
-        url: request.url,
-        method: request.method,
-        headers: request.headers,
-      });
+    const forwardDecision = (request, decision) => {
+      if (directFetch && !needsManualRedirect(request, decision)) {
+        return forwardWithDirectFetch(request, directFetch, decision);
+      }
+      return forwardWithNetRequest(request, ses, decision);
+    };
 
-      if (decision.action === "local-file") {
-        try {
-          const isHead =
-            String(request.method || "GET").toUpperCase() === "HEAD";
-          if (isHead) {
-            return new Response(null, {
-              status: 200,
-              headers: {
-                "content-type": decision.contentType,
-                "cache-control": decision.cacheControl,
-              },
-            });
-          }
-          const bytes = await readBundleBytes(decision.filePath);
-          return new Response(bytes, {
+    const respondWithDecision = (request, decision) => {
+      if (decision.action !== "local-file") {
+        return forwardDecision(request, decision);
+      }
+      const isHead = String(request.method || "GET").toUpperCase() === "HEAD";
+      if (isHead) {
+        return Promise.resolve(
+          new Response(null, {
             status: 200,
             headers: {
               "content-type": decision.contentType,
               "cache-control": decision.cacheControl,
             },
-          });
-        } catch {
+          }),
+        );
+      }
+      return readBundleBytes(decision.filePath)
+        .then(
+          (bytes) =>
+            new Response(bytes, {
+              status: 200,
+              headers: {
+                "content-type": decision.contentType,
+                "cache-control": decision.cacheControl,
+              },
+            }),
+        )
+        .catch(() => {
           // 读本地缓存失败时尝试直接流式 file:// 或回落网络透传，避免白屏。
           if (directFetch) {
-            try {
-              return await directFetch(pathToFileURL(decision.filePath).href, {
-                bypassCustomProtocolHandlers: true,
-              });
-            } catch {}
+            return Promise.resolve()
+              .then(() =>
+                directFetch(pathToFileURL(decision.filePath).href, {
+                  bypassCustomProtocolHandlers: true,
+                }),
+              )
+              .catch(() => forwardDecision(request, decision));
           }
-        }
-      }
+          return forwardDecision(request, decision);
+        });
+    };
 
-      if (directFetch && !needsManualRedirect(request, decision)) {
-        return forwardWithDirectFetch(request, directFetch, decision);
+    const handle = (request) => {
+      const pre = classifyPrefixDecision({
+        url: request.url,
+        method: request.method,
+      });
+      // 同步快路径：remote 模式、/api/*、非 GET/HEAD 与跨源请求直接透传，跳过 classifyRequestAsync。
+      if (!pre.parsed) {
+        return forwardDecision(request, pre);
       }
-
-      return forwardWithNetRequest(request, ses, decision);
+      if (pre.parsed.pathname === "/" || bundleIndex) {
+        const filePath =
+          pre.parsed.pathname === "/"
+            ? null
+            : lookupIndexedBundleFile(bundleIndex, pre.parsed.pathname);
+        return respondWithDecision(
+          request,
+          finalizeBundleDecision(pre.parsed, request.headers, filePath),
+        );
+      }
+      return resolveBundleFileAsync(
+        resolvedBundleDir,
+        pre.parsed.pathname,
+        fspImpl,
+      ).then((filePath) =>
+        respondWithDecision(
+          request,
+          finalizeBundleDecision(pre.parsed, request.headers, filePath),
+        ),
+      );
     };
 
     for (const scheme of ["https", "http"]) {
@@ -989,6 +1058,7 @@ function createLocalWebController({
     probeVersion,
     statusFor,
     classifyRequest,
+    warmEntryAssets,
     installSessionProtocol,
   };
 }

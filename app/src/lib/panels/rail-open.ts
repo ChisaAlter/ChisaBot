@@ -80,6 +80,10 @@ export function useRailSection(botId: string | undefined): RailSection {
   }, () => "activity" as const);
 }
 
+export function pinnedPanelFor(botId: string | undefined): string | null {
+  return botUi(botId)?.pinnedPanelId ?? null;
+}
+
 export function setPinnedPanel(botId: string, panelId: string | null) {
   setBotUi(botId, { pinnedPanelId: panelId });
   for (const listener of listeners) listener();
@@ -88,7 +92,7 @@ export function setPinnedPanel(botId: string, panelId: string | null) {
 export function usePinnedPanel(botId: string | undefined) {
   return useSyncExternalStore(
     subscribe,
-    () => botUi(botId)?.pinnedPanelId ?? null,
+    () => pinnedPanelFor(botId),
     () => null,
   );
 }

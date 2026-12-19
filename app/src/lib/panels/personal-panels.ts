@@ -59,9 +59,15 @@ export function usePersonalPanels(account: string | null, botId?: string) {
   }, [raw]);
   const update = (change: (current: PersonalPanel[]) => PersonalPanel[]) => {
     if (!key) return false;
+    let current: PersonalPanel[] = [];
     try {
-      const latest = window.localStorage.getItem(key);
-      const next = change(readPanels(latest));
+      current = readPanels(window.localStorage.getItem(key));
+    } catch {
+      // Recover from corrupted or incompatible stored data instead of permanently blocking saves.
+      current = [];
+    }
+    try {
+      const next = change(current);
       window.localStorage.setItem(key, JSON.stringify(next));
       window.dispatchEvent(new Event(changed));
       return true;

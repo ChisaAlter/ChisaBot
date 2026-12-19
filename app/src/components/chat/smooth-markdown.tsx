@@ -1,6 +1,7 @@
 import {
   type ComponentProps,
   type CSSProperties,
+  createContext,
   memo,
   type ReactNode,
   useCallback,
@@ -29,9 +30,13 @@ import {
 import { type MdTail, MdTailContext, withMdCache } from "@/lib/chat/md-cache";
 import { installReadingTypography } from "@/lib/chat/reading-typography";
 import { remarkCjkAutolinks } from "@/lib/chat/remark-cjk-autolinks";
-import { stabilizeStreamingMarkdown } from "@/lib/chat/smooth-reveal";
+import {
+  createIncrementalStabilizer,
+  stabilizeStreamingMarkdown,
+} from "@/lib/chat/smooth-reveal";
 import { STREAMDOWN_ZH } from "@/lib/chat/streamdown-zh";
 import { useSmoothText } from "@/lib/chat/use-smooth-text";
+import { useWordFading, withWordFade } from "@/lib/chat/word-fade";
 import { workspaceLinks } from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 
@@ -682,7 +687,7 @@ export function createIncrementalMarkdownPreprocess() {
     hasLast = false;
   };
 
-  return (
+  const preprocess = (
     markdown: string,
     bot: string | undefined,
     origin: string,
@@ -759,6 +764,16 @@ export function createIncrementalMarkdownPreprocess() {
     hasLast = true;
     return out;
   };
+  return Object.assign(preprocess, {
+    reset: () => {
+      reset();
+      lastRaw = "";
+      lastOut = "";
+      lastBot = undefined;
+      lastOrigin = "";
+    },
+    stableOutLength: () => stableOut.length,
+  });
 }
 
 type DisplayMathLayout = {
@@ -889,9 +904,12 @@ export function DisplayMath({
     };
   }, [update]);
 
+  const prevChildrenRef = useRef(children);
   useLayoutEffect(() => {
+    if (prevChildrenRef.current === children) return;
+    prevChildrenRef.current = children;
     update();
-  });
+  }, [children, update]);
 
   const ready = layout.height > 0;
   const contentStyle: CSSProperties = {
@@ -928,21 +946,29 @@ export function DisplayMath({
   );
 }
 
+const WordFadeTailContext = createContext<{ active: boolean } | null>(null);
+
 /**
  * Streamdown 的块组件换成带解析缓存的版本（md-cache.ts）：渲染仍交给 Streamdown 自己的 `Block`，
- * 只是在它的 rehype 插件列表末尾挂上缓存。正在流式变长的末块只查不存。
+ * 只是在它的 rehype 插件列表末尾挂上缓存。正在流式变长的末块只查不存；词级淡入插件仅作用于未封口末块。
  */
 export function CachedBlock(props: BlockProps) {
   const tail = useContext(MdTailContext);
+  const wordFade = useContext(WordFadeTailContext);
   // 有动画插件时每块的 hast 带着时间线状态，不能复用。
   if (props.animatePlugin) return <Block {...props} />;
-  const growingTail = !!tail?.live && props.index === tail.count - 1;
+  const isTailBlock = props.index === (tail?.count ?? 0) - 1;
+  const growingTail = !!tail?.live && isTailBlock;
+  const applyWordFade = !!wordFade?.active && isTailBlock;
+  const plugins = applyWordFade
+    ? withWordFade(props.rehypePlugins)
+    : props.rehypePlugins;
   return (
     <Block
       {...props}
       rehypePlugins={withMdCache(
-        props.rehypePlugins,
-        !growingTail && !tail?.mathPending,
+        plugins,
+        !growingTail && !applyWordFade && !tail?.mathPending,
       )}
     />
   );
@@ -961,6 +987,7 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
   plugins,
   components,
   remarkPlugins,
+  className,
   ...props
 }: Omit<ComponentProps<typeof Streamdown>, "children"> & {
   children: string;
@@ -978,27 +1005,70 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
   else if (streaming === true || children !== first.current)
     tail.current.live = true;
   const isLive = tail.current.live;
-  const stabilized = useMemo(
-    () => stabilizeStreamingMarkdown(shown, isLive),
-    [shown, isLive],
-  );
+  const wordFading = useWordFading(isLive);
+  const incStabilizerRef = useRef<ReturnType<
+    typeof createIncrementalStabilizer
+  > | null>(null);
+  const stabilized = useMemo(() => {
+    if (!isLive) {
+      incStabilizerRef.current?.reset();
+      return stabilizeStreamingMarkdown(shown, false);
+    }
+    if (!incStabilizerRef.current) {
+      incStabilizerRef.current = createIncrementalStabilizer();
+    }
+    return incStabilizerRef.current(shown, true);
+  }, [shown, isLive]);
   const incPreprocessRef = useRef<ReturnType<
     typeof createIncrementalMarkdownPreprocess
   > | null>(null);
-  const processed = useMemo(() => {
+  const processedResult = useMemo(() => {
+    const beforeStableLen = incPreprocessRef.current?.stableOutLength() ?? 0;
     if (!isLive) {
-      return preprocessMarkdownText(stabilized, bot, origin);
+      incPreprocessRef.current?.reset();
+      return {
+        text: preprocessMarkdownText(stabilized, bot, origin),
+        scanFrom: 0,
+      };
     }
     if (!incPreprocessRef.current) {
       incPreprocessRef.current = createIncrementalMarkdownPreprocess();
     }
-    return incPreprocessRef.current(stabilized, bot, origin, true);
+    const text = incPreprocessRef.current(stabilized, bot, origin, true);
+    const afterStableLen = incPreprocessRef.current.stableOutLength();
+    const scanFrom = Math.min(beforeStableLen, afterStableLen);
+    return { text, scanFrom };
   }, [stabilized, bot, origin, isLive]);
+  const processed = processedResult.text;
   const callerMath = plugins?.math;
-  const needsMath = useMemo(
-    () => !callerMath && containsMathSyntax(processed),
-    [callerMath, processed],
-  );
+  const hadMathRef = useRef(false);
+  const prevProcessedRef = useRef("");
+  const needsMath = useMemo(() => {
+    if (callerMath) {
+      hadMathRef.current = false;
+      prevProcessedRef.current = processed;
+      return false;
+    }
+    const prev = prevProcessedRef.current;
+    const isExtension = prev.length > 0 && processed.startsWith(prev);
+    if (processed === prev) {
+      return hadMathRef.current;
+    }
+    let next = hadMathRef.current;
+    if (!isLive || !isExtension) {
+      next = containsMathSyntax(processed);
+    } else if (!hadMathRef.current) {
+      const scanFrom = processedResult.scanFrom;
+      const tailSlice =
+        scanFrom > 0 && scanFrom <= processed.length
+          ? processed.slice(scanFrom)
+          : processed;
+      next = containsMathSyntax(tailSlice);
+    }
+    hadMathRef.current = next;
+    prevProcessedRef.current = processed;
+    return next;
+  }, [callerMath, processed, processedResult.scanFrom, isLive]);
   const dynamicMathPlugin = useSyncExternalStore(
     needsMath ? subscribeMathPlugin : subscribeNoop,
     needsMath ? getMathPluginSnapshot : getNullMathPlugin,
@@ -1085,19 +1155,28 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
     if (tail.current) tail.current.count = blocks.length;
     return blocks;
   }).current;
+  const wordFadeCtx = useMemo(() => ({ active: wordFading }), [wordFading]);
+  const mergedClassName = useMemo(() => {
+    if (!wordFading) return className;
+    return className ? `${className} word-fading` : "word-fading";
+  }, [className, wordFading]);
   return (
     <MdTailContext value={tail.current}>
-      <Streamdown
-        translations={STREAMDOWN_ZH}
-        BlockComponent={CachedBlock}
-        components={mergedComponents}
-        parseMarkdownIntoBlocksFn={split}
-        plugins={mergedPlugins}
-        remarkPlugins={mergedRemarkPlugins}
-        {...props}
-      >
-        {processed}
-      </Streamdown>
+      <WordFadeTailContext value={wordFadeCtx}>
+        <Streamdown
+          className={mergedClassName}
+          data-streaming={isLive ? "true" : undefined}
+          translations={STREAMDOWN_ZH}
+          BlockComponent={CachedBlock}
+          components={mergedComponents}
+          parseMarkdownIntoBlocksFn={split}
+          plugins={mergedPlugins}
+          remarkPlugins={mergedRemarkPlugins}
+          {...props}
+        >
+          {processed}
+        </Streamdown>
+      </WordFadeTailContext>
     </MdTailContext>
   );
 });

@@ -1834,6 +1834,7 @@ type MessageRichPreviewsProps = {
   text: string;
   align?: "start" | "end";
   media?: MessageMedia;
+  streaming?: boolean | undefined;
 };
 
 function MessageRichPreviewsStack({
@@ -1940,6 +1941,7 @@ function MessageRichPreviewsInner({
   text,
   align = "start",
   media,
+  streaming,
   initiallyUnsettled = false,
 }: MessageRichPreviewsProps & { initiallyUnsettled?: boolean }) {
   const isUser = align === "end";
@@ -1948,11 +1950,11 @@ function MessageRichPreviewsInner({
   const settled = useSettledText(
     text,
     900,
-    isUser ? false : undefined,
+    isUser ? false : streaming,
     initiallyUnsettled,
   );
-  // 用户消息是一次发完的；机器人消息在文字停下前最后一行不算写完。
-  const final = isUser || settled === text;
+  // 用户消息与已结束流式的机器人消息立刻落定；流式中文字停下前最后一行不算写完。
+  const final = isUser || streaming === false || settled === text;
   const split = useMemo(
     () =>
       isUser

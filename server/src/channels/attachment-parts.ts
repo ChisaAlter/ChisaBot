@@ -116,8 +116,14 @@ export function attachmentIdsIn(content: unknown): string[] {
  * that named the constant either way would be describing a cut that did not
  * happen — which is the class of failure this whole function exists to avoid.
  */
-function extractDocumentText(bytes: Buffer): string {
-  const full = bytes.toString("utf8");
+function toBuffer(bytes: Buffer | Uint8Array): Buffer {
+  return Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+function extractDocumentText(bytes: Buffer | Uint8Array): string {
+  const full = toBuffer(bytes).toString("utf8");
   if (full.length <= MAX_EXTRACTED_CHARACTERS) return full;
   const sliced = full.slice(0, MAX_EXTRACTED_CHARACTERS);
   const last = sliced.charCodeAt(sliced.length - 1);
@@ -523,7 +529,7 @@ async function resolvePart(
     type: "image",
     source: {
       type: "data",
-      value: attachment.bytes.toString("base64"),
+      value: toBuffer(attachment.bytes).toString("base64"),
       mimeType: attachment.mimeType,
     },
   };

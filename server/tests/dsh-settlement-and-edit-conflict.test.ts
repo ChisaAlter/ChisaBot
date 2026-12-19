@@ -555,6 +555,71 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
     expect(fakeHost.lastPrimary?.reasoningEffort).toBeUndefined();
   }, 20_000);
 
+  test("restarting after accepting a regenerate on a paused thread recovers the accepted command instead of rejecting 409", async () => {
+    if (!handle) throw new Error("DB not initialized");
+    fakeHost = new FakeDshHost();
+    useHostClient(fakeHost.createClient());
+    const threadId = `th-retry-recover-${Date.now()}`;
+    const messages: Message[] = [{ id: "question", role: "user", content: "你好" }];
+    await backend.client.getOrCreateThread({ threadId, userId: OWNER_ID, agentId: BOT_ID });
+    await handle.db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET messages=$2::text::jsonb WHERE id=$1",
+      [threadId, JSON.stringify(messages)],
+    );
+    await backend.inbox.pause(threadId);
+    const { revision } = await truncateThread(handle.db, {
+      threadId, ownerUserId: OWNER_ID, fromMessageId: "question", mode: "regenerate",
+    });
+    const { record } = await backend.commands.accept(OWNER_ID, BOT_ID, {
+      threadId, runId: `retry-recover-${Date.now()}`, messages, tools: [], context: [], state: {},
+      forwardedProps: { chisabotRegenerateRevision: revision },
+    });
+    const agent = makeCoreRoutedAgent();
+    const pin = await agent.prepareAdmissionPin({ actorId: OWNER_ID, threadId, runId: record.run_id });
+    if (pin) await coreEngineService.commitAdmissionPin(pin);
+    // Simulate recoverPendingConversations replaying an accepted command after restart
+    // (before executeRun reached startExplicitTurn or created a DSH journal row).
+    const events = await lastValueFrom(
+      backend.runner
+        .run({ threadId, agent, input: record.input, recover: true, join: false })
+        .pipe(toArray()),
+    );
+    expect(events.some((event) => event.type === EventType.RUN_FINISHED)).toBe(true);
+    expect(await backend.inbox.isPaused(threadId)).toBe(false);
+
+    // A stopped regenerate command replayed under recover=true (even with no DSH journal row)
+    // must still be blocked when the inbox is paused.
+    const stoppedThreadId = `th-retry-stopped-${Date.now()}`;
+    await backend.client.getOrCreateThread({ threadId: stoppedThreadId, userId: OWNER_ID, agentId: BOT_ID });
+    await handle.db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET messages=$2::text::jsonb WHERE id=$1",
+      [stoppedThreadId, JSON.stringify(messages)],
+    );
+    await backend.inbox.pause(stoppedThreadId);
+    const { revision: stoppedRev } = await truncateThread(handle.db, {
+      threadId: stoppedThreadId, ownerUserId: OWNER_ID, fromMessageId: "question", mode: "regenerate",
+    });
+    const { record: stoppedRecord } = await backend.commands.accept(OWNER_ID, BOT_ID, {
+      threadId: stoppedThreadId, runId: `retry-stopped-${Date.now()}`, messages, tools: [], context: [], state: {},
+      forwardedProps: { chisabotRegenerateRevision: stoppedRev },
+    });
+    await backend.commands.status(stoppedThreadId, stoppedRecord.run_id, "stopped");
+    const stoppedEvents = await lastValueFrom(
+      backend.runner
+        .run({ threadId: stoppedThreadId, agent: makeCoreRoutedAgent(), input: stoppedRecord.input, recover: true, join: false })
+        .pipe(toArray()),
+    );
+    expect(stoppedEvents.some((event) => event.type === EventType.RUN_FINISHED)).toBe(false);
+    expect(
+      stoppedEvents.some(
+        (event) =>
+          event.type === EventType.RUN_ERROR &&
+          String((event as { message?: unknown }).message ?? "").includes("保留的消息已暂停"),
+      ),
+    ).toBe(true);
+    expect(await backend.inbox.isPaused(stoppedThreadId)).toBe(true);
+  }, 20_000);
+
   test("normal send via CoreRoutedAgent settles chisabot_dsh_runs immediately and recovery sweep never emits false edit error", async () => {
     if (!handle) throw new Error("DB not initialized");
     const sql = handle.db.$client;

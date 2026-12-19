@@ -1,5 +1,6 @@
 import type { DragEvent, KeyboardEvent, ReactNode, SubmitEvent } from "react";
 import { GlassSweepOverlay } from "@/components/ui/liquid-glass";
+import { markComposerInput } from "@/lib/perf/metrics";
 import { cn } from "@/lib/utils";
 import { Collapse } from "./collapse";
 import { DictationSurface } from "./dictation-controls";
@@ -97,14 +98,19 @@ export function ComposerShell({
           sweeping && "is-sweeping",
           compact && className,
         )}
+        data-backdrop-isolated={isPill ? "" : undefined}
         data-drag-over={dragOver ? "true" : undefined}
         data-morphing={morphing ? "" : undefined}
         data-shape={shape}
         data-surface="panel"
+        onInputCapture={() => markComposerInput()}
         onKeyDown={onFormKeyDown}
         onSubmit={onFormSubmit}
         ref={formRef}
       >
+        {isPill ? (
+          <span aria-hidden="true" className="glass-backdrop" />
+        ) : null}
         <GlassSweepOverlay />
         {filePicker}
         <DictationSurface canSend={canSendRecording} dictation={dictation}>

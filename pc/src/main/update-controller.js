@@ -438,21 +438,33 @@ function createUpdateController(ctx, options = {}) {
     }
   }
 
+  function visibleUpdateTargetWindows() {
+    if (ctx.chatOffline) return [];
+    const targets = [];
+    for (const win of [ctx.windows.chat, ctx.windows.settings]) {
+      if (!win || win.isDestroyed()) continue;
+      if (typeof win.isVisible === "function" && !win.isVisible()) continue;
+      if (
+        typeof ctx.isServerUrl === "function" &&
+        !ctx.isServerUrl(win.webContents?.getURL?.() || "")
+      ) {
+        continue;
+      }
+      targets.push(win);
+    }
+    return targets;
+  }
+
   function emitChatUpdateProgressNow() {
     clearChatUpdateProgressTimer();
-    const win = ctx.windows.chat;
-    if (!win || win.isDestroyed()) return;
-    if (typeof win.isVisible === "function" && !win.isVisible()) return;
-    if (
-      ctx.chatOffline ||
-      !ctx.isServerUrl(win.webContents?.getURL?.() || "")
-    ) {
-      return;
-    }
+    const targets = visibleUpdateTargetWindows();
+    if (targets.length === 0) return;
     const payload = currentUpdatePayload();
     if (!payload) return;
     lastChatUpdateProgressAt = Date.now();
-    win.webContents.send("pc:update-progress", payload);
+    for (const win of targets) {
+      win.webContents.send("pc:update-progress", payload);
+    }
   }
 
   function sendChatUpdateProgress() {
@@ -460,9 +472,7 @@ function createUpdateController(ctx, options = {}) {
       emitChatUpdateProgressNow();
       return;
     }
-    const win = ctx.windows.chat;
-    if (!win || win.isDestroyed()) return;
-    if (typeof win.isVisible === "function" && !win.isVisible()) return;
+    if (visibleUpdateTargetWindows().length === 0) return;
     const elapsed = Date.now() - lastChatUpdateProgressAt;
     if (elapsed >= CHAT_UPDATE_PROGRESS_THROTTLE_MS) {
       emitChatUpdateProgressNow();

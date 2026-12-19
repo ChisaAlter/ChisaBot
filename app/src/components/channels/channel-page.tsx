@@ -18,6 +18,7 @@ import type { PendingSideQuestion } from "@/components/channels/side-chat-drawer
 import { TopicTitle } from "@/components/channels/topic-title";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { DetailPanel } from "@/components/layout/detail-panel";
+import { useKeptSlot } from "@/components/layout/keep-alive";
 import { FilePathContextMenu } from "@/components/rich-previews/rich-previews";
 import { Button } from "@/components/ui/button";
 import { lazyPart } from "@/components/ui/lazy-part";
@@ -121,6 +122,12 @@ export const ChannelPage = memo(function ChannelPage({
     enabled: Boolean(channelId) && !isChannelDeleted(channelId),
     placeholderData: () => channelFromRoster(queryClient, channelId),
   });
+  const keptSlot = useKeptSlot();
+  const activeThreadId = channel.data?.threadId;
+  useLayoutEffect(() => {
+    if (!keptSlot || !activeThreadId) return;
+    return keptSlot.registerThreadId(activeThreadId);
+  }, [keptSlot, activeThreadId]);
   const navigate = useNavigate({ from: "/channel/$channelId" });
   /** 藏着的时候（DESIGN.md §98），地址属于别的页面：这里不改地址。 */
   const visibleRef = useRef(visible);

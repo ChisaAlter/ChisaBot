@@ -50,19 +50,23 @@ import {
 } from "./src/messages";
 import {
   type Agent,
+  asChannel,
   type BotAttention,
   botUnreadCount,
   type Channel,
   formatMessageTime,
+  type InitialHistoryOutcome,
   isChannelUnread,
   isGroupChannel,
   parseBotAttention,
   parseHistoryPagination,
   relativeTime,
   resolveBotTarget,
+  resolveMissingThreadHistory,
+  shouldConnectLiveAfterInitialLoad,
   shouldPollInbox,
 } from "./src/routing";
-import { createSseParser, type SseEvent } from "./src/sse";
+import { consumeSseStream, type SseEvent } from "./src/sse";
 
 const INBOX_POLL_INTERVAL_MS = 3000;
 const STOP_STREAM_TIMEOUT_MS = 8000;
@@ -216,38 +220,6 @@ async function markChannelRead(id: string): Promise<void> {
   } catch {
     // Marking read is non-blocking; 401 refresh/expiry has already been handled by apiFetch.
   }
-}
-
-function asChannel(value: unknown): Channel | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const candidate = value as Partial<Channel>;
-  if (
-    typeof candidate.id !== "string" ||
-    !candidate.id ||
-    typeof candidate.threadId !== "string" ||
-    !candidate.threadId ||
-    !Array.isArray(candidate.agentIds)
-  ) {
-    return null;
-  }
-  return {
-    id: candidate.id,
-    threadId: candidate.threadId,
-    agentIds: candidate.agentIds.filter(
-      (id): id is string => typeof id === "string" && id.length > 0,
-    ),
-    active: candidate.active !== false,
-    name: typeof candidate.name === "string" ? candidate.name : "会话",
-    summary: candidate.summary ?? null,
-    lastMessage: candidate.lastMessage ?? null,
-    lastMessageAt: candidate.lastMessageAt ?? null,
-    lastMessageAgentId: candidate.lastMessageAgentId ?? null,
-    lastReadAt: candidate.lastReadAt ?? null,
-    ...(typeof candidate.pinned === "boolean"
-      ? { pinned: candidate.pinned }
-      : {}),
-    ...(typeof candidate.busy === "boolean" ? { busy: candidate.busy } : {}),
-  };
 }
 
 function HomePage() {
@@ -646,7 +618,7 @@ function ChatPage(props: {
     }
   };
 
-  const loadInitial = async (): Promise<"ok" | "unauthorized" | "error"> => {
+  const loadInitial = async (): Promise<InitialHistoryOutcome> => {
     if (disposed || !threadId()) return "error";
     const abort = new AbortController();
     abortInitial = abort;
@@ -669,19 +641,20 @@ function ChatPage(props: {
       if (disposed || abort.signal.aborted) return "error";
       if (cause instanceof ApiError && cause.status === 404 && channelId()) {
         // A channel can exist before its first turn creates a history row.
-        const detail = await apiJson(
-          `/api/channels/${encodeURIComponent(channelId())}`,
-          { signal: abort.signal },
-        ).catch(() => null);
+        const resolution = await resolveMissingThreadHistory({
+          channelId: channelId(),
+          threadId: threadId(),
+          agentId: props.agentId,
+          fetchChannel: (id) =>
+            apiJson(`/api/channels/${encodeURIComponent(id)}`, {
+              signal: abort.signal,
+            }),
+        });
         if (disposed || abort.signal.aborted) return "error";
-        const channel = asChannel(detail?.channel);
-        if (
-          channel?.id === channelId() && channel.threadId === threadId() &&
-          channel.active && channel.agentIds.includes(props.agentId) &&
-          !channel.lastMessageAt && !channel.lastMessage
-        ) return "ok";
-        error.set("会话已不存在或无法访问，请返回会话列表刷新。");
-        return "error";
+        if (resolution.outcome !== "ok") {
+          error.set(resolution.message);
+        }
+        return resolution.outcome;
       }
       error.set(cause instanceof Error ? cause.message : String(cause));
       return isUnauthorizedError(cause) ? "unauthorized" : "error";
@@ -821,26 +794,11 @@ function ChatPage(props: {
   ) => {
     const reader = response.body?.getReader();
     if (!reader) throw new Error("流式响应没有正文。");
-    const parser = createSseParser();
-    const decoder = new TextDecoder();
-    let terminal = false;
-    const events = (list: readonly SseEvent[]) => {
-      for (const event of list) {
-        if (abort.signal.aborted || terminal) return;
-        if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
-          terminal = true;
-        }
-        handleEvent(event, context);
-      }
-    };
-    while (!abort.signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      events(parser.push(decoder.decode(value, { stream: true })));
-      if (terminal) break;
-    }
-    events(parser.push(decoder.decode()));
-    events(parser.end());
+    const { terminal } = await consumeSseStream({
+      reader,
+      signal: abort.signal,
+      onEvent: (event) => handleEvent(event, context),
+    });
     if (
       requireTerminal &&
       !terminal &&
@@ -1114,7 +1072,7 @@ function ChatPage(props: {
         }
         if (threadId()) {
           void loadInitial().then((outcome) => {
-            if (disposed || outcome === "unauthorized") return;
+            if (disposed || !shouldConnectLiveAfterInitialLoad(outcome)) return;
             void connectLive();
           });
         }
@@ -1363,12 +1321,24 @@ function ChatPage(props: {
                       when={pendingApprovalFor(inbox().requests, tool().callId, threadId())}
                       else={
                         <View class="w-full flex-row justify-center">
-                          <View class="max-w-[92%] rounded-full border border-border bg-muted px-3 py-1.5">
-                            <Text class="text-xs text-muted-foreground">
-                              {toolPrefix(tool().toolState)} {tool().toolName}
-                              {tool().text ? ` · ${tool().text}` : ""}
-                            </Text>
-                          </View>
+                          <If
+                            when={tool().toolState === "error"}
+                            else={
+                              <View class="max-w-[92%] rounded-2xl border border-border bg-muted px-3.5 py-2">
+                                <Text class="text-xs leading-relaxed text-muted-foreground">
+                                  {toolPrefix(tool().toolState)} {tool().toolName}
+                                  {tool().text ? ` · ${tool().text}` : ""}
+                                </Text>
+                              </View>
+                            }
+                          >
+                            <View class="max-w-[92%] rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2">
+                              <Text class="text-xs leading-relaxed text-destructive">
+                                {toolPrefix(tool().toolState)} {tool().toolName}
+                                {tool().text ? ` · ${tool().text}` : ""}
+                              </Text>
+                            </View>
+                          </If>
                         </View>
                       }
                     >

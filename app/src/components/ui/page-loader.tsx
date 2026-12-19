@@ -1,9 +1,8 @@
 import { useRef, useSyncExternalStore } from "react";
-import { useExternalConnection, useInertRoot, useWindowEvent } from "@/hooks";
 import { createPortal } from "react-dom";
-
 import { MIN_PENDING_MS } from "@/components/ui/async-action";
 import { Button, StatusGlyph } from "@/components/ui/button";
+import { useExternalConnection, useInertRoot, useWindowEvent } from "@/hooks";
 
 /**
  * Full-page glass loader — DESIGN.md §1 tier ③, for big or blocking work only (reset, import,
@@ -187,7 +186,12 @@ export function PageLoaderHost() {
         ) : null}
         {current.progress !== undefined && current.phase !== "error" ? (
           <div className="page-loader-progress">
-            <i style={{ width: `${Math.round(current.progress * 100)}%` }} />
+            <i
+              style={{
+                width: "100%",
+                transform: `scaleX(${Math.min(1, Math.max(0, current.progress))})`,
+              }}
+            />
           </div>
         ) : null}
         {steps.length > 0 && current.phase !== "error" ? (

@@ -481,9 +481,10 @@ export function GlassButtonGroup({
   const groupRef = useRef<HTMLDivElement | null>(null);
   const [glow, setGlow] = useState<{
     active: boolean;
-    x: number;
-    width: number;
-  }>({ active: false, x: 0, width: 0 });
+    animate: boolean;
+    left: number;
+    rightEdge: number;
+  }>({ active: false, animate: false, left: 0, rightEdge: 0 });
 
   const trackTarget = useCallback(
     (target: EventTarget | null) => {
@@ -492,11 +493,14 @@ export function GlassButtonGroup({
         "[data-glass-group-item], .lg-group-item",
       );
       if (!item || !groupRef.current?.contains(item)) return;
-      setGlow({
+      const left = Math.max(0, item.offsetLeft - glowInset);
+      const rightEdge = left + Math.max(0, item.offsetWidth);
+      setGlow((prev) => ({
         active: true,
-        x: Math.max(0, item.offsetLeft - glowInset),
-        width: item.offsetWidth,
-      });
+        animate: prev.active,
+        left,
+        rightEdge,
+      }));
     },
     [glowInset],
   );
@@ -559,9 +563,9 @@ export function GlassButtonGroup({
       <div
         aria-hidden="true"
         className="lg-group-glow"
+        data-glow-snap={glow.animate ? undefined : "true"}
         style={{
-          width: `${glow.width}px`,
-          transform: `translateX(${glow.x}px)`,
+          clipPath: `inset(0px calc(100% - ${glow.rightEdge}px) 0px ${glow.left}px round 999px)`,
         }}
       />
       {children}

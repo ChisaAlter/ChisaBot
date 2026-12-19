@@ -789,6 +789,7 @@ function createProfileOrchestrator(ctx) {
     targetProfileId,
     selection = {},
     fromWeb = false,
+    parentWindow,
   } = {}) {
     const target = ctx.config
       .listProfiles()
@@ -807,6 +808,7 @@ function createProfileOrchestrator(ctx) {
         title: "确认迁移模型 API 密钥到云端？",
         description: `即将把本机加密保存的模型配置与 API 密钥传输到云端环境「${target.name}」。请确认该服务器归你本人控制。`,
         confirmLabel: "确认迁移",
+        parent: parentWindow,
       });
       if (!ok) {
         return {
@@ -1277,7 +1279,7 @@ function createProfileOrchestrator(ctx) {
     ctx.trayController.refreshTray();
   }
 
-  async function requestPaused(paused) {
+  async function requestPaused(paused, { parentWindow } = {}) {
     if (paused) {
       setPaused(true);
       return true;
@@ -1288,6 +1290,7 @@ function createProfileOrchestrator(ctx) {
       description:
         "解除后，机器人可以再次按这台电脑的权限设置操作它（「询问」的操作仍会先问你）。",
       confirmLabel: "解除紧急停止",
+      parent: parentWindow,
     });
     if (ok) setPaused(false);
     return ctx.config.peek().localPaused;
@@ -1359,12 +1362,13 @@ function createProfileOrchestrator(ctx) {
     ctx.windowManager.openLogin("logout");
   }
 
-  async function confirmLogout() {
+  async function confirmLogout({ parentWindow } = {}) {
     const ok = await ctx.windowManager.confirmLocal({
       title: "退出登录？",
       description:
         "会作废这台电脑的设备令牌并清除登录状态，机器人不能再操作它。之后可以重新登录或换一台服务器。",
       confirmLabel: "退出登录",
+      parent: parentWindow,
     });
     if (ok) setTimeout(() => void logout(), 50);
     return ok;
@@ -1674,13 +1678,13 @@ function createProfileOrchestrator(ctx) {
     };
   }
 
-  async function setLocal(patch) {
+  async function setLocal(patch, { parentWindow } = {}) {
     const current = ctx.config.peek();
     if (
       typeof patch.localPaused === "boolean" &&
       patch.localPaused !== current.localPaused
     ) {
-      await requestPaused(patch.localPaused);
+      await requestPaused(patch.localPaused, { parentWindow });
     }
     if (
       typeof patch.forceLocalApproval === "boolean" &&
@@ -1693,6 +1697,7 @@ function createProfileOrchestrator(ctx) {
           description:
             "关闭后，权限里设为「允许」的命令行、写入文件、鼠标键盘会直接执行，不再在这台电脑上弹窗。建议保持开启。",
           confirmLabel: "仍然关闭",
+          parent: parentWindow,
         }));
       if (ok) {
         ctx.config.set({ forceLocalApproval: patch.forceLocalApproval });

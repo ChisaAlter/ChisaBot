@@ -124,6 +124,11 @@ const ActionRow = memo(function ActionRow({
     name: workspaceFile.fileName,
     canonicalPath: workspaceFile.workspacePath,
   };
+  const formattedTime = (() => {
+    if (!createdAt) return null;
+    const date = new Date(createdAt);
+    return Number.isNaN(date.getTime()) ? null : time.format(date);
+  })();
   return (
     <li className="rail-action" data-status={status}>
       <details>
@@ -137,10 +142,8 @@ const ActionRow = memo(function ActionRow({
             </span>
             <span className="rail-action-meta">
               {label}
-              {createdAt ? (
-                <time dateTime={createdAt}>
-                  {time.format(new Date(createdAt))}
-                </time>
+              {formattedTime && createdAt ? (
+                <time dateTime={createdAt}>{formattedTime}</time>
               ) : null}
             </span>
           </span>

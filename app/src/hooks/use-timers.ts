@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { scheduleAfterPaintIdle } from "@/lib/perf/preload-navigation";
 
 /** 单次延时回调；delayMs 为 null 或负数时取消，可通过 resetKey 重新计时。 */
 export function useTimeout(
@@ -69,7 +70,7 @@ export function useAnimationFrame(
   }, [active]);
 }
 
-/** 空闲时间任务调度；优先使用 requestIdleCallback，缺省退回 requestAnimationFrame。 */
+/** 空闲时间任务调度；先等待双 rAF（首帧绘制完成后）再交由 requestIdleCallback，缺省退回 setTimeout(fn, 0)。 */
 export function useIdleTask(
   callback: () => void,
   active: boolean,
@@ -85,16 +86,6 @@ export function useIdleTask(
   useEffect(() => {
     epochRef.current = resetKey;
     if (!active) return;
-    if (typeof requestIdleCallback === "function") {
-      const id = requestIdleCallback(() => callbackRef.current(), {
-        timeout: timeoutMs,
-      });
-      return () => cancelIdleCallback(id);
-    }
-    if (typeof requestAnimationFrame === "function") {
-      const id = requestAnimationFrame(() => callbackRef.current());
-      return () => cancelAnimationFrame(id);
-    }
-    return undefined;
+    return scheduleAfterPaintIdle(() => callbackRef.current(), timeoutMs);
   }, [active, timeoutMs, resetKey]);
 }

@@ -388,11 +388,12 @@ export const BotBubbles = memo(function BotBubbles({
   const lockedDocFlow = layoutState.mode === "doc" || hasDocTriggersNow;
 
   useEffect(() => {
+    if (layoutState.mode === "doc") return;
     dispatchLayout({
       hasVisibleText: normalizedDisplay.trim().length > 0,
       hasDocTriggers: hasDocTriggersNow,
     });
-  }, [hasDocTriggersNow, normalizedDisplay]);
+  }, [hasDocTriggersNow, layoutState.mode, normalizedDisplay]);
 
   const plan = useMemo(
     () =>
@@ -409,6 +410,14 @@ export const BotBubbles = memo(function BotBubbles({
 
   // 短聊流式期间通过 rAF 帧合并测量，同 viewportEpoch 内仅单调增宽、绝不缩窄抖动。
   const lastContainerWidthRef = useRef<number | null>(null);
+  const measureInputsRef = useRef({
+    hasVisibleText: normalizedDisplay.trim().length > 0,
+    hasDocTriggers: hasDocTriggersNow,
+  });
+  measureInputsRef.current = {
+    hasVisibleText: normalizedDisplay.trim().length > 0,
+    hasDocTriggers: hasDocTriggersNow,
+  };
   useEffect(() => {
     const root = rootRef.current;
     if (!root || surfaceMode === "embedded") return;
@@ -440,8 +449,8 @@ export const BotBubbles = memo(function BotBubbles({
       }
 
       dispatchLayout({
-        hasVisibleText: normalizedDisplay.trim().length > 0,
-        hasDocTriggers: hasDocTriggersNow,
+        hasVisibleText: measureInputsRef.current.hasVisibleText,
+        hasDocTriggers: measureInputsRef.current.hasDocTriggers,
         viewportChanged,
         measuredWidthPx: maxShortWidth > 0 ? maxShortWidth : null,
       });
@@ -460,7 +469,7 @@ export const BotBubbles = memo(function BotBubbles({
       if (rafId) window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [hasDocTriggersNow, layoutState.mode, normalizedDisplay, streaming, surfaceMode]);
+  }, [layoutState.mode, streaming, surfaceMode]);
 
   const validatedBlocks = useMemo<InteractionBlockSpec[]>(() => {
     if (!interactionBlocks || interactionBlocks.length === 0) return [];

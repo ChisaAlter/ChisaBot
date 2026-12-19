@@ -146,6 +146,8 @@ if (isLocalPage) {
         reconnect: () => ipcRenderer.invoke("pc:reconnect"),
         logout: () => ipcRenderer.invoke("pc:logout"),
         focusWindow: () => ipcRenderer.invoke("pc:focus-window"),
+        setStreamingActive: (active) =>
+          ipcRenderer.invoke("pc:streaming-active", active === true),
         consumeDeepLink: () => ipcRenderer.invoke("pc:consume-deep-link"),
         consumeQuickAskPrompt: () =>
           ipcRenderer.invoke("pc:consume-quick-ask-prompt"),
@@ -219,6 +221,7 @@ if (isLocalPage) {
 
       // 外观：网页在 <html> 上维护 .dark + data-theme + data-material + data-canvas + data-sky，
       // 统一经 pc:appearance 上报 { dark, theme, material, canvas, sky }（保留旧 sky 布尔兼容字段）。
+      let lastAppearanceKey = "";
       const report = () => {
         const root = document.documentElement;
         const skyAttr = root.getAttribute("data-sky");
@@ -227,15 +230,19 @@ if (isLocalPage) {
           skyAttr === "live" ||
           skyAttr === "time" ||
           (skyAttr === null && canvasAttr === "sky");
-        ipcRenderer
-          .invoke("pc:appearance", {
-            dark: root.classList.contains("dark"),
-            theme: root.getAttribute("data-theme") || "sky",
-            material: root.getAttribute("data-material") || "glass",
-            canvas: canvasAttr || "pure",
-            sky,
-          })
-          .catch(() => {});
+        const payload = {
+          dark: root.classList.contains("dark"),
+          theme: root.getAttribute("data-theme") || "sky",
+          material: root.getAttribute("data-material") || "glass",
+          canvas: canvasAttr || "pure",
+          sky,
+        };
+        const nextKey = `${payload.dark ? 1 : 0}|${payload.theme}|${payload.material}|${payload.canvas}|${payload.sky ? 1 : 0}`;
+        if (nextKey === lastAppearanceKey) return;
+        lastAppearanceKey = nextKey;
+        ipcRenderer.invoke("pc:appearance", payload).catch(() => {
+          if (lastAppearanceKey === nextKey) lastAppearanceKey = "";
+        });
       };
       let timer = null;
       const schedule = () => {

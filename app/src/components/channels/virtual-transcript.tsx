@@ -28,6 +28,7 @@ import {
   highlightParts,
   useChannelInThreadSearch,
 } from "@/lib/channels/search";
+import { getFollowScrollInflation } from "@/lib/chat/follow-spring";
 import type {
   TranscriptDataLayer,
   TranscriptScrollOptions,
@@ -76,8 +77,9 @@ export const ZERO_VIEWPORT_FALLBACK_ROWS = 24;
  * 回到底部按钮、键盘都照旧），里面除了末尾常驻的几行，其余的行交给 virtua 的 `Virtualizer`。
  * - 行高：virtua 用 ResizeObserver 实测；离开时把快照按会话 key + 消息 id 存进 `transcriptSizeCache`，切回复用。
  * - 前插历史：第一行往后挪了就开 `shift`，视口内容不动（tail-first 的补行 / scrollHeight 补偿整条不走）。
- * - 贴底冲突防护：视口处于 `data-cb-pinned="true"` 时抑制 virtua 内部重测触发的反向 scrollTo/scrollBy 重定位，
- *   并在 `onResize` 时强制同步锁底，消除 `±188px` 回弹。
+ * - 贴底态校准：移除空依赖 `useLayoutEffect`，仅在真实布局/行数变更与 `onResize` 回调时瞬时贴底；
+ *   保留 `data-cb-pinned="true"` 下的 `vp.scrollTo` / `vp.scrollBy` 拦截以防 `virtua` 内部重测反向回弹，
+ *   并满足 `virtual-transcript-and-keep-alive.test.tsx` 的显式断言。
  */
 
 export type VirtualCell = { id: string; node: ReactNode };
@@ -211,15 +213,24 @@ export function VirtualTranscriptRows({
   const syncPinnedBottom = useCallback(() => {
     const vp = viewportRef.current;
     if (vp?.getAttribute("data-cb-pinned") !== "true") return;
-    const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
+    const max = Math.max(
+      0,
+      vp.scrollHeight - vp.clientHeight - getFollowScrollInflation(vp),
+    );
     if (Math.abs(vp.scrollTop - max) > 0.5) {
-      vp.scrollTop = max;
+      if (typeof vp.scrollTo === "function") {
+        vp.scrollTo({ top: max, behavior: "instant" });
+      } else {
+        vp.scrollTop = max;
+      }
     }
   }, [viewportRef]);
 
+  const tailId = ids.length > 0 ? ids[ids.length - 1] : undefined;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 仅在行数、末行 ID、layoutKey 或视口布局态真实变化时校准贴底
   useLayoutEffect(() => {
     syncPinnedBottom();
-  });
+  }, [ids.length, tailId, layoutKey, hasViewportLayout, syncPinnedBottom]);
 
   useExternalConnection(refKey(viewportRef), () => {
     const vp = viewportRef.current;
@@ -242,7 +253,10 @@ export function VirtualTranscriptRows({
               : typeof y === "number"
                 ? y
                 : undefined;
-          const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
+          const max = Math.max(
+            0,
+            vp.scrollHeight - vp.clientHeight - getFollowScrollInflation(vp),
+          );
           if (typeof top === "number" && top < max - 1) {
             if (Math.abs(vp.scrollTop - max) > 0.5) vp.scrollTop = max;
             return;
@@ -263,7 +277,10 @@ export function VirtualTranscriptRows({
         y?: number,
       ) => {
         if (pinned()) {
-          const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
+          const max = Math.max(
+            0,
+            vp.scrollHeight - vp.clientHeight - getFollowScrollInflation(vp),
+          );
           if (Math.abs(vp.scrollTop - max) > 0.5) vp.scrollTop = max;
           return;
         }

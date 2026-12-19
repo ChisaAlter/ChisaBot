@@ -1,6 +1,7 @@
 import { IconSearch, IconX } from "@tabler/icons-react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
+import { RailParked } from "@/components/layout/rail-sidebar";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import {
   isFocusableElementVisible,
@@ -206,7 +207,8 @@ export function useSettingsSearch(viewer: SettingsViewer) {
     }
   };
 
-  useExternalConnection(true, () => {
+  const parked = useContext(RailParked);
+  useExternalConnection(!parked, () => {
     const handleFocus = () => {
       if (!takeSettingsSearchFocus()) return;
       focusInput();
@@ -216,20 +218,26 @@ export function useSettingsSearch(viewer: SettingsViewer) {
   });
 
   // 显式保留 `/` 单键聚焦（气泡阶段即可，Ctrl/⌘+K 已收口至 GlassShell 单一分发）。
-  useWindowEvent("keydown", (event) => {
-    if (isComposing(event)) return;
-    const slash =
-      event.key === "/" &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      !typingIn(event.target);
-    if (!slash) return;
-    event.preventDefault();
-    if (sidebar?.isMobile) sidebar.setOpenMobile(true);
-    else if (sidebar && sidebar.state === "collapsed") sidebar.setOpen(true);
-    focusInput();
-  });
+  useWindowEvent(
+    "keydown",
+    parked
+      ? null
+      : (event) => {
+          if (isComposing(event)) return;
+          const slash =
+            event.key === "/" &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            !typingIn(event.target);
+          if (!slash) return;
+          event.preventDefault();
+          if (sidebar?.isMobile) sidebar.setOpenMobile(true);
+          else if (sidebar && sidebar.state === "collapsed")
+            sidebar.setOpen(true);
+          focusInput();
+        },
+  );
 
   function go(hit: SettingsHit) {
     const hash = hitHash(hit);
@@ -256,6 +264,7 @@ export function useSettingsSearch(viewer: SettingsViewer) {
 export type SettingsSearch = ReturnType<typeof useSettingsSearch>;
 
 export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
+  const parked = useContext(RailParked);
   const { query, setQuery, hits, active, setActive, inputRef, go } = search;
   return (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
@@ -263,10 +272,12 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
       <IconSearch aria-hidden className="settings-search-icon" />
       <input
         aria-activedescendant={
-          query && hits[active] ? `settings-hit-${hits[active].id}` : undefined
+          !parked && query && hits[active]
+            ? `settings-hit-${hits[active].id}`
+            : undefined
         }
         aria-autocomplete="list"
-        aria-controls="settings-search-results"
+        aria-controls={parked ? undefined : "settings-search-results"}
         aria-expanded={Boolean(query.trim())}
         aria-label="搜索设置"
         className="settings-search-input"
@@ -317,12 +328,13 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
 }
 
 export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
+  const parked = useContext(RailParked);
   const { query, hits, active, setActive, go } = search;
   if (!hits.length)
     return (
       <div
         className="settings-search-empty"
-        id="settings-search-results"
+        id={parked ? undefined : "settings-search-results"}
         role="status"
       >
         <p className="settings-search-empty-t">
@@ -337,7 +349,7 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
     <div
       aria-label="搜索结果"
       className="settings-search-list"
-      id="settings-search-results"
+      id={parked ? undefined : "settings-search-results"}
       role="listbox"
     >
       {hits.map((hit, index) => {
@@ -349,7 +361,7 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
               "nav-row settings-hit",
               index === active && "is-active",
             )}
-            id={`settings-hit-${hit.id}`}
+            id={parked ? undefined : `settings-hit-${hit.id}`}
             key={hit.id}
             onClick={() => go(hit)}
             onMouseMove={() => index !== active && setActive(index)}
@@ -379,12 +391,15 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
  * 普通的 `#某个id` 也一样处理。页面的数据是异步来的，所以最多等 4 秒。
  */
 export function SettingsFind() {
+  const parked = useContext(RailParked);
   const hash = useRouterState({ select: (state) => state.location.hash });
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
   useExternalConnection(
-    hash && !(pathname === "/settings" && GENERAL_SECTIONS.some(({ id }) => id === hash))
+    !parked &&
+      hash &&
+      !(pathname === "/settings" && GENERAL_SECTIONS.some(({ id }) => id === hash))
       ? `${pathname}#${hash}`
       : false,
     (_key, signal) => {

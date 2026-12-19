@@ -231,6 +231,24 @@ function createWindowManager(ctx) {
   const lastSentWindowState = new WeakMap();
   const pendingShow = new WeakMap();
   const dialogWidth = new WeakMap();
+  const streamingActiveByWindow = new WeakMap();
+  let pendingQuickAskOpen = false;
+
+  function setStreamingActive(active, targetWin = ctx.windows.chat) {
+    if (typeof active !== "boolean") return false;
+    const win = targetWin;
+    if (!win || win.isDestroyed?.() || !win.webContents) {
+      if (win) streamingActiveByWindow.delete(win);
+      return false;
+    }
+    const prev = Boolean(streamingActiveByWindow.get(win));
+    if (prev === active) return true;
+    streamingActiveByWindow.set(win, active);
+    try {
+      win.webContents.setBackgroundThrottling?.(!active);
+    } catch {}
+    return true;
+  }
 
   function windowBackground(appearanceOverride) {
     const appearance =
@@ -402,7 +420,15 @@ function createWindowManager(ctx) {
       ctx.confirmWindow,
       ctx.updateWindow,
     ]) {
-      if (win && !win.isDestroyed()) win.webContents.send("state:changed", kind);
+      if (!win || win.isDestroyed()) continue;
+      if (
+        win === ctx.windows.quickAsk &&
+        typeof win.isVisible === "function" &&
+        !win.isVisible()
+      ) {
+        continue;
+      }
+      win.webContents.send("state:changed", kind);
     }
   }
 
@@ -610,7 +636,9 @@ function createWindowManager(ctx) {
 
   function sessionExpired() {
     persistActiveChatWindowBoundsNow();
+    preferences.destroySettingsWindow();
     if (ctx.windows.chat && !ctx.windows.chat.isDestroyed()) {
+      setStreamingActive(false, ctx.windows.chat);
       ctx.windows.chat.destroy();
     }
     ctx.windows.chat = null;
@@ -714,6 +742,7 @@ function createWindowManager(ctx) {
 
   function showOffline(win, reason) {
     if (win.isDestroyed()) return;
+    setStreamingActive(false, win);
     cancelChatRetry();
     stopChatRetryTimer({ resetBackoff: true });
     ctx.chatOffline = true;
@@ -1146,7 +1175,9 @@ function createWindowManager(ctx) {
         return ctx.windows.chat;
       }
       persistActiveChatWindowBoundsNow();
+      preferences.destroySettingsWindow();
       try {
+        setStreamingActive(false, ctx.windows.chat);
         ctx.windows.chat.destroy();
       } catch {}
       ctx.windows.chat = null;
@@ -1199,6 +1230,7 @@ function createWindowManager(ctx) {
           sandbox: true,
           nodeIntegration: false,
           spellcheck: cfgSnapshot.spellcheck !== false,
+          v8CacheOptions: "bypassHeatCheck",
         },
       });
     win.__chisabotOrigin = expectedOrigin;
@@ -1293,8 +1325,15 @@ function createWindowManager(ctx) {
         stopChatRetryTimer({ resetBackoff: true });
         win.loadURL(target || serverUrl);
       }
+      const relativeUrlOf = (rawUrl) => {
+        const parsed = new URL(rawUrl);
+        return parsed.pathname + parsed.search + parsed.hash;
+      };
       win.webContents.setWindowOpenHandler(({ url }) => {
-        if (preferences.isSettingsUrl(url) && preferences.openSettings(url.slice(expectedOrigin.length))) {
+        if (
+          preferences.isSettingsUrl(url) &&
+          preferences.openSettings(relativeUrlOf(url))
+        ) {
           return { action: "deny" };
         }
         if (ctx.isServerUrl(url)) {
@@ -1315,7 +1354,10 @@ function createWindowManager(ctx) {
         setImmediate(sessionExpired);
       });
       win.webContents.on("will-navigate", (event, url) => {
-        if (preferences.isSettingsUrl(url) && preferences.openSettings(url.slice(expectedOrigin.length))) {
+        if (
+          preferences.isSettingsUrl(url) &&
+          preferences.openSettings(relativeUrlOf(url))
+        ) {
           event.preventDefault();
           return;
         }
@@ -1380,6 +1422,7 @@ function createWindowManager(ctx) {
       const crashTimestamps = [];
       let crashReloadTimer = null;
       win.webContents.on("render-process-gone", (_event, details) => {
+        setStreamingActive(false, win);
         const reason = details?.reason || "unknown";
         if (reason !== "clean-exit") {
           ctx.diagnosticsLog?.record?.({
@@ -1429,6 +1472,14 @@ function createWindowManager(ctx) {
       win.webContents.on("did-start-loading", () => {
         lastSentWindowState.delete(win);
       });
+      win.webContents.on(
+        "did-start-navigation",
+        (_event, _url, isInPlace, isMainFrame) => {
+          if (isMainFrame && !isInPlace) {
+            setStreamingActive(false, win);
+          }
+        },
+      );
       compactWindows().watch(win);
       const sendMaximized = () => {
         if (win.isDestroyed()) return;
@@ -1506,6 +1557,7 @@ function createWindowManager(ctx) {
         }
       });
       win.on("closed", () => {
+        streamingActiveByWindow.delete(win);
         if (ctx.activeChatBoundsTracker === boundsTracker) {
           ctx.activeChatBoundsTracker = null;
         }
@@ -1632,6 +1684,9 @@ function createWindowManager(ctx) {
           ctx.prewarmedChatWindow = null;
         }
       }
+      if (ctx.localWeb?.activeMode?.(ctx.serverOrigin()) === "local") {
+        void ctx.localWeb.warmEntryAssets?.();
+      }
       const currentPromise = ctx
         .probeSessionDetail()
         .then((detail) => {
@@ -1684,25 +1739,56 @@ function createWindowManager(ctx) {
 
   function showAfterFit(win, show) {
     let done = false;
+    let timer = null;
     const go = () => {
       if (done || win.isDestroyed()) return;
       done = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       pendingShow.delete(win);
       show();
     };
     pendingShow.set(win, go);
-    win.once("ready-to-show", () => setTimeout(go, 400));
+    win.once("ready-to-show", () => {
+      if (done || win.isDestroyed()) return;
+      timer = setTimeout(go, 120);
+      timer.unref?.();
+    });
+  }
+
+  function isVisibleWindow(win) {
+    return Boolean(
+      win &&
+        !win.isDestroyed() &&
+        (typeof win.isVisible !== "function" || win.isVisible()),
+    );
+  }
+
+  function resolveConfirmParent(requestedParent) {
+    if (isVisibleWindow(requestedParent)) {
+      return requestedParent;
+    }
+    if (
+      isVisibleWindow(ctx.windows.settings) &&
+      ctx.windows.settings.isFocused?.()
+    ) {
+      return ctx.windows.settings;
+    }
+    if (isVisibleWindow(ctx.windows.chat)) {
+      return ctx.windows.chat;
+    }
+    if (isVisibleWindow(ctx.windows.settings)) {
+      return ctx.windows.settings;
+    }
+    return undefined;
   }
 
   function pumpConfirm() {
     if (ctx.confirmCurrent || !ctx.confirmQueue.length) return;
     ctx.confirmCurrent = ctx.confirmQueue.shift();
-    const parent =
-      ctx.windows.chat &&
-      !ctx.windows.chat.isDestroyed() &&
-      ctx.windows.chat.isVisible()
-        ? ctx.windows.chat
-        : undefined;
+    const parent = resolveConfirmParent(ctx.confirmCurrent.parent);
     const win = new BrowserWindow({
       width: 440,
       height:
@@ -1743,7 +1829,7 @@ function createWindowManager(ctx) {
     });
   }
 
-  function confirmLocal({ title, description, confirmLabel }) {
+  function confirmLocal({ title, description, confirmLabel, parent }) {
     return new Promise((resolve) => {
       ctx.confirmQueue.push({
         request: {
@@ -1752,6 +1838,7 @@ function createWindowManager(ctx) {
           description,
           confirmLabel,
         },
+        parent,
         resolve,
       });
       pumpConfirm();
@@ -1926,6 +2013,24 @@ function createWindowManager(ctx) {
       win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
     } catch {}
     win.loadFile(path.join(ctx.UI, "quick-ask.html"));
+    const flushPendingQuickAskOpen = () => {
+      if (win.isDestroyed() || ctx.windows.quickAsk !== win) return;
+      if (!pendingQuickAskOpen) return;
+      pendingQuickAskOpen = false;
+      try {
+        win.webContents?.send?.("quick-ask:open", quickAskUiState());
+      } catch {}
+    };
+    win.webContents?.on?.("did-finish-load", flushPendingQuickAskOpen);
+    win.webContents?.on?.("did-stop-loading", flushPendingQuickAskOpen);
+    win.webContents?.on?.(
+      "did-fail-load",
+      (_event, _code, _description, _url, isMainFrame) => {
+        if (isMainFrame !== false && ctx.windows.quickAsk === win) {
+          pendingQuickAskOpen = false;
+        }
+      },
+    );
     win.on("blur", () => {
       if (Date.now() < quickAskBlurSuppressUntil) return;
       hideQuickAsk();
@@ -1937,7 +2042,10 @@ function createWindowManager(ctx) {
       }
     });
     win.on("closed", () => {
-      if (ctx.windows.quickAsk === win) ctx.windows.quickAsk = null;
+      if (ctx.windows.quickAsk === win) {
+        ctx.windows.quickAsk = null;
+        pendingQuickAskOpen = false;
+      }
     });
     return win;
   }
@@ -1949,6 +2057,7 @@ function createWindowManager(ctx) {
   }
 
   function hideQuickAsk() {
+    pendingQuickAskOpen = false;
     const win = ctx.windows.quickAsk;
     if (!win || win.isDestroyed()) return false;
     if (win.isVisible()) {
@@ -1956,6 +2065,7 @@ function createWindowManager(ctx) {
       if (process.platform === "darwin") {
         const anyOtherVisible = [
           ctx.windows.chat,
+          ctx.windows.settings,
           ctx.windows.login,
           ctx.windows.vpsWizard,
           ctx.approvalWindow,
@@ -1977,9 +2087,14 @@ function createWindowManager(ctx) {
     positionQuickAskWindow(win);
     quickAskBlurSuppressUntil = Date.now() + 180;
     const state = quickAskUiState();
-    try {
-      win.webContents?.send?.("quick-ask:open", state);
-    } catch {}
+    if (win.webContents?.isLoadingMainFrame?.()) {
+      pendingQuickAskOpen = true;
+    } else {
+      pendingQuickAskOpen = false;
+      try {
+        win.webContents?.send?.("quick-ask:open", state);
+      } catch {}
+    }
     win.show();
     if (typeof win.moveTop === "function") win.moveTop();
     win.focus();
@@ -2062,6 +2177,7 @@ function createWindowManager(ctx) {
     setOfflineInfo,
     clearOfflineInfo,
     broadcast,
+    setStreamingActive,
     focusMainWindow,
     persistActiveChatWindowBoundsNow,
     disposePrewarmedChatWindow,

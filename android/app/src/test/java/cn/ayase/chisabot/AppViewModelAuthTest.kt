@@ -99,6 +99,7 @@ class AppViewModelAuthTest {
         var pairResult = GatewayAuth.Paired("cbd_new_token", "dev-2", "Pixel")
         var deviceSessionCookies = listOf("chisa_sid=renewed; Path=/")
         var deviceSessionError: Throwable? = null
+        var directAccessError: Throwable? = null
         var loginCookies = listOf("chisa_sid=pw; Path=/")
         val deviceSessionCalls = AtomicInteger(0)
         val unenrolled = CopyOnWriteArrayList<Pair<String, String>>()
@@ -107,6 +108,7 @@ class AppViewModelAuthTest {
 
         override fun requireDirectAccess(origin: String) {
             probed += origin
+            directAccessError?.let { throw it }
         }
 
         override fun probe(origin: String, cookie: String?): GatewayAuth.Session {
@@ -287,19 +289,47 @@ class AppViewModelAuthTest {
         assertEquals(listOf("https://old.example.com" to "cbd_old"), gateway.unenrolled)
         assertEquals(listOf("https://new.example.com"), vm.recentServers())
 
-        // passwordLogin replaces binding and unenrolls previous device token
+        // passwordLogin replaces binding and unenrolls previous device token asynchronously
         gateway.unenrolled.clear()
         vm.passwordLogin("https://pw.example.com", " alice ", "secret", true)
+        advanceUntilIdle()
         assertEquals("https://pw.example.com", prefs.getString("server", null))
         assertEquals("alice", prefs.getString("username", null))
         assertNull(prefs.getString("deviceToken", null))
         assertEquals(listOf("https://new.example.com" to "cbd_new_token"), gateway.unenrolled)
 
-        // openWithoutGateway probes and marks loggedIn without cookies
+        // Failed openWithoutGateway preserves prior server, device binding, and cookies
+        prefs.edit()
+            .putString("deviceServer", "https://pw.example.com")
+            .putString("deviceToken", "cbd_keep")
+            .apply()
+        gateway.unenrolled.clear()
+        val clearedBeforeFail = cookies.clearedCount
+        gateway.directAccessError = GatewayAuth.LoginError("auth", "需要登录")
+        try {
+            vm.openWithoutGateway("http://127.0.0.1:3000")
+            fail("Expected direct access rejection")
+        } catch (e: GatewayAuth.LoginError) {
+            assertEquals("auth", e.kind)
+        }
+        advanceUntilIdle()
+        assertEquals("https://pw.example.com", prefs.getString("server", null))
+        assertEquals("cbd_keep", prefs.getString("deviceToken", null))
+        assertEquals(clearedBeforeFail, cookies.clearedCount)
+        assertEquals("chisa_sid=pw; Path=/", cookies.currentCookie)
+        assertTrue(gateway.unenrolled.isEmpty())
+
+        // Successful openWithoutGateway clears stale cookies, drops old binding, and unenrolls asynchronously
+        gateway.directAccessError = null
         vm.openWithoutGateway("http://127.0.0.1:3000")
         assertEquals("http://127.0.0.1:3000", prefs.getString("server", null))
         assertTrue(prefs.getBoolean("loggedIn", false))
+        assertNull(prefs.getString("deviceToken", null))
+        assertEquals(clearedBeforeFail + 1, cookies.clearedCount)
+        assertNull(cookies.currentCookie)
         assertTrue(gateway.probed.contains("http://127.0.0.1:3000"))
+        advanceUntilIdle()
+        assertEquals(listOf("https://pw.example.com" to "cbd_keep"), gateway.unenrolled)
     }
 
     @Test

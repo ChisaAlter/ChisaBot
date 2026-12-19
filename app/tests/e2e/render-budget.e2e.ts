@@ -56,6 +56,55 @@ export type RenderBudgetMetrics = {
     routeSwitchMaxLongTaskMs: number;
     routeSwitchMaxLayoutMs: number;
   };
+  scenarioD2: {
+    coldSettingsLongTasks: number[];
+    coldSettingsMaxLongTaskMs: number;
+    coldSettingsLayoutMs: number;
+    coldSettingsElapsedMs: number;
+  };
+  scenarioE: {
+    chunkCount: number;
+    streamDurationMs: number;
+    streamFlushCount: number;
+    streamFlushCommitsPerSec: number;
+    domMutationFrames: number;
+    domMutationFramesPerSec: number;
+    backgroundHiddenRafCommits: number;
+    streamingLongTasks: number[];
+    maxFrameJumpPx: number;
+    finalGap: number;
+    finalTransform: string;
+    finalTextVisible: boolean;
+    wordFadeCountAt450ms: number;
+    unsettledWordFadeAt450ms: number;
+    replayedFadeAnimations: number;
+    unsettledWordFadeAfterReturn: number;
+    composerInputDuringStreamMs: number;
+    perfTelemetryEnabled: boolean;
+    perfSummaryCounts: {
+      total: number;
+      streamVisible: number;
+      routeSwitch: number;
+      composerInput: number;
+      loaf: number;
+    };
+  };
+  scenarioF: {
+    wheelSampleCount: number;
+    wheelFrameP50Ms: number;
+    wheelFrameP95Ms: number;
+    wheelFrameMaxMs: number;
+    nestedPreFound: boolean;
+    nestedPreScrollableNaturally: boolean;
+    nestedPreBeforeTop: number;
+    nestedPreAfterTop: number;
+    nestedPreOuterPinnedBefore: string | null;
+    nestedPreOuterPinnedAfter: string | null;
+    nestedPreChainOutPinnedAfter: string | null;
+    composerToggleTestId: string;
+    composerToggleLongTasks: number[];
+    composerToggleLayoutMs: number;
+  };
   screenshots: string[];
 };
 
@@ -195,9 +244,41 @@ const MOCK_CHANNELS = [
     pinned: false,
     lastReadAt: "2026-12-11T06:30:00.000Z",
   },
+  {
+    id: "ch-code",
+    name: "代码块嵌套滚动回归",
+    summary: "长代码块内部滚轮保护校验",
+    agentIds: ["bot-coder"],
+    threadId: "thread-code-pre",
+    active: true,
+    lastMessageAt: "2026-12-11T06:15:00.000Z",
+    lastMessage: "60 行示例代码已就绪",
+    lastMessageAgentId: "bot-coder",
+    createdAt: "2026-12-11T06:00:00.000Z",
+    pinned: false,
+    lastReadAt: "2026-12-11T06:15:00.000Z",
+  },
 ];
 
 const MOCK_MESSAGES_200 = buildMockMessages(200);
+
+const MOCK_CODE_BLOCK_LINES = Array.from(
+  { length: 60 },
+  (_, idx) => `  const line${idx + 1} = computeStep(${idx}, "chisabot-nested-scroll-check");`,
+).join("\n");
+
+const MOCK_CODE_MESSAGES = [
+  {
+    id: "code-msg-0",
+    role: "user",
+    content: "请输出一段 60 行的示例 TypeScript 代码，用于验证代码块嵌套滚轮保护。",
+  },
+  {
+    id: "code-msg-1",
+    role: "assistant",
+    content: `下面是 60 行可滚动代码块：\n\n\`\`\`ts\nexport function runNestedScrollDemo() {\n${MOCK_CODE_BLOCK_LINES}\n  return true;\n}\n\`\`\`\n\n请在代码块内向上滚动确认外层保持吸底，到达顶部后继续上滚应脱离吸底。`,
+  },
+];
 
 const MOCK_TASKS = [
   {
@@ -401,12 +482,18 @@ function handleMockApi(urlPath: string, res: ServerResponse): boolean {
   }
   if (/^\/api\/conversations\/threads\/[^/]+\/messages$/.test(urlPath)) {
     const isLong = urlPath.includes("thread-perf-200");
+    const isCode = urlPath.includes("thread-code-pre");
+    const messages = isLong
+      ? MOCK_MESSAGES_200
+      : isCode
+        ? MOCK_CODE_MESSAGES
+        : MOCK_MESSAGES_200.slice(-6);
     sendJson(res, {
-      messages: isLong ? MOCK_MESSAGES_200 : MOCK_MESSAGES_200.slice(-6),
+      messages,
       version: "v-perf-1",
       cursor: "c-perf-1",
       partial: false,
-      total: isLong ? MOCK_MESSAGES_200.length : 6,
+      total: messages.length,
     });
     return true;
   }
@@ -502,6 +589,227 @@ function handleMockApi(urlPath: string, res: ServerResponse): boolean {
   return true;
 }
 
+function writeSseEvent(res: ServerResponse, payload: Record<string, unknown>) {
+  if (!res.writableEnded && !res.destroyed) {
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  }
+}
+
+function buildScenarioEChunks(): string[] {
+  const chunks = [
+    "正在执行 120Hz 流式回放验收：",
+    "中文汉字与 ",
+    "English ",
+    "tokens ",
+    "交替输出，",
+    "测试 ",
+    "CJK ",
+    "前缀不变分词与 ",
+    "Latin ",
+    "word-fade ",
+    "稳定性。",
+    "\n\n",
+    "参考文档：",
+    "[ChisaBot 渲染预算]",
+    "(https://example.com/render-budget)",
+    "，同时校验行内公式 ",
+    "$E = mc^2$",
+    " 与块级公式：\n\n",
+    "$$\n",
+    "\\sum_{i=1}^{n} i = ",
+    "\\frac{n(n+1)}{2}\n",
+    "$$\n\n",
+    "示例函数：\n\n",
+    "```ts\n",
+    "export function streamCheck(x: number) {\n",
+    "  return x * 2 + 1;\n",
+    "}\n",
+    "```\n\n",
+  ];
+  for (let i = 1; i <= 36; i += 1) {
+    chunks.push(
+      i % 3 === 0
+        ? `第${i}段：steady throughput frame budget check，确保主线程零卡顿。`
+        : `分片#${i} 汉字同步渲染 `,
+    );
+  }
+  chunks.push("\n\nSCENARIO-E-DONE");
+  return chunks;
+}
+
+const SCENARIO_E_CHUNKS = buildScenarioEChunks();
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref?.();
+  });
+}
+
+function handleSseRequest(
+  req: IncomingMessage,
+  urlPath: string,
+  res: ServerResponse,
+  openResponses: Set<ServerResponse>,
+): boolean {
+  if (
+    req.method === "POST" &&
+    /^\/api\/conversations\/agent\/[^/]+\/connect$/.test(urlPath)
+  ) {
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+    });
+    res.flushHeaders?.();
+    res.write(": connected\n\n");
+    openResponses.add(res);
+    res.on("close", () => {
+      openResponses.delete(res);
+    });
+    return true;
+  }
+
+  const cmdMatch = /^\/api\/conversations\/(?:agent\/)?([^/]+)\/commands$/.exec(urlPath);
+  if (req.method === "POST" && cmdMatch) {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += String(chunk);
+    });
+    req.on("end", () => {
+      let parsed: {
+        input?: {
+          forwardedProps?: { commandId?: string };
+          messages?: Array<{ id?: string; role?: string; content?: unknown }>;
+        };
+      } = {};
+      try {
+        parsed = JSON.parse(body || "{}") as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+      const input = parsed.input ?? {};
+      const userMsg = (input.messages ?? [])
+        .filter((m) => m.role === "user")
+        .at(-1);
+      const commandId =
+        input.forwardedProps?.commandId ?? userMsg?.id ?? `cmd-e-${Date.now()}`;
+      const runId = `run-e-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const threadId = decodeURIComponent(cmdMatch[1] ?? "thread-perf-200");
+      const msgId = `assistant-e-${runId}`;
+      const toolCallId = `tool-e-${runId}`;
+      const userText =
+        typeof userMsg?.content === "string"
+          ? userMsg.content
+          : JSON.stringify(userMsg?.content ?? "");
+      const isBgMode = userText.includes("SCENARIO_E_BG");
+
+      res.writeHead(200, {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+        "x-chisabot-command-id": commandId,
+        "x-chisabot-run-id": runId,
+      });
+      res.flushHeaders?.();
+      openResponses.add(res);
+
+      let closed = false;
+      res.on("close", () => {
+        if (!res.writableEnded) closed = true;
+        openResponses.delete(res);
+      });
+
+      writeSseEvent(res, { type: "RUN_STARTED", threadId, runId });
+      writeSseEvent(res, {
+        type: "CUSTOM",
+        name: "chisabot.admission",
+        value: { commandId, runId },
+      });
+      writeSseEvent(res, {
+        type: "TEXT_MESSAGE_START",
+        messageId: msgId,
+        role: "assistant",
+      });
+
+      void (async () => {
+        try {
+          if (isBgMode) {
+            for (let i = 1; i <= 26; i += 1) {
+              if (closed || res.writableEnded) return;
+              writeSseEvent(res, {
+                type: "TEXT_MESSAGE_CONTENT",
+                messageId: msgId,
+                delta: `后台流式分片#${i} 正在推送中文与 English content。\n`,
+              });
+              await sleepMs(30);
+            }
+            if (closed || res.writableEnded) return;
+            writeSseEvent(res, {
+              type: "TEXT_MESSAGE_CONTENT",
+              messageId: msgId,
+              delta: "\nSCENARIO-E-BG-DONE",
+            });
+          } else {
+            const half = Math.floor(SCENARIO_E_CHUNKS.length / 2);
+            for (let i = 0; i < SCENARIO_E_CHUNKS.length; i += 1) {
+              if (closed || res.writableEnded) return;
+              if (i === half) {
+                writeSseEvent(res, {
+                  type: "TOOL_CALL_START",
+                  toolCallId,
+                  toolCallName: "read_metrics",
+                  parentMessageId: msgId,
+                });
+                writeSseEvent(res, {
+                  type: "TOOL_CALL_ARGS",
+                  toolCallId,
+                  delta: '{"scope":"transcript"}',
+                });
+                writeSseEvent(res, {
+                  type: "TOOL_CALL_END",
+                  toolCallId,
+                });
+                writeSseEvent(res, {
+                  type: "TOOL_CALL_RESULT",
+                  toolCallId,
+                  messageId: `${msgId}-tool-res`,
+                  content: JSON.stringify({ status: "ok", frames: 60 }),
+                  role: "tool",
+                });
+              }
+              writeSseEvent(res, {
+                type: "TEXT_MESSAGE_CONTENT",
+                messageId: msgId,
+                delta: SCENARIO_E_CHUNKS[i] ?? "",
+              });
+              await sleepMs(8);
+            }
+          }
+          if (closed || res.writableEnded) return;
+          writeSseEvent(res, {
+            type: "TEXT_MESSAGE_END",
+            messageId: msgId,
+          });
+          writeSseEvent(res, {
+            type: "RUN_FINISHED",
+            threadId,
+            runId,
+          });
+          res.end();
+        } catch {
+          if (!res.writableEnded) res.end();
+        } finally {
+          openResponses.delete(res);
+        }
+      })();
+    });
+    return true;
+  }
+
+  return false;
+}
+
 function startStaticMockServer(distDir: string): Promise<{
   baseUrl: string;
   close: () => Promise<void>;
@@ -513,12 +821,14 @@ function startStaticMockServer(distDir: string): Promise<{
     );
   }
   const indexHtml = readFileSync(indexHtmlPath);
+  const openResponses = new Set<ServerResponse>();
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const rawUrl = req.url ?? "/";
     const parsed = new URL(rawUrl, "http://127.0.0.1");
     const pathname = parsed.pathname;
 
+    if (handleSseRequest(req, pathname, res, openResponses)) return;
     if (handleMockApi(pathname, res)) return;
 
     // 防止路径穿越，严格限定在 distDir 内
@@ -555,6 +865,12 @@ function startStaticMockServer(distDir: string): Promise<{
         baseUrl: `http://127.0.0.1:${addr.port}`,
         close: () =>
           new Promise<void>((done) => {
+            for (const resp of openResponses) {
+              try {
+                resp.end();
+              } catch {}
+            }
+            openResponses.clear();
             server.close(() => done());
           }),
       });
@@ -613,6 +929,74 @@ async function settleFrames(page: Page, count = 2) {
       }),
     count,
   );
+}
+
+function calcPercentile(values: number[], pct: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil((pct / 100) * sorted.length) - 1),
+  );
+  return Math.round((sorted[idx] ?? 0) * 100) / 100;
+}
+
+async function waitForWarmTranscript(page: Page, baseUrl: string, routePath = "/channel/ch-long") {
+  await page.route("**/api/events**", (route) => route.abort());
+  await page.route("**/ws**", (route) => route.abort());
+  await page.goto(`${baseUrl}${routePath}`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector(
+    '[data-testid="virtual-transcript"]:not(:has([data-virtual-fallback])) [data-virtual-cell]',
+    { timeout: 15_000 },
+  );
+  await page.waitForFunction(
+    () => {
+      const scripts = performance
+        .getEntriesByType("resource")
+        .filter((entry) => new URL(entry.name).pathname.endsWith(".js"));
+      return (
+        scripts.length > 0 &&
+        scripts.every((entry) => performance.now() - entry.startTime - entry.duration > 500)
+      );
+    },
+    undefined,
+    { timeout: 15_000 },
+  );
+  await settleFrames(page, 2);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        if (typeof requestIdleCallback === "function") {
+          requestIdleCallback(() => resolve(), { timeout: 1000 });
+        } else {
+          setTimeout(resolve, 0);
+        }
+      }),
+  );
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await settleFrames(page, 2);
+}
+
+async function spaNavigateOnPage(page: Page, to: string): Promise<void> {
+  await page.evaluate((target) => {
+    window.history.pushState({}, "", target);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, to);
+}
+
+async function sendPromptViaComposer(page: Page, text: string): Promise<void> {
+  const editor = page
+    .locator(
+      '.composer-shell [contenteditable="true"]:visible, .composer-shell textarea:visible',
+    )
+    .first();
+  await editor.waitFor({ state: "visible", timeout: 10_000 });
+  await editor.click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+a" : "Control+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.insertText(text);
+  await page.waitForTimeout(40);
+  await page.keyboard.press("Enter");
 }
 
 export async function runRenderBudgetSuite(
@@ -1106,12 +1490,548 @@ export async function runRenderBudgetSuite(
       screenshots.push(p4);
     }
 
+    // ── 场景 D2：冷切设置页（全新上下文，warmup 结束后首次点击 /channel/ch-long -> /settings） ──
+    const coldContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    let scenarioD2: RenderBudgetMetrics["scenarioD2"];
+    try {
+      const coldPage = await coldContext.newPage();
+      await waitForWarmTranscript(coldPage, server.baseUrl);
+      const coldCdp = await coldContext.newCDPSession(coldPage);
+      await coldCdp.send("Performance.enable");
+      const getLayoutSec = async () => {
+        const { metrics } = await coldCdp.send("Performance.getMetrics");
+        return metrics.find((item) => item.name === "LayoutDuration")?.value ?? 0;
+      };
+      const coldSettingsLink = coldPage
+        .getByTestId("sidebar-account-dock")
+        .getByRole("link", { name: "设置", exact: true });
+      const layoutBefore = await getLayoutSec();
+      const t0 = Date.now();
+      await startLongTaskRecording(coldPage);
+      await coldSettingsLink.click();
+      await coldPage.getByRole("heading", { name: "常规", exact: true }).waitFor({
+        timeout: 10_000,
+      });
+      await settleFrames(coldPage, 2);
+      const coldSettingsLongTasks = await stopLongTaskRecording(coldPage);
+      const coldSettingsElapsedMs = Date.now() - t0;
+      const layoutAfter = await getLayoutSec();
+      await coldCdp.detach().catch(() => {});
+      scenarioD2 = {
+        coldSettingsLongTasks,
+        coldSettingsMaxLongTaskMs:
+          coldSettingsLongTasks.length > 0 ? Math.max(...coldSettingsLongTasks) : 0,
+        coldSettingsLayoutMs: Math.round((layoutAfter - layoutBefore) * 1000),
+        coldSettingsElapsedMs,
+      };
+    } finally {
+      await coldContext.close().catch(() => {});
+    }
+
+    // ── 场景 E：确定性 120Hz CJK + Markdown + KaTeX + Tool SSE 回放（含 KeepAliveStage 后台零 rAF 与淡入清理） ──
+    const streamContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    let scenarioE: RenderBudgetMetrics["scenarioE"];
+    try {
+      const streamPage = await streamContext.newPage();
+      await streamPage.addInitScript(() => {
+        try {
+          localStorage.setItem("chisabot.perf", "1");
+        } catch {}
+      });
+      await waitForWarmTranscript(streamPage, server.baseUrl);
+      await streamPage.evaluate(() => {
+        (
+          window as unknown as {
+            __chisabotPerf?: { reset: () => void };
+          }
+        ).__chisabotPerf?.reset();
+      });
+
+      // Start scoped MutationObserver + rAF tail jump sampler on virtual-transcript (never document.body).
+      await streamPage.evaluate(() => {
+        const host = document.querySelector<HTMLElement>(
+          '[data-testid="virtual-transcript"]',
+        );
+        const w = window as unknown as {
+          __eObserver?: MutationObserver;
+          __eRafId?: number;
+          __eActive?: boolean;
+          __eMutatedThisFrame?: boolean;
+          __eMutatedFrames?: number;
+          __eMaxJumpPx?: number;
+          __ePrevTailVisual?: number | null;
+        };
+        w.__eActive = true;
+        w.__eMutatedThisFrame = false;
+        w.__eMutatedFrames = 0;
+        w.__eMaxJumpPx = 0;
+        w.__ePrevTailVisual = null;
+        if (host && typeof MutationObserver === "function") {
+          const obs = new MutationObserver(() => {
+            w.__eMutatedThisFrame = true;
+          });
+          obs.observe(host, { childList: true, subtree: true, characterData: true });
+          w.__eObserver = obs;
+        }
+        const readTranslateY = (el: Element | null): number => {
+          if (!el) return 0;
+          const tr = getComputedStyle(el).transform;
+          if (!tr || tr === "none") return 0;
+          const m = tr.match(/matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([^)]+)\)/);
+          return m ? Number.parseFloat(m[1] ?? "0") || 0 : 0;
+        };
+        const sample = () => {
+          if (!w.__eActive) return;
+          if (w.__eMutatedThisFrame) {
+            w.__eMutatedFrames = (w.__eMutatedFrames ?? 0) + 1;
+            w.__eMutatedThisFrame = false;
+          }
+          const vp = document.querySelector<HTMLElement>(
+            '[data-slot="message-scroller-viewport"]',
+          );
+          const content = document.querySelector<HTMLElement>(
+            '[data-slot="message-scroller-content"]',
+          );
+          if (vp && vp.getAttribute("data-cb-pinned") === "true") {
+            const ty = readTranslateY(content);
+            const visualTail = vp.scrollHeight - vp.clientHeight - vp.scrollTop - ty;
+            const prevVisual = w.__ePrevTailVisual;
+            if (typeof prevVisual === "number") {
+              const jump = Math.abs(visualTail - prevVisual);
+              if (jump > (w.__eMaxJumpPx ?? 0)) {
+                w.__eMaxJumpPx = Math.round(jump * 100) / 100;
+              }
+            }
+            w.__ePrevTailVisual = visualTail;
+          } else {
+            w.__ePrevTailVisual = null;
+          }
+          w.__eRafId = requestAnimationFrame(sample);
+        };
+        w.__eRafId = requestAnimationFrame(sample);
+      });
+
+      const reqLog: string[] = [];
+      streamPage.on("request", (r) => {
+        if (r.url().includes("/api/conversations")) reqLog.push(`${r.method()} ${new URL(r.url()).pathname}`);
+      });
+      streamPage.on("pageerror", (e) => reqLog.push(`PAGEERR ${e.message}`));
+      const streamStartAt = Date.now();
+      await startLongTaskRecording(streamPage);
+      await sendPromptViaComposer(streamPage, "SCENARIO_E_120HZ");
+
+      // Measure responsive composer input mid-stream without interrupting replay.
+      await streamPage.waitForTimeout(160);
+      const inputStartAt = Date.now();
+      const midEditor = streamPage
+        .locator(
+          '.composer-shell [contenteditable="true"]:visible, .composer-shell textarea:visible',
+        )
+        .first();
+      await midEditor.click();
+      await streamPage.keyboard.insertText("输入响应");
+      await settleFrames(streamPage, 2);
+      const composerInputDuringStreamMs = Date.now() - inputStartAt;
+
+      try {
+        await streamPage.waitForFunction(
+          () => document.body.textContent?.includes("SCENARIO-E-DONE") ?? false,
+          undefined,
+          { timeout: 15_000 },
+        );
+      } catch (err) {
+        const diag = await streamPage.evaluate(() => ({
+          url: location.href,
+          textTail: (
+            document.querySelector('[data-testid="virtual-transcript"]')?.textContent ??
+            document.body?.textContent ??
+            ""
+          ).slice(-400),
+          editorText:
+            document.querySelector('.composer-shell [contenteditable="true"]')?.textContent ?? "",
+        }));
+        throw new Error(
+          `Scenario E wait failed: ${err instanceof Error ? err.message : String(err)}\nreqLog=${JSON.stringify(reqLog)}\ndiag=${JSON.stringify(diag)}`,
+        );
+      }
+      const streamEndAt = Date.now();
+      const streamDurationMs = Math.max(1, streamEndAt - streamStartAt);
+      const streamingLongTasks = await stopLongTaskRecording(streamPage);
+
+      // Allow follow-spring to finish gliding cleanly after the final chunk arrives.
+      await streamPage
+        .waitForFunction(
+          () => {
+            const vp = document.querySelector<HTMLElement>(
+              '[data-slot="message-scroller-viewport"]',
+            );
+            const content = document.querySelector<HTMLElement>(
+              '[data-slot="message-scroller-content"]',
+            );
+            return (
+              vp?.getAttribute("data-cb-follow-gliding") === null &&
+              (content?.style.transform ?? "") === ""
+            );
+          },
+          undefined,
+          { timeout: 1_500 },
+        )
+        .catch(() => {});
+      await settleFrames(streamPage, 2);
+
+      const streamMetrics = await streamPage.evaluate(() => {
+        const w = window as unknown as {
+          __eObserver?: MutationObserver;
+          __eRafId?: number;
+          __eActive?: boolean;
+          __eMutatedFrames?: number;
+          __eMaxJumpPx?: number;
+          __chisabotPerf?: {
+            enabled: boolean;
+            entries: () => Array<{ name: string; reason?: string }>;
+            summary: () => {
+              enabled: boolean;
+              counts: {
+                total: number;
+                streamVisible: number;
+                routeSwitch: number;
+                composerInput: number;
+                loaf: number;
+              };
+            };
+          };
+        };
+        w.__eActive = false;
+        w.__eObserver?.disconnect();
+        if (w.__eRafId !== undefined) cancelAnimationFrame(w.__eRafId);
+        const vp = document.querySelector<HTMLElement>(
+          '[data-slot="message-scroller-viewport"]',
+        );
+        const content = document.querySelector<HTMLElement>(
+          '[data-slot="message-scroller-content"]',
+        );
+        const perf = w.__chisabotPerf;
+        const streamFlushCount = perf
+          ? perf
+              .entries()
+              .filter(
+                (e) => e.name === "chisabot:stream-visible" && e.reason === "frame",
+              ).length
+          : 0;
+        return {
+          domMutationFrames: w.__eMutatedFrames ?? 0,
+          maxFrameJumpPx: w.__eMaxJumpPx ?? 0,
+          streamFlushCount,
+          finalGap: vp
+            ? Math.max(0, Math.round(vp.scrollHeight - vp.clientHeight - vp.scrollTop))
+            : -1,
+          finalTransform: content?.style.transform ?? "",
+          finalTextVisible:
+            vp?.textContent?.includes("SCENARIO-E-DONE") ?? false,
+          perfTelemetryEnabled: perf?.enabled === true,
+          perfSummaryCounts: perf?.summary().counts ?? {
+            total: 0,
+            streamVisible: 0,
+            routeSwitch: 0,
+            composerInput: 0,
+            loaf: 0,
+          },
+        };
+      });
+
+      // Wait 450ms after stream end (>320ms linger) to verify word-fade cleanup.
+      await streamPage.waitForTimeout(450);
+      await settleFrames(streamPage, 2);
+      const fadeCleanup = await streamPage.evaluate(() => ({
+        total: document.querySelectorAll("[data-word-fade]").length,
+        unsettled: document.querySelectorAll(
+          ".word-fading [data-word-fade]:not([data-word-settled])",
+        ).length,
+      }));
+
+      // KeepAliveStage hide/show fade replay check.
+      await streamPage.evaluate(() => {
+        const host = document.querySelector<HTMLElement>(
+          '[data-testid="virtual-transcript"]',
+        );
+        const w = window as unknown as { __replayedAnims?: number };
+        w.__replayedAnims = 0;
+        host?.addEventListener("animationstart", (evt) => {
+          const name = (evt as AnimationEvent).animationName || "";
+          if (/fade|word/i.test(name)) {
+            w.__replayedAnims = (w.__replayedAnims ?? 0) + 1;
+          }
+        });
+      });
+      await spaNavigateOnPage(streamPage, "/tasks");
+      await streamPage.getByRole("heading", { name: "任务中心", exact: true }).waitFor({
+        timeout: 10_000,
+      });
+      await streamPage.waitForTimeout(150);
+      await spaNavigateOnPage(streamPage, "/channel/ch-long");
+      await streamPage.waitForSelector('[data-testid="virtual-transcript"]', {
+        timeout: 10_000,
+      });
+      await settleFrames(streamPage, 4);
+      const returnFadeCheck = await streamPage.evaluate(() => ({
+        replayedFadeAnimations:
+          (window as unknown as { __replayedAnims?: number }).__replayedAnims ?? 0,
+        unsettledWordFadeAfterReturn: document.querySelectorAll(
+          ".word-fading [data-word-fade]:not([data-word-settled])",
+        ).length,
+      }));
+
+      // Background hidden tab streaming check: 0 active rAF ("frame") commits while hidden.
+      await sendPromptViaComposer(streamPage, "SCENARIO_E_BG");
+      await streamPage.waitForTimeout(100);
+      await spaNavigateOnPage(streamPage, "/tasks");
+      await streamPage.getByRole("heading", { name: "任务中心", exact: true }).waitFor({
+        timeout: 10_000,
+      });
+      await streamPage.evaluate(() => {
+        (
+          window as unknown as {
+            __chisabotPerf?: { reset: () => void };
+          }
+        ).__chisabotPerf?.reset();
+      });
+      await streamPage.waitForTimeout(450);
+      const backgroundHiddenRafCommits = await streamPage.evaluate(() => {
+        const perf = (
+          window as unknown as {
+            __chisabotPerf?: {
+              entries: () => Array<{ name: string; reason?: string }>;
+            };
+          }
+        ).__chisabotPerf;
+        if (!perf) return 0;
+        return perf
+          .entries()
+          .filter(
+            (e) => e.name === "chisabot:stream-visible" && e.reason === "frame",
+          ).length;
+      });
+
+      const streamSec = streamDurationMs / 1000;
+      scenarioE = {
+        chunkCount: SCENARIO_E_CHUNKS.length,
+        streamDurationMs,
+        streamFlushCount: streamMetrics.streamFlushCount,
+        streamFlushCommitsPerSec:
+          Math.round((streamMetrics.streamFlushCount / streamSec) * 100) / 100,
+        domMutationFrames: streamMetrics.domMutationFrames,
+        domMutationFramesPerSec:
+          Math.round((streamMetrics.domMutationFrames / streamSec) * 100) / 100,
+        backgroundHiddenRafCommits,
+        streamingLongTasks,
+        maxFrameJumpPx: streamMetrics.maxFrameJumpPx,
+        finalGap: streamMetrics.finalGap,
+        finalTransform: streamMetrics.finalTransform,
+        finalTextVisible: streamMetrics.finalTextVisible,
+        wordFadeCountAt450ms: fadeCleanup.total,
+        unsettledWordFadeAt450ms: fadeCleanup.unsettled,
+        replayedFadeAnimations: returnFadeCheck.replayedFadeAnimations,
+        unsettledWordFadeAfterReturn: returnFadeCheck.unsettledWordFadeAfterReturn,
+        composerInputDuringStreamMs,
+        perfTelemetryEnabled: streamMetrics.perfTelemetryEnabled,
+        perfSummaryCounts: streamMetrics.perfSummaryCounts,
+      };
+    } finally {
+      await streamContext.close().catch(() => {});
+    }
+
+    // ── 场景 F：200 条虚拟滚轮扫描、嵌套 <pre> 滚轮保护与输入框工具栏折叠 ──
+    const wheelContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    let scenarioF: RenderBudgetMetrics["scenarioF"];
+    try {
+      const wheelPage = await wheelContext.newPage();
+      await waitForWarmTranscript(wheelPage, server.baseUrl, "/channel/ch-long");
+
+      // F1: 200-row virtual wheel sweep (24 up + 24 down, 1 wheel per rAF).
+      const vpBox = await wheelPage
+        .locator('[data-slot="message-scroller-viewport"]')
+        .first()
+        .boundingBox();
+      if (!vpBox) {
+        throw new Error("未找到 message-scroller-viewport 以执行场景 F 滚轮扫描");
+      }
+      await wheelPage.mouse.move(
+        vpBox.x + vpBox.width / 2,
+        vpBox.y + vpBox.height / 2,
+      );
+      const wheelFrameDeltas = await wheelPage.evaluate(
+        () =>
+          new Promise<number[]>((resolve) => {
+            const vp = document.querySelector<HTMLElement>(
+              '[data-slot="message-scroller-viewport"]',
+            );
+            if (!vp) {
+              resolve([]);
+              return;
+            }
+            const deltas: number[] = [];
+            let prev = performance.now();
+            let step = 0;
+            const totalSteps = 48;
+            const tick = (now: number) => {
+              if (step > 0) deltas.push(now - prev);
+              prev = now;
+              if (step >= totalSteps) {
+                resolve(deltas);
+                return;
+              }
+              const deltaY = step < totalSteps / 2 ? -180 : 180;
+              vp.dispatchEvent(
+                new WheelEvent("wheel", {
+                  deltaY,
+                  deltaMode: 0,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+              vp.scrollTop = Math.max(
+                0,
+                Math.min(vp.scrollHeight - vp.clientHeight, vp.scrollTop + deltaY),
+              );
+              step += 1;
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }),
+      );
+
+      // F2: Nested <pre> wheel-up guard on real Markdown-rendered 60-line code block (/channel/ch-code).
+      await spaNavigateOnPage(wheelPage, "/channel/ch-code");
+      await wheelPage.waitForSelector("pre code", { timeout: 10_000 });
+      await settleFrames(wheelPage, 4);
+      const preSetup = await wheelPage.evaluate(() => {
+        const pre = document.querySelector<HTMLElement>("pre");
+        const vp = document.querySelector<HTMLElement>(
+          '[data-slot="message-scroller-viewport"]',
+        );
+        if (!pre || !vp) {
+          return { found: false, scrollableNaturally: false, beforeTop: 0, outerPinned: null };
+        }
+        const scrollableNaturally = pre.scrollHeight > pre.clientHeight + 4;
+        if (!scrollableNaturally) {
+          pre.style.maxHeight = "160px";
+          pre.style.overflowY = "auto";
+        }
+        pre.scrollTop = pre.scrollHeight;
+        vp.scrollTop = vp.scrollHeight;
+        vp.setAttribute("data-cb-pinned", "true");
+        const rect = pre.getBoundingClientRect();
+        return {
+          found: true,
+          scrollableNaturally,
+          beforeTop: pre.scrollTop,
+          outerPinned: vp.getAttribute("data-cb-pinned"),
+          cx: rect.left + rect.width / 2,
+          cy: rect.top + rect.height / 2,
+        };
+      });
+      let nestedPreAfterTop = preSetup.beforeTop;
+      let nestedPreOuterPinnedAfter: string | null = preSetup.outerPinned;
+      let nestedPreChainOutPinnedAfter: string | null = preSetup.outerPinned;
+      if (preSetup.found && typeof preSetup.cx === "number" && typeof preSetup.cy === "number") {
+        await wheelPage.mouse.move(preSetup.cx, preSetup.cy);
+        await wheelPage.mouse.wheel(0, -120);
+        await settleFrames(wheelPage, 3);
+        const midCheck = await wheelPage.evaluate(() => {
+          const pre = document.querySelector<HTMLElement>("pre");
+          const vp = document.querySelector<HTMLElement>(
+            '[data-slot="message-scroller-viewport"]',
+          );
+          return {
+            preTop: pre?.scrollTop ?? 0,
+            outerPinned: vp?.getAttribute("data-cb-pinned") ?? null,
+          };
+        });
+        nestedPreAfterTop = midCheck.preTop;
+        nestedPreOuterPinnedAfter = midCheck.outerPinned;
+
+        // Now jump <pre> to top (0) and wheel UP once more -> must chain out & detach outer pinned.
+        await wheelPage.evaluate(() => {
+          const pre = document.querySelector<HTMLElement>("pre");
+          if (pre) pre.scrollTop = 0;
+        });
+        await wheelPage.mouse.wheel(0, -120);
+        await settleFrames(wheelPage, 3);
+        nestedPreChainOutPinnedAfter = await wheelPage.evaluate(
+          () =>
+            document
+              .querySelector<HTMLElement>('[data-slot="message-scroller-viewport"]')
+              ?.getAttribute("data-cb-pinned") ?? null,
+        );
+      }
+
+      // F3: Composer toolbar/attachment collapse toggle (in compact mode if expand toggle is present, else shape toggle).
+      await spaNavigateOnPage(wheelPage, "/channel/ch-long");
+      await wheelPage.waitForSelector(".composer-shell", { timeout: 10_000 });
+      await settleFrames(wheelPage, 3);
+      let composerToggleTestId = "composer-shape-toggle";
+      let toggleBtn = wheelPage.locator('[data-testid="composer-expand"], [data-testid="composer-collapse"]').first();
+      if (await toggleBtn.isVisible().catch(() => false)) {
+        composerToggleTestId = (await toggleBtn.getAttribute("data-testid")) ?? "composer-expand";
+      } else {
+        toggleBtn = wheelPage.locator('[data-testid="composer-shape-toggle"]').first();
+      }
+      const wheelCdp = await wheelContext.newCDPSession(wheelPage);
+      await wheelCdp.send("Performance.enable");
+      const snapLayout = async () => {
+        const { metrics } = await wheelCdp.send("Performance.getMetrics");
+        return metrics.find((item) => item.name === "LayoutDuration")?.value ?? 0;
+      };
+      const layoutBeforeToggle = await snapLayout();
+      await startLongTaskRecording(wheelPage);
+      await toggleBtn.click();
+      await wheelPage.waitForTimeout(220);
+      await toggleBtn.click();
+      await wheelPage.waitForTimeout(220);
+      const composerToggleLongTasks = await stopLongTaskRecording(wheelPage);
+      const layoutAfterToggle = await snapLayout();
+      await wheelCdp.detach().catch(() => {});
+
+      scenarioF = {
+        wheelSampleCount: wheelFrameDeltas.length,
+        wheelFrameP50Ms: calcPercentile(wheelFrameDeltas, 50),
+        wheelFrameP95Ms: calcPercentile(wheelFrameDeltas, 95),
+        wheelFrameMaxMs: calcPercentile(wheelFrameDeltas, 100),
+        nestedPreFound: preSetup.found,
+        nestedPreScrollableNaturally: preSetup.scrollableNaturally,
+        nestedPreBeforeTop: preSetup.beforeTop,
+        nestedPreAfterTop,
+        nestedPreOuterPinnedBefore: preSetup.outerPinned,
+        nestedPreOuterPinnedAfter,
+        nestedPreChainOutPinnedAfter,
+        composerToggleTestId,
+        composerToggleLongTasks,
+        composerToggleLayoutMs: Math.round(
+          (layoutAfterToggle - layoutBeforeToggle) * 1000,
+        ),
+      };
+    } finally {
+      await wheelContext.close().catch(() => {});
+    }
+
     const metrics: RenderBudgetMetrics = {
       executablePath,
       scenarioA,
       scenarioB,
       scenarioC,
       scenarioD,
+      scenarioD2,
+      scenarioE,
+      scenarioF,
       screenshots,
     };
 
@@ -1208,6 +2128,94 @@ export async function runRenderBudgetSuite(
     if (scenarioD.routeSwitchMaxLayoutMs > 25) {
       failures.push(
         `场景 D 失败：跨 scope 切设置页/回对话 CDP LayoutDuration 为 ${scenarioD.routeSwitchMaxLayoutMs}ms（上限 ≤ 25ms；进设置=${scenarioD.enterSettingsLayoutMs}ms，回对话=${scenarioD.returnChatLayoutMs}ms）`,
+      );
+    }
+
+    if (scenarioD2.coldSettingsMaxLongTaskMs > 150) {
+      failures.push(
+        `场景 D2 失败：冷切设置页单次 Long Task 为 ${scenarioD2.coldSettingsMaxLongTaskMs}ms（上限 ≤ 150ms；清单=${JSON.stringify(scenarioD2.coldSettingsLongTasks)}）`,
+      );
+    }
+    if (scenarioD2.coldSettingsLayoutMs > 25) {
+      failures.push(
+        `场景 D2 失败：冷切设置页 CDP LayoutDuration 为 ${scenarioD2.coldSettingsLayoutMs}ms（上限 ≤ 25ms）`,
+      );
+    }
+
+    if (!scenarioE.perfTelemetryEnabled) {
+      failures.push("场景 E 失败：开启 chisabot.perf=1 后 window.__chisabotPerf 未启用");
+    }
+    if (scenarioE.streamFlushCommitsPerSec > 34) {
+      failures.push(
+        `场景 E 失败：前台流式合并提交频率为 ${scenarioE.streamFlushCommitsPerSec}/s（上限 ≤ 34/s）`,
+      );
+    }
+    if (scenarioE.backgroundHiddenRafCommits !== 0) {
+      failures.push(
+        `场景 E 失败：隐藏 KeepAliveStage 标签页期间出现 ${scenarioE.backgroundHiddenRafCommits} 次 rAF frame 提交（期望 0）`,
+      );
+    }
+    if (scenarioE.streamingLongTasks.length > 0) {
+      failures.push(
+        `场景 E 失败：120Hz 流式回放期间出现 >50ms Long Task：${JSON.stringify(scenarioE.streamingLongTasks)}`,
+      );
+    }
+    if (scenarioE.finalGap !== 0) {
+      failures.push(
+        `场景 E 失败：流结束后 finalGap=${scenarioE.finalGap}（期望 0）`,
+      );
+    }
+    if (scenarioE.finalTransform !== "") {
+      failures.push(
+        `场景 E 失败：流结束后 finalTransform="${scenarioE.finalTransform}"（期望 ""）`,
+      );
+    }
+    if (!scenarioE.finalTextVisible) {
+      failures.push("场景 E 失败：流结束后末尾标记文本不可见");
+    }
+    if (scenarioE.wordFadeCountAt450ms !== 0) {
+      failures.push(
+        `场景 E 失败：流结束 +450ms 后仍残留 ${scenarioE.wordFadeCountAt450ms} 个 [data-word-fade] 节点（期望 0）`,
+      );
+    }
+    if (
+      scenarioE.replayedFadeAnimations !== 0 ||
+      scenarioE.unsettledWordFadeAfterReturn !== 0
+    ) {
+      failures.push(
+        `场景 E 失败：KeepAliveStage 切回后重放淡入动画（replayed=${scenarioE.replayedFadeAnimations}, unsettled=${scenarioE.unsettledWordFadeAfterReturn}）`,
+      );
+    }
+
+    if (scenarioF.wheelFrameP95Ms > 20) {
+      failures.push(
+        `场景 F 失败：200 条虚拟列表滚轮扫描 p95 帧间隔为 ${scenarioF.wheelFrameP95Ms}ms（上限 ≤ 20ms）`,
+      );
+    }
+    if (
+      !scenarioF.nestedPreFound ||
+      scenarioF.nestedPreAfterTop >= scenarioF.nestedPreBeforeTop ||
+      scenarioF.nestedPreOuterPinnedAfter !== "true" ||
+      scenarioF.nestedPreChainOutPinnedAfter === "true"
+    ) {
+      failures.push(
+        `场景 F 失败：嵌套 <pre> 滚轮保护校验异常（${JSON.stringify({
+          found: scenarioF.nestedPreFound,
+          before: scenarioF.nestedPreBeforeTop,
+          after: scenarioF.nestedPreAfterTop,
+          outerPinnedAfter: scenarioF.nestedPreOuterPinnedAfter,
+          chainOutPinnedAfter: scenarioF.nestedPreChainOutPinnedAfter,
+        })}）`,
+      );
+    }
+    if (scenarioF.composerToggleLongTasks.length > 0) {
+      failures.push(
+        `场景 F 失败：输入框工具栏切换出现 >50ms Long Task：${JSON.stringify(scenarioF.composerToggleLongTasks)}`,
+      );
+    }
+    if (scenarioF.composerToggleLayoutMs > 25) {
+      failures.push(
+        `场景 F 失败：输入框工具栏切换 CDP LayoutDuration 为 ${scenarioF.composerToggleLayoutMs}ms（上限 ≤ 25ms）`,
       );
     }
 

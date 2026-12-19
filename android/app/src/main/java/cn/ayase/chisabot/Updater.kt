@@ -34,6 +34,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -47,6 +48,7 @@ private val SAFE_UPDATE_VERSION_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$
 private val SAFE_ABI_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$")
 private val HEX_SHA256_REGEX = Regex("^[0-9a-f]+$")
 private const val MAX_UPDATE_FEED_BYTES = 1024 * 1024
+internal const val MAX_UPDATE_APK_BYTES: Long = 256L * 1024L * 1024L
 internal const val UPDATE_DEFER_WINDOW_MS = 24L * 60L * 60L * 1000L
 internal const val PREF_UPDATE_DEFERRED_VERSION = "update_deferred_version"
 internal const val PREF_UPDATE_DEFERRED_AT = "update_deferred_at"
@@ -123,6 +125,62 @@ internal fun requireHttpsUpdateUrl(raw: String, label: String = "更新地址"):
         throw IllegalArgumentException("$label 不允许包含账号密码")
     }
     return parsed
+}
+
+/** 校验连接完成（含自动跟随重定向）后的最终响应状态码与最终 URL，阻断降级重定向或非 HTTPS 目标。 */
+internal fun validateConnectedUpdateResponse(statusCode: Int, finalUrl: String, label: String): URL {
+    val validated = try {
+        requireHttpsUpdateUrl(finalUrl, label)
+    } catch (e: IllegalArgumentException) {
+        throw SecurityException(e.message ?: "$label 不安全", e)
+    }
+    if (statusCode in 300..399) {
+        throw SecurityException("$label 重定向不受信任（HTTP $statusCode）")
+    }
+    if (statusCode !in 200..299) {
+        throw IOException("$label 请求失败（HTTP $statusCode）")
+    }
+    return validated
+}
+
+/** 有界复制更新包并流式计算 SHA-256，防止恶意/异常超大流耗尽缓存存储。 */
+internal fun copyApkBoundedWithSha256(
+    input: InputStream,
+    output: OutputStream,
+    maxBytes: Long = MAX_UPDATE_APK_BYTES,
+    checkActive: () -> Unit = {},
+    onProgress: (Long) -> Unit = {},
+): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    val buf = ByteArray(64 * 1024)
+    var done = 0L
+    while (true) {
+        checkActive()
+        val n = input.read(buf)
+        if (n < 0) break
+        done += n
+        if (done > maxBytes) {
+            throw SecurityException("更新包体积超过安全上限")
+        }
+        output.write(buf, 0, n)
+        md.update(buf, 0, n)
+        onProgress(done)
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
+}
+
+/** 校验更新包签名与当前安装应用签名一致；双方任一缺失均 fail-closed 拒绝安装。 */
+internal fun verifyUpdateSigner(installedSigner: ByteArray?, updateSigner: ByteArray?): String? {
+    if (updateSigner == null || updateSigner.isEmpty()) {
+        return "更新包没有签名或已损坏，无法安装"
+    }
+    if (installedSigner == null || installedSigner.isEmpty()) {
+        return "无法校验当前应用签名，已停止安装"
+    }
+    if (!installedSigner.contentEquals(updateSigner)) {
+        return "更新包签名和当前安装的不一致，无法覆盖安装——请先卸载，再安装同一个渠道出的包"
+    }
+    return null
 }
 
 /** 校验更新版本号满足安全白名单且不含路径穿越片段 `..`。 */
@@ -460,7 +518,8 @@ class Updater(private val activity: Activity) {
             setRequestProperty("Cache-Control", "no-cache")
         }
         val text = try {
-            requireHttpsUpdateUrl(conn.url.toString(), "更新源")
+            val status = conn.responseCode
+            validateConnectedUpdateResponse(status, conn.url.toString(), "更新源")
             conn.inputStream.use { readUtf8Bounded(it, MAX_UPDATE_FEED_BYTES, "更新源") }
         } finally {
             conn.disconnect()
@@ -572,10 +631,13 @@ class Updater(private val activity: Activity) {
                     readTimeout = 30_000
                 }
                 activeDownloadConn = conn
-                val md = MessageDigest.getInstance("SHA-256")
-                try {
-                    requireHttpsUpdateUrl(conn.url.toString(), "更新包地址")
+                val hex = try {
+                    val status = conn.responseCode
+                    validateConnectedUpdateResponse(status, conn.url.toString(), "更新包地址")
                     val total = conn.contentLengthLong
+                    if (total > MAX_UPDATE_APK_BYTES) {
+                        throw SecurityException("更新包体积超过安全上限")
+                    }
                     val indeterminate = shouldUseIndeterminateDownloadProgress(total)
                     withContext(Dispatchers.Main) {
                         if (alive() && dialog.isShowing) {
@@ -585,35 +647,34 @@ class Updater(private val activity: Activity) {
                             }
                         }
                     }
+                    val coroutineContext = currentCoroutineContext()
                     conn.inputStream.use { input ->
                         target.outputStream().use { output ->
-                            val buf = ByteArray(64 * 1024)
-                            var done = 0L
                             var last = -1
                             var lastUiAt = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                output.write(buf, 0, n)
-                                md.update(buf, 0, n)
-                                done += n
-                                if (!indeterminate) {
-                                    val pct = (done * 100 / total).toInt().coerceIn(0, 100)
-                                    val nowMs = SystemClock.uptimeMillis()
-                                    if (pct != last && (nowMs - lastUiAt >= 100L || pct >= 100)) {
-                                        last = pct
-                                        lastUiAt = nowMs
-                                        withContext(Dispatchers.Main) {
-                                            if (alive() && dialog.isShowing) {
-                                                bar.isIndeterminate = false
-                                                bar.progress = pct
-                                                label.text = activity.getString(R.string.update_download_progress, pct)
+                            copyApkBoundedWithSha256(
+                                input = input,
+                                output = output,
+                                maxBytes = MAX_UPDATE_APK_BYTES,
+                                checkActive = { coroutineContext.ensureActive() },
+                                onProgress = { done ->
+                                    if (!indeterminate) {
+                                        val pct = (done * 100 / total).toInt().coerceIn(0, 100)
+                                        val nowMs = SystemClock.uptimeMillis()
+                                        if (pct != last && (nowMs - lastUiAt >= 100L || pct >= 100)) {
+                                            last = pct
+                                            lastUiAt = nowMs
+                                            activity.runOnUiThread {
+                                                if (alive() && dialog.isShowing) {
+                                                    bar.isIndeterminate = false
+                                                    bar.progress = pct
+                                                    label.text = activity.getString(R.string.update_download_progress, pct)
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            }
+                                },
+                            )
                         }
                     }
                 } finally {
@@ -621,7 +682,6 @@ class Updater(private val activity: Activity) {
                     conn.disconnect()
                 }
                 currentCoroutineContext().ensureActive()
-                val hex = md.digest().joinToString("") { "%02x".format(it) }
                 if (hex != selectedAsset.sha256) throw UpdateChecksumException()
                 // 将 getPackageArchiveInfo APK 证书解析放在 Dispatchers.IO，避免阻塞 UI 线程 100–500ms。
                 Result.success(signatureProblem(target))
@@ -706,15 +766,10 @@ class Updater(private val activity: Activity) {
      * sha256 只保证下载没坏；装不上的两种签名问题在这里先说清楚：
      * 更新包没签名（CI 没配 keystore）；签名和当前安装的不一致（换了签名渠道，覆盖安装必失败）。
      */
-    @Suppress("DEPRECATION") // GET_SIGNATURES 在 API 28+ 已过时、旧签名 getPackage*(int) 在 API 33+ 已过时，老系统还需要
     private fun signatureProblem(apk: File): String? {
         val update = readPackageInfo(apk.absolutePath)?.let(::firstSigner)
-            ?: return "更新包没有签名或已损坏，无法安装"
         val mine = readPackageInfo(null)?.let(::firstSigner)
-        if (mine != null && !mine.contentEquals(update)) {
-            return "更新包签名和当前安装的不一致，无法覆盖安装——请先卸载，再安装同一个渠道出的包"
-        }
-        return null
+        return verifyUpdateSigner(mine, update)
     }
 
     /** path=null 读本机自己，否则读磁盘上的安装包。 */

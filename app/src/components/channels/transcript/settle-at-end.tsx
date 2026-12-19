@@ -7,6 +7,16 @@ import { useKeptSlot } from "@/components/layout/keep-alive";
 import { useMessageScroller } from "@/components/ui/message-scroller";
 import { useExternalConnection } from "@/hooks";
 import { isMessageHeld } from "@/lib/channels/focus-message";
+import {
+  followSpring,
+  getFollowScrollInflation,
+  isFollowSpringReducedMotion,
+  roundFollowDevicePx,
+  SPRING_SETTLE_EPSILON_PX,
+  SPRING_SETTLE_GRACE_MS,
+  setFollowScrollInflation,
+  stepFollowSpring,
+} from "@/lib/chat/follow-spring";
 import { TAIL_ANCHOR_SLACK_EVENT } from "@/lib/chat/tail-first-paint";
 import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
 import { objectConnectionKey } from "@/lib/connection-key";
@@ -19,6 +29,61 @@ export const SETTLE_AFTER_HYDRATE_MS = 2500;
 
 /** 外部触发跳转到历史消息时通知 SettleAtEnd 退出 pinned。 */
 export const DETACH_PIN_EVENT = "chisabot:scroll-detach-pin";
+
+/** 跟随弹簧滑移期间在视口上打标，供 reflow glide 等并发动画让位。 */
+export const FOLLOW_GLIDING_ATTR = "data-cb-follow-gliding";
+
+/** KeepAliveStage 返回标签页第 3 步派发的局部事件（bubbles: false）。 */
+export const TAB_RETURN_EVENT = "chisabot:tab-return";
+
+/** 视口宽度变化后暂抑跟随弹簧的窗口（ms），让位于 reflow glide 与 virtua 重测。 */
+export const REFLOW_SUPPRESS_MS = 220;
+
+/** 查询指定视口当前是否正在执行跟随弹簧滑移。 */
+export function isFollowSpringGliding(
+  viewport: Element | null | undefined,
+): boolean {
+  return viewport?.getAttribute(FOLLOW_GLIDING_ATTR) === "true";
+}
+
+/**
+ * 判断滚轮事件是否应由视口内部的嵌套滚动容器（如带纵向滚动条的 `<pre>`）消费。
+ * 若嵌套容器在滚轮方向尚有余量或开启了 `overscroll-behavior-y: contain|none`，返回 true，
+ * 此时外层 transcript 不应解除贴底 pin。
+ */
+export function shouldNestedScrollerGuardWheel(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+  deltaY: number,
+): boolean {
+  if (deltaY === 0 || !(target instanceof Element)) return false;
+  let node: Element | null = target;
+  while (node && node !== boundary) {
+    if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight + 1) {
+      const style = getComputedStyle(node);
+      const overflowY = style.overflowY;
+      const scrollable =
+        overflowY === "auto" ||
+        overflowY === "scroll" ||
+        overflowY === "overlay";
+      if (scrollable) {
+        const contained =
+          style.overscrollBehaviorY === "contain" ||
+          style.overscrollBehaviorY === "none";
+        if (contained) return true;
+        if (deltaY < 0 && node.scrollTop > 0.5) return true;
+        if (
+          deltaY > 0 &&
+          node.scrollTop + node.clientHeight < node.scrollHeight - 0.5
+        ) {
+          return true;
+        }
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
 
 /**
  * 对话滚动单一事实源（Single Source of Truth）：
@@ -88,7 +153,7 @@ export function SettleAtEndImpl({
     el.style.height = `${next}px`;
   };
 
-  const pinActionRef = useRef<(() => void) | null>(null);
+  const pinActionRef = useRef<((snap?: boolean) => void) | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 滚动位置状态机：状态放在 ref 里，只在 hydrating / 最新用户消息 / opening 变化时同步
   useLayoutEffect(() => {
@@ -99,7 +164,7 @@ export function SettleAtEndImpl({
     } else if (s.wasHydrating) {
       s.baseline = newestUserMessageId;
       if (!s.restore && s.pinned) {
-        pinActionRef.current?.();
+        pinActionRef.current?.(true);
       }
     } else if (newestUserMessageId !== s.baseline) {
       s.baseline = newestUserMessageId;
@@ -109,7 +174,7 @@ export function SettleAtEndImpl({
         s.anchorHold = false;
         if (s.slackPx > 0) setSlack(0);
         s.pinned = true;
-        pinActionRef.current?.();
+        pinActionRef.current?.(true);
       }
     }
     s.wasHydrating = hydrating;
@@ -117,14 +182,14 @@ export function SettleAtEndImpl({
 
   const lastSettleKey = useRef(settleKey);
   const scrollMaxCacheRef = useRef<number | null>(null);
-  // 流式增量或行高变更提交后，在进入下一帧 rAF / 绘制前同步校齐底部，消除 1 帧滞后。
+  // 流式增量或行高变更提交后，在进入下一帧 rAF / 绘制前同步校齐底部并启动弹簧滑移。
   useLayoutEffect(() => {
     scrollMaxCacheRef.current = null;
     if (lastSettleKey.current === settleKey) return;
     lastSettleKey.current = settleKey;
     const s = state.current;
     if (!s.hydrating && s.pinned && !s.restore && !s.anchorHold) {
-      pinActionRef.current?.();
+      pinActionRef.current?.(false);
     }
   }, [settleKey]);
 
@@ -162,7 +227,7 @@ export function SettleAtEndImpl({
         // hydrating 期间切走时历史锚点尚未落位，必须完整保留 s.restore 与 s.pinned，绝不覆盖为贴底。
         if (!data || data.kind === "hydrating") {
           if (!s.hydrating && s.restore) {
-            pinActionRef.current?.();
+            pinActionRef.current?.(true);
           }
           return;
         }
@@ -181,12 +246,12 @@ export function SettleAtEndImpl({
             if (typeof requestAnimationFrame === "function") {
               restoreRaf = requestAnimationFrame(() => {
                 restoreRaf = null;
-                pinActionRef.current?.();
+                pinActionRef.current?.(true);
               });
             }
             return;
           }
-          pinActionRef.current?.();
+          pinActionRef.current?.(true);
           return;
         }
         s.pinned = false;
@@ -269,12 +334,151 @@ export function SettleAtEndImpl({
         return ok;
       };
 
-      const pinNow = () => {
+      const trueMaxScroll = () =>
+        Math.max(
+          0,
+          element.scrollHeight -
+            element.clientHeight -
+            getFollowScrollInflation(element),
+        );
+
+      let springState = followSpring();
+      let springOffset = 0;
+      let lastWrittenTransformY = 0;
+      let springRafId: number | null = null;
+      let lastTickAt: number | null = null;
+      let lastGrowthAt: number | null = null;
+      let lastMax: number | null = null;
+      let lastClientHeight: number | null = null;
+      let lastClientWidth: number | null = null;
+      let reflowSuppressUntil = 0;
+
+      const syncGlidingAttr = (active: boolean) => {
+        if (active) {
+          if (element.getAttribute(FOLLOW_GLIDING_ATTR) !== "true") {
+            element.setAttribute(FOLLOW_GLIDING_ATTR, "true");
+          }
+        } else if (element.hasAttribute(FOLLOW_GLIDING_ATTR)) {
+          element.removeAttribute(FOLLOW_GLIDING_ATTR);
+        }
+      };
+
+      const writeSpringTransform = (offset: number) => {
+        const dpr =
+          typeof window !== "undefined" &&
+          Number.isFinite(window.devicePixelRatio)
+            ? window.devicePixelRatio
+            : 1;
+        const rounded =
+          Math.abs(offset) < SPRING_SETTLE_EPSILON_PX
+            ? 0
+            : roundFollowDevicePx(offset, dpr);
+        lastWrittenTransformY = rounded;
+        setFollowScrollInflation(element, Math.max(0, rounded));
+        if (rounded === 0) {
+          if (content.style.transform) content.style.transform = "";
+          syncGlidingAttr(false);
+        } else {
+          content.style.transform = `translateY(${rounded}px)`;
+          syncGlidingAttr(true);
+        }
+      };
+
+      const cancelSpringRaf = () => {
+        if (
+          springRafId !== null &&
+          typeof cancelAnimationFrame === "function"
+        ) {
+          cancelAnimationFrame(springRafId);
+        }
+        springRafId = null;
+      };
+
+      const resetSpring = (resetBaseline: boolean) => {
+        cancelSpringRaf();
+        springState = followSpring();
+        springOffset = 0;
+        lastTickAt = null;
+        lastGrowthAt = null;
+        if (resetBaseline) {
+          lastMax = null;
+          lastClientHeight = null;
+          lastClientWidth = null;
+          reflowSuppressUntil = 0;
+        }
+        writeSpringTransform(0);
+      };
+
+      const handoffSpringToScrollTop = () => {
+        // Capture both active transform and scrollTop BEFORE clearing transform so
+        // Chrome shrinking scrollHeight cannot cause double-subtraction.
+        const handoff = lastWrittenTransformY;
+        const rawScrollTop = element.scrollTop;
+        resetSpring(false);
+        if (Math.abs(handoff) >= SPRING_SETTLE_EPSILON_PX) {
+          const targetTop = Math.max(0, rawScrollTop - handoff);
+          scrollTopInstant(targetTop);
+          seenTop = element.scrollTop;
+        }
+      };
+
+      const scheduleSpringRaf = () => {
+        if (springRafId !== null) return;
+        if (typeof requestAnimationFrame !== "function") {
+          springOffset = 0;
+          lastTickAt = null;
+          writeSpringTransform(0);
+          return;
+        }
+        springRafId = requestAnimationFrame(tickSpring);
+      };
+
+      const tickSpring = (now: number) => {
+        springRafId = null;
+        if (
+          isKeptHidden() ||
+          !s.pinned ||
+          s.restore ||
+          s.anchorHold ||
+          held() ||
+          isFollowSpringReducedMotion()
+        ) {
+          resetSpring(false);
+          return;
+        }
+        const prevTick = lastTickAt !== null ? lastTickAt : now;
+        const dtMs = Math.max(0, Math.min(100, now - prevTick));
+        lastTickAt = now;
+        const frames = Math.max(0.25, dtMs / (1000 / 60));
+        const stepped = stepFollowSpring(
+          springState,
+          springOffset,
+          0,
+          frames,
+          frames,
+        );
+        springState = stepped.spring;
+        springOffset = stepped.offset;
+        if (Math.abs(springOffset) < SPRING_SETTLE_EPSILON_PX) {
+          springOffset = 0;
+          lastTickAt = null;
+          writeSpringTransform(0);
+          return;
+        }
+        writeSpringTransform(springOffset);
+        scheduleSpringRaf();
+      };
+
+      const pinNow = (snap = false) => {
         scrollMaxCacheRef.current = null;
         if (isKeptHidden()) return;
         syncPinnedAttr();
-        if (held()) return;
+        if (held()) {
+          resetSpring(true);
+          return;
+        }
         if (s.restore) {
+          resetSpring(true);
           if (toRemembered()) {
             if (!s.hydrating) s.restore = null;
             return;
@@ -286,10 +490,74 @@ export function SettleAtEndImpl({
             return;
           }
         }
-        if (!syncPinnedAttr()) return;
-        const max = Math.max(0, element.scrollHeight - element.clientHeight);
+        if (!syncPinnedAttr()) {
+          resetSpring(false);
+          return;
+        }
+        const now = performance.now();
+        const max = trueMaxScroll();
+        const clientHeight = element.clientHeight;
+        const clientWidth = element.clientWidth;
+        const prevMax = lastMax;
+        const prevClientHeight = lastClientHeight;
+        const widthChanged =
+          lastClientWidth !== null &&
+          clientWidth > 0 &&
+          Math.abs(clientWidth - lastClientWidth) > 0.5;
+        if (widthChanged) {
+          reflowSuppressUntil = now + REFLOW_SUPPRESS_MS;
+        }
+        const inReflowWindow = now < reflowSuppressUntil;
+        lastMax = max;
+        lastClientHeight = clientHeight;
+        if (clientWidth > 0) lastClientWidth = clientWidth;
         if (Math.abs(element.scrollTop - max) > 0.5) {
           scrollTopInstant(max);
+          seenTop = element.scrollTop;
+        }
+        if (
+          snap ||
+          s.hydrating ||
+          prevMax === null ||
+          prevClientHeight === null ||
+          prevClientHeight === 0 ||
+          max === 0 ||
+          widthChanged ||
+          inReflowWindow ||
+          isFollowSpringReducedMotion() ||
+          typeof requestAnimationFrame !== "function"
+        ) {
+          resetSpring(false);
+          return;
+        }
+        const deltaMax = max - prevMax;
+        if (Math.abs(deltaMax) >= SPRING_SETTLE_EPSILON_PX) {
+          if (
+            deltaMax > 0 &&
+            lastGrowthAt !== null &&
+            now - lastGrowthAt >= SPRING_SETTLE_GRACE_MS
+          ) {
+            springState = followSpring();
+          }
+          const sampleFrames =
+            lastGrowthAt !== null
+              ? Math.max(1, Math.min(30, (now - lastGrowthAt) / (1000 / 60)))
+              : 2;
+          const measured = stepFollowSpring(
+            springState,
+            springOffset,
+            deltaMax,
+            0,
+            sampleFrames,
+          );
+          springState = measured.spring;
+          springOffset = measured.offset;
+          if (deltaMax > 0) {
+            lastGrowthAt = now;
+          }
+          if (lastTickAt === null) lastTickAt = now;
+          writeSpringTransform(springOffset);
+          scheduleSpringRaf();
         }
       };
 
@@ -304,11 +572,17 @@ export function SettleAtEndImpl({
         s.restore = null;
         s.anchorHold = false;
         syncPinnedAttr();
+        handoffSpringToScrollTop();
       };
 
       const onWheel = (event: WheelEvent) => {
         lastScrollInputAt = performance.now();
-        if (event.deltaY < 0) detach();
+        if (event.deltaY < 0) {
+          if (shouldNestedScrollerGuardWheel(event.target, element, event.deltaY)) {
+            return;
+          }
+          detach();
+        }
       };
       const onTouchStart = (event: TouchEvent) => {
         touchLastY = event.touches?.[0]?.clientY ?? null;
@@ -361,6 +635,7 @@ export function SettleAtEndImpl({
           s.anchorHold = false;
           if (s.slackPx > 0) setSlack(0);
           s.pinned = true;
+          resetSpring(true);
           lastScrollInputAt = performance.now();
           syncPinnedAttr();
         }
@@ -378,7 +653,10 @@ export function SettleAtEndImpl({
           return;
         }
         const gap =
-          element.scrollHeight - element.scrollTop - element.clientHeight;
+          element.scrollHeight -
+          element.scrollTop -
+          element.clientHeight -
+          getFollowScrollInflation(element);
         if (gap <= 4) {
           setThreadUi(scrollKey, {
             scroll: {
@@ -472,7 +750,8 @@ export function SettleAtEndImpl({
             save();
             return;
           }
-          const scrollHeight = element.scrollHeight;
+          const scrollHeight =
+            element.scrollHeight - getFollowScrollInflation(element);
           const clientHeight = element.clientHeight;
           const maxScrollTop = scrollHeight - clientHeight;
           scrollMaxCacheRef.current = maxScrollTop;
@@ -491,10 +770,16 @@ export function SettleAtEndImpl({
         save();
       };
 
+      const onResizeObserved = () => pinNow(false);
+      const onComposerInsetSync = () => pinNow(true);
+      const onTabReturn = () => {
+        resetSpring(true);
+        pinNow(true);
+      };
       const sizes =
         typeof ResizeObserver === "undefined"
           ? null
-          : new ResizeObserver(pinNow);
+          : new ResizeObserver(onResizeObserved);
       if (sizes) {
         try {
           sizes.observe(content, { box: "border-box" });
@@ -514,6 +799,7 @@ export function SettleAtEndImpl({
         if (!(typeof px === "number" && px > 0)) return;
         event.preventDefault();
         scrollMaxCacheRef.current = null;
+        resetSpring(true);
         setSlack(s.slackPx + px);
         s.anchorHold = true;
         s.pinned = false;
@@ -530,17 +816,19 @@ export function SettleAtEndImpl({
       element.addEventListener("scroll", onScroll, { passive: true });
       element.addEventListener(TAIL_ANCHOR_SLACK_EVENT, onAnchorSlack);
       element.addEventListener(DETACH_PIN_EVENT, onDetachEvent);
-      element.addEventListener(COMPOSER_INSET_SYNC_EVENT, pinNow);
+      element.addEventListener(COMPOSER_INSET_SYNC_EVENT, onComposerInsetSync);
+      keptPage?.addEventListener(TAB_RETURN_EVENT, onTabReturn);
       rootEl?.addEventListener("click", onRootClick);
 
       // 聊天列表通过 lazyPart 替换骨架屏或从空态首次挂载时，通知已挂载的 ComposerDock 立即同步底部留白与观察器。
       element.dispatchEvent(
         new Event(COMPOSER_INSET_REQUEST_EVENT, { bubbles: true }),
       );
-      pinNow();
+      pinNow(true);
 
       return () => {
         pinActionRef.current = null;
+        resetSpring(true);
         if (saveTimer !== null) clearTimeout(saveTimer);
         finalWrite.current = null;
         sizes?.disconnect();
@@ -554,7 +842,11 @@ export function SettleAtEndImpl({
         element.removeEventListener("scroll", onScroll);
         element.removeEventListener(TAIL_ANCHOR_SLACK_EVENT, onAnchorSlack);
         element.removeEventListener(DETACH_PIN_EVENT, onDetachEvent);
-        element.removeEventListener(COMPOSER_INSET_SYNC_EVENT, pinNow);
+        element.removeEventListener(
+          COMPOSER_INSET_SYNC_EVENT,
+          onComposerInsetSync,
+        );
+        keptPage?.removeEventListener(TAB_RETURN_EVENT, onTabReturn);
         rootEl?.removeEventListener("click", onRootClick);
       };
     },

@@ -49,6 +49,13 @@ export const Route = createFileRoute("/_authed/_app/workflows/")({
   beforeLoad: requireExtra("workflows"),
   validateSearch: (search: Record<string, unknown>): { run?: string } =>
     typeof search.run === "string" ? { run: search.run } : {},
+  loader: ({ context }) => {
+    void import("@/lib/workflows")
+      .then(({ workflowLibraryQueryOptions }) =>
+        context.queryClient.prefetchQuery(workflowLibraryQueryOptions()),
+      )
+      .catch(() => undefined);
+  },
   component: WorkflowsPage,
 });
 

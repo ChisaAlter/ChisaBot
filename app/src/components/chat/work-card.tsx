@@ -1,9 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   setTimelineOpen,
   type TimelineAnchorState,
   TurnTimeline,
   TurnTimelineNode,
+  useDrawnOnceOpened,
+  useTimelineOpen,
 } from "@/components/chat/turn-timeline";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { useExternalConnection } from "@/hooks";
@@ -186,23 +188,7 @@ export function hasVisibleWorkRow({
   return visibleReasoning;
 }
 
-export function WorkRow({
-  calls,
-  turnKey,
-  live,
-  statusLabel,
-  agentId: _agentId,
-  notes,
-  reasoning,
-  reasoningSegments,
-  since,
-  unanswered = false,
-  embedded = false,
-  awaitingApproval = false,
-  showThinking: showThinkingProp,
-  open: controlledOpen,
-  onOpenChange,
-}: {
+type WorkRowProps = {
   calls: readonly WorkCall[];
   turnKey: string;
   live: boolean;
@@ -229,11 +215,99 @@ export function WorkRow({
   /** 可选外部受控展开态。 */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-}) {
+};
+
+function sameCalls(
+  a: readonly WorkCall[],
+  b: readonly WorkCall[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ca = a[i];
+    const cb = b[i];
+    if (
+      ca?.id !== cb?.id ||
+      ca?.name !== cb?.name ||
+      ca?.arguments !== cb?.arguments ||
+      ca?.done !== cb?.done ||
+      ca?.failed !== cb?.failed ||
+      ca?.stopped !== cb?.stopped
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameNotes(
+  a: readonly WorkNote[] | undefined,
+  b: readonly WorkNote[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]?.at !== b[i]?.at || a[i]?.text !== b[i]?.text) return false;
+  }
+  return true;
+}
+
+function sameReasoningSegments(
+  a: readonly LiveReasoningSegment[] | undefined,
+  b: readonly LiveReasoningSegment[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]?.id !== b[i]?.id || a[i]?.text !== b[i]?.text) return false;
+  }
+  return true;
+}
+
+function sameWorkRowProps(prev: WorkRowProps, next: WorkRowProps): boolean {
+  return (
+    prev.turnKey === next.turnKey &&
+    prev.live === next.live &&
+    prev.statusLabel === next.statusLabel &&
+    prev.agentId === next.agentId &&
+    prev.unanswered === next.unanswered &&
+    prev.embedded === next.embedded &&
+    prev.awaitingApproval === next.awaitingApproval &&
+    prev.showThinking === next.showThinking &&
+    prev.reasoning === next.reasoning &&
+    prev.since === next.since &&
+    prev.open === next.open &&
+    prev.onOpenChange === next.onOpenChange &&
+    sameCalls(prev.calls, next.calls) &&
+    sameNotes(prev.notes, next.notes) &&
+    sameReasoningSegments(prev.reasoningSegments, next.reasoningSegments)
+  );
+}
+
+export const WorkRow = memo(function WorkRow({
+  calls,
+  turnKey,
+  live,
+  statusLabel,
+  agentId: _agentId,
+  notes,
+  reasoning,
+  reasoningSegments,
+  since,
+  unanswered = false,
+  embedded = false,
+  awaitingApproval = false,
+  showThinking: showThinkingProp,
+  open: controlledOpen,
+  onOpenChange,
+}: WorkRowProps) {
   const scope = useConversationScope();
   const threadId = scope?.threadId;
   const storedShowThinking = useShowThinking();
   const showThinking = showThinkingProp ?? storedShowThinking;
+  const [storedOpen] = useTimelineOpen(turnKey);
+  const isOpen = controlledOpen ?? storedOpen;
+  const bodyDrawn = useDrawnOnceOpened(isOpen, turnKey);
   const liveReasoning = useLiveReasoningGroup(
     showThinking ? threadId : undefined,
     showThinking ? reasoningSegments : undefined,
@@ -263,6 +337,11 @@ export function WorkRow({
     });
     return changed ? mapped : calls;
   }, [calls, liveToolArgsMap]);
+  // Call unconditionally before `if (text === null) return null`; keep body mounted once opened for the 180ms collapse transition.
+  const steps = useMemo(
+    () => (bodyDrawn ? workTimeline(effectiveCalls, notes, live) : null),
+    [bodyDrawn, effectiveCalls, notes, live],
+  );
 
   if (live) turnStartedAt(turnKey, since ?? Date.now());
   const now = useNow(live);
@@ -361,8 +440,6 @@ export function WorkRow({
       ? reasoningPreviewLine(cleanReasoning)
       : "";
 
-  const steps = workTimeline(effectiveCalls, notes, live);
-
   return (
     <div
       className={cn("chat-work", embedded && "is-embedded")}
@@ -402,59 +479,65 @@ export function WorkRow({
         turnKey={turnKey}
         unanswered={unanswered}
       >
-        {hasReasoning ? (
-          <TurnTimelineNode
-            state={live && !hasRunningCall ? "running" : "done"}
-            title={live ? "思考中" : "思考过程"}
-          >
-            <div
-              className="tl-thought-box chat-work-reasoning"
-              data-surface="inset"
-              data-testid="chat-work-reasoning"
-            >
-              {cleanReasoning}
-            </div>
-          </TurnTimelineNode>
-        ) : null}
-        {steps.length > 0 || !hasReasoning ? (
-          <ol className="tl-steps-list chat-work-steps-list">
-            {steps.length === 0 ? (
-              <li>
-                <TurnTimelineNode state="running" title="正在准备" />
-              </li>
-            ) : (
-              steps.map((item, index) => (
-                <li
-                  className={
-                    item.kind === "note"
-                      ? "chat-work-note"
-                      : item.state === "running"
-                        ? "is-current"
-                        : undefined
-                  }
-                  data-kind={item.kind}
-                  data-state={item.state}
-                  // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
-                  key={`${index}:${item.text}`}
+        {steps !== null ? (
+          <>
+            {hasReasoning ? (
+              <TurnTimelineNode
+                state={live && !hasRunningCall ? "running" : "done"}
+                title={live ? "思考中" : "思考过程"}
+              >
+                <div
+                  className="tl-thought-box chat-work-reasoning"
+                  data-surface="inset"
+                  data-testid="chat-work-reasoning"
                 >
-                  <TurnTimelineNode
-                    state={stepAnchorState(item.kind, item.state)}
-                    title={
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 break-words">{item.text}</span>
-                        <ActivityJumpButton
-                          name={item.call?.name}
-                          toolCallId={item.call?.id}
-                        />
-                      </span>
-                    }
-                  />
-                </li>
-              ))
-            )}
-          </ol>
+                  {cleanReasoning}
+                </div>
+              </TurnTimelineNode>
+            ) : null}
+            {steps.length > 0 || !hasReasoning ? (
+              <ol className="tl-steps-list chat-work-steps-list">
+                {steps.length === 0 ? (
+                  <li>
+                    <TurnTimelineNode state="running" title="正在准备" />
+                  </li>
+                ) : (
+                  steps.map((item, index) => (
+                    <li
+                      className={
+                        item.kind === "note"
+                          ? "chat-work-note"
+                          : item.state === "running"
+                            ? "is-current"
+                            : undefined
+                      }
+                      data-kind={item.kind}
+                      data-state={item.state}
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
+                      key={`${index}:${item.text}`}
+                    >
+                      <TurnTimelineNode
+                        state={stepAnchorState(item.kind, item.state)}
+                        title={
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <span className="min-w-0 break-words">
+                              {item.text}
+                            </span>
+                            <ActivityJumpButton
+                              name={item.call?.name}
+                              toolCallId={item.call?.id}
+                            />
+                          </span>
+                        }
+                      />
+                    </li>
+                  ))
+                )}
+              </ol>
+            ) : null}
+          </>
         ) : null}
       </TurnTimeline>
     </div>
   );
-}
+}, sameWorkRowProps);

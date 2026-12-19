@@ -12,12 +12,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /**
@@ -87,11 +89,16 @@ internal object DefaultCookieStorage : CookieStorage {
         runCatching { CookieManager.getInstance()?.getCookie("$origin/") }.getOrNull()
 
     override fun removeAllCookies(onRemoved: () -> Unit) {
-        val cm = runCatching { CookieManager.getInstance() }.getOrNull() ?: return
-        runCatching {
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+        if (cm == null) {
+            onRemoved()
+            return
+        }
+        val started = runCatching {
             cm.removeAllCookies { onRemoved() }
             cm.flush()
-        }
+        }.isSuccess
+        if (!started) onRemoved()
     }
 
     override fun flush() {
@@ -247,15 +254,29 @@ class AppViewModel internal constructor(
 
     private var lastRenewSucceededAt = 0L
 
-    /** 账号密码登录会更换身份，不能继续使用扫码时属于上一个账号的续期令牌。 */
-    private fun replaceLogin(o: String, cookies: List<String>) {
+    /** 账号密码登录或切换单用户模式会更换身份，不能继续使用扫码时属于上一个账号的续期令牌；返回需解绑的旧 `(server, token)`。 */
+    private fun replaceLogin(o: String, cookies: List<String>): Pair<String?, String?> =
         synchronized(authStateLock) {
+            val prev = prefs.getString("deviceServer", null) to prefs.getString("deviceToken", null)
             clearDeviceBinding()
             clearNshState()
             lastRenewSucceededAt = 0L
-            setCookies(o, cookies)
+            if (cookies.isNotEmpty()) setCookies(o, cookies)
             prefs.edit().putString("server", o).putBoolean("loggedIn", true).apply()
+            prev
         }
+
+    private suspend fun clearAllCookiesForDirectAccess(expectedOrigin: String) {
+        val stillDirect = synchronized(authStateLock) {
+            origin() == expectedOrigin && deviceToken == null
+        }
+        if (!stillDirect) return
+        val done = CompletableDeferred<Unit>()
+        cookies.removeAllCookies {
+            cookies.flush()
+            done.complete(Unit)
+        }
+        withTimeoutOrNull(2_000L) { done.await() }
     }
 
     private fun setCookies(o: String, lines: List<String>) {
@@ -315,22 +336,23 @@ class AppViewModel internal constructor(
         val o = gateway.normalize(serverInput)
         gateway.probe(o, null)
         val nextCookies = gateway.login(o, username.trim(), password, remember)
-        val oldServer = prefs.getString("deviceServer", null)
-        val oldToken = prefs.getString("deviceToken", null)
-        replaceLogin(o, nextCookies)
+        val (oldServer, oldToken) = replaceLogin(o, nextCookies)
         prefs.edit().putString("username", username.trim()).putBoolean("remember", remember).apply()
-        if (oldServer != null && oldToken != null) gateway.unenroll(oldServer, oldToken)
+        if (oldServer != null && oldToken != null) {
+            viewModelScope.launch(ioDispatcher) { gateway.unenroll(oldServer, oldToken) }
+        }
         saveRecent(o)
     }
 
-    /** 没有登录网关的服务器（自己部署、本机预览）：只记地址，直接进。 */
+    /** 没有登录网关的服务器（自己部署、本机预览）：校验免登录可用后清掉旧会话 Cookie 再进入。 */
     suspend fun openWithoutGateway(serverInput: String) = withContext(ioDispatcher) {
         val o = gateway.normalize(serverInput)
         gateway.requireDirectAccess(o)
-        val oldServer = prefs.getString("deviceServer", null)
-        val oldToken = prefs.getString("deviceToken", null)
-        replaceLogin(o, emptyList())
-        if (oldServer != null && oldToken != null) gateway.unenroll(oldServer, oldToken)
+        val (oldServer, oldToken) = replaceLogin(o, emptyList())
+        clearAllCookiesForDirectAccess(o)
+        if (oldServer != null && oldToken != null) {
+            viewModelScope.launch(ioDispatcher) { gateway.unenroll(oldServer, oldToken) }
+        }
         saveRecent(o)
     }
 

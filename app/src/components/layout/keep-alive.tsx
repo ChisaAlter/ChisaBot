@@ -11,6 +11,11 @@ import {
 } from "react";
 import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
 import {
+  flushForegroundThread,
+  setThreadVisibility,
+} from "@/lib/chat/stream-flush";
+import { settleCatchUpFades } from "@/lib/chat/word-fade";
+import {
   createKeptVisibility,
   KeptVisibilityContext,
   KeptVisibleContext,
@@ -85,6 +90,12 @@ export type KeptSlot = {
   slotKey: string;
   onEvict: (cb: () => void) => () => void;
   registerScroll: (handler: KeptScrollHandler) => () => void;
+  /**
+   * Registers an active stream `threadId` owned by this kept page when
+   * `slotKey` (e.g. `channelId`) differs from `threadId`. Ref-counted so
+   * thread switches and unmount cleanly restore visibility.
+   */
+  registerThreadId: (threadId: string) => () => void;
 };
 const KeptSlotContext = createContext<KeptSlot | null>(null);
 /** 在 `KeepAliveStage` 留着的一页里读这一段的信息；不在里面时是 `null`。 */
@@ -389,13 +400,13 @@ function KeptSlotInner<T>({
 
   // 不让读的组件重画的那份「看不看得见」（`useKeptVisibility`）：同一个对象，提交后改值、通知订阅者。
   const [visibility] = useState(() => createKeptVisibility(visible));
-  useExternalConnection(`${entryId}:${visible}`, () => {
-    visibility.set(visible);
-  });
 
   // 给页面里用的这一段的信息（P3-3 接口）。
   const evictCbs = useRef(new Set<() => void>());
   const scrollHandlers = useRef(new Set<KeptScrollHandler>());
+  const threadRefCounts = useRef(new Map<string, number>());
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const [slot] = useState<KeptSlot>(() => ({
     slotKey,
     onEvict: (cb) => {
@@ -405,6 +416,27 @@ function KeptSlotInner<T>({
     registerScroll: (handler) => {
       scrollHandlers.current.add(handler);
       return () => scrollHandlers.current.delete(handler);
+    },
+    registerThreadId: (threadId) => {
+      if (!threadId) return () => {};
+      const counts = threadRefCounts.current;
+      const prev = counts.get(threadId) ?? 0;
+      counts.set(threadId, prev + 1);
+      if (prev === 0) {
+        setThreadVisibility(threadId, visibleRef.current);
+      }
+      let removed = false;
+      return () => {
+        if (removed) return;
+        removed = true;
+        const current = counts.get(threadId) ?? 0;
+        if (current <= 1) {
+          counts.delete(threadId);
+          setThreadVisibility(threadId, true);
+        } else {
+          counts.set(threadId, current - 1);
+        }
+      };
     },
   }));
   useExternalConnection(true, () => () => {
@@ -503,6 +535,50 @@ function KeptSlotInner<T>({
       return () => window.clearTimeout(timerId);
     },
   );
+  const firstVisibilitySync = useRef(true);
+  const cancelCatchUpRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const isFirst = firstVisibilitySync.current;
+    firstVisibilitySync.current = false;
+    visibility.set(visible);
+    if (!visible) {
+      cancelCatchUpRef.current?.();
+      cancelCatchUpRef.current = null;
+    }
+    const threadIds = new Set<string>();
+    if (slotKey) threadIds.add(slotKey);
+    for (const tid of threadRefCounts.current.keys()) threadIds.add(tid);
+    for (const tid of threadIds) {
+      setThreadVisibility(tid, visible);
+    }
+    if (!el || !visible || isFirst) return;
+    // Tab-return 3-step sequence (strict order, before paint):
+    // 1. Drain queued foreground deltas immediately (useSmoothText snaps cut = target.length).
+    for (const tid of threadIds) {
+      flushForegroundThread(tid);
+    }
+    // 2. Stamp existing + imminent catch-up word-fade nodes on scoped container (never document.body).
+    cancelCatchUpRef.current?.();
+    cancelCatchUpRef.current = settleCatchUpFades(el);
+    // 3. Notify scoped listeners (e.g. M5 SettleAtEnd) to snap offset = 0.
+    el.dispatchEvent(new CustomEvent("chisabot:tab-return", { bubbles: false }));
+  }, [slotKey, visible, visibility]);
+
+  useLayoutEffect(() => {
+    return () => {
+      cancelCatchUpRef.current?.();
+      cancelCatchUpRef.current = null;
+      // Restore default visibility on unmount without wiping active background streams.
+      const threadIds = new Set<string>();
+      if (slotKey) threadIds.add(slotKey);
+      for (const tid of threadRefCounts.current.keys()) threadIds.add(tid);
+      for (const tid of threadIds) {
+        setThreadVisibility(tid, true);
+      }
+    };
+  }, [slotKey]);
+
   const firstLayout = useRef(true);
   useLayoutEffect(() => {
     const el = box.current;

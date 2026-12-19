@@ -48,6 +48,13 @@ export const Route = createFileRoute("/_authed/settings/")({
       });
     }
   },
+  loader: ({ context }) => {
+    void import("@/lib/settings/queries")
+      .then(({ instructionsQueryOptions }) =>
+        context.queryClient.prefetchQuery(instructionsQueryOptions()),
+      )
+      .catch(() => undefined);
+  },
   component: RouteComponent,
 });
 

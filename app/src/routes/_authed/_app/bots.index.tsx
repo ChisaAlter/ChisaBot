@@ -66,6 +66,10 @@ const MainBotPickerDialog = lazyDialog(() =>
 
 export const Route = createFileRoute("/_authed/_app/bots/")({
   head: () => pageHead("机器人"),
+  loader: ({ context }) => {
+    void context.queryClient.prefetchQuery(agentListQueryOptions());
+    void context.queryClient.prefetchQuery(botAttentionQueryOptions());
+  },
   component: BotsPage,
 });
 

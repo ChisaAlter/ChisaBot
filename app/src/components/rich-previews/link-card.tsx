@@ -457,27 +457,17 @@ export function LinkCard({
 
   if (!href) return null;
   const waiting = needs && query.isPending && !query.isError;
-  if (waiting && !cached && !fields.image) {
-    return (
-      <LinkCardSkeleton
-        className={className}
-        deckStateClass={deckStateClass}
-        isDeckCard={isDeckCard}
-        layer={layer}
-        site={given.title ? fields.site : null}
-        slot={slot}
-        stackIndex={stackIndex}
-        stackTotal={stackTotal}
-        title={given.title ? fields.title : null}
-        url={href}
-      />
-    );
-  }
+  const loading = waiting && !cached && !fields.image;
 
-  // 一律竖版大卡（§48.2）：没有预览图时图区画横幅，不再收成小横卡。
+  // 一律竖版大卡（§48.2）：预览拉取中先呈现可点击的链接卡骨架（保留原链接直达，避免正文移除裸网址后卡片长期不可点）；
+  // 取完后无预览图时图区画横幅，不再收成小横卡。
   const title = cleanLinkTitle(fields.title);
-  const favicon = fields.favicon && !iconBroken ? fields.favicon : null;
-  const line = fields.extra ? `${fields.site} · ${fields.extra}` : fields.site;
+  const favicon = !loading && fields.favicon && !iconBroken ? fields.favicon : null;
+  const line =
+    fields.extra &&
+    !fields.site.toLowerCase().includes(fields.extra.toLowerCase())
+      ? `${fields.site} · ${fields.extra}`
+      : fields.site;
   const media = linkMediaRatio(fields.imageWidth, fields.imageHeight, href);
   const square = media.square || img.square;
   // 小图（比卡窄）：按原始尺寸整张放进框里居中，不放大、不裁。
@@ -487,8 +477,8 @@ export function LinkCard({
     fields.imageWidth && fields.imageHeight
       ? { width: fields.imageWidth, height: fields.imageHeight }
       : { width: 1200, height: Math.round(1200 / media.ratio) };
-  const showPhoto = Boolean(img.src) && !img.broken && !fields.imageAvatar;
-  const avatar = fields.imageAvatar && img.src && !img.broken ? img.src : null;
+  const showPhoto = !loading && Boolean(img.src) && !img.broken && !fields.imageAvatar;
+  const avatar = !loading && fields.imageAvatar && img.src && !img.broken ? img.src : null;
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 外层画廊卡容器仅代理悬停与焦点冒泡，真实交互控件为内部的 <a> 与追问 <button>
@@ -511,12 +501,15 @@ export function LinkCard({
     >
       <a
         aria-label={`${title}（${line}），在新窗口打开`}
-        className="lc-card"
+        className={cn("lc-card", loading && "lc-loading")}
         data-degraded={
-          fields.degraded || (needs && query.isError) ? "" : undefined
+          !loading && (fields.degraded || (needs && query.isError))
+            ? ""
+            : undefined
         }
         data-kind={video ? "video" : undefined}
         data-layout="image"
+        data-loading={loading ? "" : undefined}
         data-surface="control"
         data-testid="link-card"
         data-tool-call={toolCallId ?? undefined}
@@ -536,13 +529,13 @@ export function LinkCard({
         }
       >
         <span
-          className="lc-media"
+          className={cn("lc-media", loading && "lc-skel-block")}
           data-ratio={media.source}
           data-fit={showPhoto && (square || small) ? "contain" : undefined}
           data-square={showPhoto && square ? "" : undefined}
           style={{ aspectRatio: String(media.ratio) }}
         >
-          {showPhoto && img.src ? (
+          {loading ? null : showPhoto && img.src ? (
             <>
               <img
                 alt=""
