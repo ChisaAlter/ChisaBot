@@ -1237,10 +1237,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     gap: 2px;
   }
 
-  .a-monolith .glass-composer .model-pill .model-pill-thread {
-    display: none;
-  }
-
   .a-monolith .glass-composer .model-pill-chevron {
     width: 11px;
     height: 11px;

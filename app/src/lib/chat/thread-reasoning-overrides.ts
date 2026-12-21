@@ -12,16 +12,12 @@ export const THREAD_REASONING_EFFORTS = [
 
 export type ThreadReasoningEffort = (typeof THREAD_REASONING_EFFORTS)[number];
 
-export type ModelSwitchScope = "thread" | "bot_default";
-
-export type ThreadModelOverride = {
+export type ThreadReasoningOverride = {
   readonly reasoningEffort?: ThreadReasoningEffort;
-  readonly modelId?: string;
 };
 
-export type ForwardedThreadOverride = {
+export type ForwardedReasoningOverride = {
   readonly reasoningEffort: ThreadReasoningEffort;
-  readonly model?: string;
 };
 
 export type ThreadReasoningEffortOption = {
@@ -72,16 +68,15 @@ export const THREAD_REASONING_EFFORT_OPTIONS: readonly ThreadReasoningEffortOpti
     },
   ] as const;
 
-export const EMPTY_THREAD_MODEL_OVERRIDE: ThreadModelOverride = Object.freeze(
-  {},
-);
+export const EMPTY_THREAD_REASONING_OVERRIDE: ThreadReasoningOverride =
+  Object.freeze({});
 
-const STORAGE_PREFIX = "chisabot-thread-model-overrides:v1:";
+const STORAGE_PREFIX = "chisabot-thread-reasoning-overrides:v1:";
 const MAX_STORED_THREADS = 120;
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 type StoredOverrideEntry = {
-  readonly snapshot: ThreadModelOverride;
+  readonly snapshot: ThreadReasoningOverride;
   readonly updatedAt: number;
 };
 
@@ -129,7 +124,7 @@ function storageKeyForAccount(accountKey: string): string {
   return `${STORAGE_PREFIX}${JSON.stringify(accountKey)}`;
 }
 
-export function resolveThreadOverrideAccount(
+export function resolveThreadReasoningAccount(
   explicitAccountId?: string | null,
 ): string {
   if (typeof explicitAccountId === "string" && explicitAccountId.trim()) {
@@ -163,7 +158,7 @@ function notifyThreadListeners(threadId: string): void {
 }
 
 /** 显式切换覆盖存储所属账号（多账号隔离测试或账号切换钩子调用）。 */
-export function setThreadOverrideAccount(accountId: string | null): void {
+export function setThreadReasoningAccount(accountId: string | null): void {
   const normalized =
     typeof accountId === "string" && accountId.trim() ? accountId.trim() : null;
   if (explicitOverrideAccountId === normalized) return;
@@ -172,51 +167,37 @@ export function setThreadOverrideAccount(accountId: string | null): void {
 }
 
 /** 从认证上下文同步当前登录用户 ID（当未显式调用 setDraftFileAccount 时作为账号隔离兜底）。 */
-export function syncThreadOverrideAccount(
+export function syncThreadReasoningAccount(
   accountId: string | null | undefined,
 ): void {
   const normalized =
     typeof accountId === "string" && accountId.trim() ? accountId.trim() : null;
   if (syncedAuthAccountId === normalized) return;
-  const before = resolveThreadOverrideAccount();
+  const before = resolveThreadReasoningAccount();
   syncedAuthAccountId = normalized;
-  const after = resolveThreadOverrideAccount();
+  const after = resolveThreadReasoningAccount();
   if (before !== after) {
     notifyAllListeners();
   }
 }
 
-function normalizeSnapshot(
+function normalizeEffort(
   reasoningEffort: ThreadReasoningEffort | undefined,
-  modelId: string | undefined,
-): ThreadModelOverride {
-  const cleanEffort =
-    reasoningEffort &&
+): ThreadReasoningEffort | undefined {
+  return reasoningEffort &&
     isThreadReasoningEffort(reasoningEffort) &&
     reasoningEffort !== "default"
-      ? reasoningEffort
-      : undefined;
-  const trimmedModel =
-    typeof modelId === "string" && modelId.trim().length > 0
-      ? modelId.trim()
-      : undefined;
-  if (!cleanEffort && !trimmedModel) {
-    return EMPTY_THREAD_MODEL_OVERRIDE;
-  }
-  return Object.freeze({
-    ...(cleanEffort ? { reasoningEffort: cleanEffort } : {}),
-    ...(trimmedModel ? { modelId: trimmedModel } : {}),
-  });
+    ? reasoningEffort
+    : undefined;
 }
 
-function snapshotsEqual(
-  a: ThreadModelOverride,
-  b: ThreadModelOverride,
-): boolean {
-  return (
-    (a.reasoningEffort ?? undefined) === (b.reasoningEffort ?? undefined) &&
-    (a.modelId ?? undefined) === (b.modelId ?? undefined)
-  );
+function snapshotFor(
+  effort: ThreadReasoningEffort | undefined,
+): ThreadReasoningOverride {
+  const clean = normalizeEffort(effort);
+  return clean
+    ? Object.freeze({ reasoningEffort: clean })
+    : EMPTY_THREAD_REASONING_OVERRIDE;
 }
 
 function loadBucket(accountKey: string): AccountBucket {
@@ -245,7 +226,6 @@ function loadBucket(accountKey: string): AccountBucket {
         continue;
       const record = item as {
         reasoningEffort?: unknown;
-        modelId?: unknown;
         updatedAt?: unknown;
       };
       const updatedAt =
@@ -257,10 +237,8 @@ function loadBucket(accountKey: string): AccountBucket {
       const effort = isThreadReasoningEffort(record.reasoningEffort)
         ? record.reasoningEffort
         : undefined;
-      const modelId =
-        typeof record.modelId === "string" ? record.modelId : undefined;
-      const snapshot = normalizeSnapshot(effort, modelId);
-      if (snapshot === EMPTY_THREAD_MODEL_OVERRIDE) continue;
+      const snapshot = snapshotFor(effort);
+      if (snapshot === EMPTY_THREAD_REASONING_OVERRIDE) continue;
       entries.push([threadId, { snapshot, updatedAt }]);
     }
     entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
@@ -292,17 +270,14 @@ function persistBucket(accountKey: string, bucket: AccountBucket): void {
     const serialized: Record<
       string,
       {
-        reasoningEffort?: ThreadReasoningEffort;
-        modelId?: string;
+        reasoningEffort: ThreadReasoningEffort;
         updatedAt: number;
       }
     > = {};
     for (const [threadId, entry] of sorted) {
+      if (!entry.snapshot.reasoningEffort) continue;
       serialized[threadId] = {
-        ...(entry.snapshot.reasoningEffort
-          ? { reasoningEffort: entry.snapshot.reasoningEffort }
-          : {}),
-        ...(entry.snapshot.modelId ? { modelId: entry.snapshot.modelId } : {}),
+        reasoningEffort: entry.snapshot.reasoningEffort,
         updatedAt: entry.updatedAt,
       };
     }
@@ -315,98 +290,72 @@ function persistBucket(accountKey: string, bucket: AccountBucket): void {
   }
 }
 
-export function hasActiveThreadModelOverride(
-  override: ThreadModelOverride | null | undefined,
+export function hasActiveThreadReasoningOverride(
+  override: ThreadReasoningOverride | null | undefined,
 ): boolean {
   if (!override) return false;
   return Boolean(
-    override.modelId ||
-      (override.reasoningEffort && override.reasoningEffort !== "default"),
+    override.reasoningEffort && override.reasoningEffort !== "default",
   );
 }
 
-export function getThreadModelOverride(
+export function getThreadReasoningOverride(
   threadId: string | undefined,
   accountId?: string | null,
-): ThreadModelOverride {
-  if (!threadId) return EMPTY_THREAD_MODEL_OVERRIDE;
-  const accountKey = resolveThreadOverrideAccount(accountId);
+): ThreadReasoningOverride {
+  if (!threadId) return EMPTY_THREAD_REASONING_OVERRIDE;
+  const accountKey = resolveThreadReasoningAccount(accountId);
   const bucket = loadBucket(accountKey);
-  return bucket.get(threadId)?.snapshot ?? EMPTY_THREAD_MODEL_OVERRIDE;
+  return bucket.get(threadId)?.snapshot ?? EMPTY_THREAD_REASONING_OVERRIDE;
 }
 
-export function setThreadModelOverride(
+export function setThreadReasoningOverride(
   threadId: string | undefined,
-  patch: {
-    readonly reasoningEffort?: ThreadReasoningEffort | null;
-    readonly modelId?: string | null;
-  },
+  reasoningEffort: ThreadReasoningEffort | null | undefined,
   accountId?: string | null,
-): ThreadModelOverride {
-  if (!threadId) return EMPTY_THREAD_MODEL_OVERRIDE;
-  const accountKey = resolveThreadOverrideAccount(accountId);
+): ThreadReasoningOverride {
+  if (!threadId) return EMPTY_THREAD_REASONING_OVERRIDE;
+  const accountKey = resolveThreadReasoningAccount(accountId);
   const bucket = loadBucket(accountKey);
-  const current = bucket.get(threadId)?.snapshot ?? EMPTY_THREAD_MODEL_OVERRIDE;
-
-  const nextEffort =
-    patch.reasoningEffort !== undefined
-      ? (patch.reasoningEffort ?? undefined)
-      : current.reasoningEffort;
-  const nextModel =
-    patch.modelId !== undefined ? (patch.modelId ?? undefined) : current.modelId;
-
-  const nextSnapshot = normalizeSnapshot(nextEffort, nextModel);
-  if (snapshotsEqual(current, nextSnapshot)) {
+  const current =
+    bucket.get(threadId)?.snapshot ?? EMPTY_THREAD_REASONING_OVERRIDE;
+  const nextSnapshot = snapshotFor(reasoningEffort ?? undefined);
+  if (current.reasoningEffort === nextSnapshot.reasoningEffort) {
     return current;
   }
 
-  if (nextSnapshot === EMPTY_THREAD_MODEL_OVERRIDE) {
+  if (nextSnapshot === EMPTY_THREAD_REASONING_OVERRIDE) {
     bucket.delete(threadId);
   } else {
-    bucket.set(threadId, {
-      snapshot: nextSnapshot,
-      updatedAt: Date.now(),
-    });
+    bucket.set(threadId, { snapshot: nextSnapshot, updatedAt: Date.now() });
   }
   persistBucket(accountKey, bucket);
   notifyThreadListeners(threadId);
   return nextSnapshot;
 }
 
-export function clearThreadModelOverride(
+export function clearThreadReasoningOverride(
   threadId: string | undefined,
-  options?: {
-    readonly keepReasoningEffort?: boolean;
-    readonly accountId?: string | null;
-  },
+  accountId?: string | null,
 ): void {
-  if (!threadId) return;
-  if (options?.keepReasoningEffort) {
-    setThreadModelOverride(threadId, { modelId: null }, options.accountId);
-    return;
-  }
-  setThreadModelOverride(
-    threadId,
-    { reasoningEffort: null, modelId: null },
-    options?.accountId,
-  );
+  setThreadReasoningOverride(threadId, null, accountId);
 }
 
 /**
- * 将 `/channel/new` 新话题页按 `new:<agentId>` 暂存的单会话覆盖原子沿用到新建会话 `targetThreadId`。
+ * 将 `/channel/new` 新话题页按 `new:<agentId>` 暂存的单会话思考深度原子沿用到新建会话 `targetThreadId`。
  * 若目标会话已有覆盖或不存在新话题暂存覆盖，则保持原样不污染已有会话。
  */
-export function adoptNewTopicThreadOverride(
+export function adoptNewTopicReasoningOverride(
   agentId: string | undefined,
   targetThreadId: string | undefined,
   accountId?: string | null,
-): ThreadModelOverride {
-  if (!agentId || !targetThreadId) return EMPTY_THREAD_MODEL_OVERRIDE;
+): ThreadReasoningOverride {
+  if (!agentId || !targetThreadId) return EMPTY_THREAD_REASONING_OVERRIDE;
   const seedKey = newTopicThreadKey(agentId);
   if (targetThreadId === seedKey) {
-    return getThreadModelOverride(seedKey, accountId);
+    return getThreadReasoningOverride(seedKey, accountId);
   }
-  const accountKey = resolveThreadOverrideAccount(accountId);
+  const accountKey = resolveThreadReasoningAccount(accountId);
   const bucket = loadBucket(accountKey);
   const existing = bucket.get(targetThreadId);
   if (existing) {
@@ -414,7 +363,7 @@ export function adoptNewTopicThreadOverride(
   }
   const seeded = bucket.get(seedKey);
   if (!seeded) {
-    return EMPTY_THREAD_MODEL_OVERRIDE;
+    return EMPTY_THREAD_REASONING_OVERRIDE;
   }
   bucket.delete(seedKey);
   bucket.set(targetThreadId, {
@@ -427,23 +376,21 @@ export function adoptNewTopicThreadOverride(
   return seeded.snapshot;
 }
 
-export function toForwardedThreadOverride(
-  override: ThreadModelOverride | null | undefined,
-): ForwardedThreadOverride | null {
-  if (!override || !hasActiveThreadModelOverride(override)) {
+export function toForwardedReasoningOverride(
+  override: ThreadReasoningOverride | null | undefined,
+): ForwardedReasoningOverride | null {
+  if (!override || !hasActiveThreadReasoningOverride(override)) {
     return null;
   }
   const reasoningEffort: ThreadReasoningEffort =
-    override.reasoningEffort && isThreadReasoningEffort(override.reasoningEffort)
+    override.reasoningEffort &&
+    isThreadReasoningEffort(override.reasoningEffort)
       ? override.reasoningEffort
       : "default";
-  return {
-    reasoningEffort,
-    ...(override.modelId ? { model: override.modelId } : {}),
-  };
+  return { reasoningEffort };
 }
 
-export function subscribeThreadModelOverride(
+export function subscribeThreadReasoningOverride(
   threadId: string | undefined,
   listener: () => void,
 ): () => void {
@@ -468,30 +415,31 @@ export function subscribeThreadModelOverride(
   };
 }
 
-/** 零抖动订阅指定会话的模型与思考深度覆盖；无关会话变化绝不触发当前组件重渲。 */
-export function useThreadModelOverride(
+/** 零抖动订阅指定会话的思考深度覆盖；无关会话变化绝不触发当前组件重渲。 */
+export function useThreadReasoningOverride(
   threadId: string | undefined,
   accountId?: string | null,
-): ThreadModelOverride {
+): ThreadReasoningOverride {
   const subscribe = useCallback(
-    (listener: () => void) => subscribeThreadModelOverride(threadId, listener),
+    (listener: () => void) =>
+      subscribeThreadReasoningOverride(threadId, listener),
     [threadId],
   );
   return useSyncExternalStore(
     subscribe,
-    () => getThreadModelOverride(threadId, accountId),
-    () => EMPTY_THREAD_MODEL_OVERRIDE,
+    () => getThreadReasoningOverride(threadId, accountId),
+    () => EMPTY_THREAD_REASONING_OVERRIDE,
   );
 }
 
-export function resetThreadModelOverridesInMemory(): void {
+export function resetThreadReasoningOverridesInMemory(): void {
   bucketsByAccount.clear();
   explicitOverrideAccountId = null;
   syncedAuthAccountId = null;
   notifyAllListeners();
 }
 
-export function resetAllThreadModelOverridesForTest(): void {
+export function resetAllThreadReasoningOverridesForTest(): void {
   const storage = getLocalStorage();
   if (storage) {
     try {
@@ -509,7 +457,7 @@ export function resetAllThreadModelOverridesForTest(): void {
       // 忽略无存储环境。
     }
   }
-  resetThreadModelOverridesInMemory();
+  resetThreadReasoningOverridesInMemory();
 }
 
-registerEnvironmentResetHook(resetThreadModelOverridesInMemory);
+registerEnvironmentResetHook(resetThreadReasoningOverridesInMemory);

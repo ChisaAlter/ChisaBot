@@ -60,10 +60,7 @@ import {
   fallbackLanguageModel,
 } from "./agents/model-fallback";
 import type { ModelObservationService } from "./agents/model-observation";
-import {
-  modelOverrideFromValue,
-  validModelId,
-} from "./agents/model-selection";
+import { modelOverrideFromValue } from "./agents/model-selection";
 import {
   PLAN_RUN_COMPLETED,
   PlanModel,
@@ -309,19 +306,7 @@ export type ThreadTurnReasoningEffort =
 
 export type ValidatedThreadTurnOverride = {
   readonly reasoningEffort: ThreadTurnReasoningEffort;
-  readonly model: string | null;
 };
-
-export type ThreadModelCatalogSnapshot =
-  | FallbackCatalog
-  | {
-      readonly models: readonly (
-        | string
-        | { readonly id: string; readonly supportsTools?: boolean }
-      )[];
-      readonly configured?: boolean;
-      readonly stale?: boolean;
-    };
 
 export class ThreadTurnOverrideError extends Error {
   constructor(
@@ -334,7 +319,7 @@ export class ThreadTurnOverrideError extends Error {
   }
 }
 
-const ALLOWED_THREAD_OVERRIDE_KEYS = new Set(["reasoningEffort", "model"]);
+const ALLOWED_THREAD_OVERRIDE_KEYS = new Set(["reasoningEffort"]);
 
 export function isAllowedThreadReasoningEffort(
   value: unknown,
@@ -345,29 +330,9 @@ export function isAllowedThreadReasoningEffort(
   );
 }
 
-export function isSafeThreadOverrideModelId(value: unknown): value is string {
-  if (typeof value !== "string" || !validModelId(value)) return false;
-  if (value.trim() !== value) return false;
-  if (
-    value.includes("://") ||
-    /^[a-z][a-z0-9+.-]*:/i.test(value) ||
-    value.includes("..") ||
-    value.includes("\\") ||
-    value.includes("@") ||
-    value.includes("?") ||
-    value.includes("#") ||
-    value.includes("//") ||
-    value.startsWith("/") ||
-    value.endsWith("/")
-  ) {
-    return false;
-  }
-  return true;
-}
-
 /**
  * 严格白名单解析并校验 `forwardedProps.chisabotThreadOverride`。
- * 拒绝任何非法思考深度枚举、未授权额外字段（如 baseUrl/apiKey/endpoint）或疑似外部 URL 的模型标识。
+ * 只接受思考深度枚举，拒绝任何未授权额外字段（如 baseUrl/apiKey/endpoint/model）。
  */
 export function parseThreadTurnOverride(
   forwardedProps: unknown,
@@ -408,18 +373,7 @@ export function parseThreadTurnOverride(
     }
     reasoningEffort = raw.reasoningEffort;
   }
-  let model: string | null = null;
-  if (raw.model !== undefined && raw.model !== null) {
-    if (!isSafeThreadOverrideModelId(raw.model)) {
-      throw new ThreadTurnOverrideError(
-        "单会话模型标识不合法。",
-        400,
-        "invalid_thread_model",
-      );
-    }
-    model = raw.model;
-  }
-  return Object.freeze({ reasoningEffort, model });
+  return Object.freeze({ reasoningEffort });
 }
 
 function parseSafeThreadTurnOverride(
@@ -429,73 +383,6 @@ function parseSafeThreadTurnOverride(
     return parseThreadTurnOverride(forwardedProps);
   } catch {
     return null;
-  }
-}
-
-export async function authorizeThreadModelOverride(input: {
-  actor: AgentActor;
-  agentId: string;
-  model: string;
-  listAvailableModels?: (
-    actor: AgentActor,
-  ) => Promise<ThreadModelCatalogSnapshot>;
-  admitModelForActor?: (params: {
-    actor: AgentActor;
-    agentId: string;
-    model: string;
-  }) => Promise<void>;
-}): Promise<void> {
-  if (!isSafeThreadOverrideModelId(input.model)) {
-    throw new ThreadTurnOverrideError(
-      "单会话模型标识不合法。",
-      400,
-      "invalid_thread_model",
-    );
-  }
-  let snapshot: ThreadModelCatalogSnapshot;
-  try {
-    snapshot = input.listAvailableModels
-      ? await input.listAvailableModels(input.actor)
-      : await fallbackCatalog();
-  } catch {
-    throw new ThreadTurnOverrideError(
-      "模型目录暂时无法加载，请稍后重试。",
-      409,
-      "model_catalog_unavailable",
-    );
-  }
-  if (
-    !Array.isArray(snapshot) &&
-    "configured" in snapshot &&
-    snapshot.configured === false
-  ) {
-    throw new ThreadTurnOverrideError(
-      "模型密钥尚未配置，无法使用单会话模型。",
-      409,
-      "model_catalog_unconfigured",
-    );
-  }
-  const listed = Array.isArray(snapshot)
-    ? snapshot
-    : "models" in snapshot
-      ? snapshot.models
-      : [];
-  const availableIds = new Set(
-    listed.map((entry) => (typeof entry === "string" ? entry : entry.id)),
-  );
-  if (!availableIds.has(input.model)) {
-    throw new ThreadTurnOverrideError(
-      "所选单会话模型不在当前可用模型列表中。",
-      403,
-      "unauthorized_thread_model",
-    );
-  }
-  if (input.admitModelForActor) {
-    await input.admitModelForActor({
-      actor: input.actor,
-      agentId: input.agentId,
-      model: input.model,
-    });
   }
 }
 
@@ -1884,20 +1771,12 @@ async function buildAgent(
         if (scenario !== "chat" || !activeOverride) {
           return baseRoute;
         }
-        const hasEffort = activeOverride.reasoningEffort !== "default";
-        const hasModel = Boolean(activeOverride.model);
-        if (!hasEffort && !hasModel) {
+        if (activeOverride.reasoningEffort === "default") {
           return baseRoute;
         }
         return {
           ...baseRoute,
-          ...(hasEffort ? { effort: activeOverride.reasoningEffort } : {}),
-          ...(hasModel
-            ? {
-                model: activeOverride.model ?? baseRoute.model,
-                useAdaptive: false,
-              }
-            : {}),
+          effort: activeOverride.reasoningEffort,
         };
       },
       ...(runtimePolicy?.scenarioLog
@@ -2474,10 +2353,6 @@ class CloningRemoteAgent extends AbstractAgent {
  * `interruptId` AFTER converting the messages, so a call that a resume is about to answer must
  * survive this pass or the appended result lands on nothing.
  */
-export function isRemoteConversationAgent(agent: AbstractAgent): boolean {
-  return agent instanceof CloningRemoteAgent;
-}
-
 function withTurnOverrideObservable(
   override: ValidatedThreadTurnOverride | null,
   buildStream: () => Observable<BaseEvent>,
@@ -2913,14 +2788,6 @@ export function mountConversationRuntime(
     onRunBusy?: (input: { threadId: string; busy: boolean }) => void;
     localBackend?: LocalConversationBackend;
     checkQuota?: (actor: { id: string; isAdmin: boolean }) => Promise<void>;
-    listAvailableModels?: (
-      actor: AgentActor,
-    ) => Promise<ThreadModelCatalogSnapshot>;
-    admitModelForActor?: (params: {
-      actor: AgentActor;
-      agentId: string;
-      model: string;
-    }) => Promise<void>;
     overrideAgent?: (
       actorId: string,
       botId: string,
@@ -2953,12 +2820,6 @@ export function mountConversationRuntime(
       identifyActor,
       overrideAgent: options.overrideAgent,
       ...(options.checkQuota ? { checkQuota: options.checkQuota } : {}),
-      ...(options.listAvailableModels
-        ? { listAvailableModels: options.listAvailableModels }
-        : {}),
-      ...(options.admitModelForActor
-        ? { admitModelForActor: options.admitModelForActor }
-        : {}),
       toolOperations: agentCoreRuntime?.dshBinding?.gateway.operations,
       prepareAgent: async (_actorId, agent) => {
         if (agent instanceof CoreRoutedAgent) {

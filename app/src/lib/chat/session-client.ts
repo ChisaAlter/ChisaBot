@@ -44,10 +44,10 @@ import {
   scheduleThreadFlush,
 } from "./stream-flush";
 import {
-  adoptNewTopicThreadOverride,
-  getThreadModelOverride,
-  toForwardedThreadOverride,
-} from "./thread-model-overrides";
+  adoptNewTopicReasoningOverride,
+  getThreadReasoningOverride,
+  toForwardedReasoningOverride,
+} from "./thread-reasoning-overrides";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
 
 export type PendingHandoffRun = {
@@ -106,10 +106,10 @@ export function injectThreadOverrideForwardedProps(
     (message) => message.role === "assistant" || message.role === "tool",
   );
   if (isInitialTurn && runtimeAgentId) {
-    adoptNewTopicThreadOverride(runtimeAgentId, targetThreadId);
+    adoptNewTopicReasoningOverride(runtimeAgentId, targetThreadId);
   }
-  const payload = toForwardedThreadOverride(
-    getThreadModelOverride(targetThreadId),
+  const payload = toForwardedReasoningOverride(
+    getThreadReasoningOverride(targetThreadId),
   );
   if (!payload) return input;
   const existingProps =
@@ -1425,7 +1425,7 @@ export class ConversationSession extends HttpAgent {
         this.activeLiveReasoningIds.clear();
         this.activeLiveToolCallIds.clear();
         if (event.messages.length === 0 && this.threadId) {
-          adoptNewTopicThreadOverride(this.runtimeAgentId, this.threadId);
+          adoptNewTopicReasoningOverride(this.runtimeAgentId, this.threadId);
         }
         syncLiveMessagesFromSnapshot(this.threadId, event.messages);
         flushThreadNow(this.threadId);
