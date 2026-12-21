@@ -62,7 +62,31 @@ function chromeOptions(mode, { background = "#9dbddc" } = {}) {
   if (mode === "clip") return { ...base, thickFrame: false, transparent: true, hasShadow: false, backgroundColor: "#00000000" };
   // thickFrame 让 Windows 11 给无边框窗口画系统圆角和阴影；resizable:false 时 Electron 不会因此允许拖边。
   // titleBarStyle 只在 macOS 生效：hiddenInset = 原生红绿灯（左上），网页里的 .win-ctrl 由 chrome.css 按 data-os 隐藏。
-  return { ...base, titleBarStyle: "hiddenInset", thickFrame: true, transparent: false, hasShadow: true, backgroundColor: background };
+  return { ...base, titleBarStyle: "hiddenInset", thickFrame: true, roundedCorners: true, transparent: false, hasShadow: true, backgroundColor: background };
+}
+
+/**
+ * 主窗口与设置窗口的无边框圆角窗框：Windows / Linux 用 thickFrame + roundedCorners 让系统画圆角与阴影
+ * （macOS 始终圆角，不认 thickFrame）；macOS 保留 hiddenInset 原生红绿灯，其余平台网页自己画窗口键。
+ */
+function appWindowOptions(platform, { background = "#ffffff" } = {}) {
+  if (platform === "darwin") {
+    return {
+      frame: false,
+      titleBarStyle: "hiddenInset",
+      transparent: false,
+      hasShadow: true,
+      backgroundColor: background,
+    };
+  }
+  return {
+    frame: false,
+    thickFrame: true,
+    roundedCorners: true,
+    transparent: false,
+    hasShadow: true,
+    backgroundColor: background,
+  };
 }
 
 /** 登录窗：固定 460×760，可以最小化，不能最大化 / 改大小。 */
@@ -91,6 +115,7 @@ function updateWindowOptions({ background = "#ffffff" } = {}) {
     frame: false,
     titleBarStyle: "hiddenInset",
     thickFrame: true,
+    roundedCorners: true,
     transparent: false,
     hasShadow: true,
     resizable: true,
@@ -125,6 +150,7 @@ module.exports = {
   frameMode,
   loginHeight,
   chromeOptions,
+  appWindowOptions,
   loginWindowOptions,
   dialogWindowOptions,
   updateWindowOptions,

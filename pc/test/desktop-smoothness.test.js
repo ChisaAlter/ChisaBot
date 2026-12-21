@@ -270,6 +270,7 @@ function createHarness() {
       desktopPrefs,
       windowChrome: {
         loginWindowOptions: () => ({}),
+        appWindowOptions: windowChrome.appWindowOptions,
         dialogWindowOptions: () => ({}),
         updateWindowOptions: () => ({}),
         frameQuery: () => ({}),
@@ -404,6 +405,15 @@ describe("desktop smoothness: settings-window hide/reuse & lifecycle", () => {
         chat.opts.webPreferences.v8CacheOptions,
         "bypassHeatCheck",
       );
+      assert.equal(chat.opts.frame, false);
+      assert.equal(chat.opts.transparent, false);
+      if (process.platform === "darwin") {
+        assert.equal(chat.opts.titleBarStyle, "hiddenInset");
+      } else {
+        assert.equal(chat.opts.thickFrame, true);
+        assert.equal(chat.opts.roundedCorners, true);
+        assert.equal(chat.opts.titleBarStyle, undefined);
+      }
 
       assert.equal(h.wm.openSettings("/settings/models"), true);
       const settings = h.ctx.windows.settings;

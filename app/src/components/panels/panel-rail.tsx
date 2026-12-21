@@ -19,9 +19,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { COMPOSER_INSET_REQUEST_EVENT } from "@/components/channels/composer/dock-geometry";
 import { isFollowSpringGliding } from "@/components/channels/transcript/settle-at-end";
 import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
+import { useStageActionsSlot } from "@/components/layout/stage-actions-slot";
 import { ToggleTip } from "@/components/layout/toggle-tip";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,6 +58,7 @@ import {
 } from "@/lib/chat/follow-spring";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import { currentDraftFileAccount, setBotUi } from "@/lib/chat/ui-memory";
+import { desktopWindow } from "@/lib/desktop-window";
 import { matchesHotkey } from "@/lib/hotkeys/hotkeys";
 import { KeptVisibleContext, useKeptVisible } from "@/lib/kept-visible";
 import {
@@ -965,6 +968,80 @@ const PanelRailBody = memo(function PanelRailBody({
   // 「任务」卡片连同其 43 KB 样式表与详情弹窗仅在打开任务标签时按需加载，避免拖重全站首屏外壳。
   const [tasksMounted, setTasksMounted] = useState(tab === "tasks");
   if (tab === "tasks" && !tasksMounted) setTasksMounted(true);
+  const stageActionsSlot = useStageActionsSlot();
+  const moveActionsToStage =
+    !drawer &&
+    Boolean(desktopWindow()?.platform) &&
+    desktopWindow()?.platform !== "darwin";
+  const headActions = (
+    <div className="rail-head-actions">
+      {tab === "activity" && chat?.canComputer && !chat.needsYou ? (
+        <ToggleTip label="浏览器与工作区文件" side="bottom">
+          <button
+            aria-label="浏览器与工作区文件"
+            className="rail-head-icon"
+            data-testid="rail-tab-computer"
+            onClick={chat.toggleComputer}
+            type="button"
+          >
+            <IconBrowser className="size-4" />
+          </button>
+        </ToggleTip>
+      ) : null}
+      {tab !== "tasks" && botId && (drawer || tasksSummary.badgeCount > 0) ? (
+        <ToggleTip label="任务" side="bottom">
+          <button
+            aria-label={
+              tasksSummary.badgeCount
+                ? `任务，${tasksSummary.badgeCount} 项待处理`
+                : "任务"
+            }
+            className="rail-head-icon relative"
+            data-testid="rail-tab-tasks"
+            onClick={() => choose("tasks")}
+            type="button"
+          >
+            <IconChecklist className="size-4" />
+            {tasksSummary.badgeCount > 0 ? (
+              <span
+                aria-hidden
+                className="rail-tabs-count"
+                data-tone={tasksSummary.approvalCount ? "warning" : "info"}
+              >
+                {tasksSummary.badgeCount > 99 ? "99+" : tasksSummary.badgeCount}
+              </span>
+            ) : null}
+          </button>
+        </ToggleTip>
+      ) : null}
+      {tab === "panels" && botId ? (
+        <RailAddPanelMenu
+          drawer={drawer}
+          onAddPersonal={
+            personal.key ? () => setCreateFor(personal.key) : undefined
+          }
+          onCloseDrawer={drawer ? onCollapse : undefined}
+        />
+      ) : null}
+      <ToggleTip
+        keys={showHotkey ? PANEL_RAIL_HOTKEY_LABEL : undefined}
+        label={drawer ? "关闭面板" : "收起工作台"}
+        side="bottom"
+      >
+        <button
+          aria-controls={controlsId}
+          aria-expanded={true}
+          aria-label={drawer ? "关闭面板" : "收起工作台"}
+          className="rail-head-icon"
+          data-testid={drawer ? "panel-sheet-close" : "panel-rail-close"}
+          onClick={onCollapse}
+          type="button"
+        >
+          <IconLayoutSidebarRight aria-hidden size={18} stroke={1.8} />
+        </button>
+      </ToggleTip>
+    </div>
+  );
 
   return (
     <>
@@ -1009,76 +1086,11 @@ const PanelRailBody = memo(function PanelRailBody({
             value={tab}
           />
         )}
-        <div className="rail-head-actions">
-          {tab === "activity" && chat?.canComputer && !chat.needsYou ? (
-            <ToggleTip label="浏览器与工作区文件" side="bottom">
-              <button
-                aria-label="浏览器与工作区文件"
-                className="rail-head-icon"
-                data-testid="rail-tab-computer"
-                onClick={chat.toggleComputer}
-                type="button"
-              >
-                <IconBrowser className="size-4" />
-              </button>
-            </ToggleTip>
-          ) : null}
-          {tab !== "tasks" && botId && (drawer || tasksSummary.badgeCount > 0) ? (
-            <ToggleTip label="任务" side="bottom">
-              <button
-                aria-label={
-                  tasksSummary.badgeCount
-                    ? `任务，${tasksSummary.badgeCount} 项待处理`
-                    : "任务"
-                }
-                className="rail-head-icon relative"
-                data-testid="rail-tab-tasks"
-                onClick={() => choose("tasks")}
-                type="button"
-              >
-                <IconChecklist className="size-4" />
-                {tasksSummary.badgeCount > 0 ? (
-                  <span
-                    aria-hidden
-                    className="rail-tabs-count"
-                    data-tone={tasksSummary.approvalCount ? "warning" : "info"}
-                  >
-                    {tasksSummary.badgeCount > 99
-                      ? "99+"
-                      : tasksSummary.badgeCount}
-                  </span>
-                ) : null}
-              </button>
-            </ToggleTip>
-          ) : null}
-          {tab === "panels" && botId ? (
-            <RailAddPanelMenu
-              drawer={drawer}
-              onAddPersonal={
-                personal.key ? () => setCreateFor(personal.key) : undefined
-              }
-              onCloseDrawer={drawer ? onCollapse : undefined}
-            />
-          ) : null}
-          <ToggleTip
-            keys={showHotkey ? PANEL_RAIL_HOTKEY_LABEL : undefined}
-            label={drawer ? "关闭面板" : "收起工作台"}
-            side="bottom"
-          >
-            <button
-              aria-controls={controlsId}
-              aria-expanded={true}
-              aria-label={drawer ? "关闭面板" : "收起工作台"}
-              className="rail-head-icon"
-              data-testid={drawer ? "panel-sheet-close" : "panel-rail-close"}
-              onClick={onCollapse}
-              type="button"
-            >
-              <IconLayoutSidebarRight aria-hidden size={18} stroke={1.8} />
-            </button>
-          </ToggleTip>
-        </div>
+        {moveActionsToStage ? null : headActions}
       </header>
+      {moveActionsToStage && active && stageActionsSlot
+        ? createPortal(headActions, stageActionsSlot)
+        : null}
 
       {tab === "activity" ? (
         <div

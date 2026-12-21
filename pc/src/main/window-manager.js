@@ -1215,13 +1215,13 @@ function createWindowManager(ctx) {
         title: nativeTitle,
         icon: ctx.WINDOW_ICON,
         autoHideMenuBar: true,
-        frame: false,
-        titleBarStyle: "hiddenInset",
+        ...(windowChrome.appWindowOptions?.(process.platform, {
+          background: windowBackground(),
+        }) ?? {}),
+        backgroundColor: windowBackground(),
         ...(process.platform === "darwin"
           ? { trafficLightPosition: { x: 19, y: 19 } }
           : {}),
-        thickFrame: true,
-        backgroundColor: windowBackground(),
         webPreferences: {
           partition,
           preload: path.join(ctx.ROOT_DIR, "web-preload.js"),
