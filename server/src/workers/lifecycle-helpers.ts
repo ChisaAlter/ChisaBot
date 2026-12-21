@@ -16,13 +16,14 @@ import {
   RESULT_LIMIT,
   stripWorkerMarkers,
   type WorkerCancelOutcome,
+  type WorkerDbStatus,
   type WorkerPlanStep,
   type WorkerRow,
   type WorkerStatus,
   type WorkerTaskInput,
 } from "./types";
 
-function statusZh(status: WorkerStatus): string {
+function statusZh(status: WorkerDbStatus): string {
   return status === "done"
     ? "已完成"
     : status === "failed"
@@ -103,7 +104,7 @@ export function createWorkerStepObserver(
 
 export function evaluateNonActiveCancelOutcome(
   row: Pick<WorkerRow, "status" | "result_message_id"> | null,
-  fallbackStatus: WorkerStatus,
+  fallbackStatus: WorkerDbStatus,
   pending: PendingSettlement | undefined,
   strict: boolean,
 ): WorkerCancelOutcome | null {
@@ -116,7 +117,9 @@ export function evaluateNonActiveCancelOutcome(
     }
     return { cancelled: false, status: pending.status, irreversible: true };
   }
-  const status = row?.status ?? fallbackStatus;
+  const rawStatus = row?.status ?? fallbackStatus;
+  if (rawStatus === "staging") return null;
+  const status: WorkerStatus = rawStatus;
   if (ACTIVE_WORKER_STATUSES.includes(status)) return null;
   if (status === "cancelled" && !row?.result_message_id) {
     return { cancelled: true, status: "cancelled", irreversible: false };

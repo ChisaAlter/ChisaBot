@@ -1,11 +1,14 @@
 import { type KeyboardEvent, useMemo } from "react";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { shouldStopOnEscape } from "@/lib/conversations/held-supplements";
 import type { DictationSession, DictationState } from "@/lib/dictation/session";
 import { UploadingHint } from "./composer-helpers";
 import { type ComposerDraft, canSendDraft } from "./draft";
+import { busySendAriaLabel, busySendTitle } from "./submission-policy";
 
 type UseComposerSendabilityParams = {
+  busySendMode?: BusySendMode;
   dictation: {
     session: DictationSession;
     state: DictationState;
@@ -23,7 +26,7 @@ type UseComposerSendabilityParams = {
   };
   isBusy: boolean;
   needsModelSetup: boolean;
-  onQueue: ((draft: ComposerDraft) => void) | undefined;
+  onQueue: ((draft: ComposerDraft, mode?: BusySendMode) => void) | undefined;
   onStop: (() => void) | undefined;
   onSubmit: ((draft: ComposerDraft) => void | Promise<void>) | undefined;
   pending: boolean;
@@ -51,6 +54,7 @@ type UseComposerSendabilityParams = {
 
 export function useComposerSendability(params: UseComposerSendabilityParams) {
   const {
+    busySendMode = "smart",
     dictation,
     disabled,
     draft,
@@ -122,7 +126,8 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
    * The same arrow either way, because it is the same gesture, but a screen reader is told which of
    * the two it is about to do.
    */
-  const sendLabel = parking ? "插话发送" : "发送消息";
+  const sendLabel = parking ? busySendAriaLabel(busySendMode) : "发送消息";
+  const sendTitle = parking ? busySendTitle(busySendMode) : "发送消息 (Enter)";
   const preventFocusLoss = (event: { preventDefault: () => void }) => {
     event.preventDefault();
   };
@@ -174,6 +179,7 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
     parking,
     preventFocusLoss,
     sendLabel,
+    sendTitle,
     uploadHint,
   };
 }

@@ -181,6 +181,7 @@ describe("Narrow pill composer model-picker recovery", () => {
 
     const form = view.container.querySelector<HTMLElement>(".glass-composer");
     expect(form?.dataset.shape).toBe("pill");
+    expect(view.queryByTestId("probe-model-pill")).toBeNull();
 
     await act(async () => {
       tryOpenActiveModelPicker();

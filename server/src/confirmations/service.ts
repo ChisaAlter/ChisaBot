@@ -151,6 +151,7 @@ type RequestRow = {
   origin_task_title?: string | null;
   reply_to_message_id?: string | null;
   reply_to_excerpt?: string | null;
+  demoted_worker_id?: string | null;
 };
 
 export class ConfirmError extends Error {}
@@ -388,6 +389,16 @@ export type ConfirmResume = (input: {
   text: string;
 }) => Promise<void>;
 
+export type DemotedWorkerConfirmResume = (input: {
+  workerId: string;
+  ownerUserId: string;
+  agentId: string;
+  threadId: string;
+  requestId: string;
+  approved: boolean;
+  text: string;
+}) => Promise<void> | void;
+
 export type DeviceConfirmHook = DeviceConfirmLink;
 
 /** 设备「询问」能力这一次怎么处理：auto = 按审批偏好直接做；full = 机器人完全访问（连允许文件夹以外也直接加）；ask = 问。 */
@@ -418,6 +429,7 @@ export function createConfirmations(
   const waiting = new Set<string>();
   const wake = new Map<string, () => void>();
   let resume: ConfirmResume | undefined;
+  let onDemotedWorkerResume: DemotedWorkerConfirmResume | undefined;
   let deviceDecide:
     | ((approvalId: string, approved: boolean) => boolean)
     | undefined;
@@ -1083,7 +1095,52 @@ export function createConfirmations(
     if (!updated) return requestView((await requestById(owner, id)) ?? row);
     wake.get(id)?.();
     // 工具已经不等了：叫机器人接着做（重试同一个工具时凭这次确认放行一次）。
-    if (
+    if (updated.demoted_worker_id && !waiting.has(id)) {
+      const workerId = updated.demoted_worker_id;
+      const workerThreadId = `worker-${workerId}`;
+      const approved = decision === "approve";
+      const text = approved
+        ? `${CONFIRM_RESUME_MARKER}${id}⟧\n用户确认了「${updated.title}」${updated.target ? `（${updated.target}）` : ""}。刚才那一步因为等确认停下了，现在接着做：再调用一次同样的工具、用同样的参数，这次不会再问。做完照常告诉用户结果。`
+        : `${CONFIRM_RESUME_MARKER}${id}⟧\n用户取消了「${updated.title}」，这一步没有执行。请如实总结当前进展并结束任务。`;
+      if (onDemotedWorkerResume) {
+        void Promise.resolve(
+          onDemotedWorkerResume({
+            workerId,
+            ownerUserId: owner,
+            agentId: updated.agent_id,
+            threadId: workerThreadId,
+            requestId: id,
+            approved,
+            text,
+          }),
+        ).catch((error) =>
+          console.warn(
+            JSON.stringify({
+              type: "confirm-demoted-worker-resume-failed",
+              id,
+              workerId,
+              reason: reasonWithoutStatement(error),
+            }),
+          ),
+        );
+      } else if (approved && resume) {
+        void resume({
+          ownerUserId: owner,
+          agentId: updated.agent_id,
+          threadId: workerThreadId,
+          requestId: id,
+          text,
+        }).catch((error) =>
+          console.warn(
+            JSON.stringify({
+              type: "confirm-resume-failed",
+              id,
+              reason: reasonWithoutStatement(error),
+            }),
+          ),
+        );
+      }
+    } else if (
       decision === "approve" &&
       !waiting.has(id) &&
       updated.thread_id &&
@@ -1933,7 +1990,17 @@ export function createConfirmations(
     check,
     decide,
     bulkDecide,
-    async durableDecision(owner: string, id: string) {
+    async durableDecision(
+      owner: string,
+      id: string,
+    ): Promise<{
+      ownerUserId: string;
+      agentId: string;
+      requestId: string;
+      approved: boolean;
+      snapshot: ReturnType<typeof parseApprovalContinuation>;
+      demotedWorkerId?: string | null;
+    } | null> {
       const row = await requestById(owner, id);
       if (!row?.continuation || !["approved", "denied"].includes(row.status))
         return null;
@@ -1943,6 +2010,66 @@ export function createConfirmations(
         requestId: id,
         approved: row.status === "approved",
         snapshot: parseApprovalContinuation(row.continuation),
+        ...(row.demoted_worker_id
+          ? { demotedWorkerId: row.demoted_worker_id }
+          : {}),
+      };
+    },
+    async transferConfirmationToWorker(
+      confirmId: string,
+      workerId: string,
+      transferOptions?: {
+        ownerUserId?: string;
+        tx?: Pick<Database["$client"], "unsafe">;
+      },
+    ): Promise<{
+      transferred: boolean;
+      requestId: string;
+      workerId: string;
+      ownerUserId: string | null;
+      threadId: string | null;
+    }> {
+      const runner = transferOptions?.tx ?? sql;
+      const rows = transferOptions?.ownerUserId
+        ? await runner.unsafe<
+            { id: string; owner_user_id: string; thread_id: string | null }[]
+          >(
+            `UPDATE chisabot_confirm_requests
+             SET demoted_worker_id = $2,
+                 origin_task_id = COALESCE(origin_task_id, $2)
+             WHERE id = $1 AND owner_user_id = $3 AND status = 'pending'
+             RETURNING id, owner_user_id, thread_id`,
+            [confirmId, workerId, transferOptions.ownerUserId],
+          )
+        : await runner.unsafe<
+            { id: string; owner_user_id: string; thread_id: string | null }[]
+          >(
+            `UPDATE chisabot_confirm_requests
+             SET demoted_worker_id = $2,
+                 origin_task_id = COALESCE(origin_task_id, $2)
+             WHERE id = $1 AND status = 'pending'
+             RETURNING id, owner_user_id, thread_id`,
+            [confirmId, workerId],
+          );
+      const updated = rows[0];
+      if (!updated) {
+        return {
+          transferred: false,
+          requestId: confirmId,
+          workerId,
+          ownerUserId: transferOptions?.ownerUserId ?? null,
+          threadId: null,
+        };
+      }
+      if (!transferOptions?.tx) {
+        emitChanged(updated.owner_user_id);
+      }
+      return {
+        transferred: true,
+        requestId: updated.id,
+        workerId,
+        ownerUserId: updated.owner_user_id,
+        threadId: updated.thread_id,
       };
     },
     list,
@@ -1964,6 +2091,9 @@ export function createConfirmations(
     },
     setResume(fn: ConfirmResume) {
       resume = fn;
+    },
+    setOnDemotedWorkerResume(fn: DemotedWorkerConfirmResume) {
+      onDemotedWorkerResume = fn;
     },
     setDeviceDecider(fn: (approvalId: string, approved: boolean) => boolean) {
       deviceDecide = fn;

@@ -1,4 +1,8 @@
-import type { ScenarioRouteEventInput } from "../../../shared/model-scenario-routing";
+import {
+  type ModelScenarioRoutingConfig,
+  resolveScenarioRoute,
+  type ScenarioRouteEventInput,
+} from "../../../shared/model-scenario-routing";
 import { selectActiveDefaultModel } from "../../../shared/model-selection";
 import {
   createHarnessSettingsService,
@@ -50,7 +54,11 @@ import {
   setModelVisionResolver,
 } from "../conversation-runtime";
 import { createModelKeyPool } from "../conversations/key-pool";
-import { createMidTurnTriageClassifier } from "../conversations/mid-turn-triage";
+import {
+  createMidTurnTriageClassifier,
+  TRIAGE_LLM_BUDGET_MS,
+  TRIAGE_MAX_TOKENS,
+} from "../conversations/mid-turn-triage";
 import { resolveModelApiKey } from "../credentials";
 import type { Database } from "../db/client";
 import type { LocalConversationBackend } from "../local-conversations";
@@ -84,6 +92,117 @@ import type { HermeticReplayHandle } from "../testing/hermetic-replay-model";
 import type { FullCredentialStore } from "./service-types";
 
 export type ModelRuntimeStack = ReturnType<typeof createModelRuntimeStack>;
+
+/**
+ * 解析直插分诊（triage）专用槽位的有序回退模型链：`triage → completion → default`。
+ * 按序去重，确保未配置 `triage` 时优先复用低延迟的 `completion` 槽位，最后才回退部署默认模型。
+ */
+export function resolveTriageModelChain(
+  config: ModelScenarioRoutingConfig | null | undefined,
+  defaultModel: string,
+): { chain: string[]; configured: boolean } {
+  const triageRoute = config ? resolveScenarioRoute(config, "triage") : null;
+  const completionRoute = config
+    ? resolveScenarioRoute(config, "completion")
+    : null;
+  const triageModels = triageRoute
+    ? [triageRoute.model, ...triageRoute.fallbacks].filter(Boolean)
+    : [];
+  const completionModels = completionRoute
+    ? [completionRoute.model, ...completionRoute.fallbacks].filter(Boolean)
+    : [];
+  const raw = [
+    ...triageModels,
+    ...completionModels,
+    ...(defaultModel.trim() ? [defaultModel.trim()] : []),
+  ];
+  const chain = raw.filter((id, index) => raw.indexOf(id) === index);
+  return {
+    chain,
+    configured: triageModels.length > 0 || completionModels.length > 0,
+  };
+}
+
+/**
+ * 构造 `triage → completion → default` 专用低延迟 JSON 分诊模型调用链。
+ * 若外部信号已超时中止则立即停止继续尝试，不浪费延迟预算。
+ */
+export function createTriageScenarioCompleter(options: {
+  routing: { config(): Promise<ModelScenarioRoutingConfig> };
+  baseConnection: RuntimeModelResolver;
+  completerFor: (
+    resolveConnection: RuntimeModelResolver,
+  ) => (prompt: string, signal?: AbortSignal) => Promise<string>;
+  log?: (event: ScenarioRouteEventInput) => Promise<void> | void;
+}): (prompt: string, signal?: AbortSignal) => Promise<string> {
+  return async (prompt, signal) => {
+    signal?.throwIfAborted();
+    const [baseConn, config] = await Promise.all([
+      options.baseConnection(),
+      options.routing.config().catch(() => null),
+    ]);
+    signal?.throwIfAborted();
+    const { chain, configured } = resolveTriageModelChain(
+      config,
+      baseConn.model.defaultModel,
+    );
+    if (!chain.length) {
+      return options.completerFor(options.baseConnection)(prompt, signal);
+    }
+    let lastError: unknown = new Error("没有可用的直插分诊模型。");
+    for (const [index, modelId] of chain.entries()) {
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error
+          ? signal.reason
+          : new Error("triage aborted");
+      }
+      const resolveConnection: RuntimeModelResolver = async () => {
+        if (modelId === baseConn.model.defaultModel) return baseConn;
+        return {
+          ...baseConn,
+          model: { ...baseConn.model, defaultModel: modelId },
+        };
+      };
+      try {
+        const text = await options.completerFor(resolveConnection)(
+          prompt,
+          signal,
+        );
+        void options
+          .log?.({
+            scenario: "triage",
+            consumer: "triage",
+            configured,
+            chain,
+            chosenModel: modelId,
+            outcome:
+              index === 0 ? (configured ? "resolved" : "inherited") : "fallback",
+            detail:
+              index === 0
+                ? null
+                : `分诊主模型 ${chain[0]} 不可用，已回退至链上第 ${index + 1} 位 ${modelId}。`,
+          })
+          ?.catch?.(() => {});
+        return text;
+      } catch (error) {
+        lastError = error;
+        if (signal?.aborted) break;
+      }
+    }
+    void options
+      .log?.({
+        scenario: "triage",
+        consumer: "triage",
+        configured,
+        chain,
+        chosenModel: null,
+        outcome: "failed",
+        detail: "直插分诊模型链（triage → completion → default）全部调用失败。",
+      })
+      ?.catch?.(() => {});
+    throw lastError;
+  };
+}
 
 /**
  * Assembles the deployment's model connection pool, catalog, fallbacks, scenario routing,
@@ -313,23 +432,32 @@ export function createModelRuntimeStack(deps: {
     ),
   });
 
-  const midTurnTriageModel = createScenarioCompleter({
-    scenario: "triage",
-    consumer: "triage",
+  const makeTriageCompleter = (resolveConnection: RuntimeModelResolver) =>
+    createModelCompleter({
+      model: runtimeModel,
+      responseFormat: "json",
+      maxTokens: TRIAGE_MAX_TOKENS,
+      disableThinking: true,
+      timeoutMs: TRIAGE_LLM_BUDGET_MS,
+      resolveConnection,
+      resolveApiKey: resolveRuntimeModelApiKey,
+      environment: modelEnv,
+    });
+
+  const midTurnTriageModel = createTriageScenarioCompleter({
     routing: scenarioRouting,
     baseConnection: resolveRuntimeConnection,
-    completerFor: makeTextCompleter,
+    completerFor: makeTriageCompleter,
     log: logScenarioRouteEvent,
   });
-  localBackend.setTriageClassifier(
-    createMidTurnTriageClassifier({
-      isAvailable: async () => {
-        const conn = await resolveRuntimeConnection().catch(() => null);
-        return Boolean(conn?.model?.defaultModel);
-      },
-      complete: (prompt, signal) => midTurnTriageModel(prompt, signal),
-    }),
-  );
+  const triageClassifier = createMidTurnTriageClassifier({
+    isAvailable: async () => {
+      const conn = await resolveRuntimeConnection().catch(() => null);
+      return Boolean(conn?.model?.defaultModel);
+    },
+    complete: (prompt, signal) => midTurnTriageModel(prompt, signal),
+  });
+  localBackend.setTriageClassifier(triageClassifier);
 
   setModelContextWindowResolver(async (modelId) => {
     const override = await contextPolicyStore.get(modelId).catch(() => null);
@@ -520,6 +648,8 @@ export function createModelRuntimeStack(deps: {
     agentModels,
     chooseSkills,
     reviewModel,
+    midTurnTriageModel,
+    triageClassifier,
     usageBreakdownService,
     modelObservationService,
     harnessSettingsService,

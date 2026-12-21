@@ -156,6 +156,8 @@ export function compactTurns(
   drawsCard: DrawsCard = drawsRenderUi,
   /** 当前会话存在挂起的确认 / 人工接管卡片时，绝不将最新一轮判为无回答。 */
   awaitingPerson = false,
+  /** 被打断或转入后台交接的轮次（开启那一轮的用户消息 id），绝不误挂「这一轮没有回答」。 */
+  handedOffTurns?: ReadonlySet<string>,
 ): {
   tone: Map<string, "lead" | "step" | "final">;
   hidden: Set<string>;
@@ -645,9 +647,12 @@ export function compactTurns(
     }
     const nextTurn = index + 1 < turns.length ? turns[index + 1] : undefined;
     const hasFailedCall = entry?.calls.some((call) => call.failed) ?? false;
-    // 旧轮被用户中途插话承接（且无工具失败）：不误挂「这一轮没有回答」。
+    // 旧轮被用户中途插话承接（且无工具失败）或已交接转后台/打断：不误挂「这一轮没有回答」。
+    const handedOff =
+      Boolean(handedOffTurns?.size) &&
+      turn.users.some((user) => handedOffTurns?.has(turnOf(user)));
     const interjectedByNext =
-      Boolean(nextTurn?.users.some(isPersonText)) && !hasFailedCall;
+      handedOff || (Boolean(nextTurn?.users.some(isPersonText)) && !hasFailedCall);
     if (isStopped) {
       if (lastBotItem) {
         stoppedInBubble.add(lastBotItem.id);

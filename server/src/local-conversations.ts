@@ -1,4 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { BaseEvent, Message } from "@ag-ui/client";
+import {
+  type BusySendMode,
+  DEFAULT_BUSY_SEND_MODE,
+} from "../../shared/user-preferences";
 import { fallbackNotice } from "./agents/model-fallback";
 import { deleteDirectUserSearchMessages } from "./channels/search-index";
 import { readReleaseLocksOnStart } from "./config";
@@ -14,13 +19,21 @@ import {
   createConversationCommands,
 } from "./conversations/commands";
 import { createConversationInteractions } from "./conversations/interactions";
-import type { MidTurnTriageClassifier } from "./conversations/mid-turn-triage";
+import {
+  DemoteSnapshotCache,
+  type MidTurnTriageClassifier,
+} from "./conversations/mid-turn-triage";
 import { createDshRunJournal } from "./conversations/run-journal";
 import type {
   AgentRunnerStopRequest,
   ConversationRunner,
 } from "./conversations/runner";
+import {
+  createRuntimeResourceLockRegistry,
+  type RuntimeResourceLockRegistry,
+} from "./conversations/runtime-resource-locks";
 import type { Database } from "./db/client";
+import { ensureLocalRunsHandoffColumns } from "./db/ensure-runtime-tables";
 import { ensureLocalAgentTasksCapacityActiveColumn } from "./db/runtime-tables/local-agents";
 import { PostgresAgentRunner } from "./local-conversations/agent-runner";
 import { LocalConversationClient } from "./local-conversations/conversation-client";
@@ -41,7 +54,11 @@ import {
   LocalConversationError,
   userMessageIdForStoppedRun,
 } from "./local-conversations/message-preparation";
-import type { ThreadRoutesContext } from "./local-conversations/route-context";
+import type {
+  ServerQueuedTurnDispatchInput,
+  ThreadRoutesContext,
+  ThreadRouteWorkers,
+} from "./local-conversations/route-context";
 import { EMPTY_THREAD_READS } from "./local-conversations/run-support";
 import {
   handleThreadBranchSelectRoute,
@@ -55,7 +72,7 @@ import {
 } from "./local-conversations/thread-routes";
 import { publicErrorMessage } from "./public-error";
 import { cancelSchedulesForDeletedThreads } from "./schedules/service";
-import { ThreadInbox } from "./thread-inbox";
+import { isWorkerResult, ThreadInbox } from "./thread-inbox";
 import { createThreadMessagesCache } from "./thread-messages-delta";
 import { ensureTruncationTable } from "./thread-truncate";
 import type { WorkerCancelOutcome, WorkerTaskInput } from "./workers/types";
@@ -148,6 +165,7 @@ export type LocalConversationBackend = {
   runner: ConversationRunner;
   control: LocalRunControl;
   inbox: ThreadInbox;
+  resourceLocks: RuntimeResourceLockRegistry;
   leases: {
     acquire(identity: ThreadLock): Promise<{ threadId: string; runId: string }>;
     renew(
@@ -159,7 +177,26 @@ export type LocalConversationBackend = {
   setWorkers(routes: ThreadWorkerRoutes): void;
   /** 写工具/审批阻塞期的预算旁路轻分类器（≤300ms 超时降级）。 */
   setTriageClassifier(classifier: MidTurnTriageClassifier | undefined): void;
-  /** 注册 canonical run 提交完成（finished + 租约释放）后的非阻塞通知钩子。 */
+  /** 读取用户的默认忙碌发送模式（smart / queue）。 */
+  setBusySendModeReader(
+    reader: ((actorId: string) => Promise<BusySendMode>) | undefined,
+  ): void;
+  /** 广播账号级 inboxChanged 实时信号供多标签页同步 QueueDock。 */
+  setPublishInboxChanged(
+    publisher: ((actorId: string) => void) | undefined,
+  ): void;
+  /** 注册服务端驱动的回合派发器（用于 Queue Mode 排空、转后台后启动 Run B 及空闲态 promote_now/resume_queue）。 */
+  setServerTurnDispatcher(
+    dispatcher:
+      | ((input: ServerQueuedTurnDispatchInput) => Promise<void>)
+      | undefined,
+  ): void;
+  /** 注册 canonical run 提交完成（finished + 租约释放）后的有序多订阅回调（数值越小越先执行）。 */
+  addRunCommittedListener(
+    listener: (event: { threadId: string; runId: string }) => void,
+    options?: { priority?: number },
+  ): () => void;
+  /** 注册 canonical run 提交完成（finished + 租约释放）后的非阻塞通知钩子（兼容旧单槽接口）。 */
   setRunCommittedListener(
     listener:
       | ((event: { threadId: string; runId: string }) => void)
@@ -207,6 +244,7 @@ export async function createLocalConversations(
   await database.$client.unsafe(
     "ALTER TABLE chisabot_local_runs ADD COLUMN IF NOT EXISTS execution jsonb",
   );
+  await ensureLocalRunsHandoffColumns(database.$client);
   await ensureLocalAgentTasksCapacityActiveColumn(database.$client);
   await database.$client.unsafe(
     "UPDATE chisabot_local_threads t SET snapshot_sequence=(SELECT coalesce(max(sequence),0) FROM chisabot_local_events e WHERE e.thread_id=t.id) WHERE snapshot_sequence IS NULL",
@@ -561,20 +599,230 @@ export async function createLocalConversations(
     };
   };
 
+  const resourceLocks = createRuntimeResourceLockRegistry();
+  const demoteSnapshots = new DemoteSnapshotCache();
+  let busySendModeReader:
+    | ((actorId: string) => Promise<BusySendMode>)
+    | undefined;
+  let publishInboxChanged: ((actorId: string) => void) | undefined;
+  let serverTurnDispatcher:
+    | ((input: ServerQueuedTurnDispatchInput) => Promise<void>)
+    | undefined;
+
+  const prepareQueuedDrain = async (threadId: string, ownerUserId: string) => {
+    if (!serverTurnDispatcher) return null;
+    const nextItem = await inbox.peekNextQueued(threadId);
+    if (!nextItem) return null;
+    const nextRunId = randomUUID();
+    const commandId = nextItem.id;
+    const meta = await store.threadMeta(threadId).catch(() => null);
+    if (!meta) return null;
+    await commands
+      .accept(
+        ownerUserId || meta.owner_user_id,
+        meta.agent_id,
+        {
+          threadId,
+          runId: nextRunId,
+          messages: [nextItem.message],
+          state: {},
+          tools: [],
+          context: [],
+          forwardedProps: {},
+        },
+        { runId: nextRunId },
+      )
+      .catch(() => {});
+    runner.registerPendingHandoff(threadId, nextRunId);
+    return {
+      itemId: nextItem.id,
+      nextRunId,
+      commandId,
+      message: nextItem.message,
+    };
+  };
+
+  runner.setQueueDrainHooks({
+    prepareQueuedDrain,
+    hasQueueDrainer: () => Boolean(serverTurnDispatcher),
+  });
+
+  runner.setDemoteStagingHooks({
+    activateStagingWorkerInTx: async (tx, workerId, mode) => {
+      const targetStatus =
+        mode === "approval_transfer"
+          ? "waiting"
+          : mode === "external_task_adopt"
+            ? "running"
+            : "queued";
+      const routeWorkers = workers as ThreadRouteWorkers | undefined;
+      if (routeWorkers?.activateStagingWorkerInTx) {
+        await routeWorkers.activateStagingWorkerInTx(tx, workerId, {
+          targetStatus,
+        });
+        return;
+      }
+      await tx.unsafe(
+        "UPDATE chisabot_workers SET status = $2, updated_at = now() WHERE id = $1 AND status = 'staging'",
+        [workerId, targetStatus],
+      );
+    },
+    discardStagingWorker: async (workerId, reason) => {
+      const routeWorkers = workers as ThreadRouteWorkers | undefined;
+      if (routeWorkers?.discardStagingWorker) {
+        await routeWorkers.discardStagingWorker(workerId, reason);
+        return;
+      }
+      await database.$client.unsafe(
+        "UPDATE chisabot_workers SET status = 'cancelled', error = $2, finished_at = now(), updated_at = now() WHERE id = $1 AND status = 'staging'",
+        [workerId, reason],
+      );
+    },
+  });
+
+  // Priority 10: strictly runs AFTER coreSessionLedger (Priority 0) promotes session cache!
+  runner.addRunCommittedListener(
+    ({ threadId, pendingQueuedDrain }) => {
+      const dispatcher = serverTurnDispatcher;
+      if (!dispatcher) return;
+      void (async () => {
+        try {
+          if (runner.isActive(threadId)) return;
+          const nextRunId = pendingQueuedDrain?.nextRunId ?? randomUUID();
+          const claimed = await inbox.claimNextQueued(
+            threadId,
+            nextRunId,
+            pendingQueuedDrain?.itemId,
+          );
+          if (!claimed) {
+            runner.resolvePendingHandoff(threadId, nextRunId);
+            return;
+          }
+          const meta = await store.threadMeta(threadId);
+          if (!pendingQueuedDrain) {
+            runner.registerPendingHandoff(threadId, nextRunId);
+          }
+          publishInboxChanged?.(meta.owner_user_id);
+          await dispatcher({
+            threadId,
+            actorId: meta.owner_user_id,
+            agentId: meta.agent_id,
+            runId: nextRunId,
+            commandId: claimed.id,
+            message: claimed.message,
+            forwardedProps: isWorkerResult(claimed.message)
+              ? {
+                  chisabotWorkerDelivery: {
+                    deliveryId: claimed.id,
+                  },
+                }
+              : {
+                  chisabotQueueDrain: { itemId: claimed.id },
+                },
+          });
+        } catch (error) {
+          if (pendingQueuedDrain) {
+            runner.resolvePendingHandoff(threadId, pendingQueuedDrain.nextRunId);
+          }
+          console.warn(
+            JSON.stringify({
+              type: "queue-drain-dispatch-failed",
+              threadId,
+              error: publicErrorMessage(error, "unknown"),
+            }),
+          );
+        }
+      })();
+    },
+    { priority: 10 },
+  );
+
+  // Post-demote handoff: pump newly activated Worker A + immediately launch Run B on main thread!
+  runner.addPostDemoteListener(({ threadId, demoteTarget }) => {
+    const routeWorkers = workers as ThreadRouteWorkers | undefined;
+    void Promise.resolve(routeWorkers?.pump?.()).catch(() => {});
+    const dispatcher = serverTurnDispatcher;
+    if (!dispatcher || !demoteTarget.nextRunId) return;
+    void (async () => {
+      try {
+        const meta = await store.threadMeta(threadId);
+        const itemB = await inbox.get(
+          threadId,
+          demoteTarget.replacedByMessageId,
+        );
+        if (!itemB || itemB.status === "withdrawn") {
+          runner.resolvePendingHandoff(threadId, demoteTarget.nextRunId);
+          return;
+        }
+        await inbox
+          .claimItemById(
+            threadId,
+            itemB.id,
+            meta.owner_user_id,
+            demoteTarget.nextRunId as string,
+          )
+          .catch(() => null);
+        publishInboxChanged?.(meta.owner_user_id);
+        await dispatcher({
+          threadId,
+          actorId: meta.owner_user_id,
+          agentId: meta.agent_id,
+          runId: demoteTarget.nextRunId as string,
+          commandId: demoteTarget.commandId ?? itemB.id,
+          message: itemB.message,
+          forwardedProps: {
+            chisabotDemoteHandoff: {
+              demotedWorkerId: demoteTarget.workerId,
+              demotedTaskTitle: demoteTarget.title ?? null,
+            },
+          },
+        });
+      } catch (error) {
+        runner.resolvePendingHandoff(threadId, demoteTarget.nextRunId);
+        console.warn(
+          JSON.stringify({
+            type: "post-demote-launch-b-failed",
+            threadId,
+            workerId: demoteTarget.workerId,
+            error: publicErrorMessage(error, "unknown"),
+          }),
+        );
+      }
+    })();
+  });
+
   const routeContext: ThreadRoutesContext = {
     database,
     store,
     runner,
     inbox,
     commands,
+    resourceLocks,
+    demoteSnapshots,
     messagesCache,
     contextReading,
     loadMessageRefs,
     stoppedTurns,
     fallbackTurns,
     lastSentAt,
-    getWorkers: () => workers,
+    getWorkers: () => workers as ThreadRouteWorkers | undefined,
     getTriageClassifier: () => triageClassifier,
+    getBusySendMode: async (actorId) => {
+      if (!busySendModeReader) return DEFAULT_BUSY_SEND_MODE;
+      return busySendModeReader(actorId).catch(() => DEFAULT_BUSY_SEND_MODE);
+    },
+    publishInboxChanged: (actorId) => {
+      publishInboxChanged?.(actorId);
+    },
+    dispatchServerTurn: async (input) => {
+      if (!serverTurnDispatcher) {
+        throw new LocalConversationError(
+          "Server turn dispatcher is not configured",
+          503,
+        );
+      }
+      await serverTurnDispatcher(input);
+    },
   };
 
   /**
@@ -784,6 +1032,7 @@ export async function createLocalConversations(
     runner,
     control,
     inbox,
+    resourceLocks,
     leases: {
       acquire: (identity) => client.acquireThreadLease(identity),
       renew: (identity) => client.renewThreadLease(identity),
@@ -791,10 +1040,27 @@ export async function createLocalConversations(
     },
     setWorkers: (routes) => {
       workers = routes;
+      const routeWorkers = routes as ThreadRouteWorkers | undefined;
+      routeWorkers?.setOnStatusEvent?.((event) => {
+        runner.emitWorkerStatus(event.threadId, event);
+      });
     },
     setTriageClassifier: (classifier) => {
       triageClassifier = classifier;
     },
+    setBusySendModeReader: (reader) => {
+      busySendModeReader = reader;
+    },
+    setPublishInboxChanged: (publisher) => {
+      publishInboxChanged = publisher;
+    },
+    setServerTurnDispatcher: (dispatcher) => {
+      serverTurnDispatcher = dispatcher;
+    },
+    addRunCommittedListener: (
+      listener: (event: { threadId: string; runId: string }) => void,
+      options?: { priority?: number },
+    ) => runner.addRunCommittedListener(listener, options),
     setRunCommittedListener: (
       listener:
         | ((event: { threadId: string; runId: string }) => void)
@@ -816,4 +1082,33 @@ export async function getLocalThreadAgentId(
     [threadId],
   );
   return rows[0]?.agent_id ?? null;
+}
+
+/** Read-only snapshot of a detached `chisabot_local_agent_tasks` row for worker demotion recovery. */
+export async function getLocalAgentTaskSnapshot(
+  database: Database,
+  taskId: string,
+): Promise<{
+  status: "starting" | "running" | "completed" | "failed" | "cancelled";
+  result: string | null;
+  error: string | null;
+} | null> {
+  const [row] = await database.$client.unsafe<
+    { status: string; summary: string | null; error: string | null }[]
+  >(
+    "SELECT status, summary, error FROM chisabot_local_agent_tasks WHERE id = $1 LIMIT 1",
+    [taskId],
+  );
+  if (!row) return null;
+  const status =
+    row.status === "done"
+      ? "completed"
+      : row.status === "failed"
+        ? "failed"
+        : row.status === "cancelled" || row.status === "stopped"
+          ? "cancelled"
+          : row.status === "starting" || row.status === "queued"
+            ? "starting"
+            : "running";
+  return { status, result: row.summary, error: row.error };
 }

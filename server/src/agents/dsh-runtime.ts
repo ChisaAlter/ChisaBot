@@ -13,6 +13,7 @@ import type {
   DshHostClient,
 } from "../../../runtime/dsh/src/client.mjs";
 import { filesFromToolResult } from "../../../shared/chat-files";
+import type { TriageExecutionPhase } from "../../../shared/interaction-protocol";
 import { RENDER_UI_SHOWN } from "../../../shared/json-render/catalog";
 import type { ResolvedReasoningEffort } from "../../../shared/model-routing";
 import {
@@ -51,7 +52,13 @@ import {
 } from "../conversations/dsh-settlement-kernel";
 import { inboxInstructions } from "../conversations/inbox-message";
 import type { ModelKeyPool } from "../conversations/key-pool";
-import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
+import {
+  type DemoteActiveTurnInput,
+  type DemoteActiveTurnResult,
+  MID_TURN_CONTROL_PROTOCOL,
+  type MidTurnControlCapability,
+  type MidTurnControlParticipant,
+} from "../conversations/mid-turn-control";
 import {
   createModelConnectionProxy,
   type ModelProxyQuotaOptions,
@@ -254,7 +261,7 @@ const STEER_CUT_HEALTH_RETRY_MS = 50;
 /** Transitional AG-UI adapter: the existing clients consume events; DSH owns persistent execution. */
 export class DshRuntimeAgent
   extends AbstractAgent
-  implements ExecutionSettlementParticipant
+  implements ExecutionSettlementParticipant, MidTurnControlParticipant
 {
   private dshSettled = false;
   readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
@@ -262,6 +269,14 @@ export class DshRuntimeAgent
     kernel: "dsh",
     acknowledgesStop: true,
     settled: this.dshSettled,
+  });
+  readonly [MID_TURN_CONTROL_PROTOCOL] = (): MidTurnControlCapability => ({
+    kernel: "dsh",
+    inspectExecutionPhase: () => this.inspectExecutionPhase(),
+    inspectActiveContext: () => this.inspectActiveContext(),
+    pushMidTurn: (input) => this.pushMidTurn(input),
+    updateMidTurnQueue: (input) => this.updateMidTurnQueue(input),
+    demoteActiveTurn: (input) => this.demoteActiveTurn(input),
   });
   private active?: {
     abort: AbortController;
@@ -273,6 +288,12 @@ export class DshRuntimeAgent
     originContext?: TurnOriginContext;
     toolAbort: AbortController;
     stopping?: Promise<unknown>;
+    startedAtMs: number;
+    attemptStartedAtMs: number;
+    lastEventAtMs: number;
+    hasEmittedFirstChunkInAttempt: boolean;
+    visiblePartialText: string;
+    demotedToWorkerId?: string;
   };
   constructor(private readonly configuration: Configuration) {
     super({ agentId: configuration.botId });
@@ -408,11 +429,17 @@ export class DshRuntimeAgent
 
   private runStream(input: RunAgentInput): Observable<BaseEvent> {
     return new Observable((subscriber) => {
+      const startedAtMs = Date.now();
       const active = {
         abort: new AbortController(),
         toolAbort: new AbortController(),
         runId: input.runId,
         input,
+        startedAtMs,
+        attemptStartedAtMs: startedAtMs,
+        lastEventAtMs: startedAtMs,
+        hasEmittedFirstChunkInAttempt: false,
+        visiblePartialText: "",
       } as NonNullable<DshRuntimeAgent["active"]>;
       this.active = active;
       const outerSignal = currentToolAbort();
@@ -444,7 +471,22 @@ export class DshRuntimeAgent
       let ledgerConfigFingerprint = "";
       let activeDshRevision = 1;
       const emit = (event: BaseEvent) => {
+        active.lastEventAtMs = Date.now();
         if (event.type === EventType.RUN_STARTED) emittedRunStarted = true;
+        if (
+          event.type === EventType.TEXT_MESSAGE_CONTENT ||
+          event.type === EventType.REASONING_MESSAGE_CONTENT
+        ) {
+          active.hasEmittedFirstChunkInAttempt = true;
+          if (event.type === EventType.TEXT_MESSAGE_CONTENT) {
+            const delta = (event as unknown as { delta?: unknown }).delta;
+            if (typeof delta === "string") {
+              active.visiblePartialText = (
+                active.visiblePartialText + delta
+              ).slice(-600);
+            }
+          }
+        }
         if (!subscriber.closed) subscriber.next(event);
       };
       const work = async () => {
@@ -1601,6 +1643,16 @@ export class DshRuntimeAgent
               ],
             },
           } as BaseEvent);
+        } else if (active.demotedToWorkerId) {
+          emit({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+            metadata: {
+              demotedToWorkerId: active.demotedToWorkerId,
+              reason: "demoted_to_background",
+            },
+          } as BaseEvent);
         } else if (
           active.abort.signal.aborted ||
           (projection.lastReason?.kind === "aborted" &&
@@ -1969,6 +2021,69 @@ export class DshRuntimeAgent
     return this.configuration.binding.gateway.inspectExecutionPhase(
       active.runId,
     );
+  }
+
+  inspectActiveContext() {
+    const active = this.active;
+    if (!active || active.abort.signal.aborted) return null;
+    const now = Date.now();
+    return {
+      runId: active.runId,
+      phase: this.inspectExecutionPhase(),
+      kernel: "dsh" as const,
+      partialOutputExcerpt: active.visiblePartialText.slice(-600),
+      elapsedMs: Math.max(0, now - active.startedAtMs),
+      msSinceLastEvent: Math.max(0, now - active.lastEventAtMs),
+      msSinceAttemptStart: Math.max(0, now - active.attemptStartedAtMs),
+      hasEmittedFirstChunkInAttempt: active.hasEmittedFirstChunkInAttempt,
+    };
+  }
+
+  async demoteActiveTurn(
+    input: DemoteActiveTurnInput,
+  ): Promise<DemoteActiveTurnResult> {
+    const active = this.active;
+    if (!active || active.abort.signal.aborted) {
+      return { accepted: false, reason: "no_active_run" };
+    }
+    const partial = active.visiblePartialText.slice(-600);
+    active.demotedToWorkerId = input.workerId;
+    if (
+      active.sessionId &&
+      active.client &&
+      typeof active.client.demote === "function"
+    ) {
+      try {
+        const res = await active.client.demote({
+          sessionId: active.sessionId,
+          runId: active.runId,
+          workerId: input.workerId,
+          replacedByMessageId: input.replacedByMessageId,
+          fork: true,
+        });
+        if (res?.accepted !== false) {
+          return {
+            accepted: true,
+            mode:
+              res?.mode ??
+              (res?.forkedSessionId ? "dsh_fork" : "snapshot_handoff"),
+            deferredToSafeBoundary: Boolean(res?.deferredToSafeBoundary),
+            adoptedDshSessionId: res?.forkedSessionId ?? null,
+            adoptedToolOperationId: res?.adoptedToolOperationId ?? null,
+            visiblePartialText: res?.partialText ?? partial,
+          };
+        }
+      } catch {
+        // Fallback to clean stop + snapshot_handoff below.
+      }
+    }
+    void this.stopActive(active)?.catch(() => {});
+    return {
+      accepted: true,
+      mode: "snapshot_handoff",
+      deferredToSafeBoundary: false,
+      visiblePartialText: partial,
+    };
   }
 
   override abortRun() {

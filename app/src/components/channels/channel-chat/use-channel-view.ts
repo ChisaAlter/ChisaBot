@@ -3,13 +3,16 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type * as React from "react";
 import { useMemo } from "react";
 import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
+import { selectQueueDockItems } from "@/components/channels/composer/queue-dock";
 import { useTimeout } from "@/hooks";
 import { transcriptMessages } from "@/lib/channels/transcript-messages";
 import type { ConversationSession } from "@/lib/chat/session-client";
 import { hideHeldSupplements } from "@/lib/conversations/held-supplements";
-import type {
-  QueuedMessage as InboxQueuedMessage,
-  RestoredInboxTriage,
+import {
+  type QueuedMessage as InboxQueuedMessage,
+  type RestoredInboxTriage,
+  useStatusOverlays,
+  useTurnHandoffs,
 } from "@/lib/conversations/thread-inbox";
 import { ACTIVE_WORKER, type WorkerView } from "@/lib/conversations/workers";
 import type { MidTurnTriageInfo } from "../../../../../shared/interaction-protocol";
@@ -31,6 +34,7 @@ type UseChannelViewParams = {
   sendPausedInboxItem: (id: string) => void;
   setTriageClock: (value: React.SetStateAction<number>) => void;
   stoppedTurns: Set<string>;
+  threadId?: string;
   threadWorkers: UseQueryResult<WorkerView[], Error>;
   triageClock: number;
   withdrawInboxItem: (id: string) => void;
@@ -53,6 +57,7 @@ export function useChannelView(params: UseChannelViewParams) {
     sendPausedInboxItem,
     setTriageClock,
     stoppedTurns,
+    threadId,
     threadWorkers,
     triageClock,
     withdrawInboxItem,
@@ -82,7 +87,12 @@ export function useChannelView(params: UseChannelViewParams) {
     heldIds,
     stoppedTurns,
   ]);
-  // 运行中直插消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
+  // 归属 QueueDock 的排队/暂停/失败项严格不进入主对话流（杜绝假「这一轮没有收到回答」与「已暂停」杂讯）。
+  const dockIds = useMemo(
+    () => new Set(selectQueueDockItems(inboxQueue).map((item) => item.id)),
+    [inboxQueue],
+  );
+  // 运行中智能插话消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
   const displayMessages = useMemo(() => {
     const base = heldView.messages;
     if (inboxQueue.length === 0 && pendingPersistedMessages.size === 0) {
@@ -91,7 +101,7 @@ export function useChannelView(params: UseChannelViewParams) {
     const seen = new Set(base.map((message) => message.id));
     const extras: Message[] = [];
     for (const item of inboxQueue) {
-      if (item.kind === "worker_result" || seen.has(item.id)) continue;
+      if (item.kind === "worker_result" || dockIds.has(item.id) || seen.has(item.id)) continue;
       seen.add(item.id);
       extras.push(
         item.message ??
@@ -104,12 +114,12 @@ export function useChannelView(params: UseChannelViewParams) {
       extras.push(message);
     }
     return extras.length > 0 ? [...base, ...extras] : base;
-  }, [heldView.messages, inboxQueue, pendingPersistedMessages]);
+  }, [heldView.messages, inboxQueue, dockIds, pendingPersistedMessages]);
   const directDeliveryByMessageId = useMemo(() => {
     if (inboxQueue.length === 0) return undefined;
     const map = new Map<string, DirectDeliveryState>();
     for (const item of inboxQueue) {
-      if (item.kind === "worker_result") continue;
+      if (item.kind === "worker_result" || dockIds.has(item.id)) continue;
       if (item.status === "failed") {
         map.set(item.id, {
           status: "failed",
@@ -119,7 +129,7 @@ export function useChannelView(params: UseChannelViewParams) {
           onRetry: () => retryInboxItem(item),
           onWithdraw: () => withdrawInboxItem(item.id),
         });
-      } else if (item.status === "paused") {
+      } else if (item.status === "paused" || item.status === "held") {
         map.set(item.id, {
           status: "paused",
           retryLabel: "发送这条",
@@ -136,7 +146,7 @@ export function useChannelView(params: UseChannelViewParams) {
       }
     }
     return map.size > 0 ? map : undefined;
-  }, [inboxQueue, retryInboxItem, sendPausedInboxItem, withdrawInboxItem]);
+  }, [inboxQueue, dockIds, retryInboxItem, sendPausedInboxItem, withdrawInboxItem]);
   // 合并收件箱恢复出的非终态分诊元数据与当前会话实时分诊结果，并在纠偏窗口到期时自动收敛按钮。
   const mergedTriageByMessageId = useMemo(() => {
     if (restoredInboxTriage.size === 0 && rawTriageByMessageId.size === 0) {
@@ -231,11 +241,22 @@ export function useChannelView(params: UseChannelViewParams) {
     triageClock,
   ]);
 
+  const statusOverlays = useStatusOverlays(threadId);
+  const turnHandoffs = useTurnHandoffs(threadId);
+  const workersById = useMemo(() => {
+    const workers = threadWorkers.data ?? [];
+    if (workers.length === 0) return undefined;
+    return new Map(workers.map((worker) => [worker.id, worker]));
+  }, [threadWorkers.data]);
+
   return {
     activeMessages,
     directDeliveryByMessageId,
     displayMessages,
     effectiveTriageByMessageId,
     heldView,
+    statusOverlays,
+    turnHandoffs,
+    workersById,
   };
 }

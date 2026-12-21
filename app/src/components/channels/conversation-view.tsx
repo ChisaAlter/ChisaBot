@@ -18,6 +18,7 @@ import {
   type ComposerDraft,
   type DroppedAttachments,
   type QueueAction,
+  QueueDock,
   type QueuedMessage,
   reduceQueue,
 } from "@/components/channels/composer";
@@ -34,6 +35,7 @@ import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import { releaseStagedAttachment as releaseStagedAttachmentRow } from "@/lib/channels/staged-attachment";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { isAccountQuotaError } from "@/lib/chat/friendly-error";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
@@ -41,7 +43,12 @@ import type { SentAtReading } from "@/lib/chat/send-scroll";
 import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import { deleteChatFile } from "@/lib/chat-files";
 import { useConversation } from "@/lib/conversations/conversation";
-import { useQueuedMessages } from "@/lib/conversations/thread-inbox";
+import {
+  type StatusOverlayItem,
+  type TurnHandoffRecord,
+  useQueuedMessages,
+} from "@/lib/conversations/thread-inbox";
+import type { WorkerView } from "@/lib/conversations/workers";
 import { newId } from "@/lib/new-id";
 import { quotaKeys } from "@/lib/quotas";
 import {
@@ -128,6 +135,12 @@ export function ConversationView({
   triageByMessageId,
   onTriageOverride,
   directDeliveryByMessageId,
+  turnHandoffs,
+  workersById,
+  statusOverlays,
+  onAttachNextRun,
+  onDemoteCurrentTurn,
+  onStopAndRetryStalled,
   interactionObservationSink = NOOP_INTERACTION_OBSERVATION_SINK,
 }: {
   /** 这段对话的机器人（在想那一行画它的形象头像）。 */
@@ -151,6 +164,7 @@ export function ConversationView({
    */
   queueToServer?: (
     draft: ComposerDraft,
+    mode?: BusySendMode,
   ) => Promise<"queued" | "send" | "failed">;
   /** Shown above the composer. An error, or why this conversation is read-only. */
   notice?: ReactNode;
@@ -261,6 +275,12 @@ export function ConversationView({
   ) => Promise<void> | void;
   /** 外部直插 / 收件箱消息的原位送达状态与重试/撤回动作映射。 */
   directDeliveryByMessageId?: ReadonlyMap<string, DirectDeliveryState>;
+  turnHandoffs?: ReadonlyMap<string, TurnHandoffRecord>;
+  workersById?: ReadonlyMap<string, WorkerView>;
+  statusOverlays?: readonly StatusOverlayItem[];
+  onAttachNextRun?: (nextRunId: string, commandId?: string) => void;
+  onDemoteCurrentTurn?: () => Promise<void> | void;
+  onStopAndRetryStalled?: () => Promise<void> | void;
   /** 可选只读交互观测槽（默认 NOOP_INTERACTION_OBSERVATION_SINK，零副作用）。 */
   interactionObservationSink?: InteractionObservationSink;
 }) {
@@ -698,13 +718,13 @@ export function ConversationView({
   );
   const stopRun = useCallback(() => latest.current.onStop?.(), []);
   const retryStopRun = useCallback(() => latest.current.onRetryStop?.(), []);
-  const queueDraft = useCallback((draft: ComposerDraft) => {
+  const queueDraft = useCallback((draft: ComposerDraft, mode?: BusySendMode) => {
     const { queueToServer: toServer, submit: runSubmit } = latest.current;
     if (!toServer) {
       runSubmit(draft, true);
       return;
     }
-    void toServer(draft).then((outcome) => {
+    void toServer(draft, mode).then((outcome) => {
       if (outcome === "send") latest.current.submit(draft, true);
     });
   }, []);
@@ -935,6 +955,13 @@ export function ConversationView({
               triageByMessageId={triageByMessageId}
               directDeliveryByMessageId={effectiveDirectDeliveryByMessageId}
               onTriageOverride={onTriageOverride}
+              turnHandoffs={turnHandoffs}
+              workersById={workersById}
+              statusOverlays={statusOverlays}
+              onStopWorker={onStopParallelTask}
+              onStopCurrentTurn={onStop ? stopRun : undefined}
+              onDemoteCurrentTurn={onDemoteCurrentTurn}
+              onStopAndRetryStalled={onStopAndRetryStalled}
               restoring={restoring}
               hydrating={hydrating}
               hasEarlierHistory={hasEarlierHistory}
@@ -965,6 +992,12 @@ export function ConversationView({
             />
           ) : null}
           <QuotaWarningStrip />
+          {queueWhileBusy && conversationScope?.threadId ? (
+            <QueueDock
+              onAttachNextRun={onAttachNextRun}
+              threadId={conversationScope.threadId}
+            />
+          ) : null}
           <Composer
             agentName={agentName}
             conversation

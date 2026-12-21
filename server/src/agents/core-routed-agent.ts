@@ -8,6 +8,7 @@ import {
 import { finalize, fromEvent, Observable, type Subscription, takeUntil } from "rxjs";
 import type { CanonicalTargetId } from "../../../shared/agent-core";
 import type { BotPersonaConfig } from "../../../shared/bot-persona";
+import type { TriageExecutionPhase } from "../../../shared/interaction-protocol";
 import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolsMiddleware } from "../computer/headless-tools";
@@ -18,7 +19,12 @@ import {
   type ExecutionSettlementSnapshot,
   readExecutionSettlement,
 } from "../conversations/dsh-settlement-kernel";
-import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
+import {
+  MID_TURN_CONTROL_PROTOCOL,
+  type MidTurnControlCapability,
+  type MidTurnControlParticipant,
+  readMidTurnControl,
+} from "../conversations/mid-turn-control";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { redactPublicText } from "../public-error";
 import {
@@ -67,7 +73,7 @@ export type CoreRoutedAgentConfig = {
  */
 export class CoreRoutedAgent
   extends AbstractAgent
-  implements ExecutionSettlementParticipant
+  implements ExecutionSettlementParticipant, MidTurnControlParticipant
 {
   private config: CoreRoutedAgentConfig;
   private chatSurfaceToolsEnabled = false;
@@ -202,21 +208,17 @@ export class CoreRoutedAgent
   readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot =>
     readExecutionSettlement(this.active?.inner ?? this.lastResolvedInner);
 
+  readonly [MID_TURN_CONTROL_PROTOCOL] = (): MidTurnControlCapability | null =>
+    readMidTurnControl(this.active?.inner);
+
   async pushMidTurn(input: {
     id: string;
     message: Message;
     mode: "steer" | "queue";
   }): Promise<{ delivered: boolean; action?: "cut" | "next-step" | "queued" }> {
-    const inner = this.active?.inner as
-      | (AbstractAgent & {
-          pushMidTurn?: (payload: typeof input) => Promise<{
-            delivered: boolean;
-            action?: "cut" | "next-step" | "queued";
-          }>;
-        })
-      | undefined;
-    if (typeof inner?.pushMidTurn === "function") {
-      return inner.pushMidTurn(input);
+    const control = readMidTurnControl(this.active?.inner);
+    if (control?.pushMidTurn) {
+      return control.pushMidTurn(input);
     }
     return { delivered: false };
   }
@@ -228,28 +230,17 @@ export class CoreRoutedAgent
       | { kind: "remove" }
       | { kind: "edit"; text: string };
   }): Promise<{ updated: boolean; action?: "cut" | "next-step" | "queued" }> {
-    const inner = this.active?.inner as
-      | (AbstractAgent & {
-          updateMidTurnQueue?: (payload: typeof input) => Promise<{
-            updated: boolean;
-            action?: "cut" | "next-step" | "queued";
-          }>;
-        })
-      | undefined;
-    if (typeof inner?.updateMidTurnQueue === "function") {
-      return inner.updateMidTurnQueue(input);
+    const control = readMidTurnControl(this.active?.inner);
+    if (control?.updateMidTurnQueue) {
+      return control.updateMidTurnQueue(input);
     }
     return { updated: false };
   }
 
   inspectExecutionPhase(): TriageExecutionPhase {
-    const inner = this.active?.inner as
-      | (AbstractAgent & {
-          inspectExecutionPhase?: () => TriageExecutionPhase;
-        })
-      | undefined;
-    if (typeof inner?.inspectExecutionPhase === "function") {
-      return inner.inspectExecutionPhase();
+    const control = readMidTurnControl(this.active?.inner);
+    if (control) {
+      return control.inspectExecutionPhase();
     }
     return "boundary";
   }

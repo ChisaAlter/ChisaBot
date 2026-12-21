@@ -165,7 +165,19 @@ export async function handleThreadGetRoutes(
         inbox.isPaused(threadId),
         inbox.list(threadId),
       ]);
-      return Response.json({ running, paused, items });
+      const activeRunId = runner.activeRunId(threadId) ?? null;
+      const activePhase = running ? runner.inspectActivePhase(threadId) : "boundary";
+      const heldReason =
+        items.find((entry) => entry.status === "held" && entry.holdReason)
+          ?.holdReason ?? null;
+      return Response.json({
+        running,
+        activeRunId,
+        activePhase,
+        paused,
+        heldReason,
+        items,
+      });
     }
     if (operation === "workers")
       return Response.json({

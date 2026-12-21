@@ -1,6 +1,7 @@
 import { appendPluginRecord } from "@deepseek-ai/dsh-session";
 
 export const STEER_CUT = "chisabot/steer";
+export const DEMOTE_CUT = "chisabot/demote";
 export const STEER_CONTEXT_MARKER = "<chisabot_mid_turn_steer>";
 export const MAX_STEER_PARTIAL_SUMMARY_CHARS = 1_200;
 
@@ -11,6 +12,15 @@ export const isSteerCutTurnReason = (reason) => {
       ? reason.reason.reason
       : reason.reason;
   return nested === STEER_CUT || reason.cause?.reason === STEER_CUT;
+};
+
+export const isDemoteCutTurnReason = (reason) => {
+  if (reason?.kind !== "aborted") return false;
+  const nested =
+    typeof reason.reason === "object" && reason.reason !== null
+      ? reason.reason.reason
+      : reason.reason;
+  return nested === DEMOTE_CUT || reason.cause?.reason === DEMOTE_CUT;
 };
 
 export const recordSteerInstructions = (state, list) => {
@@ -133,6 +143,14 @@ export function renderMidTurnSteerContext(state) {
 
 export function handleTurnEndSteerLeftovers(state, event) {
   const steerCut = isSteerCutTurnReason(event.data?.reason);
+  const demoteCut = isDemoteCutTurnReason(event.data?.reason);
+  if (demoteCut || state.demoteCutPending || state.demotePending) {
+    state.demoteCutPending = false;
+    state.demotePending = false;
+    state.steerPartialSummary = "";
+    state.steerContextParts = [];
+    return;
+  }
   if (!steerCut && !state.stopped && !state.waiting) {
     const agent = state.handle?.agent;
     const leftovers = agent?.inbox?.nextStep ? [...agent.inbox.nextStep] : [];
@@ -348,4 +366,224 @@ export async function handleUpdateQueueRequest({
     action: input.action,
   });
   return { accepted: true };
+}
+
+function findLastCompletedSeq(session) {
+  if (!session || typeof session.snapshotEvents !== "function") {
+    return undefined;
+  }
+  const events = session.snapshotEvents();
+  if (!Array.isArray(events) || events.length === 0) return undefined;
+  let openCalls = 0;
+  let lastSafeSeq;
+  for (const event of events) {
+    if (!event || typeof event.seq !== "number") continue;
+    if (event.type === "tool/call") {
+      openCalls += 1;
+    } else if (event.type === "tool/result") {
+      openCalls = Math.max(0, openCalls - 1);
+      if (openCalls === 0) lastSafeSeq = event.seq;
+    } else if (
+      event.type === "turn/end" ||
+      event.type === "step/end" ||
+      (event.type === "assistant/message" && openCalls === 0)
+    ) {
+      if (openCalls === 0) lastSafeSeq = event.seq;
+    }
+  }
+  return lastSafeSeq;
+}
+
+/**
+ * 处理 `/api/chisabot/demote`：
+ * - `waiting_approval`：返回 `approval_transfer` 元数据，保留待确认卡片供后台 worker 承接；
+ * - `tools`（在途工具）：经 `invokeGateway(state, "demote-signal", ...)` 无损移交在途写/读工具句柄（`live_write_adopt`），
+ *   并设置 `demotePending` 让 `agent/pre-step` 在闭环工具结果落账后干净退出（零孤儿 `tool_use`）；
+ * - `model`/`boundary`（零在途工具）：优先通过 `sessionController.fork` 派生独立子会话（`dsh_fork`，并登记一次性销毁归属），
+ *   不支持或无已完成前缀时优雅降级为 `snapshot_handoff`，并以 `DEMOTE_CUT` 信号干净退出当前回合。
+ */
+export async function handleDemoteRequest({
+  ctx,
+  state,
+  input,
+  signal,
+  invokeGateway,
+  disposableSessions,
+  appendRecord = appendPluginRecord,
+}) {
+  if (state.stopped) throw new Error("This run was stopped.");
+  const workerId =
+    typeof input.workerId === "string" && input.workerId.trim()
+      ? input.workerId.trim()
+      : null;
+  if (!workerId) throw new Error("Invalid workerId.");
+
+  const agent = state.handle.agent;
+  const inFlight = state.inFlightTools?.size ?? 0;
+  // 严格仅提取可见正文 text 块（严禁回放内部 reasoning / CoT）
+  const rawPartialText = extractAttemptPlainText(state.activeAttemptStream);
+  const trimmedPartial = rawPartialText.trim();
+  const partialText =
+    trimmedPartial.length > MAX_STEER_PARTIAL_SUMMARY_CHARS
+      ? `${trimmedPartial.slice(0, MAX_STEER_PARTIAL_SUMMARY_CHARS)}…`
+      : trimmedPartial;
+
+  const explicitSeq =
+    typeof input.atSeq === "number" &&
+    Number.isSafeInteger(input.atSeq) &&
+    input.atSeq >= 0
+      ? input.atSeq
+      : undefined;
+  const lastCompletedSeq = explicitSeq ?? findLastCompletedSeq(agent.session);
+
+  if (state.waiting) {
+    return {
+      accepted: true,
+      mode: "approval_transfer",
+      phase: "waiting_approval",
+      waiting: state.waiting,
+      forkedSessionId: null,
+      partialText,
+      lastCompletedSeq: lastCompletedSeq ?? null,
+    };
+  }
+
+  if (inFlight > 0 || state.phase === "tools") {
+    const requestedMode = input.mode ?? "live_write_adopt";
+    state.demotePending = true;
+    state.demoteCutPending = true;
+    state.demoteTarget = {
+      workerId,
+      mode: requestedMode,
+      replacedByMessageId: input.replacedByMessageId ?? null,
+    };
+    const inFlightCallIds = [...(state.inFlightTools ?? [])];
+    let gatewayResult = null;
+    if (typeof invokeGateway === "function") {
+      try {
+        gatewayResult = await invokeGateway(
+          state,
+          "demote-signal",
+          {
+            sessionId: state.binding.sessionId,
+            runId: state.binding.runId,
+            workerId,
+            workerThreadId: `worker-${workerId}`,
+            mode: requestedMode,
+            inFlightCallIds,
+          },
+          signal ?? AbortSignal.timeout(5_000),
+        );
+      } catch {
+        // 即使网关瞬时不可达，也保持 demotePending 让安全边界干净退出
+      }
+    }
+    const effectiveMode =
+      typeof gatewayResult?.mode === "string"
+        ? gatewayResult.mode
+        : requestedMode;
+    appendRecord(agent.session, "plugin:chisabot/demote", {
+      turn: state.activeAttemptStream?.turn ?? state.currentTurn,
+      step: state.activeAttemptStream?.step,
+      workerId,
+      replacedByMessageId: input.replacedByMessageId ?? null,
+      mode: effectiveMode,
+      inFlightTools: inFlightCallIds,
+      adoptedToolOperationId: gatewayResult?.adoptedToolOperationId ?? null,
+      partialText,
+    });
+    await ctx.sessions.flush(agent.session);
+    return {
+      accepted: true,
+      mode: effectiveMode,
+      phase: "tools",
+      inFlightTools: inFlightCallIds,
+      adoptedToolOperationId: gatewayResult?.adoptedToolOperationId ?? null,
+      adoptedToolOperationIds: Array.isArray(
+        gatewayResult?.adoptedToolOperationIds,
+      )
+        ? gatewayResult.adoptedToolOperationIds
+        : [],
+      deferredToSafeBoundary: Boolean(gatewayResult?.deferredToSafeBoundary),
+      forkedSessionId: null,
+      partialText,
+      lastCompletedSeq: lastCompletedSeq ?? null,
+    };
+  }
+
+  let effectiveMode =
+    input.mode === "snapshot_handoff" ? "snapshot_handoff" : "dsh_fork";
+  let forkedSessionId = null;
+
+  await ctx.sessions.flush(agent.session);
+
+  if (
+    effectiveMode === "dsh_fork" &&
+    input.fork !== false &&
+    typeof ctx.sessionController?.fork === "function"
+  ) {
+    try {
+      const forked = await ctx.sessionController.fork({
+        sessionId: input.sessionId,
+        ...(lastCompletedSeq !== undefined ? { atSeq: lastCompletedSeq } : {}),
+      });
+      if (
+        forked &&
+        typeof forked.sessionId === "string" &&
+        forked.sessionId.trim()
+      ) {
+        forkedSessionId = forked.sessionId.trim();
+        if (typeof disposableSessions?.recordBinding === "function") {
+          await disposableSessions
+            .recordBinding({
+              sessionId: forkedSessionId,
+              runId: `worker:${workerId}`,
+              actorId: state.binding.actorId,
+              threadId: `worker-${workerId}`,
+              botId: state.binding.botId,
+              disposable: true,
+            })
+            .catch(() => {});
+        }
+      } else {
+        effectiveMode = "snapshot_handoff";
+      }
+    } catch {
+      // 首次回合尚无已完成前缀或宿主不支持 fork 时优雅退化为 snapshot_handoff
+      effectiveMode = "snapshot_handoff";
+      forkedSessionId = null;
+    }
+  } else {
+    effectiveMode = "snapshot_handoff";
+  }
+
+  appendRecord(agent.session, "plugin:chisabot/demote", {
+    turn: state.activeAttemptStream?.turn ?? state.currentTurn,
+    step: state.activeAttemptStream?.step,
+    workerId,
+    replacedByMessageId: input.replacedByMessageId ?? null,
+    mode: effectiveMode,
+    forkedSessionId,
+    partialText,
+  });
+
+  state.demoteCutPending = true;
+  state.demoteTarget = {
+    workerId,
+    mode: effectiveMode,
+    replacedByMessageId: input.replacedByMessageId ?? null,
+  };
+  if (agent.status === "running") {
+    agent.cancel({ kind: "hook", reason: DEMOTE_CUT }, { keepInbox: false });
+  }
+  await ctx.sessions.flush(agent.session);
+
+  return {
+    accepted: true,
+    mode: effectiveMode,
+    phase: state.phase ?? "boundary",
+    forkedSessionId,
+    partialText,
+    lastCompletedSeq: lastCompletedSeq ?? null,
+  };
 }

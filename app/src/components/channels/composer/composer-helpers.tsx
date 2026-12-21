@@ -10,10 +10,8 @@ import {
   shouldClaimPaste,
 } from "@/lib/channels/attachments";
 import { releaseStagedAttachment } from "@/lib/channels/staged-attachment";
-import type {
-  Attachment,
-  AttachmentsConfig,
-} from "@/lib/chat/attachment-state";
+import type { Attachment, AttachmentsConfig } from "@/lib/chat/attachment-state";
+import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { cn } from "@/lib/utils";
 import { Button } from "../../ui/button";
 import { chatFileRowId, stagedRowId } from "./attachments";
@@ -223,7 +221,7 @@ export type ComposerProps = {
    * a state change, and awaiting one would hold the composer's send lock for the length of somebody
    * else's turn and block the next correction.
    */
-  onQueue?: (draft: ComposerDraft) => void;
+  onQueue?: (draft: ComposerDraft, mode?: BusySendMode) => void;
   /** Stop the Bot mid-answer; while pending, the send button becomes a stop button. */
   onStop?: () => void;
   /**

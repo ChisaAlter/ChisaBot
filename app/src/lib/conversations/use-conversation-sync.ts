@@ -4,7 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
-import { syncLiveMessagesFromSnapshot } from "@/lib/chat/session-client";
+import {
+  type PendingHandoffRun,
+  subscribeWorkerStatusSignal,
+  syncLiveMessagesFromSnapshot,
+} from "@/lib/chat/session-client";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
@@ -18,7 +22,10 @@ import {
 } from "../../../../shared/message-timestamp";
 import type { ThreadActivity } from "./bot-thread";
 import { createJoinBackoff } from "./join-backoff";
-import { restoreQueue } from "./thread-inbox";
+import {
+  restoreQueue,
+  subscribeInboxAccountSignal,
+} from "./thread-inbox";
 import { readStoredRows } from "./thread-messages";
 import { workerKeys } from "./workers";
 
@@ -349,6 +356,8 @@ export type ConversationSyncControl = {
   idleJoinInFlight(): boolean;
   /** 发消息前调用：停掉还没开始的核对 / 退避中的重接，正在跑的闲置接入断开并等它收尾。 */
   yieldForSend(): Promise<void>;
+  /** 服务端发起新回合（队列出队 / 转后台接续 / 空闲 promote_now / resume_queue）后零退避直连 nextRunId。 */
+  attachNextRun?(nextRunId: string, commandId?: string): boolean;
 };
 
 /**
@@ -614,6 +623,7 @@ export function useConversationSync(
   const control = useRef<ConversationSyncControl>({
     idleJoinInFlight: () => false,
     yieldForSend: async () => {},
+    attachNextRun: () => false,
   });
   useExternalConnection(
     threadId
@@ -673,15 +683,16 @@ export function useConversationSync(
       const join = (
         mode: "merge" | "rebuild" = "merge",
         running = false,
+        handoff?: { nextRunId: string; commandId?: string },
       ): boolean => {
         if (
           connecting ||
           agent.isRunning ||
-          suppressConnect?.() ||
+          (!handoff && suppressConnect?.()) ||
           isBotDeleted(agent.agentId)
         )
           return false;
-        const wait = backoff.wait();
+        const wait = handoff ? 0 : backoff.wait();
         if (wait > 0) {
           deferred = {
             mode: deferred?.mode === "rebuild" ? "rebuild" : mode,
@@ -710,6 +721,19 @@ export function useConversationSync(
           mode === "merge" && liveTail && running
             ? liveTailOf(agent.messages as never)
             : null;
+        if (handoff) {
+          (
+            agent as AbstractAgent & {
+              setNextConnectRun?: (target?: {
+                runId?: string;
+                commandId?: string;
+              }) => void;
+            }
+          ).setNextConnectRun?.({
+            runId: handoff.nextRunId,
+            ...(handoff.commandId ? { commandId: handoff.commandId } : {}),
+          });
+        }
         void connect(
           mode === "merge"
             ? { agent, snapshotAfter: snapshotAnchors(agent.messages as never) }
@@ -725,6 +749,23 @@ export function useConversationSync(
             merge = null;
             tail = null;
             rebase = true;
+            const pending = (
+              agent as AbstractAgent & {
+                consumePendingHandoffRun?: () => PendingHandoffRun | null;
+              }
+            ).consumePendingHandoffRun?.();
+            if (pending && !signal.aborted) {
+              queueMicrotask(() => {
+                if (!signal.aborted) {
+                  join("merge", true, {
+                    nextRunId: pending.nextRunId,
+                    ...(pending.commandId
+                      ? { commandId: pending.commandId }
+                      : {}),
+                  });
+                }
+              });
+            }
           });
         return true;
       };
@@ -737,6 +778,25 @@ export function useConversationSync(
           deferTimer = undefined;
           deferred = null;
           if (connecting && !connectingLive) await agent.detachActiveRun();
+        },
+        attachNextRun: (nextRunId: string, commandId?: string) => {
+          const trimmed = nextRunId.trim();
+          if (!trimmed || signal.aborted) return false;
+          if (connecting || agent.isRunning) {
+            (
+              agent as AbstractAgent & {
+                setPendingHandoffRun?: (
+                  runId: string,
+                  cmdId?: string,
+                ) => void;
+              }
+            ).setPendingHandoffRun?.(trimmed, commandId);
+            return true;
+          }
+          return join("merge", true, {
+            nextRunId: trimmed,
+            ...(commandId ? { commandId } : {}),
+          });
         },
       };
       /*
@@ -876,6 +936,24 @@ export function useConversationSync(
           rebase = true;
           consecutiveIdleTicks = 0;
           lastOwnFinishAt = Date.now();
+          const pending = (
+            agent as AbstractAgent & {
+              consumePendingHandoffRun?: () => PendingHandoffRun | null;
+            }
+          ).consumePendingHandoffRun?.();
+          if (pending && !signal.aborted) {
+            queueMicrotask(() => {
+              if (!signal.aborted) {
+                join("merge", true, {
+                  nextRunId: pending.nextRunId,
+                  ...(pending.commandId
+                    ? { commandId: pending.commandId }
+                    : {}),
+                });
+              }
+            });
+            return;
+          }
           if (!connecting && !skipReconcile?.()) reconcile();
         },
         onRunFailed: () => {
@@ -975,10 +1053,30 @@ export function useConversationSync(
         if (activity.seq !== previous.seq || activity.running)
           join("merge", activity.running);
       });
+      const offWorkerSignal = subscribeWorkerStatusSignal((signalThreadId) => {
+        if (signal.aborted || signalThreadId !== threadId) return;
+        void queryClient.invalidateQueries({
+          queryKey: workerKeys.thread(threadId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: workerKeys.owner,
+        });
+      });
+      const offInboxSignal = subscribeInboxAccountSignal((signalThreadId) => {
+        if (
+          signal.aborted ||
+          (signalThreadId && signalThreadId !== threadId)
+        ) {
+          return;
+        }
+        void restoreQueue(threadId);
+      });
       return () => {
         if (reconcileTimer) clearTimeout(reconcileTimer);
         if (deferTimer) clearTimeout(deferTimer);
         off();
+        offWorkerSignal();
+        offInboxSignal();
         subscription.unsubscribe();
       };
     },

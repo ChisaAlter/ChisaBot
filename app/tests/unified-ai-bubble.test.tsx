@@ -561,4 +561,259 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
     expect(procWrap).not.toBeNull();
     expect(procWrap?.classList.contains("is-only")).toBe(true);
   });
+
+  test("answered committed turn with trailing paused direct-delivery item does not show unanswered error card and marks dot is-warn", () => {
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          directDeliveryByMessageId: new Map([
+            [
+              "u-paused-1",
+              {
+                status: "paused" as const,
+                retryLabel: "发送这条",
+                withdrawLabel: "撤回",
+                onRetry: () => {},
+                onWithdraw: () => {},
+              },
+            ],
+          ]),
+          messages: [
+            userMsg("u-1", "你能看到目录吗"),
+            assistantMsg("a-1", "能看到。"),
+            userMsg("u-paused-1", "你卡住了？"),
+          ],
+        }),
+      ),
+    );
+
+    expect(view.queryByTestId("transcript-error-bubble")).toBeNull();
+    const hint = view.getByTestId("direct-delivery-hint");
+    expect(hint.getAttribute("data-delivery-status")).toBe("paused");
+    expect(hint.textContent).toContain("已暂停 · 等待继续发送");
+    const dot = hint.querySelector(".triage-dot");
+    expect(dot?.classList.contains("is-warn")).toBe(true);
+    expect(dot?.className).not.toContain("bg-[var(--sem-warn)]");
+  });
+
+  test("unanswered or errored committed turn renders error bubble exactly once BEFORE trailing paused direct-delivery item", () => {
+    const unansweredView = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          directDeliveryByMessageId: new Map([
+            [
+              "u-paused-2",
+              {
+                status: "paused" as const,
+                retryLabel: "发送这条",
+                withdrawLabel: "撤回",
+                onRetry: () => {},
+                onWithdraw: () => {},
+              },
+            ],
+          ]),
+          messages: [
+            userMsg("u-2", "1.输入框窄条情况下，展示的太多了。"),
+            userMsg("u-paused-2", "你卡住了？"),
+          ],
+          onRetryUnanswered: () => {},
+        }),
+      ),
+    );
+
+    const errBubbles = unansweredView.getAllByTestId("transcript-error-bubble");
+    expect(errBubbles).toHaveLength(1);
+    const hint = unansweredView.getByTestId("direct-delivery-hint");
+    expect(
+      Boolean(
+        (errBubbles[0]?.compareDocumentPosition(hint) ?? 0) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    unansweredView.unmount();
+
+    const stoppedView = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          directDeliveryByMessageId: new Map([
+            [
+              "u-paused-3",
+              {
+                status: "failed" as const,
+                retryLabel: "重试",
+                withdrawLabel: "撤回",
+                onRetry: () => {},
+                onWithdraw: () => {},
+              },
+            ],
+          ]),
+          messages: [
+            userMsg("u-3", "帮我看看"),
+            assistantMsg("a-3", "先查一下"),
+            userMsg("u-paused-3", "还在跑吗？"),
+          ],
+          onRetry: () => {},
+          stopped: "上游连接超时",
+        }),
+      ),
+    );
+
+    const stoppedErrBubbles = stoppedView.getAllByTestId("transcript-error-bubble");
+    expect(stoppedErrBubbles).toHaveLength(1);
+    const failedHint = stoppedView.getByTestId("direct-delivery-hint");
+    expect(failedHint.querySelector(".triage-dot")?.classList.contains("is-danger")).toBe(
+      true,
+    );
+    expect(
+      Boolean(
+        (stoppedErrBubbles[0]?.compareDocumentPosition(failedHint) ?? 0) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+  });
+
+  test("busy streaming reply with trailing pending direct-delivery follow-up does not show waiting dots", () => {
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: true,
+          directDeliveryByMessageId: new Map([
+            [
+              "u-pending-1",
+              {
+                status: "pending" as const,
+                withdrawLabel: "撤回",
+                onWithdraw: () => {},
+              },
+            ],
+          ]),
+          messages: [
+            userMsg("u-stream-1", "分析一下"),
+            assistantMsg("a-stream-1", "正在分析中，目前已经看到关键结果。"),
+            userMsg("u-pending-1", "顺便看下测试"),
+          ],
+        }),
+      ),
+    );
+
+    expect(view.queryByTestId("transcript-waiting-dots")).toBeNull();
+    expect(view.queryByTestId("transcript-live-bubble")).toBeNull();
+    expect(view.getByTestId("direct-delivery-hint").getAttribute("data-delivery-status")).toBe(
+      "pending",
+    );
+  });
+
+  test("live tool-work bubble stays compact pill while collapsed and expands to doc width on toggle", () => {
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: true,
+          messages: [
+            userMsg("u-pill-live", "搜一下最近文档"),
+            assistantMsg("a-pill-live", "", [
+              {
+                id: "tc-pill-live",
+                type: "function",
+                function: {
+                  name: "web_search",
+                  arguments: JSON.stringify({ query: "ChisaBot" }),
+                },
+              },
+            ]),
+          ],
+        }),
+      ),
+    );
+
+    const liveBubble = view.getByTestId("transcript-live-bubble");
+    expect(liveBubble.getAttribute("data-bubble-tier")).toBe("short");
+    expect(liveBubble.classList.contains("chat-short-flow")).toBe(true);
+    expect(liveBubble.classList.contains("chat-turn-process-pill")).toBe(true);
+    expect(liveBubble.classList.contains("chat-doc-flow")).toBe(false);
+    expect(liveBubble.classList.contains("w-full")).toBe(false);
+
+    const trigger = view.getByTestId("chat-work-card");
+    fireEvent.click(trigger);
+
+    expect(liveBubble.getAttribute("data-bubble-tier")).toBe("doc");
+    expect(liveBubble.classList.contains("chat-doc-flow")).toBe(true);
+    expect(liveBubble.classList.contains("w-full")).toBe(true);
+    expect(liveBubble.classList.contains("chat-turn-process-pill")).toBe(false);
+
+    fireEvent.click(trigger);
+
+    expect(liveBubble.getAttribute("data-bubble-tier")).toBe("short");
+    expect(liveBubble.classList.contains("chat-short-flow")).toBe(true);
+    expect(liveBubble.classList.contains("chat-turn-process-pill")).toBe(true);
+    expect(liveBubble.classList.contains("chat-doc-flow")).toBe(false);
+  });
+
+  test("process-only historical AssistantNoAnswerBubble starts as compact pill and expands to doc width on toggle", () => {
+    const toolResultMsg: Message = {
+      id: "tr-pill-hist",
+      role: "tool",
+      toolCallId: "tc-pill-hist",
+      content: JSON.stringify({ ok: true, results: ["文档列表"] }),
+    };
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [
+            userMsg("u-pill-hist", "查一下"),
+            assistantMsg("a-pill-hist", "", [
+              {
+                id: "tc-pill-hist",
+                type: "function",
+                function: {
+                  name: "web_search",
+                  arguments: JSON.stringify({ query: "文档" }),
+                },
+              },
+            ]),
+            toolResultMsg,
+            userMsg("u-pill-hist-next", "继续"),
+            assistantMsg("a-pill-hist-next", "好的。"),
+          ],
+        }),
+      ),
+    );
+
+    const trigger = view.getByTestId("chat-work-done");
+    const bubble = trigger.closest<HTMLElement>(
+      '[data-slot="bubble"].chat-turn-bubble',
+    );
+    expect(bubble).not.toBeNull();
+    expect(bubble?.getAttribute("data-bubble-tier")).toBe("short");
+    expect(bubble?.classList.contains("chat-short-flow")).toBe(true);
+    expect(bubble?.classList.contains("chat-turn-process-pill")).toBe(true);
+    expect(bubble?.classList.contains("chat-doc-flow")).toBe(false);
+
+    fireEvent.click(trigger);
+
+    expect(bubble?.getAttribute("data-bubble-tier")).toBe("doc");
+    expect(bubble?.classList.contains("chat-doc-flow")).toBe(true);
+    expect(bubble?.classList.contains("chat-turn-process-pill")).toBe(false);
+
+    fireEvent.click(trigger);
+
+    expect(bubble?.getAttribute("data-bubble-tier")).toBe("short");
+    expect(bubble?.classList.contains("chat-turn-process-pill")).toBe(true);
+    expect(bubble?.classList.contains("chat-doc-flow")).toBe(false);
+  });
 });

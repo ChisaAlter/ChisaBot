@@ -66,11 +66,16 @@ import { useThreadConfirmations } from "@/lib/confirmations";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { isEditableUserText } from "@/lib/conversations/regenerate";
 import { useRenderUiPreload } from "@/lib/conversations/render-ui-preload";
+import type {
+  StatusOverlayItem,
+  TurnHandoffRecord,
+} from "@/lib/conversations/thread-inbox";
 import {
   ReportBrokenChatImageContext,
   useActivityRenderers,
   useToolRenderers,
 } from "@/lib/conversations/tool-renderers";
+import type { WorkerView } from "@/lib/conversations/workers";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { preferredScrollBehavior, smoothScrollIntoView } from "@/lib/motion";
 import { canonicalChatFilePath } from "@/lib/rich-previews/files";
@@ -118,17 +123,24 @@ import {
   TtsReadyContext,
 } from "./transcript/transcript-message";
 import type { DirectDeliveryState } from "./transcript/transcript-rows";
-import { BOTTOM_PILL, VisibleApprovalPoll } from "./transcript/transcript-rows";
+import {
+  BOTTOM_PILL,
+  StatusCheckOverlayRow,
+  TurnInterruptedMarker,
+  VisibleApprovalPoll,
+} from "./transcript/transcript-rows";
 import {
   anchorRowIds,
   assertNever,
   isCoupledAttachmentAt,
   isPersonSentMessage,
   turnIsLive,
+  turnOf,
   unansweredTurn,
 } from "./transcript/transcript-turns";
 import type { DrawsCard } from "./transcript/turn-compaction";
 import { compactTurns, toolDrawsCard } from "./transcript/turn-compaction";
+import { TurnHandoffChip } from "./transcript/turn-handoff-chip";
 
 export { MessageTimestamp } from "@/components/chat/message-footer";
 export { Stopped } from "./transcript/assistant-bubbles";
@@ -247,6 +259,17 @@ type ChatTranscriptProps = {
   topNotice?: React.ReactNode;
   /** 换了备用模型的轮次（开启那一轮的用户消息 id → 一句说明），那一轮末尾一行淡色小字（DESIGN.md §61）。 */
   fallbacks?: ReadonlyMap<string, string>;
+  /** 原回合被打断或转入后台的交接元数据（按原用户消息 id 或触发消息 id 索引）。 */
+  turnHandoffs?: ReadonlyMap<string, TurnHandoffRecord>;
+  /** 线程内后台任务视图索引，供 `TurnHandoffChip` 实时展示进度与停止按钮。 */
+  workersById?: ReadonlyMap<string, WorkerView>;
+  /** 非落库 `status_check`（「你卡住了？」）瞬态状态浮层（严禁并入 committedItems）。 */
+  statusOverlays?: readonly StatusOverlayItem[];
+  onStopWorker?: (workerId: string) => Promise<void> | void;
+  onInspectWorker?: (workerId: string) => void;
+  onStopCurrentTurn?: () => void;
+  onDemoteCurrentTurn?: () => Promise<void> | void;
+  onStopAndRetryStalled?: () => Promise<void> | void;
 };
 
 type ToolCallSnapshot = {
@@ -404,7 +427,15 @@ function areChatTranscriptPropsEqual(
     prev.channelId !== next.channelId ||
     prev.onLoadMessageWindow !== next.onLoadMessageWindow ||
     prev.fallbacks !== next.fallbacks ||
-    prev.lastSentAt !== next.lastSentAt
+    prev.lastSentAt !== next.lastSentAt ||
+    prev.turnHandoffs !== next.turnHandoffs ||
+    prev.workersById !== next.workersById ||
+    prev.statusOverlays !== next.statusOverlays ||
+    prev.onStopWorker !== next.onStopWorker ||
+    prev.onInspectWorker !== next.onInspectWorker ||
+    prev.onStopCurrentTurn !== next.onStopCurrentTurn ||
+    prev.onDemoteCurrentTurn !== next.onDemoteCurrentTurn ||
+    prev.onStopAndRetryStalled !== next.onStopAndRetryStalled
   ) {
     return false;
   }
@@ -444,6 +475,14 @@ function ChatTranscriptImpl({
   topNotice,
   fallbacks,
   lastSentAt = null,
+  turnHandoffs,
+  workersById,
+  statusOverlays,
+  onStopWorker,
+  onInspectWorker,
+  onStopCurrentTurn,
+  onDemoteCurrentTurn,
+  onStopAndRetryStalled,
 }: ChatTranscriptProps) {
   // 以内容快照而非纯数组引用驱动消息管线缓存：兼顾就地变更安全性与非消息重渲零重算。
   const itemsCacheRef = useRef<{
@@ -563,15 +602,103 @@ function ChatTranscriptImpl({
     }
     return ids;
   }, [approvals.data, confirmations.data]);
+  const { committedItems, hasDirectDeliveryItems, hasPendingDirectDelivery } =
+    useMemo(() => {
+      if (!directDeliveryByMessageId || directDeliveryByMessageId.size === 0) {
+        return {
+          committedItems: items,
+          hasDirectDeliveryItems: false,
+          hasPendingDirectDelivery: false,
+        };
+      }
+      const committed = items.filter(
+        (item) => !directDeliveryByMessageId.has(turnOf(item)),
+      );
+      let hasPending = false;
+      for (const delivery of directDeliveryByMessageId.values()) {
+        if (delivery.status === "pending") {
+          hasPending = true;
+          break;
+        }
+      }
+      return {
+        committedItems: committed,
+        hasDirectDeliveryItems: committed.length < items.length,
+        hasPendingDirectDelivery: hasPending,
+      };
+    }, [items, directDeliveryByMessageId]);
   /*
    * 刷新后照样认得出「发出去但没人回答」的那一轮（P1，2026-10-20）：重开对话时 RUN_ERROR 早没了，
    * 只剩人那条消息。卡片跟着这一条重建，别让它凭空消失、也没有重试的入口。
    * 恢复历史期间先不判（列表还是半截），认的是 `restoring` / `hydrating` 两个标记。
    * 若当前会话存在挂起的人工确认 / 接管审批（或仍在拉取工具确认态），绝不将该轮判为 unanswered。
    */
+  const { handoffByAnchorItemId, handedOffTurnIds } = useMemo(() => {
+    const byAnchor = new Map<string, TurnHandoffRecord>();
+    const turnIds = new Set<string>();
+    if (!turnHandoffs || turnHandoffs.size === 0) {
+      return { handoffByAnchorItemId: byAnchor, handedOffTurnIds: turnIds };
+    }
+    // 收集每轮的用户消息 ID 及该轮末条非隐藏行 ID，用于稳定挂载 TurnHandoffChip / TurnInterruptedMarker。
+    const turns: { userIds: string[]; lastItemId: string }[] = [];
+    for (const item of committedItems) {
+      const isUserStart =
+        (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
+        item.kind === "attachments";
+      if (isUserStart) {
+        const uid = turnOf(item);
+        const prev = turns.at(-1);
+        if (prev?.userIds.includes(uid)) {
+          prev.lastItemId = item.id;
+        } else {
+          turns.push({ userIds: [uid], lastItemId: item.id });
+        }
+      } else if (turns.length > 0 && item.kind !== "reasoning") {
+        const current = turns[turns.length - 1];
+        if (current) current.lastItemId = item.id;
+      }
+    }
+    const seenRecords = new Set<TurnHandoffRecord>();
+    for (const record of turnHandoffs.values()) {
+      if (seenRecords.has(record)) continue;
+      seenRecords.add(record);
+      let targetTurn = record.fromMessageId
+        ? turns.find((t) => t.userIds.includes(record.fromMessageId as string))
+        : undefined;
+      if (!targetTurn && record.triggerMessageId) {
+        const triggerIdx = turns.findIndex((t) =>
+          t.userIds.includes(record.triggerMessageId),
+        );
+        if (triggerIdx > 0) {
+          targetTurn = turns[triggerIdx - 1];
+        } else if (triggerIdx < 0 && turns.length > 0) {
+          targetTurn = turns[turns.length - 1];
+        }
+      }
+      if (targetTurn) {
+        byAnchor.set(targetTurn.lastItemId, record);
+        for (const uid of targetTurn.userIds) turnIds.add(uid);
+      }
+    }
+    return { handoffByAnchorItemId: byAnchor, handedOffTurnIds: turnIds };
+  }, [committedItems, turnHandoffs]);
+
+  const effectiveStoppedTurns = useMemo(() => {
+    if (handedOffTurnIds.size === 0) return stoppedTurns;
+    const merged = new Set(stoppedTurns ?? EMPTY_STOPS);
+    for (const id of handedOffTurnIds) merged.add(id);
+    return merged;
+  }, [handedOffTurnIds, stoppedTurns]);
+
   const unanswered =
     !stopped && !restoring && !hydrating
-      ? unansweredTurn(items, busy, stoppedTurns, 0, awaitingPerson || asking)
+      ? unansweredTurn(
+          committedItems,
+          busy,
+          effectiveStoppedTurns,
+          hasPendingDirectDelivery ? 1 : 0,
+          awaitingPerson || asking,
+        )
       : null;
   const tailStop = stopped ?? (unanswered ? UNANSWERED_TURN_REASON : undefined);
   // 等待人工审批独立于 AI 运行态：不把 awaitingPerson 混进 live 转圈，防止卡在旋转「思考中」。
@@ -605,20 +732,22 @@ function ChatTranscriptImpl({
         live: turnLive,
       });
     return compactTurns(
-      items,
+      committedItems,
       live,
       stoppedTurns ?? EMPTY_STOPS,
       fallbacks,
       drawsCard,
       awaitingPerson || asking,
+      handedOffTurnIds,
     );
   }, [
-    items,
+    committedItems,
     live,
     stoppedTurns,
     fallbacks,
     asking,
     awaitingPerson,
+    handedOffTurnIds,
     toolRenderers,
     activityRenderers,
     scopeAgentId,
@@ -683,14 +812,15 @@ function ChatTranscriptImpl({
     );
 
   const lastItem = items.at(-1);
-  const lastUserIndex = items.findLastIndex(
+  const lastCommittedItem = committedItems.at(-1);
+  const lastUserIndex = committedItems.findLastIndex(
     (item) =>
       (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
       item.kind === "attachments",
   );
   const hasVisibleLiveAssistantText =
     live &&
-    items.some(
+    committedItems.some(
       (item, idx) =>
         idx > lastUserIndex &&
         item.kind === "text" &&
@@ -703,9 +833,9 @@ function ChatTranscriptImpl({
 
   const streamingAfterWork =
     liveWork !== undefined &&
-    lastItem?.kind === "text" &&
-    lastItem.role === "assistant" &&
-    !rowHidden(lastItem.id) &&
+    lastCommittedItem?.kind === "text" &&
+    lastCommittedItem.role === "assistant" &&
+    !rowHidden(lastCommittedItem.id) &&
     liveWork.calls.every((call) => call.done);
   const connectionLabel = reconnecting ? "正在恢复连接" : undefined;
   const workStatusLabel =
@@ -796,7 +926,7 @@ function ChatTranscriptImpl({
    */
   const opening = useOpeningWindow(hydrating);
   const liveWorkSummary = liveWork
-    ? `${liveWork.reasoning?.length ?? 0}:${liveWork.calls.length}:${liveWork.calls.filter((call) => call.done).length}`
+    ? `${liveWork.reasoning?.trim() ? 1 : 0}:${liveWork.calls.length}:${liveWork.calls.filter((call) => call.done).length}`
     : "";
   const lastTailSummary = !lastItem
     ? ""
@@ -849,7 +979,8 @@ function ChatTranscriptImpl({
               compact.stoppedAfter.has(item.id) ||
               compact.fallbackAfter.has(item.id) ||
               compact.noAnswerAfter.has(item.id) ||
-              compact.orphanWorkAfter.has(item.id)
+              compact.orphanWorkAfter.has(item.id) ||
+              handoffByAnchorItemId.has(item.id)
             ) {
               visible = true;
             } else if (hidden) {
@@ -892,6 +1023,7 @@ function ChatTranscriptImpl({
     }, [
       items,
       compact,
+      handoffByAnchorItemId,
       showToolActivity,
       toolRenderers,
       activityRenderers,
@@ -899,6 +1031,39 @@ function ChatTranscriptImpl({
       confirmed,
       virtual,
     ]);
+  const tailErrorAnchorId = useMemo(() => {
+    if (!tailStop || !hasDirectDeliveryItems || !directDeliveryByMessageId) {
+      return null;
+    }
+    let lastDirectIdx = -1;
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item && directDeliveryByMessageId.has(turnOf(item))) {
+        lastDirectIdx = i;
+        break;
+      }
+    }
+    if (lastDirectIdx <= 0) return null;
+    for (let i = lastDirectIdx - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (
+        item &&
+        !directDeliveryByMessageId.has(turnOf(item)) &&
+        !coupledAttachmentIds.has(item.id) &&
+        shownFlags[i] === true
+      ) {
+        return item.id;
+      }
+    }
+    return null;
+  }, [
+    tailStop,
+    hasDirectDeliveryItems,
+    directDeliveryByMessageId,
+    items,
+    coupledAttachmentIds,
+    shownFlags,
+  ]);
   // 正在进行的这一轮：开头那条（人发的）一定挂上，确保问题在屏幕上可见。
   const livePin = useMemo(() => {
     if (!live) return Number.POSITIVE_INFINITY;
@@ -1272,6 +1437,21 @@ function ChatTranscriptImpl({
                 {virtual ? tailNodes : renderMountedRows()}
                 {/* 真实 DOM 尾部统一 AI 气泡与垫高：零外部状态条、零输入框上方思考中，空闲零高度。 */}
                 <div className="chat-tail contents">
+                  {live && statusOverlays && statusOverlays.length > 0
+                    ? statusOverlays.map((overlay) => (
+                        <MessageScrollerItem
+                          key={`status-overlay:${overlay.id}`}
+                          messageId={`status-overlay:${overlay.id}`}
+                        >
+                          <StatusCheckOverlayRow
+                            onDemoteCurrentTurn={onDemoteCurrentTurn}
+                            onStopAndRetryStalled={onStopAndRetryStalled}
+                            onStopCurrentTurn={onStopCurrentTurn}
+                            overlay={overlay}
+                          />
+                        </MessageScrollerItem>
+                      ))
+                    : null}
                   <span
                     className="sr-only"
                     data-testid="transcript-live-status"
@@ -1296,7 +1476,7 @@ function ChatTranscriptImpl({
                     showToolActivity={showToolActivity}
                     stopped={stopped}
                     tailPendingWork={compact.tailPendingWork}
-                    tailStop={tailStop}
+                    tailStop={tailErrorAnchorId ? undefined : tailStop}
                     toolNarratesWait={toolNarratesWait}
                   />
                   <LooseConfirmCards
@@ -1374,30 +1554,106 @@ function ChatTranscriptImpl({
     const noAnswerHere = noAnswer !== undefined && !(noAnswer.last && tailStop);
     const row = rowHidden(item.id) ? null : renderRow(item, index);
     if (row !== null) out.push(row);
-    if (!stoppedHere && !fallback && !noAnswerHere && !orphanWork) return;
-    // 无正文回合的停止/无回答/备用说明/过程统一收敛在标准 AI 气泡内部，绝不裸悬在背景上。
-    out.push(
-      <MessageScrollerItem
-        key={`${item.id}:turn-tail`}
-        messageId={`${item.id}:turn-tail`}
-      >
-        <AssistantNoAnswerBubble
-          agentId={agentId}
-          explained={noAnswer?.explained}
-          fallbackNote={fallback}
-          onRetry={
-            noAnswerHere && noAnswer?.last && !live
-              ? onRetryUnanswered
-              : undefined
-          }
-          showThinking={showThinking}
-          showToolActivity={showToolActivity}
-          stopped={noAnswerHere ? noAnswer?.stopped : stoppedHere}
-          stoppedOnly={!noAnswerHere}
-          work={orphanWork}
-        />
-      </MessageScrollerItem>,
-    );
+    const handoff = handoffByAnchorItemId.get(item.id);
+    if (handoff) {
+      out.push(
+        <MessageScrollerItem
+          key={`${item.id}:handoff`}
+          messageId={`${item.id}:handoff`}
+        >
+          {handoff.kind === "interrupted" ? (
+            <TurnInterruptedMarker
+              canRestore={Boolean(
+                handoff.canRestoreToBackground &&
+                  (!handoff.overrideExpiresAt ||
+                    handoff.overrideExpiresAt > Date.now()),
+              )}
+              onRestoreToBackground={
+                onTriageOverride
+                  ? () =>
+                      onTriageOverride(
+                        handoff.triggerMessageId,
+                        "restore_interrupted_to_background",
+                      )
+                  : undefined
+              }
+            />
+          ) : (
+            <TurnHandoffChip
+              kind={handoff.kind}
+              onInspectWorker={onInspectWorker}
+              onOpenResult={handleJumpToMessage}
+              onStopWorker={
+                onStopWorker ??
+                (onTriageOverride
+                  ? () =>
+                      onTriageOverride(
+                        handoff.triggerMessageId,
+                        "stop_demoted_worker",
+                      )
+                  : undefined)
+              }
+              worker={
+                handoff.workerId ? workersById?.get(handoff.workerId) : undefined
+              }
+              workerId={handoff.workerId}
+              workerTitle={handoff.workerTitle}
+            />
+          )}
+        </MessageScrollerItem>,
+      );
+    }
+    if (stoppedHere || fallback || noAnswerHere || orphanWork) {
+      // 无正文回合的停止/无回答/备用说明/过程统一收敛在标准 AI 气泡内部，绝不裸悬在背景上。
+      out.push(
+        <MessageScrollerItem
+          key={`${item.id}:turn-tail`}
+          messageId={`${item.id}:turn-tail`}
+        >
+          <AssistantNoAnswerBubble
+            agentId={agentId}
+            explained={noAnswer?.explained}
+            fallbackNote={fallback}
+            onRetry={
+              noAnswerHere && noAnswer?.last && !live
+                ? onRetryUnanswered
+                : undefined
+            }
+            showThinking={showThinking}
+            showToolActivity={showToolActivity}
+            stopped={noAnswerHere ? noAnswer?.stopped : stoppedHere}
+            stoppedOnly={!noAnswerHere}
+            work={orphanWork}
+          />
+        </MessageScrollerItem>,
+      );
+    }
+    if (tailErrorAnchorId === item.id && tailStop) {
+      out.push(
+        <MessageScrollerItem
+          key={`${item.id}:tail-stop`}
+          messageId={`${item.id}:tail-stop`}
+        >
+          <AssistantTailBubble
+            agentId={agentId}
+            awaitingPerson={false}
+            hasTailAssistantText={compact.hasTailAssistantText}
+            hasVisibleLiveAssistantText={false}
+            live={false}
+            liveSince={0}
+            onRetry={onRetry}
+            onRetryUnanswered={onRetryUnanswered}
+            onWithdraw={onWithdraw}
+            showThinking={showThinking}
+            showToolActivity={showToolActivity}
+            stopped={stopped}
+            tailPendingWork={compact.tailPendingWork}
+            tailStop={tailStop}
+            toolNarratesWait={false}
+          />
+        </MessageScrollerItem>,
+      );
+    }
   }
 
   function renderMountedRows(): ReactNode[] {

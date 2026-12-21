@@ -6,6 +6,8 @@ import {
 } from "@ag-ui/client";
 import { Observable, type ReplaySubject, type Subject } from "rxjs";
 import { filter } from "rxjs/operators";
+import type { ActiveToolSummary } from "../../../shared/interaction-protocol";
+import type { DemotionMode } from "../conversations/mid-turn-control";
 import { type TranscriptInjection, textOfMessage } from "../thread-inbox";
 
 /** A wire run can end while its frontend tools are still executing in the browser. */
@@ -35,8 +37,28 @@ export type FrontendRelay = {
   runId: string;
   inboxRunIds: string[];
   callIds: string[];
+  startedAtMs: number;
+  originMessageId: string | null;
+  originMessageExcerpt: string | null;
+  currentTaskGoal: string;
   timer: ReturnType<typeof setTimeout>;
   closing?: Promise<void>;
+};
+export type DemoteTarget = {
+  workerId: string;
+  replacedByMessageId: string;
+  mode: DemotionMode;
+  nextRunId?: string;
+  commandId?: string;
+  title?: string;
+  rationaleZh?: string;
+  deferredToSafeBoundary?: boolean;
+};
+export type PendingQueuedDrain = {
+  itemId: string;
+  nextRunId: string;
+  commandId: string;
+  message: Message;
 };
 export type LiveEvent = {
   sequence: bigint | null;
@@ -51,6 +73,17 @@ export type ActiveRun = {
   live: Subject<LiveEvent>;
   stopped: boolean;
   settled: boolean;
+  startedAtMs: number;
+  attemptStartedAtMs: number;
+  lastEventAtMs: number;
+  hasEmittedFirstChunkInAttempt: boolean;
+  visiblePartialText: string;
+  originMessageId: string | null;
+  originMessageExcerpt: string | null;
+  currentTaskGoal: string;
+  recentTools: ActiveToolSummary[];
+  demoteTarget?: DemoteTarget;
+  pendingQueuedDrain?: PendingQueuedDrain;
   liveOrder: number;
   flushedLiveOrderHighWater: number;
   dbSeqToLiveOrder: Map<bigint, number>;

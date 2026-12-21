@@ -4,6 +4,7 @@ import {
   NOTIFICATION_FREQUENCIES,
   NOTIFICATION_SOUNDS,
 } from "../../shared/notifications";
+import { BUSY_SEND_MODES } from "../../shared/user-preferences";
 import type { AgentActor } from "./agents/profile-types";
 import type { AppVariables } from "./auth/guards";
 import { mapPrimaryAgentError } from "./settings/primary-agent-routes";
@@ -22,6 +23,7 @@ const preferencesPatch = z
     brandRest: z.string().trim().max(24).optional(),
     notificationFrequency: z.enum(NOTIFICATION_FREQUENCIES).optional(),
     notificationSound: z.enum(NOTIFICATION_SOUNDS).optional(),
+    busySendMode: z.enum(BUSY_SEND_MODES).optional(),
   })
   .refine((patch) => Object.keys(patch).length > 0);
 

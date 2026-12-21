@@ -30,6 +30,7 @@ import {
 } from "../conversations/capacity";
 import type { ManagedDshRuntimes } from "../conversations/managed-runtime";
 import { createDshRunJournal } from "../conversations/run-journal";
+import type { RuntimeResourceLockRegistry } from "../conversations/runtime-resource-locks";
 import { loadDshTargets } from "../conversations/runtime-targets";
 import { createDshToolGateway } from "../conversations/tool-gateway";
 import { createToolOperationStore } from "../conversations/tool-operations";
@@ -92,8 +93,9 @@ export async function createDshCoreInfrastructure(deps: {
   config: DeploymentConfig;
   database: Database;
   runtimeToolBinding: RuntimeToolBinding;
+  resourceLocks?: RuntimeResourceLockRegistry;
 }) {
-  const { config, database, runtimeToolBinding } = deps;
+  const { config, database, runtimeToolBinding, resourceLocks } = deps;
   const bootDefaultCore: NativeCoreKind = config.dshKernel ? "dsh" : "builtin";
   const dshTargetsFile =
     config.dshKernel?.targetsFile ??
@@ -125,7 +127,10 @@ export async function createDshCoreInfrastructure(deps: {
       bindings.ensure(),
       operations.ensure(),
     ]);
-    dshToolGateway = createDshToolGateway(operations, journal);
+    dshToolGateway = createDshToolGateway(operations, journal, {
+      database,
+      ...(resourceLocks ? { resourceLocks } : {}),
+    });
     let dshTargetFor: DshRuntimeBinding["targetFor"];
     if (dshTargetsFile) {
       staticDshTargetFor = await loadDshTargets(dshTargetsFile);
@@ -499,12 +504,15 @@ export async function createAgentCoreWiring(deps: {
     actorFor,
   };
   setAgentCoreRuntime(agentCoreRuntimeBinding);
-  localBackend.setRunCommittedListener((event) => {
-    coreSessionLedger.notifyRunCanonicallyCommitted(event);
-  });
+  const disposeRunCommitted = localBackend.addRunCommittedListener(
+    (event) => {
+      coreSessionLedger.notifyRunCanonicallyCommitted(event);
+    },
+    { priority: 0 },
+  );
 
   function cleanupGlobalBindings() {
-    localBackend.setRunCommittedListener(undefined);
+    disposeRunCommitted();
     dshChildDisposalStore?.stop();
     if (currentExecutionCapacityCorePinner() === capacityCorePinner) {
       setExecutionCapacityCorePinner(null);

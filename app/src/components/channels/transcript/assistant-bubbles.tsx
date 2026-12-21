@@ -10,6 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { useTimelineOpen } from "@/components/chat/turn-timeline";
 import { hasVisibleWorkRow, WorkRow } from "@/components/chat/work-card";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -145,6 +146,8 @@ export function AssistantTailBubble({
   tailStop?: string | undefined;
   toolNarratesWait: boolean;
 }) {
+  const [liveProcessOpen] = useTimelineOpen(livePendingWork?.key ?? "");
+  const [waitingProcessOpen] = useTimelineOpen(tailPendingWork?.key ?? "");
   if (tailStop) {
     const errorCalls =
       tailPendingWork && !showToolActivity ? tailPendingWork.calls : [];
@@ -212,25 +215,28 @@ export function AssistantTailBubble({
           statusLabel: connectionLabel,
         }),
     );
+    const isExpandedLiveProcess = showLiveProcess && liveProcessOpen;
     return (
       <MessageRow align="start">
         <MessageContent>
           <Bubble
             align="start"
-            bubbleTier={showLiveProcess ? "doc" : "short"}
+            bubbleTier={isExpandedLiveProcess ? "doc" : "short"}
             className={cn(
               "chat-turn-bubble",
-              showLiveProcess
+              isExpandedLiveProcess
                 ? "chat-doc-flow w-full"
-                : "chat-short-flow chat-turn-waiting-bubble",
+                : showLiveProcess
+                  ? "chat-short-flow chat-turn-process-pill"
+                  : "chat-short-flow chat-turn-waiting-bubble",
             )}
             data-testid="transcript-live-bubble"
             surface="bubble"
             variant="assistant"
           >
             <BubbleContent
-              bubbleTier={showLiveProcess ? "doc" : "short"}
-              className={showLiveProcess ? "w-full" : undefined}
+              bubbleTier={isExpandedLiveProcess ? "doc" : "short"}
+              className={isExpandedLiveProcess ? "w-full" : undefined}
               surface="bubble"
             >
               {showLiveProcess && livePendingWork ? (
@@ -277,13 +283,22 @@ export function AssistantTailBubble({
           <MessageContent>
             <Bubble
               align="start"
-              bubbleTier="short"
-              className="chat-short-flow chat-turn-bubble"
+              bubbleTier={waitingProcessOpen ? "doc" : "short"}
+              className={cn(
+                "chat-turn-bubble",
+                waitingProcessOpen
+                  ? "chat-doc-flow w-full"
+                  : "chat-short-flow chat-turn-process-pill",
+              )}
               data-testid="transcript-awaiting-bubble"
               surface="bubble"
               variant="assistant"
             >
-              <BubbleContent bubbleTier="short" surface="bubble">
+              <BubbleContent
+                bubbleTier={waitingProcessOpen ? "doc" : "short"}
+                className={waitingProcessOpen ? "w-full" : undefined}
+                surface="bubble"
+              >
                 <div className="chat-bubble-process is-only">
                   <WorkRow
                     agentId={agentId}
@@ -331,6 +346,7 @@ export function AssistantNoAnswerBubble({
   stoppedOnly?: boolean | undefined;
   work?: WorkEntry | undefined;
 }) {
+  const [workOpen] = useTimelineOpen(work?.key ?? "");
   const calls = work && !showToolActivity ? work.calls : [];
   const showWork = Boolean(
     work &&
@@ -343,22 +359,28 @@ export function AssistantNoAnswerBubble({
   );
   const hasNotice = !stoppedOnly || Boolean(stopped) || Boolean(fallbackNote);
   if (!showWork && !hasNotice) return null;
+  const useDocBubble = showWork && (hasNotice || workOpen);
+  const useProcessPill = showWork && !hasNotice && !workOpen;
   return (
     <MessageRow align="start">
       <MessageContent>
         <Bubble
           align="start"
-          bubbleTier={showWork ? "doc" : "short"}
+          bubbleTier={useDocBubble ? "doc" : "short"}
           className={cn(
             "chat-turn-bubble",
-            showWork ? "chat-doc-flow w-full" : "chat-short-flow",
+            useDocBubble
+              ? "chat-doc-flow w-full"
+              : useProcessPill
+                ? "chat-short-flow chat-turn-process-pill"
+                : "chat-short-flow",
           )}
           surface="bubble"
           variant="assistant"
         >
           <BubbleContent
-            bubbleTier={showWork ? "doc" : "short"}
-            className={showWork ? "w-full" : undefined}
+            bubbleTier={useDocBubble ? "doc" : "short"}
+            className={useDocBubble ? "w-full" : undefined}
             surface="bubble"
           >
             {showWork && work ? (

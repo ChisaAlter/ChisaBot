@@ -6,6 +6,7 @@ import type {
 } from "../../../shared/conversations";
 import { detailsFromArgs } from "../confirmations/classify";
 import type { Database } from "../db/client";
+import { ensureToolOperationsHandoffColumns } from "../db/ensure-runtime-tables";
 import { publicErrorMessage, redactPublicText } from "../public-error";
 import type { ConversationCommandRecord } from "./commands";
 
@@ -47,6 +48,7 @@ export function createToolOperationStore(database: Database) {
       await sql.unsafe(
         "ALTER TABLE chisabot_tool_operations ADD COLUMN IF NOT EXISTS confirmation_id text",
       );
+      await ensureToolOperationsHandoffColumns(sql);
     },
     async waitingForConfirmation(id: string, requestId: string) {
       const rows = await sql.unsafe(

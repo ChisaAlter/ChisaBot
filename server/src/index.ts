@@ -237,6 +237,7 @@ export async function startChisaBotServer(
     config,
     database,
     runtimeToolBinding,
+    resourceLocks: localBackend.resourceLocks,
   });
 
   const mediaTools = await createMediaAndToolsServices({
@@ -362,6 +363,48 @@ export async function startChisaBotServer(
     governedTurnRunner,
     workerComputerTools,
     publishAccountSignal: foundation.publishAccountSignal,
+    confirmations,
+    getDshToolGateway: () => dshInfra.dshToolGateway,
+    getLocalAgents: () => localAgentsRef,
+  });
+
+  localBackend.setBusySendModeReader((userId) =>
+    botDomain.userPreferencesStore
+      .read(userId)
+      .then((prefs) => prefs.busySendMode),
+  );
+  localBackend.setPublishInboxChanged((userId) => {
+    foundation.publishAccountSignal(userId, "inboxChanged");
+  });
+  localBackend.setServerTurnDispatcher(async (input) => {
+    const content = input.message.content;
+    const instruction =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((part) =>
+                part &&
+                typeof part === "object" &&
+                (part as { type?: unknown }).type === "text"
+                  ? String((part as { text?: unknown }).text ?? "")
+                  : "",
+              )
+              .filter(Boolean)
+              .join("\n")
+          : "";
+    void governedTurnRunner({
+      ownerUserId: input.actorId,
+      routineId: `inbox:${input.commandId}`,
+      agentId: input.agentId,
+      threadId: input.threadId,
+      instruction: instruction || "处理排队的任务",
+      userMessage: input.message,
+      runId: input.runId,
+      ...(input.forwardedProps
+        ? { forwardedProps: input.forwardedProps }
+        : {}),
+    }).catch(() => {});
   });
 
   wireConfirmationRuntimeHooks({
@@ -372,6 +415,7 @@ export async function startChisaBotServer(
     channelStore,
     actorFor: identity.actorFor,
     getImService: () => imServiceRef,
+    getWorkerService: () => workerServiceRef,
     publishAccountSignal: foundation.publishAccountSignal,
   });
 
@@ -493,6 +537,7 @@ export async function startChisaBotServer(
     },
     getDeliveryNotifications: () => deliveryNotificationsRef,
     getImService: () => imServiceRef,
+    getWorkerService: () => workerServiceRef,
   });
   approvalComputerToolsRef = approvalLoops.approvalComputerTools;
   approvalContinuationRunnerRef = approvalLoops.approvalContinuationRunner;

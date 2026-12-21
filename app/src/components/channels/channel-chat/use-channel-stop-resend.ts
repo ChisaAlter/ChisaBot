@@ -197,6 +197,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         mode,
       );
       serverTruncation.current = { fromMessageId, mode, revision };
+      void restoreQueue(channel.threadId);
     }
     const { revision } = serverTruncation.current;
     // 重发接纳与本地历史替换共享同一提交边界：截断期间若核心切换在途或已失败，
@@ -366,6 +367,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         : "";
       try {
         await truncateConversation(channel.threadId, fromMessageId, "withdraw");
+        void restoreQueue(channel.threadId);
       } catch (error) {
         const missingOnServer =
           error instanceof Error && /不在对话里|已经不在了/.test(error.message);
@@ -404,6 +406,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         throw new Error("机器人正在回答，等它说完再试。");
       const result = await selectThreadBranch(channel.threadId, messageId);
       serverTruncation.current = null;
+      void restoreQueue(channel.threadId);
       const target = agentRef.current;
       target.setMessages(result.messages as typeof target.messages);
       turnFailure.current = null;

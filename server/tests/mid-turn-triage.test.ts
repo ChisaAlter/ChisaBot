@@ -571,6 +571,11 @@ describe("executeTriageOverride against real PGlite ThreadInbox", () => {
     await inbox.enqueue({
       threadId: pausedThreadId,
       ownerUserId: ACTOR_ID,
+      message: makeMessage("msg-rollback-paused-steer-anchor", "主线伴随消息"),
+    });
+    await inbox.enqueue({
+      threadId: pausedThreadId,
+      ownerUserId: ACTOR_ID,
       message: makeMessage(pausedMsgId, "另一个任务"),
     });
     const pauseDuringStartWorkers: TriageWorkerStarter = {

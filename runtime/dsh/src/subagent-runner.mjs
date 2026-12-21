@@ -10,6 +10,7 @@ import {
   LEAKED_TOOL_CALL_NUDGE,
 } from "./leaked-tool-call.mjs";
 import {
+  DEMOTE_CUT,
   handleTurnEndSteerLeftovers,
   recordSteerInstructions,
   renderMidTurnSteerContext,
@@ -151,6 +152,9 @@ export function composeSessionAgent({
   state.steerContextParts = [];
   state.steerPartialSummary = "";
   state.steerCutPending = false;
+  state.demotePending = false;
+  state.demoteCutPending = false;
+  state.demoteTarget = undefined;
   state.toolTurns = new Set();
   state.nudgedTurns = new Set();
   state.leakNudgedTurns = new Set();
@@ -382,6 +386,10 @@ export function composeSessionAgent({
   state.disposers.push(
     agentCtx.on("agent/pre-step", async (input, next) => {
       if (state.stopped) return { kind: "reject" };
+      if (state.demotePending || state.demoteCutPending) {
+        agent.cancel({ kind: "hook", reason: DEMOTE_CUT }, { keepInbox: false });
+        return { kind: "reject" };
+      }
       const decision = await next();
       if (decision.kind !== "enter" || !state.binding.steering) return decision;
       const anchors =
@@ -423,6 +431,8 @@ export function composeSessionAgent({
       if (
         signal?.aborted ||
         state.stopped ||
+        state.demotePending ||
+        state.demoteCutPending ||
         state.waiting ||
         state.binding.tools.length === 0 ||
         state.loopGuard.isStopped(turn) ||
@@ -951,6 +961,7 @@ export function createSessionRunner({
           (x.handle.agent.inbox?.nextTurn?.length ?? 0) +
           (x.handle.agent.inbox?.nextStep?.length ?? 0),
         steerCutPending: Boolean(x.steerCutPending),
+        demotePending: Boolean(x.demotePending),
         stopped: x.stopped,
         ...(x.waiting ? { waiting: x.waiting } : {}),
       })),

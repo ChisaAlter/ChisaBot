@@ -1068,6 +1068,7 @@ export function ChannelChat({
   });
   const {
     askFromComponent,
+    demoteCurrentTurn,
     handleTriageOverride,
     pendingPersistedMessages,
     queueToServer,
@@ -1086,6 +1087,9 @@ export function ChannelChat({
     keptVisibility,
     modelQueryClient,
     noteRunProgress,
+    onAttachNextRun: (nextRunId, commandId) => {
+      syncControl.current.attachNextRun?.(nextRunId, commandId);
+    },
     onOpenSideChatRef,
     reconcileStoredTail,
     runProgressAt,
@@ -1131,6 +1135,9 @@ export function ChannelChat({
     displayMessages,
     effectiveTriageByMessageId,
     heldView,
+    statusOverlays,
+    turnHandoffs,
+    workersById,
   } = useChannelView({
     agent,
     cached,
@@ -1147,6 +1154,7 @@ export function ChannelChat({
     sendPausedInboxItem,
     setTriageClock,
     stoppedTurns,
+    threadId: channel.threadId,
     threadWorkers,
     triageClock,
     withdrawInboxItem,
@@ -1251,6 +1259,17 @@ export function ChannelChat({
               triageByMessageId={effectiveTriageByMessageId}
               directDeliveryByMessageId={directDeliveryByMessageId}
               onTriageOverride={handleTriageOverride}
+              turnHandoffs={turnHandoffs}
+              workersById={workersById}
+              statusOverlays={statusOverlays}
+              onAttachNextRun={(nextRunId, commandId) => {
+                syncControl.current.attachNextRun?.(nextRunId, commandId);
+              }}
+              onDemoteCurrentTurn={demoteCurrentTurn}
+              onStopAndRetryStalled={() => {
+                stopTask();
+                setTimeout(() => retryUnanswered(), 300);
+              }}
               hasEarlierHistory={hasEarlierHistory}
               earlierHistoryLoading={earlierHistoryLoading}
               earlierHistoryFailed={earlierHistoryFailed}

@@ -13,6 +13,10 @@ import {
   ensureAgentCoreTables,
 } from "./agent-core";
 import {
+  BUSY_HANDOFF_SCHEMA_SQL,
+  ensureBusyHandoffTables,
+} from "./busy-handoff";
+import {
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
   ensureChannelSearchMessagesTable,
 } from "./channel-search";
@@ -72,6 +76,18 @@ export {
   AGENT_CORE_SCHEMA_SQL,
   ensureAgentCoreTables,
 } from "./agent-core";
+export {
+  BUSY_HANDOFF_SCHEMA_SQL,
+  ensureBusyHandoffTables,
+  ensureLocalRunsHandoffColumns,
+  ensureThreadInboxHandoffColumns,
+  ensureToolOperationsHandoffColumns,
+  ensureWorkersHandoffColumns,
+  LOCAL_RUNS_HANDOFF_DDL_SQL,
+  THREAD_INBOX_HANDOFF_DDL_SQL,
+  TOOL_OPERATIONS_HANDOFF_DDL_SQL,
+  WORKERS_HANDOFF_DDL_SQL,
+} from "./busy-handoff";
 export {
   CHANNEL_SEARCH_INDEX_STATE_SCHEMA_SQL,
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
@@ -137,6 +153,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
   THREAD_BRANCHES_SCHEMA_SQL,
   USAGE_EVENTS_SCHEMA_SQL,
+  BUSY_HANDOFF_SCHEMA_SQL,
 ].join("\n");
 
 export async function ensureAllRuntimeTables(
@@ -156,4 +173,5 @@ export async function ensureAllRuntimeTables(
   await ensureChannelSearchMessagesTable(client);
   await ensureThreadBranchesTables(client);
   await ensureUsageEventsTable(client);
+  await ensureBusyHandoffTables(client);
 }

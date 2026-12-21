@@ -12,6 +12,10 @@ import { useWindowEvent } from "@/hooks";
 import type { BotCoreAdmissionHandle } from "@/lib/agent-core/core-admission";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import {
+  type BusySendMode,
+  getBusySendMode,
+} from "@/lib/chat/busy-send-mode";
+import {
   composerTargetPath,
   currentChatTargetPath,
 } from "@/lib/chat/quote-event";
@@ -68,6 +72,7 @@ type UseChannelInboxParams = {
   onOpenSideChatRef: React.RefObject<
     ((initialQuestion?: string) => void) | undefined
   >;
+  onAttachNextRun?: (nextRunId: string, commandId?: string) => void;
   reconcileStoredTail: () => Promise<void>;
   runProgressAt: React.RefObject<number>;
   sayRef: React.RefObject<
@@ -99,6 +104,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     keptVisibility,
     modelQueryClient,
     noteRunProgress,
+    onAttachNextRun,
     onOpenSideChatRef,
     reconcileStoredTail,
     runProgressAt,
@@ -143,17 +149,34 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         ...(body.overrideExpiresAt !== undefined
           ? { overrideExpiresAt: body.overrideExpiresAt }
           : {}),
+        ...(body.demotedWorkerId !== undefined
+          ? { demotedWorkerId: body.demotedWorkerId }
+          : body.demotedWorker?.id !== undefined
+            ? { demotedWorkerId: body.demotedWorker.id }
+            : {}),
+        ...(body.demotedTaskTitle !== undefined
+          ? { demotedTaskTitle: body.demotedTaskTitle }
+          : body.demotedWorker?.title !== undefined
+            ? { demotedTaskTitle: body.demotedWorker.title }
+            : {}),
         ...(body.workerId !== undefined ? { workerId: body.workerId } : {}),
         ...(body.workerTitle !== undefined
           ? { workerTitle: body.workerTitle }
+          : {}),
+        ...(body.statusSnapshot !== undefined
+          ? { statusSnapshot: body.statusSnapshot }
           : {}),
         ...(body.messageId !== undefined ? { messageId: body.messageId } : {}),
       };
       const normalized = normalizeInboxTriage(messageId, mergedPayload, {
         status: body.status,
         steerAction: body.steerAction,
-        workerId: body.workerId,
-        workerTitle: body.workerTitle,
+        workerId:
+          body.demotedWorkerId ?? body.demotedWorker?.id ?? body.workerId,
+        workerTitle:
+          body.demotedTaskTitle ??
+          body.demotedWorker?.title ??
+          body.workerTitle,
       });
       const resolvedMessageId = normalized?.messageId ?? messageId;
       if (normalized) {
@@ -164,12 +187,18 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           return next;
         });
       }
-      const isDelegated =
+      if (typeof body.nextRunId === "string" && body.nextRunId.trim()) {
+        onAttachNextRun?.(body.nextRunId, body.commandId);
+      }
+      const isDelegatedOrDemoted =
         normalized?.committedAction === "delegated_parallel" ||
+        normalized?.committedAction === "delegated_new_to_background" ||
+        normalized?.committedAction === "demoted_current_to_background" ||
+        normalized?.committedAction === "demote_pending_safe_boundary" ||
         normalized?.status === "parallel" ||
         body.status === "delegated" ||
         body.steerAction === "delegated";
-      if (isDelegated && submittedMessage) {
+      if (isDelegatedOrDemoted && submittedMessage) {
         setPendingPersistedMessages((prev) => {
           const next = new Map(prev);
           next.set(resolvedMessageId, {
@@ -179,22 +208,26 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           return next;
         });
       }
-      if (normalized?.taskId || isDelegated) {
+      if (normalized?.taskId || isDelegatedOrDemoted) {
         void modelQueryClient.invalidateQueries({
           queryKey: workerKeys.thread(channel.threadId),
         });
         void reconcileStoredTail();
       }
     },
-    [channel.threadId, modelQueryClient, reconcileStoredTail],
+    [channel.threadId, modelQueryClient, onAttachNextRun, reconcileStoredTail],
   );
 
   /*
-   * 运行中直插发消息（无排队槽）：经由 `queueMessage` 走统一收件箱状态与附件生命周期，
-   * 消息通过 `inboxQueue` 单一数据源直接落入主对话流，气泡下显示极轻分诊过渡或失败重试操作。
+   * 运行中发送消息（遵守 BusySendMode 与 ⌘/Ctrl+Enter 临时反转）：
+   * - `"queue"`：直接进服务端待发队列并在 `QueueDock` 呈现，绝不写进主对话流；
+   * - `"smart"`：走 AI 智能分诊（打断 / 原任务转后台 / 状态快答），150ms 防抖过渡后收敛。
    */
   const queueToServer = useCallback(
-    async (draft: ComposerDraft): Promise<"queued" | "send" | "failed"> => {
+    async (
+      draft: ComposerDraft,
+      modeOverride?: BusySendMode,
+    ): Promise<"queued" | "send" | "failed"> => {
       if (
         draft.commandIds.includes("side") ||
         /^\/side(?:\s+|$)/i.test(draft.text)
@@ -205,6 +238,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         onOpenSideChatRef.current?.(initialQuestion || undefined);
         return "queued";
       }
+      const mode: BusySendMode = modeOverride ?? getBusySendMode();
       const messageId = newId();
       const message = {
         id: messageId,
@@ -212,22 +246,33 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         content: toMessageContent(draft.text.trim(), draft.attachments),
         metadata: { createdAt: new Date().toISOString() },
       } as Message;
-      setRawTriageByMessageId((prev) => {
-        const next = new Map(prev);
-        next.set(messageId, {
-          messageId,
-          status: "detecting",
-          canOverride: false,
+      if (mode === "smart") {
+        setRawTriageByMessageId((prev) => {
+          const next = new Map(prev);
+          next.set(messageId, {
+            messageId,
+            status: "detecting",
+            canOverride: false,
+          });
+          return next;
         });
-        return next;
-      });
+      }
       const outcome = await queueMessage(
         channel.threadId,
         { message, skillIds: draft.commandIds },
         messageId,
         {
-          mode: "steer",
-          onResponse: (body) => recordInboxTriage(messageId, body, message),
+          mode,
+          onResponse: (body) => {
+            if (mode === "smart" || body.triage || body.committedAction) {
+              recordInboxTriage(messageId, body, message);
+            } else if (
+              typeof body.nextRunId === "string" &&
+              body.nextRunId.trim()
+            ) {
+              onAttachNextRun?.(body.nextRunId, body.commandId);
+            }
+          },
         },
       );
       if (outcome !== "queued") {
@@ -240,7 +285,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       }
       return outcome;
     },
-    [channel.threadId, recordInboxTriage, onOpenSideChatRef],
+    [channel.threadId, onAttachNextRun, recordInboxTriage, onOpenSideChatRef],
   );
 
   const retryInboxItem = useCallback(
@@ -329,6 +374,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       );
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {
+          code?: unknown;
           error?: unknown;
           message?: unknown;
           committedAction?: unknown;
@@ -336,8 +382,12 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           workerTitle?: unknown;
           triage?: InboxTriagePayload;
         } | null;
-        const serverMessage =
-          typeof body?.error === "string" && body.error.trim()
+        const isWorkspaceConflict =
+          body?.code === "workspace_conflict" ||
+          body?.error === "workspace_conflict";
+        const serverMessage = isWorkspaceConflict
+          ? "当前对话正在操作同一工作区或浏览器，暂不能同时恢复原任务到后台。"
+          : typeof body?.error === "string" && body.error.trim()
             ? body.error.trim()
             : typeof body?.message === "string" && body.message.trim()
               ? body.message.trim()
@@ -421,9 +471,16 @@ export function useChannelInbox(params: UseChannelInboxParams) {
             : {}),
         },
         {
-          status: override === "switch_to_parallel" ? "delegated" : "queued",
+          status:
+            override === "switch_to_parallel" ||
+            override === "restore_interrupted_to_background"
+              ? "delegated"
+              : "queued",
           steerAction:
-            override === "switch_to_parallel" ? "delegated" : "next-step",
+            override === "switch_to_parallel" ||
+            override === "restore_interrupted_to_background"
+              ? "delegated"
+              : "next-step",
           workerId:
             typeof body?.workerId === "string" ? body.workerId : undefined,
           workerTitle:
@@ -542,10 +599,10 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     (text: string) => {
       const said = text.trim();
       if (!said) return;
-      // 正在回答时：进收件箱走默认插话（§38.1），不再报「代理仍在处理另一个请求」。
+      // 正在回答时：进收件箱走当前 BusySendMode（§38.1），不再报「代理仍在处理另一个请求」。
       if (turnsRef.current > 0 || agentRef.current.isLiveTurnRunning) {
         void queueMessage(channel.threadId, said, undefined, {
-          mode: "steer",
+          mode: getBusySendMode(),
         }).then((outcome) => {
           if (outcome === "send")
             void sayRef.current(said).catch(() => undefined);
@@ -573,8 +630,22 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       askFromComponent(text);
   });
 
+  const demoteCurrentTurn = useCallback(async () => {
+    await queueMessage(
+      channel.threadId,
+      "把当前任务转入后台继续",
+      undefined,
+      {
+        mode: "smart",
+        onResponse: (body) =>
+          recordInboxTriage(body.messageId ?? newId(), body),
+      },
+    );
+  }, [channel.threadId, recordInboxTriage]);
+
   return {
     askFromComponent,
+    demoteCurrentTurn,
     handleTriageOverride,
     pendingPersistedMessages,
     queueToServer,

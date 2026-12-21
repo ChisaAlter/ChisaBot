@@ -123,6 +123,9 @@ export class DshHostClient {
   steer(input, signal) {
     return this.request("steer", input, signal);
   }
+  demote(input, signal) {
+    return this.request("demote", input, signal);
+  }
   stop(sessionId, runId, signal) {
     return this.request("stop", { sessionId, runId }, signal);
   }

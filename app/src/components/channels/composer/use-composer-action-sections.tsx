@@ -1,6 +1,7 @@
 import type * as React from "react";
 import type { ChangeEvent, DragEvent } from "react";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
 import { Button } from "../../ui/button";
 import {
@@ -21,6 +22,7 @@ import {
 type UseComposerActionSectionsParams = {
   actionClassName: string;
   attachmentsEnabled: boolean;
+  busySendMode?: BusySendMode;
   canAttach: boolean;
   canSend: boolean;
   canStop: boolean;
@@ -55,6 +57,7 @@ type UseComposerActionSectionsParams = {
   refuseDrop: (event: DragEvent<HTMLDivElement>) => void;
   replyQuotes: ComposerQuotePayload[];
   sendLabel: string;
+  sendTitle?: string;
   stopFailed: boolean;
   stopping: boolean;
   tooManyStaged: boolean;
@@ -66,6 +69,7 @@ export function useComposerActionSections(
   const {
     actionClassName,
     attachmentsEnabled,
+    busySendMode = "smart",
     canAttach,
     canSend,
     canStop,
@@ -94,6 +98,7 @@ export function useComposerActionSections(
     refuseDrop,
     replyQuotes,
     sendLabel,
+    sendTitle,
     stopFailed,
     stopping,
     tooManyStaged,
@@ -146,7 +151,9 @@ export function useComposerActionSections(
           : !disabled && needsModelSetup && effectiveIsAdmin
             ? "configure-model"
             : parking
-              ? "direct-insert"
+              ? busySendMode === "queue"
+                ? "queue-insert"
+                : "direct-insert"
               : "send";
 
   const showModelUnconfiguredStatus =
@@ -175,6 +182,7 @@ export function useComposerActionSections(
         onStop={onStop}
         preventFocusLoss={preventFocusLoss}
         sendLabel={sendLabel}
+        sendTitle={sendTitle}
         state={primaryState}
       />
     </>

@@ -374,7 +374,7 @@ export function SettleAtEndImpl({
             ? 0
             : roundFollowDevicePx(offset, dpr);
         lastWrittenTransformY = rounded;
-        setFollowScrollInflation(element, Math.max(0, rounded));
+        setFollowScrollInflation(element, Math.max(0, Math.round(rounded)));
         if (rounded === 0) {
           if (content.style.transform) content.style.transform = "";
           syncGlidingAttr(false);
@@ -531,7 +531,9 @@ export function SettleAtEndImpl({
           return;
         }
         const deltaMax = max - prevMax;
-        if (Math.abs(deltaMax) >= SPRING_SETTLE_EPSILON_PX) {
+        const deltaThreshold =
+          Math.abs(lastWrittenTransformY) > 0 ? 1 : SPRING_SETTLE_EPSILON_PX;
+        if (Math.abs(deltaMax) >= deltaThreshold) {
           if (
             deltaMax > 0 &&
             lastGrowthAt !== null &&

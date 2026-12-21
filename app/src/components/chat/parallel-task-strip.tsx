@@ -156,10 +156,13 @@ function ParallelTaskStripImpl({
               task.step?.trim() ||
               task.originMessageExcerpt?.trim() ||
               "后台持续推进中…";
-            const originMessageId = task.originMessageId;
+            const originMessageId =
+              task.demotedFromMessageId ?? task.originMessageId;
+            const isDemoted = task.originKind === "demoted_turn";
             return (
               <li
                 className="parallel-task-item"
+                data-origin-kind={task.originKind ?? "delegated"}
                 data-status={task.status}
                 data-task-id={task.id}
                 data-testid={`parallel-task-item-${task.id}`}
@@ -179,6 +182,14 @@ function ParallelTaskStripImpl({
                     <span className="min-w-0 truncate" title={task.title}>
                       {task.title}
                     </span>
+                    {isDemoted ? (
+                      <span
+                        className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-[var(--accent-ink)]"
+                        data-testid={`parallel-task-demoted-badge-${task.id}`}
+                      >
+                        {"主对话转入"}
+                      </span>
+                    ) : null}
                     <span
                       className={cn(
                         "shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium leading-none",

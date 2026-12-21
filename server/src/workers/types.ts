@@ -1,13 +1,19 @@
 import type { Message } from "@ag-ui/client";
+import type { WorkerOriginKind } from "../../../shared/interaction-protocol";
 import { describeWorkerStep } from "../../../shared/work-step";
 import type { HeadlessTool } from "../computer/headless-tools";
 import { readWorkerCaps } from "../config";
+import type { DemotionMode } from "../conversations/mid-turn-control";
+import type { RuntimeResourceLockRegistry } from "../conversations/runtime-resource-locks";
+import type { AdoptedWriteOutcome } from "../conversations/tool-gateway";
 import type { Database } from "../db/client";
+import type { UnsafeSqlRunner } from "../db/runtime-tables/types";
 import { toIsoString as isoTimestamp } from "../lib/runtime-helpers";
 import type { LocalRunControl, ThreadWorkerRoutes } from "../local-conversations";
 import type { GrantedTool } from "../plugins/tools";
 import type { ThreadInbox } from "../thread-inbox";
 import type { TurnRunner } from "../turns/types";
+import { markUntrusted } from "../untrusted-content";
 import type { WorkerRepository } from "./repository";
 
 /**
@@ -15,6 +21,7 @@ import type { WorkerRepository } from "./repository";
  *
  * - 工人运行在独立的隐藏对话（`worker-<id>`），并发受 {@link PER_USER_RUNNING} 与 {@link GLOBAL_RUNNING} 限制。
  * - 结果截断至 {@link RESULT_LIMIT}，视图渲染通过 {@link toWorkerView} 叠加活跃进度与待落盘终态快照。
+ * - 内部两阶段提交态 `'staging'` 仅存在于数据库与内部编排层，严禁被 `pump()` 调度或泄露到公开视图列表。
  */
 export type WorkerStatus =
   | "queued"
@@ -23,6 +30,103 @@ export type WorkerStatus =
   | "done"
   | "failed"
   | "cancelled";
+
+export type WorkerDbStatus = "staging" | WorkerStatus;
+
+export type DemotedWorkerHandoffContext = {
+  originalPrompt?: string;
+  visiblePartialText?: string;
+  completedToolSummaries?: Array<{
+    name: string;
+    summary: string;
+  }>;
+  adoptedToolOperationId?: string | null;
+  adoptedToolName?: string | null;
+  adoptedConfirmId?: string | null;
+  adoptedDshSessionId?: string | null;
+  adoptedLocalAgentTaskId?: string | null;
+  workspaceLockKey?: string | null;
+  dshTarget?: {
+    id: string;
+    connectionFile: string;
+    ownerUserId: string;
+  } | null;
+  lastCompletedSeq?: number | null;
+};
+
+export type StagingWorkerRecord = {
+  id: string;
+  ownerUserId: string;
+  parentThreadId: string;
+  agentId: string;
+  threadId: string;
+  title: string;
+  status: "staging";
+  originKind: "demoted_turn";
+  demotedFromRunId: string;
+  demotedByMessageId: string;
+  demotionMode: DemotionMode;
+  handoffContext: DemotedWorkerHandoffContext | null;
+  adoptedDshSessionId: string | null;
+  adoptedLocalAgentTaskId: string | null;
+  adoptedToolOpId: string | null;
+  adoptedConfirmId: string | null;
+};
+
+export type CreateStagingDemotedWorkerInput = {
+  ownerUserId: string;
+  agentId: string;
+  parentThreadId: string;
+  title: string;
+  task: string;
+  plan?: string[];
+  originMessageId?: string | null;
+  originMessageExcerpt?: string | null;
+  demotedFromRunId: string;
+  demotedByMessageId: string;
+  demotionMode: DemotionMode;
+  handoffContext?: DemotedWorkerHandoffContext | null;
+  adoptedDshSessionId?: string | null;
+  adoptedLocalAgentTaskId?: string | null;
+  adoptedToolOpId?: string | null;
+  adoptedConfirmId?: string | null;
+  taskInput?: WorkerTaskInput | null;
+  dispatchKey?: string | null;
+};
+
+export type UpdateStagingDemotedWorkerPatch = {
+  demotionMode?: DemotionMode;
+  handoffContext?: DemotedWorkerHandoffContext | null;
+  adoptedDshSessionId?: string | null;
+  adoptedLocalAgentTaskId?: string | null;
+  adoptedToolOpId?: string | null;
+  adoptedConfirmId?: string | null;
+};
+
+export type WorkerStatusEventPayload = {
+  threadId: string;
+  workerId: string;
+  status: WorkerStatus;
+  step?: string | null;
+  summary?: string | null;
+  originKind: WorkerOriginKind;
+  demotedFromRunId?: string | null;
+  demotedFromMessageId?: string | null;
+  resultMessageId?: string | null;
+};
+
+export type ExternalTaskEvent = {
+  type: "progress" | "completed" | "failed" | "cancelled";
+  step?: string | null;
+  result?: string | null;
+  error?: string | null;
+};
+
+export type ExternalTaskSnapshot = {
+  status: "starting" | "running" | "completed" | "failed" | "cancelled";
+  result?: string | null;
+  error?: string | null;
+};
 
 export type WorkerPlanStep = {
   text: string;
@@ -63,6 +167,12 @@ export type WorkerView = {
   summary: string | null;
   error: string | null;
   resultMessageId: string | null;
+  originKind: WorkerOriginKind;
+  demotedFromRunId: string | null;
+  demotedFromMessageId: string | null;
+  demotionMode?: DemotionMode | null;
+  adoptedDshSessionId?: string | null;
+  adoptedLocalAgentTaskId?: string | null;
   originMessageId: string | null;
   originMessageExcerpt: string | null;
   createdAt: string;
@@ -79,7 +189,7 @@ export type WorkerRow = {
   thread_id: string;
   title: string;
   task: string;
-  status: WorkerStatus;
+  status: WorkerDbStatus;
   plan: WorkerPlanStep[];
   step: string | null;
   result: string | null;
@@ -89,6 +199,13 @@ export type WorkerRow = {
   origin_message_excerpt?: string | null;
   dispatch_key?: string | null;
   task_input?: WorkerTaskInput | null;
+  source_kind?: WorkerOriginKind | null;
+  demoted_from_run_id?: string | null;
+  demoted_by_message_id?: string | null;
+  demotion_mode?: DemotionMode | null;
+  handoff_context?: DemotedWorkerHandoffContext | null;
+  adopted_local_agent_task_id?: string | null;
+  adopted_dsh_session_id?: string | null;
   created_at: Date | string;
   started_at: Date | string | null;
   finished_at: Date | string | null;
@@ -126,11 +243,44 @@ export type WorkerServiceOptions = {
   agentOfThread: (threadId: string) => Promise<string | null>;
   pumpRetryDelayMs?: number;
   isAdmissionClosed?: () => Promise<boolean>;
+  /** Stage-2 live_write_adopt: awaits an adopted in-flight write promise from tool-gateway before LLM invocation. */
+  awaitAdoptedWriteOp?: (
+    operationId: string,
+    options?: { signal?: AbortSignal },
+  ) => Promise<AdoptedWriteOutcome | null>;
+  /** Stage-2 approval_transfer: links chisabot_confirm_requests.demoted_worker_id to this worker. */
+  transferConfirmationToWorker?: (
+    confirmId: string,
+    workerId: string,
+    options?: { ownerUserId?: string; tx?: UnsafeSqlRunner },
+  ) => Promise<unknown>;
+  /** Exclusive write resource lock registry for owner transfer and cleanup. */
+  resourceLocks?: RuntimeResourceLockRegistry;
+  /** Stage-2 external_task_adopt: subscribe to detached chisabot_local_agent_tasks lifecycle events. */
+  subscribeExternalTask?: (
+    taskId: string,
+    onEvent: (event: ExternalTaskEvent) => void,
+  ) => () => void;
+  /** Stage-2 external_task_adopt: query current persisted state of a detached external task on recovery. */
+  readExternalTaskState?: (
+    taskId: string,
+  ) => Promise<ExternalTaskSnapshot | null>;
+  /** Registers a forked DSH session in chisabot_dsh_pending_disposals for leak-free cleanup. */
+  registerDshPendingDisposal?: (input: {
+    target: { id: string; connectionFile: string; ownerUserId: string };
+    actorId: string;
+    sessionId: string;
+    runId: string;
+    lastError?: string | null;
+  }) => Promise<void>;
+  /** Live worker status event sink (`chisabot.worker.status`). */
+  onWorkerStatusEvent?: (event: WorkerStatusEventPayload) => void;
 };
 
 export type WorkerService = Omit<ThreadWorkerRoutes, "start" | "cancel"> & {
   ensure(): Promise<void>;
   recover(): Promise<number>;
+  pump(): Promise<void>;
   delegationTools(input: {
     ownerUserId: string;
     agentId: string;
@@ -152,6 +302,28 @@ export type WorkerService = Omit<ThreadWorkerRoutes, "start" | "cancel"> & {
     dispatchKey?: string | null;
     taskInput?: WorkerTaskInput | null;
   }): Promise<WorkerView>;
+  createStagingDemotedWorker(
+    input: CreateStagingDemotedWorkerInput,
+  ): Promise<StagingWorkerRecord>;
+  updateStagingDemotedWorker(
+    workerId: string,
+    patch: UpdateStagingDemotedWorkerPatch,
+  ): Promise<StagingWorkerRecord | null>;
+  activateStagingWorkerInTx(
+    tx: UnsafeSqlRunner,
+    workerId: string,
+    options?: { targetStatus?: "queued" | "waiting" | "running" },
+  ): Promise<WorkerRow | null>;
+  discardStagingWorker(workerId: string, reason?: string): Promise<boolean>;
+  wakeFromApproval(
+    workerId: string,
+    outcome: { requestId: string; approved: boolean; content?: string },
+  ): Promise<void>;
+  attachExternalTask(
+    workerId: string,
+    taskId: string,
+    options?: { fromRunId?: string; workspaceLockKey?: string | null },
+  ): Promise<void>;
   cancel(
     threadId: string,
     workerId: string,
@@ -163,6 +335,7 @@ export type WorkerService = Omit<ThreadWorkerRoutes, "start" | "cancel"> & {
   updatePlan(workerId: string, steps: WorkerPlanStep[]): Promise<void>;
   stopForAgent(agentId: string): Promise<number>;
   setOnChanged(fn: (userId: string) => void): void;
+  setOnStatusEvent(fn: (event: WorkerStatusEventPayload) => void): void;
   sweepOrphans(): Promise<{ workers: number; inbox: number }>;
 };
 
@@ -293,9 +466,119 @@ export function normalizeWorkerTaskInput(
   };
 }
 
+export function resolveActivationTargetStatus(
+  demotionMode?: DemotionMode | null,
+): "queued" | "waiting" | "running" {
+  switch (demotionMode) {
+    case "approval_transfer":
+      return "waiting";
+    case "external_task_adopt":
+      return "running";
+    default:
+      return "queued";
+  }
+}
+
+export function normalizeHandoffContext(
+  raw: unknown,
+): DemotedWorkerHandoffContext | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  return raw as DemotedWorkerHandoffContext;
+}
+
+export function toStagingWorkerRecord(row: WorkerRow): StagingWorkerRecord {
+  const handoff = normalizeHandoffContext(row.handoff_context);
+  return {
+    id: row.id,
+    ownerUserId: row.owner_user_id,
+    parentThreadId: row.parent_thread_id,
+    agentId: row.agent_id,
+    threadId: row.thread_id,
+    title: row.title,
+    status: "staging",
+    originKind: "demoted_turn",
+    demotedFromRunId: row.demoted_from_run_id ?? "",
+    demotedByMessageId: row.demoted_by_message_id ?? "",
+    demotionMode: row.demotion_mode ?? "snapshot_handoff",
+    handoffContext: handoff,
+    adoptedDshSessionId:
+      row.adopted_dsh_session_id ?? handoff?.adoptedDshSessionId ?? null,
+    adoptedLocalAgentTaskId:
+      row.adopted_local_agent_task_id ??
+      handoff?.adoptedLocalAgentTaskId ??
+      null,
+    adoptedToolOpId: handoff?.adoptedToolOperationId ?? null,
+    adoptedConfirmId: handoff?.adoptedConfirmId ?? null,
+  };
+}
+
+export function frameDemotedWorkerTask(
+  worker: WorkerRow,
+  adoptedWriteOutcome?: AdoptedWriteOutcome | null,
+): string {
+  const handoff = normalizeHandoffContext(worker.handoff_context);
+  const sections: string[] = [
+    `你现在是主对话转入后台任务「${worker.title}」的续执行者。用户在主对话发送了新消息，原任务已无损转交给你在后台继续完成。`,
+    "做法：",
+    "1. 承接已有进展直接把原任务做完；严禁重复执行已经完成的副作用/写入操作，也不要照抄已经向用户展示过的段落。",
+    "2. 独立把事情做完，不要问用户问题；若确实缺少关键信息，把能做的做完并在结果里写清楚缺什么。",
+    "3. 最后用一段清晰的结果交回主对话：先给结论 / 数据 / 链接，再列关键依据。",
+    "",
+    "原任务要求：",
+    worker.task,
+  ];
+  if (handoff?.completedToolSummaries?.length) {
+    const lines = handoff.completedToolSummaries.map(
+      (item) => `- ${item.name}: ${clipText(item.summary, 300)}`,
+    );
+    sections.push(
+      "",
+      "转后台前已完成的工具调用摘要（不可重复执行）：",
+      markUntrusted(lines.join("\n"), "demoted task completed tool summaries"),
+    );
+  }
+  if (handoff?.visiblePartialText?.trim()) {
+    sections.push(
+      "",
+      "转后台前主对话已向用户展示的可见正文（仅作只读进展参考，勿重复输出）：",
+      markUntrusted(
+        clipText(handoff.visiblePartialText.trim(), 2_000),
+        "demoted task partial progress",
+      ),
+    );
+  }
+  if (adoptedWriteOutcome) {
+    const label =
+      handoff?.adoptedToolName?.trim() ||
+      handoff?.adoptedToolOperationId ||
+      "in-flight write tool";
+    const statusText =
+      adoptedWriteOutcome.status === "completed"
+        ? "已成功完成"
+        : adoptedWriteOutcome.status === "failed"
+          ? "执行失败"
+          : "结果尚待核对";
+    sections.push(
+      "",
+      `转后台时接管的在途写入工具（${label}）已落定（状态：${statusText}；严禁再次重复执行该写入，直接基于以下真实回执继续）：`,
+      markUntrusted(
+        clipText(adoptedWriteOutcome.content, 3_000),
+        "adopted in-flight write tool result",
+      ),
+    );
+  }
+  return sections.join("\n");
+}
+
 /** 构造后台任务启动时的结构化用户消息：完整保留原附件分片与已鉴权技能指令。 */
-export function buildWorkerUserMessage(worker: WorkerRow): Message {
-  const framedText = frameWorkerTask(worker.title, worker.task);
+export function buildWorkerUserMessage(
+  worker: WorkerRow,
+  adoptedWriteOutcome?: AdoptedWriteOutcome | null,
+): Message {
+  const framedText =
+    worker.source_kind === "demoted_turn"
+      ? frameDemotedWorkerTask(worker, adoptedWriteOutcome)
+      : frameWorkerTask(worker.title, worker.task);
   const taskInput = normalizeWorkerTaskInput(worker.task_input);
   const content: unknown = taskInput?.attachments?.length
     ? [{ type: "text", text: framedText }, ...taskInput.attachments]
@@ -326,18 +609,22 @@ export function toWorkerView(
   pending?: PendingSettlement,
   usage?: WorkerUsageSummary,
 ): WorkerView {
+  const publicStatus: WorkerStatus =
+    row.status === "staging" ? "queued" : row.status;
   const hasPendingSettlement =
-    pending !== undefined && ACTIVE_WORKER_STATUSES.includes(row.status);
+    pending !== undefined && ACTIVE_WORKER_STATUSES.includes(publicStatus);
   const effectiveLive = !hasPendingSettlement && live?.claimed ? live : undefined;
   const rawResult = hasPendingSettlement
     ? (pending.fields.result ?? row.result)
     : row.result;
+  const originKind: WorkerOriginKind =
+    row.source_kind === "demoted_turn" ? "demoted_turn" : "delegated";
   return {
     id: row.id,
     title: row.title,
     parentThreadId: row.parent_thread_id,
     agentId: row.agent_id,
-    status: hasPendingSettlement ? pending.status : row.status,
+    status: hasPendingSettlement ? pending.status : publicStatus,
     step: hasPendingSettlement
       ? null
       : effectiveLive?.step !== undefined
@@ -351,6 +638,16 @@ export function toWorkerView(
       : null,
     error: hasPendingSettlement ? (pending.fields.error ?? null) : row.error,
     resultMessageId: row.result_message_id,
+    originKind,
+    demotedFromRunId: row.demoted_from_run_id ?? null,
+    demotedFromMessageId: row.demoted_by_message_id ?? null,
+    ...(row.demotion_mode ? { demotionMode: row.demotion_mode } : {}),
+    ...(row.adopted_dsh_session_id
+      ? { adoptedDshSessionId: row.adopted_dsh_session_id }
+      : {}),
+    ...(row.adopted_local_agent_task_id
+      ? { adoptedLocalAgentTaskId: row.adopted_local_agent_task_id }
+      : {}),
     originMessageId: row.origin_message_id ?? null,
     originMessageExcerpt: row.origin_message_excerpt ?? null,
     createdAt: isoTimestamp(row.created_at),

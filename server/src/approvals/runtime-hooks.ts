@@ -26,12 +26,6 @@ import {
   createHeadlessComputerTools,
   type HeadlessTool,
 } from "../computer/headless-tools";
-import type {
-  ConfirmationsService,
-  ConversationInteractionsService,
-  NormalPanelTaskService,
-  TurnRunnerFn,
-} from "../runtime/service-types";
 import { isCoreRoutedAgent } from "../conversation-runtime";
 import { createConfirmationResumer } from "../conversations/confirmation-resume";
 import { dispatchContinuationWork } from "../conversations/continuation-work";
@@ -50,9 +44,16 @@ import { REFUSAL_MARKER, vendorAnswer } from "../plugins/tools";
 import { PRIVATE_SHARE_TOOL_REF } from "../proactive/private-share";
 import type { ResponsibilityStore } from "../responsibilities/types";
 import { sleepMs } from "../runtime/compat";
+import type {
+  ConfirmationsService,
+  ConversationInteractionsService,
+  NormalPanelTaskService,
+  TurnRunnerFn,
+} from "../runtime/service-types";
 import { createTurnRunner } from "../turns/run-turn";
 import { repeatAfterEach } from "../work/loop";
 import { createWorkQueue, DEFAULT_MAX_ATTEMPTS } from "../work/queue";
+import type { WorkerService } from "../workers/types";
 import { createApprovedActionExecutor } from "./execute";
 import {
   createApprovalQuestions,
@@ -270,6 +271,7 @@ export function wireConfirmationRuntimeHooks(deps: {
   channelStore: ChannelStore;
   actorFor: (userId: string) => Promise<AgentActor>;
   getImService: () => ImService | undefined;
+  getWorkerService?: () => WorkerService | undefined;
   publishAccountSignal: (userId: string, kind: AccountSignalKind) => void;
 }) {
   const {
@@ -280,8 +282,19 @@ export function wireConfirmationRuntimeHooks(deps: {
     channelStore,
     actorFor,
     getImService,
+    getWorkerService,
     publishAccountSignal,
   } = deps;
+
+  confirmations.setOnDemotedWorkerResume(
+    async ({ workerId, requestId, approved, text }) => {
+      await getWorkerService?.()?.wakeFromApproval(workerId, {
+        requestId,
+        approved,
+        content: text,
+      });
+    },
+  );
 
   confirmations.setResume(
     async ({ ownerUserId, agentId, threadId, requestId, text }) => {
@@ -403,6 +416,7 @@ export function createApprovalRuntimeLoops(deps: {
   getGroupConversations: () => GroupConversations;
   getDeliveryNotifications: () => DeliveryNotificationSender;
   getImService: () => ImService | undefined;
+  getWorkerService?: () => WorkerService | undefined;
 }) {
   const {
     database,
@@ -430,6 +444,7 @@ export function createApprovalRuntimeLoops(deps: {
     getGroupConversations,
     getDeliveryNotifications,
     getImService,
+    getWorkerService,
   } = deps;
 
   const approvalQueue = createWorkQueue(database);
@@ -495,6 +510,13 @@ export function createApprovalRuntimeLoops(deps: {
     runTurn: approvalContinuationRunner,
     refreshRunAssertion: (signed, ownerUserId, agentId) =>
       refreshApprovedHandoffRun(signed, ownerUserId, agentId, encryptionKey),
+    onDemotedWorkerWake: async ({ workerId, requestId, approved, result }) => {
+      await getWorkerService?.()?.wakeFromApproval(workerId, {
+        requestId,
+        approved,
+        content: result.content,
+      });
+    },
   });
 
   const confirmationOwner = workOwner("conversation-confirmation");

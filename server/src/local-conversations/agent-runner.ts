@@ -1,5 +1,4 @@
 import {
-  type AbstractAgent,
   type BaseEvent,
   EventType,
   type Message,
@@ -10,6 +9,12 @@ import {
   capConnectMessages,
   snapshotSince,
 } from "../../../shared/connect-snapshot";
+import type {
+  QueueHoldReason,
+  StatusSnapshot,
+  TriageExecutionPhase,
+  TurnHandoffEventPayload,
+} from "../../../shared/interaction-protocol";
 import { RunTimer } from "../agents/run-timing";
 import { buildStopSummaryFromDb } from "../agents/stop-summary";
 import {
@@ -22,7 +27,11 @@ import { agentAcknowledgesStop } from "../conversations/dsh-settlement-kernel";
 import { stripInboxContext } from "../conversations/inbox-message";
 import { createConversationInteractions } from "../conversations/interactions";
 import { assertConversationAdmissionOpen } from "../conversations/maintenance";
-import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
+import {
+  type ActiveTurnTriageContext,
+  type DemoteActiveTurnResult,
+  readMidTurnControl,
+} from "../conversations/mid-turn-control";
 import { createDshRunJournal } from "../conversations/run-journal";
 import {
   type AgentRunnerConnectRequest,
@@ -39,6 +48,7 @@ import { beginTurn } from "../runtime/quiesce";
 import { annotateMessagesWithBranches } from "../thread-branches";
 import {
   classifyMidTurnIntent,
+  type InboxItem,
   isWorkerResult,
   type ThreadInbox,
   textOfMessage,
@@ -50,14 +60,25 @@ import { LocalConversationError } from "./message-preparation";
 import { executeRun, type RunExecutionHost } from "./run-execution";
 import {
   type ActiveRun,
+  type DemoteTarget,
   FRONTEND_CLOSE_GIVE_UP_MS,
   type FrontendRelay,
   type LiveEvent,
+  type PendingQueuedDrain,
   pendingFrontendCalls,
   RESUME_WAIT_MS,
   STOP_GRACE_MS,
   withRunStartedAck,
 } from "./run-support";
+
+const PENDING_HANDOFF_TTL_MS = 5_000;
+
+type PendingHandoffWaiter = {
+  nextRunId: string;
+  ready: Promise<void>;
+  resolve: () => void;
+  timer: ReturnType<typeof setTimeout>;
+};
 
 export type WorkerWaitingNotice = {
   workerId: string;
@@ -153,21 +174,220 @@ export class PostgresAgentRunner implements ConversationRunner {
     string,
     Set<(event: BaseEvent) => void>
   >();
-  private onRunCommitted?: (event: { threadId: string; runId: string }) => void;
+  /** 串行化单对话的打断 / 转后台 / 停止交接，防止与自然结束并发竞态。 */
+  private readonly handoffLocks = new Map<string, Promise<unknown>>();
+  /** 桥接 Run A 释放租约与服务端派生 Run B 抢占之间的 50–150ms 空窗（有界 5s TTL）。 */
+  private readonly pendingHandoffs = new Map<string, PendingHandoffWaiter>();
+  private readonly runCommittedListeners: {
+    id: number;
+    priority: number;
+    listener: (event: {
+      threadId: string;
+      runId: string;
+      pendingQueuedDrain?: PendingQueuedDrain;
+    }) => void;
+  }[] = [];
+  private readonly postDemoteListeners: ((event: {
+    threadId: string;
+    runId: string;
+    demoteTarget: DemoteTarget;
+  }) => void)[] = [];
+  private demoteStagingHooks?: {
+    activateStagingWorkerInTx?: NonNullable<
+      RunExecutionHost["activateStagingWorkerInTx"]
+    >;
+    discardStagingWorker?: NonNullable<RunExecutionHost["discardStagingWorker"]>;
+  };
+  private queueDrainHooks?: {
+    prepareQueuedDrain?: NonNullable<RunExecutionHost["prepareQueuedDrain"]>;
+    hasQueueDrainer?: () => boolean;
+  };
+  private nextRunCommittedListenerId = 0;
+  private legacyRunCommittedDispose?: () => void;
   private readonly executionHost: RunExecutionHost;
+
+  /**
+   * 注册 canonical run 提交完成（finished + 租约释放）后的有序多订阅回调。
+   * 优先级数值越小越先执行（如 `coreSessionLedger` 使用 `priority: 0`，队列/交接调度器使用 `priority: 10`）；
+   * 同优先级按注册先后执行；单个订阅者抛错不影响后续订阅者。
+   */
+  addRunCommittedListener(
+    listener: (event: {
+      threadId: string;
+      runId: string;
+      pendingQueuedDrain?: PendingQueuedDrain;
+    }) => void,
+    options?: { priority?: number },
+  ): () => void {
+    const priority =
+      typeof options?.priority === "number" && Number.isFinite(options.priority)
+        ? options.priority
+        : 100;
+    const entry = {
+      id: ++this.nextRunCommittedListenerId,
+      priority,
+      listener,
+    };
+    this.runCommittedListeners.push(entry);
+    this.runCommittedListeners.sort(
+      (a, b) => a.priority - b.priority || a.id - b.id,
+    );
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const idx = this.runCommittedListeners.indexOf(entry);
+      if (idx >= 0) this.runCommittedListeners.splice(idx, 1);
+    };
+  }
+
+  /** 注册原任务安全转后台（local_runs='demoted' + 租约释放）后的后置调度回调（独立于 onRunCommitted）。 */
+  addPostDemoteListener(
+    listener: (event: {
+      threadId: string;
+      runId: string;
+      demoteTarget: DemoteTarget;
+    }) => void,
+  ): () => void {
+    this.postDemoteListeners.push(listener);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const idx = this.postDemoteListeners.indexOf(listener);
+      if (idx >= 0) this.postDemoteListeners.splice(idx, 1);
+    };
+  }
+
+  setDemoteStagingHooks(
+    hooks:
+      | {
+          activateStagingWorkerInTx?: NonNullable<
+            RunExecutionHost["activateStagingWorkerInTx"]
+          >;
+          discardStagingWorker?: NonNullable<
+            RunExecutionHost["discardStagingWorker"]
+          >;
+        }
+      | undefined,
+  ): void {
+    this.demoteStagingHooks = hooks;
+  }
+
+  setQueueDrainHooks(
+    hooks:
+      | {
+          prepareQueuedDrain?: NonNullable<
+            RunExecutionHost["prepareQueuedDrain"]
+          >;
+          hasQueueDrainer?: () => boolean;
+        }
+      | undefined,
+  ): void {
+    this.queueDrainHooks = hooks;
+  }
+
+  /** 向后兼容旧单槽注册接口；新代码应优先调用 `addRunCommittedListener`。 */
   setRunCommittedListener(
     listener:
       | ((event: { threadId: string; runId: string }) => void)
       | undefined,
   ): void {
-    this.onRunCommitted = listener;
+    this.legacyRunCommittedDispose?.();
+    this.legacyRunCommittedDispose = undefined;
+    if (listener) {
+      this.legacyRunCommittedDispose = this.addRunCommittedListener(listener, {
+        priority: 0,
+      });
+    }
   }
+
+  private dispatchRunCommitted(event: {
+    threadId: string;
+    runId: string;
+    pendingQueuedDrain?: PendingQueuedDrain;
+  }): void {
+    for (const item of [...this.runCommittedListeners]) {
+      try {
+        item.listener(event);
+      } catch {
+        /* post-commit listener must never disrupt subsequent subscribers or run completion */
+      }
+    }
+  }
+
+  private dispatchPostDemote(event: {
+    threadId: string;
+    runId: string;
+    demoteTarget: DemoteTarget;
+  }): void {
+    for (const listener of [...this.postDemoteListeners]) {
+      try {
+        listener(event);
+      } catch {
+        /* post-demote listener must never disrupt run completion */
+      }
+    }
+  }
+
+  /** 按 threadId 串行化交接决策，杜绝自然结束、Stop 与转后台的并发竞态。 */
+  async withHandoffLock<T>(
+    threadId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.handoffLocks.get(threadId) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(work);
+    this.handoffLocks.set(threadId, next);
+    try {
+      return await next;
+    } finally {
+      if (this.handoffLocks.get(threadId) === next) {
+        this.handoffLocks.delete(threadId);
+      }
+    }
+  }
+
+  /** 登记即将启动的下一回合 nextRunId，供 connect() 零空窗桥接（有界 5s TTL）。 */
+  registerPendingHandoff(threadId: string, nextRunId: string): void {
+    const existing = this.pendingHandoffs.get(threadId);
+    if (existing) {
+      clearTimeout(existing.timer);
+      existing.resolve();
+    }
+    let resolveFn = () => {};
+    const ready = new Promise<void>((resolve) => {
+      resolveFn = resolve;
+    });
+    const waiter: PendingHandoffWaiter = {
+      nextRunId,
+      ready,
+      resolve: () => {
+        clearTimeout(waiter.timer);
+        if (this.pendingHandoffs.get(threadId) === waiter) {
+          this.pendingHandoffs.delete(threadId);
+        }
+        resolveFn();
+      },
+      timer: setTimeout(() => {
+        waiter.resolve();
+      }, PENDING_HANDOFF_TTL_MS),
+    };
+    waiter.timer.unref?.();
+    this.pendingHandoffs.set(threadId, waiter);
+  }
+
+  resolvePendingHandoff(threadId: string, runId?: string): void {
+    const waiter = this.pendingHandoffs.get(threadId);
+    if (!waiter) return;
+    if (runId && waiter.nextRunId !== runId) return;
+    waiter.resolve();
+  }
+
   constructor(
     private readonly store: ConversationStore,
     private readonly client: LocalConversationClient,
     readonly inbox: ThreadInbox,
   ) {
-    const runner = this;
     this.executionHost = {
       active: this.active,
       frontend: this.frontend,
@@ -175,15 +395,32 @@ export class PostgresAgentRunner implements ConversationRunner {
       store,
       client,
       inbox,
-      get onRunCommitted() {
-        return runner.onRunCommitted;
-      },
-      clearFrontend: (threadId) => runner.clearFrontend(threadId),
+      onRunCommitted: (event) => this.dispatchRunCommitted(event),
+      onPostDemoteHandoff: (event) => this.dispatchPostDemote(event),
+      activateStagingWorkerInTx: (tx, workerId, mode) =>
+        this.demoteStagingHooks?.activateStagingWorkerInTx
+          ? this.demoteStagingHooks.activateStagingWorkerInTx(
+              tx,
+              workerId,
+              mode,
+            )
+          : Promise.resolve(),
+      discardStagingWorker: (workerId, reason) =>
+        this.demoteStagingHooks?.discardStagingWorker
+          ? this.demoteStagingHooks.discardStagingWorker(workerId, reason)
+          : Promise.resolve(),
+      prepareQueuedDrain: (threadId, ownerUserId) =>
+        this.queueDrainHooks?.prepareQueuedDrain
+          ? this.queueDrainHooks.prepareQueuedDrain(threadId, ownerUserId)
+          : Promise.resolve(null),
+      hasQueueDrainer: () =>
+        Boolean(this.queueDrainHooks?.hasQueueDrainer?.()),
+      clearFrontend: (threadId) => this.clearFrontend(threadId),
       closeFrontend: (threadId, relay, outcome, recordStop) =>
-        runner.closeFrontend(threadId, relay, outcome, recordStop),
-      pendingFrontend: (entry, tools) => runner.pendingFrontend(entry, tools),
+        this.closeFrontend(threadId, relay, outcome, recordStop),
+      pendingFrontend: (entry, tools) => this.pendingFrontend(entry, tools),
       steerActive: (threadId, message, options) =>
-        runner.steerActive(threadId, message, options),
+        this.steerActive(threadId, message, options),
     };
   }
 
@@ -251,11 +488,11 @@ export class PostgresAgentRunner implements ConversationRunner {
     }
   }
 
-  /** 将一条补充指令即时引导进正在运行的回合（DSH 走阶段感知抢占且绝不裸切分段；Classic 仅极窄硬急停才切分段）。 */
+  /** 将一条补充指令即时引导进正在运行的回合（DSH 走阶段感知抢占且绝不裸切分段；Classic 写工具/审批期绝不强切）。 */
   async steerActive(
     threadId: string,
     message: Message,
-    options?: { mode?: "steer" | "queue" },
+    options?: { mode?: "steer" | "queue"; forceCut?: boolean },
   ): Promise<{ action: "cut" | "next-step" | "segment-cut" | "queued" }> {
     const entry = this.active.get(threadId);
     if (!entry || entry.stopped) return { action: "queued" };
@@ -263,20 +500,9 @@ export class PostgresAgentRunner implements ConversationRunner {
     if (isWorkerResult(message)) {
       entry.onDeliveryInjected?.(message);
     }
-    const pushMidTurn = (
-      entry.agent as AbstractAgent & {
-        pushMidTurn?: (input: {
-          id: string;
-          message: Message;
-          mode: "steer" | "queue";
-        }) => Promise<{
-          delivered: boolean;
-          action?: "cut" | "next-step" | "queued";
-        }>;
-      }
-    ).pushMidTurn;
-    if (typeof pushMidTurn === "function") {
-      const result = await pushMidTurn.call(entry.agent, {
+    const control = readMidTurnControl(entry.agent);
+    if (control?.pushMidTurn) {
+      const result = await control.pushMidTurn({
         id: message.id,
         message,
         mode,
@@ -294,8 +520,20 @@ export class PostgresAgentRunner implements ConversationRunner {
     if (mode === "queue") {
       return { action: "queued" };
     }
-    // Classic 内核仅对极窄无歧义硬急停切分分段；其余插话留给 steerLanguageModel 软注入。
-    if (classifyMidTurnIntent(textOfMessage(message)) !== "interrupt") {
+    // LangGraph 红线（Classic 修复）：写工具或审批阻塞期绝不强切分段，等待当前写操作安全返回后在步边界注入。
+    const activePhase = this.inspectActivePhase(threadId);
+    if (
+      activePhase === "write_tool" ||
+      activePhase === "waiting_approval" ||
+      activePhase === "frontend_handoff"
+    ) {
+      return { action: "queued" };
+    }
+    // Classic 内核：显式 AI 路由切入（forceCut）或极窄无歧义硬急停切分分段；其余插话留给 steerLanguageModel 软注入。
+    if (
+      !options?.forceCut &&
+      classifyMidTurnIntent(textOfMessage(message)) !== "interrupt"
+    ) {
       return { action: "queued" };
     }
     return this.interruptSegment(threadId)
@@ -319,38 +557,22 @@ export class PostgresAgentRunner implements ConversationRunner {
   }> {
     const entry = this.active.get(threadId);
     if (!entry || entry.stopped) return { updated: false };
-    const updateMidTurnQueue = (
-      entry.agent as AbstractAgent & {
-        updateMidTurnQueue?: (input: {
-          itemId: string;
-          action:
-            | { kind: "steer" }
-            | { kind: "remove" }
-            | { kind: "edit"; text: string };
-        }) => Promise<{
-          updated: boolean;
-          action?: "cut" | "next-step" | "queued";
-        }>;
-      }
-    ).updateMidTurnQueue;
-    if (typeof updateMidTurnQueue === "function") {
-      return updateMidTurnQueue.call(entry.agent, input);
+    const control = readMidTurnControl(entry.agent);
+    if (control?.updateMidTurnQueue) {
+      return control.updateMidTurnQueue(input);
     }
     return { updated: false };
   }
 
-  /** 查询当前活跃回合的执行阶段，供阶段自适应分诊使用（绝不触碰租约）。 */
+  /** 查询当前活跃回合的执行阶段（含 frontend_handoff 与 external_core；零 DB 查询、绝不触碰租约）。 */
   inspectActivePhase(threadId: string): TriageExecutionPhase {
+    if (this.frontend.has(threadId)) return "frontend_handoff";
     const entry = this.active.get(threadId);
     if (!entry || entry.stopped) return "boundary";
-    const inspect = (
-      entry.agent as AbstractAgent & {
-        inspectExecutionPhase?: () => TriageExecutionPhase;
-      }
-    ).inspectExecutionPhase;
-    if (typeof inspect === "function") {
+    const control = readMidTurnControl(entry.agent);
+    if (control) {
       try {
-        return inspect.call(entry.agent);
+        return control.inspectExecutionPhase();
       } catch {
         return "boundary";
       }
@@ -358,14 +580,143 @@ export class PostgresAgentRunner implements ConversationRunner {
     return "boundary";
   }
 
-  /** 向父对话广播后台任务等待审批的来源归属通知（纯事件，零锁、零 DB 写）。 */
-  notifyWorkerWaiting(parentThreadId: string, info: WorkerWaitingNotice): void {
-    const event = {
-      type: EventType.CUSTOM,
-      name: "chisabot.worker.waiting",
-      value: info,
-    } as BaseEvent;
-    const listeners = this.observers.get(parentThreadId);
+  /** 零 DB 查询提取当前活跃主回合完整分诊上下文（覆盖 DSH / Classic / FrontendRelay / ProviderCore）。 */
+  inspectActiveContext(
+    threadId: string,
+    options?: { activeWorkersCount?: number; workerBacklogFull?: boolean },
+  ): ActiveTurnTriageContext | null {
+    const now = Date.now();
+    const activeWorkersCount = options?.activeWorkersCount ?? 0;
+    const workerBacklogFull = Boolean(options?.workerBacklogFull);
+    const relay = this.frontend.get(threadId);
+    if (relay) {
+      const elapsedMs = Math.max(0, now - relay.startedAtMs);
+      return {
+        runId: relay.runId,
+        phase: "frontend_handoff",
+        kernel: "classic",
+        currentTaskGoal: relay.currentTaskGoal,
+        originMessageId: relay.originMessageId,
+        originMessageExcerpt: relay.originMessageExcerpt,
+        recentTools: [
+          {
+            name: "frontend_tool",
+            effect: "write",
+            status: "running",
+            elapsedMs,
+          },
+        ],
+        partialOutputExcerpt: "",
+        elapsedMs,
+        msSinceLastEvent: elapsedMs,
+        msSinceAttemptStart: elapsedMs,
+        hasEmittedFirstChunkInAttempt: true,
+        activeWorkersCount,
+        canDemoteCurrent: false,
+        canDelegateNew: !workerBacklogFull,
+        demoteBlockReason: "frontend_handoff",
+      };
+    }
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) return null;
+    const control = readMidTurnControl(entry.agent);
+    const inner = control?.inspectActiveContext?.() ?? null;
+    const phase = inner?.phase ?? this.inspectActivePhase(threadId);
+    const kernel = inner?.kernel ?? control?.kernel ?? "classic";
+    const demoteBlockReason = entry.demoteTarget
+      ? ("handoff_in_progress" as const)
+      : workerBacklogFull
+        ? ("worker_backlog_full" as const)
+        : undefined;
+    return {
+      runId: entry.runId,
+      phase,
+      kernel,
+      currentTaskGoal: entry.currentTaskGoal,
+      originMessageId: entry.originMessageId,
+      originMessageExcerpt: entry.originMessageExcerpt,
+      recentTools: inner?.recentTools ?? entry.recentTools,
+      partialOutputExcerpt:
+        inner?.partialOutputExcerpt ?? entry.visiblePartialText.slice(-600),
+      elapsedMs: inner?.elapsedMs ?? Math.max(0, now - entry.startedAtMs),
+      msSinceLastEvent:
+        inner?.msSinceLastEvent ?? Math.max(0, now - entry.lastEventAtMs),
+      msSinceAttemptStart:
+        inner?.msSinceAttemptStart ??
+        Math.max(0, now - entry.attemptStartedAtMs),
+      hasEmittedFirstChunkInAttempt:
+        inner?.hasEmittedFirstChunkInAttempt ??
+        entry.hasEmittedFirstChunkInAttempt,
+      waitingApprovalRequestId: inner?.waitingApprovalRequestId ?? null,
+      workspaceLockKey: inner?.workspaceLockKey ?? null,
+      activeWorkersCount,
+      canDemoteCurrent: !demoteBlockReason,
+      canDelegateNew: !workerBacklogFull,
+      ...(demoteBlockReason ? { demoteBlockReason } : {}),
+    };
+  }
+
+  /** 启动当前活跃主回合的转后台降级（支持 DSH / Classic / ProviderCore）。 */
+  async initiateDemoteActive(
+    threadId: string,
+    target: DemoteTarget,
+  ): Promise<DemoteActiveTurnResult> {
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) {
+      return { accepted: false, reason: "no_active_run" };
+    }
+    if (entry.demoteTarget) {
+      return { accepted: false, reason: "demote_already_in_progress" };
+    }
+    entry.demoteTarget = target;
+    const control = readMidTurnControl(entry.agent);
+    if (control?.demoteActiveTurn) {
+      const result = await control.demoteActiveTurn({
+        workerId: target.workerId,
+        replacedByMessageId: target.replacedByMessageId,
+        ...(target.rationaleZh ? { reason: target.rationaleZh } : {}),
+      });
+      if (!result.accepted) {
+        entry.demoteTarget = undefined;
+      } else {
+        if (result.mode) entry.demoteTarget.mode = result.mode;
+        entry.demoteTarget.deferredToSafeBoundary = Boolean(
+          result.deferredToSafeBoundary,
+        );
+      }
+      return result;
+    }
+    const phase = this.inspectActivePhase(threadId);
+    if (phase === "write_tool" || phase === "waiting_approval") {
+      entry.demoteTarget.deferredToSafeBoundary = true;
+      return {
+        accepted: true,
+        mode: "snapshot_handoff",
+        deferredToSafeBoundary: true,
+        visiblePartialText: entry.visiblePartialText.slice(-600),
+      };
+    }
+    try {
+      entry.segmentAbort?.abort("chisabot/demote");
+    } catch {
+      /* ignore */
+    }
+    try {
+      entry.agent.abortRun();
+    } catch {
+      /* ignore */
+    }
+    return {
+      accepted: true,
+      mode: "snapshot_handoff",
+      deferredToSafeBoundary: false,
+      visiblePartialText: entry.visiblePartialText.slice(-600),
+    };
+  }
+
+  /** 向当前对话的实时流与旁听者广播规范点号自定义事件（纯事件，零锁、零 DB 写）。 */
+  emitThreadEvent(threadId: string, event: BaseEvent): void {
+    const listeners = this.observers.get(threadId);
     if (listeners) {
       for (const listener of listeners) {
         try {
@@ -375,7 +726,7 @@ export class PostgresAgentRunner implements ConversationRunner {
         }
       }
     }
-    const active = this.active.get(parentThreadId);
+    const active = this.active.get(threadId);
     if (active && !active.stopped) {
       active.live.next({
         sequence: null,
@@ -383,6 +734,77 @@ export class PostgresAgentRunner implements ConversationRunner {
         event,
       });
     }
+  }
+
+  emitInboxUpdated(
+    threadId: string,
+    items: readonly InboxItem[],
+    heldReason: QueueHoldReason | null = null,
+  ): void {
+    this.emitThreadEvent(threadId, {
+      type: EventType.CUSTOM,
+      name: "chisabot.inbox.updated",
+      value: { threadId, items, heldReason },
+    } as BaseEvent);
+  }
+
+  emitTurnHandoff(threadId: string, payload: TurnHandoffEventPayload): void {
+    this.emitThreadEvent(threadId, {
+      type: EventType.CUSTOM,
+      name: "chisabot.turn.handoff",
+      value: payload,
+    } as BaseEvent);
+  }
+
+  emitStatusReply(
+    threadId: string,
+    payload: StatusSnapshot & {
+      threadId: string;
+      messageId: string;
+      text?: string;
+      statusSnapshot?: StatusSnapshot;
+      phaseLabel?: string;
+      summary?: string;
+      deepThinkingNotice?: boolean;
+      approvalNudge?: boolean;
+      recommendedActions?: readonly string[];
+    },
+  ): void {
+    this.emitThreadEvent(threadId, {
+      type: EventType.CUSTOM,
+      name: "chisabot.turn.status_reply",
+      value: payload,
+    } as BaseEvent);
+  }
+
+  emitWorkerStatus(
+    threadId: string,
+    payload: {
+      threadId: string;
+      workerId: string;
+      status: string;
+      step?: string | null;
+      summary?: string | null;
+      originKind: "delegated" | "demoted_turn";
+      demotedFromRunId?: string | null;
+      demotedFromMessageId?: string | null;
+      resultMessageId?: string | null;
+    },
+  ): void {
+    this.emitThreadEvent(threadId, {
+      type: EventType.CUSTOM,
+      name: "chisabot.worker.status",
+      value: payload,
+    } as BaseEvent);
+  }
+
+  /** 向父对话广播后台任务等待审批的来源归属通知（纯事件，零锁、零 DB 写）。 */
+  notifyWorkerWaiting(parentThreadId: string, info: WorkerWaitingNotice): void {
+    this.emitThreadEvent(parentThreadId, {
+      type: EventType.CUSTOM,
+      name: "chisabot.worker.waiting",
+      value: info,
+    } as BaseEvent);
   }
 
   /** 在进程内旁听一个对话的事件（后台任务卡片读它的步骤）。返回取消函数。 */
@@ -541,6 +963,7 @@ export class PostgresAgentRunner implements ConversationRunner {
       const inputReady = new Promise<void>((resolve) => {
         markInputReady = resolve;
       });
+      const startedAtMs = Date.now();
       entry = {
         runId: request.input.runId,
         epoch,
@@ -549,6 +972,15 @@ export class PostgresAgentRunner implements ConversationRunner {
         live: new Subject<LiveEvent>(),
         stopped: false,
         settled: false,
+        startedAtMs,
+        attemptStartedAtMs: startedAtMs,
+        lastEventAtMs: startedAtMs,
+        hasEmittedFirstChunkInAttempt: false,
+        visiblePartialText: "",
+        originMessageId: null,
+        originMessageExcerpt: null,
+        currentTaskGoal: "",
+        recentTools: [],
         liveOrder: 0,
         flushedLiveOrderHighWater: 0,
         dbSeqToLiveOrder: new Map(),
@@ -563,6 +995,7 @@ export class PostgresAgentRunner implements ConversationRunner {
         inputMessageIds: new Set(),
       };
       this.active.set(request.threadId, entry);
+      this.resolvePendingHandoff(request.threadId, entry.runId);
       const timer = new RunTimer(entry.runId);
       entry.done = timer
         .run(() => this.execute(request, entry, timer))
@@ -771,7 +1204,7 @@ export class PostgresAgentRunner implements ConversationRunner {
 
   connect(request: AgentRunnerConnectRequest): Observable<BaseEvent> {
     return new Observable<BaseEvent>((subscriber) => {
-      const entry = this.active.get(request.threadId);
+      let entry = this.active.get(request.threadId);
       const pending: LiveEvent[] = [];
       let ready = false;
       let lastSequence = 0n;
@@ -833,15 +1266,21 @@ export class PostgresAgentRunner implements ConversationRunner {
         } as BaseEvent);
       };
       // Subscribe before reading; sequence IDs remove overlap without losing a live event.
-      const live = entry?.live.subscribe({
-        next: (item) => {
-          if (!ready) pending.push(item);
-          else publish(item);
-        },
-        error: () => {
-          /* Read persisted state; another observer can recover the execution. */
-        },
-      });
+      let live: { unsubscribe(): void } | undefined;
+      const attachLive = (target: ActiveRun | undefined) => {
+        if (!target || live) return;
+        entry = target;
+        live = target.live.subscribe({
+          next: (item) => {
+            if (!ready) pending.push(item);
+            else publish(item);
+          },
+          error: () => {
+            /* Read persisted state; another observer can recover the execution. */
+          },
+        });
+      };
+      attachLive(entry);
       const check = async () => {
         if (subscriber.closed) return;
         if (checking) {
@@ -957,6 +1396,18 @@ export class PostgresAgentRunner implements ConversationRunner {
         }
       };
       void (async () => {
+        // 桥接 50-150ms 租约交接空窗：若当前线程刚释放 Run A 并登记了 nextRunId，等待 Run B 挂载（有界 5s）。
+        if (!entry) {
+          const waiter = this.pendingHandoffs.get(request.threadId);
+          if (
+            waiter &&
+            (!request.runId || waiter.nextRunId === request.runId)
+          ) {
+            await waiter.ready;
+            if (subscriber.closed) return;
+            attachLive(this.active.get(request.threadId));
+          }
+        }
         if (entry && !entry.settled) {
           await entry.inputReady;
         }

@@ -1,21 +1,43 @@
+import { randomUUID } from "node:crypto";
 import type { Message } from "@ag-ui/client";
 import { MessageSchema } from "@ag-ui/core/schemas";
+import type {
+  TriageAction,
+  TriageCommittedAction,
+  TriageOverrideAction,
+  TriageSubIntent,
+} from "../../../shared/interaction-protocol";
 import { withMessageCreatedAt } from "../../../shared/message-timestamp";
+import {
+  type BusySendMode,
+  DEFAULT_BUSY_SEND_MODE,
+} from "../../../shared/user-preferences";
 import {
   resolveInboxMessage,
   retainInboxAttachments,
 } from "../conversations/inbox-message";
+import type {
+  ActiveTurnTriageContext,
+  DemotionMode,
+} from "../conversations/mid-turn-control";
 import {
   deriveWorkerTitleFromMessage,
-  evaluateMidTurnTriage,
+  evaluateTurnLiveness,
   executeTriageOverride,
-  resolveCommittedTriageContract,
-  TRIAGE_CLASSIFIER_BUDGET_MS,
   type MidTurnTriageClassifier,
-  type TriageOverrideAction,
+  resolveCommittedTriageContract,
+  resolveCommittedTriageContractV2,
+  resolvePhaseGatedExecution,
+  TRIAGE_LLM_BUDGET_MS,
+  type TriageMidTurnDecision,
   TriageOverrideError,
+  triageMidTurnMessage,
 } from "../conversations/mid-turn-triage";
-import { INBOX_TEXT_LIMIT, textOfMessage } from "../thread-inbox";
+import {
+  INBOX_TEXT_LIMIT,
+  type InboxItem,
+  textOfMessage,
+} from "../thread-inbox";
 import { extractOriginExcerptFromMessage } from "../workers/origin-context";
 import { extractWorkerTaskInput } from "../workers/types";
 import { LocalConversationError } from "./message-preparation";
@@ -26,26 +48,851 @@ import type {
   ThreadRouteWorkers,
 } from "./route-context";
 
+function parseExplicitBusyMode(raw: unknown): BusySendMode | undefined {
+  if (raw === "queue") return "queue";
+  if (raw === "smart" || raw === "steer") return "smart";
+  return undefined;
+}
+
+function parseForceStrategy(
+  raw: unknown,
+):
+  | "interrupt_steer"
+  | "demote_current_to_background"
+  | "delegate_new_to_background"
+  | undefined {
+  if (
+    raw === "interrupt_steer" ||
+    raw === "demote_current_to_background" ||
+    raw === "delegate_new_to_background"
+  ) {
+    return raw;
+  }
+  return undefined;
+}
+
+function parseTriageOverrideAction(
+  action: unknown,
+  override: unknown,
+): TriageOverrideAction | null {
+  const candidate = action === "triage_override" ? override : action;
+  if (
+    candidate === "switch_to_parallel" ||
+    candidate === "switch_to_revision" ||
+    candidate === "stop_demoted_worker" ||
+    candidate === "restore_interrupted_to_background"
+  ) {
+    return candidate;
+  }
+  return null;
+}
+
+function buildForcedTriageDecision(
+  strategy:
+    | "interrupt_steer"
+    | "demote_current_to_background"
+    | "delegate_new_to_background",
+): TriageMidTurnDecision {
+  const subIntent: TriageSubIntent =
+    strategy === "demote_current_to_background"
+      ? "explicit_demote_a"
+      : strategy === "delegate_new_to_background"
+        ? "explicit_bg_new"
+        : "revision";
+  const legacyStatus =
+    strategy === "delegate_new_to_background"
+      ? "parallel"
+      : strategy === "demote_current_to_background"
+        ? "parallel"
+        : "revision";
+  return {
+    action: strategy,
+    subIntent,
+    confidence: 1,
+    lowConfidence: false,
+    reason: `explicit_force_strategy:${strategy}`,
+    rationaleZh:
+      strategy === "demote_current_to_background"
+        ? "已按指令将原任务转入后台继续"
+        : strategy === "delegate_new_to_background"
+          ? "已按指令在后台新建任务"
+          : "已按指令直接处理新消息",
+    tier: 1,
+    fallbackUsed: false,
+    legacyStatus,
+  };
+}
+
+function buildDemotedWorkerTitle(
+  decision: TriageMidTurnDecision,
+  activeCtx: ActiveTurnTriageContext,
+): string {
+  const suggested = decision.suggestedWorkerTitle?.trim();
+  if (suggested) return suggested.slice(0, 60);
+  const goal = activeCtx.currentTaskGoal.trim();
+  if (goal) {
+    const firstLine = goal.split(/\r?\n/)[0]?.trim() ?? goal;
+    return firstLine.length > 40 ? `${firstLine.slice(0, 39)}…` : firstLine;
+  }
+  return "后台继续原任务";
+}
+
+function buildRestoredWorkerTask(prompt: string, partialText: string): string {
+  const trimmedPrompt = prompt.trim() || "继续完成被中断的原任务";
+  const trimmedPartial = partialText.trim();
+  if (!trimmedPartial) return trimmedPrompt;
+  return `${trimmedPrompt}\n\n[先前已生成进度参考]\n${trimmedPartial.slice(-600)}`;
+}
+
+async function countActiveWorkers(
+  workers: ThreadRouteWorkers | undefined,
+  threadId: string,
+  actorId: string,
+): Promise<number> {
+  if (!workers?.list) return 0;
+  try {
+    const rows = await workers.list(threadId, actorId);
+    let active = 0;
+    for (const row of rows) {
+      const status =
+        row && typeof row === "object"
+          ? (row as { status?: unknown }).status
+          : undefined;
+      if (status === "queued" || status === "running" || status === "waiting") {
+        active += 1;
+      }
+    }
+    return active;
+  } catch {
+    return 0;
+  }
+}
+
+async function broadcastInboxUpdated(
+  context: ThreadRoutesContext,
+  threadId: string,
+  actorId: string,
+): Promise<readonly InboxItem[]> {
+  const items = await context.inbox.list(threadId);
+  const heldReason =
+    items.find((item) => item.status === "held")?.holdReason ?? null;
+  context.runner.emitInboxUpdated(threadId, items, heldReason);
+  context.publishInboxChanged?.(actorId);
+  return items;
+}
+
+async function admitServerCommand(
+  context: ThreadRoutesContext,
+  input: {
+    actorId: string;
+    agentId: string;
+    threadId: string;
+    commandId: string;
+    runId: string;
+    message: Message;
+  },
+): Promise<void> {
+  await context.commands
+    .accept(
+      input.actorId,
+      input.agentId,
+      {
+        threadId: input.threadId,
+        runId: input.runId,
+        messages: [input.message],
+        state: {},
+        tools: [],
+        context: [],
+        forwardedProps: {},
+      },
+      { runId: input.runId },
+    )
+    .catch(() => {});
+}
+
+async function executeSmartDispatch(params: {
+  context: ThreadRoutesContext;
+  actorId: string;
+  agentId: string;
+  threadId: string;
+  id: string;
+  text: string;
+  message: Message;
+  fullMessage: boolean;
+  forceStrategy?:
+    | "interrupt_steer"
+    | "demote_current_to_background"
+    | "delegate_new_to_background";
+  existingItem?: InboxItem;
+}): Promise<Response> {
+  const {
+    context,
+    actorId,
+    agentId,
+    threadId,
+    id,
+    text,
+    message,
+    fullMessage,
+    forceStrategy,
+    existingItem,
+  } = params;
+  const { store, runner, inbox } = context;
+  const workers = context.getWorkers();
+
+  return runner.withHandoffLock(threadId, async () => {
+    if (!runner.isActive(threadId)) {
+      return Response.json({ queued: false, activeFinished: true });
+    }
+    if (runner.isStopping(threadId)) {
+      return Response.json({ queued: false, stopping: true });
+    }
+
+    const activeWorkersCount = await countActiveWorkers(
+      workers,
+      threadId,
+      actorId,
+    );
+    const rawActiveCtx = runner.inspectActiveContext(threadId, {
+      activeWorkersCount,
+    });
+    if (!rawActiveCtx) {
+      return Response.json({ queued: false, activeFinished: true });
+    }
+    const canStartWorker = typeof workers?.start === "function";
+    const canStageDemote = typeof workers?.createStagingDemotedWorker === "function";
+    const activeCtx: ActiveTurnTriageContext = {
+      ...rawActiveCtx,
+      canDemoteCurrent: rawActiveCtx.canDemoteCurrent && canStageDemote,
+      canDelegateNew: rawActiveCtx.canDelegateNew && canStartWorker,
+    };
+
+    const liveness = evaluateTurnLiveness(activeCtx);
+    const decision: TriageMidTurnDecision = forceStrategy
+      ? buildForcedTriageDecision(forceStrategy)
+      : await triageMidTurnMessage({
+          text,
+          context: activeCtx,
+          liveness,
+          ...(context.getTriageClassifier()
+            ? {
+                classifier:
+                  context.getTriageClassifier() as MidTurnTriageClassifier,
+                budgetMs: TRIAGE_LLM_BUDGET_MS,
+              }
+            : {}),
+        });
+
+    const hasWriteLockConflict = Boolean(
+      activeCtx.workspaceLockKey &&
+        context.resourceLocks.checkConflicts(
+          [activeCtx.workspaceLockKey],
+          activeCtx.runId,
+        ).length > 0,
+    );
+    const plan = resolvePhaseGatedExecution({
+      decision,
+      context: activeCtx,
+      liveness,
+      hasWriteLockConflict,
+      supportsLiveWriteAdopt: activeCtx.kernel === "dsh",
+      supportsApprovalTransfer: canStageDemote,
+      supportsExternalTaskAdopt:
+        activeCtx.kernel === "provider_core" && canStageDemote,
+    });
+
+    // 1. status_check: zero interruption, zero transcript pollution!
+    if (plan.effectiveAction === "status_check") {
+      if (!existingItem) {
+        try {
+          await inbox.recordStatusCheck({
+            threadId,
+            ownerUserId: actorId,
+            message,
+            statusSnapshot: liveness.statusSnapshot,
+            confidence: decision.confidence,
+            runId: activeCtx.runId,
+          });
+        } catch (error) {
+          throw new LocalConversationError(
+            error instanceof Error ? error.message : "Queue is full",
+            429,
+          );
+        }
+      }
+      runner.emitStatusReply(threadId, {
+        ...liveness.statusSnapshot,
+        threadId,
+        messageId: id,
+        text,
+        statusSnapshot: liveness.statusSnapshot,
+        phaseLabel: liveness.phaseLabel,
+        summary: liveness.summary,
+        deepThinkingNotice: liveness.deepThinkingNotice,
+        approvalNudge: liveness.approvalNudge,
+        recommendedActions: liveness.recommendedActions,
+      });
+      context.publishInboxChanged?.(actorId);
+      return Response.json({
+        queued: true,
+        mode: "smart",
+        status: "answered",
+        messageId: id,
+        committedAction: "status_replied" as TriageCommittedAction,
+        overrideEligible: false,
+        statusSnapshot: liveness.statusSnapshot,
+        liveness: {
+          phaseLabel: liveness.phaseLabel,
+          summary: liveness.summary,
+          deepThinkingNotice: liveness.deepThinkingNotice,
+          approvalNudge: liveness.approvalNudge,
+          suspectedStall: liveness.suspectedStall,
+          recommendedActions: liveness.recommendedActions,
+        },
+        triage: {
+          status: decision.legacyStatus,
+          action: "status_check" as TriageAction,
+          subIntent: decision.subIntent,
+          confidence: decision.confidence,
+          lowConfidence: decision.lowConfidence,
+          rationaleZh: plan.rationaleZh,
+          suggestedOverride: null,
+          phase: activeCtx.phase,
+          safeBoundaryRequired: false,
+          committedAction: "status_replied" as TriageCommittedAction,
+          overrideEligible: false,
+          workerId: null,
+          messageId: id,
+        },
+        ...(fullMessage ? { message } : {}),
+      });
+    }
+
+    // 2. demote_current_to_background: stage Worker A -> demote Run A -> atomic commit -> launch Run B
+    if (
+      plan.effectiveAction === "demote_current_to_background" &&
+      workers?.createStagingDemotedWorker
+    ) {
+      const workerTitle = buildDemotedWorkerTitle(decision, activeCtx);
+      const workerTask =
+        activeCtx.currentTaskGoal.trim() || "继续完成原对话中的任务";
+      const targetDemotionMode: DemotionMode =
+        plan.demotionMode && plan.demotionMode !== "safe_boundary_defer"
+          ? plan.demotionMode
+          : "snapshot_handoff";
+      const staged = await workers.createStagingDemotedWorker({
+        ownerUserId: actorId,
+        agentId,
+        parentThreadId: threadId,
+        title: workerTitle,
+        task: workerTask,
+        originMessageId: activeCtx.originMessageId,
+        originMessageExcerpt: activeCtx.originMessageExcerpt,
+        demotedFromRunId: activeCtx.runId,
+        demotedByMessageId: id,
+        demotionMode: targetDemotionMode,
+        dispatchKey: `demote:${threadId}:${activeCtx.runId}`,
+        handoffContext: {
+          originalPrompt: activeCtx.currentTaskGoal,
+          visiblePartialText: activeCtx.partialOutputExcerpt,
+          completedToolSummaries: activeCtx.recentTools
+            .filter((tool) => tool.status === "done")
+            .map((tool) => ({ name: tool.name, summary: tool.status })),
+          adoptedConfirmId: activeCtx.waitingApprovalRequestId ?? null,
+          workspaceLockKey: activeCtx.workspaceLockKey ?? null,
+        },
+      });
+      const nextRunId = randomUUID();
+      await admitServerCommand(context, {
+        actorId,
+        agentId,
+        threadId,
+        commandId: id,
+        runId: nextRunId,
+        message,
+      });
+      runner.registerPendingHandoff(threadId, nextRunId);
+
+      // Persist B in inbox WITHOUT appending to chisabot_local_threads.messages yet
+      // so we never split an open assistant(toolCalls) -> tool(result) pair while Run A settles.
+      if (!existingItem) {
+        try {
+          await inbox.enqueue({
+            threadId,
+            ownerUserId: actorId,
+            message,
+            deliveryMode: "steer",
+            triageStatus: decision.legacyStatus,
+            triageConfidence: decision.confidence,
+            routeStrategy: "demote_current_to_background",
+            demotedWorkerId: staged.id,
+            beforeInsert: async (sql) => {
+              await retainInboxAttachments(sql, { actorId, threadId }, message);
+            },
+          });
+        } catch (error) {
+          await workers
+            .discardStagingWorker?.(staged.id, "inbox_enqueue_failed")
+            .catch(() => {});
+          runner.resolvePendingHandoff(threadId, nextRunId);
+          throw new LocalConversationError(
+            error instanceof Error ? error.message : "Queue is full",
+            429,
+          );
+        }
+      } else {
+        await context.database.$client.unsafe(
+          `UPDATE chisabot_thread_inbox
+             SET delivery_mode = 'steer',
+                 route_strategy = 'demote_current_to_background',
+                 demoted_worker_id = $3,
+                 triage_status = $4,
+                 triage_confidence = $5
+           WHERE thread_id = $1 AND id = $2`,
+          [
+            threadId,
+            id,
+            staged.id,
+            decision.legacyStatus,
+            decision.confidence,
+          ],
+        );
+      }
+
+      const demoteRes = await runner.initiateDemoteActive(threadId, {
+        workerId: staged.id,
+        replacedByMessageId: id,
+        mode: targetDemotionMode,
+        nextRunId,
+        commandId: id,
+        title: workerTitle,
+        rationaleZh: plan.rationaleZh,
+      });
+
+      if (demoteRes.accepted) {
+        const finalMode = demoteRes.mode ?? targetDemotionMode;
+        await workers
+          .updateStagingDemotedWorker?.(staged.id, {
+            demotionMode: finalMode,
+            ...(demoteRes.adoptedDshSessionId !== undefined
+              ? { adoptedDshSessionId: demoteRes.adoptedDshSessionId }
+              : {}),
+            ...(demoteRes.adoptedLocalAgentTaskId !== undefined
+              ? { adoptedLocalAgentTaskId: demoteRes.adoptedLocalAgentTaskId }
+              : {}),
+            ...(demoteRes.adoptedToolOperationId !== undefined
+              ? { adoptedToolOpId: demoteRes.adoptedToolOperationId }
+              : {}),
+            handoffContext: {
+              originalPrompt: activeCtx.currentTaskGoal,
+              visiblePartialText:
+                demoteRes.visiblePartialText ?? activeCtx.partialOutputExcerpt,
+              completedToolSummaries: activeCtx.recentTools
+                .filter((tool) => tool.status === "done")
+                .map((tool) => ({ name: tool.name, summary: tool.status })),
+              adoptedDshSessionId: demoteRes.adoptedDshSessionId ?? null,
+              adoptedLocalAgentTaskId:
+                demoteRes.adoptedLocalAgentTaskId ?? null,
+              adoptedToolOperationId: demoteRes.adoptedToolOperationId ?? null,
+              adoptedConfirmId: activeCtx.waitingApprovalRequestId ?? null,
+              workspaceLockKey: activeCtx.workspaceLockKey ?? null,
+            },
+          })
+          .catch(() => {});
+
+        const committedAction: TriageCommittedAction =
+          demoteRes.deferredToSafeBoundary
+            ? "demote_pending_safe_boundary"
+            : "demoted_current_to_background";
+        if (demoteRes.deferredToSafeBoundary) {
+          runner.emitTurnHandoff(threadId, {
+            kind: "demote_pending_safe_boundary",
+            threadId,
+            messageId: id,
+            fromRunId: activeCtx.runId,
+            fromMessageId: activeCtx.originMessageId,
+            toWorkerId: staged.id,
+            workerTitle,
+            demotionMode: finalMode,
+            nextRunId,
+            commandId: id,
+            rationaleZh: plan.rationaleZh,
+          });
+        }
+        await broadcastInboxUpdated(context, threadId, actorId);
+        const contract = resolveCommittedTriageContractV2({
+          messageId: id,
+          committedAction,
+          confidence: decision.confidence,
+          fallbackUsed: decision.fallbackUsed,
+          workerId: staged.id,
+        });
+        const publicWorkerStatus =
+          finalMode === "approval_transfer"
+            ? "waiting"
+            : finalMode === "external_task_adopt"
+              ? "running"
+              : "queued";
+        return Response.json({
+          queued: true,
+          mode: "smart",
+          status: "queued",
+          messageId: id,
+          fromRunId: activeCtx.runId,
+          fromMessageId: activeCtx.originMessageId,
+          nextRunId,
+          commandId: id,
+          committedAction: contract.committedAction,
+          overrideEligible: contract.overrideEligible,
+          ...(contract.overrideAction
+            ? { overrideAction: contract.overrideAction }
+            : {}),
+          ...(contract.overrideExpiresAt !== undefined
+            ? { overrideExpiresAt: contract.overrideExpiresAt }
+            : {}),
+          workerId: staged.id,
+          workerTitle,
+          demotedWorkerId: staged.id,
+          demotedTaskTitle: workerTitle,
+          demotedWorker: {
+            id: staged.id,
+            title: workerTitle,
+            status: publicWorkerStatus,
+            mode: finalMode,
+          },
+          triage: {
+            status: decision.legacyStatus,
+            action: "demote_current_to_background" as TriageAction,
+            subIntent: decision.subIntent,
+            confidence: decision.confidence,
+            lowConfidence: decision.lowConfidence,
+            rationaleZh: plan.rationaleZh,
+            suggestedOverride: contract.overrideAction ?? null,
+            phase: activeCtx.phase,
+            safeBoundaryRequired: Boolean(demoteRes.deferredToSafeBoundary),
+            committedAction: contract.committedAction,
+            overrideEligible: contract.overrideEligible,
+            ...(contract.overrideAction
+              ? { overrideAction: contract.overrideAction }
+              : {}),
+            ...(contract.overrideExpiresAt !== undefined
+              ? { overrideExpiresAt: contract.overrideExpiresAt }
+              : {}),
+            fromRunId: activeCtx.runId,
+            fromMessageId: activeCtx.originMessageId,
+            workerId: staged.id,
+            workerTitle,
+            demotedWorkerId: staged.id,
+            demotedTaskTitle: workerTitle,
+            messageId: id,
+          },
+          ...(fullMessage ? { message } : {}),
+        });
+      }
+
+      // Demote rejected (e.g., race with run exit/stop): discard staged worker and fall back to steer!
+      await workers
+        .discardStagingWorker?.(staged.id, demoteRes.reason ?? "demote_rejected")
+        .catch(() => {});
+      runner.resolvePendingHandoff(threadId, nextRunId);
+      await context.database.$client
+        .unsafe(
+          "UPDATE chisabot_thread_inbox SET demoted_worker_id = NULL, route_strategy = 'interrupt_steer' WHERE thread_id = $1 AND id = $2",
+          [threadId, id],
+        )
+        .catch(() => {});
+      // Ensure the message is also in transcript before steering
+      await store
+        .appendUserMessageInTx(context.database.$client, threadId, message)
+        .catch(() => {});
+      runner.recordPersistedUserMessage(threadId, message);
+      // Fall through to interrupt_steer below with existingItem already present!
+    }
+
+    // 3. delegate_new_to_background: spawn Worker B while Run A continues untouched
+    if (
+      plan.effectiveAction === "delegate_new_to_background" &&
+      workers?.start
+    ) {
+      let inserted = false;
+      if (!existingItem) {
+        try {
+          inserted = await inbox.enqueue({
+            threadId,
+            ownerUserId: actorId,
+            message,
+            deliveryMode: "steer",
+            triageStatus: "parallel",
+            triageConfidence: decision.confidence,
+            routeStrategy: "delegate_new_to_background",
+            initialStatus: "delegated",
+            beforeInsert: async (sql) => {
+              await retainInboxAttachments(sql, { actorId, threadId }, message);
+              await store.appendUserMessageInTx(sql, threadId, message);
+              runner.recordPersistedUserMessage(threadId, message);
+            },
+          });
+        } catch (error) {
+          runner.removePersistedUserMessage(threadId, id);
+          throw new LocalConversationError(
+            error instanceof Error ? error.message : "Queue is full",
+            429,
+          );
+        }
+      } else {
+        const claimed = await inbox.claimForDelegation(threadId, id, actorId);
+        inserted = Boolean(claimed);
+        if (existingItem.deliveryMode === "queue") {
+          await store
+            .appendUserMessageInTx(context.database.$client, threadId, message)
+            .catch(() => {});
+          runner.recordPersistedUserMessage(threadId, message);
+        }
+      }
+
+      let saved = await inbox.get(threadId, id);
+      let status = saved?.status ?? "delegated";
+      let triageWorkerId = saved?.triageWorkerId ?? null;
+      const effectiveMessage = saved?.message ?? message;
+      if (status === "delegated") {
+        if (!triageWorkerId || inserted) {
+          try {
+            const taskInput = extractWorkerTaskInput(effectiveMessage);
+            const started = await (workers as StartedThreadRouteWorkers).start({
+              ownerUserId: actorId,
+              agentId,
+              parentThreadId: threadId,
+              title:
+                decision.suggestedWorkerTitle?.trim() ||
+                deriveWorkerTitleFromMessage(effectiveMessage),
+              task:
+                text.trim() ||
+                (taskInput?.attachments?.length
+                  ? "处理用户发来的附件任务"
+                  : "处理用户发来的任务"),
+              originMessageId: effectiveMessage.id,
+              originMessageExcerpt:
+                extractOriginExcerptFromMessage(effectiveMessage),
+              dispatchKey: `inbox:${threadId}:${id}`,
+              taskInput,
+            });
+            triageWorkerId = started.id;
+            saved =
+              (await inbox.attachDelegatedWorker(
+                threadId,
+                id,
+                actorId,
+                started.id,
+              )) ?? saved;
+          } catch {
+            if (inserted) {
+              saved =
+                (await inbox.rollbackDelegation(threadId, id, actorId)) ?? saved;
+              status = saved?.status ?? "queued";
+            } else {
+              saved = (await inbox.get(threadId, id)) ?? saved;
+              status = saved?.status ?? status;
+              triageWorkerId = saved?.triageWorkerId ?? triageWorkerId;
+            }
+          }
+        }
+      }
+
+      if (status === "delegated" && triageWorkerId) {
+        await broadcastInboxUpdated(context, threadId, actorId);
+        const contract = resolveCommittedTriageContractV2({
+          messageId: id,
+          committedAction: "delegated_new_to_background",
+          confidence: decision.confidence,
+          fallbackUsed: decision.fallbackUsed,
+          workerId: triageWorkerId,
+        });
+        return Response.json({
+          queued: true,
+          mode: "smart",
+          status: "delegated",
+          messageId: id,
+          committedAction: contract.committedAction,
+          overrideEligible: contract.overrideEligible,
+          ...(contract.overrideAction
+            ? { overrideAction: contract.overrideAction }
+            : {}),
+          ...(contract.overrideExpiresAt !== undefined
+            ? { overrideExpiresAt: contract.overrideExpiresAt }
+            : {}),
+          workerId: triageWorkerId,
+          steerAction: "delegated",
+          triage: {
+            status: "parallel",
+            action: "delegate_new_to_background" as TriageAction,
+            subIntent: decision.subIntent,
+            confidence: decision.confidence,
+            lowConfidence: decision.lowConfidence,
+            rationaleZh: plan.rationaleZh,
+            suggestedOverride: contract.overrideAction ?? null,
+            phase: activeCtx.phase,
+            safeBoundaryRequired: false,
+            committedAction: contract.committedAction,
+            overrideEligible: contract.overrideEligible,
+            ...(contract.overrideAction
+              ? { overrideAction: contract.overrideAction }
+              : {}),
+            ...(contract.overrideExpiresAt !== undefined
+              ? { overrideExpiresAt: contract.overrideExpiresAt }
+              : {}),
+            workerId: triageWorkerId,
+            messageId: id,
+          },
+          ...(fullMessage ? { message: effectiveMessage } : {}),
+        });
+      }
+      // Delegation failed -> fall through to interrupt_steer with row already in inbox!
+    }
+
+    // 4. interrupt_steer (immediate steer-cut or safe-boundary steer; ZERO holdRemovableForOverride downgrade!)
+    const alreadySaved = await inbox.get(threadId, id);
+    if (!alreadySaved) {
+      try {
+        await inbox.enqueue({
+          threadId,
+          ownerUserId: actorId,
+          message,
+          deliveryMode: "steer",
+          triageStatus: decision.legacyStatus,
+          triageConfidence: decision.confidence,
+          routeStrategy: "interrupt_steer",
+          beforeInsert: async (sql) => {
+            await retainInboxAttachments(sql, { actorId, threadId }, message);
+            await store.appendUserMessageInTx(sql, threadId, message);
+            runner.recordPersistedUserMessage(threadId, message);
+          },
+        });
+      } catch (error) {
+        runner.removePersistedUserMessage(threadId, id);
+        throw new LocalConversationError(
+          error instanceof Error ? error.message : "Queue is full",
+          429,
+        );
+      }
+    } else if (alreadySaved.deliveryMode === "queue") {
+      await inbox.updatePending(threadId, id, actorId, {
+        deliveryMode: "steer",
+      });
+      await store
+        .appendUserMessageInTx(context.database.$client, threadId, message)
+        .catch(() => {});
+      runner.recordPersistedUserMessage(threadId, message);
+    }
+
+    // Save 15s DemoteSnapshot so user can click "把原任务放回后台继续" even after STEER_CUT!
+    const snapshotSaved =
+      activeCtx.currentTaskGoal.trim().length > 0 ||
+      activeCtx.partialOutputExcerpt.trim().length > 0;
+    if (snapshotSaved) {
+      context.demoteSnapshots.put({
+        threadId,
+        messageId: id,
+        runId: activeCtx.runId,
+        userMessageId: activeCtx.originMessageId,
+        prompt: activeCtx.currentTaskGoal,
+        partialText: activeCtx.partialOutputExcerpt,
+        workspaceLockKey: activeCtx.workspaceLockKey ?? null,
+        recentTools: activeCtx.recentTools,
+      });
+    }
+
+    const saved = await inbox.get(threadId, id);
+    const effectiveMessage = saved?.message ?? message;
+    const steered = await runner.steerActive(threadId, effectiveMessage, {
+      forceCut: plan.canSteerCut,
+    });
+    const committedAction: TriageCommittedAction =
+      steered.action === "cut" || steered.action === "segment-cut"
+        ? "steer_cut"
+        : "safe_boundary_steer";
+    runner.emitTurnHandoff(threadId, {
+      kind: "interrupted",
+      threadId,
+      messageId: id,
+      fromRunId: activeCtx.runId,
+      fromMessageId: activeCtx.originMessageId,
+      rationaleZh: plan.rationaleZh,
+    });
+    await broadcastInboxUpdated(context, threadId, actorId);
+
+    const contract = resolveCommittedTriageContractV2({
+      messageId: id,
+      committedAction,
+      confidence: decision.confidence,
+      fallbackUsed: decision.fallbackUsed,
+      canDemoteCurrent: activeCtx.canDemoteCurrent || canStartWorker,
+      hasDemoteSnapshot: snapshotSaved,
+    });
+
+    return Response.json({
+      queued: true,
+      mode: "smart",
+      status: saved?.status ?? "queued",
+      messageId: id,
+      fromRunId: activeCtx.runId,
+      fromMessageId: activeCtx.originMessageId,
+      committedAction: contract.committedAction,
+      overrideEligible: contract.overrideEligible,
+      ...(contract.overrideAction
+        ? { overrideAction: contract.overrideAction }
+        : {}),
+      ...(contract.overrideExpiresAt !== undefined
+        ? { overrideExpiresAt: contract.overrideExpiresAt }
+        : {}),
+      steerAction: steered.action,
+      triage: {
+        status: decision.legacyStatus,
+        action: "interrupt_steer" as TriageAction,
+        subIntent: decision.subIntent,
+        confidence: decision.confidence,
+        lowConfidence: decision.lowConfidence,
+        rationaleZh: plan.rationaleZh,
+        suggestedOverride: contract.overrideAction ?? null,
+        phase: activeCtx.phase,
+        safeBoundaryRequired: plan.safeBoundaryRequired,
+        committedAction: contract.committedAction,
+        overrideEligible: contract.overrideEligible,
+        ...(contract.overrideAction
+          ? { overrideAction: contract.overrideAction }
+          : {}),
+        ...(contract.overrideExpiresAt !== undefined
+          ? { overrideExpiresAt: contract.overrideExpiresAt }
+          : {}),
+        fromRunId: activeCtx.runId,
+        fromMessageId: activeCtx.originMessageId,
+        workerId: null,
+        messageId: id,
+      },
+      ...(fullMessage ? { message: effectiveMessage } : {}),
+    });
+  });
+}
+
 export async function handleInboxPostRoute(
   input: ThreadRouteInput,
   context: ThreadRoutesContext,
 ): Promise<Response | undefined> {
   const { request, actorId, threadId, operation, row } = input;
-  const { database, store, runner, inbox } = context;
+  const { database, runner, inbox } = context;
 
   if (operation === "inbox" && request.method === "POST") {
-    // 正在回答时又发来的一条：按 mode 决定即时引导（steer）还是排队（queue）。
     const body = (await request.json()) as {
       id?: unknown;
       text?: unknown;
       message?: unknown;
       skillIds?: unknown;
       mode?: unknown;
+      forceStrategy?: unknown;
     };
     const fullMessage =
       body.message !== undefined || body.skillIds !== undefined;
-    const explicitMode =
-      body.mode === "steer" || body.mode === "queue" ? body.mode : undefined;
+    const explicitMode = parseExplicitBusyMode(body.mode);
+    const forceStrategy = parseForceStrategy(body.forceStrategy);
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (!id || id.length > 128)
       throw new LocalConversationError("Message id is required", 400);
@@ -72,12 +919,78 @@ export async function handleInboxPostRoute(
       (!Array.isArray(body.skillIds) ||
         body.skillIds.length > 50 ||
         body.skillIds.some(
-          (id) => typeof id !== "string" || !id || id.length > 128,
+          (skillId) =>
+            typeof skillId !== "string" || !skillId || skillId.length > 128,
         ))
     )
       throw new LocalConversationError("Invalid selected skills", 400);
+
+    // Idempotent replay
     const existing = await inbox.get(threadId, id);
     if (existing) {
+      if (existing.status === "answered" && existing.statusSnapshot) {
+        return Response.json({
+          queued: true,
+          mode: "smart",
+          status: existing.status,
+          messageId: id,
+          committedAction: "status_replied",
+          overrideEligible: false,
+          statusSnapshot: existing.statusSnapshot,
+          ...(fullMessage ? { message: existing.message } : {}),
+        });
+      }
+      if (
+        existing.deliveryMode === "queue" &&
+        !existing.routeStrategy &&
+        !existing.demotedWorkerId &&
+        !existing.triageStatus
+      ) {
+        return Response.json({
+          queued: true,
+          mode: "queue",
+          status: existing.status,
+          messageId: id,
+          committedAction: "queued",
+          overrideEligible: false,
+          queueOrder: existing.queueOrder,
+          item: existing,
+          ...(fullMessage ? { message: existing.message } : {}),
+        });
+      }
+      if (
+        existing.demotedWorkerId ||
+        existing.routeStrategy === "demote_current_to_background"
+      ) {
+        const contract = resolveCommittedTriageContractV2({
+          messageId: id,
+          committedAction: "demoted_current_to_background",
+          confidence: existing.triageConfidence ?? 0.9,
+          workerId: existing.demotedWorkerId,
+        });
+        return Response.json({
+          queued: true,
+          mode: "smart",
+          status: existing.status,
+          messageId: id,
+          committedAction: contract.committedAction,
+          overrideEligible: contract.overrideEligible,
+          ...(contract.overrideAction
+            ? { overrideAction: contract.overrideAction }
+            : {}),
+          ...(contract.overrideExpiresAt !== undefined
+            ? { overrideExpiresAt: contract.overrideExpiresAt }
+            : {}),
+          ...(existing.demotedWorkerId
+            ? {
+                workerId: existing.demotedWorkerId,
+                demotedWorkerId: existing.demotedWorkerId,
+                demotedWorker: { id: existing.demotedWorkerId },
+              }
+            : {}),
+          ...(fullMessage ? { message: existing.message } : {}),
+        });
+      }
       const hasTriageMeta =
         existing.triageStatus !== null ||
         existing.triageWorkerId !== null ||
@@ -149,11 +1062,11 @@ export async function handleInboxPostRoute(
         ...(fullMessage ? { message: existing.message } : {}),
       });
     }
-    // CB-104: a message typed after Stop is explicit intent. Idle (even with held items) → send
-    // it as a fresh turn; still winding down from Stop → tell the client to wait, never park it.
+
     if (!runner.isActive(threadId)) return Response.json({ queued: false });
     if (runner.isStopping(threadId))
       return Response.json({ queued: false, stopping: true });
+
     const [alreadyInTranscript] = await database.$client.unsafe<
       { found: boolean }[]
     >(
@@ -169,19 +1082,13 @@ export async function handleInboxPostRoute(
     );
     if (alreadyInTranscript?.found)
       return Response.json({ queued: true, status: "read", messageId: id });
-    const deliveryMode = explicitMode ?? "steer";
-    const activePhase = runner.inspectActivePhase(threadId);
-    const triage = await evaluateMidTurnTriage({
-      text,
-      phase: activePhase,
-      ...(context.getTriageClassifier()
-        ? {
-            classifier:
-              context.getTriageClassifier() as MidTurnTriageClassifier,
-            budgetMs: TRIAGE_CLASSIFIER_BUDGET_MS,
-          }
-        : {}),
-    });
+
+    const effectiveMode: BusySendMode =
+      explicitMode ??
+      (context.getBusySendMode
+        ? await context.getBusySendMode(actorId)
+        : DEFAULT_BUSY_SEND_MODE);
+
     const resolvedInbox = await resolveInboxMessage(
       database,
       actorId,
@@ -193,156 +1100,51 @@ export async function handleInboxPostRoute(
       resolvedInbox,
       new Date().toISOString(),
     );
-    const canAutoDelegate =
-      deliveryMode !== "queue" &&
-      triage.autoDelegateParallel &&
-      typeof context.getWorkers()?.start === "function";
-    let inserted = false;
-    try {
-      inserted = await inbox.enqueue({
-        threadId,
-        ownerUserId: actorId,
-        message,
-        deliveryMode,
-        triageStatus: triage.status,
-        triageConfidence: triage.confidence,
-        ...(canAutoDelegate ? { initialStatus: "delegated" as const } : {}),
-        beforeInsert: async (sql) => {
-          await retainInboxAttachments(sql, { actorId, threadId }, message);
-          // 先将直插消息以正式线程对话消息持久化落库，再用独立收件箱/任务状态记录执行归属。
-          await store.appendUserMessageInTx(sql, threadId, message);
-          runner.recordPersistedUserMessage(threadId, message);
-        },
-      });
-    } catch (error) {
-      runner.removePersistedUserMessage(threadId, id);
-      throw new LocalConversationError(
-        error instanceof Error ? error.message : "Queue is full",
-        429,
-      );
-    }
-    let saved = await inbox.get(threadId, id);
-    let status = saved?.status ?? (canAutoDelegate ? "delegated" : "queued");
-    let steerAction:
-      | "cut"
-      | "next-step"
-      | "segment-cut"
-      | "queued"
-      | "delegated"
-      | undefined;
-    let triageWorkerId: string | null = saved?.triageWorkerId ?? null;
-    const effectiveMessage = saved?.message ?? message;
-    if (
-      canAutoDelegate &&
-      status === "delegated" &&
-      context.getWorkers()?.start
-    ) {
-      if (triageWorkerId && !inserted) {
-        steerAction = "delegated";
-      } else {
-        try {
-          const taskInput = extractWorkerTaskInput(effectiveMessage);
-          const started = await (
-            context.getWorkers() as StartedThreadRouteWorkers
-          ).start({
-            ownerUserId: actorId,
-            agentId: row.agent_id,
-            parentThreadId: threadId,
-            title: deriveWorkerTitleFromMessage(effectiveMessage),
-            task:
-              text.trim() ||
-              (taskInput?.attachments?.length
-                ? "处理用户发来的附件任务"
-                : "处理用户发来的任务"),
-            originMessageId: effectiveMessage.id,
-            originMessageExcerpt:
-              extractOriginExcerptFromMessage(effectiveMessage),
-            dispatchKey: `inbox:${threadId}:${id}`,
-            taskInput,
-          });
-          triageWorkerId = started.id;
-          saved =
-            (await inbox.attachDelegatedWorker(
-              threadId,
-              id,
-              actorId,
-              started.id,
-            )) ?? saved;
-          steerAction = "delegated";
-        } catch {
-          if (inserted) {
-            saved =
-              (await inbox.rollbackDelegation(threadId, id, actorId)) ?? saved;
-            status = saved?.status ?? "queued";
-          } else {
-            saved = (await inbox.get(threadId, id)) ?? saved;
-            status = saved?.status ?? status;
-            triageWorkerId = saved?.triageWorkerId ?? triageWorkerId;
-          }
-        }
+
+    // Queue Mode: strict transcript purity (NEVER append to chisabot_local_threads.messages!)
+    if (effectiveMode === "queue") {
+      try {
+        await inbox.enqueue({
+          threadId,
+          ownerUserId: actorId,
+          message,
+          deliveryMode: "queue",
+          beforeInsert: async (sql) => {
+            await retainInboxAttachments(sql, { actorId, threadId }, message);
+          },
+        });
+      } catch (error) {
+        throw new LocalConversationError(
+          error instanceof Error ? error.message : "Queue is full",
+          429,
+        );
       }
-    }
-    const shouldSteerNow =
-      inserted && status === "queued" && deliveryMode !== "queue";
-    if (shouldSteerNow) {
-      // 低置信模型流式直插保留在可安全移除的队列窗口，避免立即不可逆 STEER_CUT 后纠偏按钮必返 409。
-      const holdRemovableForOverride =
-        triage.phase === "model_streaming" &&
-        triage.lowConfidence &&
-        typeof context.getWorkers()?.start === "function";
-      const steered = await runner.steerActive(
-        threadId,
-        effectiveMessage,
-        holdRemovableForOverride ? { mode: "queue" } : undefined,
-      );
-      steerAction = steered.action;
-    }
-    const contract = resolveCommittedTriageContract({
-      messageId: id,
-      inboxStatus: status,
-      triage,
-      steerAction,
-      workerId: triageWorkerId,
-      canDelegateParallel: typeof context.getWorkers()?.start === "function",
-      removableInActiveQueue:
-        steerAction === "queued" || steerAction === "next-step",
-    });
-    return Response.json({
-      queued: true,
-      status,
-      messageId: id,
-      committedAction: contract.committedAction,
-      overrideEligible: contract.overrideEligible,
-      ...(contract.overrideAction
-        ? { overrideAction: contract.overrideAction }
-        : {}),
-      ...(contract.overrideExpiresAt !== undefined
-        ? { overrideExpiresAt: contract.overrideExpiresAt }
-        : {}),
-      ...(contract.workerId ? { workerId: contract.workerId } : {}),
-      ...(explicitMode !== undefined || steerAction !== undefined
-        ? { mode: deliveryMode }
-        : {}),
-      ...(steerAction ? { steerAction } : {}),
-      triage: {
-        status: triage.status,
-        confidence: triage.confidence,
-        lowConfidence: triage.lowConfidence,
-        suggestedOverride: contract.overrideAction ?? null,
-        phase: triage.phase,
-        safeBoundaryRequired: triage.safeBoundaryRequired,
-        committedAction: contract.committedAction,
-        overrideEligible: contract.overrideEligible,
-        ...(contract.overrideAction
-          ? { overrideAction: contract.overrideAction }
-          : {}),
-        ...(contract.overrideExpiresAt !== undefined
-          ? { overrideExpiresAt: contract.overrideExpiresAt }
-          : {}),
-        workerId: triageWorkerId,
+      const saved = await inbox.get(threadId, id);
+      await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({
+        queued: true,
+        mode: "queue",
+        status: saved?.status ?? "queued",
         messageId: id,
-      },
-      ...(fullMessage ? { message: effectiveMessage } : {}),
+        committedAction: "queued" as TriageCommittedAction,
+        overrideEligible: false,
+        queueOrder: saved?.queueOrder ?? 0,
+        ...(saved ? { item: saved } : {}),
+        ...(fullMessage ? { message: saved?.message ?? message } : {}),
+      });
+    }
+
+    // Smart Mode: mutex-serialized 4-action triage & phase-gated execution
+    return executeSmartDispatch({
+      context,
+      actorId,
+      agentId: row.agent_id,
+      threadId,
+      id,
+      text,
+      message,
+      fullMessage,
+      ...(forceStrategy ? { forceStrategy } : {}),
     });
   }
   return undefined;
@@ -361,20 +1163,205 @@ export async function handleInboxPatchRoute(
       action?: unknown;
       override?: unknown;
       text?: unknown;
+      toIndex?: unknown;
+      forceStrategy?: unknown;
     };
+
+    // Thread-level queue actions that do NOT require `id`
+    if (body.action === "clear_held") {
+      const cleared = await inbox.clearHeld(threadId, actorId);
+      await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({ ok: true, cleared });
+    }
+
+    if (body.action === "resume_queue") {
+      const targetId =
+        typeof body.id === "string" && body.id.trim().length > 0
+          ? body.id.trim()
+          : undefined;
+      const resumed = await inbox.resumeHeld(threadId, actorId, targetId);
+      let dispatched = false;
+      let nextRunId: string | undefined;
+      let commandId: string | undefined;
+      if (
+        !runner.isActive(threadId) &&
+        context.dispatchServerTurn &&
+        (resumed.length > 0 || (await inbox.peekNextQueued(threadId)))
+      ) {
+        const allocatedRunId = randomUUID();
+        const claimed = await inbox.claimNextQueued(
+          threadId,
+          allocatedRunId,
+          targetId,
+        );
+        if (claimed) {
+          nextRunId = allocatedRunId;
+          commandId = claimed.id;
+          await admitServerCommand(context, {
+            actorId,
+            agentId: row.agent_id,
+            threadId,
+            commandId: claimed.id,
+            runId: allocatedRunId,
+            message: claimed.message,
+          });
+          runner.registerPendingHandoff(threadId, allocatedRunId);
+          void context
+            .dispatchServerTurn({
+              threadId,
+              actorId,
+              agentId: row.agent_id,
+              runId: allocatedRunId,
+              commandId: claimed.id,
+              message: claimed.message,
+              forwardedProps: { chisabotQueueDrain: { itemId: claimed.id } },
+            })
+            .catch(() => {
+              runner.resolvePendingHandoff(threadId, allocatedRunId);
+            });
+          dispatched = true;
+        }
+      }
+      const items = await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({
+        ok: true,
+        resumedCount: resumed.length,
+        dispatched,
+        ...(nextRunId ? { nextRunId } : {}),
+        ...(commandId ? { commandId } : {}),
+        items,
+      });
+    }
+
+    // All remaining actions require a valid item id
     const id = typeof body.id === "string" ? body.id.trim() : "";
     if (!id || id.length > 128)
       throw new LocalConversationError("Message id is required", 400);
-    const triageOverride: TriageOverrideAction | null =
-      body.action === "switch_to_parallel" ||
-      body.action === "switch_to_revision"
-        ? body.action
-        : body.action === "triage_override" &&
-            (body.override === "switch_to_parallel" ||
-              body.override === "switch_to_revision")
-          ? body.override
-          : null;
-    if (triageOverride) {
+
+    const triageOverride = parseTriageOverrideAction(
+      body.action,
+      body.override,
+    );
+    if (triageOverride === "stop_demoted_worker") {
+      const item = await inbox.get(threadId, id);
+      if (!item)
+        throw new LocalConversationError("Queue item not found", 404);
+      const workerId = item.demotedWorkerId ?? item.triageWorkerId;
+      if (!workerId)
+        throw new LocalConversationError(
+          "No demoted worker associated with this message",
+          409,
+        );
+      const workers = context.getWorkers();
+      if (!workers)
+        throw new LocalConversationError("Workers service unavailable", 503);
+      const cancelled = await workers.cancel(threadId, workerId, actorId, {
+        quiet: true,
+      });
+      await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({
+        ok: true,
+        override: "stop_demoted_worker",
+        committedAction: "cancelled" as TriageCommittedAction,
+        overrideEligible: false,
+        messageId: id,
+        workerId,
+        cancelled: cancelled?.cancelled ?? true,
+        item,
+      });
+    }
+
+    if (triageOverride === "restore_interrupted_to_background") {
+      const snapshot = context.demoteSnapshots.peek(threadId, id);
+      if (!snapshot) {
+        throw new LocalConversationError(
+          "恢复窗口已过期，原任务无法恢复到后台",
+          409,
+        );
+      }
+      // Hard conflict guard (#13 §B5): refuse restore if active Run B touches same exclusive workspace/browser lock!
+      const activeCtx = runner.inspectActiveContext(threadId);
+      const lockConflicts = snapshot.workspaceLockKey
+        ? context.resourceLocks.checkConflicts(
+            [snapshot.workspaceLockKey],
+            `restore:${snapshot.runId}`,
+          )
+        : [];
+      const sameActiveWorkspace = Boolean(
+        snapshot.workspaceLockKey &&
+          activeCtx?.workspaceLockKey &&
+          snapshot.workspaceLockKey === activeCtx.workspaceLockKey,
+      );
+      if (lockConflicts.length > 0 || sameActiveWorkspace) {
+        return Response.json(
+          {
+            error: "workspace_conflict",
+            code: "workspace_conflict",
+            message:
+              "当前对话正在操作同一工作区/浏览器，暂不能同时恢复原任务到后台",
+          },
+          { status: 409 },
+        );
+      }
+      const workers = context.getWorkers();
+      if (!workers?.start) {
+        throw new LocalConversationError("Workers service unavailable", 503);
+      }
+      const consumed = context.demoteSnapshots.take(threadId, id);
+      if (!consumed) {
+        throw new LocalConversationError(
+          "恢复窗口已过期，原任务无法恢复到后台",
+          409,
+        );
+      }
+      const titleBase = consumed.prompt.trim().split(/\r?\n/)[0]?.trim() ?? "";
+      const workerTitle =
+        titleBase.length > 40
+          ? `${titleBase.slice(0, 39)}…`
+          : titleBase || "恢复后台原任务";
+      const started = await (workers as StartedThreadRouteWorkers).start({
+        ownerUserId: actorId,
+        agentId: row.agent_id,
+        parentThreadId: threadId,
+        title: workerTitle,
+        task: buildRestoredWorkerTask(consumed.prompt, consumed.partialText),
+        originMessageId: consumed.userMessageId,
+        originMessageExcerpt: consumed.prompt.slice(0, 120) || null,
+        dispatchKey: `demote:${threadId}:${consumed.runId}`,
+      });
+      await context.database.$client
+        .unsafe(
+          "UPDATE chisabot_thread_inbox SET demoted_worker_id = $3 WHERE thread_id = $1 AND id = $2",
+          [threadId, id, started.id],
+        )
+        .catch(() => {});
+      runner.emitTurnHandoff(threadId, {
+        kind: "demoted_to_background",
+        threadId,
+        messageId: id,
+        fromRunId: consumed.runId,
+        fromMessageId: consumed.userMessageId,
+        toWorkerId: started.id,
+        workerTitle: started.title,
+        demotionMode: "snapshot_handoff",
+      });
+      await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({
+        ok: true,
+        override: "restore_interrupted_to_background",
+        committedAction:
+          "demoted_current_to_background" as TriageCommittedAction,
+        overrideEligible: false,
+        messageId: id,
+        workerId: started.id,
+        workerTitle: started.title,
+      });
+    }
+
+    if (
+      triageOverride === "switch_to_parallel" ||
+      triageOverride === "switch_to_revision"
+    ) {
       try {
         const outcome = await executeTriageOverride(
           {
@@ -401,6 +1388,7 @@ export async function handleInboxPatchRoute(
             override: triageOverride,
           },
         );
+        context.publishInboxChanged?.(actorId);
         return Response.json({
           ok: true,
           override: outcome.override,
@@ -432,7 +1420,34 @@ export async function handleInboxPatchRoute(
         throw error;
       }
     }
+
+    if (body.action === "move") {
+      if (
+        typeof body.toIndex !== "number" ||
+        !Number.isInteger(body.toIndex) ||
+        body.toIndex < 0
+      ) {
+        throw new LocalConversationError(
+          "toIndex must be a non-negative integer",
+          400,
+        );
+      }
+      const items = await inbox.moveQueued(threadId, id, actorId, body.toIndex);
+      if (!items) {
+        throw new LocalConversationError(
+          "Queue item is no longer pending",
+          409,
+        );
+      }
+      const heldReason =
+        items.find((item) => item.status === "held")?.holdReason ?? null;
+      runner.emitInboxUpdated(threadId, items, heldReason);
+      context.publishInboxChanged?.(actorId);
+      return Response.json({ ok: true, items });
+    }
+
     if (body.action === "remove") {
+      const current = await inbox.get(threadId, id);
       const removedFromActive = await runner.updateActiveQueueItem(threadId, {
         itemId: id,
         action: { kind: "remove" },
@@ -440,12 +1455,16 @@ export async function handleInboxPatchRoute(
       const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
         allowRead: removedFromActive.updated,
       });
-      if (withdrawn) {
+      if (withdrawn && current?.deliveryMode !== "queue") {
         runner.removePersistedUserMessage(threadId, id);
         await store.removePersistedUserMessage(threadId, id).catch(() => {});
       }
+      if (withdrawn) {
+        await broadcastInboxUpdated(context, threadId, actorId);
+      }
       return Response.json({ ok: withdrawn, withdrawn });
     }
+
     if (body.action === "edit") {
       const nextText = typeof body.text === "string" ? body.text.trim() : "";
       if (!nextText)
@@ -455,7 +1474,11 @@ export async function handleInboxPatchRoute(
       const current = await inbox.get(threadId, id);
       if (!current)
         throw new LocalConversationError("Queue item not found", 404);
-      if (current.status !== "queued" && current.status !== "read")
+      if (
+        current.status !== "queued" &&
+        current.status !== "held" &&
+        current.status !== "read"
+      )
         throw new LocalConversationError(
           "Queue item is no longer pending",
           409,
@@ -475,6 +1498,7 @@ export async function handleInboxPatchRoute(
         ...current.message,
         content: nextContent,
       } as Message;
+      const shouldSyncTranscript = current.deliveryMode !== "queue";
       if (current.status === "read") {
         const editedInActive = await runner.updateActiveQueueItem(threadId, {
           itemId: id,
@@ -494,10 +1518,13 @@ export async function handleInboxPatchRoute(
             "Queue item is no longer pending",
             409,
           );
-        runner.recordPersistedUserMessage(threadId, updated.message);
-        await store
-          .updatePersistedUserMessage(threadId, updated.message)
-          .catch(() => {});
+        if (shouldSyncTranscript) {
+          runner.recordPersistedUserMessage(threadId, updated.message);
+          await store
+            .updatePersistedUserMessage(threadId, updated.message)
+            .catch(() => {});
+        }
+        await broadcastInboxUpdated(context, threadId, actorId);
         return Response.json({ ok: true, item: updated });
       }
       const updated = await inbox.updatePending(threadId, id, actorId, {
@@ -508,17 +1535,103 @@ export async function handleInboxPatchRoute(
           "Queue item is no longer pending",
           409,
         );
-      runner.recordPersistedUserMessage(threadId, updated.message);
-      await store
-        .updatePersistedUserMessage(threadId, updated.message)
-        .catch(() => {});
+      if (shouldSyncTranscript) {
+        runner.recordPersistedUserMessage(threadId, updated.message);
+        await store
+          .updatePersistedUserMessage(threadId, updated.message)
+          .catch(() => {});
+      }
       await runner.updateActiveQueueItem(threadId, {
         itemId: id,
         action: { kind: "edit", text: nextText },
       });
+      await broadcastInboxUpdated(context, threadId, actorId);
       return Response.json({ ok: true, item: updated });
     }
-    if (body.action === "steer") {
+
+    if (body.action === "promote_now" || body.action === "steer") {
+      const current = await inbox.get(threadId, id);
+      if (!current)
+        throw new LocalConversationError("Queue item not found", 404);
+      if (current.status !== "queued" && current.status !== "held")
+        throw new LocalConversationError(
+          "Queue item is no longer pending",
+          409,
+        );
+
+      // Idle thread: atomically claim and immediately dispatch as a fresh server turn!
+      if (!runner.isActive(threadId)) {
+        const nextRunId = randomUUID();
+        const claimed = await inbox.claimItemById(
+          threadId,
+          id,
+          actorId,
+          nextRunId,
+        );
+        if (!claimed)
+          throw new LocalConversationError(
+            "Queue item is no longer pending",
+            409,
+          );
+        await admitServerCommand(context, {
+          actorId,
+          agentId: row.agent_id,
+          threadId,
+          commandId: claimed.id,
+          runId: nextRunId,
+          message: claimed.message,
+        });
+        let dispatched = false;
+        if (context.dispatchServerTurn) {
+          runner.registerPendingHandoff(threadId, nextRunId);
+          void context
+            .dispatchServerTurn({
+              threadId,
+              actorId,
+              agentId: row.agent_id,
+              runId: nextRunId,
+              commandId: claimed.id,
+              message: claimed.message,
+              forwardedProps: { chisabotQueueDrain: { itemId: claimed.id } },
+            })
+            .catch(() => {
+              runner.resolvePendingHandoff(threadId, nextRunId);
+            });
+          dispatched = true;
+        }
+        await broadcastInboxUpdated(context, threadId, actorId);
+        return Response.json({
+          ok: true,
+          dispatched,
+          nextRunId,
+          commandId: claimed.id,
+          item: claimed,
+          steerAction: "queued",
+        });
+      }
+
+      // Active thread: promote_now runs full smart dispatch; legacy "steer" steers directly!
+      if (body.action === "promote_now") {
+        const forceStrategy = parseForceStrategy(body.forceStrategy);
+        const promoted = await executeSmartDispatch({
+          context,
+          actorId,
+          agentId: row.agent_id,
+          threadId,
+          id,
+          text: textOfMessage(current.message),
+          message: current.message,
+          fullMessage: false,
+          existingItem: current,
+          ...(forceStrategy ? { forceStrategy } : {}),
+        });
+        const payload = (await promoted.json()) as Record<string, unknown>;
+        return Response.json(
+          { ok: true, ...payload },
+          { status: promoted.status },
+        );
+      }
+
       const updated = await inbox.updatePending(threadId, id, actorId, {
         deliveryMode: "steer",
       });
@@ -527,15 +1640,25 @@ export async function handleInboxPatchRoute(
           "Queue item is no longer pending",
           409,
         );
-      const steered = runner.isActive(threadId)
-        ? await runner.steerActive(threadId, updated.message)
-        : { action: "queued" as const };
+      if (current.deliveryMode === "queue") {
+        await store
+          .appendUserMessageInTx(
+            context.database.$client,
+            threadId,
+            updated.message,
+          )
+          .catch(() => {});
+        runner.recordPersistedUserMessage(threadId, updated.message);
+      }
+      const steered = await runner.steerActive(threadId, updated.message);
+      await broadcastInboxUpdated(context, threadId, actorId);
       return Response.json({
         ok: true,
         item: updated,
         steerAction: steered.action,
       });
     }
+
     throw new LocalConversationError("Unsupported inbox action", 400);
   }
   return undefined;
@@ -552,6 +1675,7 @@ export async function handleInboxDeleteRoute(
     const id = (url.searchParams.get("id") ?? "").trim();
     if (!id || id.length > 128)
       throw new LocalConversationError("Message id is required", 400);
+    const current = await inbox.get(threadId, id);
     const removedFromActive = await runner.updateActiveQueueItem(threadId, {
       itemId: id,
       action: { kind: "remove" },
@@ -559,9 +1683,12 @@ export async function handleInboxDeleteRoute(
     const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
       allowRead: removedFromActive.updated,
     });
-    if (withdrawn) {
+    if (withdrawn && current?.deliveryMode !== "queue") {
       runner.removePersistedUserMessage(threadId, id);
       await store.removePersistedUserMessage(threadId, id).catch(() => {});
+    }
+    if (withdrawn) {
+      await broadcastInboxUpdated(context, threadId, actorId);
     }
     return Response.json({ withdrawn });
   }

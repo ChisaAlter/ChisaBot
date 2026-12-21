@@ -1,3 +1,4 @@
+import { mapEffortToProviderParams } from "../../../shared/model-routing";
 import { defaultRuntimeEnvironment } from "../config";
 import type {
   RuntimeModel,
@@ -24,6 +25,12 @@ export function createModelCompleter(deps: {
    * 推理模型直接报错或产出 JSON 壳，补全解析恒空，功能静默死亡。
    */
   responseFormat?: "json" | "text";
+  /** 可选输出 token 硬上限（如直插分诊严格限制 160）。 */
+  maxTokens?: number;
+  /** 为 true 时按厂商契约显式禁用推理/思考 token（triage 等低延迟场景）。 */
+  disableThinking?: boolean;
+  /** 单次请求超时预算（毫秒，默认 10_000）。 */
+  timeoutMs?: number;
 }): (prompt: string, signal?: AbortSignal) => Promise<string> {
   return async (prompt: string, signal?: AbortSignal) => {
     signal?.throwIfAborted();
@@ -33,68 +40,99 @@ export function createModelCompleter(deps: {
     signal?.throwIfAborted();
     if (!key && model.useApiKey !== false) throw new Error("no model key");
     const anthropic = model.provider === "anthropic";
-    const response = await trustedEndpointFetch(
-      "model-provider",
-      runtimeModelEndpoint(model, deps.environment),
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
-          ...(model.useApiKey === false
-            ? {}
-            : anthropic
-              ? { "x-api-key": key ?? "" }
-              : { authorization: `Bearer ${key}` }),
+    const maxTokens =
+      typeof deps.maxTokens === "number" &&
+      Number.isFinite(deps.maxTokens) &&
+      deps.maxTokens >= 1
+        ? Math.floor(deps.maxTokens)
+        : undefined;
+    const thinkingParams = deps.disableThinking
+      ? mapEffortToProviderParams("none", model.provider, model.defaultModel)
+      : {};
+    const effectiveTimeoutMs =
+      typeof deps.timeoutMs === "number" &&
+      Number.isFinite(deps.timeoutMs) &&
+      deps.timeoutMs > 0
+        ? Math.floor(deps.timeoutMs)
+        : 10_000;
+    const timeoutController = new AbortController();
+    const timeoutTimer = setTimeout(() => {
+      timeoutController.abort(
+        new Error(`router model timed out after ${effectiveTimeoutMs}ms`),
+      );
+    }, effectiveTimeoutMs);
+    timeoutTimer.unref?.();
+    const requestSignal = signal
+      ? AbortSignal.any([signal, timeoutController.signal])
+      : timeoutController.signal;
+    try {
+      const response = await trustedEndpointFetch(
+        "model-provider",
+        runtimeModelEndpoint(model, deps.environment),
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
+            ...(model.useApiKey === false
+              ? {}
+              : anthropic
+                ? { "x-api-key": key ?? "" }
+                : { authorization: `Bearer ${key}` }),
+          },
+          body: JSON.stringify({
+            model: model.defaultModel,
+            ...thinkingParams,
+            /*
+             * No temperature.
+             *
+             * It was zero, for a router that answers the same way twice. Reasoning models refuse the
+             * setting outright — "Unsupported value: 'temperature' does not support 0 with this model.
+             * Only the default (1) value is supported" — and this call treats a throw as "not sure", so
+             * every routing decision quietly became the default coworker and the roster was never
+             * consulted. A question naming Google Drive went to a Bot holding no Drive tools, which is
+             * the exact failure the roster exists to prevent, and nothing said so.
+             *
+             * Omitted rather than set per model, because a list of which models accept it is a list that
+             * goes stale. `response_format` and a prompt that asks for one object keep the answer tight,
+             * and the confidence floor still sends an unsure match to the default.
+             */
+            ...(anthropic
+              ? { max_tokens: maxTokens ?? 1024 }
+              : {
+                  ...(deps.responseFormat === "text"
+                    ? {}
+                    : { response_format: { type: "json_object" } }),
+                  ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+                }),
+            messages: [{ role: "user", content: prompt }],
+          }),
+          signal: requestSignal,
+          redirect: "error",
         },
-        body: JSON.stringify({
-          model: model.defaultModel,
-          /*
-           * No temperature.
-           *
-           * It was zero, for a router that answers the same way twice. Reasoning models refuse the
-           * setting outright — "Unsupported value: 'temperature' does not support 0 with this model.
-           * Only the default (1) value is supported" — and this call treats a throw as "not sure", so
-           * every routing decision quietly became the default coworker and the roster was never
-           * consulted. A question naming Google Drive went to a Bot holding no Drive tools, which is
-           * the exact failure the roster exists to prevent, and nothing said so.
-           *
-           * Omitted rather than set per model, because a list of which models accept it is a list that
-           * goes stale. `response_format` and a prompt that asks for one object keep the answer tight,
-           * and the confidence floor still sends an unsure match to the default.
-           */
-          ...(anthropic || deps.responseFormat === "text"
-            ? anthropic
-              ? { max_tokens: 1024 }
-              : {}
-            : { response_format: { type: "json_object" } }),
-          messages: [{ role: "user", content: prompt }],
-        }),
-        signal: signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(10_000)])
-          : AbortSignal.timeout(10_000),
-        redirect: "error",
-      },
-    );
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`router model answered ${response.status}`);
+      );
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`router model answered ${response.status}`);
+      }
+      const body = (await response.json()) as {
+        choices?: { message?: { content?: unknown } }[];
+        content?: { type?: string; text?: unknown }[];
+      };
+      const content = anthropic
+        ? body.content
+            ?.filter(
+              (block) => block.type === "text" && typeof block.text === "string",
+            )
+            .map((block) => block.text)
+            .join("") || undefined
+        : body.choices?.[0]?.message?.content;
+      if (typeof content !== "string")
+        throw new Error("router model returned no text");
+      return content;
+    } finally {
+      clearTimeout(timeoutTimer);
     }
-    const body = (await response.json()) as {
-      choices?: { message?: { content?: unknown } }[];
-      content?: { type?: string; text?: unknown }[];
-    };
-    const content = anthropic
-      ? body.content
-          ?.filter(
-            (block) => block.type === "text" && typeof block.text === "string",
-          )
-          .map((block) => block.text)
-          .join("") || undefined
-      : body.choices?.[0]?.message?.content;
-    if (typeof content !== "string")
-      throw new Error("router model returned no text");
-    return content;
   };
 }
 

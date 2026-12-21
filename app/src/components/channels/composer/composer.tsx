@@ -1,13 +1,14 @@
 import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { useRouter } from "@tanstack/react-router";
 import { hasChips, isSegmentsEmpty, type Segment } from "prompt-area/helpers";
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, type KeyboardEvent as ReactKeyboardEvent, useCallback, useRef, useState } from "react";
 import { ModelPickerOpenRequestContext } from "@/components/agents/model-picker";
 import {
   useModelSetupReturnTo,
   useOptionalModelAdmin,
 } from "@/components/agents/model-setup-hint";
 import { useElementSync, useExternalConnection } from "@/hooks";
+import { useBusySendMode } from "@/lib/chat/busy-send-mode";
 import {
   attachmentIdsInContent,
   listenSendLanded,
@@ -668,7 +669,10 @@ function ComposerImpl({
     setPendingTemplate,
     setValue,
   });
+  const busySendMode = useBusySendMode();
   const { submitDraft } = useComposerSubmit({
+    busySendMode,
+    coarsePointer,
     channelId,
     chatFileAgentId,
     configureModelBtnRef,
@@ -725,8 +729,10 @@ function ComposerImpl({
     parking,
     preventFocusLoss,
     sendLabel,
+    sendTitle,
     uploadHint,
   } = useComposerSendability({
+    busySendMode,
     dictation,
     disabled,
     draft,
@@ -753,6 +759,7 @@ function ComposerImpl({
   } = useComposerActionSections({
     actionClassName,
     attachmentsEnabled,
+    busySendMode,
     canAttach,
     canSend,
     canStop,
@@ -781,6 +788,7 @@ function ComposerImpl({
     refuseDrop,
     replyQuotes,
     sendLabel,
+    sendTitle,
     stopFailed,
     stopping,
     tooManyStaged,
@@ -825,12 +833,32 @@ function ComposerImpl({
   });
   const { placeholder } = useComposerPlaceholder({
     agentName,
+    busySendMode,
     canQueue,
     compact,
     composing,
     disabled,
     isBusy,
   });
+  const handleEditorKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (
+        !isBusy ||
+        !canQueue ||
+        event.key !== "Enter" ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        event.altKey ||
+        event.nativeEvent.isComposing ||
+        event.keyCode === 229
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void submitDraft(value, "mod-enter");
+    },
+    [canQueue, isBusy, submitDraft, value],
+  );
 
   const modelPicker = modelControl ? (
     <div className="glass-composer-model-group flex min-w-0 items-center">
@@ -910,6 +938,7 @@ function ComposerImpl({
                 ? handOffPastedImage
                 : undefined
           }
+          onKeyDown={handleEditorKeyDown}
           onRawPaste={handleRawPaste}
           onSubmit={submitDraft}
           placeholder={placeholder}
@@ -939,7 +968,6 @@ function ComposerImpl({
       pillLeading={renderAttachButton(false)}
       pillTrailing={
         <>
-          {conversation && modelPicker}
           {uploadHint}
           {dictationButton}
           {conversationShapeToggle}

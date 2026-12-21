@@ -1,7 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message } from "@ag-ui/client";
+import type {
+  QueueHoldReason,
+  StatusSnapshot,
+} from "../../shared/interaction-protocol";
 import { stampMessageCreatedAt } from "../../shared/message-timestamp";
 import type { Database } from "./db/client";
+import { ensureThreadInboxHandoffColumns } from "./db/ensure-runtime-tables";
 import { toIsoString as iso } from "./lib/runtime-helpers";
 import { markUntrusted } from "./untrusted-content";
 import {
@@ -27,6 +32,7 @@ export type InboxDeliveryMode = "steer" | "queue";
 export type InboxTriageStatus = "revision" | "parallel" | "supplement";
 export type InboxStatus =
   | "queued"
+  | "held"
   | "paused"
   | "read"
   | "delegated"
@@ -40,6 +46,11 @@ export type InboxItem = {
   threadId: string;
   kind: InboxKind;
   deliveryMode: InboxDeliveryMode;
+  queueOrder: number;
+  holdReason: QueueHoldReason | null;
+  routeStrategy: string | null;
+  demotedWorkerId: string | null;
+  statusSnapshot: StatusSnapshot | null;
   triageStatus: InboxTriageStatus | null;
   triageConfidence: number | null;
   triageWorkerId: string | null;
@@ -56,6 +67,11 @@ type InboxRow = {
   owner_user_id: string;
   kind: InboxKind;
   delivery_mode?: InboxDeliveryMode | null;
+  queue_order?: string | number | bigint | null;
+  hold_reason?: string | null;
+  route_strategy?: string | null;
+  demoted_worker_id?: string | null;
+  status_snapshot?: StatusSnapshot | null;
   triage_status?: InboxTriageStatus | null;
   triage_confidence?: number | null;
   triage_worker_id?: string | null;
@@ -71,11 +87,41 @@ const normalizeTriageStatus = (
   value === "revision" || value === "parallel" || value === "supplement"
     ? value
     : null;
+const normalizeHoldReason = (value: unknown): QueueHoldReason | null =>
+  value === "user_stop" ||
+  value === "run_error" ||
+  value === "server_restart" ||
+  value === "demote_aborted"
+    ? value
+    : null;
+const normalizeQueueOrder = (value: unknown): number => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+};
 const item = (row: InboxRow): InboxItem => ({
   id: row.id,
   threadId: row.thread_id,
   kind: row.kind,
   deliveryMode: row.delivery_mode === "queue" ? "queue" : "steer",
+  queueOrder: normalizeQueueOrder(row.queue_order),
+  holdReason: normalizeHoldReason(row.hold_reason),
+  routeStrategy:
+    typeof row.route_strategy === "string" && row.route_strategy
+      ? row.route_strategy
+      : null,
+  demotedWorkerId:
+    typeof row.demoted_worker_id === "string" && row.demoted_worker_id
+      ? row.demoted_worker_id
+      : null,
+  statusSnapshot:
+    row.status_snapshot && typeof row.status_snapshot === "object"
+      ? row.status_snapshot
+      : null,
   triageStatus: normalizeTriageStatus(row.triage_status),
   triageConfidence:
     typeof row.triage_confidence === "number" &&
@@ -132,6 +178,7 @@ export class ThreadInbox {
     await this.database.$client.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_thread_inbox_control (
       thread_id text PRIMARY KEY, paused boolean NOT NULL DEFAULT false, updated_at timestamptz NOT NULL DEFAULT now()
     )`);
+    await ensureThreadInboxHandoffColumns(this.database.$client);
   }
 
   /** One durable row serializes pause, late enqueue, claim and explicit send across devices. */
@@ -163,8 +210,12 @@ export class ThreadInbox {
     return Boolean(row?.paused);
   }
 
-  /** Stop/error holds unseen supplements, including enqueues that arrive after Stop. */
-  async pause(threadId: string, runId?: string) {
+  /** Stop/error holds unseen supplements & moves queued QueueDock items to held without deadlocking. */
+  async pause(
+    threadId: string,
+    runId?: string,
+    holdReason: QueueHoldReason = "user_stop",
+  ) {
     await this.locked(threadId, async (sql) => {
       // A successor may have claimed the thread while Stop was waiting on the journal.
       // Serialize this check with startExplicitTurn, so it cannot re-pause that successor.
@@ -175,14 +226,48 @@ export class ThreadInbox {
         );
         if (successor) return;
       }
+      // QueueDock items transition to explicit 'held' with hold_reason (editable/resumable, never deadlocked).
+      await sql.unsafe(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'held', hold_reason = $2, updated_at = now()
+         WHERE thread_id = $1 AND delivery_mode = 'queue' AND status IN ('queued', 'owed', 'stopped')`,
+        [threadId, holdReason],
+      );
+      await sql.unsafe(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'paused', updated_at = now()
+         WHERE thread_id = $1 AND delivery_mode <> 'queue' AND status IN ('queued', 'owed', 'stopped')`,
+        [threadId],
+      );
       await sql.unsafe(
         "UPDATE chisabot_thread_inbox_control SET paused = true, updated_at = now() WHERE thread_id = $1",
         [threadId],
       );
-      await sql.unsafe(
-        "UPDATE chisabot_thread_inbox SET status = 'paused', updated_at = now() WHERE thread_id = $1 AND status IN ('queued', 'owed', 'stopped')",
-        [threadId],
+    });
+  }
+
+  /** Explicitly hold queued QueueDock items without locking chisabot_thread_inbox_control.paused. */
+  async holdQueued(
+    threadId: string,
+    reason: QueueHoldReason,
+    runId?: string,
+  ): Promise<number> {
+    return this.locked(threadId, async (sql) => {
+      if (runId !== undefined) {
+        const [successor] = await sql.unsafe(
+          "SELECT 1 FROM chisabot_local_threads WHERE id=$1 AND run_id<>$2",
+          [threadId, runId],
+        );
+        if (successor) return 0;
+      }
+      const rows = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'held', hold_reason = $2, updated_at = now()
+         WHERE thread_id = $1 AND delivery_mode = 'queue' AND status = 'queued'
+         RETURNING id`,
+        [threadId, reason],
       );
+      return rows.length;
     });
   }
 
@@ -214,7 +299,7 @@ export class ThreadInbox {
 
   async heldIds(threadId: string): Promise<Set<string>> {
     const rows = await this.database.$client.unsafe<{ id: string }[]>(
-      "SELECT id FROM chisabot_thread_inbox WHERE thread_id = $1 AND status IN ('paused', 'owed', 'stopped')",
+      "SELECT id FROM chisabot_thread_inbox WHERE thread_id = $1 AND status IN ('held', 'paused', 'owed', 'stopped')",
       [threadId],
     );
     return new Set(rows.map((row) => row.id));
@@ -227,10 +312,15 @@ export class ThreadInbox {
     message: Message;
     kind?: InboxKind;
     deliveryMode?: InboxDeliveryMode;
+    routeStrategy?: string | null;
+    demotedWorkerId?: string | null;
+    statusSnapshot?: StatusSnapshot | null;
+    holdReason?: QueueHoldReason | null;
     triageStatus?: InboxTriageStatus | null;
     triageConfidence?: number | null;
     triageWorkerId?: string | null;
-    initialStatus?: "queued" | "delegated";
+    initialStatus?: "queued" | "held" | "delegated" | "answered";
+    runId?: string | null;
     beforeInsert?: (sql: Database["$client"]) => Promise<void>;
   }): Promise<boolean> {
     return this.locked(input.threadId, async (sql, paused) => {
@@ -238,9 +328,10 @@ export class ThreadInbox {
         "SELECT id FROM chisabot_thread_inbox WHERE thread_id = $1 AND id = $2",
         [input.threadId, input.message.id],
       );
+      const deliveryMode = input.deliveryMode ?? "steer";
       if (existing.length) {
         // Older background-delivery fallbacks may have changed this row back to queued.
-        if (paused)
+        if (paused && deliveryMode !== "queue")
           await sql.unsafe(
             "UPDATE chisabot_thread_inbox SET status = 'paused', updated_at = now() WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'owed', 'stopped')",
             [input.threadId, input.message.id],
@@ -248,28 +339,47 @@ export class ThreadInbox {
         return false;
       }
       const [queued] = await sql.unsafe<{ n: number }[]>(
-        "SELECT count(*)::int AS n FROM chisabot_thread_inbox WHERE thread_id = $1 AND status IN ('queued', 'paused', 'owed', 'stopped')",
+        "SELECT count(*)::int AS n FROM chisabot_thread_inbox WHERE thread_id = $1 AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')",
         [input.threadId],
       );
       if ((queued?.n ?? 0) >= INBOX_QUEUE_LIMIT)
         throw new Error("排队的消息太多了，请先发送或撤回保留的消息。");
       await input.beforeInsert?.(sql);
+      const [orderRow] = await sql.unsafe<{ next_order: string | number }[]>(
+        "SELECT COALESCE(MAX(queue_order), 0) + 1 AS next_order FROM chisabot_thread_inbox WHERE thread_id = $1",
+        [input.threadId],
+      );
+      const nextOrder = normalizeQueueOrder(orderRow?.next_order ?? 1);
       const stamped = stampMessageCreatedAt(input.message);
-      const status =
+      const status: InboxStatus =
         input.initialStatus === "delegated"
           ? "delegated"
-          : paused
-            ? "paused"
-            : "queued";
+          : input.initialStatus === "answered"
+            ? "answered"
+            : input.initialStatus === "held"
+              ? "held"
+              : paused && deliveryMode !== "queue"
+                ? "paused"
+                : "queued";
       const rows = await sql.unsafe(
-        `INSERT INTO chisabot_thread_inbox (thread_id, id, owner_user_id, kind, delivery_mode, triage_status, triage_confidence, triage_worker_id, message, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text::jsonb, $10) ON CONFLICT (thread_id, id) DO NOTHING RETURNING id`,
+        `INSERT INTO chisabot_thread_inbox (
+           thread_id, id, owner_user_id, kind, delivery_mode, queue_order,
+           hold_reason, route_strategy, demoted_worker_id, status_snapshot,
+           triage_status, triage_confidence, triage_worker_id, message, status, run_id
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::jsonb, $11, $12, $13, $14::text::jsonb, $15, $16)
+         ON CONFLICT (thread_id, id) DO NOTHING RETURNING id`,
         [
           input.threadId,
           stamped.id,
           input.ownerUserId,
           input.kind ?? "message",
-          input.deliveryMode ?? "steer",
+          deliveryMode,
+          nextOrder,
+          input.holdReason ?? null,
+          input.routeStrategy ?? null,
+          input.demotedWorkerId ?? null,
+          input.statusSnapshot ? JSON.stringify(input.statusSnapshot) : null,
           input.triageStatus ?? null,
           typeof input.triageConfidence === "number"
             ? input.triageConfidence
@@ -277,18 +387,214 @@ export class ThreadInbox {
           input.triageWorkerId ?? null,
           JSON.stringify(stamped),
           status,
+          input.runId ?? null,
         ],
       );
       return rows.length > 0;
     });
   }
 
+  /** 记录一条零打扰 status_check 快照（不写入 chisabot_local_threads.messages，供刷新恢复瞬态状态卡）。 */
+  async recordStatusCheck(input: {
+    threadId: string;
+    ownerUserId: string;
+    message: Message;
+    statusSnapshot: StatusSnapshot;
+    confidence?: number;
+    runId?: string | null;
+  }): Promise<InboxItem | null> {
+    await this.enqueue({
+      threadId: input.threadId,
+      ownerUserId: input.ownerUserId,
+      message: input.message,
+      kind: "message",
+      deliveryMode: "steer",
+      routeStrategy: "status_check",
+      statusSnapshot: input.statusSnapshot,
+      triageStatus: "supplement",
+      triageConfidence: input.confidence ?? 0.95,
+      initialStatus: "answered",
+      runId: input.runId ?? null,
+    });
+    return this.get(input.threadId, input.message.id);
+  }
+
   async queued(threadId: string): Promise<InboxItem[]> {
     const rows = await this.database.$client.unsafe<InboxRow[]>(
-      "SELECT * FROM chisabot_thread_inbox WHERE thread_id = $1 AND status = 'queued' ORDER BY created_at, id",
+      "SELECT * FROM chisabot_thread_inbox WHERE thread_id = $1 AND status = 'queued' ORDER BY queue_order ASC, created_at ASC, id ASC",
       [threadId],
     );
     return rows.map(item);
+  }
+
+  /** 查看队首下一条待消费队列消息（只读，不修改状态）。 */
+  async peekNextQueued(threadId: string): Promise<InboxItem | null> {
+    const [row] = await this.database.$client.unsafe<InboxRow[]>(
+      `SELECT * FROM chisabot_thread_inbox
+       WHERE thread_id = $1 AND status = 'queued'
+       ORDER BY queue_order ASC, created_at ASC, id ASC
+       LIMIT 1`,
+      [threadId],
+    );
+    return row ? item(row) : null;
+  }
+
+  /** 原子弹出队首 1 条 FIFO 排队消息（Queue Mode 逐条顺序排空，对齐 dsbot next-turn 语义）。 */
+  async claimNextQueued(
+    threadId: string,
+    runId: string,
+    expectedItemId?: string,
+  ): Promise<InboxItem | null> {
+    return this.locked(threadId, async (sql) => {
+      const [candidate] = expectedItemId
+        ? await sql.unsafe<InboxRow[]>(
+            `SELECT * FROM chisabot_thread_inbox
+             WHERE thread_id = $1 AND id = $2 AND status = 'queued'
+             LIMIT 1`,
+            [threadId, expectedItemId],
+          )
+        : await sql.unsafe<InboxRow[]>(
+            `SELECT * FROM chisabot_thread_inbox
+             WHERE thread_id = $1 AND status = 'queued'
+             ORDER BY queue_order ASC, created_at ASC, id ASC
+             LIMIT 1`,
+            [threadId],
+          );
+      if (!candidate) return null;
+      const [updated] = await sql.unsafe<InboxRow[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'read', run_id = $3, read_at = now(), hold_reason = NULL, updated_at = now()
+         WHERE thread_id = $1 AND id = $2 AND status = 'queued'
+         RETURNING *`,
+        [threadId, candidate.id, runId],
+      );
+      return updated ? item(updated) : null;
+    });
+  }
+
+  /** 原子认领指定排队/保持消息（供空闲态 promote_now / resume_queue 服务端直发）。 */
+  async claimItemById(
+    threadId: string,
+    id: string,
+    ownerUserId: string,
+    runId: string,
+  ): Promise<InboxItem | null> {
+    return this.locked(threadId, async (sql) => {
+      const [updated] = await sql.unsafe<InboxRow[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'read', run_id = $4, read_at = now(), hold_reason = NULL, updated_at = now()
+         WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3
+           AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')
+         RETURNING *`,
+        [threadId, id, ownerUserId, runId],
+      );
+      if (updated) {
+        await sql.unsafe(
+          "UPDATE chisabot_thread_inbox_control SET paused = false, updated_at = now() WHERE thread_id = $1",
+          [threadId],
+        );
+      }
+      return updated ? item(updated) : null;
+    });
+  }
+
+  /** 原子重排队列中某条待发/保持消息的位置（PATCH /inbox action: "move"）。 */
+  async moveQueued(
+    threadId: string,
+    id: string,
+    ownerUserId: string,
+    toIndex: number,
+  ): Promise<InboxItem[] | null> {
+    if (!Number.isSafeInteger(toIndex)) return null;
+    return this.locked(threadId, async (sql) => {
+      const rows = await sql.unsafe<InboxRow[]>(
+        `SELECT * FROM chisabot_thread_inbox
+         WHERE thread_id = $1 AND owner_user_id = $2 AND status IN ('queued', 'held')
+         ORDER BY queue_order ASC, created_at ASC, id ASC`,
+        [threadId, ownerUserId],
+      );
+      const currentIndex = rows.findIndex((row) => row.id === id);
+      if (currentIndex < 0) return null;
+      const clamped = Math.max(0, Math.min(rows.length - 1, toIndex));
+      const reordered = [...rows];
+      const [moved] = reordered.splice(currentIndex, 1);
+      if (!moved) return null;
+      reordered.splice(clamped, 0, moved);
+      const updatedItems: InboxItem[] = [];
+      for (let idx = 0; idx < reordered.length; idx++) {
+        const target = reordered[idx];
+        if (!target) continue;
+        const nextOrder = idx + 1;
+        const [updated] = await sql.unsafe<InboxRow[]>(
+          `UPDATE chisabot_thread_inbox
+           SET queue_order = $3, updated_at = now()
+           WHERE thread_id = $1 AND id = $2
+           RETURNING *`,
+          [threadId, target.id, nextOrder],
+        );
+        if (updated) updatedItems.push(item(updated));
+      }
+      return updatedItems;
+    });
+  }
+
+  /** 恢复被保持（held）的队列项回到 queued 态；若指定 id，则将其置顶优先发送。 */
+  async resumeHeld(
+    threadId: string,
+    ownerUserId: string,
+    preferredId?: string,
+  ): Promise<InboxItem[]> {
+    return this.locked(threadId, async (sql) => {
+      await sql.unsafe(
+        "UPDATE chisabot_thread_inbox_control SET paused = false, updated_at = now() WHERE thread_id = $1",
+        [threadId],
+      );
+      await sql.unsafe(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'queued', hold_reason = NULL, updated_at = now()
+         WHERE thread_id = $1 AND owner_user_id = $2 AND status IN ('held', 'paused', 'owed', 'stopped')`,
+        [threadId, ownerUserId],
+      );
+      if (preferredId) {
+        const [minRow] = await sql.unsafe<{ min_order: string | number }[]>(
+          "SELECT COALESCE(MIN(queue_order), 1) AS min_order FROM chisabot_thread_inbox WHERE thread_id = $1 AND status = 'queued'",
+          [threadId],
+        );
+        const topOrder = normalizeQueueOrder(minRow?.min_order ?? 1) - 1;
+        await sql.unsafe(
+          `UPDATE chisabot_thread_inbox
+           SET queue_order = $4, updated_at = now()
+           WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3 AND status = 'queued'`,
+          [threadId, preferredId, ownerUserId, topOrder],
+        );
+      }
+      const rows = await sql.unsafe<InboxRow[]>(
+        `SELECT * FROM chisabot_thread_inbox
+         WHERE thread_id = $1 AND status = 'queued'
+         ORDER BY queue_order ASC, created_at ASC, id ASC`,
+        [threadId],
+      );
+      return rows.map(item);
+    });
+  }
+
+  /** 清空所有保持态（held/paused/owed/stopped）消息。 */
+  async clearHeld(threadId: string, ownerUserId: string): Promise<number> {
+    return this.locked(threadId, async (sql) => {
+      await sql.unsafe(
+        "UPDATE chisabot_thread_inbox_control SET paused = false, updated_at = now() WHERE thread_id = $1",
+        [threadId],
+      );
+      const rows = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'withdrawn', hold_reason = NULL, updated_at = now()
+         WHERE thread_id = $1 AND owner_user_id = $2
+           AND status IN ('held', 'paused', 'owed', 'stopped')
+         RETURNING id`,
+        [threadId, ownerUserId],
+      );
+      return rows.length;
+    });
   }
 
   /** 把排队的（或仅即时引导消息）标成「已读」并归到这次运行，按进队顺序返回。 */
@@ -298,20 +604,22 @@ export class ThreadInbox {
     options?: { mode?: "steer" | "all"; isolateWorkerResult?: boolean },
   ): Promise<InboxItem[]> {
     return this.locked(threadId, async (sql, paused) => {
-      if (paused) return [];
+      if (paused && options?.mode !== "all") return [];
+      // 关键不变量（#13 §2E）：步边界 steer 严禁认领 worker_result 或 delivery_mode='queue'，
+      // 防止后台子代理完成结果粗暴闯入正在进行的前台主回复！
       if (options?.isolateWorkerResult) {
         const candidates =
           options.mode === "steer"
             ? await sql.unsafe<{ id: string; kind: InboxKind }[]>(
                 `SELECT id, kind FROM chisabot_thread_inbox
-                 WHERE thread_id = $1 AND status = 'queued' AND (delivery_mode = 'steer' OR kind = 'worker_result')
-                 ORDER BY created_at, id`,
+                 WHERE thread_id = $1 AND status = 'queued' AND delivery_mode = 'steer' AND kind = 'message'
+                 ORDER BY queue_order ASC, created_at ASC, id ASC`,
                 [threadId],
               )
             : await sql.unsafe<{ id: string; kind: InboxKind }[]>(
                 `SELECT id, kind FROM chisabot_thread_inbox
                  WHERE thread_id = $1 AND status = 'queued'
-                 ORDER BY created_at, id`,
+                 ORDER BY queue_order ASC, created_at ASC, id ASC`,
                 [threadId],
               );
         if (!candidates.length) return [];
@@ -337,6 +645,7 @@ export class ThreadInbox {
           .map(item)
           .sort(
             (a, b) =>
+              a.queueOrder - b.queueOrder ||
               a.createdAt.localeCompare(b.createdAt) ||
               a.id.localeCompare(b.id),
           );
@@ -345,7 +654,7 @@ export class ThreadInbox {
         options?.mode === "steer"
           ? await sql.unsafe<InboxRow[]>(
               `UPDATE chisabot_thread_inbox SET status = 'read', run_id = $2, read_at = now(), updated_at = now()
-               WHERE thread_id = $1 AND status = 'queued' AND (delivery_mode = 'steer' OR kind = 'worker_result') RETURNING *`,
+               WHERE thread_id = $1 AND status = 'queued' AND delivery_mode = 'steer' AND kind = 'message' RETURNING *`,
               [threadId, runId],
             )
           : await sql.unsafe<InboxRow[]>(
@@ -357,7 +666,9 @@ export class ThreadInbox {
         .map(item)
         .sort(
           (a, b) =>
-            a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+            a.queueOrder - b.queueOrder ||
+            a.createdAt.localeCompare(b.createdAt) ||
+            a.id.localeCompare(b.id),
         );
     });
   }
@@ -370,23 +681,28 @@ export class ThreadInbox {
       deliveryMode?: InboxDeliveryMode;
       message?: Message;
       allowRead?: boolean;
+      routeStrategy?: string | null;
+      demotedWorkerId?: string | null;
     },
   ): Promise<InboxItem | null> {
-    return this.locked(threadId, async (sql, paused) => {
-      if (paused) return null;
+    return this.locked(threadId, async (sql) => {
       const [row] = await sql.unsafe<InboxRow[]>(
         patch.allowRead
           ? `UPDATE chisabot_thread_inbox
              SET delivery_mode = coalesce($4, delivery_mode),
                  message = coalesce($5::text::jsonb, message),
+                 route_strategy = coalesce($6, route_strategy),
+                 demoted_worker_id = coalesce($7, demoted_worker_id),
                  updated_at = now()
-             WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3 AND status IN ('queued', 'read')
+             WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3 AND status IN ('queued', 'held', 'read')
              RETURNING *`
           : `UPDATE chisabot_thread_inbox
              SET delivery_mode = coalesce($4, delivery_mode),
                  message = coalesce($5::text::jsonb, message),
+                 route_strategy = coalesce($6, route_strategy),
+                 demoted_worker_id = coalesce($7, demoted_worker_id),
                  updated_at = now()
-             WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3 AND status = 'queued'
+             WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3 AND status IN ('queued', 'held')
              RETURNING *`,
         [
           threadId,
@@ -396,6 +712,8 @@ export class ThreadInbox {
           patch.message
             ? JSON.stringify(stampMessageCreatedAt(patch.message))
             : null,
+          patch.routeStrategy ?? null,
+          patch.demotedWorkerId ?? null,
         ],
       );
       return row ? item(row) : null;
@@ -588,7 +906,7 @@ export class ThreadInbox {
     });
   }
 
-  /** 一次运行结束：它读过的消息按结局落定。 */
+  /** 一次运行结束：它读过的消息按结局落定；排队消息在停止/出错时转为可编辑可恢复的 held，不触发 paused 死锁。 */
   async settle(
     threadId: string,
     runId: string,
@@ -596,27 +914,46 @@ export class ThreadInbox {
   ) {
     await this.locked(threadId, async (sql) => {
       if (outcome !== "answered") {
+        const holdReason: QueueHoldReason =
+          outcome === "stopped" ? "user_stop" : "run_error";
+        await sql.unsafe(
+          `UPDATE chisabot_thread_inbox
+           SET status = 'held', hold_reason = $2, updated_at = now()
+           WHERE thread_id = $1 AND delivery_mode = 'queue' AND status IN ('queued', 'owed', 'stopped')`,
+          [threadId, holdReason],
+        );
+        await sql.unsafe(
+          `UPDATE chisabot_thread_inbox
+           SET status = 'paused', updated_at = now()
+           WHERE thread_id = $1 AND delivery_mode <> 'queue' AND status IN ('queued', 'owed', 'stopped')`,
+          [threadId],
+        );
+        await sql.unsafe(
+          `UPDATE chisabot_thread_inbox
+           SET status = CASE WHEN delivery_mode = 'queue' THEN 'held' ELSE 'paused' END,
+               hold_reason = CASE WHEN delivery_mode = 'queue' THEN $3 ELSE hold_reason END,
+               updated_at = now()
+           WHERE thread_id = $1 AND run_id = $2 AND status = 'read'`,
+          [threadId, runId, holdReason],
+        );
         await sql.unsafe(
           "UPDATE chisabot_thread_inbox_control SET paused = true, updated_at = now() WHERE thread_id = $1",
           [threadId],
         );
-        await sql.unsafe(
-          "UPDATE chisabot_thread_inbox SET status = 'paused', updated_at = now() WHERE thread_id = $1 AND status IN ('queued', 'owed', 'stopped')",
-          [threadId],
-        );
+        return;
       }
       await sql.unsafe(
-        `UPDATE chisabot_thread_inbox SET status = $3, updated_at = now()
+        `UPDATE chisabot_thread_inbox SET status = 'answered', hold_reason = NULL, updated_at = now()
          WHERE thread_id = $1 AND run_id = $2 AND status = 'read'`,
-        [threadId, runId, outcome === "answered" ? outcome : "paused"],
+        [threadId, runId],
       );
     });
   }
 
   async withdraw(threadId: string, id: string): Promise<boolean> {
     const rows = await this.database.$client.unsafe(
-      `UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now()
-       WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'paused', 'owed', 'stopped') RETURNING id`,
+      `UPDATE chisabot_thread_inbox SET status = 'withdrawn', hold_reason = NULL, updated_at = now()
+       WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'held', 'paused', 'owed', 'stopped') RETURNING id`,
       [threadId, id],
     );
     return rows.length > 0;
@@ -642,10 +979,10 @@ export class ThreadInbox {
       );
       const rows = await sql.unsafe(
         options?.allowRead
-          ? `UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now()
-            WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'read', 'paused', 'owed', 'stopped', 'withdrawn') RETURNING id`
-          : `UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now()
-            WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'paused', 'owed', 'stopped', 'withdrawn') RETURNING id`,
+          ? `UPDATE chisabot_thread_inbox SET status = 'withdrawn', hold_reason = NULL, updated_at = now()
+            WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'held', 'read', 'paused', 'owed', 'stopped', 'withdrawn') RETURNING id`
+          : `UPDATE chisabot_thread_inbox SET status = 'withdrawn', hold_reason = NULL, updated_at = now()
+            WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'held', 'paused', 'owed', 'stopped', 'withdrawn') RETURNING id`,
         [threadId, id],
       );
       return rows.length > 0;
@@ -674,37 +1011,64 @@ export class ThreadInbox {
     return new Map(rows.map((row) => [row.id, row.message]));
   }
 
-  /** 界面要看的：还在排队的、欠回答的，以及最近 10 分钟内状态变过的（「已读取」的淡出）。 */
+  /** 界面要看的：还在排队的、保持态的、欠回答的，以及最近 10 分钟内状态变过的（含 status_check 瞬态恢复快照）。 */
   async list(threadId: string): Promise<InboxItem[]> {
     const rows = await this.database.$client.unsafe<InboxRow[]>(
       `SELECT * FROM (
-         SELECT * FROM chisabot_thread_inbox WHERE thread_id = $1 AND status IN ('queued', 'paused', 'owed', 'stopped')
+         SELECT * FROM chisabot_thread_inbox WHERE thread_id = $1 AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')
          UNION ALL
-         (SELECT * FROM chisabot_thread_inbox WHERE thread_id = $1 AND status NOT IN ('queued', 'paused', 'owed', 'stopped')
-          AND updated_at > now() - interval '10 minutes' ORDER BY updated_at DESC, id DESC LIMIT 100)
-       ) visible ORDER BY created_at, id`,
+         (SELECT i.* FROM chisabot_thread_inbox i
+          WHERE i.thread_id = $1 AND i.status NOT IN ('queued', 'held', 'paused', 'owed', 'stopped')
+            AND i.updated_at > now() - interval '10 minutes'
+            AND (
+              COALESCE(i.route_strategy, '') <> 'status_check'
+              OR (
+                i.run_id IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM chisabot_local_runs r
+                  WHERE r.thread_id = i.thread_id
+                    AND r.run_id = i.run_id
+                    AND r.status = 'running'
+                )
+              )
+            )
+          ORDER BY i.updated_at DESC, i.id DESC LIMIT 100)
+       ) visible ORDER BY queue_order ASC, created_at ASC, id ASC`,
       [threadId],
     );
     return rows.map(item);
   }
 
-  /** After restart there is no live tool owner. Keep every unfinished row for an explicit send. */
+  /** After restart there is no live tool owner. Move queued items to held (server_restart) and hold steer rows. */
   async releaseInterrupted(
     preservedThreads: readonly string[] = [],
   ): Promise<number> {
     return this.database.$client.begin(async (sql) => {
+      const heldQueue = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'held', hold_reason = 'server_restart', updated_at = now()
+         WHERE delivery_mode = 'queue' AND status IN ('queued', 'read', 'owed', 'stopped')
+           AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         RETURNING id`,
+        [JSON.stringify(preservedThreads)],
+      );
       await sql.unsafe(
         `INSERT INTO chisabot_thread_inbox_control (thread_id, paused)
-        SELECT DISTINCT thread_id, true FROM chisabot_thread_inbox WHERE status IN ('queued', 'read', 'owed', 'stopped', 'paused')
+        SELECT DISTINCT thread_id, true FROM chisabot_thread_inbox
+        WHERE delivery_mode <> 'queue' AND status IN ('queued', 'read', 'owed', 'stopped', 'paused')
         AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
         ON CONFLICT (thread_id) DO UPDATE SET paused = true, updated_at = now()`,
         [JSON.stringify(preservedThreads)],
       );
-      const rows = await sql.unsafe(
-        "UPDATE chisabot_thread_inbox SET status = 'paused', updated_at = now() WHERE status IN ('queued', 'read', 'owed', 'stopped') AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb)) RETURNING id",
+      const rows = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'paused', updated_at = now()
+         WHERE delivery_mode <> 'queue' AND status IN ('queued', 'read', 'owed', 'stopped')
+           AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         RETURNING id`,
         [JSON.stringify(preservedThreads)],
       );
-      return rows.length;
+      return heldQueue.length + rows.length;
     }) as Promise<number>;
   }
 }
