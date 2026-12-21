@@ -726,6 +726,9 @@ describe("SettleAtEnd follow spring, nested wheel guard, and tab return", () => 
       configurable: true,
       get: () => 2,
     });
+    const originalNow = performance.now;
+    let clock = 1000;
+    performance.now = () => clock;
     try {
       act(() => {
         env.triggerResize();
@@ -738,10 +741,11 @@ describe("SettleAtEnd follow spring, nested wheel guard, and tab return", () => 
       });
       expect(viewport.getAttribute(FOLLOW_GLIDING_ATTR)).toBe("true");
 
-      let now = performance.now();
+      let now = clock;
       let sawFractional = false;
       for (let i = 0; i < 40 && env.pendingRafs() > 0; i += 1) {
         now += 16.7;
+        clock = now;
         act(() => {
           env.flushRaf(now);
         });
@@ -762,6 +766,7 @@ describe("SettleAtEnd follow spring, nested wheel guard, and tab return", () => 
       expect(content.style.transform).toBe("");
       expect(viewport.getAttribute(FOLLOW_GLIDING_ATTR)).toBeNull();
     } finally {
+      performance.now = originalNow;
       if (originalDprDescriptor) {
         Object.defineProperty(window, "devicePixelRatio", originalDprDescriptor);
       } else {
