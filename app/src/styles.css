@@ -10262,7 +10262,6 @@ html[data-theme="claude"] :is(.ph-title, .page-title, .ap-title, h1, h2, h3) {
 }
 html[data-theme="claude"] [data-align="end"] > [data-slot="bubble-content"] {
   font-family: var(--font-claude-serif);
-  line-height: 1.7;
 }
 .ap-theme-card[data-testid="theme-card-claude"] .ap-theme-name {
   font-family:

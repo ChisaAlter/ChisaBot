@@ -506,7 +506,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
           <MessageHeader className="justify-end gap-2 px-1">
             <span>{"你"}</span>
           </MessageHeader>
-          <Bubble align="end" variant="default">
+          <Bubble align="end" variant="muted">
             <BubbleContent>
               <MentionHighlightedText
                 botIndexMap={botIndexMap}

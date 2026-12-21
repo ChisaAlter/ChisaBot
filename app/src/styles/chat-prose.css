@@ -5,47 +5,45 @@
  * - 零 !important、零 :has()、零气泡内二次 backdrop-filter 模糊层（仅显式置 none）；
  * - 严格位于 styles.css 之后、perf-noblur.css / a11y-modes.css 之前；
  * - 全部 AI 输出（等待、思考、工具、正文、报错、停止）均居于同一个 AI 气泡内，绝不外挂；
- * - 全部用户与 AI 气泡均采用四角均匀圆角（18px，取消尖尾小圆角）；
+ * - 气泡几何唯一信源（tokens.css 的 --chat-bubble-*）：
+ *   短气泡与用户气泡用 --chat-bubble-radius-short（单行高度不超过圆角两倍时自动收成完整半圆药丸，
+ *   多行保持柔和圆角矩形）；全列宽文档气泡用 --chat-bubble-radius-doc；连发短气泡内侧接缝收紧为 6px；
+ * - 1:1 对话、群聊、侧边抽屉与频道页共用同一套气泡规则，不再按 .glass-main 分叉；
  * - 群聊 embedded 模式去内层正文外框，防双层气泡套娃。
  * ========================================================================================== */
 
-/* ── 1. 用户侧：轻染色四角均匀圆角气泡 ────────────────────────────────────────────────────── */
-.glass-main [data-slot="bubble"][data-align="end"] {
+/* ── 0. 气泡几何单信源（tokens.css --chat-bubble-*） ─────────────────────────────────────── */
+[data-slot="bubble"][data-align="end"] {
   max-width: min(82%, var(--chat-card-sub-w, 560px));
 }
 
-@media (max-width: 480px) {
-  :root {
-    --chat-gutter: 12px;
-  }
-
-  .glass-main [data-slot="bubble"][data-align="end"] {
-    max-width: 92%;
-  }
+[data-slot="bubble"] > [data-slot="bubble-content"]:not([data-surface="bare"]) {
+  padding: var(--chat-bubble-pad-block) var(--chat-bubble-pad-inline);
+  border-radius: var(--chat-bubble-radius-short);
+  font-size: var(--chat-reading-size, 15px);
+  line-height: var(--chat-bubble-line-height);
 }
 
-.glass-main
-  [data-slot="bubble"][data-align="end"]
-  > [data-slot="bubble-content"] {
+/* DeepSeek 主题的超椭圆曲线只作用于卡片表面，聊天气泡端头保持正圆半圆。 */
+html[data-theme="deepseek"] [data-slot="bubble-content"] {
+  corner-shape: round;
+}
+
+/* ── 1. 用户侧：轻染色半圆端头气泡 ──────────────────────────────────────────────────────── */
+[data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
   --surface-bg: var(--chat-user-bg);
   --surface-bg-solid: var(--chat-user-bg-solid);
   --surface-border: var(--chat-user-border);
   --surface-highlight: none;
   --surface-shadow: var(--chat-user-shadow);
   min-width: 44px;
-  padding: 10px 14px;
-  border-radius: var(--r-user-bubble, 18px);
-  border-bottom-right-radius: var(--r-user-bubble-tail, 18px);
   background: var(--chat-user-bg);
   border: 1px solid var(--chat-user-border);
   box-shadow: var(--chat-user-shadow);
   color: var(--ink-1);
-  font-size: var(--chat-reading-size, 15px);
-  line-height: 1.55;
 }
 
 html[data-canvas="pure"]
-  .glass-main
   [data-slot="bubble"][data-align="end"]
   > [data-slot="bubble-content"] {
   --surface-blur: none;
@@ -54,15 +52,7 @@ html[data-canvas="pure"]
   box-shadow: none;
 }
 
-/* ── 2. AI 侧：四角均匀圆角统一气泡 · 群聊嵌入无双框 ──────────────────────────────────────── */
-.chat-bubbles,
-.chat-short-flow,
-.chat-doc-flow,
-.chat-live-status,
-.chat-turn-bubble {
-  --r-bot-bubble: 18px;
-}
-
+/* ── 2. AI 侧：半圆端头短气泡 · 文档圆角气泡 · 群聊嵌入无双框 ────────────────────────────── */
 .chat-bubbles {
   position: relative;
 }
@@ -119,26 +109,56 @@ html.dark
     var(--surface-shadow, 0 8px 26px -6px rgba(0, 0, 0, 0.34));
 }
 
-/* 短聊轻气泡尺寸（四角均匀 18px） */
+/* 短聊轻气泡：单行自动收成完整半圆药丸，多行保持柔和圆角矩形。 */
 [data-slot="bubble"].chat-short-flow
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   width: fit-content;
   max-width: 100%;
-  padding: 10px 14px;
-  border-radius: var(--r-bot-bubble, 18px);
+  padding: var(--chat-bubble-pad-block) var(--chat-bubble-pad-inline);
+  border-radius: var(--chat-bubble-radius-short);
   font-size: var(--chat-reading-size, 15px);
-  line-height: 1.65;
+  line-height: var(--chat-bubble-line-height);
 }
 
-/* 文档全列宽 Bot 气泡（至 736px，四角均匀 18px，16px 20px） */
+/* 短气泡里的正文与气泡共用紧致行高；长文文档气泡仍保留阅读行高。 */
+[data-slot="bubble"].chat-short-flow
+  > [data-slot="bubble-content"]
+  .chat-prose {
+  line-height: var(--chat-bubble-line-height);
+}
+
+/* 连发短气泡：内侧接缝收紧为 6px 圆角，外侧端头保留半圆与柔和圆角。 */
+[data-slot="bubble"].chat-short-flow
+  > [data-slot="bubble-content"][data-join-top="true"] {
+  border-top-left-radius: var(--chat-bubble-join-radius);
+  border-top-right-radius: var(--chat-bubble-join-radius);
+}
+
+[data-slot="bubble"].chat-short-flow
+  > [data-slot="bubble-content"][data-join-bottom="true"] {
+  border-bottom-left-radius: var(--chat-bubble-join-radius);
+  border-bottom-right-radius: var(--chat-bubble-join-radius);
+}
+
+/* 文档全列宽 Bot 气泡（至 736px，柔和圆角矩形，不随高度变成超大胶囊）。 */
 [data-slot="bubble"].chat-doc-flow
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   width: 100%;
-  padding: 16px 20px;
-  border-radius: var(--r-bot-bubble, 18px);
+  padding: 14px 18px;
+  border-radius: var(--chat-bubble-radius-doc);
+  font-size: var(--chat-reading-size, 15px);
+  line-height: var(--chat-reading-lh, 1.65);
 }
 
 @media (max-width: 480px) {
+  :root {
+    --chat-gutter: 12px;
+  }
+
+  [data-slot="bubble"][data-align="end"] {
+    max-width: 92%;
+  }
+
   [data-slot="bubble"]:is(.chat-short-flow, .chat-live-status) {
     max-width: 92%;
   }
@@ -193,7 +213,7 @@ html.dark
 
 [data-slot="bubble"].chat-turn-waiting-bubble
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
-  padding: 6px 16px;
+  padding: 4px 14px;
   border-radius: var(--r-pill, 999px);
 }
 
@@ -201,7 +221,7 @@ html.dark
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   width: fit-content;
   max-width: 100%;
-  padding: 6px 12px 6px 14px;
+  padding: 4px 12px 4px 14px;
   border-radius: var(--r-pill, 999px);
 }
 
@@ -221,7 +241,7 @@ html.dark
   --surface-border: var(--sem-danger-border);
   --surface-shadow: 0 0 0 0 transparent;
   --surface-highlight: 0 0 0 0 transparent;
-  padding: 14px 16px;
+  padding: 12px 16px;
 }
 
 .chat-wait-row {
@@ -291,7 +311,7 @@ html.dark
 }
 
 .chat-live-status > [data-slot="bubble-content"]:not([data-surface="bare"]) {
-  padding: 6px 14px;
+  padding: 4px 14px;
   border-radius: var(--r-pill, 999px);
 }
 
