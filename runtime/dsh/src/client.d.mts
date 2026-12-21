@@ -132,6 +132,34 @@ export class DshHostClient {
     phase?: string;
     inFlightTools?: string[];
   }>;
+  demote(
+    request: {
+      sessionId: string;
+      runId: string;
+      workerId: string;
+      replacedByMessageId?: string;
+      mode?: "dsh_fork" | "snapshot_handoff" | "live_write_adopt";
+      fork?: boolean;
+      atSeq?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
+    accepted: boolean;
+    mode:
+      | "dsh_fork"
+      | "snapshot_handoff"
+      | "live_write_adopt"
+      | "approval_transfer";
+    phase?: string;
+    forkedSessionId: string | null;
+    partialText: string;
+    lastCompletedSeq: number | null;
+    inFlightTools?: string[];
+    adoptedToolOperationId?: string | null;
+    adoptedToolOperationIds?: string[];
+    deferredToSafeBoundary?: boolean;
+    waiting?: Record<string, unknown>;
+  }>;
   stop(
     sessionId: string,
     runId: string,

@@ -147,11 +147,14 @@ button.reply-quote-pill:hover {
   gap: 8px;
   height: 30px;
   min-height: 30px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .tl-trigger {
   height: 30px;
   min-height: 30px;
+  min-width: 0;
   max-width: 100%;
   padding: 0 8px 0 0;
   margin: 0;
@@ -257,11 +260,9 @@ button.reply-quote-pill:hover {
   0%,
   100% {
     opacity: 1;
-    transform: scale(1);
   }
   50% {
     opacity: 0.42;
-    transform: scale(0.84);
   }
 }
 

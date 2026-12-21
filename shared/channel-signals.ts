@@ -1,9 +1,27 @@
-export type AccountSignalKind = "confirmationsChanged" | "workersChanged";
+export const ACCOUNT_SIGNAL_KINDS = [
+  "confirmationsChanged",
+  "workersChanged",
+  "inboxChanged",
+] as const;
+
+export type AccountSignalKind = (typeof ACCOUNT_SIGNAL_KINDS)[number];
 
 export type AccountSignalEvent =
-  | { confirmationsChanged: true }
-  | { workersChanged: true }
-  | { confirmationsChanged: true; workersChanged: true };
+  | {
+      confirmationsChanged: true;
+      workersChanged?: true;
+      inboxChanged?: true;
+    }
+  | {
+      confirmationsChanged?: true;
+      workersChanged: true;
+      inboxChanged?: true;
+    }
+  | {
+      confirmationsChanged?: true;
+      workersChanged?: true;
+      inboxChanged: true;
+    };
 
 export type ChannelAccountSignalEnvelope = {
   accountSignal: {
@@ -12,12 +30,22 @@ export type ChannelAccountSignalEnvelope = {
   };
 };
 
+export function isAccountSignalKind(
+  value: unknown,
+): value is AccountSignalKind {
+  return (
+    value === "confirmationsChanged" ||
+    value === "workersChanged" ||
+    value === "inboxChanged"
+  );
+}
+
 export function toAccountSignalEvent(
   kind: AccountSignalKind,
 ): AccountSignalEvent {
-  return kind === "confirmationsChanged"
-    ? { confirmationsChanged: true }
-    : { workersChanged: true };
+  if (kind === "confirmationsChanged") return { confirmationsChanged: true };
+  if (kind === "inboxChanged") return { inboxChanged: true };
+  return { workersChanged: true };
 }
 
 export function parseAccountSignalEvent(
@@ -29,16 +57,15 @@ export function parseAccountSignalEvent(
   const record = value as Record<string, unknown>;
   const confirmationsChanged = record.confirmationsChanged === true;
   const workersChanged = record.workersChanged === true;
-  if (confirmationsChanged && workersChanged) {
-    return { confirmationsChanged: true, workersChanged: true };
+  const inboxChanged = record.inboxChanged === true;
+  if (!confirmationsChanged && !workersChanged && !inboxChanged) {
+    return null;
   }
-  if (confirmationsChanged) {
-    return { confirmationsChanged: true };
-  }
-  if (workersChanged) {
-    return { workersChanged: true };
-  }
-  return null;
+  return {
+    ...(confirmationsChanged ? { confirmationsChanged: true as const } : {}),
+    ...(workersChanged ? { workersChanged: true as const } : {}),
+    ...(inboxChanged ? { inboxChanged: true as const } : {}),
+  } as AccountSignalEvent;
 }
 
 export function isAccountSignalEvent(

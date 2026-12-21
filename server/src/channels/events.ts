@@ -2,6 +2,7 @@ import {
   type AccountSignalEvent,
   type AccountSignalKind,
   type ChannelAccountSignalEnvelope,
+  isAccountSignalKind,
   toAccountSignalEvent,
 } from "../../../shared/channel-signals";
 import type { ReplyNotificationEvent } from "../../../shared/notifications";
@@ -10,8 +11,8 @@ import {
   type DatabaseNotificationDriver,
 } from "../db/listener";
 import {
-  liveConnections,
   type LiveDisconnectKind,
+  liveConnections,
 } from "../security/http-hardening";
 
 export type {
@@ -250,7 +251,7 @@ export function dispatchChannelActivityPayload(
     typeof parsed.accountSignal.userId === "string"
   ) {
     const { userId, kind } = parsed.accountSignal;
-    if (kind === "confirmationsChanged" || kind === "workersChanged") {
+    if (isAccountSignalKind(kind)) {
       hub.deliverAccountSignal?.(userId, toAccountSignalEvent(kind));
     }
     return;

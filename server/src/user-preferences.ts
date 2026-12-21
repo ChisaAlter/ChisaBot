@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import {
   DEFAULT_USER_PREFERENCES,
+  normalizeBusySendMode,
   type UserPreferences,
 } from "../../shared/user-preferences";
 import type { Database } from "./db/client";
@@ -23,12 +24,16 @@ function supportedPreferences(
   stored: Partial<UserPreferences> | null,
 ): UserPreferences {
   const merged = { ...DEFAULT_USER_PREFERENCES, ...stored };
-  return Object.fromEntries(
+  const result = Object.fromEntries(
     Object.keys(DEFAULT_USER_PREFERENCES).map((key) => [
       key,
       merged[key as keyof UserPreferences],
     ]),
   ) as UserPreferences;
+  return {
+    ...result,
+    busySendMode: normalizeBusySendMode(result.busySendMode),
+  };
 }
 
 export function createUserPreferencesStore(

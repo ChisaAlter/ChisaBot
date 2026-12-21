@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
 import type { RuntimeToolIdentity } from "../../../shared/conversations";
+import type { ActiveToolSummary } from "../../../shared/interaction-protocol";
 import { withToolFailureRecovery } from "../agents/tool-failure-recovery";
 import {
   type ApprovalContinuation,
@@ -31,6 +32,7 @@ import {
   withDurableConfirmation,
   withToolAbort,
 } from "../confirmations/context";
+import type { Database } from "../db/client";
 import { PluginRefusedError } from "../plugins/store";
 import type { GrantedTool } from "../plugins/tools";
 import { publicErrorMessage } from "../public-error";
@@ -44,12 +46,13 @@ import {
   type TurnOriginContext,
   withTurnOriginContext,
 } from "../workers/origin-context";
-import type { TriageExecutionPhase } from "./mid-turn-triage";
 import {
   assertConversationAdmissionOpenAsync,
   ConversationMaintenanceError,
 } from "./maintenance";
+import type { TriageExecutionPhase } from "./mid-turn-triage";
 import type { DshRunJournal } from "./run-journal";
+import type { RuntimeResourceLockRegistry } from "./runtime-resource-locks";
 import { type ToolImagePart, withToolImageCollector } from "./tool-images";
 import type {
   ToolOperationResult,
@@ -166,8 +169,57 @@ export type DshToolExecuteResult = ToolOperationResult & {
   images?: ToolImagePart[];
   backgroundPromoted?: boolean;
   skippedForNewMessage?: boolean;
+  adoptedByWorkerId?: string;
+  adoptedOperationId?: string;
   status?: string;
 };
+
+export type AdoptedWriteOutcome =
+  | {
+      readonly status: "completed";
+      readonly content: string;
+      readonly images?: ToolImagePart[];
+    }
+  | {
+      readonly status: "failed";
+      readonly content: string;
+      readonly error: string;
+    }
+  | {
+      readonly status: "outcome_unknown";
+      readonly content: string;
+      readonly error?: string;
+    };
+
+export type InFlightWriteOpRegistration = {
+  readonly operationId: string;
+  readonly runId: string;
+  readonly threadId: string;
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly resourceKey?: string | null;
+  readonly promise: Promise<AdoptedWriteOutcome>;
+  readonly onAdopt?: (input: {
+    workerId: string;
+    workerThreadId: string;
+    workerSignal?: AbortSignal;
+  }) => void;
+};
+
+export type AdoptInFlightWriteOpResult = {
+  readonly adopted: boolean;
+  readonly operationId: string;
+  readonly toolName?: string;
+  readonly resourceKey?: string | null;
+};
+
+export type AdoptRunInFlightOpsResult = {
+  readonly mode: "live_write_adopt" | "snapshot_handoff";
+  readonly adoptedToolOperationId: string | null;
+  readonly adoptedToolOperationIds: string[];
+};
+
+const MAX_SETTLED_ADOPTED_CACHE = 200;
 
 export function isPromotableReadTool(
   tool: Pick<GrantedTool, "effect" | "prepareConfirm">,
@@ -236,7 +288,15 @@ export type DshToolRegistration = {
 export function createDshToolGateway(
   operations: ToolOperationStore,
   journal?: DshRunJournal,
-  options: { steerGraceMs?: number } = {},
+  options: {
+    steerGraceMs?: number;
+    database?: Database;
+    resourceLocks?: RuntimeResourceLockRegistry;
+    persistAdoptedWorker?: (
+      operationId: string,
+      workerId: string,
+    ) => Promise<void>;
+  } = {},
 ) {
   const steerGraceMs = Math.max(0, options.steerGraceMs ?? STEER_TOOL_GRACE_MS);
   const runs = new Map<string, DshToolRegistration>();
@@ -244,14 +304,217 @@ export function createDshToolGateway(
     string,
     {
       call: string;
+      toolName: string;
+      startedAtMs: number;
       runId: string;
       threadId: string;
       effect: "read" | "write" | "yield";
       promoted?: boolean;
+      adoptedByWorkerId?: string;
       waitingApproval?: boolean;
       result: Promise<DshToolExecuteResult>;
     }
   >();
+  type InternalInFlightWriteOp = InFlightWriteOpRegistration & {
+    adoptedByWorkerId?: string;
+    settled?: AdoptedWriteOutcome;
+  };
+  const inFlightWriteOps = new Map<string, InternalInFlightWriteOp>();
+  const settledAdoptedWriteOps = new Map<string, AdoptedWriteOutcome>();
+  const cacheSettledAdoptedOutcome = (
+    operationId: string,
+    outcome: AdoptedWriteOutcome,
+  ) => {
+    settledAdoptedWriteOps.delete(operationId);
+    settledAdoptedWriteOps.set(operationId, outcome);
+    while (settledAdoptedWriteOps.size > MAX_SETTLED_ADOPTED_CACHE) {
+      const oldest = settledAdoptedWriteOps.keys().next().value;
+      if (!oldest) break;
+      settledAdoptedWriteOps.delete(oldest);
+    }
+  };
+  const persistAdoptedByWorker = async (
+    operationId: string,
+    workerId: string,
+  ): Promise<void> => {
+    if (options.persistAdoptedWorker) {
+      await options.persistAdoptedWorker(operationId, workerId);
+      return;
+    }
+    if (!options.database) return;
+    await options.database.$client.unsafe(
+      "UPDATE chisabot_tool_operations SET adopted_by_worker_id = $2, updated_at = now() WHERE id = $1 AND status = 'dispatching'",
+      [operationId, workerId],
+    );
+  };
+  const registerInFlightWriteOp = (
+    registration: InFlightWriteOpRegistration,
+  ): (() => void) => {
+    const entry: InternalInFlightWriteOp = { ...registration };
+    inFlightWriteOps.set(registration.operationId, entry);
+    void registration.promise
+      .then((outcome) => {
+        entry.settled = outcome;
+        if (entry.adoptedByWorkerId) {
+          cacheSettledAdoptedOutcome(registration.operationId, outcome);
+        }
+      })
+      .catch((error) => {
+        const message = publicErrorMessage(error, "工具执行结果尚待核对。");
+        const unknown: AdoptedWriteOutcome = {
+          status: "outcome_unknown",
+          content: "The tool outcome must be checked before retrying.",
+          error: message,
+        };
+        entry.settled = unknown;
+        if (entry.adoptedByWorkerId) {
+          cacheSettledAdoptedOutcome(registration.operationId, unknown);
+        }
+      })
+      .finally(() => {
+        if (inFlightWriteOps.get(registration.operationId) === entry) {
+          inFlightWriteOps.delete(registration.operationId);
+        }
+      });
+    return () => {
+      if (inFlightWriteOps.get(registration.operationId) === entry) {
+        inFlightWriteOps.delete(registration.operationId);
+      }
+    };
+  };
+  const adoptInFlightWriteOp = async (
+    operationId: string,
+    workerId: string,
+    adoptOptions?: {
+      workerSignal?: AbortSignal;
+      workerThreadId?: string;
+      resourceKey?: string | null;
+    },
+  ): Promise<AdoptInFlightWriteOpResult> => {
+    const entry = inFlightWriteOps.get(operationId);
+    if (!entry) {
+      const cached = settledAdoptedWriteOps.get(operationId);
+      if (cached) {
+        return { adopted: true, operationId };
+      }
+      return { adopted: false, operationId };
+    }
+    if (entry.adoptedByWorkerId && entry.adoptedByWorkerId !== workerId) {
+      return {
+        adopted: false,
+        operationId,
+        toolName: entry.toolName,
+        resourceKey: entry.resourceKey ?? null,
+      };
+    }
+    const workerThreadId =
+      adoptOptions?.workerThreadId?.trim() || `worker-${workerId}`;
+    const resourceKey = adoptOptions?.resourceKey ?? entry.resourceKey ?? null;
+    await persistAdoptedByWorker(operationId, workerId);
+    entry.adoptedByWorkerId = workerId;
+    if (options.resourceLocks && resourceKey) {
+      options.resourceLocks.transferOwner(resourceKey, entry.runId, {
+        ownerKind: "worker",
+        ownerId: workerId,
+        threadId: workerThreadId,
+      });
+    }
+    if (entry.settled) {
+      cacheSettledAdoptedOutcome(operationId, entry.settled);
+    }
+    entry.onAdopt?.({
+      workerId,
+      workerThreadId,
+      ...(adoptOptions?.workerSignal
+        ? { workerSignal: adoptOptions.workerSignal }
+        : {}),
+    });
+    return {
+      adopted: true,
+      operationId,
+      toolName: entry.toolName,
+      resourceKey,
+    };
+  };
+  const awaitAdoptedWriteOp = async (
+    operationId: string,
+    waitOptions?: { signal?: AbortSignal },
+  ): Promise<AdoptedWriteOutcome | null> => {
+    const cached = settledAdoptedWriteOps.get(operationId);
+    if (cached) {
+      return cached;
+    }
+    const entry = inFlightWriteOps.get(operationId);
+    if (!entry) return null;
+    if (entry.settled) return entry.settled;
+    const signal = waitOptions?.signal;
+    if (!signal) {
+      return entry.promise;
+    }
+    if (signal.aborted) {
+      throw signal.reason ?? new Error("Aborted while awaiting adopted write.");
+    }
+    return new Promise<AdoptedWriteOutcome>((resolve, reject) => {
+      const onAbort = () => {
+        reject(
+          signal.reason ?? new Error("Aborted while awaiting adopted write."),
+        );
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      void entry.promise.then(
+        (outcome) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(outcome);
+        },
+        (error) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  };
+  const adoptRunInFlightOps = async (
+    runId: string,
+    workerId: string,
+    adoptOptions?: {
+      workerSignal?: AbortSignal;
+      workerThreadId?: string;
+    },
+  ): Promise<AdoptRunInFlightOpsResult> => {
+    const adoptedOperationIds: string[] = [];
+    const matchingOps = [...inFlightWriteOps.values()].filter(
+      (op) => op.runId === runId,
+    );
+    for (const op of matchingOps) {
+      const res = await adoptInFlightWriteOp(
+        op.operationId,
+        workerId,
+        adoptOptions,
+      );
+      if (res.adopted) {
+        adoptedOperationIds.push(op.operationId);
+      }
+    }
+    // 同时向在途只读/让步工具发出 steer-signal，使 yield 立即让步、read 尽快脱钩
+    let hasNonWriteInFlight = false;
+    for (const call of live.values()) {
+      if (call.runId !== runId) continue;
+      if (call.effect === "yield" || call.effect === "read") {
+        hasNonWriteInFlight = true;
+      }
+    }
+    if (hasNonWriteInFlight) {
+      notifySteerSignal(runId);
+    }
+    return {
+      mode:
+        adoptedOperationIds.length > 0
+          ? "live_write_adopt"
+          : "snapshot_handoff",
+      adoptedToolOperationId: adoptedOperationIds[0] ?? null,
+      adoptedToolOperationIds: adoptedOperationIds,
+    };
+  };
   const activeRunsByRunId = new Set<string>();
   const originContextsByRunId = new Map<string, TurnOriginContext>();
   const waitingApprovalRuns = new Set<string>();
@@ -492,19 +755,141 @@ export function createDshToolGateway(
     const yieldToSteer = isYieldToSteerTool(tool);
     const promotableRead = !yieldToSteer && isPromotableReadTool(tool);
     if (!yieldToSteer && !promotableRead) {
+      let adoptedByWorkerId: string | null = null;
+      let workerSignalCleanup: (() => void) | undefined;
+      let resolveAdoptedRace:
+        | ((value: { kind: "adopted"; workerId: string }) => void)
+        | undefined;
+      const adoptedRacePromise = new Promise<{
+        kind: "adopted";
+        workerId: string;
+      }>((resolve) => {
+        resolveAdoptedRace = resolve;
+      });
+      const settledOutcomePromise: Promise<AdoptedWriteOutcome> =
+        executionPromise.then(
+          async (collected): Promise<AdoptedWriteOutcome> => {
+            // 账本仅落盘纯文本结果，避免将大体积 base64 写入 PostgreSQL JSONB。
+            await operations.settle(claim.id, "completed", {
+              content: collected.content,
+            });
+            return collected.images?.length
+              ? {
+                  status: "completed",
+                  content: collected.content,
+                  images: collected.images,
+                }
+              : {
+                  status: "completed",
+                  content: collected.content,
+                };
+          },
+          async (error): Promise<AdoptedWriteOutcome> => {
+            if (!adoptedByWorkerId) {
+              throw error;
+            }
+            // 已移交给后台 worker 的写工具失败时，落库并把真实结果交给 awaitAdoptedWriteOp
+            const message = publicErrorMessage(error, "工具执行失败。");
+            if (
+              !invoked ||
+              tool.effect === "read" ||
+              isPreEffectFailure(error)
+            ) {
+              const failedContent = withToolFailureRecovery(
+                input.name,
+                `工具未完成：${message}`,
+              );
+              await operations
+                .settle(claim.id, "failed", {
+                  content: failedContent,
+                  error: message,
+                })
+                .catch(() => {});
+              return {
+                status: "failed",
+                content: failedContent,
+                error: message,
+              };
+            }
+            await operations
+              .settle(claim.id, "outcome_unknown", {
+                content: "The tool outcome must be checked before retrying.",
+                error: message,
+              })
+              .catch(() => {});
+            return {
+              status: "outcome_unknown",
+              content: "The tool outcome must be checked before retrying.",
+              error: message,
+            };
+          },
+        );
+      // 防止已被采用且后台执行失败时产生未捕获拒绝
+      void settledOutcomePromise.catch(() => {});
+      const unregisterWriteOp = registerInFlightWriteOp({
+        operationId: claim.id,
+        runId: run.identity.runId,
+        threadId: run.identity.threadId,
+        toolCallId,
+        toolName: input.name,
+        promise: settledOutcomePromise,
+        onAdopt: ({ workerId, workerSignal }) => {
+          if (adoptedByWorkerId) return;
+          adoptedByWorkerId = workerId;
+          // 从 Run A 的 abort 信号脱钩并改挂到 Worker A（绝不误杀在途写工具）
+          cleanupCallAbort();
+          if (workerSignal) {
+            const forwardWorkerAbort = () =>
+              callAbort.abort(workerSignal.reason);
+            if (workerSignal.aborted) {
+              callAbort.abort(workerSignal.reason);
+            } else {
+              workerSignal.addEventListener("abort", forwardWorkerAbort, {
+                once: true,
+              });
+              workerSignalCleanup = () =>
+                workerSignal.removeEventListener("abort", forwardWorkerAbort);
+            }
+          }
+          resolveAdoptedRace?.({ kind: "adopted", workerId });
+        },
+      });
+      void settledOutcomePromise.finally(() => {
+        workerSignalCleanup?.();
+        workerSignalCleanup = undefined;
+      });
       try {
-        const collected = await executionPromise;
-        // 账本仅落盘纯文本结果，避免将大体积 base64 写入 PostgreSQL JSONB。
-        await operations.settle(claim.id, "completed", {
-          content: collected.content,
-        });
-        return collected.images?.length
-          ? { content: collected.content, images: collected.images }
-          : { content: collected.content };
-      } catch (error) {
-        return settleFailure(error);
+        const outcome = await Promise.race([
+          settledOutcomePromise.then(
+            (res) => ({ kind: "settled" as const, res }),
+            (error) => ({ kind: "error" as const, error }),
+          ),
+          adoptedRacePromise,
+        ]);
+        if (outcome.kind === "adopted") {
+          return {
+            content: `该写入操作（${input.name}）已随原任务转交后台子代理 worker-${outcome.workerId} 继续等待完成，主对话无需重复执行。`,
+            adoptedByWorkerId: outcome.workerId,
+            adoptedOperationId: claim.id,
+          };
+        }
+        unregisterWriteOp();
+        if (outcome.kind === "error") {
+          return settleFailure(outcome.error);
+        }
+        if (outcome.res.status === "completed") {
+          return outcome.res.images?.length
+            ? { content: outcome.res.content, images: outcome.res.images }
+            : { content: outcome.res.content };
+        }
+        return {
+          content: outcome.res.content,
+          ...(outcome.res.error ? { error: outcome.res.error } : {}),
+        };
       } finally {
-        cleanupCallAbort();
+        if (!adoptedByWorkerId) {
+          cleanupCallAbort();
+        }
       }
     }
 
@@ -769,6 +1154,41 @@ export function createDshToolGateway(
     notifySteerSignal(run.identity.runId);
     return context.json({ ok: true });
   });
+  routes.post("/demote-signal", async (context) => {
+    const token = /^Bearer\s+(\S+)$/i.exec(
+      context.req.header("authorization") ?? "",
+    )?.[1];
+    const run = token ? runs.get(token) : undefined;
+    if (!run)
+      return context.json(
+        { error: "The runtime capability is no longer active." },
+        401,
+      );
+    const body = (await context.req.json().catch(() => null)) as {
+      binding?: Record<string, unknown>;
+      workerId?: string;
+      workerThreadId?: string;
+    } | null;
+    if (
+      !body?.binding ||
+      Object.entries(run.identity).some(
+        ([key, value]) => body.binding?.[key] !== value,
+      )
+    )
+      return context.json({ error: "Run identity mismatch." }, 403);
+    const workerId =
+      typeof body.workerId === "string" && body.workerId.trim()
+        ? body.workerId.trim()
+        : null;
+    if (!workerId)
+      return context.json({ error: "workerId is required." }, 400);
+    const adopted = await adoptRunInFlightOps(run.identity.runId, workerId, {
+      ...(typeof body.workerThreadId === "string"
+        ? { workerThreadId: body.workerThreadId }
+        : {}),
+    });
+    return context.json({ ok: true, ...adopted });
+  });
   routes.post("/execute", async (context) => {
     context.header("Cache-Control", "no-store");
     const token = /^Bearer\s+(\S+)$/i.exec(
@@ -823,6 +1243,8 @@ export function createDshToolGateway(
     if (!existing) {
       live.set(identity, {
         call,
+        toolName: input.name,
+        startedAtMs: Date.now(),
         runId: run.identity.runId,
         threadId: run.identity.threadId,
         effect: toolEffect,
@@ -832,6 +1254,8 @@ export function createDshToolGateway(
         .then((res) => {
           const entry = live.get(identity);
           if (entry && res.backgroundPromoted) entry.promoted = true;
+          if (entry && res.adoptedByWorkerId)
+            entry.adoptedByWorkerId = res.adoptedByWorkerId;
         })
         .catch(() => {})
         .finally(() => live.delete(identity));
@@ -983,7 +1407,8 @@ export function createDshToolGateway(
       let hasWrite = false;
       let hasRead = false;
       for (const call of live.values()) {
-        if (call.runId !== runId || call.promoted) continue;
+        if (call.runId !== runId || call.promoted || call.adoptedByWorkerId)
+          continue;
         if (call.waitingApproval) return "waiting_approval";
         if (call.effect === "write") hasWrite = true;
         else if (call.effect === "read") hasRead = true;
@@ -992,6 +1417,28 @@ export function createDshToolGateway(
       if (hasRead) return "read_tool";
       if (activeRunsByRunId.has(runId)) return "model_streaming";
       return "boundary";
+    },
+    listActiveToolsForRun(runId: string): ActiveToolSummary[] {
+      const now = Date.now();
+      const tools: ActiveToolSummary[] = [];
+      for (const call of live.values()) {
+        if (call.runId !== runId || call.promoted || call.adoptedByWorkerId)
+          continue;
+        tools.push({
+          name: call.toolName,
+          effect: call.effect,
+          status: call.waitingApproval ? "waiting_approval" : "running",
+          elapsedMs: Math.max(0, now - call.startedAtMs),
+        });
+      }
+      return tools;
+    },
+    registerInFlightWriteOp,
+    adoptInFlightWriteOp,
+    adoptRunInFlightOps,
+    awaitAdoptedWriteOp,
+    listInFlightWriteOpsForRun(runId: string): InFlightWriteOpRegistration[] {
+      return [...inFlightWriteOps.values()].filter((op) => op.runId === runId);
     },
     originContextFor(runId: string): TurnOriginContext | undefined {
       return originContextsByRunId.get(runId);

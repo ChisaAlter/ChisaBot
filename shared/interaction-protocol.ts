@@ -237,7 +237,7 @@ export const NOOP_INTERACTION_OBSERVATION_SINK: Readonly<
   onFollowupRequested: () => {},
 });
 
-/** 运行中用户直插消息的阶段自适应意图分诊状态（彻底废除前端排队态）。 */
+/** 运行中用户直插消息的阶段自适应意图分诊状态（保留兼容旧状态）。 */
 export const MID_TURN_TRIAGE_STATUSES = [
   "detecting",
   "revision",
@@ -247,14 +247,122 @@ export const MID_TURN_TRIAGE_STATUSES = [
 ] as const;
 export type MidTurnTriageStatus = (typeof MID_TURN_TRIAGE_STATUSES)[number];
 
-/** 低置信度分诊场景下供 1 键纠偏轻胶囊触发的路由切换动作。 */
+/** 不排队（smart）模式下的 AI 主路由动作。 */
+export const TRIAGE_ACTIONS = [
+  "interrupt_steer",
+  "demote_current_to_background",
+  "delegate_new_to_background",
+  "status_check",
+] as const;
+export type TriageAction = (typeof TRIAGE_ACTIONS)[number];
+
+/** AI 主路由动作的细粒度语义子意图。 */
+export const TRIAGE_SUB_INTENTS = [
+  "cancel",
+  "revision",
+  "supplement",
+  "urgent_switch",
+  "side_question",
+  "explicit_demote_a",
+  "explicit_bg_new",
+  "phase_fallback_bg_b",
+  "status_ping",
+] as const;
+export type TriageSubIntent = (typeof TRIAGE_SUB_INTENTS)[number];
+
+/** 当前活跃主回合的执行阶段（用于安全边界门控与分诊上下文）。 */
+export const TRIAGE_EXECUTION_PHASES = [
+  "model_streaming",
+  "read_tool",
+  "write_tool",
+  "waiting_approval",
+  "frontend_handoff",
+  "external_core",
+  "boundary",
+] as const;
+export type TriageExecutionPhase = (typeof TRIAGE_EXECUTION_PHASES)[number];
+
+/** 服务端已提交的权威执行动作。 */
+export const TRIAGE_COMMITTED_ACTIONS = [
+  "queued",
+  "steer_cut",
+  "safe_boundary_steer",
+  "demoted_current_to_background",
+  "demote_pending_safe_boundary",
+  "delegated_new_to_background",
+  "status_replied",
+  "cancelled",
+] as const;
+export type TriageCommittedAction = (typeof TRIAGE_COMMITTED_ACTIONS)[number];
+
+/** 低置信度分诊或任务转后台场景下供 1 键纠偏轻胶囊触发的路由切换动作。 */
 export const TRIAGE_OVERRIDE_ACTIONS = [
-  "switch_to_parallel",
+  "stop_demoted_worker",
+  "restore_interrupted_to_background",
   "switch_to_revision",
+  "switch_to_parallel",
 ] as const;
 export type TriageOverrideAction = (typeof TRIAGE_OVERRIDE_ACTIONS)[number];
 
-/** 绑定到直插用户消息上的结构化分诊元数据。 */
+/** 排队模式中队列项进入 held 保持态的原因。 */
+export const QUEUE_HOLD_REASONS = [
+  "user_stop",
+  "run_error",
+  "server_restart",
+  "demote_aborted",
+] as const;
+export type QueueHoldReason = (typeof QUEUE_HOLD_REASONS)[number];
+
+/** 后台子代理来源类型：主动委派（delegated）或主对话运行中转入后台（demoted_turn）。 */
+export const WORKER_ORIGIN_KINDS = ["delegated", "demoted_turn"] as const;
+export type WorkerOriginKind = (typeof WORKER_ORIGIN_KINDS)[number];
+
+/** 在途工具元数据摘要（仅元数据，不含原始载荷）。 */
+export type ActiveToolSummary = {
+  name: string;
+  effect: "read" | "write" | "yield";
+  status: "running" | "done" | "waiting_approval";
+  elapsedMs?: number;
+};
+
+/** 零打扰 status_check（“你卡住了？”）的持久化状态快照。 */
+export type StatusSnapshot = {
+  phase: TriageExecutionPhase;
+  activeTools: ActiveToolSummary[];
+  elapsedMs: number;
+  msSinceLastEvent: number;
+  suspectedStall: boolean;
+  waitingApprovalRequestId?: string | null;
+};
+
+/** 实时流 chisabot.turn.handoff 自定义事件载荷。 */
+export type TurnHandoffEventKind =
+  | "interrupted"
+  | "demoted_to_background"
+  | "demote_pending_safe_boundary"
+  | "delegated_new_to_background";
+
+export type TurnHandoffEventPayload = {
+  threadId: string;
+  kind: TurnHandoffEventKind;
+  messageId: string;
+  fromRunId: string;
+  fromMessageId?: string | null;
+  toWorkerId?: string | null;
+  workerTitle?: string | null;
+  demotionMode?: string | null;
+  nextRunId?: string | null;
+  commandId?: string | null;
+  rationaleZh?: string | null;
+};
+
+/** 兼容 Wave 1 过渡期的旧前端 `CommittedTriageAction` 取值（Wave 2 切换至规范 8 值后可收口）。 */
+export type LegacyTriageCommittedAction =
+  | "safe_boundary_revision"
+  | "delegated_parallel"
+  | "supplement";
+
+/** 绑定到直插用户消息上的结构化分诊元数据（兼顾既有字段与统一 #13 契约）。 */
 export type MidTurnTriageInfo = {
   messageId: string;
   status: MidTurnTriageStatus;
@@ -265,9 +373,25 @@ export type MidTurnTriageInfo = {
   taskTitle?: string;
   reason?: string;
   updatedAt?: string;
+  action?: TriageAction;
+  subIntent?: TriageSubIntent;
+  committedAction?: TriageCommittedAction | LegacyTriageCommittedAction;
+  lowConfidence?: boolean;
+  fallbackUsed?: boolean;
+  rationaleZh?: string;
+  phase?: TriageExecutionPhase;
+  safeBoundaryRequired?: boolean;
+  degradedReason?: string | null;
+  suspectedStall?: boolean;
+  demotedWorkerId?: string | null;
+  demotedTaskTitle?: string | null;
+  overrideEligible?: boolean;
+  overrideAction?: TriageOverrideAction;
+  overrideExpiresAt?: number;
+  statusSnapshot?: StatusSnapshot;
 };
 
-/** 并行后台任务状态（与 `chisabot_workers` 生命周期严格对齐）。 */
+/** 并行后台任务状态（与 `chisabot_workers` 公开生命周期严格对齐，内部 `staging` 不对外暴露）。 */
 export const PARALLEL_TASK_STATUSES = [
   "queued",
   "running",
@@ -284,6 +408,9 @@ export type ParallelTaskSummary = {
   title: string;
   status: ParallelTaskStatus;
   step?: string | null;
+  originKind?: WorkerOriginKind;
+  demotedFromRunId?: string | null;
+  demotedFromMessageId?: string | null;
   originMessageId?: string | null;
   originMessageExcerpt?: string | null;
   resultMessageId?: string | null;
@@ -301,7 +428,13 @@ const ACTION_KIND_SET = new Set<string>(INTERACTION_ACTION_KINDS);
 const ACTION_TONE_SET = new Set<string>(INTERACTION_ACTION_TONES);
 const METRIC_TONE_SET = new Set<string>(LEARNED_METRIC_TONES);
 const TRIAGE_STATUS_SET = new Set<string>(MID_TURN_TRIAGE_STATUSES);
+const TRIAGE_ACTION_SET = new Set<string>(TRIAGE_ACTIONS);
+const TRIAGE_SUB_INTENT_SET = new Set<string>(TRIAGE_SUB_INTENTS);
+const TRIAGE_EXECUTION_PHASE_SET = new Set<string>(TRIAGE_EXECUTION_PHASES);
+const TRIAGE_COMMITTED_ACTION_SET = new Set<string>(TRIAGE_COMMITTED_ACTIONS);
 const TRIAGE_OVERRIDE_SET = new Set<string>(TRIAGE_OVERRIDE_ACTIONS);
+const QUEUE_HOLD_REASON_SET = new Set<string>(QUEUE_HOLD_REASONS);
+const WORKER_ORIGIN_KIND_SET = new Set<string>(WORKER_ORIGIN_KINDS);
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -321,10 +454,38 @@ export function isMidTurnTriageStatus(
   return typeof value === "string" && TRIAGE_STATUS_SET.has(value);
 }
 
+export function isTriageAction(value: unknown): value is TriageAction {
+  return typeof value === "string" && TRIAGE_ACTION_SET.has(value);
+}
+
+export function isTriageSubIntent(value: unknown): value is TriageSubIntent {
+  return typeof value === "string" && TRIAGE_SUB_INTENT_SET.has(value);
+}
+
+export function isTriageExecutionPhase(
+  value: unknown,
+): value is TriageExecutionPhase {
+  return typeof value === "string" && TRIAGE_EXECUTION_PHASE_SET.has(value);
+}
+
+export function isTriageCommittedAction(
+  value: unknown,
+): value is TriageCommittedAction {
+  return typeof value === "string" && TRIAGE_COMMITTED_ACTION_SET.has(value);
+}
+
 export function isTriageOverrideAction(
   value: unknown,
 ): value is TriageOverrideAction {
   return typeof value === "string" && TRIAGE_OVERRIDE_SET.has(value);
+}
+
+export function isQueueHoldReason(value: unknown): value is QueueHoldReason {
+  return typeof value === "string" && QUEUE_HOLD_REASON_SET.has(value);
+}
+
+export function isWorkerOriginKind(value: unknown): value is WorkerOriginKind {
+  return typeof value === "string" && WORKER_ORIGIN_KIND_SET.has(value);
 }
 
 export function isInteractionActionSpec(

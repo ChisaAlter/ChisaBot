@@ -89,6 +89,7 @@ export type LocalRunStatus =
   | "running"
   | "finished"
   | "stopped"
+  | "demoted"
   | "error"
   | "interrupted"
   | "capacity_wait";
@@ -103,7 +104,11 @@ export type DshJournalStatus =
 
 export type ActiveDshJournalStatus = "admitting" | "observing" | "projecting";
 
-export type StopIntent = "none" | "user_stop" | "recover_stop";
+export type StopIntent =
+  | "none"
+  | "user_stop"
+  | "recover_stop"
+  | "handoff_demote";
 
 /**
  * 本地投影提交代数状态：
@@ -134,6 +139,7 @@ export function normalizeLocalRunStatus(
     case "running":
     case "finished":
     case "stopped":
+    case "demoted":
     case "error":
     case "interrupted":
     case "capacity_wait":
@@ -188,14 +194,16 @@ export type FinalSettlementInput = {
 };
 
 export type FinalSettlementPlan = {
-  readonly localRunStatus: "finished" | "stopped" | "error";
+  readonly localRunStatus: "finished" | "stopped" | "demoted" | "error";
   readonly settleDshJournal: boolean;
   readonly markDshStopRequested: boolean;
   readonly inboxOutcome: "answered" | "stopped" | "owed";
   readonly commandStatus: "settled" | "stopped" | "failed";
   readonly allowFrontendRelay: boolean;
   readonly fireOnRunCommitted: boolean;
-  /** 仅当本地投影已提交时，`finally` 尾部晚到 Stop 对账才允许把 `chisabot_local_runs` 改写为 `'stopped'`。 */
+  /** 仅当 `projection.kind === "committed"` 且 `localRunStatus === "demoted"` 时为 true，与 `fireOnRunCommitted` 严格互斥。 */
+  readonly firePostDemoteHandoff?: boolean;
+  /** 仅当本地投影已提交且非 `demoted` 终态时，`finally` 尾部晚到 Stop 对账才允许把 `chisabot_local_runs` 改写为 `'stopped'`。 */
   readonly allowLateStopLocalOverride: boolean;
 };
 
@@ -203,11 +211,13 @@ export function buildFailClosedSettlementPlan(
   input: FinalSettlementInput,
 ): FinalSettlementPlan {
   const stopRequested = input.stopIntent !== "none";
+  const userOrRecoverStop =
+    input.stopIntent === "user_stop" || input.stopIntent === "recover_stop";
   return {
     localRunStatus: "error",
     settleDshJournal: false,
     markDshStopRequested: stopRequested,
-    inboxOutcome: stopRequested ? "stopped" : "owed",
+    inboxOutcome: userOrRecoverStop ? "stopped" : "owed",
     commandStatus: "failed",
     allowFrontendRelay: false,
     fireOnRunCommitted: false,
@@ -232,6 +242,18 @@ export function decideFinalSettlement(
     }
     case "committed": {
       switch (input.stopIntent) {
+        case "handoff_demote":
+          return {
+            localRunStatus: "demoted",
+            settleDshJournal: dshSettled,
+            markDshStopRequested: !dshSettled,
+            inboxOutcome: "answered",
+            commandStatus: "settled",
+            allowFrontendRelay: false,
+            fireOnRunCommitted: false,
+            firePostDemoteHandoff: true,
+            allowLateStopLocalOverride: false,
+          };
         case "user_stop":
         case "recover_stop":
           return {
@@ -242,6 +264,7 @@ export function decideFinalSettlement(
             commandStatus: "stopped",
             allowFrontendRelay: false,
             fireOnRunCommitted: false,
+            firePostDemoteHandoff: false,
             allowLateStopLocalOverride: true,
           };
         case "none":
@@ -254,6 +277,7 @@ export function decideFinalSettlement(
               commandStatus: "failed",
               allowFrontendRelay: false,
               fireOnRunCommitted: false,
+              firePostDemoteHandoff: false,
               allowLateStopLocalOverride: true,
             };
           }
@@ -265,6 +289,7 @@ export function decideFinalSettlement(
             commandStatus: "settled",
             allowFrontendRelay: true,
             fireOnRunCommitted: true,
+            firePostDemoteHandoff: false,
             allowLateStopLocalOverride: true,
           };
         default:
@@ -294,6 +319,7 @@ export type RecoveryAdmissionDecision =
       readonly kind: "reconcile_terminal";
       readonly reason:
         | "already_finished"
+        | "already_demoted"
         | "already_stopped_projected"
         | "already_stopped_settled";
       readonly settleDshStatuses: readonly DshJournalStatus[];
@@ -315,6 +341,12 @@ export function decideRecoveryAdmission(
       return {
         kind: "reconcile_terminal",
         reason: "already_finished",
+        settleDshStatuses: ["admitting", "observing", "projecting"],
+      };
+    case "demoted":
+      return {
+        kind: "reconcile_terminal",
+        reason: "already_demoted",
         settleDshStatuses: ["admitting", "observing", "projecting"],
       };
     case "stopped": {
@@ -536,6 +568,8 @@ export type SettlementInvariantViolationCode =
   | "DSH_SETTLED_WITHOUT_EXECUTION_SETTLED"
   | "STOP_UNCOMMITTED_MISSING_STOP_REQUESTED"
   | "POST_COMMIT_PROMOTION_ON_UNCOMMITTED_OR_NON_FINISHED"
+  | "POST_DEMOTE_HANDOFF_ON_UNCOMMITTED_OR_NON_DEMOTED"
+  | "DEMOTED_CONFLICTS_WITH_COMMIT_OR_STOP"
   | "LATE_STOP_OVERRIDE_ALLOWED_ON_UNCOMMITTED";
 
 export type SettlementInvariantViolation = {
@@ -554,7 +588,7 @@ export class SettlementInvariantError extends Error {
 }
 
 /**
- * Layer 5：落库前同步校验 6 条结算代数不变式。
+ * Layer 5：落库前同步校验 8 条结算代数不变式（含 demoted 互斥与 firePostDemoteHandoff 隔离）。
  */
 export function checkSettlementInvariants(
   input: FinalSettlementInput,
@@ -562,7 +596,9 @@ export function checkSettlementInvariants(
 ): SettlementInvariantViolation | null {
   if (
     input.projection.kind === "uncommitted" &&
-    (plan.localRunStatus === "finished" || plan.localRunStatus === "stopped")
+    (plan.localRunStatus === "finished" ||
+      plan.localRunStatus === "stopped" ||
+      plan.localRunStatus === "demoted")
   ) {
     return {
       code: "TERMINAL_STATUS_WITHOUT_COMMITTED_PROJECTION",
@@ -598,11 +634,36 @@ export function checkSettlementInvariants(
   if (
     plan.fireOnRunCommitted &&
     (input.projection.kind !== "committed" ||
-      plan.localRunStatus !== "finished")
+      plan.localRunStatus !== "finished" ||
+      plan.firePostDemoteHandoff)
   ) {
     return {
       code: "POST_COMMIT_PROMOTION_ON_UNCOMMITTED_OR_NON_FINISHED",
-      detail: `fireOnRunCommitted=true with projection=${input.projection.kind}, localRunStatus=${plan.localRunStatus}`,
+      detail: `fireOnRunCommitted=true with projection=${input.projection.kind}, localRunStatus=${plan.localRunStatus}, firePostDemoteHandoff=${plan.firePostDemoteHandoff}`,
+    };
+  }
+  if (
+    plan.firePostDemoteHandoff &&
+    (input.projection.kind !== "committed" ||
+      plan.localRunStatus !== "demoted" ||
+      plan.fireOnRunCommitted)
+  ) {
+    return {
+      code: "POST_DEMOTE_HANDOFF_ON_UNCOMMITTED_OR_NON_DEMOTED",
+      detail: `firePostDemoteHandoff=true with projection=${input.projection.kind}, localRunStatus=${plan.localRunStatus}, fireOnRunCommitted=${plan.fireOnRunCommitted}`,
+    };
+  }
+  if (
+    plan.localRunStatus === "demoted" &&
+    (plan.inboxOutcome !== "answered" ||
+      plan.commandStatus !== "settled" ||
+      plan.allowFrontendRelay ||
+      plan.allowLateStopLocalOverride ||
+      !plan.firePostDemoteHandoff)
+  ) {
+    return {
+      code: "DEMOTED_CONFLICTS_WITH_COMMIT_OR_STOP",
+      detail: `localRunStatus=demoted requires inboxOutcome=answered, commandStatus=settled, firePostDemoteHandoff=true, allowFrontendRelay=false, allowLateStopLocalOverride=false`,
     };
   }
   if (

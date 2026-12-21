@@ -26,6 +26,7 @@ import type {
   CoreFailureCode,
 } from "../../../shared/agent-core";
 import type { AgentInstanceView } from "../../../shared/agent-providers";
+import type { TriageExecutionPhase } from "../../../shared/interaction-protocol";
 import type {
   AgentProfile,
   LocalAgentDiff,
@@ -38,6 +39,14 @@ import {
   type ExecutionSettlementParticipant,
   type ExecutionSettlementSnapshot,
 } from "../conversations/dsh-settlement-kernel";
+import {
+  type DemoteActiveTurnInput,
+  type DemoteActiveTurnResult,
+  MID_TURN_CONTROL_PROTOCOL,
+  type MidTurnControlCapability,
+  type MidTurnControlParticipant,
+} from "../conversations/mid-turn-control";
+import { deviceCwdResourceKey } from "../conversations/runtime-resource-locks";
 import type { CoreSessionLedger } from "./core-session-ledger";
 import type {
   AgentCoreStore,
@@ -229,7 +238,7 @@ function classifyProviderFailureCode(
 
 export class ProviderCoreRuntimeAgent
   extends AbstractAgent
-  implements ExecutionSettlementParticipant
+  implements ExecutionSettlementParticipant, MidTurnControlParticipant
 {
   readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
     kind: "persistent_kernel",
@@ -237,16 +246,88 @@ export class ProviderCoreRuntimeAgent
     acknowledgesStop: true,
     settled: false,
   });
+
+  readonly [MID_TURN_CONTROL_PROTOCOL] = (): MidTurnControlCapability => ({
+    kernel: "provider_core",
+    inspectExecutionPhase: () => this.inspectExecutionPhase(),
+    inspectActiveContext: () => this.inspectActiveContext(),
+    demoteActiveTurn: async (input) => this.demoteActiveTurn(input),
+  });
+
   private active?: {
     abort: AbortController;
     runId: string;
     attempt: number;
     taskId?: string;
+    deviceId?: string;
+    cwd?: string;
+    workspaceLockKey: string | null;
+    startedAtMs: number;
+    lastEventAtMs: number;
+    hasEmittedFirstChunkInAttempt: boolean;
+    awaitingInput: boolean;
+    waitingApprovalRequestId: string | null;
+    visiblePartialText: string;
     stopRequested: boolean;
-    settledOutcome: "done" | "failed" | "cancelled" | null;
+    demotedToWorkerId?: string;
+    onDemoteDetach?: (workerId: string) => void;
+    settledOutcome: "done" | "failed" | "cancelled" | "demoted" | null;
     pinStopPromise?: Promise<void>;
     taskStopPromises: Map<string, Promise<StopCoreAttemptResult | undefined>>;
   };
+
+  inspectExecutionPhase(): TriageExecutionPhase {
+    const active = this.active;
+    if (!active || active.stopRequested || active.settledOutcome !== null) {
+      return "boundary";
+    }
+    if (active.awaitingInput) return "waiting_approval";
+    return "external_core";
+  }
+
+  inspectActiveContext() {
+    const active = this.active;
+    if (!active || active.stopRequested || active.settledOutcome !== null) {
+      return null;
+    }
+    const now = Date.now();
+    return {
+      runId: active.runId,
+      phase: this.inspectExecutionPhase(),
+      kernel: "provider_core" as const,
+      partialOutputExcerpt: active.visiblePartialText.slice(-600),
+      elapsedMs: Math.max(0, now - active.startedAtMs),
+      msSinceLastEvent: Math.max(0, now - active.lastEventAtMs),
+      msSinceAttemptStart: Math.max(0, now - active.startedAtMs),
+      hasEmittedFirstChunkInAttempt: active.hasEmittedFirstChunkInAttempt,
+      waitingApprovalRequestId: active.waitingApprovalRequestId,
+      workspaceLockKey: active.workspaceLockKey,
+    };
+  }
+
+  private demoteActiveTurn(
+    input: DemoteActiveTurnInput,
+  ): DemoteActiveTurnResult {
+    const active = this.active;
+    if (
+      !active ||
+      active.stopRequested ||
+      active.settledOutcome !== null ||
+      !active.taskId
+    ) {
+      return { accepted: false, reason: "no_adoptable_external_task" };
+    }
+    active.demotedToWorkerId = input.workerId;
+    active.settledOutcome = "demoted";
+    active.onDemoteDetach?.(input.workerId);
+    return {
+      accepted: true,
+      mode: "external_task_adopt",
+      deferredToSafeBoundary: false,
+      adoptedLocalAgentTaskId: active.taskId,
+      visiblePartialText: active.visiblePartialText.slice(-600),
+    };
+  }
 
   constructor(
     private readonly configuration: ProviderCoreRuntimeConfiguration,
@@ -265,10 +346,18 @@ export class ProviderCoreRuntimeAgent
       const attempt = cfg.pinnedRun.attempt;
       const stopGraceMs = cfg.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
 
+      const now = Date.now();
       const active: NonNullable<ProviderCoreRuntimeAgent["active"]> = {
         abort: new AbortController(),
         runId: input.runId,
         attempt,
+        workspaceLockKey: null,
+        startedAtMs: now,
+        lastEventAtMs: now,
+        hasEmittedFirstChunkInAttempt: false,
+        awaitingInput: false,
+        waitingApprovalRequestId: null,
+        visiblePartialText: "",
         stopRequested: false,
         settledOutcome: null,
         taskStopPromises: new Map(),
@@ -315,6 +404,11 @@ export class ProviderCoreRuntimeAgent
         if (!delta) return;
         const msgId = ensureTextOpen();
         emittedAnyText = true;
+        active.hasEmittedFirstChunkInAttempt = true;
+        active.lastEventAtMs = Date.now();
+        active.visiblePartialText = (active.visiblePartialText + delta).slice(
+          -600,
+        );
         emit({
           type: EventType.TEXT_MESSAGE_CONTENT,
           messageId: msgId,
@@ -380,7 +474,7 @@ export class ProviderCoreRuntimeAgent
         resumeSessionId: string | null;
         strictResume: boolean;
       }): Promise<{
-        outcome: "done" | "cancelled" | "failed" | "resume_fallback";
+        outcome: "done" | "cancelled" | "failed" | "resume_fallback" | "demoted";
         summary: string | null;
         error: string | null;
         diff: LocalAgentDiff | null;
@@ -411,7 +505,7 @@ export class ProviderCoreRuntimeAgent
           };
 
           const finishOnce = (value: {
-            outcome: "done" | "cancelled" | "failed" | "resume_fallback";
+            outcome: "done" | "cancelled" | "failed" | "resume_fallback" | "demoted";
             summary: string | null;
             error: string | null;
             diff: LocalAgentDiff | null;
@@ -419,9 +513,24 @@ export class ProviderCoreRuntimeAgent
           }) => {
             if (settled) return;
             settled = true;
+            active.onDemoteDetach = undefined;
             activeUnsubscribe?.();
             activeUnsubscribe = null;
             resolve(value);
+          };
+
+          active.onDemoteDetach = () => {
+            active.abort.signal.removeEventListener(
+              "abort",
+              onAbortDuringAttempt,
+            );
+            finishOnce({
+              outcome: "demoted",
+              summary: null,
+              error: null,
+              diff: null,
+              sessionId: observedSessionId,
+            });
           };
 
           const onAbortDuringAttempt = () => {
@@ -481,6 +590,13 @@ export class ProviderCoreRuntimeAgent
               ...(cfg.timeoutMs ? { timeoutMs: cfg.timeoutMs } : {}),
             });
             active.taskId = dispatched.taskId;
+            active.deviceId = dispatched.deviceId;
+            active.cwd = dispatched.cwd;
+            active.workspaceLockKey =
+              dispatched.deviceId && dispatched.cwd
+                ? deviceCwdResourceKey(dispatched.deviceId, dispatched.cwd)
+                : null;
+            active.lastEventAtMs = Date.now();
             if (active.stopRequested || active.abort.signal.aborted) {
               // 派发挂起期间收到停止：绝不再写回 running，而是对刚拿到的 taskId 立即收敛到该次取消。
               onAbortDuringAttempt();
@@ -547,6 +663,9 @@ export class ProviderCoreRuntimeAgent
                   }
                   if (ev.type === "needs_input") {
                     if (active.abort.signal.aborted) return;
+                    active.awaitingInput = true;
+                    active.waitingApprovalRequestId = ev.reqId;
+                    active.lastEventAtMs = Date.now();
                     closeTextIfOpen();
                     void cfg.coreStore
                       .transitionRunState({
@@ -577,6 +696,9 @@ export class ProviderCoreRuntimeAgent
                   }
                   if (ev.type === "input_answered") {
                     if (active.abort.signal.aborted) return;
+                    active.awaitingInput = false;
+                    active.waitingApprovalRequestId = null;
+                    active.lastEventAtMs = Date.now();
                     void cfg.coreStore
                       .transitionRunState({
                         runId: input.runId,
@@ -606,6 +728,7 @@ export class ProviderCoreRuntimeAgent
                     ev.type === "approval" ||
                     ev.type === "question"
                   ) {
+                    active.lastEventAtMs = Date.now();
                     emit({
                       type: EventType.CUSTOM,
                       name: "chisabot.core_progress",
@@ -770,6 +893,20 @@ export class ProviderCoreRuntimeAgent
             resumeSessionId: null,
             strictResume: false,
           });
+        }
+
+        if (result.outcome === "demoted" || active.settledOutcome === "demoted") {
+          closeTextIfOpen();
+          emit({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+            metadata: {
+              demotedToWorkerId: active.demotedToWorkerId ?? null,
+              reason: "demoted_to_background",
+            },
+          } as BaseEvent);
+          return;
         }
 
         if (
@@ -964,7 +1101,11 @@ export class ProviderCoreRuntimeAgent
     active: NonNullable<ProviderCoreRuntimeAgent["active"]>,
     graceMs = this.configuration.stopGraceMs ?? DEFAULT_STOP_GRACE_MS,
   ): Promise<StopCoreAttemptResult | undefined> {
-    if (active.settledOutcome === "done") return undefined;
+    if (
+      active.settledOutcome === "done" ||
+      active.settledOutcome === "demoted"
+    )
+      return undefined;
     active.stopRequested = true;
     active.abort.abort();
     if (!active.pinStopPromise) {

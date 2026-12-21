@@ -242,6 +242,12 @@ export type WorkerOriginSnapshot = {
   status: string;
   origin_message_id?: string | null;
   origin_message_excerpt?: string | null;
+  source_kind?: string | null;
+  demoted_from_run_id?: string | null;
+  demoted_by_message_id?: string | null;
+  demotion_mode?: string | null;
+  adopted_dsh_session_id?: string | null;
+  adopted_local_agent_task_id?: string | null;
 };
 
 export function buildWorkerOriginMetadata(worker: WorkerOriginSnapshot) {
@@ -425,7 +431,18 @@ export function buildWorkerLaunchForwardedProps(worker: WorkerOriginSnapshot) {
       parentThreadId: worker.parent_thread_id,
       originMessageId: origin.originMessageId,
       originMessageExcerpt: origin.originMessageExcerpt,
+      ...(worker.source_kind ? { originKind: worker.source_kind } : {}),
+      ...(worker.demotion_mode ? { demotionMode: worker.demotion_mode } : {}),
+      ...(worker.adopted_dsh_session_id
+        ? { adoptedDshSessionId: worker.adopted_dsh_session_id }
+        : {}),
+      ...(worker.adopted_local_agent_task_id
+        ? { adoptedLocalAgentTaskId: worker.adopted_local_agent_task_id }
+        : {}),
     },
+    ...(worker.adopted_dsh_session_id
+      ? { adoptedDshSessionId: worker.adopted_dsh_session_id }
+      : {}),
     originTaskId: origin.originTaskId,
     originTaskTitle: origin.originTaskTitle,
     ...(origin.replyToMessageId

@@ -4,6 +4,7 @@ import { useExternalConnection } from "@/hooks";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import type { WorkerOriginKind } from "../../../../shared/interaction-protocol";
 
 /**
  * 后台任务（DESIGN.md §38.2；服务器 server/src/workers/service.ts）在界面上的数据：这个对话里委派过的
@@ -45,6 +46,11 @@ export type WorkerView = {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  originKind?: WorkerOriginKind;
+  demotedFromRunId?: string | null;
+  demotedFromMessageId?: string | null;
+  originMessageId?: string | null;
+  originMessageExcerpt?: string | null;
   usage?: WorkerUsageSummary;
 };
 

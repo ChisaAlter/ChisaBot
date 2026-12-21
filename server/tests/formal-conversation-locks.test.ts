@@ -331,6 +331,7 @@ type HomomorphicSettlementState = {
   localRun: "idle" | LocalRunStatus;
   journal: "none" | DshJournalStatus;
   stopRequested: boolean;
+  demoteRequested: boolean;
   pin: "none" | CoreRunPinState;
   dshInnerSettled: boolean;
   routedActive: boolean;
@@ -342,9 +343,12 @@ type HomomorphicSettlementState = {
   inboxPaused: boolean;
   truncated: boolean;
   lateStopOverrideAllowed: boolean;
+  postDemoteHandoffFired: boolean;
   kernelInvariantViolation: boolean;
   postFinishedRunErrorCount: number;
   reopenedCompletedRunViolation: boolean;
+  reopenedDemotedRunViolation: boolean;
+  demotePausedInboxViolation: boolean;
   regressedCompletedPinViolation: boolean;
   staleWriteAfterTruncateViolation: boolean;
   unsettledCompletionViolation: boolean;
@@ -359,6 +363,7 @@ const initialHomomorphicState = (): HomomorphicSettlementState => ({
   localRun: "idle",
   journal: "none",
   stopRequested: false,
+  demoteRequested: false,
   pin: "none",
   dshInnerSettled: false,
   routedActive: false,
@@ -370,9 +375,12 @@ const initialHomomorphicState = (): HomomorphicSettlementState => ({
   inboxPaused: false,
   truncated: false,
   lateStopOverrideAllowed: false,
+  postDemoteHandoffFired: false,
   kernelInvariantViolation: false,
   postFinishedRunErrorCount: 0,
   reopenedCompletedRunViolation: false,
+  reopenedDemotedRunViolation: false,
+  demotePausedInboxViolation: false,
   regressedCompletedPinViolation: false,
   staleWriteAfterTruncateViolation: false,
   unsettledCompletionViolation: false,
@@ -439,6 +447,15 @@ function runProductionFinally(
   const nextCanonicallyCommitted =
     s.canonicallyCommitted ||
     (committed && plan.localRunStatus === "finished");
+  const demotePausedOrBroken =
+    params.stopIntent === "handoff_demote" &&
+    committed &&
+    (plan.localRunStatus !== "demoted" ||
+      plan.inboxOutcome !== "answered" ||
+      plan.commandStatus !== "settled" ||
+      plan.fireOnRunCommitted ||
+      plan.firePostDemoteHandoff !== true ||
+      plan.allowLateStopLocalOverride);
   return {
     ...s,
     localRun: plan.localRunStatus,
@@ -449,8 +466,12 @@ function runProductionFinally(
     canonicallyCommitted: nextCanonicallyCommitted,
     inboxPaused: nextInboxPaused,
     lateStopOverrideAllowed: plan.allowLateStopLocalOverride,
+    postDemoteHandoffFired:
+      s.postDemoteHandoffFired || Boolean(plan.firePostDemoteHandoff),
     kernelInvariantViolation:
       s.kernelInvariantViolation || invViolation !== null,
+    demotePausedInboxViolation:
+      s.demotePausedInboxViolation || demotePausedOrBroken,
     settledWithoutProjectionViolation:
       s.settledWithoutProjectionViolation ||
       (!committed && (nextJournal === "settled" || plan.localRunStatus !== "error")),
@@ -499,6 +520,13 @@ function applyHomomorphicRunnerRecover(
   }
 
   const reopenedCompleted = s.localRun === "finished" || s.canonicallyCommitted;
+  const reopenedDemoted = s.localRun === "demoted";
+  if (reopenedDemoted) {
+    return {
+      ...s,
+      reopenedDemotedRunViolation: true,
+    };
+  }
   const effectiveStopRequested =
     s.stopRequested || admission.ensureDshStopRequested;
   const bindingGate = decideRecoveredBindingGate({
@@ -632,6 +660,7 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       s.localRun,
       s.journal,
       s.stopRequested ? 1 : 0,
+      s.demoteRequested ? 1 : 0,
       s.pin,
       s.dshInnerSettled ? 1 : 0,
       s.routedActive ? 1 : 0,
@@ -643,9 +672,12 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       s.inboxPaused ? 1 : 0,
       s.truncated ? 1 : 0,
       s.lateStopOverrideAllowed ? 1 : 0,
+      s.postDemoteHandoffFired ? 1 : 0,
       s.kernelInvariantViolation ? 1 : 0,
       s.postFinishedRunErrorCount,
       s.reopenedCompletedRunViolation ? 1 : 0,
+      s.reopenedDemotedRunViolation ? 1 : 0,
+      s.demotePausedInboxViolation ? 1 : 0,
       s.regressedCompletedPinViolation ? 1 : 0,
       s.staleWriteAfterTruncateViolation ? 1 : 0,
       s.unsettledCompletionViolation ? 1 : 0,
@@ -656,7 +688,9 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       s.falseEditedRejectViolation ? 1 : 0,
     ].join("|"),
   isTerminal: (s) =>
-    ((s.localRun === "finished" || s.localRun === "stopped") &&
+    ((s.localRun === "finished" ||
+      s.localRun === "stopped" ||
+      s.localRun === "demoted") &&
       s.journal === "settled" &&
       !(
         s.localRun === "finished" &&
@@ -928,6 +962,83 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       },
     },
     {
+      name: "dsh_demote_at_projecting_teardown",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.demoteRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => ({
+        ...s,
+        demoteRequested: true,
+        journal: "projecting",
+        dshInnerSettled: true,
+        routedActive: false,
+        dshGeneratedOutput: "partial_before_stop",
+      }),
+    },
+    {
+      name: "runner_finally_demote_commit",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        s.demoteRequested &&
+        !s.stopRequested &&
+        !s.routedActive,
+      apply: (s) =>
+        runProductionFinally(s, {
+          stopIntent: "handoff_demote",
+          projection: { kind: "committed", snapshotSequence: 2n },
+          executionFailed: false,
+          outputToPersist: "partial_before_stop",
+        }),
+    },
+    {
+      name: "runner_finally_demote_snapshot_fail",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        s.demoteRequested &&
+        !s.stopRequested &&
+        !s.routedActive,
+      apply: (s) =>
+        runProductionFinally(s, {
+          stopIntent: "handoff_demote",
+          projection: {
+            kind: "uncommitted",
+            reason: "persistence_error",
+          },
+          executionFailed: true,
+          outputToPersist: "partial_before_stop",
+        }),
+    },
+    {
+      name: "demote_while_dsh_unreachable",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.demoteRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => {
+        const detached: HomomorphicSettlementState = {
+          ...s,
+          demoteRequested: true,
+          dshInnerSettled: false,
+          routedActive: false,
+        };
+        return runProductionFinally(detached, {
+          stopIntent: "handoff_demote",
+          projection: { kind: "committed", snapshotSequence: 1n },
+          executionFailed: false,
+          outputToPersist: "none",
+        });
+      },
+    },
+    {
       name: "stop_while_dsh_unreachable",
       guard: (s) =>
         s.localRun === "running" &&
@@ -1046,6 +1157,14 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       check: (s) => !s.reopenedCompletedRunViolation,
     },
     {
+      name: "never_reopen_demoted_run",
+      check: (s) => !s.reopenedDemotedRunViolation,
+    },
+    {
+      name: "demoted_never_pauses_inbox",
+      check: (s) => !s.demotePausedInboxViolation,
+    },
+    {
       name: "never_regress_completed_pin",
       check: (s) => !s.regressedCompletedPinViolation,
     },
@@ -1065,6 +1184,7 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
           !s.projectionCommitted &&
           (s.localRun === "finished" ||
             s.localRun === "stopped" ||
+            s.localRun === "demoted" ||
             s.journal === "settled")
         ),
     },
@@ -1097,11 +1217,12 @@ describe("formal: DSH settlement kernel homomorphic verification (Layer 4)", () 
     expect(result.deadTransitions).toEqual([]);
   });
 
-  test("fast-check 300 random traces + production kernel domain fuzzing satisfy all 6 algebraic invariants and converge cleanly", () => {
+  test("fast-check 300 random traces + production kernel domain fuzzing satisfy all 8 algebraic invariants and converge cleanly", () => {
     const stopIntents: readonly StopIntent[] = [
       "none",
       "user_stop",
       "recover_stop",
+      "handoff_demote",
     ];
     fc.assert(
       fc.property(
@@ -1125,15 +1246,55 @@ describe("formal: DSH settlement kernel homomorphic verification (Layer 4)", () 
           };
           const plan = decideFinalSettlement(input);
           expect(checkSettlementInvariants(input, plan)).toBeNull();
+          expect(
+            plan.fireOnRunCommitted && Boolean(plan.firePostDemoteHandoff),
+          ).toBe(false);
           if (!committed) {
             expect(plan.localRunStatus).toBe("error");
             expect(plan.settleDshJournal).toBe(false);
             expect(plan.allowLateStopLocalOverride).toBe(false);
             expect(plan.fireOnRunCommitted).toBe(false);
+            expect(Boolean(plan.firePostDemoteHandoff)).toBe(false);
+          } else if (stopIntent === "handoff_demote") {
+            expect(plan.localRunStatus).toBe("demoted");
+            expect(plan.inboxOutcome).toBe("answered");
+            expect(plan.commandStatus).toBe("settled");
+            expect(plan.fireOnRunCommitted).toBe(false);
+            expect(plan.firePostDemoteHandoff).toBe(true);
+            expect(plan.allowLateStopLocalOverride).toBe(false);
           }
         },
       ),
       { numRuns: 300 },
+    );
+
+    const dshStatuses: readonly (DshJournalStatus | null)[] = [
+      null,
+      "admitting",
+      "observing",
+      "projecting",
+      "waiting",
+      "settled",
+      "interrupted",
+    ];
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...dshStatuses),
+        fc.boolean(),
+        (dshStatus, stopRequested) => {
+          const decision = decideRecoveryAdmission({
+            existingLocalStatus: "demoted",
+            dshRow: dshStatus
+              ? { status: dshStatus, stopRequested }
+              : null,
+          });
+          expect(decision.kind).toBe("reconcile_terminal");
+          if (decision.kind === "reconcile_terminal") {
+            expect(decision.reason).toBe("already_demoted");
+          }
+        },
+      ),
+      { numRuns: 100 },
     );
 
     const pinStates: readonly (CoreRunPinState | null)[] = [

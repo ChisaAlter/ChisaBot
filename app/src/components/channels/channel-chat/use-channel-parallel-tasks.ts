@@ -5,7 +5,6 @@ import {
   ACTIVE_WORKER,
   useThreadWorkers,
   useWorkerAction,
-  type WorkerView,
 } from "@/lib/conversations/workers";
 import type { ParallelTaskSummary } from "../../../../../shared/interaction-protocol";
 
@@ -34,17 +33,17 @@ export function useChannelParallelTasks(params: UseChannelParallelTasksParams) {
     return workers
       .filter((worker) => ACTIVE_WORKER.includes(worker.status))
       .map((worker) => {
-        const ext = worker as WorkerView & {
-          originMessageId?: string | null;
-          originMessageExcerpt?: string | null;
-        };
         return {
           id: worker.id,
           title: worker.title,
           status: worker.status,
           step: worker.step,
-          originMessageId: ext.originMessageId ?? null,
-          originMessageExcerpt: ext.originMessageExcerpt ?? null,
+          ...(worker.originKind ? { originKind: worker.originKind } : {}),
+          demotedFromRunId: worker.demotedFromRunId ?? null,
+          demotedFromMessageId: worker.demotedFromMessageId ?? null,
+          originMessageId:
+            worker.demotedFromMessageId ?? worker.originMessageId ?? null,
+          originMessageExcerpt: worker.originMessageExcerpt ?? null,
           resultMessageId: worker.resultMessageId,
           startedAt: worker.startedAt,
           finishedAt: worker.finishedAt,

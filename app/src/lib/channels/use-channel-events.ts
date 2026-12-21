@@ -9,6 +9,7 @@ import {
 } from "@/lib/agents/deleted-guard";
 import { invalidateConfirmationRequests } from "@/lib/confirmations";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { notifyInboxAccountSignal } from "@/lib/conversations/thread-inbox";
 import { workerKeys } from "@/lib/conversations/workers";
 import {
   emitReplyNotification,
@@ -385,6 +386,9 @@ export function useChannelEvents() {
               void queryClient.invalidateQueries({
                 queryKey: workerKeys.owner,
               });
+            }
+            if ("inboxChanged" in parsed && parsed.inboxChanged === true) {
+              notifyInboxAccountSignal();
             }
             return;
           }

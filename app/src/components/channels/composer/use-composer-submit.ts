@@ -9,6 +9,7 @@ import type * as React from "react";
 import { useCallback } from "react";
 import { toast } from "@/components/ui/toast";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import type { PersistedDraftFile } from "@/lib/chat/draft-attachment-store";
 import { sendTargetsStaleChannel } from "@/lib/chat/pending-switch";
 import {
@@ -26,8 +27,14 @@ import { SendDeliveryUnknownError } from "@/lib/conversations/connection-drop";
 import type { DictationSession, DictationState } from "@/lib/dictation/session";
 import { clearSubmittedDraftSegments, overCap } from "./composer-helpers";
 import { type ComposerDraft, canSendDraft, toDraft } from "./draft";
+import {
+  type BusySubmitGesture,
+  resolveBusySubmitMode,
+} from "./submission-policy";
 
 type UseComposerSubmitParams = {
+  busySendMode?: BusySendMode;
+  coarsePointer?: boolean;
   channelId: string | undefined;
   chatFileAgentId: string | null | undefined;
   configureModelBtnRef: React.RefObject<HTMLButtonElement | null>;
@@ -45,7 +52,7 @@ type UseComposerSubmitParams = {
   fileDraft: React.RefObject<Map<string, PersistedDraftFile>>;
   isBusy: boolean;
   needsModelSetup: boolean;
-  onQueue: ((draft: ComposerDraft) => void) | undefined;
+  onQueue: ((draft: ComposerDraft, mode?: BusySendMode) => void) | undefined;
   onSubmit: ((draft: ComposerDraft) => void | Promise<void>) | undefined;
   promptAreaRef: React.RefObject<PromptAreaHandle | null>;
   quoteRevision: React.RefObject<number>;
@@ -81,6 +88,8 @@ type UseComposerSubmitParams = {
 
 export function useComposerSubmit(params: UseComposerSubmitParams) {
   const {
+    busySendMode = "smart",
+    coarsePointer = false,
     channelId,
     chatFileAgentId,
     configureModelBtnRef,
@@ -121,7 +130,7 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
    * React has re-rendered with the new state, which would send the message twice.
    */
   const submitDraft = useCallback(
-    async (segments: Segment[]) => {
+    async (segments: Segment[], gesture: BusySubmitGesture = "enter") => {
       // `canSendDraft` rather than `isEmpty`: a screenshot with no words is a message, and an
       // upload still in flight is not one yet, whatever is typed alongside it.
       //
@@ -200,6 +209,14 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
         if (!onQueue) {
           return;
         }
+        const resolvedMode = resolveBusySubmitMode({
+          preferred: busySendMode,
+          busy: true,
+          gesture,
+          coarsePointer,
+        });
+        const queueDeliveryMode: BusySendMode =
+          resolvedMode === "queue" ? "queue" : "smart";
         clearSubmittedQuote();
         clearSubmittedValue();
         markDraftSent(draftKey, submitted.text);
@@ -221,7 +238,7 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
           removeAttachment(attachment.id);
         }
         triggerSweep();
-        onQueue(submitted);
+        onQueue(submitted, queueDeliveryMode);
         return;
       }
 
@@ -360,6 +377,8 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
       }
     },
     [
+      busySendMode,
+      coarsePointer,
       channelId,
       chatFileAgentId,
       configureModelBtnRef,

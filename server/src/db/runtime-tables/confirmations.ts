@@ -25,6 +25,7 @@ ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS origin_task_id te
 ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS origin_task_title text;
 ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS reply_to_message_id text;
 ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS reply_to_excerpt text;
+ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS demoted_worker_id text;
 CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_thread ON chisabot_confirm_requests(owner_user_id, thread_id, created_at);
 CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_owner ON chisabot_confirm_requests(owner_user_id, created_at);
 CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_external ON chisabot_confirm_requests(external) WHERE external IS NOT NULL;

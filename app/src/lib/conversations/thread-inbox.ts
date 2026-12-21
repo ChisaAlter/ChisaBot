@@ -2,10 +2,20 @@ import type { Message } from "@ag-ui/core";
 import { useCallback, useSyncExternalStore } from "react";
 import {
   isMidTurnTriageStatus,
+  isQueueHoldReason,
+  isTriageAction,
+  isTriageCommittedAction,
+  isTriageExecutionPhase,
   isTriageOverrideAction,
+  isTriageSubIntent,
+  type LegacyTriageCommittedAction,
   type MidTurnTriageInfo,
   type MidTurnTriageStatus,
+  type QueueHoldReason,
+  type StatusSnapshot,
+  type TriageCommittedAction,
   type TriageOverrideAction,
+  type TurnHandoffEventKind,
 } from "../../../../shared/interaction-protocol";
 import { draftFilesAccepted, draftFilesSubmitting } from "../chat/ui-memory";
 import { type ClientOptions, tryClient } from "../client";
@@ -37,7 +47,7 @@ export function inboxMessageText(message: { content?: unknown }): string {
  * 这条消息出现在对话记录里它被读到的位置——排队气泡消失，那条消息下面淡出一个「已读取」。
  * 运行结束时还在排队的（入队和结束撞上了），由客户端按普通消息发出去，不会丢。
  */
-export type QueuedStatus = "sending" | "queued" | "paused" | "failed";
+export type QueuedStatus = "sending" | "queued" | "held" | "paused" | "failed";
 export type QueuedSteerAction =
   | "cut"
   | "next-step"
@@ -50,8 +60,12 @@ export type QueuedMessage = {
   message?: InboxMessage;
   skillIds?: string[];
   status: QueuedStatus;
-  deliveryMode?: "steer" | "queue";
+  deliveryMode?: "smart" | "steer" | "queue";
   steerAction?: QueuedSteerAction;
+  queueOrder?: number;
+  holdReason?: QueueHoldReason;
+  routeStrategy?: string;
+  statusSnapshot?: StatusSnapshot;
   /** 发送失败时保留的真实错误原因，便于用户排查或编辑后重试。 */
   error?: string;
   at: number;
@@ -89,28 +103,62 @@ function rememberOwn(id: string) {
   }
 }
 
+export type StatusOverlayItem = {
+  id: string;
+  text: string;
+  snapshot: StatusSnapshot;
+  canDemote?: boolean;
+  createdAt: number;
+};
+
+export type TurnHandoffRecord = {
+  /** 被打断或转入后台的原回合锚点（用户消息 ID 或 runId）。 */
+  fromMessageId?: string | null;
+  fromRunId?: string | null;
+  triggerMessageId: string;
+  kind: TurnHandoffEventKind;
+  workerId?: string | null;
+  workerTitle?: string | null;
+  demotionMode?: string | null;
+  rationaleZh?: string | null;
+  canRestoreToBackground?: boolean;
+  overrideExpiresAt?: number;
+  updatedAt: number;
+};
+
 const queues = new Map<string, QueuedMessage[]>();
 /** 收件箱恢复出的非终态分诊 / 纠偏元数据（按 threadId -> messageId 叠加到正式历史气泡，绝不凭空拼装 delegated 气泡）。 */
 const restoredTriage = new Map<string, ReadonlyMap<string, RestoredInboxTriage>>();
+/** 非落库 status_check（"你卡住了？"）瞬态状态浮层（按 threadId 隔离，刷新后可从 GET /inbox 恢复）。 */
+const statusOverlays = new Map<string, StatusOverlayItem[]>();
+/** 原回合打断 / 转后台交接元数据（按 threadId -> triggerMessageId 或 fromMessageId）。 */
+const turnHandoffs = new Map<string, ReadonlyMap<string, TurnHandoffRecord>>();
 /** 刚被读进去的消息 id → 读到的时间（「已读取」标记几秒后淡出）。 */
 const readAt = new Map<string, number>();
 const readMarkListeners = new Map<string, Set<() => void>>();
 const listeners = new Set<() => void>();
+const accountSignalListeners = new Set<(threadId?: string) => void>();
 const EMPTY: QueuedMessage[] = [];
 const EMPTY_TRIAGE_MAP: ReadonlyMap<string, RestoredInboxTriage> = new Map();
+const EMPTY_STATUS_OVERLAYS: StatusOverlayItem[] = [];
+const EMPTY_HANDOFF_MAP: ReadonlyMap<string, TurnHandoffRecord> = new Map();
 
 export type CommittedTriageAction =
-  | "steer_cut"
-  | "safe_boundary_revision"
-  | "delegated_parallel"
-  | "supplement"
-  | "cancelled";
+  | TriageCommittedAction
+  | LegacyTriageCommittedAction;
 
 export type InboxTriagePayload = {
   status?: unknown;
+  action?: unknown;
+  subIntent?: unknown;
   committedAction?: unknown;
   confidence?: unknown;
   lowConfidence?: unknown;
+  fallbackUsed?: unknown;
+  rationaleZh?: unknown;
+  phase?: unknown;
+  degradedReason?: unknown;
+  suspectedStall?: unknown;
   overrideEligible?: unknown;
   overrideAction?: unknown;
   suggestedOverride?: unknown;
@@ -118,8 +166,11 @@ export type InboxTriagePayload = {
   safeBoundaryRequired?: unknown;
   workerId?: unknown;
   workerTitle?: unknown;
+  demotedWorkerId?: unknown;
+  demotedTaskTitle?: unknown;
   messageId?: unknown;
   reason?: unknown;
+  statusSnapshot?: unknown;
 };
 
 export type RestoredInboxTriage = MidTurnTriageInfo & {
@@ -127,18 +178,19 @@ export type RestoredInboxTriage = MidTurnTriageInfo & {
   overrideExpiresAt?: number;
 };
 
-const COMMITTED_TRIAGE_ACTIONS = new Set<string>([
-  "steer_cut",
+const LEGACY_COMMITTED_ACTIONS = new Set<string>([
   "safe_boundary_revision",
   "delegated_parallel",
   "supplement",
-  "cancelled",
 ]);
 
 export function isCommittedTriageAction(
   value: unknown,
 ): value is CommittedTriageAction {
-  return typeof value === "string" && COMMITTED_TRIAGE_ACTIONS.has(value);
+  return (
+    isTriageCommittedAction(value) ||
+    (typeof value === "string" && LEGACY_COMMITTED_ACTIONS.has(value))
+  );
 }
 
 function parseOverrideExpiresAt(value: unknown): number | undefined {
@@ -150,23 +202,45 @@ function parseOverrideExpiresAt(value: unknown): number | undefined {
   return undefined;
 }
 
+export function isStatusSnapshot(value: unknown): value is StatusSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    isTriageExecutionPhase(rec.phase) &&
+    Array.isArray(rec.activeTools) &&
+    typeof rec.elapsedMs === "number" &&
+    typeof rec.msSinceLastEvent === "number" &&
+    typeof rec.suspectedStall === "boolean"
+  );
+}
+
 export function triageLabelForCommittedAction(
   committedAction: CommittedTriageAction,
   taskTitle?: string,
 ): string {
   switch (committedAction) {
+    case "queued":
+      return "已加入待发队列";
     case "steer_cut":
-      return "已切入当前回复 · 修订当前任务";
+      return "已打断上一轮，按新要求继续";
+    case "safe_boundary_steer":
     case "safe_boundary_revision":
-      return "已切入当前步骤边界 · 修订当前任务";
+      return "等待当前操作完成后，按新要求继续";
+    case "demoted_current_to_background":
+      return "原任务已转后台，主对话立即回复";
+    case "demote_pending_safe_boundary":
+      return "当前步骤完成后原任务转后台，随即回复此消息";
+    case "delegated_new_to_background":
     case "delegated_parallel":
       return taskTitle
-        ? `已派发后台并行任务「${taskTitle}」`
+        ? `已派发独立后台任务「${taskTitle}」`
         : "已派发独立后台任务并行推进";
+    case "status_replied":
+      return "已返回当前运行状态";
     case "supplement":
       return "已补充至当前对话";
     case "cancelled":
-      return "已取消";
+      return "已停止当前任务";
   }
 }
 
@@ -175,10 +249,16 @@ function statusForCommittedAction(
 ): MidTurnTriageStatus {
   switch (committedAction) {
     case "steer_cut":
+    case "safe_boundary_steer":
     case "safe_boundary_revision":
       return "revision";
+    case "demoted_current_to_background":
+    case "demote_pending_safe_boundary":
+    case "delegated_new_to_background":
     case "delegated_parallel":
       return "parallel";
+    case "queued":
+    case "status_replied":
     case "supplement":
       return "supplement";
     case "cancelled":
@@ -188,7 +268,7 @@ function statusForCommittedAction(
 
 /**
  * 统一规范化服务端 `POST /inbox`、`PATCH /inbox` 与 `GET /inbox` 返回的分诊元数据：
- * - 文案与状态严格按 `committedAction` 映射（绝不把 `delegated_parallel` 误标为步骤边界修订）；
+ * - 文案与状态严格按 `committedAction` 映射（兼容全部 8 个规范动作与历史值）；
  * - 纠偏胶囊严格受 `overrideEligible === true` 且未过期门控。
  */
 export function normalizeInboxTriage(
@@ -207,13 +287,19 @@ export function normalizeInboxTriage(
     ? payload.committedAction
     : undefined;
   const rawTaskId =
-    typeof payload?.workerId === "string" && payload.workerId.trim()
-      ? payload.workerId.trim()
-      : fallback?.workerId?.trim() || undefined;
+    (typeof payload?.demotedWorkerId === "string" &&
+    payload.demotedWorkerId.trim()
+      ? payload.demotedWorkerId.trim()
+      : typeof payload?.workerId === "string" && payload.workerId.trim()
+        ? payload.workerId.trim()
+        : fallback?.workerId?.trim()) || undefined;
   const rawTaskTitle =
-    typeof payload?.workerTitle === "string" && payload.workerTitle.trim()
-      ? payload.workerTitle.trim()
-      : fallback?.workerTitle?.trim() || undefined;
+    (typeof payload?.demotedTaskTitle === "string" &&
+    payload.demotedTaskTitle.trim()
+      ? payload.demotedTaskTitle.trim()
+      : typeof payload?.workerTitle === "string" && payload.workerTitle.trim()
+        ? payload.workerTitle.trim()
+        : fallback?.workerTitle?.trim()) || undefined;
 
   let triageStatus: MidTurnTriageStatus | undefined;
   if (committedAction) {
@@ -244,13 +330,20 @@ export function normalizeInboxTriage(
     Boolean(recommendedOverride) &&
     notExpired;
 
+  const rationaleZh =
+    typeof payload?.rationaleZh === "string" && payload.rationaleZh.trim()
+      ? payload.rationaleZh.trim()
+      : undefined;
+
   let reason: string | undefined;
   if (committedAction) {
     reason = triageLabelForCommittedAction(committedAction, rawTaskTitle);
+  } else if (rationaleZh) {
+    reason = rationaleZh;
   } else if (typeof payload?.reason === "string" && payload.reason.trim()) {
     reason = payload.reason.trim();
   } else if (triageStatus === "revision" && payload?.safeBoundaryRequired) {
-    reason = "已切入当前步骤边界 · 修订当前任务";
+    reason = "等待当前操作完成后，按新要求继续";
   }
 
   const targetMessageId =
@@ -258,21 +351,57 @@ export function normalizeInboxTriage(
       ? payload.messageId.trim()
       : messageId;
 
+  const snapshot = isStatusSnapshot(payload?.statusSnapshot)
+    ? payload.statusSnapshot
+    : undefined;
+
   return {
     messageId: targetMessageId,
     status: triageStatus,
     ...(committedAction ? { committedAction } : {}),
+    ...(isTriageAction(payload?.action) ? { action: payload.action } : {}),
+    ...(isTriageSubIntent(payload?.subIntent)
+      ? { subIntent: payload.subIntent }
+      : {}),
+    ...(isTriageExecutionPhase(payload?.phase)
+      ? { phase: payload.phase }
+      : {}),
     ...(typeof payload?.confidence === "number"
       ? { confidence: payload.confidence }
       : {}),
+    ...(typeof payload?.lowConfidence === "boolean"
+      ? { lowConfidence: payload.lowConfidence }
+      : {}),
+    ...(typeof payload?.fallbackUsed === "boolean"
+      ? { fallbackUsed: payload.fallbackUsed }
+      : {}),
+    ...(rationaleZh ? { rationaleZh } : {}),
+    ...(typeof payload?.safeBoundaryRequired === "boolean"
+      ? { safeBoundaryRequired: payload.safeBoundaryRequired }
+      : {}),
+    ...(typeof payload?.degradedReason === "string"
+      ? { degradedReason: payload.degradedReason }
+      : {}),
+    ...(typeof payload?.suspectedStall === "boolean"
+      ? { suspectedStall: payload.suspectedStall }
+      : {}),
     canOverride,
-    ...(canOverride && recommendedOverride ? { recommendedOverride } : {}),
+    overrideEligible: canOverride,
+    ...(canOverride && recommendedOverride
+      ? {
+          recommendedOverride,
+          overrideAction: recommendedOverride,
+        }
+      : {}),
     ...(canOverride && overrideExpiresAt !== undefined
       ? { overrideExpiresAt }
       : {}),
-    ...(rawTaskId ? { taskId: rawTaskId } : {}),
-    ...(rawTaskTitle ? { taskTitle: rawTaskTitle } : {}),
+    ...(rawTaskId ? { taskId: rawTaskId, demotedWorkerId: rawTaskId } : {}),
+    ...(rawTaskTitle
+      ? { taskTitle: rawTaskTitle, demotedTaskTitle: rawTaskTitle }
+      : {}),
     ...(reason ? { reason } : {}),
+    ...(snapshot ? { statusSnapshot: snapshot } : {}),
     updatedAt: new Date(now).toISOString(),
   };
 }
@@ -354,6 +483,143 @@ export function restoredInboxTriageFor(
   return (threadId && restoredTriage.get(threadId)) || EMPTY_TRIAGE_MAP;
 }
 
+export function statusOverlaysFor(
+  threadId: string | null | undefined,
+): StatusOverlayItem[] {
+  return (threadId && statusOverlays.get(threadId)) || EMPTY_STATUS_OVERLAYS;
+}
+
+export function turnHandoffsFor(
+  threadId: string | null | undefined,
+): ReadonlyMap<string, TurnHandoffRecord> {
+  return (threadId && turnHandoffs.get(threadId)) || EMPTY_HANDOFF_MAP;
+}
+
+export function recordStatusOverlay(
+  threadId: string,
+  item: StatusOverlayItem,
+): void {
+  const current = statusOverlaysFor(threadId);
+  const next = [...current.filter((other) => other.id !== item.id), item];
+  statusOverlays.set(threadId, next);
+  emit();
+}
+
+export function clearStatusOverlays(threadId: string): void {
+  if (!statusOverlays.delete(threadId)) return;
+  emit();
+}
+
+export function recordTurnHandoff(
+  threadId: string,
+  record: TurnHandoffRecord,
+): void {
+  const prev = turnHandoffs.get(threadId);
+  const next = new Map(prev ?? []);
+  const key = record.fromMessageId?.trim() || record.triggerMessageId;
+  next.set(key, record);
+  if (record.triggerMessageId && record.triggerMessageId !== key) {
+    next.set(record.triggerMessageId, record);
+  }
+  turnHandoffs.set(threadId, next);
+  emit();
+}
+
+export function clearTurnHandoff(threadId: string, key: string): void {
+  const prev = turnHandoffs.get(threadId);
+  if (!prev?.has(key)) return;
+  const next = new Map(prev);
+  next.delete(key);
+  if (next.size > 0) turnHandoffs.set(threadId, next);
+  else turnHandoffs.delete(threadId);
+  emit();
+}
+
+export function useStatusOverlays(
+  threadId: string | null | undefined,
+): StatusOverlayItem[] {
+  return useSyncExternalStore(
+    subscribe,
+    () => statusOverlaysFor(threadId),
+    () => EMPTY_STATUS_OVERLAYS,
+  );
+}
+
+export function useTurnHandoffs(
+  threadId: string | null | undefined,
+): ReadonlyMap<string, TurnHandoffRecord> {
+  return useSyncExternalStore(
+    subscribe,
+    () => turnHandoffsFor(threadId),
+    () => EMPTY_HANDOFF_MAP,
+  );
+}
+
+const INBOX_SYNC_CHANNEL = "chisabot-inbox-sync";
+const INBOX_TAB_ID =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `inbox-tab-${Math.random().toString(36).slice(2)}`;
+let broadcastSyncInstalled = false;
+
+/** 跨标签页广播收件箱变更（同浏览器立即同步，不等待轮询）。 */
+export function broadcastInboxSync(threadId: string): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(INBOX_SYNC_CHANNEL);
+    channel.postMessage({
+      type: "inbox-changed",
+      threadId,
+      senderTabId: INBOX_TAB_ID,
+    });
+    channel.close();
+  } catch {
+    // 浏览器限制时静默退避。
+  }
+}
+
+export function installInboxBroadcastSync(): void {
+  if (broadcastSyncInstalled || typeof BroadcastChannel === "undefined") return;
+  broadcastSyncInstalled = true;
+  try {
+    const channel = new BroadcastChannel(INBOX_SYNC_CHANNEL);
+    channel.onmessage = (
+      event: MessageEvent<{
+        type?: string;
+        threadId?: string;
+        senderTabId?: string;
+      }>,
+    ) => {
+      const data = event.data;
+      if (!data || data.senderTabId === INBOX_TAB_ID) return;
+      if (data.type === "inbox-changed") {
+        notifyInboxAccountSignal(
+          typeof data.threadId === "string" ? data.threadId : undefined,
+        );
+      }
+    };
+  } catch {
+    broadcastSyncInstalled = false;
+  }
+}
+
+/** 服务端账号信号 `inboxChanged` 或同浏览器跨标签页广播触发时，通知挂载中的对话拉取最新队列。 */
+export function notifyInboxAccountSignal(threadId?: string): void {
+  for (const listener of [...accountSignalListeners]) {
+    listener(threadId);
+  }
+}
+
+export function subscribeInboxAccountSignal(
+  listener: (threadId?: string) => void,
+): () => void {
+  installInboxBroadcastSync();
+  accountSignalListeners.add(listener);
+  return () => {
+    accountSignalListeners.delete(listener);
+  };
+}
+
 export function useQueuedMessages(
   threadId: string | null | undefined,
 ): QueuedMessage[] {
@@ -402,7 +668,7 @@ export type QueueMessageResponse = {
   queued?: boolean;
   status?: string;
   stopping?: boolean;
-  mode?: "steer" | "queue";
+  mode?: "smart" | "steer" | "queue";
   steerAction?: QueuedSteerAction;
   committedAction?: CommittedTriageAction | string;
   overrideEligible?: boolean;
@@ -410,7 +676,21 @@ export type QueueMessageResponse = {
   overrideExpiresAt?: number | string;
   workerId?: string;
   workerTitle?: string;
+  demotedWorkerId?: string;
+  demotedTaskTitle?: string;
+  demotedWorker?: {
+    id?: string;
+    title?: string;
+    status?: string;
+    mode?: string;
+  };
+  fromMessageId?: string;
+  fromRunId?: string;
+  nextRunId?: string;
+  commandId?: string;
   messageId?: string;
+  statusSnapshot?: StatusSnapshot;
+  canDemote?: boolean;
   triage?: InboxTriagePayload;
 };
 
@@ -421,11 +701,11 @@ export async function queueMessage(
     ? crypto.randomUUID()
     : draft.message.id,
   options: Pick<ClientOptions, "signal" | "timeoutMs"> & {
-    mode?: "steer" | "queue";
+    mode?: "smart" | "steer" | "queue";
     onResponse?: (body: QueueMessageResponse) => void;
   } = {},
 ): Promise<"queued" | "send" | "failed"> {
-  const mode = options.mode ?? "steer";
+  const mode = options.mode ?? "smart";
   const text =
     typeof draft === "string" ? draft : inboxMessageText(draft.message);
   const item: QueuedMessage = {
@@ -449,8 +729,9 @@ export async function queueMessage(
   const update = (
     status: QueuedStatus,
     extra?: {
-      deliveryMode?: "steer" | "queue";
+      deliveryMode?: "smart" | "steer" | "queue";
       steerAction?: QueuedSteerAction;
+      holdReason?: QueueHoldReason;
       error?: string;
     },
   ) =>
@@ -516,30 +797,116 @@ export async function queueMessage(
       );
       return "send";
     }
-    const isDelegated =
+    const committed =
+      body.committedAction ??
+      (typeof body.triage?.committedAction === "string"
+        ? body.triage.committedAction
+        : undefined);
+    const snapshot = isStatusSnapshot(body.statusSnapshot)
+      ? body.statusSnapshot
+      : isStatusSnapshot(body.triage?.statusSnapshot)
+        ? body.triage.statusSnapshot
+        : undefined;
+    const isStatusReply =
+      committed === "status_replied" || Boolean(snapshot);
+    const isDelegatedOrDemoted =
       body.status === "delegated" ||
       body.steerAction === "delegated" ||
-      body.committedAction === "delegated_parallel" ||
-      body.triage?.committedAction === "delegated_parallel";
-    if (["read", "answered", "withdrawn", "merged"].includes(body.status ?? ""))
+      committed === "delegated_parallel" ||
+      committed === "delegated_new_to_background" ||
+      committed === "demoted_current_to_background" ||
+      committed === "demote_pending_safe_boundary";
+    if (isStatusReply && snapshot) {
+      // 零打扰 status_check 永不进正式对话流或待发队列，写入瞬态状态浮层。
+      set(
+        threadId,
+        queuedFor(threadId).filter((other) => other.id !== id),
+      );
+      recordStatusOverlay(threadId, {
+        id: body.messageId?.trim() || id,
+        text,
+        snapshot,
+        canDemote:
+          typeof body.canDemote === "boolean"
+            ? body.canDemote
+            : !snapshot.suspectedStall,
+        createdAt: Date.now(),
+      });
+    } else if (
+      ["read", "answered", "withdrawn", "merged"].includes(body.status ?? "")
+    )
       markRead(threadId, id);
-    else if (isDelegated)
-      // 后端已将直插输入持久化为正式对话消息并派发后台任务：不留在待补发队列中，防止主回合结束后重复发送或出现双影。
+    else if (isDelegatedOrDemoted)
+      // 后端已将直插输入持久化为正式对话消息或触发原任务转后台：不留在待补发队列中，防止主回合结束后重复发送或出现双影。
       set(
         threadId,
         queuedFor(threadId).filter((other) => other.id !== id),
       );
     else
       update(
-        ["paused", "owed", "stopped"].includes(body.status ?? "")
-          ? "paused"
-          : "queued",
+        body.status === "held"
+          ? "held"
+          : ["paused", "owed", "stopped"].includes(body.status ?? "")
+            ? "paused"
+            : "queued",
         {
           ...(body.mode ? { deliveryMode: body.mode } : {}),
           ...(body.steerAction ? { steerAction: body.steerAction } : {}),
         },
       );
+    if (
+      committed === "demoted_current_to_background" ||
+      committed === "demote_pending_safe_boundary" ||
+      committed === "steer_cut" ||
+      committed === "safe_boundary_steer"
+    ) {
+      const workerId =
+        body.demotedWorkerId ??
+        body.demotedWorker?.id ??
+        body.workerId ??
+        (typeof body.triage?.demotedWorkerId === "string"
+          ? body.triage.demotedWorkerId
+          : typeof body.triage?.workerId === "string"
+            ? body.triage.workerId
+            : null);
+      const workerTitle =
+        body.demotedTaskTitle ??
+        body.demotedWorker?.title ??
+        body.workerTitle ??
+        (typeof body.triage?.demotedTaskTitle === "string"
+          ? body.triage.demotedTaskTitle
+          : typeof body.triage?.workerTitle === "string"
+            ? body.triage.workerTitle
+            : null);
+      recordTurnHandoff(threadId, {
+        fromMessageId: body.fromMessageId ?? null,
+        fromRunId: body.fromRunId ?? null,
+        triggerMessageId: body.messageId?.trim() || id,
+        kind:
+          committed === "demoted_current_to_background"
+            ? "demoted_to_background"
+            : committed === "demote_pending_safe_boundary"
+              ? "demote_pending_safe_boundary"
+              : "interrupted",
+        workerId,
+        workerTitle,
+        rationaleZh:
+          typeof body.triage?.rationaleZh === "string"
+            ? body.triage.rationaleZh
+            : null,
+        canRestoreToBackground:
+          body.overrideEligible === true &&
+          (body.overrideAction === "restore_interrupted_to_background" ||
+            body.triage?.overrideAction ===
+              "restore_interrupted_to_background"),
+        overrideExpiresAt: parseOverrideExpiresAt(
+          body.overrideExpiresAt ?? body.triage?.overrideExpiresAt,
+        ),
+        updatedAt: Date.now(),
+      });
+    }
     draftFilesAccepted(item.message?.content);
+    broadcastInboxSync(threadId);
     options.onResponse?.(body);
     return "queued";
   } catch (reason) {
@@ -552,40 +919,114 @@ export async function queueMessage(
   }
 }
 
+export type PatchInboxPayload =
+  | { id: string; action: "steer" | "promote_now" | "remove" }
+  | { id: string; action: "edit"; text: string }
+  | { id: string; action: "move"; toIndex: number }
+  | { action: "resume_queue" | "clear_held" };
+
+export type PatchInboxResult = {
+  ok: boolean;
+  steerAction?: QueuedSteerAction;
+  dispatched?: boolean;
+  nextRunId?: string;
+  commandId?: string;
+  error?: string;
+  code?: string;
+};
+
 export async function patchInboxMessage(
   threadId: string,
-  payload:
-    | { id: string; action: "steer" | "remove" }
-    | { id: string; action: "edit"; text: string },
+  payload: PatchInboxPayload,
   options: Pick<ClientOptions, "signal" | "timeoutMs"> = {},
-): Promise<{ ok: boolean; steerAction?: QueuedSteerAction }> {
+): Promise<PatchInboxResult> {
   try {
     const response = await tryClient(api(threadId), {
       ...options,
       method: "PATCH",
       body: payload,
     });
-    if (!response.ok) return { ok: false };
-    const body = (await response.json()) as {
+    const body = (await response.json().catch(() => null)) as {
       ok?: boolean;
       withdrawn?: boolean;
       steerAction?: QueuedSteerAction;
+      dispatched?: boolean;
+      nextRunId?: string;
+      commandId?: string;
+      error?: string;
+      code?: string;
       item?: {
         id: string;
         status?: string;
-        deliveryMode?: "steer" | "queue";
+        deliveryMode?: "smart" | "steer" | "queue";
         message?: InboxMessage;
       };
     } | null;
+    if (!response.ok) {
+      return {
+        ok: false,
+        ...(typeof body?.error === "string" ? { error: body.error } : {}),
+        ...(typeof body?.code === "string" ? { code: body.code } : {}),
+      };
+    }
     if (payload.action === "remove") {
-      if (body?.withdrawn === true) {
+      if (body?.withdrawn === true || body?.ok === true) {
         set(
           threadId,
           queuedFor(threadId).filter((other) => other.id !== payload.id),
         );
+        broadcastInboxSync(threadId);
         return { ok: true };
       }
       return { ok: false };
+    }
+    if (payload.action === "clear_held") {
+      set(
+        threadId,
+        queuedFor(threadId).filter(
+          (other) => other.status !== "held" && other.status !== "paused",
+        ),
+      );
+      broadcastInboxSync(threadId);
+      return { ok: true };
+    }
+    if (payload.action === "resume_queue") {
+      set(
+        threadId,
+        queuedFor(threadId).map((other) =>
+          other.status === "held" || other.status === "paused"
+            ? { ...other, status: "queued" as const }
+            : other,
+        ),
+      );
+      broadcastInboxSync(threadId);
+      return {
+        ok: true,
+        ...(body?.dispatched ? { dispatched: true } : {}),
+        ...(typeof body?.nextRunId === "string"
+          ? { nextRunId: body.nextRunId }
+          : {}),
+        ...(typeof body?.commandId === "string"
+          ? { commandId: body.commandId }
+          : {}),
+      };
+    }
+    if (payload.action === "move") {
+      const current = [...queuedFor(threadId)];
+      const from = current.findIndex((other) => other.id === payload.id);
+      if (from >= 0) {
+        const clamped = Math.max(
+          0,
+          Math.min(current.length - 1, payload.toIndex),
+        );
+        const [moved] = current.splice(from, 1);
+        if (moved) {
+          current.splice(clamped, 0, moved);
+          set(threadId, current);
+        }
+      }
+      broadcastInboxSync(threadId);
+      return { ok: true };
     }
     if (payload.action === "edit") {
       const trimmed = payload.text.trim();
@@ -610,23 +1051,44 @@ export async function patchInboxMessage(
             : other,
         ),
       );
+      broadcastInboxSync(threadId);
       return { ok: true };
     }
-    set(
-      threadId,
-      queuedFor(threadId).map((other) =>
-        other.id === payload.id
-          ? {
-              ...other,
-              deliveryMode: "steer",
-              ...(body?.steerAction ? { steerAction: body.steerAction } : {}),
-            }
-          : other,
-      ),
-    );
+    if (payload.action !== "promote_now" && payload.action !== "steer") {
+      return { ok: true };
+    }
+    const targetId = payload.id;
+    // `promote_now` / legacy `steer`: remove from queue when dispatched immediately or switch to smart/steer.
+    if (body?.dispatched || body?.nextRunId) {
+      set(
+        threadId,
+        queuedFor(threadId).filter((other) => other.id !== targetId),
+      );
+    } else {
+      set(
+        threadId,
+        queuedFor(threadId).map((other) =>
+          other.id === targetId
+            ? {
+                ...other,
+                deliveryMode: "smart",
+                ...(body?.steerAction ? { steerAction: body.steerAction } : {}),
+              }
+            : other,
+        ),
+      );
+    }
+    broadcastInboxSync(threadId);
     return {
       ok: true,
       ...(body?.steerAction ? { steerAction: body.steerAction } : {}),
+      ...(body?.dispatched ? { dispatched: true } : {}),
+      ...(typeof body?.nextRunId === "string"
+        ? { nextRunId: body.nextRunId }
+        : {}),
+      ...(typeof body?.commandId === "string"
+        ? { commandId: body.commandId }
+        : {}),
     };
   } catch {
     return { ok: false };
@@ -762,7 +1224,12 @@ export type InboxState = {
     messageId?: string;
     status: string;
     kind: string;
-    deliveryMode?: "steer" | "queue";
+    deliveryMode?: "smart" | "steer" | "queue";
+    queueOrder?: number;
+    holdReason?: QueueHoldReason | string | null;
+    routeStrategy?: string | null;
+    demotedWorkerId?: string | null;
+    statusSnapshot?: StatusSnapshot | null;
     workerId?: string;
     workerTitle?: string;
     triage?: InboxTriagePayload;
@@ -840,7 +1307,9 @@ export function applyInboxState(threadId: string, state: InboxState) {
     state.items
       .filter(
         (item) =>
-          ["queued", "paused", "owed", "stopped"].includes(item.status) &&
+          ["queued", "held", "paused", "owed", "stopped"].includes(
+            item.status,
+          ) &&
           (item.kind === "message" ||
             (item.kind === "worker_result" &&
               (state.paused || item.status !== "queued"))),
@@ -853,25 +1322,35 @@ export function applyInboxState(threadId: string, state: InboxState) {
     const item = active.get(old.id);
     if (item) {
       const { message: _held, ...rest } = old;
+      const resolvedHoldReason = isQueueHoldReason(item.holdReason)
+        ? item.holdReason
+        : undefined;
+      const nextStatus: QueuedStatus =
+        old.status === "failed"
+          ? "failed"
+          : item.status === "held"
+            ? "held"
+            : item.status === "queued" && !state.paused
+              ? "queued"
+              : resolvedHoldReason
+                ? "held"
+                : "paused";
       next.push({
         ...rest,
         ...visibleMessage(item),
         skillIds: item.message.metadata?.chisabotInbox?.skillIds,
         ...(item.deliveryMode ? { deliveryMode: item.deliveryMode } : {}),
-        // A failed send stays failed until the person retries it; the server still holding the
-        // row as queued must not turn it back into something this tab sends on its own.
-        status:
-          old.status === "failed"
-            ? "failed"
-            : item.status === "queued" && !state.paused
-              ? "queued"
-              : "paused",
+        ...(typeof item.queueOrder === "number"
+          ? { queueOrder: item.queueOrder }
+          : {}),
+        ...(resolvedHoldReason ? { holdReason: resolvedHoldReason } : {}),
+        status: nextStatus,
       });
       active.delete(old.id);
     } else if (!known.has(old.id) && !old.remote) {
       next.push(
         state.paused && old.status === "queued"
-          ? { ...old, status: "paused" }
+          ? { ...old, status: "held" }
           : old,
       );
     }
@@ -883,6 +1362,17 @@ export function applyInboxState(threadId: string, state: InboxState) {
         ? content.replace(/^⟦chisabot:[^⟧]*⟧\s*/, "").split("\n")[0] ||
           "后台任务结果"
         : content;
+    const resolvedHoldReason = isQueueHoldReason(item.holdReason)
+      ? item.holdReason
+      : undefined;
+    const nextStatus: QueuedStatus =
+      item.status === "held"
+        ? "held"
+        : item.status === "queued" && !state.paused
+          ? "queued"
+          : resolvedHoldReason
+            ? "held"
+            : "paused";
     if (text || Array.isArray(item.message.content))
       next.push({
         id: item.id,
@@ -890,23 +1380,67 @@ export function applyInboxState(threadId: string, state: InboxState) {
         ...visibleMessage(item),
         skillIds: item.message.metadata?.chisabotInbox?.skillIds,
         ...(item.deliveryMode ? { deliveryMode: item.deliveryMode } : {}),
+        ...(typeof item.queueOrder === "number"
+          ? { queueOrder: item.queueOrder }
+          : {}),
+        ...(resolvedHoldReason ? { holdReason: resolvedHoldReason } : {}),
         kind: item.kind === "worker_result" ? "worker_result" : "message",
-        status: item.status === "queued" && !state.paused ? "queued" : "paused",
+        status: nextStatus,
         at: Date.now(),
         ...(own.has(item.id) ? {} : { remote: true }),
       });
   }
-  // CB-104: held items read in the order they were sent (a read-then-held one was re-added last).
+  // 尊重 queueOrder，退化到服务端返回顺序。
   const order = new Map(state.items.map((item, index) => [item.id, index]));
-  next.sort(
-    (a, b) =>
+  next.sort((a, b) => {
+    if (
+      typeof a.queueOrder === "number" &&
+      typeof b.queueOrder === "number" &&
+      a.queueOrder !== b.queueOrder
+    ) {
+      return a.queueOrder - b.queueOrder;
+    }
+    return (
       (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-      (order.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-  );
+      (order.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+    );
+  });
   // CB-104: a supplement held by Stop got no reply — it must not keep a 「已读取」 mark.
   for (const item of next)
-    if (item.status === "paused" && readAt.delete(item.id))
+    if (
+      (item.status === "paused" || item.status === "held") &&
+      readAt.delete(item.id)
+    )
       notifyReadMark(item.id);
+
+  // 恢复非落库 status_check 瞬态状态浮层（刷新不丢，且不污染正式对话流）。
+  const nextOverlays: StatusOverlayItem[] = [];
+  if (state.running) {
+    for (const item of state.items) {
+      if (item.routeStrategy !== "status_check") continue;
+      const snap = isStatusSnapshot(item.statusSnapshot)
+        ? item.statusSnapshot
+        : isStatusSnapshot(item.triage?.statusSnapshot)
+          ? item.triage.statusSnapshot
+          : null;
+      if (!snap) continue;
+      nextOverlays.push({
+        id: item.messageId?.trim() || item.id,
+        text: inboxMessageText(item.message),
+        snapshot: snap,
+        canDemote: !snap.suspectedStall,
+        createdAt: Date.now(),
+      });
+    }
+  }
+  const prevOverlays = statusOverlays.get(threadId) ?? EMPTY_STATUS_OVERLAYS;
+  const overlaysChanged =
+    JSON.stringify(prevOverlays.map((o) => [o.id, o.text, o.snapshot])) !==
+    JSON.stringify(nextOverlays.map((o) => [o.id, o.text, o.snapshot]));
+  if (overlaysChanged) {
+    if (nextOverlays.length > 0) statusOverlays.set(threadId, nextOverlays);
+    else statusOverlays.delete(threadId);
+  }
 
   // 叠加尚未终态的分诊状态与可纠偏窗口元数据到对应正式消息 ID（绝不制造重复用户气泡）。
   const nextTriage = new Map<string, RestoredInboxTriage>();
@@ -945,7 +1479,7 @@ export function applyInboxState(threadId: string, state: InboxState) {
 
   const queueChanged = JSON.stringify(next) !== JSON.stringify(current);
   if (queueChanged) set(threadId, next);
-  else if (triageChanged) emit();
+  else if (triageChanged || overlaysChanged) emit();
 }
 
 /**
@@ -1059,6 +1593,8 @@ export function resetPrefetchedInboxState(): void {
 export function resetQueuedMessages(): void {
   queues.clear();
   restoredTriage.clear();
+  statusOverlays.clear();
+  turnHandoffs.clear();
   readAt.clear();
   resetPrefetchedInboxState();
   emit();

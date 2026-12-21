@@ -1,9 +1,23 @@
+import type { Message } from "@ag-ui/client";
+import type { BusySendMode } from "../../../shared/user-preferences";
 import type { ConversationCommands } from "../conversations/commands";
-import type { MidTurnTriageClassifier } from "../conversations/mid-turn-triage";
+import type {
+  DemoteSnapshotCache,
+  MidTurnTriageClassifier,
+} from "../conversations/mid-turn-triage";
+import type { RuntimeResourceLockRegistry } from "../conversations/runtime-resource-locks";
 import type { Database } from "../db/client";
+import type { UnsafeSqlRunner } from "../db/runtime-tables/types";
 import type { ThreadInbox } from "../thread-inbox";
 import type { createThreadMessagesCache } from "../thread-messages-delta";
-import type { WorkerCancelOutcome, WorkerTaskInput } from "../workers/types";
+import type {
+  CreateStagingDemotedWorkerInput,
+  StagingWorkerRecord,
+  UpdateStagingDemotedWorkerPatch,
+  WorkerCancelOutcome,
+  WorkerStatusEventPayload,
+  WorkerTaskInput,
+} from "../workers/types";
 import type { PostgresAgentRunner } from "./agent-runner";
 import type { ConversationStore, ThreadMetaRow } from "./conversation-store";
 
@@ -21,6 +35,26 @@ export type ThreadRouteWorkers = {
     dispatchKey?: string | null;
     taskInput?: WorkerTaskInput | null;
   }): Promise<{ id: string; title: string; status: string }>;
+  createStagingDemotedWorker?(
+    input: CreateStagingDemotedWorkerInput,
+  ): Promise<StagingWorkerRecord>;
+  updateStagingDemotedWorker?(
+    workerId: string,
+    patch: UpdateStagingDemotedWorkerPatch,
+  ): Promise<StagingWorkerRecord | null>;
+  activateStagingWorkerInTx?(
+    tx: UnsafeSqlRunner,
+    workerId: string,
+    options?: { targetStatus?: "queued" | "waiting" | "running" },
+  ): Promise<unknown>;
+  discardStagingWorker?(workerId: string, reason?: string): Promise<unknown>;
+  attachExternalTask?(
+    workerId: string,
+    taskId: string,
+    options?: { fromRunId?: string; workspaceLockKey?: string | null },
+  ): Promise<void>;
+  setOnStatusEvent?(fn: (event: WorkerStatusEventPayload) => void): void;
+  pump?(): void | Promise<void>;
   steer(
     threadId: string,
     workerId: string,
@@ -39,12 +73,24 @@ export type StartedThreadRouteWorkers = ThreadRouteWorkers & {
   start: NonNullable<ThreadRouteWorkers["start"]>;
 };
 
+export type ServerQueuedTurnDispatchInput = {
+  threadId: string;
+  actorId: string;
+  agentId: string;
+  runId: string;
+  commandId: string;
+  message: Message;
+  forwardedProps?: Record<string, unknown>;
+};
+
 export type ThreadRoutesContext = {
   database: Database;
   store: ConversationStore;
   runner: PostgresAgentRunner;
   inbox: ThreadInbox;
   commands: ConversationCommands;
+  resourceLocks: RuntimeResourceLockRegistry;
+  demoteSnapshots: DemoteSnapshotCache;
   messagesCache: ReturnType<typeof createThreadMessagesCache>;
   contextReading(
     threadId: string,
@@ -64,6 +110,9 @@ export type ThreadRoutesContext = {
   lastSentAt(threadId: string): Promise<unknown>;
   getWorkers(): ThreadRouteWorkers | undefined;
   getTriageClassifier(): MidTurnTriageClassifier | undefined;
+  getBusySendMode?(actorId: string): Promise<BusySendMode>;
+  publishInboxChanged?(actorId: string): void;
+  dispatchServerTurn?(input: ServerQueuedTurnDispatchInput): Promise<void>;
 };
 
 export type ThreadRouteInput = {

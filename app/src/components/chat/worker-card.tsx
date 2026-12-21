@@ -304,18 +304,28 @@ export function WorkerCardBody({
       >
         <TurnTimelineNode
           meta={
-            <span
-              className={cn(
-                "tl-branch-badge",
-                ok
-                  ? "is-done"
-                  : !active && worker.status !== "cancelled"
-                    ? "is-failed"
-                    : undefined,
-              )}
-              data-testid="worker-status"
-            >
-              {WORKER_STATUS_ZH[worker.status]}
+            <span className="inline-flex items-center gap-1.5">
+              {worker.originKind === "demoted_turn" ? (
+                <span
+                  className="tl-branch-badge"
+                  data-testid="worker-demoted-badge"
+                >
+                  {"主对话转入"}
+                </span>
+              ) : null}
+              <span
+                className={cn(
+                  "tl-branch-badge",
+                  ok
+                    ? "is-done"
+                    : !active && worker.status !== "cancelled"
+                      ? "is-failed"
+                      : undefined,
+                )}
+                data-testid="worker-status"
+              >
+                {WORKER_STATUS_ZH[worker.status]}
+              </span>
             </span>
           }
           state={workerNodeState(worker.status)}

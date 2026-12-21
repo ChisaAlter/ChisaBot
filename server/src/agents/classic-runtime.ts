@@ -15,7 +15,14 @@ import {
 } from "ai";
 import { Observable } from "rxjs";
 import type { z } from "zod";
+import type { ActiveToolSummary, TriageExecutionPhase } from "../../../shared/interaction-protocol";
 import { buildLengthTruncationContinuation } from "../../../shared/model-routing";
+import {
+  MID_TURN_CONTROL_PROTOCOL,
+  type MidTurnControlCapability,
+  type MidTurnControlParticipant,
+} from "../conversations/mid-turn-control";
+import { wrapImportedMessagesForModel } from "../imported-history";
 import {
   applyWorkbenchParentSlot,
   compileParentPromptWithWorkbench,
@@ -23,7 +30,6 @@ import {
 } from "../prompts/workbench-store";
 import { prunePriorTurnPreambles } from "./preamble-prune";
 import type { CompiledTurnPrompt } from "./prompt-compiler";
-import { wrapImportedMessagesForModel } from "../imported-history";
 
 /** Compatibility for existing builtin bindings. New DSH bindings own their own loop. */
 export type ClassicAgentConfiguration =
@@ -38,6 +44,7 @@ export type ClassicAgentConfiguration =
       tools?: {
         name: string;
         description: string;
+        effect?: "read" | "write" | "yield";
         parameters: z.ZodType;
         execute: (
           args: unknown,
@@ -221,18 +228,140 @@ function configuredModel(
   throw new Error(`Unsupported builtin model provider: ${provider}`);
 }
 
+const MAX_PARTIAL_EXCERPT_CHARS = 600;
+
 /** AI SDK executes granted tools; this adapter only translates the stream into the shared wire contract. */
-export class ClassicRuntimeAgent extends AbstractAgent {
+export class ClassicRuntimeAgent
+  extends AbstractAgent
+  implements MidTurnControlParticipant
+{
   private abortController?: AbortController;
+  private activeState?: {
+    runId: string;
+    startedAtMs: number;
+    attemptStartedAtMs: number;
+    lastEventAtMs: number;
+    hasEmittedFirstChunkInAttempt: boolean;
+    visiblePartialText: string;
+    activeTools: Map<
+      string,
+      { name: string; effect: "read" | "write" | "yield"; startedAtMs: number }
+    >;
+    recentTools: ActiveToolSummary[];
+    demotePending: boolean;
+    demoteWorkerId?: string;
+  };
+
+  readonly [MID_TURN_CONTROL_PROTOCOL] = (): MidTurnControlCapability => ({
+    kernel: "classic",
+    inspectExecutionPhase: () => this.inspectExecutionPhase(),
+    inspectActiveContext: () => this.inspectActiveContext(),
+    demoteActiveTurn: async (input) => this.demoteActiveTurn(input),
+  });
+
   constructor(readonly config: ClassicAgentConfiguration) {
     super();
+  }
+
+  inspectExecutionPhase(): TriageExecutionPhase {
+    const state = this.activeState;
+    if (!state) return "boundary";
+    let hasWrite = false;
+    let hasRead = false;
+    for (const tool of state.activeTools.values()) {
+      if (tool.effect === "write") hasWrite = true;
+      else hasRead = true;
+    }
+    if (hasWrite) return "write_tool";
+    if (hasRead) return "read_tool";
+    return "model_streaming";
+  }
+
+  inspectActiveContext() {
+    const state = this.activeState;
+    if (!state) return null;
+    const now = Date.now();
+    const activeSummaries: ActiveToolSummary[] = [
+      ...state.activeTools.values(),
+    ].map((tool) => ({
+      name: tool.name,
+      effect: tool.effect,
+      status: "running",
+      elapsedMs: Math.max(0, now - tool.startedAtMs),
+    }));
+    const recentTools = [...activeSummaries, ...state.recentTools].slice(0, 5);
+    return {
+      runId: state.runId,
+      phase: this.inspectExecutionPhase(),
+      kernel: "classic" as const,
+      recentTools,
+      partialOutputExcerpt: state.visiblePartialText.slice(
+        -MAX_PARTIAL_EXCERPT_CHARS,
+      ),
+      elapsedMs: Math.max(0, now - state.startedAtMs),
+      msSinceLastEvent: Math.max(0, now - state.lastEventAtMs),
+      msSinceAttemptStart: Math.max(0, now - state.attemptStartedAtMs),
+      hasEmittedFirstChunkInAttempt: state.hasEmittedFirstChunkInAttempt,
+    };
+  }
+
+  hasActiveWriteTool(): boolean {
+    const state = this.activeState;
+    if (!state) return false;
+    for (const tool of state.activeTools.values()) {
+      if (tool.effect === "write") return true;
+    }
+    return false;
+  }
+
+  private demoteActiveTurn(input: {
+    workerId: string;
+    replacedByMessageId: string;
+  }) {
+    const state = this.activeState;
+    if (!state) {
+      return { accepted: false, reason: "no_active_run" };
+    }
+    const partial = state.visiblePartialText.slice(-MAX_PARTIAL_EXCERPT_CHARS);
+    state.demoteWorkerId = input.workerId;
+    if (this.hasActiveWriteTool()) {
+      // LangGraph red line: never abort an in-flight write tool; defer demotion to step boundary.
+      state.demotePending = true;
+      return {
+        accepted: true,
+        mode: "snapshot_handoff" as const,
+        deferredToSafeBoundary: true,
+        visiblePartialText: partial,
+      };
+    }
+    this.abortController?.abort("chisabot/demote");
+    return {
+      accepted: true,
+      mode: "snapshot_handoff" as const,
+      deferredToSafeBoundary: false,
+      visiblePartialText: partial,
+    };
   }
 
   run(input: RunAgentInput): Observable<BaseEvent> {
     return new Observable((observer) => {
       const controller = new AbortController();
       this.abortController = controller;
+      const now = Date.now();
+      const activeState: NonNullable<ClassicRuntimeAgent["activeState"]> = {
+        runId: input.runId,
+        startedAtMs: now,
+        attemptStartedAtMs: now,
+        lastEventAtMs: now,
+        hasEmittedFirstChunkInAttempt: false,
+        visiblePartialText: "",
+        activeTools: new Map(),
+        recentTools: [],
+        demotePending: false,
+      };
+      this.activeState = activeState;
       const emit = (event: Record<string, unknown>) => {
+        activeState.lastEventAtMs = Date.now();
         if (!observer.closed) observer.next(event as BaseEvent);
       };
       let textId: string | undefined, reasoningId: string | undefined;
@@ -290,12 +419,52 @@ export class ClassicRuntimeAgent extends AbstractAgent {
             },
           ]),
         );
-        for (const tool of this.config.tools ?? [])
+        for (const tool of this.config.tools ?? []) {
+          const toolEffect = tool.effect ?? "write";
           tools[tool.name] = {
             description: tool.description,
             inputSchema: tool.parameters as never,
-            execute: (args, context) => tool.execute(args, context),
+            execute: async (args, context) => {
+              const callId = context?.toolCallId ?? crypto.randomUUID();
+              const toolStartedAt = Date.now();
+              activeState.activeTools.set(callId, {
+                name: tool.name,
+                effect: toolEffect,
+                startedAtMs: toolStartedAt,
+              });
+              activeState.lastEventAtMs = toolStartedAt;
+              try {
+                return await tool.execute(args, context);
+              } finally {
+                activeState.activeTools.delete(callId);
+                activeState.lastEventAtMs = Date.now();
+                activeState.recentTools.unshift({
+                  name: tool.name,
+                  effect: toolEffect,
+                  status: "done",
+                  elapsedMs: Math.max(0, Date.now() - toolStartedAt),
+                });
+                if (activeState.recentTools.length > 5) {
+                  activeState.recentTools.length = 5;
+                }
+                if (
+                  activeState.demotePending &&
+                  !this.hasActiveWriteTool()
+                ) {
+                  queueMicrotask(() => {
+                    if (
+                      this.activeState === activeState &&
+                      activeState.demotePending &&
+                      !this.hasActiveWriteTool()
+                    ) {
+                      controller.abort("chisabot/demote");
+                    }
+                  });
+                }
+              }
+            },
           };
+        }
         const effectiveTools = [
           ...input.tools.map((tool) => ({
             name: tool.name,
@@ -395,6 +564,12 @@ export class ClassicRuntimeAgent extends AbstractAgent {
               break;
             case "text-delta":
               closeReasoning();
+              activeState.hasEmittedFirstChunkInAttempt = true;
+              if (typeof part.text === "string" && part.text.length > 0) {
+                activeState.visiblePartialText = (
+                  activeState.visiblePartialText + part.text
+                ).slice(-MAX_PARTIAL_EXCERPT_CHARS);
+              }
               if (!textId) {
                 textId = crypto.randomUUID();
                 emit({
@@ -424,6 +599,7 @@ export class ClassicRuntimeAgent extends AbstractAgent {
               });
               break;
             case "reasoning-delta":
+              activeState.hasEmittedFirstChunkInAttempt = true;
               if (!reasoningId) {
                 closeText();
                 reasoningId = crypto.randomUUID();
@@ -496,6 +672,14 @@ export class ClassicRuntimeAgent extends AbstractAgent {
             case "error":
               throw part.error;
             case "abort":
+              if (
+                controller.signal.aborted &&
+                controller.signal.reason === "chisabot/demote"
+              ) {
+                closeReasoning();
+                closeText();
+                return;
+              }
               controller.signal.throwIfAborted();
               throw new Error("The model execution was interrupted.");
             case "finish":
@@ -528,6 +712,12 @@ export class ClassicRuntimeAgent extends AbstractAgent {
         .catch((error) => {
           closeReasoning();
           closeText();
+          if (
+            controller.signal.aborted &&
+            controller.signal.reason === "chisabot/demote"
+          ) {
+            return;
+          }
           emit({
             type: "RUN_ERROR",
             message: error instanceof Error ? error.message : String(error),
@@ -537,6 +727,7 @@ export class ClassicRuntimeAgent extends AbstractAgent {
         .finally(() => {
           if (this.abortController === controller)
             this.abortController = undefined;
+          if (this.activeState === activeState) this.activeState = undefined;
           observer.complete();
         });
       return () => controller.abort();

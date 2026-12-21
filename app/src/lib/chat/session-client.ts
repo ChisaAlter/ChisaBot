@@ -27,7 +27,15 @@ import {
 import { objectConnectionKey } from "@/lib/connection-key";
 import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
 import { conversationCommandId } from "../../../../shared/conversation-command";
+import type { TurnHandoffEventKind } from "../../../../shared/interaction-protocol";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
+import {
+  clearStatusOverlays,
+  isStatusSnapshot,
+  recordStatusOverlay,
+  recordTurnHandoff,
+  restoreQueue,
+} from "../conversations/thread-inbox";
 import { TurnIdentity } from "../conversations/turn-stop";
 import {
   cancelThreadFlushCallback,
@@ -41,6 +49,51 @@ import {
   toForwardedThreadOverride,
 } from "./thread-model-overrides";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
+
+export type PendingHandoffRun = {
+  nextRunId: string;
+  commandId?: string;
+  threadId: string;
+  at: number;
+};
+
+const workerStatusListeners = new Set<(threadId: string) => void>();
+
+export function subscribeWorkerStatusSignal(
+  listener: (threadId: string) => void,
+): () => void {
+  workerStatusListeners.add(listener);
+  return () => {
+    workerStatusListeners.delete(listener);
+  };
+}
+
+function notifyWorkerStatusSignal(threadId: string): void {
+  for (const listener of [...workerStatusListeners]) {
+    listener(threadId);
+  }
+}
+
+function parseTurnHandoffKind(value: unknown): TurnHandoffEventKind | null {
+  if (
+    value === "interrupted" ||
+    value === "demoted_to_background" ||
+    value === "demote_pending_safe_boundary" ||
+    value === "delegated_new_to_background"
+  ) {
+    return value;
+  }
+  return null;
+}
+
+export function extractStatusReplySnapshot(
+  value: Record<string, unknown>,
+) {
+  if (isStatusSnapshot(value.statusSnapshot)) return value.statusSnapshot;
+  if (isStatusSnapshot(value.snapshot)) return value.snapshot;
+  if (isStatusSnapshot(value)) return value;
+  return null;
+}
 
 export function injectThreadOverrideForwardedProps(
   input: RunAgentInput,
@@ -1396,6 +1449,86 @@ export class ConversationSession extends HttpAgent {
           this.turn.observe(event.value.runId);
           acquireSessionStreamingActive(this);
         }
+        if (event.name === "chisabot.queue.draining" && event.value) {
+          const val = event.value as Record<string, unknown>;
+          const nextRunId =
+            typeof val.nextRunId === "string" ? val.nextRunId.trim() : "";
+          const commandId =
+            typeof val.commandId === "string" && val.commandId.trim()
+              ? val.commandId.trim()
+              : undefined;
+          if (nextRunId) {
+            this.setPendingHandoffRun(nextRunId, commandId);
+          }
+          if (this.threadId) void restoreQueue(this.threadId);
+        }
+        if (event.name === "chisabot.turn.handoff" && event.value) {
+          const val = event.value as Record<string, unknown>;
+          const kind = parseTurnHandoffKind(val.kind);
+          const triggerMessageId =
+            typeof val.messageId === "string" ? val.messageId.trim() : "";
+          if (this.threadId && kind && triggerMessageId) {
+            recordTurnHandoff(this.threadId, {
+              fromMessageId:
+                typeof val.fromMessageId === "string"
+                  ? val.fromMessageId
+                  : null,
+              fromRunId:
+                typeof val.fromRunId === "string" ? val.fromRunId : null,
+              triggerMessageId,
+              kind,
+              workerId:
+                typeof val.toWorkerId === "string" ? val.toWorkerId : null,
+              workerTitle:
+                typeof val.workerTitle === "string" ? val.workerTitle : null,
+              demotionMode:
+                typeof val.demotionMode === "string" ? val.demotionMode : null,
+              rationaleZh:
+                typeof val.rationaleZh === "string" ? val.rationaleZh : null,
+              updatedAt: Date.now(),
+            });
+          }
+          const nextRunId =
+            typeof val.nextRunId === "string" ? val.nextRunId.trim() : "";
+          const commandId =
+            typeof val.commandId === "string" && val.commandId.trim()
+              ? val.commandId.trim()
+              : undefined;
+          if (nextRunId) {
+            this.setPendingHandoffRun(nextRunId, commandId);
+          }
+          if (this.threadId) notifyWorkerStatusSignal(this.threadId);
+        }
+        if (event.name === "chisabot.turn.status_reply" && event.value) {
+          const val = event.value as Record<string, unknown>;
+          const snap = extractStatusReplySnapshot(val);
+          if (this.threadId && snap) {
+            const id =
+              typeof val.messageId === "string" && val.messageId.trim()
+                ? val.messageId.trim()
+                : `status-${Date.now()}`;
+            const text =
+              typeof val.text === "string" && val.text.trim()
+                ? val.text.trim()
+                : "查看当前运行状态";
+            recordStatusOverlay(this.threadId, {
+              id,
+              text,
+              snapshot: snap,
+              canDemote:
+                typeof val.canDemote === "boolean"
+                  ? val.canDemote
+                  : !snap.suspectedStall,
+              createdAt: Date.now(),
+            });
+          }
+        }
+        if (event.name === "chisabot.inbox.updated" && this.threadId) {
+          void restoreQueue(this.threadId);
+        }
+        if (event.name === "chisabot.worker.status" && this.threadId) {
+          notifyWorkerStatusSignal(this.threadId);
+        }
       },
     });
   }
@@ -1593,6 +1726,7 @@ export class ConversationSession extends HttpAgent {
             this.noteInboundActivity(false);
             if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
               sawTerminalEvent = true;
+              if (this.threadId) clearStatusOverlays(this.threadId);
             }
             if (
               event.type === "CUSTOM" &&
@@ -1716,6 +1850,7 @@ export class ConversationSession extends HttpAgent {
             this.noteInboundActivity(false);
             if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
               eventsSawTerminal = true;
+              if (this.threadId) clearStatusOverlays(this.threadId);
             }
             try {
               observer.next(event);
@@ -1761,6 +1896,39 @@ export class ConversationSession extends HttpAgent {
     });
   }
   private nextSnapshotAfter?: string[];
+  private pendingHandoffRun: PendingHandoffRun | null = null;
+  private nextConnectTarget?: { runId?: string; commandId?: string };
+
+  setPendingHandoffRun(nextRunId: string, commandId?: string) {
+    const trimmed = nextRunId.trim();
+    if (!trimmed) return;
+    this.pendingHandoffRun = {
+      nextRunId: trimmed,
+      ...(commandId ? { commandId } : {}),
+      threadId: this.threadId,
+      at: Date.now(),
+    };
+  }
+
+  peekPendingHandoffRun(maxAgeMs = 5_000): PendingHandoffRun | null {
+    const current = this.pendingHandoffRun;
+    if (!current) return null;
+    if (Date.now() - current.at > maxAgeMs) {
+      this.pendingHandoffRun = null;
+      return null;
+    }
+    return current;
+  }
+
+  consumePendingHandoffRun(maxAgeMs = 5_000): PendingHandoffRun | null {
+    const current = this.peekPendingHandoffRun(maxAgeMs);
+    this.pendingHandoffRun = null;
+    return current;
+  }
+
+  setNextConnectRun(target?: { runId?: string; commandId?: string }) {
+    this.nextConnectTarget = target;
+  }
   private snapshotLimit?: number;
   /**
    * 下一次 connect 只要「这几条之后」的快照（sync 合并式接入用，见 snapshotAnchors）；用一次就清掉。
@@ -1782,6 +1950,8 @@ export class ConversationSession extends HttpAgent {
     }
     const snapshotAfter = this.nextSnapshotAfter;
     this.nextSnapshotAfter = undefined;
+    const connectTarget = this.nextConnectTarget;
+    this.nextConnectTarget = undefined;
     const observer = new HttpAgent({
       url: `/api/conversations/agent/${encodeURIComponent(this.runtimeAgentId)}/connect`,
       // 服务器的 connect 只读 threadId：不再把这台手里的整段消息（长对话几百 KB）每次都上传一遍。
@@ -1791,7 +1961,10 @@ export class ConversationSession extends HttpAgent {
           credentials: "include",
           body: JSON.stringify({
             threadId: input.threadId,
-            runId: input.runId,
+            runId: connectTarget?.runId ?? input.runId,
+            ...(connectTarget?.commandId
+              ? { commandId: connectTarget.commandId }
+              : {}),
             ...(snapshotAfter ? { snapshotAfter } : {}),
             ...(this.snapshotLimit
               ? { snapshotLimit: this.snapshotLimit }

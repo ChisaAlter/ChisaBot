@@ -1,3 +1,4 @@
+import { IconPlaylistAdd } from "@tabler/icons-react";
 import { type CSSProperties, type Ref, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "../../ui/button";
@@ -6,6 +7,7 @@ import { SEND_ICON, STOP_ICON } from "./composer-helpers";
 export type ComposerActionState =
   | "send"
   | "direct-insert"
+  | "queue-insert"
   | "stop"
   | "stopping"
   | "retry-stop"
@@ -14,6 +16,7 @@ export type ComposerActionState =
 export const COMPOSER_ACTION_RANK: Record<ComposerActionState, number> = {
   send: 0,
   "direct-insert": 1,
+  "queue-insert": 1,
   stop: 2,
   stopping: 3,
   "retry-stop": 4,
@@ -57,6 +60,7 @@ export type ComposerActionButtonProps = {
   onStop?: (() => void) | undefined;
   preventFocusLoss: (event: { preventDefault: () => void }) => void;
   sendLabel: string;
+  sendTitle?: string;
   state: ComposerActionState;
 };
 
@@ -77,6 +81,7 @@ export function ComposerActionButton({
   onStop,
   preventFocusLoss,
   sendLabel,
+  sendTitle,
   state,
 }: ComposerActionButtonProps) {
   const [morph, setMorph] = useState<{
@@ -184,7 +189,7 @@ export function ComposerActionButton({
     case "direct-insert":
       ariaLabel = sendLabel;
       testId = "composer-send";
-      title = "插话发送 (Enter)";
+      title = sendTitle ?? "插话发送 (Enter)";
       type = "submit";
       disabled = !canSend;
       size = "icon";
@@ -195,6 +200,21 @@ export function ComposerActionButton({
       style = undefined;
       onClick = undefined;
       content = SEND_ICON;
+      break;
+    case "queue-insert":
+      ariaLabel = sendLabel;
+      testId = "composer-send";
+      title = sendTitle ?? "加入队列 (Enter)";
+      type = "submit";
+      disabled = !canSend;
+      size = "icon";
+      className = cn(
+        actionClassName,
+        "composer-action-btn is-queue-insert",
+      );
+      style = undefined;
+      onClick = undefined;
+      content = <IconPlaylistAdd aria-hidden="true" className="size-4" />;
       break;
     case "send":
       ariaLabel = sendLabel;

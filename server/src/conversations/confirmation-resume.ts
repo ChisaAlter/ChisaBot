@@ -39,6 +39,14 @@ export function createConfirmationResumer(options: {
     ownerUserId: string,
     agentId: string,
   ): string | null;
+  /** Called when a transferred approval (`demoted_worker_id` set) settles and resumes on its background worker thread. */
+  onDemotedWorkerWake?(input: {
+    workerId: string;
+    ownerUserId: string;
+    requestId: string;
+    approved: boolean;
+    result: { content: string; error?: string };
+  }): Promise<void> | void;
 }) {
   const { database, backend } = options;
   const journal = createDshRunJournal(database);
@@ -54,10 +62,14 @@ export function createConfirmationResumer(options: {
     );
     if (!decision) return;
     const { snapshot } = decision;
+    const demotedWorkerId = decision.demotedWorkerId ?? null;
+    const targetThreadId = demotedWorkerId
+      ? `worker-${demotedWorkerId}`
+      : snapshot.threadId;
     const runId = `confirmation:${requestId}`;
     const existing = await existingContinuation(
       database,
-      snapshot.threadId,
+      targetThreadId,
       runId,
     );
     if (existing !== "new") {
@@ -72,11 +84,11 @@ export function createConfirmationResumer(options: {
       if (onAdmitted) throw new ContinuationCancelled(refusal);
       return;
     }
-    if (backend.control.isActive(snapshot.threadId))
+    if (backend.control.isActive(targetThreadId))
       throw new ContinuationDeferred(
         "The conversation is still settling its previous execution.",
       );
-    await assertContinuationAvailable(database, snapshot.threadId);
+    await assertContinuationAvailable(database, targetThreadId);
     const forwarded =
       snapshot.forwardedProps &&
       typeof snapshot.forwardedProps === "object" &&
@@ -114,12 +126,13 @@ export function createConfirmationResumer(options: {
         },
         () =>
           backend.leases.acquire({
-            threadId: snapshot.threadId,
+            threadId: targetThreadId,
             runId: snapshot.runId,
             userId: ownerUserId,
             agentId: decision.agentId,
             ttlSeconds: 120,
             background:
+              Boolean(demotedWorkerId) ||
               executionClass(
                 snapshot.initiator ?? { kind: "person" },
                 Boolean(forwarded.chisabotWorkerDelivery),
@@ -144,7 +157,7 @@ export function createConfirmationResumer(options: {
         if (refusal) abort.abort(new Error(refusal));
         if (Date.now() >= renewAt) {
           await backend.leases.renew({
-            threadId: snapshot.threadId,
+            threadId: targetThreadId,
             runId: snapshot.runId,
             ttlSeconds: 120,
           });
@@ -207,7 +220,7 @@ export function createConfirmationResumer(options: {
       clearInterval(heartbeat);
       deadline.cancel();
       await backend.leases.release({
-        threadId: snapshot.threadId,
+        threadId: targetThreadId,
         runId: snapshot.runId,
       });
     }
@@ -217,6 +230,35 @@ export function createConfirmationResumer(options: {
     );
     if (afterEffectRefusal) {
       if (onAdmitted) throw new ContinuationCancelled(afterEffectRefusal);
+      return;
+    }
+    if (demotedWorkerId) {
+      const workerSnapshot = {
+        ...snapshot,
+        threadId: targetThreadId,
+      };
+      await options.runTurn({
+        ownerUserId,
+        agentId: decision.agentId,
+        threadId: targetThreadId,
+        routineId: `worker:${demotedWorkerId}`,
+        runId,
+        initiator: { kind: "routine", id: `worker:${demotedWorkerId}` },
+        instruction: "",
+        continuation: {
+          snapshot: workerSnapshot,
+          messageId: `${runId}:result`,
+          result,
+        },
+        ...(onAdmitted ? { onAdmitted } : {}),
+      });
+      await options.onDemotedWorkerWake?.({
+        workerId: demotedWorkerId,
+        ownerUserId,
+        requestId,
+        approved: decision.approved,
+        result,
+      });
       return;
     }
     await options.runTurn({

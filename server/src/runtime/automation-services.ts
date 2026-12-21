@@ -24,6 +24,7 @@ import {
 } from "../computer/headless-tools";
 import type { DeploymentConfig } from "../config";
 import { markTurnTainted, withTurnTaint } from "../confirmations/context";
+import type { createDshToolGateway } from "../conversations/tool-gateway";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { chisabotChannelMappings } from "../db/schema";
@@ -31,6 +32,7 @@ import { createImService, type ImService, imConnectionOf } from "../im/service";
 import { runWithConcurrency } from "../lib/concurrency";
 import type { LocalAgentService } from "../local-agents/service";
 import {
+  getLocalAgentTaskSnapshot,
   getLocalThreadAgentId,
   type LocalConversationBackend,
 } from "../local-conversations";
@@ -69,6 +71,9 @@ export async function createWorkerRuntime(deps: {
     initiator: AuditInitiator;
   }) => Promise<ReturnType<typeof createHeadlessComputerTools>>;
   publishAccountSignal: (userId: string, kind: AccountSignalKind) => void;
+  confirmations?: Pick<ConfirmationsService, "transferConfirmationToWorker">;
+  getDshToolGateway?: () => ReturnType<typeof createDshToolGateway> | undefined;
+  getLocalAgents?: () => LocalAgentService | undefined;
 }): Promise<WorkerService> {
   const {
     config,
@@ -81,6 +86,9 @@ export async function createWorkerRuntime(deps: {
     governedTurnRunner,
     workerComputerTools,
     publishAccountSignal,
+    confirmations,
+    getDshToolGateway,
+    getLocalAgents,
   } = deps;
 
   let workerService: WorkerService | undefined;
@@ -106,6 +114,57 @@ export async function createWorkerRuntime(deps: {
     runTurn: workerTurnRunner,
     deliverTurn: governedTurnRunner,
     agentOfThread: (threadId) => getLocalThreadAgentId(database, threadId),
+    resourceLocks: localBackend.resourceLocks,
+    ...(confirmations
+      ? {
+          transferConfirmationToWorker: (confirmId, workerId, options) =>
+            confirmations.transferConfirmationToWorker(confirmId, workerId, {
+              ...(options?.ownerUserId
+                ? { ownerUserId: options.ownerUserId }
+                : {}),
+              ...(options?.tx
+                ? {
+                    tx: options.tx as unknown as Pick<
+                      Database["$client"],
+                      "unsafe"
+                    >,
+                  }
+                : {}),
+            }),
+        }
+      : {}),
+    awaitAdoptedWriteOp: (operationId, options) =>
+      getDshToolGateway?.()?.awaitAdoptedWriteOp(operationId, options) ??
+      Promise.resolve(null),
+    subscribeExternalTask: (taskId, onEvent) => {
+      const localAgents = getLocalAgents?.();
+      if (!localAgents) return () => {};
+      return localAgents.subscribeTaskEvents(taskId, {
+        onEvent: (event) => {
+          if (event.type === "terminal") {
+            onEvent({
+              type:
+                event.status === "done"
+                  ? "completed"
+                  : event.status === "cancelled"
+                    ? "cancelled"
+                    : "failed",
+              result: event.summary,
+              error: event.error,
+            });
+            return;
+          }
+          if (event.type === "tool" || event.type === "status") {
+            onEvent({
+              type: "progress",
+              step: event.step ?? event.text,
+            });
+          }
+        },
+      });
+    },
+    readExternalTaskState: (taskId: string) =>
+      getLocalAgentTaskSnapshot(database, taskId),
   });
 
   await workerService.ensure();

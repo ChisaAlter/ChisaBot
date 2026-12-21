@@ -647,4 +647,126 @@ describe("SettleAtEnd follow spring, nested wheel guard, and tab return", () => 
     expect(geom.scrollTop).toBe(830);
     expect(env.pendingRafs()).toBe(0);
   });
+
+  test("ignores Chromium integer scrollHeight rounding noise for fractional translateY at DPR=2", () => {
+    const env = createControlledResizeAndRaf();
+    const refs: {
+      keptPage: HTMLDivElement | null;
+      viewport: HTMLDivElement | null;
+      content: HTMLDivElement | null;
+      pre: HTMLPreElement | null;
+    } = { keptPage: null, viewport: null, content: null, pre: null };
+
+    render(
+      h(Harness, {
+        onRefs: (next) => {
+          Object.assign(refs, next);
+        },
+      }),
+    );
+
+    const { viewport, content } = refs;
+    if (!viewport || !content) return;
+
+    let baseScrollHeight = 1200;
+    const clientHeight = 400;
+    let scrollTop = 800;
+    const effectiveScrollHeight = () => {
+      const inflation = Math.round(
+        Math.max(0, parseTranslateY(content.style.transform)),
+      );
+      return baseScrollHeight + inflation;
+    };
+    const clamp = () => {
+      const max = Math.max(0, effectiveScrollHeight() - clientHeight);
+      if (scrollTop > max) scrollTop = max;
+      if (scrollTop < 0) scrollTop = 0;
+    };
+
+    Object.defineProperty(viewport, "clientHeight", {
+      configurable: true,
+      get: () => clientHeight,
+    });
+    Object.defineProperty(viewport, "clientWidth", {
+      configurable: true,
+      get: () => 800,
+    });
+    Object.defineProperty(viewport, "scrollHeight", {
+      configurable: true,
+      get: () => effectiveScrollHeight(),
+    });
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => {
+        clamp();
+        return scrollTop;
+      },
+      set: (value: number) => {
+        scrollTop = value;
+        clamp();
+      },
+    });
+    viewport.scrollTo = ((
+      options?: ScrollToOptions | number,
+      y?: number,
+    ): void => {
+      if (typeof options === "number") {
+        scrollTop = y ?? 0;
+      } else if (options && typeof options.top === "number") {
+        scrollTop = options.top;
+      }
+      clamp();
+    }) as typeof viewport.scrollTo;
+
+    const originalDprDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "devicePixelRatio",
+    );
+    Object.defineProperty(window, "devicePixelRatio", {
+      configurable: true,
+      get: () => 2,
+    });
+    try {
+      act(() => {
+        env.triggerResize();
+      });
+
+      // Produce a fractional 0.5px DPR=2 translateY offset (e.g. 24 -> ~14.5/19.5px on ticks).
+      baseScrollHeight = 1221;
+      act(() => {
+        env.triggerResize();
+      });
+      expect(viewport.getAttribute(FOLLOW_GLIDING_ATTR)).toBe("true");
+
+      let now = performance.now();
+      let sawFractional = false;
+      for (let i = 0; i < 40 && env.pendingRafs() > 0; i += 1) {
+        now += 16.7;
+        act(() => {
+          env.flushRaf(now);
+        });
+        const before = parseTranslateY(content.style.transform);
+        if (Math.abs(before - Math.round(before)) > 0.1) {
+          sawFractional = true;
+        }
+        act(() => {
+          env.triggerResize();
+          env.triggerResize();
+        });
+        const after = parseTranslateY(content.style.transform);
+        expect(after).toBeCloseTo(before, 5);
+        expect(after).toBeGreaterThanOrEqual(0);
+      }
+
+      expect(sawFractional).toBe(true);
+      expect(content.style.transform).toBe("");
+      expect(viewport.getAttribute(FOLLOW_GLIDING_ATTR)).toBeNull();
+    } finally {
+      if (originalDprDescriptor) {
+        Object.defineProperty(window, "devicePixelRatio", originalDprDescriptor);
+      } else {
+        delete (window as { devicePixelRatio?: number }).devicePixelRatio;
+      }
+    }
+  });
 });

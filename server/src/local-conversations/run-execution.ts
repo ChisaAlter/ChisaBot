@@ -8,6 +8,10 @@ import {
   conversationCommandId,
   regenerationRevision,
 } from "../../../shared/conversation-command";
+import type {
+  ActiveToolSummary,
+  TurnHandoffEventPayload,
+} from "../../../shared/interaction-protocol";
 import {
   readMessageCreatedAt,
   stampMessageCreatedAt,
@@ -38,6 +42,7 @@ import {
   type StopIntent,
 } from "../conversations/dsh-settlement-kernel";
 import { stripInboxContext } from "../conversations/inbox-message";
+import type { DemotionMode } from "../conversations/mid-turn-control";
 import { createDshRunJournal } from "../conversations/run-journal";
 import {
   type AgentRunnerRunRequest,
@@ -90,10 +95,12 @@ import {
   type CapturedEventHint,
   createIncrementalMessageCapture,
   DELTA_FLUSH_MS,
+  type DemoteTarget,
   deltaCoalesceKey,
   type FrontendRelay,
   MAX_RUN_WALL_MS,
   MAX_SEGMENTS,
+  type PendingQueuedDrain,
   quietAgUiFailure,
   SNAPSHOT_CHECKPOINT_MS,
   STOP_GRACE_MS,
@@ -108,8 +115,38 @@ export type RunExecutionHost = {
   readonly client: LocalConversationClient;
   readonly inbox: ThreadInbox;
   readonly onRunCommitted?:
-    | ((event: { threadId: string; runId: string }) => void)
+    | ((event: {
+        threadId: string;
+        runId: string;
+        pendingQueuedDrain?: PendingQueuedDrain;
+      }) => void)
     | undefined;
+  readonly onPostDemoteHandoff?:
+    | ((event: {
+        threadId: string;
+        runId: string;
+        demoteTarget: DemoteTarget;
+      }) => void)
+    | undefined;
+  readonly activateStagingWorkerInTx?:
+    | ((
+        tx: {
+          unsafe: <T = unknown>(sql: string, params?: unknown[]) => Promise<T>;
+        },
+        workerId: string,
+        mode: DemotionMode,
+      ) => Promise<void>)
+    | undefined;
+  readonly discardStagingWorker?:
+    | ((workerId: string, reason: string) => Promise<void>)
+    | undefined;
+  readonly prepareQueuedDrain?:
+    | ((
+        threadId: string,
+        ownerUserId: string,
+      ) => Promise<PendingQueuedDrain | null>)
+    | undefined;
+  readonly hasQueueDrainer?: (() => boolean) | undefined;
   clearFrontend(threadId: string): FrontendRelay | undefined;
   closeFrontend(
     threadId: string,
@@ -472,6 +509,41 @@ export async function executeRun(
     }
     finalizer.observe(published);
     timer.observe(published);
+    entry.lastEventAtMs = Date.now();
+    if (
+      published.type === EventType.TEXT_MESSAGE_CONTENT ||
+      published.type === EventType.REASONING_MESSAGE_CONTENT
+    ) {
+      entry.hasEmittedFirstChunkInAttempt = true;
+      if (published.type === EventType.TEXT_MESSAGE_CONTENT) {
+        const delta = (published as unknown as { delta?: unknown }).delta;
+        if (typeof delta === "string") {
+          entry.visiblePartialText = (entry.visiblePartialText + delta).slice(
+            -600,
+          );
+        }
+      }
+    } else if (published.type === EventType.TOOL_CALL_START) {
+      const rawToolName = (published as unknown as { toolCallName?: unknown })
+        .toolCallName;
+      const toolName = typeof rawToolName === "string" ? rawToolName : "tool";
+      const summary: ActiveToolSummary = {
+        name: toolName,
+        effect: "write",
+        status: "running",
+      };
+      entry.recentTools = [summary, ...entry.recentTools].slice(0, 5);
+    } else if (published.type === EventType.TOOL_CALL_RESULT) {
+      const runningIdx = entry.recentTools.findIndex(
+        (t) => t.status === "running",
+      );
+      if (runningIdx >= 0) {
+        const currentTool = entry.recentTools[runningIdx];
+        if (currentTool) {
+          entry.recentTools[runningIdx] = { ...currentTool, status: "done" };
+        }
+      }
+    }
     runStarted ||= published.type === EventType.RUN_STARTED;
     const liveOrder = ++entry.liveOrder;
     entry.stream.next(published);
@@ -742,6 +814,50 @@ export async function executeRun(
     if (heldFinish && !terminal) {
       const finish = heldFinish;
       heldFinish = undefined;
+      if (entry.demoteTarget && !entry.stopped) {
+        const handoffPayload: TurnHandoffEventPayload = {
+          threadId,
+          kind: "demoted_to_background",
+          messageId: entry.demoteTarget.replacedByMessageId,
+          fromRunId: entry.runId,
+          fromMessageId: entry.originMessageId,
+          toWorkerId: entry.demoteTarget.workerId,
+          workerTitle: entry.demoteTarget.title ?? null,
+          demotionMode: entry.demoteTarget.mode,
+          nextRunId: entry.demoteTarget.nextRunId ?? null,
+          commandId: entry.demoteTarget.commandId ?? null,
+          rationaleZh: entry.demoteTarget.rationaleZh ?? null,
+        };
+        await emit({
+          type: EventType.CUSTOM,
+          name: "chisabot.turn.handoff",
+          value: handoffPayload,
+        } as BaseEvent);
+      } else if (
+        !entry.stopped &&
+        !failed &&
+        !persistenceError &&
+        !host.pendingFrontend(entry, input.tools).length &&
+        host.prepareQueuedDrain
+      ) {
+        const planned = await host
+          .prepareQueuedDrain(threadId, ownerUserId)
+          .catch(() => null);
+        if (planned) {
+          entry.pendingQueuedDrain = planned;
+          await emit({
+            type: EventType.CUSTOM,
+            name: "chisabot.queue.draining",
+            value: {
+              threadId,
+              itemId: planned.itemId,
+              nextRunId: planned.nextRunId,
+              commandId: planned.commandId,
+              message: planned.message,
+            },
+          } as BaseEvent);
+        }
+      }
       await emit(finish);
     }
     if (!runStarted && !terminal)
@@ -750,7 +866,71 @@ export async function executeRun(
         threadId,
         runId: entry.runId,
       } as BaseEvent);
-    const stopRequested = entry.stopped || readStopIntent() === "recover_stop";
+    const isDemotedExit = Boolean(entry.demoteTarget) && !entry.stopped;
+    const stopRequested =
+      !isDemotedExit && (entry.stopped || readStopIntent() === "recover_stop");
+    if (isDemotedExit && !terminal) {
+      // Close any open streaming blocks/tools cleanly with calm demotion settlement (never RUN_ERROR).
+      for (const closing of finalizer.finalize({
+        stopRequested: false,
+        protocolVersion: input.protocolVersion,
+      })) {
+        if (
+          closing.type === EventType.RUN_FINISHED ||
+          closing.type === EventType.RUN_ERROR
+        ) {
+          continue;
+        }
+        if (closing.type === EventType.TOOL_CALL_RESULT) {
+          const result = closing as BaseEvent & {
+            messageId: string;
+            toolCallId: string;
+            content: string;
+          };
+          const demoteContent = "已转入后台子代理继续执行。";
+          const merged = mergeConversationMessages(closed ?? agent.messages, [
+            {
+              id: result.messageId,
+              role: "tool",
+              content: demoteContent,
+              toolCallId: result.toolCallId,
+            },
+          ]);
+          if (closed) closed = merged;
+          agent.setMessages(merged);
+          await emit({ ...closing, content: demoteContent } as BaseEvent);
+          continue;
+        }
+        await emit(closing);
+      }
+      const handoffPayload: TurnHandoffEventPayload = {
+        threadId,
+        kind: "demoted_to_background",
+        messageId: entry.demoteTarget?.replacedByMessageId ?? "",
+        fromRunId: entry.runId,
+        fromMessageId: entry.originMessageId,
+        toWorkerId: entry.demoteTarget?.workerId ?? null,
+        workerTitle: entry.demoteTarget?.title ?? null,
+        demotionMode: entry.demoteTarget?.mode ?? null,
+        nextRunId: entry.demoteTarget?.nextRunId ?? null,
+        commandId: entry.demoteTarget?.commandId ?? null,
+        rationaleZh: entry.demoteTarget?.rationaleZh ?? null,
+      };
+      await emit({
+        type: EventType.CUSTOM,
+        name: "chisabot.turn.handoff",
+        value: handoffPayload,
+      } as BaseEvent);
+      await emit({
+        type: EventType.RUN_FINISHED,
+        threadId,
+        runId: entry.runId,
+        metadata: {
+          demotedToWorkerId: entry.demoteTarget?.workerId ?? null,
+          reason: "demoted_to_background",
+        },
+      } as BaseEvent);
+    }
     if (stopRequested && !terminal) {
       /*
        * CB-150 backstop for runtimes that honour Stop by simply ending the stream (no terminal
@@ -1247,6 +1427,7 @@ export async function executeRun(
       readStopIntent() === "recover_stop"
         ? []
         : await host.inbox.claim(threadId, entry.runId, {
+            ...(host.hasQueueDrainer?.() ? { mode: "steer" as const } : {}),
             isolateWorkerResult: true,
           });
     const execution = [...prepared.execution];
@@ -1277,6 +1458,10 @@ export async function executeRun(
     lastRawStateRef = agent.state;
     latestState = structuredClone(agent.state);
     turnOriginContext.record(prepared.visible);
+    const latestOrigin = turnOriginContext.catalog().latest;
+    entry.originMessageId = latestOrigin?.id ?? null;
+    entry.originMessageExcerpt = latestOrigin?.excerpt ?? null;
+    entry.currentTaskGoal = latestOrigin?.excerpt ?? "";
     deliveryOrigins.recordBatch(input.forwardedProps, execution);
     await host.store.snapshot(
       threadId,
@@ -1441,12 +1626,25 @@ export async function executeRun(
           void Promise.resolve(agent.detachActiveRun()).catch(() => {});
         }
       } catch (segError) {
-        if (!entry.segmentInterrupted || entry.stopped) throw segError;
-        heldFinish = {
-          type: EventType.RUN_FINISHED,
-          threadId,
-          runId: entry.runId,
-        } as BaseEvent;
+        if (entry.demoteTarget && !entry.stopped) {
+          heldFinish = {
+            type: EventType.RUN_FINISHED,
+            threadId,
+            runId: entry.runId,
+            metadata: {
+              demotedToWorkerId: entry.demoteTarget.workerId,
+              reason: "demoted_to_background",
+            },
+          } as BaseEvent;
+        } else if (!entry.segmentInterrupted || entry.stopped) {
+          throw segError;
+        } else {
+          heldFinish = {
+            type: EventType.RUN_FINISHED,
+            threadId,
+            runId: entry.runId,
+          } as BaseEvent;
+        }
       } finally {
         entry.abort.signal.removeEventListener("abort", onRunAbort);
         if (entry.segmentAbort === segAbort) entry.segmentAbort = undefined;
@@ -1497,6 +1695,7 @@ export async function executeRun(
         persistenceError ||
         failed ||
         entry.stopped ||
+        entry.demoteTarget ||
         (!heldFinish && !wasInterrupted)
       )
         break;
@@ -1505,10 +1704,13 @@ export async function executeRun(
       // sanitizer then correctly removes the dangling call and the model issues it again.
       if (!wasInterrupted && host.pendingFrontend(entry, input.tools).length)
         break;
-      // 这一段正常结束（或被用户新指令打断）了，收件箱里还有没读的：同一次运行接着开下一段，把它们读进去。
+      // 这一段正常结束（或被用户新指令打断）了，收件箱里还有没读的：
+      // 当安装了 post-commit 队列排空调度器时，delivery_mode='queue' 留给下一独立 runId（1:1 固定核心契约）；
+      // 本段只继续认领 steer 即时插话（或无排空器时沿用全量兜底）。
       const more =
         segment + 1 < MAX_SEGMENTS
           ? await host.inbox.claim(threadId, entry.runId, {
+              ...(host.hasQueueDrainer?.() ? { mode: "steer" as const } : {}),
               isolateWorkerResult: true,
             })
           : [];
@@ -1611,7 +1813,9 @@ export async function executeRun(
       try {
         const effectiveStopIntent: StopIntent = entry.stopped
           ? "user_stop"
-          : readStopIntent();
+          : entry.demoteTarget
+            ? "handoff_demote"
+            : readStopIntent();
         const effectiveProjection: ProjectionCommitState = persistenceError
           ? {
               kind: "uncommitted",
@@ -1638,13 +1842,37 @@ export async function executeRun(
           },
         );
         finalSettlementPlan = plan;
-        // 单事务原子收敛 chisabot_local_runs -> chisabot_dsh_runs（严格单调锁序）：
+        const demotedCommitted =
+          Boolean(entry.demoteTarget) && plan.firePostDemoteHandoff;
+        // 单事务原子收敛 chisabot_local_runs -> chisabot_dsh_runs -> chisabot_workers(staging->queued)（严格单调锁序）：
         // 投影未提交时强制落 local_runs='error' 且绝不结算 DSH（若已请求 Stop 则持久化 stop_requested=true）。
         await host.store.database.$client.begin(async (tx) => {
-          await tx.unsafe(
-            "UPDATE chisabot_local_runs SET status = $3, finished_at = now() WHERE thread_id = $1 AND run_id = $2",
-            [threadId, entry.runId, plan.localRunStatus],
-          );
+          if (demotedCommitted && entry.demoteTarget) {
+            await tx.unsafe(
+              "UPDATE chisabot_local_runs SET status = $3, demoted_to_worker_id = $4, finished_at = now() WHERE thread_id = $1 AND run_id = $2",
+              [
+                threadId,
+                entry.runId,
+                plan.localRunStatus,
+                entry.demoteTarget.workerId,
+              ],
+            );
+            await host.activateStagingWorkerInTx?.(
+              tx as unknown as {
+                unsafe: <T = unknown>(
+                  sql: string,
+                  params?: unknown[],
+                ) => Promise<T>;
+              },
+              entry.demoteTarget.workerId,
+              entry.demoteTarget.mode,
+            );
+          } else {
+            await tx.unsafe(
+              "UPDATE chisabot_local_runs SET status = $3, finished_at = now() WHERE thread_id = $1 AND run_id = $2",
+              [threadId, entry.runId, plan.localRunStatus],
+            );
+          }
           if (plan.settleDshJournal) {
             await tx.unsafe(
               "UPDATE chisabot_dsh_runs SET status='settled',updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND status IN ('admitting','observing','projecting')",
@@ -1657,6 +1885,11 @@ export async function executeRun(
             );
           }
         });
+        if (entry.demoteTarget && !demotedCommitted) {
+          await host.discardStagingWorker
+            ?.(entry.demoteTarget.workerId, "demote_aborted")
+            .catch(() => {});
+        }
         const callIds = plan.allowFrontendRelay
           ? host.pendingFrontend(entry, input.tools)
           : [];
@@ -1665,6 +1898,10 @@ export async function executeRun(
             runId: entry.runId,
             inboxRunIds: entry.inboxRunIds,
             callIds,
+            startedAtMs: Date.now(),
+            originMessageId: entry.originMessageId,
+            originMessageExcerpt: entry.originMessageExcerpt,
+            currentTaskGoal: entry.currentTaskGoal,
             timer: setTimeout(() => {
               if (host.frontend.get(threadId) !== relay) return;
               void host.closeFrontend(threadId, relay, "owed").catch(() => {});
@@ -1722,10 +1959,31 @@ export async function executeRun(
     if (
       started &&
       !entry.stopped &&
+      finalSettlementPlan?.firePostDemoteHandoff === true &&
+      entry.demoteTarget
+    ) {
+      try {
+        host.onPostDemoteHandoff?.({
+          threadId,
+          runId: entry.runId,
+          demoteTarget: entry.demoteTarget,
+        });
+      } catch {
+        /* post-demote handoff listener must never disrupt run completion */
+      }
+    } else if (
+      started &&
+      !entry.stopped &&
       finalSettlementPlan?.fireOnRunCommitted === true
     ) {
       try {
-        host.onRunCommitted?.({ threadId, runId: entry.runId });
+        host.onRunCommitted?.({
+          threadId,
+          runId: entry.runId,
+          ...(entry.pendingQueuedDrain
+            ? { pendingQueuedDrain: entry.pendingQueuedDrain }
+            : {}),
+        });
       } catch {
         /* post-commit listener must never disrupt run completion */
       }
@@ -1734,11 +1992,14 @@ export async function executeRun(
       const timing = timer.finish(
         entry.stopped || readStopIntent() === "recover_stop"
           ? "cancelled"
-          : failed || persistenceError || streamError !== undefined
-            ? "error"
-            : terminal
-              ? "finished"
-              : "closed",
+          : finalSettlementPlan?.localRunStatus === "demoted" &&
+              !persistenceError
+            ? "finished"
+            : failed || persistenceError || streamError !== undefined
+              ? "error"
+              : terminal
+                ? "finished"
+                : "closed",
       );
       if (timing) console.info(JSON.stringify(timing));
     }

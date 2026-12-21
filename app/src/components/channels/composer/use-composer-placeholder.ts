@@ -1,8 +1,11 @@
 import { useIsMobile } from "@/hooks";
+import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { resolveComposerPlaceholder } from "./composer-helpers";
+import { busyComposerPlaceholder } from "./submission-policy";
 
 type UseComposerPlaceholderParams = {
   agentName?: string | undefined;
+  busySendMode?: BusySendMode;
   canQueue: boolean;
   compact: boolean;
   composing: boolean;
@@ -11,18 +14,29 @@ type UseComposerPlaceholderParams = {
 };
 
 export function useComposerPlaceholder(params: UseComposerPlaceholderParams) {
-  const { canQueue, compact, composing, disabled, isBusy } = params;
+  const {
+    agentName,
+    busySendMode = "smart",
+    canQueue,
+    compact,
+    composing,
+    disabled,
+    isBusy,
+  } = params;
 
   const portrait = useIsMobile();
-  const placeholder = resolveComposerPlaceholder({
-    agentName: params.agentName,
-    composing,
-    isBusy,
-    canQueue,
-    disabled,
-    compact,
-    portrait,
-  });
+  const placeholder =
+    !composing && isBusy && canQueue && !disabled
+      ? busyComposerPlaceholder(busySendMode, agentName, { portrait })
+      : resolveComposerPlaceholder({
+          agentName,
+          composing,
+          isBusy,
+          canQueue,
+          disabled,
+          compact,
+          portrait,
+        });
 
   return {
     placeholder,

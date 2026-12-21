@@ -6,6 +6,7 @@ import {
 import { useState } from "react";
 import { PageRows, PageShell } from "@/components/layout/page-shell";
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
+import { BusySendModePreference } from "@/components/settings/busy-send-mode-preference";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
 import { SettingsRow } from "@/components/settings/settings-primitives";
 import { ShowThinkingPreference } from "@/components/settings/show-thinking-preference";
@@ -70,6 +71,7 @@ function RouteComponent() {
       {section.id === "general" && (
         <PageRows className="preference-rows">
           <DesktopPreferences />
+          <BusySendModePreference />
           <ShowThinkingPreference />
           <PrivacyMaskPreference />
         </PageRows>

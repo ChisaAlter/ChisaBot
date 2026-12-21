@@ -373,7 +373,8 @@
     .to-card,
     .hr-card,
     .rp-media-card,
-    .parallel-task-strip
+    .parallel-task-strip,
+    .queue-dock
   ) {
     --surface-bg: var(--mat-bubble-bg);
     --surface-bg-solid: var(--surface-solid-bubble);
@@ -785,7 +786,8 @@ html
     .to-card,
     .hr-card,
     .rp-media-card,
-    .parallel-task-strip
+    .parallel-task-strip,
+    .queue-dock
   ) {
   background: var(--surface-bg);
   backdrop-filter: none;
@@ -859,7 +861,8 @@ html[data-theme="deepseek"]
     .page-card,
     .schedule-card,
     .rp-media-card,
-    .parallel-task-strip
+    .parallel-task-strip,
+    .queue-dock
   ) {
   border-width: 0.5px;
 }
@@ -1075,6 +1078,7 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
   .rp-file,
   .gallery-deck-card,
   .parallel-task-strip,
+  .queue-dock,
   .composer-quote-bar,
   .chat-reply-pill,
   .reply-quote-pill,

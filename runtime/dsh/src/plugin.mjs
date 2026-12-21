@@ -5,6 +5,7 @@ import { createCredentialOverlay } from "./credential-overlay.mjs";
 import { createDisposableSessionRegistry } from "./disposable-sessions.mjs";
 import { ChisaModelRouter } from "./model-router.mjs";
 import {
+  handleDemoteRequest,
   handleSteerRequest,
   handleUpdateQueueRequest,
 } from "./steer-cut.mjs";
@@ -129,6 +130,21 @@ export async function apply(ctx, config) {
         signal,
         requestId: requiredText(input.requestId, "requestId"),
         invokeGateway,
+      });
+    }),
+  );
+  route("demote", (input, signal) =>
+    runner.serialized(requiredText(input.sessionId, "sessionId"), async () => {
+      const state = runner.sessions.get(input.sessionId);
+      if (!state || state.binding.runId !== input.runId)
+        throw new Error("The requested run does not own this session.");
+      return handleDemoteRequest({
+        ctx,
+        state,
+        input,
+        signal,
+        invokeGateway,
+        disposableSessions,
       });
     }),
   );
