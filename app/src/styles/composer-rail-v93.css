@@ -2778,8 +2778,6 @@ html.dark
   --chat-content-w: var(--chat-composer-w, 744px);
   --chat-composer-w: 744px;
   --chat-reading-lh: 1.79;
-  --r-user-bubble: 19px;
-  --r-user-bubble-tail: 19px;
 }
 
 .glass-shell .a-monolith[data-has-workbench],
@@ -3263,7 +3261,7 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
 }
 
 .chat-direct-log .chat-msg-footer[data-align="end"][data-has-time] {
-  padding-inline: 17px;
+  padding-inline: 14px;
 }
 
 /* 短回复也给日期留足空间，长回复和整列文档沿用自然宽度。 */
@@ -3286,11 +3284,6 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
 
 .a-monolith .glass-main [data-slot="bubble"][data-align="end"] {
   max-width: 92%;
-}
-
-.a-monolith .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
-  padding: 10px 17px;
-  line-height: 1.7;
 }
 
 /* 新对话和已有对话共用同一张输入卡片。 */

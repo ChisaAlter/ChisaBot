@@ -780,7 +780,7 @@ export function SideChatDrawer({
                         {isUser ? "侧边提问" : "旁白回复"}
                       </MessageHeader>
                       {isUser ? (
-                        <Bubble align="end" variant="default">
+                        <Bubble align="end" variant="muted">
                           <BubbleContent className="whitespace-pre-wrap">
                             {message.content}
                           </BubbleContent>
@@ -806,7 +806,7 @@ export function SideChatDrawer({
                   <Message align="end" data-testid="side-chat-pending-user">
                     <MessageContent className="gap-1">
                       <MessageHeader>{"侧边提问"}</MessageHeader>
-                      <Bubble align="end" variant="default">
+                      <Bubble align="end" variant="muted">
                         <BubbleContent className="whitespace-pre-wrap">
                           {pendingPrompt.text}
                         </BubbleContent>

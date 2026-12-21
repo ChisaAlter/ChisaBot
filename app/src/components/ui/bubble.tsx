@@ -94,7 +94,7 @@ function BubbleContent({
         "data-join-bottom": joinBottom ? "true" : undefined,
         "data-bubble-tier": bubbleTier,
         className: cn(
-          "w-fit max-w-full min-w-0 overflow-hidden rounded-[18px] border border-transparent px-3 py-2 text-sm leading-relaxed wrap-break-word group-data-[align=end]/bubble:self-end [button]:text-left [button,a]:transition-colors [button,a]:outline-none",
+          "w-fit max-w-full min-w-0 overflow-hidden border border-transparent wrap-break-word group-data-[align=end]/bubble:self-end [button]:text-left [button,a]:transition-colors [button,a]:outline-none",
           surface === "bare" && "rounded-none border-0 bg-transparent p-0",
           className,
         ),

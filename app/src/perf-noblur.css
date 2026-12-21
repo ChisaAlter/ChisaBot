@@ -178,7 +178,7 @@
     border-color: var(--line-strong);
   }
 
-  html:not(#chisabot-no-blur) .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
+  html:not(#chisabot-no-blur) [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
     --surface-bg: var(--chat-user-bg-solid);
     --surface-border: var(--chat-user-border);
     --surface-highlight: none;
@@ -556,7 +556,6 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  .glass-main
   [data-slot="bubble"][data-align="end"]
   > [data-slot="bubble-content"] {
   --surface-bg: var(--chat-user-bg-solid);
