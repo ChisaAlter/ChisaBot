@@ -408,7 +408,7 @@ html .lg-lens {
   background: var(--glass-bg);
   --surface-blur: var(--filter-card);
   border: 1px solid var(--glass-border);
-  border-radius: 16px;
+  border-radius: var(--r-bubble);
   box-shadow: var(--glass-shadow-sm);
   transition:
     transform 220ms var(--ease-gel),
@@ -656,7 +656,7 @@ html.dark .lg-switch[aria-checked="true"] .lg-switch-thumb {
 }
 
 .lg-accordion {
-  border-radius: 13px;
+  border-radius: var(--r-12);
   background: var(--inset-soft);
   border: 1px solid var(--line);
   overflow: hidden;
@@ -1336,7 +1336,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   max-width: 100%;
   gap: 0;
   background: light-dark(#f3f6fa, #27292e);
-  border-radius: 17px;
+  border-radius: var(--r-xl);
 }
 
 :is(.a-monolith .a-rail, .rail-sheet) .rail-head {
@@ -1480,7 +1480,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 .rail-card .rail-personal {
   flex: none;
   padding: 10px 12px 13px;
-  border-radius: 15px;
+  border-radius: var(--r-bubble);
   background: var(--surface-solid-elevated);
   color: var(--ink-2);
   box-shadow: var(--shadow-1);
@@ -1602,7 +1602,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   gap: 5px;
   margin: 2px 5px 8px 43px;
   padding: 10px;
-  border-radius: 12px;
+  border-radius: var(--r-12);
   background: var(--surface-solid-elevated);
   color: var(--ink-3);
   font-size: 12px;
@@ -1619,7 +1619,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
 /* 右栏与窄窗抽屉空态卡片升级为清透液态玻璃卡 */
 :is(.a-monolith .a-rail, .rail-sheet) .rail-empty {
-  border-radius: 16px;
+  border-radius: var(--r-bubble);
   padding: 20px 16px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
@@ -1959,7 +1959,7 @@ html.dark .computer-files-banner.is-info {
 
 .computer-files-tree-card {
   padding: 8px;
-  border-radius: 14px;
+  border-radius: var(--r-md);
   max-height: 280px;
   overflow-y: auto;
 }
@@ -2156,7 +2156,7 @@ html.dark .computer-files-empty.is-error {
 .computer-files-preview-card {
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
+  border-radius: var(--r-md);
   overflow: hidden;
   min-width: 0;
 }
@@ -2475,7 +2475,7 @@ html.dark .cf-tok-comment { color: #94a3b8; }
 
 /* 计算机预览区：精细 22px 浅/深色网格画布 + 自适应水晶徽章 + 高对比错误态 */
 .computer-preview-card {
-  border-radius: 16px;
+  border-radius: var(--r-bubble);
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
   box-shadow: var(--glass-shadow-sm);
@@ -2537,7 +2537,7 @@ html.dark .cf-tok-comment { color: #94a3b8; }
 }
 
 .browser-live-card.lg-card {
-  border-radius: 16px;
+  border-radius: var(--r-bubble);
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow-sm);
@@ -2565,7 +2565,7 @@ html.dark .cf-tok-comment { color: #94a3b8; }
 
 .page-rows,
 .sg-card {
-  border-radius: 14px;
+  border-radius: var(--r-bubble);
   background: var(--stage-bg);
   border: 1px solid color-mix(in srgb, var(--ink-1) 8%, transparent);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
@@ -2586,7 +2586,7 @@ html[data-theme="deepseek"] :is(.page-rows, .sg-card) {
 
 /* 液态 Dialog 弹层 */
 [data-slot="dialog-content"]:not(.bg-transparent) {
-  border-radius: 20px;
+  border-radius: var(--r-xl);
   background: var(--glass-bg-popover);
   border-color: var(--glass-border-strong);
   box-shadow: var(--glass-shadow-lg);
@@ -2794,16 +2794,17 @@ html.dark
   --side-w: clamp(190px, 23vw, 230px);
   --chat-composer-bottom-gap: 10px;
   --roster-control-left: 8px;
-  padding: 8px 6px 8px 8px;
+  padding: 8px;
   background: var(--stage-bg);
 }
 
 .a-monolith[data-has-workbench] .glass-main.a-stage {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  border: 1px solid var(--stage-border);
+  border-radius: var(--r-xl);
+  box-shadow: var(--stage-shadow);
   transition: none;
-  background: transparent;
+  background: var(--chat-paper, var(--stage-bg));
+  overflow: clip;
 }
 
 .a-monolith .glass-topbar.chat-window-controls {
@@ -2902,7 +2903,7 @@ html[data-desktop]:not([data-desktop="darwin"])
   }
 
   .glass-shell .a-monolith .a-body [data-slot="sidebar"][data-variant="floating"]:not([data-mobile]) > [data-slot="sidebar-container"] {
-    border-radius: 18px;
+    border-radius: var(--r-xl);
     background: light-dark(#f9f8f8, #2a2b2e);
     box-shadow:
       inset 0 0 0 1px light-dark(#fff, #ffffff24),
@@ -2919,7 +2920,7 @@ html[data-desktop]:not([data-desktop="darwin"])
 .glass-shell .a-monolith[data-has-workbench] .a-body .a-sidebar-card {
   padding: 6px 8px 8px;
   animation: none;
-  border-radius: 18px;
+  border-radius: var(--r-xl);
 }
 
 .a-monolith[data-has-workbench] .chat-sidebar-caption {
@@ -3206,7 +3207,7 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
 
 .a-monolith [data-chat-welcome] .chat-composer-box .glass-composer[data-shape="card"] {
   padding: 17px 13px 12px;
-  border-radius: 26px;
+  border-radius: var(--r-xl);
 }
 
 .a-monolith [data-chat-welcome] .chat-composer-box .glass-composer :is(.prompt-area-placeholder, .prompt-area-editor) {
@@ -3298,7 +3299,7 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   --prompt-area-placeholder: var(--chat-dim);
   gap: 0;
   padding: 14px 12px 11px;
-  border-radius: 23px;
+  border-radius: var(--r-xl);
   background: var(--chat-paper);
   border: 1px solid color-mix(in srgb, var(--chat-edge) 66%, var(--chat-paper));
   box-shadow:
@@ -3399,12 +3400,28 @@ html .glass-shell .a-monolith[data-preferences] {
 }
 
 @media (min-width: 768px) {
+  .glass-shell .a-monolith[data-preferences]:not([data-mobile="true"]) {
+    padding: 8px;
+  }
+
+  .glass-shell .a-monolith[data-preferences]:not([data-mobile="true"]) .glass-main.a-stage {
+    background: var(--panel-paper);
+    box-shadow: var(--stage-shadow);
+    border: 1px solid var(--panel-hairline);
+    border-radius: var(--r-xl);
+  }
+
+  .glass-shell .a-monolith:not([data-mobile="true"]) .a-body {
+    gap: 8px;
+  }
+
   .glass-shell .a-monolith[data-preferences] .a-body [data-slot="sidebar"]:not([data-mobile]) {
-    padding: 8px 0 8px 8px;
+    padding: 0;
   }
 
   .glass-shell .a-monolith[data-preferences] .a-body .a-sidebar-card {
     padding: 46px 0 6px;
+    border-radius: var(--r-xl);
     animation: none;
   }
 
@@ -3467,7 +3484,7 @@ html .glass-shell .a-monolith[data-preferences] {
     margin: 5px 11px 6px;
     gap: 8px;
     border: 0;
-    border-radius: 18px;
+    border-radius: var(--r-md);
     background: light-dark(#e5e7e9, #37393d);
     box-shadow: none;
   }
@@ -3503,7 +3520,7 @@ html .glass-shell .a-monolith[data-preferences] {
     gap: 10px;
     padding: 6px 10px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-12);
     color: var(--pref-ink);
     background: transparent;
     line-height: 20px;
@@ -3564,7 +3581,7 @@ html .glass-shell .a-monolith[data-preferences] {
     margin: 0;
     padding: 9px 0 16px;
     gap: 4px 10px;
-    background: var(--pref-background);
+    background: var(--panel-paper);
   }
 
   .a-monolith[data-preferences].side-collapsed .page > .ph { padding-left: 32px; }
@@ -3620,7 +3637,7 @@ html .glass-shell .a-monolith[data-preferences] {
 .page .page-rows[data-surface="control"] {
   background: var(--pref-group);
   border: 0;
-  border-radius: 13px;
+  border-radius: var(--r-bubble);
   box-shadow: none;
 }
 
@@ -3750,14 +3767,14 @@ html .glass-shell .a-monolith[data-preferences] {
 .page .provider-summary {
   border: 1px solid var(--panel-hairline);
   background: var(--panel-paper);
-  border-radius: 14px;
+  border-radius: var(--r-bubble);
   box-shadow: none;
 }
 .page :is(.page-empty, .sg-empty[data-slot="sg-card"][data-surface]) {
   padding: 26px 20px;
   background: var(--pref-group);
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--r-bubble);
   font-size: 13px;
   line-height: 1.65;
   text-wrap: pretty;
@@ -3804,25 +3821,25 @@ html .glass-shell .a-monolith[data-preferences] {
 .entry-screen .auth-card {
   background: var(--panel-paper);
   border: 1px solid var(--panel-hairline);
-  border-radius: 22px;
+  border-radius: var(--r-xl);
   box-shadow: 0 5px 24px light-dark(#1823360a, #0002);
 }
 
 .entry-screen h1 { font-size: clamp(22px, 4vw, 26px); }
 html [data-slot="dialog-content"]:not(.bg-transparent),
-html :is([data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="popover-content"]) {
+html :is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"], [data-slot="popover-content"]) {
   background: var(--panel-paper);
   border-color: var(--panel-hairline);
-  border-radius: 15px;
+  border-radius: var(--r-lg);
   box-shadow: var(--panel-elevation);
 }
-html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: 21px; }
+html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-xl); }
 [data-slot="dialog-content"] [data-slot="dialog-title"] { font-size: 17px; line-height: 1.45; }
 [data-slot="dialog-content"] [data-slot="dialog-description"] { font-size: 13px; line-height: 1.55; }
 [data-slot="dialog-content"] [data-slot="dialog-footer"] { border-color: var(--panel-hairline); }
 :is(.page, .entry-screen, .detail-panel-inner, [data-slot="dialog-content"]) :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):not([aria-invalid="true"]) {
   border-color: var(--input);
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: var(--panel-paper);
   box-shadow: none;
 }

@@ -220,12 +220,16 @@ html {
 
 /* Frosted popups: radius & backdrop scrim (surface bg / blur owned by styles/materials.css). */
 [data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="context-menu-content"],
+[data-slot="context-menu-sub-content"],
 [data-slot="select-content"],
+[data-slot="combobox-content"],
 [data-slot="popover-content"] {
-  border-radius: 18px;
+  border-radius: var(--r-lg);
 }
 [data-slot="dialog-content"] {
-  border-radius: 20px;
+  border-radius: var(--r-xl);
 }
 [data-slot="sheet-overlay"],
 [data-slot="dialog-overlay"] {
@@ -290,7 +294,7 @@ html {
 
 /* ---------- Avatar menu ---------- */
 .glass-pop[data-slot="dropdown-menu-content"] {
-  border-radius: 24px;
+  border-radius: var(--r-lg);
   --tw-ring-color: transparent;
 }
 .glass-mi[data-slot="dropdown-menu-item"] {
@@ -328,7 +332,7 @@ html {
 
 /* ---------- Shared glass pieces ---------- */
 .glass-card {
-  border-radius: 24px;
+  border-radius: var(--r-lg);
 }
 .glass-pill {
   background: var(--glass-strong);
@@ -347,7 +351,7 @@ html {
   right: 16px;
   bottom: 16px;
   height: auto;
-  border-radius: 28px;
+  border-radius: var(--r-xl);
   border: 0;
 }
 @media (max-width: 640px) {
@@ -1864,14 +1868,14 @@ html [data-streamdown="code-block"] {
 .page-title { color: var(--glass-ink); }
 .page-section-title { color: var(--ink-1); letter-spacing: 0.01em; }
 .page-rows {
-  border-radius: 20px;
+  border-radius: var(--r-bubble);
 }
 .page-rows [data-slot="separator"] { background: rgba(22, 24, 29, 0.06); }
 .dark .page-rows [data-slot="separator"] { background: rgba(255, 255, 255, 0.06); }
 .page-rows [data-slot="item"] { padding-left: 18px; padding-right: 18px; }
 .page-empty {
   padding: 22px 20px;
-  border-radius: 20px;
+  border-radius: var(--r-bubble);
   border: 1px dashed rgba(22, 24, 29, 0.14);
   background: rgba(255, 255, 255, 0.32);
   text-align: center;
@@ -1909,7 +1913,7 @@ html [data-streamdown="code-block"] {
 [data-slot="input"],
 [data-slot="textarea"],
 [data-slot="select-trigger"] {
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background-color: rgba(255, 255, 255, 0.55);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
@@ -2182,7 +2186,7 @@ html [data-streamdown="code-block"] {
 [data-slot="dialog-footer"] [data-slot="button"] { min-width: 72px; border-radius: 999px; }
 [data-slot="dialog-close"] { border-radius: 999px; }
 @media (max-width: 520px) {
-  [data-slot="dialog-content"] { padding: 18px; border-radius: 22px; }
+  [data-slot="dialog-content"] { padding: 18px; border-radius: var(--r-xl); }
 }
 
 /* ---------- Toasts ---------- */
@@ -2227,7 +2231,7 @@ html [data-streamdown="code-block"] {
 }
 @media (max-width: 640px) {
   .glass-toast {
-    border-radius: 18px;
+    border-radius: var(--r-lg);
     flex-wrap: wrap;
     row-gap: 6px;
   }
@@ -2370,7 +2374,7 @@ html [data-streamdown="code-block"] {
 .page-rows,
 .sg-card {
   margin-top: 12px;
-  border-radius: 16px;
+  border-radius: var(--r-bubble);
 }
 .ph + .page-rows, .ph + .sg-card { margin-top: 0; }
 html .page-rows [data-slot="separator"] { background: color-mix(in srgb, var(--ink-1) 6%, transparent); }
@@ -2400,7 +2404,7 @@ html .page-rows [data-slot="separator"] { background: color-mix(in srgb, var(--i
 .page-empty {
   margin-top: 12px;
   padding: 28px 24px;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-bubble);
   border: 1.5px dashed var(--line-strong);
   background: rgba(255, 255, 255, 0.18);
   text-align: center;
@@ -2438,7 +2442,7 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
   min-width: 0;
   max-width: 100%;
   padding: 16px 20px;
-  border-radius: 16px;
+  border-radius: var(--r-bubble);
   background: color-mix(in srgb, var(--danger-soft) 70%, var(--glass-2));
   border: 1px solid color-mix(in srgb, var(--danger) 28%, transparent);
 }
@@ -2475,7 +2479,7 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
     justify-content: center;
     gap: 8px 10px;
     padding: 8px 12px;
-    border-radius: 18px;
+    border-radius: var(--r-lg);
     white-space: normal;
   }
 }
@@ -2538,7 +2542,7 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 [data-slot="tabs-list"] { border-radius: var(--r-pill); }
 [data-slot="dropdown-menu-content"],
 [data-slot="select-content"],
-[data-slot="popover-content"] { border-radius: var(--r-md); }
+[data-slot="popover-content"] { border-radius: var(--r-lg); }
 [data-slot="dialog-content"] { border-radius: var(--r-xl); }
 [data-slot="dialog-title"] { font-size: 20px; font-weight: 600; }
 table { font-size: 14px; }
@@ -2571,7 +2575,7 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 }
 .page .border-dashed:not([data-slot="input"]) {
   --page-dashed-border: var(--line-strong);
-  border-radius: var(--r-lg);
+  border-radius: var(--r-bubble);
   border: 1.5px dashed var(--page-dashed-border);
   background: rgba(255, 255, 255, 0.18);
 }
@@ -2605,7 +2609,7 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .page-section > form {
   margin-top: 12px;
   padding: 20px;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-bubble);
   border: 1px solid var(--stroke);
   background: var(--glass-1);
   box-shadow: var(--shadow-1), var(--inset-hl);
@@ -3559,7 +3563,7 @@ html .glass-side-card .side-search:focus-within {
   margin: 0 0 10px;
   padding: 0 8px 0 11px;
   flex: none;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
   border: 1px solid var(--input);
   color: var(--ink-3);
@@ -3644,7 +3648,7 @@ html .glass-side-card .side-search:focus-within {
 .rail-head-icon:hover { background: var(--glass-hover); color: var(--ink-1); }
 .rail-head-icon:active { scale: var(--scale-press); }
 /* 卡片里的面板：不再是第二层浮起的玻璃，而是卡片上的一块浅色区域。 */
-.rail-card .glass-card { border-radius: var(--r-lg); background: var(--glass-1); box-shadow: none; border: 1px solid var(--line-strong); backdrop-filter: none; }
+.rail-card .glass-card { border-radius: var(--r-bubble); background: var(--glass-1); box-shadow: none; border: 1px solid var(--line-strong); backdrop-filter: none; }
 .dark .rail-card .glass-card { background: rgba(255, 255, 255, 0.035); }
 .rail-card .glass-rail-scroll { margin: 0 -4px; padding: 0 4px 2px; }
 .rail-card .rail-empty { margin: 0 2px; }
@@ -4187,7 +4191,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .context-popover {
   width: min(286px, calc(100vw - 24px));
   padding: 14px 16px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   font-size: 13px;
   transform-origin: var(--transform-origin);
   transition: opacity var(--dur-1, 150ms) ease, transform var(--dur-1, 150ms) ease;
@@ -6164,10 +6168,10 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
  * §34 对齐 / 字号 / 间距 / 动效统一（2026-10-13，DESIGN.md §34）。放在最后，压过上面的旧规则。
  * ========================================================================================== */
 
-/* §34.3 菜单：同心圆角 —— 外框圆角 = 菜单项圆角 + 内边距（10 + 6 = 16）；菜单项 36 高、14px、图标 18。 */
-.glass-pop:is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) { border-radius: 16px; padding: 6px; }
+/* §34.3 菜单：同心圆角 —— 外框圆角 var(--r-lg) − 内边距 6 = 菜单项 var(--r-md)；菜单项 36 高、14px、图标 18。 */
+.glass-pop:is([data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"]) { border-radius: var(--r-lg); padding: 6px; }
 .glass-mi:is([data-slot="dropdown-menu-item"], [data-slot="dropdown-menu-radio-item"], [data-slot="dropdown-menu-checkbox-item"], [data-slot="dropdown-menu-sub-trigger"]) {
-  min-height: 36px; padding: 8px 10px; gap: 10px; border-radius: 10px; font-size: 14px; line-height: 20px; color: var(--glass-ink-2);
+  min-height: 36px; padding: 8px 10px; gap: 10px; border-radius: var(--r-md); font-size: 14px; line-height: 20px; color: var(--glass-ink-2);
   transition: background var(--dur-0) linear, color var(--dur-0) linear;
 }
 .glass-mi:is([data-slot="dropdown-menu-radio-item"], [data-slot="dropdown-menu-checkbox-item"]) { padding-right: 32px; }
@@ -6190,7 +6194,7 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
   --surface-border: var(--glass-border-strong);
   --surface-highlight: 0 0 0 0 transparent;
   --surface-shadow: var(--glass-shadow-lg);
-  border-radius: 15px;
+  border-radius: var(--r-lg);
   padding: 5px;
 }
 .acct-pop .glass-mi:is([data-slot="dropdown-menu-item"]) { padding: 6px 10px 6px 6px; text-align: left; }
@@ -6729,7 +6733,7 @@ html[data-phone] .glass-topbar { transition: transform var(--dur-2, 200ms) var(-
   width: max-content;
   max-width: calc(100vw - 24px);
   padding: 4px;
-  border-radius: 22px;
+  border-radius: var(--r-xl);
   animation: install-hint-in var(--dur-3, 300ms) var(--ease-out, ease-out) both;
 }
 /* CB-156：胶囊自己就是占位。它在对话主列普通布局流里占掉高度，
@@ -7053,7 +7057,7 @@ html.dark .vault-card {
 .gh-step-link { display: inline-flex; align-items: center; gap: 6px; height: 32px; margin-top: 10px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--glass-2); font-size: 13px; font-weight: 500; color: var(--ink-1); text-decoration: none; transition: background var(--dur-1), transform var(--dur-1); }
 .gh-step-link:hover { background: var(--glass-hover); }
 .gh-step-link:active { transform: scale(.98); }
-.gh-card { max-width: min(100%, var(--chat-card-sub-w, 560px)); margin: 4px 0; padding: 14px 16px; border-radius: 16px; transition: opacity var(--dur-2); }
+.gh-card { max-width: min(100%, var(--chat-card-sub-w, 560px)); margin: 4px 0; padding: 14px 16px; border-radius: var(--r-bubble); transition: opacity var(--dur-2); }
 .gh-card-h { display: flex; gap: 12px; align-items: flex-start; }
 .gh-card-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; color: var(--warn); background: var(--warn-soft); transition: color var(--dur-2), background var(--dur-2); }
 .gh-card[data-state="done"] .gh-card-ico { color: var(--success); background: var(--success-soft); }
@@ -7084,7 +7088,7 @@ html.dark .vault-card {
 .page-thumb:not([data-loaded])::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, color-mix(in oklch, var(--glass-3) 70%, transparent) 50%, transparent 70%); background-size: 260% 100%; animation: jr-sweep 1.5s ease-in-out infinite; }
 .page-thumb-off { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--ink-3); }
 .page-thumb[data-off]::after { display: none; }
-.page-card { width: min(100%, var(--chat-card-sub-w, 560px)); margin: 4px 0; overflow: hidden; border-radius: 16px; }
+.page-card { width: min(100%, var(--chat-card-sub-w, 560px)); margin: 4px 0; overflow: hidden; border-radius: var(--r-bubble); }
 .page-card-media { display: block; border-bottom: 1px solid var(--line); }
 a.page-card-media .page-thumb { transition: opacity var(--dur-1); }
 a.page-card-media:hover .page-thumb { opacity: .92; }
@@ -7140,7 +7144,7 @@ a.page-card-media:hover .page-thumb { opacity: .92; }
 .sch-run-item + .sch-run-item { border-top: 1px solid var(--line); }
 .sch-run-at { color: var(--ink-3); font-size: 12px; }
 .sch-run-result { flex-basis: 100%; color: var(--ink-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; }
-.schedule-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; max-width: min(100%, var(--chat-card-sub-w, 560px)); margin: 4px 0; padding: 12px 14px; border-radius: 16px; transition: opacity var(--dur-2) var(--ease-out); }
+.schedule-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; max-width: min(100%, var(--chat-card-sub-w, 560px)); margin: 4px 0; padding: 12px 14px; border-radius: var(--r-bubble); transition: opacity var(--dur-2) var(--ease-out); }
 .schedule-card > .min-w-0 { flex: 1 1 min(100%, 11rem); }
 .schedule-card[data-state="pending"] { opacity: .75; }
 .schedule-card-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; color: var(--accent-blue-ink); background: var(--accent-blue-soft); }
@@ -8595,7 +8599,7 @@ button.chat-bottom-pill[data-direction="end"],
 .bm-drop-wrap { position: relative; }
 .bm-drop { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 9px; font-size: 12.5px; color: var(--ink-2); border: 1px solid var(--line); background: var(--glass-hover); }
 .bm-pop { z-index: var(--z-popover); animation: rail-pane-in var(--dur-2) var(--ease-out); }
-.bm-menu { position: absolute; left: 0; top: calc(100% + 4px); min-width: 180px; max-width: min(300px, 80vw); max-height: 320px; overflow-y: auto; padding: 4px; border-radius: 12px; }
+.bm-menu { position: absolute; left: 0; top: calc(100% + 4px); min-width: 180px; max-width: min(300px, 80vw); max-height: 320px; overflow-y: auto; padding: 4px; border-radius: var(--r-lg); }
 .bm-menu-i { width: 100%; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--ink-1); text-align: left; }
 .bm-menu-i:hover { background: var(--accent-blue-soft); }
 .bm-menu-i:focus-visible { background: var(--accent-blue-soft); }
@@ -8608,7 +8612,7 @@ button.chat-bottom-pill[data-direction="end"],
 .bm-star.is-on { color: #f5a623; }
 .bm-star[data-state="done"] { color: #16a34a; }
 /* 管理面板 */
-.bm-manager { position: absolute; right: 0; top: calc(100% + 4px); width: min(460px, 100%); max-height: min(440px, 60vh); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; }
+.bm-manager { position: absolute; right: 0; top: calc(100% + 4px); width: min(460px, 100%); max-height: min(440px, 60vh); display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--r-lg); }
 .bm-manager-h { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--ink-1); }
 .bm-manager-h > span:first-of-type { flex: none; }
 .bm-manager-n { flex: 1; font-size: 12px; font-weight: 500; color: var(--ink-3); }
@@ -8685,7 +8689,7 @@ button.chat-bottom-pill[data-direction="end"],
 .perm-popover {
   width: min(344px, calc(100vw - 24px));
   padding: 8px;
-  border-radius: 20px;
+  border-radius: var(--r-lg);
   color: var(--glass-ink);
   transform-origin: var(--transform-origin);
   transition: opacity 0.16s ease, transform 0.16s ease;
@@ -8752,7 +8756,7 @@ button.chat-bottom-pill[data-direction="end"],
   height: 36px;
   margin: 0 0 8px;
   padding: 0 10px;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: rgba(22, 24, 29, 0.05);
   border: 1px solid transparent;
   transition: background var(--dur-1, 0.15s), border-color var(--dur-1, 0.15s);
@@ -9032,7 +9036,7 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
   max-height: min(56vh, 340px);
   overflow-y: auto;
   padding: 10px;
-  border-radius: var(--r-md, 14px);
+  border-radius: var(--r-lg);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -12692,11 +12696,8 @@ html[data-desktop] .a-monolith .a-mini-rail :is(a, button) {
 }
 .a-monolith .glass-main.a-stage {
   background: var(--stage-bg, var(--shell-stage-bg));
-  border-top-left-radius: var(--stage-radius, 14px);
-  border-top-right-radius: var(--stage-radius, 14px);
-  border-top: 1px solid var(--stage-border);
-  border-left: 1px solid var(--stage-border);
-  border-right: 1px solid var(--stage-border);
+  border-radius: var(--r-xl);
+  border: 1px solid var(--stage-border);
   box-shadow: var(--stage-shadow);
   overflow: clip;
   transition: border-radius 220ms var(--ease-out);
@@ -12711,10 +12712,6 @@ html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
 }
 html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
   background-image: none;
-}
-.a-monolith.rail-closed .glass-main.a-stage {
-  border-top-right-radius: 0;
-  border-right-width: 0;
 }
 /* 桌面端白色聊天舞台右上角「展开工作台」按钮（右栏/抽屉收起时渲染，与展开态右栏收起键原地重合 ΔX=0, ΔY=0） */
 .a-monolith .a-stage .stage-rail-toggle {
@@ -12868,7 +12865,7 @@ html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
 .a-monolith .side-search-wrap .side-search {
   height: 34px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
   border: 1px solid var(--input);
   color: var(--ink-4);
@@ -12940,7 +12937,7 @@ html .a-monolith .side-sec-label .side-sec-add:hover {
   gap: 4px;
 }
 :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot-row {
-  border-radius: 11px;
+  border-radius: var(--r-12);
   border: 1px solid transparent;
   min-height: 0;
   transition: background 130ms, border-color 130ms, box-shadow 130ms;
@@ -13327,7 +13324,7 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
 .a-monolith .a-sidebar-card .settings-search {
   margin: 6px 10px 6px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
   border-color: color-mix(in srgb, var(--ink-1) 7%, transparent);
 }
@@ -13356,7 +13353,7 @@ html.dark .acct-env-sub-dot { background: #34d399; box-shadow: 0 0 0 2px rgba(52
   background: transparent;
   backdrop-filter: none;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--r-xl);
   box-shadow: none;
   padding: 0;
 }
