@@ -209,7 +209,7 @@
   --side-w: 248px;
   --side-mini-w: 58px;
   --rail-w: 356px;
-  --stage-radius: 14px;
+  --stage-radius: var(--r-xl);
   --island-h-idle: 32px;
   --island-h-live: 42px;
   --island-expanded-w: 440px;
