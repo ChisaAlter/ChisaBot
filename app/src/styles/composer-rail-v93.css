@@ -2801,10 +2801,18 @@ html.dark
 .a-monolith[data-has-workbench] .glass-main.a-stage {
   border: 1px solid var(--stage-border);
   border-radius: var(--r-xl);
-  box-shadow: var(--stage-shadow);
+  box-shadow: none;
   transition: none;
   background: var(--chat-paper, var(--stage-bg));
-  overflow: clip;
+  overflow: visible;
+}
+
+@media (min-width: 768px) {
+  .a-monolith:not([data-mobile="true"]) [data-testid="server-connection-banner"] {
+    margin: 8px 8px 0;
+    border: 1px solid color-mix(in srgb, var(--sem-warn) 32%, transparent);
+    border-radius: var(--r-md);
+  }
 }
 
 .a-monolith .glass-topbar.chat-window-controls {
@@ -3406,9 +3414,9 @@ html .glass-shell .a-monolith[data-preferences] {
 
   .glass-shell .a-monolith[data-preferences]:not([data-mobile="true"]) .glass-main.a-stage {
     background: var(--panel-paper);
-    box-shadow: var(--stage-shadow);
     border: 1px solid var(--panel-hairline);
     border-radius: var(--r-xl);
+    overflow: visible;
   }
 
   .glass-shell .a-monolith:not([data-mobile="true"]) .a-body {
