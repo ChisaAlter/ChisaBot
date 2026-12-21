@@ -1,5 +1,5 @@
 import { useRouter } from "@tanstack/react-router";
-import { memo, type ReactNode, useRef } from "react";
+import { memo, type ReactNode, useRef, useState } from "react";
 import {
   GlassTopBar,
   StageWorkbenchOpenButton,
@@ -12,6 +12,7 @@ import {
   MAIN_CONTENT_ID,
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
+import { StageActionsSlotContext } from "@/components/layout/stage-actions-slot";
 import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
 import { ActivityOutletProvider } from "@/components/panels/activity-outlet";
 import { ShellBoundary } from "@/components/startup-status";
@@ -93,69 +94,82 @@ const MonolithFrame = memo(function MonolithFrame({
   const railClosed = rightHidden || !right || !wideForRail || !railOpen;
   const conversation = scope === "app" && Boolean(right) && !rightHidden;
   const desktopWorkspace = scope === "app" && Boolean(right) && !mobile;
+  const [stageActionsSlot, setStageActionsSlot] = useState<HTMLElement | null>(
+    null,
+  );
   return (
-    <div
-      className={cn(
-        "a-monolith flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden relative",
-        sideCollapsed && "side-collapsed",
-        railClosed && "rail-closed",
-      )}
-      data-collapse-style="offcanvas"
-      data-preferences={scope !== "app" ? "true" : undefined}
-      data-settings-window={desktopWindow()?.settingsWindow || undefined}
-      data-has-workbench={desktopWorkspace ? "true" : undefined}
-      data-mobile={mobile ? "true" : undefined}
-      data-rail-closed={railClosed ? "true" : undefined}
-      data-scope={scope}
-      data-side-collapsed={sideCollapsed ? "true" : undefined}
-      data-testid="workspace-monolith"
-    >
-      <SkipToMainLink />
-      <GlassTopBar scope={scope} workbenchAvailable={desktopWorkspace || conversation} />
-      {scope === "app" && <WorkingCrewStrip mode={conversation ? "attention-only" : "full"} />}
-      <SearchHotkey scope={scope} />
-      <DrawerCloser />
-      <CloseDrawerOnScope scope={scope} />
-      <PhoneGestures />
+    <StageActionsSlotContext.Provider value={stageActionsSlot}>
       <div
-        className="glass-body a-body relative flex min-h-0 min-w-0 flex-1"
+        className={cn(
+          "a-monolith flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden relative",
+          sideCollapsed && "side-collapsed",
+          railClosed && "rail-closed",
+        )}
+        data-collapse-style="offcanvas"
+        data-preferences={scope !== "app" ? "true" : undefined}
+        data-settings-window={desktopWindow()?.settingsWindow || undefined}
+        data-has-workbench={desktopWorkspace ? "true" : undefined}
+        data-mobile={mobile ? "true" : undefined}
+        data-rail-closed={railClosed ? "true" : undefined}
         data-scope={scope}
+        data-side-collapsed={sideCollapsed ? "true" : undefined}
+        data-testid="workspace-monolith"
       >
-        {sidebar}
-        <main
-          className="glass-main a-stage relative flex min-h-0 min-w-0 flex-1 flex-col outline-none"
-          id={MAIN_CONTENT_ID}
-          tabIndex={-1}
+        <SkipToMainLink />
+        <GlassTopBar
+          scope={scope}
+          workbenchAvailable={desktopWorkspace || conversation}
+        />
+        {scope === "app" && (
+          <WorkingCrewStrip mode={conversation ? "attention-only" : "full"} />
+        )}
+        <SearchHotkey scope={scope} />
+        <DrawerCloser />
+        <CloseDrawerOnScope scope={scope} />
+        <PhoneGestures />
+        <div
+          className="glass-body a-body relative flex min-h-0 min-w-0 flex-1"
+          data-scope={scope}
         >
-          {/*
-           * 「安装 ChisaBot 应用」必须是主列的第一个普通流元素：它自己占掉高度，
-           * 对话 / 设置内容自然从它下面开始，不再靠 body 属性给别的节点补 padding。
-           */}
-          <AfterIdle>
-            <InstallHint />
-          </AfterIdle>
-          <ServerConnectionBanner />
-          {desktopWorkspace && sideCollapsed ? (
-            <RosterToggle className="stage-roster-toggle" scope="app" />
-          ) : null}
-          <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <ShellBoundary>{children}</ShellBoundary>
-          </div>
-          {desktopWorkspace && conversation ? <StageWorkbenchOpenButton /> : null}
-        </main>
-        {right ? (
-          <div
-            className={rightHidden ? "hidden" : "contents"}
-            data-right-hidden={rightHidden ? "true" : undefined}
+          {sidebar}
+          <main
+            className="glass-main a-stage relative flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+            id={MAIN_CONTENT_ID}
+            tabIndex={-1}
           >
-            {/* 藏着的右栏不轮询、不放画面（DESIGN.md §98.3）。 */}
-            <KeptVisibleContext value={!rightHidden}>
-              {right}
-            </KeptVisibleContext>
-          </div>
-        ) : null}
+            {/*
+             * 「安装 ChisaBot 应用」必须是主列的第一个普通流元素：它自己占掉高度，
+             * 对话 / 设置内容自然从它下面开始，不再靠 body 属性给别的节点补 padding。
+             */}
+            <AfterIdle>
+              <InstallHint />
+            </AfterIdle>
+            <ServerConnectionBanner />
+            {desktopWorkspace && sideCollapsed ? (
+              <RosterToggle className="stage-roster-toggle" scope="app" />
+            ) : null}
+            <div className="stage-head-actions" ref={setStageActionsSlot} />
+            <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <ShellBoundary>{children}</ShellBoundary>
+            </div>
+            {desktopWorkspace && conversation ? (
+              <StageWorkbenchOpenButton />
+            ) : null}
+          </main>
+          {right ? (
+            <div
+              className={rightHidden ? "hidden" : "contents"}
+              data-right-hidden={rightHidden ? "true" : undefined}
+            >
+              {/* 藏着的右栏不轮询、不放画面（DESIGN.md §98.3）。 */}
+              <KeptVisibleContext value={!rightHidden}>
+                {right}
+              </KeptVisibleContext>
+            </div>
+          ) : null}
+        </div>
       </div>
-    </div>
+    </StageActionsSlotContext.Provider>
   );
 });
 

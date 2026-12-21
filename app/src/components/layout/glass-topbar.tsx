@@ -225,11 +225,18 @@ export const GlassTopBar = memo(function GlassTopBar({
   usePresenceFlag("has-topbar", "body");
   if (scope !== "app" && !mobile && (!bridge || bridge.settingsWindow || isMacDesktop)) {
     return (
-      <header className="preferences-toolbar">
-        <div className="a-top-brand-slot">
-          <RosterToggle scope={scope} />
-        </div>
-      </header>
+      <>
+        <header className="preferences-toolbar">
+          <div className="a-top-brand-slot">
+            <RosterToggle scope={scope} />
+          </div>
+        </header>
+        {bridge?.settingsWindow && !isMacDesktop ? (
+          <header className="glass-topbar a-topbar settings-window-controls">
+            <TopBarWindowControls />
+          </header>
+        ) : null}
+      </>
     );
   }
   if (scope === "app" && workbenchAvailable && !mobile) {

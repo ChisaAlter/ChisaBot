@@ -4141,3 +4141,188 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: 21px; }
   align-items: center;
   gap: 6px;
 }
+
+/* ==========================================================================================
+ * 桌面无边框窗框（Windows / Linux）：去掉顶部分离标题条，窗口键融入工作区顶行；
+ * 工作区内容顶到窗边，窗口圆角与阴影交给系统（DWM thickFrame + roundedCorners）。
+ * ========================================================================================== */
+html[data-desktop]:not([data-desktop="darwin"]) {
+  --win-ctrls-w: 134px;
+}
+
+html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
+  gap: 2px;
+  padding-right: 4px;
+}
+
+/* 主窗口聊天页 / 设置窗口：窗控层只占右上角真实按钮区域，不挡住下方工作区。 */
+.a-monolith .glass-topbar.chat-window-controls,
+.a-monolith .glass-topbar.settings-window-controls {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  bottom: auto;
+  left: auto;
+  width: auto;
+  height: 43px;
+  padding: 0;
+  gap: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: var(--z-chrome);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.a-monolith .glass-topbar.settings-window-controls {
+  height: 48px;
+}
+
+.a-monolith .glass-topbar.chat-window-controls > *,
+.a-monolith .glass-topbar.settings-window-controls > * {
+  pointer-events: auto;
+}
+
+.a-monolith .glass-topbar.chat-window-controls .a-top-stage-left {
+  display: none;
+}
+
+.a-monolith .glass-topbar.chat-window-controls .win-ctrls,
+.a-monolith .glass-topbar.settings-window-controls .win-ctrls {
+  position: static;
+  right: auto;
+  top: auto;
+  height: 100%;
+  padding-right: 0;
+}
+
+/* 工作区内容顶到窗边：去掉三栏外壳与设置窗口的顶部留白。 */
+html[data-desktop]:not([data-desktop="darwin"]) .glass-shell .a-monolith[data-has-workbench] {
+  padding-top: 0;
+}
+
+html[data-desktop]:not([data-desktop="darwin"]) .glass-shell .a-monolith[data-preferences] .a-body [data-slot="sidebar"]:not([data-mobile]) {
+  padding-top: 0;
+}
+
+/* 右栏标题区让出窗控位置：标签留左、窗控浮右；操作按钮由 React 挂到中央舞台右上角。 */
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .glass-rail[data-state="expanded"]
+  .rail-head {
+  padding-left: 10px;
+  padding-right: calc(var(--win-ctrls-w, 134px) + 4px);
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .rail-head
+  .rail-tabs.lg-tabs {
+  gap: 4px;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .rail-head
+  .rail-tabs
+  .rail-tabs-item {
+  min-width: 34px;
+  padding: 0 3px;
+}
+
+.a-monolith .stage-head-actions {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  height: 43px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  z-index: var(--z-rail-toggle, 25);
+  pointer-events: none;
+}
+
+.a-monolith .stage-head-actions > * {
+  pointer-events: auto;
+}
+
+.a-monolith .stage-head-actions .rail-head-actions {
+  margin-left: 0;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+:is(.a-monolith .a-rail, .rail-sheet, .a-monolith .stage-head-actions) .rail-head-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-3);
+  transition:
+    background 130ms,
+    color 130ms,
+    transform 180ms var(--ease-gel);
+}
+
+:is(.a-monolith .a-rail, .rail-sheet, .a-monolith .stage-head-actions) .rail-head-icon:hover {
+  background: var(--hover);
+  color: var(--ink-1);
+}
+
+:is(.a-monolith .a-rail, .rail-sheet, .a-monolith .stage-head-actions) .rail-head-icon:active {
+  transform: scale(0.93);
+}
+
+/* 右栏收起时中央舞台铺到窗口右缘：展开工作台按钮与主窗口窗控错开。 */
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench].rail-closed
+  .a-stage
+  .stage-rail-toggle {
+  top: 6px;
+  right: calc(var(--win-ctrls-w, 134px) + 8px);
+}
+
+/* 设置窗口：侧栏顶部留白与页面标题区可拖动，窗控与页头操作按钮互不遮挡。 */
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-preferences]
+  .a-sidebar-card {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-preferences]
+  .a-sidebar-card
+  :is(a, button, input, select, textarea, label, [role="button"], .settings-search, .rail-scroll, .rail-list) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-preferences]
+  .page
+  > .ph,
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .page
+  > .ph {
+  padding-right: calc(var(--win-ctrls-w, 134px) + 24px);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-preferences]
+  .page
+  > .ph
+  :is(a, button, input, select, textarea, label, [role="button"]),
+html[data-desktop]:not([data-desktop="darwin"])
+  .a-monolith[data-has-workbench]
+  .page
+  > .ph
+  :is(a, button, input, select, textarea, label, [role="button"]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}

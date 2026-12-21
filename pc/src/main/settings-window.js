@@ -193,13 +193,13 @@ function createSettingsWindow(
       title: "设置",
       icon: ctx.WINDOW_ICON,
       autoHideMenuBar: true,
-      ...(process.platform === "darwin"
-        ? {
-            titleBarStyle: "hiddenInset",
-            trafficLightPosition: { x: 18, y: 18 },
-          }
-        : {}),
+      ...(ctx.deps?.windowChrome?.appWindowOptions?.(process.platform, {
+        background: windowBackground(),
+      }) ?? {}),
       backgroundColor: windowBackground(),
+      ...(process.platform === "darwin"
+        ? { trafficLightPosition: { x: 18, y: 18 } }
+        : {}),
       webPreferences: {
         session: chat.webContents.session,
         preload: path.join(ctx.ROOT_DIR, "web-preload.js"),
@@ -216,6 +216,22 @@ function createSettingsWindow(
     });
     ctx.windows.settings = win;
     win.setMenu(null);
+    const sendMaximizedState = () => {
+      if (win.isDestroyed() || win.webContents.isDestroyed?.()) return;
+      win.webContents.send("window:state", {
+        maximized: win.isMaximized() || win.isFullScreen(),
+        compact: false,
+        transitioning: false,
+      });
+    };
+    for (const name of [
+      "maximize",
+      "unmaximize",
+      "enter-full-screen",
+      "leave-full-screen",
+    ]) {
+      win.on(name, sendMaximizedState);
+    }
     let shown = false;
     let showFallbackTimer = null;
     let hasCommittedSettings = false;

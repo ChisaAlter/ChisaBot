@@ -285,6 +285,7 @@ function createTestHarness({ loadUrlBehavior } = {}) {
       desktopPrefs,
       windowChrome: {
         loginWindowOptions: () => ({}),
+        appWindowOptions: windowChrome.appWindowOptions,
         dialogWindowOptions: () => ({}),
         updateWindowOptions: () => ({}),
         frameQuery: () => ({}),
@@ -784,6 +785,43 @@ describe("desktop settings window lifecycle, multi-window sync & modal parenting
     });
     assert.equal(h.getMessageBoxSyncCalls(), 1);
     assert.equal(prevented, true);
+  });
+
+  it("creates the settings window frameless with a rounded shell and broadcasts maximize state changes", () => {
+    const h = createTestHarness();
+    const chat = new h.ctx.electron.BrowserWindow({});
+    chat.currentUrl = "https://chisa.example/channel/1";
+    chat.show();
+    h.ctx.windows.chat = chat;
+
+    assert.equal(h.wm.openSettings("/settings"), true);
+    const settings = h.ctx.windows.settings;
+    assert.ok(settings);
+    assert.equal(settings.opts.frame, false);
+    assert.equal(settings.opts.transparent, false);
+    assert.equal(settings.opts.hasShadow, true);
+    if (process.platform === "darwin") {
+      assert.equal(settings.opts.titleBarStyle, "hiddenInset");
+    } else {
+      assert.equal(settings.opts.thickFrame, true);
+      assert.equal(settings.opts.roundedCorners, true);
+    }
+
+    let maximized = true;
+    settings.isMaximized = () => maximized;
+    settings.sent.length = 0;
+    settings.emit("maximize");
+    assert.deepEqual(settings.sent.at(-1), {
+      channel: "window:state",
+      payload: { maximized: true, compact: false, transitioning: false },
+    });
+    maximized = false;
+    settings.emit("unmaximize");
+    assert.deepEqual(settings.sent.at(-1), {
+      channel: "window:state",
+      payload: { maximized: false, compact: false, transitioning: false },
+    });
+    settings.close();
   });
 
   it("intercepts settings URLs with explicit default ports in chat will-navigate and setWindowOpenHandler", () => {
