@@ -35,16 +35,16 @@ import {
   injectThreadOverrideForwardedProps,
 } from "@/lib/chat/session-client";
 import {
-  adoptNewTopicThreadOverride,
-  clearThreadModelOverride,
-  EMPTY_THREAD_MODEL_OVERRIDE,
-  getThreadModelOverride,
+  adoptNewTopicReasoningOverride,
+  clearThreadReasoningOverride,
+  EMPTY_THREAD_REASONING_OVERRIDE,
+  getThreadReasoningOverride,
   newTopicThreadKey,
-  resetAllThreadModelOverridesForTest,
-  setThreadModelOverride,
-  setThreadOverrideAccount,
-  subscribeThreadModelOverride,
-} from "@/lib/chat/thread-model-overrides";
+  resetAllThreadReasoningOverridesForTest,
+  setThreadReasoningAccount,
+  setThreadReasoningOverride,
+  subscribeThreadReasoningOverride,
+} from "@/lib/chat/thread-reasoning-overrides";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
 import type {
   AgentModelState,
@@ -89,7 +89,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  resetAllThreadModelOverridesForTest();
+  resetAllThreadReasoningOverridesForTest();
   abortAllSessions();
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({}), {
@@ -104,7 +104,7 @@ afterEach(async () => {
   });
   cleanup();
   abortAllSessions();
-  resetAllThreadModelOverridesForTest();
+  resetAllThreadReasoningOverridesForTest();
   for (const client of activeClients.splice(0)) {
     client.clear();
   }
@@ -193,67 +193,59 @@ async function renderAtPath(
   );
 }
 
-describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化", () => {
-  test("thread-model-overrides 按账号与 threadId 严格隔离，快照引用稳定零抖动", () => {
-    setThreadOverrideAccount("account-alpha");
+describe("单会话思考深度轨道与 Bot 默认模型选择", () => {
+  test("thread-reasoning-overrides 按账号与 threadId 严格隔离，快照引用稳定零抖动", () => {
+    setThreadReasoningAccount("account-alpha");
 
     let alphaThreadANotifications = 0;
-    const unsubA = subscribeThreadModelOverride("thread-a", () => {
+    const unsubA = subscribeThreadReasoningOverride("thread-a", () => {
       alphaThreadANotifications += 1;
     });
 
-    expect(getThreadModelOverride("thread-a")).toBe(
-      EMPTY_THREAD_MODEL_OVERRIDE,
+    expect(getThreadReasoningOverride("thread-a")).toBe(
+      EMPTY_THREAD_REASONING_OVERRIDE,
     );
 
-    const written = setThreadModelOverride("thread-a", {
-      reasoningEffort: "high",
-      modelId: "openai/gpt-5",
-    });
-    expect(written).toEqual({
-      reasoningEffort: "high",
-      modelId: "openai/gpt-5",
-    });
+    const written = setThreadReasoningOverride("thread-a", "high");
+    expect(written).toEqual({ reasoningEffort: "high" });
     expect(alphaThreadANotifications).toBe(1);
 
     // 相同值重复写入与重复读取均保持同一引用，确保 useSyncExternalStore 零抖动
-    const readAgain = getThreadModelOverride("thread-a");
+    const readAgain = getThreadReasoningOverride("thread-a");
     expect(readAgain).toBe(written);
-    setThreadModelOverride("thread-a", {
-      reasoningEffort: "high",
-      modelId: "openai/gpt-5",
-    });
+    setThreadReasoningOverride("thread-a", "high");
     expect(alphaThreadANotifications).toBe(1);
 
     // 修改另一个会话绝不惊动 thread-a 的订阅者
-    setThreadModelOverride("thread-b", { reasoningEffort: "low" });
+    setThreadReasoningOverride("thread-b", "low");
     expect(alphaThreadANotifications).toBe(1);
 
     // 切换账号后严格隔离，读不到 account-alpha 的覆盖
-    setThreadOverrideAccount("account-beta");
-    expect(getThreadModelOverride("thread-a")).toBe(
-      EMPTY_THREAD_MODEL_OVERRIDE,
+    setThreadReasoningAccount("account-beta");
+    expect(getThreadReasoningOverride("thread-a")).toBe(
+      EMPTY_THREAD_REASONING_OVERRIDE,
     );
-    setThreadModelOverride("thread-a", {
-      reasoningEffort: "none",
-      modelId: "anthropic/claude-sonnet-4",
-    });
+    setThreadReasoningOverride("thread-a", "none");
 
     // 切回 account-alpha 数据完好无损
-    setThreadOverrideAccount("account-alpha");
-    expect(getThreadModelOverride("thread-a")).toEqual({
+    setThreadReasoningAccount("account-alpha");
+    expect(getThreadReasoningOverride("thread-a")).toEqual({
       reasoningEffort: "high",
-      modelId: "openai/gpt-5",
     });
 
-    // 仅清除临时模型时保留思考深度；全量清除后回到 EMPTY_THREAD_MODEL_OVERRIDE
-    clearThreadModelOverride("thread-a", { keepReasoningEffort: true });
-    expect(getThreadModelOverride("thread-a")).toEqual({
-      reasoningEffort: "high",
-    });
-    clearThreadModelOverride("thread-a");
-    expect(getThreadModelOverride("thread-a")).toBe(
-      EMPTY_THREAD_MODEL_OVERRIDE,
+    // 存储中只保留思考深度，不再写入任何模型覆盖字段
+    const storedValues = Array.from(
+      { length: window.localStorage.length },
+      (_, index) =>
+        window.localStorage.getItem(window.localStorage.key(index) ?? "") ?? "",
+    ).join("");
+    expect(storedValues).toContain("reasoningEffort");
+    expect(storedValues).not.toContain("modelId");
+
+    // 全量清除后回到 EMPTY_THREAD_REASONING_OVERRIDE
+    clearThreadReasoningOverride("thread-a");
+    expect(getThreadReasoningOverride("thread-a")).toBe(
+      EMPTY_THREAD_REASONING_OVERRIDE,
     );
 
     unsubA();
@@ -286,6 +278,19 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
         ),
       ).not.toBeNull();
     });
+    expect(
+      document.querySelector("[data-testid='model-scope-tabs']"),
+    ).toBeNull();
+    expect(
+      document.querySelector("[data-testid='model-scope-thread']"),
+    ).toBeNull();
+    expect(
+      document.querySelector("[data-testid='model-scope-bot-default']"),
+    ).toBeNull();
+    expect(
+      document.querySelector("[data-testid='model-popover-context']")
+        ?.textContent,
+    ).toContain("选择后保存为此机器人的默认模型");
 
     const highRadio = document.querySelector<HTMLButtonElement>(
       "[data-testid='thinking-effort-high']",
@@ -325,12 +330,15 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
     });
   });
 
-  test("模型切换作用域清晰区分「仅本次对话」与「设为机器人默认」，互不污染且支持一键恢复默认", async () => {
+  test("选择模型直接保存为机器人默认，无作用域切换或临时模型；思考深度仍按会话独立保存", async () => {
     const client = createClient("u-1", "admin");
     let serverBotState = seedAgentModel(client);
     const putBodies: string[] = [];
 
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const url = String(input);
       if (url.endsWith("/api/agents/bot-1/model")) {
         if (init?.method === "PUT") {
@@ -386,19 +394,26 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
 
     const currentContainer = view.getByTestId("topic-current");
     const otherContainer = view.getByTestId("topic-other");
-    const currentPill = currentContainer.querySelector<HTMLButtonElement>(
-      "[role='combobox']",
-    );
+    const currentPill =
+      currentContainer.querySelector<HTMLButtonElement>("[role='combobox']");
     expect(currentPill).not.toBeNull();
     if (currentPill) fireEvent.click(currentPill);
 
     await waitFor(() => {
       expect(
-        document.querySelector("[data-testid='model-scope-thread']"),
+        document.querySelector(
+          "[data-testid='model-popover-thinking-section']",
+        ),
       ).not.toBeNull();
     });
+    expect(
+      document.querySelector("[data-testid='model-scope-tabs']"),
+    ).toBeNull();
+    expect(
+      document.querySelector("[data-testid='model-pill-thread-scope-badge']"),
+    ).toBeNull();
 
-    // 先开启中等思考深度，再在默认的「仅本次对话」作用域下选择 GPT-5
+    // 思考深度仍按本次对话保存，选择模型直接发出 PUT 保存为机器人全局默认
     const mediumBtn = document.querySelector<HTMLButtonElement>(
       "[data-testid='thinking-effort-medium']",
     );
@@ -410,69 +425,62 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
     expect(gptItem).not.toBeUndefined();
     if (gptItem) fireEvent.click(gptItem);
 
-    // 「仅本次对话」绝不发送 PUT 修改机器人全局默认，且另一话题保持 grok-4.7
     await waitFor(() => {
-      expect(putBodies).toEqual([]);
+      expect(putBodies).toEqual([JSON.stringify({ model: "openai/gpt-5" })]);
       expect(currentContainer.textContent).toContain("GPT-5");
-      expect(currentContainer.textContent).toContain("本对话");
-      expect(currentContainer.textContent).toContain("中");
-      expect(otherContainer.textContent).toContain("grok-4.7");
-      expect(otherContainer.textContent).not.toContain("GPT-5");
-    });
-
-    // 点击胶囊右侧的一键「恢复默认」入口：恢复机器人默认模型 grok-4.7，同时保留思考深度「中」
-    const resetBtn = currentContainer.querySelector<HTMLButtonElement>(
-      "[data-testid='model-pill-reset-thread-model']",
-    );
-    expect(resetBtn).not.toBeNull();
-    if (resetBtn) fireEvent.click(resetBtn);
-
-    await waitFor(() => {
-      expect(currentContainer.textContent).toContain("grok-4.7");
       expect(currentContainer.textContent).not.toContain("本对话");
       expect(currentContainer.textContent).toContain("中");
-      expect(
-        currentContainer.querySelector(
-          "[data-testid='model-pill-reset-thread-model']",
-        ),
-      ).toBeNull();
+      expect(otherContainer.textContent).toContain("GPT-5");
+      expect(otherContainer.textContent).not.toContain("中");
     });
 
-    // 重新打开弹层，切换到「设为机器人默认」并选择 Claude Sonnet 4：发出 PUT 更新全局默认模型
-    const reopenedPill = currentContainer.querySelector<HTMLButtonElement>(
-      "[role='combobox']",
-    );
+    // 重新打开弹层：思考深度仍在底部可用，可一键恢复部署默认模型
+    const reopenedPill =
+      currentContainer.querySelector<HTMLButtonElement>("[role='combobox']");
     if (reopenedPill) fireEvent.click(reopenedPill);
-
     await waitFor(() => {
       expect(
-        document.querySelector("[data-testid='model-scope-bot-default']"),
-      ).not.toBeNull();
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            ".model-popover-footer button",
+          ),
+        ).some((el) => el.textContent?.includes("恢复部署默认")),
+      ).toBe(true);
     });
-    const botDefaultTab = document.querySelector<HTMLButtonElement>(
-      "[data-testid='model-scope-bot-default']",
-    );
-    if (botDefaultTab) fireEvent.click(botDefaultTab);
-
-    const claudeItem = Array.from(
-      document.querySelectorAll<HTMLElement>(".model-popover-item"),
-    ).find((el) => el.textContent?.includes("Claude Sonnet 4"));
-    expect(claudeItem).not.toBeUndefined();
-    if (claudeItem) fireEvent.click(claudeItem);
+    const resetButton = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        ".model-popover-footer button",
+      ),
+    ).find((el) => el.textContent?.includes("恢复部署默认"));
+    if (resetButton) fireEvent.click(resetButton);
 
     await waitFor(() => {
       expect(putBodies).toEqual([
-        JSON.stringify({ model: "anthropic/claude-sonnet-4" }),
+        JSON.stringify({ model: "openai/gpt-5" }),
+        JSON.stringify({ model: null }),
       ]);
-      expect(currentContainer.textContent).toContain("Claude Sonnet 4");
-      expect(otherContainer.textContent).toContain("Claude Sonnet 4");
+      expect(currentContainer.textContent).toContain("grok-4.7");
+      expect(otherContainer.textContent).toContain("grok-4.7");
+      expect(currentContainer.textContent).toContain("中");
+      expect(otherContainer.textContent).not.toContain("中");
     });
   });
 
-  test("/channel/new 新话题按 new:<agentId> 暂存并在建会话首轮 run 时自动沿用、向 session-client forwardedProps 注入 chisabotThreadOverride", async () => {
+  test("/channel/new 新话题按 new:<agentId> 暂存思考深度并在建会话首轮 run 时自动沿用、只转发 reasoningEffort", async () => {
     const client = createClient("u-1", "user");
-    // 非拥有者（canManage: false）在新话题/会话中同样可使用本次对话思考深度与临时模型，且「设为机器人默认」被锁定禁用
+    // 非拥有者（canManage: false）在新话题页可调整本次对话思考深度，但模型只读并说明原因
     seedAgentModel(client, { canManage: false });
+    const putBodies: string[] = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      if (init?.method === "PUT") putBodies.push(String(input));
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
 
     const view = await renderAtPath(
       client,
@@ -487,11 +495,15 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
     fireEvent.click(pill);
 
     await waitFor(() => {
-      const botDefaultScopeBtn = document.querySelector<HTMLButtonElement>(
-        "[data-testid='model-scope-bot-default']",
-      );
-      expect(botDefaultScopeBtn).not.toBeNull();
-      expect(botDefaultScopeBtn?.disabled).toBe(true);
+      expect(
+        document.querySelector(
+          "[data-testid='model-popover-thinking-section']",
+        ),
+      ).not.toBeNull();
+      expect(
+        document.querySelector("[data-testid='model-popover-context']")
+          ?.textContent,
+      ).toContain("只有此机器人的拥有者或管理员可以更改模型");
     });
 
     const highBtn = document.querySelector<HTMLButtonElement>(
@@ -502,12 +514,18 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
     const gptItem = Array.from(
       document.querySelectorAll<HTMLElement>(".model-popover-item"),
     ).find((el) => el.textContent?.includes("GPT-5"));
+    expect(gptItem).not.toBeUndefined();
     if (gptItem) fireEvent.click(gptItem);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(putBodies).toEqual([]);
 
-    // 验证已按 new:bot-1 暂存
-    expect(getThreadModelOverride(newTopicThreadKey("bot-1"), "u-1")).toEqual({
+    // 验证只按 new:bot-1 暂存思考深度
+    expect(
+      getThreadReasoningOverride(newTopicThreadKey("bot-1"), "u-1"),
+    ).toEqual({
       reasoningEffort: "high",
-      modelId: "openai/gpt-5",
     });
 
     // 已有历史 assistant 回复的老会话绝不误偷走 new:bot-1 暂存覆盖
@@ -528,9 +546,10 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
       "bot-1",
     );
     expect(oldTurnInput.forwardedProps).toEqual({});
-    expect(getThreadModelOverride(newTopicThreadKey("bot-1"), "u-1")).toEqual({
+    expect(
+      getThreadReasoningOverride(newTopicThreadKey("bot-1"), "u-1"),
+    ).toEqual({
       reasoningEffort: "high",
-      modelId: "openai/gpt-5",
     });
 
     // 新建会话发起首轮 ConversationSession.run 时自动认领 new:bot-1 并注入 forwardedProps.chisabotThreadOverride
@@ -542,7 +561,10 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
       };
     }> = [];
 
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const url = String(input);
       if (url.endsWith("/api/conversations/thread-created-1/commands")) {
         capturedCommandBodies.push(JSON.parse(String(init?.body ?? "{}")));
@@ -565,7 +587,11 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
       });
     }) as unknown as typeof fetch;
 
-    const session = new ConversationSession("bot-1", "thread-created-1", "bot-1");
+    const session = new ConversationSession(
+      "bot-1",
+      "thread-created-1",
+      "bot-1",
+    );
     let events: BaseEvent[] = [];
     await act(async () => {
       events = await firstValueFrom(
@@ -589,20 +615,18 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
       existingTrace: "trace-1",
       chisabotThreadOverride: {
         reasoningEffort: "high",
-        model: "openai/gpt-5",
       },
     });
     // new:bot-1 已被原子认领至 thread-created-1
-    expect(getThreadModelOverride(newTopicThreadKey("bot-1"), "u-1")).toBe(
-      EMPTY_THREAD_MODEL_OVERRIDE,
+    expect(getThreadReasoningOverride(newTopicThreadKey("bot-1"), "u-1")).toBe(
+      EMPTY_THREAD_REASONING_OVERRIDE,
     );
-    expect(getThreadModelOverride("thread-created-1", "u-1")).toEqual({
+    expect(getThreadReasoningOverride("thread-created-1", "u-1")).toEqual({
       reasoningEffort: "high",
-      modelId: "openai/gpt-5",
     });
 
     // 清除覆盖后不再注入 chisabotThreadOverride
-    clearThreadModelOverride("thread-created-1", { accountId: "u-1" });
+    clearThreadReasoningOverride("thread-created-1", "u-1");
     const cleaned = injectThreadOverrideForwardedProps({
       threadId: "thread-created-1",
       runId: "run-2",
@@ -618,14 +642,83 @@ describe("Wave 2 · 单会话思考深度轨道与模型切换作用域清晰化
     });
     expect(cleaned.forwardedProps).toEqual({ keepMe: true });
 
-    // 验证草稿会话显式调用 adoptNewTopicThreadOverride 的幂等性
-    setThreadModelOverride(
-      newTopicThreadKey("bot-2"),
-      { reasoningEffort: "low" },
-      "u-1",
+    // 验证草稿会话显式调用 adoptNewTopicReasoningOverride 的幂等性
+    setThreadReasoningOverride(newTopicThreadKey("bot-2"), "low", "u-1");
+    expect(
+      adoptNewTopicReasoningOverride("bot-2", "thread-draft-2", "u-1"),
+    ).toEqual({ reasoningEffort: "low" });
+  });
+
+  test("/channel/new 新话题页选择模型同样保存为机器人默认", async () => {
+    const client = createClient("u-1", "admin");
+    let serverBotState = seedAgentModel(client);
+    const putBodies: string[] = [];
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (url.endsWith("/api/agents/bot-1/model")) {
+        if (init?.method === "PUT") {
+          const raw = String(init.body ?? "");
+          putBodies.push(raw);
+          const parsed = JSON.parse(raw) as { model: string | null };
+          serverBotState = {
+            ...serverBotState,
+            model: parsed.model ?? "grok-4.7",
+            overrideModel: parsed.model,
+          };
+        }
+        return new Response(JSON.stringify(serverBotState), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/models")) {
+        return new Response(JSON.stringify(SAMPLE_CATALOG), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const view = await renderAtPath(
+      client,
+      <ModelPicker agentId="bot-1" />,
+      "/channel/new",
     );
-    expect(adoptNewTopicThreadOverride("bot-2", "thread-draft-2", "u-1")).toEqual(
-      { reasoningEffort: "low" },
+    fireEvent.click(view.getByRole("combobox", { name: "模型选择" }));
+    await waitFor(() => {
+      expect(
+        document.querySelector(
+          "[data-testid='model-popover-thinking-section']",
+        ),
+      ).not.toBeNull();
+    });
+    const mediumBtn = document.querySelector<HTMLButtonElement>(
+      "[data-testid='thinking-effort-medium']",
     );
+    if (mediumBtn) fireEvent.click(mediumBtn);
+    const claudeItem = Array.from(
+      document.querySelectorAll<HTMLElement>(".model-popover-item"),
+    ).find((el) => el.textContent?.includes("Claude Sonnet 4"));
+    expect(claudeItem).not.toBeUndefined();
+    if (claudeItem) fireEvent.click(claudeItem);
+
+    await waitFor(() => {
+      expect(putBodies).toEqual([
+        JSON.stringify({ model: "anthropic/claude-sonnet-4" }),
+      ]);
+      expect(
+        view.getByRole("combobox", { name: "模型选择" }).textContent,
+      ).toContain("Claude Sonnet 4");
+      expect(
+        getThreadReasoningOverride(newTopicThreadKey("bot-1"), "u-1"),
+      ).toEqual({ reasoningEffort: "medium" });
+    });
   });
 });

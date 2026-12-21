@@ -394,22 +394,19 @@ describe("ModelPicker", () => {
     fireEvent.click(view.getByRole("combobox", { name: "模型选择" }));
 
     await waitFor(() => {
-      const items = Array.from(
-        document.querySelectorAll<HTMLElement>(".model-popover-item"),
-      );
-      expect(items.some((el) => el.textContent?.includes("部署默认"))).toBe(
-        true,
-      );
-      // Do not falsely claim the current override is removed before the catalog has loaded.
-      expect(
-        items.some((el) => el.textContent?.includes("已不在模型列表中")),
-      ).toBe(false);
+      const resetButton = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          ".model-popover-footer button",
+        ),
+      ).find((el) => el.textContent?.includes("恢复部署默认"));
+      expect(resetButton).not.toBeUndefined();
+      expect(document.querySelector(".model-popover-item")).toBeNull();
     });
 
-    const inheritItem = Array.from(
-      document.querySelectorAll<HTMLElement>(".model-popover-item"),
-    ).find((el) => el.textContent?.includes("部署默认"));
-    if (inheritItem) fireEvent.click(inheritItem);
+    const resetButton = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".model-popover-footer button"),
+    ).find((el) => el.textContent?.includes("恢复部署默认"));
+    if (resetButton) fireEvent.click(resetButton);
 
     await waitFor(() => {
       expect(putBodies).toEqual([JSON.stringify({ model: null })]);
@@ -460,10 +457,18 @@ describe("ModelPicker", () => {
     });
   });
 
-  test("keeps trigger disabled with permission tooltip when canManage is false", async () => {
+  test("opens read-only popover with permission reason when canManage is false", async () => {
     const client = createClient("user");
     seedAgentModel(client, { canManage: false });
     client.setQueryData(modelSelectionKeys.catalog, SAMPLE_CATALOG);
+    const putBodies: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") putBodies.push(String(input));
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
 
     const view = await renderWithRouter(
       client,
@@ -472,8 +477,31 @@ describe("ModelPicker", () => {
     const pill = view.getByRole("combobox", {
       name: "模型选择",
     }) as HTMLButtonElement;
-    expect(pill.disabled).toBe(true);
+    expect(pill.disabled).toBe(false);
     expect(pill.title).toContain("只有此机器人的拥有者或管理员可以更改模型");
+
+    fireEvent.click(pill);
+    await waitFor(() => {
+      expect(
+        document.querySelector("[data-testid='model-popover-context']")
+          ?.textContent,
+      ).toContain("只有此机器人的拥有者或管理员可以更改模型");
+    });
+    const gptItem = Array.from(
+      document.querySelectorAll<HTMLElement>(".model-popover-item"),
+    ).find((el) => el.textContent?.includes("GPT-5"));
+    expect(gptItem).not.toBeUndefined();
+    if (gptItem) {
+      expect(
+        gptItem.getAttribute("aria-disabled") === "true" ||
+          gptItem.hasAttribute("data-disabled"),
+      ).toBe(true);
+      fireEvent.click(gptItem);
+    }
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(putBodies).toEqual([]);
   });
 
   test("saveModelSettingsMutationOptions invalidates model-selection catalog and agent queries", async () => {

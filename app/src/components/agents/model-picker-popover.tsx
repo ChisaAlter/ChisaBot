@@ -1,11 +1,7 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
-import {
-  IconCheck,
-  IconRefresh,
-  IconSearch,
-} from "@tabler/icons-react";
+import { IconCheck, IconRefresh, IconSearch } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   HealthDot,
   healthOf,
@@ -20,19 +16,16 @@ import {
   FEEDBACK_PRESETS,
   useMutationFeedback,
 } from "@/components/ui/async-action";
-import { AsyncContent } from "@/components/ui/button";
+import { AsyncContent, Button } from "@/components/ui/button";
 import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import { toast } from "@/components/ui/toast";
 import {
-  clearThreadModelOverride,
   getThreadReasoningEffortOption,
-  type ModelSwitchScope,
-  setThreadModelOverride,
-  syncThreadOverrideAccount,
+  setThreadReasoningOverride,
+  syncThreadReasoningAccount,
   THREAD_REASONING_EFFORT_OPTIONS,
-  type ThreadModelOverride,
   type ThreadReasoningEffort,
-} from "@/lib/chat/thread-model-overrides";
+} from "@/lib/chat/thread-reasoning-overrides";
 import { useModelCatalogRefresh } from "@/lib/model-selection/hooks";
 import { saveAgentModelMutationOptions } from "@/lib/model-selection/mutations";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
@@ -62,7 +55,7 @@ export type ModelPickerPopoverProps = {
   onOpenChange: (open: boolean) => void;
   threadId?: string;
   accountId?: string | null;
-  threadOverride: ThreadModelOverride;
+  reasoningEffort: ThreadReasoningEffort;
 };
 
 const THINKING_EFFORT_TAB_ITEMS: readonly GlassTabItem<ThreadReasoningEffort>[] =
@@ -91,15 +84,18 @@ function ThreadThinkingDepthSection({
       className="model-popover-effort"
       data-testid="model-popover-thinking-section"
     >
-      <span title={activeOption.description}>
-        思考深度
-        <span className="sr-only" data-testid="thinking-effort-active-label">
-          {activeOption.label}
+      <div className="model-popover-effort-head">
+        <span title={activeOption.description}>
+          思考深度
+          <span className="sr-only" data-testid="thinking-effort-active-label">
+            {activeOption.label}
+          </span>
         </span>
-      </span>
+        <span className="model-popover-effort-note">仅本次对话</span>
+      </div>
       <GlassTabs<ThreadReasoningEffort>
         ariaLabel="本次对话思考深度"
-        className="min-w-0 flex-1"
+        className="w-full min-w-0"
         items={THINKING_EFFORT_TAB_ITEMS}
         onValueChange={onSelect}
         role="radiogroup"
@@ -132,7 +128,7 @@ export function ModelPickerPopover({
   onOpenChange,
   threadId,
   accountId,
-  threadOverride,
+  reasoningEffort,
 }: ModelPickerPopoverProps) {
   const queryClient = useQueryClient();
   const save = useMutation(saveAgentModelMutationOptions(queryClient, agentId));
@@ -145,68 +141,28 @@ export function ModelPickerPopover({
     });
   const refreshState = useMutationFeedback(refresh);
 
+  const canManage = stateData.canManage;
   const hasThreadScope = Boolean(threadId);
-  const [scopeMode, setScopeMode] = useState<ModelSwitchScope>("thread");
-  const effectiveScope: ModelSwitchScope = !hasThreadScope
-    ? "bot_default"
-    : !stateData.canManage
-      ? "thread"
-      : scopeMode;
-
-  const isThreadScopeActive = hasThreadScope && effectiveScope === "thread";
   const activeReasoningEffort: ThreadReasoningEffort = hasThreadScope
-    ? (threadOverride.reasoningEffort ?? "default")
+    ? reasoningEffort
     : "default";
-  const hasThreadModel = Boolean(hasThreadScope && threadOverride.modelId);
-
-  const scopeItems = useMemo(
-    (): readonly GlassTabItem<ModelSwitchScope>[] => [
-      {
-        value: "thread",
-        label: "仅本次对话",
-        testId: "model-scope-thread",
-      },
-      {
-        value: "bot_default",
-        label: "设为机器人默认",
-        disabled: !stateData.canManage,
-        title: !stateData.canManage
-          ? "只有此机器人的拥有者或管理员可以更改默认模型"
-          : undefined,
-        testId: "model-scope-bot-default",
-      },
-    ],
-    [stateData.canManage],
-  );
-
-  const activeOverrideId = isThreadScopeActive
-    ? (threadOverride.modelId ?? null)
-    : stateData.overrideModel;
 
   const groups = useMemo((): ModelGroup[] => {
     const result: ModelGroup[] = [];
-    const head: ModelOption[] = [
-      {
-        id: "",
-        label: isThreadScopeActive ? "跟随机器人默认" : "部署默认",
-        provider: "",
-        inherited: true,
-      },
-    ];
-    if (
-      activeOverrideId &&
-      !models.some((item) => item.id === activeOverrideId)
-    ) {
-      head.push({
-        id: activeOverrideId,
-        label: activeOverrideId,
-        provider: "",
-        ...(catalogData && catalogData.configured !== false
-          ? { missing: true }
-          : {}),
+    if (modelMissing && stateData.model) {
+      result.push({
+        value: "__current",
+        label: "当前模型",
+        items: [
+          {
+            id: stateData.model,
+            label: tailOf(stateData.model),
+            provider: "",
+            missing: true,
+          },
+        ],
       });
     }
-    result.push({ value: "__default", label: "默认", items: head });
     const byProvider = new Map<string, ModelOption[]>();
     const names = new Map<string, string>();
     for (const model of models) {
@@ -229,33 +185,43 @@ export function ModelPickerPopover({
       });
     }
     return result;
-  }, [models, activeOverrideId, catalogData, isThreadScopeActive]);
+  }, [models, catalogData, modelMissing, stateData.model]);
 
   const allOptions = useMemo(
     () => groups.flatMap((group) => group.items),
     [groups],
   );
   const selected =
-    allOptions.find((item) => item.id === (activeOverrideId ?? "")) ?? null;
+    allOptions.find((item) => item.id === stateData.model) ?? null;
 
   const footerError =
     save.error?.message ??
     (catalogData
       ? (activeRefreshError?.message ?? catalogError?.message)
       : undefined);
+  const footerMessage = footerError
+    ? undefined
+    : setupRequired
+      ? "配置后刷新列表"
+      : catalogData?.stale
+        ? "网关暂不可用，显示上次列表"
+        : !catalogData && catalogFetching
+          ? "正在加载模型列表…"
+          : undefined;
+  const showFooter = Boolean(footerError || footerMessage || setupRequired);
+  const defaultName =
+    models.find((model) => model.id === stateData.defaultModel)?.label ||
+    tailOf(stateData.defaultModel);
+  const canResetDefault = Boolean(
+    canManage && stateData.overrideModel && !saving,
+  );
 
   const handleSelectEffort = (nextEffort: ThreadReasoningEffort) => {
     if (!threadId) return;
-    syncThreadOverrideAccount(accountId);
-    setThreadModelOverride(
-      threadId,
-      { reasoningEffort: nextEffort },
-      accountId,
-    );
+    syncThreadReasoningAccount(accountId);
+    setThreadReasoningOverride(threadId, nextEffort, accountId);
   };
 
-  const inheritedModel = isThreadScopeActive ? stateData.model : stateData.defaultModel;
-  const inheritedName = models.find((model) => model.id === inheritedModel)?.label || inheritedModel;
   const refreshButton = (
     <button
       aria-busy={refreshState === "pending" || undefined}
@@ -267,7 +233,11 @@ export function ModelPickerPopover({
       title="刷新模型列表"
       type="button"
     >
-      <AsyncContent iconOnly labels={FEEDBACK_PRESETS.refresh} state={refreshState}>
+      <AsyncContent
+        iconOnly
+        labels={FEEDBACK_PRESETS.refresh}
+        state={refreshState}
+      >
         <IconRefresh className="size-3.5" />
       </AsyncContent>
     </button>
@@ -275,72 +245,30 @@ export function ModelPickerPopover({
 
   return (
     <ComboboxPrimitive.Root
-      items={groups}
-      value={selected}
-      open={open}
-      onOpenChange={onOpenChange}
-      itemToStringLabel={(item: ModelOption) =>
-        item.inherited
-          ? isThreadScopeActive
-            ? `跟随机器人默认 ${stateData.model ?? ""}`
-            : `部署默认 ${stateData.defaultModel ?? ""}`
-          : `${item.label} ${item.id} ${item.provider}`
-      }
-      itemToStringValue={(item: ModelOption) => item.id}
+      disabled={locked}
       isItemEqualToValue={(item: ModelOption, value: ModelOption) =>
         item.id === value.id
       }
-      disabled={locked}
+      itemToStringLabel={(item: ModelOption) =>
+        `${item.label} ${item.id} ${item.provider}`
+      }
+      itemToStringValue={(item: ModelOption) => item.id}
+      items={groups}
+      onOpenChange={onOpenChange}
       onValueChange={(next: ModelOption | null) => {
-        if (!next || next.missing) return;
-        if (isThreadScopeActive && threadId) {
-          if (next.id === (threadOverride.modelId ?? "")) return;
-          syncThreadOverrideAccount(accountId);
-          if (next.inherited || !next.id) {
-            clearThreadModelOverride(threadId, {
-              keepReasoningEffort: true,
-              accountId,
-            });
-          } else {
-            setThreadModelOverride(
-              threadId,
-              { modelId: next.id },
-              accountId,
-            );
-          }
-          onOpenChange(false);
-          return;
-        }
-
-        if (next.id === (stateData.overrideModel ?? "")) {
-          if (hasThreadModel && threadId) {
-            syncThreadOverrideAccount(accountId);
-            clearThreadModelOverride(threadId, {
-              keepReasoningEffort: true,
-              accountId,
-            });
-            onOpenChange(false);
-          }
-          return;
-        }
+        if (!next || next.missing || !canManage) return;
+        if (next.id === stateData.model) return;
         if (
           queryClient.isMutating({
             mutationKey: modelSelectionKeys.save(agentId),
           }) > 0
         )
           return;
-        if (hasThreadModel && threadId) {
-          syncThreadOverrideAccount(accountId);
-          clearThreadModelOverride(threadId, {
-            keepReasoningEffort: true,
-            accountId,
-          });
-        }
         /*
          * 选完就关弹层，而失败原因只画在弹层页脚里——在输入框旁边换模型失败时，屏幕上什么都不说
          * （2026-10-20 清基线时发现）。失败补一条 toast，弹层关着也看得见。
          */
-        save.mutate(next.id || null, {
+        save.mutate(next.id, {
           onError: (err) =>
             toast.error(
               err instanceof Error ? err.message : "模型没保存上，请重试。",
@@ -348,6 +276,8 @@ export function ModelPickerPopover({
         });
         onOpenChange(false);
       }}
+      open={open}
+      value={selected}
     >
       <ComboboxPrimitive.Trigger
         aria-label="模型选择"
@@ -359,7 +289,6 @@ export function ModelPickerPopover({
           badHealth={healthOf(effectiveProvider, catalogData) === "bad"}
           effectiveName={effectiveName}
           effectiveProvider={effectiveProvider}
-          isThreadModelOverride={hasThreadModel}
           modelMissing={modelMissing}
           reasoningEffort={activeReasoningEffort}
           saving={saving}
@@ -389,23 +318,16 @@ export function ModelPickerPopover({
                 {refreshButton}
               </div>
             ) : null}
-            {hasThreadScope && !setupRequired ? (
-              <div
-                className="mx-2.5 mb-1.5"
-                data-testid="model-popover-scope-section"
+            {!setupRequired || !canManage ? (
+              <p
+                className="model-popover-context"
+                data-readonly={!canManage || undefined}
+                data-testid="model-popover-context"
               >
-                <GlassTabs<ModelSwitchScope>
-                  ariaLabel="模型切换作用域"
-                  className="w-full"
-                  items={scopeItems}
-                  onValueChange={setScopeMode}
-                  role="radiogroup"
-                  size="sm"
-                  tabClassName="flex-1 justify-center outline-none"
-                  testId="model-scope-tabs"
-                  value={effectiveScope}
-                />
-              </div>
+                {canManage
+                  ? "选择后保存为此机器人的默认模型"
+                  : "只读 · 只有此机器人的拥有者或管理员可以更改模型"}
+              </p>
             ) : null}
             {catalogBanner ? (
               <ModelCatalogBanner
@@ -418,7 +340,10 @@ export function ModelPickerPopover({
             <ComboboxPrimitive.Empty className="model-popover-empty">
               没有匹配的模型
             </ComboboxPrimitive.Empty>
-            <ComboboxPrimitive.List className="model-popover-list" hidden={setupRequired}>
+            <ComboboxPrimitive.List
+              className="model-popover-list"
+              hidden={setupRequired}
+            >
               {(group: ModelGroup) => (
                 <ComboboxPrimitive.Group
                   className="model-popover-group"
@@ -426,10 +351,17 @@ export function ModelPickerPopover({
                   key={group.value}
                 >
                   <ComboboxPrimitive.GroupLabel
-                    className={group.value === "__default" ? "sr-only" : "model-popover-label"}
+                    className={
+                      group.value === "__current"
+                        ? "sr-only"
+                        : "model-popover-label"
+                    }
                   >
-                    {group.value !== "__default" ? (
-                      <ProviderMark className="model-provider-mark-sm" provider={group.value} />
+                    {group.value !== "__current" ? (
+                      <ProviderMark
+                        className="model-provider-mark-sm"
+                        provider={group.value}
+                      />
                     ) : null}
                     <span className="truncate">{group.label}</span>
                     {group.health ? <HealthDot health={group.health} /> : null}
@@ -438,20 +370,18 @@ export function ModelPickerPopover({
                     {(item: ModelOption) => (
                       <ComboboxPrimitive.Item
                         className="model-popover-item"
-                        disabled={item.missing}
-                        key={item.id || "__inherit"}
-                        title={item.id || inheritedModel}
+                        disabled={item.missing || !canManage}
+                        key={item.id}
+                        title={item.id}
                         value={item}
                       >
-                        <span className="truncate">
-                          {item.missing ? tailOf(item.id) : item.label || tailOf(item.id)}
+                        <span className="min-w-0 flex-1 truncate">
+                          {item.label || tailOf(item.id)}
                         </span>
-                        {item.inherited || item.missing ? (
-                          <span className="model-popover-sub truncate">
-                            {item.missing ? "已不在模型列表中" : inheritedName}
+                        {item.missing ? (
+                          <span className="model-popover-sub shrink-0">
+                            已失效
                           </span>
-                        ) : item.id === inheritedModel ? (
-                          <span className="model-popover-sub">默认</span>
                         ) : null}
                         <ComboboxPrimitive.ItemIndicator className="model-popover-check">
                           <IconCheck className="size-4" />
@@ -468,22 +398,48 @@ export function ModelPickerPopover({
                 onSelect={handleSelectEffort}
               />
             ) : null}
-            {footerError || setupRequired || catalogData?.stale || (!catalogData && catalogFetching) ? (
+            {showFooter || canResetDefault ? (
               <div className="model-popover-footer">
                 {footerError ? (
-                  <span className="min-w-0 break-words text-destructive [overflow-wrap:anywhere]" role="alert">
+                  <span
+                    className="min-w-0 break-words text-destructive [overflow-wrap:anywhere]"
+                    role="alert"
+                  >
                     {footerError}
                   </span>
-                ) : (
-                  <span>
-                    {setupRequired
-                      ? "配置后刷新列表"
-                      : catalogData?.stale
-                        ? "网关暂不可用，显示上次列表"
-                        : "正在加载模型列表…"}
-                  </span>
-                )}
+                ) : footerMessage ? (
+                  <span className="min-w-0">{footerMessage}</span>
+                ) : null}
                 {setupRequired ? refreshButton : null}
+                {canResetDefault ? (
+                  <Button
+                    className="ml-auto shrink-0"
+                    disabled={saving}
+                    onClick={() => {
+                      if (saving) return;
+                      if (
+                        queryClient.isMutating({
+                          mutationKey: modelSelectionKeys.save(agentId),
+                        }) > 0
+                      )
+                        return;
+                      save.mutate(null, {
+                        onError: (err) =>
+                          toast.error(
+                            err instanceof Error
+                              ? err.message
+                              : "模型没保存上，请重试。",
+                          ),
+                      });
+                      onOpenChange(false);
+                    }}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    {`恢复部署默认（${defaultName}）`}
+                  </Button>
+                ) : null}
               </div>
             ) : null}
           </ComboboxPrimitive.Popup>

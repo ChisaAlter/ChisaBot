@@ -401,9 +401,6 @@ describe("BotCoreSelector 收敛重复原生选项", () => {
     const { ComposerWorkspace } = await import("@/components/agents/bot-core-selector");
     const { ModelPicker } = await import("@/components/agents/model-picker");
     const { ConversationScopeProvider } = await import("@/lib/chat/conversation-scope");
-    const { clearThreadModelOverride, getThreadModelOverride } = await import(
-      "@/lib/chat/thread-model-overrides"
-    );
     const state = makeBotCoreState({
       effectiveTarget: "dsh",
       effectiveName: "DSH",
@@ -411,9 +408,16 @@ describe("BotCoreSelector 收敛重复原生选项", () => {
     });
     const threadId = "thread-composer-model";
     const writes: string[] = [];
+    let agentModelState = {
+      agentId: state.agentId,
+      available: true,
+      canManage: true,
+      model: "test/fast",
+      defaultModel: "test/fast",
+      overrideModel: null as string | null,
+    };
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (init?.method === "PUT") writes.push(url);
       if (url.endsWith("/api/models")) {
         return Response.json({
           models: [
@@ -424,14 +428,18 @@ describe("BotCoreSelector 收敛重复原生选项", () => {
         });
       }
       if (url.endsWith("/api/agents/bot-1/model")) {
-        return Response.json({
-          agentId: state.agentId,
-          available: true,
-          canManage: true,
-          model: "test/fast",
-          defaultModel: "test/fast",
-          overrideModel: null,
-        });
+        if (init?.method === "PUT") {
+          writes.push(url);
+          const parsed = JSON.parse(String(init.body ?? "{}")) as {
+            model: string | null;
+          };
+          agentModelState = {
+            ...agentModelState,
+            model: parsed.model ?? "test/fast",
+            overrideModel: parsed.model,
+          };
+        }
+        return Response.json(agentModelState);
       }
       return Response.json([]);
     }) as unknown as typeof fetch;
@@ -463,11 +471,10 @@ describe("BotCoreSelector 收敛重复原生选项", () => {
       await waitFor(() => {
         expect(view.getByRole("combobox", { name: "模型选择" }).textContent).toContain("Pro");
       });
-      expect(getThreadModelOverride(threadId, "u-admin").modelId).toBe("test/pro");
-      expect(writes).toEqual([]);
+      expect(writes.length).toBe(1);
+      expect(writes[0]?.endsWith("/api/agents/bot-1/model")).toBe(true);
     } finally {
       view.unmount();
-      clearThreadModelOverride(threadId, { accountId: "u-admin" });
     }
   });
 

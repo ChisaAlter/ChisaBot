@@ -12,17 +12,13 @@ import { ToolOutcomeResolutionSchema } from "../../../shared/conversations";
 import { isPlainRecord } from "../../../shared/record-guards";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { AgentCoreError } from "../agents/core-engine-service";
-import type { AgentActor } from "../agents/profile-types";
 import {
   type HeadlessTool,
   HeadlessToolsMiddleware,
 } from "../computer/headless-tools";
 import {
-  authorizeThreadModelOverride,
   type IdentifyActor,
-  isRemoteConversationAgent,
   parseThreadTurnOverride,
-  type ThreadModelCatalogSnapshot,
   ThreadTurnOverrideError,
   withThreadTurnOverride,
 } from "../conversation-runtime";
@@ -201,14 +197,6 @@ export function createConversationRoutes(options: {
     input: import("@ag-ui/client").RunAgentInput,
   ) => Promise<readonly HeadlessTool[]>;
   checkQuota?: (actor: { id: string; isAdmin: boolean }) => Promise<void>;
-  listAvailableModels?: (
-    actor: AgentActor,
-  ) => Promise<ThreadModelCatalogSnapshot>;
-  admitModelForActor?: (params: {
-    actor: AgentActor;
-    agentId: string;
-    model: string;
-  }) => Promise<void>;
 }) {
   const routes = new Hono();
   const { backend, resolver, identifyActor } = options;
@@ -280,15 +268,6 @@ export function createConversationRoutes(options: {
       id: actor.id,
       isAdmin: actor.role === "admin",
     });
-    if (threadOverride?.model) {
-      await authorizeThreadModelOverride({
-        actor,
-        agentId,
-        model: threadOverride.model,
-        listAvailableModels: options.listAvailableModels,
-        admitModelForActor: options.admitModelForActor,
-      });
-    }
     const sanitizedForwardedProps = threadOverride
       ? {
           ...(isPlainRecord(rawInput.forwardedProps)
@@ -296,7 +275,6 @@ export function createConversationRoutes(options: {
             : {}),
           chisabotThreadOverride: {
             reasoningEffort: threadOverride.reasoningEffort,
-            ...(threadOverride.model ? { model: threadOverride.model } : {}),
           },
         }
       : rawInput.forwardedProps;
@@ -310,18 +288,8 @@ export function createConversationRoutes(options: {
     const baseAgent = await withThreadTurnOverride(threadOverride, () =>
       resolver.resolveAgentForActor(actor, agentId, {
         initiator: { kind: "person" },
-        ...(threadOverride?.model
-          ? { modelOverride: threadOverride.model }
-          : {}),
       }),
     );
-    if (threadOverride?.model && isRemoteConversationAgent(baseAgent)) {
-      throw new ThreadTurnOverrideError(
-        "此机器人在外部服务运行，不支持单会话模型覆盖。",
-        409,
-        "remote_agent_model_override_unsupported",
-      );
-    }
     const customAgent = options.overrideAgent
       ? await withThreadTurnOverride(threadOverride, () =>
           options.overrideAgent?.(actor.id, agentId, input),

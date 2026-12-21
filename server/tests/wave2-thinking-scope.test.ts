@@ -12,13 +12,11 @@ import { firstValueFrom, toArray } from "rxjs";
 import { createActorAgentResolver } from "../src/agents/agent-resolver";
 import type { AgentActor } from "../src/agents/profile-types";
 import {
-  authorizeThreadModelOverride,
   buildAgents,
   parseThreadTurnOverride,
   type RegisteredAgent,
   type RuntimeModel,
   setModelFallbackCatalog,
-  standingRoleMessage,
   ThreadTurnOverrideError,
   withThreadTurnOverride,
 } from "../src/conversation-runtime";
@@ -96,25 +94,29 @@ function buildOpenAiSseResponse(replyText: string, modelId = "openai/gpt-5") {
   });
 }
 
-describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权限校验", () => {
-  test("parseThreadTurnOverride 严格放行合法枚举与模型标识，拦截非法档位、外部 URL 与夹带字段", () => {
+describe("Wave 2 · 服务端单会话思考深度白名单及权限校验", () => {
+  test("parseThreadTurnOverride 严格放行合法思考深度枚举，拦截非法档位、夹带字段与原模型覆盖字段", () => {
     expect(parseThreadTurnOverride(undefined)).toBeNull();
     expect(parseThreadTurnOverride({})).toBeNull();
     expect(
       parseThreadTurnOverride({ chisabotThreadOverride: null }),
     ).toBeNull();
 
-    for (const effort of ["default", "none", "low", "medium", "high"] as const) {
+    for (const effort of [
+      "default",
+      "none",
+      "low",
+      "medium",
+      "high",
+    ] as const) {
       expect(
         parseThreadTurnOverride({
           chisabotThreadOverride: {
             reasoningEffort: effort,
-            model: "openai/gpt-5",
           },
         }),
       ).toEqual({
         reasoningEffort: effort,
-        model: "openai/gpt-5",
       });
     }
 
@@ -127,7 +129,8 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
       ).toThrow(ThreadTurnOverrideError);
     }
 
-    // 严禁夹带未授权 endpoint / baseUrl / apiKey / userId 等属性（红线 5）
+    // 严禁夹带未授权 endpoint / baseUrl / apiKey / userId 等属性（红线 5），
+    // 以及已移除的单会话模型覆盖字段 model。
     for (const extraPayload of [
       {
         reasoningEffort: "high",
@@ -138,11 +141,18 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
         apiKey: "sk-attacker-key",
       },
       {
+        reasoningEffort: "high",
         model: "openai/gpt-5",
-        endpoint: "https://evil.example.com",
       },
       {
         model: "openai/gpt-5",
+      },
+      {
+        reasoningEffort: "high",
+        endpoint: "https://evil.example.com",
+      },
+      {
+        reasoningEffort: "high",
         userId: "u-admin",
       },
     ]) {
@@ -157,119 +167,9 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
         );
       }
     }
-
-    // 严禁外部 URL、协议头、路径穿越、凭据或控制字符伪装成 model ID
-    for (const badModel of [
-      "https://evil.example.com/v1/models",
-      "http://127.0.0.1:11434/api",
-      "openai/../secret",
-      "user:pass@openai/gpt-5",
-      "openai/gpt-5?api_key=1",
-      "/openai/gpt-5",
-      "openai/gpt-5/",
-      "openai//gpt-5",
-      "openai/gpt-5\nAuthorization: Bearer x",
-      "",
-      " openai/gpt-5 ",
-    ]) {
-      try {
-        parseThreadTurnOverride({
-          chisabotThreadOverride: { model: badModel },
-        });
-        throw new Error(`Expected bad model to fail: ${badModel}`);
-      } catch (error) {
-        expect(error).toBeInstanceOf(ThreadTurnOverrideError);
-        expect((error as ThreadTurnOverrideError).status).toBe(400);
-        expect((error as ThreadTurnOverrideError).code).toBe(
-          "invalid_thread_model",
-        );
-      }
-    }
   });
 
-  test("authorizeThreadModelOverride 严格按认证用户可用模型目录与配额准入拦截未授权模型", async () => {
-    // 默认空目录必须 Fail-Closed 拒绝
-    await expect(
-      authorizeThreadModelOverride({
-        actor: TEST_ACTOR,
-        agentId: "bot-1",
-        model: "openai/gpt-5",
-      }),
-    ).rejects.toMatchObject({
-      status: 403,
-      code: "unauthorized_thread_model",
-    });
-
-    // 模型密钥未配置（configured: false）时拒绝
-    await expect(
-      authorizeThreadModelOverride({
-        actor: TEST_ACTOR,
-        agentId: "bot-1",
-        model: "openai/gpt-5",
-        listAvailableModels: async () => ({
-          configured: false,
-          models: [],
-        }),
-      }),
-    ).rejects.toMatchObject({
-      status: 409,
-      code: "model_catalog_unconfigured",
-    });
-
-    // 不在当前可用目录内的模型 ID 立即 403 拒绝
-    await expect(
-      authorizeThreadModelOverride({
-        actor: TEST_ACTOR,
-        agentId: "bot-1",
-        model: "private/unlisted-opus",
-        listAvailableModels: async () => ({
-          models: [{ id: "grok-4.7" }, { id: "openai/gpt-5" }],
-        }),
-      }),
-    ).rejects.toMatchObject({
-      status: 403,
-      code: "unauthorized_thread_model",
-    });
-
-    // 在目录内但配额准入拒绝时，按配额错误拦截
-    await expect(
-      authorizeThreadModelOverride({
-        actor: TEST_ACTOR,
-        agentId: "bot-1",
-        model: "openai/gpt-5",
-        listAvailableModels: async () => ({
-          models: [{ id: "openai/gpt-5" }],
-        }),
-        admitModelForActor: async ({ actor, model }) => {
-          throw new ThreadTurnOverrideError(
-            `用户 ${actor.id} 对模型 ${model} 的配额已达上限。`,
-            429,
-            "model_quota_exceeded",
-          );
-        },
-      }),
-    ).rejects.toMatchObject({
-      status: 429,
-      code: "model_quota_exceeded",
-    });
-
-    // 目录与配额均合法时顺利放行
-    let admittedModel = "";
-    await authorizeThreadModelOverride({
-      actor: TEST_ACTOR,
-      agentId: "bot-1",
-      model: "openai/gpt-5",
-      listAvailableModels: async () => ({
-        models: [{ id: "grok-4.7" }, { id: "openai/gpt-5" }],
-      }),
-      admitModelForActor: async ({ model }) => {
-        admittedModel = model;
-      },
-    });
-    expect(admittedModel).toBe("openai/gpt-5");
-  });
-
-  test("createConversationRoutes 端到端透传合法 reasoningEffort 与单会话模型覆盖，并在入口拦截非法/未授权请求", async () => {
+  test("createConversationRoutes 端到端透传合法 reasoningEffort，并在入口拦截非法参数与旧模型覆盖字段", async () => {
     if (!handle) throw new Error("PGlite handle unavailable");
     const backend = await createLocalConversations(handle.db);
 
@@ -288,34 +188,14 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
       model: "grok-4.7",
     };
 
-    const remoteBot: RegisteredAgent = {
-      id: "bot-remote",
-      name: "外部远端助手",
-      type: "remote_ag_ui",
-      endpoint: "https://remote-agent.chisabot.example/ag-ui",
-      standingMessage: standingRoleMessage({
-        id: "bot-remote",
-        name: "外部远端助手",
-        title: "外部服务",
-        roleDescription: "处理外部请求",
-      }),
-    };
-
-    const resolvedOverrides: Array<string | null | undefined> = [];
     const resolver = createActorAgentResolver({
-      loadAgents: async () => [builtInBot, remoteBot],
+      loadAgents: async () => [builtInBot],
       model: baseModel,
       resolveModelApiKey: async () => "sk-trusted-gateway-key",
-      resolveConnectionForAgent: async (_agentId, modelOverride) => {
-        resolvedOverrides.push(modelOverride);
-        return {
-          model: {
-            ...baseModel,
-            defaultModel: modelOverride ?? "grok-4.7",
-          },
-          apiKey: "sk-trusted-gateway-key",
-        };
-      },
+      resolveConnectionForAgent: async () => ({
+        model: baseModel,
+        apiKey: "sk-trusted-gateway-key",
+      }),
     });
 
     const quotaCheckedActors: string[] = [];
@@ -326,13 +206,6 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
       checkQuota: async (actor) => {
         quotaCheckedActors.push(actor.id);
       },
-      listAvailableModels: async () => ({
-        models: [
-          { id: "grok-4.7", supportsTools: true },
-          { id: "openai/gpt-5", supportsTools: true },
-          { id: "deepseek/deepseek-reasoner", supportsTools: true },
-        ],
-      }),
     });
 
     const upstreamRequests: Array<{
@@ -341,7 +214,10 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
       body: Record<string, unknown>;
     }> = [];
 
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const url =
         typeof input === "string"
           ? input
@@ -399,8 +275,8 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
     });
     expect(upstreamRequests.length).toBe(0);
 
-    // 2. 未在可用模型目录授权的 model ID 在路由入口直接返回 403，零上游请求
-    const unauthModelRes = await routes.request(
+    // 2. 旧版单会话模型覆盖字段 model 在路由入口直接 400 拒绝，零上游请求
+    const legacyModelRes = await routes.request(
       "http://localhost/api/conversations/thread-sec-1/commands",
       {
         method: "POST",
@@ -409,14 +285,14 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
           agentId: "bot-chat",
           input: {
             threadId: "thread-sec-1",
-            runId: "run-unauth-model",
+            runId: "run-legacy-model",
             state: {},
             tools: [],
             context: [],
             forwardedProps: {
               chisabotThreadOverride: {
                 reasoningEffort: "high",
-                model: "internal/unlisted-admin-model",
+                model: "openai/gpt-5",
               },
             },
             messages: [{ id: "m-bad-2", role: "user", content: "测试" }],
@@ -424,44 +300,13 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
         }),
       },
     );
-    expect(unauthModelRes.status).toBe(403);
-    expect(await unauthModelRes.json()).toMatchObject({
-      code: "unauthorized_thread_model",
+    expect(legacyModelRes.status).toBe(400);
+    expect(await legacyModelRes.json()).toMatchObject({
+      code: "invalid_thread_override",
     });
     expect(upstreamRequests.length).toBe(0);
 
-    // 3. 外部 remote_ag_ui 机器人拒绝单会话模型覆盖（409）
-    const remoteOverrideRes = await routes.request(
-      "http://localhost/api/conversations/thread-remote-1/commands",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          agentId: "bot-remote",
-          input: {
-            threadId: "thread-remote-1",
-            runId: "run-remote-override",
-            state: {},
-            tools: [],
-            context: [],
-            forwardedProps: {
-              chisabotThreadOverride: {
-                reasoningEffort: "low",
-                model: "openai/gpt-5",
-              },
-            },
-            messages: [{ id: "m-rem-1", role: "user", content: "测试" }],
-          },
-        }),
-      },
-    );
-    expect(remoteOverrideRes.status).toBe(409);
-    expect(await remoteOverrideRes.json()).toMatchObject({
-      code: "remote_agent_model_override_unsupported",
-    });
-    expect(upstreamRequests.length).toBe(0);
-
-    // 4. 合法单会话思考深度 + 已授权单会话模型覆盖：完整流式跑通并精确透传至已登记网关连接
+    // 3. 合法单会话思考深度：完整流式跑通并精确透传至已登记网关连接
     const validRes = await routes.request(
       "http://localhost/api/conversations/thread-valid-1/commands",
       {
@@ -481,7 +326,6 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
             forwardedProps: {
               chisabotThreadOverride: {
                 reasoningEffort: "high",
-                model: "openai/gpt-5",
               },
             },
             messages: [
@@ -497,20 +341,22 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
     expect(sseText).toContain("已按深度思考回复");
 
     expect(quotaCheckedActors).toContain(TEST_ACTOR.id);
-    expect(resolvedOverrides).toContain("openai/gpt-5");
     expect(upstreamRequests.length).toBe(1);
-    // 严格走服务端已登记的可信网关地址与密钥，且携带覆盖后的 model 与 reasoning_effort
+    // 严格走服务端已登记的可信网关地址与密钥，模型保持 Bot 默认，只透传 reasoning_effort
     expect(upstreamRequests[0]?.url).toBe(
       "https://gateway.chisabot.example/v1/chat/completions",
     );
     expect(upstreamRequests[0]?.auth).toBe("Bearer sk-trusted-gateway-key");
-    expect(upstreamRequests[0]?.body.model).toBe("openai/gpt-5");
+    expect(upstreamRequests[0]?.body.model).toBe("grok-4.7");
     expect(upstreamRequests[0]?.body.reasoning_effort).toBe("high");
   });
 
   test("model-connection-proxy 与 Anthropic / DeepSeek 思考深度参数映射透传验证", async () => {
     const capturedBodies: Array<Record<string, unknown>> = [];
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      _input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       capturedBodies.push(
         JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
       );
@@ -563,7 +409,10 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
     expect(capturedBodies[0]?.reasoning_effort).toBeUndefined();
 
     // 同时验证 BuiltInAgent 直接通过 withThreadTurnOverride 跑 DeepSeek 模型时同时注入 reasoning_effort 与 thinking
-    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      _input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       capturedBodies.push(
         JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
       );
@@ -571,7 +420,7 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
     }) as unknown as typeof fetch;
 
     const builtMap = await withThreadTurnOverride(
-      { reasoningEffort: "none", model: "deepseek/deepseek-reasoner" },
+      { reasoningEffort: "none" },
       () =>
         buildAgents(
           [
@@ -605,7 +454,6 @@ describe("Wave 2 · 服务端单会话思考深度与模型覆盖白名单及权
             forwardedProps: {
               chisabotThreadOverride: {
                 reasoningEffort: "none",
-                model: "deepseek/deepseek-reasoner",
               },
             },
             messages: [{ id: "u-ds-1", role: "user", content: "快速回答" }],

@@ -1,5 +1,4 @@
 import {
-  IconArrowBackUp,
   IconChevronDown,
   IconRefresh,
   IconSparkles,
@@ -22,13 +21,12 @@ import { agentListQueryOptions } from "@/lib/agents/queries";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
-  clearThreadModelOverride,
   getThreadReasoningEffortOption,
   newTopicThreadKey,
-  syncThreadOverrideAccount,
+  syncThreadReasoningAccount,
   type ThreadReasoningEffort,
-  useThreadModelOverride,
-} from "@/lib/chat/thread-model-overrides";
+  useThreadReasoningOverride,
+} from "@/lib/chat/thread-reasoning-overrides";
 import {
   type ModelCatalogBannerState,
   shouldRefetchCatalogOnOpen,
@@ -256,7 +254,6 @@ export function ModelPillContent({
   modelMissing,
   badHealth,
   saving,
-  isThreadModelOverride = false,
   reasoningEffort = "default",
 }: {
   effectiveProvider: string;
@@ -264,7 +261,6 @@ export function ModelPillContent({
   modelMissing: boolean;
   badHealth: boolean;
   saving: boolean;
-  isThreadModelOverride?: boolean;
   reasoningEffort?: ThreadReasoningEffort;
 }) {
   const effortOption = getThreadReasoningEffortOption(reasoningEffort);
@@ -273,14 +269,6 @@ export function ModelPillContent({
     <>
       <ProviderMark provider={effectiveProvider} />
       <span className="model-pill-name truncate">{effectiveName}</span>
-      {isThreadModelOverride ? (
-        <span
-          className="model-pill-tag model-pill-thread"
-          data-testid="model-pill-thread-scope-badge"
-        >
-          {"本对话"}
-        </span>
-      ) : null}
       {showThinkingBadge ? (
         <span
           className="model-pill-tag inline-flex items-center gap-1"
@@ -315,7 +303,6 @@ function PillFallbackButton({
   modelMissing,
   badHealth,
   saving,
-  isThreadModelOverride = false,
   reasoningEffort = "default",
   onOpen,
 }: {
@@ -327,7 +314,6 @@ function PillFallbackButton({
   modelMissing: boolean;
   badHealth: boolean;
   saving: boolean;
-  isThreadModelOverride?: boolean;
   reasoningEffort?: ThreadReasoningEffort;
   onOpen?: () => void;
 }) {
@@ -365,7 +351,6 @@ function PillFallbackButton({
         badHealth={badHealth}
         effectiveName={effectiveName}
         effectiveProvider={effectiveProvider}
-        isThreadModelOverride={isThreadModelOverride}
         modelMissing={modelMissing}
         reasoningEffort={reasoningEffort}
         saving={saving}
@@ -386,10 +371,9 @@ function renderModelPickerFallback(
       disabled={props.locked}
       effectiveName={props.effectiveName}
       effectiveProvider={props.effectiveProvider}
-      isThreadModelOverride={Boolean(props.threadOverride.modelId)}
       modelMissing={props.modelMissing}
       onOpen={onOpen}
-      reasoningEffort={props.threadOverride.reasoningEffort ?? "default"}
+      reasoningEffort={props.reasoningEffort}
       saving={props.saving}
       title={titleOverride ?? props.pillTitle}
     />
@@ -430,8 +414,8 @@ const LazyModelPickerPopover = lazyPart<ModelPickerPopoverProps>(
 );
 
 /**
- * 发送键旁常驻当前模型名。展开后可切换本次对话的模型，或更新 Bot 的默认模型。
- * 弹层列表、Base UI Combobox 与保存、刷新逻辑按首次点击懒加载。
+ * 发送键旁常驻 Bot 当前默认模型名。展开后选择模型即保存为该 Bot 的默认模型；
+ * 思考深度仍是本次对话的独立设置。弹层列表与保存、刷新逻辑按首次点击懒加载。
  */
 function ModelPickerImpl({
   agentId,
@@ -457,9 +441,9 @@ function ModelPickerImpl({
   const hasThreadScope = Boolean(threadId);
 
   useExternalConnection(accountId, () => {
-    syncThreadOverrideAccount(accountId);
+    syncThreadReasoningAccount(accountId);
   });
-  const threadOverride = useThreadModelOverride(threadId, accountId);
+  const reasoningOverride = useThreadReasoningOverride(threadId, accountId);
 
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
@@ -515,9 +499,7 @@ function ModelPickerImpl({
           saving ||
           isProviderManaged ||
           state.isError ||
-          (state.data !== undefined &&
-            (!state.data.available ||
-              (!state.data.canManage && !hasThreadScope)))
+          (state.data !== undefined && !state.data.available)
         ? "discard"
         : state.data
           ? "open"
@@ -597,128 +579,96 @@ function ModelPickerImpl({
     );
   }
 
-  const threadModelId = hasThreadScope ? threadOverride.modelId : undefined;
-  const isThreadModelOverride = Boolean(threadModelId);
   const activeReasoningEffort: ThreadReasoningEffort = hasThreadScope
-    ? (threadOverride.reasoningEffort ?? "default")
+    ? (reasoningOverride.reasoningEffort ?? "default")
     : "default";
 
-  const effective = threadModelId || state.data.model;
+  const effective = state.data.model;
   const effectiveProvider = providerOf(effective, models);
-  const setupRequired = catalog.data?.configured === false && !models.length &&
-    !threadModelId && !state.data.overrideModel;
-  const effectiveName = setupRequired ? "选择模型" : shortName(effective, models);
-  const botDefaultName = shortName(state.data.model, models);
+  const setupRequired =
+    catalog.data?.configured === false &&
+    !models.length &&
+    !state.data.overrideModel;
+  const effectiveName = setupRequired
+    ? "选择模型"
+    : shortName(effective, models);
   const modelMissing = modelMissingFromCatalog(
     { model: effective },
     catalog.data,
   );
   const catalogFailed = catalog.isError && !catalog.data;
-  // 目录暂未返回或失败时不锁定触发按钮，确保用户能点开弹层查看报错、刷新目录或切回部署默认。
-  // 在聊天会话（hasThreadScope）内，非管理员/非拥有者仍可调整本次对话思考深度与仅本次对话的临时模型。
-  const locked =
-    disabled || saving || (!state.data.canManage && !hasThreadScope);
-  const hasCompactBadges =
-    isThreadModelOverride || activeReasoningEffort !== "default";
+  // 目录暂未返回或失败时不锁定触发按钮，确保用户能点开弹层查看报错或刷新目录。
+  // 无管理权限时仍可展开查看当前模型、调整本次对话思考深度，选择项只读并说明原因。
+  const locked = disabled || saving;
+  const hasCompactBadges = activeReasoningEffort !== "default";
   const pillClassName = cn(
     "model-pill",
     hasCompactBadges && "max-w-[248px]",
     (modelMissing || catalogFailed) && "model-pill-warn",
     saving && "model-pill-busy",
   );
-  const pillTitle = setupRequired ? "配置模型后即可选择" : [
-    isThreadModelOverride
-      ? `仅本次对话 · ${effective}（机器人默认：${state.data.model}）`
-      : state.data.overrideModel
-        ? effective
-        : `部署默认 · ${state.data.defaultModel}`,
-    activeReasoningEffort !== "default"
-      ? `本次对话思考深度 · ${getThreadReasoningEffortOption(activeReasoningEffort).label}`
-      : "",
-    !state.data.canManage
-      ? hasThreadScope
-        ? "当前可调整本次对话配置；机器人全局默认模型仅拥有者或管理员可改"
-        : "只有此机器人的拥有者或管理员可以更改模型"
-      : "",
-    modelMissing ? "当前模型已不可用，请重新选择" : "",
-    catalogFailed
-      ? catalog.error?.message || "模型列表加载失败，点击展开重试"
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  const resetThreadModelButton =
-    isThreadModelOverride && !disabled ? (
-      <button
-        aria-label="恢复机器人默认模型"
-        className="glass-composer-icon shrink-0"
-        data-testid="model-pill-reset-thread-model"
-        onClick={() => {
-          syncThreadOverrideAccount(accountId);
-          clearThreadModelOverride(threadId, {
-            keepReasoningEffort: true,
-            accountId,
-          });
-        }}
-        title={`恢复机器人默认模型（${botDefaultName}）`}
-        type="button"
-      >
-        <IconArrowBackUp aria-hidden className="size-4" />
-      </button>
-    ) : null;
+  const pillTitle = setupRequired
+    ? "配置模型后即可选择"
+    : [
+        state.data.overrideModel
+          ? `机器人默认模型 · ${state.data.model}`
+          : `部署默认 · ${state.data.defaultModel}`,
+        activeReasoningEffort !== "default"
+          ? `本次对话思考深度 · ${getThreadReasoningEffortOption(activeReasoningEffort).label}`
+          : "",
+        !state.data.canManage ? "只有此机器人的拥有者或管理员可以更改模型" : "",
+        modelMissing ? "当前模型已不可用，请重新选择" : "",
+        catalogFailed
+          ? catalog.error?.message || "模型列表加载失败，点击展开重试"
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
 
   if (!activated) {
     return (
-      <>
-        <PillFallbackButton
-          badHealth={healthOf(effectiveProvider, catalog.data) === "bad"}
-          className={pillClassName}
-          disabled={locked}
-          effectiveName={effectiveName}
-          effectiveProvider={effectiveProvider}
-          isThreadModelOverride={isThreadModelOverride}
-          modelMissing={modelMissing}
-          onOpen={() => {
-            setActivated(true);
-            handleOpenChange(true);
-          }}
-          reasoningEffort={activeReasoningEffort}
-          saving={saving}
-          title={pillTitle}
-        />
-        {resetThreadModelButton}
-      </>
+      <PillFallbackButton
+        badHealth={healthOf(effectiveProvider, catalog.data) === "bad"}
+        className={pillClassName}
+        disabled={locked}
+        effectiveName={effectiveName}
+        effectiveProvider={effectiveProvider}
+        modelMissing={modelMissing}
+        onOpen={() => {
+          setActivated(true);
+          handleOpenChange(true);
+        }}
+        reasoningEffort={activeReasoningEffort}
+        saving={saving}
+        title={pillTitle}
+      />
     );
   }
 
   return (
-    <>
-      <LazyModelPickerPopover
-        accountId={accountId}
-        agentId={agentId}
-        catalogData={catalog.data}
-        catalogDataUpdatedAt={catalog.dataUpdatedAt}
-        catalogError={catalog.error}
-        catalogFetching={catalog.isFetching}
-        effectiveName={effectiveName}
-        effectiveProvider={effectiveProvider}
-        key={agentId}
-        locked={locked}
-        modelMissing={modelMissing}
-        models={models}
-        onOpenChange={handleOpenChange}
-        open={open}
-        pillClassName={pillClassName}
-        pillTitle={pillTitle}
-        saving={saving}
-        setupRequired={setupRequired}
-        stateData={state.data}
-        threadId={threadId}
-        threadOverride={threadOverride}
-      />
-      {resetThreadModelButton}
-    </>
+    <LazyModelPickerPopover
+      accountId={accountId}
+      agentId={agentId}
+      catalogData={catalog.data}
+      catalogDataUpdatedAt={catalog.dataUpdatedAt}
+      catalogError={catalog.error}
+      catalogFetching={catalog.isFetching}
+      effectiveName={effectiveName}
+      effectiveProvider={effectiveProvider}
+      key={agentId}
+      locked={locked}
+      modelMissing={modelMissing}
+      models={models}
+      onOpenChange={handleOpenChange}
+      open={open}
+      pillClassName={pillClassName}
+      pillTitle={pillTitle}
+      reasoningEffort={activeReasoningEffort}
+      saving={saving}
+      setupRequired={setupRequired}
+      stateData={state.data}
+      threadId={threadId}
+    />
   );
 }
 
