@@ -65,7 +65,7 @@ export function BusySendModePreference() {
           items={BUSY_SEND_MODE_ITEMS}
           onValueChange={handleChange}
           role="radiogroup"
-          size="sm"
+          size="default"
           testId="busy-send-mode-tabs"
           value={mode}
         />

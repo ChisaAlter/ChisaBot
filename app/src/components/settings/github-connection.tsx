@@ -1,7 +1,6 @@
 import { IconBrandGithub, IconDots, IconExternalLink, IconKey, IconPlugConnectedX, IconRefresh } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { GITHUB_NEW_TOKEN_URL, type GithubConnectionView } from "../../../../shared/github";
 import { PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
 import { SecretInput, SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
@@ -14,6 +13,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { checkGithub, connectGithub, disconnectGithub, formatGithubConnectedPrompt, githubKeys, githubQueryOptions } from "@/lib/github";
 import { agoText } from "@/lib/im";
+import { GITHUB_NEW_TOKEN_URL, type GithubConnectionView } from "../../../../shared/github";
 
 const KIND_TEXT: Record<GithubConnectionView["tokenKind"], string> = {
   "fine-grained": "Fine-grained 令牌",
@@ -100,7 +100,7 @@ export function GithubConnectionSection() {
             </ItemContent>
             <ItemActions className="shrink-0">
               {connection.status === "invalid" ? (
-                <Button onClick={() => setOpen(true)} size="sm" type="button">
+                <Button className="gh-primary" onClick={() => setOpen(true)} size="sm" type="button">
                   {"更换令牌"}
                 </Button>
               ) : (

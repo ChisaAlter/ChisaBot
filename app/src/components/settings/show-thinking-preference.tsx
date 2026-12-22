@@ -18,7 +18,7 @@ import {
 export function ShowThinkingPreference() {
   const enabled = useShowThinking();
   return (
-    <Item data-setting-item="general.show-thinking" size="sm">
+    <Item className="flex-nowrap" data-row-kind="toggle" data-setting-item="general.show-thinking" size="sm">
       <ItemContent>
         <ItemTitle>{"显示思考过程"}</ItemTitle>
         <ItemDescription>

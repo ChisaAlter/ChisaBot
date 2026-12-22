@@ -75,7 +75,7 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
     }
   }
   return (
-    <Item size="sm">
+    <Item data-row-kind="control" size="sm">
       <ItemMedia>
         <BotAvatar agentId={bot.id} name={bot.name} size={40} />
       </ItemMedia>

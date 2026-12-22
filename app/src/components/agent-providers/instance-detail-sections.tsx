@@ -503,7 +503,7 @@ export function InstanceEnvironmentSection({
                   ],
                 }))
               }
-              size="xs"
+              size="sm"
               type="button"
               variant="outline"
             >

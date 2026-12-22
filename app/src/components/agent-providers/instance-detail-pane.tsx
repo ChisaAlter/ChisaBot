@@ -619,7 +619,7 @@ export function InstanceDetailPane({
             <Button
               disabled={!instance.environmentOnline || probing || saving}
               onClick={() => void handleProbe()}
-              size="xs"
+              size="sm"
               title="立即检测该提供方版本与认证状态"
               type="button"
               variant="ghost"
@@ -638,7 +638,7 @@ export function InstanceDetailPane({
               <Button
                 disabled={!canSetAsDefaultCore || settingDefaultCore}
                 onClick={onSetDefaultCore}
-                size="xs"
+                size="sm"
                 title={
                   roleFlags.allowAsCore
                     ? "将此提供方设为默认 Bot 核心引擎"
@@ -658,7 +658,7 @@ export function InstanceDetailPane({
                 aria-label="重置未保存修改"
                 disabled={saving || probing}
                 onClick={handleReset}
-                size="xs"
+                size="sm"
                 title="还原未保存的修改"
                 type="button"
                 variant="ghost"
@@ -671,7 +671,7 @@ export function InstanceDetailPane({
                 aria-label="删除此提供方实例"
                 className="text-[var(--sem-danger)] hover:text-[var(--sem-danger)]"
                 onClick={() => void handleDelete()}
-                size="xs"
+                size="sm"
                 title="删除此提供方实例"
                 type="button"
                 variant="ghost"

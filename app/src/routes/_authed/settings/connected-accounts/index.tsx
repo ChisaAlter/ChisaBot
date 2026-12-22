@@ -246,7 +246,7 @@ function RouteComponent() {
 
   return (
     <PageShell
-      className="max-w-4xl @container"
+      className="@container"
       description="管理机器人可用的账号、网站登录和 API 密钥。"
       title={"账号连接"}
     >

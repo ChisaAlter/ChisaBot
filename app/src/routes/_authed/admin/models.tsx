@@ -206,6 +206,7 @@ function ModelSettingsPage() {
             { value: "search", label: "联网搜索", testId: "models-tab-search" },
           ]}
           onValueChange={setActiveTab}
+          size="default"
           value={activeTab}
         />
       </div>
