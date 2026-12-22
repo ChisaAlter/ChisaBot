@@ -284,7 +284,7 @@ describe("QuickSpotlight dynamic shortcut & IPC prompt handoff", () => {
         view
           .getByTestId("quick-spotlight-input")
           .getAttribute("placeholder"),
-      ).toContain("Ctrl+Alt+K");
+      ).toBe("随手问 ChisaBot，或输入引用内容…");
 
       act(() => {
         promptListener?.({

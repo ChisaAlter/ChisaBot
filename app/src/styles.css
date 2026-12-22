@@ -128,22 +128,9 @@ html {
     @apply font-sans;
   }
 
-  ::-webkit-scrollbar {
-    width: 5px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background: var(--border);
-    border-radius: 5px;
-  }
-
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+    scrollbar-color: color-mix(in srgb, var(--ink-3) 35%, transparent) transparent;
   }
 }
 
@@ -1159,7 +1146,7 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  border-radius: 18px;
+  border-radius: var(--r-lg);
   color: var(--glass-ink);
   transform-origin: var(--transform-origin);
   transition: opacity 0.16s ease, transform 0.16s ease;
@@ -1211,7 +1198,7 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
   margin: 10px 10px 6px;
   padding: 0 12px;
   height: 36px;
-  border-radius: 12px;
+  border-radius: var(--r-md);
   background: var(--fill-tertiary);
   border: 1px solid var(--line);
 }
@@ -1256,10 +1243,12 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
 .model-popover-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  min-height: 36px;
   padding: 8px 10px;
-  border-radius: 12px;
-  font-size: 13px;
+  border-radius: var(--r-md);
+  font-size: 14px;
+  line-height: 20px;
   cursor: pointer;
   outline: none;
   user-select: none;
@@ -1315,10 +1304,12 @@ html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-pa
 .model-popover-refresh {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   flex-shrink: 0;
-  height: 26px;
-  padding: 0 10px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border-radius: 999px;
   color: var(--glass-ink-2);
   transition: background 0.15s ease;
@@ -2174,8 +2165,10 @@ html [data-streamdown="code-block"] {
 
 /* ---------- Dialogs ---------- */
 [data-slot="dialog-content"] {
-  padding: 22px;
   transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.23, 1, 0.32, 1), scale 0.22s cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-slot="dialog-content"]:not([data-dialog-pad="none"]) {
+  padding: 22px;
 }
 [data-slot="dialog-content"][data-starting-style],
 [data-slot="dialog-content"][data-ending-style] {
@@ -2191,7 +2184,8 @@ html [data-streamdown="code-block"] {
 [data-slot="dialog-footer"] [data-slot="button"] { min-width: 72px; border-radius: 999px; }
 [data-slot="dialog-close"] { border-radius: 999px; }
 @media (max-width: 520px) {
-  [data-slot="dialog-content"] { padding: 18px; border-radius: var(--r-xl); }
+  [data-slot="dialog-content"] { border-radius: var(--r-xl); }
+  [data-slot="dialog-content"]:not([data-dialog-pad="none"]) { padding: 18px; }
 }
 
 /* ---------- Toasts ---------- */
@@ -2208,18 +2202,22 @@ html [data-streamdown="code-block"] {
   pointer-events: none;
   width: min(420px, calc(100vw - 32px));
 }
-/* 手机上（CB-111）：避开底部手势条/刘海（safe-area），右边让出一列，不盖住记忆行末的「⋯」。 */
+/* 聊天页由 Toaster 写入 --toast-bottom（composer 顶边 + 12px），避免 toast 压住输入框；其他页面回落到视口底部。 */
 .glass-toaster {
-  bottom: calc(24px + var(--safe-b));
+  bottom: var(--toast-bottom, calc(24px + var(--safe-b)));
 }
 @media (max-width: 640px) {
   .glass-toaster {
     left: calc(12px + var(--safe-l));
-    right: calc(60px + var(--safe-r));
-    bottom: calc(16px + var(--safe-b));
+    right: calc(12px + var(--safe-r));
+    bottom: var(--toast-bottom, calc(16px + var(--safe-b)));
     transform: none;
     width: auto;
     align-items: stretch;
+  }
+  /* 聊天页（CB-111）：右边让出一列，不盖住记忆行末的「⋯」；设置页等无记忆行的页面保持居中。 */
+  .glass-toaster[data-chat="true"] {
+    right: calc(60px + var(--safe-r));
   }
 }
 .glass-toast {
@@ -2249,8 +2247,8 @@ html [data-streamdown="code-block"] {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 999px;
   color: var(--glass-ink-3);
   cursor: pointer;
@@ -6202,9 +6200,9 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
 .acct-pop[data-slot="dropdown-menu-content"] {
   --surface-bg: var(--surface-solid-elevated);
   --surface-blur: none;
-  --surface-border: var(--glass-border-strong);
+  --surface-border: var(--elevated-border);
   --surface-highlight: 0 0 0 0 transparent;
-  --surface-shadow: var(--glass-shadow-lg);
+  --surface-shadow: var(--elevated-shadow);
   border-radius: var(--r-lg);
   padding: 5px;
 }
@@ -6230,6 +6228,8 @@ html.dark .acct-env-check { color: #34d399; }
 
 /* §34.3 机器人行菜单：贴着左栏卡片右边 8px 弹出，顶边与机器人行齐平（见 snapAnchor）。 */
 .bot-menu-pop[data-slot="dropdown-menu-content"] { width: 288px; }
+/* 抽屉模式（≤768px）：菜单收进 248px 抽屉内，左右各留 8px，不再溢出抽屉。 */
+.bot-menu-pop--drawer[data-slot="dropdown-menu-content"] { width: 232px; }
 
 /* §34.4 实时面板：⋯ 用共享菜单；卡片字号回到刻度（正文 14、次要 12/13、数值 24）。 */
 .live-panel { animation: none; padding: 12px 14px 10px; gap: 8px; }
@@ -9657,7 +9657,7 @@ html.dark .chat-brief-tile {
   pointer-events: none;
 }
 .chat-spotlight-panel {
-  width: min(620px, 100%);
+  width: min(620px, calc(100vw - 32px));
   border-radius: var(--r-lg, 20px);
   overflow: hidden;
   animation: rail-lib-in var(--dur-2) var(--ease-out);
@@ -9705,11 +9705,27 @@ html.dark .chat-brief-tile {
   font-family: var(--font-code);
   font-size: 11px;
 }
+@media (max-width: 640px) {
+  .chat-spotlight-kbd { display: none; }
+}
+/* 浮层/菜单图标统一描边（--icon-stroke: 1.8）；尺寸由各组件按 --icon-sm/md 取用。 */
+.glass-mi svg,
+.glass-toast svg,
+.model-popover-item svg,
+.model-popover-refresh svg,
+.model-popover-search svg,
+.chat-spotlight-bar svg,
+.chat-spotlight-action svg,
+.chat-spotlight-close svg,
+.chat-spotlight-brief svg,
+[data-slot="dialog-close"] svg {
+  stroke-width: var(--icon-stroke);
+}
 .chat-spotlight-close {
   display: inline-grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -9733,7 +9749,7 @@ html.dark .chat-brief-tile {
   width: 100%;
   padding: 9px 12px;
   border: 0;
-  border-radius: 14px;
+  border-radius: calc(var(--r-lg) - 8px);
   background: transparent;
   color: var(--ink-1);
   text-align: left;

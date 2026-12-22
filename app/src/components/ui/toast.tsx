@@ -4,7 +4,13 @@ import {
   IconInfoCircle,
   IconX,
 } from "@tabler/icons-react";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useDocumentEvent, useElementEvent } from "@/hooks/use-dom-events";
 import { presentUserError } from "@/lib/user-error";
 
@@ -303,19 +309,120 @@ function ToastEntry({ item }: { item: ToastItem }) {
         onClick={() => dismiss(item.id)}
         type="button"
       >
-        <IconX className="size-3.5" />
+        <IconX className="size-[var(--icon-sm)]" />
       </button>
     </div>
   );
 }
 
-export function Toaster() {
+export function Toaster({ pathname }: { pathname?: string } = {}) {
   const list = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const clear = () => {
+      el.style.removeProperty("--toast-bottom");
+      el.removeAttribute("data-chat");
+    };
+    if (pathname && /^\/(settings|admin)(\/|$)/.test(pathname)) {
+      clear();
+      return;
+    }
+    let box: HTMLElement | null = null;
+    let target: HTMLElement | null = null;
+    let ro: ResizeObserver | null = null;
+    let visibilityObserver: MutationObserver | null = null;
+    const findComposer = () => {
+      const boxes = [
+        ...document.querySelectorAll<HTMLElement>(
+          ".chat-composer-box, .group-chat-composer-box",
+        ),
+      ];
+      const next =
+        boxes.find((item) => !item.closest('[data-visible="false"]')) ??
+        boxes[0] ??
+        null;
+      if (!next) return null;
+      const visible = next.matches(".group-chat-composer-box")
+        ? (next.querySelector<HTMLElement>("form") ?? next)
+        : (next.querySelector<HTMLElement>(".glass-composer") ?? next);
+      return { box: next, target: visible };
+    };
+    const update = () => {
+      if (!box?.isConnected || !target?.isConnected) {
+        clear();
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      if (rect.height <= 0 || box.closest('[data-visible="false"]')) {
+        clear();
+        return;
+      }
+      const bottom = Math.max(
+        0,
+        Math.round(window.innerHeight - rect.top + 12),
+      );
+      el.style.setProperty("--toast-bottom", `${bottom}px`);
+      el.dataset.chat = "true";
+    };
+    const bind = () => {
+      const next = findComposer();
+      if (next?.box === box) {
+        if (next) {
+          if (next.target !== target) {
+            target = next.target;
+            ro?.disconnect();
+            if (typeof ResizeObserver !== "undefined") {
+              ro = new ResizeObserver(update);
+              ro.observe(next.box);
+              ro.observe(next.target);
+            }
+          }
+          update();
+        }
+        return;
+      }
+      ro?.disconnect();
+      visibilityObserver?.disconnect();
+      box = next?.box ?? null;
+      target = next?.target ?? null;
+      if (box && target) {
+        if (typeof ResizeObserver !== "undefined") {
+          ro = new ResizeObserver(update);
+          ro.observe(box);
+          ro.observe(target);
+        }
+        const kept = box.closest(".kept-chat");
+        if (kept && typeof MutationObserver !== "undefined") {
+          visibilityObserver = new MutationObserver(update);
+          visibilityObserver.observe(kept, {
+            attributes: true,
+            attributeFilter: ["data-visible"],
+          });
+        }
+      }
+      update();
+    };
+    bind();
+    window.addEventListener("resize", update);
+    window.addEventListener("chisabot-composer-change", bind);
+    return () => {
+      ro?.disconnect();
+      visibilityObserver?.disconnect();
+      window.removeEventListener("resize", update);
+      window.removeEventListener("chisabot-composer-change", bind);
+      clear();
+    };
+  }, [pathname]);
+
   return (
     <div
       aria-label={"通知"}
       aria-live="polite"
       className="glass-toaster"
+      ref={ref}
       role="region"
     >
       {list.map((item) => (

@@ -7,6 +7,7 @@ import {
   type RefObject,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -198,6 +199,12 @@ export function ComposerDock({
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const handlesRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    window.dispatchEvent(new Event("chisabot-composer-change"));
+    return () => {
+      window.dispatchEvent(new Event("chisabot-composer-change"));
+    };
+  }, []);
   const [rect, setRect] = useState<DockRect | null>(null);
   const rectRef = useRef(rect);
   rectRef.current = rect;

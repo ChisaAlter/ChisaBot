@@ -824,8 +824,14 @@ function BotMenuContent({
   return (
     <DropdownMenuContent
       align={drawer ? "end" : "start"}
+      alignOffset={drawer ? 8 : 0}
       anchor={anchor}
-      className="glass-pop bot-menu-pop"
+      className={
+        drawer
+          ? "glass-pop bot-menu-pop bot-menu-pop--drawer"
+          : "glass-pop bot-menu-pop"
+      }
+      collisionPadding={8}
       side={drawer ? "bottom" : "right"}
       sideOffset={drawer ? 4 : 8}
     >

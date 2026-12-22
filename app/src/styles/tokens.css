@@ -265,6 +265,13 @@
   --r-full: 9999px;
   --radius: 14px;
 
+  /* 图标：按层级取用（顶栏/窗控 16、侧栏/菜单/设置导航 18、composer 18、消息操作 14、浮层关闭 16） */
+  --icon-xs: 14px;
+  --icon-sm: 16px;
+  --icon-md: 18px;
+  --icon-lg: 20px;
+  --icon-stroke: 1.8;
+
   /* 动效与过渡 */
   --dur-1: 150ms;
   --dur-2: 200ms;
@@ -578,6 +585,10 @@
   --card-shadow:
     0 10px 30px -6px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
   --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+
+  /* 浮层（elevated）统一发丝线与阴影：glass elevated / 菜单 / 对话框共用 */
+  --elevated-border: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.14));
+  --elevated-shadow: 0 18px 44px -8px rgba(15, 23, 42, 0.18);
 
   /* ── 薄别名桥接（单向指向新 5 层核心令牌，消灭历史 6 套打架通道） ── */
   --text: var(--ink-1);
@@ -1047,6 +1058,7 @@ html.dark {
   --card-shadow:
     0 12px 34px -6px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.22);
   --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --elevated-shadow: 0 20px 48px -10px rgba(0, 0, 0, 0.56);
 
   /* 深色玻璃薄别名 */
   --glass-1: rgba(16, 23, 38, 0.62);

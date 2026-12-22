@@ -688,6 +688,12 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
   const mentionListId = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const composerWrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    window.dispatchEvent(new Event("chisabot-composer-change"));
+    return () => {
+      window.dispatchEvent(new Event("chisabot-composer-change"));
+    };
+  }, []);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingMessageRef = useRef<{id: string; text: string; goalMode: boolean} | null>(null);
   const isComposingRef = useRef(false);

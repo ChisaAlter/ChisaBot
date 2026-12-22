@@ -50,43 +50,43 @@ export const SPOTLIGHT_PROMPTS = QUICK_ASK_PROMPTS;
 function renderSpotlightIcon(iconKey: QuickAskIconKey): React.ReactNode {
   switch (iconKey) {
     case "sun":
-      return <IconSun aria-hidden="true" className="size-4 text-amber-500" />;
+      return <IconSun aria-hidden="true" className="size-[var(--icon-sm)] text-amber-500" />;
     case "bolt":
-      return <IconBolt aria-hidden="true" className="size-4 text-orange-500" />;
+      return <IconBolt aria-hidden="true" className="size-[var(--icon-sm)] text-orange-500" />;
     case "message-reply":
       return (
-        <IconMessageReply aria-hidden="true" className="size-4 text-sky-500" />
+        <IconMessageReply aria-hidden="true" className="size-[var(--icon-sm)] text-sky-500" />
       );
     case "clipboard":
       return (
         <IconClipboardText
           aria-hidden="true"
-          className="size-4 text-cyan-500"
+          className="size-[var(--icon-sm)] text-cyan-500"
         />
       );
     case "calendar":
       return (
         <IconCalendarEvent
           aria-hidden="true"
-          className="size-4 text-emerald-500"
+          className="size-[var(--icon-sm)] text-emerald-500"
         />
       );
     case "mail":
-      return <IconMail aria-hidden="true" className="size-4 text-violet-500" />;
+      return <IconMail aria-hidden="true" className="size-[var(--icon-sm)] text-violet-500" />;
     case "plug":
       return (
         <IconPlugConnected
           aria-hidden="true"
-          className="size-4 text-indigo-500"
+          className="size-[var(--icon-sm)] text-indigo-500"
         />
       );
     case "wand":
-      return <IconWand aria-hidden="true" className="size-4 text-pink-500" />;
+      return <IconWand aria-hidden="true" className="size-[var(--icon-sm)] text-pink-500" />;
     case "command":
       return (
         <IconCommand
           aria-hidden="true"
-          className="size-4 text-muted-foreground"
+          className="size-[var(--icon-sm)] text-muted-foreground"
         />
       );
   }
@@ -352,7 +352,7 @@ export function QuickSpotlight() {
         <DialogPrimitive.Backdrop className="chat-spotlight-backdrop" />
         <DialogPrimitive.Popup
           aria-label="快捷指令与随手问浮窗"
-          className="chat-spotlight-panel fixed top-[min(14vh,110px)] left-1/2 z-modal flex max-h-[min(80dvh,640px)] w-[min(620px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden border border-[var(--line-strong)] shadow-[var(--elevated-shadow)]"
+          className="chat-spotlight-panel fixed top-[min(14vh,110px)] left-1/2 z-modal flex max-h-[min(80dvh,640px)] -translate-x-1/2 flex-col overflow-hidden border border-[var(--line-strong)] shadow-[var(--elevated-shadow)]"
           data-surface="elevated"
           data-testid="quick-spotlight"
           initialFocus={inputRef}
@@ -368,7 +368,7 @@ export function QuickSpotlight() {
             }}
           >
             <span className="chat-spotlight-icon" aria-hidden="true">
-              <IconSparkles className="size-4" />
+              <IconSparkles className="size-[var(--icon-sm)]" />
             </span>
             <input
               aria-label="快捷输入或指令"
@@ -377,11 +377,7 @@ export function QuickSpotlight() {
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => setActiveIndex(-1)}
               onKeyDown={handleInputKeyDown}
-              placeholder={
-                quickAskEnabled
-                  ? `随手问 ChisaBot，或输入引用内容回车直达输入框… (${activeShortcutLabel})`
-                  : "随手问 ChisaBot，或输入引用内容回车直达输入框…"
-              }
+              placeholder="随手问 ChisaBot，或输入引用内容…"
               ref={inputRef}
               value={query}
             />
@@ -394,7 +390,7 @@ export function QuickSpotlight() {
               data-testid="quick-spotlight-close"
               type="button"
             >
-              <IconX className="size-4" />
+              <IconX className="size-[var(--icon-sm)]" />
             </DialogPrimitive.Close>
           </form>
 
@@ -411,7 +407,7 @@ export function QuickSpotlight() {
                   onClick={() => setBriefMarkdown(null)}
                   type="button"
                 >
-                  <IconArrowLeft aria-hidden="true" className="size-3.5 shrink-0" />
+                  <IconArrowLeft aria-hidden="true" className="size-[var(--icon-sm)] shrink-0" />
                   {"返回快捷指令列表"}
                 </button>
                 <button
@@ -422,7 +418,7 @@ export function QuickSpotlight() {
                   }
                   type="button"
                 >
-                  <IconMessageReply aria-hidden="true" className="size-3.5 shrink-0" />
+                  <IconMessageReply aria-hidden="true" className="size-[var(--icon-sm)] shrink-0" />
                   {"带入聊天继续追问"}
                 </button>
               </div>
@@ -471,7 +467,7 @@ export function QuickSpotlight() {
                     </span>
                     <IconArrowRight
                       aria-hidden="true"
-                      className="size-3.5 opacity-55"
+                      className="size-[var(--icon-sm)] opacity-55"
                     />
                   </button>
                 );

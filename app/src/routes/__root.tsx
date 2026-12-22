@@ -2,6 +2,7 @@ import {
   createRootRouteWithContext,
   HeadContent,
   Outlet,
+  useRouterState,
 } from "@tanstack/react-router";
 import { DesktopStrip } from "@/components/layout/desktop-strip";
 import { RouteAnnouncer } from "@/components/layout/route-announcer";
@@ -136,6 +137,9 @@ export function useUnclaimedDropGuard() {
 function RootComponent() {
   useUnclaimedDropGuard();
   useMotionRest();
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
   return (
     <div className="min-h-dvh w-full antialiased">
       <HeadContent />
@@ -147,7 +151,7 @@ function RootComponent() {
         <div className="relative z-10"><Outlet /></div>
         <LiveAnnouncer />
         <PageLoaderHost />
-        <Toaster />
+        <Toaster pathname={pathname} />
         <AfterIdle>
           <ConfirmHost />
           {!desktopWindow()?.settingsWindow && (

@@ -238,7 +238,7 @@ export function ModelPickerPopover({
         labels={FEEDBACK_PRESETS.refresh}
         state={refreshState}
       >
-        <IconRefresh className="size-3.5" />
+        <IconRefresh className="size-[var(--icon-sm)]" />
       </AsyncContent>
     </button>
   );
@@ -298,6 +298,7 @@ export function ModelPickerPopover({
         <ComboboxPrimitive.Positioner
           align="end"
           className="isolate z-popover"
+          collisionPadding={12}
           side="top"
           sideOffset={8}
         >
@@ -308,7 +309,7 @@ export function ModelPickerPopover({
           >
             {!setupRequired ? (
               <div className="model-popover-search">
-                <IconSearch className="size-4 shrink-0 opacity-50" />
+                <IconSearch className="size-[var(--icon-sm)] shrink-0 opacity-50" />
                 <ComboboxPrimitive.Input
                   aria-label="搜索模型"
                   autoFocus
@@ -384,7 +385,7 @@ export function ModelPickerPopover({
                           </span>
                         ) : null}
                         <ComboboxPrimitive.ItemIndicator className="model-popover-check">
-                          <IconCheck className="size-4" />
+                          <IconCheck className="size-[var(--icon-md)]" />
                         </ComboboxPrimitive.ItemIndicator>
                       </ComboboxPrimitive.Item>
                     )}

@@ -302,7 +302,7 @@ export function AccountMenu({
 
   // 只显示头像 + 名称；桌面端额外展示静默单行环境微标，版本号与升级入口统一收束在「设置 → 版本与更新」。
   const name = displayNameOf(user);
-  const icon = "size-[18px] shrink-0";
+  const icon = "size-[var(--icon-md)] shrink-0";
   const [compactTip, setCompactTip] = useState<MiniTipState | null>(null);
   const compactTipText = name ? `${name} · 设置与账号` : "账号与设置";
 
