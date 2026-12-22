@@ -7421,7 +7421,8 @@ a.page-card-media:hover .page-thumb { opacity: .92; }
   font-weight: 620;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
 }
-.chat-question-row { display: flex; align-items: center; gap: 8px; }
+.chat-question-row { display: flex; gap: 8px; }
+.chat-question-row .decision-actions { justify-content: flex-end; }
 .chat-question textarea { min-height: 36px; height: 36px; padding-top: 6px; padding-bottom: 6px; resize: none; flex: 1; }
 .pending-prefs-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 12px 16px; border-radius: var(--r-card, 16px); border: 1px solid var(--line); color: var(--ink-2); transition: background var(--dur-2); }
 .pending-prefs-link:hover { background: var(--glass-hover); color: var(--ink-1); }
@@ -7543,6 +7544,7 @@ html[data-canvas="wallpaper"] .top-fade-veil {
 /* 无彩条 `╭─` 回复引用锚点（全周 1px --inset-border + --inset-bg，绝无左彩条，点击平滑定位并 1.2s 高亮） */
 .chat-reply-quote {
   display: inline-flex; align-items: center; gap: 6px; max-width: min(100%, 580px);
+  align-self: flex-start;
   margin: 0 0 4px; padding: 0; border: 0; background: transparent;
   color: var(--ink-3); font: inherit; cursor: pointer; text-align: left;
   transition: color 140ms var(--ease-out);
@@ -7557,6 +7559,7 @@ html[data-canvas="wallpaper"] .top-fade-veil {
 .chat-reply-pill,
 .reply-quote-pill {
   display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(100%, 580px);
+  align-self: flex-start;
   padding: 4px 10px 4px 8px; border-radius: 10px;
   border: 1px solid var(--inset-border);
   background: var(--inset-bg);
@@ -10771,7 +10774,7 @@ html[data-desktop] :is(
   top: 0;
   left: var(--island-center-x, 50%);
   transform: translateX(-50%);
-  height: var(--topbar-h, 48px);
+  height: var(--topbar-h, 44px);
   z-index: var(--z-island, 45);
   display: flex;
   align-items: center;
@@ -12318,8 +12321,8 @@ html .glass-shell .a-monolith {
   align-items: center;
   min-width: 0;
   flex: none;
-  height: 42px;
-  padding: 0 54px 0 14px;
+  height: var(--topbar-h, 44px);
+  padding: 0 54px 0 17px;
 }
 
 .chat-topic-picker {
@@ -12352,7 +12355,7 @@ html .glass-shell .a-monolith {
 .chat-topic-picker:hover { background: var(--hover-wash); }
 
 @media (max-width: 767px) {
-  .chat-topic-bar { padding: 2px 10px; height: 44px; }
+  .chat-topic-bar { padding: 2px 10px 2px 13px; height: var(--topbar-h, 44px); }
   .chat-topic-picker { min-height: 40px; }
 }
 
@@ -12360,7 +12363,7 @@ html .glass-shell .a-monolith {
 .a-monolith .glass-topbar.a-topbar {
   position: relative;
   inset: auto;
-  height: var(--topbar-h, 48px);
+  height: var(--topbar-h, 44px);
   padding: 0;
   flex-shrink: 0;
   display: flex;

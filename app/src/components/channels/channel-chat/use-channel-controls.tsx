@@ -224,11 +224,12 @@ export function useChannelControls(params: UseChannelControlsParams) {
        * Two things can be worth saying at once — a deleted coworker and a history with holes in
        * it — and they are independent, so neither is an `else` for the other.
        */
-      <>
+      <div className="chat-notice-column">
         {/* 机器人在这个对话里问的问题：回答框就放在输入框上面（DESIGN.md §110），
           侧栏那个数点进来之后原来没有任何可做的事。 */}
         <PendingQuestion
           channelId={channel.id}
+          fullWidth
           onAnswer={handlePendingQuestionAnswer}
         />
         {computerAvailable ? (
@@ -256,7 +257,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
             {"这个机器人已被删除。对话还能看，但它不会再回复。"}
           </p>
         )}
-      </>
+      </div>
     ),
     [
       channel.id,
