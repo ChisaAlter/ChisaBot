@@ -1055,7 +1055,13 @@ const PanelRailBody = memo(function PanelRailBody({
             type="button"
           >
             <IconArrowLeft aria-hidden className="size-4" stroke={1.8} />
-            {tab === "tasks" ? "任务" : chat?.canComputer ? "浏览器与文件" : "操作记录"}
+            {tab === "tasks"
+              ? "任务"
+              : chat?.canComputer
+                ? drawer
+                  ? "浏览器与文件"
+                  : "浏览器"
+                : "操作记录"}
           </button>
         ) : (
           <GlassTabs

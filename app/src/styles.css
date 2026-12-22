@@ -3655,7 +3655,9 @@ html .glass-side-card .side-search:focus-within {
 .rail-head-icon:active { scale: var(--scale-press); }
 /* 卡片里的面板：不再是第二层浮起的玻璃，而是卡片上的一块浅色区域。 */
 .rail-card .glass-card { border-radius: var(--r-bubble); background: var(--glass-1); box-shadow: none; border: 1px solid var(--line-strong); backdrop-filter: none; }
-.dark .rail-card .glass-card { background: rgba(255, 255, 255, 0.035); }
+.dark .rail-card .glass-card { background: rgba(255, 255, 255, 0.055); }
+.dark .rail-card .rail-personal { background: rgba(255, 255, 255, 0.055); border-color: rgba(255, 255, 255, 0.09); box-shadow: none; }
+.dark .rail-card .cf-details { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.09); }
 .rail-card .glass-rail-scroll { margin: 0 -4px; padding: 0 4px 2px; }
 .rail-card .rail-empty { margin: 0 2px; }
 /* 统一右侧贴边抽屉（工作台 / 详情 / 旁白问答）：统一避让 48px 顶栏，内侧顶角 14px 呼应 .a-stage，零外缝。 */
@@ -4495,7 +4497,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .live-panel { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 10px; min-width: 0; border-radius: var(--r-lg, 18px); animation: live-panel-in 250ms ease both; }
 @keyframes live-panel-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .live-panel { animation: none; } }
-.live-panel-head { display: flex; align-items: center; gap: 6px; flex: none; min-height: 28px; }
+.live-panel-head { display: flex; align-items: center; gap: 4px; flex: none; min-height: 28px; container-type: inline-size; }
 .live-panel-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-panel-spin { color: var(--ink-3); animation: live-panel-spin 1s linear infinite; }
 @keyframes live-panel-spin { to { transform: rotate(360deg); } }
@@ -4508,6 +4510,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .live-panel-body .jr-heading.is-l1 { font-size: 16px; } .live-panel-body .jr-heading.is-l2 { font-size: 14px; }
 .live-panel-body .jr-heading.is-l3 { font-size: 13px; font-weight: 500; color: var(--ink-3); }
 .live-panel-body .jr-grid { --jr-min: 84px; --jr-row-gap: 14px; }
+@container live-panel (max-width: 240px) { .live-panel-body .jr-grid { grid-template-columns: minmax(0, 1fr); } }
 .live-panel-body .jr-metric-k { font-size: 12px; }
 .live-panel-body .jr-metric-v { margin-top: 2px; font-size: 24px; }
 /* 强调色只留给有意义的状态（涨跌、预警）；蓝色强调在面板里只是装饰，回到正文色。 */
@@ -4517,6 +4520,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .live-panel-note { font-size: 12px; color: var(--ink-3); }
 .live-panel-model-notice { display: flex; align-items: flex-start; gap: 6px; flex: none; margin: 0; padding: 6px 10px; border-radius: 10px; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
 .live-panel-model-badge { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 118px; height: 20px; padding: 0 7px; border-radius: var(--r-pill, 999px); font-size: 11px; font-weight: 500; color: var(--ink-2); background: var(--glass-1); }
+@container (max-width: 288px) { .live-panel-model-badge { display: none; } }
 .live-panel-model-badge[data-missing] { color: var(--warn); background: var(--warn-soft); }
 .live-panel-model-badge-tag { flex: none; font-size: 10px; font-weight: 600; }
 .live-panel-model-search { display: flex; align-items: center; gap: 6px; margin: 2px 4px 4px; padding: 0 8px; height: 30px; border-radius: 9px; background: var(--glass-1); color: var(--ink-2); }
@@ -4530,7 +4534,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 .dark .live-panel-error { color: #fdba74; background: rgba(251, 146, 60, 0.12); }
 /* §77.2 底部：来源（按网站合并，最多一个 +N）· 更新时间。宽轨单行两端对齐，256px 窄轨自动折两行，避免来源名被压成单字。 */
 .live-panel-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; flex: none; min-height: 20px; font-size: 12px; line-height: 20px; color: var(--ink-3); }
-.live-panel-sources { display: flex; align-items: center; gap: 6px; flex: 1 1 10em; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.live-panel-sources { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
 .live-panel-foot[data-open] { align-items: flex-start; }
 .live-panel-foot[data-open] .live-panel-sources { flex-wrap: wrap; row-gap: 2px; white-space: normal; }
 .live-panel-sources-k { flex: none; }
@@ -4538,7 +4542,7 @@ html[data-phone] :is(.detail-sheet, .side-chat-sheet)[data-slot="sheet-content"]
 a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-underline-offset: 2px; }
 .live-panel-src-more { flex: none; height: 18px; padding: 0 6px; border-radius: var(--r-pill, 999px); font-size: 11px; line-height: 18px; color: var(--ink-3); background: var(--glass-1); transition: background var(--dur-1, 150ms), color var(--dur-1, 150ms); }
 .live-panel-src-more:hover { color: var(--ink-1); background: var(--glass-2); }
-.live-panel-time { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.live-panel-time { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* §77.1 搭建中：骨架下面一行当前步骤，换字淡入淡出、不长高。 */
 .live-panel-step { display: flex; align-items: center; gap: 8px; min-height: 20px; margin-top: 2px; font-size: 12px; color: var(--ink-3); }
 .live-panel-step .chat-thinking-dots { flex: none; }
@@ -6156,6 +6160,7 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
 @keyframes jr-sweep { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
 .live-panel[data-stale] .live-panel-body { filter: saturate(0.5); opacity: 0.78; transition: opacity var(--dur-2); }
 .live-panel-stale { display: inline-flex; align-items: center; gap: 3px; flex: none; height: 20px; padding: 0 7px; border-radius: var(--r-pill); font-size: 12px; font-weight: 500; color: var(--warn); background: var(--warn-soft); }
+@container (max-width: 288px) { .live-panel-stale { gap: 0; padding: 0 3px; } .live-panel-stale-text { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   .jr-list-item, .jr-tl-item, .jr-tabs-pane { animation: jr-fade var(--dur-2) ease-out both; animation-delay: 0ms; }
@@ -6227,7 +6232,7 @@ html.dark .acct-env-check { color: #34d399; }
 .bot-menu-pop[data-slot="dropdown-menu-content"] { width: 288px; }
 
 /* §34.4 实时面板：⋯ 用共享菜单；卡片字号回到刻度（正文 14、次要 12/13、数值 24）。 */
-.live-panel { animation: none; padding: 12px 16px; gap: 8px; }
+.live-panel { animation: none; padding: 12px 14px 10px; gap: 8px; }
 .live-panel-more { width: 28px; height: 28px; }
 .live-panel-body { font-size: 14px; line-height: 1.55; }
 .live-panel-body .jr-card-h h3 { font-size: 14px; }
@@ -8959,7 +8964,7 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
   cursor: pointer;
   outline: none;
 }
-.live-panel-collapse .live-panel-title { flex: 1 1 auto; min-width: 0; }
+.live-panel-collapse .live-panel-title { flex: 1 1 auto; min-width: 4em; }
 .live-panel-caret {
   flex: none;
   color: var(--ink-4);

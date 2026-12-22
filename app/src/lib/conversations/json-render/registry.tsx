@@ -699,6 +699,7 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
                           ? "jr-tone-danger"
                           : undefined,
                     )}
+                    title={props.delta}
                   >
                     {trend === "up" ? (
                       <span aria-hidden>{"▲"}</span>
