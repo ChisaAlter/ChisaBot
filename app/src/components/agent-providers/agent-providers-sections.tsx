@@ -111,6 +111,7 @@ export function AgentProvidersRail({
               ariaLabel="按角色筛选引擎"
               items={RAIL_FILTER_TABS}
               onValueChange={setRailFilter}
+              size="default"
               value={railFilter}
             />
           </div>

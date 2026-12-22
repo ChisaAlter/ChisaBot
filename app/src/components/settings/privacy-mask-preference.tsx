@@ -15,7 +15,7 @@ import { setPrivacyMask, usePrivacyMask } from "@/lib/privacy-mask";
 export function PrivacyMaskPreference() {
   const enabled = usePrivacyMask();
   return (
-    <Item data-setting-item="general.privacy-mask" size="sm">
+    <Item className="flex-nowrap" data-row-kind="toggle" data-setting-item="general.privacy-mask" size="sm">
       <ItemContent>
         <ItemTitle>{"隐私遮罩模式"}</ItemTitle>
         <ItemDescription>
