@@ -94,6 +94,10 @@ const MonolithFrame = memo(function MonolithFrame({
   const railClosed = rightHidden || !right || !wideForRail || !railOpen;
   const conversation = scope === "app" && Boolean(right) && !rightHidden;
   const desktopWorkspace = scope === "app" && Boolean(right) && !mobile;
+  const desktopBridge = desktopWindow();
+  const desktopChrome = Boolean(
+    desktopBridge?.platform && desktopBridge.platform !== "darwin",
+  );
   const [stageActionsSlot, setStageActionsSlot] = useState<HTMLElement | null>(
     null,
   );
@@ -152,7 +156,7 @@ const MonolithFrame = memo(function MonolithFrame({
             <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <ShellBoundary>{children}</ShellBoundary>
             </div>
-            {desktopWorkspace && conversation ? (
+            {desktopWorkspace && conversation && !desktopChrome ? (
               <StageWorkbenchOpenButton />
             ) : null}
           </main>

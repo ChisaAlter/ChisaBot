@@ -140,20 +140,7 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
         onClick={handleToggle}
         type="button"
       >
-        <svg
-          aria-hidden
-          fill="none"
-          height="14"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="1.35"
-          viewBox="0 0 14 14"
-          width="14"
-        >
-          <rect height="9.5" rx="1.8" width="10.5" x="1.75" y="2.25" />
-          <path d="M8.75 2.5v9" />
-        </svg>
+        <IconLayoutSidebarRight aria-hidden className="size-4" stroke={1.8} />
         {!active && pending > 0 ? (
           <span
             aria-hidden
@@ -191,7 +178,7 @@ export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton()
         aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
         aria-expanded={false}
         aria-label="展开工作台"
-        className="stage-rail-toggle"
+        className="rail-head-icon stage-rail-toggle"
         data-testid="stage-rail-toggle"
         onClick={handleOpen}
         type="button"
@@ -244,6 +231,7 @@ export const GlassTopBar = memo(function GlassTopBar({
     return bridge && !isMacDesktop ? (
       <header className="glass-topbar a-topbar chat-window-controls">
         <div className="a-top-stage-left" />
+        <StageWorkbenchOpenButton />
         <div className="glass-topbar-end a-top-right">
           <TopBarRuntimeModeBadge />
           <TopBarWindowControls />
@@ -384,7 +372,7 @@ function MobileSearchButton({ scope }: { scope: ShellScope }) {
       }}
       type="button"
     >
-      <IconSearch aria-hidden className="size-4" stroke={1.85} />
+      <IconSearch aria-hidden className="size-4" stroke={1.8} />
     </button>
   );
 }
