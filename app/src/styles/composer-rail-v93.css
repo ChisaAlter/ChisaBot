@@ -1451,6 +1451,8 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 .rail-return {
   font-size: var(--fs-14);
   font-weight: 550;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .rail-handoff {
@@ -1482,7 +1484,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
 .rail-card .rail-personal {
   flex: none;
-  padding: 10px 12px 13px;
+  padding: 12px 14px;
   border-radius: var(--r-bubble);
   background: var(--surface-solid-elevated);
   color: var(--ink-2);
@@ -1491,10 +1493,16 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   overflow-wrap: anywhere;
 }
 
+.dark .rail-card .lg-card {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+}
+
 .rail-personal header {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   margin-bottom: 4px;
 }
 
@@ -1502,6 +1510,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   flex: 1;
   min-width: 0;
   color: var(--ink-1);
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -1525,6 +1534,16 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   padding: 25px 10px;
   text-align: center;
   color: var(--ink-3);
+  font-size: var(--fs-13);
+}
+
+.rail-activity-note {
+  padding: 12px 6px;
+  text-align: left;
+}
+
+.rail-turn-jump {
+  padding-left: 6px;
   font-size: var(--fs-13);
 }
 
@@ -1645,15 +1664,18 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
 /* 计算机面板内「画面 | 活动 | 文件」紧凑 GlassTabs，桌面右栏与窄屏抽屉共用 */
 .computer-panel-subbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
 .computer-panel-workspace-path {
+  flex: 1 1 100%;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
   color: var(--ink-3);
+  text-align: right;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1965,6 +1987,7 @@ html.dark .computer-files-banner.is-info {
   border-radius: var(--r-md);
   max-height: 280px;
   overflow-y: auto;
+  container-type: inline-size;
 }
 
 .computer-files-tree {
@@ -2113,6 +2136,10 @@ html.dark .computer-files-icon-table {
   font-size: 11px;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 220px) {
+  .computer-files-size { display: none; }
 }
 
 .computer-files-download-icon {
@@ -2795,7 +2822,7 @@ html.dark
   --side-w: clamp(190px, 23vw, 230px);
   --chat-composer-bottom-gap: 10px;
   --roster-control-left: 8px;
-  padding: 8px 6px 8px 8px;
+  padding: 8px;
   background: var(--stage-bg);
 }
 

@@ -742,7 +742,7 @@ export function WorkspaceFilesPanel({
           key={node.path}
           className={`computer-files-file-row${isSelected ? " is-selected" : ""}`}
           data-file-path={node.path}
-          style={{ paddingLeft: `${depth * 14 + 26}px` }}
+          style={{ paddingLeft: `${depth * 12 + 16}px` }}
         >
           <button
             className="computer-files-file-main"
@@ -864,8 +864,8 @@ export function WorkspaceFilesPanel({
         <IconCloudUpload aria-hidden className="size-4 shrink-0" />
         <span className="truncate">
           {scopePath
-            ? `拖拽文件到 ${targetScopeLabel} 上传（最大 25 MB）`
-            : "拖拽文件到工作区上传（最大 25 MB）"}
+            ? `拖拽上传到 ${targetScopeLabel}（最大 25 MB）`
+            : "拖拽上传（最大 25 MB）"}
         </span>
       </button>
 

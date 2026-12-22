@@ -261,11 +261,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--task-card-muted);
   cursor: pointer;
@@ -1178,6 +1178,19 @@
 
 .task-rail-confirm-card {
   padding: 10px 12px 12px;
+}
+.task-rail-confirm-card [data-slot="item"] {
+  padding-inline: 8px;
+}
+.task-rail-confirm-card .cf-row {
+  grid-template-columns: minmax(0, 3em) minmax(0, 1fr);
+  gap: 8px;
+}
+.task-rail-confirm-card [data-slot="button"] {
+  padding-inline: 8px;
+}
+.task-rail-confirm-card [data-slot="item-actions"] > .flex {
+  gap: 6px;
 }
 .task-rail-confirm-card .task-rail-provenance-chip {
   margin-bottom: 6px;

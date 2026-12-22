@@ -113,7 +113,10 @@ export function ComputerViewPanel({
           value={tab}
         />
         {tab === "files" ? (
-          <span className="computer-panel-workspace-path">
+          <span
+            className="computer-panel-workspace-path"
+            title={fileScope ? `/workspace/${fileScope}` : "/workspace"}
+          >
             {fileScope ? `/workspace/${fileScope}` : "/workspace"}
           </span>
         ) : null}

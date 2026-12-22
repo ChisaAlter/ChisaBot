@@ -1115,13 +1115,15 @@ const LivePanelCard = memo(function LivePanelCard({
               aria-hidden
               className="live-panel-caret size-3.5"
             />
-            <span className="live-panel-title">{panel.title}</span>
+            <span className="live-panel-title" title={panel.title}>
+              {panel.title}
+            </span>
           </button>
         </h3>
         {stale && !busy ? (
           <span className="live-panel-stale" title={staleReason ?? undefined}>
             <IconAlertTriangle aria-hidden className="size-3" />
-            {"可能已过期"}
+            <span className="live-panel-stale-text">{"可能已过期"}</span>
           </span>
         ) : null}
         {currentModel ? (
