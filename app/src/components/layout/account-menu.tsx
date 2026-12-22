@@ -341,7 +341,7 @@ export function AccountMenu({
   ) : (
     <>
       <span className="acct-ava">
-        <GlassAvatar ring={false} size={28} />
+        <GlassAvatar ring={false} size={24} />
         {pending > 0 ? <span aria-hidden className="glass-avatar-dot" /> : null}
       </span>
       <span className="acct-text">
@@ -368,12 +368,12 @@ export function AccountMenu({
       {compact ? <MiniTipPortal tip={open ? null : compactTip} /> : null}
       <DropdownMenuContent
         align={resolvedSide === "right" ? "end" : "start"}
-        alignOffset={resolvedSide === "top" ? 10 : 0}
+        alignOffset={0}
         anchor={anchorRef}
         className={cn(
           "glass-pop acct-pop acct-popover lg-surface",
           leaving && "is-leaving",
-          resolvedSide === "right" ? "w-[236px]" : "w-[228px]",
+          resolvedSide === "right" ? "w-[236px]" : "w-[230px]",
         )}
         collisionPadding={
           resolvedSide === "right"
@@ -783,6 +783,7 @@ export function AccountDock({
       {shortcuts ? (
         <>
           <Link
+            activeProps={{ "aria-current": "page" }}
             aria-label="任务"
             className="chat-shortcut"
             onFocus={prefetchTasks}
@@ -791,9 +792,10 @@ export function AccountDock({
             title="任务"
             to="/tasks"
           >
-            <IconListCheck aria-hidden size={18} stroke={1.8} />
+            <IconListCheck aria-hidden size={17} stroke={1.8} />
           </Link>
           <Link
+            activeProps={{ "aria-current": "page" }}
             aria-label="设置"
             className="chat-shortcut"
             onFocus={prefetchSettings}
@@ -802,7 +804,7 @@ export function AccountDock({
             title="设置"
             to="/settings"
           >
-            <IconSettings aria-hidden size={18} stroke={1.8} />
+            <IconSettings aria-hidden size={17} stroke={1.8} />
           </Link>
         </>
       ) : null}
