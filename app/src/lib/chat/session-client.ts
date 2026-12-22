@@ -18,7 +18,7 @@ import {
   useReducer,
   useSyncExternalStore,
 } from "react";
-import { EMPTY, Observable, type Subscription } from "rxjs";
+import { EMPTY, Observable } from "rxjs";
 import { useExternalConnection } from "@/hooks";
 import {
   isBotDeleted,
@@ -28,7 +28,10 @@ import { objectConnectionKey } from "@/lib/connection-key";
 import { registerEnvironmentResetHook } from "@/lib/deployment/reset-environment-state";
 import { conversationCommandId } from "../../../../shared/conversation-command";
 import type { TurnHandoffEventKind } from "../../../../shared/interaction-protocol";
-import { SendDeliveryUnknownError } from "../conversations/connection-drop";
+import {
+  isConnectionDrop,
+  SendDeliveryUnknownError,
+} from "../conversations/connection-drop";
 import {
   clearStatusOverlays,
   isStatusSnapshot,
@@ -37,6 +40,15 @@ import {
   restoreQueue,
 } from "../conversations/thread-inbox";
 import { TurnIdentity } from "../conversations/turn-stop";
+import {
+  isResyncRequiredEvent,
+  readSseStream,
+  SSE_RECONNECT_DELAYS_MS,
+  SseEventDeduper,
+  type SseFrame,
+  SseReplayUnavailableError,
+  sleepWithAbort,
+} from "./sse-stream";
 import {
   cancelThreadFlushCallback,
   clearThreadFlushState,
@@ -1645,7 +1657,6 @@ export class ConversationSession extends HttpAgent {
       } else {
         parentSignal?.addEventListener("abort", onParentAbort, { once: true });
       }
-      let subscription: Subscription | undefined;
       const endpoint = `/api/conversations/${encodeURIComponent(this.threadId)}`;
       const turn = this.turn;
       acquireSessionStreamingActive(this);
@@ -1660,6 +1671,176 @@ export class ConversationSession extends HttpAgent {
         await draftFilesSubmitting(commandContent, this.threadId, commandId);
         let response: Response | undefined;
         let receipt: { runId: string; commandId: string } | undefined;
+        let admittedInStream = false;
+        let sawTerminalEvent = false;
+        let admissionEventEmitted = false;
+        const deduper = new SseEventDeduper();
+        const applyAdmission = (runId: string) => {
+          admittedInStream = true;
+          this.acceptedCommands.add(commandId);
+          draftFilesAccepted(commandContent);
+          this.syntheticConnectActive = false;
+          this.liveTurnObserved = true;
+          if (!turn.runId) turn.observe(runId);
+        };
+        const handleFrame = (
+          frame: SseFrame,
+          options?: { emitAdmissionOnRunStarted?: boolean },
+        ) => {
+          if (frame.comment) {
+            this.noteInboundActivity(admittedInStream);
+            return;
+          }
+          if (frame.id !== undefined) {
+            const accepted = deduper.accept(frame.id);
+            if (!accepted) return;
+          }
+          const payload = frame.data.trim();
+          if (!payload || payload === "[DONE]") return;
+          const event = JSON.parse(payload) as BaseEvent & {
+            name?: string;
+            value?: {
+              commandId?: string;
+              runId?: string;
+              reason?: string;
+            };
+          };
+          this.noteInboundActivity(false);
+          if (isResyncRequiredEvent(event)) {
+            throw new SseReplayUnavailableError(event.value?.reason);
+          }
+          if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
+            sawTerminalEvent = true;
+            if (this.threadId) clearStatusOverlays(this.threadId);
+          }
+          const isAdmissionEvent =
+            event.type === "CUSTOM" &&
+            event.name === "chisabot.admission" &&
+            event.value?.commandId === commandId &&
+            typeof event.value?.runId === "string" &&
+            event.value.runId.length > 0;
+          if (isAdmissionEvent && event.value?.runId) {
+            applyAdmission(event.value.runId);
+          }
+          try {
+            if (!(isAdmissionEvent && admissionEventEmitted)) {
+              observer.next(event);
+              if (isAdmissionEvent) admissionEventEmitted = true;
+            }
+            if (
+              options?.emitAdmissionOnRunStarted &&
+              event.type === "RUN_STARTED" &&
+              receipt &&
+              !admissionEventEmitted
+            ) {
+              admissionEventEmitted = true;
+              observer.next({
+                type: "CUSTOM",
+                name: "chisabot.admission",
+                value: receipt,
+              } as BaseEvent);
+            }
+          } finally {
+            if (
+              (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") &&
+              this.turn === turn
+            ) {
+              releaseSessionStreamingActive(this);
+            }
+          }
+        };
+        const consumeResponse = async (
+          streamResponse: Response,
+          options?: { emitAdmissionOnRunStarted?: boolean },
+        ) => {
+          await readSseStream(streamResponse, {
+            signal: abort.signal,
+            onFrame: (frame) => handleFrame(frame, options),
+          });
+        };
+        const reconnectCommandStream = async (): Promise<
+          "completed" | "not-admitted"
+        > => {
+          let lastError: unknown;
+          for (
+            let attempt = 0;
+            attempt < SSE_RECONNECT_DELAYS_MS.length;
+            attempt += 1
+          ) {
+            const delay = SSE_RECONNECT_DELAYS_MS[attempt] ?? 0;
+            if (delay > 0) {
+              try {
+                await sleepWithAbort(delay, abort.signal);
+              } catch (error) {
+                abort.signal.throwIfAborted();
+                throw error;
+              }
+            }
+            abort.signal.throwIfAborted();
+            const cursor = deduper.lastEventId ?? "0";
+            let reconnectResponse: Response;
+            try {
+              reconnectResponse = await fetch(
+                `${endpoint}/events?lastEventId=${encodeURIComponent(cursor)}`,
+                {
+                  method: "POST",
+                  credentials: "include",
+                  signal: abort.signal,
+                  headers: {
+                    "content-type": "application/json",
+                    accept: "text/event-stream",
+                    "Last-Event-ID": cursor,
+                  },
+                  body: JSON.stringify({ commandId }),
+                },
+              );
+            } catch (error) {
+              abort.signal.throwIfAborted();
+              lastError = error;
+              continue;
+            }
+            const contentType =
+              reconnectResponse.headers.get("content-type") ?? "";
+            if (
+              reconnectResponse.ok &&
+              contentType.includes("text/event-stream")
+            ) {
+              try {
+                await consumeResponse(reconnectResponse);
+              } catch (error) {
+                abort.signal.throwIfAborted();
+                if (sawTerminalEvent) return "completed";
+                if (error instanceof SseReplayUnavailableError) {
+                  if (admittedInStream) throw error;
+                  return "not-admitted";
+                }
+                if (!isConnectionDrop(error)) throw error;
+                lastError = error;
+                continue;
+              }
+              if (sawTerminalEvent) return "completed";
+              lastError = new Error(
+                "premature close: SSE stream ended without terminal event",
+              );
+              continue;
+            }
+            if (reconnectResponse.status >= 500) {
+              lastError = new Error(`HTTP ${reconnectResponse.status}`);
+              continue;
+            }
+            lastError = new Error(
+              `premature close: SSE replay endpoint returned HTTP ${reconnectResponse.status}`,
+            );
+            break;
+          }
+          if (!admittedInStream) return "not-admitted";
+          throw (
+            lastError ??
+            new Error(
+              "premature close: SSE stream ended without terminal event",
+            )
+          );
+        };
         try {
           response = await fetch(`${endpoint}/commands`, {
             method: "POST",
@@ -1681,122 +1862,36 @@ export class ConversationSession extends HttpAgent {
         if (response?.ok && responseContentType.includes("text/event-stream")) {
           const headerCommandId = response.headers.get("x-chisabot-command-id");
           const headerRunId = response.headers.get("x-chisabot-run-id");
-          let admittedInStream =
+          if (
             headerCommandId === commandId &&
             typeof headerRunId === "string" &&
-            headerRunId.length > 0;
-          let sawTerminalEvent = false;
-          if (admittedInStream && headerRunId) {
-            this.acceptedCommands.add(commandId);
-            draftFilesAccepted(commandContent);
-            this.syntheticConnectActive = false;
-            this.liveTurnObserved = true;
-            turn.observe(headerRunId);
+            headerRunId.length > 0
+          ) {
+            applyAdmission(headerRunId);
             this.noteInboundActivity(false);
           }
-          const reader = response.body?.getReader();
-          const onAbort = () => {
-            void reader?.cancel().catch(() => {});
-          };
-          abort.signal.addEventListener("abort", onAbort, { once: true });
-          const parseSseBlock = (block: string) => {
-            const dataLines: string[] = [];
-            let sawComment = false;
-            for (const line of block.split(/\r?\n/)) {
-              if (line.startsWith(":")) {
-                sawComment = true;
-                continue;
-              }
-              if (!line.startsWith("data:")) continue;
-              const raw = line.slice(5);
-              dataLines.push(raw.startsWith(" ") ? raw.slice(1) : raw);
-            }
-            if (dataLines.length === 0) {
-              if (sawComment) {
-                this.noteInboundActivity(admittedInStream);
-              }
-              return;
-            }
-            const payload = dataLines.join("\n").trim();
-            if (!payload || payload === "[DONE]") return;
-            const event = JSON.parse(payload) as BaseEvent & {
-              name?: string;
-              value?: { commandId?: string; runId?: string };
-            };
-            this.noteInboundActivity(false);
-            if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
-              sawTerminalEvent = true;
-              if (this.threadId) clearStatusOverlays(this.threadId);
-            }
-            if (
-              event.type === "CUSTOM" &&
-              event.name === "chisabot.admission" &&
-              event.value?.commandId === commandId &&
-              typeof event.value?.runId === "string" &&
-              event.value.runId.length > 0
-            ) {
-              admittedInStream = true;
-              this.acceptedCommands.add(commandId);
-              draftFilesAccepted(commandContent);
-              this.syntheticConnectActive = false;
-              this.liveTurnObserved = true;
-              if (!turn.runId) turn.observe(event.value.runId);
-            }
-            try {
-              observer.next(event);
-            } finally {
-              if (
-                (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") &&
-                this.turn === turn
-              ) {
-                releaseSessionStreamingActive(this);
-              }
-            }
-          };
           try {
-            if (reader) {
-              const decoder = new TextDecoder();
-              let buffer = "";
-              while (!abort.signal.aborted) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                buffer += decoder.decode(value, { stream: true });
-                const normalized = buffer.replace(/\r\n/g, "\n");
-                const parts = normalized.split("\n\n");
-                buffer = parts.pop() ?? "";
-                for (const part of parts) {
-                  parseSseBlock(part);
-                }
-              }
-              buffer += decoder.decode();
-              if (buffer.trim().length > 0) {
-                for (const part of buffer
-                  .replace(/\r\n/g, "\n")
-                  .split("\n\n")) {
-                  if (part.trim().length > 0) parseSseBlock(part);
-                }
-              }
-            }
-            if (admittedInStream) {
-              if (!abort.signal.aborted) {
-                if (!sawTerminalEvent) {
-                  observer.error(
-                    new Error(
-                      "premature close: SSE stream ended without terminal event",
-                    ),
-                  );
-                } else {
-                  observer.complete();
-                }
-              }
+            await consumeResponse(response);
+          } catch (error) {
+            abort.signal.throwIfAborted();
+            if (sawTerminalEvent) {
+              observer.complete();
               return;
             }
-          } finally {
-            abort.signal.removeEventListener("abort", onAbort);
+            if (error instanceof SseReplayUnavailableError) throw error;
+            if (!isConnectionDrop(error)) throw error;
           }
-          if (admittedInStream) {
+          if (abort.signal.aborted) return;
+          if (sawTerminalEvent) {
+            observer.complete();
             return;
           }
+          const outcome = await reconnectCommandStream();
+          if (outcome === "completed") {
+            if (!abort.signal.aborted) observer.complete();
+            return;
+          }
+          // Not admitted in the stream: fall through to receipt lookup / /events.
         }
         if (
           response?.ok &&
@@ -1828,67 +1923,68 @@ export class ConversationSession extends HttpAgent {
         }
         const admitted = receipt;
         // Admission is durable even if the event subscription fails before its first frame.
-        this.acceptedCommands.add(commandId);
-        draftFilesAccepted(commandContent);
-        this.syntheticConnectActive = false;
-        this.liveTurnObserved = true;
-        turn.observe(admitted.runId);
+        applyAdmission(admitted.runId);
         abort.signal.throwIfAborted();
-        const events = new HttpAgent({
-          url: `${endpoint}/events`,
-          fetch: (url, init) =>
-            fetch(url, {
-              ...init,
-              signal: abort.signal,
-              credentials: "include",
-              body: JSON.stringify({ commandId }),
-            }),
-        });
-        let eventsSawTerminal = false;
-        subscription = events.run(input).subscribe({
-          next: (event) => {
-            this.noteInboundActivity(false);
-            if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
-              eventsSawTerminal = true;
-              if (this.threadId) clearStatusOverlays(this.threadId);
-            }
-            try {
-              observer.next(event);
-            } finally {
-              if (
-                (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") &&
-                this.turn === turn
-              ) {
-                releaseSessionStreamingActive(this);
-              }
-            }
-            if (event.type === "RUN_STARTED")
-              observer.next({
-                type: "CUSTOM",
-                name: "chisabot.admission",
-                value: receipt,
-              } as BaseEvent);
-          },
-          error: (error) => observer.error(error),
-          complete: () => {
-            if (!abort.signal.aborted && !eventsSawTerminal) {
-              observer.error(
-                new Error(
-                  "premature close: event stream ended without terminal event",
-                ),
-              );
-              return;
-            }
+        let eventsResponse: Response;
+        try {
+          eventsResponse = await fetch(`${endpoint}/events`, {
+            method: "POST",
+            credentials: "include",
+            signal: abort.signal,
+            headers: {
+              "content-type": "application/json",
+              accept: "text/event-stream",
+            },
+            body: JSON.stringify({ commandId }),
+          });
+        } catch (error) {
+          abort.signal.throwIfAborted();
+          throw error;
+        }
+        if (!eventsResponse.ok) {
+          if (eventsResponse.status < 500) {
+            const error = await eventsResponse.json().catch(() => ({}));
+            throw new Error(error?.error ?? "消息未被接纳，请重试。");
+          }
+          throw new Error(`HTTP ${eventsResponse.status}`);
+        }
+        const eventsContentType =
+          eventsResponse.headers.get("content-type") ?? "";
+        if (!eventsContentType.includes("text/event-stream")) {
+          throw new Error("premature close: event stream unavailable");
+        }
+        try {
+          await consumeResponse(eventsResponse, {
+            emitAdmissionOnRunStarted: true,
+          });
+        } catch (error) {
+          abort.signal.throwIfAborted();
+          if (sawTerminalEvent) {
             observer.complete();
-          },
-        });
+            return;
+          }
+          if (error instanceof SseReplayUnavailableError) throw error;
+          if (!isConnectionDrop(error)) throw error;
+        }
+        if (abort.signal.aborted) return;
+        if (sawTerminalEvent) {
+          observer.complete();
+          return;
+        }
+        const outcome = await reconnectCommandStream();
+        if (outcome === "completed") {
+          if (!abort.signal.aborted) observer.complete();
+          return;
+        }
+        throw new Error(
+          "premature close: event stream ended without terminal event",
+        );
       })().catch((error) => {
         if (!abort.signal.aborted) observer.error(error);
       });
       return () => {
         parentSignal?.removeEventListener("abort", onParentAbort);
         abort.abort();
-        subscription?.unsubscribe();
         if (this.turn === turn) {
           releaseSessionStreamingActive(this);
         }
