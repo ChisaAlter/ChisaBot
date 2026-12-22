@@ -350,9 +350,9 @@
     --surface-bg-solid: var(--surface-solid-elevated);
     --surface-bg-hold: var(--mat-elevated-bg-hold);
     --surface-blur: var(--mat-elevated-blur);
-    --surface-border: var(--mat-elevated-border);
+    --surface-border: var(--elevated-border);
     --surface-highlight: var(--mat-elevated-hl);
-    --surface-shadow: var(--mat-elevated-shadow);
+    --surface-shadow: var(--elevated-shadow);
     --surface-ink: var(--ink-1);
     --surface-ink-2: var(--ink-2);
   }
@@ -458,9 +458,9 @@
     --surface-bg-solid: var(--surface-solid-elevated);
     --surface-bg-hold: var(--mat-glass-elevated-hold);
     --surface-blur: blur(12px) saturate(160%);
-    --surface-border: var(--mat-elevated-border);
+    --surface-border: var(--elevated-border);
     --surface-highlight: var(--mat-elevated-hl);
-    --surface-shadow: var(--mat-elevated-shadow);
+    --surface-shadow: var(--elevated-shadow);
     --surface-ink: var(--ink-1);
     --surface-ink-2: var(--ink-2);
   }

@@ -124,7 +124,7 @@ export function ConfirmHost() {
         onPointerDown={stopBubble}
         showCloseButton={false}
       >
-        <DialogHeader>
+        <DialogHeader className="pr-0">
           <DialogTitle>{last?.title ?? ""}</DialogTitle>
           {last?.description ? (
             <DialogDescription>{last.description}</DialogDescription>

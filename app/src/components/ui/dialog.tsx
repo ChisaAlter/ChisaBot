@@ -67,6 +67,8 @@ function DialogContent({
 }) {
   const isTransparent =
     typeof className === "string" && className.includes("bg-transparent");
+  const isUnpadded =
+    typeof className === "string" && /(?:^|\s)p-0(?:\s|$)/.test(className);
   return (
     <DialogPortal>
       <DialogOverlay
@@ -74,6 +76,7 @@ function DialogContent({
         forceRender={overlayClassName !== undefined}
       />
       <DialogPrimitive.Popup
+        data-dialog-pad={isUnpadded ? "none" : undefined}
         data-slot="dialog-content"
         data-surface={isTransparent ? "bare" : "elevated"}
         className={cn(
