@@ -2795,16 +2795,16 @@ html.dark
   --side-w: clamp(190px, 23vw, 230px);
   --chat-composer-bottom-gap: 10px;
   --roster-control-left: 8px;
-  padding: 8px;
+  padding: 8px 6px 8px 8px;
   background: var(--stage-bg);
 }
 
 .a-monolith[data-has-workbench] .glass-main.a-stage {
-  border: 1px solid var(--stage-border);
-  border-radius: var(--r-xl);
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
   transition: none;
-  background: var(--chat-paper, var(--stage-bg));
+  background: transparent;
   overflow: visible;
 }
 
@@ -3404,28 +3404,16 @@ html .glass-shell .a-monolith[data-preferences] {
 }
 
 @media (min-width: 768px) {
-  .glass-shell .a-monolith[data-preferences]:not([data-mobile="true"]) {
-    padding: 8px;
-  }
-
   .glass-shell .a-monolith[data-preferences]:not([data-mobile="true"]) .glass-main.a-stage {
-    background: var(--panel-paper);
-    border: 1px solid var(--panel-hairline);
-    border-radius: var(--r-xl);
     overflow: visible;
   }
 
-  .glass-shell .a-monolith:not([data-mobile="true"]) .a-body {
-    gap: 8px;
-  }
-
   .glass-shell .a-monolith[data-preferences] .a-body [data-slot="sidebar"]:not([data-mobile]) {
-    padding: 0;
+    padding: 8px 0 8px 8px;
   }
 
   .glass-shell .a-monolith[data-preferences] .a-body .a-sidebar-card {
     padding: 46px 0 6px;
-    border-radius: var(--r-xl);
     animation: none;
   }
 
@@ -3585,7 +3573,7 @@ html .glass-shell .a-monolith[data-preferences] {
     margin: 0;
     padding: 9px 0 16px;
     gap: 4px 10px;
-    background: var(--panel-paper);
+    background: var(--pref-background);
   }
 
   .a-monolith[data-preferences].side-collapsed .page > .ph { padding-left: 32px; }
