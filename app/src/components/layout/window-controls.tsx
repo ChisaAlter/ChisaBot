@@ -52,33 +52,33 @@ export const WindowControls = memo(function WindowControls({
           type="button"
         >
           {compact ? (
-            // 切回宽屏窗口：一台横放的显示器（14×14 光学统一，strokeWidth 1.35）。
+            // 切回宽屏窗口：一台横放的显示器（16×16 光学统一，strokeWidth 1.6）。
             <svg
               aria-hidden
               fill="none"
-              height="14"
+              height="16"
               stroke="currentColor"
               strokeLinecap="round"
               strokeLinejoin="round"
-              strokeWidth="1.35"
+              strokeWidth="1.6"
               viewBox="0 0 14 14"
-              width="14"
+              width="16"
             >
               <rect height="8" rx="1.6" width="11" x="1.5" y="2" />
               <path d="M4.5 12h5" />
             </svg>
           ) : (
-            // 切换竖屏小窗：一部竖放的手机（14×14 光学统一，strokeWidth 1.35）。
+            // 切换竖屏小窗：一部竖放的手机（16×16 光学统一，strokeWidth 1.6）。
             <svg
               aria-hidden
               fill="none"
-              height="14"
+              height="16"
               stroke="currentColor"
               strokeLinecap="round"
               strokeLinejoin="round"
-              strokeWidth="1.35"
+              strokeWidth="1.6"
               viewBox="0 0 14 14"
-              width="14"
+              width="16"
             >
               <rect height="10.5" rx="1.6" width="7" x="3.5" y="1.75" />
               <path d="M6 10h2" />
@@ -99,12 +99,12 @@ export const WindowControls = memo(function WindowControls({
             <svg
               aria-hidden
               fill="none"
-              height="14"
+              height="16"
               stroke="currentColor"
               strokeLinecap="round"
-              strokeWidth="1.35"
+              strokeWidth="1.6"
               viewBox="0 0 14 14"
-              width="14"
+              width="16"
             >
               <path d="M2.5 7h9" />
             </svg>
@@ -120,13 +120,13 @@ export const WindowControls = memo(function WindowControls({
               <svg
                 aria-hidden
                 fill="none"
-                height="14"
+                height="16"
                 stroke="currentColor"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                strokeWidth="1.35"
+                strokeWidth="1.6"
                 viewBox="0 0 14 14"
-                width="14"
+                width="16"
               >
                 <rect height="7.8" rx="1.4" width="7.8" x="2" y="4.2" />
                 <path d="M4.6 2h5.6c1 0 1.8.8 1.8 1.8v5.6" />
@@ -135,13 +135,13 @@ export const WindowControls = memo(function WindowControls({
               <svg
                 aria-hidden
                 fill="none"
-                height="14"
+                height="16"
                 stroke="currentColor"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                strokeWidth="1.35"
+                strokeWidth="1.6"
                 viewBox="0 0 14 14"
-                width="14"
+                width="16"
               >
                 <rect height="9.5" rx="1.8" width="9.5" x="2.25" y="2.25" />
               </svg>
@@ -157,12 +157,12 @@ export const WindowControls = memo(function WindowControls({
             <svg
               aria-hidden
               fill="none"
-              height="14"
+              height="16"
               stroke="currentColor"
               strokeLinecap="round"
-              strokeWidth="1.35"
+              strokeWidth="1.6"
               viewBox="0 0 14 14"
-              width="14"
+              width="16"
             >
               <path d="M3 3l8 8M11 3l-8 8" />
             </svg>

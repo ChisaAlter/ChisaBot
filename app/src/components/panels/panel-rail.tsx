@@ -984,7 +984,7 @@ const PanelRailBody = memo(function PanelRailBody({
             onClick={chat.toggleComputer}
             type="button"
           >
-            <IconBrowser className="size-4" />
+            <IconBrowser className="size-4" stroke={1.8} />
           </button>
         </ToggleTip>
       ) : null}
@@ -1001,7 +1001,7 @@ const PanelRailBody = memo(function PanelRailBody({
             onClick={() => choose("tasks")}
             type="button"
           >
-            <IconChecklist className="size-4" />
+            <IconChecklist className="size-4" stroke={1.8} />
             {tasksSummary.badgeCount > 0 ? (
               <span
                 aria-hidden
@@ -1037,7 +1037,7 @@ const PanelRailBody = memo(function PanelRailBody({
           onClick={onCollapse}
           type="button"
         >
-          <IconLayoutSidebarRight aria-hidden size={18} stroke={1.8} />
+          <IconLayoutSidebarRight aria-hidden size={16} stroke={1.8} />
         </button>
       </ToggleTip>
     </div>
@@ -1054,7 +1054,7 @@ const PanelRailBody = memo(function PanelRailBody({
             }
             type="button"
           >
-            <IconArrowLeft aria-hidden className="size-4" />
+            <IconArrowLeft aria-hidden className="size-4" stroke={1.8} />
             {tab === "tasks" ? "任务" : chat?.canComputer ? "浏览器与文件" : "操作记录"}
           </button>
         ) : (
@@ -1411,7 +1411,7 @@ function RailAddPanelMenu({
             />
           }
         >
-          <IconPlus className="size-[18px]" />
+          <IconPlus className="size-4" stroke={1.8} />
         </DropdownMenuTrigger>
       </ToggleTip>
       <DropdownMenuContent align="end" className="glass-pop w-[256px] p-1.5">
