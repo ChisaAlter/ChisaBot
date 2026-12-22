@@ -205,7 +205,7 @@
   /* 方案 A · v9.3 连续 L 形外框 + 14px 内圆角纯白舞台 + 顶部共轴灵动岛 + B 方案 58px 水晶微轨 */
   --bezel-pad: 0px;
   --shell-radius: 0px;
-  --topbar-h: 48px;
+  --topbar-h: 44px;
   --side-w: 248px;
   --side-mini-w: 58px;
   --rail-w: 356px;

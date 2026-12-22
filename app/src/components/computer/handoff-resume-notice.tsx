@@ -123,8 +123,8 @@ export function HandoffResumeNotice({
     <div
       className={
         isError
-          ? "hr-card mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--sem-danger)_34%,transparent)] bg-[var(--sem-danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
-          : "hr-card mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
+          ? "hr-card mb-2 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--sem-danger)_34%,transparent)] bg-[var(--sem-danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
+          : "hr-card mb-2 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
       }
       data-surface="bubble"
       data-tone={isError ? "danger" : "warn"}

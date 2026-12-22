@@ -112,7 +112,7 @@ export function ToolOutcomeNotice({
   if (query.isError && !operation) {
     return (
       <DecisionCard
-        className="to-card ch-content-enter mb-3"
+        className="to-card ch-content-enter mb-2"
         fullWidth
         icon={<IconAlertTriangle className="size-4" />}
         role="alert"
@@ -196,7 +196,7 @@ function OutcomeForm({
   return (
     <DecisionCard
       ariaLabel={active ? "核对操作结果" : undefined}
-      className="to-card mb-3"
+      className="to-card mb-2"
       eyebrow="需要你核对 · 未知结果"
       fullWidth
       icon={<IconClipboardCheck className="size-4" />}

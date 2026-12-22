@@ -1028,11 +1028,39 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     const mRect = monolith.getBoundingClientRect();
     const sRect = stage.getBoundingClientRect();
     if (!mRect.width || !sRect.width) return;
-    const centerX = sRect.left - mRect.left + sRect.width / 2;
+    let centerX = sRect.left - mRect.left + sRect.width / 2;
     const desktopMaxW = Math.max(
       DUAL_DESKTOP_MIN_WIDTH,
       Math.min(DUAL_DESKTOP_MAX_WIDTH, Math.floor(sRect.width - 96)),
     );
+    const pageHead = monolith.querySelector<HTMLElement>(".page > .ph");
+    if (pageHead) {
+      const phRect = pageHead.getBoundingClientRect();
+      const padRight =
+        Number.parseFloat(getComputedStyle(pageHead).paddingRight) || 0;
+      if (phRect.width > 0 && padRight > 0) {
+        const islandW =
+          compactShellRef.current?.getBoundingClientRect().width || 0;
+        const stageCenterAbs = mRect.left + centerX;
+        const islandLeft = stageCenterAbs - islandW / 2;
+        const islandRight = stageCenterAbs + islandW / 2;
+        const actionsRect = pageHead
+          .querySelector<HTMLElement>(".ph-actions")
+          ?.getBoundingClientRect();
+        const detailRect = monolith
+          .querySelector<HTMLElement>("[data-slot='detail-panel']")
+          ?.getBoundingClientRect();
+        const overlaps = (r: DOMRect | undefined) =>
+          Boolean(r && r.width > 0 && islandLeft < r.right && islandRight > r.left);
+        if (overlaps(actionsRect) || overlaps(detailRect)) {
+          const slotCenter = phRect.right - padRight / 2;
+          const minCenter = phRect.left + islandW / 2;
+          const maxCenter = phRect.right - islandW / 2;
+          const clamped = Math.min(Math.max(slotCenter, minCenter), maxCenter);
+          centerX = clamped - mRect.left;
+        }
+      }
+    }
     commit(`${centerX.toFixed(1)}px`, `${desktopMaxW}px`);
   }, [expanded]);
 

@@ -15,6 +15,7 @@
   align-items: center;
   gap: 6px;
   max-width: min(100%, 580px);
+  align-self: flex-start;
   padding: 4px 10px 4px 8px;
   margin-bottom: 4px;
   border-radius: var(--r-sm, 10px);
@@ -793,6 +794,12 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .decision-title-row {
+    flex-basis: 100%;
+  }
 }
 
 /* 内嵌参数 / Diff / 表单槽（统一单层 13px 同心 inset，对齐 20px 外卡） */

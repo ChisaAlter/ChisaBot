@@ -814,6 +814,15 @@ html[data-canvas="wallpaper"]
   container-type: inline-size;
 }
 
+/* 输入框上方的通知列与 .composer-frame 共用同一条 744px 内容列与中心线。 */
+.a-monolith .chat-composer-box > .chat-notice-column {
+  width: min(100%, var(--chat-composer-w, 744px));
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .group-chat-composer-box {
   padding: 4px
     calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-right-w, 0px))
@@ -822,7 +831,7 @@ html[data-canvas="wallpaper"]
 }
 
 /* 输入框外框：单行 48px/r24 同心圆角 Pill ⇄ 多行/引用/附件/展开 20px 圆角卡（15px + 1px 边框 = 16px 光学齐平）；
-   聚焦时保持静息位置、边框与投影，不触发整框位移或投影闪烁 */
+   聚焦时保持静息位置，以轻微底色变化提示焦点，不触发整框位移或投影闪烁 */
 html .a-monolith .glass-composer {
   position: relative;
   border-radius: 24px;
@@ -839,6 +848,10 @@ html .a-monolith .glass-composer.glass-composer-pill {
   min-height: 48px;
   padding: 6px 6px 6px 15px;
   --surface-blur: var(--filter-pill);
+}
+
+html .a-monolith .glass-composer:focus-within:not([data-drag-over="true"]) {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-solid-elevated));
 }
 
 /* DeepSeek 0.5px 发丝边保底 */
@@ -1226,12 +1239,16 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
     .glass-composer
     .glass-composer-toolbar
     .glass-composer-icon.cmp-attach-btn {
-    width: 28px;
-    height: 28px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .a-monolith .glass-composer .glass-composer-toolbar .composer-tools-toggle {
+    height: 44px;
   }
 
   .a-monolith .glass-composer .model-pill {
-    height: 28px;
+    height: 44px;
     max-width: none;
     padding: 0 5px 0 4px;
     gap: 2px;
@@ -1259,9 +1276,9 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   }
 
   .a-monolith .glass-composer .glass-composer-send {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
   }
 }
 
@@ -1340,7 +1357,7 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 }
 
 :is(.a-monolith .a-rail, .rail-sheet) .rail-head {
-  height: 43px;
+  height: var(--topbar-h, 44px);
   padding: 0 7px 0 14px;
   gap: 6px;
 }
@@ -2849,24 +2866,30 @@ html[data-desktop="darwin"] .a-monolith[data-has-workbench] {
 
 .a-monolith[data-has-workbench] .a-stage .stage-roster-toggle {
   position: absolute;
-  top: 4px;
+  top: calc((var(--topbar-h, 44px) - 30px) / 2);
   left: var(--roster-control-left);
   z-index: var(--z-rail-toggle, 25);
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   box-shadow: none;
-  color: var(--ink-1);
+  color: var(--ink-3);
 }
 
 .a-monolith[data-has-workbench] .a-stage .stage-roster-toggle:hover {
-  background: var(--chat-hover);
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+
+.a-monolith[data-has-workbench] .a-stage .stage-roster-toggle .glass-ghost-btn-ico {
+  width: 16px;
+  height: 16px;
 }
 
 .a-monolith[data-has-workbench].side-collapsed .chat-topic-bar {
-  padding-left: calc(var(--roster-control-left) + 39px);
+  padding-left: calc(var(--roster-control-left) + 35px);
 }
 
 .a-monolith[data-has-workbench].side-collapsed [data-testid="workspace-setup-banner"] {
@@ -2938,7 +2961,7 @@ html[data-desktop]:not([data-desktop="darwin"])
   align-items: center;
   justify-content: flex-end;
   height: 32px;
-  gap: 0;
+  gap: 2px;
   margin-right: 0;
 }
 
@@ -2947,22 +2970,24 @@ html[data-desktop]:not([data-desktop="darwin"])
   flex: none;
   justify-content: center;
   align-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  color: light-dark(#555c66, #bec3cc);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-3);
   background: transparent;
   border: 0;
   box-shadow: none;
 }
 
 .a-monolith[data-has-workbench] .chat-shortcut:hover {
-  background: var(--chat-hover);
+  background: var(--hover-wash);
+  color: var(--ink-1);
 }
 
-.chat-sidebar-caption .glass-ghost-btn-ico {
-  width: 17px;
-  height: 17px;
+.chat-sidebar-caption .glass-ghost-btn-ico,
+.chat-shortcut svg {
+  width: 16px;
+  height: 16px;
 }
 
 .a-monolith[data-has-workbench] .chat-wordmark {
@@ -3276,6 +3301,16 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   padding-inline: 14px;
 }
 
+.chat-direct-log .chat-msg-footer[data-align="start"][data-has-time] {
+  padding-inline: 19px;
+}
+
+@media (max-width: 480px) {
+  .chat-direct-log .chat-msg-footer[data-align="start"][data-has-time] {
+    padding-inline: 15px;
+  }
+}
+
 /* 短回复也给日期留足空间，长回复和整列文档沿用自然宽度。 */
 .chat-direct-log [data-slot="message-arriving"]:has(> .chat-msg-footer [data-date-size="day"]) {
   --time-width: 94px;
@@ -3365,9 +3400,18 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   color: var(--chat-dim);
 }
 
+@container (max-width: 480px) {
+  .a-monolith .chat-composer-box .glass-composer .glass-composer-send[data-testid="composer-send"] {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+}
+
 @container (max-width: 420px) {
   .glass-composer .composer-workspace { max-width: 94px; }
   .glass-composer .composer-tools-toggle > span { display: none; }
+  .glass-composer .composer-tools-toggle { width: 44px; padding: 0; justify-content: center; }
 }
 
 @container (max-width: 380px) {
@@ -3877,7 +3921,7 @@ html [data-slot="dialog-content"]:not(.bg-transparent) { border-radius: var(--r-
 .queue-dock {
   pointer-events: auto;
   width: min(100%, var(--chat-content-w, 736px));
-  margin: 0 auto 6px;
+  margin: 0 auto 8px;
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -4173,7 +4217,7 @@ html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
   bottom: auto;
   left: auto;
   width: auto;
-  height: 43px;
+  height: var(--topbar-h, 44px);
   padding: 0;
   gap: 2px;
   display: flex;
@@ -4183,10 +4227,6 @@ html[data-desktop]:not([data-desktop="darwin"]) .win-ctrls {
   z-index: var(--z-chrome);
   -webkit-app-region: no-drag;
   app-region: no-drag;
-}
-
-.a-monolith .glass-topbar.settings-window-controls {
-  height: 50px;
 }
 
 .a-monolith .glass-topbar.chat-window-controls > *,
@@ -4245,7 +4285,7 @@ html[data-desktop]:not([data-desktop="darwin"])
   position: absolute;
   top: 0;
   right: 6px;
-  height: 42px;
+  height: var(--topbar-h, 44px);
   display: flex;
   align-items: center;
   justify-content: flex-end;
