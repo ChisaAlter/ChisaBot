@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AbstractAgent, BaseEvent } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import { Hono } from "hono";
-import { Observable, type Subscription } from "rxjs";
+import { Observable } from "rxjs";
 import {
   connectSnapshotAnchors,
   DEFAULT_CONNECT_MAX_MESSAGES,
@@ -28,9 +28,17 @@ import { admitCommandWithCorePin } from "./admit-with-core-pin";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
 import { getVerifiedConversationContext } from "./request-context";
+import {
+  commandReplayKey,
+  parseLastEventId,
+  SseReplayHub,
+  SseReplayRegistry,
+  SseReplaySubscriber,
+  sseResponseHeaders,
+  sseResyncResponse,
+} from "./sse-replay";
 import { resolveStopTarget } from "./stop-target";
 import type { ToolOperationStore } from "./tool-operations";
-import { sanitizeWireEvent } from "./wire-events";
 
 /**
  * What a failed conversation may tell the browser or the log: never a raw `error.message`.
@@ -40,128 +48,93 @@ export function publicConversationError(error: unknown): string {
   return publicErrorMessage(error);
 }
 
-/** Subscription lifetime controls delivery only. The runner owns execution and persistence. */
-function sseDeltaKey(event: BaseEvent): string | null {
-  const fields = event as BaseEvent & {
-    messageId?: string;
-    toolCallId?: string;
-    delta?: string;
-  };
-  if (typeof fields.delta !== "string") return null;
-  if (event.type === "TEXT_MESSAGE_CONTENT") {
-    return `text:${fields.messageId ?? ""}`;
+export type EventStreamReplayOptions = {
+  registry: SseReplayRegistry;
+  key: string;
+  ownerId: string;
+  threadId: string;
+  lastEventId?: string | null;
+};
+
+export type EventStreamOptions = {
+  replay?: EventStreamReplayOptions;
+};
+
+function requestLastEventId(
+  request: Request,
+  body?: Record<string, unknown>,
+): string | null {
+  const header = request.headers.get("last-event-id");
+  if (header?.trim()) return header;
+  try {
+    const url = new URL(request.url, "http://localhost");
+    const query = url.searchParams.get("lastEventId");
+    if (query?.trim()) return query;
+  } catch {
+    /* malformed URL: fall through to body */
   }
-  if (event.type === "REASONING_MESSAGE_CONTENT") {
-    return `reasoning:${fields.messageId ?? ""}`;
-  }
-  if (event.type === "TOOL_CALL_ARGS") {
-    return `tool:${fields.toolCallId ?? ""}`;
+  const bodyValue = body?.lastEventId;
+  if (typeof bodyValue === "string" && bodyValue.trim()) return bodyValue;
+  if (
+    typeof bodyValue === "number" &&
+    Number.isSafeInteger(bodyValue) &&
+    bodyValue >= 0
+  ) {
+    return String(bodyValue);
   }
   return null;
 }
 
+/** Subscription lifetime controls delivery only. The runner owns execution and persistence. */
 export function eventStream(
   source: Observable<BaseEvent>,
   extraHeaders?: Record<string, string>,
-) {
-  const encoder = new TextEncoder();
-  let subscription: Subscription | undefined;
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
-  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
-  let closed = false;
-  const coalescedDeltas = new Map<string, BaseEvent & { delta: string }>();
-
-  const flushCoalesced = (ignoreBackpressure = false) => {
-    if (closed || !streamController || coalescedDeltas.size === 0) return;
-    for (const [key, event] of coalescedDeltas) {
-      if (
-        !ignoreBackpressure &&
-        streamController.desiredSize !== null &&
-        streamController.desiredSize <= 0
-      ) {
-        break;
-      }
-      coalescedDeltas.delete(key);
-      streamController.enqueue(
-        encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
-      );
+  options?: EventStreamOptions,
+): Response {
+  let hub: SseReplayHub;
+  let lastEventId: number | null = null;
+  if (options?.replay) {
+    const {
+      registry,
+      key,
+      ownerId,
+      threadId,
+      lastEventId: rawLastEventId,
+    } = options.replay;
+    const parsed = parseLastEventId(rawLastEventId);
+    if (parsed === "invalid") {
+      return sseResyncResponse("invalid_cursor", extraHeaders);
     }
-  };
-
+    lastEventId = parsed;
+    if (lastEventId === null) {
+      hub = registry.getOrCreate({ key, ownerId, threadId, source });
+    } else {
+      const found = registry.lookup(key, ownerId, threadId);
+      if (!found.ok) return sseResyncResponse(found.reason, extraHeaders);
+      hub = found.hub;
+    }
+  } else {
+    hub = new SseReplayHub({
+      key: `local:${randomUUID()}`,
+      ownerId: "",
+      threadId: "",
+      source,
+      retainAfterLastSubscriber: false,
+    });
+  }
+  let subscriber: SseReplaySubscriber | undefined;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      streamController = controller;
-      const close = () => {
-        if (closed) return;
-        flushCoalesced(true);
-        closed = true;
-        clearInterval(heartbeat);
-        controller.close();
-      };
-      heartbeat = setInterval(() => {
-        if (closed) return;
-        if (controller.desiredSize !== null && controller.desiredSize <= 0) {
-          return;
-        }
-        controller.enqueue(encoder.encode(": keepalive\n\n"));
-      }, 15_000);
-      subscription = source.subscribe({
-        next: (event) => {
-          if (closed) return;
-          const pressured =
-            controller.desiredSize !== null && controller.desiredSize <= 0;
-          const deltaKey = sseDeltaKey(event);
-          if (pressured && deltaKey !== null) {
-            const deltaText = (event as BaseEvent & { delta: string }).delta;
-            const existing = coalescedDeltas.get(deltaKey);
-            if (existing) {
-              existing.delta += deltaText;
-            } else {
-              coalescedDeltas.set(deltaKey, {
-                ...(event as BaseEvent & { delta: string }),
-              });
-            }
-            return;
-          }
-          flushCoalesced(true);
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify(sanitizeWireEvent(event))}\n\n`,
-            ),
-          );
-        },
-        error: (error) => {
-          if (!closed) {
-            flushCoalesced(true);
-            controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({ type: "RUN_ERROR", code: "CONVERSATION_FAILED", message: publicConversationError(error) })}\n\n`,
-              ),
-            );
-          }
-          close();
-        },
-        complete: close,
-      });
+      subscriber = new SseReplaySubscriber(hub, controller, lastEventId);
     },
     pull() {
-      flushCoalesced(false);
+      subscriber?.pull();
     },
     cancel() {
-      closed = true;
-      coalescedDeltas.clear();
-      clearInterval(heartbeat);
-      subscription?.unsubscribe();
+      subscriber?.cancel();
     },
   });
-  return new Response(stream, {
-    headers: {
-      "content-type": "text/event-stream",
-      "cache-control": "no-cache, no-transform",
-      "x-accel-buffering": "no",
-      ...extraHeaders,
-    },
-  });
+  return new Response(stream, { headers: sseResponseHeaders(extraHeaders) });
 }
 
 /** AG-UI is retained at the wire boundary for Android and registered external agents. */
@@ -197,9 +170,11 @@ export function createConversationRoutes(options: {
     input: import("@ag-ui/client").RunAgentInput,
   ) => Promise<readonly HeadlessTool[]>;
   checkQuota?: (actor: { id: string; isAdmin: boolean }) => Promise<void>;
+  replayRegistry?: SseReplayRegistry;
 }) {
   const routes = new Hono();
   const { backend, resolver, identifyActor } = options;
+  const replayRegistry = options.replayRegistry ?? new SseReplayRegistry();
   const resolveActor = (request: Request) => {
     const verified = getVerifiedConversationContext(request);
     return verified ? Promise.resolve(verified.actor) : identifyActor(request);
@@ -411,10 +386,26 @@ export function createConversationRoutes(options: {
       });
       return () => sub.unsubscribe();
     });
-    return eventStream(withAdmission, {
-      "x-chisabot-command-id": receipt.commandId,
-      "x-chisabot-run-id": receipt.runId,
-    });
+    const actor = await resolveActor(context.req.raw);
+    return eventStream(
+      withAdmission,
+      {
+        "x-chisabot-command-id": receipt.commandId,
+        "x-chisabot-run-id": receipt.runId,
+      },
+      {
+        replay: {
+          registry: replayRegistry,
+          key: commandReplayKey(actor.id, receipt.threadId, receipt.commandId),
+          ownerId: actor.id,
+          threadId: receipt.threadId,
+          lastEventId: requestLastEventId(
+            context.req.raw,
+            isPlainRecord(body) ? body : undefined,
+          ),
+        },
+      },
+    );
   });
   routes.get("/api/conversations/:threadId/operations", async (context) => {
     const actor = await resolveActor(context.req.raw);
@@ -549,6 +540,19 @@ export function createConversationRoutes(options: {
         agentId: record.bot_id,
         commandId: record.command_id,
       }),
+      undefined,
+      {
+        replay: {
+          registry: replayRegistry,
+          key: commandReplayKey(actor.id, threadId, record.command_id),
+          ownerId: actor.id,
+          threadId,
+          lastEventId: requestLastEventId(
+            context.req.raw,
+            isPlainRecord(body) ? body : undefined,
+          ),
+        },
+      },
     );
   });
   routes.onError((error, context) => {
@@ -584,7 +588,8 @@ export function createConversationRoutes(options: {
     });
   });
   routes.post("/api/conversations/agent/:agentId/run", async (context) => {
-    const input = RunAgentInputSchema.parse(await readJsonBody(context));
+    const rawBody = await readJsonBody(context);
+    const input = RunAgentInputSchema.parse(rawBody);
     const agentId = context.req.param("agentId");
     let receipt: Awaited<ReturnType<typeof admit>>;
     try {
@@ -604,6 +609,7 @@ export function createConversationRoutes(options: {
       }
       throw error;
     }
+    const actor = await resolveActor(context.req.raw);
     return eventStream(
       new Observable<BaseEvent>((observer) => {
         const subscription = backend.runner
@@ -627,19 +633,41 @@ export function createConversationRoutes(options: {
           });
         return () => subscription.unsubscribe();
       }),
+      undefined,
+      {
+        replay: {
+          registry: replayRegistry,
+          key: commandReplayKey(actor.id, input.threadId, receipt.commandId),
+          ownerId: actor.id,
+          threadId: input.threadId,
+          lastEventId: requestLastEventId(
+            context.req.raw,
+            isPlainRecord(rawBody) ? rawBody : undefined,
+          ),
+        },
+      },
     );
   });
   routes.post("/api/conversations/agent/:agentId/connect", async (context) => {
     const actor = await resolveActor(context.req.raw);
-    const { threadId, snapshotAfter, snapshotLimit } = (await readJsonBody(
-      context,
-    )) as {
+    const rawBody = await readJsonBody(context);
+    const { threadId, snapshotAfter, snapshotLimit } = (rawBody ?? {}) as {
       threadId?: unknown;
       snapshotAfter?: unknown;
       snapshotLimit?: unknown;
     };
     if (typeof threadId !== "string" || !threadId || threadId.length > 512)
       return context.json({ error: "Thread is required." }, 400);
+    const lastEventId = requestLastEventId(
+      context.req.raw,
+      isPlainRecord(rawBody) ? rawBody : undefined,
+    );
+    if (lastEventId !== null) {
+      const parsed = parseLastEventId(lastEventId);
+      return sseResyncResponse(
+        parsed === "invalid" ? "invalid_cursor" : "not_found",
+      );
+    }
     const agentId = context.req.param("agentId");
     const ensured = getVerifiedConversationContext(
       context.req.raw,
