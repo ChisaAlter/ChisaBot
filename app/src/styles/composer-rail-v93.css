@@ -3060,6 +3060,7 @@ html[data-desktop]:not([data-desktop="darwin"])
 .a-monolith[data-has-workbench] .side-sec-label .side-sec-add {
   width: 32px;
   height: 32px;
+  border-radius: 10px;
   color: var(--ink-1);
 }
 
@@ -3142,10 +3143,11 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   font-weight: 500;
 }
 
-.glass-bot-row[data-main] :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
+.glass-bot-row[data-main] .glass-bot-ava > :is(.glass-bot-badge, .glass-bot-dot, .working-bars) {
   position: absolute;
-  top: 7px;
-  left: calc(50% + 12px);
+  top: -4px;
+  right: -4px;
+  left: auto;
 }
 
 .glass-bot-row[data-main] .glass-bot-more {
@@ -3169,15 +3171,21 @@ html .glass-bot-scroll .glass-bot-list .glass-bot-row[data-main]:is(:hover, .is-
   display: flex;
   flex: none;
   align-items: center;
-  padding: 8px 1px 0 0;
+  gap: 4px;
+  padding: 8px 0 0 0;
   border: 0;
 }
 
 .a-monolith[data-has-workbench] .acct-row {
   flex: 1;
   min-width: 0;
-  gap: 9px;
-  padding: 3px 6px;
+  gap: 6px;
+  padding: 6px 2px 6px 8px;
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut[aria-current="page"] {
+  background: var(--chat-hover);
+  color: var(--ink-1);
 }
 
 .a-monolith[data-has-workbench] .acct-name {

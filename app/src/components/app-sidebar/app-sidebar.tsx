@@ -349,6 +349,7 @@ function SearchHitRow({
   const title = hit.summary?.trim() || hit.name;
   const message = hit.messageId?.trim() || undefined;
   const matchCount = hit.channelMatchCount ?? 0;
+  const hasMultiBadge = matchCount > 1 && Boolean(onExpandChannel);
   const closeDrawer = useCloseMobileDrawer();
   return (
     <div className="group/hit relative flex items-center gap-1 rounded-lg transition-colors duration-100 hover:bg-foreground/5">
@@ -363,7 +364,12 @@ function SearchHitRow({
           <ChannelAvatar participantIds={agentIds} size={32} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1.5",
+              hasMultiBadge && "pr-14",
+            )}
+          >
             <span className="min-w-0 flex-1 truncate text-[0.9rem] leading-5 font-medium tracking-[-1%]">
               {title}
             </span>
@@ -387,10 +393,10 @@ function SearchHitRow({
           </span>
         </span>
       </Link>
-      {matchCount > 1 && onExpandChannel ? (
+      {hasMultiBadge && onExpandChannel ? (
         <button
           aria-label={`展开 ${matchCount} 条匹配`}
-          className="mr-2 shrink-0 self-start mt-2 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary tabular-nums transition-colors hover:bg-primary/25"
+          className="absolute right-2 top-2 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary tabular-nums transition-colors hover:bg-primary/25"
           data-testid="search-hit-multi-badge"
           onClick={() => onExpandChannel(hit.channelId)}
           type="button"
@@ -609,6 +615,26 @@ const BotRow = memo(function BotRow({
       void navigate({ to: "/channel/$channelId", params: { channelId } });
     });
   };
+  const statusBadge =
+    waiting > 0 ? (
+      <span
+        className="glass-bot-badge bot-wait-pill"
+        title={attention ? attentionSummary(attention) : undefined}
+      >
+        {waiting}
+      </span>
+    ) : busy ? (
+      <span aria-hidden className="working-bars">
+        <span />
+        <span />
+        <span />
+      </span>
+    ) : unread ? (
+      <span
+        className="glass-bot-dot"
+        title={attention ? attentionSummary(attention) : undefined}
+      />
+    ) : null;
   const content = (
     <>
       <span className="glass-bot-ava">
@@ -618,6 +644,7 @@ const BotRow = memo(function BotRow({
           size={main ? 40 : sidebar?.isMobile ? 32 : 22}
           working={busy}
         />
+        {main ? statusBadge : null}
       </span>
       <span className="glass-bot-text">
         <span className="glass-item-t" data-private="">
@@ -639,25 +666,7 @@ const BotRow = memo(function BotRow({
           <IconPin className="size-3.5" />
         </span>
       ) : null}
-      {waiting > 0 ? (
-        <span
-          className="glass-bot-badge bot-wait-pill"
-          title={attention ? attentionSummary(attention) : undefined}
-        >
-          {waiting}
-        </span>
-      ) : busy ? (
-        <span aria-hidden className="working-bars">
-          <span />
-          <span />
-          <span />
-        </span>
-      ) : unread ? (
-        <span
-          className="glass-bot-dot"
-          title={attention ? attentionSummary(attention) : undefined}
-        />
-      ) : null}
+      {main ? null : statusBadge}
     </>
   );
   return (
@@ -714,7 +723,7 @@ const BotRow = memo(function BotRow({
             />
           }
         >
-          <IconDots className="size-4" />
+          <IconDots className="size-[17px]" />
         </DropdownMenuTrigger>
         {menuMount.mounted ? (
           <BotMenuContent
@@ -912,10 +921,14 @@ function HiddenChatBotRow({
   const current = useCurrentBotChat();
   const agents = useQuery(agentListQueryOptions());
   if (!current || known.has(current.agentId)) return null;
+  // 列表还在加载时不渲染空名回退行（等 roster 或骨架）；加载失败且没有回退名时也隐藏。
+  if (agents.isPending) return null;
   const profile = agents.data?.find((a) => a.id === current.agentId);
+  const name = profile?.name ?? current.fallbackName ?? "";
+  if (!name) return null;
   const bot: RosterBot = {
     id: current.agentId,
-    name: profile?.name ?? current.fallbackName ?? "",
+    name,
     title: profile?.title ?? null,
   };
   return (
@@ -991,7 +1004,7 @@ function HiddenBotRow({
             />
           }
         >
-          <IconDots className="size-4" />
+          <IconDots className="size-[17px]" />
         </DropdownMenuTrigger>
         {menuMount.mounted ? (
           <BotMenuContent
@@ -1253,13 +1266,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 className="flex min-w-0 items-center justify-between gap-1.5 border-0 px-2 pb-1.5"
                 data-testid="sidebar-search-filters"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-thin pb-0.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 pb-0.5">
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       render={
                         <button
                           className={cn(
-                            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            "shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[11px] font-medium transition-colors",
                             filterAgentId
                               ? "border-primary/30 bg-primary/15 text-primary"
                               : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
@@ -1293,7 +1306,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       render={
                         <button
                           className={cn(
-                            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            "shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[11px] font-medium transition-colors",
                             filterRole
                               ? "border-primary/30 bg-primary/15 text-primary"
                               : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
@@ -1329,7 +1342,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       render={
                         <button
                           className={cn(
-                            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                            "shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[11px] font-medium transition-colors",
                             filterDateRange
                               ? "border-primary/30 bg-primary/15 text-primary"
                               : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
@@ -1375,7 +1388,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     <button
                       aria-pressed={Boolean(filterChannelId)}
                       className={cn(
-                        "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                        "shrink-0 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[11px] font-medium transition-colors",
                         filterChannelId
                           ? "border-primary/30 bg-primary/15 text-primary"
                           : "border-border/70 bg-background/70 text-muted-foreground hover:bg-foreground/5",
@@ -1601,16 +1614,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   <div
                     aria-busy="true"
                     aria-label={"正在加载机器人列表"}
-                    className="flex flex-col gap-1.5 px-1 py-1"
+                    className="flex flex-col gap-1 px-1 py-1"
                     data-testid="sidebar-roster-skeleton"
                     role="status"
                   >
                     {[0, 1, 2, 3].map((slot) => (
                       <div
-                        className="flex h-11 items-center gap-2.5 px-2"
+                        className="flex h-9 items-center gap-2 px-2"
                         key={slot}
                       >
-                        <Skeleton className="size-7 shrink-0 rounded-full" />
+                        <Skeleton className="size-[22px] shrink-0 rounded-full" />
                         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                           <Skeleton className="h-3.5 w-24 rounded" />
                           <Skeleton className="h-2.5 w-16 rounded" />

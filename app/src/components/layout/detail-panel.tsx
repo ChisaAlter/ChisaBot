@@ -112,7 +112,7 @@ function DetailPanelPane({
         style={{ width: detailWidth }}
       >
         {/* Rendered for the whole animation, so the way out is available immediately. */}
-        <div className="h-12 shrink-0 sticky top-0 flex flex-row items-center justify-between px-2 gap-2">
+        <div className="detail-panel-head h-12 shrink-0 sticky top-0 flex flex-row items-center justify-between px-2 gap-2">
           <div className="flex min-w-0 w-full items-center gap-1.5">
             {title}
           </div>

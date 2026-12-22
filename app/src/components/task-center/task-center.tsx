@@ -177,6 +177,7 @@ export function TaskCenter({
           <div className="tc-header-actions">
             <Link
               className={buttonVariants({ variant: "outline", size: "sm" })}
+              data-slot="button"
               search={{ tab: "sources" }}
               to="/settings/tasks"
             >

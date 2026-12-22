@@ -633,7 +633,8 @@ html {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-3) 35%, transparent) transparent;
 }
 .glass-side-scroll a[aria-current="page"],
 .glass-side-scroll a[data-status="active"] {
@@ -694,6 +695,10 @@ html {
     opacity: 0;
     transform: translateX(24px);
   }
+}
+/* 详情头部让出右上角窗控区：关闭键不能落在 .win-ctrl 下面。 */
+html[data-desktop]:not([data-desktop="darwin"]) .detail-panel-inner > .detail-panel-head {
+  padding-right: calc(var(--win-ctrls-w, 126px) + 8px);
 }
 
 /* ---------- Right column: custom panels ---------- */
@@ -12847,7 +12852,7 @@ html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
   }
 }
 
-/* 左栏搜索框与分组标题行（padding-top: 8px + 34px 高 => 中心 Y=25px，与折叠微轨展开键中心 Y=25px 齐平） */
+/* 左栏搜索框与分组标题行（32px 高，与 caption / add 图标按钮同高） */
 .a-monolith .side-search-wrap {
   padding: 8px 10px 0;
   margin-bottom: 0;
@@ -12871,7 +12876,7 @@ html:is([data-material="solid"], [data-perf="on"]) .glass-shell .a-monolith {
   height: 15px;
 }
 .a-monolith .side-search-wrap .side-search {
-  height: 34px;
+  height: 32px;
   padding: 0 10px;
   border-radius: var(--r-md);
   background: color-mix(in srgb, var(--stage-bg) 62%, transparent);
@@ -12995,10 +13000,10 @@ html.dark :is(.a-monolith, [data-slot="sidebar"][data-mobile="true"]) .glass-bot
   font-weight: 500;
 }
 .a-monolith .glass-bot-more {
-  width: 30px;
-  height: 30px;
-  margin-right: 3px;
-  border-radius: 9px;
+  width: 32px;
+  height: 32px;
+  margin-right: 0;
+  border-radius: 10px;
   opacity: 0.76;
 }
 .a-monolith .glass-bot-ava > :first-child {

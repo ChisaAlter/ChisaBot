@@ -15,7 +15,7 @@ const MAC = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 
 /**
  * 左栏卡片顶部的「搜索会话」（DESIGN-v4）：输入框和结果在同一张卡片上。
- * 36px 高，宽度跟着卡片，聚焦只加深边框 + 轻阴影，不改变尺寸、不推动任何元素。
+ * 32px 高（与 caption / add 图标按钮同高），宽度跟着卡片，聚焦只加深边框 + 轻阴影，不改变尺寸、不推动任何元素。
  * Ctrl K 由外壳统一处理（展开左栏 → 聚焦这里）。Esc 清空并离开。
  * ↑ / ↓ 在结果里移动高亮、Enter 打开（CB-106，lib/sidebar-search-nav.ts）；焦点一直留在输入框。
  */
