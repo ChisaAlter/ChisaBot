@@ -2997,24 +2997,44 @@ html[data-desktop]:not([data-desktop="darwin"])
   flex: none;
   justify-content: center;
   align-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  color: var(--ink-3);
   background: transparent;
   border: 0;
   box-shadow: none;
 }
 
-.a-monolith[data-has-workbench] .chat-shortcut:hover {
+.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-3);
+}
+
+.a-monolith[data-has-workbench] .chat-sidebar-caption .chat-shortcut:hover {
   background: var(--hover-wash);
   color: var(--ink-1);
 }
 
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: light-dark(#555c66, #bec3cc);
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut:hover {
+  background: var(--chat-hover);
+  color: var(--ink-1);
+}
+
 .chat-sidebar-caption .glass-ghost-btn-ico,
-.chat-shortcut svg {
+.chat-sidebar-caption .chat-shortcut svg {
   width: 16px;
   height: 16px;
+}
+
+.a-monolith[data-has-workbench] .side-acct-dock .chat-shortcut svg {
+  width: 17px;
+  height: 17px;
 }
 
 .a-monolith[data-has-workbench] .chat-wordmark {
