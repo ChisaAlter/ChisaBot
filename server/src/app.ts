@@ -285,6 +285,10 @@ export function createApp(
     maxSize: 2 * 1024 * 1024,
     onError: (context) => context.json({ error: "工具调用请求体过大。" }, 413),
   });
+  const conversationRunBodyLimit = bodyLimit({
+    maxSize: 2 * 1024 * 1024,
+    onError: (context) => context.json({ error: "请求体过大。" }, 413),
+  });
 
   app.route(
     "/api/audio",
@@ -396,6 +400,17 @@ export function createApp(
     app.use("/api/conversations/*", (_context, next) =>
       withRequestTiming(() => next()),
     );
+    app.use("/api/conversations/*", async (context, next) => {
+      if (
+        context.req.method === "POST" &&
+        /^\/api\/conversations\/(?:agent\/[^/]+\/run|[^/]+\/commands)$/.test(
+          context.req.path,
+        )
+      ) {
+        return conversationRunBodyLimit(context, next);
+      }
+      return next();
+    });
     app.use("/api/conversations/*", threadMessagesDelta);
     if (config.runtime.mode === "local") {
       if (!localBackend)
@@ -490,6 +505,7 @@ export function createApp(
     agentProfileStore,
     attachmentDatabase,
     uploadBodyLimitBytes: UPLOAD_BODY_LIMIT_BYTES,
+    attachmentsUserQuotaBytes: config.attachmentsUserQuotaBytes,
     coworker,
   });
 

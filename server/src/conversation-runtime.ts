@@ -135,6 +135,8 @@ import {
   toolCarriedGuidance,
 } from "./plugins/tools";
 import type { PromptWorkbenchStore } from "./prompts/workbench-store";
+import type { ModelCallContext, ModelCallMeter } from "./quotas/model-call-meter";
+import { createModelCallMeter } from "./quotas/model-call-meter";
 import type { UsageBreakdownService } from "./quotas/usage-breakdown";
 import { steerLanguageModel } from "./thread-inbox";
 import { UNTRUSTED_GUIDANCE } from "./untrusted-content";
@@ -894,6 +896,9 @@ export function builtInAgentConfiguration(
   audience?: BotAudience,
   targetCore: CompileTargetCore = "native",
   environment?: Readonly<Record<string, string | undefined>>,
+  /** PERF-04：builtin kernel 的模型调用统一走配额与用量账本。 */
+  meter?: ModelCallMeter,
+  meterContext?: Omit<ModelCallContext, "model">,
 ): BuiltInAgentConfiguration {
   if (!apiKey && !planModel && model.useApiKey !== false) {
     return {
@@ -963,6 +968,8 @@ export function builtInAgentConfiguration(
           )
         : `${model.provider}/${model.defaultModel}`,
     prompt: compiled.systemPrompt,
+    ...(meter ? { meter } : {}),
+    ...(meterContext ? { meterContext } : {}),
     ...(planModel ? {} : { apiKey: apiKey ?? undefined }),
     /*
      * A run stops after one step unless told otherwise, which for a Bot with tools means it calls
@@ -1841,6 +1848,23 @@ async function buildAgent(
     ? (modelId: string, callOptions: unknown) =>
         promptForModel(agent.id, modelId, callOptions)
     : undefined;
+  const builtInMeter = runtimePolicy?.quota
+    ? createModelCallMeter({
+        quota: runtimePolicy.quota,
+        ...(runtimePolicy.usageBreakdown
+          ? { usageBreakdown: runtimePolicy.usageBreakdown }
+          : {}),
+      })
+    : undefined;
+  const builtInMeterContext: Omit<ModelCallContext, "model"> | undefined =
+    runtimePolicy?.quota
+      ? {
+          userId: runtimePolicy.quota.userId,
+          isAdmin: runtimePolicy.quota.isAdmin,
+          kind: "chat",
+          agentId: agent.id,
+        }
+      : undefined;
   const withTools = (
     tools: GrantedTool[],
     input?: RunAgentInput,
@@ -1868,6 +1892,8 @@ async function buildAgent(
         audience,
         "native",
         runtimeEnv,
+        builtInMeter,
+        builtInMeterContext,
       ),
       loadAttachment,
       markAttachmentsSent,

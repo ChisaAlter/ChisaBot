@@ -42,6 +42,8 @@ export function createBunServerHost(
       }
       const db = createDatabase(config.databaseUrl, {
         max: config.databasePoolMax,
+        statementTimeoutMs: config.databaseStatementTimeoutMs,
+        lockTimeoutMs: config.databaseLockTimeoutMs,
       });
       return {
         db,

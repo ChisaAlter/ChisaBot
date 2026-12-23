@@ -204,6 +204,8 @@ export type MidTurnTriageClassifierInput = {
   /** V2 上下文快照：传入时启用上下文感知 4 动作 JSON 分类器。 */
   context?: ActiveTurnTriageContext;
   liveness?: TurnLivenessEvaluation;
+  /** PERF-04：触发分诊的用户，用于配额预留与用量记账。 */
+  ownerUserId?: string;
 };
 
 export type MidTurnTriageClassifierResult = {
@@ -226,6 +228,7 @@ export type MidTurnTriageV2ClassifierInput = {
   sanitized: TriageSanitizedContext;
   context: ActiveTurnTriageContext;
   liveness: TurnLivenessEvaluation;
+  ownerUserId?: string;
 };
 
 export type MidTurnTriageV2ClassifierResult = {
@@ -246,6 +249,8 @@ export type TriageMidTurnMessageInput = {
   text: string;
   context: ActiveTurnTriageContext;
   liveness?: TurnLivenessEvaluation;
+  /** PERF-04：触发分诊的用户，用于配额预留与用量记账。 */
+  ownerUserId?: string;
   /** 支持直接传入统一 `MidTurnTriageClassifier` 或纯 V2 分类器。 */
   classifier?: MidTurnTriageClassifier | MidTurnTriageV2Classifier;
   /** 明确区分纯 V2 回调，免去运行时结构猜测。 */
@@ -986,7 +991,12 @@ export async function triageMidTurnMessage(
   const runClassifier = async (): Promise<MidTurnTriageV2ClassifierResult | null> => {
     if (invokeV2) {
       return invokeV2(
-        { sanitized, context: input.context, liveness },
+        {
+          sanitized,
+          context: input.context,
+          liveness,
+          ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+        },
         controller.signal,
       );
     }
@@ -999,6 +1009,7 @@ export async function triageMidTurnMessage(
         activeToolNames: sanitized.activeTools.map((tool) => tool.name),
         context: input.context,
         liveness,
+        ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
       },
       controller.signal,
     );
@@ -1956,7 +1967,11 @@ export function resolveCommittedTriageContract(input: {
  * - 当未传入 `input.context` 时，保持旧版 3 状态提示词与返回格式，确保既有测试与调用方无缝兼容。
  */
 export function createMidTurnTriageClassifier(options: {
-  complete: (prompt: string, signal: AbortSignal) => Promise<string | null>;
+  complete: (
+    prompt: string,
+    signal: AbortSignal,
+    context?: import("../routing/model").ModelCompleterContext,
+  ) => Promise<string | null>;
   isAvailable?: () => Promise<boolean> | boolean;
 }): MidTurnTriageClassifier {
   return async (input, signal) => {
@@ -1971,7 +1986,13 @@ export function createMidTurnTriageClassifier(options: {
     if (input.context) {
       const sanitized = sanitizeTriageContext(input.text, input.context);
       const prompt = buildMidTurnTriageV2Prompt(sanitized);
-      const raw = await options.complete(prompt, signal).catch(() => null);
+      const raw = await options
+        .complete(prompt, signal, {
+          ...(input.ownerUserId ? { userId: input.ownerUserId } : {}),
+          kind: "classifier",
+          scenario: "triage",
+        })
+        .catch(() => null);
       if (!raw || signal.aborted) return null;
       const parsed = parseMidTurnTriageV2Json(raw);
       if (!parsed) return null;
@@ -2007,7 +2028,13 @@ export function createMidTurnTriageClassifier(options: {
         markUntrusted(input.text.slice(0, 600), "mid-turn triage user input"),
       ].join("\n"),
     );
-    const raw = await options.complete(prompt, signal).catch(() => null);
+    const raw = await options
+      .complete(prompt, signal, {
+        ...(input.ownerUserId ? { userId: input.ownerUserId } : {}),
+        kind: "classifier",
+        scenario: "triage",
+      })
+      .catch(() => null);
     if (!raw || signal.aborted) return null;
     const cleaned = raw
       .trim()
@@ -2050,7 +2077,11 @@ export function createMidTurnTriageClassifier(options: {
 
 /** 纯 V2 上下文感知分类器构造辅助函数。 */
 export function createMidTurnTriageV2Classifier(options: {
-  complete: (prompt: string, signal: AbortSignal) => Promise<string | null>;
+  complete: (
+    prompt: string,
+    signal: AbortSignal,
+    context?: import("../routing/model").ModelCompleterContext,
+  ) => Promise<string | null>;
   isAvailable?: () => Promise<boolean> | boolean;
 }): MidTurnTriageV2Classifier {
   return async (input, signal) => {
@@ -2062,7 +2093,13 @@ export function createMidTurnTriageV2Classifier(options: {
       if (!available) return null;
     }
     const prompt = buildMidTurnTriageV2Prompt(input.sanitized);
-    const raw = await options.complete(prompt, signal).catch(() => null);
+    const raw = await options
+      .complete(prompt, signal, {
+        ...(input.ownerUserId ? { userId: input.ownerUserId } : {}),
+        kind: "classifier",
+        scenario: "triage",
+      })
+      .catch(() => null);
     if (!raw || signal.aborted) return null;
     return parseMidTurnTriageV2Json(raw);
   };

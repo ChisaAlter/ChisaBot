@@ -18,6 +18,7 @@ import {
   scenarioRouteOverrides,
 } from "../../../shared/model-scenario-routing";
 import type { RuntimeModelResolver } from "../conversation-runtime";
+import type { ModelCompleterContext } from "../routing/model";
 import type { ScenarioRoutingService } from "./model-scenario-routing";
 
 /** 决策日志回调：由 composition root 注入落库策略；缺省不记。 */
@@ -69,13 +70,21 @@ export function createScenarioCompleter(options: {
   /** 给定连接解析器构造一个单模型 completer（通常是 createModelCompleter 的偏应用）。 */
   completerFor: (
     resolveConnection: RuntimeModelResolver,
-  ) => (prompt: string, signal?: AbortSignal) => Promise<string>;
+  ) => (
+    prompt: string,
+    signal?: AbortSignal,
+    context?: ModelCompleterContext,
+  ) => Promise<string>;
   /** 决策日志里的消费方标签；历史调用方（审批审查）缺省为 review。 */
   consumer?: ScenarioRouteConsumer;
   log?: ScenarioEventLogger;
-}): (prompt: string, signal?: AbortSignal) => Promise<string> {
+}): (
+  prompt: string,
+  signal?: AbortSignal,
+  context?: ModelCompleterContext,
+) => Promise<string> {
   const consumer = options.consumer ?? "review";
-  return async (prompt, signal) => {
+  return async (prompt, signal, context) => {
     const config = await options.routing.config().catch(() => null);
     const route = config
       ? resolveScenarioRoute(config, options.scenario)
@@ -84,7 +93,11 @@ export function createScenarioCompleter(options: {
       ? [route.model, ...route.fallbacks].filter(Boolean)
       : [];
     if (!chain.length) {
-      return options.completerFor(options.baseConnection)(prompt, signal);
+      return options.completerFor(options.baseConnection)(
+        prompt,
+        signal,
+        context,
+      );
     }
     let lastError: unknown = new Error("没有可用的模型。");
     for (const [index, modelId] of chain.entries()) {
@@ -99,6 +112,7 @@ export function createScenarioCompleter(options: {
         const text = await options.completerFor(resolveConnection)(
           prompt,
           signal,
+          context,
         );
         void options
           .log?.({

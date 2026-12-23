@@ -112,16 +112,17 @@ export class ConversationStore {
   async threadMessagesDigest(
     threadId: string,
   ): Promise<{ digest: string; count: number }> {
+    // PERF-02: 版本号由 messages 更新触发器递增，读取时不再 detoast 整份 JSONB 做 md5。
     const rows = await this.database.$client.unsafe<
-      { digest: string; count: number }[]
+      { version: string | number | bigint | null }[]
     >(
-      "SELECT md5(messages::text) AS digest, jsonb_array_length(messages) AS count FROM chisabot_local_threads WHERE id = $1",
+      "SELECT messages_version AS version FROM chisabot_local_threads WHERE id = $1",
       [threadId],
     );
     if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
     return {
-      digest: rows[0].digest,
-      count: Number(rows[0].count),
+      digest: String(rows[0].version ?? 0),
+      count: 0,
     };
   }
 
@@ -261,6 +262,25 @@ export class ConversationStore {
     } else {
       await runInTx(client);
     }
+  }
+
+  /** 只推进快照覆盖序号，不重写未变化的 messages（PERF-02 检查点去重）。 */
+  async touchSnapshot(
+    threadId: string,
+    runId: string,
+    sequence: bigint,
+  ): Promise<void> {
+    const rows = await this.database.$client.unsafe(
+      `UPDATE chisabot_local_threads SET snapshot_sequence=$3::bigint, updated_at=now()
+       WHERE id = $1 AND run_id = $2 AND lock_expires_at > now()
+       RETURNING id`,
+      [threadId, runId, String(sequence)],
+    );
+    if (!rows.length)
+      throw new LocalConversationError(
+        "Thread run no longer owns its lock",
+        409,
+      );
   }
 
   /** 将直插用户消息以正式对话消息持久化到线程历史（按 id 幂等去重，严禁携带服务端私有 chisabotInbox 上下文）。 */

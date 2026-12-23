@@ -29,6 +29,8 @@ import {
 } from "../../../shared/model-routing";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
+import type { ModelCallMeter } from "../quotas/model-call-meter";
+import type { QuotaReservation } from "../quotas/service";
 
 export type ClassificationMessagePart = {
   type?: string;
@@ -120,6 +122,8 @@ export type AdaptiveRouterOptions = {
   onClassifierUsage?: (
     usage: ClassifierUsageReport,
   ) => Promise<unknown> | unknown;
+  /** PERF-04：分类模型调用统一走配额预留与用量账本；提供后不再触发 onClassifierUsage。 */
+  meter?: ModelCallMeter;
   maxCacheEntries?: number;
   classifierTimeoutMs?: number;
   now?: () => number;
@@ -740,7 +744,18 @@ export function createAdaptiveRouter(
       const targetClassifierModel = policy.classifierModel;
       const timeout = withTimeoutSignal(classifierTimeoutMs, input.signal);
       let apiKeyToRedact: string | null = null;
+      const meterContext = {
+        ...(input.ownerUserId ? { userId: input.ownerUserId } : {}),
+        kind: "classifier" as const,
+        scenario: "adaptive-router",
+        model: targetClassifierModel,
+        requestChars: extracted.join("\n").length,
+      };
+      let reservation: QuotaReservation | null = null;
       try {
+        if (options.meter) {
+          reservation = await options.meter.admit(meterContext);
+        }
         let result: ModelClassifierResult;
         if (options.classifyWithModel) {
           result = await options.classifyWithModel({
@@ -767,7 +782,24 @@ export function createAdaptiveRouter(
         confidence = result.confidence ?? 0.85;
         source = "classifier";
         classifierModelUsed = result.model ?? targetClassifierModel;
-        if (result.usage && options.onClassifierUsage) {
+        if (options.meter) {
+          try {
+            await options.meter.record(
+              meterContext,
+              {
+                inputTokens:
+                  result.usage?.inputTokens ??
+                  Math.ceil(meterContext.requestChars / 4),
+                outputTokens: result.usage?.outputTokens ?? 0,
+                reasoningTokens: result.usage?.reasoningTokens ?? 0,
+                status: "ok",
+              },
+              reservation,
+            );
+          } catch {
+            // 用量记录异常不打断路由结果
+          }
+        } else if (result.usage && options.onClassifierUsage) {
           try {
             await options.onClassifierUsage({
               ...result.usage,
@@ -778,6 +810,9 @@ export function createAdaptiveRouter(
           }
         }
       } catch (error) {
+        if (options.meter && reservation) {
+          await options.meter.release(meterContext, reservation).catch(() => {});
+        }
         if (input.signal?.aborted) {
           throw error;
         }

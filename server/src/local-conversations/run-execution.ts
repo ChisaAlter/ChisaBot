@@ -216,6 +216,11 @@ export async function executeRun(
       }
     | undefined;
   let maxCommittedOrder = 0;
+  let lastSnapshotSignature: string | undefined;
+  const snapshotSignature = (
+    messages: readonly Message[],
+    state: unknown,
+  ): string => `${JSON.stringify(messages)}\n${JSON.stringify(state)}`;
   const finalizer = createRunEventFinalizer();
   const newMessages: Message[] = [];
   const assistantCreatedAt = new Map<string, string>();
@@ -678,24 +683,33 @@ export async function executeRun(
     checkpointTimer = undefined;
     latestCommitted = undefined;
     if (!checkpoint || !canCommit()) return durableWrites;
+    const messages = prepared.project(
+      enrichAssistantMessages(
+        persistVisible(
+          checkpoint.messages,
+          checkpoint.injections,
+          checkpoint.persistedTranscriptMessages,
+        ),
+      ),
+    );
+    const state = prepared.sanitize(checkpoint.state);
+    const signature = snapshotSignature(messages, state);
     return guarded(() =>
       canCommit()
-        ? host.store.snapshot(
-            threadId,
-            entry.runId,
-            prepared.project(
-              enrichAssistantMessages(
-                persistVisible(
-                  checkpoint.messages,
-                  checkpoint.injections,
-                  checkpoint.persistedTranscriptMessages,
-                ),
-              ),
-            ),
-            prepared.sanitize(checkpoint.state),
-            checkpoint.sequence,
-            { syncSearchIndex: false },
-          )
+        ? signature === lastSnapshotSignature
+          ? host.store.touchSnapshot(threadId, entry.runId, checkpoint.sequence)
+          : host.store
+              .snapshot(
+                threadId,
+                entry.runId,
+                messages,
+                state,
+                checkpoint.sequence,
+                { syncSearchIndex: false },
+              )
+              .then(() => {
+                lastSnapshotSignature = signature;
+              })
         : Promise.resolve(),
     );
   };
@@ -1600,12 +1614,20 @@ export async function executeRun(
     entry.originMessageExcerpt = latestOrigin?.excerpt ?? null;
     entry.currentTaskGoal = latestOrigin?.excerpt ?? "";
     deliveryOrigins.recordBatch(input.forwardedProps, execution);
+    const initialSnapshotMessages = prepared.project(
+      persistVisible(prepared.visible),
+    );
+    const initialSnapshotState = prepared.sanitize(agent.state);
     await host.store.snapshot(
       threadId,
       entry.runId,
-      prepared.project(persistVisible(prepared.visible)),
-      prepared.sanitize(agent.state),
+      initialSnapshotMessages,
+      initialSnapshotState,
       snapshotSequence,
+    );
+    lastSnapshotSignature = snapshotSignature(
+      initialSnapshotMessages,
+      initialSnapshotState,
     );
     entry.markInputReady();
     let renewing = false;

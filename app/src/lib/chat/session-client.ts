@@ -1174,6 +1174,31 @@ export function resetStreamingActiveForTest(): void {
   activeStreamingSessions.clear();
 }
 
+/**
+ * PERF-02: 只上传本轮需要的尾部消息。
+ *
+ * 服务端以存储历史为准合并（mergeConversationMessages），上翻历史后把整段已加载消息再传一遍
+ * 对线程状态没有贡献，只会放大上传与 commands/dsh_runs 的写入。保留：
+ * - 最后一条 assistant 之后的消息（普通新消息 / 工具结果）；
+ * - 最后一条 user 起的整轮（重新生成 / 编辑重发时 user 在 assistant 之前）。
+ */
+export function trimMessagesForUpload(messages: readonly Message[]): Message[] {
+  if (messages.length <= 1) return [...messages];
+  let lastUser = -1;
+  let lastAssistant = -1;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const role = messages[index]?.role;
+    if (lastUser < 0 && role === "user") lastUser = index;
+    if (lastAssistant < 0 && role === "assistant") lastAssistant = index;
+    if (lastUser >= 0 && lastAssistant >= 0) break;
+  }
+  const start = Math.min(
+    Math.max(lastUser, 0),
+    lastAssistant >= 0 ? lastAssistant + 1 : 0,
+  );
+  return messages.slice(start);
+}
+
 /** An observer has no model or tool loop. The server owns every execution. */
 export class ConversationSession extends HttpAgent {
   private turn = new TurnIdentity();
@@ -1665,6 +1690,13 @@ export class ConversationSession extends HttpAgent {
       },
     ]);
   }
+  protected override prepareRunAgentInput(
+    parameters?: RunAgentParameters,
+  ): RunAgentInput {
+    const input = super.prepareRunAgentInput(parameters);
+    return { ...input, messages: trimMessagesForUpload(input.messages) };
+  }
+
   override async runAgent(
     parameters?: RunAgentParameters,
     subscriber?: AgentSubscriber,

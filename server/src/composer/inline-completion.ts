@@ -72,6 +72,7 @@ export function createInlineCompletionSuggester(
 ): ComposerAiSuggester {
   return createComposerAiSuggester({
     completer,
+    usageKind: "completion",
     promptFor: (context) =>
       buildInlineCompletionPrompt(context.map((m) => m.text).join("\n")),
     parseOutput: (raw, context) => {

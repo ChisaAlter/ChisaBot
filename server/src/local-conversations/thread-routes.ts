@@ -473,11 +473,77 @@ export async function handleThreadDeleteRoute(
   const { database } = context;
 
   if (!operation && request.method === "DELETE") {
-    const removed = await database.$client.unsafe(
-      `DELETE FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2
-       AND (run_id IS NULL OR lock_expires_at <= now()) RETURNING id`,
-      [threadId, actorId],
-    );
+    const deleteIfPresent = async (
+      tx: { unsafe: <T = unknown>(sql: string, params?: unknown[]) => Promise<T> },
+      table: string,
+      statement: string,
+      params: unknown[],
+    ) => {
+      const [row] = await tx.unsafe<{ present: boolean }[]>(
+        "SELECT to_regclass($1) IS NOT NULL AS present",
+        [`public.${table}`],
+      );
+      if (row?.present) await tx.unsafe(statement, params);
+    };
+    const removed = await database.$client.begin(async (tx) => {
+      const rows = await tx.unsafe<{ id: string }[]>(
+        `SELECT id FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2
+         AND (run_id IS NULL OR lock_expires_at <= now()) FOR UPDATE`,
+        [threadId, actorId],
+      );
+      if (!rows.length) return [];
+      // PERF-03: 删线程时把没有 FK 的执行产物一起删干净，避免完整 input/args 永久留在库里。
+      await deleteIfPresent(
+        tx,
+        "chisabot_tool_operations",
+        `DELETE FROM chisabot_tool_operations WHERE run_id IN (
+           SELECT run_id FROM chisabot_dsh_runs WHERE thread_id = $1
+           UNION
+           SELECT run_id FROM chisabot_local_runs WHERE thread_id = $1
+         )`,
+        [threadId],
+      );
+      await deleteIfPresent(
+        tx,
+        "chisabot_conversation_commands",
+        "DELETE FROM chisabot_conversation_commands WHERE thread_id = $1",
+        [threadId],
+      );
+      await deleteIfPresent(
+        tx,
+        "chisabot_dsh_runs",
+        "DELETE FROM chisabot_dsh_runs WHERE thread_id = $1",
+        [threadId],
+      );
+      await deleteIfPresent(
+        tx,
+        "chisabot_conversation_interactions",
+        "DELETE FROM chisabot_conversation_interactions WHERE thread_id = $1",
+        [threadId],
+      );
+      await deleteIfPresent(
+        tx,
+        "chisabot_confirm_requests",
+        "DELETE FROM chisabot_confirm_requests WHERE thread_id = $1",
+        [threadId],
+      );
+      await deleteIfPresent(
+        tx,
+        "chisabot_runtime_bindings",
+        "DELETE FROM chisabot_runtime_bindings WHERE thread_id = $1",
+        [threadId],
+      );
+      await deleteIfPresent(
+        tx,
+        "chisabot_thread_truncations",
+        "DELETE FROM chisabot_thread_truncations WHERE thread_id = $1",
+        [threadId],
+      );
+      await tx.unsafe("DELETE FROM chisabot_local_threads WHERE id = $1", [
+        threadId,
+      ]);
+      return rows;
+    });
     if (!removed.length)
       throw new LocalConversationError(
         "Stop the running thread before deleting it",

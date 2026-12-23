@@ -32,7 +32,6 @@ import type { AgentProfileStore } from "../agents/profile-store";
 import { createPgRoutingLogStorage } from "../agents/routing-log";
 import { createScenarioCompleter } from "../agents/scenario-connection";
 import { createPgScenarioRouteLogStorage } from "../agents/scenario-route-log";
-import { DEV_ACTOR } from "../auth/dev-actor";
 import { readRunningBuild } from "../build-info";
 import { createComposerAiSuggester } from "../composer/ai-suggestions";
 import { createComposerService } from "../composer/index";
@@ -81,11 +80,13 @@ import {
   createPgPromptWorkbenchStorage,
   createPromptWorkbenchStore,
 } from "../prompts/workbench-store";
+import { createModelCallMeter } from "../quotas/model-call-meter";
+import type { QuotaService } from "../quotas/service";
 import {
   createPgUsageBreakdownStorage,
   createUsageBreakdownService,
 } from "../quotas/usage-breakdown";
-import { createModelCompleter } from "../routing/model";
+import { createModelCompleter, type ModelCompleterContext } from "../routing/model";
 import { createSystemUpdateService } from "../system-update";
 import type { TenantPackage } from "../tenant-package";
 import type { HermeticReplayHandle } from "../testing/hermetic-replay-model";
@@ -132,10 +133,18 @@ export function createTriageScenarioCompleter(options: {
   baseConnection: RuntimeModelResolver;
   completerFor: (
     resolveConnection: RuntimeModelResolver,
-  ) => (prompt: string, signal?: AbortSignal) => Promise<string>;
+  ) => (
+    prompt: string,
+    signal?: AbortSignal,
+    context?: ModelCompleterContext,
+  ) => Promise<string>;
   log?: (event: ScenarioRouteEventInput) => Promise<void> | void;
-}): (prompt: string, signal?: AbortSignal) => Promise<string> {
-  return async (prompt, signal) => {
+}): (
+  prompt: string,
+  signal?: AbortSignal,
+  context?: ModelCompleterContext,
+) => Promise<string> {
+  return async (prompt, signal, context) => {
     signal?.throwIfAborted();
     const [baseConn, config] = await Promise.all([
       options.baseConnection(),
@@ -147,7 +156,11 @@ export function createTriageScenarioCompleter(options: {
       baseConn.model.defaultModel,
     );
     if (!chain.length) {
-      return options.completerFor(options.baseConnection)(prompt, signal);
+      return options.completerFor(options.baseConnection)(
+        prompt,
+        signal,
+        context,
+      );
     }
     let lastError: unknown = new Error("没有可用的直插分诊模型。");
     for (const [index, modelId] of chain.entries()) {
@@ -167,6 +180,7 @@ export function createTriageScenarioCompleter(options: {
         const text = await options.completerFor(resolveConnection)(
           prompt,
           signal,
+          context,
         );
         void options
           .log?.({
@@ -216,6 +230,9 @@ export function createModelRuntimeStack(deps: {
   agentProfileStore: AgentProfileStore;
   localBackend: LocalConversationBackend;
   hermeticReplay?: HermeticReplayHandle;
+  /** PERF-04：辅助 LLM 调用统一走配额与用量账本。 */
+  quotaService?: QuotaService;
+  resolveIsAdmin?: (userId: string) => Promise<boolean>;
 }) {
   const {
     config,
@@ -246,6 +263,15 @@ export function createModelRuntimeStack(deps: {
         useApiKey: true,
       }
     : baseRuntimeModel;
+
+  const usageBreakdownService = createUsageBreakdownService(
+    createPgUsageBreakdownStorage(database),
+  );
+  const modelCallMeter = createModelCallMeter({
+    quota: deps.quotaService,
+    usageBreakdown: usageBreakdownService,
+    ...(deps.resolveIsAdmin ? { resolveIsAdmin: deps.resolveIsAdmin } : {}),
+  });
 
   const resolveRuntimeModelApiKey = () =>
     hermeticReplay
@@ -407,6 +433,8 @@ export function createModelRuntimeStack(deps: {
       resolveConnection,
       resolveApiKey: resolveRuntimeModelApiKey,
       environment: modelEnv,
+      meter: modelCallMeter,
+      kind: "suggestions",
     });
 
   const composerSuggestModel = createScenarioCompleter({
@@ -442,6 +470,9 @@ export function createModelRuntimeStack(deps: {
       resolveConnection,
       resolveApiKey: resolveRuntimeModelApiKey,
       environment: modelEnv,
+      meter: modelCallMeter,
+      kind: "classifier",
+      scenario: "triage",
     });
 
   const midTurnTriageModel = createTriageScenarioCompleter({
@@ -455,7 +486,8 @@ export function createModelRuntimeStack(deps: {
       const conn = await resolveRuntimeConnection().catch(() => null);
       return Boolean(conn?.model?.defaultModel);
     },
-    complete: (prompt, signal) => midTurnTriageModel(prompt, signal),
+    complete: (prompt, signal, context) =>
+      midTurnTriageModel(prompt, signal, context),
   });
   localBackend.setTriageClassifier(triageClassifier);
 
@@ -571,6 +603,9 @@ export function createModelRuntimeStack(deps: {
     resolveConnection: resolveRuntimeConnection,
     resolveApiKey: resolveRuntimeModelApiKey,
     environment: modelEnv,
+    meter: modelCallMeter,
+    kind: "classifier",
+    scenario: "skills",
   });
 
   const reviewModel = createScenarioCompleter({
@@ -583,13 +618,13 @@ export function createModelRuntimeStack(deps: {
         resolveConnection,
         resolveApiKey: resolveRuntimeModelApiKey,
         environment: modelEnv,
+        meter: modelCallMeter,
+        kind: "review",
+        scenario: "review",
       }),
     log: logScenarioRouteEvent,
   });
 
-  const usageBreakdownService = createUsageBreakdownService(
-    createPgUsageBreakdownStorage(database),
-  );
   const modelObservationService = createModelObservationService();
   const harnessSettingsService = createHarnessSettingsService(
     createPgHarnessSettingsStorage(database),
@@ -614,17 +649,7 @@ export function createModelRuntimeStack(deps: {
       };
     },
     onDecisionLog: (payload) => routingLogStorage.appendLog(payload),
-    onClassifierUsage: async (usage) => {
-      await usageBreakdownService.record({
-        ownerUserId: usage.ownerUserId ?? DEV_ACTOR.id,
-        kind: "classifier",
-        modelId: usage.model,
-        effort: "default",
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        reasoningTokens: usage.reasoningTokens,
-      });
-    },
+    meter: modelCallMeter,
   });
 
   return {
@@ -651,6 +676,7 @@ export function createModelRuntimeStack(deps: {
     midTurnTriageModel,
     triageClassifier,
     usageBreakdownService,
+    modelCallMeter,
     modelObservationService,
     harnessSettingsService,
     promptWorkbenchStore,

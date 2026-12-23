@@ -1,5 +1,6 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import type { Hono } from "hono";
 import {
   CSP_HEADER,
@@ -50,6 +51,22 @@ function acceptsGzip(header?: string): boolean {
   return wildcard;
 }
 
+function etagMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const normalized = etag.replace(/^W\//, "");
+  return header.split(",").some((part) => {
+    const value = part.trim();
+    return (
+      value === "*" ||
+      value === etag ||
+      value.replace(/^W\//, "") === normalized
+    );
+  });
+}
+
+type FileInfo = { size: number; mtimeMs: number };
+type GzipVariant = { path?: string; bytes?: Uint8Array; size: number };
+
 /**
  * Mounts the built SPA frontend with immutable asset caching, enforced CSP headers,
  * symlink/path-traversal containment, and deep-link fallback excluding `/api` and `/assets/`.
@@ -67,6 +84,99 @@ export function mountStaticApp(
     return realRootPromise;
   };
   const appCsp = createAppCspReader(`${appDistDir}/index.html`);
+  const gzipCache = new Map<
+    string,
+    { mtimeMs: number; size: number; bytes: Uint8Array }
+  >();
+
+  const gzipVariant = async (
+    realFile: string,
+    info: FileInfo,
+  ): Promise<GzipVariant | null> => {
+    const packed = await lstat(`${realFile}.gz`).catch(() => null);
+    if (packed?.isFile()) {
+      return { path: `${realFile}.gz`, size: packed.size };
+    }
+    const cached = gzipCache.get(realFile);
+    if (
+      cached &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size
+    ) {
+      return { bytes: cached.bytes, size: cached.bytes.byteLength };
+    }
+    const source = await readFile(realFile).catch(() => null);
+    if (!source) return null;
+    const compressed = gzipSync(source, { level: 6 });
+    if (compressed.byteLength >= source.byteLength) return null;
+    gzipCache.set(realFile, {
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+      bytes: compressed,
+    });
+    return { bytes: compressed, size: compressed.byteLength };
+  };
+
+  const buildFileResponse = async (input: {
+    realFile: string;
+    info: FileInfo;
+    method: string;
+    acceptEncoding?: string;
+    ifNoneMatch?: string;
+    compressible: boolean;
+    cacheControl?: string;
+  }): Promise<Response | null> => {
+    const contentType =
+      STATIC_MIME_TYPES[extname(input.realFile).toLowerCase()] ??
+      "application/octet-stream";
+    const headers = new Headers({ "content-type": contentType });
+    if (input.cacheControl) headers.set("cache-control", input.cacheControl);
+    let selectedPath = input.realFile;
+    let selectedInfo: FileInfo = input.info;
+    let encoding: string | null = null;
+    if (input.compressible) {
+      headers.set("vary", "Accept-Encoding");
+      if (acceptsGzip(input.acceptEncoding) && input.info.size >= 1024) {
+        const variant = await gzipVariant(input.realFile, input.info);
+        if (variant) {
+          if (variant.path) selectedPath = variant.path;
+          selectedInfo = { size: variant.size, mtimeMs: input.info.mtimeMs };
+          encoding = "gzip";
+          headers.set("content-encoding", "gzip");
+          if (variant.bytes) {
+            const etag = `W/"${variant.size.toString(16)}-${Math.floor(input.info.mtimeMs).toString(16)}-gz"`;
+            headers.set("etag", etag);
+            headers.set(
+              "last-modified",
+              new Date(input.info.mtimeMs).toUTCString(),
+            );
+            if (etagMatches(input.ifNoneMatch, etag)) {
+              headers.delete("content-length");
+              return new Response(null, { status: 304, headers });
+            }
+            headers.set("content-length", String(variant.size));
+            if (input.method === "HEAD") return new Response(null, { headers });
+            return new Response(variant.bytes as BodyInit, { headers });
+          }
+        }
+      }
+    }
+    const etag = `W/"${selectedInfo.size.toString(16)}-${Math.floor(selectedInfo.mtimeMs).toString(16)}${encoding ? "-gz" : ""}"`;
+    headers.set("etag", etag);
+    headers.set("last-modified", new Date(selectedInfo.mtimeMs).toUTCString());
+    if (etagMatches(input.ifNoneMatch, etag)) {
+      headers.delete("content-length");
+      return new Response(null, { status: 304, headers });
+    }
+    headers.set("content-length", String(selectedInfo.size));
+    if (input.method === "HEAD") return new Response(null, { headers });
+    const body =
+      typeof Bun !== "undefined" && typeof Bun.file === "function"
+        ? Bun.file(selectedPath)
+        : await readFile(selectedPath).catch(() => null);
+    if (!body) return null;
+    return new Response(body as BodyInit, { headers });
+  };
 
   app.use("/assets/*", async (context, next) => {
     await next();
@@ -131,42 +241,42 @@ export function mountStaticApp(
     if (realRel.startsWith("..") || isAbsolute(realRel)) {
       return context.notFound();
     }
-    const contentType =
-      STATIC_MIME_TYPES[extname(filePath).toLowerCase()] ??
-      "application/octet-stream";
-    const headers = new Headers({ "content-type": contentType });
-    let selected = realFile;
-    if (/^\/assets\/.*\.(?:css|m?js)$/.test(rawPath) && info.size >= 1024) {
-      headers.set("vary", "Accept-Encoding");
-      if (acceptsGzip(context.req.header("Accept-Encoding"))) {
-        // Only a regular sibling of the already resolved file can be a build-time variant.
-        const packed = await lstat(`${realFile}.gz`).catch(() => null);
-        if (packed?.isFile()) {
-          selected = `${realFile}.gz`;
-          info = packed;
-          headers.set("content-encoding", "gzip");
-        }
-      }
-    }
-    headers.set("content-length", String(info.size));
-    if (method === "HEAD") return new Response(null, { headers });
-    const body = await readFile(selected).catch(() => null);
-    if (!body) return context.notFound();
-    return new Response(body, { headers });
+    const compressible =
+      /^\/assets\/.*\.(?:css|m?js)$/.test(rawPath) ||
+      extname(realFile).toLowerCase() === ".html";
+    const response = await buildFileResponse({
+      realFile,
+      info,
+      method,
+      acceptEncoding: context.req.header("Accept-Encoding"),
+      ifNoneMatch: context.req.header("If-None-Match"),
+      compressible,
+    });
+    return response ?? context.notFound();
   });
 
   app.get("*", async (context) => {
     if (context.req.path.startsWith("/api")) return context.notFound();
     if (context.req.path.startsWith("/assets/")) return context.notFound();
-    const indexBytes = await readFile(join(resolvedRoot, "index.html")).catch(
-      () => null,
-    );
-    if (!indexBytes) return context.notFound();
-    return new Response(indexBytes, {
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-cache",
-      },
+    const indexFile = join(resolvedRoot, "index.html");
+    const info = await stat(indexFile).catch(() => null);
+    if (!info?.isFile()) return context.notFound();
+    const realRoot = await resolveRealRoot();
+    const realFile = await realpath(indexFile).catch(() => null);
+    if (!realRoot || !realFile) return context.notFound();
+    const realRel = relative(realRoot, realFile);
+    if (realRel.startsWith("..") || isAbsolute(realRel)) {
+      return context.notFound();
+    }
+    const response = await buildFileResponse({
+      realFile,
+      info,
+      method: context.req.method,
+      acceptEncoding: context.req.header("Accept-Encoding"),
+      ifNoneMatch: context.req.header("If-None-Match"),
+      compressible: true,
+      cacheControl: "no-cache",
     });
+    return response ?? context.notFound();
   });
 }
