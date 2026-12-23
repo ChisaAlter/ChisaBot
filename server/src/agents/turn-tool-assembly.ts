@@ -708,41 +708,71 @@ export function createTurnToolAndResolverAssembly(deps: {
       );
       const availableToolNames = getAvailableToolNames?.(botId);
       const turnAppScope = memoryOptions?.turnAppScope;
-      return (
-        await Promise.all([
-          currentDateContext(),
-          personalMemory(botId, question, options).catch(() => ""),
-          chisaSkills
-            .catalog(
-              ownerUserId,
-              question,
-              availableToolNames ? { availableToolNames } : undefined,
-            )
-            .catch(() => ""),
-          (async () => {
-            const [actor, activeApps] = await Promise.all([
-              resolveTurnActor(ownerUserId, turnAppScope),
-              resolveTurnActiveApps(turnAppScope),
-            ]);
-            return buildActiveAppSkillsPrompt({
-              store: appPackageStore,
-              preloadedApps: activeApps,
-              availableToolNames: availableToolNames ?? new Set<string>(),
-              canExposeApp: (app) =>
-                actor.role === "admin" || app.createdBy === actor.id,
-            });
-          })().catch(() => ""),
-          VAULT_GUIDANCE,
-          github.guidance(ownerUserId).catch(() => ""),
-          chatFiles.guidance(ownerUserId, botId).catch(() => ""),
-          botLibrary
-            .buildBotLibraryPromptSection(ownerUserId, botId)
-            .catch(() => ""),
-          confirmations.context(ownerUserId, botId).catch(() => ""),
-        ])
-      )
+      const [
+        dateContext,
+        memoryParts,
+        skillsCatalog,
+        activeAppSkills,
+        vaultGuidance,
+        githubGuidance,
+        chatFilesGuidance,
+        botLibrarySection,
+        confirmationsContext,
+      ] = await Promise.all([
+        currentDateContext(),
+        personalMemory(botId, question, options).catch(() => ({
+          stable: "",
+          recall: "",
+        })),
+        chisaSkills
+          .catalog(
+            ownerUserId,
+            question,
+            availableToolNames ? { availableToolNames } : undefined,
+          )
+          .catch(() => ""),
+        (async () => {
+          const [actor, activeApps] = await Promise.all([
+            resolveTurnActor(ownerUserId, turnAppScope),
+            resolveTurnActiveApps(turnAppScope),
+          ]);
+          return buildActiveAppSkillsPrompt({
+            store: appPackageStore,
+            preloadedApps: activeApps,
+            availableToolNames: availableToolNames ?? new Set<string>(),
+            canExposeApp: (app) =>
+              actor.role === "admin" || app.createdBy === actor.id,
+          });
+        })().catch(() => ""),
+        VAULT_GUIDANCE,
+        github.guidance(ownerUserId).catch(() => ""),
+        chatFiles.guidance(ownerUserId, botId).catch(() => ""),
+        botLibrary
+          .buildBotLibraryPromptSection(ownerUserId, botId)
+          .catch(() => ""),
+        confirmations.context(ownerUserId, botId).catch(() => ""),
+      ]);
+      const memory =
+        typeof memoryParts === "string"
+          ? { stable: memoryParts, recall: "" }
+          : { stable: memoryParts.stable, recall: memoryParts.recall ?? "" };
+      const stable = [
+        dateContext,
+        memory.stable,
+        skillsCatalog,
+        activeAppSkills,
+        vaultGuidance,
+        githubGuidance,
+        chatFilesGuidance,
+        botLibrarySection,
+        confirmationsContext,
+      ]
         .filter(Boolean)
         .join("\n\n");
+      return {
+        stable,
+        ...(memory.recall ? { recall: memory.recall } : {}),
+      };
     };
 
   const loadToolsForActor =

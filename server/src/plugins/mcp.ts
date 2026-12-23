@@ -24,6 +24,7 @@ import {
   shouldFallbackToSse,
   validateMcpImageBlock,
 } from "./mcp-enhancements";
+import { DEFAULT_RESULT_BUDGET, shapeMcpResult } from "./mcp-shape";
 
 /**
  * The only place in this deployment that speaks MCP to somebody else's server.
@@ -115,6 +116,7 @@ function resourceLinkText(item: {
 export function resultText(
   content: unknown,
   structuredContent?: unknown,
+  maxChars = MAX_RESULT_CHARS,
 ): {
   text: string;
   truncated: boolean;
@@ -180,11 +182,11 @@ export function resultText(
     joined = structured;
   }
 
-  if (joined.length <= MAX_RESULT_CHARS) {
+  if (joined.length <= maxChars) {
     return { text: joined, truncated: false };
   }
   return {
-    text: `${cutAtCodeUnits(joined, MAX_RESULT_CHARS)}\n\n[truncated: the tool returned ${joined.length} characters]`,
+    text: `${cutAtCodeUnits(joined, maxChars)}\n\n[truncated: the tool returned ${joined.length} characters]`,
     truncated: true,
   };
 }
@@ -252,6 +254,10 @@ type Connection = {
    * still resolves and refuses private / metadata addresses for every real vendor URL.
    */
   allowPrivateHost?: boolean;
+  /** 调用归属（由 store 传入），用于把大结果句柄限定到该 Bot/用户。 */
+  botId?: string;
+  actorId?: string;
+  scopeActorId?: string;
 };
 
 /**
@@ -725,10 +731,26 @@ export async function callTool(
         { timeout: CALL_TIMEOUT_MS, ...(signal ? { signal } : {}) },
       );
 
-      const { text, truncated } = resultText(
+      const full = resultText(
         result.content,
         "structuredContent" in result ? result.structuredContent : undefined,
+        Number.POSITIVE_INFINITY,
       );
+      let text = full.text;
+      let truncated = false;
+      if (full.text.length > DEFAULT_RESULT_BUDGET) {
+        const shaped = shapeMcpResult(full.text, {
+          botId: connection.botId ?? "",
+          actorId: connection.scopeActorId ?? connection.actorId ?? "",
+        });
+        if (shaped.held) {
+          text = shaped.text;
+          truncated = true;
+        } else if (full.text.length > MAX_RESULT_CHARS) {
+          text = `${cutAtCodeUnits(full.text, MAX_RESULT_CHARS)}\n\n[truncated: the tool returned ${full.text.length} characters]`;
+          truncated = true;
+        }
+      }
       const { images, rejected } = extractValidatedMcpImages(result.content);
       const finalText =
         rejected.length > 0

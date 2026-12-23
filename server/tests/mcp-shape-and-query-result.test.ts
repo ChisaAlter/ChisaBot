@@ -1,0 +1,205 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { MAX_RESULT_CHARS, resultText } from "../src/plugins/mcp";
+import {
+  DEFAULT_RESULT_BUDGET,
+  QUERY_RESULT_TOOL_NAME,
+  queryHeldResult,
+  resetHeldResultsForTests,
+  shapeMcpResult,
+} from "../src/plugins/mcp-shape";
+import type { PluginStore } from "../src/plugins/store";
+import { grantedTools, REFUSAL_MARKER } from "../src/plugins/tools";
+import { markUntrusted } from "../src/untrusted-content";
+
+const scope = { botId: "bot-1", actorId: "u-1" };
+
+function bigPayload() {
+  return {
+    total: 500,
+    nextPageToken: "page-2",
+    items: Array.from({ length: 500 }, (_, index) => ({
+      id: index,
+      name: `item-${index}`,
+      status: index % 2 === 0 ? "open" : "closed",
+      body: "x".repeat(120),
+    })),
+  };
+}
+
+describe("MCP large result shaping and JMESPath query_result", () => {
+  beforeEach(() => {
+    resetHeldResultsForTests();
+  });
+
+  test("large JSON is held in full and replaced by a bounded shape summary with a handle", () => {
+    const text = JSON.stringify(bigPayload());
+    expect(text.length).toBeGreaterThan(DEFAULT_RESULT_BUDGET);
+
+    const shaped = shapeMcpResult(text, scope);
+    expect(shaped.held).toBe(true);
+    expect(shaped.truncated).toBe(true);
+    expect(shaped.text).toContain("result r1");
+    expect(shaped.text).toContain("items: array[500]");
+    expect(shaped.text).toContain("query_result");
+    expect(shaped.text.length).toBeLessThanOrEqual(DEFAULT_RESULT_BUDGET);
+    expect(shaped.text).not.toContain("item-499");
+  });
+
+  test("query_result reads exact slices and filters from the held payload", () => {
+    shapeMcpResult(JSON.stringify(bigPayload()), scope);
+
+    const names = queryHeldResult(scope, "r1", "items[0:3].name");
+    expect(names.ok).toBe(true);
+    if (names.ok) {
+      expect(JSON.parse(names.text)).toEqual([
+        "item-0",
+        "item-1",
+        "item-2",
+      ]);
+    }
+
+    const openIds = queryHeldResult(
+      scope,
+      "r1",
+      "items[?status=='open'].id | [0:3]",
+    );
+    expect(openIds.ok).toBe(true);
+    if (openIds.ok) {
+      expect(JSON.parse(openIds.text)).toEqual([0, 2, 4]);
+    }
+
+    const total = queryHeldResult(scope, "r1", "total");
+    expect(total.ok).toBe(true);
+    if (total.ok) expect(total.text).toBe("500");
+  });
+
+  test("handles are scoped to the Bot and actor that received them", () => {
+    shapeMcpResult(JSON.stringify(bigPayload()), scope);
+    const otherBot = queryHeldResult(
+      { botId: "bot-2", actorId: "u-1" },
+      "r1",
+      "total",
+    );
+    expect(otherBot.ok).toBe(false);
+    const otherActor = queryHeldResult(
+      { botId: "bot-1", actorId: "u-2" },
+      "r1",
+      "total",
+    );
+    expect(otherActor.ok).toBe(false);
+    expect(queryHeldResult(scope, "r999", "total").ok).toBe(false);
+  });
+
+  test("invalid JMESPath and non-JSON results degrade cleanly", () => {
+    shapeMcpResult(JSON.stringify(bigPayload()), scope);
+    const invalid = queryHeldResult(scope, "r1", "items[?");
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error).toContain("JMESPath");
+
+    const plain = "not json ".repeat(2_000);
+    const shapedPlain = shapeMcpResult(plain, scope);
+    expect(shapedPlain.held).toBe(false);
+    expect(shapedPlain.text).toBe(plain);
+
+    const small = JSON.stringify({ ok: true });
+    const shapedSmall = shapeMcpResult(small, scope);
+    expect(shapedSmall.held).toBe(false);
+    expect(shapedSmall.text).toBe(small);
+  });
+
+  test("resultText can return the full payload for shaping while keeping visible truncation by default", () => {
+    const huge = "A".repeat(MAX_RESULT_CHARS + 500);
+    const full = resultText([{ type: "text", text: huge }], undefined, Infinity);
+    expect(full.truncated).toBe(false);
+    expect(full.text).toBe(huge);
+
+    const cut = resultText([{ type: "text", text: huge }]);
+    expect(cut.truncated).toBe(true);
+    expect(cut.text).toContain(
+      `[truncated: the tool returned ${huge.length} characters]`,
+    );
+  });
+
+  test("grantedTools exposes query_result for remote MCP grants and executes it against held results", async () => {
+    const fakeStore = {
+      listForAgent: async () => ({
+        tools: [
+          {
+            ref: "srv-remote-mcp/docs_search",
+            toolName: "docs_search",
+            description: "Search docs",
+            inputSchema: { type: "object", properties: {} },
+            effect: "read",
+          },
+        ],
+        skills: [],
+        customInstructions: [],
+      }),
+      remoteMcpServerIds: async () => ["srv-remote-mcp"],
+      readResource: async () => ({
+        text: "",
+        isError: false,
+        truncated: false,
+      }),
+      callTool: async () => ({ text: "", isError: false }),
+    } as unknown as PluginStore;
+
+    const tools = await grantedTools({
+      store: fakeStore,
+      botId: "bot-1",
+      actorId: "u-1",
+    });
+    const queryTool = tools.find((tool) => tool.name === QUERY_RESULT_TOOL_NAME);
+    expect(queryTool).toBeDefined();
+    expect(queryTool?.effect).toBe("read");
+
+    shapeMcpResult(JSON.stringify(bigPayload()), scope);
+    const result = String(
+      await queryTool?.execute({
+        result: "r1",
+        query: "items[0:2].name",
+      }),
+    );
+    expect(result).toBe(
+      markUntrusted(
+        JSON.stringify(["item-0", "item-1"], null, 2),
+        "connector result",
+      ),
+    );
+
+    const refused = String(
+      await queryTool?.execute({ result: "r1", query: "items[?[" }),
+    );
+    expect(refused).toContain(REFUSAL_MARKER);
+
+    const wrongScope = String(
+      await queryTool?.execute({ result: "r404", query: "total" }),
+    );
+    expect(wrongScope).toContain(REFUSAL_MARKER);
+  });
+
+  test("grantedTools does not expose query_result without remote MCP grants", async () => {
+    const fakeStore = {
+      listForAgent: async () => ({
+        tools: [],
+        skills: [],
+        customInstructions: [],
+      }),
+      remoteMcpServerIds: async () => [],
+      readResource: async () => ({
+        text: "",
+        isError: false,
+        truncated: false,
+      }),
+      callTool: async () => ({ text: "", isError: false }),
+    } as unknown as PluginStore;
+    const tools = await grantedTools({
+      store: fakeStore,
+      botId: "bot-1",
+      actorId: "u-1",
+    });
+    expect(tools.some((tool) => tool.name === QUERY_RESULT_TOOL_NAME)).toBe(
+      false,
+    );
+  });
+});
