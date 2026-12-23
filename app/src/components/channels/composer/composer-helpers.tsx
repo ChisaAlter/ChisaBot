@@ -487,6 +487,26 @@ export function clearSubmittedDraftSegments(
   return retractRestoredDraft(current, trimmed) ?? [];
 }
 
+/**
+ * 附件重试前先确认服务端收件箱：已排队就按已接纳处理；没有 commandId 的排队提交标记在确认未排队后清除，
+ * 让附件按未发送恢复；带 commandId 的提交仍走回执核对，不能贸然清标记。
+ */
+export function retrySavedDecision<
+  T extends { submission?: { commandId?: string; threadId?: string } },
+>(
+  saved: T,
+  queued: boolean,
+):
+  | { status: "accepted" }
+  | { status: "restore"; saved: T | Omit<T, "submission">; clearedSubmission: boolean } {
+  if (queued) return { status: "accepted" };
+  if (saved.submission && !saved.submission.commandId) {
+    const { submission: _submission, ...rest } = saved;
+    return { status: "restore", saved: rest, clearedSubmission: true };
+  }
+  return { status: "restore", saved, clearedSubmission: false };
+}
+
 /** CB-104: shown at once when the stop request fails (network, non-2xx, 5xx); pressing it asks again. */
 export function StopFailedButton({
   className,

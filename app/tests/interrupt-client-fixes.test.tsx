@@ -616,7 +616,7 @@ describe("F10 · recovery contract, handoffs, retry source id, dispatch guard", 
     expect(record?.fromMessageId).toBe("u-old");
   });
 
-  test("retryInboxItem source id is only passed for server-held paused/held rows", () => {
+  test("retryInboxItem source id is only passed for server-held paused rows", () => {
     expect(
       mod.inboxSourceIdForRetry({ id: "failed-1", status: "failed" }),
     ).toBeUndefined();
@@ -625,7 +625,7 @@ describe("F10 · recovery contract, handoffs, retry source id, dispatch guard", 
     ).toBe("paused-1");
     expect(
       mod.inboxSourceIdForRetry({ id: "held-1", status: "held" }),
-    ).toBe("held-1");
+    ).toBeUndefined();
   });
 
   test("server dispatch guard blocks client flush until the attached run starts", async () => {

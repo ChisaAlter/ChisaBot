@@ -246,6 +246,8 @@ type ChatTranscriptProps = {
   stopped?: string;
   /** 用户按停止的那些轮次（开启那一轮的用户消息 id），末尾挂「已停止」，没有结果气泡。 */
   stoppedTurns?: ReadonlySet<string>;
+  /** 收件箱里仍有 queued/held/paused 项：不得把最后一轮误判为「这一轮没有收到回答」。 */
+  hasQueuedInbox?: boolean;
   /** Re-run the turn that failed. Without it the error card has no retry button. */
   onRetry?: () => void;
   /**
@@ -469,6 +471,7 @@ function ChatTranscriptImpl({
   onLoadMessageWindow,
   stopped,
   stoppedTurns,
+  hasQueuedInbox = false,
   onRetry,
   onRetryUnanswered,
   onWithdraw,
@@ -690,19 +693,36 @@ function ChatTranscriptImpl({
     return merged;
   }, [handedOffTurnIds, stoppedTurns]);
 
+  const lastUserStopped = useMemo(() => {
+    if (!stoppedTurns || stoppedTurns.size === 0) return false;
+    for (let at = committedItems.length - 1; at >= 0; at -= 1) {
+      const item = committedItems[at];
+      if (!item) continue;
+      if (
+        (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
+        item.kind === "attachments"
+      ) {
+        return stoppedTurns.has(turnOf(item));
+      }
+    }
+    return false;
+  }, [committedItems, stoppedTurns]);
+
   const unanswered =
     !stopped && !restoring && !hydrating
       ? unansweredTurn(
           committedItems,
           busy,
           effectiveStoppedTurns,
-          hasPendingDirectDelivery ? 1 : 0,
+          hasPendingDirectDelivery || hasQueuedInbox ? 1 : 0,
           awaitingPerson || asking,
         )
       : null;
   const tailStop = stopped ?? (unanswered ? UNANSWERED_TURN_REASON : undefined);
   // 等待人工审批独立于 AI 运行态：不把 awaitingPerson 混进 live 转圈，防止卡在旋转「思考中」。
-  const live = turnIsLive(busy, shape, settled, threadLive);
+  // 已确认停止的最后一轮即使 threadLive 尚未收敛，也不再显示循环思考气泡。
+  const live =
+    turnIsLive(busy, shape, settled, threadLive) && !(!busy && lastUserStopped);
   // 这一轮从什么时候开始（状态胶囊的「已用秒数」从这里算；「思考中」换成过程区后接着算，不归零）。
   const liveSinceRef = useRef<number | null>(null);
   if (!live) liveSinceRef.current = null;

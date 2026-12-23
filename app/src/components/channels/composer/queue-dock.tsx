@@ -18,7 +18,10 @@ import {
   type QueuedMessage,
   removeLocalFailedMessage,
   retryFailedMessage,
+  serverMoveOrderFor,
   updateLocalFailedMessage,
+  useInboxPaused,
+  useInboxRunning,
   useQueuedMessages,
 } from "@/lib/conversations/thread-inbox";
 import { cn } from "@/lib/utils";
@@ -70,6 +73,7 @@ function inboxErrorText(error: string | undefined, fallback: string): string {
 /** 仅保留归属 QueueDock 的队列 / 暂停 / 失败项；正在流式直插的 `smart` 消息归主对话流。 */
 export function selectQueueDockItems(
   items: readonly QueuedMessage[],
+  options: { includeQueued?: boolean } = {},
 ): QueuedMessage[] {
   return items.filter((item) => {
     if (item.kind === "worker_result") return false;
@@ -77,7 +81,8 @@ export function selectQueueDockItems(
       item.deliveryMode === "queue" ||
       item.status === "held" ||
       item.status === "paused" ||
-      item.status === "failed"
+      item.status === "failed" ||
+      (options.includeQueued === true && item.status === "queued")
     ) {
       return true;
     }
@@ -108,13 +113,19 @@ function QueueDockImpl({
   const subscribedItems = useQueuedMessages(
     externalItems === undefined ? threadId : null,
   );
+  const inboxRunning = useInboxRunning(threadId);
+  const inboxPaused = useInboxPaused(threadId);
   const allItems = externalItems ?? subscribedItems;
   const dockItems = useMemo(
-    () => selectQueueDockItems(allItems),
-    [allItems],
+    () =>
+      selectQueueDockItems(allItems, {
+        includeQueued: !inboxRunning || inboxPaused,
+      }),
+    [allItems, inboxPaused, inboxRunning],
   );
 
   const [collapsed, setCollapsed] = useState(true);
+  const [toggled, setToggled] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState<"resume" | "clear" | null>(null);
   const [editing, setEditing] = useState<{
@@ -138,8 +149,9 @@ function QueueDockImpl({
 
   // 若用户在编辑期间该条已被服务端认领出队，把未保存修改退回输入框，避免丢字。
   useEffect(() => {
-    if (dockItems.length === 0 && !collapsed) {
-      setCollapsed(true);
+    if (dockItems.length === 0) {
+      if (!collapsed) setCollapsed(true);
+      if (toggled) setToggled(false);
     }
     if (!editing || busyId === editing.id) return;
     if (dockItems.some((item) => item.id === editing.id)) return;
@@ -148,7 +160,7 @@ function QueueDockImpl({
       toast.info("原排队消息已发出，未保存的修改已暂存到输入框");
     }
     setEditing(null);
-  }, [busyId, collapsed, dockItems, editing]);
+  }, [busyId, collapsed, dockItems, editing, toggled]);
 
   const editingId = editing?.id;
   useEffect(() => {
@@ -197,30 +209,32 @@ function QueueDockImpl({
     async (id: string, toIndex: number) => {
       if (toIndex < 0 || toIndex >= dockItems.length) return;
       const targetDockItem = dockItems[toIndex];
-      const moveScope = allItems.filter(
-        (item) =>
-          item.kind !== "worker_result" &&
-          (item.status === "queued" || item.status === "held"),
-      );
+      const movableStatuses = new Set([
+        "queued",
+        "held",
+        "paused",
+        "owed",
+        "stopped",
+      ]);
+      const localOrder = allItems
+        .filter((item) => movableStatuses.has(item.status))
+        .map((item) => item.id);
+      const serverOrder = threadId ? serverMoveOrderFor(threadId) : undefined;
+      const orderIds = serverOrder?.includes(id) ? serverOrder : localOrder;
+      const currentIndex = orderIds.indexOf(id);
+      const dockIndex = dockItems.findIndex((item) => item.id === id);
       let serverToIndex = toIndex;
-      if (targetDockItem) {
-        const targetIndex = moveScope.findIndex(
-          (item) => item.id === targetDockItem.id,
-        );
+      if (currentIndex >= 0) {
+        const targetIndex = targetDockItem
+          ? orderIds.indexOf(targetDockItem.id)
+          : -1;
         if (targetIndex >= 0) {
           serverToIndex = targetIndex;
-        } else {
-          const currentIndex = moveScope.findIndex((item) => item.id === id);
-          const dockIndex = dockItems.findIndex((item) => item.id === id);
-          if (currentIndex >= 0 && dockIndex >= 0) {
-            serverToIndex = Math.max(
-              0,
-              Math.min(
-                moveScope.length - 1,
-                currentIndex + (toIndex - dockIndex),
-              ),
-            );
-          }
+        } else if (dockIndex >= 0) {
+          serverToIndex = Math.max(
+            0,
+            Math.min(orderIds.length - 1, currentIndex + (toIndex - dockIndex)),
+          );
         }
       }
       setBusyId(id);
@@ -374,7 +388,8 @@ function QueueDockImpl({
 
   const isSingleSimple = dockItems.length === 1 && !hasHeld;
   const interactionLocked = editing !== null || busyId !== null;
-  const expanded = isSingleSimple || !collapsed || interactionLocked || hasHeld;
+  const expanded =
+    isSingleSimple || !collapsed || interactionLocked || (hasHeld && !toggled);
   const firstPreview = dockItems[0]?.text.trim() || "附件消息";
 
   return (
@@ -428,7 +443,10 @@ function QueueDockImpl({
           className="queue-dock-head"
           data-testid="queue-dock-toggle"
           disabled={interactionLocked}
-          onClick={() => setCollapsed((prev) => !prev)}
+          onClick={() => {
+            setToggled(true);
+            setCollapsed(expanded);
+          }}
           type="button"
         >
           <span className="queue-dock-head-left">

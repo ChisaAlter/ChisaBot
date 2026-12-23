@@ -38,6 +38,7 @@ import {
   noteServerDispatch,
   recordStatusOverlay,
   recordTurnHandoff,
+  restoredInboxTriageFor,
   restoreQueue,
   type TurnHandoffRecord,
 } from "../conversations/thread-inbox";
@@ -107,39 +108,69 @@ export function turnHandoffRecordFromEvent(
   const triggerMessageId =
     typeof val.messageId === "string" ? val.messageId.trim() : "";
   if (!kind || !triggerMessageId) return null;
+  const triage =
+    val.triage && typeof val.triage === "object" && !Array.isArray(val.triage)
+      ? (val.triage as Record<string, unknown>)
+      : undefined;
+  const committedAction = val.committedAction ?? triage?.committedAction;
+  if (
+    committedAction === "safe_boundary_steer" ||
+    committedAction === "safe_boundary_revision"
+  )
+    return null;
+  const overrideActionRaw =
+    val.overrideAction ??
+    triage?.overrideAction ??
+    val.suggestedOverride ??
+    triage?.suggestedOverride;
   const overrideAction =
-    typeof val.overrideAction === "string" ? val.overrideAction : undefined;
+    typeof overrideActionRaw === "string" ? overrideActionRaw : undefined;
+  const overrideEligible =
+    val.overrideEligible === true || triage?.overrideEligible === true;
   const hasRestoreSignal =
     "canRestoreToBackground" in val ||
     "overrideEligible" in val ||
-    "overrideAction" in val;
+    "overrideAction" in val ||
+    "overrideExpiresAt" in val ||
+    (triage !== undefined &&
+      ("overrideEligible" in triage ||
+        "overrideAction" in triage ||
+        "overrideExpiresAt" in triage ||
+        "suggestedOverride" in triage));
   const canRestoreToBackground =
     val.canRestoreToBackground === true ||
-    (val.overrideEligible === true &&
+    (overrideEligible &&
       overrideAction === "restore_interrupted_to_background");
-  const rawExpiresAt = val.overrideExpiresAt;
+  const rawExpiresAt = val.overrideExpiresAt ?? triage?.overrideExpiresAt;
   const overrideExpiresAt =
     typeof rawExpiresAt === "number" && Number.isFinite(rawExpiresAt)
       ? rawExpiresAt
       : typeof rawExpiresAt === "string" && rawExpiresAt.trim()
         ? Date.parse(rawExpiresAt)
         : undefined;
+  const workerIdRaw =
+    val.toWorkerId ??
+    val.workerId ??
+    triage?.workerId ??
+    triage?.demotedWorkerId;
+  const workerTitleRaw =
+    val.workerTitle ?? triage?.workerTitle ?? triage?.demotedTaskTitle;
   return {
     fromMessageId:
       typeof val.fromMessageId === "string" ? val.fromMessageId : null,
     fromRunId: typeof val.fromRunId === "string" ? val.fromRunId : null,
     triggerMessageId,
     kind,
-    workerId:
-      typeof val.toWorkerId === "string"
-        ? val.toWorkerId
-        : typeof val.workerId === "string"
-          ? val.workerId
-          : null,
-    workerTitle: typeof val.workerTitle === "string" ? val.workerTitle : null,
+    workerId: typeof workerIdRaw === "string" ? workerIdRaw : null,
+    workerTitle: typeof workerTitleRaw === "string" ? workerTitleRaw : null,
     demotionMode:
       typeof val.demotionMode === "string" ? val.demotionMode : null,
-    rationaleZh: typeof val.rationaleZh === "string" ? val.rationaleZh : null,
+    rationaleZh:
+      typeof val.rationaleZh === "string"
+        ? val.rationaleZh
+        : typeof triage?.rationaleZh === "string"
+          ? triage.rationaleZh
+          : null,
     ...(hasRestoreSignal ? { canRestoreToBackground } : {}),
     ...(overrideExpiresAt !== undefined && Number.isFinite(overrideExpiresAt)
       ? { overrideExpiresAt }
@@ -1530,6 +1561,27 @@ export class ConversationSession extends HttpAgent {
           const record = turnHandoffRecordFromEvent(val);
           if (this.threadId && record) {
             recordTurnHandoff(this.threadId, record);
+            if (!("canRestoreToBackground" in record)) {
+              const threadId = this.threadId;
+              void restoreQueue(threadId).then(() => {
+                const triage = restoredInboxTriageFor(threadId).get(
+                  record.triggerMessageId,
+                );
+                if (
+                  triage?.canOverride &&
+                  triage.overrideAction === "restore_interrupted_to_background"
+                ) {
+                  recordTurnHandoff(threadId, {
+                    ...record,
+                    canRestoreToBackground: true,
+                    ...(triage.overrideExpiresAt !== undefined
+                      ? { overrideExpiresAt: triage.overrideExpiresAt }
+                      : {}),
+                    updatedAt: Date.now(),
+                  });
+                }
+              });
+            }
           }
           const nextRunId =
             typeof val.nextRunId === "string" ? val.nextRunId.trim() : "";

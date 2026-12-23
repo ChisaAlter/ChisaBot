@@ -32,6 +32,7 @@ import {
   NO_AGENTS,
   PILL_MIN_HEIGHT_PX,
   readComposerNarrow,
+  retrySavedDecision,
 } from "./composer-helpers";
 import { ComposerShell } from "./composer-shell";
 import { DictationButton } from "./dictation-controls";
@@ -464,6 +465,7 @@ function ComposerImpl({
       void (async () => {
         let status: "staged" | "accepted" | "missing" | "interrupted" =
           "interrupted";
+        let savedForRestore = failed.saved;
         if (failed.saved) {
           const trackingId = draftTrackingId(failed.saved.attachment);
           const state = conversationScope?.threadId
@@ -476,12 +478,28 @@ function ComposerImpl({
             state?.items.some((item) =>
               attachmentIdsInContent(item.message.content).includes(trackingId),
             );
-          status = queued
-            ? "accepted"
-            : await restoreSavedRef.current(failed.saved);
+          const decision = retrySavedDecision(
+            failed.saved,
+            Boolean(queued),
+          );
+          if (decision.status === "accepted") {
+            status = "accepted";
+          } else {
+            savedForRestore = decision.saved;
+            if (decision.clearedSubmission) {
+              const current = fileDraft.current.get(id);
+              if (current) {
+                const { submission: _currentSubmission, ...currentRest } =
+                  current;
+                fileDraft.current.set(id, currentRest);
+              }
+              saveFileDraft();
+            }
+            status = await restoreSavedRef.current(savedForRestore);
+          }
         }
         if (!stillOwned()) return;
-        const saved = failed.saved;
+        const saved = savedForRestore;
         const restoredAttachment = saved?.attachment;
         if (status === "staged" && saved && restoredAttachment) {
           setFailedUploads((current) =>

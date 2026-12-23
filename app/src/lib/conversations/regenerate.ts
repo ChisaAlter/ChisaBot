@@ -137,6 +137,12 @@ export async function truncateConversation(
   if (revision) noteOwnRevision(threadId, revision);
   clearTurnHandoff(threadId, fromMessageId);
   for (const id of removed) clearTurnHandoff(threadId, id);
+  if (typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent("chisabot-transcript-truncated", {
+        detail: { threadId, removed },
+      }),
+    );
   return { removed, revision };
 }
 
@@ -181,6 +187,12 @@ export async function selectBranch(
       : String(body?.revision ?? "");
   if (revision) noteOwnRevision(threadId, revision);
   clearTurnHandoffsForThread(threadId);
+  if (typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent("chisabot-transcript-truncated", {
+        detail: { threadId, all: true },
+      }),
+    );
   const messages = Array.isArray(body?.messages)
     ? (body.messages as Message[])
     : [];

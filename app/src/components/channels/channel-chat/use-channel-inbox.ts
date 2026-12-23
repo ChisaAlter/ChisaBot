@@ -32,6 +32,7 @@ import { unfinishedTurnReason } from "@/lib/conversations/stopped-turn";
 import {
   type QueuedMessage as InboxQueuedMessage,
   type InboxTriagePayload,
+  inboxPausedFor,
   inboxSourceIdForRetry,
   normalizeInboxTriage,
   type QueueMessageResponse,
@@ -154,10 +155,13 @@ export function useChannelInbox(params: UseChannelInboxParams) {
   );
 
   useEffect(() => {
-    if (pendingPersistedMessages.size === 0) return;
+    if (pendingPersistedMessages.size === 0 && rawTriageByMessageId.size === 0)
+      return;
     const prune = () => {
-      const ids = new Set(agent.messages.map((message) => message.id));
+      const messages = agent.messages;
+      const ids = new Set(messages.map((message) => message.id));
       setPendingPersistedMessages((prev) => {
+        if (prev.size === 0) return prev;
         let changed = false;
         const next = new Map(prev);
         for (const id of prev.keys()) {
@@ -168,11 +172,85 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         }
         return changed ? next : prev;
       });
+      setRawTriageByMessageId((prev) => {
+        if (prev.size === 0) return prev;
+        const index = new Map(messages.map((message, at) => [message.id, at]));
+        let changed = false;
+        const next = new Map(prev);
+        for (const [id, info] of prev) {
+          const at = index.get(id);
+          if (at === undefined) continue;
+          if (info.status === "detecting" || info.status === "parallel")
+            continue;
+          const hasReply = messages
+            .slice(at + 1)
+            .some(
+              (message) =>
+                message.role === "assistant" &&
+                typeof message.content === "string" &&
+                message.content.trim().length > 0,
+            );
+          if (hasReply) {
+            next.delete(id);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
     };
     prune();
     const subscription = agent.subscribe({ onMessagesChanged: prune });
     return () => subscription.unsubscribe();
-  }, [agent, pendingPersistedMessages]);
+  }, [agent, pendingPersistedMessages, rawTriageByMessageId]);
+
+  useEffect(() => {
+    if (pendingPersistedMessages.size === 0) return;
+    const timers = [...pendingPersistedMessages.keys()].map((id) =>
+      setTimeout(() => {
+        setPendingPersistedMessages((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Map(prev);
+          next.delete(id);
+          return next;
+        });
+      }, 15_000),
+    );
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [pendingPersistedMessages]);
+
+  useWindowEvent("chisabot-transcript-truncated", (event) => {
+    const detail = (
+      event as CustomEvent<{
+        threadId?: string;
+        removed?: string[];
+        all?: boolean;
+      }>
+    ).detail;
+    if (!detail || detail.threadId !== channel.threadId) return;
+    const removed = new Set(detail.removed ?? []);
+    setPendingPersistedMessages((prev) => {
+      if (prev.size === 0) return prev;
+      if (detail.all) return new Map();
+      let changed = false;
+      const next = new Map(prev);
+      for (const id of removed) {
+        if (next.delete(id)) changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setRawTriageByMessageId((prev) => {
+      if (prev.size === 0) return prev;
+      if (detail.all) return new Map();
+      let changed = false;
+      const next = new Map(prev);
+      for (const id of removed) {
+        if (next.delete(id)) changed = true;
+      }
+      return changed ? next : prev;
+    });
+  });
 
   const recordInboxTriage = useCallback(
     (
@@ -295,7 +373,9 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         onOpenSideChatRef.current?.(initialQuestion || undefined);
         return "queued";
       }
-      const mode: BusySendMode = modeOverride ?? getBusySendMode();
+      const mode: BusySendMode = inboxPausedFor(channel.threadId)
+        ? "queue"
+        : (modeOverride ?? getBusySendMode());
       const messageId = newId();
       const message = {
         id: messageId,
@@ -333,7 +413,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
               body.demotedWorkerId !== undefined ||
               body.demotedWorker !== undefined ||
               body.steerAction !== undefined;
-            if (hasTriageSignal) {
+            if (hasTriageSignal && mode !== "queue") {
               recordedTriage = true;
               recordInboxTriage(messageId, body, message);
             } else if (
@@ -437,6 +517,18 @@ export function useChannelInbox(params: UseChannelInboxParams) {
 
   const withdrawInboxItem = useCallback(
     (id: string) => {
+      setPendingPersistedMessages((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
+      setRawTriageByMessageId((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
       void withdrawMessageDetailed(channel.threadId, id).then((res) => {
         if (!res.withdrawn) {
           toast.error(
@@ -685,10 +777,17 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     (text: string) => {
       const said = text.trim();
       if (!said) return;
-      // 正在回答时：进收件箱走当前 BusySendMode（§38.1），不再报「代理仍在处理另一个请求」。
-      if (turnsRef.current > 0 || agentRef.current.isLiveTurnRunning) {
-        void queueMessage(channel.threadId, said, undefined, {
-          mode: getBusySendMode(),
+      const paused = inboxPausedFor(channel.threadId);
+      // 正在回答或队列暂停时：进收件箱走当前 BusySendMode（§38.1），不再报「代理仍在处理另一个请求」。
+      if (
+        paused ||
+        turnsRef.current > 0 ||
+        agentRef.current.isLiveTurnRunning
+      ) {
+        const messageId = newId();
+        void queueMessage(channel.threadId, said, messageId, {
+          mode: paused ? "queue" : getBusySendMode(),
+          onResponse: (body) => recordInboxTriage(messageId, body),
         }).then((outcome) => {
           if (outcome === "send")
             void sayRef.current(said).catch(() => undefined);
@@ -697,7 +796,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       }
       void sayRef.current(said).catch(() => undefined);
     },
-    [channel.threadId, turnsRef, sayRef, agentRef],
+    [channel.threadId, turnsRef, sayRef, agentRef, recordInboxTriage],
   );
   // 右栏面板（不在这棵组件树里）里的「问一句」发 chisabot-ask 事件（DESIGN.md §29）：发到当前对话。
   useWindowEvent("chisabot-ask", (event) => {
@@ -717,17 +816,19 @@ export function useChannelInbox(params: UseChannelInboxParams) {
   });
 
   const demoteCurrentTurn = useCallback(async () => {
-    await queueMessage(
+    const messageId = newId();
+    const outcome = await queueMessage(
       channel.threadId,
       "把当前任务转入后台继续",
-      undefined,
+      messageId,
       {
         mode: "smart",
-        onResponse: (body) =>
-          recordInboxTriage(body.messageId ?? newId(), body),
+        onResponse: (body) => recordInboxTriage(messageId, body),
       },
     );
-  }, [channel.threadId, recordInboxTriage]);
+    if (outcome === "send")
+      await sayRef.current("把当前任务转入后台继续").catch(() => undefined);
+  }, [channel.threadId, recordInboxTriage, sayRef]);
 
   return {
     askFromComponent,

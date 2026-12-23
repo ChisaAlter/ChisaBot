@@ -16,6 +16,7 @@ import {
   queuedFor,
   restoreFailedQueue,
   restoreQueue,
+  serverDispatchMatches,
   serverDispatchPending,
   subscribeQueued,
   takeQueued,
@@ -170,11 +171,14 @@ export function useThreadInbox(
         flushTimer = setTimeout(() => void flush(), 250);
       };
       flushRef.current = scheduleFlush;
+      let activeRunId: string | null = null;
       const subscription = agent.subscribe({
         onMessagesChanged: () => reconcile(),
-        onRunStartedEvent: () => {
+        onRunStartedEvent: ({ event }) => {
           failed = false;
-          clearServerDispatch(threadId);
+          activeRunId = event.runId;
+          if (serverDispatchMatches(threadId, event.runId))
+            clearServerDispatch(threadId, event.runId);
         },
         onRunErrorEvent: () => {
           failed = true;
@@ -186,15 +190,24 @@ export function useThreadInbox(
           if (event.outcome?.type === "cancelled") failed = true;
         },
         onRunFinalized: () => {
-          clearServerDispatch(threadId);
+          if (activeRunId && serverDispatchMatches(threadId, activeRunId))
+            clearServerDispatch(threadId, activeRunId);
+          activeRunId = null;
           scheduleFlush();
         },
       });
       const unwatch = subscribeQueued(() => {
-        const retried = queuedFor(threadId).some(
+        const queued = queuedFor(threadId);
+        const retried = queued.some(
           (item) => item.status === "queued" && retryable.delete(item.id),
         );
         if (retried) {
+          failed = false;
+          scheduleFlush();
+          return;
+        }
+        if (queued.some((item) => item.status === "queued" && !item.remote)) {
+          // 用户继续队列 / 新排入本地项时，上一轮停止或失败留下的 failed 守卫必须让路。
           failed = false;
           scheduleFlush();
         }

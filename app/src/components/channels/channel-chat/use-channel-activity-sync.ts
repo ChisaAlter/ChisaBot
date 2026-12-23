@@ -9,7 +9,11 @@ import {
   useThreadActivity,
   withStoredTail,
 } from "@/lib/conversations/thread-activity";
-import { inboxLive, inboxState } from "@/lib/conversations/thread-inbox";
+import {
+  applyInboxState,
+  inboxLive,
+  inboxState,
+} from "@/lib/conversations/thread-inbox";
 import {
   INITIAL_TAIL_MESSAGES,
   readThreadMessages,
@@ -85,6 +89,7 @@ export function useChannelActivitySync(params: UseChannelActivitySyncParams) {
             void inboxState(channel.threadId)
               .then((state) => {
                 if (!signal.aborted && epoch === threadLiveEpochRef.current) {
+                  if (state) applyInboxState(channel.threadId, state);
                   setThreadLive(inboxLive(state));
                 }
               })

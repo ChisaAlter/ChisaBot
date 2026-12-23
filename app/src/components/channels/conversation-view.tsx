@@ -109,6 +109,7 @@ export function ConversationView({
   autoFocus = false,
   stopped,
   stoppedTurns,
+  hasQueuedInbox = false,
   onBeforeRetry,
   onRetryTurn,
   onRetryUnanswered,
@@ -212,6 +213,8 @@ export function ConversationView({
   stopped?: string;
   /** 用户按停止的那些轮次（开启那一轮的用户消息 id），末尾挂「已停止」。 */
   stoppedTurns?: ReadonlySet<string>;
+  /** 收件箱仍有 queued/held/paused 项：不得误挂「这一轮没有收到回答」。 */
+  hasQueuedInbox?: boolean;
   /**
    * Called just before the error card's 重试 resends the restored draft, so the caller can take the
    * failed turn's own copy of the message out of the transcript instead of showing it twice.
@@ -975,6 +978,7 @@ export function ConversationView({
               {...(fallbacks ? { fallbacks } : {})}
               {...(lastSentAt ? { lastSentAt } : {})}
               {...(stoppedTurns ? { stoppedTurns } : {})}
+              {...(hasQueuedInbox ? { hasQueuedInbox } : {})}
               {...(stopped ? { stopped, onRetry: retry } : {})}
               {...(onRetryUnanswered ? { onRetryUnanswered } : {})}
               {...(onWithdrawTurn ? { onWithdraw: withdrawTurn } : {})}
