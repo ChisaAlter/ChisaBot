@@ -239,20 +239,109 @@ async function admitServerCommand(
     message: Message;
   },
 ): Promise<void> {
-  await context.commands.accept(
+  try {
+    await context.commands.accept(
+      input.actorId,
+      input.agentId,
+      {
+        threadId: input.threadId,
+        runId: input.runId,
+        messages: [input.message],
+        state: {},
+        tools: [],
+        context: [],
+        forwardedProps: {},
+      },
+      { runId: input.runId },
+    );
+  } catch (error) {
+    const status =
+      error &&
+      typeof error === "object" &&
+      "status" in error &&
+      typeof (error as { status?: unknown }).status === "number"
+        ? (error as { status: number }).status
+        : 409;
+    throw new LocalConversationError(
+      error instanceof Error && error.message
+        ? error.message
+        : "Message admission failed",
+      status,
+    );
+  }
+}
+
+async function dispatchIdleInboxItem(
+  context: ThreadRoutesContext,
+  input: {
+    threadId: string;
+    actorId: string;
+    agentId: string;
+    itemId: string;
+    restoreStatus: "queued" | "held" | "paused";
+    wasPaused: boolean;
+  },
+): Promise<{
+  nextRunId: string;
+  commandId: string;
+  claimed: InboxItem;
+} | null> {
+  if (!context.dispatchServerTurn) return null;
+  const nextRunId = randomUUID();
+  const claimed = await context.inbox.claimItemById(
+    input.threadId,
+    input.itemId,
     input.actorId,
-    input.agentId,
-    {
-      threadId: input.threadId,
-      runId: input.runId,
-      messages: [input.message],
-      state: {},
-      tools: [],
-      context: [],
-      forwardedProps: {},
-    },
-    { runId: input.runId },
+    nextRunId,
   );
+  if (!claimed) return null;
+  await context.inbox.setPaused(input.threadId, false);
+  try {
+    await admitServerCommand(context, {
+      actorId: input.actorId,
+      agentId: input.agentId,
+      threadId: input.threadId,
+      commandId: claimed.id,
+      runId: nextRunId,
+      message: claimed.message,
+    });
+  } catch (error) {
+    await context.inbox
+      .restoreClaimed(
+        input.threadId,
+        claimed.id,
+        nextRunId,
+        input.restoreStatus,
+      )
+      .catch(() => null);
+    await context.inbox
+      .setPaused(input.threadId, input.wasPaused)
+      .catch(() => {});
+    context.runner.resolvePendingHandoff(input.threadId, nextRunId);
+    throw error;
+  }
+  context.runner.registerPendingHandoff(input.threadId, nextRunId);
+  void context
+    .dispatchServerTurn({
+      threadId: input.threadId,
+      actorId: input.actorId,
+      agentId: input.agentId,
+      runId: nextRunId,
+      commandId: claimed.id,
+      message: claimed.message,
+      forwardedProps: { chisabotQueueDrain: { itemId: claimed.id } },
+    })
+    .catch(() =>
+      rollbackServerDispatch(context, {
+        threadId: input.threadId,
+        actorId: input.actorId,
+        itemId: claimed.id,
+        runId: nextRunId,
+        restoreStatus: input.restoreStatus,
+        restorePaused: input.wasPaused,
+      }),
+    );
+  return { nextRunId, commandId: claimed.id, claimed };
 }
 
 async function executeSmartDispatch(params: {
@@ -383,6 +472,13 @@ async function executeSmartDispatch(params: {
           confidence: decision.confidence,
           runId: activeCtx.runId,
         });
+        if (existingItem.deliveryMode !== "queue") {
+          runner.removePersistedUserMessage(threadId, id);
+          await store.removePersistedUserMessage(threadId, id).catch(() => {});
+        }
+        await context.commands
+          .statusByCommandId(threadId, id, "stopped")
+          .catch(() => {});
         await broadcastInboxUpdated(context, threadId, actorId);
       }
       runner.emitStatusReply(threadId, {
@@ -498,14 +594,16 @@ async function executeSmartDispatch(params: {
             },
           });
         } else {
-          await context.database.$client.unsafe(
+          const updated = await context.database.$client.unsafe<{ id: string }[]>(
             `UPDATE chisabot_thread_inbox
                SET delivery_mode = 'steer',
                    route_strategy = 'demote_current_to_background',
                    demoted_worker_id = $3,
                    triage_status = $4,
                    triage_confidence = $5
-             WHERE thread_id = $1 AND id = $2`,
+             WHERE thread_id = $1 AND id = $2
+               AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')
+             RETURNING id`,
             [
               threadId,
               id,
@@ -514,6 +612,11 @@ async function executeSmartDispatch(params: {
               decision.confidence,
             ],
           );
+          if (!updated.length)
+            throw new LocalConversationError(
+              "Queue item is no longer pending",
+              409,
+            );
         }
       } catch (error) {
         if (commandAdmitted) {
@@ -576,6 +679,22 @@ async function executeSmartDispatch(params: {
           demoteRes.deferredToSafeBoundary
             ? "demote_pending_safe_boundary"
             : "demoted_current_to_background";
+        const contract = resolveCommittedTriageContractV2({
+          messageId: id,
+          committedAction,
+          confidence: decision.confidence,
+          fallbackUsed: decision.fallbackUsed,
+          workerId: staged.id,
+        });
+        await inbox
+          .updateTriageContract(threadId, id, {
+            overrideEligible: contract.overrideEligible,
+            overrideAction: contract.overrideAction ?? null,
+            overrideExpiresAt: contract.overrideExpiresAt ?? null,
+            safeBoundaryRequired: Boolean(demoteRes.deferredToSafeBoundary),
+            workerTitle,
+          })
+          .catch(() => null);
         if (demoteRes.deferredToSafeBoundary) {
           runner.emitTurnHandoff(threadId, {
             kind: "demote_pending_safe_boundary",
@@ -584,21 +703,23 @@ async function executeSmartDispatch(params: {
             fromRunId: activeCtx.runId,
             fromMessageId: activeCtx.originMessageId,
             toWorkerId: staged.id,
+            workerId: staged.id,
             workerTitle,
             demotionMode: finalMode,
             nextRunId,
             commandId: id,
             rationaleZh: plan.rationaleZh,
+            canRestoreToBackground: false,
+            overrideEligible: contract.overrideEligible,
+            ...(contract.overrideAction
+              ? { overrideAction: contract.overrideAction }
+              : {}),
+            ...(contract.overrideExpiresAt !== undefined
+              ? { overrideExpiresAt: contract.overrideExpiresAt }
+              : {}),
           });
         }
         await broadcastInboxUpdated(context, threadId, actorId);
-        const contract = resolveCommittedTriageContractV2({
-          messageId: id,
-          committedAction,
-          confidence: decision.confidence,
-          fallbackUsed: decision.fallbackUsed,
-          workerId: staged.id,
-        });
         const publicWorkerStatus =
           finalMode === "approval_transfer"
             ? "waiting"
@@ -666,10 +787,13 @@ async function executeSmartDispatch(params: {
       await workers
         .discardStagingWorker?.(staged.id, demoteRes.reason ?? "demote_rejected")
         .catch(() => {});
+      await context.commands
+        .status(threadId, nextRunId, "failed")
+        .catch(() => {});
       runner.resolvePendingHandoff(threadId, nextRunId);
       await context.database.$client
         .unsafe(
-          "UPDATE chisabot_thread_inbox SET demoted_worker_id = NULL, route_strategy = 'interrupt_steer' WHERE thread_id = $1 AND id = $2",
+          "UPDATE chisabot_thread_inbox SET demoted_worker_id = NULL, route_strategy = 'interrupt_steer' WHERE thread_id = $1 AND id = $2 AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')",
           [threadId, id],
         )
         .catch(() => {});
@@ -713,8 +837,11 @@ async function executeSmartDispatch(params: {
         }
       } else {
         const claimed = await inbox.claimForDelegation(threadId, id, actorId);
-        inserted = Boolean(claimed);
-        if (existingItem.deliveryMode === "queue") {
+        inserted = claimed.claimed;
+        if (
+          existingItem.deliveryMode === "queue" &&
+          (claimed.claimed || claimed.alreadyDelegated)
+        ) {
           await store
             .appendUserMessageInTx(context.database.$client, threadId, message)
             .catch(() => {});
@@ -725,6 +852,7 @@ async function executeSmartDispatch(params: {
       let saved = await inbox.get(threadId, id);
       let status = saved?.status ?? "delegated";
       let triageWorkerId = saved?.triageWorkerId ?? null;
+      let workerTitle = saved?.workerTitle ?? null;
       const effectiveMessage = saved?.message ?? message;
       if (status === "delegated") {
         if (!triageWorkerId || inserted) {
@@ -749,6 +877,7 @@ async function executeSmartDispatch(params: {
               taskInput,
             });
             triageWorkerId = started.id;
+            workerTitle = started.title;
             saved =
               (await inbox.attachDelegatedWorker(
                 threadId,
@@ -771,7 +900,6 @@ async function executeSmartDispatch(params: {
       }
 
       if (status === "delegated" && triageWorkerId) {
-        await broadcastInboxUpdated(context, threadId, actorId);
         const contract = resolveCommittedTriageContractV2({
           messageId: id,
           committedAction: "delegated_new_to_background",
@@ -779,6 +907,16 @@ async function executeSmartDispatch(params: {
           fallbackUsed: decision.fallbackUsed,
           workerId: triageWorkerId,
         });
+        await inbox
+          .updateTriageContract(threadId, id, {
+            overrideEligible: contract.overrideEligible,
+            overrideAction: contract.overrideAction ?? null,
+            overrideExpiresAt: contract.overrideExpiresAt ?? null,
+            safeBoundaryRequired: false,
+            workerTitle,
+          })
+          .catch(() => null);
+        await broadcastInboxUpdated(context, threadId, actorId);
         return Response.json({
           queued: true,
           mode: "smart",
@@ -793,6 +931,7 @@ async function executeSmartDispatch(params: {
             ? { overrideExpiresAt: contract.overrideExpiresAt }
             : {}),
           workerId: triageWorkerId,
+          ...(workerTitle ? { workerTitle } : {}),
           steerAction: "delegated",
           triage: {
             status: "parallel",
@@ -823,6 +962,8 @@ async function executeSmartDispatch(params: {
 
     // 4. interrupt_steer (immediate steer-cut or safe-boundary steer; ZERO holdRemovableForOverride downgrade!)
     const alreadySaved = await inbox.get(threadId, id);
+    const holdNewWhilePaused =
+      !existingItem && (await inbox.isPaused(threadId));
     if (!alreadySaved) {
       try {
         await inbox.enqueue({
@@ -839,6 +980,9 @@ async function executeSmartDispatch(params: {
             runner.recordPersistedUserMessage(threadId, message);
           },
         });
+        if (holdNewWhilePaused) {
+          await inbox.holdItem(threadId, id, actorId, "user_stop");
+        }
       } catch (error) {
         runner.removePersistedUserMessage(threadId, id);
         throw new LocalConversationError(
@@ -865,6 +1009,7 @@ async function executeSmartDispatch(params: {
     }
     const preSteer = await inbox.get(threadId, id);
     if (
+      !holdNewWhilePaused &&
       preSteer &&
       ["held", "paused", "owed", "stopped"].includes(preSteer.status)
     ) {
@@ -873,7 +1018,18 @@ async function executeSmartDispatch(params: {
     }
 
     const saved = await inbox.get(threadId, id);
-    const effectiveMessage = saved?.message ?? message;
+    if (
+      !saved ||
+      saved.status === "withdrawn" ||
+      saved.status === "answered" ||
+      saved.status === "delegated"
+    ) {
+      return Response.json(
+        { error: "Queue item is no longer pending" },
+        { status: 409 },
+      );
+    }
+    const effectiveMessage = saved.message;
     const steered = await runner.steerActive(threadId, effectiveMessage, {
       forceCut: plan.canSteerCut,
     });
@@ -900,30 +1056,7 @@ async function executeSmartDispatch(params: {
           recentTools: activeCtx.recentTools,
         });
       }
-      runner.emitTurnHandoff(threadId, {
-        kind: "interrupted",
-        threadId,
-        messageId: id,
-        fromRunId: activeCtx.runId,
-        fromMessageId: activeCtx.originMessageId,
-        rationaleZh: plan.rationaleZh,
-      });
     }
-    await broadcastInboxUpdated(context, threadId, actorId);
-
-    const finalItem = await inbox.get(threadId, id);
-    if (
-      !finalItem ||
-      finalItem.status === "held" ||
-      finalItem.status === "paused" ||
-      finalItem.status === "withdrawn"
-    ) {
-      return Response.json(
-        { error: "Queue item is no longer pending" },
-        { status: 409 },
-      );
-    }
-
     const contract =
       committedAction === "safe_boundary_steer"
         ? {
@@ -939,6 +1072,77 @@ async function executeSmartDispatch(params: {
             canDemoteCurrent: activeCtx.canDemoteCurrent || canStartWorker,
             hasDemoteSnapshot: snapshotSaved,
           });
+    await inbox
+      .updateTriageContract(threadId, id, {
+        overrideEligible: contract.overrideEligible,
+        overrideAction: contract.overrideAction ?? null,
+        overrideExpiresAt: contract.overrideExpiresAt ?? null,
+        safeBoundaryRequired: plan.safeBoundaryRequired,
+        workerTitle: null,
+      })
+      .catch(() => null);
+    if (isCut) {
+      runner.emitTurnHandoff(threadId, {
+        kind: "interrupted",
+        threadId,
+        messageId: id,
+        fromRunId: activeCtx.runId,
+        fromMessageId: activeCtx.originMessageId,
+        rationaleZh: plan.rationaleZh,
+        canRestoreToBackground:
+          contract.overrideEligible === true &&
+          contract.overrideAction === "restore_interrupted_to_background",
+        overrideEligible: contract.overrideEligible,
+        ...(contract.overrideAction
+          ? { overrideAction: contract.overrideAction }
+          : {}),
+        ...(contract.overrideExpiresAt !== undefined
+          ? { overrideExpiresAt: contract.overrideExpiresAt }
+          : {}),
+        workerId: null,
+      });
+    }
+    await broadcastInboxUpdated(context, threadId, actorId);
+
+    let finalItem = await inbox.get(threadId, id);
+    let dispatchedRun: { nextRunId: string; commandId: string } | null = null;
+    if (
+      finalItem &&
+      (finalItem.status === "queued" || finalItem.status === "paused")
+    ) {
+      if (await inbox.isPaused(threadId)) {
+        finalItem =
+          (await inbox.holdItem(threadId, id, actorId, "user_stop")) ??
+          finalItem;
+        await broadcastInboxUpdated(context, threadId, actorId);
+      } else if (
+        finalItem.status === "queued" &&
+        !runner.isActive(threadId)
+      ) {
+        const dispatched = await dispatchIdleInboxItem(context, {
+          threadId,
+          actorId,
+          agentId,
+          itemId: id,
+          restoreStatus: "queued",
+          wasPaused: false,
+        }).catch(() => null);
+        if (dispatched) {
+          dispatchedRun = {
+            nextRunId: dispatched.nextRunId,
+            commandId: dispatched.commandId,
+          };
+          finalItem = (await inbox.get(threadId, id)) ?? finalItem;
+        }
+        await broadcastInboxUpdated(context, threadId, actorId);
+      }
+    }
+    if (!finalItem || finalItem.status === "withdrawn") {
+      return Response.json(
+        { error: "Queue item is no longer pending" },
+        { status: 409 },
+      );
+    }
 
     return Response.json({
       queued: true,
@@ -954,6 +1158,16 @@ async function executeSmartDispatch(params: {
         : {}),
       ...(contract.overrideExpiresAt !== undefined
         ? { overrideExpiresAt: contract.overrideExpiresAt }
+        : {}),
+      ...(finalItem.status === "held"
+        ? { held: true, holdReason: finalItem.holdReason ?? "user_stop" }
+        : {}),
+      ...(dispatchedRun
+        ? {
+            dispatched: true,
+            nextRunId: dispatchedRun.nextRunId,
+            commandId: dispatchedRun.commandId,
+          }
         : {}),
       steerAction: steered.action,
       triage: {
@@ -1174,25 +1388,8 @@ export async function handleInboxPostRoute(
       });
     }
 
-    if (!runner.isActive(threadId)) return Response.json({ queued: false });
     if (runner.isStopping(threadId))
       return Response.json({ queued: false, stopping: true });
-
-    const [alreadyInTranscript] = await database.$client.unsafe<
-      { found: boolean }[]
-    >(
-      `SELECT EXISTS (
-         SELECT 1
-         FROM chisabot_local_threads,
-              jsonb_array_elements(
-                CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
-              ) AS elem
-         WHERE id = $1 AND elem->>'id' = $2
-       ) AS found`,
-      [threadId, id],
-    );
-    if (alreadyInTranscript?.found)
-      return Response.json({ queued: true, status: "read", messageId: id });
 
     const effectiveMode: BusySendMode =
       explicitMode ??
@@ -1211,6 +1408,62 @@ export async function handleInboxPostRoute(
       resolvedInbox,
       new Date().toISOString(),
     );
+
+    // Paused thread: a new message is parked as a held item (never starts a run or clears pause).
+    if (await inbox.isPaused(threadId)) {
+      try {
+        await inbox.enqueue({
+          threadId,
+          ownerUserId: actorId,
+          message,
+          deliveryMode: effectiveMode === "queue" ? "queue" : "steer",
+          initialStatus: "held",
+          holdReason: "user_stop",
+          beforeInsert: async (sql) => {
+            await retainInboxAttachments(sql, { actorId, threadId }, message);
+          },
+        });
+      } catch (error) {
+        throw new LocalConversationError(
+          error instanceof Error ? error.message : "Queue is full",
+          429,
+        );
+      }
+      const saved = await inbox.get(threadId, id);
+      await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({
+        queued: true,
+        held: true,
+        status: saved?.status ?? "held",
+        mode: effectiveMode === "queue" ? "queue" : "smart",
+        messageId: id,
+        inboxItemId: id,
+        holdReason: saved?.holdReason ?? "user_stop",
+        committedAction: "queued" as TriageCommittedAction,
+        overrideEligible: false,
+        queueOrder: saved?.queueOrder ?? 0,
+        ...(saved ? { item: saved } : {}),
+        ...(fullMessage ? { message: saved?.message ?? message } : {}),
+      });
+    }
+
+    if (!runner.isActive(threadId)) return Response.json({ queued: false });
+
+    const [alreadyInTranscript] = await database.$client.unsafe<
+      { found: boolean }[]
+    >(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM chisabot_local_threads,
+              jsonb_array_elements(
+                CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+              ) AS elem
+         WHERE id = $1 AND elem->>'id' = $2
+       ) AS found`,
+      [threadId, id],
+    );
+    if (alreadyInTranscript?.found)
+      return Response.json({ queued: true, status: "read", messageId: id });
 
     // Queue Mode: strict transcript purity (NEVER append to chisabot_local_threads.messages!)
     if (effectiveMode === "queue") {
@@ -1282,12 +1535,10 @@ export async function handleInboxPatchRoute(
     if (body.action === "clear_held") {
       const cleared = await inbox.clearHeld(threadId, actorId);
       for (const item of cleared) {
-        if (item.deliveryMode !== "queue") {
-          runner.removePersistedUserMessage(threadId, item.id);
-          await store
-            .removePersistedUserMessage(threadId, item.id)
-            .catch(() => {});
-        }
+        runner.removePersistedUserMessage(threadId, item.id);
+        await store
+          .removePersistedUserMessage(threadId, item.id)
+          .catch(() => {});
       }
       await broadcastInboxUpdated(context, threadId, actorId);
       return Response.json({
@@ -1305,7 +1556,9 @@ export async function handleInboxPatchRoute(
         typeof body.id === "string" && body.id.trim().length > 0
           ? body.id.trim()
           : undefined;
+      const wasPaused = await inbox.isPaused(threadId);
       const resumed = await inbox.resumeHeld(threadId, actorId, targetId);
+      const restoreStatus: "queued" | "held" = wasPaused ? "held" : "queued";
       let dispatched = false;
       let nextRunId: string | undefined;
       let commandId: string | undefined;
@@ -1334,8 +1587,14 @@ export async function handleInboxPatchRoute(
             });
           } catch (error) {
             await inbox
-              .restoreClaimed(threadId, claimed.id, allocatedRunId, "queued")
+              .restoreClaimed(
+                threadId,
+                claimed.id,
+                allocatedRunId,
+                restoreStatus,
+              )
               .catch(() => null);
+            await inbox.setPaused(threadId, wasPaused).catch(() => {});
             runner.resolvePendingHandoff(threadId, allocatedRunId);
             throw error;
           }
@@ -1356,7 +1615,8 @@ export async function handleInboxPatchRoute(
                 actorId,
                 itemId: claimed.id,
                 runId: allocatedRunId,
-                restoreStatus: "queued",
+                restoreStatus,
+                restorePaused: wasPaused,
               }),
             );
           dispatched = true;
@@ -1493,8 +1753,11 @@ export async function handleInboxPatchRoute(
         fromRunId: consumed.runId,
         fromMessageId: consumed.userMessageId,
         toWorkerId: started.id,
+        workerId: started.id,
         workerTitle: started.title,
         demotionMode: "snapshot_handoff",
+        canRestoreToBackground: false,
+        overrideEligible: false,
       });
       await broadcastInboxUpdated(context, threadId, actorId);
       return Response.json({
@@ -1602,22 +1865,21 @@ export async function handleInboxPatchRoute(
     }
 
     if (body.action === "remove") {
-      const current = await inbox.get(threadId, id);
-      const removedFromActive = await runner.updateActiveQueueItem(threadId, {
-        itemId: id,
-        action: { kind: "remove" },
+      return runner.withHandoffLock(threadId, async () => {
+        const removedFromActive = await runner.updateActiveQueueItem(threadId, {
+          itemId: id,
+          action: { kind: "remove" },
+        });
+        const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
+          allowRead: removedFromActive.updated,
+        });
+        if (withdrawn) {
+          runner.removePersistedUserMessage(threadId, id);
+          await store.removePersistedUserMessage(threadId, id).catch(() => {});
+          await broadcastInboxUpdated(context, threadId, actorId);
+        }
+        return Response.json({ ok: withdrawn, withdrawn });
       });
-      const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
-        allowRead: removedFromActive.updated,
-      });
-      if (withdrawn && current?.deliveryMode !== "queue") {
-        runner.removePersistedUserMessage(threadId, id);
-        await store.removePersistedUserMessage(threadId, id).catch(() => {});
-      }
-      if (withdrawn) {
-        await broadcastInboxUpdated(context, threadId, actorId);
-      }
-      return Response.json({ ok: withdrawn, withdrawn });
     }
 
     if (body.action === "edit") {
@@ -1744,6 +2006,7 @@ export async function handleInboxPatchRoute(
           await inbox
             .restoreClaimed(threadId, claimed.id, nextRunId, restoreStatus)
             .catch(() => null);
+          await inbox.setPaused(threadId, wasPaused).catch(() => {});
           runner.resolvePendingHandoff(threadId, nextRunId);
           throw new LocalConversationError(
             "Server turn dispatcher is not configured",
@@ -1869,22 +2132,21 @@ export async function handleInboxDeleteRoute(
     const id = (url.searchParams.get("id") ?? "").trim();
     if (!id || id.length > 128)
       throw new LocalConversationError("Message id is required", 400);
-    const current = await inbox.get(threadId, id);
-    const removedFromActive = await runner.updateActiveQueueItem(threadId, {
-      itemId: id,
-      action: { kind: "remove" },
+    return runner.withHandoffLock(threadId, async () => {
+      const removedFromActive = await runner.updateActiveQueueItem(threadId, {
+        itemId: id,
+        action: { kind: "remove" },
+      });
+      const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
+        allowRead: removedFromActive.updated,
+      });
+      if (withdrawn) {
+        runner.removePersistedUserMessage(threadId, id);
+        await store.removePersistedUserMessage(threadId, id).catch(() => {});
+        await broadcastInboxUpdated(context, threadId, actorId);
+      }
+      return Response.json({ withdrawn });
     });
-    const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
-      allowRead: removedFromActive.updated,
-    });
-    if (withdrawn && current?.deliveryMode !== "queue") {
-      runner.removePersistedUserMessage(threadId, id);
-      await store.removePersistedUserMessage(threadId, id).catch(() => {});
-    }
-    if (withdrawn) {
-      await broadcastInboxUpdated(context, threadId, actorId);
-    }
-    return Response.json({ withdrawn });
   }
   return undefined;
 }

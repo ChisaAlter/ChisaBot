@@ -717,6 +717,7 @@ export async function createLocalConversations(
         try {
           if (runner.isActive(threadId)) return;
           if (await inbox.isPaused(threadId)) {
+            await inbox.holdQueuedSteer(threadId, "user_stop").catch(() => 0);
             if (pendingQueuedDrain) {
               await commands
                 .status(threadId, pendingQueuedDrain.nextRunId, "failed")
@@ -728,6 +729,7 @@ export async function createLocalConversations(
             }
             return;
           }
+          const stopGenerationBefore = await inbox.stopGeneration(threadId);
           const nextRunId = pendingQueuedDrain?.nextRunId ?? randomUUID();
           const claimed = await inbox.claimNextQueued(
             threadId,
@@ -740,6 +742,19 @@ export async function createLocalConversations(
                 .status(threadId, nextRunId, "failed")
                 .catch(() => {});
             }
+            runner.resolvePendingHandoff(threadId, nextRunId);
+            return;
+          }
+          if (
+            (await inbox.isPaused(threadId)) ||
+            (await inbox.stopGeneration(threadId)) !== stopGenerationBefore
+          ) {
+            await inbox
+              .restoreClaimed(threadId, claimed.id, nextRunId, "held", "user_stop")
+              .catch(() => null);
+            await commands
+              .status(threadId, nextRunId, "failed")
+              .catch(() => {});
             runner.resolvePendingHandoff(threadId, nextRunId);
             return;
           }
@@ -819,6 +834,12 @@ export async function createLocalConversations(
           runner.resolvePendingHandoff(threadId, nextRunId);
           return;
         }
+        const stopGenerationBefore = await inbox.stopGeneration(threadId);
+        if (await inbox.isPaused(threadId)) {
+          await commands.status(threadId, nextRunId, "failed").catch(() => {});
+          runner.resolvePendingHandoff(threadId, nextRunId);
+          return;
+        }
         const claimed = await inbox
           .claimItemById(
             threadId,
@@ -828,6 +849,17 @@ export async function createLocalConversations(
           )
           .catch(() => null);
         if (!claimed) {
+          await commands.status(threadId, nextRunId, "failed").catch(() => {});
+          runner.resolvePendingHandoff(threadId, nextRunId);
+          return;
+        }
+        if (
+          (await inbox.isPaused(threadId)) ||
+          (await inbox.stopGeneration(threadId)) !== stopGenerationBefore
+        ) {
+          await inbox
+            .restoreClaimed(threadId, claimed.id, nextRunId, "held", "user_stop")
+            .catch(() => null);
           await commands.status(threadId, nextRunId, "failed").catch(() => {});
           runner.resolvePendingHandoff(threadId, nextRunId);
           return;

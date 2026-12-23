@@ -173,13 +173,59 @@ export async function handleThreadGetRoutes(
             (entry.status === "held" || entry.status === "paused") &&
             entry.holdReason,
         )?.holdReason ?? null;
+      const itemsWithTriage = items.map((entry) => {
+        const hasTriageSignal =
+          Boolean(entry.triageStatus) ||
+          Boolean(entry.triageWorkerId) ||
+          Boolean(entry.demotedWorkerId) ||
+          entry.status === "delegated" ||
+          entry.routeStrategy === "status_check" ||
+          entry.overrideEligible === true ||
+          Boolean(entry.safeBoundaryRequired) ||
+          Boolean(entry.workerTitle) ||
+          Boolean(entry.statusSnapshot);
+        if (!hasTriageSignal) return entry;
+        return {
+          ...entry,
+          triage: {
+            ...(entry.triageStatus ? { status: entry.triageStatus } : {}),
+            ...(typeof entry.triageConfidence === "number"
+              ? { confidence: entry.triageConfidence }
+              : {}),
+            ...(entry.overrideEligible !== undefined
+              ? { overrideEligible: entry.overrideEligible }
+              : {}),
+            ...(entry.overrideAction
+              ? { overrideAction: entry.overrideAction }
+              : {}),
+            ...(entry.overrideExpiresAt !== undefined &&
+            entry.overrideExpiresAt !== null
+              ? { overrideExpiresAt: entry.overrideExpiresAt }
+              : {}),
+            ...(entry.safeBoundaryRequired !== undefined
+              ? { safeBoundaryRequired: entry.safeBoundaryRequired }
+              : {}),
+            ...(entry.workerTitle ? { workerTitle: entry.workerTitle } : {}),
+            ...(entry.triageWorkerId ?? entry.demotedWorkerId
+              ? { workerId: entry.triageWorkerId ?? entry.demotedWorkerId }
+              : {}),
+            ...(entry.demotedWorkerId
+              ? { demotedWorkerId: entry.demotedWorkerId }
+              : {}),
+            ...(entry.statusSnapshot
+              ? { statusSnapshot: entry.statusSnapshot }
+              : {}),
+            messageId: entry.id,
+          },
+        };
+      });
       return Response.json({
         running,
         activeRunId,
         activePhase,
         paused,
         heldReason,
-        items,
+        items: itemsWithTriage,
       });
     }
     if (operation === "workers")

@@ -349,11 +349,16 @@ export type TurnHandoffEventPayload = {
   fromRunId: string;
   fromMessageId?: string | null;
   toWorkerId?: string | null;
+  workerId?: string | null;
   workerTitle?: string | null;
   demotionMode?: string | null;
   nextRunId?: string | null;
   commandId?: string | null;
   rationaleZh?: string | null;
+  canRestoreToBackground?: boolean;
+  overrideEligible?: boolean;
+  overrideAction?: TriageOverrideAction;
+  overrideExpiresAt?: number;
 };
 
 /** 兼容 Wave 1 过渡期的旧前端 `CommittedTriageAction` 取值（Wave 2 切换至规范 8 值后可收口）。 */
