@@ -79,21 +79,59 @@ export function stripProvenanceNote(text: string): string {
   return text.replace(NOTE_PREFIX, "");
 }
 
-/** The authority an audit initiator carries when it reaches a Bot. */
+/** Validate a stored or forwarded authority against the closed set. */
+export function parseProvenanceAuthority(
+  value: unknown,
+): ProvenanceAuthority | undefined {
+  return typeof value === "string" &&
+    (PROVENANCE_AUTHORITIES as readonly string[]).includes(value)
+    ? (value as ProvenanceAuthority)
+    : undefined;
+}
+
+/** Read the server-stamped authority from a run's forwarded props. */
+export function authorityFromForwardedProps(
+  forwarded: unknown,
+): ProvenanceAuthority | undefined {
+  if (!forwarded || typeof forwarded !== "object" || Array.isArray(forwarded))
+    return undefined;
+  return parseProvenanceAuthority(
+    (forwarded as Record<string, unknown>).chisabotAuthority,
+  );
+}
+
+/**
+ * The authority an audit initiator carries when it reaches a Bot.
+ *
+ * Missing initiators fail closed: an old or background path without provenance is information only,
+ * never the person's own request. A handoff needs its explicit source (see authorityForHandoff),
+ * because only the hop's own record knows whether it was the owner's delegation or a relay.
+ */
 export function authorityForInitiator(
   initiator:
     | { kind: string; id?: string }
     | null
     | undefined,
 ): ProvenanceAuthority {
-  if (!initiator || initiator.kind === "person") return AUTHORITY.ownRequest;
+  if (!initiator) return AUTHORITY.informationOnly;
+  if (initiator.kind === "person") return AUTHORITY.ownRequest;
   if (
     initiator.kind === "routine" ||
-    initiator.kind === "handoff" ||
     initiator.kind === "responsibility" ||
     initiator.kind === "workflow"
   )
     return AUTHORITY.onBehalf;
+  return AUTHORITY.informationOnly;
+}
+
+/** Authority for a Bot-to-Bot hop: owner-delegated forward hops are on-behalf; relays and deeper hops are information only. */
+export function authorityForHandoff(input: {
+  answerIn?: string;
+  initiator?: { kind: string } | null;
+}): ProvenanceAuthority {
+  if (input.answerIn) return AUTHORITY.informationOnly;
+  const kind = input.initiator?.kind;
+  if (kind === "person" || kind === "routine") return AUTHORITY.onBehalf;
   return AUTHORITY.informationOnly;
 }
 

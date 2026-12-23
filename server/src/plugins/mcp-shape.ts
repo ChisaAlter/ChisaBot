@@ -28,6 +28,7 @@ type HeldResult = {
   text: string;
   bytes: number;
   createdAt: number;
+  lastAccessedAt: number;
 };
 
 const held = new Map<string, HeldResult>();
@@ -40,7 +41,7 @@ function scopeKey(scope: HeldResultScope): string {
 
 function pruneHeld(now = Date.now()): void {
   for (const [handle, entry] of held) {
-    if (now - entry.createdAt > HELD_RESULT_TTL_MS) {
+    if (now - entry.lastAccessedAt > HELD_RESULT_TTL_MS) {
       held.delete(handle);
       heldBytes -= entry.bytes;
     }
@@ -61,29 +62,75 @@ export function resetHeldResultsForTests(): void {
   nextHandle = 1;
 }
 
-function holdResult(scope: HeldResultScope, text: string): string {
+function holdResult(scope: HeldResultScope, text: string): string | null {
   pruneHeld();
-  const handle = `r${nextHandle++}`;
   const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_HELD_BYTES) return null;
+  const handle = `r${nextHandle++}`;
+  const now = Date.now();
   held.set(handle, {
     handle,
     scopeKey: scopeKey(scope),
     text,
     bytes,
-    createdAt: Date.now(),
+    createdAt: now,
+    lastAccessedAt: now,
   });
   heldBytes += bytes;
   pruneHeld();
-  return handle;
+  return held.has(handle) ? handle : null;
+}
+
+function boundedJson(value: unknown, maxChars: number, depth = 0): string {
+  if (maxChars <= 0) return "";
+  if (typeof value === "string") {
+    const clipped =
+      value.length > maxChars ? value.slice(0, maxChars) : value;
+    return JSON.stringify(clipped);
+  }
+  if (value === null || typeof value === "number" || typeof value === "boolean")
+    return String(value);
+  if (value === undefined) return "null";
+  if (
+    typeof value === "function" ||
+    typeof value === "symbol" ||
+    typeof value === "bigint"
+  )
+    return JSON.stringify(String(value));
+  if (depth > 4) return "…";
+  if (Array.isArray(value)) {
+    let out = "[";
+    for (let i = 0; i < value.length && out.length < maxChars; i += 1) {
+      if (i > 0) out += ",";
+      out += boundedJson(value[i], maxChars - out.length - 1, depth + 1);
+    }
+    if (value.length > 0 && out.length >= maxChars) out += "…";
+    return `${out}]`;
+  }
+  if (typeof value === "object") {
+    let out = "{";
+    const entries = Object.entries(value as Record<string, unknown>);
+    for (let i = 0; i < entries.length && out.length < maxChars; i += 1) {
+      const [key, entry] = entries[i] ?? ["", undefined];
+      if (i > 0) out += ",";
+      out += `${JSON.stringify(key)}:${boundedJson(
+        entry,
+        maxChars - out.length - 2,
+        depth + 1,
+      )}`;
+    }
+    if (entries.length > 0 && out.length >= maxChars) out += "…";
+    return `${out}}`;
+  }
+  return "";
 }
 
 function previewValue(value: unknown, maxChars: number): string {
   try {
-    const json = JSON.stringify(value);
-    if (json === undefined) return String(value);
+    const json = boundedJson(value, maxChars);
     return json.length > maxChars ? `${json.slice(0, maxChars)}…` : json;
   } catch {
-    return String(value);
+    return String(value).slice(0, maxChars);
   }
 }
 
@@ -180,6 +227,7 @@ export function shapeMcpResult(
     return { text, truncated: false, held: false };
   }
   const handle = holdResult(scope, text);
+  if (!handle) return { text, truncated: false, held: false };
   const header = `[result ${handle}: ${text.length} chars, stored in full. Use ${QUERY_RESULT_TOOL_NAME}({ result: "${handle}", query: "<JMESPath>" }) to read parts.]`;
   const shape = describeShape(
     parsed,
@@ -212,6 +260,9 @@ export function queryHeldResult(
       error: `结果 ${trimmedHandle || "(空)"} 不存在或已过期，请重新调用原工具获取。`,
     };
   }
+  entry.lastAccessedAt = Date.now();
+  held.delete(trimmedHandle);
+  held.set(trimmedHandle, entry);
   const trimmedQuery = query.trim();
   if (!trimmedQuery) {
     return { ok: false, error: "query 不能为空。" };
@@ -238,8 +289,32 @@ export function queryHeldResult(
       truncated: false,
     };
   }
-  const serialized =
-    typeof result === "string" ? result : JSON.stringify(result, null, 2);
+  if (
+    typeof result === "function" ||
+    typeof result === "symbol" ||
+    typeof result === "bigint"
+  ) {
+    return {
+      ok: false,
+      error: "查询结果不是可序列化的 JSON 值，请换一个表达式。",
+    };
+  }
+  let serialized: string | undefined;
+  try {
+    serialized =
+      typeof result === "string" ? result : JSON.stringify(result, null, 2);
+  } catch {
+    return {
+      ok: false,
+      error: "查询结果无法序列化为 JSON，请换一个表达式。",
+    };
+  }
+  if (serialized === undefined) {
+    return {
+      ok: false,
+      error: "查询结果无法序列化为 JSON，请换一个表达式。",
+    };
+  }
   if (serialized.length <= budget) {
     return { ok: true, text: serialized, truncated: false };
   }

@@ -4,7 +4,7 @@ import {
   AUTHORITY,
   type ProvenanceAuthority,
 } from "../../../shared/provenance";
-import type { ApprovalLevel } from "./level";
+import type { ApprovalLevel, ApprovalLevelSource } from "./level";
 import type {
   ApprovalCandidate,
   ApprovalPolicyOutcome,
@@ -309,6 +309,18 @@ export async function reviewAction(input: {
  * The whole decision, layer by layer. Safety first and unconditionally; then the strictest rule;
  * then the reviewer where it applies; then the person's own "ask before making changes" default.
  */
+/** Tools whose write is a workspace file edit, the only writes the `edits` level may allow. */
+const FILE_WRITE_TOOL_REFS = new Set([
+  "computer_write_file",
+  "devices/write_file",
+  "devices/edit_file",
+  "devices/apply_patch",
+]);
+
+export function isFileWriteToolRef(toolRef: string): boolean {
+  return FILE_WRITE_TOOL_REFS.has(toolRef);
+}
+
 export async function decideAction(input: {
   candidate: ApprovalCandidate;
   messages?: readonly Message[];
@@ -322,11 +334,27 @@ export async function decideAction(input: {
   askBeforeChanges: boolean;
   /** Delegated approval level, when one applies. Rules still override it. */
   approvalLevel?: ApprovalLevel;
+  /** Where the level came from; inherited levels cannot override the target owner's askBeforeChanges. */
+  approvalLevelSource?: ApprovalLevelSource;
   /** Where the request came from; information-only content cannot authorise an action. */
   authority?: ProvenanceAuthority;
   model?: ReviewModel;
 }): Promise<ApprovalPolicyOutcome> {
   const { candidate } = input;
+  const denyInformationOnly = (
+    outcome: ApprovalPolicyOutcome,
+  ): ApprovalPolicyOutcome =>
+    input.authority === AUTHORITY.informationOnly &&
+    outcome.behaviour === "allow" &&
+    candidate.effect !== "read"
+      ? {
+          behaviour: "ask",
+          source: "default",
+          reason:
+            "Information-only content cannot authorize this action; ask the person.",
+          ...(outcome.review ? { review: outcome.review } : {}),
+        }
+      : outcome;
   const safety = safetyRequirement(candidate);
   if (safety)
     return {
@@ -431,13 +459,13 @@ export async function decideAction(input: {
       sessionGrantMatches(grant, candidate, input.threadId as string, now),
     );
     if (activeGrant)
-      return {
+      return denyInformationOnly({
         behaviour: "allow",
         source: "session_grant",
         ruleId: activeGrant.id,
         reason: "Allowed for this conversation session.",
         ...(review ? { review } : {}),
-      };
+      });
   }
   if (matched?.rule.behaviour === "ask")
     return {
@@ -449,13 +477,13 @@ export async function decideAction(input: {
     };
   if (matched?.rule.behaviour === "pre_approved")
     return review?.preApproved && !review.failedClosed
-      ? {
+      ? denyInformationOnly({
           behaviour: "allow",
           source: matched.layer,
           ruleId: matched.rule.id,
           reason: "The person asked for this exact action in this run.",
           review,
-        }
+        })
       : {
           behaviour: "ask",
           source: matched.layer,
@@ -465,23 +493,24 @@ export async function decideAction(input: {
           ...(review ? { review } : {}),
         };
   if (matched?.rule.behaviour === "allow")
-    return {
+    return denyInformationOnly({
       behaviour: "allow",
       source: matched.layer,
       ruleId: matched.rule.id,
       reason: "A rule allows this kind of action.",
       ...(review ? { review } : {}),
-    };
+    });
   let outcome: ApprovalPolicyOutcome;
-  if (input.approvalLevel) {
+  const levelApplies =
+    Boolean(input.approvalLevel) &&
+    !(input.askBeforeChanges && input.approvalLevelSource !== "own");
+  if (levelApplies && input.approvalLevel) {
     const allowed =
       candidate.effect === "read" ||
       input.approvalLevel === "auto" ||
       input.approvalLevel === "full" ||
       (input.approvalLevel === "edits" &&
-        /(?:^|[/_])(write|edit|create|update|patch|append|save|computer_write_file)/i.test(
-          candidate.toolRef,
-        ));
+        isFileWriteToolRef(candidate.toolRef));
     outcome = allowed
       ? {
           behaviour: "allow",
@@ -512,19 +541,7 @@ export async function decideAction(input: {
       ...(review ? { review } : {}),
     };
   }
-  if (
-    input.authority === AUTHORITY.informationOnly &&
-    outcome.behaviour === "allow" &&
-    (outcome.source === "default" || outcome.source === "auto_review")
-  )
-    return {
-      behaviour: "ask",
-      source: "default",
-      reason:
-        "Information-only content cannot authorize this action; ask the person.",
-      ...(outcome.review ? { review: outcome.review } : {}),
-    };
-  return outcome;
+  return denyInformationOnly(outcome);
 }
 
 const HOST_RANK: Record<HostCommandPolicy, number> = {

@@ -10,7 +10,11 @@ import type { AppVariables } from "../auth/guards";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
 import type { TurnRunner } from "../turns/types";
-import { recordContinuationOutcome } from "./continuation-guard";
+import {
+  configureContinuationGuard,
+  recordContinuationOutcome,
+  resetContinuationGuard,
+} from "./continuation-guard";
 import {
   assertContinuationAvailable,
   ContinuationCancelled,
@@ -38,6 +42,7 @@ export function createConversationInteractions(
   } = {},
 ) {
   const sql = database.$client;
+  configureContinuationGuard(database);
   type Row = {
     call_id: string;
     thread_id: string;
@@ -149,10 +154,20 @@ export function createConversationInteractions(
         if (turnResult?.toolStats) {
           const guard = await recordContinuationOutcome(database, {
             threadId: row.thread_id,
-            outcome: { successfulToolCalls: turnResult.toolStats.succeeded },
+            outcome: {
+              successfulToolCalls: turnResult.toolStats.succeeded,
+              replyText: turnResult.replyText,
+            },
           });
-          if (guard.stalled)
+          if (guard.stalled) {
+            await resetContinuationGuard(database, row.thread_id);
             throw new ContinuationCancelled(guard.message ?? "stalled");
+          }
+          if (
+            guard.state.noProgressStrikes === 0 &&
+            guard.state.sameErrorStrikes === 0
+          )
+            await resetContinuationGuard(database, row.thread_id);
         }
       } catch (error) {
         if (
@@ -166,8 +181,10 @@ export function createConversationInteractions(
             threadId: row.thread_id,
             outcome: { successfulToolCalls: 0, error: error.message },
           });
-          if (guard.stalled)
+          if (guard.stalled) {
+            await resetContinuationGuard(database, row.thread_id);
             throw new ContinuationCancelled(guard.message ?? "stalled");
+          }
         }
         throw error;
       }

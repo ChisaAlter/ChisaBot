@@ -11,7 +11,11 @@ import {
   executionDeadline,
   withCapacityFeedback,
 } from "./capacity";
-import { recordContinuationOutcome } from "./continuation-guard";
+import {
+  configureContinuationGuard,
+  recordContinuationOutcome,
+  resetContinuationGuard,
+} from "./continuation-guard";
 import {
   assertContinuationAvailable,
   ContinuationCancelled,
@@ -51,6 +55,7 @@ export function createConfirmationResumer(options: {
   }): Promise<void> | void;
 }) {
   const { database, backend } = options;
+  configureContinuationGuard(database);
   const journal = createDshRunJournal(database);
   return async (
     ownerUserId: string,
@@ -242,10 +247,20 @@ export function createConfirmationResumer(options: {
         if (!turnResult?.toolStats) return;
         const guard = await recordContinuationOutcome(database, {
           threadId: targetThreadId,
-          outcome: { successfulToolCalls: turnResult.toolStats.succeeded },
+          outcome: {
+            successfulToolCalls: turnResult.toolStats.succeeded,
+            replyText: turnResult.replyText,
+          },
         });
-        if (guard.stalled)
+        if (guard.stalled) {
+          await resetContinuationGuard(database, targetThreadId);
           throw new ContinuationCancelled(guard.message ?? "stalled");
+        }
+        if (
+          guard.state.noProgressStrikes === 0 &&
+          guard.state.sameErrorStrikes === 0
+        )
+          await resetContinuationGuard(database, targetThreadId);
       } catch (error) {
         if (
           error instanceof ContinuationCancelled ||
@@ -258,8 +273,10 @@ export function createConfirmationResumer(options: {
             threadId: targetThreadId,
             outcome: { successfulToolCalls: 0, error: error.message },
           });
-          if (guard.stalled)
+          if (guard.stalled) {
+            await resetContinuationGuard(database, targetThreadId);
             throw new ContinuationCancelled(guard.message ?? "stalled");
+          }
         }
         throw error;
       }

@@ -108,6 +108,12 @@ function continuationState(row: ContinuationStateRow): ContinuationView {
   if (row.local_status === "capacity_wait") return { state: "queued" };
   if (["running", "reserved"].includes(row.local_status ?? ""))
     return { state: "running" };
+  if (row.finished && row.last_error)
+    return {
+      state: "failed",
+      error: publicErrorMessage(new Error(row.last_error)),
+      retryable: false,
+    };
   if (row.dsh_status === "waiting" || row.local_status === "finished")
     return { state: "completed" };
   if (
@@ -123,14 +129,7 @@ function continuationState(row: ContinuationStateRow): ContinuationView {
       ),
       retryable: false,
     };
-  if (row.finished)
-    return row.last_error
-      ? {
-          state: "failed",
-          error: publicErrorMessage(new Error(row.last_error)),
-          retryable: false,
-        }
-      : { state: "completed" };
+  if (row.finished) return { state: "completed" };
   if (row.attempts >= DEFAULT_MAX_ATTEMPTS && !row.claimed)
     return {
       state: "failed",

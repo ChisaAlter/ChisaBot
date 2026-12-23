@@ -1,14 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import {
+  ApprovalRefusedError,
+  currentApprovalContext,
+  currentApprovalGate,
+} from "../approvals/types";
 import type { HeadlessTool } from "../computer/headless-tools";
 import type { Database } from "../db/client";
 import { ensureGroupTodosTable } from "../db/runtime-tables/group-todo";
 import { groupBotThreads, groupTodos } from "../db/schema/group";
+import { REFUSAL_MARKER } from "../tools/contract";
+import { markUntrusted } from "../untrusted-content";
 
 export const GROUP_TODO_MAX_ITEMS = 100;
 export const GROUP_TODO_TEXT_MAX = 500;
 export const GROUP_TODO_ID_LENGTH = 8;
+export const GROUP_TODO_OUTPUT_MAX_CHARS = 8_000;
 
 export type GroupTodo = typeof groupTodos.$inferSelect;
 
@@ -37,12 +45,32 @@ export function shortGroupTodoId(): string {
 
 export function formatGroupTodos(todos: readonly GroupTodo[]): string {
   if (todos.length === 0) return "Group todo list is empty.";
-  return [
+  const lines = [
     `Group todo (${todos.length}/${GROUP_TODO_MAX_ITEMS}):`,
     ...todos.map(
       (todo) => `- [${todo.done ? "x" : " "}] ${todo.id} ${todo.text}`,
     ),
-  ].join("\n");
+  ];
+  let out = "";
+  let shown = 0;
+  for (const line of lines) {
+    const next = out ? `${out}\n${line}` : line;
+    if (next.length > GROUP_TODO_OUTPUT_MAX_CHARS) break;
+    out = next;
+    shown += 1;
+  }
+  if (shown < lines.length)
+    out += `\n…（还有 ${lines.length - shown} 行未显示，请用更小的范围查看）`;
+  return out;
+}
+
+function wrapGroupTodoOutput(text: string): string {
+  if (text === "Group todo list is empty.") return text;
+  const clipped =
+    text.length > GROUP_TODO_OUTPUT_MAX_CHARS
+      ? `${text.slice(0, GROUP_TODO_OUTPUT_MAX_CHARS)}…`
+      : text;
+  return markUntrusted(clipped, "group todo list");
 }
 
 export type GroupTodoStore = ReturnType<typeof createGroupTodoStore>;
@@ -181,8 +209,36 @@ export function groupTodoTool(options: {
       if (!parsed.success)
         return "That group_todo call was not valid: provide an action and the fields it needs.";
       const { action, text, id, done } = parsed.data;
+      if (!ownerUserId.trim() || !actorId.trim())
+        return `${REFUSAL_MARKER} group_todo is unavailable for this turn.`;
+      if (action !== "list") {
+        const gate = currentApprovalGate();
+        if (gate) {
+          try {
+            const approval = await gate({
+              actorId: ownerUserId,
+              botId: actorId,
+              toolRef: "group_todo",
+              effect: "write",
+              scope: channelId,
+              args: parsed.data,
+              target: { channelId, action },
+              continuation: currentApprovalContext(),
+            });
+            if (approval && "replay" in approval)
+              return typeof approval.replay === "string"
+                ? approval.replay
+                : JSON.stringify(approval.replay);
+          } catch (error) {
+            if (error instanceof ApprovalRefusedError)
+              return `${REFUSAL_MARKER} ${error.message}`;
+            throw error;
+          }
+        }
+      }
       try {
-        if (action === "list") return formatGroupTodos(await store.list(channelId));
+        if (action === "list")
+          return wrapGroupTodoOutput(formatGroupTodos(await store.list(channelId)));
         if (action === "add") {
           const todo = await store.add({
             channelId,
@@ -190,19 +246,25 @@ export function groupTodoTool(options: {
             text: text ?? "",
             createdBy: actorId,
           });
-          return `Added ${todo.id}: ${todo.text}\n${formatGroupTodos(await store.list(channelId))}`;
+          return wrapGroupTodoOutput(
+            `Added ${todo.id}: ${todo.text}\n${formatGroupTodos(await store.list(channelId))}`,
+          );
         }
         if (action === "check") {
           if (!id) return "check needs the todo id.";
           const todo = await store.check(channelId, id, done ?? true);
           if (!todo) return `No todo with id ${id} in this group.`;
-          return `Updated ${todo.id}: ${todo.done ? "done" : "open"}\n${formatGroupTodos(await store.list(channelId))}`;
+          return wrapGroupTodoOutput(
+            `Updated ${todo.id}: ${todo.done ? "done" : "open"}\n${formatGroupTodos(await store.list(channelId))}`,
+          );
         }
         if (action === "remove") {
           if (!id) return "remove needs the todo id.";
           const todo = await store.remove(channelId, id);
           if (!todo) return `No todo with id ${id} in this group.`;
-          return `Removed ${todo.id}: ${todo.text}\n${formatGroupTodos(await store.list(channelId))}`;
+          return wrapGroupTodoOutput(
+            `Removed ${todo.id}: ${todo.text}\n${formatGroupTodos(await store.list(channelId))}`,
+          );
         }
         const cleared = await store.clear(channelId);
         return `Cleared ${cleared} todo${cleared === 1 ? "" : "s"}.`;
@@ -222,7 +284,13 @@ export async function groupTodoToolsForTurn(
   const [row] = await database
     .select({ channelId: groupBotThreads.channelId })
     .from(groupBotThreads)
-    .where(eq(groupBotThreads.threadId, input.threadId))
+    .where(
+      and(
+        eq(groupBotThreads.threadId, input.threadId),
+        eq(groupBotThreads.ownerUserId, input.ownerUserId),
+        eq(groupBotThreads.agentId, input.agentId),
+      ),
+    )
     .limit(1);
   if (!row?.channelId) return [];
   return [

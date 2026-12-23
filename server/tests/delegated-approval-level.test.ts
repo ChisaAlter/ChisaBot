@@ -119,7 +119,7 @@ describe("approval levels and delegation", () => {
     const writeCandidate = {
       actorId: "user-1",
       botId: "bot-1",
-      toolRef: "connector/write_file",
+      toolRef: "computer_write_file",
       effect: "write",
       scope: "workspace",
       args: { path: "a.txt" },
@@ -186,6 +186,102 @@ describe("approval levels and delegation", () => {
         })
       ).behaviour,
     ).toBe("hand_off");
+  });
+
+  test("edits only allows workspace file write tools, not arbitrary refs containing write words", async () => {
+    const base = {
+      team: [],
+      personal: [],
+      customRulesEnabled: true,
+      autoReview: false,
+      askBeforeChanges: false,
+      approvalLevel: "edits" as const,
+    };
+    for (const toolRef of [
+      "github/create_issue",
+      "schedules/create",
+      "mcp/update_record",
+      "connector/write_file",
+      "connector/send_email",
+    ]) {
+      const outcome = await decideAction({
+        ...base,
+        candidate: {
+          actorId: "user-1",
+          botId: "bot-1",
+          toolRef,
+          effect: "write",
+          scope: "workspace",
+          args: {},
+        },
+      });
+      expect(outcome.behaviour).toBe("ask");
+    }
+    for (const toolRef of [
+      "computer_write_file",
+      "devices/write_file",
+      "devices/edit_file",
+      "devices/apply_patch",
+    ]) {
+      const outcome = await decideAction({
+        ...base,
+        candidate: {
+          actorId: "user-1",
+          botId: "bot-1",
+          toolRef,
+          effect: "write",
+          scope: "workspace",
+          args: {},
+        },
+      });
+      expect(outcome.behaviour).toBe("allow");
+    }
+  });
+
+  test("askBeforeChanges wins over inherited approval levels; only the target owner's own level relaxes it", async () => {
+    const candidate = {
+      actorId: "user-1",
+      botId: "bot-1",
+      toolRef: "computer_write_file",
+      effect: "write",
+      scope: "workspace",
+      args: { path: "a.txt" },
+    };
+    const base = {
+      candidate,
+      team: [],
+      personal: [],
+      customRulesEnabled: true,
+      autoReview: false,
+      askBeforeChanges: true,
+    } as const;
+    expect(
+      (
+        await decideAction({
+          ...base,
+          approvalLevel: "auto",
+          approvalLevelSource: "chief",
+        })
+      ).behaviour,
+    ).toBe("ask");
+    expect(
+      (
+        await decideAction({
+          ...base,
+          approvalLevel: "auto",
+          approvalLevelSource: "engine_cap",
+        })
+      ).behaviour,
+    ).toBe("ask");
+    expect(
+      (
+        await decideAction({
+          ...base,
+          approvalLevel: "auto",
+          approvalLevelSource: "own",
+        })
+      ).behaviour,
+    ).toBe("allow");
   });
 });
 
@@ -276,6 +372,18 @@ describe("delegated approval level in handoff (PGlite)", () => {
         envelope: { task: "external work" },
       }),
     ).toEqual({ ok: true, to: "bot-native", toName: "Native" });
+    // A multi-hop handoff still inherits the level flowing down the chain.
+    expect(
+      await desk.send({
+        from: {
+          ...fromRun,
+          runId: "run-4",
+          initiator: { kind: "handoff" as const, id: "bot-earlier" },
+        },
+        target: "Native",
+        envelope: { task: "multi-hop work" },
+      }),
+    ).toEqual({ ok: true, to: "bot-native", toName: "Native" });
 
     const rows = await db.$client.unsafe<
       { key: string; payload: HandoffWork }[]
@@ -292,6 +400,8 @@ describe("delegated approval level in handoff (PGlite)", () => {
     );
     expect(byTask.get("external work")?.approvalLevel).toBe("ask");
     expect(byTask.get("external work")?.approvalLevelSource).toBe("own");
+    expect(byTask.get("multi-hop work")?.approvalLevel).toBe("full");
+    expect(byTask.get("multi-hop work")?.approvalLevelSource).toBe("chief");
   });
 
   test("handoff delivery forwards the effective level to the target run", async () => {
@@ -346,5 +456,64 @@ describe("delegated approval level in handoff (PGlite)", () => {
       assertion: signHandoffDeliveryRun(work, ENCRYPTION_KEY),
     });
     expect(seenForwarded?.chisabotApprovalLevel).toBe("edits");
+    expect(seenForwarded?.chisabotApprovalLevelSource).toBe("engine_cap");
+    expect(seenForwarded?.chisabotAuthority).toBe("information only");
+  });
+
+  test("handoff delivery does not forward the default ask level", async () => {
+    let seenForwarded: Record<string, unknown> | undefined;
+    const agent = {
+      threadId: "",
+      setMessages() {},
+      getMessages() {
+        return [];
+      },
+      runAgent() {},
+    } as unknown as AbstractAgent;
+    const lock: ThreadLock = {
+      acquire: async ({ runId }) => ({ runId }),
+      renew: async () => {},
+      release: async () => {},
+    };
+    const runner: ThreadRunner = {
+      run: (request) => {
+        seenForwarded = (
+          request.input as { forwardedProps?: Record<string, unknown> }
+        )?.forwardedProps;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.complete();
+        });
+      },
+    };
+    const delivery = createHandoffDelivery({
+      agentFor: async () => agent,
+      history: async () => [],
+      runner,
+      lock,
+      mintThreadId: () => "scratch-1",
+      newRunId: () => "run-1",
+    });
+    const work: HandoffWork = {
+      fromBotId: "bot-from",
+      toBotId: "bot-to",
+      actorId: "user-1",
+      threadId: "thread-ask",
+      runId: "run-ask",
+      depth: 1,
+      task: "do work",
+      approvalLevel: "ask",
+      approvalLevelSource: "own",
+      initiator: { kind: "person" },
+    };
+    await delivery.deliver({
+      work,
+      message: "prompt",
+      assertion: signHandoffDeliveryRun(work, ENCRYPTION_KEY),
+    });
+    expect(seenForwarded?.chisabotApprovalLevel).toBeUndefined();
+    expect(seenForwarded?.chisabotApprovalLevelSource).toBeUndefined();
+    expect(seenForwarded?.chisabotAuthority).toBe(
+      "on their behalf at your level",
+    );
   });
 });

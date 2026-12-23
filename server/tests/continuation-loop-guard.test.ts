@@ -11,13 +11,18 @@ import type { Confirmations } from "../src/confirmations/service";
 import { createConversationBindings } from "../src/conversations/bindings";
 import { createConfirmationResumer } from "../src/conversations/confirmation-resume";
 import {
+  configureContinuationGuard,
   NO_PROGRESS_STRIKES,
   nextContinuationGuard,
   recordContinuationOutcome,
   resetContinuationGuard,
+  resetContinuationGuardForThread,
   SAME_ERROR_STRIKES,
 } from "../src/conversations/continuation-guard";
-import { ContinuationCancelled } from "../src/conversations/continuation-work";
+import {
+  ContinuationCancelled,
+  continuationView,
+} from "../src/conversations/continuation-work";
 import { createDshRunJournal } from "../src/conversations/run-journal";
 import { createPgliteDatabase, type Database } from "../src/db/client";
 import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
@@ -96,6 +101,15 @@ describe("continuation loop guard", () => {
     });
     expect(recovered.stalled).toBe(false);
     expect(recovered.state.noProgressStrikes).toBe(0);
+  });
+
+  test("a normal text reply counts as progress and resets the no-progress streak", () => {
+    const first = nextContinuationGuard(
+      { noProgressStrikes: 1, lastError: null, sameErrorStrikes: 0 },
+      { successfulToolCalls: 0, replyText: "Here is the answer." },
+    );
+    expect(first.stalled).toBe(false);
+    expect(first.state.noProgressStrikes).toBe(0);
   });
 
   test("three identical errors stall; a different error resets the same-error streak", () => {
@@ -228,6 +242,53 @@ describe("continuation loop guard persistence and resume integration (PGlite)", 
     expect(afterReset.state.noProgressStrikes).toBe(0);
   });
 
+  test("a stalled continuation shows failed(stalled) instead of completed", async () => {
+    const threadId = `thread-stalled-view-${++seq}`;
+    const runId = `confirmation:req-stalled-${seq}`;
+    await database.$client.unsafe(
+      `INSERT INTO chisabot_local_threads(id,owner_user_id,agent_id)
+       VALUES($1,$2,$3) ON CONFLICT (id) DO NOTHING`,
+      [threadId, OWNER_ID, AGENT_ID],
+    );
+    await database.$client.unsafe(
+      `INSERT INTO chisabot_local_runs(thread_id,run_id,status,finished_at)
+       VALUES($1,$2,'finished',now())`,
+      [threadId, runId],
+    );
+    await database.$client.unsafe(
+      `INSERT INTO work_items(kind,key,finished_at,last_error,payload)
+       VALUES('conversation.confirmation-response',$1,now(),$2,'{}'::jsonb)`,
+      [
+        `req-stalled-${seq}`,
+        "stalled: 续执行连续 2 次没有成功的工具调用，已停止重试。",
+      ],
+    );
+    const view = await continuationView(database, {
+      kind: "conversation.confirmation-response",
+      key: `req-stalled-${seq}`,
+      threadId,
+      runId,
+    });
+    expect(view?.state).toBe("failed");
+    if (view?.state === "failed") expect(view.error).toContain("stalled");
+  });
+
+  test("the configured guard can be reset for a new user turn without a database handle", async () => {
+    const threadId = `thread-reset-${++seq}`;
+    configureContinuationGuard(database);
+    await recordContinuationOutcome(database, {
+      threadId,
+      outcome: { successfulToolCalls: 0 },
+    });
+    await resetContinuationGuardForThread(threadId);
+    const next = await recordContinuationOutcome(database, {
+      threadId,
+      outcome: { successfulToolCalls: 0 },
+    });
+    expect(next.stalled).toBe(false);
+    expect(next.state.noProgressStrikes).toBe(1);
+  });
+
   test("two resumed confirmations with no successful tool call end as stalled", async () => {
     const ids = nextIds();
     await seedDshRun(ids.threadId, ids.runId);
@@ -242,7 +303,7 @@ describe("continuation loop guard persistence and resume integration (PGlite)", 
       }),
     } as unknown as Confirmations;
     const runTurn = (async () => ({
-      replyText: "nothing happened",
+      replyText: "",
       toolStats: { attempted: 0, succeeded: 0, failed: 0, errors: [] },
     })) as unknown as TurnRunner;
     const resume = createConfirmationResumer({
@@ -280,6 +341,7 @@ describe("continuation loop guard persistence and resume integration (PGlite)", 
     await expect(resume2(OWNER_ID, secondRequestId)).rejects.toBeInstanceOf(
       ContinuationCancelled,
     );
-    await expect(resume2(OWNER_ID, secondRequestId)).rejects.toThrow(/stalled/);
+    // A stall resets the guard so a later retry is not killed immediately.
+    await expect(resume2(OWNER_ID, secondRequestId)).resolves.toBeUndefined();
   });
 });

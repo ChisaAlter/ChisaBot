@@ -48,6 +48,36 @@ export function publicConversationError(error: unknown): string {
   return publicErrorMessage(error);
 }
 
+/**
+ * The only forwarded props a client may set. Everything else (approval level, signed run, bot id,
+ * deployment tools, authority, worker/inbox/schedule markers) is server-owned and stripped at
+ * admission so a request body cannot raise its own privileges.
+ */
+const CLIENT_FORWARDED_PROP_KEYS = new Set([
+  "panelAuthoring",
+  "chisabotRegenerateRevision",
+  "chisabotInboxResume",
+]);
+
+/** Keep only client-owned forwarded props; server-reserved keys are dropped. */
+export function sanitizeClientForwardedProps(
+  raw: unknown,
+  threadOverride: { reasoningEffort: string } | null,
+): Record<string, unknown> | undefined {
+  const rawForwarded = isPlainRecord(raw) ? raw : undefined;
+  const sanitized: Record<string, unknown> = {};
+  for (const key of CLIENT_FORWARDED_PROP_KEYS) {
+    if (rawForwarded && Object.hasOwn(rawForwarded, key))
+      sanitized[key] = rawForwarded[key];
+  }
+  if (threadOverride)
+    sanitized.chisabotThreadOverride = {
+      reasoningEffort: threadOverride.reasoningEffort,
+    };
+  if (Object.keys(sanitized).length > 0) return sanitized;
+  return rawForwarded === undefined ? undefined : {};
+}
+
 export type EventStreamReplayOptions = {
   registry: SseReplayRegistry;
   key: string;
@@ -243,16 +273,10 @@ export function createConversationRoutes(options: {
       id: actor.id,
       isAdmin: actor.role === "admin",
     });
-    const sanitizedForwardedProps = threadOverride
-      ? {
-          ...(isPlainRecord(rawInput.forwardedProps)
-            ? rawInput.forwardedProps
-            : {}),
-          chisabotThreadOverride: {
-            reasoningEffort: threadOverride.reasoningEffort,
-          },
-        }
-      : rawInput.forwardedProps;
+    const sanitizedForwardedProps = sanitizeClientForwardedProps(
+      rawInput.forwardedProps,
+      threadOverride,
+    );
     const input: import("@ag-ui/client").RunAgentInput =
       sanitizedForwardedProps !== rawInput.forwardedProps
         ? {

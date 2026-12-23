@@ -18,10 +18,16 @@ import {
   normalizeCommandTimeout,
 } from "../../../shared/command-timeout";
 import type { BrowserChallenge } from "../../../shared/computer-control";
-import { authorityForInitiator } from "../../../shared/provenance";
+import {
+  authorityForInitiator,
+  authorityFromForwardedProps,
+} from "../../../shared/provenance";
 import { getHarnessFlags } from "../admin/harness-settings";
 import { withRuntimeSurfaceTools } from "../agents/runtime-tool-context";
-import { approvalLevelFromForwardedProps } from "../approvals/level";
+import {
+  approvalLevelFromForwardedProps,
+  approvalLevelSourceFromForwardedProps,
+} from "../approvals/level";
 import {
   currentApprovalContext,
   withApprovalContext,
@@ -48,6 +54,43 @@ import {
   HumanHasControlError,
 } from "./gateway";
 import type { ControlState } from "./schema";
+
+/**
+ * Whether a tool result is a failure, using structured markers rather than only the legacy
+ * `Error:` / `Refused.` prefixes. Covers vendor errors, headless `{ ok: false }` results, and
+ * tool-error payloads (`{ error: ... }`).
+ */
+export function isToolFailureContent(content: unknown): boolean {
+  if (typeof content !== "string") return false;
+  const text = content.trim();
+  if (!text) return false;
+  if (
+    text.startsWith("Error:") ||
+    text.startsWith("Refused.") ||
+    text.startsWith("The vendor reported an error:") ||
+    text.startsWith("工具未完成：") ||
+    text.startsWith("设备操作失败：")
+  )
+    return true;
+  if (text.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        if (record.ok === false || record.isError === true) return true;
+        if (
+          record.error !== undefined &&
+          record.error !== null &&
+          record.error !== ""
+        )
+          return true;
+      }
+    } catch {
+      // Not JSON; fall through to success.
+    }
+  }
+  return false;
+}
 
 /** Client tools supplied by ChisaBot when the caller has no browser. */
 export type HeadlessTool = {
@@ -258,10 +301,21 @@ export class HeadlessToolsMiddleware extends Middleware {
                 context: request.context,
                 forwardedProps: request.forwardedProps,
                 initiator: this.initiator,
-                authority: authorityForInitiator(this.initiator),
+                authority:
+                  authorityFromForwardedProps(request.forwardedProps) ??
+                  authorityForInitiator(this.initiator),
                 ...(approvalLevelFromForwardedProps(request.forwardedProps)
                   ? {
                       approvalLevel: approvalLevelFromForwardedProps(
+                        request.forwardedProps,
+                      ),
+                    }
+                  : {}),
+                ...(approvalLevelSourceFromForwardedProps(
+                  request.forwardedProps,
+                )
+                  ? {
+                      approvalLevelSource: approvalLevelSourceFromForwardedProps(
                         request.forwardedProps,
                       ),
                     }
@@ -328,7 +382,7 @@ export class HeadlessToolsMiddleware extends Middleware {
               }
               error =
                 failure instanceof Error ? failure.message : String(failure);
-              content = JSON.stringify({ ok: false, error });
+              content = JSON.stringify({ ok: false, isError: true, error });
             }
             if (subscriber.closed) return;
             const message: Message = {

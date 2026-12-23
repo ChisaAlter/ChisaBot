@@ -104,6 +104,7 @@ import {
   withConfirmToolCall,
 } from "./confirmations/context";
 import { meterLanguageModel, meterRun } from "./context-usage";
+import { resetContinuationGuardForThread } from "./conversations/continuation-guard";
 import type { ModelKeyPool } from "./conversations/key-pool";
 import type { ModelProxyQuotaOptions } from "./conversations/model-connection-proxy";
 import { runAssertionValue } from "./conversations/protocol";
@@ -2100,6 +2101,8 @@ function remoteAgentWithStandingRole(
     next: AbstractAgent,
   ) => {
     markRunStage("assembled");
+    if (!input.resume?.length)
+      void resetContinuationGuardForThread(input.threadId).catch(() => {});
     const holdingsMessage = holdingsMessageFor(tools);
     const runAssertion = signRun
       ? signRun(
@@ -2405,6 +2408,8 @@ class BuiltInAgentWithSaneHistory extends BuiltInAgent {
 
   run(input: RunAgentInput): Observable<BaseEvent> {
     markRunStage("assembled");
+    if (!input.resume?.length)
+      void resetContinuationGuardForThread(input.threadId).catch(() => {});
     const effectiveOverride =
       parseSafeThreadTurnOverride(input.forwardedProps) ??
       this.turnOverride ??

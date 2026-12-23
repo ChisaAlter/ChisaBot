@@ -38,6 +38,7 @@ import {
   HeadlessToolSuspension,
   HeadlessToolsMiddleware,
   type HeadlessWaiting,
+  isToolFailureContent,
 } from "../computer/headless-tools";
 import { historyOrEmpty } from "../conversation-runtime";
 import {
@@ -45,6 +46,7 @@ import {
   executionClass,
   executionDeadline,
 } from "../conversations/capacity";
+import { resetContinuationGuardForThread } from "../conversations/continuation-guard";
 import { agentAcknowledgesStop } from "../conversations/dsh-settlement-kernel";
 import { assertConversationAdmissionOpenAsync } from "../conversations/maintenance";
 import { isGroupChatProps } from "../memory/tools";
@@ -303,6 +305,7 @@ export function createTurnRunner(options: {
     threadId,
     instruction,
     initiator: suppliedInitiator,
+    authority,
     continuation,
     signal,
     userMessage,
@@ -338,6 +341,8 @@ export function createTurnRunner(options: {
     const runId = suppliedRunId ?? crypto.randomUUID();
     if (!runId.trim())
       throw new Error("The headless turn needs a non-empty run id.");
+    if (!continuation)
+      await resetContinuationGuardForThread(threadId).catch(() => {});
 
     /*
      * THE ONE ADDITION over `runCanonicalChannelAgent`.
@@ -424,8 +429,18 @@ export function createTurnRunner(options: {
      * ownership on every event and pushes them to the gateway, which is the whole reason this file
      * exists rather than a bare `runAgent`.
      */
-    const effectiveForwardedProps = (continuation?.snapshot.forwardedProps ??
-      suppliedForwardedProps) as Record<string, unknown> | undefined;
+    const baseForwardedProps =
+      continuation?.snapshot.forwardedProps ?? suppliedForwardedProps;
+    const effectiveForwardedProps = authority
+      ? {
+          ...(baseForwardedProps &&
+          typeof baseForwardedProps === "object" &&
+          !Array.isArray(baseForwardedProps)
+            ? (baseForwardedProps as Record<string, unknown>)
+            : {}),
+          chisabotAuthority: authority,
+        }
+      : (baseForwardedProps as Record<string, unknown> | undefined);
     const groupProp = effectiveForwardedProps?.chisabotGroup as
       | { triggerMode?: unknown }
       | undefined;
@@ -534,8 +549,7 @@ export function createTurnRunner(options: {
         .filter((tool) => !tool.hidden)
         .map((tool) => tool.definition),
       context: continuation?.snapshot.context ?? [],
-      forwardedProps:
-        continuation?.snapshot.forwardedProps ?? suppliedForwardedProps,
+      forwardedProps: effectiveForwardedProps,
       ...(continuation
         ? {
             resume: [
@@ -739,12 +753,13 @@ export function createTurnRunner(options: {
               if (event.type === EventType.TOOL_CALL_RESULT) {
                 const content = (event as BaseEvent & { content?: unknown })
                   .content;
-                if (
-                  typeof content === "string" &&
-                  (content.startsWith("Error:") || content.startsWith("Refused."))
-                ) {
+                if (isToolFailureContent(content)) {
                   hasToolErrors = true;
-                  toolErrors.push(content.slice(0, 500));
+                  toolErrors.push(
+                    typeof content === "string"
+                      ? content.slice(0, 500)
+                      : JSON.stringify(content).slice(0, 500),
+                  );
                 } else {
                   successfulToolCalls += 1;
                 }

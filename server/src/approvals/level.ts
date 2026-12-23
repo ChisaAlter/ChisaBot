@@ -24,6 +24,14 @@ export function isApprovalLevel(value: unknown): value is ApprovalLevel {
   );
 }
 
+export function isApprovalLevelSource(
+  value: unknown,
+): value is ApprovalLevelSource {
+  return (
+    value === "own" || value === "chief" || value === "engine_cap"
+  );
+}
+
 export function parseApprovalLevel(
   value: unknown,
   fallback: ApprovalLevel = "ask",
@@ -115,6 +123,17 @@ export function approvalLevelFromForwardedProps(
     return undefined;
   const value = (forwarded as Record<string, unknown>).chisabotApprovalLevel;
   return isApprovalLevel(value) ? value : undefined;
+}
+
+/** Read where the delegated level came from (own config vs inherited chief vs engine cap). */
+export function approvalLevelSourceFromForwardedProps(
+  forwarded: unknown,
+): ApprovalLevelSource | undefined {
+  if (!forwarded || typeof forwarded !== "object" || Array.isArray(forwarded))
+    return undefined;
+  const value = (forwarded as Record<string, unknown>)
+    .chisabotApprovalLevelSource;
+  return isApprovalLevelSource(value) ? value : undefined;
 }
 
 /** Engine name for a profile: a remote endpoint is capped, a built-in Bot runs natively. */

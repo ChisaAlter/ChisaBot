@@ -1285,6 +1285,9 @@ export function createGroupConversations(deps: {
         initiator: turn.fromAgentId
           ? { kind: "handoff", id: turn.fromAgentId }
           : PERSON_INITIATOR,
+        authority: turn.fromAgentId
+          ? AUTHORITY.informationOnly
+          : AUTHORITY.ownRequest,
         // 群聊回合必须带标记：PersonalMemoryMiddleware 据此隔离 private/bot_private 记忆。
         forwardedProps: {
           isGroupChat: true,

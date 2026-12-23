@@ -6,9 +6,15 @@ import { z } from "zod";
 import type { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
 import type { RuntimeToolIdentity } from "../../../shared/conversations";
 import type { ActiveToolSummary } from "../../../shared/interaction-protocol";
-import { authorityForInitiator } from "../../../shared/provenance";
+import {
+  authorityForInitiator,
+  authorityFromForwardedProps,
+} from "../../../shared/provenance";
 import { withToolFailureRecovery } from "../agents/tool-failure-recovery";
-import { approvalLevelFromForwardedProps } from "../approvals/level";
+import {
+  approvalLevelFromForwardedProps,
+  approvalLevelSourceFromForwardedProps,
+} from "../approvals/level";
 import {
   type ApprovalContinuation,
   ApprovalRefusedError,
@@ -633,10 +639,19 @@ export function createDshToolGateway(
       toolName: input.name,
       args: input.args,
       ...(initiator ? { initiator } : {}),
-      authority: authorityForInitiator(initiator),
+      authority:
+        authorityFromForwardedProps(run.input.forwardedProps) ??
+        authorityForInitiator(initiator),
       ...(approvalLevelFromForwardedProps(run.input.forwardedProps)
         ? {
             approvalLevel: approvalLevelFromForwardedProps(
+              run.input.forwardedProps,
+            ),
+          }
+        : {}),
+      ...(approvalLevelSourceFromForwardedProps(run.input.forwardedProps)
+        ? {
+            approvalLevelSource: approvalLevelSourceFromForwardedProps(
               run.input.forwardedProps,
             ),
           }

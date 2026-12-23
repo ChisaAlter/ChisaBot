@@ -13,6 +13,7 @@
  */
 import type { AbstractAgent, BaseEvent } from "@ag-ui/client";
 import type { Observable } from "rxjs";
+import { authorityForHandoff } from "../../../shared/provenance";
 import type { AuditInitiator } from "../audit";
 import {
   type ExecutionClass,
@@ -396,8 +397,17 @@ export function createHandoffDelivery(options: {
               state: {},
               forwardedProps: {
                 chisabotRun: assertion,
-                ...(work.approvalLevel
-                  ? { chisabotApprovalLevel: work.approvalLevel }
+                chisabotAuthority: authorityForHandoff(work),
+                ...(work.approvalLevel && work.approvalLevel !== "ask"
+                  ? {
+                      chisabotApprovalLevel: work.approvalLevel,
+                      ...(work.approvalLevelSource
+                        ? {
+                            chisabotApprovalLevelSource:
+                              work.approvalLevelSource,
+                          }
+                        : {}),
+                    }
                   : {}),
               },
             },
