@@ -139,6 +139,9 @@ export async function startChisaBotServer(
     agentProfileStore,
     localBackend,
     hermeticReplay: foundation.hermeticReplay,
+    quotaService: foundation.quotaService,
+    resolveIsAdmin: async (userId) =>
+      (await identity.actorFor(userId)).role === "admin",
   });
 
   const approvals = createApprovalRuntimeService({
@@ -153,7 +156,8 @@ export async function startChisaBotServer(
       await localBackend.inbox.startExplicitTurn(threadId);
     },
     getApprovalComputerTools: () => approvalComputerToolsRef,
-    review: (prompt, signal) => modelStack.reviewModel(prompt, signal),
+    review: (prompt, signal, context) =>
+      modelStack.reviewModel(prompt, signal, context),
   });
 
   const { confirmations, confirmAwareGate } = createConfirmationGateStack({
@@ -190,16 +194,6 @@ export async function startChisaBotServer(
   });
   pluginStoreRef = infra.pluginStore;
 
-  const retentionSweeps = startRetentionSweeps(
-    config.databaseUrl,
-    config.auditRetentionDays,
-    infra.pageFrameStore,
-    {
-      localEventRetentionDays: config.localEventRetentionDays,
-      localEventRetentionKeepRuns: config.localEventRetentionKeepRuns,
-      database,
-    },
-  );
   const draftSweeps = startDraftSweeps(database, {
     localConversations: config.runtime.mode === "local",
   });
@@ -242,6 +236,25 @@ export async function startChisaBotServer(
     runtimeToolBinding,
     resourceLocks: localBackend.resourceLocks,
   });
+
+  const retentionSweeps = startRetentionSweeps(
+    config.databaseUrl,
+    config.auditRetentionDays,
+    infra.pageFrameStore,
+    {
+      localEventRetentionDays: config.localEventRetentionDays,
+      localEventRetentionKeepRuns: config.localEventRetentionKeepRuns,
+      database,
+      coreRetention: {
+        usageEventRetentionDays: config.usageEventRetentionDays,
+        conversationArtifactRetentionDays:
+          config.conversationArtifactRetentionDays,
+        chatFileRetentionDays: config.chatFileRetentionDays,
+      },
+      ...(dshInfra.dshRoot ? { dshRoot: dshInfra.dshRoot } : {}),
+      dshSessionRetentionDays: config.dshSessionRetentionDays,
+    },
+  );
 
   const mediaTools = await createMediaAndToolsServices({
     config,

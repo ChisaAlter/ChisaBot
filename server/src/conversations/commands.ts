@@ -5,6 +5,7 @@ import {
   regenerationRevision,
 } from "../../../shared/conversation-command";
 import type { Database } from "../db/client";
+import { trimInputMessagesToNew } from "./input-trim";
 
 export type ConversationCommandRecord = {
   thread_id: string;
@@ -54,8 +55,6 @@ export function createConversationCommands(database: Database) {
         forwardedProps: input.forwardedProps ?? null,
       });
       const runId = options?.runId?.trim() || randomUUID();
-      // The saved run input is replayable admission data, never a model credential or tool grant.
-      const saved = { ...input, runId, tools: [] };
       const executeAccept = async (tx: Pick<Database["$client"], "unsafe">) => {
         if (revision) {
           // Serialize with edits and branch selection, not with unrelated threads.
@@ -64,6 +63,18 @@ export function createConversationCommands(database: Database) {
             [input.threadId, owner],
           );
         }
+        // The saved run input is replayable admission data, never a model credential or tool grant.
+        // PERF-02: 只保留线程里还没有的新消息，避免每轮把整段历史双写进 commands。
+        const saved = {
+          ...input,
+          runId,
+          tools: [],
+          messages: await trimInputMessagesToNew(
+            tx,
+            input.threadId,
+            input.messages,
+          ),
+        };
         const inserted = await tx.unsafe<ConversationCommandRecord[]>(
           `INSERT INTO chisabot_conversation_commands(thread_id,command_id,run_id,owner_user_id,bot_id,payload,input)
           VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb) ON CONFLICT(thread_id,command_id) DO NOTHING RETURNING *`,

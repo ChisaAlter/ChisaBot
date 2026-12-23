@@ -539,6 +539,10 @@ type UploadAttempt = {
    */
   held: number;
   isMember: boolean;
+  /** PERF-09：该用户全部附件已用字节数。 */
+  usedBytes: string | number | bigint;
+  /** PERF-09：本次上传是否会超过用户总字节配额。 */
+  overQuota: boolean;
 };
 
 /**
@@ -819,8 +823,10 @@ export function setChannelUploadMirror(
 export function createChannelAttachmentRoutes(
   database: Database,
   requireUser: MiddlewareHandler<{ Variables: AppVariables }>,
+  options: { userQuotaBytes?: number } = {},
 ): Hono<{ Variables: AppVariables }> {
   const routes = new Hono<{ Variables: AppVariables }>();
+  const userQuotaBytes = Math.max(0, Math.floor(options.userQuotaBytes ?? 0));
 
   routes.post("/:channelId/attachments", requireUser, async (context) => {
     const actor = context.var.actor;
@@ -1061,6 +1067,11 @@ export function createChannelAttachmentRoutes(
           where attachments.uploaded_by = ${actor.id}::text
             and attachments.attached_at is null
         ),
+        total as (
+          select coalesce(sum(size_bytes), 0)::bigint as used
+          from attachments
+          where attachments.uploaded_by = ${actor.id}::text
+        ),
         written as (
           insert into attachments (channel_id, uploaded_by, upload_group, name, mime_type, size_bytes, bytes)
           select
@@ -1071,9 +1082,11 @@ export function createChannelAttachmentRoutes(
             ${mimeType}::text,
             ${bytes.byteLength}::integer,
             ${Buffer.from(bytes)}::bytea
-          from membership, staged, held
+          from membership, staged, held, total
           where staged.waiting < ${MAX_ATTACHMENTS_PER_MESSAGE}::integer
             and held.waiting < ${MAX_STAGED_ATTACHMENTS_PER_UPLOADER}::integer
+            and (${userQuotaBytes}::bigint = 0
+              or total.used + ${bytes.byteLength}::bigint <= ${userQuotaBytes}::bigint)
           returning id, name, mime_type, size_bytes
         )
         select
@@ -1083,9 +1096,13 @@ export function createChannelAttachmentRoutes(
           written.size_bytes as "sizeBytes",
           staged.waiting as "waiting",
           held.waiting as "held",
+          total.used as "usedBytes",
+          (${userQuotaBytes}::bigint > 0
+            and total.used + ${bytes.byteLength}::bigint > ${userQuotaBytes}::bigint) as "overQuota",
           exists (select 1 from membership) as "isMember"
         from staged
         cross join held
+        cross join total
         left join written on true
       `)) as unknown as UploadAttempt[];
 
@@ -1114,6 +1131,15 @@ export function createChannelAttachmentRoutes(
         if (!attempt.isMember) return { forbidden: true } as const;
         if (attempt.waiting >= MAX_ATTACHMENTS_PER_MESSAGE) {
           return { staged: attempt.waiting };
+        }
+        if (attempt.held >= MAX_STAGED_ATTACHMENTS_PER_UPLOADER) {
+          return { held: attempt.held };
+        }
+        if (attempt.overQuota) {
+          return {
+            overQuota: true,
+            usedBytes: Number(attempt.usedBytes ?? 0),
+          } as const;
         }
         return { held: attempt.held };
       })
@@ -1215,6 +1241,15 @@ export function createChannelAttachmentRoutes(
           error: `You have ${outcome.held} files waiting to send across your channels, which is as many as one person can hold unsent. Send or remove some before attaching more; any in a channel you can no longer open have to be cleared by whoever runs this deployment.`,
         },
         409,
+      );
+    }
+
+    if ("overQuota" in outcome) {
+      return context.json(
+        {
+          error: `You have reached your attachment storage limit (${megabytes(userQuotaBytes)}). Delete some old attachments before uploading more.`,
+        },
+        413,
       );
     }
 

@@ -1268,6 +1268,8 @@ export function createChatFiles(
     >;
     isAdmin?: (userId: string) => Promise<boolean>;
     assertPublic?: (url: string) => Promise<unknown>;
+    /** PERF-09：每个用户聊天文件总字节配额；0/缺省表示不限制。 */
+    userQuotaBytes?: number;
     resolve?: GuardedFetchOptions["resolve"];
     isBlocked?: GuardedFetchOptions["isBlocked"];
   },
@@ -1474,25 +1476,44 @@ export function createChatFiles(
     },
   ): Promise<ChatFileView> {
     const id = randomUUID();
-    const rows = await sql.unsafe<FileRow[]>(
-      `INSERT INTO chisabot_chat_files (id, owner_user_id, agent_id, kind, name, mime_type, size_bytes, bytes, workspace_path, prompt, model, source_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${LIST_COLUMNS}`,
-      [
-        id,
-        owner,
-        agentId,
-        input.kind,
-        input.name,
-        input.mimeType,
-        input.bytes.length,
-        input.bytes,
-        input.workspacePath ?? null,
-        input.prompt ?? null,
-        input.model ?? null,
-        input.sourceId ?? null,
-      ],
-    );
-    const inserted = rows[0];
+    const quota = options.userQuotaBytes ?? 0;
+    const inserted = await sql.begin(async (transaction) => {
+      if (quota > 0) {
+        await transaction.unsafe(
+          "SELECT pg_advisory_xact_lock(hashtext($1))",
+          [`chat-files-quota:${owner}`],
+        );
+        const [usage] = await transaction.unsafe<{ total: string }[]>(
+          "SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM chisabot_chat_files WHERE owner_user_id = $1",
+          [owner],
+        );
+        const used = Number(usage?.total ?? 0);
+        if (used + input.bytes.length > quota) {
+          throw new ChatFilesError(
+            `聊天文件存储空间不足（已用 ${formatSize(used)}，上限 ${formatSize(quota)}）。请删除旧文件后再试。`,
+          );
+        }
+      }
+      const rows = await transaction.unsafe<FileRow[]>(
+        `INSERT INTO chisabot_chat_files (id, owner_user_id, agent_id, kind, name, mime_type, size_bytes, bytes, workspace_path, prompt, model, source_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING ${LIST_COLUMNS}`,
+        [
+          id,
+          owner,
+          agentId,
+          input.kind,
+          input.name,
+          input.mimeType,
+          input.bytes.length,
+          input.bytes,
+          input.workspacePath ?? null,
+          input.prompt ?? null,
+          input.model ?? null,
+          input.sourceId ?? null,
+        ],
+      );
+      return rows[0];
+    });
     if (!inserted) throw new Error(`写入对话文件记录后未返回行：${id}`);
     const view = fileView(inserted);
     if (input.mimeType.startsWith("image/")) {

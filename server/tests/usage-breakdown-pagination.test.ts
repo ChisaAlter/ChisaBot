@@ -137,7 +137,7 @@ describe("createPgUsageBreakdownStorage.listEventsSince SQL pushdown", () => {
 });
 
 describe("usage routes SQL pushdown regression", () => {
-  test("GET /extended pushes untilIso (inclusive end-of-day) and LIMIT 10001 into SQL", async () => {
+  test("GET /extended pushes untilIso (inclusive end-of-day) and paged LIMIT into SQL", async () => {
     const { database, queries } = createMockPgDatabase();
     const service = createUsageBreakdownService(
       createPgUsageBreakdownStorage(database),
@@ -151,13 +151,13 @@ describe("usage routes SQL pushdown regression", () => {
     expect(resWithUntil.status).toBe(200);
     expect(queries).toHaveLength(1);
     expect(queries[0]?.sql).toContain("created_at <= $3");
-    expect(queries[0]?.sql).toContain("ORDER BY created_at DESC");
+    expect(queries[0]?.sql).toContain("ORDER BY created_at DESC, id DESC");
     expect(queries[0]?.sql).toContain("LIMIT $4");
     expect(queries[0]?.params).toEqual([
       ADMIN_ACTOR.id,
       "2026-06-01T00:00:00.000Z",
       "2026-06-10T23:59:59.999Z",
-      10_001,
+      5_000,
     ]);
 
     const resWithoutUntil = await app.request("/extended?days=7");
@@ -165,7 +165,7 @@ describe("usage routes SQL pushdown regression", () => {
     expect(queries).toHaveLength(2);
     expect(queries[1]?.sql).not.toContain("created_at <= ");
     expect(queries[1]?.sql).toContain("LIMIT $3");
-    expect(queries[1]?.params[2]).toBe(10_001);
+    expect(queries[1]?.params[2]).toBe(5_000);
   });
 
   test("GET /detail pushes strict beforeIso and LIMIT (limit + 1) into SQL", async () => {
@@ -199,7 +199,7 @@ describe("usage routes SQL pushdown regression", () => {
     expect(queries[1]?.params[2]).toBe(51);
   });
 
-  test("GET /export.csv pushes untilIso and LIMIT 20000 into SQL", async () => {
+  test("GET /export.csv streams pages with untilIso and paged LIMIT into SQL", async () => {
     const { database, queries } = createMockPgDatabase();
     const service = createUsageBreakdownService(
       createPgUsageBreakdownStorage(database),
@@ -211,23 +211,25 @@ describe("usage routes SQL pushdown regression", () => {
       "/export.csv?since=2026-06-01&until=2026-06-10",
     );
     expect(resWithUntil.status).toBe(200);
+    await resWithUntil.text();
     expect(queries).toHaveLength(1);
     expect(queries[0]?.sql).toContain("created_at <= $3");
-    expect(queries[0]?.sql).toContain("ORDER BY created_at DESC");
+    expect(queries[0]?.sql).toContain("ORDER BY created_at DESC, id DESC");
     expect(queries[0]?.sql).toContain("LIMIT $4");
     expect(queries[0]?.params).toEqual([
       ADMIN_ACTOR.id,
       "2026-06-01T00:00:00.000Z",
       "2026-06-10T23:59:59.999Z",
-      20_000,
+      2_000,
     ]);
 
     const resWithoutUntil = await app.request("/export.csv?days=14");
     expect(resWithoutUntil.status).toBe(200);
+    await resWithoutUntil.text();
     expect(queries).toHaveLength(2);
     expect(queries[1]?.sql).not.toContain("created_at <= ");
     expect(queries[1]?.sql).toContain("LIMIT $3");
-    expect(queries[1]?.params[2]).toBe(20_000);
+    expect(queries[1]?.params[2]).toBe(2_000);
   });
 });
 
@@ -262,7 +264,7 @@ function registerBehaviorSuite(
           scenario: "chat",
         });
       }
-    });
+    }, 30_000);
 
     test("/detail paginates with strict < before cursor and accurate hasMore", async () => {
       const service = createUsageBreakdownService(storage, {
@@ -474,9 +476,9 @@ describe("large dataset (50,000 events) bounded transfer and truncation", () => 
         return rows;
       },
     };
-  });
+  }, 30_000);
 
-  test("/extended caps at 10,000, sets truncated=true, and fetches at most 10,001 rows", async () => {
+  test("/extended pages through all 50,000 events and reports no truncation at the cap", async () => {
     const service = createUsageBreakdownService(storage, {
       now: () => FIXED_NOW_MS,
     });
@@ -487,10 +489,10 @@ describe("large dataset (50,000 events) bounded transfer and truncation", () => 
     const body = (await res.json()) as {
       window: { eventCount: number; truncated: boolean };
     };
-    expect(lastOptions?.limit).toBe(10_001);
-    expect(lastReturnedRows).toBe(10_001);
-    expect(body.window.eventCount).toBe(10_000);
-    expect(body.window.truncated).toBe(true);
+    expect(lastOptions?.limit).toBe(5_001);
+    expect(lastReturnedRows).toBe(5_000);
+    expect(body.window.eventCount).toBe(50_000);
+    expect(body.window.truncated).toBe(false);
 
     // Exact 10,000 events window sets truncated=false
     const exactSince = new Date(FIXED_NOW_MS - 9_999 * 1000).toISOString();
@@ -501,10 +503,9 @@ describe("large dataset (50,000 events) bounded transfer and truncation", () => 
     const exactBody = (await exactRes.json()) as {
       window: { eventCount: number; truncated: boolean };
     };
-    expect(lastReturnedRows).toBe(10_000);
     expect(exactBody.window.eventCount).toBe(10_000);
     expect(exactBody.window.truncated).toBe(false);
-  });
+  }, 30_000);
 
   test("/detail fetches only limit + 1 rows out of 50,000", async () => {
     const service = createUsageBreakdownService(storage, {
@@ -524,7 +525,7 @@ describe("large dataset (50,000 events) bounded transfer and truncation", () => 
     expect(body.hasMore).toBe(true);
   });
 
-  test("/export.csv fetches only 20,000 rows out of 50,000", async () => {
+  test("/export.csv streams all 50,000 rows in pages instead of truncating at 20,000", async () => {
     const service = createUsageBreakdownService(storage, {
       now: () => FIXED_NOW_MS,
     });
@@ -534,8 +535,7 @@ describe("large dataset (50,000 events) bounded transfer and truncation", () => 
     expect(res.status).toBe(200);
     const csv = await res.text();
     const lineCount = csv.trim().split("\r\n").length;
-    expect(lastOptions?.limit).toBe(20_000);
-    expect(lastReturnedRows).toBe(20_000);
-    expect(lineCount).toBe(20_001); // 1 header + 20,000 data rows
-  });
+    expect(lastOptions?.limit).toBe(2_000);
+    expect(lineCount).toBe(50_001); // 1 header + 50,000 data rows
+  }, 30_000);
 });

@@ -101,7 +101,11 @@ export function createApprovalRuntimeService(deps: {
     botId: string,
     initiator: AuditInitiator,
   ) => Promise<readonly HeadlessTool[]>;
-  review: (prompt: string, signal?: AbortSignal) => Promise<string>;
+  review: (
+    prompt: string,
+    signal?: AbortSignal,
+    context?: import("../routing/model").ModelCompleterContext,
+  ) => Promise<string>;
 }) {
   const {
     database,

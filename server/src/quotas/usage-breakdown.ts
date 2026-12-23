@@ -29,8 +29,9 @@ import type { Database } from "../db/client";
 import { ensureUsageEventsTable } from "../db/ensure-runtime-tables";
 import {
   buildUsageAnalytics,
-  buildUsageCsv,
+  buildUsageCsvRows,
   toUsageDetailRow,
+  USAGE_CSV_HEADER,
 } from "./usage-analytics";
 
 export type UsageEventInput = {
@@ -106,6 +107,8 @@ export type UsageAggregateRow = {
 
 export type ListUsageEventsOptions = {
   beforeIso?: string;
+  /** 与 beforeIso 组成 `(created_at, id)` 稳定游标，避免同毫秒事件跨页丢失。 */
+  beforeId?: string;
   untilIso?: string;
   limit?: number;
 };
@@ -525,6 +528,8 @@ export function createPgUsageBreakdownStorage(
         );
         CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_user_created
           ON chisabot_usage_events (owner_user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_chisabot_usage_events_created
+          ON chisabot_usage_events (created_at);
         ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT '';
         ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS agent_id text NOT NULL DEFAULT '';
         ALTER TABLE chisabot_usage_events ADD COLUMN IF NOT EXISTS scenario text NOT NULL DEFAULT '';
@@ -605,7 +610,15 @@ export function createPgUsageBreakdownStorage(
       const conditions = ["owner_user_id = $1", "created_at >= $2"];
       const params: (string | number)[] = [ownerUserId, sinceIso];
       const beforeIso = options?.beforeIso?.trim();
-      if (beforeIso) {
+      const beforeId = options?.beforeId?.trim();
+      if (beforeIso && beforeId) {
+        params.push(beforeIso);
+        const isoIndex = params.length;
+        params.push(beforeId);
+        conditions.push(
+          `(created_at, id) < ($${isoIndex}::timestamptz, $${params.length}::text)`,
+        );
+      } else if (beforeIso) {
         params.push(beforeIso);
         conditions.push(`created_at < $${params.length}`);
       }
@@ -630,7 +643,7 @@ export function createPgUsageBreakdownStorage(
                 cache_read_tokens, cache_write_tokens, ttft_ms, generation_ms
          FROM chisabot_usage_events
          WHERE ${conditions.join(" AND ")}
-         ORDER BY created_at DESC${limitClause}`,
+         ORDER BY created_at DESC, id DESC${limitClause}`,
         params,
       );
       return rows.map(mapEventRow);
@@ -710,6 +723,7 @@ export function createMemoryUsageBreakdownStorage(options?: {
       const beforeIso = options?.beforeIso?.trim();
       const beforeMs = beforeIso ? Date.parse(beforeIso) : Number.NaN;
       const hasBefore = Number.isFinite(beforeMs);
+      const beforeId = options?.beforeId?.trim();
       const untilIso = options?.untilIso?.trim();
       const untilMs = untilIso ? Date.parse(untilIso) : Number.NaN;
       const hasUntil = Number.isFinite(untilMs);
@@ -718,11 +732,25 @@ export function createMemoryUsageBreakdownStorage(options?: {
           if (row.ownerUserId !== ownerUserId) return false;
           const createdMs = Date.parse(row.createdAt);
           if (createdMs < cutoffMs) return false;
-          if (hasBefore && !(createdMs < beforeMs)) return false;
+          if (hasBefore) {
+            if (beforeId) {
+              if (
+                !(
+                  createdMs < beforeMs ||
+                  (createdMs === beforeMs && row.id < beforeId)
+                )
+              )
+                return false;
+            } else if (!(createdMs < beforeMs)) return false;
+          }
           if (hasUntil && !(createdMs <= untilMs)) return false;
           return true;
         })
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        .sort(
+          (a, b) =>
+            Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+            b.id.localeCompare(a.id),
+        );
       const bounded =
         typeof options?.limit === "number" &&
         Number.isSafeInteger(options.limit) &&
@@ -746,6 +774,46 @@ export type UsageBreakdownService = {
     requireUser: MiddlewareHandler<{ Variables: AppVariables }>,
   ): Hono<{ Variables: AppVariables }>;
 };
+
+/**
+ * PERF-08：按 `(created_at, id)` 游标分页累积事件，避免单次把整个窗口读入内存，
+ * 同时把截断上限从 1 万提高到 5 万并准确报告是否截断。
+ */
+async function listUsageEventsPaged(
+  storage: UsageBreakdownStorage,
+  ownerUserId: string,
+  sinceIso: string,
+  options: { untilIso?: string; maxEvents: number; pageSize?: number },
+): Promise<{ events: UsageEventRecord[]; truncated: boolean }> {
+  const pageSize = Math.max(1, options.pageSize ?? 5_000);
+  const events: UsageEventRecord[] = [];
+  let beforeIso: string | undefined;
+  let beforeId: string | undefined;
+  let truncated = false;
+  while (events.length < options.maxEvents) {
+    const remaining = options.maxEvents - events.length;
+    const limit = remaining <= pageSize ? remaining + 1 : pageSize;
+    const page = await storage.listEventsSince(ownerUserId, sinceIso, {
+      ...(options.untilIso ? { untilIso: options.untilIso } : {}),
+      ...(beforeIso ? { beforeIso } : {}),
+      ...(beforeId ? { beforeId } : {}),
+      limit,
+    });
+    if (!page.length) break;
+    const take = page.slice(0, remaining);
+    events.push(...take);
+    if (page.length > take.length) {
+      truncated = true;
+      break;
+    }
+    if (page.length < limit) break;
+    const last = page.at(-1);
+    if (!last) break;
+    beforeIso = last.createdAt;
+    beforeId = last.id;
+  }
+  return { events, truncated };
+}
 
 function resolveUntilIso(untilRaw?: string): string | undefined {
   if (!untilRaw) return undefined;
@@ -821,19 +889,19 @@ export function createUsageBreakdownService(
         const sinceIso = new Date(effSinceMs).toISOString();
         const untilIso = resolveUntilIso(untilRaw);
         try {
-          const events = await storage.listEventsSince(targetUserId, sinceIso, {
-            ...(untilIso ? { untilIso } : {}),
-            limit: 10_001,
-          });
-          // 内存与 PG 统一在此截断：窗口事件过万时只取最新一万条，保统计有界。
-          const capped = events.slice(0, 10_000);
+          const { events, truncated } = await listUsageEventsPaged(
+            storage,
+            targetUserId,
+            sinceIso,
+            { ...(untilIso ? { untilIso } : {}), maxEvents: 50_000 },
+          );
           return context.json({
-            analytics: buildUsageAnalytics(capped),
+            analytics: buildUsageAnalytics(events),
             window: {
               days,
               sinceIso,
-              eventCount: capped.length,
-              truncated: events.length > capped.length,
+              eventCount: events.length,
+              truncated,
             },
           });
         } catch {
@@ -903,11 +971,6 @@ export function createUsageBreakdownService(
         const sinceIso = new Date(effSinceMs).toISOString();
         const untilIso = resolveUntilIso(untilRaw);
         try {
-          const events = await storage.listEventsSince(targetUserId, sinceIso, {
-            ...(untilIso ? { untilIso } : {}),
-            limit: 20_000,
-          });
-          const capped = events.slice(0, 20_000);
           const safeSlug = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "");
           const filename = hasCustomSince
             ? `usage-${safeSlug(sinceRaw ?? "") || "custom"}${untilRaw ? `_${safeSlug(untilRaw)}` : ""}.csv`
@@ -918,7 +981,43 @@ export function createUsageBreakdownService(
             "Content-Disposition",
             `attachment; filename="${filename}"`,
           );
-          return context.body(buildUsageCsv(capped));
+          const encoder = new TextEncoder();
+          const pageSize = 2_000;
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              try {
+                controller.enqueue(encoder.encode(`${USAGE_CSV_HEADER}\r\n`));
+                let beforeIso: string | undefined;
+                let beforeId: string | undefined;
+                for (;;) {
+                  const page = await storage.listEventsSince(
+                    targetUserId,
+                    sinceIso,
+                    {
+                      ...(untilIso ? { untilIso } : {}),
+                      ...(beforeIso ? { beforeIso } : {}),
+                      ...(beforeId ? { beforeId } : {}),
+                      limit: pageSize,
+                    },
+                  );
+                  if (!page.length) break;
+                  const rows = buildUsageCsvRows(page);
+                  controller.enqueue(
+                    encoder.encode(`${rows.join("\r\n")}\r\n`),
+                  );
+                  if (page.length < pageSize) break;
+                  const last = page.at(-1);
+                  if (!last) break;
+                  beforeIso = last.createdAt;
+                  beforeId = last.id;
+                }
+                controller.close();
+              } catch (error) {
+                controller.error(error);
+              }
+            },
+          });
+          return context.body(stream);
         } catch {
           return context.json(
             { error: "用量导出暂时不可用，请稍后重试。" },

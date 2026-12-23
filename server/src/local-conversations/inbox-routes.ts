@@ -421,6 +421,7 @@ async function executeSmartDispatch(params: {
           text,
           context: activeCtx,
           liveness,
+          ownerUserId: actorId,
           ...(context.getTriageClassifier()
             ? {
                 classifier:

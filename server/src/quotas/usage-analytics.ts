@@ -402,60 +402,65 @@ function optionalCsvNumber(value: number | null | undefined): string | number {
   return normalized === null ? "" : normalized;
 }
 
-/** metadata-only CSV 导出（绝无 prompt/内容列——事件结构本身就没有）。 */
-export function buildUsageCsv(events: readonly UsageEventRecord[]): string {
-  const header = [
-    "created_at",
-    "kind",
-    "scenario",
-    "provider",
-    "agent_id",
-    "model_id",
-    "effort",
-    "status",
-    "error_kind",
-    "cache_read_tokens",
-    "cache_write_tokens",
-    "ttft_ms",
-    "generation_ms",
-    "input_tokens",
-    "output_tokens",
-    "reasoning_tokens",
-    "duration_ms",
-    "cost_usd_estimate",
-  ];
-  const lines = [header.join(",")];
-  for (const event of events) {
+export const USAGE_CSV_HEADER = [
+  "created_at",
+  "kind",
+  "scenario",
+  "provider",
+  "agent_id",
+  "model_id",
+  "effort",
+  "status",
+  "error_kind",
+  "cache_read_tokens",
+  "cache_write_tokens",
+  "ttft_ms",
+  "generation_ms",
+  "input_tokens",
+  "output_tokens",
+  "reasoning_tokens",
+  "duration_ms",
+  "cost_usd_estimate",
+].join(",");
+
+/** metadata-only CSV 数据行（不含表头与末尾 CRLF），供流式导出分页复用。 */
+export function buildUsageCsvRows(
+  events: readonly UsageEventRecord[],
+): string[] {
+  return events.map((event) => {
     const cost = estimateEventCostUsd(
       event.modelId,
       event.inputTokens,
       event.outputTokens,
     );
-    lines.push(
-      [
-        event.createdAt,
-        event.kind,
-        event.scenario,
-        event.provider,
-        event.agentId,
-        event.modelId,
-        event.effort,
-        event.status,
-        event.errorKind,
-        optionalCsvNumber(event.cacheReadTokens),
-        optionalCsvNumber(event.cacheWriteTokens),
-        optionalCsvNumber(event.ttftMs),
-        optionalCsvNumber(event.generationMs),
-        event.inputTokens,
-        event.outputTokens,
-        event.reasoningTokens,
-        event.durationMs,
-        cost === null ? "" : cost.toFixed(6),
-      ]
-        .map(csvCell)
-        .join(","),
-    );
-  }
+    return [
+      event.createdAt,
+      event.kind,
+      event.scenario,
+      event.provider,
+      event.agentId,
+      event.modelId,
+      event.effort,
+      event.status,
+      event.errorKind,
+      optionalCsvNumber(event.cacheReadTokens),
+      optionalCsvNumber(event.cacheWriteTokens),
+      optionalCsvNumber(event.ttftMs),
+      optionalCsvNumber(event.generationMs),
+      event.inputTokens,
+      event.outputTokens,
+      event.reasoningTokens,
+      event.durationMs,
+      cost === null ? "" : cost.toFixed(6),
+    ]
+      .map(csvCell)
+      .join(",");
+  });
+}
+
+/** metadata-only CSV 导出（绝无 prompt/内容列——事件结构本身就没有）。 */
+export function buildUsageCsv(events: readonly UsageEventRecord[]): string {
+  const lines = [USAGE_CSV_HEADER, ...buildUsageCsvRows(events)];
   return `${lines.join("\r\n")}\r\n`;
 }
 

@@ -226,7 +226,12 @@ export function resolvePoolMax(max?: number): number {
  */
 export function createDatabase(
   databaseUrl: string,
-  options: { max?: number; queryTimeoutMs?: number } = {},
+  options: {
+    max?: number;
+    queryTimeoutMs?: number;
+    statementTimeoutMs?: number;
+    lockTimeoutMs?: number;
+  } = {},
 ) {
   /*
    * Loud rather than silent when the arguments are the wrong way round.
@@ -278,8 +283,8 @@ export function createDatabase(
         // expensive query occupying the pool forever. Operators can override these per deployment
         // with connection parameters in DATABASE_URL; transactions may still set a local budget.
         connection: {
-          statement_timeout: "25000",
-          lock_timeout: "5000",
+          statement_timeout: String(options.statementTimeoutMs ?? 25_000),
+          lock_timeout: String(options.lockTimeoutMs ?? 5_000),
           ...address.connection,
         },
         max,

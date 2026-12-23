@@ -510,6 +510,7 @@ export function createTurnToolAndResolverAssembly(deps: {
   chooseSkills: (
     prompt: string,
     signal?: AbortSignal,
+    context?: import("../routing/model").ModelCompleterContext,
   ) => Promise<string | null>;
   adaptiveRouter: AdaptiveRouter;
   scenarioRouting: ScenarioRoutingService;
@@ -1129,7 +1130,12 @@ export function createTurnToolAndResolverAssembly(deps: {
 
   const selectionForActor = (actorId: string): ToolSelection => ({
     loadSkills: (botId) => grantedSkills({ store: pluginStore, botId }),
-    choose: chooseSkills,
+    choose: (prompt, signal) =>
+      chooseSkills(prompt, signal, {
+        userId: actorId,
+        kind: "classifier",
+        scenario: "skills",
+      }),
     record: async (botId, selection) => {
       await recordAuditEvent(auditStore, {
         eventType: "mcp.tools_discovered",

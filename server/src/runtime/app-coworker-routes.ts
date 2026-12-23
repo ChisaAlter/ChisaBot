@@ -53,6 +53,7 @@ export function mountAttachmentAndCoworkerRoutes(
     agentProfileStore?: AgentProfileStore;
     attachmentDatabase?: Database;
     uploadBodyLimitBytes: number;
+    attachmentsUserQuotaBytes?: number;
     coworker?: CoworkerRouteDeps;
   },
 ) {
@@ -62,6 +63,7 @@ export function mountAttachmentAndCoworkerRoutes(
     agentProfileStore,
     attachmentDatabase,
     uploadBodyLimitBytes,
+    attachmentsUserQuotaBytes,
     coworker,
   } = deps;
 
@@ -82,7 +84,11 @@ export function mountAttachmentAndCoworkerRoutes(
     );
     channelAttachments.route(
       "/",
-      createChannelAttachmentRoutes(attachmentDatabase, requireUser),
+      createChannelAttachmentRoutes(attachmentDatabase, requireUser, {
+        ...(attachmentsUserQuotaBytes !== undefined
+          ? { userQuotaBytes: attachmentsUserQuotaBytes }
+          : {}),
+      }),
     );
     app.route("/api/channels", channelAttachments);
     app.route(
