@@ -104,6 +104,42 @@ export function createConversationCommands(database: Database) {
           WHERE thread_id=$1 AND command_id=$2 AND owner_user_id=$3 AND bot_id=$5`,
           [input.threadId, commandId, owner, payload, botId],
         );
+        if (existing?.status === "failed" || existing?.status === "stopped") {
+          const [reaccepted] = await tx.unsafe<ConversationCommandRecord[]>(
+            `UPDATE chisabot_conversation_commands
+             SET run_id=$3, status='accepted', execution_run_id=NULL,
+                 payload=$4::text::jsonb, input=$5::text::jsonb, updated_at=now()
+             WHERE thread_id=$1 AND command_id=$2 AND status IN ('failed','stopped')
+             RETURNING *`,
+            [
+              input.threadId,
+              commandId,
+              runId,
+              payload,
+              JSON.stringify(saved),
+            ],
+          );
+          if (reaccepted) {
+            if (revision) {
+              const [active] = await tx.unsafe<{ id: string }[]>(
+                `SELECT t.id FROM chisabot_local_threads t
+                 WHERE t.id=$1 AND t.owner_user_id=$2 AND t.agent_id=$3
+                   AND t.messages->-1->>'role'='user' AND t.messages->-1->>'id'=$4
+                   AND (SELECT count(*) FROM chisabot_thread_truncations WHERE thread_id=t.id)=$5::bigint
+                   AND (SELECT mode FROM chisabot_thread_truncations WHERE thread_id=t.id ORDER BY id DESC LIMIT 1)='regenerate'`,
+                [input.threadId, owner, botId, latest.id, revision],
+              );
+              if (!active)
+                throw Object.assign(new Error("会话版本已变化，请刷新后重试。"), {
+                  status: 409,
+                });
+            }
+            if (options?.onAcceptedInTx) {
+              await options.onAcceptedInTx(reaccepted, tx);
+            }
+            return { record: reaccepted, alreadyAccepted: false };
+          }
+        }
         if (!existing?.matches)
           throw Object.assign(
             new Error(
@@ -134,7 +170,7 @@ export function createConversationCommands(database: Database) {
           AND NOT EXISTS (
             SELECT 1 FROM chisabot_thread_inbox i
             WHERE i.thread_id=c.thread_id AND i.id=c.command_id
-              AND i.status IN ('withdrawn','answered','held','paused','stopped')
+              AND i.status IN ('withdrawn','answered','held','paused','stopped','delegated')
           )
         )
         OR (
@@ -173,6 +209,16 @@ export function createConversationCommands(database: Database) {
       await sql.unsafe(
         "UPDATE chisabot_conversation_commands SET status=$3,execution_run_id=CASE WHEN $3='dispatched' THEN run_id ELSE coalesce(execution_run_id,run_id) END,updated_at=now() WHERE thread_id=$1 AND run_id=$2",
         [threadId, runId, status],
+      );
+    },
+    async statusByCommandId(
+      threadId: string,
+      commandId: string,
+      status: "settled" | "stopped" | "failed",
+    ) {
+      await sql.unsafe(
+        "UPDATE chisabot_conversation_commands SET status=$3,updated_at=now() WHERE thread_id=$1 AND command_id=$2 AND status IN ('accepted','queued','dispatched')",
+        [threadId, commandId, status],
       );
     },
   };

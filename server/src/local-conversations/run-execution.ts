@@ -856,11 +856,20 @@ export async function executeRun(
           fromRunId: entry.runId,
           fromMessageId: entry.originMessageId,
           toWorkerId: entry.demoteTarget.workerId,
+          workerId: entry.demoteTarget.workerId,
           workerTitle: entry.demoteTarget.title ?? null,
           demotionMode: entry.demoteTarget.mode,
           nextRunId: entry.demoteTarget.nextRunId ?? null,
           commandId: entry.demoteTarget.commandId ?? null,
           rationaleZh: entry.demoteTarget.rationaleZh ?? null,
+          canRestoreToBackground: false,
+          overrideEligible: Boolean(entry.demoteTarget.workerId),
+          ...(entry.demoteTarget.workerId
+            ? {
+                overrideAction: "stop_demoted_worker" as const,
+                overrideExpiresAt: Date.now() + 15_000,
+              }
+            : {}),
         };
         await emit({
           type: EventType.CUSTOM,
@@ -944,11 +953,20 @@ export async function executeRun(
         fromRunId: entry.runId,
         fromMessageId: entry.originMessageId,
         toWorkerId: entry.demoteTarget?.workerId ?? null,
+        workerId: entry.demoteTarget?.workerId ?? null,
         workerTitle: entry.demoteTarget?.title ?? null,
         demotionMode: entry.demoteTarget?.mode ?? null,
         nextRunId: entry.demoteTarget?.nextRunId ?? null,
         commandId: entry.demoteTarget?.commandId ?? null,
         rationaleZh: entry.demoteTarget?.rationaleZh ?? null,
+        canRestoreToBackground: false,
+        overrideEligible: Boolean(entry.demoteTarget?.workerId),
+        ...(entry.demoteTarget?.workerId
+          ? {
+              overrideAction: "stop_demoted_worker" as const,
+              overrideExpiresAt: Date.now() + 15_000,
+            }
+          : {}),
       };
       await emit({
         type: EventType.CUSTOM,
@@ -1095,6 +1113,60 @@ export async function executeRun(
         "Thread belongs to a different agent",
         409,
       );
+    const forwardedProps = input.forwardedProps as
+      | Record<string, unknown>
+      | undefined;
+    const explicitResume = Boolean(forwardedProps?.chisabotInboxResume);
+    const serverDispatchedTurn = Boolean(
+      forwardedProps?.chisabotQueueDrain ||
+        forwardedProps?.chisabotDemoteHandoff ||
+        forwardedProps?.chisabotWorkerDelivery ||
+        request.persistedInputMessages !== undefined ||
+        request.continuationRunId,
+    );
+    if (
+      !request.recover &&
+      !explicitResume &&
+      !serverDispatchedTurn &&
+      (await host.inbox.isPaused(threadId))
+    ) {
+      const [admittedCommand] = await host.store.database.$client.unsafe(
+        "SELECT 1 FROM chisabot_conversation_commands WHERE thread_id=$1 AND run_id=$2 LIMIT 1",
+        [threadId, entry.runId],
+      );
+      if (admittedCommand) {
+        const pausedRow = await host.store.thread(threadId);
+        const pausedStoredIds = new Set(
+          pausedRow.messages.map((message) => message.id),
+        );
+        const pausedDead = await tombstones(host.store.database, threadId);
+        const freshWhilePaused = dropTombstoned(
+          input.messages,
+          pausedDead,
+        ).filter(
+          (message) =>
+            message.role === "user" &&
+            !pausedStoredIds.has(message.id) &&
+            !isWorkerResult(message),
+        );
+        if (freshWhilePaused.length) {
+          for (const message of freshWhilePaused) {
+            await host.inbox.enqueue({
+              threadId,
+              ownerUserId: pausedRow.owner_user_id,
+              message,
+              deliveryMode: "steer",
+              initialStatus: "held",
+              holdReason: "user_stop",
+            });
+          }
+          throw new LocalConversationError(
+            "队列已暂停，消息已加入待继续队列。",
+            409,
+          );
+        }
+      }
+    }
     // Claim and run-record creation are atomic. A duplicate ID never releases the existing lease.
     let alreadyTerminal = false;
     await host.store.database.$client.begin(async (transaction) => {
@@ -1232,14 +1304,15 @@ export async function executeRun(
     const snapshotSequence = BigInt(row.snapshot_sequence ?? 0);
     if (snapshotSequence > lastSequence) lastSequence = snapshotSequence;
     // 重新生成 / 编辑后重发截掉的消息（DESIGN.md §67）：还没收到截断的旧设备会把它们一起发上来，滤掉，不让它们复活。
-    const [dead, held] = await Promise.all([
+    const [dead, held, withdrawn] = await Promise.all([
       tombstones(host.store.database, threadId),
       host.inbox.heldIds(threadId),
+      host.inbox.withdrawnIds(threadId),
     ]);
     // A stale tab may still append a paused row as ordinary input. Only a new explicit
     // user message or the per-row action below can authorize new work after Stop.
     let incoming = dropTombstoned(input.messages, dead).filter(
-      (message) => !held.has(message.id),
+      (message) => !held.has(message.id) && !withdrawn.has(message.id),
     );
     const canonicalInbox = await host.inbox.messagesFor(
       threadId,
@@ -1264,10 +1337,16 @@ export async function executeRun(
     });
     let visible = request.persistedInputMessages
       ? dropTombstoned(request.persistedInputMessages, dead)
-          .filter((message) => !held.has(message.id))
+          .filter(
+            (message) => !held.has(message.id) && !withdrawn.has(message.id),
+          )
           .map(stripInboxContext)
       : incoming;
-    const storedIds = new Set(row.messages.map((message) => message.id));
+    const storedIds = new Set(
+      row.messages
+        .filter((message) => !withdrawn.has(message.id))
+        .map((message) => message.id),
+    );
     const backgroundDelivery =
       Boolean(input.forwardedProps?.chisabotWorkerDelivery) ||
       request.persistedInputMessages !== undefined;
@@ -1308,7 +1387,9 @@ export async function executeRun(
           entry.runId,
         )
       : undefined;
-    let stored = row.messages;
+    let stored = row.messages.filter(
+      (message) => !withdrawn.has(message.id),
+    );
     if (resume) {
       if (
         typeof resume.sourceId !== "string" ||
@@ -1391,10 +1472,16 @@ export async function executeRun(
           regenerationRevision(command.input.forwardedProps) === revision &&
           String((await nextThreadTruncationRevision(db, threadId)) - 1) === revision;
       }
+      const serverDispatched = Boolean(
+        forwardedProps?.chisabotQueueDrain ||
+          forwardedProps?.chisabotDemoteHandoff ||
+          forwardedProps?.chisabotWorkerDelivery ||
+          request.persistedInputMessages !== undefined,
+      );
       const pauseGate = decideInboxPauseGate({
         inboxPaused,
         hasExplicitResume: false,
-        hasFreshUserMessage: freshUser || admittedRetry,
+        hasFreshUserMessage: (freshUser && !serverDispatched) || admittedRetry,
         isServerContinuation: Boolean(serverContinuation),
         stopIntent,
         recoveringDshStatus: normalizeDshJournalStatus(recoveringRun?.status),
@@ -1402,7 +1489,20 @@ export async function executeRun(
       if (pauseGate.kind === "reject_paused") {
         // A background completion is useful data, not authority to resume a stopped turn.
         for (const message of incoming) {
-          if (message.role !== "user" || storedIds.has(message.id)) continue;
+          if (message.role !== "user") continue;
+          if (serverDispatched) {
+            await host.inbox
+              .restoreClaimed(
+                threadId,
+                message.id,
+                entry.runId,
+                "held",
+                "user_stop",
+              )
+              .catch(() => null);
+            continue;
+          }
+          if (storedIds.has(message.id)) continue;
           await host.inbox.enqueue({
             threadId,
             ownerUserId: row.owner_user_id,
@@ -1689,20 +1789,10 @@ export async function executeRun(
         entry.abort.signal.removeEventListener("abort", onRunAbort);
         if (entry.segmentAbort === segAbort) entry.segmentAbort = undefined;
       }
-      await flushPendingDelta();
-      await durableWrites;
       const wasInterrupted =
         Boolean(entry.segmentInterrupted) && !entry.stopped;
-      if (wasInterrupted) {
-        for (const message of agent.messages) {
-          if (
-            message.role === "assistant" &&
-            !segmentStartMessageIds.has(message.id)
-          ) {
-            suppressedAssistantIds.add(message.id);
-          }
-        }
-      }
+      await flushPendingDelta();
+      await durableWrites;
       await flushCheckpoint();
       entry.segmentInterrupted = false;
       if (wasInterrupted) {
@@ -1739,7 +1829,6 @@ export async function executeRun(
           await emit(closing);
         }
         await durableWrites;
-        await pushSnapshot(agent.messages);
       }
       if (
         readStopIntent() === "recover_stop" ||
@@ -1765,7 +1854,20 @@ export async function executeRun(
               isolateWorkerResult: true,
             })
           : [];
-      if (!more.length) break;
+      if (!more.length) {
+        if (wasInterrupted) await pushSnapshot(agent.messages);
+        break;
+      }
+      if (wasInterrupted) {
+        for (const message of agent.messages) {
+          if (
+            message.role === "assistant" &&
+            !segmentStartMessageIds.has(message.id)
+          ) {
+            suppressedAssistantIds.add(message.id);
+          }
+        }
+      }
       const base = suppressInterruptedAssistant(
         enrichAssistantMessages(woven(agent.messages)),
       );

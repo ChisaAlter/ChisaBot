@@ -3,6 +3,7 @@ import type { Message } from "@ag-ui/client";
 import type {
   QueueHoldReason,
   StatusSnapshot,
+  TriageOverrideAction,
 } from "../../shared/interaction-protocol";
 import { stampMessageCreatedAt } from "../../shared/message-timestamp";
 import type { Database } from "./db/client";
@@ -59,6 +60,11 @@ export type InboxItem = {
   runId: string | null;
   createdAt: string;
   readAt: string | null;
+  overrideEligible?: boolean;
+  overrideAction?: TriageOverrideAction | null;
+  overrideExpiresAt?: number | null;
+  safeBoundaryRequired?: boolean;
+  workerTitle?: string | null;
 };
 
 type InboxRow = {
@@ -80,6 +86,11 @@ type InboxRow = {
   run_id: string | null;
   created_at: Date | string;
   read_at: Date | string | null;
+  override_eligible?: boolean | null;
+  override_action?: string | null;
+  override_expires_at?: string | number | bigint | null;
+  safe_boundary_required?: boolean | null;
+  worker_title?: string | null;
 };
 const normalizeTriageStatus = (
   value: unknown,
@@ -103,41 +114,109 @@ const normalizeQueueOrder = (value: unknown): number => {
   }
   return 0;
 };
-const item = (row: InboxRow): InboxItem => ({
-  id: row.id,
-  threadId: row.thread_id,
-  kind: row.kind,
-  deliveryMode: row.delivery_mode === "queue" ? "queue" : "steer",
-  queueOrder: normalizeQueueOrder(row.queue_order),
-  holdReason: normalizeHoldReason(row.hold_reason),
-  routeStrategy:
+const normalizeOverrideAction = (
+  value: unknown,
+): TriageOverrideAction | null =>
+  value === "stop_demoted_worker" ||
+  value === "restore_interrupted_to_background" ||
+  value === "switch_to_revision" ||
+  value === "switch_to_parallel"
+    ? value
+    : null;
+const normalizeOverrideExpiresAt = (value: unknown): number | null => {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+};
+const item = (row: InboxRow): InboxItem => {
+  const routeStrategy =
     typeof row.route_strategy === "string" && row.route_strategy
       ? row.route_strategy
-      : null,
-  demotedWorkerId:
+      : null;
+  const demotedWorkerId =
     typeof row.demoted_worker_id === "string" && row.demoted_worker_id
       ? row.demoted_worker_id
-      : null,
-  statusSnapshot:
-    row.status_snapshot && typeof row.status_snapshot === "object"
-      ? row.status_snapshot
-      : null,
-  triageStatus: normalizeTriageStatus(row.triage_status),
-  triageConfidence:
-    typeof row.triage_confidence === "number" &&
-    Number.isFinite(row.triage_confidence)
-      ? row.triage_confidence
-      : null,
-  triageWorkerId:
+      : null;
+  const triageWorkerId =
     typeof row.triage_worker_id === "string" && row.triage_worker_id
       ? row.triage_worker_id
-      : null,
-  message: row.message,
-  status: row.status,
-  runId: row.run_id,
-  createdAt: iso(row.created_at),
-  readAt: iso(row.read_at),
-});
+      : null;
+  const createdAt = iso(row.created_at);
+  const storedEligible =
+    typeof row.override_eligible === "boolean"
+      ? row.override_eligible
+      : undefined;
+  const storedAction = normalizeOverrideAction(row.override_action);
+  const storedExpiresAt = normalizeOverrideExpiresAt(
+    row.override_expires_at,
+  );
+  const derivedWorkerId = triageWorkerId ?? demotedWorkerId;
+  const derivedEligible =
+    row.status === "delegated" ||
+    routeStrategy === "delegate_new_to_background"
+      ? Boolean(derivedWorkerId)
+      : routeStrategy === "demote_current_to_background"
+        ? Boolean(demotedWorkerId)
+        : false;
+  const derivedAction: TriageOverrideAction | null =
+    row.status === "delegated" ||
+    routeStrategy === "delegate_new_to_background"
+      ? derivedEligible
+        ? "switch_to_revision"
+        : null
+      : routeStrategy === "demote_current_to_background"
+        ? derivedEligible
+          ? "stop_demoted_worker"
+          : null
+        : null;
+  const createdMs = Date.parse(createdAt);
+  const derivedExpiresAt =
+    derivedEligible && Number.isFinite(createdMs)
+      ? createdMs + 15_000
+      : null;
+  const overrideEligible = storedEligible ?? derivedEligible;
+  const overrideAction = storedAction ?? derivedAction;
+  const overrideExpiresAt =
+    storedExpiresAt ?? (overrideEligible ? derivedExpiresAt : null);
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    kind: row.kind,
+    deliveryMode: row.delivery_mode === "queue" ? "queue" : "steer",
+    queueOrder: normalizeQueueOrder(row.queue_order),
+    holdReason: normalizeHoldReason(row.hold_reason),
+    routeStrategy,
+    demotedWorkerId,
+    statusSnapshot:
+      row.status_snapshot && typeof row.status_snapshot === "object"
+        ? row.status_snapshot
+        : null,
+    triageStatus: normalizeTriageStatus(row.triage_status),
+    triageConfidence:
+      typeof row.triage_confidence === "number" &&
+      Number.isFinite(row.triage_confidence)
+        ? row.triage_confidence
+        : null,
+    triageWorkerId,
+    message: row.message,
+    status: row.status,
+    runId: row.run_id,
+    createdAt,
+    readAt: iso(row.read_at),
+    overrideEligible,
+    overrideAction,
+    overrideExpiresAt,
+    safeBoundaryRequired: Boolean(row.safe_boundary_required),
+    workerTitle:
+      typeof row.worker_title === "string" && row.worker_title
+        ? row.worker_title
+        : null,
+  };
+};
 
 /** 一条排队消息最多这么长（和普通输入框一样，太长的请走附件）。 */
 export const INBOX_TEXT_LIMIT = 20_000;
@@ -171,6 +250,21 @@ export class ThreadInbox {
       "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS triage_worker_id text",
     );
     await this.database.$client.unsafe(
+      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS override_eligible boolean",
+    );
+    await this.database.$client.unsafe(
+      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS override_action text",
+    );
+    await this.database.$client.unsafe(
+      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS override_expires_at bigint",
+    );
+    await this.database.$client.unsafe(
+      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS safe_boundary_required boolean",
+    );
+    await this.database.$client.unsafe(
+      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS worker_title text",
+    );
+    await this.database.$client.unsafe(
       "CREATE INDEX IF NOT EXISTS chisabot_thread_inbox_status ON chisabot_thread_inbox(thread_id, status, created_at)",
     );
     // Like inbox rows, control is also used by workers before the local thread is created.
@@ -178,6 +272,9 @@ export class ThreadInbox {
     await this.database.$client.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_thread_inbox_control (
       thread_id text PRIMARY KEY, paused boolean NOT NULL DEFAULT false, updated_at timestamptz NOT NULL DEFAULT now()
     )`);
+    await this.database.$client.unsafe(
+      "ALTER TABLE chisabot_thread_inbox_control ADD COLUMN IF NOT EXISTS stop_generation bigint NOT NULL DEFAULT 0",
+    );
     await ensureThreadInboxHandoffColumns(this.database.$client);
   }
 
@@ -240,10 +337,20 @@ export class ThreadInbox {
         [threadId, holdReason],
       );
       await sql.unsafe(
-        "UPDATE chisabot_thread_inbox_control SET paused = true, updated_at = now() WHERE thread_id = $1",
+        "UPDATE chisabot_thread_inbox_control SET paused = true, stop_generation = stop_generation + 1, updated_at = now() WHERE thread_id = $1",
         [threadId],
       );
     });
+  }
+
+  async stopGeneration(threadId: string): Promise<number> {
+    const [row] = await this.database.$client.unsafe<
+      { stop_generation: string | number | bigint | null }[]
+    >(
+      "SELECT stop_generation FROM chisabot_thread_inbox_control WHERE thread_id = $1",
+      [threadId],
+    );
+    return normalizeQueueOrder(row?.stop_generation ?? 0);
   }
 
   /** Explicitly hold queued QueueDock items without locking chisabot_thread_inbox_control.paused. */
@@ -331,6 +438,11 @@ export class ThreadInbox {
     triageWorkerId?: string | null;
     initialStatus?: "queued" | "held" | "delegated" | "answered";
     runId?: string | null;
+    overrideEligible?: boolean | null;
+    overrideAction?: TriageOverrideAction | null;
+    overrideExpiresAt?: number | null;
+    safeBoundaryRequired?: boolean | null;
+    workerTitle?: string | null;
     beforeInsert?: (sql: Database["$client"]) => Promise<void>;
   }): Promise<boolean> {
     return this.locked(input.threadId, async (sql, paused) => {
@@ -388,9 +500,12 @@ export class ThreadInbox {
         `INSERT INTO chisabot_thread_inbox (
            thread_id, id, owner_user_id, kind, delivery_mode, queue_order,
            hold_reason, route_strategy, demoted_worker_id, status_snapshot,
-           triage_status, triage_confidence, triage_worker_id, message, status, run_id
+           triage_status, triage_confidence, triage_worker_id, message, status, run_id,
+           override_eligible, override_action, override_expires_at,
+           safe_boundary_required, worker_title
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::jsonb, $11, $12, $13, $14::text::jsonb, $15, $16)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::jsonb, $11, $12, $13, $14::text::jsonb, $15, $16,
+           $17, $18, $19, $20, $21)
          ON CONFLICT (thread_id, id) DO NOTHING RETURNING id`,
         [
           input.threadId,
@@ -411,6 +526,11 @@ export class ThreadInbox {
           JSON.stringify(stamped),
           status,
           input.runId ?? null,
+          input.overrideEligible ?? null,
+          input.overrideAction ?? null,
+          input.overrideExpiresAt ?? null,
+          input.safeBoundaryRequired ?? null,
+          input.workerTitle ?? null,
         ],
       );
       return rows.length > 0;
@@ -470,20 +590,24 @@ export class ThreadInbox {
   ): Promise<InboxItem | null> {
     return this.locked(threadId, async (sql, paused) => {
       if (paused) return null;
-      const [candidate] = expectedItemId
+      const [preferred] = expectedItemId
         ? await sql.unsafe<InboxRow[]>(
             `SELECT * FROM chisabot_thread_inbox
              WHERE thread_id = $1 AND id = $2 AND status = 'queued'
              LIMIT 1`,
             [threadId, expectedItemId],
           )
-        : await sql.unsafe<InboxRow[]>(
-            `SELECT * FROM chisabot_thread_inbox
-             WHERE thread_id = $1 AND status = 'queued'
-             ORDER BY queue_order ASC, created_at ASC, id ASC
-             LIMIT 1`,
-            [threadId],
-          );
+        : [];
+      const [candidate] =
+        preferred !== undefined
+          ? [preferred]
+          : await sql.unsafe<InboxRow[]>(
+              `SELECT * FROM chisabot_thread_inbox
+               WHERE thread_id = $1 AND status = 'queued'
+               ORDER BY queue_order ASC, created_at ASC, id ASC
+               LIMIT 1`,
+              [threadId],
+            );
       if (!candidate) return null;
       const [updated] = await sql.unsafe<InboxRow[]>(
         `UPDATE chisabot_thread_inbox
@@ -506,7 +630,7 @@ export class ThreadInbox {
     return this.locked(threadId, async (sql) => {
       const [updated] = await sql.unsafe<InboxRow[]>(
         `UPDATE chisabot_thread_inbox
-         SET status = 'read', run_id = $4, read_at = now(), hold_reason = NULL, updated_at = now()
+         SET status = 'read', run_id = $4, read_at = now(), updated_at = now()
          WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3
            AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')
          RETURNING *`,
@@ -614,14 +738,19 @@ export class ThreadInbox {
       const rows = await sql.unsafe<
         { id: string; delivery_mode: InboxDeliveryMode | null; status: InboxStatus }[]
       >(
-        `UPDATE chisabot_thread_inbox
-         SET status = 'withdrawn', hold_reason = NULL, updated_at = now()
+        `SELECT id, delivery_mode, status FROM chisabot_thread_inbox
          WHERE thread_id = $1 AND owner_user_id = $2
            AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')
-         RETURNING id, delivery_mode, status`,
+         FOR UPDATE`,
         [threadId, ownerUserId],
       );
       if (rows.length) {
+        await sql.unsafe(
+          `UPDATE chisabot_thread_inbox
+           SET status = 'withdrawn', hold_reason = NULL, updated_at = now()
+           WHERE thread_id = $1 AND id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`,
+          [threadId, JSON.stringify(rows.map((row) => row.id))],
+        );
         await sql.unsafe(
           `UPDATE chisabot_conversation_commands SET status = 'stopped', updated_at = now()
            WHERE thread_id = $1 AND command_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))
@@ -795,7 +924,9 @@ export class ThreadInbox {
         `UPDATE chisabot_thread_inbox
          SET status = 'answered', hold_reason = NULL, route_strategy = 'status_check',
              status_snapshot = $4::text::jsonb, triage_status = 'supplement',
-             triage_confidence = $5, run_id = coalesce($6, run_id), updated_at = now()
+             triage_confidence = $5, run_id = coalesce($6, run_id),
+             override_eligible = false, override_action = NULL, override_expires_at = NULL,
+             safe_boundary_required = false, updated_at = now()
          WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3
            AND status IN ('queued', 'held', 'paused', 'owed', 'stopped')
          RETURNING *`,
@@ -818,17 +949,99 @@ export class ThreadInbox {
     id: string,
     runId: string,
     status: "queued" | "held" | "paused",
+    holdReason?: QueueHoldReason,
   ): Promise<InboxItem | null> {
     return this.locked(threadId, async (sql, paused) => {
       const finalStatus = paused && status === "queued" ? "held" : status;
       const [row] = await sql.unsafe<InboxRow[]>(
         `UPDATE chisabot_thread_inbox
          SET status = $4, run_id = NULL, read_at = NULL,
-             hold_reason = CASE WHEN $4 IN ('held', 'paused') THEN coalesce(hold_reason, 'run_error') ELSE NULL END,
+             hold_reason = CASE WHEN $4 IN ('held', 'paused') THEN coalesce(hold_reason, $5, 'run_error') ELSE NULL END,
              updated_at = now()
          WHERE thread_id = $1 AND id = $2 AND run_id = $3 AND status = 'read'
          RETURNING *`,
-        [threadId, id, runId, finalStatus],
+        [threadId, id, runId, finalStatus, holdReason ?? null],
+      );
+      return row ? item(row) : null;
+    });
+  }
+
+  /** 把队列里尚未被认领的 steer 行转为 held（暂停/停止竞态兜底）。 */
+  async holdQueuedSteer(
+    threadId: string,
+    reason: QueueHoldReason = "user_stop",
+  ): Promise<number> {
+    return this.locked(threadId, async (sql) => {
+      const rows = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'held', hold_reason = $2, updated_at = now()
+         WHERE thread_id = $1 AND delivery_mode <> 'queue' AND status = 'queued'
+         RETURNING id`,
+        [threadId, reason],
+      );
+      return rows.length;
+    });
+  }
+
+  /** 把指定待发项转为 held（暂停态新消息/竞态兜底）。 */
+  async holdItem(
+    threadId: string,
+    id: string,
+    ownerUserId: string,
+    reason: QueueHoldReason = "user_stop",
+  ): Promise<InboxItem | null> {
+    return this.locked(threadId, async (sql) => {
+      const [row] = await sql.unsafe<InboxRow[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'held', hold_reason = $4, updated_at = now()
+         WHERE thread_id = $1 AND id = $2 AND owner_user_id = $3
+           AND status IN ('queued', 'paused')
+         RETURNING *`,
+        [threadId, id, ownerUserId, reason],
+      );
+      return row ? item(row) : null;
+    });
+  }
+
+  async withdrawnIds(threadId: string): Promise<Set<string>> {
+    const rows = await this.database.$client.unsafe<{ id: string }[]>(
+      "SELECT id FROM chisabot_thread_inbox WHERE thread_id = $1 AND status = 'withdrawn'",
+      [threadId],
+    );
+    return new Set(rows.map((row) => row.id));
+  }
+
+  async updateTriageContract(
+    threadId: string,
+    id: string,
+    patch: {
+      overrideEligible?: boolean | null;
+      overrideAction?: TriageOverrideAction | null;
+      overrideExpiresAt?: number | null;
+      safeBoundaryRequired?: boolean | null;
+      workerTitle?: string | null;
+    },
+  ): Promise<InboxItem | null> {
+    return this.locked(threadId, async (sql) => {
+      const [row] = await sql.unsafe<InboxRow[]>(
+        `UPDATE chisabot_thread_inbox
+         SET override_eligible = coalesce($3, override_eligible),
+             override_action = coalesce($4, override_action),
+             override_expires_at = coalesce($5, override_expires_at),
+             safe_boundary_required = coalesce($6, safe_boundary_required),
+             worker_title = coalesce($7, worker_title),
+             updated_at = now()
+         WHERE thread_id = $1 AND id = $2
+         RETURNING *`,
+        [
+          threadId,
+          id,
+          patch.overrideEligible ?? null,
+          patch.overrideAction ?? null,
+          patch.overrideExpiresAt ?? null,
+          patch.safeBoundaryRequired ?? null,
+          patch.workerTitle ?? null,
+        ],
       );
       return row ? item(row) : null;
     });
@@ -1167,7 +1380,40 @@ export class ThreadInbox {
        ) visible ORDER BY queue_order ASC, created_at ASC, id ASC`,
       [threadId],
     );
-    return rows.map(item);
+    const items = rows.map(item);
+    const missingTitles = items.filter(
+      (entry) =>
+        !entry.workerTitle &&
+        (entry.demotedWorkerId || entry.triageWorkerId),
+    );
+    if (missingTitles.length) {
+      const workerIds = [
+        ...new Set(
+          missingTitles
+            .map((entry) => entry.demotedWorkerId ?? entry.triageWorkerId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      try {
+        const titles = await this.database.$client.unsafe<
+          { id: string; title: string }[]
+        >(
+          `SELECT id, title FROM chisabot_workers
+           WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+          [JSON.stringify(workerIds)],
+        );
+        const byId = new Map(titles.map((row) => [row.id, row.title]));
+        for (const entry of items) {
+          if (entry.workerTitle) continue;
+          const workerId = entry.demotedWorkerId ?? entry.triageWorkerId;
+          const title = workerId ? byId.get(workerId) : undefined;
+          if (title) entry.workerTitle = title;
+        }
+      } catch {
+        /* workers table may not exist in minimal test databases */
+      }
+    }
+    return items;
   }
 
   /** After restart there is no live tool owner. Move queued items to held (server_restart) and hold steer rows. */
@@ -1175,13 +1421,67 @@ export class ThreadInbox {
     preservedThreads: readonly string[] = [],
   ): Promise<number> {
     return this.database.$client.begin(async (sql) => {
+      const preserved = JSON.stringify(preservedThreads);
       const heldQueue = await sql.unsafe<{ id: string }[]>(
         `UPDATE chisabot_thread_inbox
          SET status = 'held', hold_reason = 'server_restart', updated_at = now()
          WHERE delivery_mode = 'queue' AND status IN ('queued', 'read', 'owed', 'stopped')
            AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
          RETURNING id`,
-        [JSON.stringify(preservedThreads)],
+        [preserved],
+      );
+      const deliveredSteer = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox i
+         SET status = 'answered', hold_reason = 'server_restart', updated_at = now()
+         WHERE i.delivery_mode <> 'queue' AND i.status = 'read'
+           AND i.thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+           AND (
+             EXISTS (
+               SELECT 1 FROM chisabot_local_runs r
+               WHERE r.thread_id = i.thread_id AND r.run_id = i.run_id
+             )
+             OR EXISTS (
+               SELECT 1 FROM chisabot_local_events e
+               WHERE e.thread_id = i.thread_id AND e.run_id = i.run_id
+                 AND e.event->>'type' = 'RUN_STARTED'
+             )
+             OR EXISTS (
+               SELECT 1 FROM chisabot_local_threads t,
+                 jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(t.messages) = 'array' THEN t.messages ELSE '[]'::jsonb END
+                 ) elem
+               WHERE t.id = i.thread_id AND elem->>'id' = i.id
+             )
+           )
+         RETURNING i.id`,
+        [preserved],
+      );
+      const restoredSteer = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'paused', hold_reason = 'server_restart', updated_at = now()
+         WHERE delivery_mode <> 'queue' AND status = 'read'
+           AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         RETURNING id`,
+        [preserved],
+      );
+      if (restoredSteer.length) {
+        await sql.unsafe(
+          `UPDATE chisabot_conversation_commands c
+           SET status = 'failed', updated_at = now()
+           FROM chisabot_thread_inbox i
+           WHERE i.id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             AND c.thread_id = i.thread_id AND c.command_id = i.id
+             AND c.status IN ('accepted', 'queued', 'dispatched')`,
+          [JSON.stringify(restoredSteer.map((row) => row.id))],
+        );
+      }
+      const rows = await sql.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_thread_inbox
+         SET status = 'paused', hold_reason = 'server_restart', updated_at = now()
+         WHERE delivery_mode <> 'queue' AND status IN ('queued', 'owed', 'stopped', 'paused')
+           AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         RETURNING id`,
+        [preserved],
       );
       await sql.unsafe(
         `INSERT INTO chisabot_thread_inbox_control (thread_id, paused)
@@ -1189,25 +1489,14 @@ export class ThreadInbox {
         WHERE delivery_mode <> 'queue' AND status IN ('queued', 'owed', 'stopped', 'paused')
         AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
         ON CONFLICT (thread_id) DO UPDATE SET paused = true, updated_at = now()`,
-        [JSON.stringify(preservedThreads)],
+        [preserved],
       );
-      const rows = await sql.unsafe<{ id: string }[]>(
-        `UPDATE chisabot_thread_inbox
-         SET status = 'paused', hold_reason = 'server_restart', updated_at = now()
-         WHERE delivery_mode <> 'queue' AND status IN ('queued', 'owed', 'stopped', 'paused')
-           AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-         RETURNING id`,
-        [JSON.stringify(preservedThreads)],
+      return (
+        heldQueue.length +
+        rows.length +
+        deliveredSteer.length +
+        restoredSteer.length
       );
-      const deliveredSteer = await sql.unsafe<{ id: string }[]>(
-        `UPDATE chisabot_thread_inbox
-         SET status = 'answered', hold_reason = 'server_restart', updated_at = now()
-         WHERE delivery_mode <> 'queue' AND status = 'read'
-           AND thread_id NOT IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-         RETURNING id`,
-        [JSON.stringify(preservedThreads)],
-      );
-      return heldQueue.length + rows.length + deliveredSteer.length;
     }) as Promise<number>;
   }
 }

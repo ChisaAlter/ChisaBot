@@ -97,6 +97,8 @@ export type WorkerWaitingNotice = {
 export class PostgresAgentRunner implements ConversationRunner {
   readonly ownsThreadLease = true;
   private readonly active = new Map<string, ActiveRun>();
+  /** Runs started by server-side queue drain / demote handoff (not an explicit user turn). */
+  private readonly serverDispatchedRuns = new Set<string>();
   /** 全局单调递增栅栏代次，彻底替代无限增长的 threadEpochs Map。 */
   private nextEpoch = 0;
   /** Kept between wire runs, until all dispatched frontend results arrive or the turn is stopped. */
@@ -995,12 +997,23 @@ export class PostgresAgentRunner implements ConversationRunner {
         inputMessageIds: new Set(),
       };
       this.active.set(request.threadId, entry);
+      const forwarded = request.input.forwardedProps as
+        | Record<string, unknown>
+        | undefined;
+      if (
+        forwarded?.chisabotQueueDrain ||
+        forwarded?.chisabotDemoteHandoff ||
+        forwarded?.chisabotWorkerDelivery
+      ) {
+        this.serverDispatchedRuns.add(entry.runId);
+      }
       this.resolvePendingHandoff(request.threadId, entry.runId);
       const timer = new RunTimer(entry.runId);
       entry.done = timer
         .run(() => this.execute(request, entry, timer))
         .finally(() => {
           entry.settled = true;
+          this.serverDispatchedRuns.delete(entry.runId);
           entry.markInputReady();
         })
         .finally(releaseQuiesceTurn);
@@ -1303,26 +1316,30 @@ export class PostgresAgentRunner implements ConversationRunner {
                   EXISTS(
                     SELECT 1 FROM chisabot_thread_inbox i
                     WHERE i.thread_id=c.thread_id AND i.id=c.command_id
-                      AND i.status IN ('withdrawn','answered','held','paused','stopped')
+                      AND i.status IN ('withdrawn','answered','held','paused','stopped','delegated')
                   ) AS inbox_closed
                  FROM chisabot_conversation_commands c
                  WHERE c.thread_id=$1 AND c.command_id=$2`,
                 [request.threadId, request.commandId],
               )
             : [];
+          const commandPending =
+            command &&
+            !command.inbox_closed &&
+            ["accepted", "queued", "dispatched"].includes(command.status);
+          const runLookupId = commandPending
+            ? (command.execution_run_id ?? command.run_id)
+            : (request.runId ??
+              command?.execution_run_id ??
+              command?.run_id ??
+              observedRunId ??
+              null);
           const [run] = await this.store.database.$client.unsafe<
             { run_id: string; status: string; pending: boolean }[]
           >(
             `SELECT r.run_id,r.status,EXISTS(SELECT 1 FROM chisabot_dsh_runs d WHERE d.thread_id=r.thread_id AND d.run_id=r.run_id AND d.status IN ('admitting','observing','projecting')) AS pending
              FROM chisabot_local_runs r WHERE r.thread_id=$1 AND ($2::text IS NULL OR r.run_id=$2) ORDER BY r.created_at DESC LIMIT 1`,
-            [
-              request.threadId,
-              command?.execution_run_id ??
-                command?.run_id ??
-                request.runId ??
-                observedRunId ??
-                null,
-            ],
+            [request.threadId, runLookupId],
           );
           selectRun(run?.run_id);
           const uncovered = await this.store.database.$client.unsafe<
@@ -1336,10 +1353,6 @@ export class PostgresAgentRunner implements ConversationRunner {
               sequence: BigInt(item.sequence),
               event: item.event,
             });
-          const commandPending =
-            command &&
-            !command.inbox_closed &&
-            ["accepted", "queued", "dispatched"].includes(command.status);
           if (commandPending || run?.pending || run?.status === "running")
             return;
           for (const closing of lifecycles.closeStreams()) {
@@ -1624,7 +1637,9 @@ export class PostgresAgentRunner implements ConversationRunner {
     const claimed =
       current !== undefined &&
       !current.stopped &&
-      (runId === undefined || current.runId === runId);
+      (runId === undefined ||
+        current.runId === runId ||
+        this.serverDispatchedRuns.has(current.runId));
     if (claimed) {
       current.stopped = true;
       current.freezeStopped?.();
