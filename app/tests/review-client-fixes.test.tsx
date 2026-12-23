@@ -1173,12 +1173,15 @@ describe("HOME-397 P2 · retry, dispatch, clear_held, stopping and triage cleanu
   test("stopping timeout keeps the row as failed instead of treating it as sent", async () => {
     responder = () =>
       json({ queued: false, stopping: true, messageId: "stop-1" });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 50);
     const outcome = await mod.queueMessage(
       "t-stop-timeout",
       "还在停止",
       "stop-1",
       {
         mode: "queue",
+        signal: controller.signal,
       },
     );
     expect(outcome).toBe("failed");
