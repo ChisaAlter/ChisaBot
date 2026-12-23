@@ -14,7 +14,7 @@ HELD=$(bash -c '
   enabled=$(dsh_enabled) || exit 1
   [ "$enabled" = 1 ] || { echo 0; exit 0; }
   existing=$(dsh_exec /bin/sh -c '\''cat "${CHISABOT_DSH_ROOT:?}/.maintenance" 2>/dev/null'\'') || existing=""
-  [ "$existing" = "$3" ] && { echo 0; exit 0; }
+  case "$existing" in "$3"|*"\"job\":\"$3\""*) echo 0; exit 0 ;; esac
   dsh_hold_admission "$3" || exit 1
   if dsh_wait_idle; then echo 1
   else dsh_release_admission "$3"; exit 1; fi
@@ -55,5 +55,9 @@ if [ -f "@UPDATER_HOME@/isolate-sidecar-app.sh" ]; then
 fi
 RELEASE_ALLOWED=1
 PUBLIC='@PUBLIC_HEALTH_URL@'
-[ -z "$PUBLIC" ] || curl -ksS -o /dev/null -w "$PUBLIC %{http_code}\n" "$PUBLIC" || true
+if [ -n "$PUBLIC" ]; then
+  CURL_TLS=()
+  [ -z "${CHISABOT_PUBLIC_CA_FILE:-}" ] || CURL_TLS=(--cacert "$CHISABOT_PUBLIC_CA_FILE")
+  curl -sS "${CURL_TLS[@]:0}" -o /dev/null -w "$PUBLIC %{http_code}\n" "$PUBLIC" || true
+fi
 echo ROLLBACK_DONE

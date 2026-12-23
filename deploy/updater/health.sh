@@ -40,7 +40,9 @@ case "${PUBLIC_HEALTH_URL:-}" in
   *chisabot.example.com*)
     echo "PUBLIC_HEALTH_URL 还是示例域名 chisabot.example.com：跳过公网登录页检查（改成自己的 https://<域名>:<端口>/login）" ;;
   *)
-    P=$(curl -ks -o /dev/null -w '%{http_code}' --max-time 15 "$PUBLIC_HEALTH_URL")
+    CURL_TLS=()
+    [ -z "${CHISABOT_PUBLIC_CA_FILE:-}" ] || CURL_TLS=(--cacert "$CHISABOT_PUBLIC_CA_FILE")
+    P=$(curl -sS "${CURL_TLS[@]:0}" -o /dev/null -w '%{http_code}' --max-time 15 "$PUBLIC_HEALTH_URL" 2>/dev/null) || P=000
     echo "公网 $PUBLIC_HEALTH_URL $P"
     [ "$P" = 200 ] || exit 1 ;;
 esac

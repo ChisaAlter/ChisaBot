@@ -24,6 +24,10 @@ import {
 } from "../conversation-runtime";
 import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
+import {
+  createTurnConcurrencyLimiter,
+  TurnConcurrencyLimitError,
+} from "../rate-limit";
 import { admitCommandWithCorePin } from "./admit-with-core-pin";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
@@ -203,6 +207,7 @@ export function createConversationRoutes(options: {
   replayRegistry?: SseReplayRegistry;
 }) {
   const routes = new Hono();
+  const turnLimiter = createTurnConcurrencyLimiter();
   const { backend, resolver, identifyActor } = options;
   const replayRegistry = options.replayRegistry ?? new SseReplayRegistry();
   const resolveActor = (request: Request) => {
@@ -219,7 +224,14 @@ export function createConversationRoutes(options: {
     record: ConversationCommandRecord,
     agent: AbstractAgent,
     skipHeadlessTools = false,
+    onSettled?: () => void,
   ) {
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      onSettled?.();
+    };
     const logDispatchError = (error: unknown) => {
       console.warn(
         JSON.stringify({
@@ -254,10 +266,13 @@ export function createConversationRoutes(options: {
         .subscribe({
           error: (error) => {
             void markCommandFailed(error);
+            settle();
           },
+          complete: () => settle(),
         });
     } catch (error) {
       await markCommandFailed(error);
+      settle();
       throw error;
     }
   }
@@ -324,30 +339,38 @@ export function createConversationRoutes(options: {
         agentId,
       });
     }
-    const admission = await admitCommandWithCorePin({
-      commands: backend.commands,
-      actorId: actor.id,
-      agentId,
-      agent,
-      runInput: input,
-      skipCorePin: Boolean(customAgent),
-      existingCommand: accepted,
-      preparePin: options.prepareAdmissionPin,
-      commitPin: options.commitAdmissionPin,
-    });
-    const { record } = admission;
-    if (!admission.alreadyAccepted) {
-      // Subscribe independently of the response. Losing the admission HTTP reply cannot cancel it.
-      await dispatch(record, agent, Boolean(customAgent));
+    const releaseTurn = turnLimiter.tryAcquire(actor.id);
+    if (!releaseTurn) throw new TurnConcurrencyLimitError();
+    let releaseForDispatch: (() => void) | null = releaseTurn;
+    try {
+      const admission = await admitCommandWithCorePin({
+        commands: backend.commands,
+        actorId: actor.id,
+        agentId,
+        agent,
+        runInput: input,
+        skipCorePin: Boolean(customAgent),
+        existingCommand: accepted,
+        preparePin: options.prepareAdmissionPin,
+        commitPin: options.commitAdmissionPin,
+      });
+      const { record } = admission;
+      if (!admission.alreadyAccepted) {
+        // Subscribe independently of the response. Losing the admission HTTP reply cannot cancel it.
+        await dispatch(record, agent, Boolean(customAgent), releaseForDispatch);
+        releaseForDispatch = null;
+      }
+      return {
+        accepted: true,
+        alreadyAccepted: admission.alreadyAccepted,
+        commandId: record.command_id,
+        runId: record.run_id,
+        threadId: record.thread_id,
+        status: record.status,
+      };
+    } finally {
+      releaseForDispatch?.();
     }
-    return {
-      accepted: true,
-      alreadyAccepted: admission.alreadyAccepted,
-      commandId: record.command_id,
-      runId: record.run_id,
-      threadId: record.thread_id,
-      status: record.status,
-    };
   }
   routes.post("/api/conversations/:threadId/commands", async (context) => {
     const body = await context.req.json();
@@ -363,8 +386,12 @@ export function createConversationRoutes(options: {
     } catch (error) {
       if (
         error instanceof AgentCoreError ||
-        error instanceof ThreadTurnOverrideError
+        error instanceof ThreadTurnOverrideError ||
+        error instanceof TurnConcurrencyLimitError
       ) {
+        if (error instanceof TurnConcurrencyLimitError) {
+          context.header("Retry-After", "5");
+        }
         return context.json(
           {
             error: publicConversationError(error),
@@ -497,36 +524,57 @@ export function createConversationRoutes(options: {
           }
         }
       }
-      const commitPin = options.commitAdmissionPin;
-      const { record, alreadyAccepted } =
-        await options.toolOperations.resolveOutcome(
-          actor.id,
-          threadId,
-          context.req.param("operationId"),
-          parsed.data,
-          continuationRunId
-            ? {
-                runId: continuationRunId,
-                ...(preparedContinuationPin && commitPin
-                  ? {
-                      onAcceptedInTx: async (_rec, tx) => {
-                        await commitPin(preparedContinuationPin, tx);
-                      },
-                    }
-                  : {}),
-              }
-            : undefined,
-        );
-      if (record && agent && !alreadyAccepted) {
-        await dispatch(record, agent).catch(() => {});
+      let releaseTurn: (() => void) | null = null;
+      if (agent) {
+        releaseTurn = turnLimiter.tryAcquire(actor.id);
+        if (!releaseTurn) {
+          context.header("Retry-After", "5");
+          return context.json(
+            {
+              error: "并发回合数已达上限，请等待当前回答完成。",
+              code: "turn_concurrency_limit",
+            },
+            429,
+          );
+        }
       }
-      return context.json({
-        resolved: true,
-        continued: Boolean(record),
-        ...(record
-          ? { commandId: record.command_id, runId: record.run_id }
-          : {}),
-      });
+      try {
+        const commitPin = options.commitAdmissionPin;
+        const { record, alreadyAccepted } =
+          await options.toolOperations.resolveOutcome(
+            actor.id,
+            threadId,
+            context.req.param("operationId"),
+            parsed.data,
+            continuationRunId
+              ? {
+                  runId: continuationRunId,
+                  ...(preparedContinuationPin && commitPin
+                    ? {
+                        onAcceptedInTx: async (_rec, tx) => {
+                          await commitPin(preparedContinuationPin, tx);
+                        },
+                      }
+                    : {}),
+                }
+              : undefined,
+          );
+        if (record && agent && !alreadyAccepted) {
+          await dispatch(record, agent, false, releaseTurn ?? undefined).catch(
+            () => {},
+          );
+          releaseTurn = null;
+        }
+        return context.json({
+          resolved: true,
+          continued: Boolean(record),
+          ...(record
+            ? { commandId: record.command_id, runId: record.run_id }
+            : {}),
+        });
+      } finally {
+        releaseTurn?.();
+      }
     },
   );
   routes.get(

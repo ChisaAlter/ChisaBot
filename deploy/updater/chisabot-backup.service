@@ -1,0 +1,13 @@
+[Unit]
+Description=ChisaBot daily full backup
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=CHISABOT_UPDATER_HOME=@U@
+ExecStart=/bin/bash @U@/complete-backup.sh
+Nice=10
+IOSchedulingClass=best-effort
+TimeoutStartSec=3600

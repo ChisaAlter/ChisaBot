@@ -55,3 +55,29 @@ test("a newly completed batch neither erases nor extends prior offsite coverage"
   );
   assert.equal(evaluateHealth({}, null, now).status.app, false);
 });
+
+test("unconfigured optional observations are neutral instead of failing", () => {
+  const now = 1730000000;
+  const result = evaluateHealth(
+    {
+      app: { ok: true },
+      dsh: { ok: true },
+      assistant: { ok: null, state: "not_selected" },
+      backup: {
+        ok: true,
+        details: {
+          local: "ready",
+          offsite: "ready",
+          completedAt: new Date(now * 1000).toISOString(),
+        },
+      },
+      certificate: { ok: null, state: "unconfigured" },
+      disk: { ok: true },
+    },
+    null,
+    now,
+  );
+  assert.equal(result.status.assistant, null);
+  assert.equal(result.status.certificate, null);
+  assert.equal(Object.values(result.status).includes(false), false);
+});
