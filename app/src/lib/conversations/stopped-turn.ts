@@ -32,6 +32,30 @@ export function stoppedReason(reported: unknown): string {
 }
 
 /**
+ * 服务端在暂停门禁下把新消息收进 held/queued 时，命令流会以 ADMISSION_FAILED 收尾。
+ * 这不是失败，而是「已保存、等继续」的平静状态，不应画成红色错误卡。
+ */
+export function isPausedHoldAdmissionError(error: unknown): boolean {
+  const record =
+    error && typeof error === "object"
+      ? (error as { code?: unknown; message?: unknown })
+      : undefined;
+  const code = typeof record?.code === "string" ? record.code : "";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : typeof record?.message === "string"
+          ? record.message
+          : "";
+  return (
+    code === "ADMISSION_FAILED" ||
+    /消息已保存，但执行未能开始|队列已暂停，消息已加入待继续队列/.test(message)
+  );
+}
+
+/**
  * 模型 / 网关报错翻成人话（2026-10-15 成熟度扫查：额度用完时顶上是一整句英文
  * 「Failed after 3 attempts. Last error: ClinePass: Error 429: Daily free limit reached…」）。
  * 认得的错误给一句中文 + 下一步；不认得的英文前面加「这一轮出错了：」保留原文便于排查；已经是中文的原样。

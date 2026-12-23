@@ -44,12 +44,18 @@ import { afterMs, joinWithin } from "@/lib/conversations/join-thread";
 import { MessageActionsContext } from "@/lib/conversations/regenerate";
 import { repairUnansweredToolCalls } from "@/lib/conversations/repair-history";
 import {
+  isPausedHoldAdmissionError,
   pausedForApproval,
   stoppedReason,
   unfinishedTurnReason,
 } from "@/lib/conversations/stopped-turn";
 import { withStoredTail } from "@/lib/conversations/thread-activity";
-import { inboxState, useInboxPaused } from "@/lib/conversations/thread-inbox";
+import {
+  inboxState,
+  reconcilePausedHold,
+  rememberOwnMessage,
+  useInboxPaused,
+} from "@/lib/conversations/thread-inbox";
 import {
   HISTORY_RETRY_DELAYS_MS,
   INITIAL_TAIL_MESSAGES,
@@ -671,6 +677,7 @@ export function ChannelChat({
     }
 
     const userMessageId = regeneration?.parentId ?? newId();
+    rememberOwnMessage(userMessageId);
     const regenerationProps = regeneration
       ? { chisabotRegenerateRevision: regeneration.revision }
       : undefined;
@@ -881,8 +888,20 @@ export function ChannelChat({
       if (!target.isCommandAccepted(commandId)) throw error;
       // The message is already in the server's command log. Keep a failed execution in the
       // transcript; restoring its draft would offer to send the accepted command a second time.
-      if (!stopRequestedRef.current && !connectionDropped.current)
+      if (!stopRequestedRef.current && !connectionDropped.current) {
+        if (isPausedHoldAdmissionError(error)) {
+          const held = await reconcilePausedHold(
+            channel.threadId,
+            userMessageId,
+          );
+          if (held) {
+            awaitingReply.current = false;
+            turnFailure.current = null;
+            return "";
+          }
+        }
         failRef.current(stoppedReason(error));
+      }
     } finally {
       setRunsInFlight((count) => Math.max(0, count - 1));
     }

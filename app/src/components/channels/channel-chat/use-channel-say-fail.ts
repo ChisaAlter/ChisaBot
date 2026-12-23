@@ -15,10 +15,15 @@ import { isConversationProgressEvent } from "@/lib/chat/session-client";
 import { isConnectionDrop } from "@/lib/conversations/connection-drop";
 import {
   isAbortFailure,
+  isPausedHoldAdmissionError,
   pausedForApproval,
   stoppedReason,
 } from "@/lib/conversations/stopped-turn";
-import { queuedFor, restoreQueue } from "@/lib/conversations/thread-inbox";
+import {
+  queuedFor,
+  reconcilePausedHold,
+  restoreQueue,
+} from "@/lib/conversations/thread-inbox";
 import type { ConversationSyncControl } from "@/lib/conversations/use-conversation-sync";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { interruptWaitingKind } from "./chat-helpers";
@@ -230,6 +235,24 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           awaitingReply.current = false;
           return;
         }
+        if (isPausedHoldAdmissionError(event)) {
+          const messageId = [...agent.messages]
+            .reverse()
+            .find((message) => message.role === "user")?.id;
+          void reconcilePausedHold(channel.threadId, messageId).then(
+            (held) => {
+              if (held) {
+                stopRequestedRef.current = false;
+                awaitingReply.current = false;
+                return;
+              }
+              const reason = stoppedReason(event?.message);
+              if (awaitingReply.current) fail(reason);
+              else setRunError(reason);
+            },
+          );
+          return;
+        }
         const reason = stoppedReason(event?.message);
         if (awaitingReply.current) fail(reason);
         else setRunError(reason);
@@ -241,6 +264,22 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
         // 浏览器这头的连接断了：先别报（更别说成「连不上模型服务」），deliver 里问过服务器再定（§89）。
         if (awaitingReply.current && isConnectionDrop(error)) {
           connectionDropped.current = true;
+          return;
+        }
+        if (isPausedHoldAdmissionError(error)) {
+          const messageId = [...agent.messages]
+            .reverse()
+            .find((message) => message.role === "user")?.id;
+          void reconcilePausedHold(channel.threadId, messageId).then(
+            (held) => {
+              if (held) {
+                stopRequestedRef.current = false;
+                awaitingReply.current = false;
+                return;
+              }
+              fail(stoppedReason(error));
+            },
+          );
           return;
         }
         fail(stoppedReason(error));
@@ -303,6 +342,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
     assistantMessagesBeforeRun,
     noteRunProgress,
     awaitingReply,
+    channel.threadId,
   ]);
 
   /** Stable reference for effects and component callbacks. */

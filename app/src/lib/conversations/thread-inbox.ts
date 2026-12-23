@@ -107,6 +107,11 @@ function rememberOwn(id: string) {
   }
 }
 
+/** 本设备发出的用户消息 id 也记入归属表：服务端在暂停竞态下把它收进 held 时仍归本设备。 */
+export function rememberOwnMessage(id: string): void {
+  if (id.trim()) rememberOwn(id);
+}
+
 export type StatusOverlayItem = {
   id: string;
   text: string;
@@ -592,6 +597,7 @@ function loadPersistedTurnHandoffs(): void {
       if (!records || typeof records !== "object" || Array.isArray(records))
         continue;
       const next = new Map<string, TurnHandoffRecord>();
+      const canonical = new Map<string, TurnHandoffRecord>();
       for (const [key, value] of Object.entries(
         records as Record<string, unknown>,
       )) {
@@ -605,7 +611,28 @@ function loadPersistedTurnHandoffs(): void {
           now - record.updatedAt > HANDOFF_TTL_MS
         )
           continue;
-        next.set(key, record);
+        const identity = `${record.fromMessageId ?? ""}|${record.triggerMessageId}`;
+        const existing = canonical.get(identity);
+        if (!existing) {
+          canonical.set(identity, record);
+          next.set(key, record);
+          continue;
+        }
+        const merged: TurnHandoffRecord = {
+          ...existing,
+          ...record,
+          ...(existing.canRestoreToBackground === true
+            ? { canRestoreToBackground: true }
+            : {}),
+          ...(existing.overrideExpiresAt !== undefined
+            ? { overrideExpiresAt: existing.overrideExpiresAt }
+            : {}),
+        };
+        canonical.set(identity, merged);
+        for (const [otherKey, other] of next) {
+          if (other === existing) next.set(otherKey, merged);
+        }
+        next.set(key, merged);
       }
       if (next.size > 0) turnHandoffs.set(threadId, next);
     }
@@ -742,7 +769,13 @@ export function recordTurnHandoff(
   }
   if (existing) {
     for (const [otherKey, value] of next) {
-      if (value === existing) next.set(otherKey, merged);
+      if (
+        value === existing ||
+        (value.fromMessageId === existing.fromMessageId &&
+          value.triggerMessageId === existing.triggerMessageId)
+      ) {
+        next.set(otherKey, merged);
+      }
     }
   }
   turnHandoffs.set(threadId, next);
@@ -1210,7 +1243,7 @@ export type PatchInboxPayload =
   | { id: string; action: "steer" | "promote_now" | "remove" }
   | { id: string; action: "edit"; text: string }
   | { id: string; action: "move"; toIndex: number }
-  | { action: "resume_queue" | "clear_held" };
+  | { action: "resume_queue" | "clear_held" | "unpause" };
 
 export type PatchInboxResult = {
   ok: boolean;
@@ -1359,6 +1392,12 @@ export async function patchInboxMessage(
       inboxPaused.delete(threadId);
       broadcastInboxSync(threadId);
       void restoreQueue(threadId);
+      return { ok: true };
+    }
+    if (payload.action === "unpause") {
+      inboxPaused.delete(threadId);
+      broadcastInboxSync(threadId);
+      emit();
       return { ok: true };
     }
     if (payload.action === "resume_queue") {
@@ -1834,6 +1873,44 @@ export async function restoreQueue(
   return state;
 }
 
+/** 只解除线程级暂停位，不自动派发队列里已有的 held 项。 */
+export async function unpauseThread(threadId: string): Promise<boolean> {
+  try {
+    const response = await tryClient(api(threadId), {
+      method: "PATCH",
+      body: { action: "unpause" },
+    });
+    if (!response.ok) return false;
+    inboxPaused.delete(threadId);
+    broadcastInboxSync(threadId);
+    emit();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 发送被服务端暂停门禁收进 held/queued 时，把这条消息记回本设备并刷新收件箱。
+ * 返回 true 表示这次失败其实是「已保存、等继续」的平静状态，不应显示错误卡。
+ */
+export async function reconcilePausedHold(
+  threadId: string,
+  messageId?: string,
+): Promise<boolean> {
+  if (messageId) rememberOwnMessage(messageId);
+  const state = await restoreQueue(threadId);
+  if (state?.paused) return true;
+  if (!messageId) return false;
+  return queuedFor(threadId).some(
+    (item) =>
+      item.id === messageId &&
+      (item.status === "held" ||
+        item.status === "paused" ||
+        item.status === "queued"),
+  );
+}
+
 /**
  * The message a queued row may keep in the browser. A background worker result is sent by id from
  * the server's inbox, so the browser keeps only its one-line summary: the full private result never
@@ -1897,6 +1974,69 @@ function sameRestoredTriageMap(
     }
   }
   return true;
+}
+
+function inboxHandoffRecord(
+  item: InboxState["items"][number],
+): TurnHandoffRecord | null {
+  const route = item.routeStrategy ?? "";
+  const overrideAction =
+    item.overrideAction ??
+    (typeof item.triage?.overrideAction === "string"
+      ? item.triage.overrideAction
+      : undefined) ??
+    (typeof item.triage?.suggestedOverride === "string"
+      ? item.triage.suggestedOverride
+      : undefined);
+  const overrideEligible =
+    item.overrideEligible === true || item.triage?.overrideEligible === true;
+  const overrideExpiresAt = parseOverrideExpiresAt(
+    item.overrideExpiresAt ?? item.triage?.overrideExpiresAt,
+  );
+  const notExpired =
+    overrideExpiresAt === undefined || overrideExpiresAt > Date.now();
+  const canRestore =
+    overrideEligible &&
+    overrideAction === "restore_interrupted_to_background" &&
+    notExpired;
+  const workerId =
+    item.demotedWorkerId ?? item.triageWorkerId ?? item.workerId ?? null;
+  const workerTitle = item.workerTitle ?? null;
+  let kind: TurnHandoffEventKind | null = null;
+  if (
+    route === "demote_current_to_background" ||
+    overrideAction === "stop_demoted_worker"
+  )
+    kind = "demoted_to_background";
+  else if (route === "delegate_new_to_background")
+    kind = "delegated_new_to_background";
+  else if (route === "demote_pending_safe_boundary")
+    kind = "demote_pending_safe_boundary";
+  else if (
+    route === "interrupt_steer" ||
+    overrideAction === "restore_interrupted_to_background" ||
+    item.triageStatus === "revision"
+  )
+    kind = "interrupted";
+  if (!kind) return null;
+  if (!canRestore && !workerId && !workerTitle) return null;
+  return {
+    fromMessageId: null,
+    fromRunId: null,
+    triggerMessageId: item.messageId?.trim() || item.id,
+    kind,
+    workerId,
+    workerTitle,
+    rationaleZh:
+      typeof item.triage?.rationaleZh === "string"
+        ? item.triage.rationaleZh
+        : null,
+    ...(canRestore ? { canRestoreToBackground: true } : {}),
+    ...(canRestore && overrideExpiresAt !== undefined
+      ? { overrideExpiresAt }
+      : {}),
+    updatedAt: Date.now(),
+  };
 }
 
 /** Reconcile local and remote ownership without promoting a durable pause back to queued. */
@@ -2067,11 +2207,29 @@ export function applyInboxState(threadId: string, state: InboxState) {
   }
 
   // 叠加尚未终态的分诊状态与可纠偏窗口元数据到对应正式消息 ID（绝不制造重复用户气泡）。
+  // 已 answered/read 的打断项仍可能带着 15s 纠偏窗口与分诊提示，刷新后必须一并恢复。
   const nextTriage = new Map<string, RestoredInboxTriage>();
   for (const item of state.items) {
     if (item.kind !== "message") continue;
-    if (TERMINAL_INBOX_STATUSES.has(item.status)) continue;
     if (item.routeStrategy === "status_check") continue;
+    if (TERMINAL_INBOX_STATUSES.has(item.status)) {
+      const hasTerminalTriageSignal =
+        Boolean(item.triageStatus) ||
+        Boolean(item.triageWorkerId) ||
+        Boolean(item.demotedWorkerId) ||
+        Boolean(item.workerId) ||
+        item.overrideEligible === true ||
+        item.triage?.overrideEligible === true ||
+        Boolean(item.overrideAction) ||
+        Boolean(item.triage?.overrideAction) ||
+        (item.overrideExpiresAt !== undefined &&
+          item.overrideExpiresAt !== null) ||
+        (item.triage?.overrideExpiresAt !== undefined &&
+          item.triage?.overrideExpiresAt !== null) ||
+        item.safeBoundaryRequired === true ||
+        item.status === "delegated";
+      if (!hasTerminalTriageSignal) continue;
+    }
     const flatWorkerId =
       item.triageWorkerId ?? item.demotedWorkerId ?? item.workerId ?? undefined;
     const hasTriageSignal =
@@ -2150,6 +2308,29 @@ export function applyInboxState(threadId: string, state: InboxState) {
   if (triageChanged) {
     if (nextTriage.size > 0) restoredTriage.set(threadId, nextTriage);
     else restoredTriage.delete(threadId);
+  }
+
+  // 刷新 / 重连后从 GET /inbox 补回可恢复的打断 / 转后台交接记录（localStorage 缺失时也能恢复胶囊）。
+  const existingHandoffs = turnHandoffsFor(threadId);
+  for (const item of state.items) {
+    const record = inboxHandoffRecord(item);
+    if (!record) continue;
+    const existing = existingHandoffs.get(record.triggerMessageId);
+    if (existing) {
+      const recordCanRestore = record.canRestoreToBackground === true;
+      const existingCanRestore = existing.canRestoreToBackground === true;
+      if (
+        existing.kind === record.kind &&
+        (existing.workerId ?? null) === (record.workerId ?? null) &&
+        (existing.workerTitle ?? null) === (record.workerTitle ?? null) &&
+        (!recordCanRestore || existingCanRestore) &&
+        (record.overrideExpiresAt === undefined ||
+          existing.overrideExpiresAt === record.overrideExpiresAt)
+      ) {
+        continue;
+      }
+    }
+    recordTurnHandoff(threadId, record);
   }
 
   const queueChanged = JSON.stringify(next) !== JSON.stringify(current);

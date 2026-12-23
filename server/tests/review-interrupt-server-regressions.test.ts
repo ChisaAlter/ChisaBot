@@ -444,6 +444,35 @@ describe("review wave 1 server regressions", () => {
     }
   }, 30000);
 
+  test("unpause clears the thread pause bit without resuming or dispatching held items", async () => {
+    const { handle, backend, dispatched } = await setup();
+    try {
+      const threadId = `th-unpause-${Date.now()}`;
+      await backend.client.getOrCreateThread({
+        threadId,
+        userId: OWNER_ID,
+        agentId: BOT_ID,
+      });
+      await backend.inbox.pause(threadId, undefined, "user_stop");
+      await backend.inbox.enqueue({
+        threadId,
+        ownerUserId: OWNER_ID,
+        message: { id: "h-unpause", role: "user", content: "保持项" },
+        deliveryMode: "steer",
+      });
+      await backend.inbox.holdItem(threadId, "h-unpause", OWNER_ID, "user_stop");
+      const res = await req(backend, threadId, "PATCH", { action: "unpause" });
+      expect(res.status).toBe(200);
+      expect(await backend.inbox.isPaused(threadId)).toBe(false);
+      expect((await backend.inbox.get(threadId, "h-unpause"))?.status).toBe(
+        "held",
+      );
+      expect(dispatched).toEqual([]);
+    } finally {
+      await handle.close();
+    }
+  }, 30000);
+
   test("releaseInterrupted restores never-started steer claim and keeps delivered rows answered", async () => {
     const { handle, backend } = await setup();
     try {
