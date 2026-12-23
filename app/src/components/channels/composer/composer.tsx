@@ -167,15 +167,9 @@ function ComposerImpl({
     () => {
       if (!draftKey || draftWritten.current === value) return;
       draftWritten.current = value;
-      const restored = restoredQuotedSend.current;
-      const persisted =
-        uncertainDraft.current && restored
-          ? (retractRestoredDraft(value, restored.bodyText) ?? value)
-          : value;
       const keep =
-        !isSegmentsEmpty(persisted) &&
-        !wasJustSent(draftKey, toDraft(persisted).text);
-      setThreadUi(draftKey, { draft: keep ? persisted : undefined });
+        !isSegmentsEmpty(value) && !wasJustSent(draftKey, toDraft(value).text);
+      setThreadUi(draftKey, { draft: keep ? value : undefined });
     },
   );
   /*

@@ -74,9 +74,8 @@ export function PendingQuestion({
         onAnswer &&
         input.initiatorKind !== "responsibility"
       ) {
-        await dismissPersonQuestion(input.id).catch(() => null);
-        await settled();
         await onAnswer(input.response);
+        await dismissPersonQuestion(input.id).catch(() => null);
         return;
       }
       await answerPersonQuestion(input.id, input.response, input.answers);
@@ -152,13 +151,18 @@ export function PendingQuestion({
                 answers,
               });
             }}
-            onSubmitText={(response) => {
-              if (busy) return;
-              answer.mutate({
-                id: shown.id,
-                response,
-                initiatorKind: shown.initiatorKind,
-              });
+            onSubmitText={async (response) => {
+              if (busy) return false;
+              try {
+                await answer.mutateAsync({
+                  id: shown.id,
+                  response,
+                  initiatorKind: shown.initiatorKind,
+                });
+                return true;
+              } catch {
+                return false;
+              }
             }}
             questionText={shown.question}
             sending={answer.isPending}

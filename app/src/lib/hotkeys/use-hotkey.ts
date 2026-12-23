@@ -46,7 +46,7 @@ export type UseHotkeyOptions = {
  */
 export function useHotkey(
   id: HotkeyId,
-  handler: (() => void) | (() => boolean | undefined),
+  handler: (event: KeyboardEvent) => unknown,
   options?: UseHotkeyOptions,
 ) {
   useWindowEvent("keydown", (event) => {
@@ -71,7 +71,7 @@ export function useHotkey(
     if (!isEnabled) {
       return;
     }
-    if (handler() === false) {
+    if (handler(event) === false) {
       return;
     }
     event.preventDefault();

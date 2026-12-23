@@ -70,6 +70,7 @@ type UseChannelControlsParams = {
   selectBranchAction: (messageId: string) => Promise<void>;
   setRunError: (value: React.SetStateAction<string | null>) => void;
   setRunsInFlight: (value: React.SetStateAction<number>) => void;
+  threadLive: boolean;
   turnFailure: React.RefObject<string | null>;
   withdraw: (messageId: string) => Promise<void>;
 };
@@ -98,6 +99,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
     selectBranchAction,
     setRunError,
     setRunsInFlight,
+    threadLive,
     turnFailure,
     withdraw,
   } = params;
@@ -178,8 +180,12 @@ export function useChannelControls(params: UseChannelControlsParams) {
     [],
   );
   const handlePendingQuestionAnswer = useCallback(
-    (response: string) => noticeCallbacksRef.current.say(response, [], []),
-    [],
+    (response: string) => {
+      if (chatBusy || threadLive)
+        throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+      return noticeCallbacksRef.current.say(response, [], []);
+    },
+    [chatBusy, threadLive],
   );
   const handleHandoffResumeRun = useCallback(async () => {
     setRunsInFlight((count) => count + 1);

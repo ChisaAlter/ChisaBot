@@ -104,6 +104,13 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     for (const timerId of stopRestoreTimersRef.current) clearTimeout(timerId);
     stopRestoreTimersRef.current.clear();
   });
+  const waitForTurnIdle = async (timeoutMs = 10_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (turnsRef.current === 0 && !agentRef.current.isRunning) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
   const stopTask = () => {
     const target = agentRef.current;
     const handle = target.captureStop();
@@ -122,9 +129,13 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     // Also blocks inbox fallback after Stop during a frontend tool handoff.
     stopRequestedRef.current = true;
     awaitingReply.current = false;
-    stopRequest.send(handle, () => {
-      if (userId && agentRef.current === target) markStopped(userId, true);
-    });
+    return stopRequest
+      .send(handle, () => {
+        if (userId && agentRef.current === target) markStopped(userId, true);
+      })
+      .then(async (accepted) => {
+        if (accepted) await waitForTurnIdle();
+      });
   };
 
   /**
