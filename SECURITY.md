@@ -59,8 +59,8 @@ ChisaBot 是 server-centric 自托管工作台，主要运行形态：
 - **插件与 MCP**：`provenance.ts` 校验内容 SHA-256 与声明 binding，`grantDigest` 把授权锚定到具体清单；`plugins/store.ts` 强制 Grant → Policy → Audit 三层顺序；MCP 凭据加密存储、OAuth 刷新与 DNS 钉死。
 - **设备与远程**：一次性短时效配对码、设备令牌、E2EE 公钥校验；联邦 Ed25519 签名信封、nonce 防重放、一次性邀请、per-peer 配额与能力白名单；nginx 清除 `X-ChisaBot-Local-Caller` 并只信任 Cloudflare 网段。
 - **HTTP 与流**：`http-hardening.ts` 按认证主体限流、仅可信代理读 `X-Forwarded-For`、剥离 hop-by-hop 与敏感转发头、吊销即断活流、SSE 帧/流上限；`scripts/ops/check-trust-boundary.sh` 校验 compose 回环绑定、nginx 头清理与 friend 示例来源。
-- **DSH 上游遥测**：默认关闭 `dsh-session-log-deepseek` 并注册排除谓词；`DSH_TELEMETRY_DISABLED=1` 在 Host 启动前导出；compose 与账号容器同步设置。显式 opt-in 才放行。
-- **数据格式**：PGlite 数据目录 `data-format.json` 与 PostgreSQL `chisabot_data_format` 标记；格式高于当前 `reads` 时在打开/迁移/启动前 fail-closed；发布记录与两版本规则由 `server/tests/data-format.test.ts` 与 `scripts/record-data-format.mjs` 校验。
+- **DSH 上游遥测**：默认关闭 `dsh-session-log-deepseek` 并注册排除谓词；`DSH_TELEMETRY_DISABLED=1` 在 Host 启动前导出；compose 与账号容器同步设置，账号容器在宿主设置 `CHISABOT_DSH_SESSION_LOG=1` / `CHISABOT_DSH_TELEMETRY=1` 时转发这两个变量。显式 opt-in 才放行。
+- **数据格式**：PGlite 数据目录 `data-format.json` 与 PostgreSQL `chisabot_data_format` 标记；格式高于当前 `reads` 时在打开/迁移/启动前 fail-closed；发布记录保留上一版并由 `scripts/record-data-format.mjs` 强制两版本规则（先提 `reads` 再提 `writes`），`check:data-format` 接入 `bun run check`，`server/tests/data-format.test.ts` 覆盖违规拒绝与两步提升。
 - **仓库卫生**：`scripts/scan.mjs` 扫描密钥、个人路径/邮箱、禁止文件、公网 IP（can stay）与根文件/包字段；命中密钥只打印前缀与长度；`.scan-extra` 仅允许本地未跟踪文件。
 
 ## 7. 有意行为，不是漏洞

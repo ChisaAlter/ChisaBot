@@ -17,8 +17,8 @@ import { basename, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const PLACEHOLDER_RE =
-  /(?:example|mock|fake|placeholder|dummy|redacted|sample|your[-_]?|changeme|change[-_]me|xxxx|\.\.\.|…|test[-_]?(?:key|token|secret))/i;
+const PLACEHOLDER_VALUE_RE =
+  /(?:^|[^a-z0-9])(?:example|placeholder|dummy|redacted|changeme|change[-_]me|x{4,}|your[-_]?(?:key|token|secret|password|api[-_]?key|name)|test[-_]?(?:key|token|secret|value)|fake|sample|mock)(?:[^a-z0-9]|$)/i;
 const GENERIC_USERS = new Set([
   "user",
   "users",
@@ -158,12 +158,56 @@ const ALLOW_FILES = new Map([
   ["Dockerfile", new Set(["public-ip"])],
   ["deploy/Dockerfile.zh", new Set(["public-ip"])],
   ["scripts/scan.test.ts", new Set(["personal-path", "personal-email"])],
+  // Existing test fixtures with realistic-looking fake credentials. These are explicit per-file
+  // allowlist entries for the specific rule only; high-confidence rules stay active everywhere else.
+  ["app/tests/crash-recovery.test.tsx", new Set(["secret-bearer"])],
+  [
+    "server/tests/channel-export-and-shares.test.ts",
+    new Set(["secret-openai"]),
+  ],
+  [
+    "server/tests/formal-plugin-store-layers.test.ts",
+    new Set(["secret-openai"]),
+  ],
+  ["server/tests/mcp-server-update.test.ts", new Set(["secret-openai"])],
+  ["server/tests/model-discovery.test.ts", new Set(["secret-openai"])],
+  [
+    "server/tests/personal-sources-security.test.ts",
+    new Set(["secret-openai"]),
+  ],
+  [
+    "server/tests/plugins-governance-and-access.test.ts",
+    new Set([
+      "secret-openai",
+      "secret-aws",
+      "secret-slack",
+      "secret-private-key",
+      "secret-bearer",
+    ]),
+  ],
+  [
+    "server/tests/workflows-policy-and-format.test.ts",
+    new Set(["secret-openai"]),
+  ],
+  [
+    "server/tests/workflows-routes-and-tools.test.ts",
+    new Set(["secret-openai"]),
+  ],
+  ["server/tests/wave2-thinking-scope.test.ts", new Set(["secret-openai"])],
 ]);
 
 const TEST_FILE_RE =
   /(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const PLACEHOLDER_FILE_RE =
-  /(?:^|\/)(?:examples?|fixtures?|mocks?|samples?)(?:\/|\.)|(?:^|\/)[^/]*(?:example|mock|fake|fixture|sample)[^/]*$/i;
+  /(?:^|\/)(?:examples?|fixtures?|__fixtures__|mocks?|samples?)\//i;
+const HIGH_CONFIDENCE_SECRET_RULES = new Set([
+  "secret-openai",
+  "secret-github",
+  "secret-aws",
+  "secret-google",
+  "secret-slack",
+  "secret-private-key",
+]);
 
 function toPosix(path) {
   return path.split(sep).join("/");
@@ -179,8 +223,8 @@ function redactEmail(value) {
   return `${local.slice(0, 1)}***@${domain}`;
 }
 
-function isPlaceholderLine(line) {
-  return PLACEHOLDER_RE.test(line);
+function isPlaceholderValue(value) {
+  return PLACEHOLDER_VALUE_RE.test(value);
 }
 
 function isPrivateIpv4(octets) {
@@ -204,17 +248,20 @@ function isPrivateIpv4(octets) {
 
 function scanText(text, file, findings) {
   const lines = text.split(/\r?\n/);
+  const allow = ALLOW_FILES.get(file) ?? new Set();
+  const testFile = TEST_FILE_RE.test(file);
+  const placeholderFile = PLACEHOLDER_FILE_RE.test(file);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (!line || line.length > 20_000) continue;
+    if (!line) continue;
     const lineNumber = index + 1;
-    const allow = ALLOW_FILES.get(file) ?? new Set();
-    const testFile = TEST_FILE_RE.test(file);
-    const placeholder = isPlaceholderLine(line) || PLACEHOLDER_FILE_RE.test(file);
 
     for (const rule of SECRET_RULES) {
-      if (placeholder || testFile) continue;
+      const highConfidence = HIGH_CONFIDENCE_SECRET_RULES.has(rule.id);
+      if (!highConfidence && (testFile || placeholderFile)) continue;
+      if (allow.has(rule.id)) continue;
       for (const match of line.matchAll(rule.pattern)) {
+        if (isPlaceholderValue(match[0])) continue;
         findings.push({
           severity: "must",
           rule: rule.id,
@@ -225,10 +272,11 @@ function scanText(text, file, findings) {
       }
     }
 
-    if (!placeholder && !allow.has("personal-path")) {
+    if (!placeholderFile && !allow.has("personal-path")) {
       for (const match of line.matchAll(PERSONAL_PATH_RE)) {
         const user = match[1];
-        if (GENERIC_USERS.has(user.toLowerCase())) continue;
+        if (GENERIC_USERS.has(user.toLowerCase()) || isPlaceholderValue(user))
+          continue;
         findings.push({
           severity: "must",
           rule: "personal-path",
@@ -237,14 +285,14 @@ function scanText(text, file, findings) {
           message: `personal filesystem path: ${match[0].replace(user, "<redacted>")}`,
         });
       }
-
     }
-    if (!placeholder && !allow.has("personal-email")) {
+    if (!placeholderFile && !allow.has("personal-email")) {
       for (const match of line.matchAll(EMAIL_RE)) {
         const email = match[0];
         const local = email.slice(0, email.indexOf("@")).toLowerCase();
         const domain = match[1];
-        if (GENERIC_EMAIL_LOCAL.has(local)) continue;
+        if (GENERIC_EMAIL_LOCAL.has(local) || isPlaceholderValue(local))
+          continue;
         if (!PERSONAL_EMAIL_DOMAINS.test(domain)) continue;
         findings.push({
           severity: "must",
@@ -294,7 +342,7 @@ function scanForbiddenFile(file, findings) {
 }
 
 function scanExtraPatterns(text, file, patterns, findings) {
-  for (const { pattern, source } of patterns) {
+  patterns.forEach(({ pattern }, patternIndex) => {
     const lines = text.split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
@@ -304,10 +352,10 @@ function scanExtraPatterns(text, file, patterns, findings) {
         rule: "scan-extra",
         file,
         line: index + 1,
-        message: `local private pattern (${source}): <redacted>`,
+        message: `local private pattern #${patternIndex + 1}: <redacted>`,
       });
     }
-  }
+  });
 }
 
 export function scanRepo({
@@ -345,7 +393,13 @@ export function scanRepo({
   }
 
   if (checkRootFiles) {
-    const required = ["LICENSE", "README.md", "AGENTS.md", ".gitignore", "SECURITY.md"];
+    const required = [
+      "LICENSE",
+      "README.md",
+      "AGENTS.md",
+      ".gitignore",
+      "SECURITY.md",
+    ];
     for (const name of required) {
       if (!existsSync(join(root, name))) {
         findings.push({
@@ -359,7 +413,13 @@ export function scanRepo({
     }
     try {
       const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-      for (const field of ["name", "version", "description", "license", "repository"]) {
+      for (const field of [
+        "name",
+        "version",
+        "description",
+        "license",
+        "repository",
+      ]) {
         if (!pkg[field]) {
           findings.push({
             severity: "must",
@@ -407,10 +467,14 @@ function gitFiles(root, all) {
 function loadExtraPatterns(root) {
   const extraPath = join(root, ".scan-extra");
   if (!existsSync(extraPath)) return [];
-  const tracked = spawnSync("git", ["ls-files", "--error-unmatch", ".scan-extra"], {
-    cwd: root,
-    stdio: "ignore",
-  });
+  const tracked = spawnSync(
+    "git",
+    ["ls-files", "--error-unmatch", ".scan-extra"],
+    {
+      cwd: root,
+      stdio: "ignore",
+    },
+  );
   if (tracked.status === 0) {
     throw new Error(
       ".scan-extra is tracked by git; remove it from the index and keep it local-only.",
@@ -421,13 +485,11 @@ function loadExtraPatterns(root) {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
-    const source = line.split("=", 1)[0];
     try {
-      patterns.push({ pattern: new RegExp(line, "i"), source });
+      patterns.push({ pattern: new RegExp(line, "i") });
     } catch {
       patterns.push({
         pattern: new RegExp(line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"),
-        source,
       });
     }
   }
@@ -491,11 +553,16 @@ function main() {
   process.exitCode = mustFix.length > 0 ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   try {
     main();
   } catch (error) {
-    console.error(`scan: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(
+      `scan: ${error instanceof Error ? error.message : String(error)}`,
+    );
     process.exitCode = 1;
   }
 }

@@ -282,6 +282,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
         aria-label="搜索设置"
         className="settings-search-input"
         data-testid="settings-search"
+        dir="auto"
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
           if (isComposing(event)) return;

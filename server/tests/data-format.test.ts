@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +21,7 @@ import {
   dataFormatMarkerPath,
   readDataFormatFile,
   readDataFormatTable,
+  validateDataFormatReleaseRecord,
   writeDataFormatFile,
   writeDataFormatTable,
 } from "../src/data-format";
@@ -149,21 +160,187 @@ describe("data format marker", () => {
     120_000,
   );
 
-  test("released record matches DATA_FORMAT and package version", () => {
+  test("released record matches DATA_FORMAT, package version, and the two-version rule", () => {
     const root = join(import.meta.dir, "..", "..");
     const released = JSON.parse(
       readFileSync(join(root, "server", "data-format-released.json"), "utf8"),
-    ) as { version: string; writes: number; reads: number };
+    ) as {
+      version: string;
+      writes: number;
+      reads: number;
+      previous?: { version: string; writes: number; reads: number };
+    };
     const pkg = JSON.parse(
       readFileSync(join(root, "package.json"), "utf8"),
     ) as { version: string };
     expect(released.version).toBe(pkg.version);
     expect(released.writes).toBe(DATA_FORMAT.writes);
     expect(released.reads).toBe(DATA_FORMAT.reads);
-    expect(DATA_FORMAT.reads).toBeGreaterThanOrEqual(released.reads);
-    expect(DATA_FORMAT.writes).toBeGreaterThanOrEqual(released.writes);
-    if (DATA_FORMAT.writes > released.writes) {
-      expect(released.reads).toBeGreaterThanOrEqual(DATA_FORMAT.writes);
-    }
+    expect(validateDataFormatReleaseRecord(released)).toEqual([]);
   });
+
+  test("release record validation rejects one-step writes bumps and accepts two-step bumps", () => {
+    expect(
+      validateDataFormatReleaseRecord({
+        version: "0.1.226",
+        writes: 2,
+        reads: 2,
+        previous: { version: "0.1.225", writes: 1, reads: 1 },
+      }),
+    ).toEqual([expect.stringContaining("two-version rule violated")]);
+    expect(
+      validateDataFormatReleaseRecord({
+        version: "0.1.227",
+        writes: 2,
+        reads: 2,
+        previous: { version: "0.1.226", writes: 1, reads: 2 },
+      }),
+    ).toEqual([]);
+    expect(
+      validateDataFormatReleaseRecord({
+        version: "0.1.226",
+        writes: 1,
+        reads: 1,
+        previous: { version: "0.1.225", writes: 2, reads: 2 },
+      }),
+    ).toEqual([
+      expect.stringContaining("writes must not decrease"),
+      expect.stringContaining("reads must not decrease"),
+    ]);
+  });
+
+  test("record script refuses a one-step writes bump and keeps the previous release", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const dir = tempDir();
+    try {
+      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", "0.1.226");
+      const releasedPath = join(dir, "server", "data-format-released.json");
+      const before = readFileSync(releasedPath, "utf8");
+      const result = spawnRecordScript(dir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("two-version rule violated");
+      expect(readFileSync(releasedPath, "utf8")).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("record script accepts raising reads first and writes in the next release", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const dir = tempDir();
+    try {
+      prepareRecordFixture(root, dir, "{ writes: 1, reads: 2 }", "0.1.226");
+      const first = spawnRecordScript(dir);
+      expect(first.status).toBe(0);
+      const firstRecord = JSON.parse(
+        readFileSync(join(dir, "server", "data-format-released.json"), "utf8"),
+      );
+      expect(firstRecord).toMatchObject({
+        version: "0.1.226",
+        writes: 1,
+        reads: 2,
+        previous: { version: "0.1.225", writes: 1, reads: 1 },
+      });
+      expect(spawnRecordScript(dir, ["--check"]).status).toBe(0);
+
+      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", "0.1.227");
+      const second = spawnRecordScript(dir);
+      expect(second.status).toBe(0);
+      const secondRecord = JSON.parse(
+        readFileSync(join(dir, "server", "data-format-released.json"), "utf8"),
+      );
+      expect(secondRecord).toMatchObject({
+        version: "0.1.227",
+        writes: 2,
+        reads: 2,
+        previous: { version: "0.1.226", writes: 1, reads: 2 },
+      });
+      expect(spawnRecordScript(dir, ["--check"]).status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("record script rejects a DATA_FORMAT change without a version bump", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const dir = tempDir();
+    try {
+      prepareRecordFixture(root, dir, "{ writes: 1, reads: 2 }", "0.1.225");
+      const result = spawnRecordScript(dir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("without bumping");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("--check rejects a hand-edited record that violates the two-version rule", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const dir = tempDir();
+    try {
+      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", "0.1.226");
+      writeFileSync(
+        join(dir, "server", "data-format-released.json"),
+        JSON.stringify({
+          version: "0.1.226",
+          writes: 2,
+          reads: 2,
+          previous: { version: "0.1.225", writes: 1, reads: 1 },
+        }),
+      );
+      const result = spawnRecordScript(dir, ["--check"]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("two-version rule violated");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
+
+function prepareRecordFixture(
+  root: string,
+  dir: string,
+  dataFormat: string,
+  version: string,
+) {
+  mkdirSync(join(dir, "scripts"), { recursive: true });
+  mkdirSync(join(dir, "server", "src"), { recursive: true });
+  copyFileSync(
+    join(root, "scripts", "record-data-format.mjs"),
+    join(dir, "scripts", "record-data-format.mjs"),
+  );
+  writeFileSync(
+    join(dir, "server", "src", "data-format.ts"),
+    `export const DATA_FORMAT = ${dataFormat} as const;\n`,
+  );
+  const releasedPath = join(dir, "server", "data-format-released.json");
+  if (!existsSync(releasedPath)) {
+    copyFileSync(
+      join(root, "server", "data-format-released.json"),
+      releasedPath,
+    );
+  }
+  const pkg = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  ) as { version: string };
+  pkg.version = version;
+  writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2));
+  const nodeModules = join(dir, "node_modules");
+  try {
+    symlinkSync(
+      join(root, "node_modules"),
+      nodeModules,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+  } catch {
+    // Already linked from an earlier call in the same temp directory.
+  }
+}
+
+function spawnRecordScript(dir: string, args: string[] = []) {
+  return spawnSync(
+    process.execPath,
+    [join(dir, "scripts", "record-data-format.mjs"), ...args],
+    { encoding: "utf8" },
+  );
+}

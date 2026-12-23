@@ -1,0 +1,10 @@
+{
+  "dark:aurora:--inset/--control-bg": 1.017,
+  "dark:claude:--inset/--control-bg": 1.026,
+  "dark:cossui:--card-bg/--card-bg-elevated": 1.028,
+  "dark:cossui:--stage-bg/--card-bg": 1.018,
+  "dark:deepseek:--inset/--control-bg": 1.013,
+  "dark:porcelain:--inset/--control-bg": 1.015,
+  "light:aurora:--card-bg/--card-bg-elevated": 1.021,
+  "light:porcelain:--card-bg/--card-bg-elevated": 1.018
+}

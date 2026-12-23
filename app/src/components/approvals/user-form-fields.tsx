@@ -217,6 +217,7 @@ export function UserFormFields({
                 aria-describedby={describedBy}
                 aria-invalid={hasError ? true : undefined}
                 aria-required={isRequired ? true : undefined}
+                dir="auto"
                 disabled={busy || expired}
                 id={controlId}
                 onChange={(event) => set(field.id, event.target.value)}
@@ -235,6 +236,7 @@ export function UserFormFields({
                 aria-describedby={describedBy}
                 aria-invalid={hasError ? true : undefined}
                 aria-required={isRequired ? true : undefined}
+                dir="auto"
                 disabled={busy || expired}
                 id={controlId}
                 onChange={(event) => set(field.id, event.target.value)}
@@ -464,6 +466,7 @@ export function StructuredQuestionBody({
           aria-label="你的回答"
           className="min-h-9 flex-1"
           data-unsent-watch
+          dir="auto"
           disabled={isBusy}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {

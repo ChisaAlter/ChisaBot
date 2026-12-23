@@ -113,5 +113,5 @@
 - **macOS Gatekeeper / ad-hoc 签名**：未购买 Developer ID 时首次打开需右键打开；ad-hoc 签名跨版本变化可能导致辅助功能/屏幕录制/钥匙串授权需要重新允许一次，更新提示与发布说明要写清。
 - **自动更新只看 Latest**：更新源只读取最新 Release；回滚请使用上一版 Release 资产或 updater 回滚，不要依赖旧标签自动提示。
 - **数据格式过新**：旧版本启动报“数据由更新版本的 ChisaBot 写入”时，不要删除标记或强行写入；升级回能读取该格式的版本，或从升级前备份恢复。
-- **DSH 遥测 opt-in**：只有显式设置 `CHISABOT_DSH_SESSION_LOG=1` / `CHISABOT_DSH_TELEMETRY=1` 才会开启；排查隐私问题时先确认部署环境没有设置这些变量。
+- **DSH 遥测 opt-in**：只有显式设置 `CHISABOT_DSH_SESSION_LOG=1` / `CHISABOT_DSH_TELEMETRY=1` 才会开启；主 compose 通过 `.env` 传入，账号容器由 `deploy/dsh/accounts.mjs` 在宿主环境设置这两个变量时转发到新建容器（默认仍为 `DSH_TELEMETRY_DISABLED=1`）。排查隐私问题时先确认部署环境没有设置这些变量。
 - **不通过项处理**：任何“不通过”都先截图并开 Issue，标注阻塞/非阻塞；阻塞项修复并重新验证后再发布，非阻塞项写入发布说明的已知问题。

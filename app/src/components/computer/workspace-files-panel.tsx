@@ -803,6 +803,7 @@ export function WorkspaceFilesPanel({
           <input
             aria-label="搜索文件"
             className="computer-files-search-input"
+            dir="auto"
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="搜索文件"
             type="search"

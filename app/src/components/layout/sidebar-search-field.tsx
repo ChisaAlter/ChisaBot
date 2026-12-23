@@ -62,6 +62,7 @@ export function SidebarSearchField() {
         aria-expanded={searching}
         aria-label={"搜索会话"}
         className={c.input}
+        dir="auto"
         onBlur={() => setOpen(false)}
         onFocus={() => setOpen(true)}
         onChange={(event) => setSidebarSearch(event.target.value)}

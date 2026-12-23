@@ -116,6 +116,9 @@ async function networkSubnet() {
   }
   throw new Error("No account subnet is available inside networkPool.");
 }
+const telemetryOptInEnv = ["CHISABOT_DSH_SESSION_LOG", "CHISABOT_DSH_TELEMETRY"]
+  .filter((key) => process.env[key] === "1")
+  .map((key) => `${key}=1`);
 const port = config.apiPort ?? 3001;
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error("Invalid apiPort.");
@@ -607,6 +610,7 @@ for (const owner of owners) {
       "CHISABOT_DSH_HOME=/state",
       "DO_NOT_TRACK=1",
       "DSH_TELEMETRY_DISABLED=1",
+      ...telemetryOptInEnv,
       "/usr/local/bin/node",
       "--input-type=module",
       "-e",
