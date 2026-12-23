@@ -199,6 +199,20 @@ export async function runChatCoreE2eSuite(
       } catch {
         // Storage may be unavailable in a fresh context.
       }
+      window.addEventListener("securitypolicyviolation", (event) => {
+        try {
+          const key = "__chisabot_csp_violations";
+          const list = JSON.parse(
+            window.sessionStorage.getItem(key) ?? "[]",
+          ) as string[];
+          list.push(
+            `${event.effectiveDirective} ${event.blockedURI} ${event.sourceFile}:${event.lineNumber}:${event.columnNumber}`,
+          );
+          window.sessionStorage.setItem(key, JSON.stringify(list));
+        } catch {
+          // Storage may be unavailable in a fresh context.
+        }
+      });
     });
     const page = await context.newPage();
     const pageErrors: string[] = [];
@@ -339,6 +353,21 @@ export async function runChatCoreE2eSuite(
     await waitForIdle(page, confirmChannel.threadId);
     const confirmMs = Date.now() - confirmStarted;
     await shot("05-confirm.png");
+
+    const cspViolations = await page.evaluate(() => {
+      try {
+        return JSON.parse(
+          window.sessionStorage.getItem("__chisabot_csp_violations") ?? "[]",
+        ) as string[];
+      } catch {
+        return [];
+      }
+    });
+    if (cspViolations.length > 0) {
+      throw new Error(
+        `CSP violations during E2E: ${cspViolations.join(" | ")}`,
+      );
+    }
 
     if (pageErrors.length > 0) {
       throw new Error(`Page errors during E2E: ${pageErrors.join(" | ")}`);
