@@ -394,7 +394,12 @@ export function createHandoffDelivery(options: {
               tools: [],
               context: [],
               state: {},
-              forwardedProps: { chisabotRun: assertion },
+              forwardedProps: {
+                chisabotRun: assertion,
+                ...(work.approvalLevel
+                  ? { chisabotApprovalLevel: work.approvalLevel }
+                  : {}),
+              },
             },
           });
           await settled(

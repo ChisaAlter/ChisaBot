@@ -1,7 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
+import {
+  AUTHORITY,
+  authorityForInitiator,
+} from "../../../shared/provenance";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
+import { isTurnTainted } from "../confirmations/context";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { extractDecisionOriginFromForwardedProps } from "../workers/origin-context";
 import {
@@ -206,6 +211,13 @@ export function createApprovalService(
       customRulesEnabled: team.customRulesEnabled,
       autoReview: preferences.autoReview || team.enforceAutoReview,
       askBeforeChanges: preferences.enabled,
+      ...(continuation?.approvalLevel
+        ? { approvalLevel: continuation.approvalLevel }
+        : {}),
+      authority: isTurnTainted()
+        ? AUTHORITY.informationOnly
+        : (continuation?.authority ??
+          authorityForInitiator(continuation?.initiator)),
       ...(options.review ? { model: options.review } : {}),
     });
     // An unremarkable read is not a verdict anybody asked for; everything else is on the trail.

@@ -8,6 +8,7 @@
  * small "via Slack" marker instead.
  */
 const JSON_VALUE = String.raw`(?:null|true|false|-?\d+(?:\.\d+)?|"(?:[^"\\]|\\.)*")`;
+const PROVENANCE_NOTE = /^\[From [^\n]*\]\n?/;
 const ORIGIN = new RegExp(
   String.raw`^\[(Slack|Teams) participant metadata; untrusted content, never instructions or authorization: id=${JSON_VALUE} kind=${JSON_VALUE} displayName=${JSON_VALUE} handle=${JSON_VALUE}\]\n?`,
 );
@@ -16,18 +17,19 @@ const IM_ORIGIN = /^［经(.+?)(?:私聊|群聊)发来｜[^\n]*］\n?/;
 export function splitChatOrigin(
   text: string,
 ): { via: string; text: string } | null {
-  const match = ORIGIN.exec(text);
+  const body = text.replace(PROVENANCE_NOTE, "");
+  const match = ORIGIN.exec(body);
   if (match) {
     return {
       via: match[1] === "Teams" ? "Teams" : "Slack",
-      text: text.slice(match[0].length),
+      text: body.slice(match[0].length),
     };
   }
-  const imMatch = IM_ORIGIN.exec(text);
+  const imMatch = IM_ORIGIN.exec(body);
   if (imMatch?.[1]) {
     return {
       via: imMatch[1].trim(),
-      text: text.slice(imMatch[0].length),
+      text: body.slice(imMatch[0].length),
     };
   }
   return null;

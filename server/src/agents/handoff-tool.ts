@@ -285,6 +285,8 @@ const delegatedWork = z.object({
   runId: z.string().min(1),
   depth: z.number().int().nonnegative(),
   task: z.string(),
+  approvalLevel: z.enum(["ask", "edits", "auto", "full"]).optional(),
+  approvalLevelSource: z.enum(["own", "chief", "engine_cap"]).optional(),
   execution: z
     .object({ threadId: z.string().min(1), runId: z.string().min(1) })
     .optional(),

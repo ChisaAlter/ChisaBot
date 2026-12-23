@@ -11,11 +11,13 @@ import {
   executionDeadline,
   withCapacityFeedback,
 } from "./capacity";
+import { recordContinuationOutcome } from "./continuation-guard";
 import {
   assertContinuationAvailable,
   ContinuationCancelled,
   ContinuationDeferred,
   existingContinuation,
+  isContinuationDeferred,
 } from "./continuation-work";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
 import { runAssertionValue } from "./protocol";
@@ -232,12 +234,42 @@ export function createConfirmationResumer(options: {
       if (onAdmitted) throw new ContinuationCancelled(afterEffectRefusal);
       return;
     }
+    const runGuardedTurn = async (
+      turn: Parameters<TurnRunner>[0],
+    ): Promise<void> => {
+      try {
+        const turnResult = await options.runTurn(turn);
+        if (!turnResult?.toolStats) return;
+        const guard = await recordContinuationOutcome(database, {
+          threadId: targetThreadId,
+          outcome: { successfulToolCalls: turnResult.toolStats.succeeded },
+        });
+        if (guard.stalled)
+          throw new ContinuationCancelled(guard.message ?? "stalled");
+      } catch (error) {
+        if (
+          error instanceof ContinuationCancelled ||
+          error instanceof HeadlessToolSuspension ||
+          isContinuationDeferred(error)
+        )
+          throw error;
+        if (error instanceof Error) {
+          const guard = await recordContinuationOutcome(database, {
+            threadId: targetThreadId,
+            outcome: { successfulToolCalls: 0, error: error.message },
+          });
+          if (guard.stalled)
+            throw new ContinuationCancelled(guard.message ?? "stalled");
+        }
+        throw error;
+      }
+    };
     if (demotedWorkerId) {
       const workerSnapshot = {
         ...snapshot,
         threadId: targetThreadId,
       };
-      await options.runTurn({
+      await runGuardedTurn({
         ownerUserId,
         agentId: decision.agentId,
         threadId: targetThreadId,
@@ -261,7 +293,7 @@ export function createConfirmationResumer(options: {
       });
       return;
     }
-    await options.runTurn({
+    await runGuardedTurn({
       ownerUserId,
       agentId: decision.agentId,
       threadId: snapshot.threadId,

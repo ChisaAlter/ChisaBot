@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message, RunAgentInput } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
+import type { ProvenanceAuthority } from "../../../shared/provenance";
 import type { AuditInitiator } from "../audit";
 import { sha256Hex } from "../lib/runtime-helpers";
+import type { ApprovalLevel } from "./level";
 
 /** `handled` answers a hand-off: the person did it themselves, so it is never executed for them. */
 export type ApprovalDecision =
@@ -60,6 +62,10 @@ export type ApprovalContinuation = {
   context: RunAgentInput["context"];
   forwardedProps: unknown;
   initiator?: AuditInitiator;
+  /** Effective approval level for this run, when a delegation set one. */
+  approvalLevel?: ApprovalLevel;
+  /** Provenance authority of the content that led to this action. */
+  authority?: ProvenanceAuthority;
 };
 const actionContext = new AsyncLocalStorage<ApprovalContinuation>();
 export const withApprovalContext = <T>(
@@ -343,6 +349,8 @@ export function parseApprovalContinuation(
     context: parsed.data.context,
     forwardedProps: parsed.data.forwardedProps,
     ...(input.initiator ? { initiator: input.initiator } : {}),
+    ...(input.approvalLevel ? { approvalLevel: input.approvalLevel } : {}),
+    ...(input.authority ? { authority: input.authority } : {}),
   };
 }
 function canonical(value: unknown): string {

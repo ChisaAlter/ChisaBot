@@ -48,7 +48,17 @@ export type TurnRunner = (input: {
     requestedModel: string;
     reason: string;
   };
-}) => Promise<{ replyText: string; components?: DrawnComponent[] }>;
+}) => Promise<{
+  replyText: string;
+  components?: DrawnComponent[];
+  /** Tool-call outcome summary, used by the continuation loop guard. */
+  toolStats?: {
+    attempted: number;
+    succeeded: number;
+    failed: number;
+    errors: string[];
+  };
+}>;
 
 /** A display component the Bot drew in a turn and the server allowed, with the props it drew. */
 export type DrawnComponent = { name: string; args: Record<string, unknown> };

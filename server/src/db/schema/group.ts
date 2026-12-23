@@ -1,12 +1,13 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
+  index,
   pgTable,
+  primaryKey,
   text,
   timestamp,
-  primaryKey,
   uniqueIndex,
-  index,
 } from "drizzle-orm/pg-core";
 import { channels, users } from "./core";
 import { jsonb } from "./json";
@@ -65,6 +66,36 @@ export const groupMessages = pgTable(
     check(
       "group_messages_status_check",
       sql`${table.status} IN ('queued', 'running', 'waiting', 'completed', 'failed')`,
+    ),
+  ],
+);
+
+export const groupTodos = pgTable(
+  "group_todos",
+  {
+    id: text("id").primaryKey(),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => channels.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    done: boolean("done").notNull().default(false),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("group_todos_channel_idx").on(
+      table.channelId,
+      table.createdAt,
+      table.id,
     ),
   ],
 );

@@ -4,6 +4,7 @@ import {
   parseBotPersonaConfig,
 } from "../../../shared/bot-persona";
 import { parseStarterPrompts } from "../../../shared/starter-templates";
+import { isApprovalLevel } from "../approvals/level";
 import type { CredentialStore } from "../credentials";
 import type { Database } from "../db/client";
 import {
@@ -245,6 +246,10 @@ function mapProfile(
       ? (row.configuration as Record<string, unknown>).starterPrompts
       : undefined,
   );
+  const approvalLevel =
+    typeof row.configuration === "object" && row.configuration !== null
+      ? (row.configuration as Record<string, unknown>).approvalLevel
+      : undefined;
   return {
     id: row.id,
     name: row.name,
@@ -268,6 +273,7 @@ function mapProfile(
     hasAuth: authFromConfiguration(row.configuration) !== null,
     ...(persona ? { persona } : {}),
     ...(starterPrompts ? { starterPrompts } : {}),
+    ...(isApprovalLevel(approvalLevel) ? { approvalLevel } : {}),
   };
 }
 
@@ -356,12 +362,24 @@ export function runForDuplicate(
       : undefined,
   );
   const starterPromptsPart = starterPrompts ? { starterPrompts } : {};
+  const approvalLevel =
+    typeof source.configuration === "object" && source.configuration !== null
+      ? (source.configuration as Record<string, unknown>).approvalLevel
+      : undefined;
+  const approvalLevelPart = isApprovalLevel(approvalLevel)
+    ? { approvalLevel }
+    : {};
 
   const systemPrompt = systemPromptOf(source.configuration);
   if (source.type === "built_in" && systemPrompt) {
     return {
       type: "built_in",
-      configuration: { systemPrompt, ...personaPart, ...starterPromptsPart },
+      configuration: {
+        systemPrompt,
+        ...personaPart,
+        ...starterPromptsPart,
+        ...approvalLevelPart,
+      },
     };
   }
 
@@ -373,14 +391,24 @@ export function runForDuplicate(
   if (endpoint) {
     return {
       type: "remote_ag_ui",
-      configuration: { endpoint, ...personaPart, ...starterPromptsPart },
+      configuration: {
+        endpoint,
+        ...personaPart,
+        ...starterPromptsPart,
+        ...approvalLevelPart,
+      },
     };
   }
 
   return managed
     ? {
         type: "remote_ag_ui",
-        configuration: { ...managed, ...personaPart, ...starterPromptsPart },
+        configuration: {
+          ...managed,
+          ...personaPart,
+          ...starterPromptsPart,
+          ...approvalLevelPart,
+        },
       }
     : null;
 }
@@ -534,6 +562,10 @@ export function createAgentProfileStore(
       input.starterPrompts && input.starterPrompts.length > 0
         ? input.starterPrompts
         : undefined;
+    const initialApprovalLevel =
+      input.approvalLevel && input.approvalLevel !== "ask"
+        ? input.approvalLevel
+        : undefined;
     if (endpoint) {
       await transaction.insert(agents).values({
         id,
@@ -550,6 +582,9 @@ export function createAgentProfileStore(
           ...(initialPersona ? { persona: initialPersona } : {}),
           ...(initialStarterPrompts
             ? { starterPrompts: initialStarterPrompts }
+            : {}),
+          ...(initialApprovalLevel
+            ? { approvalLevel: initialApprovalLevel }
             : {}),
           ...(input.auth && vault
             ? {
@@ -584,6 +619,9 @@ export function createAgentProfileStore(
           ...(initialPersona ? { persona: initialPersona } : {}),
           ...(initialStarterPrompts
             ? { starterPrompts: initialStarterPrompts }
+            : {}),
+          ...(initialApprovalLevel
+            ? { approvalLevel: initialApprovalLevel }
             : {}),
         },
         /*
@@ -729,6 +767,7 @@ export function createAgentProfileStore(
           const {
             persona: rawPreviousPersona,
             starterPrompts: rawPreviousStarterPrompts,
+            approvalLevel: rawPreviousApprovalLevel,
             ...previousWithoutOptionalConfig
           } = previous;
           const existingPersona = parseBotPersonaConfig(rawPreviousPersona);
@@ -770,6 +809,17 @@ export function createAgentProfileStore(
               starterPrompts: rawPreviousStarterPrompts,
             };
           }
+          let approvalLevelPatch: { approvalLevel?: unknown } = {};
+          if (input.approvalLevel === null) {
+            approvalLevelPatch = {};
+          } else if (input.approvalLevel !== undefined) {
+            approvalLevelPatch =
+              input.approvalLevel === "ask"
+                ? {}
+                : { approvalLevel: input.approvalLevel };
+          } else if (rawPreviousApprovalLevel !== undefined) {
+            approvalLevelPatch = { approvalLevel: rawPreviousApprovalLevel };
+          }
           /**
            * A coworker that runs here runs on its role description, so editing one has to move both.
            *
@@ -796,6 +846,7 @@ export function createAgentProfileStore(
             ...(input.endpoint ? { endpoint: input.endpoint } : {}),
             ...personaPatch,
             ...starterPromptsPatch,
+            ...approvalLevelPatch,
             ...(input.auth && vault
               ? {
                   auth: await storeAgentAuth({

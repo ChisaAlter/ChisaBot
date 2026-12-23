@@ -8,8 +8,10 @@ import {
   type RunAgentInput,
 } from "@ag-ui/client";
 import { Observable, type Subscription } from "rxjs";
+import { authorityForInitiator } from "../../../shared/provenance";
 import type { AuditInitiator } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
+import { approvalLevelFromForwardedProps } from "./level";
 import { withApprovalContext } from "./types";
 
 type NativeRun = {
@@ -57,6 +59,14 @@ export async function executeNativeApprovalTool<T>(
     context: run.input.context,
     forwardedProps: run.input.forwardedProps,
     initiator,
+    authority: authorityForInitiator(initiator),
+    ...(approvalLevelFromForwardedProps(run.input.forwardedProps)
+      ? {
+          approvalLevel: approvalLevelFromForwardedProps(
+            run.input.forwardedProps,
+          ),
+        }
+      : {}),
   };
   try {
     return await withApprovalContext(continuation, execute);
