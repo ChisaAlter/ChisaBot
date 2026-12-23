@@ -10,8 +10,18 @@ const docker = async (...args) =>
   (await execute("docker", args, { maxBuffer: 8 * 1024 * 1024 })).stdout.trim();
 const nap = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const usage =
-  "node deploy/dsh/accounts.mjs reconcile <host-config.json> [--owners <owners.json> | --owner <id> ...] [--replace]\nnode deploy/dsh/accounts.mjs snapshot <host-config.json> <new-backup-directory>";
+  "node deploy/dsh/accounts.mjs reconcile <host-config.json> [--owners <owners.json> | --owner <id> ...] [--replace]\nnode deploy/dsh/accounts.mjs snapshot <host-config.json> <new-backup-directory>\nnode deploy/dsh/accounts.mjs health-program";
+const healthProgram = `const fs=require('node:fs/promises'); const {pathToFileURL}=require('node:url');
+(async()=>{let input='';for await(const chunk of process.stdin)input+=chunk;const {sessionIds=[],clientModule='/app/runtime/dsh/src/client.mjs',stateDirectory='/state'}=JSON.parse(input);const {DshHostClient}=await import(pathToFileURL(clientModule)); const address=JSON.parse(await fs.readFile(stateDirectory+'/connection.json','utf8'));
+const endpoint=new URL(address.endpoint);
+let client; try {client=await DshHostClient.connect(endpoint.toString(),{signal:AbortSignal.timeout(5000)}); const health=await client.health(AbortSignal.timeout(5000)); if(health.ownerUserId!==JSON.parse(await fs.readFile(stateDirectory+'/chisabot.json','utf8')).ownerUserId||health.protocol!==1)throw Error('identity');
+const watermarks=[];for(const sessionId of sessionIds){try{const history=await client.events(sessionId,{maxMessages:1},AbortSignal.timeout(10000));watermarks.push({sessionId,cursor:history.cursor})}catch(error){if(/not found/i.test(String(error?.message??error))){watermarks.push({sessionId,cursor:null,missing:true})}else{throw error}}}
+console.log(JSON.stringify({address,health:{ownerUserId:health.ownerUserId,version:health.version,generation:health.generation,running:health.sessions.filter(s=>s.state!=='idle').length},watermarks}));}finally{await client?.close()}})().catch(()=>process.exit(1));`;
 const [command, configPath, ...flags] = process.argv.slice(2);
+if (command === "health-program") {
+  console.log(healthProgram);
+  process.exit(0);
+}
 const backupDirectory = command === "snapshot" ? flags.shift() : undefined;
 let replace = false,
   ownersPath;
@@ -294,13 +304,6 @@ if (!image?.Id)
   throw new Error("The configured candidate image is not present.");
 const index = [];
 const report = { ready: 0, preparing: 0, updateRequired: 0 };
-const healthProgram = `const fs=require('node:fs/promises'); const {pathToFileURL}=require('node:url');
-(async()=>{const {DshHostClient}=await import(pathToFileURL('/app/runtime/dsh/src/client.mjs')); const address=JSON.parse(await fs.readFile('/state/connection.json','utf8'));
-const endpoint=new URL(address.endpoint);
-let input='';for await(const chunk of process.stdin)input+=chunk;const {sessionIds=[]}=JSON.parse(input);
-let client; try {client=await DshHostClient.connect(endpoint.toString(),{signal:AbortSignal.timeout(5000)}); const health=await client.health(AbortSignal.timeout(5000)); if(health.ownerUserId!==JSON.parse(await fs.readFile('/state/chisabot.json','utf8')).ownerUserId||health.protocol!==1)throw Error('identity');
-const watermarks=[];for(const sessionId of sessionIds){const history=await client.events(sessionId,{maxMessages:1},AbortSignal.timeout(10000));watermarks.push({sessionId,cursor:history.cursor})}
-console.log(JSON.stringify({address,health:{ownerUserId:health.ownerUserId,version:health.version,generation:health.generation,running:health.sessions.filter(s=>s.state!=='idle').length},watermarks}));}finally{await client?.close()}})().catch(()=>process.exit(1));`;
 if (replace || command === "snapshot") {
   await docker(
     "exec",
