@@ -279,12 +279,12 @@ export function createApp(
   });
   app.get("/api/version", async (context) => {
     context.header("Cache-Control", "no-store");
-    const build = readRunningBuild();
+    const payload = versionPayload(readRunningBuild());
     if (!(await isAuthenticatedRequest(context.req.raw.headers))) {
-      return context.json({ version: build.version });
+      return context.json(payload);
     }
     return context.json({
-      ...versionPayload(build),
+      ...payload,
       ...(options.singleUserGuard && !config.desktopLocal
         ? { gatewayIdentity: true }
         : {}),

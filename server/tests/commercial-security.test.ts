@@ -18,6 +18,7 @@ import {
   isTrustedProxyAddress,
 } from "../src/auth/gateway-identity";
 import type { AppVariables } from "../src/auth/guards";
+import { readRunningBuild } from "../src/build-info";
 import { loadConfig } from "../src/config";
 import { imQueryTokenAllowed } from "../src/im/service";
 import { mountStaticApp } from "../src/runtime/static-app";
@@ -104,7 +105,7 @@ describe("commercial security hardening", () => {
     );
   });
 
-  test("unauthenticated version and capabilities expose only minimal public fields", async () => {
+  test("unauthenticated version exposes build identity without secrets and capabilities stay minimal", async () => {
     const config = loadConfig({
       ...baseEnv,
       CHISABOT_SINGLE_USER: "false",
@@ -120,7 +121,19 @@ describe("commercial security hardening", () => {
     const version = (await (
       await app.request("http://localhost/api/version")
     ).json()) as Record<string, unknown>;
-    expect(Object.keys(version)).toEqual(["version"]);
+    expect(version).toMatchObject({
+      version: expect.any(String),
+      buildId: expect.any(String),
+      apiVersion: expect.any(Number),
+      minClientVersion: expect.any(String),
+    });
+    if ("commit" in version) {
+      expect(version.commit).toMatch(/^[0-9a-f]{40}$/u);
+    }
+    expect(version).not.toHaveProperty("gatewayIdentity");
+    expect(JSON.stringify(version)).not.toMatch(
+      /api[_-]?key|sk-[a-zA-Z0-9]|password|secret|DATABASE_URL|BEGIN (RSA |OPENSSH )?PRIVATE/iu,
+    );
     const capabilities = (await (
       await app.request("http://localhost/api/capabilities")
     ).json()) as Record<string, unknown>;
@@ -132,6 +145,31 @@ describe("commercial security hardening", () => {
     expect(capabilities).not.toHaveProperty("computerAvailable");
     expect(capabilities).not.toHaveProperty("updaterAvailable");
     expect(capabilities).not.toHaveProperty("extras");
+  });
+
+  test("unauthenticated GET /api/version includes buildId for updater health check", async () => {
+    const config = loadConfig({
+      ...baseEnv,
+      CHISABOT_SINGLE_USER: "false",
+      GOOGLE_OAUTH_CLIENT_ID: "google-client-id",
+      GOOGLE_OAUTH_CLIENT_SECRET: "google-client-secret",
+      INITIAL_ADMIN_EMAILS: "admin@example.com",
+      BETTER_AUTH_SECRET: "x".repeat(48),
+      BETTER_AUTH_URL: "https://chisabot.example.com",
+      CHISABOT_PUBLIC_URL: "https://chisabot.example.com",
+      TRUSTED_ORIGINS: "https://chisabot.example.com",
+    });
+    const app = createApp(config);
+    const response = await app.request("http://localhost/api/version");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = (await response.json()) as Record<string, unknown>;
+    const build = readRunningBuild();
+    expect(body.version).toBe(build.version);
+    expect(body.buildId).toBe(build.buildId);
+    expect(typeof body.buildId).toBe("string");
+    expect(body.buildId).not.toBe("");
+    expect(body).not.toHaveProperty("gatewayIdentity");
   });
 
   test("CSP is enforced without unsafe-eval and static app sends security headers", async () => {

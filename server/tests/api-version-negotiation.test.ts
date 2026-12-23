@@ -8,9 +8,16 @@ import { parseBuildInfo, versionPayload } from "../src/build-info";
 
 describe("API version negotiation", () => {
   test("version payload advertises apiVersion and minClientVersion", () => {
+    const commit = "a".repeat(40);
     const payload = versionPayload(
-      parseBuildInfo({ version: "0.1.225", buildId: "test" }, "0.1.225"),
+      parseBuildInfo(
+        { version: "0.1.225", buildId: "test", commit },
+        "0.1.225",
+      ),
     );
+    expect(payload.version).toBe("0.1.225");
+    expect(payload.buildId).toBe("test");
+    expect(payload.commit).toBe(commit);
     expect(payload.apiVersion).toBe(API_VERSION);
     expect(payload.minClientVersion).toBe(MIN_CLIENT_VERSION);
   });
