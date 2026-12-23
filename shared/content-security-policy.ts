@@ -1,20 +1,18 @@
 /**
  * 主应用页面的内容安全策略（审查 S1 的放大因素：应用页面以前没有任何 CSP）。
  *
- * 先以 `Content-Security-Policy-Report-Only` 下发：浏览器只在控制台报告违规、不拦截，确认没有误伤后
- * 再改成强制。生产由 server（APP_DIST_DIR）出页面，安装版由 app/serve.ts 出页面，两处共用这一份。
+ * 以强制 `Content-Security-Policy` 下发：浏览器会拦截违规请求。生产由 server（APP_DIST_DIR）出页面，
+ * 安装版由 app/serve.ts 出页面，两处共用这一份。
  *
  * index.html 里的内联脚本（主题、设备形态、启动兜底、构建时注入的天空脚本）按 sha256 列进 script-src，
- * 不用 'unsafe-inline'，这样报告里出现的内联脚本就一定是不该有的。
- *
- * 改成强制之前要先处理（违规都会出现在报告里）：
- * - 'unsafe-eval'：sky-background.tsx 用 `new Function` 跑 /wallpaper_core.html 的脚本，改成 `<script src>` 后去掉。
- * - HTML 微应用卡片的 srcdoc iframe 会继承父页面的 CSP，卡片里的内联脚本会被报告；强制前要换成独立来源或 blob。
+ * 不用 'unsafe-inline'。天空引擎脚本通过同源 blob URL 加载（script-src 含 blob:），不再使用 new Function，
+ * 因此 script-src 也不含 'unsafe-eval'。HTML 微应用卡片/产物预览改由 /api/sandbox/render 提供独立文档，
+ * 不再用会继承父页面 CSP 的 srcdoc iframe。
  */
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 
-export const CSP_REPORT_ONLY_HEADER = "Content-Security-Policy-Report-Only";
+export const CSP_HEADER = "Content-Security-Policy";
 
 /** 浏览器直接访问的第三方接口（天空 / 天气壁纸）。 */
 const CONNECT_ORIGINS = [
@@ -46,7 +44,7 @@ export function appContentSecurityPolicy(
   return [
     "default-src 'self'",
     [
-      "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
+      "script-src 'self' blob: 'wasm-unsafe-eval'",
       ...scriptHashes,
     ].join(" "),
     "style-src 'self' 'unsafe-inline'",

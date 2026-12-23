@@ -84,11 +84,49 @@ export function singleUserEnabled(
   );
 }
 
+/** 单用户模式默认只接受本机回环访问；显式允许远程时才放行非回环 Host / 转发头。 */
+export function singleUserAllowRemote(
+  environment: Record<string, string | undefined> = process.env,
+): boolean {
+  return environment.CHISABOT_SINGLE_USER_ALLOW_REMOTE?.trim() === "1";
+}
+
+export function isLoopbackHostHeader(host: string | undefined): boolean {
+  if (!host) return true;
+  const bare = host
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, "")
+    .replace(/^\[|\]$/g, "");
+  return (
+    bare === "localhost" ||
+    bare === "::1" ||
+    bare === "0:0:0:0:0:0:0:1" ||
+    bare === "127.0.0.1" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare)
+  );
+}
+
 /** A guard that admits everybody as {@link DEV_ACTOR}. Only ever mounted when singleUserEnabled(). */
 export function createDevRequireUser(): MiddlewareHandler<{
   Variables: AppVariables;
 }> {
   return async (context, next) => {
+    if (!singleUserAllowRemote()) {
+      const headers = context.req.raw.headers;
+      const forwarded =
+        Boolean(headers.get("x-forwarded-for")) ||
+        Boolean(headers.get("x-real-ip"));
+      if (!isLoopbackHostHeader(headers.get("host") ?? undefined) || forwarded) {
+        return context.json(
+          {
+            error:
+              "单用户模式只允许本机回环访问。请配置登录提供商，或在确认受信反代边界后显式设置 CHISABOT_SINGLE_USER_ALLOW_REMOTE=1。",
+          },
+          403,
+        );
+      }
+    }
     context.set("actor", DEV_ACTOR);
     await next();
   };

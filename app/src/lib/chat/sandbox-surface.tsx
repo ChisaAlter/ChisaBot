@@ -1,6 +1,60 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useWindowEvent } from "@/hooks";
 import { newId } from "@/lib/new-id";
+
+const frameUrlCache = new Map<string, string>();
+const MAX_FRAME_URL_CACHE = 50;
+
+/**
+ * 把完整 HTML 文档交给服务端短时效端点，拿回一个独立文档 URL。
+ * 父页面的强制 CSP 不会作用于它；响应自带 `sandbox allow-scripts` CSP，脚本仍在不透明来源里跑。
+ */
+export function useSandboxFrameUrl(html: string): string | null {
+  const [url, setUrl] = useState<string | null>(
+    () => frameUrlCache.get(html) ?? null,
+  );
+  useEffect(() => {
+    if (!html) {
+      setUrl(null);
+      return;
+    }
+    const cached = frameUrlCache.get(html);
+    if (cached) {
+      setUrl(cached);
+      return;
+    }
+    setUrl(null);
+    let cancelled = false;
+    const controller = new AbortController();
+    fetch("/api/sandbox/render", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ html }),
+      credentials: "same-origin",
+      signal: controller.signal,
+    })
+      .then(async (response) =>
+        response.ok
+          ? ((await response.json()) as { url?: unknown })
+          : null,
+      )
+      .then((data) => {
+        if (cancelled || typeof data?.url !== "string") return;
+        if (frameUrlCache.size >= MAX_FRAME_URL_CACHE) {
+          const oldest = frameUrlCache.keys().next().value;
+          if (oldest !== undefined) frameUrlCache.delete(oldest);
+        }
+        frameUrlCache.set(html, data.url);
+        setUrl(data.url);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [html]);
+  return url;
+}
 
 export type SandboxContent = {
   html?: string[] | string;
@@ -44,13 +98,14 @@ export function SandboxSurface({ content }: { content: SandboxContent }) {
     )
       setHeight(Math.max(32, Math.min(6000, event.data.height)));
   });
+  const frameUrl = useSandboxFrameUrl(document);
   return (
     <iframe
       ref={frame}
       title="组件预览"
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      srcDoc={document}
+      src={frameUrl ?? undefined}
       style={{ width: "100%", height, border: 0, display: "block" }}
     />
   );

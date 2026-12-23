@@ -491,6 +491,13 @@ function buildImUserMessage(
   return { id: messageId, role: "user", content: parts } as Message;
 }
 
+/** 反向 WebSocket 默认只接受 Authorization 头；query token 需显式开启（避免令牌进反代/访问日志）。 */
+export function imQueryTokenAllowed(
+  environment: Record<string, string | undefined> = process.env,
+): boolean {
+  return environment.CHISABOT_IM_ALLOW_QUERY_TOKEN?.trim() === "1";
+}
+
 export function createImService(options: ImServiceOptions) {
   const sql = options.database.$client;
   // RV-01：默认走带防护的出站实现（DNS 解析→全部公网→钉死 IP→逐跳检查），测试用 options.fetch / options.ws 注入替身。
@@ -2619,15 +2626,21 @@ export function createImService(options: ImServiceOptions) {
       "/onebot/:id",
       async (c, next) => {
         // 计数键 = 网关给的真实 IP（审计 #5）；不读客户端可伪造的 CF-Connecting-IP，和设备令牌限速同一个取法。
-        const ip = gatewayClientIp(c.req.raw.headers) ?? "?";
+        const ip =
+          gatewayClientIp(c.req.raw.headers, {
+            remoteAddress:
+              (c.env as { remoteAddress?: string } | undefined)?.remoteAddress ??
+              null,
+          }) ?? "?";
         const failure = reverseFailures.get(ip);
         if (failure && failure.count >= 20 && failure.until > Date.now())
           return c.json({ error: "失败次数过多" }, 429);
         const header = c.req.header("authorization") ?? "";
+        const queryToken = imQueryTokenAllowed()
+          ? (c.req.query("access_token") ?? "")
+          : "";
         const token =
-          header.replace(/^(Bearer|Token)\s+/i, "").trim() ||
-          c.req.query("access_token") ||
-          "";
+          header.replace(/^(Bearer|Token)\s+/i, "").trim() || queryToken;
         if (!(await authorizeReverse(c.req.param("id"), token))) {
           const next429 =
             failure && failure.until > Date.now()

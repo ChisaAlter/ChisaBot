@@ -697,3 +697,38 @@ export function createBoundedSseReader(
     cancel,
   };
 }
+
+/**
+ * 应用层安全响应头（不依赖 nginx；桌面/直连部署同样生效）。
+ * CSP 由 static-app / app/serve 单独下发；这里补齐 MIME 嗅探、点击劫持、Referrer 与 HTTPS 下的 HSTS。
+ */
+export function applySecurityHeaders(
+  headers: Headers,
+  options: { https?: boolean } = {},
+): void {
+  if (!headers.has("x-content-type-options")) {
+    headers.set("x-content-type-options", "nosniff");
+  }
+  if (!headers.has("x-frame-options")) {
+    headers.set("x-frame-options", "SAMEORIGIN");
+  }
+  if (!headers.has("referrer-policy")) {
+    headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  }
+  if (options.https && !headers.has("strict-transport-security")) {
+    headers.set(
+      "strict-transport-security",
+      "max-age=31536000; includeSubDomains",
+    );
+  }
+}
+
+/** 请求是否经 HTTPS 到达（直连或反代 X-Forwarded-Proto）。 */
+export function requestIsHttps(headers: Headers): boolean {
+  const proto = headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  return proto === "https";
+}

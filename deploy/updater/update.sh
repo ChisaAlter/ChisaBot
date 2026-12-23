@@ -133,6 +133,7 @@ case "$TARGET" in *[!0-9a-f]*|'') fail "目标提交无效" ;; esac
 exec 9>"$U/update.lock" || fail "无法打开更新锁"
 flock -n 9 || fail "已经有一个更新或回滚在进行"
 START_TS=$(date +%s)
+B="$U/build" # Only the lock owner can remove the shared build directory.
 
 # ---------- prepare ----------
 step prepare "准备：目标 ${TARGET:0:7}"
@@ -141,6 +142,7 @@ MAIN=$(G rev-parse refs/heads/main) || fail "本机镜像里没有 main"
 if [ "$TARGET" != "$MAIN" ] && ! G merge-base --is-ancestor "$TARGET" "$MAIN"; then
   fail "提交 ${TARGET:0:7} 不在 main 上"
 fi
+bash "$U/verify-release.sh" "$TARGET" || fail "发布校验未通过：${TARGET:0:7} 未通过签名/清单校验，未备份或切换"
 if [ "$BUILD_ONLY" != 1 ]; then
   dsh_require_source_tools "$TARGET" || fail "目标源码不能承载当前 DSH 部署，未备份或切换"
 fi
@@ -148,7 +150,6 @@ CUR_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null) || f
 CUR_TAG=${CUR_IMAGE##*:}
 [ -n "$TAG" ] || TAG="auto-$(date -u +%Y%m%d%H%M)-${TARGET:0:7}"
 case "$TAG" in *[!A-Za-z0-9._-]*) fail "镜像标签无效" ;; esac
-B="$U/build" # Only the lock owner can remove the shared build directory.
 NEW_IMAGE="$IMAGE_REPO:$TAG"
 [ "$NEW_IMAGE" != "$CUR_IMAGE" ] || fail "新镜像标签和当前一样"
 echo "当前 $CUR_IMAGE → 新 $NEW_IMAGE"

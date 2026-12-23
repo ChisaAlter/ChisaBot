@@ -57,6 +57,7 @@ import {
   LONG_MESSAGE_FOLD_THRESHOLD,
 } from "@/lib/chat/fold-long-message";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import { useSandboxFrameUrl } from "@/lib/chat/sandbox-surface";
 import { svgNaturalWidth } from "@/lib/chat/svg-size";
 import { useConversation } from "@/lib/conversations/conversation";
 import {
@@ -2100,6 +2101,7 @@ export function ArtifactCard({
         : "",
     [artifact.lang, artifact.code, sandboxTheme],
   );
+  const htmlFrameUrl = useSandboxFrameUrl(htmlDoc);
 
   const badgeLabel =
     artifact.lang === "mermaid"
@@ -2131,7 +2133,7 @@ export function ArtifactCard({
           }
           data-testid="artifact-html-preview"
           sandbox="allow-scripts"
-          srcDoc={htmlDoc}
+          src={htmlFrameUrl ?? undefined}
           title={artifact.title}
         />
       );

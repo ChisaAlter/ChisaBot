@@ -164,7 +164,10 @@ export async function startHttpAndWebSocketServer(deps: {
       if (upgradeResponse !== null) {
         return upgradeResponse as Response;
       }
-      return app.fetch(request, { server });
+      return app.fetch(request, {
+        server,
+        ...(server.remoteAddress ? { remoteAddress: server.remoteAddress } : {}),
+      });
     },
     websocket: {
       sendPings: true,

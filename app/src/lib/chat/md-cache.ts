@@ -16,7 +16,7 @@
  * 流式：正在变长的末块不入缓存（否则每个 token 一条，几秒就把 LRU 冲掉），只查不存；
  * 前面已经定型的块照常入缓存。
  *
- * 依赖 streamdown 内部细节（package.json 锁死 2.6.0，升级时逐条复核）：
+ * 依赖 streamdown 内部细节（app/package.json 当前为 ^2.7.1；升级 streamdown 时逐条复核）：
  * 1. Streamdown 的 Block 内部直接调用处理器实例的 `parse` / `runSync`，我们覆写的是实例方法；
  * 2. unified 在 freeze 时以处理器为 `this` 调插件，我们读 `proc.attachers` 算插件集签名；
  * 3. `runSync(tree, file)` 的第二参数是块文本字符串（用作写缓存的键）。

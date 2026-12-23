@@ -488,14 +488,33 @@ describe("im/service ingress authorization, takeover, approvals, and OneBot reve
       });
       expect(bearerOkNoUpgrade.status).toBe(400);
 
-      // Valid access_token query parameter without Upgrade: websocket -> 400
-      const queryOkNoUpgrade = await app.request(
+      // Query-string access_token is rejected by default (tokens must not land in proxy logs)
+      const queryRejected = await app.request(
         "/onebot/im_obrev1?access_token=secret-onebot-token-123",
         {
           headers: { "x-real-ip": "198.51.100.7" },
         },
       );
-      expect(queryOkNoUpgrade.status).toBe(400);
+      expect(queryRejected.status).toBe(401);
+
+      // Explicit opt-in restores the legacy query-token behavior
+      const previousQueryToken = process.env.CHISABOT_IM_ALLOW_QUERY_TOKEN;
+      process.env.CHISABOT_IM_ALLOW_QUERY_TOKEN = "1";
+      try {
+        const queryOkNoUpgrade = await app.request(
+          "/onebot/im_obrev1?access_token=secret-onebot-token-123",
+          {
+            headers: { "x-real-ip": "198.51.100.8" },
+          },
+        );
+        expect(queryOkNoUpgrade.status).toBe(400);
+      } finally {
+        if (previousQueryToken === undefined) {
+          delete process.env.CHISABOT_IM_ALLOW_QUERY_TOKEN;
+        } else {
+          process.env.CHISABOT_IM_ALLOW_QUERY_TOKEN = previousQueryToken;
+        }
+      }
 
       // 20 auth failures from the same gatewayClientIp lock out the 21st request with 429
       const attackerIp = "203.0.113.77";

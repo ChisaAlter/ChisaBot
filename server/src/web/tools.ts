@@ -6,10 +6,11 @@ import { checkPublicUrl } from "../../../shared/net/ssrf";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin as defaultRequireAdmin } from "../auth/guards";
 import { currentConfirmTurn, currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
-import { REFUSAL_MARKER, type GrantedTool } from "../plugins/tools";
+import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import { formatSearchHits, SEARCH_GROUNDING_NOTE, SEARCH_TURN_ENOUGH, takeSearchSlot } from "./search-grounding";
 import {
+  builtinWebSearchEnabled,
   type WebSearchExecuteDeps,
   type WebSearchSettingsStore,
   WebSearchSettingsValidationError,
@@ -261,7 +262,12 @@ export function resetSearchState() {
  * DuckDuckGo 正常回了页面只是没有结果，或者 Bing 给了结果但都和问题无关（被 {@link relevantHits} 滤空），
  * 算没搜到相关结果（{@link NO_SEARCH_HITS}），不算源不可用。
  */
-export type SearchOutcome = { hits: SearchHit[]; sourceDown: boolean };
+export type SearchOutcome = {
+  hits: SearchHit[];
+  sourceDown: boolean;
+  /** 内建 HTML 抓取被默认关闭（未配置外部搜索 API）。 */
+  disabled?: boolean;
+};
 
 type PageFetcher = (url: string, signal?: AbortSignal, accept?: string, userAgent?: string, timeoutMs?: number) => Promise<{ status: number; body: string }>;
 
@@ -271,6 +277,9 @@ export async function searchWeb(
   signal?: AbortSignal,
   deps: { fetchPage?: PageFetcher; now?: () => number; timeoutMs?: number } = {},
 ): Promise<SearchOutcome> {
+  if (!builtinWebSearchEnabled()) {
+    return { hits: [], sourceDown: true, disabled: true };
+  }
   const fetchPage = deps.fetchPage ?? fetchPublic;
   const now = deps.now ?? Date.now;
   const timeoutMs = deps.timeoutMs ?? 20_000;
@@ -380,9 +389,16 @@ export const NO_SEARCH_HITS =
 export const SEARCH_SOURCE_DOWN =
   "当前搜索源不可用（不是网上没有这类信息，换关键词也一样）。这一轮不要再调用 web_search：需要的话 web_fetch 一个你确定的官网或权威页面；否则按已知信息回答，并说明没有联网核实。";
 
+/** 内建 HTML 抓取默认关闭时给模型的话：不是网上没有，而是管理员还没配置搜索供应商。 */
+export const SEARCH_NOT_CONFIGURED =
+  "联网搜索尚未配置：内建 DuckDuckGo/Bing HTML 抓取默认关闭。请管理员在「设置 → 联网搜索」配置外部搜索 API（Tavily/Brave/Serper/Bocha/Exa/Custom），或显式设置 CHISABOT_WEB_SEARCH_BUILTIN=1 启用内建源。这一轮不要再调用 web_search；需要的话 web_fetch 一个你确定的官网或权威页面，否则按已知信息回答。";
+
 /** web_search 工具结果的文字：命中的结果包进 untrusted 信封；没有结果时按「源不可用 / 没搜到」分别说。 */
 export function searchResultText(outcome: SearchOutcome): string {
-  if (outcome.hits.length === 0) return outcome.sourceDown ? SEARCH_SOURCE_DOWN : NO_SEARCH_HITS;
+  if (outcome.hits.length === 0) {
+    if (outcome.disabled) return SEARCH_NOT_CONFIGURED;
+    return outcome.sourceDown ? SEARCH_SOURCE_DOWN : NO_SEARCH_HITS;
+  }
   return markUntrusted(
     outcome.hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`).join("\n"),
     "web search results",
@@ -542,7 +558,11 @@ export async function webToolsForModel(options: {
       ...options.executeDeps,
       builtinSearch,
     });
-    return { hits: result.hits, sourceDown: result.sourceDown };
+    return {
+      hits: result.hits,
+      sourceDown: result.sourceDown,
+      ...(result.disabled ? { disabled: true } : {}),
+    };
   };
 
   return webTools({

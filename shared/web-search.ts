@@ -110,10 +110,10 @@ export const WEB_SEARCH_PROVIDER_PRESETS: Readonly<
 > = {
   builtin: {
     kind: "builtin",
-    label: "内建免费源（DuckDuckGo / Bing）",
+    label: "内建 HTML 抓取（默认关闭）",
     defaultBaseUrl: "",
     requiresApiKey: false,
-    note: "零密钥开箱即用，优先 DuckDuckGo HTML，被拦或无结果时自动回退 Bing 相关性过滤。",
+    note: "默认关闭：抓取 DuckDuckGo / Bing HTML 可能违反目标站点条款且随时失效。商业部署请配置外部搜索 API；确需启用时显式设置 CHISABOT_WEB_SEARCH_BUILTIN=1。",
   },
   tavily: {
     kind: "tavily",
