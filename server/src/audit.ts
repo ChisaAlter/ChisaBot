@@ -55,6 +55,10 @@ export const auditEventTypes = [
   "workflow.approval_decided",
   "workflow.constraint_blocked",
   "configuration.changed",
+  /** 用户自助导出账号数据。 */
+  "account.data_exported",
+  /** 用户自助删除账号；审计行按保留策略保留。 */
+  "account.deleted",
   "credential.created",
   "credential.rotated",
   /**

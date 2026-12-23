@@ -480,6 +480,12 @@ export const DEFAULT_BOT = {
     proactivity: "restrained",
     avoidPhrases: ["好的，没问题", "作为一个AI", "非常乐意为您效劳"],
   } satisfies BotPersonaConfig,
+  starterPrompts: [
+    { tag: "整理待办", text: "帮我整理今天的待办" },
+    { tag: "会议纪要", text: "帮我总结一份会议纪要" },
+    { tag: "润色文字", text: "把这段文字改得更简洁" },
+    { tag: "周计划", text: "列一个本周工作计划" },
+  ],
 } satisfies Parameters<AgentProfileStore["create"]>[1];
 
 /** 这个人能看到至少一个机器人吗（含隐藏的）。一次很轻的查询。 */

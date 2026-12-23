@@ -3,7 +3,6 @@ import type { AgentActor } from "../agents/profile-types";
 import type { DeploymentConfig } from "../config";
 import type { Database } from "../db/client";
 import { enterpriseSettings, users } from "../db/schema";
-import { createOnboardingStore } from "../people/onboarding";
 import { verifyDesktopLocalRequest } from "./desktop-local-guard";
 import { DEV_ACTOR } from "./dev-actor";
 import {
@@ -44,11 +43,9 @@ export function createGatewayProvisioner(database: Database) {
         const postCommit: {
           invalidate: boolean;
           provisioned: AuthenticatedActor | null;
-          onboardingUserId: string | null;
         } = {
           invalidate: false,
           provisioned: null,
-          onboardingUserId: null,
         };
         let currentVersion: number | null = null;
         const result = await database.transaction(async (tx) => {
@@ -102,7 +99,7 @@ export function createGatewayProvisioner(database: Database) {
               ) {
                 return;
               }
-              const inserted = await tx
+              await tx
                 .insert(users)
                 .values({
                   id: actor.id,
@@ -110,21 +107,14 @@ export function createGatewayProvisioner(database: Database) {
                   name: actor.name ?? actor.id,
                   emailVerified: false,
                 })
-                .onConflictDoNothing()
-                .returning({ id: users.id });
+                .onConflictDoNothing();
               await setRoleInTx(tx, actor.id, actor.role);
               postCommit.provisioned = actor;
-              if (inserted.length) postCommit.onboardingUserId = actor.id;
             },
           });
         });
 
         if (postCommit.invalidate) provisionedGatewayUsers.delete(userId);
-        if (postCommit.onboardingUserId) {
-          await createOnboardingStore(database)
-            .complete(postCommit.onboardingUserId)
-            .catch(() => undefined);
-        }
         if (postCommit.provisioned && !postCommit.invalidate) {
           if (provisionedGatewayUsers.size > 5000)
             provisionedGatewayUsers.clear();

@@ -16,6 +16,9 @@
 | 0.4 | 自动门禁 | `bun run check`、`bun run test:server`、`bun run test:app`、`bun run --filter app build` 全过 | ☐ 通过 ☐ 不通过 | |
 | 0.5 | 发布资产 | `SHA256SUMS.txt` 与资产一一对应；`latest.yml` / `latest-mac.yml` 带 `chisabotSig`；`chisabot-android.json` 与 APK 一致 | ☐ 通过 ☐ 不通过 | |
 | 0.6 | 发布说明 | 写清升级注意、已知问题、回滚方式；自建版产物未混入公开 Release | ☐ 通过 ☐ 不通过 | |
+| 0.7 | CHANGELOG | `CHANGELOG.md` 已补当前版本条目（含 Release 链接、Android `versionCode`、迁移/回滚说明），与发布说明一致 | ☐ 通过 ☐ 不通过 | |
+| 0.8 | 许可与 SBOM | `bun run license:report` 重新生成 `docs/licenses/sbom.json` 与 `docs/licenses/summary.md`；`bun run check:licenses` 通过；`docs/THIRD_PARTY_NOTICES.md` 覆盖新增依赖与品牌资产 | ☐ 通过 ☐ 不通过 | |
+| 0.9 | 法律与帮助文档 | `docs/legal/*` 占位主体信息已由运营/法务确认或明确标注为模板；`docs/help/*` 与当前界面标签一致 | ☐ 通过 ☐ 不通过 | |
 
 ## 1. 服务端 / Docker 自托管
 

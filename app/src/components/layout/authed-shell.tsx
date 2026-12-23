@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Outlet,
   useNavigate,
@@ -30,12 +29,10 @@ import {
 } from "@/hooks";
 import { isChannelDeleted } from "@/lib/agents/deleted-guard";
 import { useLanding } from "@/lib/agents/landing";
-import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
 import { draftKeptTtl } from "@/lib/channels/draft-channel";
 import { useChannelEvents } from "@/lib/channels/use-channel-events";
 import { clearPendingBot } from "@/lib/chat/pending-switch";
 import { desktopWindow } from "@/lib/desktop-window";
-import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
 import { preloadNavigationWhenIdle } from "@/lib/perf/preload-navigation";
 
 /*
@@ -137,30 +134,9 @@ const KEPT_PANEL_RAIL = <KeptPanelRail />;
 // Double-rAF idle warmup prefetches sidebars and primary routes after first paint;
 // AccountMenu/AccountDock/SectionRail pair intent preloading before click completes.
 
-/**
- * Automatically mark first-run onboarding complete when a new user lands directly in the
- * workspace, so they are never gated by `/onboarding` while still allowing manual visits.
- */
-function useAutoCompleteOnboarding() {
-  const queryClient = useQueryClient();
-  const { data: user } = useQuery(currentUserQueryOptions());
-  const complete = useMutation(completeOnboardingMutationOptions(queryClient));
-  const attemptedRef = useRef<string | null>(null);
-  const mutateRef = useRef(complete.mutate);
-  mutateRef.current = complete.mutate;
-
-  const pendingUserId = user && needsOnboarding(user) ? user.id : false;
-  useExternalConnection(pendingUserId, (userId) => {
-    if (attemptedRef.current === userId) return;
-    attemptedRef.current = userId;
-    mutateRef.current();
-  });
-}
-
 function ShellFrame() {
   useChannelEvents();
   useReplyNotifications();
-  useAutoCompleteOnboarding();
   const router = useRouter();
   useEffect(() => {
     return preloadNavigationWhenIdle([

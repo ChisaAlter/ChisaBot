@@ -54,7 +54,11 @@ export const Route = createFileRoute("/_authed/onboarding")({
 function WelcomeStep() {
   return (
     <div className="w-full flex flex-col items-center justify-center">
-      <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
+      <h1
+        className="text-3xl font-semibold tracking-tight max-w-md text-center outline-none"
+        data-onboarding-step-heading
+        tabIndex={-1}
+      >
         {"欢迎来到 "}
         {appConfig.brand.productName}
       </h1>
@@ -75,7 +79,11 @@ function WelcomeStep() {
        * wrapper does not need to change to be safe. Taking `pointer-events-none` off to "fix" the
        * drop would turn the poster back into a live composer with nowhere to upload to.
        */}
-      <div className="max-w-md w-full mx-auto pointer-events-none mt-10">
+      <div
+        aria-hidden="true"
+        className="max-w-md w-full mx-auto pointer-events-none mt-10"
+        inert={true}
+      >
         <Composer
           compact
           className="scale-90"
@@ -115,7 +123,11 @@ function LocalModelSetupStep({
 
   return (
     <div className="w-full flex flex-col items-center justify-center">
-      <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
+      <h1
+        className="text-3xl font-semibold tracking-tight max-w-md text-center outline-none"
+        data-onboarding-step-heading
+        tabIndex={-1}
+      >
         {"配置你的第一个模型"}
       </h1>
       <p className="mt-3 max-w-md text-center text-muted-foreground text-sm">
@@ -223,7 +235,11 @@ function RosterStep({
 
   return (
     <div className="w-full flex flex-col items-center justify-center">
-      <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
+      <h1
+        className="text-3xl font-semibold tracking-tight max-w-md text-center outline-none"
+        data-onboarding-step-heading
+        tabIndex={-1}
+      >
         {"选择你的开箱助理，或直接开始"}
       </h1>
       <p className="mt-2 text-sm text-muted-foreground text-center max-w-lg">
@@ -321,6 +337,12 @@ function RosterStep({
 
 type StepKind = "welcome" | "model" | "roster";
 
+const STEP_TITLES: Record<StepKind, string> = {
+  welcome: "欢迎",
+  model: "配置模型",
+  roster: "选择助理",
+};
+
 /** A pane arrives from the side the journey is moving toward, and leaves out the other. */
 const variants = {
   initial: (direction: number) => ({ x: `${110 * direction}%`, opacity: 0 }),
@@ -361,6 +383,8 @@ function OnboardingPage() {
   >(() => new Set());
   const createdTemplateIdsRef = React.useRef<Set<string>>(new Set());
   const [ref, bounds] = useMeasure();
+  const mainRef = React.useRef<HTMLElement | null>(null);
+  const previousStepRef = React.useRef<StepKind | null>(null);
 
   const toggleTemplate = React.useCallback((templateId: string) => {
     setSelectedTemplateIds((current) => {
@@ -411,6 +435,28 @@ function OnboardingPage() {
   const safeStep = Math.min(step, steps.length - 1);
   const currentStep = steps[safeStep];
   const last = safeStep === steps.length - 1;
+
+  React.useEffect(() => {
+    if (previousStepRef.current === null) {
+      previousStepRef.current = currentStep;
+      return;
+    }
+    if (previousStepRef.current === currentStep) return;
+    previousStepRef.current = currentStep;
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active.isConnected &&
+      mainRef.current?.contains(active)
+    ) {
+      return;
+    }
+    const heading = mainRef.current?.querySelector<HTMLElement>(
+      `[data-onboarding-step="${currentStep}"] [data-onboarding-step-heading]`,
+    );
+    heading?.focus();
+  }, [currentStep]);
   const exiting =
     leaving || finishOnboarding.isPending || skipOnboarding.isPending;
 
@@ -462,8 +508,9 @@ function OnboardingPage() {
             navigate({ to: "/" });
           }
         }}
+        ref={mainRef}
         tabIndex={-1}
-        transition={{ duration: 0.5, ease: "easeInOut" }}
+        transition={{ duration: 0.3, ease: "easeInOut" }}
       >
       <div className="mx-auto w-full max-w-2xl px-4 py-8">
         <div className="mb-8 flex items-center justify-between gap-4">
@@ -512,7 +559,16 @@ function OnboardingPage() {
           )}
         </div>
 
-        <MotionConfig transition={{ duration: 0.5, type: "spring", bounce: 0 }}>
+        <p
+          aria-atomic="true"
+          aria-live="polite"
+          className="sr-only"
+          data-testid="onboarding-step-announcement"
+        >
+          {`第 ${safeStep + 1} 步，共 ${steps.length} 步：${STEP_TITLES[currentStep]}`}
+        </p>
+
+        <MotionConfig transition={{ duration: 0.3, ease: "easeOut" }}>
           {/* The frame follows each pane's height, so the buttons glide instead of jumping. */}
           <motion.div
             animate={{ height: bounds.height > 0 ? bounds.height : "auto" }}
@@ -527,6 +583,7 @@ function OnboardingPage() {
                 <motion.div
                   animate="active"
                   custom={direction}
+                  data-onboarding-step={currentStep}
                   exit="exit"
                   initial="initial"
                   key={currentStep}

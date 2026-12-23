@@ -1,1 +1,11 @@
 blank_issues_enabled: true
+contact_links:
+  - name: 使用帮助与 FAQ
+    url: https://github.com/ChisaAlter/ChisaBot/blob/main/docs/help/README.md
+    about: 先查看用户手册、FAQ、故障排查与已知问题
+  - name: 支持说明
+    url: https://github.com/ChisaAlter/ChisaBot/blob/main/SUPPORT.md
+    about: 支持范围、响应预期与商业支持渠道
+  - name: 安全漏洞报告
+    url: https://github.com/ChisaAlter/ChisaBot/security/advisories/new
+    about: 请勿在公开 Issue 中披露未修复漏洞或密钥

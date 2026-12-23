@@ -189,6 +189,11 @@ describe("auth/gateway-provision and auth/gateway-role-sync on PGlite", () => {
     );
     expect(initial?.role).toBe("admin");
     expect(await roleRepo.rolesForUser(userId)).toEqual(["admin"]);
+    const [provisionedUser] = await db
+      .select({ onboardingCompletedAt: users.onboardingCompletedAt })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(provisionedUser?.onboardingCompletedAt).toBeNull();
 
     // Authoritative demotion to user at version 2
     const demoted =
