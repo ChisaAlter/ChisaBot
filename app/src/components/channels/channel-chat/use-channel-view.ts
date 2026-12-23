@@ -102,7 +102,9 @@ export function useChannelView(params: UseChannelViewParams) {
   );
   // 运行中智能插话消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
   const displayMessages = useMemo(() => {
-    const base = heldView.messages;
+    const base = heldView.messages.filter(
+      (message) => !dockIds.has(message.id),
+    );
     if (inboxQueue.length === 0 && pendingPersistedMessages.size === 0) {
       return base;
     }

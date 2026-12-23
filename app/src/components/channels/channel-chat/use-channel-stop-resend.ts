@@ -105,7 +105,9 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     () =>
       new Set(
         inboxQueue
-          .filter((item) => item.status === "paused")
+          .filter(
+            (item) => item.status === "paused" || item.status === "held",
+          )
           .map((item) => item.id),
       ),
     [inboxQueue],

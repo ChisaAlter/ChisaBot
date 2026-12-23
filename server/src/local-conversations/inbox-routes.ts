@@ -1551,6 +1551,12 @@ export async function handleInboxPatchRoute(
       });
     }
 
+    if (body.action === "unpause") {
+      await inbox.startExplicitTurn(threadId);
+      const items = await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({ ok: true, items });
+    }
+
     if (body.action === "resume_queue") {
       const targetId =
         typeof body.id === "string" && body.id.trim().length > 0

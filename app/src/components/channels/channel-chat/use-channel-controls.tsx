@@ -18,6 +18,10 @@ import type { Attachment } from "@/lib/chat/attachment-state";
 import type { ConversationSession } from "@/lib/chat/session-client";
 import type { ThreadActivity } from "@/lib/conversations/bot-thread";
 import { lastUserIndex } from "@/lib/conversations/regenerate";
+import {
+  inboxPausedFor,
+  unpauseThread,
+} from "@/lib/conversations/thread-inbox";
 import { useComputerAvailable } from "@/lib/deployment/queries";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { HISTORY_UNAVAILABLE_NOTICE, turnAnswered } from "./chat-helpers";
@@ -180,12 +184,17 @@ export function useChannelControls(params: UseChannelControlsParams) {
     [],
   );
   const handlePendingQuestionAnswer = useCallback(
-    (response: string) => {
+    async (response: string) => {
       if (chatBusy || threadLive)
         throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+      if (inboxPausedFor(channel.threadId)) {
+        const unpaused = await unpauseThread(channel.threadId);
+        if (!unpaused)
+          throw new Error("队列仍处于暂停状态，回答没有发出，请稍后重试。");
+      }
       return noticeCallbacksRef.current.say(response, [], []);
     },
-    [chatBusy, threadLive],
+    [channel.threadId, chatBusy, threadLive],
   );
   const handleHandoffResumeRun = useCallback(async () => {
     setRunsInFlight((count) => count + 1);
