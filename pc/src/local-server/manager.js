@@ -3,7 +3,7 @@
  * ChisaBot 本机内置服务端进程管理器（PGlite + Node HTTP，ELECTRON_RUN_AS_NODE=1）。
  *
  * 原则：
- *  1. 复用 Electron 自带的 Node 22 运行时（execPath + ELECTRON_RUN_AS_NODE=1），不额外分发 Node/Bun；
+ *  1. 复用 Electron 自带的 Node 运行时（Electron 45 内置 Node 24.x；execPath + ELECTRON_RUN_AS_NODE=1），不额外分发 Node/Bun；
  *  2. 密钥（KEY_ENCRYPTION_KEY）与本机会话令牌（localSessionToken）一律只经 IPC `init` 消息下发，
  *     绝不放进 CLI argv 或落盘文件；
  *  3. 仅监听 127.0.0.1 回环地址，优先确定性端口 18431（18432..18460 顺延，最后交 OS 分配）；
@@ -34,6 +34,31 @@ const DEFAULT_STOP_TIMEOUT_MS = 5000;
 const DEFAULT_RESTART_DELAY_MS = 800;
 const HEALTHY_RESET_MS = 30_000;
 const MAX_STDERR_LINES = 40;
+const MIN_NODE_VERSION = [24, 9, 0];
+
+function parseNodeVersion(raw) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(raw || "").trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isSupportedNodeVersion(raw) {
+  const parsed = parseNodeVersion(raw);
+  if (!parsed) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (parsed[i] > MIN_NODE_VERSION[i]) return true;
+    if (parsed[i] < MIN_NODE_VERSION[i]) return false;
+  }
+  return true;
+}
+
+function assertSupportedNodeVersion(raw = process.versions.node) {
+  if (!isSupportedNodeVersion(raw)) {
+    throw new Error(
+      `本地服务需要 Node >= ${MIN_NODE_VERSION.join(".")}（当前运行时 ${raw || "未知"}），请升级 ChisaBot 桌面端。`,
+    );
+  }
+}
 
 function isValidBase64Key32(raw) {
   if (typeof raw !== "string") return false;
@@ -933,6 +958,7 @@ function createLocalServerManager({
       TRUSTED_ORIGINS: `http://127.0.0.1:${port},http://localhost:${port}`,
     });
 
+    assertSupportedNodeVersion(process.versions.node);
     const proc = forkImpl(paths.entryPath, [], {
       execPath,
       execArgv: [],
@@ -1294,4 +1320,8 @@ module.exports = {
   proxyEnvFromPacSpec,
   buildLocalServerChildEnv,
   createLocalServerManager,
+  MIN_NODE_VERSION,
+  parseNodeVersion,
+  isSupportedNodeVersion,
+  assertSupportedNodeVersion,
 };

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 侧载/自托管构建：允许明文 HTTP 以连接局域网/私网自建服务器；公网明文仍由 GatewayAuth 拒绝。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

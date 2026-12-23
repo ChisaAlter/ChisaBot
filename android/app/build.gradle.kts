@@ -40,6 +40,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 apply(from = rootProject.file("nsh-tasks.gradle.kts"))
@@ -54,10 +55,13 @@ val enableNshNative = !providers.gradleProperty("chisabot.enableNsh").orNull.equ
 // 仅在启用 NSH 且执行 Release 任务（或显式 -Pchisabot.abiSplits=true；传 false 强制单包）时按 ABI 拆包，
 // 避免将三套 ~24–26 MB 的 libnsh.so 同时打进单个 fat APK；Debug 默认保持单包便于真机与模拟器直接 adb install。
 val abiSplitsOverride = providers.gradleProperty("chisabot.abiSplits").orNull
-val enableAbiSplits = enableNshNative && (
+val hasBundleTask = gradle.startParameter.taskNames.any { it.contains("Bundle", ignoreCase = true) }
+val enableAbiSplits = enableNshNative && !hasBundleTask && (
     abiSplitsOverride.equals("true", ignoreCase = true) ||
         (!abiSplitsOverride.equals("false", ignoreCase = true) &&
-            gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) })
+            gradle.startParameter.taskNames.any {
+                it.contains("SideloadRelease", ignoreCase = true) || it.equals("assembleRelease", ignoreCase = true)
+            })
     )
 
 // 构建期默认值（CI 从仓库变量写入；都为空 = 通用版：首次运行让用户填自己的服务器地址）。
@@ -71,12 +75,12 @@ fun quoted(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "
 
 android {
     namespace = "cn.ayase.chisabot"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "cn.ayase.chisabot"
         minSdk = if (enableNshNative) 26 else 24
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 405        // 只增不减（已安装的 Android 按它判断更新）；2026-10-12 版本号重置为 0.1.0 时从 206 接着往上
         versionName = "0.1.225"
         buildConfigField("String", "DEFAULT_SERVER", quoted(defaultServer))
@@ -84,6 +88,20 @@ android {
         buildConfigField("boolean", "NSH_ENABLED", enableNshNative.toString())
         resourceConfigurations += setOf("zh", "en")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // 分发渠道：sideload 走 GitHub Releases / 自托管 APK（保留应用内自更新）；
+    // play 走 Google Play（移除 REQUEST_INSTALL_PACKAGES 与明文流量，由 Play 负责更新）。
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("sideload") {
+            dimension = "distribution"
+            buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "PLAY_DISTRIBUTION", "true")
+        }
     }
 
     sourceSets {
@@ -122,7 +140,6 @@ android {
         buildConfig = true
         compose = true
     }
-    composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     if (enableAbiSplits) {
         splits {
             abi {

@@ -56,7 +56,8 @@ function createAppContext({
   clientHash,
   rootDir,
 }) {
-  const { app, session, net } = electron;
+  const { app, session, net, systemPreferences } = electron;
+  const { createPermissionPolicy } = require("./permission-policy");
   const {
     pkg,
     desktopPrefs,
@@ -85,6 +86,7 @@ function createAppContext({
   let browserBridgeInstance = null;
 
   const configuredPartitions = new Set();
+  let permissionPolicy = null;
   let activeEgressPolicy = null;
   let cachedEgressOrigin = "";
   let cachedEgressDomainsKey = "\0__uninit__";
@@ -378,6 +380,36 @@ function createAppContext({
             policy: activeEgressPolicy,
           });
           callback({ cancel: !allowed });
+        });
+        if (!permissionPolicy) {
+          permissionPolicy = createPermissionPolicy({
+            getServerOrigin: () => ctx.serverOrigin(),
+            askForMicrophone: async () => {
+              if (process.platform !== "darwin") return true;
+              try {
+                return await systemPreferences.askForMediaAccess("microphone");
+              } catch {
+                return false;
+              }
+            },
+          });
+        }
+        const policy = permissionPolicy;
+        ses.setPermissionRequestHandler?.((webContents, permission, callback, details) => {
+          const requestingUrl =
+            details?.requestingUrl ||
+            (typeof webContents?.getURL === "function" ? webContents.getURL() : "");
+          policy
+            .handleRequest({ permission, requestingUrl, mediaTypes: details?.mediaTypes })
+            .then((allowed) => callback(allowed))
+            .catch(() => callback(false));
+        });
+        ses.setPermissionCheckHandler?.((webContents, permission, requestingOrigin, details) => {
+          const requestingUrl =
+            details?.requestingUrl ||
+            requestingOrigin ||
+            (typeof webContents?.getURL === "function" ? webContents.getURL() : "");
+          return policy.check({ permission, requestingUrl });
         });
       }
       try {

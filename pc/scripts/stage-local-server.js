@@ -48,6 +48,46 @@ function resolvePackagedPathBudget(targetPlatform) {
 const PRUNED_DSH_SUBTREES = new Set([
   "@deepseek-ai/dsh-experimental-inspector/lib/devtools",
 ]);
+const NATIVE_ENGINE_PREFIX = "@deepseek-ai/libreoffice-kit-";
+const NATIVE_ENGINE_TARGET_RE = /^@deepseek-ai\/libreoffice-kit-(win32|darwin|linux)-(x64|arm64)$/;
+
+/** 目标平台原生引擎包名（如 @deepseek-ai/libreoffice-kit-darwin-arm64）。 */
+function nativeEnginePackageFor(targetPlatform, targetArch) {
+  return `${NATIVE_ENGINE_PREFIX}${targetPlatform}-${targetArch}`;
+}
+
+/**
+ * 判断 DSH 依赖中的原生引擎包是否应裁剪：
+ * - 非目标平台/架构的 libreoffice-kit-<os>-<arch> 一律裁剪（macOS 双架构不再各带两份）；
+ * - 目标平台原生包存在时裁剪 wasm 回退包（约 145MB），原生包缺失时保留 wasm 兜底。
+ */
+function shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dshNodeModules) {
+  if (!pkgName.startsWith(NATIVE_ENGINE_PREFIX)) return false;
+  if (pkgName === `${NATIVE_ENGINE_PREFIX}wasm`) {
+    const nativeDir = path.join(
+      dshNodeModules,
+      ...nativeEnginePackageFor(targetPlatform, targetArch).split("/"),
+    );
+    return fs.existsSync(path.join(nativeDir, "package.json"));
+  }
+  const match = NATIVE_ENGINE_TARGET_RE.exec(pkgName);
+  if (!match) return false;
+  return match[1] !== targetPlatform || match[2] !== targetArch;
+}
+
+function pruneForeignNativeEnginePackages(dshNodeModules, targetPlatform, targetArch) {
+  const scopeDir = path.join(dshNodeModules, "@deepseek-ai");
+  if (!fs.existsSync(scopeDir)) return [];
+  const removed = [];
+  for (const entry of fs.readdirSync(scopeDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const pkgName = `@deepseek-ai/${entry.name}`;
+    if (!shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dshNodeModules)) continue;
+    fs.rmSync(path.join(scopeDir, entry.name), { recursive: true, force: true });
+    removed.push(pkgName);
+  }
+  return removed;
+}
 
 /** 构造平铺暂存布局路径（core / server-deps / dsh-deps 三者物理零重叠）。 */
 function getStagedLayout(stageRoot) {
@@ -196,7 +236,7 @@ function shouldPruneDshSubtree(entryName, currentDir, dshNodeModulesRoot) {
   return PRUNED_DSH_SUBTREES.has(rel);
 }
 
-function stageDshRuntimeTree(source, layout) {
+function stageDshRuntimeTree(source, layout, targetPlatform = process.platform, targetArch = process.arch) {
   fs.mkdirSync(layout.dshCoreDir, { recursive: true });
   copyTree(source.dshSrc, path.join(layout.dshCoreDir, "src"), {
     skip: (name) => name === ".git" || shouldSkipDistFile(name),
@@ -216,7 +256,15 @@ function stageDshRuntimeTree(source, layout) {
         name === "tests" ||
         name === "__tests__" ||
         shouldSkipDistFile(name) ||
-        shouldPruneDshSubtree(name, currentDir, source.dshNodeModules)
+        shouldPruneDshSubtree(name, currentDir, source.dshNodeModules) ||
+        shouldPruneNativeEnginePackage(
+          path
+            .relative(source.dshNodeModules, path.join(currentDir, name))
+            .replace(/\\/g, "/"),
+          targetPlatform,
+          targetArch,
+          source.dshNodeModules,
+        )
       ) {
         return true;
       }
@@ -579,7 +627,7 @@ function stageLocalServer({
     path.join(layout.coreDir, "deploy", "vps-bootstrap.sh"),
   );
   const dshRuntimeMeta = dshSource
-    ? stageDshRuntimeTree(dshSource, layout)
+    ? stageDshRuntimeTree(dshSource, layout, process.platform, process.arch)
     : null;
 
   const migrationCount = fs
@@ -705,8 +753,9 @@ function stageDshRuntimeOnly({
   } else {
     fs.rmSync(layout.dshCoreDir, { recursive: true, force: true });
     fs.rmSync(layout.dshDepsDir, { recursive: true, force: true });
-    stageDshRuntimeTree(dshSource, layout);
+    stageDshRuntimeTree(dshSource, layout, targetPlatform, targetArch);
   }
+  pruneForeignNativeEnginePackages(destNodeModules, targetPlatform, targetArch);
 
   const verified = verifyLocalServerDir(destRoot, {
     requireDshRuntime: true,
@@ -979,6 +1028,18 @@ function verifyLocalServerDir(
       }
     }
   }
+  if (fs.existsSync(dshDepsDir)) {
+    const scopeDir = path.join(dshDepsDir, "@deepseek-ai");
+    if (fs.existsSync(scopeDir)) {
+      for (const entry of fs.readdirSync(scopeDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const pkgName = `@deepseek-ai/${entry.name}`;
+        if (shouldPruneNativeEnginePackage(pkgName, targetPlatform, targetArch, dshDepsDir)) {
+          throw new Error(`DSH 依赖包含应裁剪的非目标架构原生包：${pkgName}（目标 ${targetPlatform}/${targetArch}）`);
+        }
+      }
+    }
+  }
 
   return {
     dir: root,
@@ -1062,6 +1123,10 @@ module.exports = {
   MAX_PACKAGED_RELATIVE_PATH_LEN,
   MAX_DARWIN_PACKAGED_RELATIVE_PATH_LEN,
   PRUNED_DSH_SUBTREES,
+  NATIVE_ENGINE_PREFIX,
+  nativeEnginePackageFor,
+  shouldPruneNativeEnginePackage,
+  pruneForeignNativeEnginePackages,
   EXTERNAL_PACKAGES,
   assertPackagedPathBudget,
   buildWinCmdInvocation,

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChisaBot</string>
+    <string name="shortcut_server">Switch server</string>
+    <string name="shortcut_logout">Sign out</string>
+    <string name="shortcut_check_update">Check for updates</string>
+    <string name="update_downloading">Downloading…</string>
+    <string name="update_download_progress">Downloading… %1$d%%</string>
+    <string name="update_permission_settings_unavailable">Cannot open install permission settings. Allow ChisaBot to install apps in system settings and try again.</string>
+
+    <string name="recovery_nsh_runtime_title">Native chat ran into a problem</string>
+    <string name="recovery_nsh_runtime_message">The native chat view cannot continue right now. Retry native chat or switch to the web view to keep chatting.</string>
+    <string name="recovery_action_retry_native">Retry native chat</string>
+    <string name="recovery_action_open_web">Open web chat</string>
+    <string name="recovery_action_reconnect">Reconnect</string>
+    <string name="recovery_action_switch_server">Switch server</string>
+    <string name="recovery_missing_origin_title">No server selected</string>
+    <string name="recovery_missing_origin_message">No valid server address is configured. Select or reconfigure a server first.</string>
+    <string name="recovery_network_error_message">Cannot reach the server right now. Check your network and try again.</string>
+    <string name="recovery_http_403_message">This account cannot access this page. Switch servers or contact your administrator.</string>
+    <string name="recovery_http_404_message">The requested page does not exist or was removed. Retry or switch servers.</string>
+    <string name="recovery_http_4xx_message">The server could not handle this request. Retry or switch servers.</string>
+    <string name="recovery_http_5xx_message">The server is temporarily unavailable. Try again later.</string>
+    <string name="recovery_session_renewing_message">Refreshing sign-in…</string>
+</resources>

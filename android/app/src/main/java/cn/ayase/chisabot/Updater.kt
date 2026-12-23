@@ -461,6 +461,10 @@ class Updater(private val activity: Activity) {
 
     fun check(silent: Boolean) {
         if (closed || downloading) return
+        if (BuildConfig.PLAY_DISTRIBUTION) {
+            if (!silent) toast("请通过 Google Play 更新 ChisaBot")
+            return
+        }
         if (BuildConfig.UPDATE_FEED.isBlank()) {
             if (!silent) toast("这个版本没有配置更新源")
             return

@@ -23,6 +23,7 @@ python2（deploy/updater/install.sh 写进 systemd unit）。兼容 CentOS 7 的
 自升级：一次更新成功后 update.sh 用新提交里的 deploy/updater/install.sh --scripts-only 换掉本目录的脚本；
 这个进程发现自己的文件变了，等手上没有任务时重新 exec 自己（不需要 systemctl restart）。
 """
+import base64
 import io
 import json
 import os
@@ -58,6 +59,9 @@ PY2 = sys.version_info[0] == 2
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}\.json$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SEMVER_TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+CHANNELS = ("stable", "beta", "edge")
 # ANSI 颜色序列要先整段去掉，否则只去掉 ESC、留下 "[31m"。
 CTRL_RE = re.compile(u"\x1b\\[[0-9;]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]")
 ACTIONS = ("check", "update", "rollback", "magpie")
@@ -153,6 +157,57 @@ def audit(entry):
         f.write(line + b"\n")
 
 
+def canonical_manifest_bytes(manifest):
+    """与 pc/scripts/sign-server-release.js 一致的规范化 JSON（去掉 signature 字段，键排序、无空格）。"""
+    payload = dict((k, v) for k, v in manifest.items() if k != "signature")
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if not isinstance(text, bytes):
+        text = text.encode("utf-8")
+    return text
+
+
+def verify_manifest_signature(manifest, pubkey_path):
+    """用 OpenSSL（>=1.1.1）校验 Ed25519 发布清单签名；失败返回 (False, 原因)。"""
+    sig_b64 = manifest.get("signature")
+    if not isinstance(sig_b64, TEXT_TYPES) or not sig_b64.strip():
+        return False, u"发布清单缺少 signature"
+    try:
+        sig = base64.b64decode(sig_b64.strip())
+    except Exception:
+        return False, u"发布清单 signature 不是合法 base64"
+    payload = canonical_manifest_bytes(manifest)
+    fd, payload_path = tempfile.mkstemp(prefix="chisabot-manifest-", suffix=".json")
+    sig_path = payload_path + ".sig"
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(payload)
+        with open(sig_path, "wb") as f:
+            f.write(sig)
+        code, out = run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", pubkey_path,
+             "-rawin", "-in", payload_path, "-sigfile", sig_path],
+            timeout=30,
+        )
+        if code != 0:
+            return False, u"发布清单签名校验失败：" + clean(out.replace("\n", " "), 160)
+        return True, None
+    finally:
+        for path in (payload_path, sig_path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def tag_sort_key(tag):
+    match = SEMVER_TAG_RE.match(tag)
+    if not match:
+        return None
+    major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    pre = match.group(4)
+    return (major, minor, patch, 0 if pre else 1, pre or "")
+
+
 def open_text(path):
     """文本文件（config.env、compose 里有中文注释，请求里的名字可能是中文）：python3 下不受 locale 影响。"""
     if PY2:
@@ -166,6 +221,24 @@ def read_text(path):
 
 
 CFG = load_config()
+
+
+def image_digest_matches(image, expected_digest):
+    """校验镜像摘要：本地构建镜像没有 RepoDigests 时跳过（返回 True），registry 镜像必须匹配。"""
+    if not expected_digest or not image:
+        return True
+    if "@" in image and image.split("@", 1)[1].strip() == expected_digest:
+        return True
+    code, out = run(["docker", "image", "inspect", "-f", "{{json .RepoDigests}}", image], timeout=20)
+    if code != 0:
+        return True
+    try:
+        digests = json.loads(out.strip() or "[]")
+    except ValueError:
+        return True
+    if not isinstance(digests, list) or not digests:
+        return True
+    return any(str(item).endswith("@" + expected_digest) for item in digests)
 
 
 class Updater(object):
@@ -216,15 +289,21 @@ class Updater(object):
         return out
 
     # ---------- 来源 ----------
+    def channel(self):
+        raw = str(CFG.get("CHISABOT_UPDATE_CHANNEL", "stable") or "stable").strip().lower()
+        return raw if raw in CHANNELS else "stable"
+
     def fetch(self):
-        """从 GitHub 拉 main 到本机镜像（公开仓库匿名，有令牌时带令牌）；GITHUB_FETCH=off 时只读本机镜像。"""
+        """从 GitHub 拉 main 与 v* 发布标签到本机镜像（公开仓库匿名，有令牌时带令牌）；GITHUB_FETCH=off 时只读本机镜像。"""
         global CFG
         CFG = load_config()
         repo = CFG.get("GITHUB_REPO", "ChisaAlter/ChisaBot")
         branch = CFG.get("GITHUB_BRANCH", "main")
+        channel = self.channel()
         # 页面和串行部署都以 fetchedAt 的变化确认刷新完成，连续两次检查可能落在同一秒。
         fetched_at = datetime(1970, 1, 1) + timedelta(seconds=time.time())
-        source = {"repo": repo, "branch": branch, "fetchedAt": fetched_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+        source = {"repo": repo, "branch": branch, "channel": channel,
+                  "fetchedAt": fetched_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
         if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo) or not re.match(r"^[A-Za-z0-9_./-]+$", branch):
             source["kind"] = "mirror"
             source["error"] = u"config.env 里的 GITHUB_REPO / GITHUB_BRANCH 格式不对"
@@ -245,12 +324,140 @@ class Updater(object):
             run(["git", "init", "--bare", "-q", MIRROR], timeout=30)
         code, out = run(
             ["git", "--git-dir=" + MIRROR, "fetch", "--quiet", "--no-tags", url,
-             "+refs/heads/%s:refs/heads/main" % branch],
+             "+refs/heads/%s:refs/heads/main" % branch,
+             "+refs/tags/v*:refs/tags/v*"],
             timeout=180, env=env)
+        if code != 0:
+            # 旧 git 或标签 refspec 失败时退回只拉分支，通道解析会回退到 main 并给出提示。
+            code, out = run(
+                ["git", "--git-dir=" + MIRROR, "fetch", "--quiet", "--no-tags", url,
+                 "+refs/heads/%s:refs/heads/main" % branch],
+                timeout=180, env=env)
         if code != 0:
             hint = u"" if token else u"（私有仓库请放只读令牌 github-token，或在 config.env 设 GITHUB_FETCH=off 改为推送到本机镜像）"
             source["error"] = u"从 GitHub 拉取失败：" + clean(out.replace("\n", " "), 200) + hint
         return source
+
+    def list_release_tags(self):
+        code, out = git("for-each-ref", "--format=%(refname:short)", "refs/tags/v*")
+        if code != 0:
+            return []
+        tags = []
+        for line in out.splitlines():
+            tag = line.strip()
+            key = tag_sort_key(tag)
+            if key is not None:
+                tags.append((key, tag))
+        tags.sort(reverse=True)
+        return [tag for _, tag in tags]
+
+    def fetch_release_manifest(self, repo, tag):
+        """读取发布清单 release.json：本地文件 / 自定义 URL / GitHub Release 资产。"""
+        local_file = CFG.get("RELEASE_MANIFEST_FILE", "")
+        if local_file:
+            try:
+                with open_text(local_file) as f:
+                    return json.load(f), None
+            except (IOError, OSError, ValueError) as error:
+                return None, u"读取本地发布清单失败：" + clean(str(error), 160)
+        if CFG.get("GITHUB_FETCH", "auto").lower() in ("off", "no", "0", "false"):
+            local_mirror = os.path.join(U, "releases", tag + ".json")
+            if os.path.isfile(local_mirror):
+                try:
+                    with open_text(local_mirror) as f:
+                        return json.load(f), None
+                except (IOError, OSError, ValueError) as error:
+                    return None, u"读取本地发布清单失败：" + clean(str(error), 160)
+            return None, u"离线模式缺少本地发布清单 releases/%s.json" % tag
+        template = CFG.get("RELEASE_MANIFEST_URL", "")
+        if template:
+            url = template.replace("{repo}", repo).replace("{tag}", tag)
+        else:
+            url = "https://github.com/%s/releases/download/%s/release.json" % (repo, tag)
+        code, out = run(["curl", "-fsSL", "--max-time", "30", url], timeout=40)
+        if code != 0:
+            return None, u"下载发布清单失败（%s）：%s" % (tag, clean(out.replace("\n", " "), 160))
+        try:
+            return json.loads(out), None
+        except ValueError:
+            return None, u"发布清单不是合法 JSON"
+
+    def resolve_target(self):
+        """按通道解析更新目标：stable=最新 vX.Y.Z，beta=含预发布的最新 v*，edge=main。"""
+        global CFG
+        CFG = load_config()
+        channel = self.channel()
+        info = {"channel": channel, "tag": None, "commit": None, "release": None,
+                "releaseVerified": False, "releaseError": None, "imageDigest": None,
+                "fallback": False}
+        code, main = git("rev-parse", "refs/heads/main")
+        main = main.strip()
+        if code != 0 or not SHA_RE.match(main):
+            return info
+        if channel == "edge":
+            info["commit"] = main
+            return info
+        tags = self.list_release_tags()
+        chosen = None
+        for tag in tags:
+            match = SEMVER_TAG_RE.match(tag)
+            if not match:
+                continue
+            is_prerelease = bool(match.group(4))
+            if channel == "stable" and is_prerelease:
+                continue
+            chosen = tag
+            break
+        if not chosen:
+            info["commit"] = main
+            info["fallback"] = True
+            return info
+        code, commit = git("rev-parse", chosen + "^{commit}")
+        commit = commit.strip()
+        if code != 0 or not SHA_RE.match(commit):
+            info["commit"] = main
+            info["fallback"] = True
+            info["releaseError"] = u"无法解析发布标签 %s 指向的提交" % chosen
+            return info
+        info["tag"] = chosen
+        info["commit"] = commit
+        pubkey = CFG.get("RELEASE_PUBKEY_FILE", os.path.join(U, "release-pubkey.pem"))
+        manifest, manifest_error = self.fetch_release_manifest(CFG.get("GITHUB_REPO", "ChisaAlter/ChisaBot"), chosen)
+        if manifest_error:
+            if os.path.isfile(pubkey):
+                info["releaseError"] = manifest_error
+            return info
+        if not isinstance(manifest, dict):
+            if os.path.isfile(pubkey):
+                info["releaseError"] = u"发布清单格式无效"
+            return info
+        manifest_commit = str(manifest.get("commit", "")).strip()
+        manifest_tag = str(manifest.get("tag", "")).strip()
+        if manifest_commit and manifest_commit != commit:
+            info["releaseError"] = u"发布清单 commit 与标签 %s 不一致" % chosen
+            return info
+        if manifest_tag and manifest_tag != chosen:
+            info["releaseError"] = u"发布清单 tag 与 %s 不一致" % chosen
+            return info
+        digest = str(manifest.get("imageDigest", "") or "").strip()
+        if digest and not DIGEST_RE.match(digest):
+            info["releaseError"] = u"发布清单 imageDigest 格式无效"
+            return info
+        info["imageDigest"] = digest or None
+        info["release"] = {
+            "version": manifest.get("version"),
+            "tag": manifest_tag or chosen,
+            "commit": manifest_commit or commit,
+            "imageDigest": digest or None,
+            "publishedAt": manifest.get("publishedAt"),
+        }
+        if os.path.isfile(pubkey):
+            ok, reason = verify_manifest_signature(manifest, pubkey)
+            if not ok:
+                info["releaseError"] = reason
+                return info
+            info["releaseVerified"] = True
+        return info
 
     # ---------- 状态 ----------
     def current(self):
@@ -298,10 +505,10 @@ class Updater(object):
         return None
 
     def commits(self, cur):
-        code, main = git("rev-parse", "refs/heads/main")
-        main = main.strip()
-        if code != 0 or not SHA_RE.match(main):
-            return None, None, [], False, None
+        target_info = self.resolve_target()
+        main = target_info.get("commit")
+        if not main or not SHA_RE.match(main):
+            return None, None, [], False, None, target_info
 
         def parse(out):
             items = []
@@ -359,11 +566,22 @@ class Updater(object):
             # 镜像没有 chisabot.commit 标签（例如 deploy/start.sh 第一次构建的）：不知道落后多少，完整构建一次就有了。
             return main, latest, items, u"当前镜像没有记录来源提交，完整构建一次之后就能按提交快速更新", behind
         deps_changed = bool(behind) and reason is not None
-        return main, latest, items, (reason if deps_changed else None), behind
+        return main, latest, items, (reason if deps_changed else None), behind, target_info
 
-    def warnings(self):
+    def warnings(self, target_info=None):
         """配置上的问题（页面显示成提示，不阻止更新）。只给代号，文字在前端。"""
         out = []
+        channel = self.channel()
+        if str(CFG.get("CHISABOT_UPDATE_CHANNEL", "stable") or "stable").strip().lower() not in CHANNELS:
+            out.append("channel_invalid")
+        if channel != "edge":
+            pubkey = CFG.get("RELEASE_PUBKEY_FILE", os.path.join(U, "release-pubkey.pem"))
+            if not os.path.isfile(pubkey):
+                out.append("release_pubkey_missing")
+        if target_info and target_info.get("fallback"):
+            out.append("release_tag_missing")
+        if target_info and target_info.get("releaseError"):
+            out.append("release_manifest_invalid")
         url = CFG.get("PUBLIC_HEALTH_URL", "")
         if not url:
             out.append("health_url_missing")
@@ -377,7 +595,7 @@ class Updater(object):
 
     def refresh(self):
         cur = self.current()
-        main, latest, items, deps, behind = self.commits(cur)
+        main, latest, items, deps, behind, target_info = self.commits(cur)
         with self.lock:
             self.snapshot = {
                 "current": cur,
@@ -388,7 +606,13 @@ class Updater(object):
                 "behind": behind,
                 "depsChanged": bool(deps),
                 "fullReason": deps,
-                "warnings": self.warnings(),
+                "channel": target_info.get("channel"),
+                "tag": target_info.get("tag"),
+                "release": target_info.get("release"),
+                "releaseVerified": bool(target_info.get("releaseVerified")),
+                "releaseError": target_info.get("releaseError"),
+                "imageDigest": target_info.get("imageDigest"),
+                "warnings": self.warnings(target_info),
             }
             if cur and cur.get("commit") and main == cur["commit"]:
                 self.snapshot["behind"] = 0
@@ -406,6 +630,12 @@ class Updater(object):
                 "current": snap.get("current"),
                 "previous": snap.get("previous"),
                 "source": self.internal.get("source"),
+                "channel": snap.get("channel"),
+                "tag": snap.get("tag"),
+                "release": snap.get("release"),
+                "releaseVerified": bool(snap.get("releaseVerified")),
+                "releaseError": snap.get("releaseError"),
+                "imageDigest": snap.get("imageDigest"),
                 "latest": snap.get("latest"),
                 "behind": snap.get("behind"),
                 "commits": snap.get("commits") or [],
@@ -480,10 +710,12 @@ class Updater(object):
         if action == "update":
             main = snap.get("main")
             if not main:
-                return self.reject(req, u"本机镜像里没有 main")
+                return self.reject(req, u"本机镜像里没有可用的发布版本（%s 通道）" % (snap.get("channel") or "stable"))
+            if snap.get("releaseError"):
+                return self.reject(req, u"发布清单校验失败：" + snap["releaseError"])
             expect = req.get("expectCommit")
             if expect and expect != main:
-                return self.reject(req, u"main 已经变了（现在是 %s），请刷新页面后重试" % main[:7])
+                return self.reject(req, u"目标版本已经变了（现在是 %s），请刷新页面后重试" % main[:7])
             full = req.get("mode") == "full" or not (snap.get("current") or {}).get("commit")
             if snap.get("current", {}) and snap["current"].get("commit") == main and not full:
                 return self.reject(req, u"已经是最新版本")
@@ -492,7 +724,9 @@ class Updater(object):
                 args.append("--full")
             mode = "full" if (full or snap.get("depsChanged")) else "code"
             job = {"id": req["id"], "action": "update", "status": "running", "step": "prepare", "startedAt": now_iso(),
-                   "actor": actor, "targetCommit": main, "mode": mode, "log": []}
+                   "actor": actor, "targetCommit": main, "mode": mode, "log": [],
+                   "channel": snap.get("channel"), "tag": snap.get("tag"),
+                   "expectedImageDigest": snap.get("imageDigest")}
         elif action == "magpie":
             # 自托管模型网关的原地更新（管理后台 → 模型平台 Magpie）。和 ChisaBot 更新共用一把锁：
             # 两者都动 docker，不能同时跑。
@@ -632,7 +866,12 @@ class Updater(object):
                 except (KeyError, ValueError):
                     pass
             if job["status"] == "succeeded":
-                job.pop("error", None)
+                expected_digest = job.get("expectedImageDigest")
+                if expected_digest and job.get("toImage") and not image_digest_matches(job.get("toImage"), expected_digest):
+                    job["status"] = "failed"
+                    job["error"] = u"新镜像摘要与发布清单不一致（期望 %s）" % expected_digest
+                else:
+                    job.pop("error", None)
             self.add_history(job, job["status"], job.get("error"))
             audit({"event": "job_finished", "id": job["id"], "action": job["action"], "status": job["status"],
                    "from": job.get("fromImage"), "to": job.get("toImage"), "error": job.get("error")})
