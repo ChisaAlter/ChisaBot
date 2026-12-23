@@ -33,6 +33,7 @@
     "drizzle-orm": "^0.45.4",
     "eventsource": "3.0.7",
     "hono": "^4.10.0",
+    "jmespath": "^0.16.0",
     "node-ical": "0.27.5",
     "nodemailer": "10.4.0",
     "postgres": "^3.4.9",
@@ -43,6 +44,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@types/jmespath": "^0.15.2",
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11"
   }

@@ -123,6 +123,8 @@ export type VendorTransport = {
       actorId?: string;
       /** The Bot the run belongs to. A routine runs as its Bot, which is never a name a model supplies. */
       botId?: string;
+      /** 发起调用的用户（不受 credentialActorId 影响），用于隔离大结果句柄。 */
+      scopeActorId?: string;
     },
     toolName: string,
     args: Record<string, unknown>,

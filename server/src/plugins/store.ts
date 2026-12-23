@@ -584,6 +584,7 @@ export function createPluginStore(options: PluginStoreOptions) {
               ? { extraHeaders: overlay.extraHeaders }
               : {}),
             actorId: input.credentialActorId ?? input.actorId,
+            scopeActorId: input.actorId,
             botId: input.botId,
           },
           toolName,

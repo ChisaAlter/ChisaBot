@@ -15,6 +15,11 @@ import {
   formatConnectorCustomInstructions,
   formatMcpCallFailure,
 } from "./mcp-enhancements";
+import {
+  QUERY_RESULT_DESCRIPTION,
+  QUERY_RESULT_TOOL_NAME,
+  queryHeldResult,
+} from "./mcp-shape";
 import type { SelectableSkill } from "./selection";
 import {
   isDeploymentFault,
@@ -799,6 +804,45 @@ export async function grantedTools(options: {
           }
           return `That MCP resource could not be read: ${formatMcpCallFailure(error)}`;
         }
+      },
+    });
+  }
+
+  if (
+    remoteMcpServers.length > 0 &&
+    !tools.some((tool) => tool.name === QUERY_RESULT_TOOL_NAME)
+  ) {
+    tools.push({
+      name: QUERY_RESULT_TOOL_NAME,
+      ref: "plugins/query_result",
+      effect: "read",
+      initiator,
+      description: QUERY_RESULT_DESCRIPTION,
+      parameters: z.object({
+        result: z
+          .string()
+          .min(1)
+          .describe("大结果句柄，例如 r3（来自被整形的 MCP 工具结果）。"),
+        query: z
+          .string()
+          .min(1)
+          .describe("JMESPath 查询表达式，例如 items[0:5].name。"),
+      }),
+      execute: async (args: unknown, ctx?: ToolExecuteContext) => {
+        const signal = ctx?.signal ?? currentToolAbort();
+        if (signal?.aborted) return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
+        const obj =
+          args && typeof args === "object" && !Array.isArray(args)
+            ? (args as Record<string, unknown>)
+            : {};
+        const handle = typeof obj.result === "string" ? obj.result.trim() : "";
+        const query = typeof obj.query === "string" ? obj.query.trim() : "";
+        if (!handle || !query) {
+          return `${REFUSAL_MARKER} query_result 需要非空的 result 和 query。`;
+        }
+        const answer = queryHeldResult({ botId, actorId }, handle, query);
+        if (!answer.ok) return `${REFUSAL_MARKER} ${answer.error}`;
+        return vendorAnswer({ text: answer.text, isError: false });
       },
     });
   }

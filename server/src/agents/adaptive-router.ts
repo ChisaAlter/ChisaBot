@@ -36,6 +36,7 @@ export type ClassificationMessagePart = {
 };
 
 export type ClassificationMessage = {
+  id?: string;
   role?: string;
   content?: string | readonly ClassificationMessagePart[] | unknown;
 };
@@ -172,7 +173,11 @@ export function redactRoutingText(
 export function extractClassificationMessages(
   messages: readonly ClassificationMessage[],
 ): string[] {
-  const userMessages = messages.filter((message) => message.role === "user");
+  const userMessages = messages.filter(
+    (message) =>
+      message.role === "user" &&
+      message.id !== "chisabot:memory-recall",
+  );
   const recent = userMessages.slice(-MAX_USER_MESSAGES_FOR_CLASSIFICATION);
   const extracted: string[] = [];
   for (const message of recent) {
