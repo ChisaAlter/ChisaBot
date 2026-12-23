@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import type { Hono as HonoApp, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -27,6 +28,7 @@ import {
   type AuthService,
   createRequireUser,
   type RoleRepository,
+  requireAdmin,
 } from "./auth/guards";
 import { readRunningBuild, versionPayload } from "./build-info";
 import type { ChannelEventHub } from "./channels/events";
@@ -61,6 +63,12 @@ import type { MagpieService } from "./magpie";
 import type { ModelCatalogService } from "./model-catalog";
 import { withModelConnectionScope } from "./model-connection-context";
 import type { ModelSettingsService } from "./model-settings";
+import { captureError } from "./observability/error-tracking";
+import { renderPrometheusMetrics } from "./observability/metrics";
+import {
+  createRequestObservabilityMiddleware,
+  requestIdFor,
+} from "./observability/request-observability";
 import type { PanelServices } from "./panels/service";
 import { createMeRoutes } from "./people/me-routes";
 import type { OnboardingStore } from "./people/onboarding";
@@ -74,6 +82,7 @@ import {
 } from "./provider-oauth";
 import { createQuotaRoutes } from "./quotas/routes";
 import type { QuotaService } from "./quotas/service";
+import { createApiRateLimitMiddleware, sseConnections } from "./rate-limit";
 import {
   type CoworkerRouteDeps,
   mountAttachmentAndCoworkerRoutes,
@@ -158,9 +167,24 @@ export function createApp(
       transcribe: (file: File, signal: AbortSignal) => Promise<string>;
     };
     localMigration?: LocalMigrationDeps;
+    pingDatabase?: () => Promise<void>;
   } = {},
 ) {
   const app = new Hono<{ Variables: AppVariables }>();
+  app.onError((error, context) => {
+    const requestId = requestIdFor(context.req.raw);
+    captureError(error, {
+      ...(requestId ? { requestId } : {}),
+      method: context.req.method,
+      path: context.req.path,
+      status: 500,
+    });
+    if (requestId) context.header("x-request-id", requestId);
+    return context.json(
+      { error: "Internal Server Error", ...(requestId ? { requestId } : {}) },
+      500,
+    );
+  });
   app.use("*", async (_context, next) => withModelConnectionScope(next));
   app.use("*", async (context, next) => {
     await next();
@@ -168,6 +192,8 @@ export function createApp(
       https: requestIsHttps(context.req.raw.headers),
     });
   });
+  app.use("*", createRequestObservabilityMiddleware());
+  app.use("/api/*", createApiRateLimitMiddleware());
   app.use("/api/*", async (context, next) => {
     const start = performance.now();
     await next();
@@ -176,6 +202,7 @@ export function createApp(
       console.info(
         JSON.stringify({
           type: "slow-request",
+          requestId: requestIdFor(context.req.raw) ?? null,
           method: context.req.method,
           path: context.req.path,
           durationMs,
@@ -198,11 +225,8 @@ export function createApp(
         options.resolveSessionUserId?.(headers) ?? Promise.resolve(null)
     : auth
       ? async (headers: Headers) =>
-          (
-            await auth.api
-              .getSession({ headers })
-              .catch(() => null)
-          )?.user?.id ?? null
+          (await auth.api.getSession({ headers }).catch(() => null))?.user
+            ?.id ?? null
       : undefined;
   const openSingleUser = config.singleUser && !options.singleUserGuard && !auth;
   const isAuthenticatedRequest = async (headers: Headers): Promise<boolean> => {
@@ -211,7 +235,48 @@ export function createApp(
     return Boolean(await resolveRequestUserId(headers).catch(() => null));
   };
 
-  app.get("/health", (context) => context.json({ status: "ok" }));
+  app.get("/health/live", (context) => context.json({ status: "ok" }));
+  app.get("/health", async (context) => {
+    const started = performance.now();
+    const ping =
+      options.pingDatabase ??
+      (attachmentDatabase
+        ? async () => {
+            await attachmentDatabase.execute(sql`SELECT 1`);
+          }
+        : undefined);
+    if (!ping) {
+      return context.json({
+        status: "ok",
+        checks: { database: { ok: true, configured: false } },
+      });
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        ping(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), 2000);
+        }),
+      ]);
+      return context.json({
+        status: "ok",
+        checks: {
+          database: {
+            ok: true,
+            latencyMs: Math.round(performance.now() - started),
+          },
+        },
+      });
+    } catch {
+      return context.json(
+        { status: "degraded", checks: { database: { ok: false } } },
+        503,
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  });
   app.get("/api/version", async (context) => {
     context.header("Cache-Control", "no-store");
     const build = readRunningBuild();
@@ -242,7 +307,8 @@ export function createApp(
     return context.json({
       mode: config.runtime.mode,
       deploymentMode: config.desktopLocal ? "desktop-local" : "server",
-      computerAvailable: options.hasConfiguredComputer?.() ?? Boolean(config.computer),
+      computerAvailable:
+        options.hasConfiguredComputer?.() ?? Boolean(config.computer),
       updaterAvailable: !config.desktopLocal && Boolean(config.updaterDir),
       durableHistory: config.runtime.durableHistory,
       learning: false,
@@ -276,6 +342,21 @@ export function createApp(
       : authenticationUnavailable;
 
   app.route("/api/sandbox/render", createSandboxRenderRoutes(requireUser));
+  app.get("/metrics", requireUser, (context) => {
+    const denied = requireAdmin(context);
+    if (denied) return denied;
+    context.header("Cache-Control", "no-store");
+    context.header("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    return context.body(
+      renderPrometheusMetrics({
+        extra: [
+          "# HELP chisabot_sse_connections_active Active SSE/WS connections.",
+          "# TYPE chisabot_sse_connections_active gauge",
+          `chisabot_sse_connections_active ${sseConnections.totalCount()}`,
+        ],
+      }),
+    );
+  });
 
   const jsonWriteBodyLimit = bodyLimit({
     maxSize: 256 * 1024,
@@ -508,7 +589,9 @@ export function createApp(
 
   if (pluginStore) {
     const resolveSessionUserId = options.resolveSessionUserId
-      ? (request: Request) => options.resolveSessionUserId?.(request.headers) ?? Promise.resolve(null)
+      ? (request: Request) =>
+          options.resolveSessionUserId?.(request.headers) ??
+          Promise.resolve(null)
       : auth
         ? async (request: Request) =>
             (

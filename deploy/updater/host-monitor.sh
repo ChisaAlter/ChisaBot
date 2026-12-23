@@ -21,8 +21,18 @@ emit() {
 }
 
 # Check the API separately: a working Host must not disguise a dead API process.
+# /health is readiness (DB ping); /api/admin/health adds DSH/computer/Magpie checks.
+LOCAL_CALLER=""
+if [ -f "${COMPOSE_DIR:-}/.env" ]; then
+  LOCAL_CALLER=$(grep -E '^[[:space:]]*CHISABOT_GATEWAY_SECRET=' "${COMPOSE_DIR}/.env" | head -1 | sed 's/^[^=]*=//' | tr -d '\r' | sed 's/^["'\'']//;s/["'\'']$//')
+fi
+HDR_CALLER=()
+if [ -n "$LOCAL_CALLER" ]; then HDR_CALLER=(-H "X-ChisaBot-Local-Caller: ${LOCAL_CALLER}"); fi
 HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${LOCAL_URL:-http://127.0.0.1:3001}/health" 2>/dev/null) || HTTP=000
-if [ "$HTTP" = 200 ]; then emit app true ready; else emit app false unavailable; fi
+AGG_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${HDR_CALLER[@]:0}" "${LOCAL_URL:-http://127.0.0.1:3001}/api/admin/health" 2>/dev/null) || AGG_CODE=000
+AGG_OK=0
+case "$AGG_CODE" in 200) AGG_OK=1 ;; 401|403) AGG_OK=1 ;; esac
+if [ "$HTTP" = 200 ] && [ "$AGG_OK" = 1 ]; then emit app true ready; else emit app false unavailable; fi
 
 # A persisted reader marks an established DSH deployment even if the API container is stopped.
 if [ -s "${COMPOSE_DIR:-}/.dsh-reader.json" ]; then DSH=1
@@ -40,10 +50,14 @@ case "$DSH" in
     SIGNALS=$(timeout 20 bash -c '. "$U/dsh-release.sh"; dsh_ops signals' 2>/dev/null)
     SIGNALS_EXIT=$?
     if [[ "$SIGNALS" = \{*\} ]]; then
-      if [ "$SIGNALS_EXIT" = 0 ]; then OK=true; else OK=false; RESULT=1; fi
+      if grep -q '"ok":null' <<<"$SIGNALS"; then OK=null
+      elif [ "$SIGNALS_EXIT" = 0 ]; then OK=true
+      else OK=false; RESULT=1; fi
       record "$(printf '{"type":"host-monitor","check":"assistant","ok":%s,"details":%s}' "$OK" "$SIGNALS")"
     else emit assistant false unreadable; fi ;;
-  0) emit dsh true not_selected ;;
+  0)
+    emit dsh true not_selected
+    record '{"type":"host-monitor","check":"assistant","ok":null,"state":"not_selected"}' ;;
   *) emit dsh false unreadable ;;
 esac
 
@@ -57,17 +71,28 @@ else emit backup false unreadable; fi
 
 LIMIT=${CHISABOT_MONITOR_DISK_PERCENT:-80}
 if [[ "$LIMIT" =~ ^([1-9][0-9]?|100)$ ]]; then
-  USED=$(df -P / 2>/dev/null | awk 'END {value=$(NF-1); gsub(/%/, "", value); print value}')
-  if [[ "$USED" =~ ^[0-9]+$ ]]; then
-    if [ "$USED" -lt "$LIMIT" ]; then OK=true; else OK=false; RESULT=1; fi
-    record "$(printf '{"type":"host-monitor","check":"disk","ok":%s,"usedPercent":%s,"limitPercent":%s}' "$OK" "$USED" "$LIMIT")"
+  DISK_PATHS="/ /var/lib/docker ${U} ${COMPOSE_DIR:-} ${CHISABOT_FULL_BACKUP_DIR:-/opt/chisabot-backups/full}"
+  for m in $(docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "${CONTAINER:-chisabot-zh}" 2>/dev/null || true); do
+    DISK_PATHS="$DISK_PATHS $m"
+  done
+  WORST=0 DETAILS=""
+  for p in $(printf '%s\n' $DISK_PATHS | sort -u); do
+    [ -e "$p" ] || continue
+    USED=$(df -P "$p" 2>/dev/null | awk 'END {value=$(NF-1); gsub(/%/, "", value); print value}')
+    [[ "$USED" =~ ^[0-9]+$ ]] || continue
+    DETAILS="${DETAILS:+,}\"$p\":$USED"
+    [ "$USED" -gt "$WORST" ] && WORST=$USED
+  done
+  if [ "$WORST" -gt 0 ]; then
+    if [ "$WORST" -lt "$LIMIT" ]; then OK=true; else OK=false; RESULT=1; fi
+    record "$(printf '{"type":"host-monitor","check":"disk","ok":%s,"usedPercent":%s,"limitPercent":%s,"mounts":{%s}}' "$OK" "$WORST" "$LIMIT" "$DETAILS")"
   else emit disk false unreadable; fi
 else emit disk false invalid_config; fi
 
 # Set this to the active gateway certificate, not a copied or test certificate.
 CERT=${CHISABOT_MONITOR_CERT_FILE:-}
 DAYS=${CHISABOT_MONITOR_CERT_DAYS:-14}
-if [ -z "$CERT" ]; then emit certificate false unconfigured
+if [ -z "$CERT" ]; then record '{"type":"host-monitor","check":"certificate","ok":null,"state":"unconfigured"}'
 elif ! [[ "$DAYS" =~ ^[1-9][0-9]*$ ]] || [ "$DAYS" -gt 365 ]; then emit certificate false invalid_config
 elif ! openssl x509 -in "$CERT" -noout >/dev/null 2>&1; then emit certificate false unreadable
 elif openssl x509 -in "$CERT" -noout -checkend "$((DAYS * 86400))" >/dev/null 2>&1; then emit certificate true ready

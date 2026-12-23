@@ -61,43 +61,46 @@ try {
     const owners = [
       ...new Set(bindings.map((row) => row.owner_user_id as string)),
     ];
-    if (!owners.length) throw new Error("No bound DSH owner to inspect.");
-    const reports = [];
-    for (const owner of owners)
-      reports.push(
-        await readAssistantSignals(
-          (statement, parameters) => db.unsafe(statement, parameters),
-          owner,
-        ),
+    if (!owners.length) {
+      console.log(JSON.stringify({ ok: null, state: "not_bound", owners: 0 }));
+    } else {
+      const reports = [];
+      for (const owner of owners)
+        reports.push(
+          await readAssistantSignals(
+            (statement, parameters) => db.unsafe(statement, parameters),
+            owner,
+          ),
+        );
+      const ok = reports.every((report) => report.ok);
+      console.log(
+        JSON.stringify({
+          ok,
+          state: ok ? "clear_in_sample" : "needs_attention",
+          owners: reports.length,
+          taskFailureStreak: Math.max(
+            ...reports.map((report) => report.taskFailureStreak),
+          ),
+          scheduleFailureStreak: Math.max(
+            ...reports.map((report) => report.scheduleFailureStreak),
+          ),
+          failureThreshold: 3,
+          failureWindowHours: 24,
+          unknown: {
+            personalDeliveriesAtLeast: reports.reduce(
+              (sum, report) => sum + report.unknown.personalDeliveriesAtLeast,
+              0,
+            ),
+            toolOperationsAtLeast: reports.reduce(
+              (sum, report) => sum + report.unknown.toolOperationsAtLeast,
+              0,
+            ),
+          },
+          coverage: reports.map((report) => report.coverage),
+        }),
       );
-    const ok = reports.every((report) => report.ok);
-    console.log(
-      JSON.stringify({
-        ok,
-        state: ok ? "clear_in_sample" : "needs_attention",
-        owners: reports.length,
-        taskFailureStreak: Math.max(
-          ...reports.map((report) => report.taskFailureStreak),
-        ),
-        scheduleFailureStreak: Math.max(
-          ...reports.map((report) => report.scheduleFailureStreak),
-        ),
-        failureThreshold: 3,
-        failureWindowHours: 24,
-        unknown: {
-          personalDeliveriesAtLeast: reports.reduce(
-            (sum, report) => sum + report.unknown.personalDeliveriesAtLeast,
-            0,
-          ),
-          toolOperationsAtLeast: reports.reduce(
-            (sum, report) => sum + report.unknown.toolOperationsAtLeast,
-            0,
-          ),
-        },
-        coverage: reports.map((report) => report.coverage),
-      }),
-    );
-    if (!ok) process.exitCode = 1;
+      if (!ok) process.exitCode = 1;
+    }
   } else if (command === "bindings") {
     console.log(bindings.length);
   } else if (command === "enabled") {
@@ -116,7 +119,8 @@ try {
   } else if (command === "busy") {
     const [row] = await db`select
       (select count(*) from chisabot_dsh_runs where status in ('admitting','observing','projecting')) +
-      (select count(*) from chisabot_local_threads where lock_expires_at > now()) as count`;
+      (select count(*) from chisabot_local_threads where lock_expires_at > now()) +
+      (select count(*) from chisabot_tool_operations where status = 'dispatching') as count`;
     console.log(row.count);
   } else if (command === "health" || command === "snapshot") {
     const root = resolve(process.env.CHISABOT_DSH_ROOT ?? ".data/dsh");

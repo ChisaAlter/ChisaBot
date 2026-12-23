@@ -58,6 +58,11 @@ case "${0##*/}" in
       image) if [[ $* = *RootFS.Layers* ]]; then echo 18; fi ;;
       logs|images) exit 0 ;;
       inspect)
+        if [ "$2" != "-f" ]; then
+          [ "$2" = fixture ] || exit 1
+          echo '[]'
+          exit 0
+        fi
         case "$3" in
           *Mounts*) echo "$U/volume" ;;
           *Config.Image*) cat "$U/running" ;;
@@ -109,7 +114,7 @@ case "${0##*/}" in
             [ "$SCENARIO" != config ] || exit 1
             if [ "$SCENARIO" = interrupt ]; then [ "$PPID" = "${UPDATER_PID:?}" ] && kill -TERM "$PPID"; fi ;;
           *' up -d '*)
-            [ "$(cat "$U/dsh/.maintenance")" = job1 ] || exit 98
+            grep -q '"job":"job1"' "$U/dsh/.maintenance" || [ "$(cat "$U/dsh/.maintenance")" = job1 ] || exit 98
             touch "$U/swapped"
             if [[ $* = *'--wait-timeout 240 '* ]]; then
               echo local/fake:new > "$U/running"

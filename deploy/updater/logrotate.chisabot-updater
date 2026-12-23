@@ -1,0 +1,9 @@
+/opt/chisabot-updater/jobs/*.log /opt/chisabot-updater/audit.log {
+  weekly
+  rotate 8
+  compress
+  missingok
+  notifempty
+  copytruncate
+  su root root
+}

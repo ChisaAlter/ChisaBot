@@ -73,7 +73,11 @@ export async function beginBackup(path, kind) {
   return data;
 }
 
-export async function completeBackup(path, metadata = {}) {
+export async function completeBackup(
+  path,
+  metadata = {},
+  requiredArtifacts = [],
+) {
   const current = await manifest(path);
   if (current?.state !== "pending")
     throw new Error("Only this updater pending backup can complete");
@@ -96,6 +100,11 @@ export async function completeBackup(path, metadata = {}) {
   }
   await walk(path);
   if (!artifacts.length) throw new Error("Backup contains no artifacts");
+  const names = new Set(artifacts.map((artifact) => artifact.name));
+  for (const name of requiredArtifacts) {
+    if (!names.has(name))
+      throw new Error(`Missing required backup artifact: ${name}`);
+  }
   const data = {
     ...current,
     ...metadata,
@@ -161,12 +170,28 @@ function weekKey(date) {
   return day.toISOString().slice(0, 10);
 }
 
-/** Only marked complete/failed batches are eligible. Unknown/manual/pending/symlink entries always survive. */
-export async function pruneBackups(root, kind, keep, weekly = 4) {
+/**
+ * Only marked complete/failed batches and expired pending batches are eligible.
+ * Unknown/manual/fresh-pending/symlink entries always survive.
+ */
+export async function pruneBackups(
+  root,
+  kind,
+  keep,
+  weekly = 4,
+  pendingMaxAgeHours = 24,
+  now = Date.now(),
+) {
   count(keep, "Retention");
   if (kind === "full") count(weekly, "Weekly retention");
+  if (!Number.isFinite(pendingMaxAgeHours) || pendingMaxAgeHours < 0)
+    throw new Error("Pending retention must be a non-negative number");
   const entries = await completed(root, kind);
   const failedEntries = await byState(root, kind, "failed");
+  const pendingEntries = (await byState(root, kind, "pending")).filter(
+    (entry) =>
+      now - Date.parse(entry.data.createdAt) > pendingMaxAgeHours * 3_600_000,
+  );
   const retained = new Set(
     kind === "full" ? [] : entries.slice(0, keep).map((e) => e.path),
   );
@@ -220,11 +245,28 @@ export async function pruneBackups(root, kind, keep, weekly = 4) {
     await rm(entry.path, { recursive: true });
     removed.push(entry.path);
   }
+  for (const entry of pendingEntries) {
+    try {
+      await lstat(join(entry.path, ".keep"));
+      continue;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    const current = await manifest(entry.path);
+    if (!current || current.kind !== kind || current.state !== "pending")
+      continue;
+    if (dirname(await realpath(entry.path)) !== base)
+      throw new Error("Backup deletion escaped its root");
+    await rm(entry.path, { recursive: true });
+    removed.push(entry.path);
+  }
   return {
     removed: removed.length,
     retained:
       entries.length -
       removed.filter((p) => entries.some((e) => e.path === p)).length,
+    pendingRemoved: pendingEntries.filter((e) => removed.includes(e.path))
+      .length,
   };
 }
 
@@ -236,15 +278,32 @@ export async function backupStatus(
 ) {
   count(maxAgeHours, "Maximum age");
   let entries;
+  let pendingCount = 0;
+  let failedCount = 0;
   try {
     entries = await completed(root, "full");
+    pendingCount = (await byState(root, "full", "pending")).length;
+    failedCount = (await byState(root, "full", "failed")).length;
   } catch (error) {
     if (error.code === "ENOENT")
-      return { ok: false, local: "missing", offsite: "missing" };
+      return {
+        ok: false,
+        local: "missing",
+        offsite: "missing",
+        pending: 0,
+        failed: 0,
+      };
     throw error;
   }
   const latest = entries[0];
-  if (!latest) return { ok: false, local: "missing", offsite: "missing" };
+  if (!latest)
+    return {
+      ok: false,
+      local: "missing",
+      offsite: "missing",
+      pending: pendingCount,
+      failed: failedCount,
+    };
   const artifacts = Array.isArray(latest.data.artifacts)
     ? latest.data.artifacts
     : [];
@@ -296,6 +355,8 @@ export async function backupStatus(
     completedAt: latest.data.completedAt,
     ageHours: Number(ageHours.toFixed(2)),
     artifacts: artifacts.length,
+    pending: pendingCount,
+    failed: failedCount,
   };
 }
 
@@ -310,8 +371,20 @@ if (
     const result = await failBackup(root, args[0] ?? "");
     console.log(JSON.stringify({ status: result.state, kind: result.kind }));
   } else if (command === "complete") {
-    const metadata = args[0] ? JSON.parse(await readFile(args[0], "utf8")) : {};
-    const result = await completeBackup(root, metadata);
+    const requireIndex = args.indexOf("--require");
+    const required =
+      requireIndex >= 0
+        ? String(args[requireIndex + 1] ?? "")
+            .split(",")
+            .map((name) => name.trim())
+            .filter(Boolean)
+        : [];
+    const metadataArg =
+      requireIndex >= 0 ? args[requireIndex + 2] : args[0];
+    const metadata = metadataArg
+      ? JSON.parse(await readFile(metadataArg, "utf8"))
+      : {};
+    const result = await completeBackup(root, metadata, required);
     console.log(
       JSON.stringify({
         status: result.state,
@@ -327,6 +400,7 @@ if (
           args[0],
           Number(args[1]),
           Number(args[2] ?? 4),
+          Number(args[3] ?? 24),
         ),
       ),
     );

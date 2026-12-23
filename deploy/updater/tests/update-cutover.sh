@@ -92,7 +92,11 @@ HEALTH
   if [ "$marker" = none ]; then
     [ ! -e "$U/dsh/.maintenance" ] || fail 'admission still fenced'
   else
-    [ "$(cat "$U/dsh/.maintenance")" = "$marker" ] || fail 'wrong fence owner'
+    fence=$(cat "$U/dsh/.maintenance")
+    case "$fence" in
+      \{*) fence=$(printf '%s' "$fence" | sed -n 's/.*"job":"\([^"]*\)".*/\1/p') ;;
+    esac
+    [ "$fence" = "$marker" ] || fail 'wrong fence owner'
   fi
   if [ "$scenario" = locked ]; then
     [ -f "$U/build/in-use" ] || fail 'removed the active job build'

@@ -6,8 +6,10 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
-const updater = "/opt/chisabot-updater";
-const directory = "/var/lib/chisabot-observer";
+const updater = process.env.CHISABOT_UPDATER_HOME || "/opt/chisabot-updater";
+const directory = process.env.CHISABOT_OBSERVER_DIR || "/var/lib/chisabot-observer";
+const gatewayContainer = process.env.CHISABOT_GATEWAY_CONTAINER || "chisabot-public-gateway";
+const appContainer = process.env.CHISABOT_APP_CONTAINER || "chisabot-zh";
 const checks = ["app", "dsh", "assistant", "backup", "certificate", "disk"];
 const modes = new Set(["edit", "withdraw", "resend", "regenerate"]);
 
@@ -68,7 +70,11 @@ async function run(command, args, consume) {
 
 export function evaluateHealth(observations, lastCopy, now) {
   const status = Object.fromEntries(
-    checks.map((key) => [key, observations[key]?.ok === true]),
+    checks.map((key) => {
+      const observation = observations[key];
+      if (observation && observation.ok === null) return [key, null];
+      return [key, observation?.ok === true];
+    }),
   );
   const backup = observations.backup?.details;
   const completed = Date.parse(backup?.completedAt) / 1000;
@@ -101,7 +107,7 @@ async function collect() {
   const counters = {};
   const observations = {};
   const [gateway, app, monitor, admission] = await Promise.all([
-    ...["chisabot-public-gateway", "chisabot-zh"].map((container, index) =>
+    ...[gatewayContainer, appContainer].map((container, index) =>
       run(
         "docker",
         ["logs", "--since", String(since), "--until", String(until), container],
@@ -124,7 +130,7 @@ async function collect() {
         "exec",
         "-e",
         "PATH=/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "chisabot-zh",
+        appContainer,
         "/command/with-contenv",
         "/bin/sh",
         "-c",

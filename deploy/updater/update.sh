@@ -78,6 +78,7 @@ SWAP_PHASE=preparing
 FULL_BUILDER_USED=0
 BK=""
 BK_STATE=""
+AUTH_STOPPED_FOR_BACKUP=0
 RB=""
 RB_TMP=""
 B=""
@@ -100,6 +101,10 @@ finish() {
     restore || echo "::error:: 旧配置恢复失败，正在运行的容器未切换"
   fi
   resume_proto
+  if [ "$AUTH_STOPPED_FOR_BACKUP" = 1 ]; then
+    docker start "$AUTH_C" >/dev/null 2>&1 || true
+    AUTH_STOPPED_FOR_BACKUP=0
+  fi
   if [ "$FULL_BUILDER_USED" = 1 ]; then
     docker buildx stop "$FULL_BUILDER" >/dev/null 2>&1 || true
   fi
@@ -183,7 +188,15 @@ else
   echo "依赖未变，底座 ${BASE_IMAGE}：快速更新"
   NEED_KB=2500000
 fi
-for disk_path in /var/lib/docker "$U"; do
+DISK_PATHS="/var/lib/docker $U"
+for p in "$U/backups" "${CHISABOT_FULL_BACKUP_DIR:-/opt/chisabot-backups/full}"; do
+  while [ ! -e "$p" ] && [ "$p" != / ] && [ "$p" != . ]; do p=$(dirname "$p"); done
+  DISK_PATHS="$DISK_PATHS $p"
+done
+for m in $(docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "$CONTAINER" 2>/dev/null || true); do
+  DISK_PATHS="$DISK_PATHS $m"
+done
+for disk_path in $DISK_PATHS; do
   [ -e "$disk_path" ] || continue
   AVAIL_KB=$(df -Pk "$disk_path" | awk 'NR==2{print $4}')
   [ "${AVAIL_KB:-0}" -gt "$NEED_KB" ] || fail "磁盘 $disk_path 剩余不足 $((NEED_KB/1000000)) GB（$((AVAIL_KB/1024)) MB），先清理再更新"
@@ -197,23 +210,30 @@ if [ "$BUILD_ONLY" = 1 ] || [ "$DRY" = 1 ]; then
 else
   step backup "备份数据库与 compose"
   BK="$U/backups/$(date -u +%Y%m%dT%H%M%SZ)-$JOB"
-  mkdir -p "$BK"
-  chmod 0700 "$BK"
+  mkdir -p "$BK/config" || fail "无法创建更新备份目录"
+  chmod 0700 "$BK" "$BK/config" || fail "无法设置更新备份权限"
   backup_state begin "$BK" update || fail "无法登记更新备份"
   BK_STATE=pending
-  docker exec "$CONTAINER" sh -c 'pg_dump -Fc "$(cat /run/s6/container_environment/DATABASE_URL)"' > "$BK/chisabot.dump" \
-    || fail "pg_dump 失败"
-  [ -s "$BK/chisabot.dump" ] || fail "数据库备份是空的"
-  cp -p "$COMPOSE_DIR/$COMPOSE_FILE" "$BK/compose.yaml"
-  for v in profiles workspace; do
-    # Back up the actual mounted volume, independent of the deployment project name.
-    VSRC=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/$v\"}}{{.Source}}{{end}}{{end}}" "$CONTAINER" 2>/dev/null)
-    [ -n "$VSRC" ] || VSRC="/var/lib/docker/volumes/${PROJECT}_$v/_data"
-    tar czf "$BK/$v-volume.tgz" -C "$(dirname "$VSRC")" "$(basename "$VSRC")" 2>/dev/null || echo "（卷 $v 未备份）"
+  cp -p "$COMPOSE_DIR/$COMPOSE_FILE" "$BK/compose.yaml" || fail "复制 compose 失败"
+  [ ! -f "$COMPOSE_DIR/.env" ] || cp -p "$COMPOSE_DIR/.env" "$BK/config/deploy.env" || fail "复制部署 .env 失败"
+  [ ! -f "$COMPOSE_DIR/public/auth/config.json" ] || cp -p "$COMPOSE_DIR/public/auth/config.json" "$BK/config/auth-config.json" || fail "复制认证配置失败"
+  for f in nginx.generated.conf nginx.conf; do
+    [ ! -f "$COMPOSE_DIR/public/$f" ] || cp -p "$COMPOSE_DIR/public/$f" "$BK/config/$f" || fail "复制网关配置失败"
   done
-  echo "$CUR_IMAGE" > "$BK/image.txt"
+  [ ! -f "$COMPOSE_DIR/magpie.compose.yaml" ] || cp -p "$COMPOSE_DIR/magpie.compose.yaml" "$BK/config/magpie-compose.yaml" || fail "复制 Magpie compose 失败"
+  if [ -n "${MAGPIE_DIR:-}" ] && [ -f "$MAGPIE_DIR/compose.yaml" ]; then
+    cp -p "$MAGPIE_DIR/compose.yaml" "$BK/config/magpie-compose.yaml" || fail "复制 Magpie compose 失败"
+  fi
+  if [ -n "${MAGPIE_DIR:-}" ] && [ -f "$MAGPIE_DIR/private/magpie.env" ]; then
+    cp -p "$MAGPIE_DIR/private/magpie.env" "$BK/config/magpie.env" || fail "复制 Magpie 配置失败"
+  fi
+  CONTAINERS=("$CONTAINER")
+  for c in "${CHISABOT_BACKUP_AUTH_CONTAINER:-chisabot-web-auth}" "${CHISABOT_BACKUP_GATEWAY_CONTAINER:-chisabot-public-gateway}"; do
+    docker inspect "$c" >/dev/null 2>&1 && CONTAINERS+=("$c")
+  done
+  docker inspect "${CONTAINERS[@]}" > "$BK/config/containers.json" || fail "记录容器配置失败"
+  echo "$CUR_IMAGE" > "$BK/image.txt" || fail "记录旧镜像失败"
   echo "::backup:: $BK"
-  echo "数据库备份 $(stat -c %s "$BK/chisabot.dump" 2>/dev/null || stat -f %z "$BK/chisabot.dump") 字节 → $BK"
 fi
 
 if ! rm -rf "$B" || ! mkdir -p "$B/src"; then fail "无法准备构建目录"; fi
@@ -356,6 +376,17 @@ fi
 # Reject an incompatible built candidate before admission is paused or a full snapshot is started.
 if [ "$BUILD_ONLY" != 1 ]; then
   dsh_require_compatible_image "$NEW_IMAGE" || fail "候选镜像不能读取现有会话，当前服务未切换"
+  if [ "$(dsh_enabled || echo 0)" = 1 ]; then
+    CURRENT_COMPAT=$(dsh_ops compatibility 2>/dev/null || true)
+    CANDIDATE_COMPAT=$(docker run --rm --network none --entrypoint cat "$NEW_IMAGE" /app/deploy/dsh/runtime-compat.json 2>/dev/null || true)
+    if [ -n "$CURRENT_COMPAT" ] && [ -n "$CANDIDATE_COMPAT" ] \
+      && ! "${CHISABOT_DSH_NODE:-node}" "$U/reader-compatibility.mjs" "$CANDIDATE_COMPAT" "$CURRENT_COMPAT" >/dev/null 2>&1; then
+      if [ "${CHISABOT_ALLOW_IRREVERSIBLE_READER_UPGRADE:-0}" != 1 ]; then
+        fail "候选版本提升会话读取器要求，旧镜像无法读取新格式，自动回滚不可用。确认已做完整备份后设置 CHISABOT_ALLOW_IRREVERSIBLE_READER_UPGRADE=1 再更新；恢复步骤见 docs/ops/restore-runbook.md"
+      fi
+      echo "警告：候选版本提升会话读取器要求，自动回滚不可用；已确认继续（恢复见 docs/ops/restore-runbook.md）"
+    fi
+  fi
 fi
 
 if [ "$BUILD_ONLY" = 1 ] || [ "$DRY" = 1 ]; then
@@ -382,12 +413,12 @@ fi
 busy_threads() {
   docker exec "$CONTAINER" sh -c '
     database_url=$(cat /run/s6/container_environment/DATABASE_URL)
-    psql "$database_url" -Atc "select count(*) from chisabot_local_threads where lock_expires_at > now()"
+    psql "$database_url" -Atc "select (select count(*) from chisabot_local_threads where lock_expires_at > now()) + (select count(*) from chisabot_tool_operations where status = '\''dispatching'\'')"
   '
 }
 if [ "$DRAIN_SECONDS" -gt 0 ] 2>/dev/null || [ "$DSH_ADMISSION_HELD" = 1 ]; then
   step drain "等正在回答的对话结束再切换（最多 $DRAIN_SECONDS 秒）"
-  WAITED=0
+  WAITED=0 RETRIES=0
   while :; do
     N=$(busy_threads) || N=''
     if [ "$DSH_ADMISSION_HELD" = 1 ]; then
@@ -396,8 +427,12 @@ if [ "$DRAIN_SECONDS" -gt 0 ] 2>/dev/null || [ "$DSH_ADMISSION_HELD" = 1 ]; then
       [[ "$DSH_BUSY" =~ ^[0-9]+$ ]] || fail "DSH 活动数量无效，保持旧镜像"
       N=$((N + DSH_BUSY))
       [ "$N" = 0 ] || [ "$WAITED" -lt "$DRAIN_SECONDS" ] || fail "DSH 执行尚未完成，已取消切换"
+    elif ! [[ "$N" =~ ^[0-9]+$ ]]; then
+      RETRIES=$((RETRIES + 1))
+      [ "$RETRIES" -lt 3 ] || fail "无法读取活动对话，保持旧镜像"
+      echo "读不到对话状态，重试（$RETRIES/3）…"
+      sleep 5; WAITED=$((WAITED + 5)); continue
     fi
-    [ -z "$N" ] && { echo "读不到对话状态，直接切换"; break; }
     [ "$N" = 0 ] && { [ "$WAITED" -gt 0 ] && echo "对话都已结束（等了 $WAITED 秒）"; break; }
     [ "$WAITED" -ge "$DRAIN_SECONDS" ] && { echo "注意：等了 $WAITED 秒仍有 $N 个对话在回答，照常切换（重启后会把被打断的那一轮补完）"; break; }
     [ $((WAITED % 60)) = 0 ] && echo "还有 $N 个对话在回答，等它们结束…（已等 $WAITED 秒）"
@@ -405,17 +440,52 @@ if [ "$DRAIN_SECONDS" -gt 0 ] 2>/dev/null || [ "$DSH_ADMISSION_HELD" = 1 ]; then
   done
 fi
 
+if ! mkdir -p "$BK/cutover" || ! chmod 0700 "$BK/cutover"; then fail "无法建立切换备份目录"; fi
 if [ "$DSH_ADMISSION_HELD" = 1 ]; then
-  if ! mkdir -p "$BK/cutover" || ! chmod 0700 "$BK/cutover"; then fail "无法建立切换备份目录"; fi
   dsh_snapshot "$BK/cutover" || fail "DSH 日志与数据库备份未完成，保持旧镜像"
   for v in profiles workspace; do
     VSRC=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/$v\"}}{{.Source}}{{end}}{{end}}" "$CONTAINER") || fail "无法读取 $v 卷"
-    if [ ! -d "$VSRC" ] || ! tar czf "$BK/cutover/$v-volume.tgz" -C "$VSRC" .; then fail "$v 卷备份失败"; fi
+    if [ -z "$VSRC" ] || [ ! -d "$VSRC" ] || ! tar czf "$BK/cutover/$v-volume.tgz" -C "$VSRC" .; then fail "$v 卷备份失败"; fi
   done
   dsh_require_compatible_image "$NEW_IMAGE" || fail "新镜像不能读取现有 DSH 日志，保持旧镜像"
+else
+  docker exec "$CONTAINER" sh -c 'pg_dump -Fc "$(cat /run/s6/container_environment/DATABASE_URL)"' > "$BK/cutover/chisabot.dump" \
+    || fail "pg_dump 失败"
+  [ -s "$BK/cutover/chisabot.dump" ] || fail "数据库备份是空的"
+  for v in profiles workspace; do
+    VSRC=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"/$v\"}}{{.Source}}{{end}}{{end}}" "$CONTAINER") || fail "无法读取 $v 卷"
+    if [ -z "$VSRC" ] || [ ! -d "$VSRC" ] || ! tar czf "$BK/cutover/$v-volume.tgz" -C "$VSRC" .; then fail "$v 卷备份失败"; fi
+  done
+fi
+AUTH_C="${CHISABOT_BACKUP_AUTH_CONTAINER:-chisabot-web-auth}"
+if docker inspect "$AUTH_C" >/dev/null 2>&1; then
+  AUTH_WAS_RUNNING=0
+  if [ "$(docker inspect -f '{{.State.Running}}' "$AUTH_C" 2>/dev/null || true)" = true ]; then
+    AUTH_WAS_RUNNING=1
+    docker stop --time 30 "$AUTH_C" >/dev/null || fail "停止认证服务失败"
+    AUTH_STOPPED_FOR_BACKUP=1
+  fi
+  AUTH_DATA=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/auth-data"}}{{.Source}}{{end}}{{end}}' "$AUTH_C" 2>/dev/null || true)
+  if [ -z "$AUTH_DATA" ] || [ ! -d "$AUTH_DATA" ] || ! tar czf "$BK/auth-data.tgz" -C "$AUTH_DATA" .; then
+    [ "$AUTH_WAS_RUNNING" != 1 ] || docker start "$AUTH_C" >/dev/null 2>&1 || true
+    fail "auth-data 备份失败"
+  fi
+  if [ "$AUTH_WAS_RUNNING" = 1 ]; then
+    docker start "$AUTH_C" >/dev/null || fail "启动认证服务失败"
+    AUTH_STOPPED_FOR_BACKUP=0
+  fi
 fi
 
-backup_state complete "$BK" || fail "更新备份不完整，保持旧镜像"
+REQUIRED="compose.yaml,config/containers.json,image.txt,cutover/profiles-volume.tgz,cutover/workspace-volume.tgz"
+if [ "$DSH_ADMISSION_HELD" = 1 ] && [ -n "${CHISABOT_DSH_ACCOUNTS_CONFIG:-}" ]; then
+  REQUIRED="$REQUIRED,cutover/accounts/chisabot.dump"
+elif [ "$DSH_ADMISSION_HELD" = 1 ]; then
+  REQUIRED="$REQUIRED,cutover/chisabot.dump,cutover/dsh-volume.tgz"
+else
+  REQUIRED="$REQUIRED,cutover/chisabot.dump"
+fi
+if docker inspect "$AUTH_C" >/dev/null 2>&1; then REQUIRED="$REQUIRED,auth-data.tgz"; fi
+backup_state complete "$BK" --require "$REQUIRED" || fail "更新备份不完整，保持旧镜像"
 BK_STATE=complete
 
 # ---------- swap ----------
@@ -566,6 +636,16 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.CreatedAt}}' "$IMAGE_REPO" |
 }
 backup_state prune "$U/backups" update "$KEEP_BACKUPS" \
   || echo '（备份保留检查未通过，未清理未知或受保护目录）' >&2
+# Keep updater job logs bounded and rotate the append-only audit log.
+find "$U/jobs" -maxdepth 1 -type f -name '*.log' -mtime +30 -delete 2>/dev/null || true
+ls -1t "$U/jobs"/*.log 2>/dev/null | tail -n +51 | xargs -r rm -f -- 2>/dev/null || true
+if [ -f "$U/audit.log" ]; then
+  AUDIT_KB=$(du -k "$U/audit.log" 2>/dev/null | awk '{print $1}')
+  if [ "${AUDIT_KB:-0}" -gt 10240 ]; then
+    mv -f "$U/audit.log" "$U/audit.log.1" 2>/dev/null || true
+    : > "$U/audit.log"
+  fi
+fi
 docker image prune -f >/dev/null 2>&1
 RESULT=succeeded
 exit 0

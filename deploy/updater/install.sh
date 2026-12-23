@@ -25,7 +25,7 @@ case "${1:-}" in
   "") ;;
   *) BASE_COMMIT=$1 ;;
 esac
-FILES="compose-image.sh dsh-release.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh verify-release.sh verify-release.mjs chisabot-updater.py Dockerfile.update install.sh"
+FILES="compose-image.sh dsh-release.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh verify-release.sh verify-release.mjs chisabot-updater.py Dockerfile.update install.sh chisabot-backup.service chisabot-backup.timer logrotate.chisabot-updater"
 pick_python() { # python3 (>= 3.6) first, then python2
   local c
   for c in python3 python2 python; do
@@ -56,7 +56,7 @@ mkdir -p "$U"/{jobs,backups} "$U/spool/requests" "$U/spool/state"
 CHANGED=""
 for f in $FILES; do
   mode=0755
-  case "$f" in Dockerfile.update|rollback.template.sh) mode=0644 ;; esac
+  case "$f" in Dockerfile.update|rollback.template.sh|*.service|*.timer|logrotate.chisabot-updater) mode=0644 ;; esac
   if ! cmp -s "$HERE/$f" "$U/$f"; then
     put "$HERE/$f" "$U/$f" "$mode"
     CHANGED="$CHANGED $f"
@@ -88,10 +88,29 @@ if [ "$UNIT_NEW" != "$(cat "$UNIT" 2>/dev/null)" ]; then
   UNIT_CHANGED=1
 fi
 
+BACKUP_UNIT_DIR=${CHISABOT_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+mkdir -p "$BACKUP_UNIT_DIR"
+BACKUP_UNIT_CHANGED=0
+for unit in chisabot-backup.service chisabot-backup.timer; do
+  [ -f "$HERE/$unit" ] || continue
+  UNIT_NEW=$(sed "s#@U@#$U#g" "$HERE/$unit")
+  if [ "$UNIT_NEW" != "$(cat "$BACKUP_UNIT_DIR/$unit" 2>/dev/null)" ]; then
+    printf '%s\n' "$UNIT_NEW" > "$BACKUP_UNIT_DIR/$unit.new.$$" && chmod 0644 "$BACKUP_UNIT_DIR/$unit.new.$$" \
+      && mv -f "$BACKUP_UNIT_DIR/$unit.new.$$" "$BACKUP_UNIT_DIR/$unit"
+    BACKUP_UNIT_CHANGED=1
+  fi
+done
+
+if [ -d /etc/logrotate.d ] && [ -f "$HERE/logrotate.chisabot-updater" ]; then
+  sed "s#/opt/chisabot-updater#$U#g" "$HERE/logrotate.chisabot-updater" > /etc/logrotate.d/chisabot-updater.new.$$ \
+    && chmod 0644 /etc/logrotate.d/chisabot-updater.new.$$ \
+    && mv -f /etc/logrotate.d/chisabot-updater.new.$$ /etc/logrotate.d/chisabot-updater
+fi
+
 if [ "$SCRIPTS_ONLY" = 1 ]; then
   # Called from inside update.sh (which holds update.lock). No restart: the daemon notices its new file and
   # re-execs itself once the job is finished; a changed unit only needs daemon-reload.
-  [ "$UNIT_CHANGED" = 0 ] || systemctl daemon-reload
+  [ "$UNIT_CHANGED" = 0 ] && [ "$BACKUP_UNIT_CHANGED" = 0 ] || systemctl daemon-reload
   exit 0
 fi
 
@@ -129,3 +148,11 @@ systemctl daemon-reload
 systemctl enable chisabot-updater >/dev/null 2>&1
 systemctl restart chisabot-updater
 systemctl --no-pager status chisabot-updater | head -n 5 || true
+if [ "${CHISABOT_BACKUP_TIMER:-on}" != off ]; then
+  systemctl enable --now chisabot-backup.timer >/dev/null 2>&1 \
+    && echo "daily full backup timer enabled (chisabot-backup.timer)" \
+    || echo "warning: could not enable chisabot-backup.timer; run: systemctl enable --now chisabot-backup.timer" >&2
+else
+  systemctl disable --now chisabot-backup.timer >/dev/null 2>&1 || true
+  echo "CHISABOT_BACKUP_TIMER=off: daily full backup timer disabled"
+fi

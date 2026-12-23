@@ -40,6 +40,9 @@ services:
     network_mode: host
     restart: unless-stopped
     read_only: true
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 512
     security_opt:
       - no-new-privileges:true
     tmpfs:
