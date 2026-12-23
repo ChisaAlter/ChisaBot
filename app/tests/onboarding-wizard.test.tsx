@@ -385,6 +385,62 @@ describe("OnboardingPage wizard", () => {
     ).toBe(false);
   });
 
+  test("keeps the decorative composer inert and announces each step with live region", async () => {
+    const { view } = renderOnboarding({
+      user: makeUser({ role: "admin" }),
+      modelSettings: {
+        provider: "openai",
+        model: "",
+        baseUrl: "",
+        useApiKey: false,
+        hasApiKey: false,
+        source: "environment",
+      },
+    });
+
+    const announcement = await view.findByTestId("onboarding-step-announcement");
+    expect(announcement.getAttribute("aria-live")).toBe("polite");
+    expect(announcement.textContent).toBe("第 1 步，共 3 步：欢迎");
+
+    const poster = view.container.querySelector("[inert]");
+    expect(poster).toBeTruthy();
+    expect(poster?.getAttribute("aria-hidden")).toBe("true");
+
+    fireEvent.click(view.getByRole("button", { name: "继续" }));
+    await waitFor(() => {
+      expect(view.getByTestId("onboarding-step-announcement").textContent).toBe(
+        "第 2 步，共 3 步：配置模型",
+      );
+    });
+  });
+
+  test("moves focus to the new step heading when the previous step unmounts its controls", async () => {
+    const { view } = renderOnboarding({
+      user: makeUser({ role: "admin" }),
+      modelSettings: {
+        provider: "openai",
+        model: "",
+        baseUrl: "",
+        useApiKey: false,
+        hasApiKey: false,
+        source: "environment",
+      },
+    });
+
+    const continueButton = await view.findByRole("button", { name: "继续" });
+    continueButton.focus();
+    fireEvent.click(continueButton);
+
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toContain("配置你的第一个模型");
+    });
+
+    fireEvent.click(view.getByRole("button", { name: "返回" }));
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toContain("欢迎来到");
+    });
+  });
+
   test("offers skip action on early steps that completes onboarding", async () => {
     let completedCalls = 0;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
