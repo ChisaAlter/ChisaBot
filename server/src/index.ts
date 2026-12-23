@@ -393,7 +393,7 @@ export async function startChisaBotServer(
               .filter(Boolean)
               .join("\n")
           : "";
-    void governedTurnRunner({
+    await governedTurnRunner({
       ownerUserId: input.actorId,
       routineId: `inbox:${input.commandId}`,
       agentId: input.agentId,
@@ -404,7 +404,7 @@ export async function startChisaBotServer(
       ...(input.forwardedProps
         ? { forwardedProps: input.forwardedProps }
         : {}),
-    }).catch(() => {});
+    });
   });
 
   wireConfirmationRuntimeHooks({

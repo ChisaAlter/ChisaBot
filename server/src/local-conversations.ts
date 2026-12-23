@@ -609,16 +609,40 @@ export async function createLocalConversations(
     | ((input: ServerQueuedTurnDispatchInput) => Promise<void>)
     | undefined;
 
+  const runHasStarted = async (threadId: string, runId: string) => {
+    const rows = await database.$client.unsafe(
+      `SELECT 1 FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2
+       UNION ALL
+       SELECT 1 FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 AND event->>'type'='RUN_STARTED'
+       LIMIT 1`,
+      [threadId, runId],
+    );
+    return rows.length > 0;
+  };
+
+  const rollbackQueuedDispatch = async (
+    threadId: string,
+    itemId: string,
+    runId: string,
+    status: "queued" | "held" | "paused",
+  ) => {
+    if (await runHasStarted(threadId, runId)) return;
+    await inbox.restoreClaimed(threadId, itemId, runId, status).catch(() => null);
+    await commands.status(threadId, runId, "failed").catch(() => {});
+    runner.resolvePendingHandoff(threadId, runId);
+  };
+
   const prepareQueuedDrain = async (threadId: string, ownerUserId: string) => {
     if (!serverTurnDispatcher) return null;
+    if (await inbox.isPaused(threadId)) return null;
     const nextItem = await inbox.peekNextQueued(threadId);
     if (!nextItem) return null;
     const nextRunId = randomUUID();
     const commandId = nextItem.id;
     const meta = await store.threadMeta(threadId).catch(() => null);
     if (!meta) return null;
-    await commands
-      .accept(
+    try {
+      await commands.accept(
         ownerUserId || meta.owner_user_id,
         meta.agent_id,
         {
@@ -631,8 +655,10 @@ export async function createLocalConversations(
           forwardedProps: {},
         },
         { runId: nextRunId },
-      )
-      .catch(() => {});
+      );
+    } catch {
+      return null;
+    }
     runner.registerPendingHandoff(threadId, nextRunId);
     return {
       itemId: nextItem.id,
@@ -686,8 +712,22 @@ export async function createLocalConversations(
       const dispatcher = serverTurnDispatcher;
       if (!dispatcher) return;
       void (async () => {
+        let claimedId: string | undefined;
+        let claimedRunId: string | undefined;
         try {
           if (runner.isActive(threadId)) return;
+          if (await inbox.isPaused(threadId)) {
+            if (pendingQueuedDrain) {
+              await commands
+                .status(threadId, pendingQueuedDrain.nextRunId, "failed")
+                .catch(() => {});
+              runner.resolvePendingHandoff(
+                threadId,
+                pendingQueuedDrain.nextRunId,
+              );
+            }
+            return;
+          }
           const nextRunId = pendingQueuedDrain?.nextRunId ?? randomUUID();
           const claimed = await inbox.claimNextQueued(
             threadId,
@@ -695,9 +735,16 @@ export async function createLocalConversations(
             pendingQueuedDrain?.itemId,
           );
           if (!claimed) {
+            if (pendingQueuedDrain) {
+              await commands
+                .status(threadId, nextRunId, "failed")
+                .catch(() => {});
+            }
             runner.resolvePendingHandoff(threadId, nextRunId);
             return;
           }
+          claimedId = claimed.id;
+          claimedRunId = nextRunId;
           const meta = await store.threadMeta(threadId);
           if (!pendingQueuedDrain) {
             runner.registerPendingHandoff(threadId, nextRunId);
@@ -721,7 +768,17 @@ export async function createLocalConversations(
                 },
           });
         } catch (error) {
-          if (pendingQueuedDrain) {
+          if (claimedId && claimedRunId) {
+            await rollbackQueuedDispatch(
+              threadId,
+              claimedId,
+              claimedRunId,
+              "queued",
+            ).catch(() => {});
+          } else if (pendingQueuedDrain) {
+            await commands
+              .status(threadId, pendingQueuedDrain.nextRunId, "failed")
+              .catch(() => {});
             runner.resolvePendingHandoff(threadId, pendingQueuedDrain.nextRunId);
           }
           console.warn(
@@ -744,30 +801,44 @@ export async function createLocalConversations(
     const dispatcher = serverTurnDispatcher;
     if (!dispatcher || !demoteTarget.nextRunId) return;
     void (async () => {
+      const nextRunId = demoteTarget.nextRunId as string;
+      let claimedId: string | undefined;
       try {
         const meta = await store.threadMeta(threadId);
         const itemB = await inbox.get(
           threadId,
           demoteTarget.replacedByMessageId,
         );
-        if (!itemB || itemB.status === "withdrawn") {
-          runner.resolvePendingHandoff(threadId, demoteTarget.nextRunId);
+        if (
+          !itemB ||
+          !["queued", "held", "paused", "owed", "stopped"].includes(
+            itemB.status,
+          )
+        ) {
+          await commands.status(threadId, nextRunId, "failed").catch(() => {});
+          runner.resolvePendingHandoff(threadId, nextRunId);
           return;
         }
-        await inbox
+        const claimed = await inbox
           .claimItemById(
             threadId,
             itemB.id,
             meta.owner_user_id,
-            demoteTarget.nextRunId as string,
+            nextRunId,
           )
           .catch(() => null);
+        if (!claimed) {
+          await commands.status(threadId, nextRunId, "failed").catch(() => {});
+          runner.resolvePendingHandoff(threadId, nextRunId);
+          return;
+        }
+        claimedId = claimed.id;
         publishInboxChanged?.(meta.owner_user_id);
         await dispatcher({
           threadId,
           actorId: meta.owner_user_id,
           agentId: meta.agent_id,
-          runId: demoteTarget.nextRunId as string,
+          runId: nextRunId,
           commandId: demoteTarget.commandId ?? itemB.id,
           message: itemB.message,
           forwardedProps: {
@@ -778,7 +849,17 @@ export async function createLocalConversations(
           },
         });
       } catch (error) {
-        runner.resolvePendingHandoff(threadId, demoteTarget.nextRunId);
+        if (claimedId) {
+          await rollbackQueuedDispatch(
+            threadId,
+            claimedId,
+            nextRunId,
+            "held",
+          ).catch(() => {});
+        } else {
+          await commands.status(threadId, nextRunId, "failed").catch(() => {});
+          runner.resolvePendingHandoff(threadId, nextRunId);
+        }
         console.warn(
           JSON.stringify({
             type: "post-demote-launch-b-failed",

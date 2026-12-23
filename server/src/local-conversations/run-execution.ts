@@ -1334,6 +1334,9 @@ export async function executeRun(
           "这条保留消息已被发送或撤回，请刷新后查看。",
           409,
         );
+      // An explicit "send this one" resumes the thread for new supplements without
+      // reviving other paused rows.
+      await host.inbox.startExplicitTurn(threadId);
       const shown = { ...source, id: resume.messageId } as Message;
       // CB-104: the resent copy replaces the held original, so the transcript shows it once.
       stored = row.messages.filter(
