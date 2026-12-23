@@ -17,6 +17,7 @@
 @source "../../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant touch (@media (hover: none), (pointer: coarse));
 
 html {
   /* 16px root so Tailwind's text-xs/sm/base/xl/2xl land exactly on the 12/14/16/20/24 scale (DESIGN.md §10.2). */

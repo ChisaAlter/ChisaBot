@@ -686,6 +686,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
           aria-label="查找"
           autoFocus
           className="h-7 w-44"
+          dir="auto"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape") {

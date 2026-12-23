@@ -24,6 +24,13 @@ import { ImagePile } from "@/components/rich-previews/rich-previews";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useImageLoadState, useResizeObserver, useTimeout } from "@/hooks";
 import { cn } from "@/lib/utils";
@@ -970,21 +977,24 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
             <label className="jr-label" htmlFor={id}>
               {props.label}
             </label>
-            <select
-              className="jr-select"
-              id={id}
-              onChange={(event) => setValue(event.target.value)}
+            <Select
+              items={Object.fromEntries(
+                options.map((option) => [option.value, option.label]),
+              )}
+              onValueChange={(next) => setValue(next ? String(next) : null)}
               value={value ?? ""}
             >
-              <option disabled value="">
-                {props.placeholder ?? "请选择"}
-              </option>
-              {options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger className="jr-select" id={id}>
+                <SelectValue placeholder={props.placeholder ?? "请选择"} />
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         );
       },

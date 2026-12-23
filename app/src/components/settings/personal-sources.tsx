@@ -21,6 +21,7 @@ import {
 } from "@/components/layout/page-shell";
 import { useWindowEvent } from "@/hooks";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
+import { writeClipboard } from "@/lib/clipboard";
 import { formatUserError } from "@/lib/user-error";
 import {
   type EmailConnectionInput,
@@ -780,7 +781,7 @@ export function PersonalInboundTriggerSection() {
                 data-testid="copy-inbound-webhook-btn"
                 onClick={() => {
                   const fullUrl = `${window.location.origin}${inboundWh.path}`;
-                  void navigator.clipboard?.writeText(fullUrl);
+                  void writeClipboard(fullUrl).catch(() => {});
                   toast.success("已复制入站接收地址");
                 }}
                 size="sm"

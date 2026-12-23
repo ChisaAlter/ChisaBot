@@ -12,6 +12,13 @@ import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { type ChisaSkill, chisaSkillKeys } from "@/lib/chisa-skills";
@@ -250,31 +257,59 @@ export function SkillVersionsPanel({
           </div>
           {revisions.length >= 2 ? (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <select
-                aria-label="基准版本"
-                className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs"
-                onChange={(event) => setFromRevId(event.target.value)}
+              <Select
+                items={Object.fromEntries(
+                  revisions.map((rev) => [
+                    rev.revisionId,
+                    `${rev.contentSha256.slice(0, 8)} · ${rev.reason || "快照"}`,
+                  ]),
+                )}
+                onValueChange={(next) => {
+                  if (next) setFromRevId(String(next));
+                }}
                 value={effectiveFrom}
               >
-                {revisions.map((rev) => (
-                  <option key={`from-${rev.revisionId}`} value={rev.revisionId}>
-                    {`${rev.contentSha256.slice(0, 8)} · ${rev.reason || "快照"}`}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="基准版本"
+                  className="h-8 rounded-md px-2 font-mono text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {revisions.map((rev) => (
+                    <SelectItem key={`from-${rev.revisionId}`} value={rev.revisionId}>
+                      {`${rev.contentSha256.slice(0, 8)} · ${rev.reason || "快照"}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <span className="text-muted-foreground">{"→"}</span>
-              <select
-                aria-label="目标版本"
-                className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs"
-                onChange={(event) => setToRevId(event.target.value)}
+              <Select
+                items={Object.fromEntries(
+                  revisions.map((rev) => [
+                    rev.revisionId,
+                    `${rev.contentSha256.slice(0, 8)} · ${rev.reason || "快照"}`,
+                  ]),
+                )}
+                onValueChange={(next) => {
+                  if (next) setToRevId(String(next));
+                }}
                 value={effectiveTo}
               >
-                {revisions.map((rev) => (
-                  <option key={`to-${rev.revisionId}`} value={rev.revisionId}>
-                    {`${rev.contentSha256.slice(0, 8)} · ${rev.reason || "快照"}`}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="目标版本"
+                  className="h-8 rounded-md px-2 font-mono text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {revisions.map((rev) => (
+                    <SelectItem key={`to-${rev.revisionId}`} value={rev.revisionId}>
+                      {`${rev.contentSha256.slice(0, 8)} · ${rev.reason || "快照"}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Button
                 data-testid="skill-diff-btn"
                 disabled={diffLoading || !effectiveFrom || !effectiveTo}

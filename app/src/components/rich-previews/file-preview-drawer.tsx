@@ -700,7 +700,7 @@ export function FilePreviewDrawer({
                   className={cn(
                     "relative target-min-24 mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[color,opacity] duration-150 hover:bg-muted hover:text-foreground focus-visible:opacity-100",
                     !selected &&
-                      "opacity-60 group-hover:opacity-100 group-focus-within:opacity-100",
+                      "opacity-60 group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100",
                   )}
                   data-testid="file-preview-tab-close"
                   onClick={() => handleCloseSingleTab(tab, index, false)}

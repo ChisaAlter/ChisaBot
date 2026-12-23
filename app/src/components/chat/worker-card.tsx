@@ -428,6 +428,7 @@ export function WorkerCardBody({
                       <input
                         aria-label="给这个后台任务补充说明"
                         className="h-8 min-w-[9rem] flex-1 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
+                        dir="auto"
                         maxLength={2000}
                         onChange={(event) => setNote(event.target.value)}
                         onKeyDown={(event) => {

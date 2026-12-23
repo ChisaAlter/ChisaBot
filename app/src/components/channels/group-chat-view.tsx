@@ -44,7 +44,7 @@ import {
 import { PageSkeleton } from "@/components/layout/page-shell";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { writeClipboard } from "@/components/ui/copy-button";
+import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { Label } from "@/components/ui/label";
 import {
   Message,
@@ -883,8 +883,8 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     const title = channel.name || "多 Bot 群聊";
     const markdown = formatGroupTranscriptMarkdown(title, messages, botNameMap);
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(markdown);
+      if (canWriteClipboard()) {
+        await writeClipboard(markdown);
         setExportNotice("已复制 Markdown 到剪贴板");
         toast.success("已复制 Markdown 到剪贴板");
         return;
@@ -1551,6 +1551,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             aria-expanded={isMentionMenuOpen}
             className="min-h-[56px] flex-1 resize-none"
             data-surface="inset"
+            dir="auto"
             disabled={
               channel.active === false ||
               sendMutation.isPending ||

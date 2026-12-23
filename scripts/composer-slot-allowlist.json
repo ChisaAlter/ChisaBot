@@ -1,0 +1,19 @@
+{
+  "app/src/components/channels/conversation-view.tsx#ComposerDock": {
+    "ident:notice": 1,
+    "component:ParallelTaskStrip": 1,
+    "component:QuotaWarningStrip": 1,
+    "component:QueueDock": 1,
+    "component:Composer": 1,
+    "ident:starters": 1
+  },
+  "app/src/components/channels/group-chat-view.tsx#group-chat-composer-box>form": {
+    "tag:div": 4,
+    "tag:p": 5
+  },
+  "app/src/components/channels/composer/dock.tsx#chat-composer-box": {
+    "ident:children": 1,
+    "tag:button": 1,
+    "tag:div": 1
+  }
+}

@@ -30,6 +30,7 @@ import {
 } from "@/hooks";
 import { syncStartLinks } from "@/lib/browser-bookmarks";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
+import { writeClipboard } from "@/lib/clipboard";
 import { isComposing } from "@/lib/composing";
 import {
   browserPresenceCardLabel,
@@ -806,7 +807,7 @@ export function ComputerView({
   const handleCopyCompilePrompt = async () => {
     if (!completedDemo) return;
     try {
-      await navigator.clipboard?.writeText(completedDemo.compilePrompt);
+      await writeClipboard(completedDemo.compilePrompt);
       setCopiedCompilePrompt(true);
     } catch {
       setDemoProblem("复制编译指令失败，可直接填入对话。");

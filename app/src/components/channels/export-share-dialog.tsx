@@ -1,7 +1,6 @@
 import {
   IconAlertTriangle,
   IconCheck,
-  IconChevronDown,
   IconCopy,
   IconDownload,
   IconFileCode,
@@ -22,6 +21,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useSegmentedKeys } from "@/components/ui/segmented";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import {
@@ -32,6 +38,7 @@ import {
   revokeChannelShare,
   triggerTextFileDownload,
 } from "@/lib/channels/export-api";
+import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import type {
@@ -91,11 +98,9 @@ function buildShareUrl(path: string): string {
 }
 
 async function copyText(text: string): Promise<boolean> {
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-    return false;
-  }
+  if (!canWriteClipboard()) return false;
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     return true;
   } catch {
     return false;
@@ -542,23 +547,30 @@ export function ExportShareDialog({
               {/* 2. Compact Inline Row: Expiry Dropdown + Create Primary Button */}
               <div className="flex flex-wrap items-center gap-3">
                 <div className="relative min-w-[10rem] flex-1">
-                  <select
-                    aria-label="链接有效期"
-                    className="w-full appearance-none rounded-lg border border-border bg-background px-3.5 py-2 pr-9 text-sm text-foreground outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={shareCreateDisabled}
-                    onChange={(event) =>
-                      setExpiresIn(event.target.value as ShareExpiryOption)
-                    }
+                  <Select
+                    items={{
+                      "7d": "7 天后过期",
+                      "30d": "30 天后过期",
+                      never: "永久有效",
+                    }}
+                    onValueChange={(next) => {
+                      if (next) setExpiresIn(String(next) as ShareExpiryOption);
+                    }}
                     value={expiresIn}
                   >
-                    <option value="7d">{"7 天后过期"}</option>
-                    <option value="30d">{"30 天后过期"}</option>
-                    <option value="never">{"永久有效"}</option>
-                  </select>
-                  <IconChevronDown
-                    aria-hidden
-                    className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                  />
+                    <SelectTrigger
+                      aria-label="链接有效期"
+                      className="w-full"
+                      disabled={shareCreateDisabled}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="7d">{"7 天后过期"}</SelectItem>
+                      <SelectItem value="30d">{"30 天后过期"}</SelectItem>
+                      <SelectItem value="never">{"永久有效"}</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <Button
                   className="shrink-0"

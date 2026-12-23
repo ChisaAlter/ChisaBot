@@ -20,6 +20,7 @@ import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
 import { useWindowEvent } from "@/hooks";
+import { readClipboard } from "@/lib/clipboard";
 import { botsTarget, isBotsChatPath } from "@/lib/bots-location";
 import {
   CHISABOT_QUOTE_EVENT,
@@ -236,7 +237,7 @@ export function QuickSpotlight() {
           const fallback =
             action.fallbackPrompt || SPOTLIGHT_PROMPTS.clipboardFallback;
           try {
-            const clip = (await navigator.clipboard.readText())?.trim();
+            const clip = (await readClipboard())?.trim();
             if (clip) {
               submitToComposer(
                 clip.slice(0, 2000),
@@ -374,6 +375,7 @@ export function QuickSpotlight() {
               aria-label="快捷输入或指令"
               className="chat-spotlight-input"
               data-testid="quick-spotlight-input"
+              dir="auto"
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => setActiveIndex(-1)}
               onKeyDown={handleInputKeyDown}

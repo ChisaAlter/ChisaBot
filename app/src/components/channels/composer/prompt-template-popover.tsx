@@ -99,6 +99,7 @@ export function PromptTemplatePopover({
               <Input
                 className="h-9 text-sm"
                 data-testid={`prompt-template-var-${variable.name}`}
+                dir="auto"
                 id={fieldId}
                 onChange={(event) => {
                   const nextValue = event.target.value;

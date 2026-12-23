@@ -289,6 +289,7 @@ function OutcomeForm({
             </label>
             <Textarea
               aria-label="核对说明"
+              dir="auto"
               disabled={resolve.isPending}
               id={noteId}
               maxLength={2000}

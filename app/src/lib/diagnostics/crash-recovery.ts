@@ -4,6 +4,7 @@ import {
   redactDiagnosticDetail,
   redactDiagnosticText,
 } from "@/lib/diagnostics/ring-buffer";
+import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { pcBridge } from "@/lib/pc-bridge";
 import { isStaleChunkError } from "@/lib/stale-chunk";
 
@@ -292,9 +293,9 @@ export async function exportDiagnosticsBundle(): Promise<{
 
 /** 将文本复制到剪贴板（优先 Clipboard API，降级支持 execCommand）。 */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+  if (canWriteClipboard()) {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text);
       return true;
     } catch {
       // Fallback to textarea copy below.

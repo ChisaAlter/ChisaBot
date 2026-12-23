@@ -2,11 +2,9 @@ import type { ComponentProps } from "react";
 
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { writeClipboard } from "@/lib/clipboard";
 
-export async function writeClipboard(text: string) {
-  if (!navigator.clipboard) throw new Error("浏览器不允许访问剪贴板");
-  await navigator.clipboard.writeText(text);
-}
+export { writeClipboard };
 
 /**
  * Copy with the shared button state machine: 复制 → ✓ 已复制 (green, ~1.5s) → 复制, or ✕ 复制失败

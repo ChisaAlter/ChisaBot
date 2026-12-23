@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useExternalConnection, useTimeout } from "@/hooks";
+import { writeClipboard } from "@/lib/clipboard";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { useSharedReducedMotion } from "@/lib/motion";
 import { isPageVisible } from "@/lib/page-visibility";
@@ -46,7 +47,7 @@ export function openInNewTab(url: string) {
 
 export async function copyText(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     return true;
   } catch {
     // 不安全上下文 / 没有权限：退回到选区复制。
