@@ -867,6 +867,7 @@ export function SideChatDrawer({
                 <Textarea
                   className="min-h-10 min-w-0 flex-1 resize-none text-xs"
                   data-surface="inset"
+                  dir="auto"
                   disabled={steerMutation.isPending}
                   id={steerInputId}
                   onChange={(event) => setSteerDraft(event.target.value)}
@@ -919,6 +920,7 @@ export function SideChatDrawer({
               <Textarea
                 className="min-h-11 min-w-0 flex-1 resize-none text-sm"
                 data-surface="inset"
+                dir="auto"
                 disabled={isAsking}
                 id={sideInputId}
                 onChange={(event) => setSideDraft(event.target.value)}

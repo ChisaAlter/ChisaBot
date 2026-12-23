@@ -416,6 +416,7 @@ function QueueDockImpl({
                     aria-label="编辑排队消息"
                     className="queue-dock-edit-input"
                     data-testid={`queue-dock-edit-input-${item.id}`}
+                    dir="auto"
                     onChange={(event) =>
                       setEditing((cur) =>
                         cur ? { ...cur, text: event.target.value } : null,

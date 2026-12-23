@@ -1,4 +1,164 @@
-# 历史设计索引
+# ChisaBot 设计规则手册
+
+本手册是 ChisaBot 前端现行设计规则的单一入口，供设计评审、代码评审与 `scripts/check-arch.ts` 静态门禁共同引用。规则按编号组织，评审时直接指出章节号即可要求修改；每条规则在 §15 映射到具体检查或测试。
+
+**适用范围**：旧屏不强制重做；新改的界面必须遵守本手册；顺手修你碰到的违规，不要全站扫荡。历史设计记录见文末附录。
+
+## §0 原则
+
+1. **Calm by default**：默认安静、克制，不抢注意力；状态只在需要时出现。
+2. **One product**：同一件事只保留一个入口、一种卡片、一套原语，不造平行实现。
+3. **Name it, don't explain it**：控件用用户能懂的名字，不写实现说明。
+4. **Plain words**：文案说人话，不用内部类名、函数名、报错栈或系统 API 黑话。
+5. **Every state is designed**：加载、空、错误、禁用、进行中、成功、离线、部分成功都要有明确状态。
+6. **Everyone can use it**：键盘、触屏、读屏、混合方向文本、减少动效都要可用。
+7. **Borrow the feel, never the form**：借鉴交互手感与信息层级，不照搬其他产品的视觉外壳。
+
+## §1 东西放哪
+
+- 不新增顶栏按钮、计数徽章、新设置项、新确认框；默认值自动做好，需要撤销的给 Undo。
+- 单 Bot 设置放进 Bot 面板，不散落到全局设置。
+- 输入框上方是封闭白名单：只允许 `scripts/composer-slot-allowlist.json` 中登记的状态条/挂载点；新增状态条、业务卡或 Dock 必须改白名单并在评审中签字。
+- 通用交互收敛到 §8 的规范原语；业务文件不得裸写 `role="switch"`、`type="range"`、原生 `<select>`、`role="dialog"` 或平行卡片壳。
+
+## §2 颜色与令牌
+
+- 颜色只使用 `app/src/styles/tokens.css` 的 5 层令牌；组件与业务 CSS 不写裸 hex/rgb/rgba/hsl。
+- 主题为 6 套（`sky` / `aurora` / `porcelain` / `deepseek` / `claude` / `cossui`）× 浅/深两版；主题块只覆盖色相、墨色、表面与圆角，不改语义色。
+- 语义色 `--sem-success` / `--sem-warn` / `--sem-danger` 与 `--task-info*` 永不随主题改写。
+- hover 用 `--hover-wash` / `--hover` 等洗底令牌，accent 保持稀有；焦点环统一 `--focus`（解析为 `--accent-ring`）。
+- 全矩阵对比度：`--ink-1..4` 在全部表面 ≥ 4.5:1；状态色在主要表面 ≥ 4.5:1；`--accent-ink` 在全部表面 ≥ 4.5:1；`--accent` 与焦点环在全部表面 ≥ 3.0:1；相邻表面可分辨度 ≥ 1.03:1（存量缺口由基线地板兜底，只能变好）。
+- 样式债棘轮：硬编码色、非阶梯圆角、`type: "spring"`、`cubic-bezier()`、`!important`、`z-index >= 45` 的裸值按文件冻结在 `scripts/style-debt-baseline.json`，只减不增。
+
+## §3 字号与排版
+
+- 字号只用 `--fs-12` / `--fs-13` / `--fs-14` / `--fs-16` / `--fs-20` / `--fs-24`；聊天正文用 `--chat-reading-size`（15px）与 `--chat-reading-lh`（1.65）。
+- 三档字重；标题与按钮用 sentence case；数字读数加 `tabular-nums`。
+- 聊天输入、搜索框、引用与预览文本必须 `dir="auto"`，支持中英阿混排。
+- 使用逻辑属性（`margin-inline`、`padding-inline`、`inset-inline` 等），不写死左右方向。
+
+## §4 圆角阶梯
+
+- 令牌：`--r-xs` 6、`--r-8` 8、`--r-sm` 10、`--r-12` 12、`--r-md` 14、`--r-bubble` 16、`--r-lg` 20、`--r-xl` 24、`--r-pill` 999、`--r-full` 9999。
+- 允许的裸圆角档位：0 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 18 / 20 / 22 / 24 / 999px / 9999px / 50%；其他值计入样式债。
+
+## §5 间距与控件尺寸
+
+- 4px 网格：`--sp-1` 4、`--sp-2` 8、`--sp-3` 12、`--sp-4` 16。
+- 控件高度令牌：`--ctl-xs` 24、`--ctl-2xs` 28、`--ctl-sm` 32、`--ctl-md` 40、`--ctl-lg` 48。
+- `Button` 尺寸变体必须落在控件阶梯上：`xs` 24、`sm` 32、`default` 40、`lg` 48、`icon-xs` 24、`icon-sm` 28、`icon` 32、`icon-lg` 40；控件原语内不写裸 hex。
+- 可点击目标不小于 24px；单指针图标按钮优先 `size="icon-sm"`（28px）或 `.touch-target` 44px 命中区。
+
+## §6 图标
+
+- 只用 `@tabler/icons-react`；尺寸取 `--icon-xs` 14、`--icon-sm` 16、`--icon-md` 18、`--icon-lg` 20，线宽 `--icon-stroke` 1.8，不单独设 `strokeWidth`。
+- 品牌标志、图表与头像等特殊图形除外；装饰性图标加 `aria-hidden="true"`。
+
+## §7 表面、阴影与模糊
+
+- 只有浮层（菜单、弹窗、抽屉、提示）使用投影；普通卡片用发丝线与表面令牌。
+- GPU 预算：零 `-webkit-backdrop-filter`；非 `none` 的 `backdrop-filter` 只允许受控材质白名单且 `blur <= 16px`；默认零 SVG 光学滤镜；零 `transition: all`、零布局属性 `will-change`、零顶层壳几何过渡。
+- 零根级 `html[...] / body *` 通用后代选择器；零 `document.body` / `documentElement` 子树 `MutationObserver`；零 Electron `sendSync`。
+
+## §8 组件复用表
+
+| 场景 | 唯一原语 |
+| --- | --- |
+| 登录态页面壳 | `AuthedShell` → `GlassShell / MonolithFrame` → `PageShell` |
+| 标签页 | `GlassTabs` / `SettingsTabs` |
+| 设置行与列表 | `PageRows` + `SettingsRow` |
+| 卡片 | `Card`（含 `variant="table"`） |
+| 详情面板 | `DetailPanel` |
+| 弹窗 / 错误 / 空态 | `Dialog` / `ErrorCard` / `EmptyState` |
+| 按钮 | `Button`（含 `CopyButton`） |
+| 下拉选择 | `Select`（禁止原生 `<select>`） |
+| 输入 | `Input` / `Textarea`（聊天输入必须 `dir="auto"`） |
+| 开关 / 复选 / 分段 | `Switch` / `Checkbox` / `Segmented` |
+| 提示与通知 | `Tooltip` / `Toast` |
+| 剪贴板 | `writeClipboard` / `readClipboard`（`@/lib/clipboard`） |
+| 输入框上方队列 | `QueueDock`（白名单内） |
+
+禁止回潮 `SettingRow` / `ListRow` / `.sg-segmented` / `.sg-lrow` / `.sg-srow` / `.tc-*` 废弃方言，禁止在 `app/src/components/**` 新增散落 `.css`。
+
+## §9 交互与可访问性
+
+- hover 揭示（`group-hover:`）必须在同一 class 串里有 `touch:` 与 `focus-visible:` / `focus-within:` 对应，避免触屏永远看不到。
+- 禁止原生 `<select>`；统一用 `Select` 原语。
+- 聊天输入、搜索框、引用与预览文本必须 `dir="auto"`。
+- 剪贴板统一走 `@/lib/clipboard`，业务文件不直接访问 `navigator.clipboard`。
+- 焦点样式遵守 Rule 24：禁止 focus 边框/描边/ring；用 `--focus` 令牌与既有焦点契约。
+- 表单控件静息边框满足 Rule 18；语义色与对比度满足 Rule 19 / Rule 25。
+- 键盘可达、焦点可见、弹窗焦点陷阱、`aria-live` 状态播报；减少动效成对出现。
+
+## §10 动效
+
+- 时长只用 `--dur-1` 150ms、`--dur-2` 200ms、`--dur-3` 260ms、`--dur-exit` 150ms、`--dur-collapse` 260ms；单次动效不超过 300ms。
+- 曲线只用 `--ease-out`、`--ease-in`、`--ease-std`、`--ease-spring`、`--ease-gel`；不在业务 CSS 里手写 `cubic-bezier()`。
+- 不从 0 缩放：入场用 96% + fade；hover/press 120ms 只动颜色/透明度；除真实 live 状态外不循环；`prefers-reduced-motion` 成对处理。
+- 弹簧动效统一走 `app/src/lib/motion.ts` 的词汇；业务组件不新增裸 `type: "spring"` 配置。
+
+## §11 文案
+
+- 中文为主，说人话；错误文案给出可操作下一步，不暴露内部类名、函数名、报错栈或系统 API。
+- 不在中文 JSX 文本里使用单个 em dash（Rule 21）。
+- 不写「稍后」「下个版本」等过程词；同一概念只用一个叫法。
+
+## §12 状态清单
+
+每个交互面至少检查：加载中、空态、错误（可重试）、禁用、进行中/挂起、成功、离线/重连、部分成功。状态变化用 `aria-live` 或可见文案说明，不静默失败。
+
+## §13 响应式与窄窗
+
+- 桌面基准 1440×900，同时检查窄窗（约 720px 与手机宽度）。
+- 窄窗下输入框、工具栏、弹层不溢出、不遮挡；触屏命中区不小于 24px，优先 44px。
+- 手机宽度覆盖若重声明主题令牌，必须同时通过 §2 的全矩阵对比度检查。
+
+## §14 无障碍基线
+
+- 所有交互控件有可访问名；图标按钮有 `aria-label`；装饰图标 `aria-hidden`。
+- 弹窗/抽屉焦点陷阱与 Esc 关闭；关闭后焦点回到触发点。
+- 颜色不是唯一信息载体；状态同时有文字或图标。
+- 混合方向文本 `dir="auto"`；键盘操作不依赖 hover。
+
+## §15 检查映射
+
+| 规则 | 静态门禁 / 测试 |
+| --- | --- |
+| §1 布局与输入框上方白名单 | `scripts/check-arch.ts` Rule 10（PageShell）、Rule 11（废弃方言）、Rule 32（composer slot allowlist） |
+| §2 颜色、对比度、样式债 | Rule 19（语义色与对比度）、Rule 25（全矩阵皮肤对比度）、Rule 26（样式债棘轮）、`scripts/style-debt-baseline.json` |
+| §3 字号与双向文本 | Rule 29（聊天输入 `dir="auto"`）、`app/tests/a11y-*.test.tsx` |
+| §4 圆角阶梯 | Rule 26（非阶梯圆角计入样式债） |
+| §5 控件尺寸 | Rule 31（控件尺寸令牌与 Button 变体）、`app/tests/a11y-target-hit-areas.test.tsx` |
+| §6 图标 | 评审 + `@tabler/icons-react` 约定 |
+| §7 表面与 GPU 预算 | Rule 14（backdrop 预算）、Rule 15（无布局动画）、Rule 16（无通用后代选择器）、Rule 17（无全局 MO / sendSync） |
+| §8 组件复用 | Rule 10–12、Rule 28（禁原生 select）、`app/tests/a11y-shell-primitives.test.tsx` |
+| §9 交互与可访问性 | Rule 18（表单边框）、Rule 24（禁 focus 边框）、Rule 27（hover 揭示对应）、Rule 28、Rule 29、Rule 30（剪贴板 helper）、`app/tests/focus-and-border-contrast.test.ts`、`app/tests/e2e/form-focus-contrast.e2e.ts` |
+| §10 动效 | Rule 15、Rule 26（`cubic-bezier` / `spring` 棘轮）、`app/tests/motion.test.ts`、`app/tests/follow-spring.test.ts` |
+| §11 文案 | Rule 21（中文 JSX 单 em dash）、`app/tests/admin-copy.test.ts`、`app/tests/jargon-and-errors-ui.test.tsx` |
+| §12 状态 | 行为测试 + 评审 |
+| §13 响应式 | `app/tests/e2e/render-budget.e2e.ts`、`app/tests/portrait-*.test.tsx` |
+| §14 无障碍 | `app/tests/a11y-*.test.tsx`、`app/tests/modal-focus-containment.test.tsx` |
+| 文档链接 | Rule 4（docs links） |
+| 禁止正则源码守卫 | AGENTS.md Rule 7；`scripts/check-arch.ts` Rule 3（no patch guard tests） |
+
+样式债基线只降不升：修复存量后运行 `bun scripts/check-arch.ts --write-style-debt` 降低基线；新增基线必须手工改 JSON 并在评审中可见。
+
+## §16 UI PR 清单
+
+- [ ] 浅色与深色都看过；涉及主题时至少抽查 `sky` 与另一套主题。
+- [ ] 1440×900 与窄窗（约 720px / 手机宽度）都不溢出、不遮挡。
+- [ ] 键盘可完成主路径；焦点可见；弹窗焦点陷阱与 Esc 正常。
+- [ ] 触屏可完成主路径；hover 揭示有 `touch:` 与 focus 对应。
+- [ ] 混合方向文本输入有 `dir="auto"`；剪贴板走统一 helper。
+- [ ] 没有新增原生 `<select>`、裸 hex、非阶梯圆角、`!important`、裸 `cubic-bezier()` 或 `type: "spring"`。
+- [ ] 输入框上方没有新增白名单外状态条/卡片/Dock。
+- [ ] 文案说人话，无内部黑话与单个 em dash。
+- [ ] 附前后截图或真实渲染证据；测试数据可复现。
+- [ ] 本地通过 `bun run check`、`bun run test:arch`、`bun run test:app` 与 `bun run --filter app build`。
+
+---
+
+## 附录：历史设计索引
 
 源码和迁移注释中的 `DESIGN.md §编号` 指向 2026 年 12 月 5 日归档前的设计记录。点击编号可查看当时的原文，离线可运行 `git show 3c0e90c7:DESIGN.md`。
 

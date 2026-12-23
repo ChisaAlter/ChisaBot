@@ -541,6 +541,7 @@ function PendingInputForm({
                   aria-label={question.header || question.question}
                   className="h-8 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
                   data-testid={`local-agent-input-field-${question.id}`}
+                  dir="auto"
                   disabled={submit.state === "pending"}
                   onChange={(event) => {
                     const value = event.currentTarget.value;
@@ -641,6 +642,7 @@ function ContinueBar({
         aria-label="继续追问指令"
         className="min-h-8 min-w-[10rem] flex-1 resize-none rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none"
         data-testid="local-agent-continue-input"
+        dir="auto"
         disabled={submit.state === "pending"}
         onChange={(event) => setPrompt(event.currentTarget.value)}
         onKeyDown={(event) => {

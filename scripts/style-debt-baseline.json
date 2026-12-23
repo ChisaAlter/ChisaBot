@@ -1,0 +1,152 @@
+{
+  "app/src/components/agent-providers/driver-icon.tsx": {
+    "radii": 1
+  },
+  "app/src/components/agent-providers/global-core-summary.tsx": {
+    "radii": 2
+  },
+  "app/src/components/agent-providers/instance-detail-pane.tsx": {
+    "radii": 4
+  },
+  "app/src/components/agents/bot-core-selector.tsx": {
+    "radii": 1
+  },
+  "app/src/components/agents/model-picker.tsx": {
+    "colors": 2
+  },
+  "app/src/components/agents/orb/agent-orb.css": {
+    "colors": 5
+  },
+  "app/src/components/agents/orb/agent-orb.tsx": {
+    "springs": 1
+  },
+  "app/src/components/agents/shape-avatar.tsx": {
+    "colors": 2,
+    "springs": 1
+  },
+  "app/src/components/auth/provider-logo.tsx": {
+    "colors": 8
+  },
+  "app/src/components/chat/bot-bubbles.tsx": {
+    "colors": 18
+  },
+  "app/src/components/chat/reply-quote.tsx": {
+    "colors": 3
+  },
+  "app/src/components/chat/turn-timeline.css": {
+    "colors": 4,
+    "radii": 6,
+    "curves": 2
+  },
+  "app/src/components/computer/placeholder.tsx": {
+    "colors": 8
+  },
+  "app/src/components/devices/pair-phone.tsx": {
+    "colors": 2
+  },
+  "app/src/components/layout/profile-dialog.tsx": {
+    "colors": 1
+  },
+  "app/src/components/layout/working-crew-strip.tsx": {
+    "colors": 5
+  },
+  "app/src/components/panels/tasks-rail-card.css": {
+    "colors": 31,
+    "radii": 7,
+    "curves": 5
+  },
+  "app/src/components/rich-previews/file-preview-drawer.tsx": {
+    "colors": 2
+  },
+  "app/src/components/rich-previews/lightbox.tsx": {
+    "colors": 6
+  },
+  "app/src/components/rich-previews/link-card.css": {
+    "colors": 24,
+    "radii": 1,
+    "curves": 1
+  },
+  "app/src/components/rich-previews/link-card.tsx": {
+    "colors": 18
+  },
+  "app/src/components/settings/appearance-preferences.tsx": {
+    "colors": 2
+  },
+  "app/src/components/settings/shortcuts-dialog.tsx": {
+    "colors": 1
+  },
+  "app/src/components/settings/wallpaper-crop-dialog.css": {
+    "colors": 18,
+    "radii": 4
+  },
+  "app/src/components/task-center/task-center.css": {
+    "colors": 14,
+    "radii": 5
+  },
+  "app/src/components/ui/button.tsx": {
+    "radii": 2
+  },
+  "app/src/components/ui/checkbox.tsx": {
+    "curves": 1
+  },
+  "app/src/components/ui/input-group.tsx": {
+    "radii": 3
+  },
+  "app/src/components/ui/interactive-surface.tsx": {
+    "radii": 1
+  },
+  "app/src/components/ui/message-scroller.tsx": {
+    "curves": 2
+  },
+  "app/src/components/ui/select.tsx": {
+    "radii": 1
+  },
+  "app/src/components/ui/tooltip.tsx": {
+    "radii": 1
+  },
+  "app/src/lib/agents/avatar-shapes.ts": {
+    "colors": 11
+  },
+  "app/src/lib/agents/avatars.ts": {
+    "colors": 1
+  },
+  "app/src/lib/appearance.ts": {
+    "colors": 65
+  },
+  "app/src/lib/browser-bookmarks.ts": {
+    "colors": 13
+  },
+  "app/src/lib/palette.ts": {
+    "colors": 12
+  },
+  "app/src/lib/sky.ts": {
+    "colors": 126
+  },
+  "app/src/lib/theme-family.ts": {
+    "colors": 116
+  },
+  "app/src/routes/_authed/onboarding.tsx": {
+    "springs": 1
+  },
+  "app/src/styles.css": {
+    "colors": 552,
+    "radii": 45,
+    "curves": 18,
+    "importants": 34
+  },
+  "app/src/styles/canvas.css": {
+    "colors": 35
+  },
+  "app/src/styles/chat-prose.css": {
+    "colors": 5,
+    "radii": 1,
+    "curves": 3
+  },
+  "app/src/styles/composer-rail-v93.css": {
+    "colors": 144,
+    "radii": 7
+  },
+  "app/src/styles/materials.css": {
+    "colors": 2
+  }
+}

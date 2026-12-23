@@ -128,6 +128,7 @@ describe("PortalPromptArea combobox ARIA and click support", () => {
 
     const editor = view.getByRole("textbox", { name: "消息" });
     expect(editor.getAttribute("aria-multiline")).toBe("true");
+    expect(editor.getAttribute("dir")).toBe("auto");
     expect(editor.getAttribute("aria-haspopup")).toBeNull();
     expect(editor.getAttribute("aria-autocomplete")).toBeNull();
     expect(editor.getAttribute("aria-expanded")).toBeNull();

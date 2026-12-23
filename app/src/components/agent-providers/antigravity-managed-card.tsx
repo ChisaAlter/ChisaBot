@@ -18,6 +18,7 @@ import { type SubmitEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { toast } from "@/components/ui/toast";
 import {
   type AgentInstanceView,
@@ -371,8 +372,8 @@ export function AntigravityManagedCard({
 
   const handleCopyAuthUrl = async (url: string) => {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
+      if (canWriteClipboard()) {
+        await writeClipboard(url);
         setCopiedUrl(true);
         toast.success("已复制 Google 授权链接");
       } else {

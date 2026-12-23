@@ -369,6 +369,7 @@ export function PortalPromptArea({
     ),
     contentEditable: !disabled,
     "data-test-id": dataTestId,
+    dir: "auto",
     onBlur: handleCombinedBlur,
     onClick: handleClick,
     onCompositionEnd: eventHandlers.onCompositionEnd,
@@ -403,6 +404,7 @@ export function PortalPromptArea({
             aria-controls={isMenuOpen ? listboxId : undefined}
             aria-expanded={isMenuOpen}
             aria-haspopup="listbox"
+            dir="auto"
             role="combobox"
             tabIndex={disabled ? -1 : 0}
           />
@@ -411,6 +413,7 @@ export function PortalPromptArea({
           <div
             {...sharedEditorProps}
             aria-multiline="true"
+            dir="auto"
             role="textbox"
             tabIndex={disabled ? -1 : 0}
           />

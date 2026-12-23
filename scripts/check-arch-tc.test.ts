@@ -3,13 +3,21 @@ import ts from "typescript";
 import {
   FOCUS_VISIBLE_MATCHES_ALLOWLIST,
   findBuiltInThemeAccentContrastViolations,
+  findChatDirAutoViolations,
+  findClipboardBypassViolations,
+  findComposerSlotViolations,
+  findControlScaleViolations,
   findCssNoFocusBorderViolations,
   findCssSingleOwnerViolations,
   findFloatingRawAlertBannerViolations,
+  findFullMatrixContrastViolations,
+  findHoverRevealViolations,
   findInlineDdlViolations,
   findJsxCjkSingleEmDashViolations,
   findLegacyDialectViolations,
+  findNativeSelectViolations,
   findRawFocusVisibleMatchesViolations,
+  findStyleDebtViolations,
   findTsxNoFocusBorderViolations,
   guideHeadings,
   LEGACY_INLINE_DDL_ALLOWLIST,
@@ -622,5 +630,208 @@ describe("Rule 24: project-wide prohibition on focus borders, outlines, and ring
       }
     `);
     expect(good).toEqual([]);
+  });
+});
+
+function sourceFile(source: string, file: string) {
+  return ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+}
+
+function matrixTokens(overrides: Record<string, string> = {}): string {
+  const base: Record<string, string> = {
+    "--ink-1": "#0b1220",
+    "--ink-2": "#172234",
+    "--ink-3": "#253348",
+    "--ink-4": "#3a4a62",
+    "--stage-bg": "#ffffff",
+    "--chrome-bg": "#f2f2f2",
+    "--card-bg": "#f7f7f7",
+    "--card-bg-elevated": "#efefef",
+    "--inset": "#e0e0e0",
+    "--control-bg": "#d8d8d8",
+    "--surface-solid-panel": "#f0f0f0",
+    "--surface-solid-elevated": "#fafafa",
+    "--surface-solid-bubble": "#f4f4f4",
+    "--surface-solid-inset": "#e4e4e4",
+    "--surface-solid-control": "#ececec",
+    "--sem-success": "#116631",
+    "--sem-warn": "#8a3c00",
+    "--sem-danger": "#a81c20",
+    "--accent": "#000000",
+    "--accent-ink": "#000000",
+    "--accent-ring": "#000000",
+    "--focus": "var(--accent-ring)",
+    ...overrides,
+  };
+  return `:root { ${Object.entries(base)
+    .map(([key, value]) => `${key}: ${value};`)
+    .join(" ")} }`;
+}
+
+describe("Rule 25: full-matrix skin contrast", () => {
+  test("accepts a complete passing matrix and rejects low ink contrast", () => {
+    expect(findFullMatrixContrastViolations(matrixTokens())).toEqual([]);
+    const failing = findFullMatrixContrastViolations(
+      matrixTokens({ "--ink-3": "#cccccc" }),
+    );
+    expect(failing.length).toBeGreaterThan(0);
+    expect(
+      failing.every((v) => v.rule === "Rule 25 (css-full-matrix-contrast)"),
+    ).toBe(true);
+  });
+
+  test("checks phone overrides and focus token parity", () => {
+    const phone = `${matrixTokens()}\n@media (max-width: 767.98px) { html[data-theme="sky"] { --ink-1: #cccccc; } }`;
+    const phoneViolations = findFullMatrixContrastViolations(phone);
+    expect(
+      phoneViolations.some((v) => v.message.includes("(phone)")),
+    ).toBe(true);
+    const focus = findFullMatrixContrastViolations(
+      matrixTokens({ "--focus": "#ff0000" }),
+    );
+    expect(
+      focus.some((v) => v.message.includes("--focus must resolve to --accent-ring")),
+    ).toBe(true);
+  });
+});
+
+describe("Rule 26: style-debt ratchet", () => {
+  test("passes at baseline and fails on increase or unrecorded decrease", () => {
+    const baseline = {
+      "app/src/a.tsx": { colors: 2, radii: 1 },
+    };
+    expect(findStyleDebtViolations(baseline, baseline)).toEqual([]);
+    const increased = findStyleDebtViolations(
+      { "app/src/a.tsx": { colors: 3, radii: 1 } },
+      baseline,
+    );
+    expect(increased).toMatchObject([
+      { rule: "Rule 26 (style-debt-ratchet)", file: "app/src/a.tsx" },
+    ]);
+    const decreased = findStyleDebtViolations(
+      { "app/src/a.tsx": { colors: 1, radii: 1 } },
+      baseline,
+    );
+    expect(decreased[0]?.message).toContain("--write-style-debt");
+  });
+});
+
+describe("Rule 27: hover reveal touch/focus counterparts", () => {
+  test("requires touch and focus variants in the same class string", () => {
+    const bad = sourceFile(
+      '<div className="group-hover:opacity-100" />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(bad, "app/src/x.tsx")).toHaveLength(1);
+    const good = sourceFile(
+      '<div className="group-hover:opacity-100 touch:opacity-100 group-focus-within:opacity-100" />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(good, "app/src/x.tsx")).toEqual([]);
+  });
+});
+
+describe("Rule 28: no native select", () => {
+  test("rejects native select and allows the Select primitive", () => {
+    const bad = sourceFile("<select />", "app/src/x.tsx");
+    expect(findNativeSelectViolations(bad, "app/src/x.tsx")).toHaveLength(1);
+    const good = sourceFile("<Select />", "app/src/x.tsx");
+    expect(findNativeSelectViolations(good, "app/src/x.tsx")).toEqual([]);
+  });
+});
+
+describe("Rule 29: chat inputs dir=auto", () => {
+  test("requires dir=auto on chat inputs and skips non-text inputs", () => {
+    const file = "app/src/components/chat/x.tsx";
+    expect(
+      findChatDirAutoViolations(sourceFile("<input />", file), file),
+    ).toHaveLength(1);
+    expect(
+      findChatDirAutoViolations(
+        sourceFile('<input dir="auto" />', file),
+        file,
+      ),
+    ).toEqual([]);
+    expect(
+      findChatDirAutoViolations(
+        sourceFile('<input type="file" />', file),
+        file,
+      ),
+    ).toEqual([]);
+    expect(
+      findChatDirAutoViolations(
+        sourceFile('<div role="textbox" />', file),
+        file,
+      ),
+    ).toHaveLength(1);
+  });
+});
+
+describe("Rule 30: clipboard helper", () => {
+  test("rejects direct navigator.clipboard access outside the helper", () => {
+    const source = 'navigator.clipboard.writeText("x");';
+    expect(
+      findClipboardBypassViolations(
+        sourceFile(source, "app/src/x.ts"),
+        "app/src/x.ts",
+      ),
+    ).toHaveLength(1);
+    expect(
+      findClipboardBypassViolations(
+        sourceFile(source, "app/src/lib/clipboard.ts"),
+        "app/src/lib/clipboard.ts",
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 31: control scale tokens", () => {
+  const tokens =
+    ":root { --ctl-xs: 24px; --ctl-2xs: 28px; --ctl-sm: 32px; --ctl-md: 40px; --ctl-lg: 48px; }";
+  const goodButton = `const v = cva("base", { variants: { size: { default: "h-10", xs: "h-6", sm: "h-8", lg: "h-12", icon: "size-8", "icon-xs": "size-6", "icon-sm": "size-7", "icon-lg": "size-10" } } });`;
+
+  test("accepts the canonical control scale and rejects drift", () => {
+    expect(findControlScaleViolations(goodButton, tokens)).toEqual([]);
+    const bad = goodButton.replace('sm: "h-8"', 'sm: "h-9"');
+    expect(findControlScaleViolations(bad, tokens)).toMatchObject([
+      { rule: "Rule 31 (ui-control-scale-tokens)" },
+    ]);
+    const badTokens = tokens.replace("--ctl-sm: 32px", "--ctl-sm: 30px");
+    expect(findControlScaleViolations(goodButton, badTokens)).toMatchObject([
+      { rule: "Rule 31 (ui-control-scale-tokens)" },
+    ]);
+  });
+});
+
+describe("Rule 32: composer-above closed allowlist", () => {
+  const file = "app/src/components/channels/conversation-view.tsx";
+  const slotKey = `${file}#ComposerDock`;
+
+  test("accepts exact allowlist counts and rejects new or stale slots", () => {
+    const sf = sourceFile(
+      "<ComposerDock><Composer /><div /></ComposerDock>",
+      file,
+    );
+    const allowlist = {
+      [slotKey]: { "component:Composer": 1, "tag:div": 1 },
+    };
+    expect(findComposerSlotViolations(sf, file, allowlist)).toEqual([]);
+    const newSlot = sourceFile(
+      "<ComposerDock><Composer /><div /><p /></ComposerDock>",
+      file,
+    );
+    expect(findComposerSlotViolations(newSlot, file, allowlist)).toMatchObject([
+      { rule: "Rule 32 (ui-composer-slot-allowlist)" },
+    ]);
+    const stale = sourceFile("<ComposerDock><Composer /></ComposerDock>", file);
+    expect(findComposerSlotViolations(stale, file, allowlist)).toMatchObject([
+      { rule: "Rule 32 (ui-composer-slot-allowlist)" },
+    ]);
   });
 });

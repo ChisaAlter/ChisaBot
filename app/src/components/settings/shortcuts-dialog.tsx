@@ -120,7 +120,7 @@ function KeycapParts({
             className={cn(
               "inline-flex min-w-6 items-center justify-center rounded-md border px-2 py-1 font-sans text-xs leading-none",
               editable
-                ? "border-border/80 bg-muted/60 text-foreground/85 shadow-[0_1px_0_rgba(0,0,0,0.06)] transition-colors group-hover:border-primary/50 group-hover:text-primary"
+                ? "border-border/80 bg-muted/60 text-foreground/85 shadow-[0_1px_0_rgba(0,0,0,0.06)] transition-colors group-hover:border-primary/50 group-hover:text-primary group-focus-within:bg-muted/80 group-focus-within:text-primary touch:border-primary/50 touch:text-primary"
                 : "cursor-not-allowed border-border/50 bg-muted/40 text-muted-foreground/75",
             )}
           >
