@@ -162,6 +162,11 @@ export async function runChatCoreE2eSuite(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ busySendMode: "queue" }),
     });
+    await fetch(`${baseUrl}/api/me/onboarding`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ completed: true }),
+    });
     const createChannel = async (): Promise<{ id: string; threadId: string }> => {
       const response = await fetch(`${baseUrl}/api/channels`, {
         method: "POST",
