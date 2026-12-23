@@ -45,4 +45,20 @@ describe("Markdown remote image policy", () => {
       ).not.toBeNull();
     });
   });
+
+  test("allows same-origin absolute images", async () => {
+    const { container } = render(
+      <SmoothStreamdown streaming={false}>
+        {"![same](http://localhost/favicon-32.png)"}
+      </SmoothStreamdown>,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector(
+          'img[src="http://localhost/favicon-32.png"]',
+        ),
+      ).not.toBeNull();
+    });
+    expect(container.textContent).not.toContain("Image blocked");
+  });
 });
