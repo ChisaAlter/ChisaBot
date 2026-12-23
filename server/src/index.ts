@@ -149,6 +149,9 @@ export async function startChisaBotServer(
     sourceForCoordinationRun: sources.sourceForCoordinationRun,
     getDeliveryNotifications: () => deliveryNotificationsRef,
     getConversationClient: () => localBackend.client,
+    unpauseThread: async (threadId) => {
+      await localBackend.inbox.startExplicitTurn(threadId);
+    },
     getApprovalComputerTools: () => approvalComputerToolsRef,
     review: (prompt, signal) => modelStack.reviewModel(prompt, signal),
   });
@@ -518,6 +521,7 @@ export async function startChisaBotServer(
     auditStore: bootAuditStore,
     pluginStore: infra.pluginStore,
     approvalService: approvals.approvalService,
+    approvalQuestions: approvals.approvalQuestions,
     confirmations,
     conversationInteractions: infra.conversationInteractions,
     responsibilityStore: infra.responsibilityStore,

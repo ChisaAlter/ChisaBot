@@ -10,8 +10,6 @@ import {
   beginBotCoreAdmission,
   waitForBotCoreSave,
 } from "@/lib/agent-core/core-admission";
-import { type ApprovalInboxData, dismissPersonQuestion } from "@/lib/approvals";
-import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
 import { settleDraftChannel } from "@/lib/channels/draft-channel";
 import {
   type AgentChannel,
@@ -1372,30 +1370,6 @@ export function ChannelChat({
                   // §94.7：提交这一刻机器人还在回答 → 这一句是接着聊，不翻页。busy 在按下发送的同时就变 true，
                   // 等这条消息落地、出现在列表里时它已经是 true 了，那时候再判会把每一次发送都当成「回答中」。
                   noteSendWhileBusy(agentLive);
-                  const openQuestions = (
-                    modelQueryClient.getQueryData<ApprovalInboxData>([
-                      "approvals",
-                    ])?.questions ?? []
-                  ).filter(
-                    (q) =>
-                      (q.channelId === channel.id ||
-                        q.threadId === channel.threadId) &&
-                      q.initiatorKind !== "responsibility",
-                  );
-                  if (openQuestions.length > 0) {
-                    void Promise.all(
-                      openQuestions.map((q) =>
-                        dismissPersonQuestion(q.id).catch(() => null),
-                      ),
-                    ).then(() => {
-                      void modelQueryClient.invalidateQueries({
-                        queryKey: ["approvals"],
-                      });
-                      void modelQueryClient.invalidateQueries({
-                        queryKey: botLifecycleKeys.all,
-                      });
-                    });
-                  }
                   await say(
                     draft.text,
                     skillInstructions,

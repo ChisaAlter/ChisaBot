@@ -1388,9 +1388,6 @@ export async function handleInboxPostRoute(
       });
     }
 
-    if (runner.isStopping(threadId))
-      return Response.json({ queued: false, stopping: true });
-
     const effectiveMode: BusySendMode =
       explicitMode ??
       (context.getBusySendMode
@@ -1408,6 +1405,44 @@ export async function handleInboxPostRoute(
       resolvedInbox,
       new Date().toISOString(),
     );
+
+    // Stop wind-down: persist the message as held/queued before answering, so a reload while the
+    // turn is still stopping cannot lose a message the person already sent.
+    if (runner.isStopping(threadId)) {
+      try {
+        await inbox.enqueue({
+          threadId,
+          ownerUserId: actorId,
+          message,
+          deliveryMode: effectiveMode === "queue" ? "queue" : "steer",
+          holdReason: "user_stop",
+          beforeInsert: async (sql) => {
+            await retainInboxAttachments(sql, { actorId, threadId }, message);
+          },
+        });
+      } catch (error) {
+        throw new LocalConversationError(
+          error instanceof Error ? error.message : "Queue is full",
+          429,
+        );
+      }
+      const saved = await inbox.get(threadId, id);
+      await broadcastInboxUpdated(context, threadId, actorId);
+      return Response.json({
+        queued: true,
+        stopping: true,
+        status: saved?.status ?? "held",
+        mode: effectiveMode === "queue" ? "queue" : "smart",
+        messageId: id,
+        inboxItemId: id,
+        holdReason: saved?.holdReason ?? "user_stop",
+        committedAction: "queued" as TriageCommittedAction,
+        overrideEligible: false,
+        queueOrder: saved?.queueOrder ?? 0,
+        ...(saved ? { item: saved } : {}),
+        ...(fullMessage ? { message: saved?.message ?? message } : {}),
+      });
+    }
 
     // Paused thread: a new message is parked as a held item (never starts a run or clears pause).
     if (await inbox.isPaused(threadId)) {

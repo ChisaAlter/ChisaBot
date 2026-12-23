@@ -483,7 +483,7 @@ describe("handoff resolved base tool names reuse", () => {
         typeof createTurnToolAndResolverAssembly
       >[0]["approvalService"],
       approvalQuestions: {
-        dismissForThread: async () => {},
+        markAnsweredInPlace: async () => {},
       } as unknown as Parameters<
         typeof createTurnToolAndResolverAssembly
       >[0]["approvalQuestions"],
