@@ -131,6 +131,11 @@ export type TurnHandoffRecord = {
 };
 
 const queues = new Map<string, QueuedMessage[]>();
+/** 最近一次 GET /inbox 的线程级运行/暂停控制位（用于暂停态发送路由与空闲态队列可见性）。 */
+const inboxRunning = new Set<string>();
+const inboxPaused = new Set<string>();
+/** 最近一次 GET /inbox / move 响应里的服务端可移动项顺序（含本地隐藏的 worker_result 行）。 */
+const serverMoveOrders = new Map<string, readonly string[]>();
 /** 收件箱恢复出的非终态分诊 / 纠偏元数据（按 threadId -> messageId 叠加到正式历史气泡，绝不凭空拼装 delegated 气泡）。 */
 const restoredTriage = new Map<string, ReadonlyMap<string, RestoredInboxTriage>>();
 /** 非落库 status_check（"你卡住了？"）瞬态状态浮层（按 threadId 隔离，刷新后可从 GET /inbox 恢复）。 */
@@ -514,6 +519,52 @@ export function queuedFor(
   return (threadId && queues.get(threadId)) || EMPTY;
 }
 
+export function inboxRunningFor(threadId: string | null | undefined): boolean {
+  return Boolean(threadId && inboxRunning.has(threadId));
+}
+
+export function inboxPausedFor(threadId: string | null | undefined): boolean {
+  return Boolean(threadId && inboxPaused.has(threadId));
+}
+
+export function useInboxRunning(threadId: string | null | undefined): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => inboxRunningFor(threadId),
+    () => false,
+  );
+}
+
+export function useInboxPaused(threadId: string | null | undefined): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => inboxPausedFor(threadId),
+    () => false,
+  );
+}
+
+export function serverMoveOrderFor(
+  threadId: string | null | undefined,
+): readonly string[] | undefined {
+  return threadId ? serverMoveOrders.get(threadId) : undefined;
+}
+
+const MOVE_ELIGIBLE_STATUSES = new Set([
+  "queued",
+  "held",
+  "paused",
+  "owed",
+  "stopped",
+]);
+
+function moveEligibleOrder(
+  items: readonly { id: string; status?: string }[],
+): string[] {
+  return items
+    .filter((item) => item.status && MOVE_ELIGIBLE_STATUSES.has(item.status))
+    .map((item) => item.id);
+}
+
 export function restoredInboxTriageFor(
   threadId: string | null | undefined,
 ): ReadonlyMap<string, RestoredInboxTriage> {
@@ -609,9 +660,23 @@ export function noteServerDispatch(
   for (const listener of [...serverDispatchListeners]) listener(threadId);
 }
 
-export function clearServerDispatch(threadId: string | null | undefined): void {
+export function clearServerDispatch(
+  threadId: string | null | undefined,
+  runId?: string | null,
+): void {
   if (!threadId) return;
+  const entry = serverDispatches.get(threadId);
+  if (runId && entry?.runId && entry.runId !== runId) return;
   serverDispatches.delete(threadId);
+}
+
+export function serverDispatchMatches(
+  threadId: string | null | undefined,
+  runId: string | null | undefined,
+): boolean {
+  if (!threadId || !runId) return false;
+  const entry = serverDispatches.get(threadId);
+  return Boolean(entry?.runId && entry.runId === runId);
 }
 
 export function serverDispatchPending(
@@ -871,6 +936,7 @@ export type QueueMessageResponse = {
   messageId?: string;
   statusSnapshot?: StatusSnapshot;
   canDemote?: boolean;
+  holdReason?: QueueHoldReason;
   triage?: InboxTriagePayload;
 };
 
@@ -974,7 +1040,23 @@ export async function queueMessage(
     }
     // A confirmed withdrawal can finish before the original POST response arrives.
     if (!queuedFor(threadId).some((other) => other.id === id)) return "queued";
+    if (body.stopping) {
+      // The stopped turn is still winding down after the wait budget: keep the row visible as
+      // failed instead of silently treating it as a normal send while the server still holds it.
+      draftFilesRejected(item.message?.content);
+      update("failed", {
+        error: "上一轮仍在停止中，消息未发出，请稍后重试。",
+      });
+      return "failed";
+    }
     if (!body.queued) {
+      if (inboxPausedFor(threadId)) {
+        // 旧服务端在暂停且 runner 空闲时会回 queued:false；客户端仍按队列暂停语义留住这条，
+        // 等继续队列时再发送，绝不把暂停态消息直接开成新 run。
+        update("held", { deliveryMode: "queue", holdReason: "user_stop" });
+        broadcastInboxSync(threadId);
+        return "queued";
+      }
       set(
         threadId,
         queuedFor(threadId).filter((other) => other.id !== id),
@@ -1028,7 +1110,9 @@ export async function queueMessage(
       );
     else
       update(
-        body.status === "held"
+        body.status === "held" ||
+          (inboxPausedFor(threadId) &&
+            !["paused", "owed", "stopped"].includes(body.status ?? ""))
           ? "held"
           : ["paused", "owed", "stopped"].includes(body.status ?? "")
             ? "paused"
@@ -1036,13 +1120,13 @@ export async function queueMessage(
         {
           ...(body.mode ? { deliveryMode: body.mode } : {}),
           ...(body.steerAction ? { steerAction: body.steerAction } : {}),
+          ...(body.holdReason ? { holdReason: body.holdReason } : {}),
         },
       );
     if (
       committed === "demoted_current_to_background" ||
       committed === "demote_pending_safe_boundary" ||
-      committed === "steer_cut" ||
-      committed === "safe_boundary_steer"
+      committed === "steer_cut"
     ) {
       const workerId =
         body.demotedWorkerId ??
@@ -1079,7 +1163,8 @@ export async function queueMessage(
             ? body.triage.rationaleZh
             : null,
         canRestoreToBackground:
-          body.overrideEligible === true &&
+          (body.overrideEligible === true ||
+            body.triage?.overrideEligible === true) &&
           (body.overrideAction === "restore_interrupted_to_background" ||
             body.triage?.overrideAction ===
               "restore_interrupted_to_background"),
@@ -1167,6 +1252,10 @@ type PatchInboxResponseBody = {
     deliveryMode?: "smart" | "steer" | "queue";
     message?: InboxMessage;
   };
+  clearedItems?: {
+    id: string;
+    deliveryMode?: "smart" | "steer" | "queue";
+  }[];
   items?: {
     id: string;
     status?: string;
@@ -1181,6 +1270,7 @@ function applyServerInboxItems(
   items: PatchInboxResponseBody["items"],
 ): void {
   if (!Array.isArray(items) || items.length === 0) return;
+  serverMoveOrders.set(threadId, moveEligibleOrder(items));
   const order = new Map(
     items.map((item, index) => [
       item.id,
@@ -1252,19 +1342,29 @@ export async function patchInboxMessage(
       return { ok: false };
     }
     if (payload.action === "clear_held") {
+      const clearedIds = Array.isArray(body?.clearedItems)
+        ? new Set(body.clearedItems.map((item) => item.id))
+        : null;
       set(
         threadId,
-        queuedFor(threadId).filter(
-          (other) =>
-            other.status !== "held" &&
-            other.status !== "paused" &&
-            other.status !== "failed",
+        queuedFor(threadId).filter((other) =>
+          clearedIds
+            ? !clearedIds.has(other.id)
+            : other.status !== "held" &&
+              other.status !== "paused" &&
+              other.status !== "failed" &&
+              other.status !== "queued",
         ),
       );
+      inboxPaused.delete(threadId);
       broadcastInboxSync(threadId);
+      void restoreQueue(threadId);
       return { ok: true };
     }
     if (payload.action === "resume_queue") {
+      if (Array.isArray(body?.items) && body.items.length > 0) {
+        applyServerInboxItems(threadId, body.items);
+      }
       set(
         threadId,
         queuedFor(threadId).map((other) =>
@@ -1273,10 +1373,12 @@ export async function patchInboxMessage(
             : other,
         ),
       );
+      inboxPaused.delete(threadId);
       if (typeof body?.nextRunId === "string" && body.nextRunId.trim()) {
         noteServerDispatch(threadId, body.nextRunId);
       }
       broadcastInboxSync(threadId);
+      void restoreQueue(threadId);
       return {
         ok: true,
         ...(body?.dispatched ? { dispatched: true } : {}),
@@ -1303,6 +1405,22 @@ export async function patchInboxMessage(
           if (moved) {
             current.splice(clamped, 0, moved);
             set(threadId, current);
+          }
+        }
+        const serverOrder = serverMoveOrders.get(threadId);
+        if (serverOrder) {
+          const order = [...serverOrder];
+          const at = order.indexOf(payload.id);
+          if (at >= 0) {
+            const clamped = Math.max(
+              0,
+              Math.min(order.length - 1, payload.toIndex),
+            );
+            const [moved] = order.splice(at, 1);
+            if (moved) {
+              order.splice(clamped, 0, moved);
+              serverMoveOrders.set(threadId, order);
+            }
           }
         }
       }
@@ -1407,8 +1525,7 @@ export async function patchInboxMessage(
     if (
       committedAction === "demoted_current_to_background" ||
       committedAction === "demote_pending_safe_boundary" ||
-      committedAction === "steer_cut" ||
-      committedAction === "safe_boundary_steer"
+      committedAction === "steer_cut"
     ) {
       recordTurnHandoff(threadId, {
         fromMessageId: body?.fromMessageId ?? null,
@@ -1427,7 +1544,8 @@ export async function patchInboxMessage(
             ? body.triage.rationaleZh
             : null,
         canRestoreToBackground:
-          body?.overrideEligible === true &&
+          (body?.overrideEligible === true ||
+            body?.triage?.overrideEligible === true) &&
           (body?.overrideAction === "restore_interrupted_to_background" ||
             body?.triage?.overrideAction ===
               "restore_interrupted_to_background"),
@@ -1467,7 +1585,14 @@ export async function patchInboxMessage(
     if (typeof body?.nextRunId === "string" && body.nextRunId.trim()) {
       noteServerDispatch(threadId, body.nextRunId);
     }
+    if (
+      payload.action === "promote_now" &&
+      (body?.dispatched || body?.nextRunId)
+    ) {
+      inboxPaused.delete(threadId);
+    }
     broadcastInboxSync(threadId);
+    void restoreQueue(threadId);
     if (normalized) emit();
     return {
       ok: true,
@@ -1527,17 +1652,18 @@ export function updateLocalFailedMessage(
   return updated;
 }
 
-/** 只有服务端确实保留的 paused/held 项才带 inboxSourceId 走 resumeOne；本地 failed 项服务端没有对应行。 */
+/** 只有服务端 resumeOne 接受的 paused 项才带 inboxSourceId；held 项走 promote_now，本地 failed 项服务端没有对应行。 */
 export function inboxSourceIdForRetry(
   item: Pick<QueuedMessage, "id" | "status">,
 ): string | undefined {
-  return item.status === "paused" || item.status === "held"
-    ? item.id
-    : undefined;
+  return item.status === "paused" ? item.id : undefined;
 }
 
 /** 本地移除一条发送失败的插话（服务端没有对应行，不发 PATCH）。 */
-export function removeLocalFailedMessage(threadId: string, id: string): boolean {
+export function removeLocalFailedMessage(
+  threadId: string,
+  id: string,
+): boolean {
   const current = queuedFor(threadId);
   const next = current.filter(
     (other) => !(other.id === id && other.status === "failed"),
@@ -1689,6 +1815,10 @@ export type InboxState = {
     triageWorkerId?: string | null;
     workerId?: string;
     workerTitle?: string;
+    overrideEligible?: boolean;
+    overrideAction?: string;
+    overrideExpiresAt?: number | string;
+    safeBoundaryRequired?: boolean;
     triage?: InboxTriagePayload;
     message: { content?: unknown; metadata?: InboxMessage["metadata"] };
   }[];
@@ -1740,13 +1870,28 @@ function sameRestoredTriageMap(
       left.messageId !== right.messageId ||
       left.status !== right.status ||
       left.committedAction !== right.committedAction ||
+      left.action !== right.action ||
+      left.subIntent !== right.subIntent ||
+      left.phase !== right.phase ||
       left.confidence !== right.confidence ||
+      left.lowConfidence !== right.lowConfidence ||
+      left.fallbackUsed !== right.fallbackUsed ||
       left.canOverride !== right.canOverride ||
+      left.overrideEligible !== right.overrideEligible ||
       left.recommendedOverride !== right.recommendedOverride ||
+      left.overrideAction !== right.overrideAction ||
       left.overrideExpiresAt !== right.overrideExpiresAt ||
+      left.safeBoundaryRequired !== right.safeBoundaryRequired ||
+      left.rationaleZh !== right.rationaleZh ||
+      left.degradedReason !== right.degradedReason ||
+      left.suspectedStall !== right.suspectedStall ||
       left.taskId !== right.taskId ||
       left.taskTitle !== right.taskTitle ||
-      left.reason !== right.reason
+      left.demotedWorkerId !== right.demotedWorkerId ||
+      left.demotedTaskTitle !== right.demotedTaskTitle ||
+      left.reason !== right.reason ||
+      JSON.stringify(left.statusSnapshot) !==
+        JSON.stringify(right.statusSnapshot)
     ) {
       return false;
     }
@@ -1758,6 +1903,21 @@ function sameRestoredTriageMap(
 export function applyInboxState(threadId: string, state: InboxState) {
   const current = queuedFor(threadId);
   const own = new Set(ownIds());
+  const wasRunning = inboxRunning.has(threadId);
+  const wasPaused = inboxPaused.has(threadId);
+  if (state.running) inboxRunning.add(threadId);
+  else inboxRunning.delete(threadId);
+  if (state.paused === true) inboxPaused.add(threadId);
+  else inboxPaused.delete(threadId);
+  const flagsChanged =
+    wasRunning !== inboxRunning.has(threadId) ||
+    wasPaused !== inboxPaused.has(threadId);
+  const nextMoveOrder = moveEligibleOrder(state.items);
+  const prevMoveOrder = serverMoveOrders.get(threadId);
+  const moveOrderChanged =
+    JSON.stringify(prevMoveOrder ?? []) !== JSON.stringify(nextMoveOrder);
+  if (nextMoveOrder.length > 0) serverMoveOrders.set(threadId, nextMoveOrder);
+  else serverMoveOrders.delete(threadId);
   // `delegated` 项已由后端落库为正式对话消息：绝不放入本地收件箱气泡队列（避免刷新后双影或主回合结束重复补发），
   // 仅在下方提取尚未终态的分诊与纠偏能力元数据并叠加到对应 `messageId`。
   const active = new Map(
@@ -1790,11 +1950,13 @@ export function applyInboxState(threadId: string, state: InboxState) {
       const nextStatus: QueuedStatus =
         item.status === "held"
           ? "held"
-          : item.status === "queued" && !state.paused
-            ? "queued"
-            : resolvedHoldReason
-              ? "held"
-              : "paused";
+          : item.status === "paused"
+            ? "paused"
+            : item.status === "queued" && !state.paused
+              ? "queued"
+              : resolvedHoldReason
+                ? "held"
+                : "paused";
       next.push({
         ...rest,
         ...visibleMessage(item),
@@ -1828,11 +1990,13 @@ export function applyInboxState(threadId: string, state: InboxState) {
     const nextStatus: QueuedStatus =
       item.status === "held"
         ? "held"
-        : item.status === "queued" && !state.paused
-          ? "queued"
-          : resolvedHoldReason
-            ? "held"
-            : "paused";
+        : item.status === "paused"
+          ? "paused"
+          : item.status === "queued" && !state.paused
+            ? "queued"
+            : resolvedHoldReason
+              ? "held"
+              : "paused";
     if (text || Array.isArray(item.message.content))
       next.push({
         id: item.id,
@@ -1916,6 +2080,10 @@ export function applyInboxState(threadId: string, state: InboxState) {
       Boolean(item.triageWorkerId) ||
       Boolean(item.demotedWorkerId) ||
       Boolean(item.workerId) ||
+      typeof item.overrideEligible === "boolean" ||
+      item.overrideAction !== undefined ||
+      item.overrideExpiresAt !== undefined ||
+      typeof item.safeBoundaryRequired === "boolean" ||
       item.status === "delegated";
     if (!hasTriageSignal) continue;
     if (
@@ -1924,7 +2092,11 @@ export function applyInboxState(threadId: string, state: InboxState) {
       !item.triageWorkerId &&
       !item.demotedWorkerId &&
       !item.workerId &&
-      item.triage?.overrideEligible !== true
+      item.triage?.overrideEligible !== true &&
+      item.overrideEligible !== true &&
+      item.overrideAction === undefined &&
+      item.overrideExpiresAt === undefined &&
+      item.safeBoundaryRequired === undefined
     ) {
       continue;
     }
@@ -1946,6 +2118,18 @@ export function applyInboxState(threadId: string, state: InboxState) {
         : {}),
       ...(item.workerId ? { workerId: item.workerId } : {}),
       ...(item.workerTitle ? { workerTitle: item.workerTitle } : {}),
+      ...(typeof item.overrideEligible === "boolean"
+        ? { overrideEligible: item.overrideEligible }
+        : {}),
+      ...(item.overrideAction !== undefined
+        ? { overrideAction: item.overrideAction }
+        : {}),
+      ...(item.overrideExpiresAt !== undefined
+        ? { overrideExpiresAt: item.overrideExpiresAt }
+        : {}),
+      ...(typeof item.safeBoundaryRequired === "boolean"
+        ? { safeBoundaryRequired: item.safeBoundaryRequired }
+        : {}),
       ...(item.statusSnapshot ? { statusSnapshot: item.statusSnapshot } : {}),
       ...(item.messageId ? { messageId: item.messageId } : {}),
     };
@@ -1970,7 +2154,8 @@ export function applyInboxState(threadId: string, state: InboxState) {
 
   const queueChanged = JSON.stringify(next) !== JSON.stringify(current);
   if (queueChanged) set(threadId, next);
-  else if (triageChanged || overlaysChanged) emit();
+  else if (triageChanged || overlaysChanged || flagsChanged || moveOrderChanged)
+    emit();
 }
 
 /**
@@ -2083,6 +2268,9 @@ export function resetPrefetchedInboxState(): void {
 /** 切换运行环境时清空全部内存收件箱队列、分诊恢复与预取状态。 */
 export function resetQueuedMessages(): void {
   queues.clear();
+  inboxRunning.clear();
+  inboxPaused.clear();
+  serverMoveOrders.clear();
   restoredTriage.clear();
   statusOverlays.clear();
   turnHandoffs.clear();

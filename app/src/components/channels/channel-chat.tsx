@@ -49,7 +49,7 @@ import {
   unfinishedTurnReason,
 } from "@/lib/conversations/stopped-turn";
 import { withStoredTail } from "@/lib/conversations/thread-activity";
-import { inboxState } from "@/lib/conversations/thread-inbox";
+import { inboxState, useInboxPaused } from "@/lib/conversations/thread-inbox";
 import {
   HISTORY_RETRY_DELAYS_MS,
   INITIAL_TAIL_MESSAGES,
@@ -1026,6 +1026,7 @@ export function ChannelChat({
     sendInFlightRef,
     setRunError,
     setTurnsInFlight,
+    skillCommands,
     syncControl,
     turnFailure,
     turnsRef,
@@ -1055,6 +1056,7 @@ export function ChannelChat({
     runtimeAgentId,
     sayRef,
     setRunError,
+    setThreadLive,
     stopRequestedRef,
     syncControl,
     turnFailure,
@@ -1157,11 +1159,13 @@ export function ChannelChat({
     setTriageClock,
     stoppedTurns,
     threadId: channel.threadId,
+    threadLive,
     threadWorkers,
     triageClock,
     withdrawInboxItem,
   });
   const stopAndRetryRef = useRef(false);
+  const inboxPaused = useInboxPaused(channel.threadId);
   useHotkey(
     "stop-generation",
     (event) => {
@@ -1291,8 +1295,9 @@ export function ChannelChat({
                 if (stopAndRetryRef.current) return;
                 stopAndRetryRef.current = true;
                 try {
-                  await stopTask();
-                  retryUnanswered();
+                  const accepted = await stopTask();
+                  if (!accepted) return;
+                  await retryUnanswered();
                 } finally {
                   stopAndRetryRef.current = false;
                 }
@@ -1395,7 +1400,7 @@ export function ChannelChat({
                * middle of an answer: a second turn racing the first on one thread, with a fabricated
                * result stitched over a tool call that is still executing.
                */
-              pending={agentLive}
+              pending={agentLive || inboxPaused}
               /*
                * A channel outlives its turns, so it is the screen where waiting is worth offering. A
                * correction typed mid-answer is held here, in this tab, and runs as one follow-up turn the
@@ -1426,6 +1431,12 @@ export function ChannelChat({
                */
               stopped={runError ?? undefined}
               stoppedTurns={heldView.stops}
+              hasQueuedInbox={inboxQueue.some(
+                (item) =>
+                  item.status === "queued" ||
+                  item.status === "held" ||
+                  item.status === "paused",
+              )}
               stopping={stopping}
               stopFailed={stopRequest.failed}
               onRetryStop={stopRequest.retry}

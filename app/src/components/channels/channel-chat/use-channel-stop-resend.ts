@@ -59,11 +59,25 @@ type UseChannelStopResendParams = {
     ) => Promise<string>
   >;
   setRunError: (value: React.SetStateAction<string | null>) => void;
+  setThreadLive?: (value: React.SetStateAction<boolean>) => void;
   stopRequestedRef: React.RefObject<boolean>;
   syncControl: React.RefObject<ConversationSyncControl>;
   turnFailure: React.RefObject<string | null>;
   turnsRef: React.RefObject<number>;
 };
+
+function lastVisibleUserIndex(
+  messages: readonly Message[],
+  heldIds: ReadonlySet<string>,
+) {
+  for (let at = messages.length - 1; at >= 0; at -= 1) {
+    const message = messages[at];
+    if (message?.role !== "user") continue;
+    if (heldIds.has(message.id)) continue;
+    return at;
+  }
+  return -1;
+}
 
 export function useChannelStopResend(params: UseChannelStopResendParams) {
   const {
@@ -75,6 +89,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     runtimeAgentId,
     sayRef,
     setRunError,
+    setThreadLive,
     stopRequestedRef,
     syncControl,
     turnFailure,
@@ -114,7 +129,8 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
   const stopTask = () => {
     const target = agentRef.current;
     const handle = target.captureStop();
-    const userId = target.messages[lastUserIndex(target.messages)]?.id;
+    const userId =
+      target.messages[lastVisibleUserIndex(target.messages, heldIds)]?.id;
     // The server pauses what the stopped turn read or had queued; pick that up promptly.
     const threadId = channel.threadId;
     for (const timerId of stopRestoreTimersRef.current) clearTimeout(timerId);
@@ -129,12 +145,23 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     // Also blocks inbox fallback after Stop during a frontend tool handoff.
     stopRequestedRef.current = true;
     awaitingReply.current = false;
+    setThreadLive?.(false);
     return stopRequest
       .send(handle, () => {
         if (userId && agentRef.current === target) markStopped(userId, true);
       })
       .then(async (accepted) => {
-        if (accepted) await waitForTurnIdle();
+        if (!accepted) {
+          stopRequestedRef.current = false;
+          return false;
+        }
+        await waitForTurnIdle();
+        stopRequestedRef.current = false;
+        return true;
+      })
+      .catch(() => {
+        stopRequestedRef.current = false;
+        return false;
       });
   };
 
@@ -328,12 +355,12 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
    * 重发「发出去但没有回答」的那一条（刷新后才认出来的那种，P1 2026-10-20）：从它那里重发一轮，
    * 走和「重新生成」同一条路（服务器分支截断 → 复用用户消息再发）。
    */
-  const retryUnanswered = useCallback(() => {
+  const retryUnanswered = useCallback(async () => {
     const list = agentRef.current.messages;
-    const at = lastUserIndex(list);
+    const at = lastVisibleUserIndex(list, heldIds);
     const user = at >= 0 ? list[at] : undefined;
     if (!user) return;
-    void resendRef
+    await resendRef
       .current(
         user.id,
         "regenerate",
@@ -341,7 +368,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         user.id,
       )
       .catch(reportRetryRefusal);
-  }, [reportRetryRefusal, agentRef]);
+  }, [reportRetryRefusal, agentRef, heldIds]);
   const editAndResend = useCallback(
     async (
       messageId: string,
@@ -433,11 +460,11 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
   }, []);
   const withdrawUnanswered = useCallback(async () => {
     const list = agentRef.current.messages;
-    const at = lastUserIndex(list);
+    const at = lastVisibleUserIndex(list, heldIds);
     const target = at >= 0 ? list[at] : undefined;
     if (!target) return;
     await withdrawRef.current(target.id).catch(reportRetryRefusal);
-  }, [reportRetryRefusal, agentRef]);
+  }, [reportRetryRefusal, agentRef, heldIds]);
 
   return {
     editAndResend,

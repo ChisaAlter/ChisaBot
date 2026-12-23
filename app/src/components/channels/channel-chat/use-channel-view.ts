@@ -35,6 +35,7 @@ type UseChannelViewParams = {
   setTriageClock: (value: React.SetStateAction<number>) => void;
   stoppedTurns: Set<string>;
   threadId?: string;
+  threadLive?: boolean;
   threadWorkers: UseQueryResult<WorkerView[], Error>;
   triageClock: number;
   withdrawInboxItem: (id: string) => void;
@@ -58,6 +59,7 @@ export function useChannelView(params: UseChannelViewParams) {
     setTriageClock,
     stoppedTurns,
     threadId,
+    threadLive = false,
     threadWorkers,
     triageClock,
     withdrawInboxItem,
@@ -88,9 +90,15 @@ export function useChannelView(params: UseChannelViewParams) {
     stoppedTurns,
   ]);
   // 归属 QueueDock 的排队/暂停/失败项严格不进入主对话流（杜绝假「这一轮没有收到回答」与「已暂停」杂讯）。
+  // 空闲态下尚未被认领的 queued 项也收进 QueueDock，避免 inbox 有 queued 项但界面完全不可见。
   const dockIds = useMemo(
-    () => new Set(selectQueueDockItems(inboxQueue).map((item) => item.id)),
-    [inboxQueue],
+    () =>
+      new Set(
+        selectQueueDockItems(inboxQueue, {
+          includeQueued: !chatBusy && !threadLive,
+        }).map((item) => item.id),
+      ),
+    [chatBusy, inboxQueue, threadLive],
   );
   // 运行中智能插话消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
   const displayMessages = useMemo(() => {
@@ -132,9 +140,13 @@ export function useChannelView(params: UseChannelViewParams) {
       } else if (item.status === "paused" || item.status === "held") {
         map.set(item.id, {
           status: "paused",
-          retryLabel: "发送这条",
+          ...(item.status === "paused"
+            ? {
+                retryLabel: "发送这条",
+                onRetry: () => sendPausedInboxItem(item.id),
+              }
+            : {}),
           withdrawLabel: "撤回",
-          onRetry: () => sendPausedInboxItem(item.id),
           onWithdraw: () => withdrawInboxItem(item.id),
         });
       } else {
@@ -200,7 +212,7 @@ export function useChannelView(params: UseChannelViewParams) {
         if (worker?.title && !info.taskTitle && !info.demotedTaskTitle) {
           enriched = { ...info, taskTitle: worker.title };
         }
-      } else if (info.status !== "detecting" && !chatBusy) {
+      } else if (info.status !== "detecting") {
         const at = indexById.get(messageId);
         if (
           at !== undefined &&
@@ -241,7 +253,6 @@ export function useChannelView(params: UseChannelViewParams) {
     mergedTriageByMessageId,
     threadWorkers.data,
     displayMessages,
-    chatBusy,
     triageClock,
   ]);
 

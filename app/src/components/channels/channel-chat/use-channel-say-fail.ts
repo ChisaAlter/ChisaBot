@@ -57,6 +57,7 @@ type UseChannelSayFailParams = {
   sendInFlightRef: React.RefObject<boolean>;
   setRunError: (value: React.SetStateAction<string | null>) => void;
   setTurnsInFlight: (value: React.SetStateAction<number>) => void;
+  skillCommands?: readonly { id: string; prompt?: string }[];
   syncControl: React.RefObject<ConversationSyncControl>;
   turnFailure: React.RefObject<string | null>;
   turnsRef: React.RefObject<number>;
@@ -82,6 +83,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
     sendInFlightRef,
     setRunError,
     setTurnsInFlight,
+    skillCommands,
     syncControl,
     turnFailure,
     turnsRef,
@@ -211,6 +213,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
       onRunStartedEvent: () => {
         runEventSeenRef.current = true;
         noteRunProgress.current();
+        stopRequestedRef.current = false;
         if (!awaitingReply.current) setRunError(null);
       },
       // Both surfaces fall back to the same sentence, from the same place, so a person who uses
@@ -223,6 +226,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
             "DSH_RUN_CANCELLED" ||
           event?.message === "This run was stopped."
         ) {
+          stopRequestedRef.current = false;
           awaitingReply.current = false;
           return;
         }
@@ -240,6 +244,9 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           return;
         }
         fail(stoppedReason(error));
+      },
+      onRunFinalized: () => {
+        stopRequestedRef.current = false;
       },
       onRunFinishedEvent: ({ event }) => {
         noteRunProgress.current();
@@ -335,9 +342,18 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           ) as typeof target.messages,
         );
       try {
+        const resolvedSkillInstructions = (item.skillIds ?? [])
+          .map(
+            (id) => skillCommands?.find((command) => command.id === id)?.prompt,
+          )
+          .filter((instruction): instruction is string => Boolean(instruction));
+        const skillInstructions =
+          resolvedSkillInstructions.length > 0
+            ? resolvedSkillInstructions
+            : (item.message?.metadata?.chisabotInbox?.skillInstructions ?? []);
         return await sayRef.current(
           item.text,
-          [],
+          skillInstructions,
           [],
           item.message?.content,
           item.status === "paused" ? item.id : undefined,

@@ -1,5 +1,6 @@
 import { IconHelpCircle } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   extractQuestionOptions,
   StructuredQuestionBody,
@@ -35,6 +36,7 @@ export function PendingQuestion({
   replyToExcerpt,
   replyToMessageId,
   fullWidth = false,
+  busy: externalBusy = false,
 }: {
   channelId: string;
   onAnswer?: (response: string) => unknown;
@@ -42,15 +44,21 @@ export function PendingQuestion({
   replyToExcerpt?: string | null;
   replyToMessageId?: string | null;
   fullWidth?: boolean;
+  /** 当前对话仍在回答（或服务端仍在跑）：结构化与非结构化回答都必须走同一忙碌守卫。 */
+  busy?: boolean;
 }) {
   const cache = useQueryClient();
   const visibility = useKeptVisibility();
+  const [answeredIds, setAnsweredIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const inbox = useQuery(
     approvalInboxOptions({ poll: () => visibility.get() }),
   );
   const bots = useQuery(agentListQueryOptions());
   const question = (inbox.data?.questions ?? []).find(
-    (candidate) => candidate.channelId === channelId,
+    (candidate) =>
+      candidate.channelId === channelId && !answeredIds.has(candidate.id),
   );
   const active = Boolean(question);
   const shown = useRetainedValue(question ?? null);
@@ -68,6 +76,8 @@ export function PendingQuestion({
       initiatorKind?: string;
       answers?: Record<string, unknown>;
     }) => {
+      if (externalBusy)
+        throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
       // CB-147：结构化表单答案必须经服务端 schema 校验与渲染——不走会话消息捷径。
       if (
         !input.answers &&
@@ -75,7 +85,21 @@ export function PendingQuestion({
         input.initiatorKind !== "responsibility"
       ) {
         await onAnswer(input.response);
-        await dismissPersonQuestion(input.id).catch(() => null);
+        setAnsweredIds((prev) => {
+          const next = new Set(prev);
+          next.add(input.id);
+          return next;
+        });
+        try {
+          await dismissPersonQuestion(input.id);
+        } catch (error) {
+          toast.error(
+            formatUserError(
+              error,
+              "回答已发送，但问题卡片没能关闭，请稍后重试。",
+            ),
+          );
+        }
         return;
       }
       await answerPersonQuestion(input.id, input.response, input.answers);

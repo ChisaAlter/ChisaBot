@@ -234,6 +234,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
         {/* 机器人在这个对话里问的问题：回答框就放在输入框上面（DESIGN.md §110），
           侧栏那个数点进来之后原来没有任何可做的事。 */}
         <PendingQuestion
+          busy={chatBusy || threadLive}
           channelId={channel.id}
           fullWidth
           onAnswer={handlePendingQuestionAnswer}
@@ -273,11 +274,13 @@ export function useChannelControls(params: UseChannelControlsParams) {
       handoffNoticeReady,
       noticeReady,
       channelActive,
+      chatBusy,
       coreNotReady,
       needsSetup,
       handlePendingQuestionAnswer,
       handleHandoffResumeRun,
       handleToolOutcomeResolved,
+      threadLive,
     ],
   );
 
