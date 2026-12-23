@@ -9,7 +9,7 @@
  * 写进来的每一行都当作授权声明对待。
  */
 import type { Database } from "../db/client";
-import { TaskCenterError } from "./service";
+import { TaskCenterError } from "./errors";
 
 const MAX_ROOTS = 50;
 const PATH_LIMIT = 500;

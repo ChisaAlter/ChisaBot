@@ -285,7 +285,6 @@ export function createRuntimeResourceLockRegistry(): RuntimeResourceLockRegistry
           conflict: active.get(key)?.holder ?? null,
         });
       }, timeoutMs);
-      timer.unref?.();
       options.signal?.addEventListener("abort", onAbort, { once: true });
       queue.push(waiter);
       waiters.set(key, queue);

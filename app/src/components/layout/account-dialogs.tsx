@@ -1,9 +1,15 @@
 import { useState } from "react";
 import { lazyDialog } from "@/components/ui/lazy-dialog";
 import { useWindowEvent } from "@/hooks";
+import {
+  ACCOUNT_DIALOG_OPEN_EVENT,
+  type AccountDialog,
+  openAccountDialog,
+} from "./account-dialog-events";
 
-type AccountDialog = "profile" | "pair-phone" | "brand";
-const OPEN_EVENT = "chisabot-account-dialog";
+export type { AccountDialog };
+export { openAccountDialog };
+
 const ProfileDialog = lazyDialog(() =>
   import("./profile-dialog").then((m) => m.ProfileDialog),
 );
@@ -20,16 +26,10 @@ export function preloadAccountDialog(dialog: AccountDialog) {
   else BrandDialog.preload();
 }
 
-export function openAccountDialog(dialog: AccountDialog) {
-  window.dispatchEvent(
-    new CustomEvent<AccountDialog>(OPEN_EVENT, { detail: dialog }),
-  );
-}
-
 /** Owned by the signed-in route, not by the desktop/mobile copies of each trigger. */
 export function AccountDialogsHost() {
   const [active, setActive] = useState<AccountDialog | null>(null);
-  useWindowEvent(OPEN_EVENT, (event) => {
+  useWindowEvent(ACCOUNT_DIALOG_OPEN_EVENT, (event) => {
     setActive((event as CustomEvent<AccountDialog>).detail);
   });
   const close = (open: boolean) => {

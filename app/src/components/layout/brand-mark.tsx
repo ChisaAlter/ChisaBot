@@ -21,7 +21,7 @@ import {
   useUserPreferences,
 } from "@/lib/settings/message-list";
 import { DEFAULT_USER_PREFERENCES } from "../../../../shared/user-preferences";
-import { openAccountDialog } from "./account-dialogs";
+import { openAccountDialog } from "./account-dialog-events";
 
 /**
  * 左上角的品牌名：前一段品牌红粗体（默认「Chisa」），后一段普通字（默认「Bot」）。

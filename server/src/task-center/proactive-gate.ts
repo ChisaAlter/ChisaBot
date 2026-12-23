@@ -31,7 +31,7 @@ import {
 } from "../../../shared/task-center-proactive";
 import type { Database } from "../db/client";
 import { toIsoString as iso } from "../lib/runtime-helpers";
-import { TaskCenterError } from "./service";
+import { TaskCenterError } from "./errors";
 
 type Sql = Pick<Database["$client"], "unsafe">;
 

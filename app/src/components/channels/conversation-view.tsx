@@ -44,6 +44,8 @@ import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import { deleteChatFile } from "@/lib/chat-files";
 import { useConversation } from "@/lib/conversations/conversation";
 import {
+  queueMessage,
+  restoreQueue,
   type StatusOverlayItem,
   type TurnHandoffRecord,
   useQueuedMessages,
@@ -288,6 +290,7 @@ export function ConversationView({
   interactionObservationSink?: InteractionObservationSink;
 }) {
   const conversation = useConversation();
+  const conversationScope = useConversationScope();
   const queryClient = useQueryClient();
   /*
    * THE QUEUE LIVES HERE BECAUSE BOTH HALVES OF IT DO.
@@ -478,13 +481,45 @@ export function ConversationView({
       if (messages.length === 0) {
         return;
       }
+      const threadId = conversationScope?.threadId;
+      if (threadId) {
+        void Promise.all(
+          messages.map(async (entry) => {
+            const message = {
+              id: entry.id,
+              role: "user",
+              content: toMessageContent(entry.text.trim(), entry.attachments),
+              metadata: { createdAt: new Date().toISOString() },
+            } as Message;
+            const outcome = await queueMessage(
+              threadId,
+              { message, skillIds: entry.commandIds },
+              entry.id,
+              { mode: "queue", parkWhenInactive: true },
+            );
+            return { entry, outcome };
+          }),
+        ).then((results) => {
+          const failed = results
+            .filter((result) => result.outcome !== "queued")
+            .map((result) => result.entry);
+          if (failed.length > 0) {
+            heldBack.current = true;
+            setDrainFailed(true);
+            apply({ messages: failed, type: "restore" });
+          } else {
+            void restoreQueue(threadId);
+          }
+        });
+        return;
+      }
       // Before the restore, not after: the effect reads both off refs, and the guard has to be
       // true by the moment the queue is non-empty again rather than one statement later.
       heldBack.current = true;
       setDrainFailed(true);
       apply({ messages, type: "restore" });
     },
-    [apply],
+    [apply, conversationScope?.threadId],
   );
 
   const start = async (draft: ComposerDraft) => {
@@ -701,6 +736,7 @@ export function ConversationView({
     queueToServer,
     submit,
     apply,
+    threadId: conversationScope?.threadId,
   });
   // 提交阶段再写，不在渲染里改 ref（并发渲染可能丢弃这次渲染）；layout effect 先于任何用户事件执行。
   useLayoutEffect(() => {
@@ -713,6 +749,7 @@ export function ConversationView({
       queueToServer,
       submit,
       apply,
+      threadId: conversationScope?.threadId,
     };
   });
   const submitDraft = useCallback(
@@ -722,20 +759,37 @@ export function ConversationView({
   const stopRun = useCallback(() => latest.current.onStop?.(), []);
   const retryStopRun = useCallback(() => latest.current.onRetryStop?.(), []);
   const queueDraft = useCallback((draft: ComposerDraft, mode?: BusySendMode) => {
-    const { queueToServer: toServer, submit: runSubmit } = latest.current;
+    const { queueToServer: toServer, submit: runSubmit, threadId } = latest.current;
     if (!toServer) {
+      if (threadId) {
+        const id = newId();
+        const message = {
+          id,
+          role: "user",
+          content: toMessageContent(draft.text.trim(), draft.attachments),
+          metadata: { createdAt: new Date().toISOString() },
+        } as Message;
+        void queueMessage(
+          threadId,
+          { message, skillIds: draft.commandIds },
+          id,
+          { mode: mode ?? "queue", parkWhenInactive: true },
+        ).then((outcome) => {
+          if (outcome === "send") latest.current.submit(draft, false);
+        });
+        return;
+      }
       runSubmit(draft, true);
       return;
     }
     void toServer(draft, mode).then((outcome) => {
-      if (outcome === "send") latest.current.submit(draft, true);
+      if (outcome === "send") latest.current.submit(draft, false);
     });
   }, []);
   const commandNames = useMemo(
     () => (commands ?? []).map((command) => command.name).join(","),
     [commands],
   );
-  const conversationScope = useConversationScope();
   const serverQueued = useQueuedMessages(conversationScope?.threadId);
   const queuedAttachmentCount = useMemo(() => {
     const localCount = queued.reduce(

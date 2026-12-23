@@ -71,6 +71,7 @@ import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import type { AppearanceMode } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { openAccountDialog, preloadAccountDialog } from "./account-dialogs";
+import { preloadSidebarForTarget } from "./sidebar-preload";
 
 const ACCOUNT_MODE_OPTIONS: readonly {
   value: AppearanceMode;
@@ -134,16 +135,12 @@ export function MiniTipPortal({ tip }: { tip: MiniTipState | null }) {
   );
 }
 
-function preloadSettingsSidebar() {
-  void import("@/components/settings/settings-sidebar").catch(() => undefined);
-}
-
 function preloadSettingsRoute(
   router: ReturnType<typeof useRouter>,
   to: "/settings" | "/settings/connection" | "/settings/schedules",
 ) {
   void router.preloadRoute({ to }).catch(() => undefined);
-  preloadSettingsSidebar();
+  preloadSidebarForTarget(to);
 }
 
 function nextAppearanceMode(mode: AppearanceMode): AppearanceMode {

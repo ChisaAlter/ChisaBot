@@ -126,12 +126,12 @@ describe("Wave 1 Server Runtime Bugfix Regressions", () => {
     dbHandle = await createPgliteDatabase(`pglite://${dbDir}/db`);
     await ensureAllRuntimeTables(dbHandle.db.$client);
     backend = await createLocalConversations(dbHandle.db);
-  });
+  }, 60_000);
 
   afterAll(async () => {
-    await dbHandle.close();
+    if (dbHandle) await dbHandle.close();
     rmSync(dbDir, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   test("P0 #1a: reconnectVerifiedDshHost aborts immediately on stopSignal without invoking onReconnectTimeout", async () => {
     const missingFile = join(dbDir, "nonexistent-dsh-connection.json");

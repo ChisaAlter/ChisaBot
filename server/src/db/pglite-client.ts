@@ -101,12 +101,13 @@ export function parsePgliteDataDir(databaseUrl: string): string {
     );
   }
 
-  // Windows drive paths: pglite:///C:/Users/... or pglite://C:/Users/...
-  if (/^\/[A-Za-z]:\//.test(decoded)) {
-    return decoded.slice(1);
+  // Windows drive paths: pglite:///C:/Users/..., pglite://C:/Users/... or pglite://C:\Users\...
+  const normalized = decoded.replace(/\\/g, "/");
+  if (/^\/[A-Za-z]:\//.test(normalized)) {
+    return normalized.slice(1);
   }
-  if (/^[A-Za-z]:\//.test(decoded)) {
-    return decoded;
+  if (/^[A-Za-z]:\//.test(normalized)) {
+    return normalized;
   }
   if (decoded.startsWith("/")) {
     return decoded;

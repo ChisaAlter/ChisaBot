@@ -42,17 +42,14 @@ import {
   withConfirmToolCall,
   withToolAbort,
 } from "../confirmations/context";
+import { HumanHasControlError } from "./client";
 import {
   HUMAN_CONTROL_ZH,
   isUnattendedInitiator,
   noteHumanControlBlock,
   suspendsOnHumanControl,
 } from "./control-blocks";
-import {
-  type ActionActor,
-  type ComputerGateway,
-  HumanHasControlError,
-} from "./gateway";
+import type { ActionActor, ComputerGateway } from "./gateway";
 import type { ControlState } from "./schema";
 
 /**

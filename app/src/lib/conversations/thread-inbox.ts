@@ -1,6 +1,16 @@
 import type { Message } from "@ag-ui/core";
 import { useCallback, useSyncExternalStore } from "react";
 import {
+  type InboxItemView,
+  type InboxStateView,
+  inboxStateViewSchema,
+  type PatchInboxResponse,
+  patchInboxResponseSchema,
+  queueMessageResponseSchema,
+  type InboxTriagePayload as SharedInboxTriagePayload,
+  type QueueMessageResponse as SharedQueueMessageResponse,
+} from "../../../../shared/inbox";
+import {
   isMidTurnTriageStatus,
   isQueueHoldReason,
   isTriageAction,
@@ -288,31 +298,7 @@ export type CommittedTriageAction =
   | TriageCommittedAction
   | LegacyTriageCommittedAction;
 
-export type InboxTriagePayload = {
-  status?: unknown;
-  action?: unknown;
-  subIntent?: unknown;
-  committedAction?: unknown;
-  confidence?: unknown;
-  lowConfidence?: unknown;
-  fallbackUsed?: unknown;
-  rationaleZh?: unknown;
-  phase?: unknown;
-  degradedReason?: unknown;
-  suspectedStall?: unknown;
-  overrideEligible?: unknown;
-  overrideAction?: unknown;
-  suggestedOverride?: unknown;
-  overrideExpiresAt?: unknown;
-  safeBoundaryRequired?: unknown;
-  workerId?: unknown;
-  workerTitle?: unknown;
-  demotedWorkerId?: unknown;
-  demotedTaskTitle?: unknown;
-  messageId?: unknown;
-  reason?: unknown;
-  statusSnapshot?: unknown;
-};
+export type InboxTriagePayload = SharedInboxTriagePayload;
 
 export type RestoredInboxTriage = MidTurnTriageInfo & {
   committedAction?: CommittedTriageAction;
@@ -1066,36 +1052,7 @@ const api = (threadId: string) =>
  * 机器人正在回答时发一条：进收件箱。返回 "queued" = 已排队；"send" = 那一轮刚好已经结束，调用方照常发送。
  * 失败（网络、排队满）时气泡标成失败，可以重试或撤回。
  */
-export type QueueMessageResponse = {
-  queued?: boolean;
-  status?: string;
-  stopping?: boolean;
-  mode?: "smart" | "steer" | "queue";
-  steerAction?: QueuedSteerAction;
-  committedAction?: CommittedTriageAction | string;
-  overrideEligible?: boolean;
-  overrideAction?: TriageOverrideAction | string;
-  overrideExpiresAt?: number | string;
-  workerId?: string;
-  workerTitle?: string;
-  demotedWorkerId?: string;
-  demotedTaskTitle?: string;
-  demotedWorker?: {
-    id?: string;
-    title?: string;
-    status?: string;
-    mode?: string;
-  };
-  fromMessageId?: string;
-  fromRunId?: string;
-  nextRunId?: string;
-  commandId?: string;
-  messageId?: string;
-  statusSnapshot?: StatusSnapshot;
-  canDemote?: boolean;
-  holdReason?: QueueHoldReason;
-  triage?: InboxTriagePayload;
-};
+export type QueueMessageResponse = SharedQueueMessageResponse;
 
 export async function queueMessage(
   threadId: string,
@@ -1195,7 +1152,9 @@ export async function queueMessage(
                 : `发送失败（HTTP ${response.status}）`;
         throw new Error(serverMessage);
       }
-      const body = (await response.json()) as QueueMessageResponse | null;
+      const rawBody = await response.json().catch(() => null);
+      const parsedBody = queueMessageResponseSchema.safeParse(rawBody);
+      const body = parsedBody.success ? parsedBody.data : null;
       if (!body || typeof body.queued !== "boolean") {
         definiteFailure = true;
         throw new Error("服务端返回了无效的收件箱响应");
@@ -1421,51 +1380,9 @@ export type PatchInboxResult = {
   code?: string;
 };
 
-type PatchInboxResponseBody = {
-  ok?: boolean;
-  withdrawn?: boolean;
-  status?: string;
-  messageId?: string;
-  steerAction?: QueuedSteerAction;
-  dispatched?: boolean;
-  nextRunId?: string;
-  commandId?: string;
-  committedAction?: string;
-  overrideEligible?: boolean;
-  overrideAction?: string;
-  overrideExpiresAt?: number | string;
-  fromMessageId?: string;
-  fromRunId?: string;
-  workerId?: string;
-  workerTitle?: string;
-  demotedWorkerId?: string;
-  demotedTaskTitle?: string;
-  demotedWorker?: { id?: string; title?: string };
-  triage?: InboxTriagePayload;
-  error?: string;
-  code?: string;
-  item?: {
-    id: string;
-    status?: string;
-    deliveryMode?: "smart" | "steer" | "queue";
-    message?: InboxMessage;
-  };
-  clearedItems?: {
-    id: string;
-    deliveryMode?: "smart" | "steer" | "queue";
-  }[];
-  items?: {
-    id: string;
-    status?: string;
-    deliveryMode?: "smart" | "steer" | "queue";
-    queueOrder?: number;
-    message?: InboxMessage;
-  }[];
-};
-
 function applyServerInboxItems(
   threadId: string,
-  items: PatchInboxResponseBody["items"],
+  items: PatchInboxResponse["items"],
 ): void {
   if (!Array.isArray(items) || items.length === 0) return;
   serverMoveOrders.set(threadId, moveEligibleOrder(items));
@@ -1518,9 +1435,9 @@ export async function patchInboxMessage(
       method: "PATCH",
       body: payload,
     });
-    const body = (await response.json().catch(() => null)) as
-      | PatchInboxResponseBody
-      | null;
+    const rawBody = await response.json().catch(() => null);
+    const parsedBody = patchInboxResponseSchema.safeParse(rawBody);
+    const body = parsedBody.success ? parsedBody.data : null;
     if (!response.ok) {
       return {
         ok: false,
@@ -1528,6 +1445,7 @@ export async function patchInboxMessage(
         ...(typeof body?.code === "string" ? { code: body.code } : {}),
       };
     }
+    if (!body) return { ok: false, error: "收件箱响应格式无效" };
     if (payload.action === "remove") {
       if (body?.withdrawn === true || body?.ok === true) {
         set(
@@ -1641,7 +1559,7 @@ export async function patchInboxMessage(
                 ...other,
                 text: trimmed,
                 ...(body?.item?.message
-                  ? { message: body.item.message }
+                  ? { message: body.item.message as InboxMessage }
                   : other.message
                     ? {
                         message: {
@@ -2000,32 +1918,15 @@ export function takeQueued(threadId: string): QueuedMessage[] {
   return taken;
 }
 
-export type InboxState = {
-  running: boolean;
-  paused?: boolean;
-  items: {
-    id: string;
-    messageId?: string;
+export type InboxState = Omit<
+  InboxStateView,
+  "items"
+> & {
+  items: (Omit<InboxItemView, "status" | "kind" | "message"> & {
     status: string;
     kind: string;
-    deliveryMode?: "smart" | "steer" | "queue";
-    queueOrder?: number;
-    holdReason?: QueueHoldReason | string | null;
-    routeStrategy?: string | null;
-    demotedWorkerId?: string | null;
-    statusSnapshot?: StatusSnapshot | null;
-    triageStatus?: string | null;
-    triageConfidence?: number | null;
-    triageWorkerId?: string | null;
-    workerId?: string;
-    workerTitle?: string;
-    overrideEligible?: boolean;
-    overrideAction?: string;
-    overrideExpiresAt?: number | string;
-    safeBoundaryRequired?: boolean;
-    triage?: InboxTriagePayload;
     message: { content?: unknown; metadata?: InboxMessage["metadata"] };
-  }[];
+  })[];
 };
 
 /**
@@ -2587,22 +2488,8 @@ export async function inboxState(
   try {
     const response = await tryClient(api(threadId), options);
     if (!response.ok) return null;
-    const state = (await response.json()) as InboxState;
-    return state &&
-      typeof state.running === "boolean" &&
-      (state.paused === undefined || typeof state.paused === "boolean") &&
-      Array.isArray(state.items) &&
-      state.items.every(
-        (item) =>
-          item &&
-          typeof item.id === "string" &&
-          typeof item.status === "string" &&
-          typeof item.kind === "string" &&
-          item.message &&
-          typeof item.message === "object",
-      )
-      ? state
-      : null;
+    const parsed = inboxStateViewSchema.safeParse(await response.json());
+    return parsed.success ? (parsed.data as unknown as InboxState) : null;
   } catch {
     return null;
   }

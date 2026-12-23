@@ -37,6 +37,7 @@ import {
   resolveBoardAtRoot,
   snapshotRevision,
 } from "./board-discovery";
+import { TaskCenterError } from "./errors";
 import {
   atomicWriteFile,
   isWritable,
@@ -59,7 +60,6 @@ import {
   updateAutobahnCard,
   updateChisabotDocsCard,
 } from "./markdown-board-parser";
-import { TaskCenterError } from "./service";
 import {
   allowedDocument,
   resolveTaskSourcePath,

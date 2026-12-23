@@ -2,7 +2,10 @@ import { queryOptions } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { tryClient } from "@/lib/client";
-import { recordServedVersion } from "@/lib/version-skew";
+import {
+  recordServedApiVersion,
+  recordServedVersion,
+} from "@/lib/version-skew";
 import { type BuildVersion, isNewerBuild } from "../../../shared/system-update";
 
 /**
@@ -31,6 +34,7 @@ export async function fetchServedVersion(
     const body = (await response.json()) as BuildVersion;
     if (body && typeof body.buildId === "string") {
       if (typeof body.version === "string") recordServedVersion(body.version);
+      recordServedApiVersion(body.apiVersion);
       return body;
     }
     return null;

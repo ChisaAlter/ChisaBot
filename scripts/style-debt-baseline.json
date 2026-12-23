@@ -1,5 +1,5 @@
 {
-  "_checksum": "sha256:23fa5726b7975c28e4910a60a6c06e5c6205e96d3c9e99cb687d25194ca1f44c",
+  "_checksum": "sha256:8b5032c16c5eddf5650bf7098afd8d3750dd01a83eab732f324451cbc43f7515",
   "app/src/components/agent-providers/driver-icon.tsx": {
     "radii": 1
   },
@@ -11,9 +11,6 @@
   },
   "app/src/components/agents/bot-core-selector.tsx": {
     "radii": 1
-  },
-  "app/src/components/agents/model-picker.tsx": {
-    "colors": 2
   },
   "app/src/components/agents/orb/agent-orb.css": {
     "colors": 5

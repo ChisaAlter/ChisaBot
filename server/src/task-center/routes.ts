@@ -25,10 +25,11 @@ import {
   taskWatchItemResolveSchema,
 } from "../../../shared/task-center-proactive";
 import type { AppVariables } from "../auth/guards";
+import { TaskCenterError } from "./errors";
 import type { MarkdownBoardService } from "./markdown-board";
 import type { TaskCenterProactiveGate } from "./proactive-gate";
 import type { TaskCenterRoots } from "./roots";
-import { TaskCenterError, type TaskCenterService } from "./service";
+import type { TaskCenterService } from "./service";
 import type { TaskCenterTrace } from "./trace";
 
 const resourceId = z.string().trim().min(1).max(128);
