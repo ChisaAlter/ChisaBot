@@ -665,6 +665,7 @@ function agentDto(actor: AgentActor, agent: AgentProfile) {
     ...(agent.starterPrompts && agent.starterPrompts.length > 0
       ? { starterPrompts: agent.starterPrompts }
       : {}),
+    ...(agent.approvalLevel ? { approvalLevel: agent.approvalLevel } : {}),
   };
 }
 

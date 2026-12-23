@@ -16,6 +16,10 @@
  * reads to the person as the Bot ignoring them.
  */
 
+import {
+  assignmentLevel,
+  engineForProfile,
+} from "../approvals/level";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { WorkQueue } from "../work/queue";
@@ -298,6 +302,20 @@ export function createHandoffDesk(options: {
        * people's dead hops. Hashing removes every character a caller chooses from the prefix while
        * keeping it stable for the run, which is all the cap needs.
        */
+      const fromProfile = roster.find(
+        (profile) => profile.id === from.botId,
+      );
+      const delegatedLevel = assignmentLevel({
+        own: found.approvalLevel ?? "ask",
+        ...(fromProfile?.approvalLevel
+          ? { inherited: fromProfile.approvalLevel }
+          : {}),
+        engine: engineForProfile(found),
+        eligible:
+          !from.initiator ||
+          from.initiator.kind === "person" ||
+          from.initiator.kind === "routine",
+      });
       const runPrefix = `hop:${sha256Hex(`${from.actorId}\u0000${from.runId}`)
         .slice(0, 32)}:`;
       const key = `${runPrefix}${sha256Hex(JSON.stringify([
@@ -345,6 +363,8 @@ export function createHandoffDesk(options: {
             : {}),
           toName: found.name,
           task,
+          approvalLevel: delegatedLevel.level,
+          approvalLevelSource: delegatedLevel.source,
           ...(envelope.constraints
             ? { constraints: envelope.constraints }
             : {}),
@@ -403,6 +423,8 @@ export function createHandoffDesk(options: {
           to: found.id,
           run: from.runId,
           depth: depth + 1,
+          approvalLevel: delegatedLevel.level,
+          approvalLevelSource: delegatedLevel.source,
           // What was asked, so the trail says what one Bot sent another rather than merely that it
           // did. The task is the Bot's own words about the work, not a person's private content.
           task: task.slice(0, 500),

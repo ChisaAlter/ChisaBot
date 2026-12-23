@@ -25,6 +25,7 @@ import {
   type ScenarioRoute,
   type ScenarioRouteEventInput,
 } from "../../shared/model-scenario-routing";
+import { PROVENANCE_ENVELOPE_GUIDANCE } from "../../shared/provenance";
 import { isPlainRecord } from "../../shared/record-guards";
 import {
   resolveTurnContext,
@@ -225,6 +226,7 @@ export function standingRoleMessage(
       PROVENANCE_GUIDANCE,
       // And for the same reason, how to read the untrusted-content envelope its tool results carry.
       UNTRUSTED_GUIDANCE,
+      PROVENANCE_ENVELOPE_GUIDANCE,
     ].join("\n\n"),
   };
 }

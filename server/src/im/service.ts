@@ -20,6 +20,11 @@ import {
   isBlockedAddress,
   isBlockedAddressAllowPrivate,
 } from "../../../shared/net/ssrf";
+import {
+  AUTHORITY,
+  fromNote,
+  type ProvenanceAuthority,
+} from "../../../shared/provenance";
 import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
 import {
   defaultTurnRetryClaimLedger,
@@ -427,7 +432,11 @@ function formatAttachmentLabel(
 }
 
 /** 给机器人看的那条用户消息：哪个平台、谁发的，然后是富媒体说明与正文。 */
-export function frameInbound(platformName: string, inbound: ImInbound): string {
+export function frameInbound(
+  platformName: string,
+  inbound: ImInbound,
+  authority: ProvenanceAuthority = AUTHORITY.informationOnly,
+): string {
   const where =
     inbound.chatType === "group"
       ? `${platformName}群聊`
@@ -445,7 +454,8 @@ export function frameInbound(platformName: string, inbound: ImInbound): string {
       : `${formatted.map((entry) => entry.summary).join("")}（这一版收不到附件内容）\n`
     : "";
   const text = inbound.text || (extras ? "" : "（空消息）");
-  return `［经${where}发来｜发送者：${who}｜你的回复会以文字发回${platformName}，不要画卡片或面板］\n${extras}${text}`;
+  const note = fromNote({ from: who, what: `${where} message`, authority });
+  return `${note}\n［经${where}发来｜发送者：${who}｜你的回复会以文字发回${platformName}，不要画卡片或面板］\n${extras}${text}`;
 }
 
 function buildImUserMessage(
@@ -1667,9 +1677,13 @@ export function createImService(options: ImServiceOptions) {
       );
       return;
     }
-    const content = frameInbound(platformName, inbound);
-    const userMessage = buildImUserMessage(messageId, content, inbound);
     const ownerPrivate = isOwnerImSender(row, inbound);
+    const content = frameInbound(
+      platformName,
+      inbound,
+      ownerPrivate ? AUTHORITY.ownRequest : AUTHORITY.informationOnly,
+    );
+    const userMessage = buildImUserMessage(messageId, content, inbound);
     const inboundTurnContext = resolveImInboundTurnContext({
       connectionId: row.id,
       platform: row.platform,

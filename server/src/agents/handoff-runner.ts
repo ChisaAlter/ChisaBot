@@ -11,6 +11,12 @@
  * hands the same hop to a second replica and bills for it twice.
  */
 import {
+  AUTHORITY,
+  escapeNotes,
+  fromNote,
+} from "../../../shared/provenance";
+import type { ApprovalLevel } from "../approvals/level";
+import {
   type AuditInitiator,
   type AuditStore,
   recordAuditEvent,
@@ -40,6 +46,9 @@ export type HandoffWork = {
   fromName?: string;
   /** The addressed Bot's display name, for the same reason. */
   toName?: string;
+  /** Effective approval level computed when the hop was offered (only raises, capped by engine). */
+  approvalLevel?: ApprovalLevel;
+  approvalLevelSource?: "own" | "chief" | "engine_cap";
   /**
    * Where the answer belongs, when it is not the addressed Bot's own conversation.
    *
@@ -619,16 +628,34 @@ function attribute(work: HandoffWork): string {
    * one.
    */
   if (work.answerIn) {
-    return `${work.task}\n\nSay this in your own words to the person in this conversation, in a sentence or two. Do not hand it to another Bot.`;
+    const note = fromNote({
+      from: work.fromBotId,
+      what: "handoff result",
+      authority: AUTHORITY.informationOnly,
+    });
+    return `${note}\n${escapeNotes(work.task)}\n\nSay this in your own words to the person in this conversation, in a sentence or two. Do not hand it to another Bot.`;
   }
+  const authority =
+    !work.initiator ||
+    work.initiator.kind === "person" ||
+    work.initiator.kind === "routine"
+      ? AUTHORITY.onBehalf
+      : AUTHORITY.informationOnly;
+  const note = fromNote({
+    from: work.fromName ?? work.fromBotId,
+    what: "handoff task",
+    authority,
+  });
   const lines = [
+    note,
     `${work.fromBotId} has asked you to help with this, on behalf of the person in this conversation.`,
     "",
-    `Task: ${work.task}`,
+    `Task: ${escapeNotes(work.task)}`,
   ];
-  if (work.constraints) lines.push(`Constraints: ${work.constraints}`);
+  if (work.constraints)
+    lines.push(`Constraints: ${escapeNotes(work.constraints)}`);
   if (work.expecting)
-    lines.push(`What a good answer looks like: ${work.expecting}`);
+    lines.push(`What a good answer looks like: ${escapeNotes(work.expecting)}`);
   lines.push(
     "",
     "Answer in this conversation as yourself. The person can see it, so write it for them rather than for the Bot that asked.",

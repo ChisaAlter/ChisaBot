@@ -14,6 +14,7 @@ import {
   type StarterPrompt,
   starterPromptsSchema,
 } from "../../../shared/starter-templates";
+import { type ApprovalLevel, isApprovalLevel } from "../approvals/level";
 import {
   type AuditEventType,
   type AuditStore,
@@ -21,12 +22,12 @@ import {
 } from "../audit";
 import { checkAgentEndpoint } from "./endpoint";
 import type { AgentProfileStore, ProfileWriteExecutor } from "./profile-store";
-import type { AgentPurge, PurgeReport } from "./purge";
 import type {
   AgentActor,
   AgentProfile,
   CreateAgentInput,
 } from "./profile-types";
+import type { AgentPurge, PurgeReport } from "./purge";
 
 type AgentInputParseResult =
   | { ok: true; value: CreateAgentInput }
@@ -41,6 +42,7 @@ type AgentInputObject = {
   auth?: unknown;
   persona?: unknown;
   starterPrompts?: unknown;
+  approvalLevel?: unknown;
 };
 
 /**
@@ -163,6 +165,19 @@ export function parseAgentInput(
     starterPrompts = parsedStarterPrompts.data;
   }
 
+  let approvalLevel: ApprovalLevel | null | undefined;
+  if (input.approvalLevel === null) {
+    approvalLevel = null;
+  } else if (input.approvalLevel !== undefined) {
+    if (!isApprovalLevel(input.approvalLevel)) {
+      return {
+        ok: false,
+        error: "Approval level must be one of ask, edits, auto, full.",
+      };
+    }
+    approvalLevel = input.approvalLevel;
+  }
+
   return {
     ok: true,
     value: {
@@ -174,6 +189,7 @@ export function parseAgentInput(
       auth,
       ...(persona !== undefined ? { persona } : {}),
       ...(starterPrompts !== undefined ? { starterPrompts } : {}),
+      ...(approvalLevel !== undefined ? { approvalLevel } : {}),
     },
   };
 }

@@ -1,5 +1,10 @@
 import type { Message } from "@ag-ui/client";
 import { z } from "zod";
+import {
+  AUTHORITY,
+  type ProvenanceAuthority,
+} from "../../../shared/provenance";
+import type { ApprovalLevel } from "./level";
 import type {
   ApprovalCandidate,
   ApprovalPolicyOutcome,
@@ -315,6 +320,10 @@ export async function decideAction(input: {
   customRulesEnabled: boolean;
   autoReview: boolean;
   askBeforeChanges: boolean;
+  /** Delegated approval level, when one applies. Rules still override it. */
+  approvalLevel?: ApprovalLevel;
+  /** Where the request came from; information-only content cannot authorise an action. */
+  authority?: ProvenanceAuthority;
   model?: ReviewModel;
 }): Promise<ApprovalPolicyOutcome> {
   const { candidate } = input;
@@ -463,19 +472,59 @@ export async function decideAction(input: {
       reason: "A rule allows this kind of action.",
       ...(review ? { review } : {}),
     };
-  if (input.askBeforeChanges && candidate.effect !== "read")
-    return {
+  let outcome: ApprovalPolicyOutcome;
+  if (input.approvalLevel) {
+    const allowed =
+      candidate.effect === "read" ||
+      input.approvalLevel === "auto" ||
+      input.approvalLevel === "full" ||
+      (input.approvalLevel === "edits" &&
+        /(?:^|[/_])(write|edit|create|update|patch|append|save|computer_write_file)/i.test(
+          candidate.toolRef,
+        ));
+    outcome = allowed
+      ? {
+          behaviour: "allow",
+          source: review ? "auto_review" : "default",
+          reason: review
+            ? review.reason
+            : `Approval level ${input.approvalLevel} allows this.`,
+          ...(review ? { review } : {}),
+        }
+      : {
+          behaviour: "ask",
+          source: "default",
+          reason: `Approval level ${input.approvalLevel} asks before this kind of action.`,
+          ...(review ? { review } : {}),
+        };
+  } else if (input.askBeforeChanges && candidate.effect !== "read") {
+    outcome = {
       behaviour: "ask",
       source: "default",
       reason: "You asked to review changes before they happen.",
       ...(review ? { review } : {}),
     };
-  return {
-    behaviour: "allow",
-    source: review ? "auto_review" : "default",
-    reason: review ? review.reason : "No rule or preference asks about this.",
-    ...(review ? { review } : {}),
-  };
+  } else {
+    outcome = {
+      behaviour: "allow",
+      source: review ? "auto_review" : "default",
+      reason: review ? review.reason : "No rule or preference asks about this.",
+      ...(review ? { review } : {}),
+    };
+  }
+  if (
+    input.authority === AUTHORITY.informationOnly &&
+    outcome.behaviour === "allow" &&
+    (outcome.source === "default" || outcome.source === "auto_review")
+  )
+    return {
+      behaviour: "ask",
+      source: "default",
+      reason:
+        "Information-only content cannot authorize this action; ask the person.",
+      ...(outcome.review ? { review: outcome.review } : {}),
+    };
+  return outcome;
 }
 
 const HOST_RANK: Record<HostCommandPolicy, number> = {

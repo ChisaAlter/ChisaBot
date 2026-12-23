@@ -558,6 +558,8 @@ export function createTurnRunner(options: {
     const chunks: string[] = [];
     let executedToolCount = 0;
     let hasToolErrors = false;
+    let successfulToolCalls = 0;
+    const toolErrors: string[] = [];
     const silentOutcome: { value: { kind: "silent"; reason?: string } | null } =
       { value: null };
     const spoken = agent.subscribe({
@@ -742,6 +744,9 @@ export function createTurnRunner(options: {
                   (content.startsWith("Error:") || content.startsWith("Refused."))
                 ) {
                   hasToolErrors = true;
+                  toolErrors.push(content.slice(0, 500));
+                } else {
+                  successfulToolCalls += 1;
                 }
               }
               if (event.type === EventType.RUN_FINISHED) {
@@ -876,6 +881,12 @@ export function createTurnRunner(options: {
       );
     }
     const drawn = drawnComponents(added);
+    const toolStats = {
+      attempted: executedToolCount,
+      succeeded: successfulToolCalls,
+      failed: toolErrors.length,
+      errors: toolErrors,
+    };
     if (silentOutcome.value) {
       return {
         replyText: "",
@@ -884,6 +895,7 @@ export function createTurnRunner(options: {
         ...(silentOutcome.value.reason
           ? { silentReason: silentOutcome.value.reason }
           : {}),
+        toolStats,
       };
     }
     if (replyText.length === 0) {
@@ -912,14 +924,15 @@ export function createTurnRunner(options: {
         ...(drawn.length > 0 ? { components: drawn } : {}),
         silent: true,
         silentReason: gateDecision.reason,
+        toolStats,
       };
     }
 
     const publishedText =
       gateDecision.kind === "publish" ? gateDecision.text : replyText;
     return drawn.length > 0
-      ? { replyText: publishedText, components: drawn }
-      : { replyText: publishedText };
+      ? { replyText: publishedText, components: drawn, toolStats }
+      : { replyText: publishedText, toolStats };
   };
   return (input) => withModelConnectionScope(() => run(input));
 }

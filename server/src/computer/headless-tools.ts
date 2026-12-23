@@ -17,8 +17,11 @@ import {
   COMMAND_TIMEOUT_GUIDE,
   normalizeCommandTimeout,
 } from "../../../shared/command-timeout";
+import type { BrowserChallenge } from "../../../shared/computer-control";
+import { authorityForInitiator } from "../../../shared/provenance";
 import { getHarnessFlags } from "../admin/harness-settings";
 import { withRuntimeSurfaceTools } from "../agents/runtime-tool-context";
+import { approvalLevelFromForwardedProps } from "../approvals/level";
 import {
   currentApprovalContext,
   withApprovalContext,
@@ -44,7 +47,6 @@ import {
   type ComputerGateway,
   HumanHasControlError,
 } from "./gateway";
-import type { BrowserChallenge } from "../../../shared/computer-control";
 import type { ControlState } from "./schema";
 
 /** Client tools supplied by ChisaBot when the caller has no browser. */
@@ -256,6 +258,14 @@ export class HeadlessToolsMiddleware extends Middleware {
                 context: request.context,
                 forwardedProps: request.forwardedProps,
                 initiator: this.initiator,
+                authority: authorityForInitiator(this.initiator),
+                ...(approvalLevelFromForwardedProps(request.forwardedProps)
+                  ? {
+                      approvalLevel: approvalLevelFromForwardedProps(
+                        request.forwardedProps,
+                      ),
+                    }
+                  : {}),
               };
               const result = await withConfirmToolCall(
                 call.id,

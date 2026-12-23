@@ -10,11 +10,13 @@ import type { AppVariables } from "../auth/guards";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
 import type { TurnRunner } from "../turns/types";
+import { recordContinuationOutcome } from "./continuation-guard";
 import {
   assertContinuationAvailable,
   ContinuationCancelled,
   continuationView,
   existingContinuation,
+  isContinuationDeferred,
   retryContinuation,
 } from "./continuation-work";
 import {
@@ -128,21 +130,47 @@ export function createConversationInteractions(
         typeof row.answer === "string"
           ? row.answer
           : JSON.stringify(row.answer);
-      await runTurn({
-        ownerUserId: row.owner_user_id,
-        agentId: row.agent_id,
-        threadId: row.thread_id,
-        routineId: runId,
-        runId,
-        instruction: "",
-        initiator: snapshot.initiator ?? { kind: "person" },
-        continuation: {
-          snapshot,
-          messageId: `${runId}:answer`,
-          result: { content },
-        },
-        ...(onAdmitted ? { onAdmitted } : {}),
-      });
+      try {
+        const turnResult = await runTurn({
+          ownerUserId: row.owner_user_id,
+          agentId: row.agent_id,
+          threadId: row.thread_id,
+          routineId: runId,
+          runId,
+          instruction: "",
+          initiator: snapshot.initiator ?? { kind: "person" },
+          continuation: {
+            snapshot,
+            messageId: `${runId}:answer`,
+            result: { content },
+          },
+          ...(onAdmitted ? { onAdmitted } : {}),
+        });
+        if (turnResult?.toolStats) {
+          const guard = await recordContinuationOutcome(database, {
+            threadId: row.thread_id,
+            outcome: { successfulToolCalls: turnResult.toolStats.succeeded },
+          });
+          if (guard.stalled)
+            throw new ContinuationCancelled(guard.message ?? "stalled");
+        }
+      } catch (error) {
+        if (
+          error instanceof ContinuationCancelled ||
+          error instanceof HeadlessToolSuspension ||
+          isContinuationDeferred(error)
+        )
+          throw error;
+        if (error instanceof Error) {
+          const guard = await recordContinuationOutcome(database, {
+            threadId: row.thread_id,
+            outcome: { successfulToolCalls: 0, error: error.message },
+          });
+          if (guard.stalled)
+            throw new ContinuationCancelled(guard.message ?? "stalled");
+        }
+        throw error;
+      }
     },
     routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>) {
       const routes = new Hono<{ Variables: AppVariables }>();

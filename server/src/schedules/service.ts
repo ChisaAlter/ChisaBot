@@ -4,6 +4,7 @@ import { CronExpressionParser } from "cron-parser";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { AUTHORITY, fromNote } from "../../../shared/provenance";
 import {
   type ConditionMode,
   classifyScheduleReply,
@@ -1922,6 +1923,11 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       id: `schedule-${runId}`,
       role: "user",
       content: [
+        fromNote({
+          from: "schedule",
+          what: "scheduled task",
+          authority: AUTHORITY.onBehalf,
+        }),
         `${SCHEDULE_MARKER}${row.id}:${runId}⟧`,
         head,
         "这是你之前替用户设好的定时任务（不是用户刚发的消息）。现在就照下面的说明做，做完用一两句话告诉用户结果；如果是提醒，就直接、简短地提醒用户要做的事。不要再新建或修改定时任务，除非说明里要求。",

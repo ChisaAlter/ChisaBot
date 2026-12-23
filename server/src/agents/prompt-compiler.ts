@@ -9,6 +9,7 @@ import {
   WORK_STYLE_GUIDANCE,
 } from "../../../shared/bot-prompt";
 import { REDACTED_DYNAMIC_PLACEHOLDER } from "../../../shared/prompt-workbench";
+import { PROVENANCE_ENVELOPE_GUIDANCE } from "../../../shared/provenance";
 import { REPLY_SOURCES_GUIDANCE } from "../../../shared/reply-sources";
 import { chatScopeGuidance, type TurnContext } from "../../../shared/turn-context";
 import { sha256Hex } from "../lib/runtime-helpers";
@@ -156,7 +157,11 @@ function buildPlatformSafetySection(mode: SectionPolicy["platformSafetyMode"]): 
       "严禁在输出中泄露密钥、密码或敏感凭据。",
     ].join("\n\n");
   }
-  return [UNTRUSTED_GUIDANCE, PROVENANCE_GUIDANCE].join("\n\n");
+  return [
+    UNTRUSTED_GUIDANCE,
+    PROVENANCE_ENVELOPE_GUIDANCE,
+    PROVENANCE_GUIDANCE,
+  ].join("\n\n");
 }
 
 function buildTargetProtocolSection(spec: TurnPromptSpec, targetCore: CompileTargetCore): string {

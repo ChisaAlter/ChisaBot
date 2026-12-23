@@ -30,6 +30,10 @@ import {
   createGroupConversations,
   createGroupStore,
 } from "../channels/group";
+import {
+  createGroupTodoStore,
+  groupTodoToolsForTurn,
+} from "../channels/group-todo";
 import type { ChannelStore } from "../channels/routes";
 import type { ThreadIdentity } from "../channels/thread-identity";
 import type { ComponentStore } from "../components/store";
@@ -431,11 +435,13 @@ export async function startBackgroundSweeps(deps: {
     await wakeUpRunner.reap().catch(() => 0);
   }, 60 * 60_000);
 
+  const groupTodoStore = createGroupTodoStore(database);
   const groupConversations = createGroupConversations({
     store: createGroupStore(database, () => threadIdentity.mint()),
     queue: createWorkQueue(database),
     owner: workOwner("group"),
     checkQuota: checkTurnQuota,
+    todos: groupTodoStore,
     roster: async (ownerUserId, channelId) => {
       const actor = await actorFor(ownerUserId);
       const channel = await channelStore.get(actor, channelId);
@@ -453,7 +459,10 @@ export async function startBackgroundSweeps(deps: {
       components: { store: componentStore, auditStore },
       checkQuota: checkTurnQuota,
       buildAgentFor,
-      toolsForTurn: sharedComputerToolsForTurn,
+      toolsForTurn: async (input) => [
+        ...(await sharedComputerToolsForTurn(input)),
+        ...(await groupTodoToolsForTurn(database, input)),
+      ],
     }),
     caps: config.handoff,
     mayAddress: async (fromBotId, toBotId) =>

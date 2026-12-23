@@ -1,5 +1,6 @@
 import type { BotPersonaConfig } from "../../../shared/bot-persona";
 import type { StarterPrompt } from "../../../shared/starter-templates";
+import type { ApprovalLevel } from "../approvals/level";
 
 export type AgentVisibility = "public" | "private";
 
@@ -49,6 +50,8 @@ export type AgentProfile = {
   persona?: BotPersonaConfig | null;
   /** 可选开场提问卡片（最多 4 条，存于 `agents.configuration.starterPrompts`）。 */
   starterPrompts?: StarterPrompt[];
+  /** 审批级别（存于 `agents.configuration.approvalLevel`，缺省为 ask）。 */
+  approvalLevel?: ApprovalLevel;
 };
 
 export type CreateAgentInput = Pick<
@@ -74,4 +77,6 @@ export type CreateAgentInput = Pick<
   persona?: BotPersonaConfig | null;
   /** 可选开场提问（更新时传入 `null` 或 `[]` 表示清空，省略表示保持不变）。 */
   starterPrompts?: StarterPrompt[] | null;
+  /** 审批级别（更新时传入 `null` 表示清空回默认 ask，省略表示保持不变）。 */
+  approvalLevel?: ApprovalLevel | null;
 };

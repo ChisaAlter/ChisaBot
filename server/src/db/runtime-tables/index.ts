@@ -29,9 +29,17 @@ import {
   ensureConfirmationTables,
 } from "./confirmations";
 import {
+  CONTINUATION_GUARD_SCHEMA_SQL,
+  ensureContinuationGuardTable,
+} from "./continuation-guard";
+import {
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
+import {
+  ensureGroupTodosTable,
+  GROUP_TODOS_SCHEMA_SQL,
+} from "./group-todo";
 import {
   ensureLocalAgentInstancesTables,
   ensureLocalAgentSettingsTable,
@@ -103,9 +111,17 @@ export {
   ensureConfirmationTables,
 } from "./confirmations";
 export {
+  CONTINUATION_GUARD_SCHEMA_SQL,
+  ensureContinuationGuardTable,
+} from "./continuation-guard";
+export {
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
+export {
+  ensureGroupTodosTable,
+  GROUP_TODOS_SCHEMA_SQL,
+} from "./group-todo";
 export {
   ensureLocalAgentInstancesTables,
   ensureLocalAgentSettingsTable,
@@ -147,6 +163,8 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
   CHANNEL_SHARES_SCHEMA_SQL,
+  CONTINUATION_GUARD_SCHEMA_SQL,
+  GROUP_TODOS_SCHEMA_SQL,
   PROMPT_TEMPLATES_SCHEMA_SQL,
   MCP_GLOBAL_GRANTS_SCHEMA_SQL,
   MCP_OAUTH_LEASES_SCHEMA_SQL,
@@ -167,6 +185,8 @@ export async function ensureAllRuntimeTables(
   await ensureAgentCoreTables(client);
   await ensureConfirmationTables(client);
   await ensureChannelSharesTable(client);
+  await ensureContinuationGuardTable(client);
+  await ensureGroupTodosTable(client);
   await ensurePromptTemplatesTable(client);
   await client.unsafe(MCP_GLOBAL_GRANTS_SCHEMA_SQL);
   await ensureMcpOAuthLeasesTable(client);
