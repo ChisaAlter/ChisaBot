@@ -226,6 +226,7 @@ type SubscriberController = ReadableStreamDefaultController<Uint8Array>;
 export class SseReplaySubscriber {
   private cursor = 0;
   private closed = false;
+  private pumping = false;
   private keepalive: ReturnType<typeof setInterval> | undefined;
   private readonly encoder = new TextEncoder();
 
@@ -265,35 +266,42 @@ export class SseReplaySubscriber {
   }
 
   pump(): void {
-    if (this.closed) return;
-    while (!this.closed) {
-      if (this.hub.isDisposed) {
-        this.sendResync("evicted");
-        return;
+    if (this.closed || this.pumping) return;
+    this.pumping = true;
+    try {
+      while (!this.closed) {
+        if (this.hub.isDisposed) {
+          this.sendResync("evicted");
+          return;
+        }
+        if (this.cursor < this.hub.earliestId) {
+          this.sendResync("expired");
+          return;
+        }
+        if (this.cursor > this.hub.latestId) {
+          if (this.hub.isCompleted) this.close();
+          return;
+        }
+        if (this.isBackpressured) return;
+        const event = this.hub.eventAt(this.cursor);
+        if (!event) {
+          this.sendResync("expired");
+          return;
+        }
+        // Advance before enqueue: a synchronous pull() triggered by enqueue
+        // must never observe the same cursor and emit the event twice.
+        this.cursor = event.id + 1;
+        try {
+          this.controller.enqueue(
+            this.encoder.encode(`id: ${event.id}\ndata: ${event.data}\n\n`),
+          );
+        } catch {
+          this.close();
+          return;
+        }
       }
-      if (this.cursor < this.hub.earliestId) {
-        this.sendResync("expired");
-        return;
-      }
-      if (this.cursor > this.hub.latestId) {
-        if (this.hub.isCompleted) this.close();
-        return;
-      }
-      if (this.isBackpressured) return;
-      const event = this.hub.eventAt(this.cursor);
-      if (!event) {
-        this.sendResync("expired");
-        return;
-      }
-      try {
-        this.controller.enqueue(
-          this.encoder.encode(`id: ${event.id}\ndata: ${event.data}\n\n`),
-        );
-      } catch {
-        this.close();
-        return;
-      }
-      this.cursor = event.id + 1;
+    } finally {
+      this.pumping = false;
     }
   }
 
