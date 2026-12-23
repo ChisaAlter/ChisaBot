@@ -20,6 +20,7 @@ import {
   dismissPersonQuestion,
 } from "@/lib/approvals";
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
+import { ensureThreadUnpaused } from "@/lib/conversations/thread-inbox";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
 import { formatUserError } from "@/lib/user-error";
@@ -72,12 +73,15 @@ export function PendingQuestion({
   const answer = useMutation({
     mutationFn: async (input: {
       id: string;
+      threadId: string;
       response: string;
       initiatorKind?: string;
       answers?: Record<string, unknown>;
     }) => {
       if (externalBusy)
         throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+      // 暂停态下回答问题是用户的明确动作：先解除线程暂停位，否则服务端会把答案挡在暂停门禁外。
+      await ensureThreadUnpaused(input.threadId);
       // CB-147：结构化表单答案必须经服务端 schema 校验与渲染——不走会话消息捷径。
       if (
         !input.answers &&
@@ -170,6 +174,7 @@ export function PendingQuestion({
               if (busy) return;
               answer.mutate({
                 id: shown.id,
+                threadId: shown.threadId,
                 response: "",
                 initiatorKind: shown.initiatorKind,
                 answers,
@@ -180,6 +185,7 @@ export function PendingQuestion({
               try {
                 await answer.mutateAsync({
                   id: shown.id,
+                  threadId: shown.threadId,
                   response,
                   initiatorKind: shown.initiatorKind,
                 });

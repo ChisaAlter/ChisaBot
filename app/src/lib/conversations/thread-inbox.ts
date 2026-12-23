@@ -1890,6 +1890,15 @@ export async function unpauseThread(threadId: string): Promise<boolean> {
   }
 }
 
+/** 用户显式回答提问前必须解除暂停门禁；解除失败时保留问题卡并报错。 */
+export async function ensureThreadUnpaused(threadId: string): Promise<void> {
+  if (!threadId || !inboxPausedFor(threadId)) return;
+  const unpaused = await unpauseThread(threadId);
+  if (!unpaused) {
+    throw new Error("队列仍处于暂停状态，回答没有发出，请稍后重试。");
+  }
+}
+
 /**
  * 发送被服务端暂停门禁收进 held/queued 时，把这条消息记回本设备并刷新收件箱。
  * 返回 true 表示这次失败其实是「已保存、等继续」的平静状态，不应显示错误卡。

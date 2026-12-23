@@ -53,6 +53,7 @@ import {
   confirmKeys,
   useConfirmationPage,
 } from "@/lib/confirmations";
+import { ensureThreadUnpaused } from "@/lib/conversations/thread-inbox";
 import { agoText } from "@/lib/im";
 import { decisionListOptions, taskCenterKeys } from "@/lib/task-center-api";
 import { formatUserError } from "@/lib/user-error";
@@ -791,6 +792,7 @@ function QuestionCard({
 }) {
   const send = useAsyncAction(
     async (input: { response: string; answers?: Record<string, unknown> }) => {
+      await ensureThreadUnpaused(question.threadId);
       await answerPersonQuestion(question.id, input.response, input.answers);
       await onDone();
       return true as const;

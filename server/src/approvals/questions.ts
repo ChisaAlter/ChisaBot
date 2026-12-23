@@ -109,15 +109,20 @@ export function createApprovalQuestions(
         .filter((row) => row !== null);
     },
     /**
-     * When the person replies directly via the conversation's main composer on `threadId`, any open
-     * ordinary question in that thread has been answered in-place and should no longer stay pending.
+     * When the person sends a new turn in the conversation's main composer on `threadId`, any open
+     * ordinary question in that thread may have been answered in place. Mark it for the run that is
+     * about to start; it only closes once that run finishes normally (`dismissAnsweredForRun`), so
+     * stopping or failing the new run leaves the question open for the person to answer.
      * Questions from suspended responsibilities still wait for their explicit resume path.
      */
-    async dismissForThread(owner: string, threadId: string) {
-      if (!threadId) return 0;
-      const closed = await database
+    async markAnsweredInPlace(owner: string, threadId: string, runId: string) {
+      if (!threadId || !runId) return 0;
+      const marked = await database
         .update(workItems)
-        .set({ finishedAt: sql`now()`, updatedAt: sql`now()` })
+        .set({
+          payload: sql`jsonb_set(${workItems.payload}, '{answeredInPlaceRunId}', to_jsonb(${runId}::text), true)`,
+          updatedAt: sql`now()`,
+        })
         .where(
           and(
             owned(owner),
@@ -127,7 +132,42 @@ export function createApprovalQuestions(
           ),
         )
         .returning({ key: workItems.key });
+      return marked.length;
+    },
+    /** Close questions whose in-place answer turn finished normally. */
+    async dismissAnsweredForRun(owner: string, runId: string) {
+      if (!runId) return 0;
+      const closed = await database
+        .update(workItems)
+        .set({ finishedAt: sql`now()`, updatedAt: sql`now()` })
+        .where(
+          and(
+            owned(owner),
+            isNull(workItems.finishedAt),
+            sql`${workItems.payload}->>'answeredInPlaceRunId' = ${runId}`,
+          ),
+        )
+        .returning({ key: workItems.key });
       return closed.length;
+    },
+    /** Forget the in-place marker when that run stopped or failed. */
+    async clearAnsweredForRun(owner: string, runId: string) {
+      if (!runId) return 0;
+      const cleared = await database
+        .update(workItems)
+        .set({
+          payload: sql`${workItems.payload} - 'answeredInPlaceRunId'`,
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(
+            owned(owner),
+            isNull(workItems.finishedAt),
+            sql`${workItems.payload}->>'answeredInPlaceRunId' = ${runId}`,
+          ),
+        )
+        .returning({ key: workItems.key });
+      return cleared.length;
     },
     async respond(
       owner: string,
@@ -208,7 +248,7 @@ export function createApprovalQuestions(
         await tx.execute(
           sql`select pg_notify('chisabot_work_offered', 'person.response')`,
         );
-        return { id, queued: true };
+        return { id, queued: true, threadId: parsed.data.threadId };
       });
     },
     /**

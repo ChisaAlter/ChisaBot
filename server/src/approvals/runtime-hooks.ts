@@ -56,6 +56,7 @@ import { createWorkQueue, DEFAULT_MAX_ATTEMPTS } from "../work/queue";
 import type { WorkerService } from "../workers/types";
 import { createApprovedActionExecutor } from "./execute";
 import {
+  type ApprovalQuestions,
   createApprovalQuestions,
   type PersonQuestion,
   questionConversationBot,
@@ -94,6 +95,7 @@ export function createApprovalRuntimeService(deps: {
   sourceForCoordinationRun: SourceForCoordinationRun;
   getDeliveryNotifications: () => DeliveryNotificationSender;
   getConversationClient: () => LocalConversationBackend["client"];
+  unpauseThread: (threadId: string) => Promise<void>;
   getApprovalComputerTools: () => (
     ownerUserId: string,
     botId: string,
@@ -109,6 +111,7 @@ export function createApprovalRuntimeService(deps: {
     sourceForCoordinationRun,
     getDeliveryNotifications,
     getConversationClient,
+    unpauseThread,
     getApprovalComputerTools,
     review,
   } = deps;
@@ -252,7 +255,7 @@ export function createApprovalRuntimeService(deps: {
         signal,
       });
     },
-    { review },
+    { review, unpauseThread },
   );
   setDefaultApprovalGate(approvalService.gate);
 
@@ -389,6 +392,7 @@ export function createApprovalRuntimeLoops(deps: {
   auditStore: AuditStore;
   pluginStore: PluginStore;
   approvalService: ApprovalService;
+  approvalQuestions: ApprovalQuestions;
   confirmations: ConfirmationsService;
   conversationInteractions: ConversationInteractionsService;
   responsibilityStore: ResponsibilityStore;
@@ -430,6 +434,7 @@ export function createApprovalRuntimeLoops(deps: {
     auditStore,
     pluginStore,
     approvalService,
+    approvalQuestions,
     confirmations,
     conversationInteractions,
     responsibilityStore,
@@ -450,6 +455,34 @@ export function createApprovalRuntimeLoops(deps: {
 
   const approvalQueue = createWorkQueue(database);
   const approvalOwner = workOwner("approval");
+  localBackend.addRunCommittedListener(
+    ({ threadId, runId }) => {
+      void (async () => {
+        const [row] = await database.$client.unsafe<
+          { status: string; owner_user_id: string }[]
+        >(
+          `SELECT r.status, t.owner_user_id
+           FROM chisabot_local_runs r
+           JOIN chisabot_local_threads t ON t.id = r.thread_id
+           WHERE r.thread_id = $1 AND r.run_id = $2`,
+          [threadId, runId],
+        );
+        if (!row) return;
+        if (row.status === "finished") {
+          await approvalQuestions.dismissAnsweredForRun(
+            row.owner_user_id,
+            runId,
+          );
+        } else {
+          await approvalQuestions.clearAnsweredForRun(
+            row.owner_user_id,
+            runId,
+          );
+        }
+      })().catch(() => undefined);
+    },
+    { priority: 5 },
+  );
 
   const approvalComputerTools = async (
     ownerUserId: string,

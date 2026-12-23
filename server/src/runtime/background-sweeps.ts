@@ -572,6 +572,13 @@ export async function startBackgroundSweeps(deps: {
             "The saved question owner does not match.",
           );
         await authoriseQuestion(payload.question);
+        if (
+          await localBackend.inbox
+            .isPaused(payload.question.threadId)
+            .catch(() => false)
+        ) {
+          await localBackend.inbox.startExplicitTurn(payload.question.threadId);
+        }
         const outcome = await resumePersonQuestion({
           ownerUserId: payload.ownerUserId,
           question: payload.question,

@@ -1109,7 +1109,7 @@ export function createTurnToolAndResolverAssembly(deps: {
       }
       if (initiator.kind === "person" && threadId) {
         void approvalQuestions
-          .dismissForThread(actorId, threadId)
+          .markAnsweredInPlace(actorId, threadId, runId)
           .catch(() => undefined);
       }
       return mintRunAssertion(

@@ -143,6 +143,8 @@ export function createApprovalService(
   options: {
     /** The deployment's configured model, for auto-review and pre-approval checks. */
     review?: ReviewModel;
+    /** Clear the thread's paused queue gate so an explicit question answer can be dispatched. */
+    unpauseThread?: (threadId: string) => Promise<void>;
   } = {},
 ) {
   /**
@@ -507,7 +509,11 @@ export function createApprovalService(
         throw new ApprovalRefusedError(
           "Questions are unavailable in this deployment.",
         );
-      return questions.respond(ownerUserId, id, response, answers);
+      const result = await questions.respond(ownerUserId, id, response, answers);
+      if (result.threadId) {
+        await options.unpauseThread?.(result.threadId).catch(() => undefined);
+      }
+      return { id: result.id, queued: result.queued };
     },
     /** Close a question that cannot be answered any more (its conversation is gone). Resumes nothing. */
     async dismissQuestion(ownerUserId: string, id: string) {
