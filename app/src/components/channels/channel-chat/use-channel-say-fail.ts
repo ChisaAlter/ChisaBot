@@ -317,9 +317,11 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
       return;
     detail.accept(async () => {
       const item = queuedFor(channel.threadId).find(
-        (item) => item.id === detail.id && item.status === "paused",
+        (item) =>
+          item.id === detail.id &&
+          (item.status === "paused" || item.status === "failed"),
       );
-      if (!item) throw new Error("这条消息已不再暂停，请刷新后查看。");
+      if (!item) throw new Error("这条消息已不再待发，请刷新后查看。");
       // CB-104: the resent copy replaces a held original the stopped turn had read (server does the same).
       const target = agentRef.current;
       if (
@@ -338,7 +340,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           [],
           [],
           item.message?.content,
-          item.id,
+          item.status === "paused" ? item.id : undefined,
         );
       } finally {
         await restoreQueue(channel.threadId);

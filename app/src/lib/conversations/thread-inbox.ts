@@ -133,6 +133,12 @@ const restoredTriage = new Map<string, ReadonlyMap<string, RestoredInboxTriage>>
 const statusOverlays = new Map<string, StatusOverlayItem[]>();
 /** 原回合打断 / 转后台交接元数据（按 threadId -> triggerMessageId 或 fromMessageId）。 */
 const turnHandoffs = new Map<string, ReadonlyMap<string, TurnHandoffRecord>>();
+const HANDOFF_STORAGE_KEY = "chisabot-turn-handoffs";
+const HANDOFF_TTL_MS = 24 * 60 * 60 * 1000;
+let handoffsLoaded = false;
+/** 服务端已派发新回合（nextRunId）：客户端兜底 flush 不得再自行 runAgent 抢跑。 */
+const serverDispatches = new Map<string, { runId: string; at: number }>();
+const SERVER_DISPATCH_GUARD_MS = 10_000;
 /** 刚被读进去的消息 id → 读到的时间（「已读取」标记几秒后淡出）。 */
 const readAt = new Map<string, number>();
 const readMarkListeners = new Map<string, Set<() => void>>();
@@ -271,6 +277,27 @@ function statusForCommittedAction(
  * - 文案与状态严格按 `committedAction` 映射（兼容全部 8 个规范动作与历史值）；
  * - 纠偏胶囊严格受 `overrideEligible === true` 且未过期门控。
  */
+function hasTriagePayloadSignal(payload?: InboxTriagePayload | null): boolean {
+  if (!payload) return false;
+  return (
+    isCommittedTriageAction(payload.committedAction) ||
+    isMidTurnTriageStatus(payload.status) ||
+    isTriageAction(payload.action) ||
+    isTriageSubIntent(payload.subIntent) ||
+    typeof payload.confidence === "number" ||
+    typeof payload.rationaleZh === "string" ||
+    typeof payload.safeBoundaryRequired === "boolean" ||
+    typeof payload.overrideEligible === "boolean" ||
+    payload.overrideAction !== undefined ||
+    payload.suggestedOverride !== undefined ||
+    payload.statusSnapshot !== undefined ||
+    typeof payload.workerId === "string" ||
+    typeof payload.demotedWorkerId === "string" ||
+    typeof payload.workerTitle === "string" ||
+    typeof payload.demotedTaskTitle === "string"
+  );
+}
+
 export function normalizeInboxTriage(
   messageId: string,
   payload?: InboxTriagePayload | null,
@@ -311,7 +338,13 @@ export function normalizeInboxTriage(
     fallback?.status === "delegated"
   ) {
     triageStatus = "parallel";
-  } else if (payload || fallback?.steerAction) {
+  } else if (
+    fallback?.steerAction === "cut" ||
+    fallback?.steerAction === "segment-cut" ||
+    fallback?.steerAction === "next-step"
+  ) {
+    triageStatus = "revision";
+  } else if (hasTriagePayloadSignal(payload)) {
     triageStatus = "revision";
   }
 
@@ -489,10 +522,105 @@ export function statusOverlaysFor(
   return (threadId && statusOverlays.get(threadId)) || EMPTY_STATUS_OVERLAYS;
 }
 
+function loadPersistedTurnHandoffs(): void {
+  if (handoffsLoaded) return;
+  handoffsLoaded = true;
+  try {
+    const raw = window.localStorage.getItem(HANDOFF_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    const now = Date.now();
+    for (const [threadId, records] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!records || typeof records !== "object" || Array.isArray(records))
+        continue;
+      const next = new Map<string, TurnHandoffRecord>();
+      for (const [key, value] of Object.entries(
+        records as Record<string, unknown>,
+      )) {
+        if (!value || typeof value !== "object" || Array.isArray(value))
+          continue;
+        const record = value as TurnHandoffRecord;
+        if (
+          typeof record.triggerMessageId !== "string" ||
+          typeof record.kind !== "string" ||
+          typeof record.updatedAt !== "number" ||
+          now - record.updatedAt > HANDOFF_TTL_MS
+        )
+          continue;
+        next.set(key, record);
+      }
+      if (next.size > 0) turnHandoffs.set(threadId, next);
+    }
+  } catch {
+    // 存储不可用：退化为仅内存保存。
+  }
+}
+
+function persistTurnHandoffs(): void {
+  try {
+    const payload: Record<string, Record<string, TurnHandoffRecord>> = {};
+    for (const [threadId, records] of turnHandoffs) {
+      if (records.size === 0) continue;
+      payload[threadId] = Object.fromEntries(records);
+    }
+    if (Object.keys(payload).length === 0)
+      window.localStorage.removeItem(HANDOFF_STORAGE_KEY);
+    else
+      window.localStorage.setItem(HANDOFF_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // 存储不可用：内存中的交接记录仍然有效。
+  }
+}
+
 export function turnHandoffsFor(
   threadId: string | null | undefined,
 ): ReadonlyMap<string, TurnHandoffRecord> {
+  loadPersistedTurnHandoffs();
   return (threadId && turnHandoffs.get(threadId)) || EMPTY_HANDOFF_MAP;
+}
+
+const serverDispatchListeners = new Set<(threadId: string) => void>();
+
+export function subscribeServerDispatch(
+  listener: (threadId: string) => void,
+): () => void {
+  serverDispatchListeners.add(listener);
+  return () => {
+    serverDispatchListeners.delete(listener);
+  };
+}
+
+export function noteServerDispatch(
+  threadId: string | null | undefined,
+  nextRunId?: string | null,
+): void {
+  if (!threadId) return;
+  serverDispatches.set(threadId, {
+    runId: typeof nextRunId === "string" ? nextRunId.trim() : "",
+    at: Date.now(),
+  });
+  for (const listener of [...serverDispatchListeners]) listener(threadId);
+}
+
+export function clearServerDispatch(threadId: string | null | undefined): void {
+  if (!threadId) return;
+  serverDispatches.delete(threadId);
+}
+
+export function serverDispatchPending(
+  threadId: string | null | undefined,
+): boolean {
+  if (!threadId) return false;
+  const entry = serverDispatches.get(threadId);
+  if (!entry) return false;
+  if (Date.now() - entry.at > SERVER_DISPATCH_GUARD_MS) {
+    serverDispatches.delete(threadId);
+    return false;
+  }
+  return true;
 }
 
 export function recordStatusOverlay(
@@ -514,24 +642,72 @@ export function recordTurnHandoff(
   threadId: string,
   record: TurnHandoffRecord,
 ): void {
+  loadPersistedTurnHandoffs();
   const prev = turnHandoffs.get(threadId);
   const next = new Map(prev ?? []);
   const key = record.fromMessageId?.trim() || record.triggerMessageId;
-  next.set(key, record);
+  const existing = next.get(key) ?? next.get(record.triggerMessageId);
+  const merged: TurnHandoffRecord = { ...(existing ?? record) };
+  for (const [field, value] of Object.entries(record)) {
+    if (value === undefined) continue;
+    if (
+      value === null &&
+      existing &&
+      existing[field as keyof TurnHandoffRecord] !== undefined &&
+      existing[field as keyof TurnHandoffRecord] !== null
+    )
+      continue;
+    if (
+      field === "canRestoreToBackground" &&
+      value === false &&
+      existing?.canRestoreToBackground === true &&
+      (existing.overrideExpiresAt === undefined ||
+        existing.overrideExpiresAt > Date.now())
+    )
+      continue;
+    (merged as Record<string, unknown>)[field] = value;
+  }
+  next.set(key, merged);
   if (record.triggerMessageId && record.triggerMessageId !== key) {
-    next.set(record.triggerMessageId, record);
+    next.set(record.triggerMessageId, merged);
+  }
+  if (existing) {
+    for (const [otherKey, value] of next) {
+      if (value === existing) next.set(otherKey, merged);
+    }
   }
   turnHandoffs.set(threadId, next);
+  persistTurnHandoffs();
   emit();
 }
 
 export function clearTurnHandoff(threadId: string, key: string): void {
+  loadPersistedTurnHandoffs();
   const prev = turnHandoffs.get(threadId);
-  if (!prev?.has(key)) return;
+  if (!prev) return;
+  const target = prev.get(key);
+  if (!target) return;
   const next = new Map(prev);
-  next.delete(key);
+  for (const [otherKey, value] of prev) {
+    if (
+      otherKey === key ||
+      value === target ||
+      (value.fromMessageId === target.fromMessageId &&
+        value.triggerMessageId === target.triggerMessageId)
+    ) {
+      next.delete(otherKey);
+    }
+  }
   if (next.size > 0) turnHandoffs.set(threadId, next);
   else turnHandoffs.delete(threadId);
+  persistTurnHandoffs();
+  emit();
+}
+
+export function clearTurnHandoffsForThread(threadId: string): void {
+  loadPersistedTurnHandoffs();
+  if (!turnHandoffs.delete(threadId)) return;
+  persistTurnHandoffs();
   emit();
 }
 
@@ -905,6 +1081,9 @@ export async function queueMessage(
         updatedAt: Date.now(),
       });
     }
+    if (typeof body.nextRunId === "string" && body.nextRunId.trim()) {
+      noteServerDispatch(threadId, body.nextRunId);
+    }
     draftFilesAccepted(item.message?.content);
     broadcastInboxSync(threadId);
     options.onResponse?.(body);
@@ -915,6 +1094,20 @@ export async function queueMessage(
         ? reason.message.trim()
         : "网络异常，消息未发出";
     update("failed", { error: message });
+    // 模糊失败（超时/5xx）：请求可能已到达服务端并入队，按 id 对账避免本地永久 failed + 服务端滞留。
+    const state = await inboxState(threadId, options).catch(() => null);
+    if (state) {
+      applyInboxState(threadId, state);
+      const serverItem = state.items.find((other) => other.id === id);
+      if (
+        serverItem &&
+        !["withdrawn", "failed", "cancelled"].includes(serverItem.status)
+      ) {
+        draftFilesAccepted(item.message?.content);
+        broadcastInboxSync(threadId);
+        return "queued";
+      }
+    }
     return "failed";
   }
 }
@@ -931,9 +1124,91 @@ export type PatchInboxResult = {
   dispatched?: boolean;
   nextRunId?: string;
   commandId?: string;
+  committedAction?: CommittedTriageAction;
   error?: string;
   code?: string;
 };
+
+type PatchInboxResponseBody = {
+  ok?: boolean;
+  withdrawn?: boolean;
+  status?: string;
+  messageId?: string;
+  steerAction?: QueuedSteerAction;
+  dispatched?: boolean;
+  nextRunId?: string;
+  commandId?: string;
+  committedAction?: string;
+  overrideEligible?: boolean;
+  overrideAction?: string;
+  overrideExpiresAt?: number | string;
+  fromMessageId?: string;
+  fromRunId?: string;
+  workerId?: string;
+  workerTitle?: string;
+  demotedWorkerId?: string;
+  demotedTaskTitle?: string;
+  demotedWorker?: { id?: string; title?: string };
+  triage?: InboxTriagePayload;
+  error?: string;
+  code?: string;
+  item?: {
+    id: string;
+    status?: string;
+    deliveryMode?: "smart" | "steer" | "queue";
+    message?: InboxMessage;
+  };
+  items?: {
+    id: string;
+    status?: string;
+    deliveryMode?: "smart" | "steer" | "queue";
+    queueOrder?: number;
+    message?: InboxMessage;
+  }[];
+};
+
+function applyServerInboxItems(
+  threadId: string,
+  items: PatchInboxResponseBody["items"],
+): void {
+  if (!Array.isArray(items) || items.length === 0) return;
+  const order = new Map(
+    items.map((item, index) => [
+      item.id,
+      typeof item.queueOrder === "number" ? item.queueOrder : index + 1,
+    ]),
+  );
+  const next = queuedFor(threadId).map((other) => {
+    const queueOrder = order.get(other.id);
+    return queueOrder === undefined ? other : { ...other, queueOrder };
+  });
+  next.sort((a, b) => {
+    const left = a.queueOrder ?? Number.MAX_SAFE_INTEGER;
+    const right = b.queueOrder ?? Number.MAX_SAFE_INTEGER;
+    return left - right;
+  });
+  set(threadId, next);
+}
+
+function recordRestoredTriageEntry(
+  threadId: string,
+  messageId: string,
+  payload: InboxTriagePayload,
+  fallback: {
+    status?: string;
+    steerAction?: string;
+    workerId?: string;
+    workerTitle?: string;
+  },
+): RestoredInboxTriage | null {
+  const normalized = normalizeInboxTriage(messageId, payload, fallback);
+  if (!normalized) return null;
+  const prev = restoredTriage.get(threadId);
+  const next = new Map(prev ?? []);
+  next.set(normalized.messageId, normalized);
+  restoredTriage.set(threadId, next);
+  return normalized;
+}
 
 export async function patchInboxMessage(
   threadId: string,
@@ -946,22 +1221,9 @@ export async function patchInboxMessage(
       method: "PATCH",
       body: payload,
     });
-    const body = (await response.json().catch(() => null)) as {
-      ok?: boolean;
-      withdrawn?: boolean;
-      steerAction?: QueuedSteerAction;
-      dispatched?: boolean;
-      nextRunId?: string;
-      commandId?: string;
-      error?: string;
-      code?: string;
-      item?: {
-        id: string;
-        status?: string;
-        deliveryMode?: "smart" | "steer" | "queue";
-        message?: InboxMessage;
-      };
-    } | null;
+    const body = (await response.json().catch(() => null)) as
+      | PatchInboxResponseBody
+      | null;
     if (!response.ok) {
       return {
         ok: false,
@@ -984,7 +1246,10 @@ export async function patchInboxMessage(
       set(
         threadId,
         queuedFor(threadId).filter(
-          (other) => other.status !== "held" && other.status !== "paused",
+          (other) =>
+            other.status !== "held" &&
+            other.status !== "paused" &&
+            other.status !== "failed",
         ),
       );
       broadcastInboxSync(threadId);
@@ -999,6 +1264,9 @@ export async function patchInboxMessage(
             : other,
         ),
       );
+      if (typeof body?.nextRunId === "string" && body.nextRunId.trim()) {
+        noteServerDispatch(threadId, body.nextRunId);
+      }
       broadcastInboxSync(threadId);
       return {
         ok: true,
@@ -1012,17 +1280,21 @@ export async function patchInboxMessage(
       };
     }
     if (payload.action === "move") {
-      const current = [...queuedFor(threadId)];
-      const from = current.findIndex((other) => other.id === payload.id);
-      if (from >= 0) {
-        const clamped = Math.max(
-          0,
-          Math.min(current.length - 1, payload.toIndex),
-        );
-        const [moved] = current.splice(from, 1);
-        if (moved) {
-          current.splice(clamped, 0, moved);
-          set(threadId, current);
+      if (Array.isArray(body?.items) && body.items.length > 0) {
+        applyServerInboxItems(threadId, body.items);
+      } else {
+        const current = [...queuedFor(threadId)];
+        const from = current.findIndex((other) => other.id === payload.id);
+        if (from >= 0) {
+          const clamped = Math.max(
+            0,
+            Math.min(current.length - 1, payload.toIndex),
+          );
+          const [moved] = current.splice(from, 1);
+          if (moved) {
+            current.splice(clamped, 0, moved);
+            set(threadId, current);
+          }
         }
       }
       broadcastInboxSync(threadId);
@@ -1043,7 +1315,20 @@ export async function patchInboxMessage(
                     ? {
                         message: {
                           ...other.message,
-                          content: trimmed,
+                          content: Array.isArray(other.message.content)
+                            ? [
+                                { type: "text" as const, text: trimmed },
+                                ...other.message.content.filter(
+                                  (part) =>
+                                    !(
+                                      part &&
+                                      typeof part === "object" &&
+                                      "type" in part &&
+                                      part.type === "text"
+                                    ),
+                                ),
+                              ]
+                            : trimmed,
                         } as InboxMessage,
                       }
                     : {}),
@@ -1058,8 +1343,100 @@ export async function patchInboxMessage(
       return { ok: true };
     }
     const targetId = payload.id;
-    // `promote_now` / legacy `steer`: remove from queue when dispatched immediately or switch to smart/steer.
-    if (body?.dispatched || body?.nextRunId) {
+    const committedAction = isCommittedTriageAction(body?.committedAction)
+      ? body.committedAction
+      : isCommittedTriageAction(body?.triage?.committedAction)
+        ? body.triage.committedAction
+        : undefined;
+    const workerId =
+      body?.demotedWorkerId ??
+      body?.demotedWorker?.id ??
+      body?.workerId ??
+      (typeof body?.triage?.demotedWorkerId === "string"
+        ? body.triage.demotedWorkerId
+        : typeof body?.triage?.workerId === "string"
+          ? body.triage.workerId
+          : undefined);
+    const workerTitle =
+      body?.demotedTaskTitle ??
+      body?.demotedWorker?.title ??
+      body?.workerTitle ??
+      (typeof body?.triage?.demotedTaskTitle === "string"
+        ? body.triage.demotedTaskTitle
+        : typeof body?.triage?.workerTitle === "string"
+          ? body.triage.workerTitle
+          : undefined);
+    const triagePayload: InboxTriagePayload = {
+      ...(body?.triage ?? {}),
+      ...(body?.committedAction !== undefined
+        ? { committedAction: body.committedAction }
+        : {}),
+      ...(body?.overrideEligible !== undefined
+        ? { overrideEligible: body.overrideEligible }
+        : {}),
+      ...(body?.overrideAction !== undefined
+        ? { overrideAction: body.overrideAction }
+        : {}),
+      ...(body?.overrideExpiresAt !== undefined
+        ? { overrideExpiresAt: body.overrideExpiresAt }
+        : {}),
+      ...(body?.messageId !== undefined ? { messageId: body.messageId } : {}),
+      ...(workerId !== undefined ? { workerId } : {}),
+      ...(workerTitle !== undefined ? { workerTitle } : {}),
+    };
+    const normalized = recordRestoredTriageEntry(
+      threadId,
+      body?.messageId?.trim() || targetId,
+      triagePayload,
+      {
+        ...(body?.status ? { status: body.status } : {}),
+        ...(body?.steerAction ? { steerAction: body.steerAction } : {}),
+        ...(workerId ? { workerId } : {}),
+        ...(workerTitle ? { workerTitle } : {}),
+      },
+    );
+    if (
+      committedAction === "demoted_current_to_background" ||
+      committedAction === "demote_pending_safe_boundary" ||
+      committedAction === "steer_cut" ||
+      committedAction === "safe_boundary_steer"
+    ) {
+      recordTurnHandoff(threadId, {
+        fromMessageId: body?.fromMessageId ?? null,
+        fromRunId: body?.fromRunId ?? null,
+        triggerMessageId: body?.messageId?.trim() || targetId,
+        kind:
+          committedAction === "demoted_current_to_background"
+            ? "demoted_to_background"
+            : committedAction === "demote_pending_safe_boundary"
+              ? "demote_pending_safe_boundary"
+              : "interrupted",
+        workerId: workerId ?? null,
+        workerTitle: workerTitle ?? null,
+        rationaleZh:
+          typeof body?.triage?.rationaleZh === "string"
+            ? body.triage.rationaleZh
+            : null,
+        canRestoreToBackground:
+          body?.overrideEligible === true &&
+          (body?.overrideAction === "restore_interrupted_to_background" ||
+            body?.triage?.overrideAction ===
+              "restore_interrupted_to_background"),
+        overrideExpiresAt: parseOverrideExpiresAt(
+          body?.overrideExpiresAt ?? body?.triage?.overrideExpiresAt,
+        ),
+        updatedAt: Date.now(),
+      });
+    }
+    const persisted =
+      body?.dispatched ||
+      body?.nextRunId ||
+      body?.steerAction === "cut" ||
+      body?.steerAction === "segment-cut" ||
+      body?.steerAction === "next-step" ||
+      body?.steerAction === "delegated" ||
+      (committedAction !== undefined && committedAction !== "queued");
+    if (persisted) {
       set(
         threadId,
         queuedFor(threadId).filter((other) => other.id !== targetId),
@@ -1078,7 +1455,11 @@ export async function patchInboxMessage(
         ),
       );
     }
+    if (typeof body?.nextRunId === "string" && body.nextRunId.trim()) {
+      noteServerDispatch(threadId, body.nextRunId);
+    }
     broadcastInboxSync(threadId);
+    if (normalized) emit();
     return {
       ok: true,
       ...(body?.steerAction ? { steerAction: body.steerAction } : {}),
@@ -1089,6 +1470,7 @@ export async function patchInboxMessage(
       ...(typeof body?.commandId === "string"
         ? { commandId: body.commandId }
         : {}),
+      ...(committedAction ? { committedAction } : {}),
     };
   } catch {
     return { ok: false };
@@ -1134,6 +1516,69 @@ export function updateLocalFailedMessage(
   });
   if (updated) set(threadId, next);
   return updated;
+}
+
+/** 只有服务端确实保留的 paused/held 项才带 inboxSourceId 走 resumeOne；本地 failed 项服务端没有对应行。 */
+export function inboxSourceIdForRetry(
+  item: Pick<QueuedMessage, "id" | "status">,
+): string | undefined {
+  return item.status === "paused" || item.status === "held"
+    ? item.id
+    : undefined;
+}
+
+/** 本地移除一条发送失败的插话（服务端没有对应行，不发 PATCH）。 */
+export function removeLocalFailedMessage(threadId: string, id: string): boolean {
+  const current = queuedFor(threadId);
+  const next = current.filter(
+    (other) => !(other.id === id && other.status === "failed"),
+  );
+  if (next.length === current.length) return false;
+  set(threadId, next);
+  return true;
+}
+
+/** 重试一条发送失败的插话：重新 POST /inbox；空闲时交给已挂载的对话按普通消息发出。 */
+export async function retryFailedMessage(
+  threadId: string,
+  id: string,
+): Promise<boolean> {
+  const item = queuedFor(threadId).find((other) => other.id === id);
+  if (!item) return false;
+  if (item.status !== "failed") return false;
+  const outcome = await queueMessage(
+    threadId,
+    item.message
+      ? { message: item.message, skillIds: item.skillIds }
+      : item.text,
+    item.id,
+    { mode: item.deliveryMode === "queue" ? "queue" : "steer" },
+  );
+  if (outcome === "queued") return true;
+  if (outcome === "send") {
+    restoreFailedQueue(threadId, [{ ...item, status: "failed" }]);
+    try {
+      await sendPausedMessage(threadId, id);
+      set(
+        threadId,
+        queuedFor(threadId).filter((other) => other.id !== id),
+      );
+      return true;
+    } catch (error) {
+      restoreFailedQueue(threadId, [
+        {
+          ...item,
+          status: "failed",
+          error:
+            error instanceof Error && error.message.trim()
+              ? error.message.trim()
+              : "重试发送失败，请稍后重试",
+        },
+      ]);
+      return false;
+    }
+  }
+  return false;
 }
 
 export type WithdrawResult = {
@@ -1230,6 +1675,9 @@ export type InboxState = {
     routeStrategy?: string | null;
     demotedWorkerId?: string | null;
     statusSnapshot?: StatusSnapshot | null;
+    triageStatus?: string | null;
+    triageConfidence?: number | null;
+    triageWorkerId?: string | null;
     workerId?: string;
     workerTitle?: string;
     triage?: InboxTriagePayload;
@@ -1321,20 +1769,23 @@ export function applyInboxState(threadId: string, state: InboxState) {
   for (const old of current) {
     const item = active.get(old.id);
     if (item) {
-      const { message: _held, ...rest } = old;
+      const {
+        message: _held,
+        error: _prevError,
+        holdReason: _prevHold,
+        ...rest
+      } = old;
       const resolvedHoldReason = isQueueHoldReason(item.holdReason)
         ? item.holdReason
         : undefined;
       const nextStatus: QueuedStatus =
-        old.status === "failed"
-          ? "failed"
-          : item.status === "held"
-            ? "held"
-            : item.status === "queued" && !state.paused
-              ? "queued"
-              : resolvedHoldReason
-                ? "held"
-                : "paused";
+        item.status === "held"
+          ? "held"
+          : item.status === "queued" && !state.paused
+            ? "queued"
+            : resolvedHoldReason
+              ? "held"
+              : "paused";
       next.push({
         ...rest,
         ...visibleMessage(item),
@@ -1447,12 +1898,25 @@ export function applyInboxState(threadId: string, state: InboxState) {
   for (const item of state.items) {
     if (item.kind !== "message") continue;
     if (TERMINAL_INBOX_STATUSES.has(item.status)) continue;
+    if (item.routeStrategy === "status_check") continue;
+    const flatWorkerId =
+      item.triageWorkerId ?? item.demotedWorkerId ?? item.workerId ?? undefined;
     const hasTriageSignal =
       item.triage !== undefined ||
-      item.status === "delegated" ||
-      Boolean(item.workerId);
+      Boolean(item.triageStatus) ||
+      Boolean(item.triageWorkerId) ||
+      Boolean(item.demotedWorkerId) ||
+      Boolean(item.workerId) ||
+      item.status === "delegated";
     if (!hasTriageSignal) continue;
-    if (item.status === "read" && item.triage?.overrideEligible !== true) {
+    if (
+      item.status === "read" &&
+      !item.triageStatus &&
+      !item.triageWorkerId &&
+      !item.demotedWorkerId &&
+      !item.workerId &&
+      item.triage?.overrideEligible !== true
+    ) {
       continue;
     }
     const targetMessageId =
@@ -1461,10 +1925,28 @@ export function applyInboxState(threadId: string, state: InboxState) {
       item.triage.messageId.trim()
         ? item.triage.messageId.trim()
         : item.id);
-    const normalized = normalizeInboxTriage(targetMessageId, item.triage, {
+    const payload: InboxTriagePayload = {
+      ...(item.triage ?? {}),
+      ...(item.triageStatus ? { status: item.triageStatus } : {}),
+      ...(typeof item.triageConfidence === "number"
+        ? { confidence: item.triageConfidence }
+        : {}),
+      ...(item.triageWorkerId ? { workerId: item.triageWorkerId } : {}),
+      ...(item.demotedWorkerId
+        ? { demotedWorkerId: item.demotedWorkerId }
+        : {}),
+      ...(item.workerId ? { workerId: item.workerId } : {}),
+      ...(item.workerTitle ? { workerTitle: item.workerTitle } : {}),
+      ...(item.statusSnapshot ? { statusSnapshot: item.statusSnapshot } : {}),
+      ...(item.messageId ? { messageId: item.messageId } : {}),
+    };
+    const normalized = normalizeInboxTriage(targetMessageId, payload, {
       status: item.status,
-      workerId: item.workerId,
-      workerTitle: item.workerTitle,
+      ...(item.deliveryMode === "steer" && item.status === "delegated"
+        ? { steerAction: "delegated" }
+        : {}),
+      ...(flatWorkerId ? { workerId: flatWorkerId } : {}),
+      ...(item.workerTitle ? { workerTitle: item.workerTitle } : {}),
     });
     if (normalized) {
       nextTriage.set(normalized.messageId, normalized);
@@ -1595,6 +2077,13 @@ export function resetQueuedMessages(): void {
   restoredTriage.clear();
   statusOverlays.clear();
   turnHandoffs.clear();
+  handoffsLoaded = false;
+  try {
+    window.localStorage.removeItem(HANDOFF_STORAGE_KEY);
+  } catch {
+    // 存储不可用：忽略。
+  }
+  serverDispatches.clear();
   readAt.clear();
   resetPrefetchedInboxState();
   emit();

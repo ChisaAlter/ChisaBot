@@ -253,7 +253,11 @@ function defaultTriageLabel(triage: MidTurnTriageInfo): string {
       break;
   }
   if (triage.status === "detecting") return "正在判断打断或转后台…";
-  if (triage.status === "revision") return "已打断上一轮，按新要求继续";
+  if (triage.status === "revision") {
+    return triage.safeBoundaryRequired
+      ? "等待当前操作完成后，按新要求继续"
+      : "已打断上一轮，按新要求继续";
+  }
   if (triage.status === "parallel") {
     return title
       ? `已派发后台并行任务「${title}」`
