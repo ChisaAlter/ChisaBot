@@ -17,7 +17,11 @@ import {
   type TriageOverrideAction,
   type TurnHandoffEventKind,
 } from "../../../../shared/interaction-protocol";
-import { draftFilesAccepted, draftFilesSubmitting } from "../chat/ui-memory";
+import {
+  draftFilesAccepted,
+  draftFilesRejected,
+  draftFilesSubmitting,
+} from "../chat/ui-memory";
 import { type ClientOptions, tryClient } from "../client";
 import { registerEnvironmentResetHook } from "../deployment/reset-environment-state";
 
@@ -919,6 +923,7 @@ export async function queueMessage(
         return { ...rest, status, ...extra };
       }),
     );
+  let definiteFailure = false;
   try {
     await draftFilesSubmitting(item.message?.content, threadId);
     const post = async () => {
@@ -932,6 +937,7 @@ export async function queueMessage(
         body: { ...baseBody, mode },
       });
       if (!response.ok) {
+        definiteFailure = true;
         const failedBody = (await response.json().catch(() => null)) as {
           error?: unknown;
           message?: unknown;
@@ -948,8 +954,10 @@ export async function queueMessage(
         throw new Error(serverMessage);
       }
       const body = (await response.json()) as QueueMessageResponse | null;
-      if (!body || typeof body.queued !== "boolean")
+      if (!body || typeof body.queued !== "boolean") {
+        definiteFailure = true;
         throw new Error("服务端返回了无效的收件箱响应");
+      }
       return body;
     };
     let body = await post();
@@ -1089,6 +1097,7 @@ export async function queueMessage(
     options.onResponse?.(body);
     return "queued";
   } catch (reason) {
+    if (definiteFailure) draftFilesRejected(item.message?.content);
     const message =
       reason instanceof Error && reason.message.trim()
         ? reason.message.trim()

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { isComposing } from "@/lib/composing";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { isEditableTarget } from "@/lib/hotkeys/use-hotkey";
 import { restoreQueue } from "./thread-inbox";
 import type { StopHandle } from "./turn-stop";
 
@@ -60,6 +61,35 @@ export function shouldStopOnEscape(event: {
   );
 }
 
+const OPEN_OVERLAY_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]';
+
+/**
+ * Esc outside the composer stops the running turn too (hotkeys.ts declares it globally), but never
+ * steals the key from an editable field, an already-handled event, or an open dialog/menu.
+ */
+export function shouldStopOnGlobalEscape(
+  event: KeyboardEvent,
+  state: { running: boolean; stopping?: boolean },
+): boolean {
+  if (
+    !shouldStopOnEscape({
+      ...state,
+      key: event.key,
+      defaultPrevented: event.defaultPrevented,
+      isComposing: event.isComposing,
+    })
+  )
+    return false;
+  if (isEditableTarget(event.target)) return false;
+  if (
+    typeof document !== "undefined" &&
+    document.querySelector(OPEN_OVERLAY_SELECTOR)
+  )
+    return false;
+  return true;
+}
+
 type StopAttempt = {
   handle: StopHandle;
   onConfirmed: () => void;
@@ -70,22 +100,29 @@ type StopAttempt = {
 export function useStopRequest(threadId: string) {
   const [attempt, setAttempt] = useState<StopAttempt | null>(null);
   const current = attempt?.handle.current() ? attempt : null;
-  const send = (handle: StopHandle | null, onConfirmed: () => void) => {
-    if (!handle?.current()) return;
+  const send = (
+    handle: StopHandle | null,
+    onConfirmed: () => void,
+  ): Promise<boolean> => {
+    if (!handle?.current()) return Promise.resolve(true);
     const next: StopAttempt = { handle, onConfirmed, phase: "sending" };
     setAttempt(next);
     const settle = (phase: StopAttempt["phase"]) => {
       setAttempt((prev) => (prev === next ? { ...next, phase } : prev));
     };
-    void handle.send().then(
+    return handle.send().then(
       ({ stopped }) => {
         const stillSameTurn = handle.sameTurn
           ? handle.sameTurn()
           : handle.current();
         if (stopped && stillSameTurn) onConfirmed();
         settle("waiting");
+        return stopped || !stillSameTurn;
       },
-      () => settle("failed"),
+      () => {
+        settle("failed");
+        return false;
+      },
     );
   };
   // A failed request is retryable until the turn ends. Do not detach an admission in flight.

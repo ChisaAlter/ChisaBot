@@ -13,6 +13,7 @@ import {
   listenDraftFileSubmissions,
   listenDraftFiles,
   listenDraftFilesAccepted,
+  listenDraftFilesRejected,
   stashDraftFiles,
   takeDraftFiles,
 } from "@/lib/chat/ui-memory";
@@ -146,21 +147,44 @@ export function useComposerFileRestore(params: UseComposerFileRestoreParams) {
     accountId && draftKey
       ? `${accountId}\0${draftKey}\0${objectConnectionKey(persistFileDraft)}`
       : false,
-    () =>
-      listenDraftFileSubmissions(async (ids, submission) => {
+    () => {
+      const offSubmissions = listenDraftFileSubmissions(
+        async (ids, submission) => {
+          if (!accountId || !draftKey) return;
+          const matching = new Set(ids);
+          let changed = false;
+          for (const [key, saved] of fileDraft.current) {
+            const trackingId = draftTrackingId(saved.attachment);
+            if (!trackingId || !matching.has(trackingId)) continue;
+            fileDraft.current.set(key, { ...saved, submission });
+            changed = true;
+          }
+          if (changed) {
+            await persistFileDraft();
+          }
+        },
+      );
+      const offRejected = listenDraftFilesRejected(async (ids) => {
         if (!accountId || !draftKey) return;
         const matching = new Set(ids);
         let changed = false;
         for (const [key, saved] of fileDraft.current) {
           const trackingId = draftTrackingId(saved.attachment);
-          if (!trackingId || !matching.has(trackingId)) continue;
-          fileDraft.current.set(key, { ...saved, submission });
+          if (!trackingId || !matching.has(trackingId) || !saved.submission)
+            continue;
+          const { submission: _submission, ...rest } = saved;
+          fileDraft.current.set(key, rest);
           changed = true;
         }
         if (changed) {
           await persistFileDraft();
         }
-      }),
+      });
+      return () => {
+        offSubmissions();
+        offRejected();
+      };
+    },
   );
 
   const restoreSavedFile = useCallback(

@@ -415,6 +415,7 @@ export function markDraftRejected(
  */
 const SEND_LANDED_EVENT = "chisabot-send-landed";
 const DRAFT_FILES_ACCEPTED = "chisabot-draft-files-accepted";
+const DRAFT_FILES_REJECTED = "chisabot-draft-files-rejected";
 const draftFileSubmissions = new Set<
   (ids: readonly string[], submission: DraftFileSubmission) => Promise<void>
 >();
@@ -449,6 +450,26 @@ export function listenDraftFilesAccepted(
   };
   window.addEventListener(DRAFT_FILES_ACCEPTED, receive);
   return () => window.removeEventListener(DRAFT_FILES_ACCEPTED, receive);
+}
+
+/** A definite refusal: the uploads are no longer tied to an in-flight submission. */
+export function draftFilesRejected(content: unknown): void {
+  const ids = attachmentIdsInContent(content);
+  if (ids.length && typeof window !== "undefined")
+    window.dispatchEvent(
+      new CustomEvent(DRAFT_FILES_REJECTED, { detail: ids }),
+    );
+}
+
+export function listenDraftFilesRejected(
+  listener: (ids: readonly string[]) => void,
+) {
+  const receive = (event: Event) => {
+    const ids = (event as CustomEvent<string[]>).detail;
+    listener(ids);
+  };
+  window.addEventListener(DRAFT_FILES_REJECTED, receive);
+  return () => window.removeEventListener(DRAFT_FILES_REJECTED, receive);
 }
 
 export function listenDraftFileSubmissions(

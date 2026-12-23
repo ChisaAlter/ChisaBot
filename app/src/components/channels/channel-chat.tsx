@@ -39,6 +39,7 @@ import {
   storedTurnAnswered,
 } from "@/lib/conversations/connection-drop";
 import { ConversationProvider } from "@/lib/conversations/conversation";
+import { shouldStopOnGlobalEscape } from "@/lib/conversations/held-supplements";
 import { afterMs, joinWithin } from "@/lib/conversations/join-thread";
 import { MessageActionsContext } from "@/lib/conversations/regenerate";
 import { repairUnansweredToolCalls } from "@/lib/conversations/repair-history";
@@ -55,6 +56,7 @@ import {
   readThreadMessages,
 } from "@/lib/conversations/thread-messages";
 import { messagesStructurallyEqual } from "@/lib/conversations/use-conversation-sync";
+import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { newId } from "@/lib/new-id";
 import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
@@ -1159,6 +1161,24 @@ export function ChannelChat({
     triageClock,
     withdrawInboxItem,
   });
+  const stopAndRetryRef = useRef(false);
+  useHotkey(
+    "stop-generation",
+    (event) => {
+      if (
+        !shouldStopOnGlobalEscape(event, {
+          running: chatBusy,
+          stopping,
+        })
+      )
+        return false;
+      if (!keptVisibility.get()) return false;
+      void stopTask();
+    },
+    {
+      enabled: () => chatBusy && !stopping && keptVisibility.get(),
+    },
+  );
   const { canResend, replyAfter } = useChannelTelemetry({
     activeMessages,
     agentLive,
@@ -1210,6 +1230,7 @@ export function ChannelChat({
     selectBranchAction,
     setRunError,
     setRunsInFlight,
+    threadLive,
     turnFailure,
     withdraw,
   });
@@ -1266,9 +1287,15 @@ export function ChannelChat({
                 syncControl.current.attachNextRun?.(nextRunId, commandId);
               }}
               onDemoteCurrentTurn={demoteCurrentTurn}
-              onStopAndRetryStalled={() => {
-                stopTask();
-                setTimeout(() => retryUnanswered(), 300);
+              onStopAndRetryStalled={async () => {
+                if (stopAndRetryRef.current) return;
+                stopAndRetryRef.current = true;
+                try {
+                  await stopTask();
+                  retryUnanswered();
+                } finally {
+                  stopAndRetryRef.current = false;
+                }
               }}
               hasEarlierHistory={hasEarlierHistory}
               earlierHistoryLoading={earlierHistoryLoading}

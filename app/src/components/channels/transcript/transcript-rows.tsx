@@ -440,6 +440,7 @@ export function StatusCheckOverlayRow({
   onStopAndRetryStalled?: () => Promise<void> | void;
 }) {
   const { snapshot } = overlay;
+  const [retrying, setRetrying] = useState(false);
   const stalled = snapshot.suspectedStall === true;
   const canDemote = !stalled && overlay.canDemote !== false;
   const phaseLabel = phaseLabelZh(
@@ -513,10 +514,17 @@ export function StatusCheckOverlayRow({
           <button
             className="triage-switch-pill"
             data-testid="status-overlay-stop-retry"
-            onClick={() => void onStopAndRetryStalled()}
+            disabled={retrying}
+            onClick={() => {
+              if (retrying) return;
+              setRetrying(true);
+              void Promise.resolve(onStopAndRetryStalled()).finally(() =>
+                setRetrying(false),
+              );
+            }}
             type="button"
           >
-            {"停止并重试"}
+            {retrying ? "停止中…" : "停止并重试"}
           </button>
         ) : stalled && onStopCurrentTurn ? (
           <button

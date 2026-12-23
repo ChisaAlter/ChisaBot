@@ -322,9 +322,9 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
         };
         restoredQuotedSend.current = restored;
         uncertainDraft.current = error instanceof SendDeliveryUnknownError;
+        markDraftRejected(draftKey, submitted.text);
+        setThreadUi(draftKey, { restoredSend: restored });
         if (!uncertainDraft.current) {
-          markDraftRejected(draftKey, submitted.text);
-          setThreadUi(draftKey, { restoredSend: restored });
           const rejectedIds = new Set(riding);
           for (const [key, saved] of fileDraft.current) {
             if (!saved.attachment || !rejectedIds.has(saved.attachment.id))
