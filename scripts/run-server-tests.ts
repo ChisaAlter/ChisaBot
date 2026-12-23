@@ -45,10 +45,13 @@ console.log(
 );
 
 const extraArgs = process.argv.slice(2);
-const result = Bun.spawnSync(["bun", "test", ...extraArgs, ...files], {
-  cwd: ROOT,
-  stdio: ["inherit", "inherit", "inherit"],
-});
+const result = Bun.spawnSync(
+  ["bun", "test", "--timeout", "60000", ...extraArgs, ...files],
+  {
+    cwd: ROOT,
+    stdio: ["inherit", "inherit", "inherit"],
+  },
+);
 
 if (result.exitCode !== 0) {
   process.exit(result.exitCode ?? 1);

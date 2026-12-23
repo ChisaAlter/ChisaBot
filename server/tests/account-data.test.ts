@@ -1,5 +1,5 @@
-import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { createPgliteDatabase, type Database } from "../src/db/client";
 import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
 import {

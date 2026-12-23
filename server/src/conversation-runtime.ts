@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
 import { AbstractAgent, HttpAgent } from "@ag-ui/client";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -32,10 +31,7 @@ import {
   type TurnContext,
 } from "../../shared/turn-context";
 import type { AdaptiveRouter } from "./agents/adaptive-router";
-import {
-  type ActorAgentResolver,
-  CoworkerUnavailableError,
-} from "./agents/agent-resolver";
+import type { ActorAgentResolver } from "./agents/agent-resolver";
 import {
   ClassicRuntimeAgent as BuiltInAgent,
   type ClassicAgentConfiguration as BuiltInAgentConfiguration,
@@ -53,6 +49,7 @@ import type {
   DshRuntimeBinding,
   RuntimeToolBinding,
 } from "./agents/dsh-runtime";
+import { CoworkerUnavailableError } from "./agents/errors";
 import { guaranteeFinalAnswer } from "./agents/final-answer-guard";
 import { sanitizeSeededHistory } from "./agents/history-sanitize";
 import {
@@ -298,112 +295,25 @@ export function currentAgentCoreRuntime(): AgentCoreRuntime | undefined {
   return agentCoreRuntime;
 }
 
-export const ALLOWED_THREAD_REASONING_EFFORTS = [
-  "default",
-  "none",
-  "low",
-  "medium",
-  "high",
-] as const;
+export {
+  ALLOWED_THREAD_REASONING_EFFORTS,
+  currentThreadTurnOverride,
+  isAllowedThreadReasoningEffort,
+  parseSafeThreadTurnOverride,
+  parseThreadTurnOverride,
+  ThreadTurnOverrideError,
+  type ThreadTurnReasoningEffort,
+  type ValidatedThreadTurnOverride,
+  withThreadTurnOverride,
+} from "./conversations/thread-turn-override";
 
-export type ThreadTurnReasoningEffort =
-  (typeof ALLOWED_THREAD_REASONING_EFFORTS)[number];
-
-export type ValidatedThreadTurnOverride = {
-  readonly reasoningEffort: ThreadTurnReasoningEffort;
-};
-
-export class ThreadTurnOverrideError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 403 | 409 | 429 = 400,
-    readonly code: string = "invalid_thread_override",
-  ) {
-    super(message);
-    this.name = "ThreadTurnOverrideError";
-  }
-}
-
-const ALLOWED_THREAD_OVERRIDE_KEYS = new Set(["reasoningEffort"]);
-
-export function isAllowedThreadReasoningEffort(
-  value: unknown,
-): value is ThreadTurnReasoningEffort {
-  return (
-    typeof value === "string" &&
-    (ALLOWED_THREAD_REASONING_EFFORTS as readonly string[]).includes(value)
-  );
-}
-
-/**
- * 严格白名单解析并校验 `forwardedProps.chisabotThreadOverride`。
- * 只接受思考深度枚举，拒绝任何未授权额外字段（如 baseUrl/apiKey/endpoint/model）。
- */
-export function parseThreadTurnOverride(
-  forwardedProps: unknown,
-): ValidatedThreadTurnOverride | null {
-  if (
-    !isPlainRecord(forwardedProps) ||
-    !Object.hasOwn(forwardedProps, "chisabotThreadOverride") ||
-    forwardedProps.chisabotThreadOverride === undefined ||
-    forwardedProps.chisabotThreadOverride === null
-  ) {
-    return null;
-  }
-  const raw = forwardedProps.chisabotThreadOverride;
-  if (!isPlainRecord(raw)) {
-    throw new ThreadTurnOverrideError(
-      "单会话运行参数格式无效。",
-      400,
-      "invalid_thread_override",
-    );
-  }
-  for (const key of Object.keys(raw)) {
-    if (!ALLOWED_THREAD_OVERRIDE_KEYS.has(key)) {
-      throw new ThreadTurnOverrideError(
-        "单会话运行参数包含未授权字段。",
-        400,
-        "invalid_thread_override",
-      );
-    }
-  }
-  let reasoningEffort: ThreadTurnReasoningEffort = "default";
-  if (raw.reasoningEffort !== undefined) {
-    if (!isAllowedThreadReasoningEffort(raw.reasoningEffort)) {
-      throw new ThreadTurnOverrideError(
-        "单会话思考深度档位无效。",
-        400,
-        "invalid_reasoning_effort",
-      );
-    }
-    reasoningEffort = raw.reasoningEffort;
-  }
-  return Object.freeze({ reasoningEffort });
-}
-
-function parseSafeThreadTurnOverride(
-  forwardedProps: unknown,
-): ValidatedThreadTurnOverride | null {
-  try {
-    return parseThreadTurnOverride(forwardedProps);
-  } catch {
-    return null;
-  }
-}
-
-const turnOverrideStorage =
-  new AsyncLocalStorage<ValidatedThreadTurnOverride | null>();
-
-export function withThreadTurnOverride<T>(
-  override: ValidatedThreadTurnOverride | null,
-  run: () => T,
-): T {
-  return turnOverrideStorage.run(override, run);
-}
-
-export function currentThreadTurnOverride(): ValidatedThreadTurnOverride | null {
-  return turnOverrideStorage.getStore() ?? null;
-}
+import {
+  currentThreadTurnOverride,
+  parseSafeThreadTurnOverride,
+  type ThreadTurnReasoningEffort,
+  type ValidatedThreadTurnOverride,
+  withThreadTurnOverride,
+} from "./conversations/thread-turn-override";
 
 function injectReasoningEffortIntoRequestBody(
   rawBody: string,
@@ -470,7 +380,7 @@ export function connectionLanguageModel(
   fixedEffort?: ThreadTurnReasoningEffort,
 ) {
   const capturedEffort =
-    fixedEffort ?? turnOverrideStorage.getStore()?.reasoningEffort;
+    fixedEffort ?? currentThreadTurnOverride()?.reasoningEffort;
   const connectionFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const headers = new Headers(
       init?.headers ?? (input instanceof Request ? input.headers : undefined),
@@ -480,7 +390,7 @@ export function connectionLanguageModel(
       headers.delete("x-api-key");
     }
     const activeEffort =
-      turnOverrideStorage.getStore()?.reasoningEffort ??
+      currentThreadTurnOverride()?.reasoningEffort ??
       capturedEffort ??
       "default";
     const nextBody =
@@ -2392,9 +2302,7 @@ function withTurnOverrideObservable(
     return buildStream();
   }
   return new Observable<BaseEvent>((subscriber) =>
-    turnOverrideStorage.run(override, () =>
-      buildStream().subscribe(subscriber),
-    ),
+    withThreadTurnOverride(override, () => buildStream().subscribe(subscriber)),
   );
 }
 

@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import { TaskCenterError } from "./service";
+import { TaskCenterError } from "./errors";
 import {
   allowedDocument,
   resolveTaskSourcePath,

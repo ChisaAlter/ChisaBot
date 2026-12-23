@@ -34,6 +34,7 @@ import type { ActiveApprovedAppTurnRecord } from "../plugins/app-package";
 import type { PromptWorkbenchStore } from "../prompts/workbench-store";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
 import type { AdaptiveRouter } from "./adaptive-router";
+import { CoworkerUnavailableError } from "./errors";
 import type { ModelObservationService } from "./model-observation";
 import type { AgentActor } from "./profile-types";
 
@@ -48,7 +49,7 @@ export type AgentResolutionContext = {
   modelOverride?: string | null;
 };
 
-export class CoworkerUnavailableError extends Error {}
+export { CoworkerUnavailableError } from "./errors";
 
 export type ActorAgentResolver = {
   resolveAgentsForActor(

@@ -58,19 +58,13 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
+import { TaskCenterError } from "./errors";
 import { assertTaskEvidence, TaskResultNeedsReview } from "./outcome";
 import type { TaskCenterProactiveGate } from "./proactive-gate";
 import { createTaskCenterRoutes } from "./routes";
 
-export class TaskCenterError extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 403 | 404 | 409 = 400,
-  ) {
-    super(message);
-    this.name = "TaskCenterError";
-  }
-}
+export { TaskCenterError } from "./errors";
+
 class SurfaceBudgetAbort extends Error {
   constructor(readonly reason: ProactiveBudgetBlockReason) {
     super(reason);

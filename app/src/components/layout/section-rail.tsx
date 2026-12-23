@@ -27,6 +27,7 @@ import {
   type MiniTipState,
 } from "@/components/layout/account-menu";
 import { rosterIdForScope } from "@/components/layout/roster-scope";
+import { preloadSidebarForTarget } from "@/components/layout/sidebar-preload";
 import { GlassLens } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
@@ -82,19 +83,6 @@ export type RailGroup = {
     desktopOnly?: boolean;
   };
 };
-
-function preloadSidebarForTarget(to: unknown) {
-  if (typeof to !== "string") return;
-  if (to === "/settings" || to.startsWith("/settings/")) {
-    void import("@/components/settings/settings-sidebar").catch(
-      () => undefined,
-    );
-    return;
-  }
-  if (to === "/admin" || to.startsWith("/admin/")) {
-    void import("@/components/admin/admin-sidebar").catch(() => undefined);
-  }
-}
 
 function inGroup(group: RailGroup, pathname: string) {
   return group.items.some((item) => {

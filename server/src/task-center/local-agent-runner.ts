@@ -24,8 +24,8 @@ import type { Database } from "../db/client";
 import type { LocalAgentService } from "../local-agents/service";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { taskContextBrief } from "./context";
+import { TaskCenterError } from "./errors";
 import { TaskResultNeedsReview } from "./outcome";
-import { TaskCenterError } from "./service";
 
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
 const POLL_MS = 3000;

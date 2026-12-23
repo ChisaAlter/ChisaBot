@@ -16,12 +16,7 @@ import {
   type HeadlessTool,
   HeadlessToolsMiddleware,
 } from "../computer/headless-tools";
-import {
-  type IdentifyActor,
-  parseThreadTurnOverride,
-  ThreadTurnOverrideError,
-  withThreadTurnOverride,
-} from "../conversation-runtime";
+import type { IdentifyActor } from "../conversation-runtime";
 import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
 import {
@@ -42,6 +37,11 @@ import {
   sseResyncResponse,
 } from "./sse-replay";
 import { resolveStopTarget } from "./stop-target";
+import {
+  parseThreadTurnOverride,
+  ThreadTurnOverrideError,
+  withThreadTurnOverride,
+} from "./thread-turn-override";
 import type { ToolOperationStore } from "./tool-operations";
 
 /**

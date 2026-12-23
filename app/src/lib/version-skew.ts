@@ -1,3 +1,4 @@
+import { isApiVersionCompatible } from "../../../shared/api-version";
 import { compareSemver } from "../../../shared/system-update";
 
 /**
@@ -45,4 +46,21 @@ export function formatAccountVersionLabel(
   }
   const clean = typeof servedVersion === "string" ? servedVersion.trim() : "";
   return clean ? `v${clean}` : "";
+}
+
+let latestServedApiVersion: unknown;
+
+export function recordServedApiVersion(apiVersion: unknown): void {
+  latestServedApiVersion = apiVersion;
+}
+
+export function serverApiCompatible(
+  explicitApiVersion?: unknown,
+): boolean {
+  const value =
+    explicitApiVersion !== undefined
+      ? explicitApiVersion
+      : latestServedApiVersion;
+  if (value === undefined) return true;
+  return isApiVersionCompatible(value);
 }

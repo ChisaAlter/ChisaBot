@@ -2,12 +2,12 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
-import { deleteAccountData, exportAccountData } from "./account-data";
 import {
   INSTRUCTIONS_LIMIT,
   InstructionsTooLongError,
   type UserInstructionsStore,
 } from "../user-instructions";
+import { deleteAccountData, exportAccountData } from "./account-data";
 import {
   type OnboardingStore,
   parseProfileInput,

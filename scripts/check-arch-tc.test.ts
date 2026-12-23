@@ -6,6 +6,7 @@ import ts from "typescript";
 import {
   collectComposerSlotCounts,
   collectStyleDebt,
+  extractMarkdownLinks,
   FOCUS_VISIBLE_MATCHES_ALLOWLIST,
   findBuiltInThemeAccentContrastViolations,
   findChatDirAutoViolations,
@@ -14,16 +15,23 @@ import {
   findControlScaleViolations,
   findCssNoFocusBorderViolations,
   findCssSingleOwnerViolations,
+  findCssZIndexViolations,
   findFloatingRawAlertBannerViolations,
   findFullMatrixContrastViolations,
   findHoverRevealViolations,
+  findImportCycleViolations,
   findInlineDdlViolations,
   findJsxCjkSingleEmDashViolations,
   findLegacyDialectViolations,
   findNativeSelectViolations,
+  findPureKernelZeroIoViolations,
   findRawFocusVisibleMatchesViolations,
+  findRouteModuleImportViolations,
+  findRuntimeCapabilityDuckTypingViolations,
+  findSourceScanningTestViolations,
   findStyleDebtViolations,
   findTsxNoFocusBorderViolations,
+  findZIndexTokenViolations,
   guideHeadings,
   LEGACY_INLINE_DDL_ALLOWLIST,
   projectDocsInLine,
@@ -1042,5 +1050,215 @@ describe("Rule 32: composer-above closed allowlist", () => {
     const counts = collectComposerSlotCounts(sf, chatFile);
     expect(counts[`${chatFile}#notice`]).toEqual({ "component:NewNotice": 1 });
     expect(counts[`${chatFile}#starters`]).toEqual({ "component:ChatStarters": 1 });
+  });
+});
+
+
+describe("Rule 1: import cycles across app, server and shared", () => {
+  test("detects static and dynamic cycles and ignores type-only edges", () => {
+    const ref = (specifier: string, resolved: string, extra = {}) => ({
+      specifier,
+      resolved,
+      line: 1,
+      isTypeOnly: false,
+      dynamic: false,
+      ...extra,
+    });
+    const appEntries = [
+      {
+        rel: "app/src/a.ts",
+        refs: [ref("./b", "app/src/b.ts", { dynamic: true })],
+      },
+      {
+        rel: "app/src/b.ts",
+        refs: [ref("./a", "app/src/a.ts")],
+      },
+    ];
+    expect(findImportCycleViolations("app/src", appEntries)).toMatchObject([
+      {
+        rule: "Rule 1 (import-cycle)",
+        file: "app/src/a.ts",
+        message: "app/src/a.ts → app/src/b.ts → app/src/a.ts",
+      },
+    ]);
+
+    const typeOnly = [
+      {
+        rel: "app/src/a.ts",
+        refs: [ref("./b", "app/src/b.ts", { isTypeOnly: true })],
+      },
+      {
+        rel: "app/src/b.ts",
+        refs: [ref("./a", "app/src/a.ts")],
+      },
+    ];
+    expect(findImportCycleViolations("app/src", typeOnly)).toEqual([]);
+  });
+
+  test("detects server cycles and resolves index files", () => {
+    const entries = [
+      {
+        rel: "server/src/service.ts",
+        refs: [
+          {
+            specifier: "./routes",
+            resolved: "server/src/routes",
+            line: 2,
+            isTypeOnly: false,
+            dynamic: false,
+          },
+        ],
+      },
+      {
+        rel: "server/src/routes/index.ts",
+        refs: [
+          {
+            specifier: "../service",
+            resolved: "server/src/service.ts",
+            line: 3,
+            isTypeOnly: false,
+            dynamic: false,
+          },
+        ],
+      },
+    ];
+    expect(findImportCycleViolations("server/src", entries)).toMatchObject([
+      {
+        rule: "Rule 1 (import-cycle)",
+        file: "server/src/service.ts",
+        message:
+          "server/src/service.ts → server/src/routes/index.ts → server/src/service.ts",
+      },
+    ]);
+  });
+});
+
+describe("Rule 3: no source-scanning patch guard tests", () => {
+  test("flags readFileSync over src/css paths and allows data fixtures", () => {
+    expect(
+      findSourceScanningTestViolations(
+        "app/tests/guard.test.ts",
+        `import { readFileSync } from "node:fs";
+const p = "src/app.tsx";
+readFileSync(p, "utf8");`,
+      ),
+    ).toMatchObject([
+      { rule: "Rule 3 (no-patch-guard-tests)", file: "app/tests/guard.test.ts" },
+    ]);
+    expect(
+      findSourceScanningTestViolations(
+        "app/tests/guard.test.ts",
+        'readFileSync("fixtures/data.json", "utf8");',
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 4: markdown link extraction", () => {
+  test("extracts inline links while skipping code fences and inline code", () => {
+    const links = extractMarkdownLinks(
+      [
+        "[ok](docs/guide.md#section)",
+        "`[ignored](docs/nope.md)`",
+        "```",
+        "[fenced](docs/fenced.md)",
+        "```",
+        "[external](https://example.com)",
+      ].join("\n"),
+    );
+    expect(links.map((link) => link.target)).toEqual([
+      "docs/guide.md#section",
+      "https://example.com",
+    ]);
+  });
+});
+
+describe("Rule 5: runtime capability duck typing", () => {
+  test("flags banned capability probes and allows ordinary property checks", () => {
+    expect(
+      findRuntimeCapabilityDuckTypingViolations(
+        "server/src/x.ts",
+        'if ("executionSettled" in runtime) {}',
+      ),
+    ).toMatchObject([
+      { rule: "Rule 5 (no-runtime-capability-duck-typing)" },
+    ]);
+    expect(
+      findRuntimeCapabilityDuckTypingViolations(
+        "server/src/x.ts",
+        'if ("somethingElse" in runtime) {}',
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 6: pure kernel zero IO", () => {
+  test("flags ambient globals and IO imports, allows shadowing and shared leaves", () => {
+    expect(
+      findPureKernelZeroIoViolations(
+        "server/src/foo-kernel.ts",
+        "export const x = process.env.HOME;",
+      ),
+    ).toMatchObject([{ rule: "Rule 6 (pure-kernel-zero-io)" }]);
+    expect(
+      findPureKernelZeroIoViolations(
+        "server/src/foo-kernel.ts",
+        `import { readFileSync } from "node:fs";
+export const x = readFileSync;`,
+      ),
+    ).toMatchObject([{ rule: "Rule 6 (pure-kernel-zero-io)" }]);
+    expect(
+      findPureKernelZeroIoViolations(
+        "server/src/foo-kernel.ts",
+        `import { isPlainRecord } from "../../shared/record-guards";
+export function f(process: { x: number }) { return process.x + Number(isPlainRecord({})); }`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 7: route code splitting", () => {
+  test("flags runtime imports from route modules and allows type-only imports", () => {
+    const routes = new Set(["app/src/routes/settings"]);
+    const nonRoutes = new Set<string>();
+    expect(
+      findRouteModuleImportViolations(
+        "app/src/components/x.ts",
+        'import { Route } from "@/routes/settings";',
+        routes,
+        nonRoutes,
+      ),
+    ).toMatchObject([{ rule: "Rule 7 (route-code-splitting)" }]);
+    expect(
+      findRouteModuleImportViolations(
+        "app/src/components/x.ts",
+        'import type { Route } from "@/routes/settings";',
+        routes,
+        nonRoutes,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 8: canonical z-index tokens", () => {
+  test("flags raw global z-index values in CSS and TSX, allows tokens and local bounds", () => {
+    expect(
+      findCssZIndexViolations("app/src/x.css", ".a { z-index: 9999; }"),
+    ).toMatchObject([{ rule: "Rule 8 (canonical-z-index-tokens)" }]);
+    expect(
+      findCssZIndexViolations("app/src/x.css", ".a { z-index: var(--z-modal); }"),
+    ).toEqual([]);
+    expect(
+      findZIndexTokenViolations(
+        "app/src/x.tsx",
+        'export const x = <div className="z-[9999]" />;',
+      ),
+    ).toMatchObject([{ rule: "Rule 8 (canonical-z-index-tokens)" }]);
+    expect(
+      findZIndexTokenViolations(
+        "app/src/x.tsx",
+        'export const x = <div className="z-modal" style={{ zIndex: 5 }} />;',
+      ),
+    ).toEqual([]);
   });
 });

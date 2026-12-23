@@ -1,5 +1,6 @@
 import { compactEvents, type Message } from "@ag-ui/client";
 import { MessageSchema } from "@ag-ui/core/schemas";
+import { inboxStateSchema } from "../../../shared/inbox";
 import { forgetHistorySummaries } from "../agents/history-budget";
 import { deleteDirectThreadSearchMessages } from "../channels/search-index";
 import { resolveStopTarget } from "../conversations/stop-target";
@@ -219,14 +220,16 @@ export async function handleThreadGetRoutes(
           },
         };
       });
-      return Response.json({
-        running,
-        activeRunId,
-        activePhase,
-        paused,
-        heldReason,
-        items: itemsWithTriage,
-      });
+      return Response.json(
+        inboxStateSchema.parse({
+          running,
+          activeRunId,
+          activePhase,
+          paused,
+          heldReason,
+          items: itemsWithTriage,
+        }),
+      );
     }
     if (operation === "workers")
       return Response.json({

@@ -1,5 +1,26 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message } from "@ag-ui/client";
+/**
+ * 对话收件箱（DESIGN.md §38）：机器人正在回答时用户又发来的消息、后台任务交回来的结果，都先进这里，
+ * 不打断正在跑的那一轮，也不被拒绝（以前是 409「Thread already running」）。
+ *
+ * - 正在跑的那一轮在**每一步之间**（上一步的工具结果回来、下一次调模型之前）把排队的消息读进上下文：
+ *   `steerLanguageModel` 包住语言模型，下一次 doStream 的 prompt 末尾插进这些用户消息，并且之后每一步
+ *   都插在同一个位置（AI SDK 每步按自己的消息重建 prompt，不插就丢）。
+ * - 这一轮结束时还有没读的，同一次运行接着开下一段（local-conversations.ts 的分段循环），用户看到的是
+ *   一次连续的回复；客户端那边如果运行已经结束才发现还有排队的，就按普通消息发出去（兜底）。
+ * - 每条都有状态：queued（排队）→ read（已读进上下文）→ answered（那一轮正常结束）/ stopped（用户按了
+ *   停止）/ owed（那一轮出错或服务重启，还欠一个回答）。withdrawn = 用户撤回，merged = 客户端改成普通发送。
+ *   没有一条会被悄悄丢掉。
+ */
+import {
+  type InboxDeliveryMode,
+  type InboxKind,
+  type InboxStatus,
+  type InboxTriageStatus,
+  inboxItemSchema,
+  type InboxItem as SharedInboxItem,
+} from "../../shared/inbox";
 import type {
   QueueHoldReason,
   StatusSnapshot,
@@ -15,57 +36,13 @@ import {
   type OriginMessageCatalog,
 } from "./workers/origin-context";
 
-/**
- * 对话收件箱（DESIGN.md §38）：机器人正在回答时用户又发来的消息、后台任务交回来的结果，都先进这里，
- * 不打断正在跑的那一轮，也不被拒绝（以前是 409「Thread already running」）。
- *
- * - 正在跑的那一轮在**每一步之间**（上一步的工具结果回来、下一次调模型之前）把排队的消息读进上下文：
- *   `steerLanguageModel` 包住语言模型，下一次 doStream 的 prompt 末尾插进这些用户消息，并且之后每一步
- *   都插在同一个位置（AI SDK 每步按自己的消息重建 prompt，不插就丢）。
- * - 这一轮结束时还有没读的，同一次运行接着开下一段（local-conversations.ts 的分段循环），用户看到的是
- *   一次连续的回复；客户端那边如果运行已经结束才发现还有排队的，就按普通消息发出去（兜底）。
- * - 每条都有状态：queued（排队）→ read（已读进上下文）→ answered（那一轮正常结束）/ stopped（用户按了
- *   停止）/ owed（那一轮出错或服务重启，还欠一个回答）。withdrawn = 用户撤回，merged = 客户端改成普通发送。
- *   没有一条会被悄悄丢掉。
- */
-export type InboxKind = "message" | "worker_result";
-export type InboxDeliveryMode = "steer" | "queue";
-export type InboxTriageStatus = "revision" | "parallel" | "supplement";
-export type InboxStatus =
-  | "queued"
-  | "held"
-  | "paused"
-  | "read"
-  | "delegated"
-  | "answered"
-  | "stopped"
-  | "owed"
-  | "withdrawn"
-  | "merged";
-export type InboxItem = {
-  id: string;
-  threadId: string;
-  kind: InboxKind;
-  deliveryMode: InboxDeliveryMode;
-  queueOrder: number;
-  holdReason: QueueHoldReason | null;
-  routeStrategy: string | null;
-  demotedWorkerId: string | null;
-  statusSnapshot: StatusSnapshot | null;
-  triageStatus: InboxTriageStatus | null;
-  triageConfidence: number | null;
-  triageWorkerId: string | null;
-  message: Message;
-  status: InboxStatus;
-  runId: string | null;
-  createdAt: string;
-  readAt: string | null;
-  overrideEligible?: boolean;
-  overrideAction?: TriageOverrideAction | null;
-  overrideExpiresAt?: number | null;
-  safeBoundaryRequired?: boolean;
-  workerTitle?: string | null;
-};
+export type {
+  InboxDeliveryMode,
+  InboxKind,
+  InboxStatus,
+  InboxTriageStatus,
+} from "../../shared/inbox";
+export type InboxItem = SharedInboxItem<Message>;
 
 type InboxRow = {
   id: string;
@@ -182,7 +159,7 @@ const item = (row: InboxRow): InboxItem => {
   const overrideAction = storedAction ?? derivedAction;
   const overrideExpiresAt =
     storedExpiresAt ?? (overrideEligible ? derivedExpiresAt : null);
-  return {
+  const result: InboxItem = {
     id: row.id,
     threadId: row.thread_id,
     kind: row.kind,
@@ -216,6 +193,8 @@ const item = (row: InboxRow): InboxItem => {
         ? row.worker_title
         : null,
   };
+  inboxItemSchema.parse(result);
+  return result;
 };
 
 /** 一条排队消息最多这么长（和普通输入框一样，太长的请走附件）。 */

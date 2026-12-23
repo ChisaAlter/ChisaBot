@@ -11,7 +11,7 @@ import {
   ModelPillContent,
   ProviderMark,
   tailOf,
-} from "@/components/agents/model-picker";
+} from "@/components/agents/model-picker-parts";
 import {
   FEEDBACK_PRESETS,
   useMutationFeedback,

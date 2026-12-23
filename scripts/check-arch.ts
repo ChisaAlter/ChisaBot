@@ -27,7 +27,7 @@ const SKIP_DIRS = new Set([
 ]);
 const SQL_KEYWORDS = ["CREATE TABLE", "SELECT ", "UPDATE "] as const;
 
-type Violation = { rule: string; file: string; line?: number; message: string };
+export type Violation = { rule: string; file: string; line?: number; message: string };
 type ImportRef = {
   specifier: string;
   resolved: string | null;
@@ -222,47 +222,110 @@ export function staticCycles(graph: ReadonlyMap<string, readonly string[]>): str
   return cycles;
 }
 
+export type ImportRefLike = Pick<
+  ImportRef,
+  "specifier" | "resolved" | "line" | "isTypeOnly" | "dynamic"
+>;
+
+/**
+ * Rule 1 cycle detection over one source area. Type-only imports are erased at
+ * runtime and do not create a module cycle; dynamic imports do (they still
+ * evaluate the target module), so both static and dynamic edges are included.
+ */
+export function findImportCycleViolations(
+  area: "app/src" | "server/src" | "shared",
+  entries: ReadonlyArray<{ rel: string; refs: readonly ImportRefLike[] }>,
+): Violation[] {
+  const names = new Set(entries.map((entry) => entry.rel));
+  const graph = new Map<string, string[]>();
+  for (const { rel, refs } of entries) {
+    const edges: string[] = [];
+    graph.set(rel, edges);
+    for (const ref of refs) {
+      if (ref.isTypeOnly) continue;
+      const target = resolveModuleTarget(area, ref);
+      if (!target) continue;
+      const resolved = resolveModuleFile(target, names);
+      if (resolved) edges.push(resolved);
+    }
+  }
+  return staticCycles(graph).map((cycle) => ({
+    rule: "Rule 1 (import-cycle)",
+    file: cycle[0] ?? area,
+    message: cycle.join(" → "),
+  }));
+}
+
+function resolveModuleTarget(
+  area: "app/src" | "server/src" | "shared",
+  ref: ImportRefLike,
+): string | null {
+  if (ref.resolved) return ref.resolved;
+  if (area === "app/src") return resolveAppImportTarget(ref as ImportRef);
+  return null;
+}
+
+function resolveModuleFile(
+  target: string,
+  names: ReadonlySet<string>,
+): string | null {
+  const base = target.replace(/\.js$/, "");
+  return [
+    target,
+    `${base}.ts`,
+    `${base}.tsx`,
+    `${base}.mts`,
+    `${base}.cts`,
+    `${base}/index.ts`,
+    `${base}/index.tsx`,
+  ].find((candidate) => names.has(candidate)) ?? null;
+}
+
 function checkCrossBoundaryImports(): void {
-  const scopes: Array<{ dir: string; banned: readonly ("app" | "server")[] }> =
-    [
-      { dir: path.join(ROOT, "app", "src"), banned: ["server"] },
-      { dir: path.join(ROOT, "shared"), banned: ["app", "server"] },
-    ];
-  const web = new Map<string, string[]>();
-  for (const { dir, banned } of scopes) {
+  const scopes: Array<{
+    area: "app/src" | "server/src" | "shared";
+    dir: string;
+    banned: readonly ("app" | "server")[];
+  }> = [
+    { area: "app/src", dir: path.join(ROOT, "app", "src"), banned: ["server"] },
+    { area: "server/src", dir: path.join(ROOT, "server", "src"), banned: ["app"] },
+    { area: "shared", dir: path.join(ROOT, "shared"), banned: ["app", "server"] },
+  ];
+  for (const { area, dir, banned } of scopes) {
     const files = collectFiles(dir, (n) => SOURCE_EXTS.has(path.extname(n)));
-    const names = new Set(files.map(relPath));
+    const entries: Array<{ rel: string; refs: ImportRefLike[] }> = [];
     for (const file of files) {
       const { sf } = parseSource(file);
       const rel = relPath(file);
-      const edges: string[] = [];
-      if (rel.startsWith("app/src/")) web.set(rel, edges);
-      for (const ref of extractImports(file, sf)) {
-        const hit = banned.find((area) => pointsIntoArea(ref, area));
+      const refs = extractImports(file, sf);
+      entries.push({ rel, refs });
+      for (const ref of refs) {
+        const hit = banned.find((target) => pointsIntoArea(ref, target));
         if (hit)
           addViolation(
             "Rule 1 (cross-boundary)",
-            relPath(file),
-            `${relPath(dir)}/** must not import ${hit}/** ("${ref.specifier}")`,
+            rel,
+            `${area}/** must not import ${hit}/** ("${ref.specifier}")`,
             ref.line,
           );
-        if (!web.has(rel) || ref.isTypeOnly) continue;
-        const target = resolveAppImportTarget(ref);
-        if (!target) continue;
-        if (/^app\/src\/lib\/(?:.*\/)?(?:api|keys|queries|types)\.tsx?$/.test(rel)
-          && target.startsWith("app/src/components/")) {
-          addViolation("Rule 1 (data-layer)", rel, `View dependency: ${ref.specifier}`, ref.line);
+        if (
+          area === "app/src" &&
+          !ref.isTypeOnly &&
+          /^app\/src\/lib\/(?:.*\/)?(?:api|keys|queries|types)\.tsx?$/.test(rel)
+        ) {
+          const target = resolveAppImportTarget(ref);
+          if (target?.startsWith("app/src/components/"))
+            addViolation(
+              "Rule 1 (data-layer)",
+              rel,
+              `View dependency: ${ref.specifier}`,
+              ref.line,
+            );
         }
-        if (ref.dynamic) continue;
-        const base = target.replace(/\.js$/, "");
-        const resolved = [target, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]
-          .find((candidate) => names.has(candidate));
-        if (resolved) edges.push(resolved);
       }
     }
-  }
-  for (const cycle of staticCycles(web)) {
-    addViolation("Rule 1 (static-cycle)", cycle[0] ?? "app/src", cycle.join(" → "));
+    for (const violation of findImportCycleViolations(area, entries))
+      addViolation(violation.rule, violation.file, violation.message, violation.line);
   }
 }
 
@@ -404,6 +467,57 @@ function isSourceOrCssPath(fragments: readonly string[]): string | null {
   return null;
 }
 
+export function findSourceScanningTestViolations(
+  rel: string,
+  text: string,
+): Violation[] {
+  const sf = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const found: Violation[] = [];
+  const bindings = new Map<string, string[]>();
+  const bindVisit = (n: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer
+    ) {
+      const vals = collectExprStrings(n.initializer, bindings, new Set());
+      if (vals.length > 0) bindings.set(n.name.text, vals);
+    }
+    ts.forEachChild(n, bindVisit);
+  };
+  bindVisit(sf);
+  const callVisit = (n: ts.Node) => {
+    if (ts.isCallExpression(n) && n.arguments.length >= 1) {
+      const callee = n.expression;
+      const isRead =
+        (ts.isIdentifier(callee) && callee.text === "readFileSync") ||
+        (ts.isPropertyAccessExpression(callee) &&
+          callee.name.text === "readFileSync");
+      const arg0 = n.arguments[0];
+      const hit =
+        isRead && arg0
+          ? isSourceOrCssPath(collectExprStrings(arg0, bindings, new Set()))
+          : null;
+      if (hit)
+        found.push({
+          rule: "Rule 3 (no-patch-guard-tests)",
+          file: rel,
+          line: lineOf(sf, n),
+          message: `Test must not use readFileSync to scan ${hit} files`,
+        });
+    }
+    ts.forEachChild(n, callVisit);
+  };
+  callVisit(sf);
+  return found;
+}
+
 function checkNoSourceScanningTests(): void {
   for (const root of [
     path.join(ROOT, "server", "tests"),
@@ -412,48 +526,14 @@ function checkNoSourceScanningTests(): void {
     for (const file of collectFiles(root, (n) =>
       SOURCE_EXTS.has(path.extname(n)),
     )) {
-      const { sf } = parseSource(file);
-      const bindings = new Map<string, string[]>();
-      const bindVisit = (n: ts.Node) => {
-        if (
-          ts.isVariableDeclaration(n) &&
-          ts.isIdentifier(n.name) &&
-          n.initializer
-        ) {
-          const vals = collectExprStrings(n.initializer, bindings, new Set());
-          if (vals.length > 0) bindings.set(n.name.text, vals);
-        }
-        ts.forEachChild(n, bindVisit);
-      };
-      bindVisit(sf);
-      const callVisit = (n: ts.Node) => {
-        if (ts.isCallExpression(n) && n.arguments.length >= 1) {
-          const callee = n.expression;
-          const isRead =
-            (ts.isIdentifier(callee) && callee.text === "readFileSync") ||
-            (ts.isPropertyAccessExpression(callee) &&
-              callee.name.text === "readFileSync");
-          const arg0 = n.arguments[0];
-          const hit =
-            isRead && arg0
-              ? isSourceOrCssPath(collectExprStrings(arg0, bindings, new Set()))
-              : null;
-          if (hit)
-            addViolation(
-              "Rule 3 (no-patch-guard-tests)",
-              relPath(file),
-              `Test must not use readFileSync to scan ${hit} files`,
-              lineOf(sf, n),
-            );
-        }
-        ts.forEachChild(n, callVisit);
-      };
-      callVisit(sf);
+      const { text } = parseSource(file);
+      for (const v of findSourceScanningTestViolations(relPath(file), text))
+        violations.push(v);
     }
   }
 }
 
-function extractMarkdownLinks(
+export function extractMarkdownLinks(
   text: string,
 ): Array<{ target: string; line: number }> {
   const links: Array<{ target: string; line: number }> = [];
@@ -603,29 +683,46 @@ function checkDocsLinks(): void {
   }
 }
 
+export function findRuntimeCapabilityDuckTypingViolations(
+  rel: string,
+  text: string,
+): Violation[] {
+  const sf = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const found: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
+      ts.isStringLiteralLike(node.left) &&
+      BANNED_RUNTIME_CAP_PROPS.has(node.left.text)
+    ) {
+      found.push({
+        rule: "Rule 5 (no-runtime-capability-duck-typing)",
+        file: rel,
+        line: lineOf(sf, node),
+        message: `Runtime capability duck-typing ("${node.left.text}" in ...) is forbidden; use an explicit typed protocol or capability guard`,
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
 function checkNoRuntimeCapabilityDuckTyping(): void {
   const serverSrc = path.join(ROOT, "server", "src");
   for (const file of collectFiles(serverSrc, (n) =>
     SOURCE_EXTS.has(path.extname(n)),
   )) {
-    const { sf } = parseSource(file);
-    const visit = (node: ts.Node) => {
-      if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
-        ts.isStringLiteralLike(node.left) &&
-        BANNED_RUNTIME_CAP_PROPS.has(node.left.text)
-      ) {
-        addViolation(
-          "Rule 5 (no-runtime-capability-duck-typing)",
-          relPath(file),
-          `Runtime capability duck-typing ("${node.left.text}" in ...) is forbidden; use an explicit typed protocol or capability guard`,
-          lineOf(sf, node),
-        );
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
+    const { text } = parseSource(file);
+    for (const v of findRuntimeCapabilityDuckTypingViolations(relPath(file), text))
+      violations.push(v);
   }
 }
 
@@ -750,7 +847,11 @@ function isValueIdentifierReference(node: ts.Identifier): boolean {
   return true;
 }
 
-function checkPureKernelHostGlobals(sf: ts.SourceFile, rel: string): void {
+export function findPureKernelHostGlobalViolations(
+  sf: ts.SourceFile,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
   const visit = (node: ts.Node, scope: ReadonlySet<string>): void => {
     if (
       ts.isTypeNode(node) ||
@@ -771,12 +872,12 @@ function checkPureKernelHostGlobals(sf: ts.SourceFile, rel: string): void {
       !scope.has(node.text) &&
       isValueIdentifierReference(node)
     ) {
-      addViolation(
-        "Rule 6 (pure-kernel-zero-io)",
-        rel,
-        `Pure kernel must not reference ambient host/IO global "${node.text}"`,
-        lineOf(sf, node),
-      );
+      found.push({
+        rule: "Rule 6 (pure-kernel-zero-io)",
+        file: rel,
+        line: lineOf(sf, node),
+        message: `Pure kernel must not reference ambient host/IO global "${node.text}"`,
+      });
       return;
     }
 
@@ -829,6 +930,46 @@ function checkPureKernelHostGlobals(sf: ts.SourceFile, rel: string): void {
   };
 
   visit(sf, new Set());
+  return found;
+}
+
+export function findPureKernelZeroIoViolations(
+  rel: string,
+  text: string,
+): Violation[] {
+  if (!isPureKernelFile(rel)) return [];
+  const sf = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const found: Violation[] = [];
+  const abs = path.join(ROOT, rel);
+  for (const ref of extractImports(abs, sf)) {
+    if (ref.isTypeOnly) continue;
+    if (!ref.specifier.startsWith(".") || !ref.resolved) {
+      found.push({
+        rule: "Rule 6 (pure-kernel-zero-io)",
+        file: rel,
+        line: ref.line,
+        message: `Pure kernel must not have non-type runtime import "${ref.specifier}" (zero node:*, DB, RxJS, or I/O dependencies allowed)`,
+      });
+      continue;
+    }
+    const targetNoExt = ref.resolved.replace(/.(tsx?|mts|cts)$/, "");
+    if (!isAllowedPureKernelRuntimeTarget(targetNoExt)) {
+      found.push({
+        rule: "Rule 6 (pure-kernel-zero-io)",
+        file: rel,
+        line: ref.line,
+        message: `Pure kernel must not runtime-import stateful/IO module "${ref.specifier}" (resolved: "${targetNoExt}")`,
+      });
+    }
+  }
+  found.push(...findPureKernelHostGlobalViolations(sf, rel));
+  return found;
 }
 
 function checkPureKernelZeroIo(): void {
@@ -838,29 +979,9 @@ function checkPureKernelZeroIo(): void {
   )) {
     const rel = relPath(file);
     if (!isPureKernelFile(rel)) continue;
-    const { sf } = parseSource(file);
-    for (const ref of extractImports(file, sf)) {
-      if (ref.isTypeOnly) continue;
-      if (!ref.specifier.startsWith(".") || !ref.resolved) {
-        addViolation(
-          "Rule 6 (pure-kernel-zero-io)",
-          rel,
-          `Pure kernel must not have non-type runtime import "${ref.specifier}" (zero node:*, DB, RxJS, or I/O dependencies allowed)`,
-          ref.line,
-        );
-        continue;
-      }
-      const targetNoExt = ref.resolved.replace(/\.(tsx?|mts|cts)$/, "");
-      if (!isAllowedPureKernelRuntimeTarget(targetNoExt)) {
-        addViolation(
-          "Rule 6 (pure-kernel-zero-io)",
-          rel,
-          `Pure kernel must not runtime-import stateful/IO module "${ref.specifier}" (resolved: "${targetNoExt}")`,
-          ref.line,
-        );
-      }
-    }
-    checkPureKernelHostGlobals(sf, rel);
+    const { text } = parseSource(file);
+    for (const v of findPureKernelZeroIoViolations(rel, text))
+      violations.push(v);
   }
 }
 
@@ -975,7 +1096,7 @@ function isReactComponentExpression(expr: ts.Expression | undefined): boolean {
   return false;
 }
 
-function findExportedRouteComponents(
+export function findExportedRouteComponents(
   sf: ts.SourceFile,
 ): Array<{ name: string; line: number }> {
   const localComponentDecls = new Set<string>();
@@ -1215,23 +1336,48 @@ function checkRouteCodeSplittingGuards(): void {
   )) {
     const rel = relPath(file);
     if (rel === "app/src/routeTree.gen.ts") continue;
-    const { sf } = parseSource(file);
-    for (const ref of extractImports(file, sf)) {
-      if (ref.isTypeOnly) continue;
-      const target = resolveAppImportTarget(ref);
-      if (
-        target &&
-        matchesRouteModulePath(target, routeModulesNoExt, nonRouteFilesNoExt)
-      ) {
-        addViolation(
-          "Rule 7 (route-code-splitting)",
-          rel,
-          `Non-type runtime import from route module "${ref.specifier}" is forbidden outside app/src/routeTree.gen.ts and app/tests/**; extract shared code to app/src/components/ or app/src/lib/`,
-          ref.line,
-        );
-      }
+    const { text } = parseSource(file);
+    for (const v of findRouteModuleImportViolations(
+      rel,
+      text,
+      routeModulesNoExt,
+      nonRouteFilesNoExt,
+    ))
+      violations.push(v);
+  }
+}
+
+export function findRouteModuleImportViolations(
+  rel: string,
+  text: string,
+  routeModulesNoExt: ReadonlySet<string>,
+  nonRouteFilesNoExt: ReadonlySet<string>,
+): Violation[] {
+  if (rel === "app/src/routeTree.gen.ts") return [];
+  const sf = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const found: Violation[] = [];
+  for (const ref of extractImports(path.join(ROOT, rel), sf)) {
+    if (ref.isTypeOnly) continue;
+    const target = resolveAppImportTarget(ref);
+    if (
+      target &&
+      matchesRouteModulePath(target, routeModulesNoExt, nonRouteFilesNoExt)
+    ) {
+      found.push({
+        rule: "Rule 7 (route-code-splitting)",
+        file: rel,
+        line: ref.line,
+        message: `Non-type runtime import from route module "${ref.specifier}" is forbidden outside app/src/routeTree.gen.ts and app/tests/**; extract shared code to app/src/components/ or app/src/lib/`,
+      });
     }
   }
+  return found;
 }
 
 const LOCAL_Z_INDEX_MAX = 10;
@@ -1284,88 +1430,111 @@ function collectZIndexLiteralNumbers(
   }
 }
 
+export function findCssZIndexViolations(
+  rel: string,
+  text: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(text, { positions: true });
+  csstree.walk(ast, {
+    visit: "Declaration",
+    enter(node) {
+      if (node.property.toLowerCase() !== "z-index") return;
+      const val = csstree.generate(node.value).trim();
+      const lower = val.toLowerCase();
+      if (ALLOWED_CSS_Z_KEYWORDS.has(lower)) return;
+      if (CANONICAL_CSS_Z_VAR_RE.test(val)) return;
+      const num = Number(val);
+      if (Number.isInteger(num) && Math.abs(num) <= LOCAL_Z_INDEX_MAX) return;
+      found.push({
+        rule: "Rule 8 (canonical-z-index-tokens)",
+        file: rel,
+        line: node.loc?.start.line,
+        message: `Global z-index "${val}" must use a canonical var(--z-*) token (local bounds: -${LOCAL_Z_INDEX_MAX}..${LOCAL_Z_INDEX_MAX})`,
+      });
+    },
+  });
+  return found;
+}
+
+export function findZIndexTokenViolations(
+  rel: string,
+  text: string,
+): Violation[] {
+  const sf = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  const found: Violation[] = [];
+  const visit = (node: ts.Node): void => {
+    if (isTextNode(node)) {
+      const tokens = node.text.split(/s+/);
+      for (const token of tokens) {
+        if (!token) continue;
+        if (RAW_TAILWIND_ARBITRARY_Z_RE.test(token)) {
+          found.push({
+            rule: "Rule 8 (canonical-z-index-tokens)",
+            file: rel,
+            line: lineOf(sf, node),
+            message: `Raw arbitrary Tailwind z-index class "${token}" is forbidden; use a canonical z-* token utility (e.g. z-modal, z-popover)`,
+          });
+          continue;
+        }
+        const numMatch = RAW_TAILWIND_NUMERIC_Z_RE.exec(token);
+        if (numMatch) {
+          const n = Number(numMatch[1]);
+          if (n > LOCAL_Z_INDEX_MAX) {
+            found.push({
+              rule: "Rule 8 (canonical-z-index-tokens)",
+              file: rel,
+              line: lineOf(sf, node),
+              message: `Raw numeric Tailwind z-index class "${token}" exceeds local bound (${LOCAL_Z_INDEX_MAX}); use a canonical z-* token utility`,
+            });
+          }
+        }
+      }
+    } else if (ts.isPropertyAssignment(node)) {
+      const propName =
+        ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)
+          ? node.name.text
+          : null;
+      if (propName === "zIndex") {
+        const nums: Array<{ value: number; node: ts.Node }> = [];
+        collectZIndexLiteralNumbers(node.initializer, nums);
+        for (const { value, node: numNode } of nums) {
+          if (Math.abs(value) > LOCAL_Z_INDEX_MAX) {
+            found.push({
+              rule: "Rule 8 (canonical-z-index-tokens)",
+              file: rel,
+              line: lineOf(sf, numNode),
+              message: `Inline style zIndex: ${value} exceeds local bound (${LOCAL_Z_INDEX_MAX}); use a canonical z-* token class or var(--z-*)`,
+            });
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
 function checkCanonicalZIndexTokens(): void {
   const appSrc = path.join(ROOT, "app", "src");
-
   for (const file of collectFiles(appSrc, (n) => n.endsWith(".css"))) {
     const rel = relPath(file);
-    const text = readFileSync(file, "utf8");
-    const ast = csstree.parse(text, { positions: true });
-    csstree.walk(ast, {
-      visit: "Declaration",
-      enter(node) {
-        if (node.property.toLowerCase() !== "z-index") return;
-        const val = csstree.generate(node.value).trim();
-        const lower = val.toLowerCase();
-        if (ALLOWED_CSS_Z_KEYWORDS.has(lower)) return;
-        if (CANONICAL_CSS_Z_VAR_RE.test(val)) return;
-        const num = Number(val);
-        if (Number.isInteger(num) && Math.abs(num) <= LOCAL_Z_INDEX_MAX) return;
-        addViolation(
-          "Rule 8 (canonical-z-index-tokens)",
-          rel,
-          `Global z-index "${val}" must use a canonical var(--z-*) token (local bounds: -${LOCAL_Z_INDEX_MAX}..${LOCAL_Z_INDEX_MAX})`,
-          node.loc?.start.line,
-        );
-      },
-    });
+    for (const v of findCssZIndexViolations(rel, readFileSync(file, "utf8")))
+      violations.push(v);
   }
-
   for (const file of collectFiles(appSrc, (n) =>
     SOURCE_EXTS.has(path.extname(n)),
   )) {
     const rel = relPath(file);
-    const { sf } = parseSource(file);
-    const visit = (node: ts.Node): void => {
-      if (isTextNode(node)) {
-        const tokens = node.text.split(/\s+/);
-        for (const token of tokens) {
-          if (!token) continue;
-          if (RAW_TAILWIND_ARBITRARY_Z_RE.test(token)) {
-            addViolation(
-              "Rule 8 (canonical-z-index-tokens)",
-              rel,
-              `Raw arbitrary Tailwind z-index class "${token}" is forbidden; use a canonical z-* token utility (e.g. z-modal, z-popover)`,
-              lineOf(sf, node),
-            );
-            continue;
-          }
-          const numMatch = RAW_TAILWIND_NUMERIC_Z_RE.exec(token);
-          if (numMatch) {
-            const n = Number(numMatch[1]);
-            if (n > LOCAL_Z_INDEX_MAX) {
-              addViolation(
-                "Rule 8 (canonical-z-index-tokens)",
-                rel,
-                `Raw numeric Tailwind z-index class "${token}" exceeds local bound (${LOCAL_Z_INDEX_MAX}); use a canonical z-* token utility`,
-                lineOf(sf, node),
-              );
-            }
-          }
-        }
-      } else if (ts.isPropertyAssignment(node)) {
-        const propName =
-          ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)
-            ? node.name.text
-            : null;
-        if (propName === "zIndex") {
-          const nums: Array<{ value: number; node: ts.Node }> = [];
-          collectZIndexLiteralNumbers(node.initializer, nums);
-          for (const { value, node: numNode } of nums) {
-            if (Math.abs(value) > LOCAL_Z_INDEX_MAX) {
-              addViolation(
-                "Rule 8 (canonical-z-index-tokens)",
-                rel,
-                `Inline style zIndex: ${value} exceeds local bound (${LOCAL_Z_INDEX_MAX}); use a canonical z-* token class or var(--z-*)`,
-                lineOf(sf, numNode),
-              );
-            }
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
+    const { text } = parseSource(file);
+    for (const v of findZIndexTokenViolations(rel, text)) violations.push(v);
   }
 }
 

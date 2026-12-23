@@ -14,6 +14,10 @@ export type BuildVersion = {
   /** 本次构建的唯一标识（镜像标签，例如 glass-20261012a）；网页拿它和自己打包时的值比较。 */
   buildId: string;
   builtAt?: string;
+  /** 服务端 API 协议版本（/api/version 协商）。 */
+  apiVersion?: number;
+  /** 服务端要求的最低客户端版本。 */
+  minClientVersion?: string;
 };
 
 export const SYSTEM_UPDATE_ACTIONS = ["check", "update", "rollback", "magpie"] as const;

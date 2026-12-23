@@ -20,6 +20,7 @@ import { GlassShell, scopeOfPath } from "@/components/layout/glass-shell";
 import { KEPT_TTL_MS, KeepAliveStage } from "@/components/layout/keep-alive";
 import { RailParked } from "@/components/layout/rail-sidebar";
 import type { ShellScope } from "@/components/layout/roster-scope";
+import { registerSidebarPreloader } from "@/components/layout/sidebar-preload";
 import { WorkspaceSetupBanner } from "@/components/layout/workspace-setup-banner";
 import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
 import { lazyPart } from "@/components/ui/lazy-part";
@@ -79,6 +80,16 @@ const AdminSidebar = lazyPart(
 const PanelRail = lazyPart(() =>
   import("@/components/panels/panel-rail").then((m) => m.PanelRail),
 );
+
+registerSidebarPreloader((to) => {
+  if (to === "/settings" || to.startsWith("/settings/")) {
+    void import("@/components/settings/settings-sidebar").catch(() => undefined);
+    return;
+  }
+  if (to === "/admin" || to.startsWith("/admin/")) {
+    void import("@/components/admin/admin-sidebar").catch(() => undefined);
+  }
+});
 
 /**
  * 登录之后的那个外壳（DESIGN.md §98）。
