@@ -17,7 +17,9 @@ import {
   commandReplayKey,
   parseLastEventId,
   SseReplayBuffer,
+  SseReplayHub,
   SseReplayRegistry,
+  SseReplaySubscriber,
 } from "../src/conversations/sse-replay";
 import {
   createPgliteDatabase,
@@ -546,4 +548,125 @@ describe("conversation routes SSE replay integration", () => {
     expect(crossUser.status).toBe(404);
     expect(await crossUser.text()).not.toContain("chunk-1");
   }, 20_000);
+});
+
+describe("SSE replay subscriber reentrancy", () => {
+  test("synchronous pull() from enqueue never emits the same event id twice", () => {
+    const source = new Subject<BaseEvent>();
+    const hub = new SseReplayHub({
+      key: "reentrant-key",
+      ownerId: "owner-1",
+      threadId: "thread-1",
+      source,
+    });
+    const chunks: string[] = [];
+    const decoder = new TextDecoder();
+    let subscriber: SseReplaySubscriber | undefined;
+    let reentering = false;
+    const controller = {
+      get desiredSize() {
+        return 1;
+      },
+      enqueue(chunk: Uint8Array) {
+        chunks.push(decoder.decode(chunk));
+        // Mirrors Bun's HTTP stream: enqueue synchronously triggers pull().
+        if (reentering) return;
+        reentering = true;
+        try {
+          subscriber?.pull();
+        } finally {
+          reentering = false;
+        }
+      },
+      close() {},
+    } as unknown as ReadableStreamDefaultController<Uint8Array>;
+    subscriber = new SseReplaySubscriber(hub, controller, null);
+
+    source.next({
+      type: EventType.RUN_STARTED,
+      threadId: "thread-1",
+      runId: "run-1",
+    } as BaseEvent);
+    source.next({
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "m-1",
+      role: "assistant",
+    } as BaseEvent);
+    source.next({
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m-1",
+      delta: "hello",
+    } as BaseEvent);
+    source.next({
+      type: EventType.RUN_FINISHED,
+      threadId: "thread-1",
+      runId: "run-1",
+    } as BaseEvent);
+
+    const ids = chunks.map((chunk) => {
+      const match = /^id: (\d+)\n/.exec(chunk);
+      return match ? Number(match[1]) : null;
+    });
+    expect(ids).toEqual([1, 2, 3, 4]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(
+      chunks.filter((chunk) => chunk.includes('"RUN_STARTED"')),
+    ).toHaveLength(1);
+    expect(
+      chunks.filter((chunk) => chunk.includes('"RUN_FINISHED"')),
+    ).toHaveLength(1);
+
+    subscriber.close();
+    hub.dispose("evicted");
+  });
+
+  test("eventStream emits each event id exactly once", async () => {
+    const registry = new SseReplayRegistry({ retentionMs: 5_000 });
+    const source = new Subject<BaseEvent>();
+    const key = commandReplayKey("owner-1", "thread-1", "cmd-unique");
+    const response = eventStream(source, undefined, {
+      replay: {
+        registry,
+        key,
+        ownerId: "owner-1",
+        threadId: "thread-1",
+        lastEventId: null,
+      },
+    });
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("expected response body");
+    source.next({
+      type: EventType.RUN_STARTED,
+      threadId: "thread-1",
+      runId: "run-1",
+    } as BaseEvent);
+    source.next({
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "m-1",
+      role: "assistant",
+    } as BaseEvent);
+    source.next({
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m-1",
+      delta: "hello",
+    } as BaseEvent);
+    source.next({
+      type: EventType.RUN_FINISHED,
+      threadId: "thread-1",
+      runId: "run-1",
+    } as BaseEvent);
+    source.complete();
+
+    const text = await readUntil(reader, (value) =>
+      value.includes("RUN_FINISHED"),
+    );
+    await reader.cancel();
+    const ids = [...text.matchAll(/(?:^|\n)id: (\d+)\n/g)].map((match) =>
+      Number(match[1]),
+    );
+    expect(ids).toEqual([1, 2, 3, 4]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(text.match(/"RUN_STARTED"/g)).toHaveLength(1);
+    expect(text.match(/"RUN_FINISHED"/g)).toHaveLength(1);
+  });
 });

@@ -262,6 +262,39 @@ export async function executeRun(
   };
   /** 已读进来、但它紧跟的工具结果还没到消息列表里的插话：等到了再推快照。 */
   let pendingNotices: string[][] = [];
+  /** 被用户新指令打断的分段留下的半截助手消息：同一 run 只保留最后一段输出。 */
+  const suppressedAssistantIds = new Set<string>();
+  const suppressInterruptedAssistant = (
+    messages: readonly Message[],
+  ): Message[] => {
+    if (suppressedAssistantIds.size === 0) return [...messages];
+    let changed = false;
+    const next: Message[] = [];
+    for (const message of messages) {
+      if (
+        message.role === "assistant" &&
+        suppressedAssistantIds.has(message.id)
+      ) {
+        const hasToolCalls =
+          "toolCalls" in message &&
+          Array.isArray(message.toolCalls) &&
+          message.toolCalls.length > 0;
+        if (hasToolCalls) {
+          if (typeof message.content === "string" && message.content.length) {
+            next.push({ ...message, content: "" });
+            changed = true;
+          } else {
+            next.push(message);
+          }
+        } else {
+          changed = true;
+        }
+        continue;
+      }
+      next.push(message);
+    }
+    return changed ? next : [...messages];
+  };
   const woven = (messages: readonly Message[]) =>
     weaveMessages(messages, entry.injections);
   const persistVisible = (
@@ -270,9 +303,10 @@ export async function executeRun(
     persistedExtra: readonly Message[] = entry.persistedTranscriptMessages,
   ) => {
     const merged = weaveMessages(messages, injections);
-    return persistedExtra.length
+    const withExtra = persistedExtra.length
       ? mergeConversationMessages(merged, persistedExtra)
       : merged;
+    return suppressInterruptedAssistant(withExtra);
   };
   const notify = (event: BaseEvent) => {
     for (const listener of host.observers.get(threadId) ?? []) {
@@ -1517,6 +1551,9 @@ export async function executeRun(
     }, 30_000);
     for (let segment = 0; segment < MAX_SEGMENTS && !entry.stopped; segment++) {
       segmenting = true;
+      const segmentStartMessageIds = new Set(
+        agent.messages.map((message) => message.id),
+      );
       segFinalizer = createRunEventFinalizer();
       const segAbort = new AbortController();
       entry.segmentAbort = segAbort;
@@ -1651,9 +1688,19 @@ export async function executeRun(
       }
       await flushPendingDelta();
       await durableWrites;
-      await flushCheckpoint();
       const wasInterrupted =
         Boolean(entry.segmentInterrupted) && !entry.stopped;
+      if (wasInterrupted) {
+        for (const message of agent.messages) {
+          if (
+            message.role === "assistant" &&
+            !segmentStartMessageIds.has(message.id)
+          ) {
+            suppressedAssistantIds.add(message.id);
+          }
+        }
+      }
+      await flushCheckpoint();
       entry.segmentInterrupted = false;
       if (wasInterrupted) {
         // 补齐被打断分段里未闭合的消息或工具调用结果，保持 AG-UI 事件流与消息历史成对合法。
@@ -1689,6 +1736,7 @@ export async function executeRun(
           await emit(closing);
         }
         await durableWrites;
+        await pushSnapshot(agent.messages);
       }
       if (
         readStopIntent() === "recover_stop" ||
@@ -1715,7 +1763,9 @@ export async function executeRun(
             })
           : [];
       if (!more.length) break;
-      const base = enrichAssistantMessages(woven(agent.messages));
+      const base = suppressInterruptedAssistant(
+        enrichAssistantMessages(woven(agent.messages)),
+      );
       const claimedMessages = more.map((claimed) => claimed.message);
       turnOriginContext.record(claimedMessages);
       deliveryOrigins.recordBatch(undefined, claimedMessages);
