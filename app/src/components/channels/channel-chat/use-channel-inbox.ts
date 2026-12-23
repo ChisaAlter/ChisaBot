@@ -30,6 +30,7 @@ import {
 import { afterMs } from "@/lib/conversations/join-thread";
 import { unfinishedTurnReason } from "@/lib/conversations/stopped-turn";
 import {
+  BUSY_SEND_AWAIT_ACTIVE_MS,
   type QueuedMessage as InboxQueuedMessage,
   type InboxTriagePayload,
   inboxPausedFor,
@@ -401,6 +402,8 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         messageId,
         {
           mode,
+          awaitActiveMs: BUSY_SEND_AWAIT_ACTIVE_MS,
+          parkWhenInactive: true,
           onResponse: (body) => {
             const hasTriageSignal =
               body.triage !== undefined ||
