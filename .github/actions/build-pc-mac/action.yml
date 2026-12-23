@@ -1,5 +1,5 @@
 name: Build macOS PC client
-description: Build, verify, stamp, and upload unsigned macOS PC client artifacts (dmg + zip for arm64 and x64)
+description: Build, sign/notarize (when secrets are configured), verify, stamp, and upload macOS PC client artifacts (dmg + zip for arm64 and x64)
 
 inputs:
   version:
@@ -27,6 +27,38 @@ inputs:
   artifact_name:
     description: "Upload artifact name (parameterized to prevent primary/fallback 409 collisions)"
     required: true
+  mac_csc_link:
+    description: "Developer ID Application certificate (base64 p12 or path); empty builds unsigned"
+    required: false
+    default: ""
+  mac_csc_key_password:
+    description: "Password for mac_csc_link"
+    required: false
+    default: ""
+  apple_id:
+    description: "Apple ID for notarization"
+    required: false
+    default: ""
+  apple_app_specific_password:
+    description: "App-specific password for notarization"
+    required: false
+    default: ""
+  apple_team_id:
+    description: "Apple Developer Team ID"
+    required: false
+    default: ""
+  apple_api_key:
+    description: "App Store Connect API key (base64 p8) for notarization"
+    required: false
+    default: ""
+  apple_api_key_id:
+    description: "App Store Connect API key id"
+    required: false
+    default: ""
+  apple_api_issuer:
+    description: "App Store Connect API issuer id"
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -53,16 +85,22 @@ runs:
       with:
         name: local-server-bundle-dist
         path: pc/build-stage/local-server
-    - name: Refresh macOS arm64 + x64 DSH runtime dependencies
+    - name: Stage per-architecture DSH runtime dependencies
       shell: bash
       working-directory: pc
       run: |
+        rm -rf build-stage/arm64 build-stage/x64
+        mkdir -p build-stage/arm64 build-stage/x64
+        cp -R build-stage/local-server build-stage/arm64/local-server
+        cp -R build-stage/local-server build-stage/x64/local-server
         npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=arm64
         chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
-        node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform darwin --target-arch arm64
+        node scripts/stage-local-server.js --stage-dsh-only --target build-stage/arm64/local-server --target-platform darwin --target-arch arm64
+        node scripts/stage-local-server.js --verify-dir build-stage/arm64/local-server --target-platform darwin --target-arch arm64
         npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=x64
         chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
-        node scripts/stage-local-server.js --merge-dsh-native --target build-stage/local-server --target-platform darwin --target-arch x64
+        node scripts/stage-local-server.js --stage-dsh-only --target build-stage/x64/local-server --target-platform darwin --target-arch x64
+        node scripts/stage-local-server.js --verify-dir build-stage/x64/local-server --target-platform darwin --target-arch x64
     - name: Prepare release build config, update keys, and shell fingerprint
       shell: bash
       working-directory: pc
@@ -78,8 +116,26 @@ runs:
       shell: bash
       working-directory: pc
       env:
-        CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        CSC_LINK: ${{ inputs.mac_csc_link }}
+        CSC_KEY_PASSWORD: ${{ inputs.mac_csc_key_password }}
+        CSC_IDENTITY_AUTO_DISCOVERY: ${{ inputs.mac_csc_link != '' && 'true' || 'false' }}
+        APPLE_ID: ${{ inputs.apple_id }}
+        APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.apple_app_specific_password }}
+        APPLE_TEAM_ID: ${{ inputs.apple_team_id }}
+        APPLE_API_KEY: ${{ inputs.apple_api_key }}
+        APPLE_API_KEY_ID: ${{ inputs.apple_api_key_id }}
+        APPLE_API_ISSUER: ${{ inputs.apple_api_issuer }}
       run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+    - name: Verify macOS signature and notarization
+      if: ${{ inputs.mac_csc_link != '' }}
+      shell: bash
+      working-directory: pc
+      run: |
+        for app in dist/mac-arm64/ChisaBot.app dist/mac/ChisaBot.app; do
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl -a -vv --type execute "$app"
+          xcrun stapler validate "$app"
+        done
     - name: Verify bundled web UI in app.asar
       shell: bash
       working-directory: pc
@@ -92,6 +148,10 @@ runs:
       run: |
         node scripts/stage-local-server.js --verify-dir dist/mac-arm64/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch arm64
         node scripts/stage-local-server.js --verify-dir dist/mac/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch x64
+    - name: Check package size budget
+      shell: bash
+      working-directory: pc
+      run: node scripts/check-package-budget.js dist
     - name: Stamp and verify latest-mac.yml
       shell: bash
       working-directory: pc

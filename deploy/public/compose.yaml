@@ -1,8 +1,12 @@
 services:
   auth:
-    # Reuse Bun from the locally built ChisaBot image; override s6 init.
-    image: ${CHISABOT_IMAGE:-local/chisabot:latest}
-    pull_policy: never
+    # 默认拉取 GHCR 预构建镜像（PLAT-05）；本地源码构建可传 --build 或设置 CHISABOT_IMAGE=local/chisabot:latest。
+    image: ${CHISABOT_IMAGE:-ghcr.io/chisaalter/chisabot:${CHISABOT_VERSION:-latest}}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      target: chisabot
+    pull_policy: ${CHISABOT_PULL_POLICY:-missing}
     container_name: chisabot-web-auth
     network_mode: host
     user: "1002:1002"

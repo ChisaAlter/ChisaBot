@@ -27,7 +27,7 @@
     "ws": "8.23.1"
   },
   "devDependencies": {
-    "electron": "45.0.0",
+    "electron": "45.8.2",
     "electron-builder": "26.18.0"
   },
   "build": {
@@ -44,27 +44,6 @@
       "node_modules/**/*"
     ],
     "asar": true,
-    "extraResources": [
-      {
-        "from": "build/icons",
-        "to": "icons",
-        "filter": [
-          "*.ico"
-        ]
-      },
-      {
-        "from": "build-stage/local-server/core",
-        "to": "local-server"
-      },
-      {
-        "from": "build-stage/local-server/server-deps",
-        "to": "local-server/node_modules"
-      },
-      {
-        "from": "build-stage/local-server/dsh-deps",
-        "to": "local-server/runtime/dsh/node_modules"
-      }
-    ],
     "win": {
       "target": [
         "nsis",
@@ -74,8 +53,34 @@
       "signAndEditExecutable": true,
       "executableName": "ChisaBot",
       "artifactName": "ChisaBot-${version}-${arch}-portable.${ext}",
-      "signExecutable": false,
-      "verifyUpdateCodeSignature": false
+      "verifyUpdateCodeSignature": true,
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      },
+      "extraResources": [
+        {
+          "from": "build/icons",
+          "to": "icons",
+          "filter": [
+            "*.ico"
+          ]
+        },
+        {
+          "from": "build-stage/local-server/core",
+          "to": "local-server"
+        },
+        {
+          "from": "build-stage/local-server/server-deps",
+          "to": "local-server/node_modules"
+        },
+        {
+          "from": "build-stage/local-server/dsh-deps",
+          "to": "local-server/runtime/dsh/node_modules"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -86,7 +91,8 @@
       "shortcutName": "ChisaBot",
       "language": "2052",
       "installerLanguages": [
-        "zh_CN"
+        "zh_CN",
+        "en_US"
       ],
       "unicode": true,
       "include": "build/installer.nsh",
@@ -101,11 +107,39 @@
       "category": "public.app-category.productivity",
       "artifactName": "ChisaBot-${version}-${arch}-mac.${ext}",
       "darkModeSupport": true,
-      "identity": null
-    },
-    "dmg": {
-      "title": "ChisaBot",
-      "sign": false
+      "minimumSystemVersion": "12.0",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist",
+      "notarize": true,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "ChisaBot 需要使用麦克风进行语音听写和语音通话。",
+        "NSAppleEventsUsageDescription": "ChisaBot 需要控制 System Events 来执行你授权的键盘输入与窗口自动化操作。",
+        "NSScreenCaptureUsageDescription": "ChisaBot 需要截取窗口画面来展示桌面状态并执行你授权的桌面操作。",
+        "NSCameraUsageDescription": "ChisaBot 仅在网页语音/视频功能请求时使用摄像头。"
+      },
+      "extraResources": [
+        {
+          "from": "build/icons",
+          "to": "icons",
+          "filter": [
+            "*.ico"
+          ]
+        },
+        {
+          "from": "build-stage/${arch}/local-server/core",
+          "to": "local-server"
+        },
+        {
+          "from": "build-stage/${arch}/local-server/server-deps",
+          "to": "local-server/node_modules"
+        },
+        {
+          "from": "build-stage/${arch}/local-server/dsh-deps",
+          "to": "local-server/runtime/dsh/node_modules"
+        }
+      ]
     },
     "electronLanguages": [
       "zh-CN",
