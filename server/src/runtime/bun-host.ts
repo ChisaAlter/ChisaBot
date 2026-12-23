@@ -1,6 +1,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve as bunServe } from "bun";
+import { readRunningBuild } from "../build-info";
 import type { DeploymentConfig } from "../config";
 import {
   createDatabase,
@@ -31,6 +32,7 @@ export function createBunServerHost(
       if (isPgliteUrl(config.databaseUrl)) {
         const handle = await createPgliteDatabase(config.databaseUrl, {
           migrationsDir: config.migrationsDir ?? defaultMigrationsDir(),
+          version: readRunningBuild().version,
         });
         return {
           db: handle.db,

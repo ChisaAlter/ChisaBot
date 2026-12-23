@@ -16,8 +16,14 @@ import { join } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
+import { readRunningBuild } from "../src/build-info";
 import { backfillChannelSearchMessages } from "../src/channels/search-index";
+import {
+  assertDataFormatTableReadable,
+  writeDataFormatTable,
+} from "../src/data-format";
 import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
+import type { UnsafeSqlRunner } from "../src/db/runtime-tables/types";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -35,10 +41,13 @@ if (!databaseUrl) {
 const client = postgres(databaseUrl, { max: 1, onnotice: () => {} });
 
 try {
+  const sql = client as unknown as UnsafeSqlRunner;
+  await assertDataFormatTableReadable(sql);
   await migrate(drizzle(client), {
     migrationsFolder: join(import.meta.dir, "..", "drizzle"),
   });
   await ensureAllRuntimeTables(client);
+  await writeDataFormatTable(sql, readRunningBuild().version);
   if (process.env.CHISABOT_SKIP_SEARCH_BACKFILL !== "1") {
     const searchBackfill = await backfillChannelSearchMessages(client);
     console.info(

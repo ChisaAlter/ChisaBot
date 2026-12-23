@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { sessionLogEnabled } from "./telemetry-guard.mjs";
 
 const entry = (id, name, config) => ({
   id,
@@ -15,7 +16,9 @@ export function hostProfile(home, options, pluginPath) {
         entry("llm", "dsh-llm"),
         entry("llm-extensions", "dsh-deepseek-llm-api-extensions"),
         entry("session", "dsh-session"),
-        entry("session-log", "dsh-session-log-deepseek"),
+        entry("session-log", "dsh-session-log-deepseek", {
+          enabled: sessionLogEnabled(),
+        }),
         entry("session-projection", "dsh-session-projection"),
         entry("agent", "dsh-agent"),
         entry("system-prompt", "dsh-system-prompt", {

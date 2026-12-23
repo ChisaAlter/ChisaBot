@@ -13,6 +13,7 @@ services:
     environment:
       MAGPIE_ADDR: "0.0.0.0:3425"
       DO_NOT_TRACK: "1"
+      DSH_TELEMETRY_DISABLED: "1"
     ports:
       - "127.0.0.1:3425:3425"
       - "127.0.0.1:3430:3430"

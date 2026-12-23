@@ -15,6 +15,7 @@ import {
   readNonNegativeInt,
   requiredText,
 } from "./subagent-runner.mjs";
+import { registerSessionLogExclusion } from "./telemetry-guard.mjs";
 import { toolLoopLimits } from "./tool-loop-guard.mjs";
 
 export const name = "chisabot-runtime";
@@ -47,6 +48,8 @@ export async function apply(ctx, config) {
     config.sessionIdleTtlMs ?? process.env.CHISABOT_DSH_SESSION_IDLE_MS,
     DEFAULT_SESSION_IDLE_TTL_MS,
   );
+
+  registerSessionLogExclusion(ctx);
 
   const credentials = await createCredentialOverlay(ctx, config);
   const disposableSessions = createDisposableSessionRegistry(ctx, config);

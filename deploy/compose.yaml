@@ -41,6 +41,7 @@ services:
       CHISABOT_DSH_ROOT: /var/lib/chisabot-dsh
       SL_ENABLED: "false"
       DO_NOT_TRACK: "1"
+      DSH_TELEMETRY_DISABLED: "1"
       CHISABOT_SINGLE_USER: "true"
       # .env 优先：允许部署者按需扩展（如内网地址），未设置时回退到安全的 loopback 默认值。
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:3001,http://127.0.0.1:3001}
