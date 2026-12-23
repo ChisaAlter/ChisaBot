@@ -127,6 +127,17 @@ export async function recoverConversations(options: {
     fallbackPinnedTarget?: CanonicalTargetId,
   ) => {
     if (backend.control.isActive(record.thread_id)) return;
+    const hasUserInput =
+      Array.isArray(record.input?.messages) &&
+      record.input.messages.some(
+        (message) => message && message.role === "user",
+      );
+    if (!hasUserInput) {
+      await backend.commands
+        .status(record.thread_id, record.run_id, "failed")
+        .catch(() => {});
+      return;
+    }
     try {
       const pinned = await options.coreStore
         ?.getRunBinding(record.run_id)
@@ -222,7 +233,18 @@ export async function recoverConversations(options: {
     }
   }
   for (const command of await backend.commands.pending()) {
-    if (!occupied.has(command.thread_id))
-      await start(command, { kind: "person" }, true);
+    if (occupied.has(command.thread_id)) continue;
+    const hasUserInput =
+      Array.isArray(command.input?.messages) &&
+      command.input.messages.some(
+        (message) => message && message.role === "user",
+      );
+    if (!hasUserInput) {
+      await backend.commands
+        .status(command.thread_id, command.run_id, "failed")
+        .catch(() => {});
+      continue;
+    }
+    await start(command, { kind: "person" }, true);
   }
 }

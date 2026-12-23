@@ -168,8 +168,11 @@ export async function handleThreadGetRoutes(
       const activeRunId = runner.activeRunId(threadId) ?? null;
       const activePhase = running ? runner.inspectActivePhase(threadId) : "boundary";
       const heldReason =
-        items.find((entry) => entry.status === "held" && entry.holdReason)
-          ?.holdReason ?? null;
+        items.find(
+          (entry) =>
+            (entry.status === "held" || entry.status === "paused") &&
+            entry.holdReason,
+        )?.holdReason ?? null;
       return Response.json({
         running,
         activeRunId,

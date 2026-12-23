@@ -128,8 +128,23 @@ export function createConversationCommands(database: Database) {
     async pending() {
       return sql.unsafe<
         ConversationCommandRecord[]
-      >(`SELECT c.* FROM chisabot_conversation_commands c WHERE status='accepted'
-        OR (status='queued' AND EXISTS(SELECT 1 FROM chisabot_thread_inbox i WHERE i.thread_id=c.thread_id AND i.id=c.command_id AND i.status='queued')) ORDER BY created_at`);
+      >(`SELECT c.* FROM chisabot_conversation_commands c
+        WHERE (
+          c.status='accepted'
+          AND NOT EXISTS (
+            SELECT 1 FROM chisabot_thread_inbox i
+            WHERE i.thread_id=c.thread_id AND i.id=c.command_id
+              AND i.status IN ('withdrawn','answered','held','paused','stopped')
+          )
+        )
+        OR (
+          c.status='queued'
+          AND EXISTS (
+            SELECT 1 FROM chisabot_thread_inbox i
+            WHERE i.thread_id=c.thread_id AND i.id=c.command_id AND i.status='queued'
+          )
+        )
+        ORDER BY c.created_at`);
     },
     async reconcile() {
       // A crash can follow the durable terminal event but precede command settlement. Finish

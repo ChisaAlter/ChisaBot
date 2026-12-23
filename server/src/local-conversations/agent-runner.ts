@@ -1296,9 +1296,17 @@ export class PostgresAgentRunner implements ConversationRunner {
                   status: string;
                   run_id: string;
                   execution_run_id: string | null;
+                  inbox_closed: boolean;
                 }[]
               >(
-                "SELECT status,run_id,execution_run_id FROM chisabot_conversation_commands WHERE thread_id=$1 AND command_id=$2",
+                `SELECT c.status,c.run_id,c.execution_run_id,
+                  EXISTS(
+                    SELECT 1 FROM chisabot_thread_inbox i
+                    WHERE i.thread_id=c.thread_id AND i.id=c.command_id
+                      AND i.status IN ('withdrawn','answered','held','paused','stopped')
+                  ) AS inbox_closed
+                 FROM chisabot_conversation_commands c
+                 WHERE c.thread_id=$1 AND c.command_id=$2`,
                 [request.threadId, request.commandId],
               )
             : [];
@@ -1330,6 +1338,7 @@ export class PostgresAgentRunner implements ConversationRunner {
             });
           const commandPending =
             command &&
+            !command.inbox_closed &&
             ["accepted", "queued", "dispatched"].includes(command.status);
           if (commandPending || run?.pending || run?.status === "running")
             return;
@@ -1695,7 +1704,8 @@ export class PostgresAgentRunner implements ConversationRunner {
         return true;
       }
       // Stop in a browser tool/idle gap still durably holds unseen supplements.
-      if (runId === undefined) await this.inbox.pause(threadId);
+      // pause() itself refuses to re-pause a successor run that already claimed the thread.
+      await this.inbox.pause(threadId, runId);
       return (await this.client.releaseOrphanedLock(threadId, runId)) || queued;
     }
     if (!claimed || entry !== current) return queued;
