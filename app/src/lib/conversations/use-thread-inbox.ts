@@ -9,12 +9,14 @@ import { useKeptVisibility } from "@/lib/kept-visible";
 import { tryClient } from "../client";
 import {
   applyInboxState,
+  clearServerDispatch,
   inboxState,
   markRead,
   type QueuedMessage,
   queuedFor,
   restoreFailedQueue,
   restoreQueue,
+  serverDispatchPending,
   subscribeQueued,
   takeQueued,
 } from "./thread-inbox";
@@ -67,7 +69,11 @@ export function useThreadInbox(
         if (queued.length === 0) return;
         let pending: Set<string> | null = null;
         for (const item of queued) {
-          if (item.status !== "paused") {
+          if (
+            item.status !== "paused" &&
+            item.status !== "held" &&
+            item.status !== "failed"
+          ) {
             if (!pending) pending = new Set();
             pending.add(item.id);
           }
@@ -121,6 +127,9 @@ export function useThreadInbox(
           )
         )
           return;
+        // The server already dispatched a run for this queue (resume_queue / promote_now / drain):
+        // attach to that run instead of racing it with a second client-side runAgent.
+        if (serverDispatchPending(threadId)) return;
         flushing = true;
         try {
           // Wire finalization is not the end of a frontend turn. Verify the server's relay
@@ -130,6 +139,7 @@ export function useThreadInbox(
           applyInboxState(threadId, state);
           reconcile();
           if (state.running || state.paused) return;
+          if (serverDispatchPending(threadId)) return;
           const left = takeQueued(threadId);
           if (!left.length) return;
           for (const item of left)
@@ -164,6 +174,7 @@ export function useThreadInbox(
         onMessagesChanged: () => reconcile(),
         onRunStartedEvent: () => {
           failed = false;
+          clearServerDispatch(threadId);
         },
         onRunErrorEvent: () => {
           failed = true;
@@ -174,7 +185,10 @@ export function useThreadInbox(
         onRunFinishedEvent: ({ event }) => {
           if (event.outcome?.type === "cancelled") failed = true;
         },
-        onRunFinalized: scheduleFlush,
+        onRunFinalized: () => {
+          clearServerDispatch(threadId);
+          scheduleFlush();
+        },
       });
       const unwatch = subscribeQueued(() => {
         const retried = queuedFor(threadId).some(

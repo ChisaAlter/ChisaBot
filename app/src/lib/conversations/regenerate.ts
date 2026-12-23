@@ -3,6 +3,10 @@ import { createContext, useContext } from "react";
 import { tryClient } from "@/lib/client";
 import { CONFIRM_RESUME_MARKER } from "../../../../shared/confirmations";
 import { SCHEDULE_MARKER } from "../../../../shared/schedules";
+import {
+  clearTurnHandoff,
+  clearTurnHandoffsForThread,
+} from "./thread-inbox";
 import { noteOwnRevision } from "./use-conversation-sync";
 import { WORKER_RESULT_MARKER } from "./workers";
 
@@ -131,6 +135,8 @@ export async function truncateConversation(
       ? body.revision
       : String(body?.revision ?? "");
   if (revision) noteOwnRevision(threadId, revision);
+  clearTurnHandoff(threadId, fromMessageId);
+  for (const id of removed) clearTurnHandoff(threadId, id);
   return { removed, revision };
 }
 
@@ -174,6 +180,7 @@ export async function selectBranch(
       ? body.revision
       : String(body?.revision ?? "");
   if (revision) noteOwnRevision(threadId, revision);
+  clearTurnHandoffsForThread(threadId);
   const messages = Array.isArray(body?.messages)
     ? (body.messages as Message[])
     : [];

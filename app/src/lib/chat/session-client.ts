@@ -35,9 +35,11 @@ import {
 import {
   clearStatusOverlays,
   isStatusSnapshot,
+  noteServerDispatch,
   recordStatusOverlay,
   recordTurnHandoff,
   restoreQueue,
+  type TurnHandoffRecord,
 } from "../conversations/thread-inbox";
 import { TurnIdentity } from "../conversations/turn-stop";
 import {
@@ -96,6 +98,54 @@ function parseTurnHandoffKind(value: unknown): TurnHandoffEventKind | null {
     return value;
   }
   return null;
+}
+
+export function turnHandoffRecordFromEvent(
+  val: Record<string, unknown>,
+): TurnHandoffRecord | null {
+  const kind = parseTurnHandoffKind(val.kind);
+  const triggerMessageId =
+    typeof val.messageId === "string" ? val.messageId.trim() : "";
+  if (!kind || !triggerMessageId) return null;
+  const overrideAction =
+    typeof val.overrideAction === "string" ? val.overrideAction : undefined;
+  const hasRestoreSignal =
+    "canRestoreToBackground" in val ||
+    "overrideEligible" in val ||
+    "overrideAction" in val;
+  const canRestoreToBackground =
+    val.canRestoreToBackground === true ||
+    (val.overrideEligible === true &&
+      overrideAction === "restore_interrupted_to_background");
+  const rawExpiresAt = val.overrideExpiresAt;
+  const overrideExpiresAt =
+    typeof rawExpiresAt === "number" && Number.isFinite(rawExpiresAt)
+      ? rawExpiresAt
+      : typeof rawExpiresAt === "string" && rawExpiresAt.trim()
+        ? Date.parse(rawExpiresAt)
+        : undefined;
+  return {
+    fromMessageId:
+      typeof val.fromMessageId === "string" ? val.fromMessageId : null,
+    fromRunId: typeof val.fromRunId === "string" ? val.fromRunId : null,
+    triggerMessageId,
+    kind,
+    workerId:
+      typeof val.toWorkerId === "string"
+        ? val.toWorkerId
+        : typeof val.workerId === "string"
+          ? val.workerId
+          : null,
+    workerTitle: typeof val.workerTitle === "string" ? val.workerTitle : null,
+    demotionMode:
+      typeof val.demotionMode === "string" ? val.demotionMode : null,
+    rationaleZh: typeof val.rationaleZh === "string" ? val.rationaleZh : null,
+    ...(hasRestoreSignal ? { canRestoreToBackground } : {}),
+    ...(overrideExpiresAt !== undefined && Number.isFinite(overrideExpiresAt)
+      ? { overrideExpiresAt }
+      : {}),
+    updatedAt: Date.now(),
+  };
 }
 
 export function extractStatusReplySnapshot(
@@ -1471,34 +1521,15 @@ export class ConversationSession extends HttpAgent {
               : undefined;
           if (nextRunId) {
             this.setPendingHandoffRun(nextRunId, commandId);
+            noteServerDispatch(this.threadId, nextRunId);
           }
           if (this.threadId) void restoreQueue(this.threadId);
         }
         if (event.name === "chisabot.turn.handoff" && event.value) {
           const val = event.value as Record<string, unknown>;
-          const kind = parseTurnHandoffKind(val.kind);
-          const triggerMessageId =
-            typeof val.messageId === "string" ? val.messageId.trim() : "";
-          if (this.threadId && kind && triggerMessageId) {
-            recordTurnHandoff(this.threadId, {
-              fromMessageId:
-                typeof val.fromMessageId === "string"
-                  ? val.fromMessageId
-                  : null,
-              fromRunId:
-                typeof val.fromRunId === "string" ? val.fromRunId : null,
-              triggerMessageId,
-              kind,
-              workerId:
-                typeof val.toWorkerId === "string" ? val.toWorkerId : null,
-              workerTitle:
-                typeof val.workerTitle === "string" ? val.workerTitle : null,
-              demotionMode:
-                typeof val.demotionMode === "string" ? val.demotionMode : null,
-              rationaleZh:
-                typeof val.rationaleZh === "string" ? val.rationaleZh : null,
-              updatedAt: Date.now(),
-            });
+          const record = turnHandoffRecordFromEvent(val);
+          if (this.threadId && record) {
+            recordTurnHandoff(this.threadId, record);
           }
           const nextRunId =
             typeof val.nextRunId === "string" ? val.nextRunId.trim() : "";
@@ -1508,6 +1539,7 @@ export class ConversationSession extends HttpAgent {
               : undefined;
           if (nextRunId) {
             this.setPendingHandoffRun(nextRunId, commandId);
+            noteServerDispatch(this.threadId, nextRunId);
           }
           if (this.threadId) notifyWorkerStatusSignal(this.threadId);
         }

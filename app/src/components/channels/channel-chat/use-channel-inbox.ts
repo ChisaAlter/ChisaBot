@@ -1,7 +1,7 @@
 import type { Message } from "@ag-ui/core";
 import type { QueryClient } from "@tanstack/react-query";
 import type * as React from "react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toMessageContent } from "@/components/channels/attachment-parts";
 import type {
   CommandOption,
@@ -32,6 +32,7 @@ import { unfinishedTurnReason } from "@/lib/conversations/stopped-turn";
 import {
   type QueuedMessage as InboxQueuedMessage,
   type InboxTriagePayload,
+  inboxSourceIdForRetry,
   normalizeInboxTriage,
   type QueueMessageResponse,
   queueMessage,
@@ -39,6 +40,7 @@ import {
   restoreFailedQueue,
   restoreQueue,
   sendPausedMessage,
+  subscribeServerDispatch,
   useRestoredInboxTriage,
   withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
@@ -129,6 +131,49 @@ export function useChannelInbox(params: UseChannelInboxParams) {
   >(() => new Map());
   const [triageClock, setTriageClock] = useState(() => Date.now());
 
+  const attachNextRun = useCallback(
+    (nextRunId: string, commandId?: string) => {
+      stopRequestedRef.current = false;
+      onAttachNextRun?.(nextRunId, commandId);
+    },
+    [onAttachNextRun, stopRequestedRef],
+  );
+
+  useEffect(() => {
+    void channel.threadId;
+    setRawTriageByMessageId(new Map());
+    setPendingPersistedMessages(new Map());
+  }, [channel.threadId]);
+
+  useEffect(
+    () =>
+      subscribeServerDispatch((threadId) => {
+        if (threadId === channel.threadId) stopRequestedRef.current = false;
+      }),
+    [channel.threadId, stopRequestedRef],
+  );
+
+  useEffect(() => {
+    if (pendingPersistedMessages.size === 0) return;
+    const prune = () => {
+      const ids = new Set(agent.messages.map((message) => message.id));
+      setPendingPersistedMessages((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const id of prev.keys()) {
+          if (ids.has(id)) {
+            next.delete(id);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+    prune();
+    const subscription = agent.subscribe({ onMessagesChanged: prune });
+    return () => subscription.unsubscribe();
+  }, [agent, pendingPersistedMessages]);
+
   const recordInboxTriage = useCallback(
     (
       messageId: string,
@@ -186,9 +231,16 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           next.set(resolvedMessageId, normalized);
           return next;
         });
+      } else {
+        setRawTriageByMessageId((prev) => {
+          if (!prev.has(messageId)) return prev;
+          const next = new Map(prev);
+          next.delete(messageId);
+          return next;
+        });
       }
       if (typeof body.nextRunId === "string" && body.nextRunId.trim()) {
-        onAttachNextRun?.(body.nextRunId, body.commandId);
+        attachNextRun(body.nextRunId, body.commandId);
       }
       const isDelegatedOrDemoted =
         normalized?.committedAction === "delegated_parallel" ||
@@ -215,7 +267,12 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         void reconcileStoredTail();
       }
     },
-    [channel.threadId, modelQueryClient, onAttachNextRun, reconcileStoredTail],
+    [
+      attachNextRun,
+      channel.threadId,
+      modelQueryClient,
+      reconcileStoredTail,
+    ],
   );
 
   /*
@@ -257,6 +314,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           return next;
         });
       }
+      let recordedTriage = false;
       const outcome = await queueMessage(
         channel.threadId,
         { message, skillIds: draft.commandIds },
@@ -264,19 +322,39 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         {
           mode,
           onResponse: (body) => {
-            if (mode === "smart" || body.triage || body.committedAction) {
+            const hasTriageSignal =
+              body.triage !== undefined ||
+              body.committedAction !== undefined ||
+              body.overrideEligible !== undefined ||
+              body.overrideAction !== undefined ||
+              body.overrideExpiresAt !== undefined ||
+              body.statusSnapshot !== undefined ||
+              body.workerId !== undefined ||
+              body.demotedWorkerId !== undefined ||
+              body.demotedWorker !== undefined ||
+              body.steerAction !== undefined;
+            if (hasTriageSignal) {
+              recordedTriage = true;
               recordInboxTriage(messageId, body, message);
             } else if (
               typeof body.nextRunId === "string" &&
               body.nextRunId.trim()
             ) {
-              onAttachNextRun?.(body.nextRunId, body.commandId);
+              attachNextRun(body.nextRunId, body.commandId);
             }
           },
         },
       );
-      if (outcome !== "queued") {
+      if (outcome !== "queued" || !recordedTriage) {
         setRawTriageByMessageId((prev) => {
+          if (!prev.has(messageId)) return prev;
+          const next = new Map(prev);
+          next.delete(messageId);
+          return next;
+        });
+      }
+      if (outcome !== "queued") {
+        setPendingPersistedMessages((prev) => {
           if (!prev.has(messageId)) return prev;
           const next = new Map(prev);
           next.delete(messageId);
@@ -285,7 +363,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       }
       return outcome;
     },
-    [channel.threadId, onAttachNextRun, recordInboxTriage, onOpenSideChatRef],
+    [attachNextRun, channel.threadId, recordInboxTriage, onOpenSideChatRef],
   );
 
   const retryInboxItem = useCallback(
@@ -297,7 +375,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           : item.text,
         item.id,
         {
-          mode: "steer",
+          mode: item.deliveryMode === "queue" ? "queue" : "steer",
           onResponse: (body) => recordInboxTriage(item.id, body, item.message),
         },
       ).then((outcome) => {
@@ -318,8 +396,17 @@ export function useChannelInbox(params: UseChannelInboxParams) {
               ? resolvedSkillInstructions
               : (item.message?.metadata?.chisabotInbox?.skillInstructions ??
                 []);
+          // 只有服务端确实保留的 paused/held 项才带 inboxSourceId 走 resumeOne；
+          // 本地 failed 项服务端没有对应行，传了必然 409。
+          const sourceId = inboxSourceIdForRetry(item);
           void sayRef
-            .current(text, skillInstructions, [], contentOverride, item.id)
+            .current(
+              text,
+              skillInstructions,
+              [],
+              contentOverride,
+              sourceId,
+            )
             .catch((error) => {
               const reason =
                 error instanceof Error && error.message
@@ -543,6 +630,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       setTurnsInFlight(turnsRef.current);
       sendInFlightRef.current = true;
       stopRequestedRef.current = false;
+      turnFailure.current = null;
       setRunsInFlight((count) => count + 1);
       try {
         const result = await runBoundedAgentTurn(options);
@@ -580,9 +668,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     pullServerTurns: false,
     turnRunning: turnsInFlight > 0,
     canFlush: () =>
-      turnsRef.current === 0 &&
-      !stopRequestedRef.current &&
-      turnFailure.current === null,
+      turnsRef.current === 0 && turnFailure.current === null,
   });
 
   /**

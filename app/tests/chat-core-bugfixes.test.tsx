@@ -651,7 +651,9 @@ describe("Chat Core & ExportShareDialog wave-1 bugfixes", () => {
       text: "",
       skills: ["Extract text from image"],
       contentOverride: attachmentParts,
-      inboxSourceId: "msg-img-only",
+      // Local failed rows have no server inbox row; passing their id as inboxSourceId
+      // makes the server's resumeOne reject with 409.
+      inboxSourceId: undefined,
     });
 
     // When say() rejects, item must be restored to failed queue with the error reason

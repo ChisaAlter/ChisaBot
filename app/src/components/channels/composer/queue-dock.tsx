@@ -16,6 +16,9 @@ import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import {
   patchInboxMessage,
   type QueuedMessage,
+  removeLocalFailedMessage,
+  retryFailedMessage,
+  updateLocalFailedMessage,
   useQueuedMessages,
 } from "@/lib/conversations/thread-inbox";
 import { cn } from "@/lib/utils";
@@ -32,6 +35,7 @@ export type QueueDockProps = {
   onMoveItem?: (id: string, toIndex: number) => Promise<boolean> | boolean;
   onRemoveItem?: (id: string) => Promise<boolean> | boolean;
   onPromoteItem?: (id: string) => Promise<boolean> | boolean;
+  onRetryItem?: (id: string) => Promise<boolean> | boolean;
   onResumeQueue?: () => Promise<boolean> | boolean;
   onClearHeld?: () => Promise<boolean> | boolean;
   className?: string;
@@ -50,6 +54,17 @@ export function holdReasonLabel(reason?: QueueHoldReason | string | null): strin
     default:
       return "队列已暂停，等待继续发送";
   }
+}
+
+function inboxErrorText(error: string | undefined, fallback: string): string {
+  if (!error) return fallback;
+  if (/no longer pending|not found|已不在/i.test(error))
+    return "这条消息已不在待发队列中，请刷新后查看。";
+  if (/queue is full|too many/i.test(error))
+    return "待发队列已满，请稍后重试。";
+  if (/too long/i.test(error)) return "消息太长，无法保存。";
+  if (/[\u4e00-\u9fa5]/.test(error)) return error;
+  return fallback;
 }
 
 /** 仅保留归属 QueueDock 的队列 / 暂停 / 失败项；正在流式直插的 `smart` 消息归主对话流。 */
@@ -85,6 +100,7 @@ function QueueDockImpl({
   onMoveItem,
   onRemoveItem,
   onPromoteItem,
+  onRetryItem,
   onResumeQueue,
   onClearHeld,
   className,
@@ -92,9 +108,10 @@ function QueueDockImpl({
   const subscribedItems = useQueuedMessages(
     externalItems === undefined ? threadId : null,
   );
+  const allItems = externalItems ?? subscribedItems;
   const dockItems = useMemo(
-    () => selectQueueDockItems(externalItems ?? subscribedItems),
-    [externalItems, subscribedItems],
+    () => selectQueueDockItems(allItems),
+    [allItems],
   );
 
   const [collapsed, setCollapsed] = useState(true);
@@ -147,8 +164,11 @@ function QueueDockImpl({
     setBusyId(editing.id);
     try {
       let ok = false;
+      const target = allItems.find((item) => item.id === editing.id);
       if (onEditItem) {
         ok = Boolean(await onEditItem(editing.id, trimmed));
+      } else if (target?.status === "failed" && threadId) {
+        ok = updateLocalFailedMessage(threadId, editing.id, trimmed);
       } else if (threadId) {
         const res = await patchInboxMessage(threadId, {
           id: editing.id,
@@ -156,6 +176,12 @@ function QueueDockImpl({
           text: trimmed,
         });
         ok = res.ok;
+        if (!ok) {
+          toast.error(
+            inboxErrorText(res.error, "保存队列修改失败，请重试"),
+          );
+          return;
+        }
       }
       if (ok) {
         setEditing(null);
@@ -165,30 +191,61 @@ function QueueDockImpl({
     } finally {
       setBusyId((cur) => (cur === editing.id ? null : cur));
     }
-  }, [editing, onEditItem, threadId]);
+  }, [allItems, editing, onEditItem, threadId]);
 
   const handleMove = useCallback(
     async (id: string, toIndex: number) => {
       if (toIndex < 0 || toIndex >= dockItems.length) return;
+      const targetDockItem = dockItems[toIndex];
+      const moveScope = allItems.filter(
+        (item) =>
+          item.kind !== "worker_result" &&
+          (item.status === "queued" || item.status === "held"),
+      );
+      let serverToIndex = toIndex;
+      if (targetDockItem) {
+        const targetIndex = moveScope.findIndex(
+          (item) => item.id === targetDockItem.id,
+        );
+        if (targetIndex >= 0) {
+          serverToIndex = targetIndex;
+        } else {
+          const currentIndex = moveScope.findIndex((item) => item.id === id);
+          const dockIndex = dockItems.findIndex((item) => item.id === id);
+          if (currentIndex >= 0 && dockIndex >= 0) {
+            serverToIndex = Math.max(
+              0,
+              Math.min(
+                moveScope.length - 1,
+                currentIndex + (toIndex - dockIndex),
+              ),
+            );
+          }
+        }
+      }
       setBusyId(id);
       try {
         let ok = false;
         if (onMoveItem) {
-          ok = Boolean(await onMoveItem(id, toIndex));
+          ok = Boolean(await onMoveItem(id, serverToIndex));
         } else if (threadId) {
           const res = await patchInboxMessage(threadId, {
             id,
             action: "move",
-            toIndex,
+            toIndex: serverToIndex,
           });
           ok = res.ok;
+          if (!ok) {
+            toast.error(inboxErrorText(res.error, "调整队列顺序失败"));
+            return;
+          }
         }
         if (!ok) toast.error("调整队列顺序失败");
       } finally {
         setBusyId((cur) => (cur === id ? null : cur));
       }
     },
-    [dockItems.length, onMoveItem, threadId],
+    [allItems, dockItems, onMoveItem, threadId],
   );
 
   const handleRemove = useCallback(
@@ -196,21 +253,51 @@ function QueueDockImpl({
       setBusyId(id);
       try {
         let ok = false;
+        const target = allItems.find((item) => item.id === id);
         if (onRemoveItem) {
           ok = Boolean(await onRemoveItem(id));
+        } else if (target?.status === "failed" && threadId) {
+          ok = removeLocalFailedMessage(threadId, id);
         } else if (threadId) {
           const res = await patchInboxMessage(threadId, {
             id,
             action: "remove",
           });
           ok = res.ok;
+          if (!ok) {
+            toast.error(
+              inboxErrorText(
+                res.error,
+                "移除排队消息失败，可能已被 AI 读取",
+              ),
+            );
+            return;
+          }
         }
         if (!ok) toast.error("移除排队消息失败，可能已被 AI 读取");
       } finally {
         setBusyId((cur) => (cur === id ? null : cur));
       }
     },
-    [onRemoveItem, threadId],
+    [allItems, onRemoveItem, threadId],
+  );
+
+  const handleRetry = useCallback(
+    async (id: string) => {
+      setBusyId(id);
+      try {
+        let ok = false;
+        if (onRetryItem) {
+          ok = Boolean(await onRetryItem(id));
+        } else if (threadId) {
+          ok = await retryFailedMessage(threadId, id);
+        }
+        if (!ok) toast.error("重试发送失败，请稍后重试");
+      } finally {
+        setBusyId((cur) => (cur === id ? null : cur));
+      }
+    },
+    [onRetryItem, threadId],
   );
 
   const handlePromote = useCallback(
@@ -228,7 +315,7 @@ function QueueDockImpl({
           action: "promote_now",
         });
         if (!res.ok) {
-          toast.error(res.error || "立刻发送失败，请稍后重试");
+          toast.error(inboxErrorText(res.error, "立刻发送失败，请稍后重试"));
           return;
         }
         if (res.nextRunId) {
@@ -254,7 +341,7 @@ function QueueDockImpl({
         action: "resume_queue",
       });
       if (!res.ok) {
-        toast.error(res.error || "继续队列失败，请稍后重试");
+        toast.error(inboxErrorText(res.error, "继续队列失败，请稍后重试"));
         return;
       }
       if (res.nextRunId) {
@@ -381,6 +468,7 @@ function QueueDockImpl({
             const isEditing = editing?.id === item.id;
             const isSending = item.status === "sending";
             const isFailed = item.status === "failed";
+            const isPaused = item.status === "paused";
             const rowDisabled =
               isSending || busyId !== null || batchBusy !== null;
             const displayText = item.text.trim() || "附件消息";
@@ -422,7 +510,11 @@ function QueueDockImpl({
                       )
                     }
                     onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                      if (
+                        event.key === "Enter" &&
+                        !event.nativeEvent.isComposing &&
+                        event.keyCode !== 229
+                      ) {
                         event.preventDefault();
                         void handleEditSave();
                       } else if (event.key === "Escape") {
@@ -447,6 +539,10 @@ function QueueDockImpl({
                 ) : isFailed ? (
                   <span className="queue-dock-status is-danger" role="status">
                     {item.error || "发送失败"}
+                  </span>
+                ) : isPaused ? (
+                  <span className="queue-dock-status" role="status">
+                    {"已暂停"}
                   </span>
                 ) : item.remote ? (
                   <span className="queue-dock-status">{"其他设备"}</span>
@@ -478,6 +574,64 @@ function QueueDockImpl({
                         type="button"
                       >
                         <IconX aria-hidden="true" className="size-3.5" />
+                      </button>
+                    </>
+                  ) : isPaused ? (
+                    <button
+                      aria-label="移除暂停消息"
+                      className="queue-dock-icon-btn is-danger"
+                      data-testid={`queue-dock-remove-${item.id}`}
+                      disabled={rowDisabled}
+                      onClick={() => void handleRemove(item.id)}
+                      title="移除"
+                      type="button"
+                    >
+                      <IconTrash aria-hidden="true" className="size-3.5" />
+                    </button>
+                  ) : isFailed ? (
+                    <>
+                      <button
+                        aria-label="重试发送"
+                        className="queue-dock-pill"
+                        data-testid={`queue-dock-retry-${item.id}`}
+                        disabled={rowDisabled}
+                        onClick={() => void handleRetry(item.id)}
+                        title="重新发送"
+                        type="button"
+                      >
+                        <IconSend2
+                          aria-hidden="true"
+                          className="size-3 shrink-0"
+                        />
+                        <span>{"重试"}</span>
+                      </button>
+                      <button
+                        aria-label="编辑失败消息"
+                        className="queue-dock-icon-btn"
+                        data-testid={`queue-dock-edit-${item.id}`}
+                        disabled={rowDisabled}
+                        onClick={() =>
+                          setEditing({
+                            id: item.id,
+                            text: item.text,
+                            original: item.text,
+                          })
+                        }
+                        title="编辑"
+                        type="button"
+                      >
+                        <IconEdit aria-hidden="true" className="size-3.5" />
+                      </button>
+                      <button
+                        aria-label="移除失败消息"
+                        className="queue-dock-icon-btn is-danger"
+                        data-testid={`queue-dock-remove-${item.id}`}
+                        disabled={rowDisabled}
+                        onClick={() => void handleRemove(item.id)}
+                        title="移除"
+                        type="button"
+                      >
+                        <IconTrash aria-hidden="true" className="size-3.5" />
                       </button>
                     </>
                   ) : (

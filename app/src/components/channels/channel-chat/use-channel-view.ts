@@ -191,10 +191,14 @@ export function useChannelView(params: UseChannelViewParams) {
     }
     const next = new Map<string, MidTurnTriageInfo>();
     for (const [messageId, info] of mergedTriageByMessageId) {
+      let enriched = info;
       if (info.status === "parallel" && info.taskId) {
         const worker = workerById.get(info.taskId);
         if (worker && !ACTIVE_WORKER.includes(worker.status)) {
           continue;
+        }
+        if (worker?.title && !info.taskTitle && !info.demotedTaskTitle) {
+          enriched = { ...info, taskTitle: worker.title };
         }
       } else if (info.status !== "detecting" && !chatBusy) {
         const at = indexById.get(messageId);
@@ -213,22 +217,22 @@ export function useChannelView(params: UseChannelViewParams) {
         }
       }
       const expired =
-        typeof info.overrideExpiresAt === "number" &&
-        info.overrideExpiresAt <= triageClock;
-      if (expired && info.canOverride) {
+        typeof enriched.overrideExpiresAt === "number" &&
+        enriched.overrideExpiresAt <= triageClock;
+      if (expired && enriched.canOverride) {
         const {
           recommendedOverride: _dropOverride,
           overrideExpiresAt: _dropExp,
           committedAction: _dropAction,
           ...rest
-        } = info;
+        } = enriched;
         next.set(messageId, { ...rest, canOverride: false });
       } else {
         const {
           overrideExpiresAt: _dropExp,
           committedAction: _dropAction,
           ...publicInfo
-        } = info;
+        } = enriched;
         next.set(messageId, publicInfo);
       }
     }
