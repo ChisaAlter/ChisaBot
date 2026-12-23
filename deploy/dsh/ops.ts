@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import postgres from "postgres";
+import { DshHostClient } from "../../runtime/dsh/src/client.mjs";
 import { inspectDshRuntime } from "../../runtime/dsh/src/readiness.mjs";
 import { readAssistantSignals } from "../../server/src/assistant-signals";
 import { createManagedDshRuntimes } from "../../server/src/conversations/managed-runtime";
@@ -14,6 +15,42 @@ const kernel = selectedAgentKernel(process.env);
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
 const db = postgres(databaseUrl, { max: 1, connect_timeout: 10 });
+async function collectWatermarks(
+  target: { connectionFile: string },
+  sessionIds: string[],
+) {
+  if (!sessionIds.length) return [];
+  const address = JSON.parse(await readFile(target.connectionFile, "utf8"));
+  const client = await DshHostClient.connect(address.endpoint, {
+    signal: AbortSignal.timeout(10000 + sessionIds.length * 10000),
+  });
+  try {
+    const watermarks: {
+      sessionId: string;
+      cursor: number | null;
+      missing?: boolean;
+    }[] = [];
+    for (const sessionId of sessionIds) {
+      try {
+        const history = await client.events(
+          sessionId,
+          { maxMessages: 1 },
+          AbortSignal.timeout(10000),
+        );
+        watermarks.push({ sessionId, cursor: history.cursor });
+      } catch (error) {
+        if (/not found/i.test(String((error as Error)?.message ?? error))) {
+          watermarks.push({ sessionId, cursor: null, missing: true });
+        } else {
+          throw error;
+        }
+      }
+    }
+    return watermarks;
+  } finally {
+    await client.close();
+  }
+}
 try {
   const [table] =
     await db`select to_regclass('chisabot_runtime_bindings') as name`;
@@ -109,7 +146,11 @@ try {
     const expected = JSON.parse(
       await readFile(new URL("./runtime-compat.json", import.meta.url), "utf8"),
     );
-    const watermarks: { sessionId: string; cursor: number }[] = [];
+    const watermarks: {
+      sessionId: string;
+      cursor: number | null;
+      missing?: boolean;
+    }[] = [];
     let running = 0;
     for (const owner of owners) {
       const target = await targetFor(owner);
@@ -119,12 +160,12 @@ try {
       const health = await inspectDshRuntime({
         target,
         ownerUserId: owner,
-        sessionIds,
+        sessionIds: [],
         expected,
         signal: AbortSignal.timeout(10000 + sessionIds.length * 10000),
       });
       running += health.running;
-      watermarks.push(...health.watermarks);
+      watermarks.push(...(await collectWatermarks(target, sessionIds)));
     }
     if (command === "snapshot" && running)
       throw new Error("A DSH Session is still running; snapshot not ready.");
@@ -136,6 +177,8 @@ try {
         ...expected,
         runtimes: owners.length,
         sessions: watermarks.length,
+        missingSessions: watermarks.filter((watermark) => watermark.missing)
+          .length,
         running,
         ...(command === "snapshot"
           ? {
