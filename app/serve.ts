@@ -16,11 +16,11 @@
 import { join, normalize, sep } from "node:path";
 import { file, type ServerWebSocket } from "bun";
 import {
-  CSP_REPORT_ONLY_HEADER,
+  CSP_HEADER,
   createAppCspReader,
 } from "../shared/content-security-policy";
-import { listenPort } from "../shared/listen-port";
 import { DICTATION_HTTP_IDLE_SECONDS } from "../shared/dictation";
+import { listenPort } from "../shared/listen-port";
 
 const DIST = join(import.meta.dir, "dist");
 const appPort = listenPort(process.env.APP_PORT, 3010);
@@ -233,7 +233,7 @@ function prepareWebSocketBridge(upstream: BunWebSocket, signal: AbortSignal) {
 
 const appCsp = createAppCspReader(join(DIST, "index.html"));
 
-/** 安全响应头；页面（HTML）另带应用 CSP（先 Report-Only，见 shared/content-security-policy.ts）。 */
+/** 安全响应头；页面（HTML）另带应用 CSP（强制，见 shared/content-security-policy.ts）。 */
 export async function withSecurityHeaders(
   body: BodyInit,
   status = 200,
@@ -244,7 +244,7 @@ export async function withSecurityHeaders(
   response.headers.set("X-Frame-Options", "SAMEORIGIN");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (options.html)
-    response.headers.set(CSP_REPORT_ONLY_HEADER, await appCsp());
+    response.headers.set(CSP_HEADER, await appCsp());
   return response;
 }
 

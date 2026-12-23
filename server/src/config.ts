@@ -1766,7 +1766,7 @@ export function loadConfig(
   );
   const bindHost =
     optional(environment, "CHISABOT_BIND_HOST") ||
-    (desktopLocal ? "127.0.0.1" : "0.0.0.0");
+    (desktopLocal || singleUser ? "127.0.0.1" : "0.0.0.0");
   const rawHermeticReplay = optional(environment, "CHISABOT_HERMETIC_REPLAY");
   const hermeticReplay =
     rawHermeticReplay !== undefined

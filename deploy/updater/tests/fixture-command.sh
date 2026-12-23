@@ -6,9 +6,17 @@ U=${CHISABOT_UPDATER_HOME:?}
 ZIP=chisabot-chrome-extension.zip
 case "${0##*/}" in
   git)
-    case "$2" in
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -c) shift 2 ;;
+        *) break ;;
+      esac
+    done
+    case "$1" in
       cat-file) exit 0 ;;
       rev-parse) echo "$REVISION" ;;
+      verify-commit) [ "$SCENARIO" != unsigned ] ;;
       archive) tar -cf - -C "$U/source" . ;;
       *) exit 91 ;;
     esac ;;

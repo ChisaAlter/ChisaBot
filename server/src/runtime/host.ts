@@ -3,6 +3,8 @@ import type { Database } from "../db/client";
 import type { DatabaseNotificationDriver } from "../db/listener";
 
 export type RuntimeServerContext = {
+  /** 对端 socket 地址（Bun requestIP / Node socket.remoteAddress），用于可信代理判断。 */
+  remoteAddress?: string;
   timeout(request: Request, seconds: number): void;
   upgrade(
     request: Request,

@@ -79,6 +79,11 @@ import {
   mountAttachmentAndCoworkerRoutes,
 } from "./runtime/app-coworker-routes";
 import { mountStaticApp } from "./runtime/static-app";
+import {
+  applySecurityHeaders,
+  requestIsHttps,
+} from "./security/http-hardening";
+import { createSandboxRenderRoutes } from "./security/sandbox-render";
 import { createAgentCoreRoutes } from "./settings/agent-core-routes";
 import { createPrimaryAgentRoutes } from "./settings/primary-agent-routes";
 import type { PackageStatusReader } from "./tenant-package";
@@ -157,6 +162,12 @@ export function createApp(
 ) {
   const app = new Hono<{ Variables: AppVariables }>();
   app.use("*", async (_context, next) => withModelConnectionScope(next));
+  app.use("*", async (context, next) => {
+    await next();
+    applySecurityHeaders(context.res.headers, {
+      https: requestIsHttps(context.req.raw.headers),
+    });
+  });
   app.use("/api/*", async (context, next) => {
     const start = performance.now();
     await next();
@@ -182,11 +193,33 @@ export function createApp(
   mountDesktopConnectionFailure(app, desktopHostToken);
   mountProviderOAuthProxy(app, modelProviderProxy);
 
+  const resolveRequestUserId = options.resolveSessionUserId
+    ? (headers: Headers) =>
+        options.resolveSessionUserId?.(headers) ?? Promise.resolve(null)
+    : auth
+      ? async (headers: Headers) =>
+          (
+            await auth.api
+              .getSession({ headers })
+              .catch(() => null)
+          )?.user?.id ?? null
+      : undefined;
+  const openSingleUser = config.singleUser && !options.singleUserGuard && !auth;
+  const isAuthenticatedRequest = async (headers: Headers): Promise<boolean> => {
+    if (openSingleUser) return true;
+    if (!resolveRequestUserId) return false;
+    return Boolean(await resolveRequestUserId(headers).catch(() => null));
+  };
+
   app.get("/health", (context) => context.json({ status: "ok" }));
-  app.get("/api/version", (context) => {
+  app.get("/api/version", async (context) => {
     context.header("Cache-Control", "no-store");
+    const build = readRunningBuild();
+    if (!(await isAuthenticatedRequest(context.req.raw.headers))) {
+      return context.json({ version: build.version });
+    }
     return context.json({
-      ...versionPayload(readRunningBuild()),
+      ...versionPayload(build),
       ...(options.singleUserGuard && !config.desktopLocal
         ? { gatewayIdentity: true }
         : {}),
@@ -194,10 +227,18 @@ export function createApp(
   });
 
   app.get("/api/capabilities", async (context) => {
+    const authProviders = configuredAuthProviders(config.auth);
+    context.header("Cache-Control", "no-store");
+    if (!(await isAuthenticatedRequest(context.req.raw.headers))) {
+      return context.json({
+        mode: config.runtime.mode,
+        deploymentMode: config.desktopLocal ? "desktop-local" : "server",
+        authProviders,
+      });
+    }
     const transcription = options.dictation
       ? await options.dictation.isReady().catch(() => false)
       : Boolean(config.transcription);
-    context.header("Cache-Control", "no-store");
     return context.json({
       mode: config.runtime.mode,
       deploymentMode: config.desktopLocal ? "desktop-local" : "server",
@@ -210,7 +251,7 @@ export function createApp(
       accountsUi: config.accountsUi === true,
       extras: [...(config.extras ?? [])],
       transcription,
-      authProviders: configuredAuthProviders(config.auth),
+      authProviders,
     });
   });
 
@@ -233,6 +274,8 @@ export function createApp(
     : auth && roleRepository
       ? createRequireUser(auth, roleRepository)
       : authenticationUnavailable;
+
+  app.route("/api/sandbox/render", createSandboxRenderRoutes(requireUser));
 
   const jsonWriteBodyLimit = bodyLimit({
     maxSize: 256 * 1024,

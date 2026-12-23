@@ -2,7 +2,7 @@ import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Hono } from "hono";
 import {
-  CSP_REPORT_ONLY_HEADER,
+  CSP_HEADER,
   createAppCspReader,
 } from "../../../shared/content-security-policy";
 import type { AppVariables } from "../auth/guards";
@@ -51,7 +51,7 @@ function acceptsGzip(header?: string): boolean {
 }
 
 /**
- * Mounts the built SPA frontend with immutable asset caching, CSP Report-Only headers,
+ * Mounts the built SPA frontend with immutable asset caching, enforced CSP headers,
  * symlink/path-traversal containment, and deep-link fallback excluding `/api` and `/assets/`.
  */
 export function mountStaticApp(
@@ -83,8 +83,8 @@ export function mountStaticApp(
       (context.res.headers.get("content-type") ?? "").startsWith("text/html")
     ) {
       context.res.headers.set("Cache-Control", "no-cache");
-      if (!context.res.headers.has(CSP_REPORT_ONLY_HEADER))
-        context.res.headers.set(CSP_REPORT_ONLY_HEADER, await appCsp());
+      if (!context.res.headers.has(CSP_HEADER))
+        context.res.headers.set(CSP_HEADER, await appCsp());
     } else if (
       context.req.path === "/sw.js" ||
       context.req.path === "/manifest.webmanifest"

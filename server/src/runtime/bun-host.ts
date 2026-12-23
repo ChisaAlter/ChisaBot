@@ -55,7 +55,9 @@ export function createBunServerHost(
         port: options.port,
         hostname: options.hostname,
         fetch(request, bunServer) {
+          const remoteAddress = bunServer.requestIP(request)?.address;
           return options.fetch(request, {
+            ...(remoteAddress ? { remoteAddress } : {}),
             timeout: (req, seconds) => bunServer.timeout(req, seconds),
             upgrade: (req, upgradeOpts) =>
               (
