@@ -147,7 +147,9 @@ a { color: inherit; }
 .login-submit[aria-busy="true"] .submit-arrow { display: none; }
 .login-submit[aria-busy="true"] .submit-spinner { display: block; }
 .login-note { margin: 24px 0 0; font-size: 12px; color: #687461; line-height: 1.8; }
-.login-footer { position: absolute; bottom: 39px; margin: 0; font-size: 11px; letter-spacing: .06em; color: #697562; }
+.login-footer { position: absolute; bottom: 39px; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; letter-spacing: .06em; color: #697562; }
+.login-footer a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.login-footer a:hover { color: #30482f; }
 .noscript-message { color: #a14335; font-size: 13px; line-height: 1.7; }
 
 /* These rules are loaded inside the workspace's isolated shadow root. */

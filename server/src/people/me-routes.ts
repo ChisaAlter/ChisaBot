@@ -1,6 +1,8 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
+import type { Database } from "../db/client";
+import { deleteAccountData, exportAccountData } from "./account-data";
 import {
   INSTRUCTIONS_LIMIT,
   InstructionsTooLongError,
@@ -18,6 +20,7 @@ export function createMeRoutes(options: {
   onboardingStore?: OnboardingStore;
   userInstructions?: UserInstructionsStore;
   auditStore?: AuditStore;
+  database?: Database;
 }) {
   const {
     requireUser,
@@ -25,6 +28,7 @@ export function createMeRoutes(options: {
     onboardingStore,
     userInstructions,
     auditStore,
+    database,
   } = options;
   const routes = new Hono<{ Variables: AppVariables }>();
 
@@ -170,6 +174,72 @@ export function createMeRoutes(options: {
       }
 
       return context.json({ instructions: saved });
+    },
+  );
+
+
+  routes.get("/api/me/export", requireUser, async (context) => {
+    if (!database) {
+      return context.json({ error: "账号数据导出暂不可用。" }, 503);
+    }
+    const exported = await exportAccountData(database, context.var.actor.id);
+    if (!exported) return context.json({ error: "账号不存在。" }, 404);
+    if (auditStore) {
+      await recordAuditEvent(auditStore, {
+        eventType: "account.data_exported",
+        targetType: "user",
+        targetId: context.var.actor.id,
+        actorUserId: context.var.actor.id,
+        payload: { tables: Object.keys(exported.data).length },
+      });
+    }
+    const date = exported.exportedAt.slice(0, 10);
+    context.header(
+      "Content-Disposition",
+      `attachment; filename="chisabot-export-${date}.json"`,
+    );
+    return context.json(exported);
+  });
+
+  routes.post(
+    "/api/me/delete",
+    requireUser,
+    jsonWriteBodyLimit,
+    async (context) => {
+      if (!database) {
+        return context.json({ error: "账号删除暂不可用。" }, 503);
+      }
+      const body = (await context.req.json().catch(() => undefined)) as
+        | { confirm?: unknown; email?: unknown }
+        | undefined;
+      if (body?.confirm !== "DELETE") {
+        return context.json(
+          { error: "请输入 DELETE 以确认删除账号。" },
+          400,
+        );
+      }
+      const actor = context.var.actor;
+      if (
+        typeof body.email !== "string" ||
+        body.email.trim().toLowerCase() !== actor.email.trim().toLowerCase()
+      ) {
+        return context.json({ error: "邮箱与当前账号不一致。" }, 400);
+      }
+      const result = await deleteAccountData(database, actor.id);
+      if (auditStore) {
+        await recordAuditEvent(auditStore, {
+          eventType: "account.deleted",
+          targetType: "user",
+          targetId: actor.id,
+          actorUserId: actor.id,
+          payload: {
+            email: actor.email,
+            deleted: result.deleted,
+            retainedAuditEvents: result.retainedAuditEvents,
+          },
+        });
+      }
+      return context.json({ ok: true, ...result });
     },
   );
 

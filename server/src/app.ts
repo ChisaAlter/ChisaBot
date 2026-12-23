@@ -305,6 +305,7 @@ export function createApp(
       onboardingStore,
       userInstructions,
       auditStore,
+      database: attachmentDatabase,
     }),
   );
 

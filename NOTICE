@@ -1,0 +1,31 @@
+ChisaBot
+Copyright (c) ChisaBot contributors
+
+This product includes software developed by third parties. The full list of
+components, source references, and license texts is maintained in
+docs/THIRD_PARTY_NOTICES.md and docs/platform-licensing.md.
+
+Key attributions:
+
+- ChisaBot is licensed under the MIT License (see LICENSE).
+- Portions of the early framework derive from CopilotKit/OpenBot (MIT).
+- DSH runtime uses @deepseek-ai/dsh* and @deepseek-ai/cordis packages;
+  see the package metadata for their licenses.
+- Platform distributions include @deepseek-ai/libreoffice-kit and the
+  LibreOffice engine under the Mozilla Public License 2.0 (MPL-2.0).
+  Source code for MPL-covered files is available at:
+  https://github.com/deepseek-ai/dsh-libreoffice-kit
+  and https://www.libreoffice.org/about-us/source-code/
+- Browser automation and screen streaming include code inspired by or
+  derived from steel-browser (Apache-2.0) and Chrome DevTools (BSD-3-Clause).
+- Chat rendering includes code inspired by DS-Bot and Hermes (see notices).
+- Desktop agent runtime includes code inspired by T3 Code (see notices).
+- Workflow tooling includes code inspired by LoopForge (see notices).
+- Plugin MCP shape includes ideas from DoroBot (no MITNC code copied).
+- Fonts: Sora (SIL Open Font License 1.1).
+- The ChisaBot name, logo, and brand assets are not licensed under the MIT
+  License and may not be used to imply endorsement without permission.
+
+Third-party license texts are provided in docs/THIRD_PARTY_NOTICES.md and
+the distributed packages. If any license text conflicts with this notice,
+the third-party license governs that component.
