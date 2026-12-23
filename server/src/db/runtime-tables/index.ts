@@ -33,6 +33,10 @@ import {
   ensureContinuationGuardTable,
 } from "./continuation-guard";
 import {
+  DATA_FORMAT_SCHEMA_SQL,
+  ensureDataFormatTable,
+} from "./data-format";
+import {
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
@@ -115,6 +119,10 @@ export {
   ensureContinuationGuardTable,
 } from "./continuation-guard";
 export {
+  DATA_FORMAT_SCHEMA_SQL,
+  ensureDataFormatTable,
+} from "./data-format";
+export {
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
@@ -154,6 +162,7 @@ export {
 export { ensureVoiceTurnsTable, VOICE_TURNS_SCHEMA_SQL } from "./voice";
 
 export const RUNTIME_TABLES_SCHEMA_SQL = [
+  DATA_FORMAT_SCHEMA_SQL,
   CONFIRMATIONS_SCHEMA_SQL,
   VOICE_TURNS_SCHEMA_SQL,
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
@@ -177,6 +186,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
 export async function ensureAllRuntimeTables(
   client: UnsafeSqlRunner,
 ): Promise<void> {
+  await ensureDataFormatTable(client);
   await ensureVoiceTurnsTable(client);
   await ensureDshPendingDisposalsTable(client);
   await ensureLocalAgentInstancesTables(client);

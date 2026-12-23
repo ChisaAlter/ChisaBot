@@ -7,6 +7,7 @@ import { stringify } from "yaml";
 import { acquireHostLease } from "./host-lease.mjs";
 import { hostProfile } from "./profile.mjs";
 import "./provider-timeout-compat.mjs";
+import { applyTelemetryGuard } from "./telemetry-guard.mjs";
 
 const require = createRequire(import.meta.url);
 const source = dirname(fileURLToPath(import.meta.url));
@@ -116,6 +117,7 @@ const bin = join(
 );
 process.env.DSH_HOME = home;
 process.env.DO_NOT_TRACK = "1";
+applyTelemetryGuard(process.env);
 process.chdir(join(home, "workspace"));
 process.argv = [
   process.execPath,

@@ -17,6 +17,7 @@ import {
   createGatewayProvisioner,
 } from "../auth/gateway-provision";
 import { type AuthService, createRoleRepository } from "../auth/guards";
+import { readRunningBuild } from "../build-info";
 import {
   type AccountSignalKind,
   type ChannelActivityEvent,
@@ -30,7 +31,12 @@ import { createSandboxedStore } from "../components/sandboxed";
 import { createComponentStore } from "../components/store";
 import type { DeploymentConfig } from "../config";
 import { createCredentialStore } from "../credentials";
+import {
+  assertDataFormatTableReadable,
+  writeDataFormatTable,
+} from "../data-format";
 import { notifyDatabaseTopic } from "../db/listener";
+import { isPgliteUrl } from "../db/pglite-client";
 import { createForegroundRegistry } from "../delivery/foreground-registry";
 import type { ReplyNotifier } from "../delivery/reply-notifier";
 import { createDeliveryStore } from "../delivery/store";
@@ -73,6 +79,10 @@ export async function bootCoreFoundation(deps: {
     notificationDriver,
     close: closeDatabase,
   } = await host.createDatabase(config);
+  if (!isPgliteUrl(config.databaseUrl)) {
+    await assertDataFormatTableReadable(database.$client);
+    await writeDataFormatTable(database.$client, readRunningBuild().version);
+  }
   const localBackend = await createLocalConversations(database, {
     releaseLocksOnStart: config.releaseLocksOnStart,
   });

@@ -606,6 +606,7 @@ for (const owner of owners) {
       "NARB_DISABLE_NATIVE_CACHE=1",
       "CHISABOT_DSH_HOME=/state",
       "DO_NOT_TRACK=1",
+      "DSH_TELEMETRY_DISABLED=1",
       "/usr/local/bin/node",
       "--input-type=module",
       "-e",

@@ -8,6 +8,10 @@ import {
 } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { drizzle } from "drizzle-orm/pglite";
+import {
+  assertDataFormatFileReadable,
+  writeDataFormatFile,
+} from "../data-format";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { Database } from "./client";
 import { ensureAllRuntimeTables } from "./ensure-runtime-tables";
@@ -517,10 +521,11 @@ export function createPgliteDatabaseFromInstance(
  */
 export async function createPgliteDatabase(
   databaseUrl: string,
-  options: { migrationsDir?: string } = {},
+  options: { migrationsDir?: string; version?: string } = {},
 ): Promise<PgliteDatabaseHandle> {
   const dataDir = parsePgliteDataDir(databaseUrl);
   if (dataDir !== "memory://") {
+    assertDataFormatFileReadable(dataDir);
     mkdirSync(dataDir, { recursive: true });
   }
 
@@ -532,6 +537,9 @@ export async function createPgliteDatabase(
   try {
     if (options.migrationsDir) {
       await runPgliteMigrations(pg, options.migrationsDir);
+    }
+    if (dataDir !== "memory://") {
+      writeDataFormatFile(dataDir, options.version ?? "unknown");
     }
     return createPgliteDatabaseFromInstance(pg);
   } catch (error) {

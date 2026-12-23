@@ -6,6 +6,8 @@
 
 ## 1. 发版前置与版本一致性检查
 
+自动门禁通过后，正式发版前还须按 [docs/release-checklist.md](release-checklist.md) 在真实设备上完成手工检查（Windows/macOS/Android/扩展/服务端/安全专项），并把结果贴到 Release PR。
+
 每次正式客户端发版前必须核对以下五份发版清单的版本号严格一致（CI 与发版工作流统一通过 [scripts/check-version-parity.mjs](../scripts/check-version-parity.mjs) / `bun run check:versions` 自动门禁）：
 
 | 文件 | 字段 | 规则 |
@@ -117,3 +119,19 @@ gh attestation verify <artifact-file> --repo ChisaAlter/ChisaBot
   - 依赖与底座未变 → **快速代码更新**（`prepare → deps → backup → frontend → image → swap → health → done`），基于当前底座覆盖代码与前端产物层。
   - 底座指纹变化或指定 `--full` 时执行**完整构建**（`prepare → deps → backup → build → load → swap → health → done`）。仅修改根包的版本号不会改变底座指纹。构建器用根 [Dockerfile](../Dockerfile) 构建镜像，上线成功后将新底座写入 `base.env`。
 - **版本记录**　容器从 `/app/build-info.json` 读取 `GET /api/version` 所需信息。每次切换前保留历史镜像和旧配置。环境变量模式记录 `.image.before-<tag>`，固定镜像模式保留 `compose.yaml.before-<tag>`。回滚目标和结果检查见[部署手册](deploy.md)。
+
+---
+
+## 7. 数据格式与回滚安全
+
+服务端与桌面本地模式都会在数据目录写入数据格式标记（[server/src/data-format.ts](../server/src/data-format.ts)）：
+
+- **PGlite（桌面本地）**：`<pgdata>/data-format.json`，在打开数据库之前读取；格式高于当前版本 `reads` 时拒绝启动，不触碰数据。
+- **PostgreSQL（服务器）**：`chisabot_data_format` 表（`id = 1`），在 `server/scripts/migrate.ts` 执行迁移之前读取，并在服务端启动时再次校验；格式高于当前版本 `reads` 时拒绝迁移/启动。
+
+规则：
+
+1. **一个版本绝不写上一版读不了的数据。** 提升 `DATA_FORMAT.writes` 必须分两个版本：先发布把 `reads` 提到新格式的版本（能读新数据但仍写旧格式），下一版再提升 `writes`。
+2. 每次发版前运行 `bun run record:data-format` 更新 [server/data-format-released.json](../server/data-format-released.json)（记录 `{ version, writes, reads }`），并用 `bun run check:data-format` 校验与当前 `DATA_FORMAT`、`package.json` 版本一致。
+3. 回滚到旧镜像时，旧版本若 `reads` 低于数据目录/数据库中的标记，会在启动阶段 fail-closed 并给出明确原因；此时应升级回能读取该格式的版本，或从升级前备份恢复，不要强行用旧版本写入。
+4. `server/tests/data-format.test.ts` 校验标记读写、损坏/过新 fail-closed、PGlite 启动前拒绝，以及发布记录与两版本规则。
