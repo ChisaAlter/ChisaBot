@@ -137,8 +137,8 @@ export function quietAgUiFailure(error: Error): boolean {
 }
 export const MAX_SEGMENTS = 12;
 
-/** Events remain durable individually (50ms delta flush); the full transcript is checkpointed every 1s to cut PG WAL write amplification. */
-export const SNAPSHOT_CHECKPOINT_MS = 1_000;
+/** Events remain durable individually (50ms delta flush); the full transcript is checkpointed every 5s to cut PG WAL write amplification. */
+export const SNAPSHOT_CHECKPOINT_MS = 5_000;
 
 export function cloneCapturedMessage(message: Readonly<Message>): Message {
   return "toolCalls" in message && Array.isArray(message.toolCalls)

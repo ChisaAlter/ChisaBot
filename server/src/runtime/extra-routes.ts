@@ -48,6 +48,7 @@ import type { WorkflowStore } from "../workflows/store";
 import type { createAutomationServices } from "./automation-services";
 import type { startBackgroundSweeps } from "./background-sweeps";
 import type { createPlatformInfrastructure } from "./core-infrastructure";
+import { createMaintenanceRoutes } from "./maintenance-routes";
 import type { createMediaAndToolsServices } from "./media-and-tools-services";
 import type { ModelRuntimeStack } from "./model-stack";
 import type { createPanelAndWorkflowServices } from "./panel-and-workflow-services";
@@ -149,6 +150,10 @@ export function buildExtraRoutesFactory(deps: {
     ],
     ["/api/ops/budget", createOpsBudgetRoutes({ requireUser })],
     [
+      "/api/admin/maintenance",
+      createMaintenanceRoutes({ requireUser, auditStore }),
+    ],
+    [
       "/api/admin/health",
       createOpsHealthRoutes({
         requireUser,
@@ -215,7 +220,10 @@ export function buildExtraRoutesFactory(deps: {
     ],
     [
       "/api/web-search",
-      createWebSearchRoutes({ store: mediaTools.webSearchSettings, requireUser }),
+      createWebSearchRoutes({
+        store: mediaTools.webSearchSettings,
+        requireUser,
+      }),
     ],
     [
       "/api/webhooks",
@@ -377,10 +385,7 @@ export function buildExtraRoutesFactory(deps: {
       }),
     ],
     ["/api/push", socialVoice.pushService.routes(requireUser)],
-    [
-      "/api/notifications/foreground",
-      foregroundRegistry.routes(requireUser),
-    ],
+    ["/api/notifications/foreground", foregroundRegistry.routes(requireUser)],
     ["/api/intents", socialVoice.quickIntents.routes(requireUser)],
     [
       "/api/admin/routing",
@@ -397,7 +402,10 @@ export function buildExtraRoutesFactory(deps: {
       "/api/admin/observation",
       modelStack.modelObservationService.routes(requireUser),
     ],
-    ["/api/admin/harness", modelStack.harnessSettingsService.routes(requireUser)],
+    [
+      "/api/admin/harness",
+      modelStack.harnessSettingsService.routes(requireUser),
+    ],
     [
       "/api/admin/prompts",
       createPromptWorkbenchRoutes({
@@ -405,7 +413,10 @@ export function buildExtraRoutesFactory(deps: {
         requireUser,
       }),
     ],
-    ["/api/sharing", createSharingRoutes(socialVoice.sharingService, requireUser)],
+    [
+      "/api/sharing",
+      createSharingRoutes(socialVoice.sharingService, requireUser),
+    ],
     [
       "/api/conversations/import",
       createChatHistoryImportRoutes({
@@ -435,7 +446,10 @@ export function buildExtraRoutesFactory(deps: {
         requireUser,
       }),
     ],
-    ["/api/admin/execution-nodes", infra.executionNodeStore.routes(requireUser)],
+    [
+      "/api/admin/execution-nodes",
+      infra.executionNodeStore.routes(requireUser),
+    ],
     [
       "/api/internal/gateway",
       createGatewayRoleSyncRoutes({

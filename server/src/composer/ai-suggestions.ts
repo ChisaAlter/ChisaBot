@@ -34,6 +34,7 @@ export type AiSuggestContextMessage = {
 export type AiSuggestCompleter = (
   prompt: string,
   signal?: AbortSignal,
+  context?: import("../routing/model").ModelCompleterContext,
 ) => Promise<string>;
 
 function normalizeKey(text: string): string {
@@ -107,6 +108,8 @@ export type AiSuggestResult = {
 
 export function createComposerAiSuggester(options: {
   completer: AiSuggestCompleter;
+  /** PERF-04：辅助调用记账的用量类型，默认 suggestions。 */
+  usageKind?: "suggestions" | "completion";
   now?: () => number;
   cacheTtlMs?: number;
   rateLimitMs?: number;
@@ -154,6 +157,7 @@ export function createComposerAiSuggester(options: {
       const raw = await options.completer(
         (options.promptFor ?? buildAiSuggestPrompt)(context),
         controller.signal,
+        { userId: owner, kind: options.usageKind ?? "suggestions" },
       );
       const suggestions = (
         options.parseOutput ?? ((r: string) => parseAiSuggestions(r))

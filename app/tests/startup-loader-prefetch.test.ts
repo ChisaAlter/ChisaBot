@@ -232,7 +232,7 @@ describe("startup route loader prefetching", () => {
     expect(requests).toEqual(["/api/me"]);
   });
 
-  test("un-onboarded user enters landing flow without redirect and warms startup queries outside /onboarding", async () => {
+  test("un-onboarded user is gated to /onboarding and does not warm landing queries", async () => {
     const requests: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -257,16 +257,19 @@ describe("startup route loader prefetching", () => {
     await runAuthedBeforeLoad(queryClient, "/onboarding");
     expect(requests).toEqual(["/api/me"]);
 
-    // Non-blocking setup (#737): un-onboarded users proceed to `/` and warm startup queries.
-    await runAuthedBeforeLoad(queryClient, "/");
+    // First-run gate: un-onboarded users are sent to `/onboarding` before landing queries start.
+    let thrown: unknown;
+    try {
+      await runAuthedBeforeLoad(queryClient, "/");
+    } catch (error) {
+      thrown = error;
+    }
     await flushAsync();
-    expect(requests).toEqual([
-      "/api/me",
-      "/api/agents",
-      "/api/channels",
-      "/api/bots/attention",
-      "/api/settings/preferences",
-    ]);
+    expect(isRedirect(thrown)).toBe(true);
+    expect((thrown as { options?: { to?: string } }).options?.to).toBe(
+      "/onboarding",
+    );
+    expect(requests).toEqual(["/api/me"]);
   });
 
   test("cold load of / with page-1 channel warms 4 queries after /api/me, redirects in loader, and hands off in-flight transcript + inbox with zero duplicates", async () => {

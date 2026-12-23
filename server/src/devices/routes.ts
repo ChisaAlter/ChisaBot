@@ -419,9 +419,13 @@ const failures = new Map<string, { count: number; until: number }>();
 const FAIL_LIMIT = 20;
 const FAIL_WINDOW_MS = 10 * 60_000;
 
-/** 真实客户端 IP：和 IM 等其他限速同一个取法（gatewayClientIp，nginx 设的 X-Real-IP / X-Forwarded-For）。 */
-function clientIp(request: Request): string | null {
-  return gatewayClientIp(request.headers);
+/** 真实客户端 IP：和 IM 等其他限速同一个取法（gatewayClientIp，仅可信代理对端才采信转发头）。 */
+function clientIp(context: { req: { raw: Request }; env?: unknown }): string | null {
+  return gatewayClientIp(context.req.raw.headers, {
+    remoteAddress:
+      (context.env as { remoteAddress?: string } | undefined)?.remoteAddress ??
+      null,
+  });
 }
 
 function limited(ip: string | null) {
@@ -764,7 +768,7 @@ export function createDeviceRoutes(options: {
     allowQueryToken: boolean,
   ): MiddlewareHandler<{ Variables: Variables }> => {
     return async (context, next) => {
-      const ip = clientIp(context.req.raw);
+      const ip = clientIp(context);
       if (limited(ip))
         return context.json({ error: "失败次数过多，请稍后再试。" }, 429);
       const headerToken = context.req.header("x-device-token")?.trim() ?? "";
@@ -816,7 +820,7 @@ export function createDeviceRoutes(options: {
     },
     upgradeWebSocket((context) => {
       const device = context.get("device") as DeviceRecord;
-      const ip = clientIp(context.req.raw);
+      const ip = clientIp(context);
       let handlers: ReturnType<DeviceHub["attach"]> | null = null;
       let detachLive: (() => void) | null = null;
       return {
@@ -1296,7 +1300,7 @@ export function createDeviceRoutes(options: {
    * 绑定码 192 bit，失败按 IP 计数限速（与设备令牌同一个计数器）；另外每个 IP 每 10 分钟最多尝试 30 次。
    */
   routes.post("/agent/pair", async (context) => {
-    const ip = clientIp(context.req.raw);
+    const ip = clientIp(context);
     if (limited(ip) || pairLimited(ip))
       return context.json({ error: "尝试次数过多，请稍后再试。" }, 429);
     countPair(ip);
@@ -1536,7 +1540,7 @@ export function createDeviceRoutes(options: {
       return context.json({ error: "只有手机设备可以这样登录。" }, 403);
     const facts = await readJsonObject(context.req);
     await store.touch(device.id, {
-      ip: clientIp(context.req.raw) ?? device.lastIp,
+      ip: clientIp(context) ?? device.lastIp,
       clientVersion: facts?.clientVersion,
       osVersion: facts?.osVersion,
     });
@@ -1644,7 +1648,7 @@ export function createDeviceRoutes(options: {
       hostname: body.hostname,
       arch: body.arch,
       clientVersion: body.clientVersion,
-      ip: clientIp(context.req.raw),
+      ip: clientIp(context),
     });
     await store.audit({
       deviceId: device.id,

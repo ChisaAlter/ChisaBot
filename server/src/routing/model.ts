@@ -1,3 +1,4 @@
+import type { UsageKind } from "../../../shared/admin-workbench";
 import { mapEffortToProviderParams } from "../../../shared/model-routing";
 import { defaultRuntimeEnvironment } from "../config";
 import type {
@@ -5,6 +6,78 @@ import type {
   RuntimeModelResolver,
 } from "../conversation-runtime";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
+import type {
+  ModelCallContext,
+  ModelCallMeter,
+  ModelCallUsage,
+} from "../quotas/model-call-meter";
+
+export type ModelCompleterContext = Partial<
+  Pick<ModelCallContext, "userId" | "isAdmin" | "kind" | "scenario" | "agentId">
+>;
+
+export type ModelCompleter = (
+  prompt: string,
+  signal?: AbortSignal,
+  context?: ModelCompleterContext,
+) => Promise<string>;
+
+export type CompleterUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+};
+
+function finiteCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+/** 从 OpenAI / Anthropic 非流式响应体读取用量；没有 usage 字段时返回 null。 */
+export function readCompleterUsage(
+  body: unknown,
+  anthropic: boolean,
+): CompleterUsage | null {
+  if (!body || typeof body !== "object") return null;
+  const usage = (body as { usage?: unknown }).usage;
+  if (!usage || typeof usage !== "object") return null;
+  const raw = usage as Record<string, unknown>;
+  if (anthropic) {
+    const input = finiteCount(raw.input_tokens) ?? 0;
+    const output = finiteCount(raw.output_tokens) ?? 0;
+    const cacheRead = finiteCount(raw.cache_read_input_tokens);
+    const cacheWrite = finiteCount(raw.cache_creation_input_tokens);
+    return {
+      inputTokens: input + (cacheRead ?? 0) + (cacheWrite ?? 0),
+      outputTokens: output,
+      reasoningTokens: 0,
+      ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+      ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+    };
+  }
+  const prompt = finiteCount(raw.prompt_tokens) ?? 0;
+  const completion = finiteCount(raw.completion_tokens) ?? 0;
+  const promptDetails =
+    raw.prompt_tokens_details && typeof raw.prompt_tokens_details === "object"
+      ? (raw.prompt_tokens_details as Record<string, unknown>)
+      : undefined;
+  const completionDetails =
+    raw.completion_tokens_details &&
+    typeof raw.completion_tokens_details === "object"
+      ? (raw.completion_tokens_details as Record<string, unknown>)
+      : undefined;
+  const cacheRead = finiteCount(promptDetails?.cached_tokens);
+  const reasoning = finiteCount(completionDetails?.reasoning_tokens) ?? 0;
+  return {
+    inputTokens: Math.max(prompt, cacheRead ?? 0),
+    outputTokens: completion,
+    reasoningTokens: reasoning,
+    ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+  };
+}
 
 /**
  * The one model call the router makes, kept apart from the routing logic so that logic stays a pure
@@ -31,8 +104,17 @@ export function createModelCompleter(deps: {
   disableThinking?: boolean;
   /** 单次请求超时预算（毫秒，默认 10_000）。 */
   timeoutMs?: number;
-}): (prompt: string, signal?: AbortSignal) => Promise<string> {
-  return async (prompt: string, signal?: AbortSignal) => {
+  /** PERF-04：统一配额预留与用量账本。 */
+  meter?: ModelCallMeter;
+  kind?: UsageKind;
+  scenario?: string;
+  agentId?: string;
+}): ModelCompleter {
+  return async (
+    prompt: string,
+    signal?: AbortSignal,
+    context?: ModelCompleterContext,
+  ) => {
     signal?.throwIfAborted();
     const connection = await deps.resolveConnection?.();
     const model = connection?.model ?? deps.model;
@@ -46,6 +128,33 @@ export function createModelCompleter(deps: {
       deps.maxTokens >= 1
         ? Math.floor(deps.maxTokens)
         : undefined;
+    const callContext: ModelCallContext = {
+      ...(context?.userId ? { userId: context.userId } : {}),
+      ...(context?.isAdmin !== undefined ? { isAdmin: context.isAdmin } : {}),
+      kind: context?.kind ?? deps.kind ?? "chat",
+      ...(context?.scenario ?? deps.scenario
+        ? { scenario: context?.scenario ?? deps.scenario }
+        : {}),
+      ...(context?.agentId ?? deps.agentId
+        ? { agentId: context?.agentId ?? deps.agentId }
+        : {}),
+      model: model.defaultModel,
+      requestChars: prompt.length,
+      ...(maxTokens !== undefined ? { maxOutputTokens: maxTokens } : {}),
+    };
+    let reservation = null;
+    if (deps.meter) {
+      reservation = await deps.meter.admit(callContext);
+    }
+    let settled = false;
+    const settle = async (
+      usage: ModelCallUsage,
+      reservationToSettle: typeof reservation,
+    ) => {
+      if (!deps.meter || settled) return;
+      settled = true;
+      await deps.meter.record(callContext, usage, reservationToSettle);
+    };
     const thinkingParams = deps.disableThinking
       ? mapEffortToProviderParams("none", model.provider, model.defaultModel)
       : {};
@@ -65,6 +174,7 @@ export function createModelCompleter(deps: {
     const requestSignal = signal
       ? AbortSignal.any([signal, timeoutController.signal])
       : timeoutController.signal;
+    const startedAt = Date.now();
     try {
       const response = await trustedEndpointFetch(
         "model-provider",
@@ -113,6 +223,16 @@ export function createModelCompleter(deps: {
       );
       if (!response.ok) {
         await response.body?.cancel();
+        await settle(
+          {
+            inputTokens: 0,
+            outputTokens: 0,
+            status: "error",
+            errorKind: `http_${response.status}`,
+            durationMs: Math.max(0, Date.now() - startedAt),
+          },
+          reservation,
+        );
         throw new Error(`router model answered ${response.status}`);
       }
       const body = (await response.json()) as {
@@ -127,9 +247,43 @@ export function createModelCompleter(deps: {
             .map((block) => block.text)
             .join("") || undefined
         : body.choices?.[0]?.message?.content;
-      if (typeof content !== "string")
+      if (typeof content !== "string") {
+        await settle(
+          {
+            inputTokens: 0,
+            outputTokens: 0,
+            status: "error",
+            errorKind: "empty_response",
+            durationMs: Math.max(0, Date.now() - startedAt),
+          },
+          reservation,
+        );
         throw new Error("router model returned no text");
+      }
+      const usage = readCompleterUsage(body, anthropic);
+      await settle(
+        {
+          inputTokens: usage?.inputTokens ?? Math.ceil(prompt.length / 4),
+          outputTokens: usage?.outputTokens ?? Math.ceil(content.length / 4),
+          reasoningTokens: usage?.reasoningTokens ?? 0,
+          ...(usage?.cacheReadTokens !== undefined
+            ? { cacheReadTokens: usage.cacheReadTokens }
+            : {}),
+          ...(usage?.cacheWriteTokens !== undefined
+            ? { cacheWriteTokens: usage.cacheWriteTokens }
+            : {}),
+          status: "ok",
+          durationMs: Math.max(0, Date.now() - startedAt),
+        },
+        reservation,
+      );
       return content;
+    } catch (error) {
+      if (!settled && deps.meter) {
+        settled = true;
+        await deps.meter.release(callContext, reservation);
+      }
+      throw error;
     } finally {
       clearTimeout(timeoutTimer);
     }

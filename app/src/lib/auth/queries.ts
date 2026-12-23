@@ -15,7 +15,7 @@ export { authKeys };
  * Where this person is in first-run onboarding.
  *
  * On the user rather than its own query, so the `_authed` gate learns it from the request it
- * already makes. A null `completedAt` is what sends the app to /onboarding.
+ * already makes. A null `completedAt` gates the app into /onboarding until the wizard is finished or skipped.
  */
 
 /** Whether the gate holds: there is an onboarding to do and this person has not finished it. */

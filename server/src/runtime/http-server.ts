@@ -21,6 +21,7 @@ import {
   isConversationPath,
 } from "../conversations/protocol";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { rateLimitPrincipalFor, sseConnections } from "../rate-limit";
 import {
   liveConnections,
   liveDisconnectWsClose,
@@ -103,6 +104,63 @@ export async function startHttpAndWebSocketServer(deps: {
   });
 
   const gatewayReplayCache = new GatewayReplayCache();
+  const wsReleases = new WeakMap<object, () => void>();
+  const wsPrincipal = (data: ServerSocketData): string => {
+    const record = data as {
+      ownerUserId?: unknown;
+      userId?: unknown;
+      url?: { pathname?: unknown };
+    };
+    if (typeof record.ownerUserId === "string" && record.ownerUserId.trim())
+      return `user:${record.ownerUserId.trim()}`;
+    if (typeof record.userId === "string" && record.userId.trim())
+      return `user:${record.userId.trim()}`;
+    if (record.url && typeof record.url.pathname === "string")
+      return `ws:${record.url.pathname}`;
+    return "ws:anonymous";
+  };
+  const wrapSseResponse = (
+    response: Response,
+    release: () => void,
+  ): Response => {
+    const body = response.body;
+    if (!body) {
+      release();
+      return response;
+    }
+    const reader = body.getReader();
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      release();
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            finish();
+            controller.close();
+          } else {
+            controller.enqueue(value);
+          }
+        } catch (error) {
+          finish();
+          controller.error(error);
+        }
+      },
+      async cancel(reason) {
+        finish();
+        await reader.cancel(reason);
+      },
+    });
+    return new Response(stream, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
 
   return serve<ServerSocketData>({
     port: config.port,
@@ -164,12 +222,60 @@ export async function startHttpAndWebSocketServer(deps: {
       if (upgradeResponse !== null) {
         return upgradeResponse as Response;
       }
-      return app.fetch(request, { server });
+      const wantsSse =
+        url.pathname.startsWith("/api/") &&
+        (request.headers.get("accept") ?? "").includes("text/event-stream");
+      let sseRelease: (() => void) | undefined;
+      if (wantsSse) {
+        const principal = rateLimitPrincipalFor(
+          { headers: request.headers, trustForwardedHeaders: false },
+          (name) => request.headers.get(name) ?? undefined,
+        );
+        const release = sseConnections.tryAcquire(principal);
+        if (!release) {
+          return Response.json(
+            {
+              error: "连接数已达上限，请稍后再试。",
+              code: "sse_connection_limit",
+            },
+            { status: 429, headers: { "Retry-After": "5" } },
+          );
+        }
+        sseRelease = release;
+      }
+      try {
+        const response = await app.fetch(request, {
+          server,
+          ...(server.remoteAddress
+            ? { remoteAddress: server.remoteAddress }
+            : {}),
+        });
+        if (!sseRelease) return response;
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!contentType.includes("text/event-stream") || !response.body) {
+          sseRelease();
+          return response;
+        }
+        return wrapSseResponse(response, sseRelease);
+      } catch (error) {
+        sseRelease?.();
+        throw error;
+      }
     },
     websocket: {
       sendPings: true,
       idleTimeout: 120,
       open(ws) {
+        const release = sseConnections.tryAcquire(wsPrincipal(ws.data));
+        if (!release) {
+          try {
+            ws.close(1013, "connection limit");
+          } catch {
+            /* ignore */
+          }
+          return;
+        }
+        wsReleases.set(ws, release);
         if (isVoiceSocketData(ws.data)) {
           voiceCallService.handleOpen(ws, ws.data);
           return;
@@ -287,22 +393,28 @@ export async function startHttpAndWebSocketServer(deps: {
         }
       },
       close(ws, code, reason) {
-        if (isVoiceSocketData(ws.data)) {
-          voiceCallService.handleClose(ws.data, code, reason);
-          return;
+        const release = wsReleases.get(ws);
+        wsReleases.delete(ws);
+        try {
+          if (isVoiceSocketData(ws.data)) {
+            voiceCallService.handleClose(ws.data, code, reason);
+            return;
+          }
+          if (!isProxiedStream(ws.data)) {
+            channelSocket.close(asChannelSocket(ws), code, reason);
+            return;
+          }
+          if (code !== 1000 && code !== 1001) {
+            bumpOps(OPS_CODES.STREAM_DISCONNECT, {
+              fields: { reason: "ws-close", code },
+            });
+          }
+          ws.data.detachLive?.();
+          ws.data.detachLive = undefined;
+          ws.data.inward?.close();
+        } finally {
+          release?.();
         }
-        if (!isProxiedStream(ws.data)) {
-          channelSocket.close(asChannelSocket(ws), code, reason);
-          return;
-        }
-        if (code !== 1000 && code !== 1001) {
-          bumpOps(OPS_CODES.STREAM_DISCONNECT, {
-            fields: { reason: "ws-close", code },
-          });
-        }
-        ws.data.detachLive?.();
-        ws.data.detachLive = undefined;
-        ws.data.inward?.close();
       },
     },
   });

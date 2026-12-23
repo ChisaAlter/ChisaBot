@@ -2,6 +2,7 @@ import type { RunAgentInput } from "@ag-ui/client";
 import type { AuditInitiator } from "../audit";
 import type { Database } from "../db/client";
 import { CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE } from "./dsh-settlement-kernel";
+import { trimRunInputToNewMessages } from "./input-trim";
 
 export { CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE };
 
@@ -50,6 +51,8 @@ export function createDshRunJournal(database: Database) {
       return row;
     },
     async accept(record: Omit<DshRunRecord, "status" | "stop_requested">) {
+      // PERF-02: 只保存本轮新消息；恢复时投影基线使用当前 run 的完整 input.messages。
+      const input = await trimRunInputToNewMessages(sql, record.input);
       const rows = await sql.unsafe(
         `INSERT INTO chisabot_dsh_runs(thread_id,run_id,owner_user_id,bot_id,session_id,binding_revision,generation,baseline,input,initiator,request_id,status)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::text::jsonb,$10::text::jsonb,$11,'admitting')
@@ -66,7 +69,7 @@ export function createDshRunJournal(database: Database) {
           record.binding_revision,
           record.generation,
           record.baseline,
-          JSON.stringify(record.input),
+          JSON.stringify(input),
           JSON.stringify(record.initiator),
           record.request_id,
         ],

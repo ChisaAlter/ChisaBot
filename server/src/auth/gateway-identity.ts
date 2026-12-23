@@ -215,17 +215,106 @@ function viaGateway(headers: Headers): boolean {
   return Boolean(headers.get("x-forwarded-for") || headers.get("x-real-ip"));
 }
 
+function parseIpv4(ip: string): [number, number, number, number] | null {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const octets = parts.map((part) => Number(part));
+  if (octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return null;
+  }
+  return [octets[0] ?? 0, octets[1] ?? 0, octets[2] ?? 0, octets[3] ?? 0];
+}
+
+function ipv4InCidr(ip: string, cidr: string): boolean {
+  const [base, prefixRaw] = cidr.split("/");
+  const prefix = Number(prefixRaw);
+  if (!base || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
+    return false;
+  }
+  const left = parseIpv4(ip);
+  const right = parseIpv4(base);
+  if (!left || !right) return false;
+  const mask =
+    prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const toInt = (octets: [number, number, number, number]) =>
+    ((octets[0] << 24) |
+      (octets[1] << 16) |
+      (octets[2] << 8) |
+      octets[3]) >>>
+    0;
+  return (toInt(left) & mask) === (toInt(right) & mask);
+}
+
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  const normalized = ip.trim().toLowerCase().replace(/^::ffff:/, "");
+  if (!normalized) return false;
+  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
+  if (/^f[cd]/.test(normalized) || /^fe[89ab]/.test(normalized)) return true;
+  const octets = parseIpv4(normalized);
+  if (!octets) return false;
+  const [a, b] = octets as [number, number, number, number];
+  return (
+    a === 127 ||
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+function configuredTrustedProxies(): ReadonlySet<string> | undefined {
+  const raw = process.env.CHISABOT_TRUSTED_PROXY_CIDRS?.trim();
+  if (!raw) return undefined;
+  const entries = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return entries.length > 0 ? new Set(entries) : undefined;
+}
+
+/** 对端地址是否属于可信反向代理（显式 CIDR 白名单，默认回环 + 私有网段）。 */
+export function isTrustedProxyAddress(
+  ip: string,
+  trustedProxies?: ReadonlySet<string>,
+): boolean {
+  const normalized = ip.trim().toLowerCase().replace(/^::ffff:/, "");
+  if (!normalized) return false;
+  const rules = trustedProxies ?? configuredTrustedProxies();
+  if (!rules || rules.size === 0) return isPrivateOrLoopbackIp(normalized);
+  for (const rawRule of rules) {
+    const rule = rawRule.trim().toLowerCase().replace(/^::ffff:/, "");
+    if (!rule) continue;
+    if (rule === normalized) return true;
+    if (rule.includes("/") && ipv4InCidr(normalized, rule)) return true;
+  }
+  return false;
+}
+
 /**
  * 经网关来的请求的真实客户端 IP（审计 #5），所有按 IP 计数的限速都用它（设备令牌、IM OneBot 反向连接）。
  * nginx 在每个转发 location 里把 X-Real-IP 和 X-Forwarded-For 都覆盖成 realip 处理后的 `$remote_addr`
  * （只信 Cloudflare 网段给的 CF-Connecting-IP），并清掉客户端自带的 CF-Connecting-IP；所以这里只读这两个头
- * （X-Real-IP 优先），**从不**读 CF-Connecting-IP。不经网关的直连 → null。
+ * （X-Real-IP 优先），**从不**读 CF-Connecting-IP。
+ *
+ * 只有对端地址是可信代理（回环 / 私有网段，或 CHISABOT_TRUSTED_PROXY_CIDRS 显式白名单）时才采信转发头；
+ * 直连公网请求直接返回 socket 地址，防止伪造限流键与审计 IP。未提供 remoteAddress 时保持旧行为（测试/兼容）。
  */
-export function gatewayClientIp(headers: Headers): string | null {
+export function gatewayClientIp(
+  headers: Headers,
+  options: {
+    remoteAddress?: string | null;
+    trustedProxies?: ReadonlySet<string>;
+  } = {},
+): string | null {
+  const remote = options.remoteAddress?.trim() || null;
+  if (remote && !isTrustedProxyAddress(remote, options.trustedProxies)) {
+    return remote.slice(0, 64);
+  }
   const ip =
     headers.get("x-real-ip")?.trim() ||
     headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return ip ? ip.slice(0, 64) : null;
+  return ip ? ip.slice(0, 64) : remote ? remote.slice(0, 64) : null;
 }
 /** 本机调用方是否出示了与网关密钥匹配的 {@link LOCAL_CALLER_HEADER}（常量时间比较）。 */
 export function localCallerAuthorized(

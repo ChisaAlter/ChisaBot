@@ -348,8 +348,9 @@ EXPOSE 3001
 
 # One port out. The browser's 4100 is deliberately not exposed: it holds real logins and its only
 # caller is the process next to it.
+# /health is readiness (2s database ping); /health/live is liveness only.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
-  CMD curl -fsS --max-time 3 http://127.0.0.1:3001/health >/dev/null
+  CMD curl -fsS --max-time 4 http://127.0.0.1:3001/health >/dev/null
 
 ENTRYPOINT ["/init"]
 

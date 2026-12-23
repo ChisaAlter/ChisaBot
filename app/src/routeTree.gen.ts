@@ -31,10 +31,12 @@ import { Route as AuthedAdminModelsRouteImport } from './routes/_authed/admin/mo
 import { Route as AuthedAdminSkillsRouteImport } from './routes/_authed/admin/skills'
 import { Route as AuthedAdminSystemUpdateRouteImport } from './routes/_authed/admin/system-update'
 import { Route as AuthedSettingsIndexRouteImport } from './routes/_authed/settings/index'
+import { Route as AuthedSettingsAccountRouteImport } from './routes/_authed/settings/account'
 import { Route as AuthedSettingsAgentProvidersRouteImport } from './routes/_authed/settings/agent-providers'
 import { Route as AuthedSettingsApprovalsRouteImport } from './routes/_authed/settings/approvals'
 import { Route as AuthedSettingsComposerRouteImport } from './routes/_authed/settings/composer'
 import { Route as AuthedSettingsConnectionRouteImport } from './routes/_authed/settings/connection'
+import { Route as AuthedSettingsHelpRouteImport } from './routes/_authed/settings/help'
 import { Route as AuthedSettingsImRouteImport } from './routes/_authed/settings/im'
 import { Route as AuthedSettingsImportHistoryRouteImport } from './routes/_authed/settings/import-history'
 import { Route as AuthedSettingsMediaRouteImport } from './routes/_authed/settings/media'
@@ -181,6 +183,11 @@ const AuthedSettingsIndexRoute = AuthedSettingsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
+const AuthedSettingsAccountRoute = AuthedSettingsAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AuthedSettingsRouteRoute,
+} as any)
 const AuthedSettingsAgentProvidersRoute =
   AuthedSettingsAgentProvidersRouteImport.update({
     id: '/agent-providers',
@@ -203,6 +210,11 @@ const AuthedSettingsConnectionRoute =
     path: '/connection',
     getParentRoute: () => AuthedSettingsRouteRoute,
   } as any)
+const AuthedSettingsHelpRoute = AuthedSettingsHelpRouteImport.update({
+  id: '/help',
+  path: '/help',
+  getParentRoute: () => AuthedSettingsRouteRoute,
+} as any)
 const AuthedSettingsImRoute = AuthedSettingsImRouteImport.update({
   id: '/im',
   path: '/im',
@@ -419,10 +431,12 @@ export interface FileRoutesByFullPath {
   '/admin/models': typeof AuthedAdminModelsRoute
   '/admin/skills': typeof AuthedAdminSkillsRoute
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
+  '/settings/account': typeof AuthedSettingsAccountRoute
   '/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
+  '/settings/help': typeof AuthedSettingsHelpRoute
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/import-history': typeof AuthedSettingsImportHistoryRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
@@ -479,10 +493,12 @@ export interface FileRoutesByTo {
   '/admin/models': typeof AuthedAdminModelsRoute
   '/admin/skills': typeof AuthedAdminSkillsRoute
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
+  '/settings/account': typeof AuthedSettingsAccountRoute
   '/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
+  '/settings/help': typeof AuthedSettingsHelpRoute
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/import-history': typeof AuthedSettingsImportHistoryRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
@@ -543,10 +559,12 @@ export interface FileRoutesById {
   '/_authed/admin/models': typeof AuthedAdminModelsRoute
   '/_authed/admin/skills': typeof AuthedAdminSkillsRoute
   '/_authed/admin/system-update': typeof AuthedAdminSystemUpdateRoute
+  '/_authed/settings/account': typeof AuthedSettingsAccountRoute
   '/_authed/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
   '/_authed/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/_authed/settings/composer': typeof AuthedSettingsComposerRoute
   '/_authed/settings/connection': typeof AuthedSettingsConnectionRoute
+  '/_authed/settings/help': typeof AuthedSettingsHelpRoute
   '/_authed/settings/im': typeof AuthedSettingsImRoute
   '/_authed/settings/import-history': typeof AuthedSettingsImportHistoryRoute
   '/_authed/settings/media': typeof AuthedSettingsMediaRoute
@@ -608,10 +626,12 @@ export interface FileRouteTypes {
     | '/admin/models'
     | '/admin/skills'
     | '/admin/system-update'
+    | '/settings/account'
     | '/settings/agent-providers'
     | '/settings/approvals'
     | '/settings/composer'
     | '/settings/connection'
+    | '/settings/help'
     | '/settings/im'
     | '/settings/import-history'
     | '/settings/media'
@@ -668,10 +688,12 @@ export interface FileRouteTypes {
     | '/admin/models'
     | '/admin/skills'
     | '/admin/system-update'
+    | '/settings/account'
     | '/settings/agent-providers'
     | '/settings/approvals'
     | '/settings/composer'
     | '/settings/connection'
+    | '/settings/help'
     | '/settings/im'
     | '/settings/import-history'
     | '/settings/media'
@@ -731,10 +753,12 @@ export interface FileRouteTypes {
     | '/_authed/admin/models'
     | '/_authed/admin/skills'
     | '/_authed/admin/system-update'
+    | '/_authed/settings/account'
     | '/_authed/settings/agent-providers'
     | '/_authed/settings/approvals'
     | '/_authed/settings/composer'
     | '/_authed/settings/connection'
+    | '/_authed/settings/help'
     | '/_authed/settings/im'
     | '/_authed/settings/import-history'
     | '/_authed/settings/media'
@@ -937,6 +961,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedSettingsIndexRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
+    '/_authed/settings/account': {
+      id: '/_authed/settings/account'
+      path: '/account'
+      fullPath: '/settings/account'
+      preLoaderRoute: typeof AuthedSettingsAccountRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
     '/_authed/settings/agent-providers': {
       id: '/_authed/settings/agent-providers'
       path: '/agent-providers'
@@ -963,6 +994,13 @@ declare module '@tanstack/react-router' {
       path: '/connection'
       fullPath: '/settings/connection'
       preLoaderRoute: typeof AuthedSettingsConnectionRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
+    '/_authed/settings/help': {
+      id: '/_authed/settings/help'
+      path: '/help'
+      fullPath: '/settings/help'
+      preLoaderRoute: typeof AuthedSettingsHelpRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/im': {
@@ -1270,10 +1308,12 @@ const AuthedAdminRouteRouteWithChildren =
   AuthedAdminRouteRoute._addFileChildren(AuthedAdminRouteRouteChildren)
 
 interface AuthedSettingsRouteRouteChildren {
+  AuthedSettingsAccountRoute: typeof AuthedSettingsAccountRoute
   AuthedSettingsAgentProvidersRoute: typeof AuthedSettingsAgentProvidersRoute
   AuthedSettingsApprovalsRoute: typeof AuthedSettingsApprovalsRoute
   AuthedSettingsComposerRoute: typeof AuthedSettingsComposerRoute
   AuthedSettingsConnectionRoute: typeof AuthedSettingsConnectionRoute
+  AuthedSettingsHelpRoute: typeof AuthedSettingsHelpRoute
   AuthedSettingsImRoute: typeof AuthedSettingsImRoute
   AuthedSettingsImportHistoryRoute: typeof AuthedSettingsImportHistoryRoute
   AuthedSettingsMediaRoute: typeof AuthedSettingsMediaRoute
@@ -1295,10 +1335,12 @@ interface AuthedSettingsRouteRouteChildren {
 }
 
 const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
+  AuthedSettingsAccountRoute: AuthedSettingsAccountRoute,
   AuthedSettingsAgentProvidersRoute: AuthedSettingsAgentProvidersRoute,
   AuthedSettingsApprovalsRoute: AuthedSettingsApprovalsRoute,
   AuthedSettingsComposerRoute: AuthedSettingsComposerRoute,
   AuthedSettingsConnectionRoute: AuthedSettingsConnectionRoute,
+  AuthedSettingsHelpRoute: AuthedSettingsHelpRoute,
   AuthedSettingsImRoute: AuthedSettingsImRoute,
   AuthedSettingsImportHistoryRoute: AuthedSettingsImportHistoryRoute,
   AuthedSettingsMediaRoute: AuthedSettingsMediaRoute,

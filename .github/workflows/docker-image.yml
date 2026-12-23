@@ -1,0 +1,144 @@
+name: Server container image
+
+# 推 v* 标签（或手动运行）时构建多架构 ChisaBot 服务端镜像并推送到 GHCR：
+#   ghcr.io/<owner>/chisabot:vX.Y.Z / :latest / :sha-<commit>
+# 同时生成带 SBOM/Provenance 的 OCI 镜像；配置 SERVER_RELEASE_SIGNING_KEY 时签名服务端发布清单 release.json
+# （含 version / tag / commit / imageDigest），供自托管更新器做通道解析与摘要校验（PLAT-05 / PLAT-06）。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要构建的发布标签（如 v0.1.225；留空使用当前 ref）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-image-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Resolve version and tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          tag="$INPUT_TAG"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$REF_TYPE" = tag ]; then tag="$REF_NAME"; fi
+          if [ -n "$tag" ]; then
+            node scripts/check-version-parity.mjs --tag "$tag"
+            version="${tag#v}"
+          else
+            node scripts/check-version-parity.mjs
+            version=$(node -p "require('./package.json').version")
+            tag="v$version"
+          fi
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/${owner}/chisabot"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "image=$image"
+            echo "commit=$(git rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+          echo "镜像 ${image}:${tag}（version ${version}）"
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push multi-arch image
+        id: build
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ steps.meta.outputs.commit }}
+        run: |
+          docker buildx create --name chisabot-builder --use --driver docker-container 2>/dev/null || docker buildx use chisabot-builder
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --push \
+            --provenance=true \
+            --sbom=true \
+            --build-arg "CHISABOT_COMMIT=$COMMIT" \
+            --build-arg "CHISABOT_BUILD=$TAG" \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$COMMIT" \
+            --label "chisabot.commit=$COMMIT" \
+            --tag "$IMAGE:$TAG" \
+            --tag "$IMAGE:latest" \
+            --tag "$IMAGE:sha-${COMMIT:0:12}" \
+            --metadata-file /tmp/build-metadata.json \
+            .
+          digest=$(node -e "const m=require('/tmp/build-metadata.json'); const d=m['containerimage.digest']||m['containerimage.descriptor']?.digest||''; process.stdout.write(d)")
+          if [ -z "$digest" ]; then echo "::error::无法从 buildx 元数据读取镜像摘要"; cat /tmp/build-metadata.json; exit 1; fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "镜像摘要：$digest"
+      - name: Sign server release manifest
+        id: manifest
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          COMMIT: ${{ steps.meta.outputs.commit }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SERVER_RELEASE_SIGNING_KEY: ${{ secrets.SERVER_RELEASE_SIGNING_KEY }}
+        run: |
+          mkdir -p server-release
+          if [ -z "$SERVER_RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::未配置 SERVER_RELEASE_SIGNING_KEY，跳过 release.json 签名（更新器会提示 release_pubkey_missing）"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          key_file="$RUNNER_TEMP/server-release-key.pem"
+          printf '%s' "$SERVER_RELEASE_SIGNING_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          node pc/scripts/sign-server-release.js \
+            --out server-release/release.json \
+            --key "$key_file" \
+            --tag "$TAG" \
+            --version "$VERSION" \
+            --commit "$COMMIT" \
+            --image "$IMAGE@$DIGEST" \
+            --image-digest "$DIGEST" \
+            --channel stable
+          rm -f "$key_file"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.manifest.outputs.signed == 'true'
+        with:
+          name: server-release-manifest
+          if-no-files-found: error
+          path: server-release/release.json
+      - name: Attach release manifest to GitHub Release
+        if: steps.manifest.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber server-release/release.json
+          else
+            echo "::warning::Release $TAG 尚未创建；release.json 已作为工作流产物上传，可在 Release 创建后手动附加"
+          fi

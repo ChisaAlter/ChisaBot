@@ -95,8 +95,8 @@ export const users = pgTable("users", {
   /**
    * Where this person is in first-run onboarding.
    *
-   * The step is where the wizard resumes if they leave halfway; the null completion timestamp is
-   * what gates the app into /onboarding. Set once — finishing again keeps the first timestamp.
+   * The step is where the wizard resumes if they leave halfway; the null completion timestamp
+   * gates the app into /onboarding. Set once — finishing again keeps the first timestamp.
    */
   onboardingStep: integer("onboarding_step").notNull().default(0),
   onboardingCompletedAt: timestamp("onboarding_completed_at", {

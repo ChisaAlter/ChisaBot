@@ -42,8 +42,30 @@ function localIso(now: Date, timeZone: string): string {
   return `${part(parts, "year")}-${part(parts, "month")}-${part(parts, "day")}T${part(parts, "hour")}:${part(parts, "minute")}${offset}`;
 }
 
-/** 给模型的「当前时间」一段：按用户时区写日期和钟点，并写明是哪个时区。 */
+/**
+ * 给模型的「当前日期」一段：只到日粒度，放在稳定 system 前缀里。
+ *
+ * 分钟级时间曾经也在这里，导致每跨一分钟 system 前缀就变一次，Anthropic 的 system / messages
+ * 缓存断点与 OpenAI 的前缀缓存同时失效（PERF-01）。日期一天只变一次，跨天 miss 可以接受；
+ * 精确到分钟的时间由 {@link currentTimeContext} 放在本轮末尾的动态 user 消息里。
+ */
 export function currentDateContext(
+  now = new Date(),
+  timeZone = USER_TIME_ZONE,
+): string {
+  const zh = new Intl.DateTimeFormat("zh-CN", {
+    dateStyle: "full",
+    timeZone,
+  }).format(now);
+  const label = timeZone === "Asia/Shanghai" ? "北京时间，" : "";
+  return `【当前日期】${zh}（${label}时区 ${timeZone}，${utcOffset(now, timeZone)}）。用户说的「今天、明天、下周一」都按这个时区的日期算，和长期记忆里的日期是同一套。回答今天几月几号、星期几或计算相对日期时直接据此作答，无需调用 computer_run_command 运行 date。`;
+}
+
+/**
+ * 给模型的「当前时间」一段：精确到分钟，只应放在所有缓存断点之后的动态尾部
+ * （classic 的末尾 user 消息 / DSH 的本轮 user content），不要放进 system 前缀。
+ */
+export function currentTimeContext(
   now = new Date(),
   timeZone = USER_TIME_ZONE,
 ): string {
@@ -53,5 +75,5 @@ export function currentDateContext(
     timeZone,
   }).format(now);
   const label = timeZone === "Asia/Shanghai" ? "北京时间，" : "";
-  return `【当前时间】${zh}（${label}时区 ${timeZone}，${utcOffset(now, timeZone)}；本地 ISO：${localIso(now, timeZone)}）。用户说的「今天、明天、下周一」都按这个时区的日期算，和长期记忆里的日期是同一套。回答今天几月几号、星期几、当前时间或计算相对日期时直接据此作答，无需调用 computer_run_command 运行 date。`;
+  return `【当前时间】${zh}（${label}时区 ${timeZone}，${utcOffset(now, timeZone)}；本地 ISO：${localIso(now, timeZone)}）。回答当前时间时直接据此作答，无需调用 computer_run_command 运行 date。`;
 }

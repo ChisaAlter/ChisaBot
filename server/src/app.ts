@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import type { Hono as HonoApp, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -27,6 +28,7 @@ import {
   type AuthService,
   createRequireUser,
   type RoleRepository,
+  requireAdmin,
 } from "./auth/guards";
 import { readRunningBuild, versionPayload } from "./build-info";
 import type { ChannelEventHub } from "./channels/events";
@@ -61,6 +63,12 @@ import type { MagpieService } from "./magpie";
 import type { ModelCatalogService } from "./model-catalog";
 import { withModelConnectionScope } from "./model-connection-context";
 import type { ModelSettingsService } from "./model-settings";
+import { captureError } from "./observability/error-tracking";
+import { renderPrometheusMetrics } from "./observability/metrics";
+import {
+  createRequestObservabilityMiddleware,
+  requestIdFor,
+} from "./observability/request-observability";
 import type { PanelServices } from "./panels/service";
 import { createMeRoutes } from "./people/me-routes";
 import type { OnboardingStore } from "./people/onboarding";
@@ -74,11 +82,17 @@ import {
 } from "./provider-oauth";
 import { createQuotaRoutes } from "./quotas/routes";
 import type { QuotaService } from "./quotas/service";
+import { createApiRateLimitMiddleware, sseConnections } from "./rate-limit";
 import {
   type CoworkerRouteDeps,
   mountAttachmentAndCoworkerRoutes,
 } from "./runtime/app-coworker-routes";
 import { mountStaticApp } from "./runtime/static-app";
+import {
+  applySecurityHeaders,
+  requestIsHttps,
+} from "./security/http-hardening";
+import { createSandboxRenderRoutes } from "./security/sandbox-render";
 import { createAgentCoreRoutes } from "./settings/agent-core-routes";
 import { createPrimaryAgentRoutes } from "./settings/primary-agent-routes";
 import type { PackageStatusReader } from "./tenant-package";
@@ -153,10 +167,33 @@ export function createApp(
       transcribe: (file: File, signal: AbortSignal) => Promise<string>;
     };
     localMigration?: LocalMigrationDeps;
+    pingDatabase?: () => Promise<void>;
   } = {},
 ) {
   const app = new Hono<{ Variables: AppVariables }>();
+  app.onError((error, context) => {
+    const requestId = requestIdFor(context.req.raw);
+    captureError(error, {
+      ...(requestId ? { requestId } : {}),
+      method: context.req.method,
+      path: context.req.path,
+      status: 500,
+    });
+    if (requestId) context.header("x-request-id", requestId);
+    return context.json(
+      { error: "Internal Server Error", ...(requestId ? { requestId } : {}) },
+      500,
+    );
+  });
   app.use("*", async (_context, next) => withModelConnectionScope(next));
+  app.use("*", async (context, next) => {
+    await next();
+    applySecurityHeaders(context.res.headers, {
+      https: requestIsHttps(context.req.raw.headers),
+    });
+  });
+  app.use("*", createRequestObservabilityMiddleware());
+  app.use("/api/*", createApiRateLimitMiddleware());
   app.use("/api/*", async (context, next) => {
     const start = performance.now();
     await next();
@@ -165,6 +202,7 @@ export function createApp(
       console.info(
         JSON.stringify({
           type: "slow-request",
+          requestId: requestIdFor(context.req.raw) ?? null,
           method: context.req.method,
           path: context.req.path,
           durationMs,
@@ -182,11 +220,71 @@ export function createApp(
   mountDesktopConnectionFailure(app, desktopHostToken);
   mountProviderOAuthProxy(app, modelProviderProxy);
 
-  app.get("/health", (context) => context.json({ status: "ok" }));
-  app.get("/api/version", (context) => {
+  const resolveRequestUserId = options.resolveSessionUserId
+    ? (headers: Headers) =>
+        options.resolveSessionUserId?.(headers) ?? Promise.resolve(null)
+    : auth
+      ? async (headers: Headers) =>
+          (await auth.api.getSession({ headers }).catch(() => null))?.user
+            ?.id ?? null
+      : undefined;
+  const openSingleUser = config.singleUser && !options.singleUserGuard && !auth;
+  const isAuthenticatedRequest = async (headers: Headers): Promise<boolean> => {
+    if (openSingleUser) return true;
+    if (!resolveRequestUserId) return false;
+    return Boolean(await resolveRequestUserId(headers).catch(() => null));
+  };
+
+  app.get("/health/live", (context) => context.json({ status: "ok" }));
+  app.get("/health", async (context) => {
+    const started = performance.now();
+    const ping =
+      options.pingDatabase ??
+      (attachmentDatabase
+        ? async () => {
+            await attachmentDatabase.execute(sql`SELECT 1`);
+          }
+        : undefined);
+    if (!ping) {
+      return context.json({
+        status: "ok",
+        checks: { database: { ok: true, configured: false } },
+      });
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        ping(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timeout")), 2000);
+        }),
+      ]);
+      return context.json({
+        status: "ok",
+        checks: {
+          database: {
+            ok: true,
+            latencyMs: Math.round(performance.now() - started),
+          },
+        },
+      });
+    } catch {
+      return context.json(
+        { status: "degraded", checks: { database: { ok: false } } },
+        503,
+      );
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  });
+  app.get("/api/version", async (context) => {
     context.header("Cache-Control", "no-store");
+    const build = readRunningBuild();
+    if (!(await isAuthenticatedRequest(context.req.raw.headers))) {
+      return context.json({ version: build.version });
+    }
     return context.json({
-      ...versionPayload(readRunningBuild()),
+      ...versionPayload(build),
       ...(options.singleUserGuard && !config.desktopLocal
         ? { gatewayIdentity: true }
         : {}),
@@ -194,14 +292,23 @@ export function createApp(
   });
 
   app.get("/api/capabilities", async (context) => {
+    const authProviders = configuredAuthProviders(config.auth);
+    context.header("Cache-Control", "no-store");
+    if (!(await isAuthenticatedRequest(context.req.raw.headers))) {
+      return context.json({
+        mode: config.runtime.mode,
+        deploymentMode: config.desktopLocal ? "desktop-local" : "server",
+        authProviders,
+      });
+    }
     const transcription = options.dictation
       ? await options.dictation.isReady().catch(() => false)
       : Boolean(config.transcription);
-    context.header("Cache-Control", "no-store");
     return context.json({
       mode: config.runtime.mode,
       deploymentMode: config.desktopLocal ? "desktop-local" : "server",
-      computerAvailable: options.hasConfiguredComputer?.() ?? Boolean(config.computer),
+      computerAvailable:
+        options.hasConfiguredComputer?.() ?? Boolean(config.computer),
       updaterAvailable: !config.desktopLocal && Boolean(config.updaterDir),
       durableHistory: config.runtime.durableHistory,
       learning: false,
@@ -210,7 +317,7 @@ export function createApp(
       accountsUi: config.accountsUi === true,
       extras: [...(config.extras ?? [])],
       transcription,
-      authProviders: configuredAuthProviders(config.auth),
+      authProviders,
     });
   });
 
@@ -234,6 +341,23 @@ export function createApp(
       ? createRequireUser(auth, roleRepository)
       : authenticationUnavailable;
 
+  app.route("/api/sandbox/render", createSandboxRenderRoutes(requireUser));
+  app.get("/metrics", requireUser, (context) => {
+    const denied = requireAdmin(context);
+    if (denied) return denied;
+    context.header("Cache-Control", "no-store");
+    context.header("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    return context.body(
+      renderPrometheusMetrics({
+        extra: [
+          "# HELP chisabot_sse_connections_active Active SSE/WS connections.",
+          "# TYPE chisabot_sse_connections_active gauge",
+          `chisabot_sse_connections_active ${sseConnections.totalCount()}`,
+        ],
+      }),
+    );
+  });
+
   const jsonWriteBodyLimit = bodyLimit({
     maxSize: 256 * 1024,
     onError: (context) => context.json({ error: "请求体过大。" }, 413),
@@ -241,6 +365,10 @@ export function createApp(
   const agentToolBodyLimit = bodyLimit({
     maxSize: 2 * 1024 * 1024,
     onError: (context) => context.json({ error: "工具调用请求体过大。" }, 413),
+  });
+  const conversationRunBodyLimit = bodyLimit({
+    maxSize: 2 * 1024 * 1024,
+    onError: (context) => context.json({ error: "请求体过大。" }, 413),
   });
 
   app.route(
@@ -262,6 +390,7 @@ export function createApp(
       onboardingStore,
       userInstructions,
       auditStore,
+      database: attachmentDatabase,
     }),
   );
 
@@ -353,6 +482,17 @@ export function createApp(
     app.use("/api/conversations/*", (_context, next) =>
       withRequestTiming(() => next()),
     );
+    app.use("/api/conversations/*", async (context, next) => {
+      if (
+        context.req.method === "POST" &&
+        /^\/api\/conversations\/(?:agent\/[^/]+\/run|[^/]+\/commands)$/.test(
+          context.req.path,
+        )
+      ) {
+        return conversationRunBodyLimit(context, next);
+      }
+      return next();
+    });
     app.use("/api/conversations/*", threadMessagesDelta);
     if (config.runtime.mode === "local") {
       if (!localBackend)
@@ -447,6 +587,7 @@ export function createApp(
     agentProfileStore,
     attachmentDatabase,
     uploadBodyLimitBytes: UPLOAD_BODY_LIMIT_BYTES,
+    attachmentsUserQuotaBytes: config.attachmentsUserQuotaBytes,
     coworker,
   });
 
@@ -465,7 +606,9 @@ export function createApp(
 
   if (pluginStore) {
     const resolveSessionUserId = options.resolveSessionUserId
-      ? (request: Request) => options.resolveSessionUserId?.(request.headers) ?? Promise.resolve(null)
+      ? (request: Request) =>
+          options.resolveSessionUserId?.(request.headers) ??
+          Promise.resolve(null)
       : auth
         ? async (request: Request) =>
             (

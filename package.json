@@ -47,17 +47,20 @@
     "check:android:web-only": "gradle --no-daemon -p android -Pchisabot.enableNsh=false :app:testDebugUnitTest :app:lintDebug :app:assembleDebug",
     "test:arch": "bun test scripts/check-arch-tc.test.ts",
     "test:ops": "node --test scripts/ops/monitor-instance.test.mjs",
-    "test:updater": "bash deploy/updater/tests/update-cutover.sh",
+    "test:updater": "bash deploy/updater/tests/update-cutover.sh && bash deploy/updater/tests/verify-release.sh",
     "test:auth-web": "node --test deploy/public/tests/auth-web.browser.test.cjs",
     "test:perf-budget": "bun scripts/run-render-budget.ts",
     "test:e2e:chat": "bun scripts/run-chat-core-e2e.ts",
     "test:coverage": "bun scripts/check-coverage.ts",
     "verify:desktop-staging": "node scripts/verify-desktop-staging.mjs",
-    "check:full": "bun run check && bun run check:data-format && bun run test:arch && bun run test:scan && bun run test:ops && bun run test:updater && bun run test:formal && bun run test:server && bun run test:app && bun run test:coverage && bun run test:pc && bun run test:agent-computer && bun run test:extension && bun run test:dsh",
+    "check:full": "bun run check && bun run audit && bun run check:data-format && bun run test:arch && bun run test:scan && bun run test:ops && bun run test:updater && bun run test:formal && bun run test:server && bun run test:app && bun run test:coverage && bun run test:pc && bun run test:agent-computer && bun run test:extension && bun run test:dsh",
     "composio:smoke": "bun scripts/composio-smoke.ts",
     "stitch:sync": "bun --env-file=.env scripts/stitch-sync.ts",
     "stitch:sync:dry-run": "bun --env-file=.env scripts/stitch-sync.ts --dry-run",
-    "prepare": "bun -e \"if(await Bun.file('scripts/setup-githooks.ts').exists())(await import('./scripts/setup-githooks.ts')).configureGitHooksIfUnset()\""
+    "prepare": "bun -e \"if(await Bun.file('scripts/setup-githooks.ts').exists())(await import('./scripts/setup-githooks.ts')).configureGitHooksIfUnset()\"",
+    "audit": "bun audit --audit-level=high",
+    "license:report": "node scripts/license-report.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
@@ -73,20 +76,31 @@
     "@json-render/core": "0.21.3",
     "@json-render/react": "0.21.3",
     "css-tree": "3.2.1",
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "playwright-core": "1.64.1",
     "undici-tunnel": "npm:undici@7.30.1",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "overrides": {
-    "@ag-ui/client": "1.0.2",
-    "@ag-ui/core": "1.0.2",
+    "@ag-ui/client": "1.0.7",
+    "@ag-ui/core": "1.0.7",
     "cross-spawn": "7.1.2",
     "katex": "^0.19.1",
     "lodash-es": "4.18.0",
     "rxjs": "7.8.1",
     "systeminformation": "5.33.16",
-    "ws": "^8.23.1"
+    "ws": "^8.23.1",
+    "@ag-ui/proto": "1.0.7",
+    "@ag-ui/encoder": "1.0.7",
+    "@hono/node-server": "^2.1.13",
+    "esbuild": "^0.28.2",
+    "ip-address": "^10.7.8",
+    "minimatch": "^11.0.22",
+    "postcss-selector-parser": "^7.2.1",
+    "qs": "^6.17.2",
+    "semver": "^7.8.6",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "parse5": "^8.1.1"
   },
   "patchedDependencies": {
     "prompt-area@0.7.1": "patches/prompt-area@0.7.1.patch"

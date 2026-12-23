@@ -79,7 +79,7 @@ set_env() {
 file_sum() { [ -f "$1" ] && cksum < "$1" || echo missing; }
 
 # ---------- 现状 ----------
-SCRIPTS="compose-image.sh dsh-release.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh chisabot-updater.py Dockerfile.update install.sh"
+SCRIPTS="compose-image.sh dsh-release.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh chisabot-updater.py Dockerfile.update install.sh chisabot-backup.service chisabot-backup.timer logrotate.chisabot-updater"
 WANT_VERSION=$(sed -n 's/^VERSION = "\([0-9]*\)".*/\1/p' "$SRC/chisabot-updater.py")
 HAVE_VERSION=$(sed -n 's/^VERSION = "\([0-9]*\)".*/\1/p' "$U/chisabot-updater.py" 2>/dev/null || true)
 STALE=""
@@ -121,12 +121,20 @@ if command -v docker >/dev/null 2>&1 && docker inspect "$CONTAINER" >/dev/null 2
   if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" | grep -q '^CHISABOT_UPDATER_DIR='; then HAS_MOUNT=yes; else HAS_MOUNT=no; fi
 fi
 
+BACKUP_TIMER_CFG=$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_BACKUP_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+BACKUP_TIMER_CFG=${BACKUP_TIMER_CFG:-on}
+BACKUP_TIMER_ACTIVE=$(systemctl is-active chisabot-backup.timer 2>/dev/null || true)
 NEED=0
 [ "$INSTALLED" = 1 ] || NEED=1
 [ -z "$STALE" ] || NEED=1
 [ "$ACTIVE" = active ] || NEED=1
 [ "$FIX_HEALTH" = 0 ] || NEED=1
 [ "$HAS_MOUNT" != no ] || NEED=1
+if [ "$BACKUP_TIMER_CFG" = off ]; then
+  [ "$BACKUP_TIMER_ACTIVE" != active ] || NEED=1
+else
+  [ "$BACKUP_TIMER_ACTIVE" = active ] || NEED=1
+fi
 
 if [ "$CHECK" = 1 ]; then
   say "已安装：$([ "$INSTALLED" = 1 ] && echo "是（版本 ${HAVE_VERSION:-?}，仓库里是 ${WANT_VERSION}）" || echo 否)；服务：${ACTIVE:-无}"
@@ -135,6 +143,11 @@ if [ "$CHECK" = 1 ]; then
   [ -n "$CUR_HEALTH" ] || [ "$INSTALLED" = 0 ] || say "PUBLIC_HEALTH_URL 为空：健康检查跳过公网登录页"
   [ "$INSTALLED" = 1 ] || say "会生成 config.env：COMPOSE_DIR=${HERE}，PUBLIC_HEALTH_URL=${HEALTH_URL:-（空，deploy/.env 没有 CHISABOT_DOMAIN）}，GITHUB_REPO=$(github_repo_from_git)"
   [ "$HAS_MOUNT" != no ] || say "容器 $CONTAINER 没有挂更新目录（CHISABOT_UPDATER_DIR），会$([ "${COMPOSE_DIR_CFG:-$HERE}" = "$HERE" ] && echo "用当前镜像重建一次容器" || echo "提示在 $COMPOSE_DIR_CFG 的 compose 里加挂载")"
+  if [ "$BACKUP_TIMER_CFG" = off ]; then
+    [ "$BACKUP_TIMER_ACTIVE" != active ] || say "CHISABOT_BACKUP_TIMER=off，会停用每日全量备份定时器"
+  else
+    [ "$BACKUP_TIMER_ACTIVE" = active ] || say "每日全量备份定时器未启用，会启用 chisabot-backup.timer"
+  fi
   if [ "$NEED" = 1 ]; then say "需要安装 / 升级（--check 模式，未做任何改动）"; exit 10; fi
   say "已是最新"
   exit 0
@@ -157,9 +170,14 @@ for c in python3 python2 python; do
   fi
 done
 [ -n "$PY" ] || die "没有可用的 Python（需要 python3 3.6+，或 python2.7）：Debian/Ubuntu：apt install -y python3；CentOS/Rocky：yum install -y python3" 5
-for c in docker git flock curl; do
-  command -v "$c" >/dev/null 2>&1 || die "缺少命令 ${c}，先安装它" 5
+for c in docker git flock curl openssl; do
+  command -v "$c" >/dev/null 2>&1 || die "缺少命令 ${c}，先安装它（备份/监控需要 openssl）" 5
 done
+NODE_BIN=${CHISABOT_DSH_NODE:-$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_DSH_NODE=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)}
+NODE_BIN=${NODE_BIN:-node}
+command -v "$NODE_BIN" >/dev/null 2>&1 || die "缺少 Node.js >=24.9（备份状态、监控与 DSH 需要）：安装 Node 24 或设置 CHISABOT_DSH_NODE 为绝对路径" 5
+"$NODE_BIN" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>24||(a===24&&b>=9)?0:1)' 2>/dev/null \
+  || die "Node.js 版本过低（需要 >=24.9，当前 $("$NODE_BIN" -v 2>/dev/null || echo unknown)）：升级 Node 24" 5
 docker compose version >/dev/null 2>&1 || die "缺少 Docker Compose v2（docker compose），先安装 docker-compose-plugin" 5
 if [ -f "$U/update.lock" ] && ! flock -n "$U/update.lock" true 2>/dev/null; then
   die "有一个更新或回滚正在进行，等它结束再运行（看进度：sh $U/request.sh status）" 6

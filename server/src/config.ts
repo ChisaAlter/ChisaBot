@@ -174,6 +174,10 @@ export type DeploymentConfig = {
   databaseUrl: string;
   /** Maximum connections held by the PostgreSQL SQL pool (`DATABASE_POOL_MAX`, default 20). */
   databasePoolMax: number;
+  /** Per-query PostgreSQL statement timeout (`DATABASE_STATEMENT_TIMEOUT_MS`, default 25000). */
+  databaseStatementTimeoutMs: number;
+  /** Per-query PostgreSQL lock timeout (`DATABASE_LOCK_TIMEOUT_MS`, default 5000). */
+  databaseLockTimeoutMs: number;
   keyEncryptionKey: string;
   /**
    * Authentication for the bundled Bot and/or the installed picked harness.
@@ -274,6 +278,18 @@ export type DeploymentConfig = {
    * 每个会话线程至少完整保留最近多少次运行的全部中间事件（`LOCAL_EVENT_RETENTION_KEEP_RUNS`，默认 `2`，整数 `>= 1`）。
    */
   localEventRetentionKeepRuns: number;
+  /** PERF-03：原始用量事件保留天数（`USAGE_EVENT_RETENTION_DAYS`，默认 90；0/off 关闭）。 */
+  usageEventRetentionDays: number | undefined;
+  /** PERF-03：已终态会话执行产物（commands/dsh_runs/tool_operations/interactions）保留天数（默认 30；0/off 关闭）。 */
+  conversationArtifactRetentionDays: number | undefined;
+  /** PERF-03：聊天文件与已发送附件保留天数（`CHAT_FILE_RETENTION_DAYS`，默认 90；0/off 关闭）。 */
+  chatFileRetentionDays: number | undefined;
+  /** PERF-03：DSH 会话目录保留天数（`DSH_SESSION_RETENTION_DAYS`，默认 30；0/off 关闭）。 */
+  dshSessionRetentionDays: number | undefined;
+  /** PERF-09：每个用户聊天文件总字节配额（`CHAT_FILES_USER_QUOTA_BYTES`，默认 512 MB；0 关闭）。 */
+  chatFilesUserQuotaBytes: number;
+  /** PERF-09：每个用户频道附件总字节配额（`ATTACHMENTS_USER_QUOTA_BYTES`，默认 512 MB；0 关闭）。 */
+  attachmentsUserQuotaBytes: number;
   oauth: {
     google?: { clientId: string; clientSecret: string };
   };
@@ -1609,6 +1625,31 @@ function localEventRetentionDays(environment: Environment): number | undefined {
  * 每个会话线程至少完整保留最近多少次运行的全部中间事件（CB-031）。
  * 未设置或空白默认 `2` 次；必须为 `>= 1` 的整数，非法值在启动边界拒绝。
  */
+function optionalRetentionDays(
+  environment: Environment,
+  name: string,
+  defaultValue: number,
+): number | undefined {
+  const raw = optional(environment, name);
+  if (raw === undefined) return defaultValue;
+  const lowered = raw.toLowerCase();
+  if (lowered === "0" || lowered === "off" || lowered === "false") {
+    return undefined;
+  }
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(
+      `${name} must be a whole number of days, at least 1, or 0 / off / false to disable pruning.`,
+    );
+  }
+  const days = Number(raw);
+  if (!Number.isSafeInteger(days) || days < 1) {
+    throw new Error(
+      `${name} must be a whole number of days, at least 1, or 0 / off / false to disable pruning.`,
+    );
+  }
+  return days;
+}
+
 function localEventRetentionKeepRuns(environment: Environment): number {
   const raw = optional(environment, "LOCAL_EVENT_RETENTION_KEEP_RUNS");
   if (raw === undefined) return DEFAULT_LOCAL_EVENT_RETENTION_KEEP_RUNS;
@@ -1664,6 +1705,46 @@ function databasePoolMax(environment: Environment): number {
     throw new Error(
       `DATABASE_POOL_MAX must be a whole number between 1 and ${MAX_DATABASE_POOL_MAX}`,
     );
+  }
+  return value;
+}
+
+function chatFilesUserQuotaBytes(environment: Environment): number {
+  const raw = optional(environment, "CHAT_FILES_USER_QUOTA_BYTES");
+  if (raw === undefined) return 512 * 1024 * 1024;
+  if (["0", "off", "false"].includes(raw.toLowerCase())) return 0;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(
+      "CHAT_FILES_USER_QUOTA_BYTES must be a positive whole number of bytes, or 0/off/false to disable.",
+    );
+  }
+  return value;
+}
+
+function attachmentsUserQuotaBytes(environment: Environment): number {
+  const raw = optional(environment, "ATTACHMENTS_USER_QUOTA_BYTES");
+  if (raw === undefined) return 512 * 1024 * 1024;
+  if (["0", "off", "false"].includes(raw.toLowerCase())) return 0;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(
+      "ATTACHMENTS_USER_QUOTA_BYTES must be a positive whole number of bytes, or 0/off/false to disable.",
+    );
+  }
+  return value;
+}
+
+function databaseTimeoutMs(
+  environment: Environment,
+  name: string,
+  fallback: number,
+): number {
+  const raw = optional(environment, name);
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 600_000) {
+    throw new Error(`${name} must be a whole number between 1 and 600000`);
   }
   return value;
 }
@@ -1766,7 +1847,7 @@ export function loadConfig(
   );
   const bindHost =
     optional(environment, "CHISABOT_BIND_HOST") ||
-    (desktopLocal ? "127.0.0.1" : "0.0.0.0");
+    (desktopLocal || singleUser ? "127.0.0.1" : "0.0.0.0");
   const rawHermeticReplay = optional(environment, "CHISABOT_HERMETIC_REPLAY");
   const hermeticReplay =
     rawHermeticReplay !== undefined
@@ -1785,6 +1866,16 @@ export function loadConfig(
     speech: speechConfigFromEnv(environment),
     databaseUrl,
     databasePoolMax: databasePoolMax(environment),
+    databaseStatementTimeoutMs: databaseTimeoutMs(
+      environment,
+      "DATABASE_STATEMENT_TIMEOUT_MS",
+      25_000,
+    ),
+    databaseLockTimeoutMs: databaseTimeoutMs(
+      environment,
+      "DATABASE_LOCK_TIMEOUT_MS",
+      5_000,
+    ),
     keyEncryptionKey: keyEncryptionKey(environment),
     ...(kernel === "dsh"
       ? {
@@ -1821,6 +1912,28 @@ export function loadConfig(
     auditRetentionDays: auditRetentionDays(environment),
     localEventRetentionDays: localEventRetentionDays(environment),
     localEventRetentionKeepRuns: localEventRetentionKeepRuns(environment),
+    usageEventRetentionDays: optionalRetentionDays(
+      environment,
+      "USAGE_EVENT_RETENTION_DAYS",
+      90,
+    ),
+    conversationArtifactRetentionDays: optionalRetentionDays(
+      environment,
+      "CONVERSATION_ARTIFACT_RETENTION_DAYS",
+      30,
+    ),
+    chatFileRetentionDays: optionalRetentionDays(
+      environment,
+      "CHAT_FILE_RETENTION_DAYS",
+      90,
+    ),
+    dshSessionRetentionDays: optionalRetentionDays(
+      environment,
+      "DSH_SESSION_RETENTION_DAYS",
+      30,
+    ),
+    chatFilesUserQuotaBytes: chatFilesUserQuotaBytes(environment),
+    attachmentsUserQuotaBytes: attachmentsUserQuotaBytes(environment),
     oauth: { google },
     auth,
     singleUser,

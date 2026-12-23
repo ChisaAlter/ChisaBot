@@ -17,6 +17,7 @@ import { Observable } from "rxjs";
 import type { z } from "zod";
 import type { ActiveToolSummary, TriageExecutionPhase } from "../../../shared/interaction-protocol";
 import { buildLengthTruncationContinuation } from "../../../shared/model-routing";
+import { meterLanguageModel } from "../context-usage";
 import {
   MID_TURN_CONTROL_PROTOCOL,
   type MidTurnControlCapability,
@@ -28,6 +29,8 @@ import {
   compileParentPromptWithWorkbench,
   type PromptWorkbenchStore,
 } from "../prompts/workbench-store";
+import type { ModelCallContext, ModelCallMeter } from "../quotas/model-call-meter";
+import { currentTimeContext } from "./current-date";
 import { prunePriorTurnPreambles } from "./preamble-prune";
 import type { CompiledTurnPrompt } from "./prompt-compiler";
 
@@ -41,6 +44,9 @@ export type ClassicAgentConfiguration =
       promptWorkbench?: PromptWorkbenchStore;
       apiKey?: string;
       maxSteps?: number;
+      /** PERF-04：builtin kernel 的模型调用统一走配额与用量账本。 */
+      meter?: ModelCallMeter;
+      meterContext?: Omit<ModelCallContext, "model">;
       tools?: {
         name: string;
         description: string;
@@ -87,6 +93,7 @@ export function modelMessages(
   input: RunAgentInput,
   prompt?: string,
   extraSystemMessages?: readonly string[],
+  options?: { now?: Date },
 ): ModelMessage[] {
   const outboundMessages = wrapImportedMessagesForModel(
     prunePriorTurnPreambles(input.messages),
@@ -211,6 +218,13 @@ export function modelMessages(
         ],
       });
     }
+  if (messages.some((message) => message.role !== "system")) {
+    // 分钟级时间放在所有缓存断点之后的动态尾部，不进入稳定 system 前缀（PERF-01）。
+    messages.push({
+      role: "user",
+      content: currentTimeContext(options?.now),
+    });
+  }
   return messages;
 }
 
@@ -542,7 +556,12 @@ export class ClassicRuntimeAgent
                 .content
             : undefined;
         const stream = streamText({
-          model: configuredModel(this.config),
+          model: meterLanguageModel(configuredModel(this.config), {
+            ...(this.config.meter ? { meter: this.config.meter } : {}),
+            ...(this.config.meterContext
+              ? { context: this.config.meterContext }
+              : {}),
+          }),
           messages,
           system,
           tools,

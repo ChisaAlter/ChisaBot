@@ -205,6 +205,9 @@ export function createNodeServeAdapter(
           bindings as { outgoing?: ServerResponse } | undefined
         )?.outgoing;
         const serverShim: RuntimeServerContext = {
+          ...(incoming?.socket?.remoteAddress
+            ? { remoteAddress: incoming.socket.remoteAddress }
+            : {}),
           timeout(_req, seconds) {
             const ms = seconds <= 0 ? 0 : Math.round(seconds * 1000);
             incoming?.setTimeout(ms);
@@ -266,6 +269,12 @@ export function createNodeServeAdapter(
           } | null = null;
 
           const upgradeShim: RuntimeServerContext = {
+            ...((socket as { remoteAddress?: string }).remoteAddress
+              ? {
+                  remoteAddress: (socket as { remoteAddress?: string })
+                    .remoteAddress,
+                }
+              : {}),
             timeout() {},
             upgrade(_req, upgradeOpts) {
               captured = {

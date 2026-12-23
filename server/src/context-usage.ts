@@ -6,6 +6,8 @@ import {
   type FallbackUse,
   withFallbackListener,
 } from "./agents/model-fallback";
+import type { ModelCallContext, ModelCallMeter } from "./quotas/model-call-meter";
+import type { QuotaReservation } from "./quotas/service";
 
 /**
  * 输入框里的「上下文」读数（DESIGN.md §25）：这一轮对话现在有多大。
@@ -128,36 +130,131 @@ type MeterableModel = {
   doGenerate?: (options: unknown) => PromiseLike<Record<string, unknown>>;
 };
 
+const METERED_LANGUAGE_MODEL = Symbol("chisabot.meteredLanguageModel");
+
+type MeteredLanguageModelMarker = {
+  meter?: ModelCallMeter;
+};
+
 /**
  * 同一个模型对象，只是每一步结束时记一下用量。不改请求、不改流里的任何一块。
  * 不是对象（网关字符串 id）就原样返回。
+ *
+ * PERF-04：传入 `meter` 时同时走配额预留与用量账本（builtin kernel 的模型调用不再绕过配额）。
  */
 export function meterLanguageModel<T>(
   model: T,
-  options?: { now?: () => number },
+  options?: {
+    now?: () => number;
+    meter?: ModelCallMeter;
+    context?: Omit<ModelCallContext, "model">;
+  },
 ): T {
   if (!model || typeof model !== "object") return model;
+  const existing = (model as unknown as Record<symbol, unknown>)[
+    METERED_LANGUAGE_MODEL
+  ] as MeteredLanguageModelMarker | undefined;
+  if (existing?.meter) return model;
   const target = model as unknown as MeterableModel;
   const nowFn = options?.now ?? Date.now;
-  return new Proxy(model as unknown as object, {
+  const meter = options?.meter;
+  const baseContext = options?.context;
+  const callContextFor = (modelId?: string): ModelCallContext | undefined =>
+    meter
+      ? {
+          ...baseContext,
+          kind: baseContext?.kind ?? "chat",
+          model: modelId ?? target.modelId ?? "unknown",
+        }
+      : undefined;
+  const proxy = new Proxy(model as unknown as object, {
     get(object, property) {
       if (property === "doStream") {
         const doStream = target.doStream;
         if (typeof doStream === "function") {
           return async (callOptions: unknown) => {
             const startedAt = nowFn();
-            const result = await doStream.call(object, callOptions);
-            if (!meters.getStore() || !(result?.stream instanceof ReadableStream))
+            const callContext = callContextFor();
+            let reservation: QuotaReservation | null = null;
+            if (meter && callContext) {
+              reservation = await meter.admit(callContext);
+            }
+            let result: StreamResult;
+            try {
+              result = await doStream.call(object, callOptions);
+            } catch (error) {
+              if (meter && callContext && reservation) {
+                await meter.release(callContext, reservation).catch(() => {});
+              }
+              throw error;
+            }
+            if (!meters.getStore() && !meter) return result;
+            if (!(result?.stream instanceof ReadableStream)) {
+              if (meter && callContext && reservation) {
+                await meter.release(callContext, reservation).catch(() => {});
+              }
               return result;
+            }
             let responseModel: string | undefined;
             let firstTokenAt: number | undefined;
             let upstreamReader: ReadableStreamDefaultReader<unknown> | null =
               null;
+            let settled = false;
+            const settle = async (
+              usage: unknown,
+              modelId: string | undefined,
+              timing?: { ttftMs?: number; generationMs?: number },
+            ) => {
+              if (settled) return;
+              settled = true;
+              record(usage, modelId, timing);
+              if (meter && callContext) {
+                const step = readStepUsage(usage);
+                await meter
+                  .record(
+                    callContext,
+                    {
+                      inputTokens: step?.inputTokens ?? 0,
+                      outputTokens: step?.outputTokens ?? 0,
+                      cacheReadTokens: step?.cachedInputTokens ?? 0,
+                      cacheWriteTokens: step?.cacheWriteTokens ?? 0,
+                      status: "ok",
+                      durationMs: Math.max(0, nowFn() - startedAt),
+                      ...(timing?.ttftMs !== undefined
+                        ? { ttftMs: timing.ttftMs }
+                        : {}),
+                      ...(timing?.generationMs !== undefined
+                        ? { generationMs: timing.generationMs }
+                        : {}),
+                    },
+                    reservation,
+                  )
+                  .catch(() => {});
+              }
+            };
+            const releaseIfUnsettled = async () => {
+              if (settled) return;
+              settled = true;
+              if (meter && callContext && reservation) {
+                await meter.release(callContext, reservation).catch(() => {});
+              }
+            };
             const stream = new ReadableStream<unknown>({
               async pull(controller) {
                 upstreamReader ??= result.stream.getReader();
-                const { value: part, done } = await upstreamReader.read();
+                let part: unknown;
+                let done: boolean;
+                try {
+                  const read = await upstreamReader.read();
+                  part = read.value;
+                  done = read.done;
+                } catch (error) {
+                  await releaseIfUnsettled();
+                  controller.error(error);
+                  return;
+                }
                 if (done) {
+                  await releaseIfUnsettled();
                   controller.close();
                   return;
                 }
@@ -180,7 +277,7 @@ export function meterLanguageModel<T>(
                 }
                 if (chunk?.type === "finish") {
                   const finishedAt = nowFn();
-                  record(
+                  await settle(
                     chunk.usage,
                     responseModel ?? target.modelId,
                     firstTokenAt !== undefined
@@ -193,7 +290,8 @@ export function meterLanguageModel<T>(
                 }
                 controller.enqueue(part);
               },
-              cancel(reason) {
+              async cancel(reason) {
+                await releaseIfUnsettled();
                 if (!upstreamReader) return result.stream.cancel(reason);
                 return upstreamReader.cancel(reason);
               },
@@ -205,18 +303,47 @@ export function meterLanguageModel<T>(
       if (property === "doGenerate") {
         const doGenerate = target.doGenerate;
         if (typeof doGenerate === "function") {
-          return async (options: unknown) => {
-            const result = await doGenerate.call(object, options);
-            const response = result?.response as
-              | { modelId?: unknown }
-              | undefined;
-            record(
-              result?.usage,
-              typeof response?.modelId === "string"
-                ? response.modelId
-                : target.modelId,
-            );
-            return result;
+          return async (callOptions: unknown) => {
+            const startedAt = nowFn();
+            const callContext = callContextFor();
+            let reservation: QuotaReservation | null = null;
+            if (meter && callContext) {
+              reservation = await meter.admit(callContext);
+            }
+            try {
+              const result = await doGenerate.call(object, callOptions);
+              const response = result?.response as
+                | { modelId?: unknown }
+                | undefined;
+              const modelId =
+                typeof response?.modelId === "string"
+                  ? response.modelId
+                  : target.modelId;
+              record(result?.usage, modelId);
+              if (meter && callContext) {
+                const step = readStepUsage(result?.usage);
+                await meter
+                  .record(
+                    callContext,
+                    {
+                      inputTokens: step?.inputTokens ?? 0,
+                      outputTokens: step?.outputTokens ?? 0,
+                      cacheReadTokens: step?.cachedInputTokens ?? 0,
+                      cacheWriteTokens: step?.cacheWriteTokens ?? 0,
+                      status: "ok",
+                      durationMs: Math.max(0, nowFn() - startedAt),
+                    },
+                    reservation,
+                  )
+                  .catch(() => {});
+              }
+              return result;
+            } catch (error) {
+              if (meter && callContext && reservation) {
+                await meter.release(callContext, reservation).catch(() => {});
+              }
+              throw error;
+            }
           };
         }
       }
@@ -225,6 +352,10 @@ export function meterLanguageModel<T>(
       return typeof value === "function" ? value.bind(object) : value;
     },
   }) as unknown as T;
+  (proxy as unknown as Record<symbol, unknown>)[METERED_LANGUAGE_MODEL] = {
+    meter,
+  } satisfies MeteredLanguageModelMarker;
+  return proxy;
 }
 
 /**

@@ -58,6 +58,7 @@ try {
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
+const missingMounts = [];
 for (const container of containers)
   for (const mount of container.Mounts ?? []) {
     if (
@@ -77,11 +78,17 @@ for (const container of containers)
           source === p.absolute || (p.directory && within(source, p.absolute)),
       )
     ) {
-      throw new Error(
-        `Add the configuration mount ${mount.Destination} to CHISABOT_BACKUP_EXTRA_PATHS`,
-      );
+      missingMounts.push({ destination: mount.Destination, source });
     }
   }
+if (missingMounts.length) {
+  const suggested = JSON.stringify([
+    ...new Set(missingMounts.map((mount) => mount.source)),
+  ]);
+  throw new Error(
+    `Add the configuration mount(s) ${missingMounts.map((mount) => mount.destination).join(", ")} to CHISABOT_BACKUP_EXTRA_PATHS='${suggested}'`,
+  );
+}
 if (mode === "--check") process.exit(0);
 for (const [index, target] of paths.entries()) {
   const { path, absolute } = target;

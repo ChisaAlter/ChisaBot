@@ -293,5 +293,9 @@ describe("Starter templates & per-bot starterPrompts", () => {
     const list = await store.list({ id: "u-starter-2", role: "user" });
     expect(list.length).toBe(1);
     expect(list[0]?.visibility).toBe("private");
+    expect(list[0]?.starterPrompts?.length).toBeGreaterThan(0);
+    expect(
+      starterPromptsSchema.safeParse(list[0]?.starterPrompts).success,
+    ).toBe(true);
   });
 });

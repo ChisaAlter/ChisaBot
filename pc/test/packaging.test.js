@@ -542,3 +542,96 @@ describe("verify-desktop-staging CLI --extension-dir forwarding and validation",
     assert.match(res.stderr || "", /Missing value for --extension-dir/);
   });
 });
+
+describe("PLAT-07 native engine pruning and package size budget", () => {
+  const checkBudget = require("../scripts/check-package-budget");
+
+  function populateNativeEngineFixture(repo, stageRoot) {
+    populateLocalServerFixture(stageRoot, { layout: "staged-flat" });
+    const dshRoot = path.join(repo, "runtime", "dsh");
+    writeFile(path.join(dshRoot, "src", "start.mjs"), "console.log('dsh');\n");
+    writeFile(
+      path.join(dshRoot, "package.json"),
+      JSON.stringify({
+        name: "@chisabot/dsh-runtime",
+        version: "0.1.0",
+        dependencies: { "@deepseek-ai/dsh": "0.2.2-rc.1" },
+      }),
+    );
+    const scope = path.join(dshRoot, "node_modules", "@deepseek-ai");
+    writeFile(
+      path.join(scope, "dsh", "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.1" }),
+    );
+    for (const pkg of [
+      "libreoffice-kit-win32-x64",
+      "libreoffice-kit-darwin-arm64",
+      "libreoffice-kit-wasm",
+    ]) {
+      writeFile(
+        path.join(scope, pkg, "package.json"),
+        JSON.stringify({ name: `@deepseek-ai/${pkg}`, version: "0.1.5" }),
+      );
+      writeFile(path.join(scope, pkg, "engine.bin"), "engine");
+    }
+  }
+
+  test("staging keeps only the target platform native engine and drops wasm fallback", () => {
+    const repo = makeTempDir("chisabot-native-repo-");
+    const stageRoot = path.join(makeTempDir("chisabot-native-out-"), "local-server");
+    populateNativeEngineFixture(repo, stageRoot);
+
+    stageLocalServer.stageDshRuntimeOnly({
+      repoRoot: repo,
+      targetDir: stageRoot,
+      targetPlatform: "win32",
+      targetArch: "x64",
+    });
+    const scope = path.join(stageRoot, "dsh-deps", "@deepseek-ai");
+    assert.equal(fs.existsSync(path.join(scope, "libreoffice-kit-win32-x64")), true);
+    assert.equal(fs.existsSync(path.join(scope, "libreoffice-kit-darwin-arm64")), false);
+    assert.equal(fs.existsSync(path.join(scope, "libreoffice-kit-wasm")), false);
+
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(stageRoot, {
+          requireDshRuntime: true,
+          targetPlatform: "darwin",
+          targetArch: "arm64",
+        }),
+      /非目标架构原生包/,
+    );
+  });
+
+  test("package size budget rejects oversized installers and foreign unpacked engines", () => {
+    const dist = makeTempDir("chisabot-budget-");
+    fs.writeFileSync(path.join(dist, "ChisaBot-0.1.225-x64-setup.exe"), Buffer.alloc(1024 * 1024));
+    const ok = checkBudget.checkDistDir(dist, {
+      budgets: { setup: 2, portableZip: 2, dmg: 2, macZip: 2 },
+    });
+    assert.equal(ok.violations.length, 0);
+    assert.equal(ok.results[0].kind, "setup");
+
+    const tooBig = checkBudget.checkDistDir(dist, {
+      budgets: { setup: 0.5, portableZip: 2, dmg: 2, macZip: 2 },
+    });
+    assert.equal(tooBig.violations.length, 1);
+    assert.match(tooBig.violations[0], /超出预算/);
+
+    const unpacked = path.join(dist, "win-unpacked");
+    const scope = path.join(
+      unpacked,
+      "resources",
+      "local-server",
+      "runtime",
+      "dsh",
+      "node_modules",
+      "@deepseek-ai",
+    );
+    writeFile(path.join(scope, "libreoffice-kit-win32-x64", "package.json"), "{}");
+    writeFile(path.join(scope, "libreoffice-kit-darwin-arm64", "package.json"), "{}");
+    const violations = checkBudget.checkUnpackedDirs(dist);
+    assert.equal(violations.length, 1);
+    assert.match(violations[0], /libreoffice-kit-darwin-arm64/);
+  });
+});

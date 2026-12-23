@@ -17,15 +17,23 @@
     "contextMenus",
     "alarms"
   ],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content/selection-toolbar.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content/selection-toolbar.js"
+      ],
       "run_at": "document_idle"
     }
   ],
@@ -72,5 +80,6 @@
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self';"
-  }
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuODcagGZkfGyMrzDBElucNh/2zvzmjFXPNAE+5cqFAfD9OgPmpQfOXucVjRUSeM8dL6E7g32gtyUn+nKQvB6JXGPGZOTc9EdonKNxR//tj/HnMTwlZBJRn+5MSCyH0OJUwBtLNrEFfZcVJerIpKtKeqK1yRuRH3oa2sK5nrvzzQYgugdcgnO+2MJZA6T6STyMkbt03R1ioODTeGQ3qh1bc40PTxbqLsX3ydKpTk4AJA71ht6cUE0TQOFT/L8iYM10a5V/NJ6TMZG0XfVmAHVelyg0KBZgu4d3eAEcPsndmT+6lEOvlEUBoBTb5atHwyKXDibm39YAbZ/8IKKtHOHXwIDAQAB"
 }

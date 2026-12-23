@@ -1,5 +1,5 @@
 {
-  "_checksum": "sha256:8b5032c16c5eddf5650bf7098afd8d3750dd01a83eab732f324451cbc43f7515",
+  "_checksum": "sha256:d533f18e51232eeb7556bbefec85d8f69f5e3093fb6c0b7cfb63047e28bd0b58",
   "app/src/components/agent-providers/driver-icon.tsx": {
     "radii": 1
   },
@@ -122,9 +122,6 @@
   },
   "app/src/lib/theme-family.ts": {
     "colors": 116
-  },
-  "app/src/routes/_authed/onboarding.tsx": {
-    "springs": 1
   },
   "app/src/styles.css": {
     "colors": 552,

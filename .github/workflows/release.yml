@@ -236,10 +236,28 @@ jobs:
           PC_FEED: ${{ inputs.update_feed || vars.CHISABOT_UPDATE_FEED }}
           CHISABOT_UPDATE_PUBKEYS: ${{ vars.CHISABOT_UPDATE_PUBKEYS }}
         run: node scripts/prepare-release-build.js --configure
+      - name: Detect Windows signing certificate
+        id: signing
+        env:
+          WINDOWS_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+        run: |
+          if [ -n "$WINDOWS_CSC_LINK" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else echo "enabled=false" >> "$GITHUB_OUTPUT"; fi
       - name: electron-builder
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
         run: npx electron-builder --win nsis zip --x64 --publish never
+      - name: Verify Authenticode signature
+        if: steps.signing.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem dist/*-setup.exe) + @(Get-Item dist/win-unpacked/ChisaBot.exe)
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            if ($sig.Status -ne 'Valid') { Write-Error "Authenticode 校验失败: $($file.Name) $($sig.Status)"; exit 1 }
+          }
+      - name: Check package size budget
+        run: node scripts/check-package-budget.js dist
       - name: Verify bundled web UI in app.asar
         run: node scripts/stage-web-bundle.js --verify-asar dist/win-unpacked/resources/app.asar
       - name: Verify bundled local server in resources
@@ -287,6 +305,14 @@ jobs:
           pc_feed: ${{ inputs.update_feed || vars.CHISABOT_UPDATE_FEED }}
           chisabot_update_pubkeys: ${{ vars.CHISABOT_UPDATE_PUBKEYS }}
           artifact_name: pc-mac-primary-${{ matrix.flavor }}-unsigned
+          mac_csc_link: ${{ secrets.MAC_CSC_LINK }}
+          mac_csc_key_password: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          apple_id: ${{ secrets.APPLE_ID }}
+          apple_app_specific_password: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          apple_team_id: ${{ secrets.APPLE_TEAM_ID }}
+          apple_api_key: ${{ secrets.APPLE_API_KEY }}
+          apple_api_key_id: ${{ secrets.APPLE_API_KEY_ID }}
+          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
 
   # macOS 客户端（跨架构独立容灾备池）：默认 macos-15（与主池 macos-15-intel 物理隔离）。
   # 主池成功时自动 skipped（零额外耗时）；主池结束且未成功后才会接管；
@@ -313,6 +339,14 @@ jobs:
           pc_feed: ${{ inputs.update_feed || vars.CHISABOT_UPDATE_FEED }}
           chisabot_update_pubkeys: ${{ vars.CHISABOT_UPDATE_PUBKEYS }}
           artifact_name: pc-mac-fallback-${{ matrix.flavor }}-unsigned
+          mac_csc_link: ${{ secrets.MAC_CSC_LINK }}
+          mac_csc_key_password: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          apple_id: ${{ secrets.APPLE_ID }}
+          apple_app_specific_password: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          apple_team_id: ${{ secrets.APPLE_TEAM_ID }}
+          apple_api_key: ${{ secrets.APPLE_API_KEY }}
+          apple_api_key_id: ${{ secrets.APPLE_API_KEY_ID }}
+          apple_api_issuer: ${{ secrets.APPLE_API_ISSUER }}
 
   # 给 latest.yml 签名（docs/pc-update-signing.md）：只在发布时跑；Environment pc-release 只允许 v* 标签、不设审批人，
   # Secret PC_UPDATE_SIGNING_KEY 只在这个 job 的签名步骤里出现。签完立刻验签 + 篡改自检，再交给 release。
@@ -425,7 +459,7 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.11.1"
           cache-disabled: true
       - name: Keystore
         if: needs.config.outputs.tag != ''
@@ -455,8 +489,11 @@ jobs:
           if [ "$FLAVOR" = custom ]; then
             export CHISABOT_SERVER_URL="$SERVER_URL" CHISABOT_ANDROID_UPDATE_FEED="$ANDROID_FEED"
           fi
-          gradle --no-daemon :app:nshCheck :app:nshTest testReleaseUnitTest assembleRelease
-          ls -la app/build/outputs/apk/release/
+          gradle --no-daemon --max-workers=1 :app:nshCheck :app:nshTest :app:testSideloadReleaseUnitTest :app:testPlayReleaseUnitTest
+          gradle --no-daemon --max-workers=2 :app:assembleSideloadRelease
+          gradle --no-daemon --max-workers=2 :app:bundlePlayRelease
+          ls -la app/build/outputs/apk/sideload/release/
+          ls -la app/build/outputs/bundle/playRelease/
       - name: APK + feed json
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -465,8 +502,16 @@ jobs:
           TAG: ${{ needs.config.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
-          mkdir -p out
-          dir=app/build/outputs/apk/release
+          mkdir -p out play-out
+          dir=app/build/outputs/apk/sideload/release
+          aab=app/build/outputs/bundle/playRelease/app-play-release.aab
+          if [ -f "$aab" ]; then
+            cp "$aab" "play-out/ChisaBot-Android-$VERSION-play.aab"
+            echo "AAB: play-out/ChisaBot-Android-$VERSION-play.aab"
+          else
+            echo "::error::缺少 Play AAB：$aab"
+            exit 1
+          fi
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           bt="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           echo "build-tools: $bt"; find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tr '\n' ' '; echo
@@ -518,14 +563,14 @@ jobs:
           notes="ChisaBot $VERSION"
           if [ -f "../.github/release-notes/v$VERSION.android.txt" ]; then notes=$(cat "../.github/release-notes/v$VERSION.android.txt"); fi
 
-          if ls "$dir"/app-arm64-v8a-release*.apk >/dev/null 2>&1; then
-            if [ -f "$dir/app-arm64-v8a-release.apk" ]; then
+          if ls "$dir"/app-sideload-arm64-v8a-release*.apk >/dev/null 2>&1; then
+            if [ -f "$dir/app-sideload-arm64-v8a-release.apk" ]; then
               signed=1; suffix=""; src_suffix="release.apk"
-              if ls "$dir"/app-*-release-unsigned.apk >/dev/null 2>&1; then
+              if ls "$dir"/app-sideload-*-release-unsigned.apk >/dev/null 2>&1; then
                 echo "::error::检测到同时存在已签名与未签名 ABI 分包"
                 exit 1
               fi
-            elif [ -f "$dir/app-arm64-v8a-release-unsigned.apk" ]; then
+            elif [ -f "$dir/app-sideload-arm64-v8a-release-unsigned.apk" ]; then
               signed=0; suffix="-unsigned"; src_suffix="release-unsigned.apk"
             else
               echo "::error::无法识别 release/ 下的 ABI 分包命名"
@@ -535,7 +580,7 @@ jobs:
             : > /tmp/android-abis.tsv
             common_min_sdk=""
             for abi in $TARGET_ABIS; do
-              src="$dir/app-$abi-$src_suffix"
+              src="$dir/app-sideload-$abi-$src_suffix"
               if [ ! -f "$src" ]; then
                 echo "::error::缺少目标 ABI 分包 APK: $src"
                 exit 1
@@ -580,10 +625,10 @@ jobs:
           print(json.dumps(payload, ensure_ascii=False, indent=2))
           PY
           else
-            if [ -f "$dir/app-release.apk" ]; then
-              signed=1; apk="ChisaBot-Android-$VERSION.apk"; cp "$dir/app-release.apk" "out/$apk"
+            if [ -f "$dir/app-sideload-release.apk" ]; then
+              signed=1; apk="ChisaBot-Android-$VERSION.apk"; cp "$dir/app-sideload-release.apk" "out/$apk"
             else
-              signed=0; apk="ChisaBot-Android-$VERSION-unsigned.apk"; cp "$dir/app-release-unsigned.apk" "out/$apk"
+              signed=0; apk="ChisaBot-Android-$VERSION-unsigned.apk"; cp "$dir/app-sideload-release-unsigned.apk" "out/$apk"
             fi
             inspect_apk "out/$apk" "$signed" ""
             echo "APK minSdk: $min_sdk"
@@ -598,10 +643,176 @@ jobs:
           name: android-${{ matrix.flavor }}
           if-no-files-found: error
           path: android/out/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.flavor == 'generic'
+        with:
+          name: android-play-aab
+          if-no-files-found: error
+          path: android/play-out/*.aab
+
+  # PLAT-10：Windows runner 上跑 PC 单测 + NSIS 安装/卸载冒烟。
+  pc-test-windows:
+    needs: [config, web-bundle, local-server-bundle]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: pc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - name: Run PC unit tests on Windows
+        run: node --test test/*.test.js
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-bundle-dist
+          path: app/dist
+      - name: Stage bundled web UI
+        env:
+          VERSION: ${{ needs.config.outputs.version }}
+        run: node scripts/stage-web-bundle.js --from ../app/dist --version "$VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: local-server-bundle-dist
+          path: pc/build-stage/local-server
+      - name: Refresh Windows x64 DSH runtime dependencies
+        run: |
+          npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=win32 --cpu=x64
+          node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform win32 --target-arch x64
+      - name: Prepare release build config
+        env:
+          FLAVOR: generic
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.config.outputs.tag }}
+        run: node scripts/prepare-release-build.js --configure
+      - name: Build NSIS installer for smoke test
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win nsis --x64 --publish never
+      - name: NSIS silent install / uninstall smoke
+        shell: pwsh
+        run: ./scripts/smoke-windows-installer.ps1 -Installer (Get-ChildItem dist/*-setup.exe | Select-Object -First 1).FullName
+
+  # PLAT-10：macOS 打包 app 启动冒烟（挂载 dmg → 复制 .app → 启动并确认进程存活）。
+  pc-smoke-macos:
+    needs: [config, pc-mac, pc-mac-fallback]
+    if: ${{ !cancelled() && needs.config.result == 'success' && (needs.pc-mac.result == 'success' || needs.pc-mac-fallback.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download macOS generic artifact (primary)
+        if: needs.pc-mac.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pc-mac-primary-generic-unsigned
+          path: pc/dist-mac
+      - name: Download macOS generic artifact (fallback)
+        if: needs.pc-mac.result != 'success' && needs.pc-mac-fallback.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pc-mac-fallback-generic-unsigned
+          path: pc/dist-mac
+      - name: Launch packaged app smoke
+        run: bash pc/scripts/smoke-macos-app.sh "$(find pc/dist-mac -maxdepth 1 -name '*-mac.dmg' | head -n 1)"
+
+  # PLAT-10：Android 模拟器冒烟（安装 x86_64 APK → 启动 MainActivity → 无崩溃）。
+  android-emulator:
+    needs: [config]
+    if: ${{ !cancelled() && needs.config.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          gradle-version: "8.11.1"
+          cache-disabled: true
+      - name: Build debug APK for emulator smoke
+        working-directory: android
+        run: gradle --no-daemon --max-workers=2 :app:assembleSideloadDebug
+      - name: Emulator install and launch smoke
+        run: bash android/scripts/emulator-smoke.sh "$(find android/app/build/outputs/apk/sideload/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+
+  # 商店发布（人工审批 environment；未配置密钥时自动跳过，保留手动上传兜底）。
+  publish-play:
+    needs: [config, android, android-emulator]
+    if: ${{ !cancelled() && needs.config.outputs.tag != '' && needs.config.result == 'success' && needs.android.result == 'success' && needs.android-emulator.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: play-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-play-aab
+          path: android/play-out
+      - name: Upload AAB to Google Play
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_TRACK: ${{ vars.PLAY_TRACK || 'internal' }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::warning::未配置 PLAY_SERVICE_ACCOUNT_JSON，跳过 Google Play 上传（可手动上传 android-play-aab 产物）"
+            exit 0
+          fi
+          node android/scripts/publish-play.mjs "$(find android/play-out -maxdepth 1 -name '*.aab' | head -n 1)"
+
+  publish-extension:
+    needs: [config]
+    if: ${{ !cancelled() && needs.config.outputs.tag != '' && needs.config.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: extension-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+          no-cache: true
+      - name: Build extension ZIP
+        run: |
+          bun install --frozen-lockfile --omit=peer --linker hoisted
+          bun run build:extension
+      - name: Upload extension to Chrome Web Store
+        env:
+          CHROME_WEBSTORE_CLIENT_ID: ${{ secrets.CHROME_WEBSTORE_CLIENT_ID }}
+          CHROME_WEBSTORE_CLIENT_SECRET: ${{ secrets.CHROME_WEBSTORE_CLIENT_SECRET }}
+          CHROME_WEBSTORE_REFRESH_TOKEN: ${{ secrets.CHROME_WEBSTORE_REFRESH_TOKEN }}
+          CHROME_WEBSTORE_EXTENSION_ID: ${{ vars.CHROME_WEBSTORE_EXTENSION_ID }}
+        run: |
+          if [ -z "$CHROME_WEBSTORE_REFRESH_TOKEN" ] || [ -z "$CHROME_WEBSTORE_EXTENSION_ID" ]; then
+            echo "::warning::未配置 Chrome Web Store 凭据，跳过商店上传（可手动上传 browser-extension/dist/chisabot-chrome-extension.zip）"
+            exit 0
+          fi
+          node browser-extension/scripts/publish-store.mjs browser-extension/dist/chisabot-chrome-extension.zip
 
   release:
-    needs: [config, pc, pc-mac, pc-mac-fallback, pc-sign, android]
-    if: ${{ !cancelled() && needs.config.outputs.tag != '' && needs.config.result == 'success' && needs.pc.result == 'success' && needs.android.result == 'success' && needs.pc-sign.result == 'success' && (needs.pc-mac.result == 'success' || needs.pc-mac-fallback.result == 'success') }}
+    needs: [config, pc, pc-mac, pc-mac-fallback, pc-sign, android, pc-test-windows, pc-smoke-macos, android-emulator]
+    if: ${{ !cancelled() && needs.config.outputs.tag != '' && needs.config.result == 'success' && needs.pc.result == 'success' && needs.android.result == 'success' && needs.pc-sign.result == 'success' && needs.pc-test-windows.result == 'success' && needs.pc-smoke-macos.result == 'success' && needs.android-emulator.result == 'success' && (needs.pc-mac.result == 'success' || needs.pc-mac-fallback.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

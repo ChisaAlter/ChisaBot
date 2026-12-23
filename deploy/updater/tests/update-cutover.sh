@@ -31,7 +31,8 @@ check() {
   local scenario=$1 expected=$2 marker=$3 service=$4 result=$5 mode=${6:-compose} rc=0
   local U="$ROOT/$scenario" S="$ROOT/$scenario/compose"
   mkdir -p "$U"/{deps/node_modules,dsh,source,build,backups,jobs,volume,compose,image/browser-extension/dist}
-  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,rollback.template.sh,Dockerfile.update} "$U/"
+  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,rollback.template.sh,Dockerfile.update,verify-release.sh,verify-release.mjs} "$U/"
+  echo 'test@example.invalid ssh-ed25519 AAAA' > "$U/allowed_signers"
   printf 'prior\n' > "$U/image/browser-extension/dist/$ZIP"
   touch "$U/image/browser-extension/dist/old-only.js" "$U/build/in-use"
   echo 'local/fake:old' > "$U/running"
@@ -91,7 +92,11 @@ HEALTH
   if [ "$marker" = none ]; then
     [ ! -e "$U/dsh/.maintenance" ] || fail 'admission still fenced'
   else
-    [ "$(cat "$U/dsh/.maintenance")" = "$marker" ] || fail 'wrong fence owner'
+    fence=$(cat "$U/dsh/.maintenance")
+    case "$fence" in
+      \{*) fence=$(printf '%s' "$fence" | sed -n 's/.*"job":"\([^"]*\)".*/\1/p') ;;
+    esac
+    [ "$fence" = "$marker" ] || fail 'wrong fence owner'
   fi
   if [ "$scenario" = locked ]; then
     [ -f "$U/build/in-use" ] || fail 'removed the active job build'
@@ -130,6 +135,7 @@ HEALTH
   printf 'PASS %-12s exit=%s result=%s active=%s fence=%s\n' "$scenario" "$rc" "$result" "$service" "$marker"
 }
 check locked   2 none old failed
+check unsigned 2 none old failed
 check missing  2 none old failed
 check occupied 2 other-job old failed
 check replaced 2 other-job old failed

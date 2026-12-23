@@ -781,27 +781,45 @@ export function SkyBackground() {
           window.__harkBooting = false;
           return;
         }
-        const runner = new Function(
-          "fetch",
-          "requestAnimationFrame",
-          "window",
-          "addEventListener",
-          "setInterval",
-          script,
+        const runtimeKey = "__chisabotSkyRuntime";
+        const host = window as unknown as Record<string, unknown>;
+        host[runtimeKey] = {
+          fetch: harkFetch,
+          requestAnimationFrame: skyRaf,
+          window: createSkyWindow(window, SKY_RENDER_SCALE),
+          addEventListener: engineAddEventListener,
+          setInterval: engineSetInterval,
+        };
+        const blob = new Blob(
+          [
+            `(function(fetch, requestAnimationFrame, window, addEventListener, setInterval){\n${script}\n})(window.${runtimeKey}.fetch, window.${runtimeKey}.requestAnimationFrame, window.${runtimeKey}.window, window.${runtimeKey}.addEventListener, window.${runtimeKey}.setInterval);`,
+          ],
+          { type: "text/javascript" },
         );
+        const blobUrl = URL.createObjectURL(blob);
+        const element = document.createElement("script");
+        element.src = blobUrl;
+        element.async = false;
+        const cleanup = () => {
+          element.remove();
+          URL.revokeObjectURL(blobUrl);
+          delete host[runtimeKey];
+        };
+        element.onload = () => {
+          cleanup();
+          window.addEventListener("resize", onSkyResizeEvent);
+          syncHarkSkyTarget(targetRef.current, staticOnlyRef.current);
+          if (staticOnlyRef.current) {
+            drawSkyNow();
+          }
+        };
+        element.onerror = () => {
+          cleanup();
+          if (harkBoundCanvas === glCanvas) harkBoundCanvas = null;
+          window.__harkBooting = false;
+        };
         sky.wakeUntil = performance.now() + SKY_SNAPSHOT_MS;
-        runner(
-          harkFetch,
-          skyRaf,
-          createSkyWindow(window, SKY_RENDER_SCALE),
-          engineAddEventListener,
-          engineSetInterval,
-        );
-        window.addEventListener("resize", onSkyResizeEvent);
-        syncHarkSkyTarget(targetRef.current, staticOnlyRef.current);
-        if (staticOnlyRef.current) {
-          drawSkyNow();
-        }
+        document.head.appendChild(element);
       })
       .catch(() => {
         if (harkBoundCanvas === glCanvas) harkBoundCanvas = null;

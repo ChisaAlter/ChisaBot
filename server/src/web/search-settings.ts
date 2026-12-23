@@ -41,6 +41,13 @@ import type { SearchHit, SearchOutcome } from "./tools";
 
 export const MAX_SEARCH_RESPONSE_BYTES = 1_048_576;
 
+/** 内建 DuckDuckGo/Bing HTML 抓取默认关闭；需显式设置 CHISABOT_WEB_SEARCH_BUILTIN=1 才启用。 */
+export function builtinWebSearchEnabled(
+  environment: Record<string, string | undefined> = process.env,
+): boolean {
+  return environment.CHISABOT_WEB_SEARCH_BUILTIN?.trim() === "1";
+}
+
 export class WebSearchSettingsValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -573,7 +580,7 @@ export function createWebSearchSettingsStore(
       CREATE TABLE IF NOT EXISTS chisabot_web_search_settings (
         id text PRIMARY KEY DEFAULT 'default',
         default_provider text NOT NULL DEFAULT 'builtin',
-        fallback_to_builtin boolean NOT NULL DEFAULT true,
+        fallback_to_builtin boolean NOT NULL DEFAULT false,
         timeout_ms integer NOT NULL DEFAULT ${DEFAULT_WEB_SEARCH_TIMEOUT_MS},
         max_results integer NOT NULL DEFAULT ${DEFAULT_WEB_SEARCH_MAX_RESULTS},
         providers_json jsonb NOT NULL DEFAULT '{}'::jsonb,
@@ -610,7 +617,7 @@ export function createWebSearchSettingsStore(
 
     return {
       defaultProvider: normalizeProviderKind(row?.default_provider),
-      fallbackToBuiltin: row === null ? true : Boolean(row.fallback_to_builtin),
+      fallbackToBuiltin: row === null ? false : Boolean(row.fallback_to_builtin),
       timeoutMs: normalizeTimeoutMs(row?.timeout_ms),
       maxResults: normalizeMaxResults(row?.max_results),
       providers,
@@ -739,7 +746,7 @@ export function createWebSearchSettingsStore(
 
     const fallbackToBuiltin =
       input.fallbackToBuiltin ??
-      (prevRow ? Boolean(prevRow.fallback_to_builtin) : true);
+      (prevRow ? Boolean(prevRow.fallback_to_builtin) : false);
     const timeoutMs = normalizeTimeoutMs(
       input.timeoutMs ?? prevRow?.timeout_ms,
     );
@@ -863,6 +870,15 @@ export function createWebSearchSettingsStore(
     }
 
     if (plan.provider === "builtin") {
+      if (!builtinWebSearchEnabled()) {
+        return {
+          hits: [],
+          sourceDown: true,
+          disabled: true,
+          provider: "builtin",
+          usedFallback: false,
+        };
+      }
       if (!builtin) {
         return {
           hits: [],
@@ -901,7 +917,7 @@ export function createWebSearchSettingsStore(
       };
     } catch (error) {
       if (execOptions.signal?.aborted) throw error;
-      if (plan.fallbackToBuiltin && builtin) {
+      if (plan.fallbackToBuiltin && builtin && builtinWebSearchEnabled()) {
         const fallback = await builtin(
           query,
           count,
@@ -948,6 +964,16 @@ export function createWebSearchSettingsStore(
     const startedAt = performance.now();
 
     if (provider === "builtin") {
+      if (!builtinWebSearchEnabled()) {
+        return {
+          ok: false,
+          provider: "builtin",
+          latencyMs: Math.round(performance.now() - startedAt),
+          hits: [],
+          message:
+            "内建 HTML 抓取默认关闭；请配置外部搜索 API（Tavily/Brave/Serper/Bocha/Exa/Custom），或显式设置 CHISABOT_WEB_SEARCH_BUILTIN=1 启用（需自行确认目标站点条款）。",
+        };
+      }
       if (!builtin) {
         return {
           ok: false,
@@ -1049,7 +1075,12 @@ export function createWebSearchSettingsStore(
     } catch (error) {
       const reason =
         error instanceof Error ? error.message : "外部搜索请求失败。";
-      if (fallbackToBuiltin && builtin && !execOptions.signal?.aborted) {
+      if (
+        fallbackToBuiltin &&
+        builtin &&
+        builtinWebSearchEnabled() &&
+        !execOptions.signal?.aborted
+      ) {
         try {
           const fallback = await builtin(
             query,

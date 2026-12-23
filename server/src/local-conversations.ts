@@ -242,6 +242,23 @@ export async function createLocalConversations(
     "ALTER TABLE chisabot_local_threads ADD COLUMN IF NOT EXISTS snapshot_sequence bigint",
   );
   await database.$client.unsafe(
+    "ALTER TABLE chisabot_local_threads ADD COLUMN IF NOT EXISTS messages_version bigint NOT NULL DEFAULT 0",
+  );
+  await database.$client.unsafe(`
+    CREATE OR REPLACE FUNCTION chisabot_bump_messages_version() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.messages IS DISTINCT FROM OLD.messages THEN
+        NEW.messages_version := OLD.messages_version + 1;
+      END IF;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+    DROP TRIGGER IF EXISTS chisabot_local_threads_messages_version ON chisabot_local_threads;
+    CREATE TRIGGER chisabot_local_threads_messages_version
+      BEFORE UPDATE OF messages ON chisabot_local_threads
+      FOR EACH ROW EXECUTE FUNCTION chisabot_bump_messages_version();
+  `);
+  await database.$client.unsafe(
     "ALTER TABLE chisabot_local_runs ADD COLUMN IF NOT EXISTS execution jsonb",
   );
   await ensureLocalRunsHandoffColumns(database.$client);
@@ -251,6 +268,9 @@ export async function createLocalConversations(
   );
   await database.$client.unsafe(
     "CREATE INDEX IF NOT EXISTS chisabot_local_threads_owner_updated ON chisabot_local_threads(owner_user_id, updated_at DESC)",
+  );
+  await database.$client.unsafe(
+    "CREATE INDEX IF NOT EXISTS chisabot_local_threads_owner_updated_id ON chisabot_local_threads(owner_user_id, updated_at DESC, id DESC)",
   );
   await ensureTruncationTable(database);
   const store = new ConversationStore(database);
@@ -968,17 +988,64 @@ export async function createLocalConversations(
         throw new LocalConversationError("A verified user is required", 401);
       const suffix = matched[1] ?? "";
       if (!suffix && request.method === "GET") {
+        const limitParam = Number.parseInt(
+          url.searchParams.get("limit") ?? "100",
+          10,
+        );
+        const limit = Number.isFinite(limitParam)
+          ? Math.min(200, Math.max(1, limitParam))
+          : 100;
+        const cursorParam = url.searchParams.get("cursor");
+        let cursor: { updatedAt: string; id: string } | null = null;
+        if (cursorParam) {
+          try {
+            const parsed = JSON.parse(
+              Buffer.from(cursorParam, "base64url").toString("utf8"),
+            ) as { updatedAt?: unknown; id?: unknown };
+            if (
+              typeof parsed.updatedAt !== "string" ||
+              Number.isNaN(Date.parse(parsed.updatedAt)) ||
+              typeof parsed.id !== "string" ||
+              !parsed.id
+            ) {
+              throw new Error("invalid cursor");
+            }
+            cursor = { updatedAt: parsed.updatedAt, id: parsed.id };
+          } catch {
+            throw new LocalConversationError("Invalid cursor", 400);
+          }
+        }
         const rows = await database.$client.unsafe<ThreadMetaRow[]>(
           `SELECT ${THREAD_META_COLUMNS} FROM chisabot_local_threads WHERE owner_user_id = $1
            AND ($2::text IS NULL OR agent_id = $2) AND ($3::boolean OR NOT archived)
-           ORDER BY updated_at DESC LIMIT 100`,
+           AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4::timestamptz, $5::text))
+           ORDER BY updated_at DESC, id DESC LIMIT $6`,
           [
             actorId,
             url.searchParams.get("agentId"),
             url.searchParams.get("includeArchived") === "true",
+            cursor?.updatedAt ?? null,
+            cursor?.id ?? null,
+            limit + 1,
           ],
         );
-        return Response.json({ threads: rows.map(record), nextCursor: null });
+        const hasMore = rows.length > limit;
+        const page = hasMore ? rows.slice(0, limit) : rows;
+        const last = page.at(-1);
+        const nextCursor =
+          hasMore && last
+            ? Buffer.from(
+                JSON.stringify({
+                  updatedAt: new Date(last.updated_at).toISOString(),
+                  id: last.id,
+                }),
+                "utf8",
+              ).toString("base64url")
+            : null;
+        return Response.json({
+          threads: page.map(record),
+          nextCursor,
+        });
       }
       if (suffix === "clear" && request.method === "POST") {
         await database.$client.begin(async (transaction) => {
@@ -1010,6 +1077,58 @@ export async function createLocalConversations(
           );
           await transaction.unsafe(
             "DELETE FROM chisabot_thread_inbox WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
+            [actorId],
+          );
+          const deleteIfPresent = async (
+            table: string,
+            statement: string,
+            params: unknown[],
+          ) => {
+            const [present] = await transaction.unsafe<{ ok: boolean }[]>(
+              "SELECT to_regclass($1) IS NOT NULL AS ok",
+              [`public.${table}`],
+            );
+            if (present?.ok) await transaction.unsafe(statement, params);
+          };
+          await deleteIfPresent(
+            "chisabot_tool_operations",
+            `DELETE FROM chisabot_tool_operations WHERE run_id IN (
+               SELECT run_id FROM chisabot_dsh_runs
+               WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)
+               UNION
+               SELECT run_id FROM chisabot_local_runs
+               WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)
+             )`,
+            [actorId],
+          );
+          await deleteIfPresent(
+            "chisabot_conversation_commands",
+            "DELETE FROM chisabot_conversation_commands WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
+            [actorId],
+          );
+          await deleteIfPresent(
+            "chisabot_dsh_runs",
+            "DELETE FROM chisabot_dsh_runs WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
+            [actorId],
+          );
+          await deleteIfPresent(
+            "chisabot_conversation_interactions",
+            "DELETE FROM chisabot_conversation_interactions WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
+            [actorId],
+          );
+          await deleteIfPresent(
+            "chisabot_confirm_requests",
+            "DELETE FROM chisabot_confirm_requests WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
+            [actorId],
+          );
+          await deleteIfPresent(
+            "chisabot_runtime_bindings",
+            "DELETE FROM chisabot_runtime_bindings WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
+            [actorId],
+          );
+          await deleteIfPresent(
+            "chisabot_thread_truncations",
+            "DELETE FROM chisabot_thread_truncations WHERE thread_id IN (SELECT id FROM chisabot_local_threads WHERE owner_user_id = $1)",
             [actorId],
           );
           await transaction.unsafe(

@@ -28,12 +28,14 @@ import {
 } from "./computer/page-frames";
 import type { Database } from "./db/client";
 import { isPgliteUrl } from "./db/pglite-client";
+import { sweepCoreRetention } from "./db/retention";
 import {
   applyResolvedMessageTimestamps,
   collectMissingMessageTimestampIds,
   resolveAuthoritativeMessageTimestamps,
   type TimestampRow,
 } from "./message-timestamps";
+import { pruneDshSessions } from "./runtime/dsh-session-retention";
 
 /**
  * The advisory lock this takes, as an arbitrary but fixed number.
@@ -959,6 +961,15 @@ export function startRetentionSweeps(
     localEventConnect?: (databaseUrl: string) => LocalEventsSweepConnection;
     /** Injected database handle used when running against embedded PGlite. */
     database?: Database;
+    /** PERF-03：核心表保留天数；未传则跳过对应表。 */
+    coreRetention?: {
+      usageEventRetentionDays?: number | null;
+      conversationArtifactRetentionDays?: number | null;
+      chatFileRetentionDays?: number | null;
+    };
+    /** PERF-03：DSH 会话目录根与保留天数。 */
+    dshRoot?: string;
+    dshSessionRetentionDays?: number | null;
   } = {},
 ): RetentionSweeper {
   const sweepsAudit = Boolean(retentionDays && retentionDays >= 1);
@@ -973,7 +984,30 @@ export function startRetentionSweeps(
     localEventDays >= 1 &&
     Number.isInteger(localEventKeepRuns) &&
     localEventKeepRuns >= 1;
-  if (!sweepsAudit && !pageFrames && !sweepsLocalEvents)
+  const coreRetention = options.coreRetention;
+  const sweepsCore = Boolean(
+    options.database &&
+      coreRetention &&
+      [
+        coreRetention.usageEventRetentionDays,
+        coreRetention.conversationArtifactRetentionDays,
+        coreRetention.chatFileRetentionDays,
+      ].some((days) => typeof days === "number" && days >= 1),
+  );
+  const dshSessionDays = options.dshSessionRetentionDays;
+  const sweepsDshSessions = Boolean(
+    options.dshRoot &&
+      typeof dshSessionDays === "number" &&
+      Number.isInteger(dshSessionDays) &&
+      dshSessionDays >= 1,
+  );
+  if (
+    !sweepsAudit &&
+    !pageFrames &&
+    !sweepsLocalEvents &&
+    !sweepsCore &&
+    !sweepsDshSessions
+  )
     return { stop: () => undefined };
 
   const intervalMs = options.intervalMs ?? 60 * 60_000;
@@ -1030,6 +1064,52 @@ export function startRetentionSweeps(
             JSON.stringify({
               type: "local-events-retention-failed",
               note: "Archived intermediate conversation events were not pruned. Conversation history is intact.",
+              error: String(error),
+            }),
+          );
+        });
+    }
+    if (sweepsCore && options.database && coreRetention) {
+      void sweepCoreRetention(options.database, {
+        usageEventRetentionDays: coreRetention.usageEventRetentionDays,
+        conversationArtifactRetentionDays:
+          coreRetention.conversationArtifactRetentionDays,
+        chatFileRetentionDays: coreRetention.chatFileRetentionDays,
+      })
+        .then((result) => {
+          const total = Object.values(result).reduce((sum, n) => sum + n, 0);
+          if (total === 0) return;
+          console.info(
+            JSON.stringify({ type: "core-retention-swept", ...result }),
+          );
+        })
+        .catch((error) => {
+          console.error(
+            JSON.stringify({
+              type: "core-retention-failed",
+              note: "Old conversation artifacts or usage events were not pruned.",
+              error: String(error),
+            }),
+          );
+        });
+    }
+    if (sweepsDshSessions && options.dshRoot && typeof dshSessionDays === "number") {
+      void pruneDshSessions(options.dshRoot, dshSessionDays)
+        .then(({ removed }) => {
+          if (removed === 0) return;
+          console.info(
+            JSON.stringify({
+              type: "dsh-sessions-retention-swept",
+              removed,
+              retentionDays: dshSessionDays,
+            }),
+          );
+        })
+        .catch((error) => {
+          console.error(
+            JSON.stringify({
+              type: "dsh-sessions-retention-failed",
+              note: "Old DSH session directories were not pruned.",
               error: String(error),
             }),
           );

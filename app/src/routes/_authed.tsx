@@ -9,7 +9,10 @@ import {
   isLoginLoopDetected,
   registerSignNavigator,
 } from "@/lib/auth/login-redirect";
-import { currentUserQueryOptions } from "@/lib/auth/queries";
+import {
+  currentUserQueryOptions,
+  needsOnboarding,
+} from "@/lib/auth/queries";
 import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { setDraftFileAccount } from "@/lib/chat/ui-memory";
@@ -55,6 +58,14 @@ export const Route = createFileRoute("/_authed")({
     // CB-107：多标签 control 轮询按账号隔离（锁名 / 频道名 / store）。
     setControlAccount(user.id);
     setDraftFileAccount(user.id);
+    if (
+      needsOnboarding(user) &&
+      location.pathname !== "/onboarding" &&
+      !location.pathname.startsWith("/sign-in") &&
+      !desktopWindow()?.settingsWindow
+    ) {
+      throw redirect({ to: "/onboarding" });
+    }
     if (
       location.pathname !== "/onboarding" &&
       !desktopWindow()?.settingsWindow

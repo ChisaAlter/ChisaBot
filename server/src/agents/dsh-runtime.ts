@@ -97,6 +97,7 @@ import {
   buildDshMigrationContext as migrationContext,
   splitPriorAndCurrentTurn,
 } from "./cross-core-context";
+import { currentTimeContext } from "./current-date";
 import {
   acquireVerifiedDshHost,
   buildDshModelConnectionConfig,
@@ -548,7 +549,7 @@ export class DshRuntimeAgent
           const replay = new DshEventProjection(
             recovered.session_id,
             emit,
-            recovered.input.messages,
+            input.messages,
           );
           const baseline = await client.eventsAfter(
             recovered.session_id,
@@ -1203,7 +1204,7 @@ export class DshRuntimeAgent
               }
             }
           },
-          recovered?.input.messages ?? input.messages,
+          input.messages,
           new Set([requestId, `${requestId}:reply-gate-retry`]),
         );
         projection.baseline(page.records, page.cursor);
@@ -1360,6 +1361,8 @@ export class DshRuntimeAgent
             type: "text",
             text: `ChisaBot 已恢复并完成以下获授权操作。请根据这些真实回执继续，勿重复执行：\n${JSON.stringify(resolved.map((x) => ({ toolCallId: x.interruptId, result: x.payload })))}`,
           });
+        // 分钟级时间只放在本轮 user content 尾部，不进入 DSH 的 system prompt 前缀（PERF-01）。
+        content.push({ type: "text", text: currentTimeContext() });
         const receipt = await client.receipt(
           binding.sessionId,
           input.runId,

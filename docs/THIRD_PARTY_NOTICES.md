@@ -37,3 +37,62 @@ IM 接入（`server/src/im/`，原参考 `im.md`）参考了以下项目的设�
 - [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot)（Apache-2.0）：阅读视口锚点与错误恢复入口设计对照。
 
 本说明记录主要代码来源与致谢，不替代 `node_modules` 各第三方依赖、外部服务或模型权重附带的完整许可证声明。
+
+## 源码署名与改编来源（补充）
+
+以下来源在源码注释中明确引用或改编，分发时保留署名与许可证：
+
+- **steel-browser**（Apache-2.0）：`agent-computer/src/screencast.ts`、`app/src/components/computer/live-screen.tsx` 的屏幕流/浏览器控制思路与实现参考。许可证文本：https://www.apache.org/licenses/LICENSE-2.0
+- **Chrome DevTools**（BSD-3-Clause）：`agent-computer/src/screencast.ts`、`app/src/components/computer/live-screen.tsx` 的 CDP 帧处理参考。许可证文本：https://chromium.googlesource.com/chromium/src/+/main/LICENSE
+- **DS-Bot / Hermes**：`app/src/components/channels/chat-messages.ts` 的 `visibleReasoning` 展示与 `runtime/dsh/src/action-promise.mjs` 的 Hermes adapter 思路参考；未复制受限代码。
+- **T3 Code**：`pc/src/agent-runtime/shadow-home.js` 的 shadow home 思路参考。
+- **LoopForge**：`server/src/workflows/tools.ts` 的工作流工具设计参考。
+- **DoroBot**：`server/src/plugins/mcp-shape.ts` 仅借鉴 MCP 形态思路，未复制 MITNC 代码。
+- **LibreOffice**（MPL-2.0）：随 `@deepseek-ai/libreoffice-kit` 原生包分发；源码获取：https://www.libreoffice.org/about-us/source-code/ 与 https://github.com/deepseek-ai/dsh-libreoffice-kit 。
+
+## 平台分发依赖（PC 安装包 / 服务端镜像）
+
+| 组件 | 版本 | 许可证 | 分发位置 | 说明 |
+| --- | --- | --- | --- | --- |
+| `@deepseek-ai/libreoffice-kit` | 0.1.5 | MPL-2.0 | PC 安装包 `resources/local-server/runtime/dsh/node_modules` | 适配层；源码：https://github.com/deepseek-ai/dsh-libreoffice-kit |
+| `@deepseek-ai/libreoffice-kit-win32-x64` | 0.1.5 | MPL-2.0 | Windows PC 安装包 | 内含 LibreOffice 引擎与第三方声明（见包内 `NOTICE`/`LICENSE`） |
+| `@deepseek-ai/libreoffice-kit-darwin-arm64` | 0.1.5 | MPL-2.0 | macOS arm64 安装包 | 同上 |
+| `@deepseek-ai/libreoffice-kit-darwin-x64` | 0.1.5 | MPL-2.0 | macOS x64 安装包 | 同上 |
+| `@deepseek-ai/libreoffice-kit-win32-arm64` | 0.1.5 | MPL-2.0 | 可选（当前未构建） | 同上 |
+| `@deepseek-ai/libreoffice-kit-wasm` | 0.1.5 | MPL-2.0 | 可选回退包（目标原生包存在时已裁剪） | 同上 |
+| LibreOffice（引擎） | 随 libreoffice-kit 打包 | MPL-2.0 | 随上述原生包分发 | 保留包内 `LICENSE`/`NOTICE`，并提供源码获取方式 |
+| `@deepseek-ai/dsh` 及 `@deepseek-ai/dsh-*` | 0.2.2-rc.1 | 以发布包内声明为准（需逐包核对） | 服务端镜像与 PC 本地服务端 | 当前为预发布（RC）版本；发布说明记录风险并跟踪稳定版升级 |
+
+MPL-2.0 合规要点：保留受覆盖文件的许可证与版权声明；若修改 MPL 覆盖文件，需公开修改后的源码；在第三方声明中提供源码获取方式。完整清单与依据见 [docs/platform-licensing.md](platform-licensing.md)。
+
+## 桌面端打包的 Apache-2.0 依赖
+
+PC 安装包打包了以下 Apache-2.0 依赖，分发时保留其许可证文本与 NOTICE（如包内提供）：
+
+- `@json-render/core`、`@json-render/react`（Apache-2.0）
+- `streamdown`（Apache-2.0）
+- `drizzle-orm`（Apache-2.0）
+- `@electric-sql/pglite`（Apache-2.0）
+- `playwright-core`（Apache-2.0）
+- `sharp`（Apache-2.0）
+
+## 运行时与浏览器许可文本
+
+- **DSH**：`@deepseek-ai/dsh*` 与 `@deepseek-ai/cordis` 的许可证以各发布包内 `LICENSE`/`NOTICE` 为准；仓库 `runtime/dsh/package.json` 锁定版本。
+- **Electron**（MIT）：https://github.com/electron/electron/blob/main/LICENSE
+- **Chromium**（BSD-3-Clause）：https://chromium.googlesource.com/chromium/src/+/main/LICENSE
+- **Playwright**（Apache-2.0）：https://github.com/microsoft/playwright/blob/main/LICENSE
+- **LibreOffice**（MPL-2.0）：https://www.libreoffice.org/about-us/source-code/
+
+## 品牌资产
+
+ChisaBot 名称、Logo（`docs/images/logo.png`、`assets/brand/`）与视觉资产不随 MIT License 授权；未经许可不得用于暗示背书、仿冒或误导性分发。第三方商标归其各自所有者。
+
+## 生成 SBOM 与许可报告
+
+```sh
+bun run license:report   # 生成 docs/licenses/sbom.json 与 docs/licenses/summary.md
+bun run check:licenses   # 检查依赖许可证与关键声明是否齐全
+```
+
+发布前请运行上述命令，并将生成的 SBOM 随 Release 资产提供；详见 [release-checklist.md](release-checklist.md)。

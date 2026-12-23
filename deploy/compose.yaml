@@ -1,6 +1,7 @@
 services:
   chisabot:
-    image: ${CHISABOT_IMAGE:-local/chisabot:latest}
+    # 默认拉取 GHCR 预构建镜像（PLAT-05）；本地源码构建可传 --build 或设置 CHISABOT_IMAGE=local/chisabot:latest。
+    image: ${CHISABOT_IMAGE:-ghcr.io/chisaalter/chisabot:${CHISABOT_VERSION:-latest}}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -12,10 +13,17 @@ services:
         CHISABOT_BUILD: ${CHISABOT_BUILD:-dev}
         VITE_CHISABOT_BUILD_ID: ${CHISABOT_BUILD:-dev}
         CHISABOT_BUILT_AT: ${CHISABOT_BUILT_AT:-}
-        CHISABOT_IMAGE: ${CHISABOT_IMAGE:-local/chisabot:latest}
+        CHISABOT_IMAGE: ${CHISABOT_IMAGE:-ghcr.io/chisaalter/chisabot:${CHISABOT_VERSION:-latest}}
+    pull_policy: ${CHISABOT_PULL_POLICY:-missing}
     container_name: chisabot-zh
     restart: unless-stopped
     shm_size: ${CHISABOT_SHM_SIZE:-256m}
+    # Resource isolation for the API + DSH Host + Playwright Chromium + s6 container.
+    # Tune per host in deploy/.env (4 GB host: 3g/2; 8 GB: 6g/4; 16 GB: 12g/6).
+    mem_limit: ${CHISABOT_MEM_LIMIT:-8g}
+    cpus: ${CHISABOT_CPUS:-4}
+    pids_limit: ${CHISABOT_PIDS_LIMIT:-4096}
+    stop_grace_period: 30s
     env_file: .env
     ports:
       - "127.0.0.1:3001:3001"
@@ -43,6 +51,9 @@ services:
       DO_NOT_TRACK: "1"
       DSH_TELEMETRY_DISABLED: "1"
       CHISABOT_SINGLE_USER: "true"
+      # 容器内必须监听 0.0.0.0 才能被 Docker 端口映射转发；宿主机发布仍固定为 127.0.0.1:3001:3001。
+      # 非 Compose 运行（bun start / 桌面）默认 127.0.0.1，见 .env.example。
+      CHISABOT_BIND_HOST: "0.0.0.0"
       # .env 优先：允许部署者按需扩展（如内网地址），未设置时回退到安全的 loopback 默认值。
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:3001,http://127.0.0.1:3001}
       TENANT_PACKAGE_DIR: ../examples/zh-CN

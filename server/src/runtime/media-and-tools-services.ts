@@ -309,6 +309,7 @@ export async function createMediaAndToolsServices(deps: {
   const chatFiles = createChatFiles(database, {
     encryptionKey: config.keyEncryptionKey,
     env: config.environment,
+    userQuotaBytes: config.chatFilesUserQuotaBytes,
     scenarioVision: async () => {
       const routes = await modelStack.scenarioRouting.config().catch(() => null);
       const route = routes ? resolveScenarioRoute(routes, "vision") : null;

@@ -60,32 +60,73 @@ dsh_require_source_tools() {
   done
 }
 
+dsh_stop_heartbeat() {
+  if [ -n "${DSH_HEARTBEAT_PID:-}" ]; then
+    kill "$DSH_HEARTBEAT_PID" 2>/dev/null || true
+    wait "$DSH_HEARTBEAT_PID" 2>/dev/null || true
+    DSH_HEARTBEAT_PID=""
+  fi
+}
+
 dsh_hold_admission() {
-  local owner=$1
+  local owner=$1 boot_id started_at stale root host_root
   dsh_available || return 1
+  boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)
+  started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  stale=${CHISABOT_MAINTENANCE_STALE_SECONDS:-600}
+  case "$stale" in ''|*[!0-9]*) stale=600 ;; esac
   # shellcheck disable=SC2016  # Expanded inside container /bin/sh
   dsh_exec /bin/sh -c '
     set -eu
     root=${CHISABOT_DSH_ROOT:?}
+    marker="$root/.maintenance"
+    now=$(date +%s)
+    stale=$5
+    if [ -f "$marker" ]; then
+      content=$(cat "$marker" 2>/dev/null || true)
+      mtime=$(stat -c %Y "$marker" 2>/dev/null || echo 0)
+      age=$((now - mtime))
+      stale_marker=0
+      case "$content" in
+        \{*)
+          marker_boot=$(printf "%s" "$content" | sed -n "s/.*\"hostBootId\":\"\([^\"]*\)\".*/\1/p")
+          if [ -n "$marker_boot" ] && [ -n "$3" ] && [ "$marker_boot" != "$3" ]; then stale_marker=1; fi
+          ;;
+      esac
+      if [ "$age" -gt "$stale" ]; then stale_marker=1; fi
+      if [ "$stale_marker" = 1 ]; then rm -f "$marker"; else exit 1; fi
+    fi
     umask 077
-    (set -C; printf "%s\n" "$1" > "$root/.maintenance") || exit 1
-    if ! chown apiuser:apiuser "$root/.maintenance"; then
-      [ "$(cat "$root/.maintenance")" != "$1" ] || rm "$root/.maintenance"
+    (set -C; printf "{\"job\":\"%s\",\"pid\":%s,\"hostBootId\":\"%s\",\"startedAt\":\"%s\"}\n" "$1" "$2" "$3" "$4" > "$marker") || exit 1
+    if ! chown apiuser:apiuser "$marker"; then
+      if [ "$(cat "$marker" 2>/dev/null || true)" = "$1" ] || grep -q "\"job\":\"$1\"" "$marker" 2>/dev/null; then rm -f "$marker"; fi
       exit 1
     fi
-  ' -- "$owner"
+  ' -- "$owner" "$$" "$boot_id" "$started_at" "$stale" || return 1
+  root=$(dsh_exec /bin/sh -c 'printf "%s" "${CHISABOT_DSH_ROOT:?}"' 2>/dev/null || true)
+  host_root=""
+  if [ -n "$root" ]; then
+    host_root=$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$root\"}}{{.Source}}{{end}}{{end}}" "$CONTAINER" 2>/dev/null || true)
+  fi
+  if [ -n "$host_root" ] && [ -f "$host_root/.maintenance" ]; then
+    ( while kill -0 $$ 2>/dev/null; do touch "$host_root/.maintenance" 2>/dev/null || exit 0; sleep 30; done ) &
+    DSH_HEARTBEAT_PID=$!
+  else
+    ( while kill -0 $$ 2>/dev/null; do docker exec "$CONTAINER" sh -c 'touch "${CHISABOT_DSH_ROOT:?}/.maintenance"' >/dev/null 2>&1 || exit 0; sleep 30; done ) &
+    DSH_HEARTBEAT_PID=$!
+  fi
 }
 
 dsh_release_admission() {
   local owner=$1
+  dsh_stop_heartbeat
   dsh_available || return 1
   # shellcheck disable=SC2016  # Expanded inside container /bin/sh
   dsh_exec /bin/sh -c '
     set -eu
     marker=${CHISABOT_DSH_ROOT:?}/.maintenance
     [ -f "$marker" ] || exit 0
-    [ "$(cat "$marker")" = "$1" ] || exit 1
-    rm "$marker"
+    if [ "$(cat "$marker")" = "$1" ] || grep -q "\"job\":\"$1\"" "$marker" 2>/dev/null; then rm "$marker"; else exit 1; fi
   ' -- "$owner"
 }
 
