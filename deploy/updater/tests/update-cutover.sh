@@ -42,9 +42,17 @@ check() {
     generate) rm "$U/rollback.template.sh" ;;
     invalid) echo 'if then' > "$U/rollback.template.sh" ;;
   esac
-  mkdir -p "$U/source"/{app,server/{src,scripts,drizzle},pc/src/agent-runtime,deploy/dsh,shared,examples/zh-CN,agent-computer/src,runtime/dsh/src}
+  mkdir -p "$U/source"/{app,server/{src,scripts,drizzle},pc/src/agent-runtime,deploy/dsh,deploy/public/auth-web/brand,shared,examples/zh-CN,agent-computer/src,runtime/dsh/src}
   touch "$U/source/runtime/dsh"/{package,package-lock}.json
   printf '{\n  "version": "1.2.3"\n}\n' > "$U/source/package.json"
+  printf 'new login\n' > "$U/source/deploy/public/auth-web/login.html"
+  printf 'new css\n' > "$U/source/deploy/public/auth-web/login.css"
+  printf 'new logo\n' > "$U/source/deploy/public/auth-web/brand/logo.png"
+  mkdir -p "$S/public/auth-web/brand"
+  printf 'old login\n' > "$S/public/auth-web/login.html"
+  printf 'old css\n' > "$S/public/auth-web/login.css"
+  printf 'old logo\n' > "$S/public/auth-web/brand/logo.png"
+  printf '{"keep":true}\n' > "$S/public/auth-web/config.json"
   if [ "$mode" = env ]; then
     # shellcheck disable=SC2016  # Literal Docker Compose variable placeholder
     echo '    image: ${CHISABOT_IMAGE:-none}' > "$S/compose.yaml"
@@ -112,6 +120,7 @@ HEALTH
     else
       grep -Fxq '    image: local/fake:old' "$S/compose.yaml" || fail 'changed compose'
     fi
+    [ "$(cat "$S/public/auth-web/login.html")" = 'old login' ] || fail 'changed auth-web before swap'
   fi
   case "$scenario" in
     config|reader|deploy-lock|replaced)
@@ -124,13 +133,23 @@ HEALTH
       cmp "$U/image/browser-extension/dist/$ZIP" "$ROOT/extension/$ZIP" || fail 'delivered stale ZIP'
       cmp "$U/image/browser-extension/dist/manifest.json" "$ROOT/extension/manifest.json" || fail 'delivered stale manifest'
       [ ! -e "$U/image/browser-extension/dist/old-only.js" ] || fail 'retained obsolete extension file'
+      cmp "$S/public/auth-web/login.html" "$U/source/deploy/public/auth-web/login.html" || fail 'did not sync login.html'
+      cmp "$S/public/auth-web/login.css" "$U/source/deploy/public/auth-web/login.css" || fail 'did not sync login.css'
+      cmp "$S/public/auth-web/brand/logo.png" "$U/source/deploy/public/auth-web/brand/logo.png" || fail 'did not sync brand asset'
+      [ "$(cat "$S/public/auth-web/config.json")" = '{"keep":true}' ] || fail 'overwrote deployment auth-web file'
+      backup=$(ls -d "$U"/backups/*-job1/config/auth-web 2>/dev/null | head -n 1)
+      [ -n "$backup" ] && [ "$(cat "$backup/login.html")" = 'old login' ] || fail 'did not back up old auth-web files'
       if env -i PATH="$ROOT/bin:/usr/bin:/bin" TMPDIR="$ROOT" CHISABOT_UPDATER_HOME="$U" \
         CHISABOT_DSH_ROOT="$U/dsh" SCENARIO="$scenario" FAIL_READER=yes \
         sh "$S/rollback-to-old.sh" >> "$U/log" 2>&1; then fail 'accepted incompatible rollback reader'; fi
       [ ! -e "$U/dsh/.maintenance" ] || fail 'generated rollback left admission paused'
       grep -Fxq '    image: local/fake:new' "$S/compose.yaml" || fail 'generated rollback changed compose before checking reader'
       ;;
-    health|up) grep -Fxq ROLLBACK_DONE "$U/log" || fail 'rollback did not run' ;;
+    health|up)
+      grep -Fxq ROLLBACK_DONE "$U/log" || fail 'rollback did not run'
+      [ "$(cat "$S/public/auth-web/login.html")" = 'old login' ] || fail 'did not restore auth-web after rollback'
+      [ "$(cat "$S/public/auth-web/config.json")" = '{"keep":true}' ] || fail 'lost deployment auth-web file on rollback'
+      ;;
   esac
   printf 'PASS %-12s exit=%s result=%s active=%s fence=%s\n' "$scenario" "$rc" "$result" "$service" "$marker"
 }

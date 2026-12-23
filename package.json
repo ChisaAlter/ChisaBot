@@ -47,7 +47,7 @@
     "check:android:web-only": "gradle --no-daemon -p android -Pchisabot.enableNsh=false :app:testDebugUnitTest :app:lintDebug :app:assembleDebug",
     "test:arch": "bun test scripts/check-arch-tc.test.ts",
     "test:ops": "node --test scripts/ops/monitor-instance.test.mjs",
-    "test:updater": "bash deploy/updater/tests/update-cutover.sh && bash deploy/updater/tests/verify-release.sh",
+    "test:updater": "bash deploy/updater/tests/update-cutover.sh && bash deploy/updater/tests/install-scripts-only.sh && bash deploy/updater/tests/verify-release.sh",
     "test:auth-web": "node --test deploy/public/tests/auth-web.browser.test.cjs",
     "test:perf-budget": "bun scripts/run-render-budget.ts",
     "test:e2e:chat": "bun scripts/run-chat-core-e2e.ts",
