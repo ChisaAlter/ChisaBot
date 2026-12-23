@@ -808,16 +808,23 @@ export async function grantedTools(options: {
     });
   }
 
-  if (
-    remoteMcpServers.length > 0 &&
-    !tools.some((tool) => tool.name === QUERY_RESULT_TOOL_NAME)
-  ) {
+  if (tools.length > 0 || remoteMcpServers.length > 0) {
+    const taken = new Set(tools.map((tool) => tool.name));
+    let queryToolName = QUERY_RESULT_TOOL_NAME;
+    if (taken.has(queryToolName)) {
+      queryToolName = "chisabot_query_result";
+      for (let suffix = 2; taken.has(queryToolName); suffix += 1)
+        queryToolName = `chisabot_query_result_${suffix}`;
+    }
     tools.push({
-      name: QUERY_RESULT_TOOL_NAME,
+      name: queryToolName,
       ref: "plugins/query_result",
       effect: "read",
       initiator,
-      description: QUERY_RESULT_DESCRIPTION,
+      description:
+        queryToolName === QUERY_RESULT_TOOL_NAME
+          ? QUERY_RESULT_DESCRIPTION
+          : `${QUERY_RESULT_DESCRIPTION} (This deployment exposes it as ${queryToolName} because another tool is already named ${QUERY_RESULT_TOOL_NAME}.)`,
       parameters: z.object({
         result: z
           .string()

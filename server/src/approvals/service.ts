@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   AUTHORITY,
   authorityForInitiator,
+  parseProvenanceAuthority,
 } from "../../../shared/provenance";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
@@ -214,9 +215,12 @@ export function createApprovalService(
       ...(continuation?.approvalLevel
         ? { approvalLevel: continuation.approvalLevel }
         : {}),
+      ...(continuation?.approvalLevelSource
+        ? { approvalLevelSource: continuation.approvalLevelSource }
+        : {}),
       authority: isTurnTainted()
         ? AUTHORITY.informationOnly
-        : (continuation?.authority ??
+        : (parseProvenanceAuthority(continuation?.authority) ??
           authorityForInitiator(continuation?.initiator)),
       ...(options.review ? { model: options.review } : {}),
     });

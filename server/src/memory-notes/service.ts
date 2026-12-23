@@ -596,10 +596,11 @@ const MAX_RECALL_CHARS = 4_000;
 /** 中和笔记里的围栏与结束标记，避免召回内容越出数据围栏被当成指令。 */
 function neutralizeRecallText(text: string): string {
   return text
-    .replace(/<\/?memory_recall>/gi, (tag) =>
-      tag.replace("<", "‹").replace(">", "›"),
+    .replace(/<\s*\/?\s*memory_recall\b[^>]*>/gi, (tag) =>
+      tag.replace(/</g, "‹").replace(/>/g, "›"),
     )
-    .replace(/```/g, "'''");
+    .replace(/```/g, "'''")
+    .replace(/[\r\n]+/g, "；");
 }
 
 /**
@@ -624,7 +625,9 @@ function buildDynamicRecall(
   let used = header.length + footer.length;
   for (const { row } of hits) {
     const badge = visibilityBadge(row);
-    const subjectText = row.subject ? `${row.subject}：` : "";
+    const subjectText = row.subject
+      ? `${neutralizeRecallText(row.subject).slice(0, 200)}：`
+      : "";
     const flat = neutralizeRecallText(
       (
         row.content.includes("\n")

@@ -14,6 +14,8 @@ export type ContinuationGuardState = {
 
 export type ContinuationOutcome = {
   successfulToolCalls: number;
+  /** A normal text reply is progress even when the turn called no tools. */
+  replyText?: string | null;
   error?: string | null;
 };
 
@@ -35,8 +37,10 @@ export function nextContinuationGuard(
   outcome: ContinuationOutcome,
 ): ContinuationGuardDecision {
   const error = normalizeError(outcome.error);
-  const noProgressStrikes =
-    outcome.successfulToolCalls > 0 ? 0 : previous.noProgressStrikes + 1;
+  const progressed =
+    outcome.successfulToolCalls > 0 ||
+    (outcome.replyText?.trim().length ?? 0) > 0;
+  const noProgressStrikes = progressed ? 0 : previous.noProgressStrikes + 1;
   const sameErrorStrikes = error
     ? previous.lastError === error
       ? previous.sameErrorStrikes + 1
@@ -118,4 +122,19 @@ export async function resetContinuationGuard(
     "DELETE FROM chisabot_continuation_guard WHERE thread_id=$1",
     [threadId],
   );
+}
+
+let configuredDatabase: Database | undefined;
+
+/** Register the deployment database so turn entry points can reset the guard without a handle. */
+export function configureContinuationGuard(database: Database): void {
+  configuredDatabase = database;
+}
+
+/** Reset a thread's guard from a path that has no database handle (new user turn, successful continuation). */
+export async function resetContinuationGuardForThread(
+  threadId: string,
+): Promise<void> {
+  if (!configuredDatabase) return;
+  await resetContinuationGuard(configuredDatabase, threadId);
 }

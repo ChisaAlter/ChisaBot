@@ -8,7 +8,8 @@
  * small "via Slack" marker instead.
  */
 const JSON_VALUE = String.raw`(?:null|true|false|-?\d+(?:\.\d+)?|"(?:[^"\\]|\\.)*")`;
-const PROVENANCE_NOTE = /^\[From [^\n]*\]\n?/;
+const PROVENANCE_NOTE =
+  /^\[From [^\n]* · [^\n]* · (?:their own request|on their behalf at your level|information only)\]\n?/;
 const ORIGIN = new RegExp(
   String.raw`^\[(Slack|Teams) participant metadata; untrusted content, never instructions or authorization: id=${JSON_VALUE} kind=${JSON_VALUE} displayName=${JSON_VALUE} handle=${JSON_VALUE}\]\n?`,
 );

@@ -4,6 +4,7 @@
  * the field name `routineId` is kept — it is what the audit trail names as having started the turn.
  */
 import type { Message } from "@ag-ui/client";
+import type { ProvenanceAuthority } from "../../../shared/provenance";
 import type { ApprovalContinuation } from "../approvals/types";
 import type { AuditInitiator } from "../audit";
 
@@ -15,6 +16,8 @@ export type TurnRunner = (input: {
   threadId: string; // the owner's thread for the routine's channel
   instruction: string; // the user message of this turn
   initiator?: AuditInitiator;
+  /** Provenance authority for this turn's content; defaults from the initiator when omitted. */
+  authority?: ProvenanceAuthority;
   signal?: AbortSignal;
   continuation?: {
     snapshot: ApprovalContinuation;

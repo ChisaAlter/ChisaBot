@@ -12,6 +12,7 @@
  */
 import {
   AUTHORITY,
+  authorityForHandoff,
   escapeNotes,
   fromNote,
 } from "../../../shared/provenance";
@@ -635,12 +636,7 @@ function attribute(work: HandoffWork): string {
     });
     return `${note}\n${escapeNotes(work.task)}\n\nSay this in your own words to the person in this conversation, in a sentence or two. Do not hand it to another Bot.`;
   }
-  const authority =
-    !work.initiator ||
-    work.initiator.kind === "person" ||
-    work.initiator.kind === "routine"
-      ? AUTHORITY.onBehalf
-      : AUTHORITY.informationOnly;
+  const authority = authorityForHandoff(work);
   const note = fromNote({
     from: work.fromName ?? work.fromBotId,
     what: "handoff task",

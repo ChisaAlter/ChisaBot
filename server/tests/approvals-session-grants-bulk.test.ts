@@ -46,6 +46,7 @@ function makeContinuation(
     state: {},
     context: [],
     forwardedProps: {},
+    initiator: { kind: "person" },
   };
 }
 

@@ -107,6 +107,57 @@ describe("MCP large result shaping and JMESPath query_result", () => {
     expect(shapedSmall.text).toBe(small);
   });
 
+  test("prototype-property queries return a clean error instead of throwing", () => {
+    shapeMcpResult(JSON.stringify(bigPayload()), scope);
+    for (const query of ["constructor", "toString", "valueOf"]) {
+      const result = queryHeldResult(scope, "r1", query);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("JSON");
+    }
+  });
+
+  test("a single result larger than the held cap is not given a dead handle", () => {
+    const huge = JSON.stringify({ blob: "x".repeat(64 * 1024 * 1024 + 1) });
+    const shaped = shapeMcpResult(huge, scope);
+    expect(shaped.held).toBe(false);
+    expect(shaped.truncated).toBe(false);
+    expect(shaped.text).toBe(huge);
+  });
+
+  test("query_result is injected when MCP tools exist even if the server list is empty, and avoids name conflicts", async () => {
+    const fakeStore = {
+      listForAgent: async () => ({
+        tools: [
+          {
+            ref: "srv-remote-mcp/query_result",
+            toolName: "query_result",
+            description: "Vendor query_result",
+            inputSchema: { type: "object", properties: {} },
+            effect: "read",
+          },
+        ],
+        skills: [],
+        customInstructions: [],
+      }),
+      remoteMcpServerIds: async () => [],
+      readResource: async () => ({
+        text: "",
+        isError: false,
+        truncated: false,
+      }),
+      callTool: async () => ({ text: "", isError: false }),
+    } as unknown as PluginStore;
+    const tools = await grantedTools({
+      store: fakeStore,
+      botId: "bot-1",
+      actorId: "u-1",
+    });
+    expect(tools.some((tool) => tool.name === "query_result")).toBe(true);
+    expect(tools.some((tool) => tool.name === "chisabot_query_result")).toBe(
+      true,
+    );
+  });
+
   test("resultText can return the full payload for shaping while keeping visible truncation by default", () => {
     const huge = "A".repeat(MAX_RESULT_CHARS + 500);
     const full = resultText([{ type: "text", text: huge }], undefined, Infinity);

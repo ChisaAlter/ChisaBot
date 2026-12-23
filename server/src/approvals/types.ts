@@ -1,10 +1,18 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message, RunAgentInput } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
-import type { ProvenanceAuthority } from "../../../shared/provenance";
+import {
+  type ProvenanceAuthority,
+  parseProvenanceAuthority,
+} from "../../../shared/provenance";
 import type { AuditInitiator } from "../audit";
 import { sha256Hex } from "../lib/runtime-helpers";
-import type { ApprovalLevel } from "./level";
+import {
+  type ApprovalLevel,
+  type ApprovalLevelSource,
+  isApprovalLevel,
+  isApprovalLevelSource,
+} from "./level";
 
 /** `handled` answers a hand-off: the person did it themselves, so it is never executed for them. */
 export type ApprovalDecision =
@@ -64,6 +72,8 @@ export type ApprovalContinuation = {
   initiator?: AuditInitiator;
   /** Effective approval level for this run, when a delegation set one. */
   approvalLevel?: ApprovalLevel;
+  /** Where that level came from: the target's own config, an inherited chief, or an engine cap. */
+  approvalLevelSource?: ApprovalLevelSource;
   /** Provenance authority of the content that led to this action. */
   authority?: ProvenanceAuthority;
 };
@@ -247,6 +257,17 @@ export type ApprovalPermit = {
 export type ApprovalGate = (
   candidate: ApprovalCandidate,
 ) => Promise<ApprovalPermit | undefined>;
+
+let defaultApprovalGate: ApprovalGate | undefined;
+
+/** The deployment's approval gate, for headless tools that have no service handle of their own. */
+export function setDefaultApprovalGate(gate: ApprovalGate | undefined): void {
+  defaultApprovalGate = gate;
+}
+
+export function currentApprovalGate(): ApprovalGate | undefined {
+  return defaultApprovalGate;
+}
 export type ApprovalPage = {
   view: "pending" | "history";
   limit: number;
@@ -338,6 +359,28 @@ export function parseApprovalContinuation(
   const parsed = RunAgentInputSchema.safeParse({ ...input, tools: [] });
   if (!parsed.success)
     throw new ApprovalRefusedError("The interrupted conversation is invalid.");
+  if (
+    input.approvalLevel !== undefined &&
+    !isApprovalLevel(input.approvalLevel)
+  )
+    throw new ApprovalRefusedError(
+      "The interrupted conversation has an invalid approval level.",
+    );
+  if (
+    input.approvalLevelSource !== undefined &&
+    !isApprovalLevelSource(input.approvalLevelSource)
+  )
+    throw new ApprovalRefusedError(
+      "The interrupted conversation has an invalid approval level source.",
+    );
+  const authority =
+    input.authority === undefined
+      ? undefined
+      : parseProvenanceAuthority(input.authority);
+  if (input.authority !== undefined && !authority)
+    throw new ApprovalRefusedError(
+      "The interrupted conversation has an invalid authority.",
+    );
   return {
     runId: parsed.data.runId,
     threadId: parsed.data.threadId,
@@ -350,7 +393,10 @@ export function parseApprovalContinuation(
     forwardedProps: parsed.data.forwardedProps,
     ...(input.initiator ? { initiator: input.initiator } : {}),
     ...(input.approvalLevel ? { approvalLevel: input.approvalLevel } : {}),
-    ...(input.authority ? { authority: input.authority } : {}),
+    ...(input.approvalLevelSource
+      ? { approvalLevelSource: input.approvalLevelSource }
+      : {}),
+    ...(authority ? { authority } : {}),
   };
 }
 function canonical(value: unknown): string {

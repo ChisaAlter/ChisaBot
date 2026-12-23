@@ -66,7 +66,7 @@ import {
   createApprovalService,
 } from "./service";
 import { createApprovalStore } from "./store";
-import { ApprovalRefusedError } from "./types";
+import { ApprovalRefusedError, setDefaultApprovalGate } from "./types";
 
 export type DeliveryNotificationSender = (
   scope: DeliveryScope,
@@ -254,6 +254,7 @@ export function createApprovalRuntimeService(deps: {
     },
     { review },
   );
+  setDefaultApprovalGate(approvalService.gate);
 
   return {
     authoriseQuestion,

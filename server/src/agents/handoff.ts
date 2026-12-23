@@ -312,9 +312,9 @@ export function createHandoffDesk(options: {
           : {}),
         engine: engineForProfile(found),
         eligible:
-          !from.initiator ||
-          from.initiator.kind === "person" ||
-          from.initiator.kind === "routine",
+          from.initiator?.kind === "person" ||
+          from.initiator?.kind === "routine" ||
+          from.initiator?.kind === "handoff",
       });
       const runPrefix = `hop:${sha256Hex(`${from.actorId}\u0000${from.runId}`)
         .slice(0, 32)}:`;
