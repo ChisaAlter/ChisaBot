@@ -136,6 +136,127 @@ export type TurnHandoffRecord = {
 };
 
 const queues = new Map<string, QueuedMessage[]>();
+export const PENDING_QUEUE_STORAGE_KEY = "chisabot-inbox-pending:v1";
+const PENDING_STORAGE_KEY = PENDING_QUEUE_STORAGE_KEY;
+const PENDING_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const INACTIVE_RETRY_POLL_MS = 150;
+/** How long a busy-send waits for the server run to become active before falling back to a normal send. */
+export const BUSY_SEND_AWAIT_ACTIVE_MS = 2_500;
+let queuesLoaded = false;
+const resumingSubmissions = new Set<string>();
+
+function isQueuedStatus(value: unknown): value is QueuedStatus {
+  return (
+    value === "sending" ||
+    value === "queued" ||
+    value === "held" ||
+    value === "paused" ||
+    value === "failed"
+  );
+}
+
+function parsePersistedQueueItem(
+  value: unknown,
+  now: number,
+): QueuedMessage | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.id !== "string" || !rec.id.trim()) return null;
+  if (typeof rec.text !== "string") return null;
+  if (!isQueuedStatus(rec.status)) return null;
+  if (typeof rec.at !== "number" || !Number.isFinite(rec.at)) return null;
+  if (now - rec.at > PENDING_TTL_MS) return null;
+  return {
+    id: rec.id,
+    text: rec.text,
+    status: rec.status,
+    at: rec.at,
+    ...(rec.message &&
+    typeof rec.message === "object" &&
+    !Array.isArray(rec.message)
+      ? { message: rec.message as InboxMessage }
+      : {}),
+    ...(Array.isArray(rec.skillIds)
+      ? {
+          skillIds: rec.skillIds.filter(
+            (entry): entry is string => typeof entry === "string",
+          ),
+        }
+      : {}),
+    ...(rec.deliveryMode === "smart" ||
+    rec.deliveryMode === "steer" ||
+    rec.deliveryMode === "queue"
+      ? { deliveryMode: rec.deliveryMode }
+      : {}),
+    ...(typeof rec.steerAction === "string"
+      ? { steerAction: rec.steerAction as QueuedSteerAction }
+      : {}),
+    ...(typeof rec.queueOrder === "number" &&
+    Number.isFinite(rec.queueOrder)
+      ? { queueOrder: rec.queueOrder }
+      : {}),
+    ...(isQueueHoldReason(rec.holdReason)
+      ? { holdReason: rec.holdReason }
+      : {}),
+    ...(typeof rec.routeStrategy === "string"
+      ? { routeStrategy: rec.routeStrategy }
+      : {}),
+    ...(typeof rec.error === "string" ? { error: rec.error } : {}),
+    ...(rec.remote === true ? { remote: true } : {}),
+    ...(rec.kind === "worker_result"
+      ? { kind: "worker_result" as const }
+      : {}),
+  };
+}
+
+function loadPersistedQueues(): void {
+  try {
+    const raw = window.localStorage.getItem(PENDING_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    const now = Date.now();
+    for (const [threadId, value] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!Array.isArray(value)) continue;
+      const items = value
+        .map((entry) => parsePersistedQueueItem(entry, now))
+        .filter((entry): entry is QueuedMessage => entry !== null);
+      if (items.length) queues.set(threadId, items);
+    }
+  } catch {
+    // Storage unavailable or corrupted: fall back to the in-memory queue.
+  }
+}
+
+function ensureQueuesLoaded(): void {
+  if (queuesLoaded) return;
+  queuesLoaded = true;
+  loadPersistedQueues();
+}
+
+function persistQueues(): void {
+  try {
+    const payload: Record<string, QueuedMessage[]> = {};
+    for (const [threadId, items] of queues) {
+      const keep = items.filter((item) => !item.remote);
+      if (keep.length) payload[threadId] = keep;
+    }
+    if (Object.keys(payload).length === 0)
+      window.localStorage.removeItem(PENDING_STORAGE_KEY);
+    else
+      window.localStorage.setItem(PENDING_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Storage unavailable or full: in-memory queue remains authoritative for this tab.
+  }
+}
+
+/** Load the persisted pending queue for this browser (restore paths also hydrate lazily). */
+export function hydrateQueuedMessages(): void {
+  ensureQueuesLoaded();
+}
+
 /** 最近一次 GET /inbox 的线程级运行/暂停控制位（用于暂停态发送路由与空闲态队列可见性）。 */
 const inboxRunning = new Set<string>();
 const inboxPaused = new Set<string>();
@@ -488,8 +609,10 @@ function subscribe(listener: () => void) {
 }
 
 function set(threadId: string, next: QueuedMessage[]) {
+  ensureQueuesLoaded();
   if (next.length) queues.set(threadId, next);
   else queues.delete(threadId);
+  persistQueues();
   emit();
 }
 
@@ -521,6 +644,7 @@ export function restoreFailedQueue(
 export function queuedFor(
   threadId: string | null | undefined,
 ): QueuedMessage[] {
+  ensureQueuesLoaded();
   return (threadId && queues.get(threadId)) || EMPTY;
 }
 
@@ -982,12 +1106,28 @@ export async function queueMessage(
   options: Pick<ClientOptions, "signal" | "timeoutMs"> & {
     mode?: "smart" | "steer" | "queue";
     onResponse?: (body: QueueMessageResponse) => void;
+    /**
+     * Busy-send race guard: wait this long for the server run to become active instead of
+     * treating `queued:false` as an idle send while the page still considers the turn in flight.
+     */
+    awaitActiveMs?: number;
+    /** Keep the row as a persisted local `queued` item instead of handing it to the ephemeral composer queue. */
+    parkWhenInactive?: boolean;
   } = {},
 ): Promise<"queued" | "send" | "failed"> {
   const mode = options.mode ?? "smart";
   const text =
     typeof draft === "string" ? draft : inboxMessageText(draft.message);
+  const existing = queuedFor(threadId).find((other) => other.id === id);
+  const {
+    error: _prevError,
+    holdReason: _prevHold,
+    steerAction: _prevSteer,
+    routeStrategy: _prevRoute,
+    ...carried
+  } = existing ?? ({} as Partial<QueuedMessage>);
   const item: QueuedMessage = {
+    ...carried,
     id,
     text,
     ...(typeof draft === "string"
@@ -998,13 +1138,16 @@ export async function queueMessage(
         }),
     status: "sending",
     deliveryMode: mode,
-    at: Date.now(),
+    at: existing?.at ?? Date.now(),
   };
   rememberOwn(id);
-  set(threadId, [
-    ...queuedFor(threadId).filter((other) => other.id !== id),
-    item,
-  ]);
+  const currentQueue = queuedFor(threadId);
+  set(
+    threadId,
+    existing
+      ? currentQueue.map((other) => (other.id === id ? item : other))
+      : [...currentQueue, item],
+  );
   const update = (
     status: QueuedStatus,
     extra?: {
@@ -1063,13 +1206,30 @@ export async function queueMessage(
     // CB-104: typed after Stop while the turn is still winding down. The user's intent is explicit,
     // so it is never parked: wait for the turn to end, then the caller sends it as a fresh turn.
     const waitUntil = Date.now() + STOPPING_WAIT_MS;
-    while (
-      body.stopping &&
-      Date.now() < waitUntil &&
-      !options.signal?.aborted
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, STOPPING_POLL_MS));
-      body = await post();
+    const inactiveWaitUntil = Date.now() + (options.awaitActiveMs ?? 0);
+    while (!options.signal?.aborted) {
+      if (body.stopping) {
+        if (Date.now() >= waitUntil) break;
+        await new Promise((resolve) => setTimeout(resolve, STOPPING_POLL_MS));
+        if (options.signal?.aborted) break;
+        body = await post();
+        continue;
+      }
+      if (
+        !body.queued &&
+        !inboxPausedFor(threadId) &&
+        Date.now() < inactiveWaitUntil
+      ) {
+        // Busy send that outran the server's run admission (or a run that is still winding down):
+        // retry the same idempotent POST until the active run is visible to triage/queue it.
+        await new Promise((resolve) =>
+          setTimeout(resolve, INACTIVE_RETRY_POLL_MS),
+        );
+        if (options.signal?.aborted) break;
+        body = await post();
+        continue;
+      }
+      break;
     }
     // A confirmed withdrawal can finish before the original POST response arrives.
     if (!queuedFor(threadId).some((other) => other.id === id)) return "queued";
@@ -1087,6 +1247,11 @@ export async function queueMessage(
         // 旧服务端在暂停且 runner 空闲时会回 queued:false；客户端仍按队列暂停语义留住这条，
         // 等继续队列时再发送，绝不把暂停态消息直接开成新 run。
         update("held", { deliveryMode: "queue", holdReason: "user_stop" });
+        broadcastInboxSync(threadId);
+        return "queued";
+      }
+      if (options.parkWhenInactive) {
+        update("queued", { deliveryMode: mode });
         broadcastInboxSync(threadId);
         return "queued";
       }
@@ -1863,13 +2028,66 @@ export type InboxState = {
   }[];
 };
 
+/**
+ * Re-submit local rows whose original POST was interrupted (page reload / retry loop) or that were
+ * parked locally because the server had no active run yet. Server idempotency on `(threadId, id)`
+ * keeps this from duplicating a row that already made it into the inbox.
+ */
+export function resumePersistedQueuedMessages(
+  threadId: string,
+  options: Pick<ClientOptions, "signal" | "timeoutMs"> = {},
+  knownServerIds?: ReadonlySet<string>,
+): void {
+  ensureQueuesLoaded();
+  const candidates = queuedFor(threadId).filter(
+    (item) =>
+      !item.remote &&
+      item.kind !== "worker_result" &&
+      (item.status === "sending" ||
+        (item.status === "queued" &&
+          knownServerIds !== undefined &&
+          !knownServerIds.has(item.id))),
+  );
+  for (const item of candidates) {
+    const key = `${threadId}\u0000${item.id}`;
+    if (resumingSubmissions.has(key)) continue;
+    resumingSubmissions.add(key);
+    void queueMessage(
+      threadId,
+      item.message
+        ? { message: item.message, skillIds: item.skillIds }
+        : item.text,
+      item.id,
+      {
+        mode: item.deliveryMode === "queue" ? "queue" : "smart",
+        awaitActiveMs: BUSY_SEND_AWAIT_ACTIVE_MS,
+        parkWhenInactive: true,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.timeoutMs !== undefined
+          ? { timeoutMs: options.timeoutMs }
+          : {}),
+      },
+    )
+      .catch(() => undefined)
+      .finally(() => {
+        resumingSubmissions.delete(key);
+      });
+  }
+}
+
 /** 打开对话时、以及同步发现收件箱变了时：另一台设备 / 刷新前排的队还在服务器上，接回来（别的设备排的标 remote）。 */
 export async function restoreQueue(
   threadId: string,
   options: Pick<ClientOptions, "signal" | "timeoutMs"> = {},
 ): Promise<InboxState | null> {
+  ensureQueuesLoaded();
   const state = await inboxState(threadId, options);
   if (state) applyInboxState(threadId, state);
+  resumePersistedQueuedMessages(
+    threadId,
+    options,
+    state ? new Set(state.items.map((item) => item.id)) : undefined,
+  );
   return state;
 }
 
@@ -2456,8 +2674,12 @@ export function resetPrefetchedInboxState(): void {
 }
 
 /** 切换运行环境时清空全部内存收件箱队列、分诊恢复与预取状态。 */
-export function resetQueuedMessages(): void {
+export function resetQueuedMessages(
+  options: { clearPersistedPending?: boolean } = {},
+): void {
   queues.clear();
+  queuesLoaded = false;
+  resumingSubmissions.clear();
   inboxRunning.clear();
   inboxPaused.clear();
   serverMoveOrders.clear();
@@ -2467,6 +2689,8 @@ export function resetQueuedMessages(): void {
   handoffsLoaded = false;
   try {
     window.localStorage.removeItem(HANDOFF_STORAGE_KEY);
+    if (options.clearPersistedPending !== false)
+      window.localStorage.removeItem(PENDING_STORAGE_KEY);
   } catch {
     // 存储不可用：忽略。
   }
