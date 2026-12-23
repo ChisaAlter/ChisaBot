@@ -27,8 +27,8 @@
 - 主题为 6 套（`sky` / `aurora` / `porcelain` / `deepseek` / `claude` / `cossui`）× 浅/深两版；主题块只覆盖色相、墨色、表面与圆角，不改语义色。
 - 语义色 `--sem-success` / `--sem-warn` / `--sem-danger` 与 `--task-info*` 永不随主题改写。
 - hover 用 `--hover-wash` / `--hover` 等洗底令牌，accent 保持稀有；焦点环统一 `--focus`（解析为 `--accent-ring`）。
-- 全矩阵对比度：`--ink-1..4` 在全部表面 ≥ 4.5:1；状态色在主要表面 ≥ 4.5:1；`--accent-ink` 在全部表面 ≥ 4.5:1；`--accent` 与焦点环在全部表面 ≥ 3.0:1；相邻表面可分辨度 ≥ 1.03:1（存量缺口由基线地板兜底，只能变好）。
-- 样式债棘轮：硬编码色、非阶梯圆角、`type: "spring"`、`cubic-bezier()`、`!important`、`z-index >= 45` 的裸值按文件冻结在 `scripts/style-debt-baseline.json`，只减不增。
+- 全矩阵对比度：主题从 `tokens.css` 的 `html[data-theme]` 块动态发现；`--ink-1..4` 在全部表面 ≥ 4.5:1；状态色在主要表面 ≥ 4.5:1；`--accent-ink` 在全部表面 ≥ 4.5:1；`--accent` 与焦点环在全部表面 ≥ 3.0:1；相邻表面可分辨度 ≥ 1.03:1（存量缺口记录在 `scripts/surface-contrast-baseline.json`，地板只能降低，改善后需运行 `bun scripts/check-arch.ts --write-surface-baseline` 收紧）。非手机断点的 `@media` 覆盖不并入基础令牌。
+- 样式债棘轮：硬编码色、非阶梯圆角、`type: "spring"`、`cubic-bezier()`、`!important`、`z-index >= 45` 的裸值（含 TSX 的 `z-[...]` / `zIndex` / `!important`）按文件冻结在 `scripts/style-debt-baseline.json`，只减不增；基线带校验和，只能通过 `--write-style-debt` 降低。
 
 ## §3 字号与排版
 
@@ -45,8 +45,8 @@
 ## §5 间距与控件尺寸
 
 - 4px 网格：`--sp-1` 4、`--sp-2` 8、`--sp-3` 12、`--sp-4` 16。
-- 控件高度令牌：`--ctl-xs` 24、`--ctl-2xs` 28、`--ctl-sm` 32、`--ctl-md` 40、`--ctl-lg` 48。
-- `Button` 尺寸变体必须落在控件阶梯上：`xs` 24、`sm` 32、`default` 40、`lg` 48、`icon-xs` 24、`icon-sm` 28、`icon` 32、`icon-lg` 40；控件原语内不写裸 hex。
+- 控件高度令牌：`--ctl-2xs` 24、`--ctl-xs` 28、`--ctl-sm` 32、`--ctl-md` 40、`--ctl-lg` 48。
+- `Button` 尺寸变体必须落在控件阶梯上：`xs` 24（`--ctl-2xs`）、`sm` 32（`--ctl-sm`）、`default` 40（`--ctl-md`）、`lg` 48（`--ctl-lg`）、`icon-xs` 24、`icon-sm` 28（`--ctl-xs`）、`icon` 32、`icon-lg` 40；控件原语（`app/src/components/ui/*`）内不写裸 hex。
 - 可点击目标不小于 24px；单指针图标按钮优先 `size="icon-sm"`（28px）或 `.touch-target` 44px 命中区。
 
 ## §6 图标
@@ -82,7 +82,7 @@
 
 ## §9 交互与可访问性
 
-- hover 揭示（`group-hover:`）必须在同一 class 串里有 `touch:` 与 `focus-visible:` / `focus-within:` 对应，避免触屏永远看不到。
+- hover 揭示（`group-hover:` / `hover:` 的 opacity/visibility/display/translate/scale 等揭示属性）必须在同一 class 串（含 `cn()` 参数与模板字符串拼接）里有 `touch:` 与 `focus-visible:` / `focus-within:` 对应，避免触屏永远看不到；纯颜色变化不强制。
 - 禁止原生 `<select>`；统一用 `Select` 原语。
 - 聊天输入、搜索框、引用与预览文本必须 `dir="auto"`。
 - 剪贴板统一走 `@/lib/clipboard`，业务文件不直接访问 `navigator.clipboard`。
@@ -124,15 +124,15 @@
 
 | 规则 | 静态门禁 / 测试 |
 | --- | --- |
-| §1 布局与输入框上方白名单 | `scripts/check-arch.ts` Rule 10（PageShell）、Rule 11（废弃方言）、Rule 32（composer slot allowlist） |
-| §2 颜色、对比度、样式债 | Rule 19（语义色与对比度）、Rule 25（全矩阵皮肤对比度）、Rule 26（样式债棘轮）、`scripts/style-debt-baseline.json` |
+| §1 布局与输入框上方白名单 | `scripts/check-arch.ts` Rule 10（PageShell）、Rule 11（废弃方言）、Rule 32（composer slot allowlist，含 `notice`/`starters` 与嵌套子节点） |
+| §2 颜色、对比度、样式债 | Rule 19（语义色与对比度）、Rule 25（全矩阵皮肤对比度，主题动态发现 + `scripts/surface-contrast-baseline.json` 地板棘轮）、Rule 26（样式债棘轮 + 校验和）、`scripts/style-debt-baseline.json` |
 | §3 字号与双向文本 | Rule 29（聊天输入 `dir="auto"`）、`app/tests/a11y-*.test.tsx` |
 | §4 圆角阶梯 | Rule 26（非阶梯圆角计入样式债） |
-| §5 控件尺寸 | Rule 31（控件尺寸令牌与 Button 变体）、`app/tests/a11y-target-hit-areas.test.tsx` |
+| §5 控件尺寸 | Rule 31（控件尺寸令牌、Button 变体与 `ui/*` 控件原语裸 hex）、`app/tests/a11y-target-hit-areas.test.tsx` |
 | §6 图标 | 评审 + `@tabler/icons-react` 约定 |
 | §7 表面与 GPU 预算 | Rule 14（backdrop 预算）、Rule 15（无布局动画）、Rule 16（无通用后代选择器）、Rule 17（无全局 MO / sendSync） |
 | §8 组件复用 | Rule 10–12、Rule 28（禁原生 select）、`app/tests/a11y-shell-primitives.test.tsx` |
-| §9 交互与可访问性 | Rule 18（表单边框）、Rule 24（禁 focus 边框）、Rule 27（hover 揭示对应）、Rule 28、Rule 29、Rule 30（剪贴板 helper）、`app/tests/focus-and-border-contrast.test.ts`、`app/tests/e2e/form-focus-contrast.e2e.ts` |
+| §9 交互与可访问性 | Rule 18（表单边框）、Rule 24（禁 focus 边框）、Rule 27（hover 揭示对应，含 `cn()`/模板与普通 `hover:`）、Rule 28、Rule 29（含 `contentEditable={false}` 豁免）、Rule 30（剪贴板 helper，含解构/别名）、`app/tests/focus-and-border-contrast.test.ts`、`app/tests/e2e/form-focus-contrast.e2e.ts` |
 | §10 动效 | Rule 15、Rule 26（`cubic-bezier` / `spring` 棘轮）、`app/tests/motion.test.ts`、`app/tests/follow-spring.test.ts` |
 | §11 文案 | Rule 21（中文 JSX 单 em dash）、`app/tests/admin-copy.test.ts`、`app/tests/jargon-and-errors-ui.test.tsx` |
 | §12 状态 | 行为测试 + 评审 |

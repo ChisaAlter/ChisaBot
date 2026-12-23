@@ -271,7 +271,7 @@ export function SkillVersionsPanel({
               >
                 <SelectTrigger
                   aria-label="基准版本"
-                  className="h-8 rounded-md px-2 font-mono text-xs"
+                  className="h-8! min-h-8! rounded-md px-2 font-mono text-xs"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -298,7 +298,7 @@ export function SkillVersionsPanel({
               >
                 <SelectTrigger
                   aria-label="目标版本"
-                  className="h-8 rounded-md px-2 font-mono text-xs"
+                  className="h-8! min-h-8! rounded-md px-2 font-mono text-xs"
                 >
                   <SelectValue />
                 </SelectTrigger>
@@ -558,6 +558,7 @@ export function SkillVersionsPanel({
             <Input
               className="font-mono text-xs"
               data-testid="skill-aux-file-path-input"
+              dir="auto"
               onChange={(event) => setNewFilePath(event.target.value)}
               placeholder="相对路径，如 templates/weekly.md 或 scripts/format.py"
               value={newFilePath}
@@ -565,6 +566,7 @@ export function SkillVersionsPanel({
             <Textarea
               className="font-mono text-xs"
               data-testid="skill-aux-file-content-input"
+              dir="auto"
               onChange={(event) => setNewFileContent(event.target.value)}
               placeholder="输入辅助模板或只读脚本文本（禁止包含密钥或 .env 内容）"
               rows={4}

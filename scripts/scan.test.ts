@@ -46,18 +46,99 @@ describe("repository leak/hygiene scan", () => {
     }
   });
 
-  test("allows placeholders and test fixtures", () => {
+  test("flags secrets, paths, and emails on lines containing spread syntax", () => {
     const root = fixture({
       ...ROOT_FILES,
-      "src/example.ts": `// example\nconst key = "sk-proj-${"a".repeat(32)}";\n`,
-      "server/tests/fake.test.ts": `const key = "sk-proj-${"b".repeat(32)}";\n`,
+      "src/spread.ts": [
+        `const a = { ...base, apiKey: "sk-proj-${"a".repeat(32)}" };`,
+        'const b = { ...base, dir: "/home/alice/project" };',
+        'const c = { ...base, mail: "alice@gmail.com" };',
+      ].join("\n"),
+    });
+    try {
+      const result = scanRepo({ root, files: ["src/spread.ts"] });
+      const rules = result.mustFix.map((item) => item.rule).sort();
+      expect(rules).toEqual([
+        "personal-email",
+        "personal-path",
+        "secret-assignment",
+        "secret-openai",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("does not exempt source files whose name contains example/mock/fake/sample", () => {
+    const root = fixture({
+      ...ROOT_FILES,
+      "src/example-helper.ts": `const key = "sk-proj-${"a".repeat(32)}";\n`,
+      "src/mock-client.ts": `const key = "sk-proj-${"b".repeat(32)}";\n`,
     });
     try {
       const result = scanRepo({
         root,
-        files: ["src/example.ts", "server/tests/fake.test.ts"],
+        files: ["src/example-helper.ts", "src/mock-client.ts"],
       });
-      expect(result.mustFix).toHaveLength(0);
+      expect(
+        result.mustFix.filter((item) => item.rule === "secret-openai"),
+      ).toHaveLength(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("allows explicit placeholder values but not real-looking secrets in fixtures or tests", () => {
+    const root = fixture({
+      ...ROOT_FILES,
+      "src/placeholder.ts": [
+        'const a = "sk-proj-example-placeholder-key-000000";',
+        'const b = "sk-proj-xxxxxxxxxxxxxxxxxxxxxxxx";',
+      ].join("\n"),
+      "examples/demo.ts": `const key = "sk-proj-${"c".repeat(32)}";\n`,
+      "server/tests/fake.test.ts": [
+        `const key = "sk-proj-${"d".repeat(32)}";`,
+        'const cfg = { apiKey: "dummy-test-key-1234567890" };',
+        'const header = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9_payload";',
+      ].join("\n"),
+    });
+    try {
+      const result = scanRepo({
+        root,
+        files: [
+          "src/placeholder.ts",
+          "examples/demo.ts",
+          "server/tests/fake.test.ts",
+        ],
+      });
+      const openai = result.mustFix.filter(
+        (item) => item.rule === "secret-openai",
+      );
+      expect(openai.map((item) => item.file).sort()).toEqual([
+        "examples/demo.ts",
+        "server/tests/fake.test.ts",
+      ]);
+      expect(
+        result.mustFix.some((item) => item.rule === "secret-assignment"),
+      ).toBe(false);
+      expect(result.mustFix.some((item) => item.rule === "secret-bearer")).toBe(
+        false,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("scans long lines instead of skipping them", () => {
+    const root = fixture({
+      ...ROOT_FILES,
+      "src/long.ts": `const x = "${"a".repeat(25_000)} sk-proj-${"e".repeat(32)}";\n`,
+    });
+    try {
+      const result = scanRepo({ root, files: ["src/long.ts"] });
+      expect(result.mustFix.some((item) => item.rule === "secret-openai")).toBe(
+        true,
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -80,9 +161,9 @@ describe("repository leak/hygiene scan", () => {
       expect(rules).toContain("personal-path");
       expect(rules).toContain("personal-email");
       expect(result.mustFix).toHaveLength(2);
-      expect(result.mustFix.map((item) => item.message).join("\n")).not.toContain(
-        "alice",
-      );
+      expect(
+        result.mustFix.map((item) => item.message).join("\n"),
+      ).not.toContain("alice");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -133,6 +214,7 @@ describe("repository leak/hygiene scan", () => {
       expect(result.mustFix[0]?.rule).toBe("scan-extra");
       expect(result.mustFix[0]?.message).toContain("<redacted>");
       expect(result.mustFix[0]?.message).not.toContain("secret-host.internal");
+      expect(result.mustFix[0]?.message).not.toContain("secret-host");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

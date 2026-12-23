@@ -9,11 +9,57 @@
   },
   "app/src/components/channels/group-chat-view.tsx#group-chat-composer-box>form": {
     "tag:div": 4,
-    "tag:p": 5
+    "tag:div>call:mentionCandidates.map": 1,
+    "tag:div>tag:div": 2,
+    "tag:div>tag:div>tag:span": 1,
+    "tag:div>tag:div>tag:span>component:IconAt": 1,
+    "tag:div>tag:div>tag:span>text:点名:": 1,
+    "tag:div>tag:div>call:bots.map": 1,
+    "tag:div>tag:div>call:bots.map>component:Button": 1,
+    "tag:div>tag:div>call:bots.map>component:Button>component:BotAvatar": 1,
+    "tag:div>tag:div>call:bots.map>component:Button>expr:TemplateExpression": 1,
+    "tag:div>tag:div>component:Switch": 1,
+    "tag:div>tag:div>component:Label": 1,
+    "tag:div>tag:div>component:Label>component:IconTarget": 1,
+    "tag:div>tag:div>component:Label>text:/goal 收敛模式": 1,
+    "tag:p": 5,
+    "tag:p>text:目标收敛模式已开启：发送时将自动附带 /goal，Bot 在有限跳数内推进并在得出结论后直接总结，不再互 @。": 1,
+    "tag:p>text:此群聊中部分 Bot 已停用或删除，当前仅可查看历史记录。": 1,
+    "tag:p>text:发送响应异常，正在与服务端对账确认消息状态…": 1,
+    "tag:p>text:刚才的发送已确认入库，无需重复发送。": 1,
+    "tag:div>tag:span": 1,
+    "tag:div>tag:span>ident:reconcileState.message": 1,
+    "tag:div>component:Button": 2,
+    "tag:div>component:Button>text:可能未送达 · 点此安全重试": 1,
+    "tag:p>call:formatUserError": 1,
+    "tag:div>tag:label": 1,
+    "tag:div>tag:label>text:群聊消息输入框": 1,
+    "tag:div>component:Textarea": 1,
+    "tag:div>component:Button>component:IconSend": 1,
+    "tag:div>component:Button>text:发送": 1
   },
   "app/src/components/channels/composer/dock.tsx#chat-composer-box": {
     "ident:children": 1,
     "tag:button": 1,
-    "tag:div": 1
+    "tag:button>text:调整输入框宽度 ←/→ · 0 恢复默认": 1,
+    "tag:div": 1,
+    "tag:div>call:DIRS.map": 1,
+    "tag:div>call:DIRS.map>tag:span": 1
+  },
+  "app/src/components/channels/channel-chat.tsx#starters": {
+    "component:ChatStarters": 1
+  },
+  "app/src/components/channels/channel-chat.tsx#notice": {
+    "ident:notice": 1
+  },
+  "app/src/components/channels/channel-chat/use-channel-controls.tsx#notice": {
+    "tag:div": 1,
+    "tag:div>component:PendingQuestion": 1,
+    "tag:div>component:HandoffResumeNotice": 1,
+    "tag:div>component:ToolOutcomeNotice": 1,
+    "tag:div>component:BotCoreReadinessAlert": 1,
+    "tag:div>component:ModelSetupHint": 1,
+    "tag:div>tag:p": 1,
+    "tag:div>tag:p>text:这个机器人已被删除。对话还能看，但它不会再回复。": 1
   }
 }

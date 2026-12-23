@@ -132,6 +132,6 @@ gh attestation verify <artifact-file> --repo ChisaAlter/ChisaBot
 规则：
 
 1. **一个版本绝不写上一版读不了的数据。** 提升 `DATA_FORMAT.writes` 必须分两个版本：先发布把 `reads` 提到新格式的版本（能读新数据但仍写旧格式），下一版再提升 `writes`。
-2. 每次发版前运行 `bun run record:data-format` 更新 [server/data-format-released.json](../server/data-format-released.json)（记录 `{ version, writes, reads }`），并用 `bun run check:data-format` 校验与当前 `DATA_FORMAT`、`package.json` 版本一致。
+2. 每次发版前运行 `bun run record:data-format` 更新 [server/data-format-released.json](../server/data-format-released.json)（记录 `{ version, writes, reads, previous }`，保留上一版记录）；脚本会拒绝一步提升 `writes`（上一版 `reads` 必须 ≥ 新 `writes`），也拒绝未提升 `package.json` 版本就改写记录。`bun run check:data-format` 已接入 `bun run check` / `check:full`，校验记录与当前 `DATA_FORMAT`、版本一致且满足两版本规则。
 3. 回滚到旧镜像时，旧版本若 `reads` 低于数据目录/数据库中的标记，会在启动阶段 fail-closed 并给出明确原因；此时应升级回能读取该格式的版本，或从升级前备份恢复，不要强行用旧版本写入。
-4. `server/tests/data-format.test.ts` 校验标记读写、损坏/过新 fail-closed、PGlite 启动前拒绝，以及发布记录与两版本规则。
+4. `server/tests/data-format.test.ts` 校验标记读写、损坏/过新 fail-closed、PGlite 启动前拒绝、发布记录与两版本规则，并直接运行 `record-data-format.mjs` 验证一步提升 `writes` 被拒、先提 `reads` 再提 `writes` 被接受。

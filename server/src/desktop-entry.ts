@@ -138,6 +138,7 @@ export async function startDesktopLocalServer(
     },
   });
 
+  const { version } = readRunningBuild();
   const started = await startChisaBotServer({
     config,
     registerProcessSignals: false,
@@ -145,6 +146,7 @@ export async function startDesktopLocalServer(
       options.onStatus?.("migrating", "正在初始化本地数据库…");
       const handle = await createPgliteDatabase(cfg.databaseUrl, {
         migrationsDir,
+        version,
       });
       options.onStatus?.("starting", "正在启动本地服务…");
       return {
@@ -163,7 +165,6 @@ export async function startDesktopLocalServer(
     },
   });
 
-  const { version } = readRunningBuild();
   return { ...started, version };
 }
 

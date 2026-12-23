@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
   readdirSync,
@@ -4542,15 +4543,6 @@ const CSS_NAMED_COLORS: Record<string, RgbaColor> = {
   white: [255, 255, 255, 1],
 };
 
-const FULL_MATRIX_THEMES = [
-  "sky",
-  "aurora",
-  "porcelain",
-  "deepseek",
-  "claude",
-  "cossui",
-] as const;
-
 const FULL_MATRIX_SURFACES = [
   "--stage-bg",
   "--chrome-bg",
@@ -4599,19 +4591,46 @@ const FULL_MATRIX_SURFACE_PAIRS: readonly (readonly [string, string])[] = [
 ];
 
 const SURFACE_DISTINGUISHABILITY_MIN = 1.03;
+const SURFACE_DISTINGUISHABILITY_BASELINE_PATH = path.join(
+  ROOT,
+  "scripts",
+  "surface-contrast-baseline.json",
+);
 
-const SURFACE_DISTINGUISHABILITY_FLOORS: Readonly<Record<string, number>> = {
-  "light:aurora:--card-bg/--card-bg-elevated": 1.021,
-  "light:porcelain:--card-bg/--card-bg-elevated": 1.018,
-  "dark:aurora:--inset/--control-bg": 1.017,
-  "dark:porcelain:--inset/--control-bg": 1.015,
-  "dark:deepseek:--inset/--control-bg": 1.013,
-  "dark:claude:--inset/--control-bg": 1.026,
-  "dark:cossui:--stage-bg/--card-bg": 1.018,
-  "dark:cossui:--card-bg/--card-bg-elevated": 1.028,
-};
+const PHONE_MEDIA_RE =
+  /max-width:\s*(?:767\.98|767|768)px|width\s*<=\s*(?:767\.98|767|768)px/i;
 
-const PHONE_MEDIA_RE = /max-width:\s*(?:767\.98|767|768)px/i;
+function discoverMatrixThemes(blocks: ThemeTokenBlocks): string[] {
+  const themes = new Set<string>(["sky"]);
+  for (const key of blocks.keys()) {
+    const [mode, theme] = key.split(":");
+    if ((mode === "light" || mode === "dark") && theme) themes.add(theme);
+  }
+  return [...themes].sort();
+}
+
+function readSurfaceContrastBaseline(): Record<string, number> {
+  if (!existsSync(SURFACE_DISTINGUISHABILITY_BASELINE_PATH)) return {};
+  try {
+    const parsed = JSON.parse(
+      readFileSync(SURFACE_DISTINGUISHABILITY_BASELINE_PATH, "utf8"),
+    ) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, number> = {};
+    for (const [key, value] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+        result[key] = value;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
 
 function parseHexColor(hex: string): RgbaColor | null {
   const clean = hex.replace(/^#/, "");
@@ -4864,8 +4883,9 @@ function parseThemeTokenBlocks(tokensCssText: string): ThemeTokenBlocks {
         targets.push({ mode: "dark", theme: darkMatch[1].toLowerCase() });
         return;
       }
-      const lightMatch =
-        /^(?:html)?\[data-theme=["']([a-z0-9-]+)["']\]$/i.exec(selector);
+      const lightMatch = /^(?:html)?\[data-theme=["']([a-z0-9-]+)["']\]$/i.exec(
+        selector,
+      );
       if (lightMatch?.[1]) {
         targets.push({ mode: "light", theme: lightMatch[1].toLowerCase() });
       }
@@ -4884,22 +4904,30 @@ function parseThemeTokenBlocks(tokensCssText: string): ThemeTokenBlocks {
     });
   };
   const phoneAtRules = new WeakSet<csstree.Atrule>();
+  let mediaDepth = 0;
   let phoneDepth = 0;
   csstree.walk(ast, {
     enter(node: csstree.CssNode) {
+      if (node.type === "Atrule" && node.name.toLowerCase() === "media") {
+        mediaDepth += 1;
       if (
-        node.type === "Atrule" &&
-        node.name.toLowerCase() === "media" &&
         node.prelude &&
         PHONE_MEDIA_RE.test(csstree.generate(node.prelude))
       ) {
         phoneAtRules.add(node);
         phoneDepth += 1;
       }
-      if (node.type === "Rule") recordRule(node, phoneDepth > 0);
+      }
+      if (node.type === "Rule") {
+        if (mediaDepth > 0 && phoneDepth === 0) return;
+        recordRule(node, phoneDepth > 0);
+      }
     },
     leave(node: csstree.CssNode) {
-      if (node.type === "Atrule" && phoneAtRules.has(node)) phoneDepth -= 1;
+      if (node.type === "Atrule" && node.name.toLowerCase() === "media") {
+        if (phoneAtRules.has(node)) phoneDepth -= 1;
+        mediaDepth -= 1;
+      }
     },
   });
   return blocks;
@@ -4934,19 +4962,92 @@ function resolveThemeTokens(
   return resolved;
 }
 
+export function collectSurfaceDistinguishabilityRatios(
+  tokensCssText: string,
+): Record<string, number> {
+  const blocks = parseThemeTokenBlocks(tokensCssText);
+  const themes = discoverMatrixThemes(blocks);
+  const hasPhoneOverrides = [...blocks.keys()].some((key) =>
+    key.endsWith(":phone"),
+  );
+  const ratios: Record<string, number> = {};
+  for (const mode of ["light", "dark"] as const) {
+    for (const theme of themes) {
+      const variants: Array<{ phone: boolean }> = [{ phone: false }];
+      if (hasPhoneOverrides) variants.push({ phone: true });
+      for (const variant of variants) {
+        const tokens = resolveThemeTokens(blocks, mode, theme, variant.phone);
+        const surfaces = new Map<string, RgbaColor>();
+        for (const surface of FULL_MATRIX_SURFACES) {
+          const value = tokens.get(surface);
+          const color =
+            value === undefined ? null : parseCssColor(value, tokens);
+          if (color) surfaces.set(surface, color);
+        }
+        for (const [first, second] of FULL_MATRIX_SURFACE_PAIRS) {
+          const a = surfaces.get(first);
+          const b = surfaces.get(second);
+          if (!a || !b) continue;
+          const ratio = contrastRatioRgba(a, b);
+          if (ratio < SURFACE_DISTINGUISHABILITY_MIN) {
+            const floorKey = `${mode}:${theme}${variant.phone ? ":phone" : ""}:${first}/${second}`;
+            ratios[floorKey] = ratio;
+          }
+        }
+      }
+    }
+  }
+  return ratios;
+}
+
+function writeSurfaceContrastBaseline(): boolean {
+  const tokensPath = path.join(ROOT, "app", "src", "styles", "tokens.css");
+  const ratios = collectSurfaceDistinguishabilityRatios(
+    readFileSync(tokensPath, "utf8"),
+  );
+  const existing = readSurfaceContrastBaseline();
+  const next: Record<string, number> = {};
+  const errors: string[] = [];
+  for (const [key, ratio] of Object.entries(ratios).sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const floor = Math.floor(ratio * 1000) / 1000;
+    const previous = existing[key];
+    if (previous !== undefined && floor > previous) {
+      errors.push(
+        `${key}: current ${ratio.toFixed(3)}:1 would raise baseline floor ${previous.toFixed(3)}:1; --write-surface-baseline can only lower floors`,
+      );
+      continue;
+    }
+    next[key] = floor;
+  }
+  if (errors.length > 0) {
+    for (const error of errors) console.error(`  ${error}`);
+    return false;
+  }
+  writeFileSync(
+    SURFACE_DISTINGUISHABILITY_BASELINE_PATH,
+    `${JSON.stringify(next, null, 2)}\n`,
+    "utf8",
+  );
+  return true;
+}
+
 export function findFullMatrixContrastViolations(
   tokensCssText: string,
   rel = "app/src/styles/tokens.css",
+  floors: Readonly<Record<string, number>> = {},
 ): Violation[] {
   const found: Violation[] = [];
   const blocks = parseThemeTokenBlocks(tokensCssText);
+  const themes = discoverMatrixThemes(blocks);
   const hasPhoneOverrides = [...blocks.keys()].some((key) =>
     key.endsWith(":phone"),
   );
   const rule = "Rule 25 (css-full-matrix-contrast)";
 
   for (const mode of ["light", "dark"] as const) {
-    for (const theme of FULL_MATRIX_THEMES) {
+    for (const theme of themes) {
       const variants: Array<{ phone: boolean; suffix: string }> = [
         { phone: false, suffix: "" },
       ];
@@ -5100,15 +5201,49 @@ export function findFullMatrixContrastViolations(
           const b = surfaces.get(second);
           if (!a || !b) continue;
           const ratio = contrastRatioRgba(a, b);
-          if (ratio >= SURFACE_DISTINGUISHABILITY_MIN) continue;
           const floorKey = `${mode}:${theme}${variant.phone ? ":phone" : ""}:${first}/${second}`;
-          const floor = SURFACE_DISTINGUISHABILITY_FLOORS[floorKey];
-          if (floor !== undefined && ratio >= floor) continue;
+          const floor = floors[floorKey];
+          if (ratio >= SURFACE_DISTINGUISHABILITY_MIN) {
+            if (floor !== undefined) {
           found.push({
             rule,
             file: rel,
-            message: `Theme ${label} surfaces ${first} and ${second} are not distinguishable (${ratio.toFixed(3)}:1, minimum ${SURFACE_DISTINGUISHABILITY_MIN.toFixed(2)}:1${floor !== undefined ? `, baseline floor ${floor.toFixed(3)}:1` : ""})`,
+                message: `Theme ${label} surfaces ${first} and ${second} now pass (${ratio.toFixed(3)}:1); remove stale baseline floor ${floor.toFixed(3)}:1 from scripts/surface-contrast-baseline.json`,
           });
+        }
+            continue;
+          }
+          if (floor === undefined) {
+            found.push({
+              rule,
+              file: rel,
+              message: `Theme ${label} surfaces ${first} and ${second} are not distinguishable (${ratio.toFixed(3)}:1, minimum ${SURFACE_DISTINGUISHABILITY_MIN.toFixed(2)}:1) and have no baseline floor`,
+            });
+            continue;
+          }
+          if (floor > SURFACE_DISTINGUISHABILITY_MIN) {
+            found.push({
+              rule,
+              file: rel,
+              message: `Baseline floor for ${floorKey} is ${floor.toFixed(3)}:1, above the ${SURFACE_DISTINGUISHABILITY_MIN.toFixed(2)}:1 minimum; floors may only lower`,
+            });
+            continue;
+          }
+          if (ratio < floor) {
+            found.push({
+              rule,
+              file: rel,
+              message: `Theme ${label} surfaces ${first} and ${second} dropped to ${ratio.toFixed(3)}:1, below baseline floor ${floor.toFixed(3)}:1`,
+            });
+            continue;
+          }
+          if (ratio > floor + 0.001) {
+            found.push({
+              rule,
+              file: rel,
+              message: `Theme ${label} surfaces ${first} and ${second} improved to ${ratio.toFixed(3)}:1; lower baseline floor ${floor.toFixed(3)}:1 with \`bun scripts/check-arch.ts --write-surface-baseline\``,
+            });
+          }
         }
       }
     }
@@ -5135,7 +5270,10 @@ const STYLE_DEBT_CATEGORIES: readonly StyleDebtCategory[] = [
   "layerSpecks",
 ];
 
-type StyleDebtCounts = Record<string, Partial<Record<StyleDebtCategory, number>>>;
+type StyleDebtCounts = Record<
+  string,
+  Partial<Record<StyleDebtCategory, number>>
+>;
 
 const STYLE_DEBT_BASELINE_PATH = path.join(
   ROOT,
@@ -5196,9 +5334,7 @@ export function collectStyleDebt(
   rootDir = path.join(ROOT, "app", "src"),
 ): StyleDebtCounts {
   const counts: StyleDebtCounts = {};
-  const files = collectFiles(rootDir, (name) =>
-    /\.(?:tsx?|css)$/.test(name),
-  );
+  const files = collectFiles(rootDir, (name) => /\.(?:tsx?|css)$/.test(name));
   for (const file of files) {
     const rel = relPath(file);
     if (isVendorFile(rel)) continue;
@@ -5261,12 +5397,18 @@ export function collectStyleDebt(
           "curves",
           countStyleDebtMatches(textValue, /cubic-bezier\(/g),
         );
+        addStyleDebt(counts, rel, "radii", countArbitraryRadiusDebt(textValue));
         addStyleDebt(
           counts,
           rel,
-          "radii",
-          countArbitraryRadiusDebt(textValue),
+          "importants",
+          countStyleDebtMatches(textValue, /!important\b/g),
         );
+        for (const match of textValue.matchAll(/\bz-\[(\d+)\]/g)) {
+          if (Number(match[1]) >= 45) {
+            addStyleDebt(counts, rel, "layerSpecks", 1);
+          }
+        }
       }
       if (
         ts.isPropertyAssignment(node) &&
@@ -5277,6 +5419,21 @@ export function collectStyleDebt(
       ) {
         addStyleDebt(counts, rel, "springs", 1);
       }
+      if (
+        ts.isPropertyAssignment(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === "zIndex"
+      ) {
+        const initializer = unwrapExpr(node.initializer);
+        const value = ts.isNumericLiteral(initializer)
+          ? Number(initializer.text)
+          : ts.isStringLiteralLike(initializer)
+            ? Number(initializer.text)
+            : Number.NaN;
+        if (Number.isFinite(value) && value >= 45) {
+          addStyleDebt(counts, rel, "layerSpecks", 1);
+        }
+      }
       ts.forEachChild(node, visit);
     };
     visit(sf);
@@ -5284,17 +5441,54 @@ export function collectStyleDebt(
   return counts;
 }
 
+let styleDebtBaselineError: string | null = null;
+
+function canonicalStyleDebtJson(counts: StyleDebtCounts): string {
+  const sorted: StyleDebtCounts = {};
+  for (const file of Object.keys(counts).sort()) {
+    const entry = counts[file] ?? {};
+    const sortedEntry: Partial<Record<StyleDebtCategory, number>> = {};
+    for (const category of STYLE_DEBT_CATEGORIES) {
+      const value = entry[category];
+      if (typeof value === "number" && value > 0) sortedEntry[category] = value;
+    }
+    if (Object.keys(sortedEntry).length > 0) sorted[file] = sortedEntry;
+  }
+  return `${JSON.stringify(sorted, null, 2)}\n`;
+}
+
+function styleDebtChecksum(counts: StyleDebtCounts): string {
+  return `sha256:${createHash("sha256").update(canonicalStyleDebtJson(counts)).digest("hex")}`;
+}
+
 function readStyleDebtBaseline(): StyleDebtCounts {
+  styleDebtBaselineError = null;
   if (!existsSync(STYLE_DEBT_BASELINE_PATH)) return {};
   try {
     const parsed = JSON.parse(
       readFileSync(STYLE_DEBT_BASELINE_PATH, "utf8"),
     ) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      styleDebtBaselineError =
+        "scripts/style-debt-baseline.json is not a JSON object; run --write-style-debt after fixing it";
       return {};
     }
-    return parsed as StyleDebtCounts;
+    const { _checksum: checksum, ...entries } = parsed as Record<
+      string,
+      unknown
+    >;
+    const counts = entries as StyleDebtCounts;
+    if (
+      typeof checksum !== "string" ||
+      checksum !== styleDebtChecksum(counts)
+    ) {
+      styleDebtBaselineError =
+        "scripts/style-debt-baseline.json checksum mismatch; edit the baseline only through `bun scripts/check-arch.ts --write-style-debt`";
+    }
+    return counts;
   } catch {
+    styleDebtBaselineError =
+      "scripts/style-debt-baseline.json is not valid JSON; run --write-style-debt after fixing it";
     return {};
   }
 }
@@ -5357,9 +5551,13 @@ function writeStyleDebtBaseline(): boolean {
     for (const error of errors) console.error(`  ${error}`);
     return false;
   }
+  const sortedNext: StyleDebtCounts = {};
+  for (const file of Object.keys(next).sort()) {
+    sortedNext[file] = next[file] ?? {};
+  }
   writeFileSync(
     STYLE_DEBT_BASELINE_PATH,
-    `${JSON.stringify(next, null, 2)}\n`,
+    `${JSON.stringify({ _checksum: styleDebtChecksum(sortedNext), ...sortedNext }, null, 2)}\n`,
     "utf8",
   );
   return true;
@@ -5368,6 +5566,13 @@ function writeStyleDebtBaseline(): boolean {
 function checkStyleDebtRatchet(): void {
   const current = collectStyleDebt();
   const baseline = readStyleDebtBaseline();
+  if (styleDebtBaselineError) {
+    violations.push({
+      rule: "Rule 26 (style-debt-ratchet)",
+      file: "scripts/style-debt-baseline.json",
+      message: styleDebtBaselineError,
+    });
+  }
   for (const violation of findStyleDebtViolations(current, baseline)) {
     violations.push(violation);
   }
@@ -5375,10 +5580,111 @@ function checkStyleDebtRatchet(): void {
 
 /* ── Rule 27: Hover-reveal actions must have touch and focus counterparts ── */
 
-const HOVER_REVEAL_TOKEN_RE = /^(?:.*:)?group-hover(?:\/[\w-]+)?:/;
+const HOVER_VARIANT_RE = /(?:^|:)(group-hover(?:\/[\w-]+)?|hover):(.*)$/;
 const TOUCH_VARIANT_TOKEN_RE = /^(?:.*:)?touch:/;
 const FOCUS_COUNTERPART_TOKEN_RE =
   /^(?:.*:)?(?:group-)?focus-(?:visible|within)(?:\/[\w-]+)?:/;
+const REVEAL_UTILITY_RE =
+  /^(?:opacity-|visible$|invisible$|hidden$|block$|flex$|grid$|inline(?:-block|-flex|-grid)?$|table$|contents$|translate-|scale-|rotate-|pointer-events-|max-h-|max-w-|grid-rows-|grid-cols-)/;
+const BASE_HIDDEN_TOKEN_RE =
+  /^(?:.*:)?(?:opacity-0|invisible|hidden|scale-0|translate-[xy]-full|-translate-[xy]-full|max-h-0|pointer-events-none)$/;
+
+function revealHoverKind(token: string): "group" | "plain" | null {
+  const match = HOVER_VARIANT_RE.exec(token);
+  if (!match) return null;
+  if (!REVEAL_UTILITY_RE.test(match[2] ?? "")) return null;
+  return match[1]?.startsWith("group-hover") ? "group" : "plain";
+}
+
+function collectClassStrings(
+  expr: ts.Expression,
+  sf: ts.SourceFile,
+  declarations: ReadonlyMap<string, ts.Expression>,
+  seen: Set<string> = new Set(),
+  onResolved?: (node: ts.Expression) => void,
+): string[] {
+  const node = unwrapExpr(expr);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return [node.text];
+  }
+  if (ts.isTemplateExpression(node)) {
+    return [
+      node.head.text,
+      ...node.templateSpans.map((span) => span.literal.text),
+    ];
+  }
+  if (ts.isConditionalExpression(node)) {
+    return [
+      ...collectClassStrings(node.whenTrue, sf, declarations, seen, onResolved),
+      ...collectClassStrings(
+        node.whenFalse,
+        sf,
+        declarations,
+        seen,
+        onResolved,
+      ),
+    ];
+  }
+  if (ts.isBinaryExpression(node)) {
+    return [
+      ...collectClassStrings(node.left, sf, declarations, seen, onResolved),
+      ...collectClassStrings(node.right, sf, declarations, seen, onResolved),
+    ];
+  }
+  if (ts.isCallExpression(node)) {
+    return node.arguments.flatMap((arg) =>
+      ts.isExpression(arg)
+        ? collectClassStrings(arg, sf, declarations, seen, onResolved)
+        : [],
+    );
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    return node.elements.flatMap((element) =>
+      ts.isExpression(element)
+        ? collectClassStrings(element, sf, declarations, seen, onResolved)
+        : [],
+    );
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((prop) => {
+      if (ts.isPropertyAssignment(prop)) {
+        return collectClassStrings(
+          prop.initializer,
+          sf,
+          declarations,
+          seen,
+          onResolved,
+        );
+      }
+      if (ts.isShorthandPropertyAssignment(prop)) {
+        return collectClassStrings(
+          prop.name,
+          sf,
+          declarations,
+          seen,
+          onResolved,
+        );
+      }
+      return [];
+    });
+  }
+  if (ts.isIdentifier(node)) {
+    if (seen.has(node.text)) return [];
+    const initializer = declarations.get(node.text);
+    if (!initializer) return [];
+    onResolved?.(initializer);
+    const nextSeen = new Set(seen);
+    nextSeen.add(node.text);
+    return collectClassStrings(
+      initializer,
+      sf,
+      declarations,
+      nextSeen,
+      onResolved,
+    );
+  }
+  return [];
+}
 
 export function findHoverRevealViolations(
   sf: ts.SourceFile,
@@ -5387,36 +5693,132 @@ export function findHoverRevealViolations(
   const normalized = toPosix(relFile);
   if (!normalized.startsWith("app/src/") || isVendorFile(normalized)) return [];
   const found: Violation[] = [];
-  const visit = (node: ts.Node) => {
-    if (isTextNode(node)) {
-      const tokens = node.text.split(/\s+/).filter(Boolean);
-      const hoverTokens = tokens.filter((token) =>
-        HOVER_REVEAL_TOKEN_RE.test(token),
-      );
-      if (hoverTokens.length > 0) {
-        const hasTouch = tokens.some((token) =>
-          TOUCH_VARIANT_TOKEN_RE.test(token),
+  const seenViolations = new Set<string>();
+  const declarations = new Map<string, ts.Expression>();
+  const collectDeclarations = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      !declarations.has(node.name.text)
+    ) {
+      declarations.set(node.name.text, node.initializer);
+    }
+    ts.forEachChild(node, collectDeclarations);
+  };
+  collectDeclarations(sf);
+
+  const handledRanges: Array<{ start: number; end: number }> = [];
+  const checkClassGroup = (strings: string[], lineNode: ts.Node) => {
+    const tokens = strings.join(" ").split(/\s+/).filter(Boolean);
+    const hasBaseHidden = tokens.some((token) =>
+      BASE_HIDDEN_TOKEN_RE.test(token),
         );
+    const revealTokens = tokens.filter((token) => {
+      const kind = revealHoverKind(token);
+      if (!kind) return false;
+      return kind === "group" || hasBaseHidden;
+    });
+    if (revealTokens.length === 0) return;
+    const hasTouch = tokens.some((token) => TOUCH_VARIANT_TOKEN_RE.test(token));
         const hasFocus = tokens.some((token) =>
           FOCUS_COUNTERPART_TOKEN_RE.test(token),
         );
-        if (!hasTouch || !hasFocus) {
+    if (hasTouch && hasFocus) return;
           const missing = [
             !hasTouch ? "touch:" : null,
             !hasFocus ? "focus-visible:/focus-within:" : null,
           ].filter(Boolean);
+    const line = lineOf(sf, lineNode);
+    const key = `${line}:${revealTokens[0]}`;
+    if (seenViolations.has(key)) return;
+    seenViolations.add(key);
           found.push({
             rule: "Rule 27 (ui-hover-reveal-touch-focus)",
             file: normalized,
-            line: lineOf(sf, node),
-            message: `Hover-reveal class "${hoverTokens[0]}" needs ${missing.join(" and ")} counterpart(s) in the same class string`,
+      line,
+      message: `Hover-reveal class "${revealTokens[0]}" needs ${missing.join(" and ")} counterpart(s) in the same class string`,
+    });
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      for (const attr of node.attributes.properties) {
+        if (!ts.isJsxAttribute(attr)) continue;
+        const name = attr.name.getText(sf);
+        if (name !== "className" && name !== "class") continue;
+        if (!attr.initializer) continue;
+        let expr: ts.Expression | null = null;
+        if (ts.isStringLiteral(attr.initializer)) {
+          expr = attr.initializer;
+        } else if (
+          ts.isJsxExpression(attr.initializer) &&
+          attr.initializer.expression
+        ) {
+          expr = attr.initializer.expression;
+        }
+        if (!expr) continue;
+        const strings = collectClassStrings(
+          expr,
+          sf,
+          declarations,
+          new Set(),
+          (resolved) => {
+            handledRanges.push({
+              start: resolved.getStart(sf),
+              end: resolved.getEnd(),
           });
+          },
+        );
+        handledRanges.push({ start: expr.getStart(sf), end: expr.getEnd() });
+        checkClassGroup(strings, expr);
+      }
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = unwrapExpr(node.expression);
+      const calleeName = ts.isIdentifier(callee)
+        ? callee.text
+        : ts.isPropertyAccessExpression(callee)
+          ? callee.name.text
+          : "";
+      if (
+        ["cn", "clsx", "classNames", "twMerge", "twJoin"].includes(calleeName)
+      ) {
+        const start = node.getStart(sf);
+        const end = node.getEnd();
+        if (
+          !handledRanges.some(
+            (range) => start >= range.start && end <= range.end,
+          )
+        ) {
+          const strings = node.arguments.flatMap((arg) =>
+            ts.isExpression(arg)
+              ? collectClassStrings(arg, sf, declarations)
+              : [],
+          );
+          handledRanges.push({ start, end });
+          checkClassGroup(strings, node);
         }
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
+
+  const visitText = (node: ts.Node) => {
+    if (isTextNode(node)) {
+      const start = node.getStart(sf);
+      if (
+        !handledRanges.some(
+          (range) => start >= range.start && start < range.end,
+        )
+      ) {
+        checkClassGroup([node.text], node);
+      }
+    }
+    ts.forEachChild(node, visitText);
+  };
+  visitText(sf);
   return found;
 }
 
@@ -5530,7 +5932,14 @@ export function findChatDirAutoViolations(
           hasDir = true;
           dirValue = jsxAttrStringValue(attr);
         } else if (name === "contentEditable") {
-          hasContentEditable = true;
+          const value = jsxAttrStringValue(attr);
+          const explicitlyFalse =
+            value === "false" ||
+            (attr.initializer !== undefined &&
+              ts.isJsxExpression(attr.initializer) &&
+              attr.initializer.expression !== undefined &&
+              attr.initializer.expression.kind === ts.SyntaxKind.FalseKeyword);
+          if (!explicitlyFalse) hasContentEditable = true;
         } else if (name === "role") {
           roleValue = jsxAttrStringValue(attr);
         } else if (name === "type") {
@@ -5577,13 +5986,45 @@ export function findClipboardBypassViolations(
   if (!normalized.startsWith("app/src/") || isVendorFile(normalized)) return [];
   if (normalized === "app/src/lib/clipboard.ts") return [];
   const found: Violation[] = [];
-  const isNavigatorExpr = (expr: ts.Expression): boolean => {
+  const navigatorAliases = new Set<string>();
+  const isDirectNavigatorExpr = (expr: ts.Expression): boolean => {
     const text = expr.getText(sf).trim();
     return (
       text === "navigator" ||
       text === "globalThis.navigator" ||
       text === "window.navigator"
     );
+  };
+  const isNavigatorExpr = (expr: ts.Expression): boolean => {
+    const unwrapped = unwrapExpr(expr);
+    if (isDirectNavigatorExpr(unwrapped)) return true;
+    return ts.isIdentifier(unwrapped) && navigatorAliases.has(unwrapped.text);
+  };
+  const collectAliases = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      isNavigatorExpr(node.initializer)
+    ) {
+      navigatorAliases.add(node.name.text);
+    }
+    ts.forEachChild(node, collectAliases);
+  };
+  for (let pass = 0; pass < 8; pass += 1) {
+    const before = navigatorAliases.size;
+    collectAliases(sf);
+    if (navigatorAliases.size === before) break;
+  }
+  const clipboardPropertyName = (name: ts.PropertyName): boolean => {
+    if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) {
+      return name.text === "clipboard";
+    }
+    if (ts.isComputedPropertyName(name)) {
+      const expr = unwrapExpr(name.expression);
+      return ts.isStringLiteralLike(expr) && expr.text === "clipboard";
+    }
+    return false;
   };
   const visit = (node: ts.Node) => {
     if (
@@ -5614,6 +6055,31 @@ export function findClipboardBypassViolations(
           'Direct navigator["clipboard"] access is forbidden; use writeClipboard/readClipboard from @/lib/clipboard',
       });
     }
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      isNavigatorExpr(node.initializer)
+    ) {
+      for (const element of node.name.elements) {
+        const propertyName = element.propertyName ?? element.name;
+        if (
+          ts.isIdentifier(propertyName) ||
+          ts.isStringLiteralLike(propertyName) ||
+          ts.isComputedPropertyName(propertyName)
+        ) {
+          if (clipboardPropertyName(propertyName)) {
+            found.push({
+              rule: "Rule 30 (ui-clipboard-helper)",
+              file: normalized,
+              line: lineOf(sf, node),
+              message:
+                "Destructuring navigator.clipboard is forbidden; use writeClipboard/readClipboard from @/lib/clipboard",
+            });
+          }
+        }
+      }
+    }
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -5623,8 +6089,8 @@ export function findClipboardBypassViolations(
 /* ── Rule 31: Control scale tokens and button primitive sizes ── */
 
 const CONTROL_SCALE_TOKENS: Readonly<Record<string, string>> = {
-  "--ctl-xs": "24px",
-  "--ctl-2xs": "28px",
+  "--ctl-2xs": "24px",
+  "--ctl-xs": "28px",
   "--ctl-sm": "32px",
   "--ctl-md": "40px",
   "--ctl-lg": "48px",
@@ -5646,6 +6112,9 @@ export function findControlScaleViolations(
   tokensCssText: string,
   relButton = "app/src/components/ui/button.tsx",
   relTokens = "app/src/styles/tokens.css",
+  extraControls: ReadonlyArray<{ rel: string; source: string }> = [],
+  stylesCssText?: string,
+  relStyles = "app/src/styles.css",
 ): Violation[] {
   const found: Violation[] = [];
   const rule = "Rule 31 (ui-control-scale-tokens)";
@@ -5697,14 +6166,20 @@ export function findControlScaleViolations(
             getPropertyNameText(prop.name) === "variants" &&
             ts.isObjectLiteralExpression(unwrapExpr(prop.initializer))
           ) {
-            const variants = unwrapExpr(prop.initializer) as ts.ObjectLiteralExpression;
+            const variants = unwrapExpr(
+              prop.initializer,
+            ) as ts.ObjectLiteralExpression;
             for (const variantProp of variants.properties) {
               if (
                 ts.isPropertyAssignment(variantProp) &&
                 getPropertyNameText(variantProp.name) === "size" &&
-                ts.isObjectLiteralExpression(unwrapExpr(variantProp.initializer))
+                ts.isObjectLiteralExpression(
+                  unwrapExpr(variantProp.initializer),
+                )
               ) {
-                sizeObject = unwrapExpr(variantProp.initializer) as ts.ObjectLiteralExpression;
+                sizeObject = unwrapExpr(
+                  variantProp.initializer,
+                ) as ts.ObjectLiteralExpression;
               }
             }
           }
@@ -5718,7 +6193,8 @@ export function findControlScaleViolations(
     found.push({
       rule,
       file: relButton,
-      message: "Button primitive must define cva size variants backed by the control scale",
+      message:
+        "Button primitive must define cva size variants backed by the control scale",
     });
   } else {
     const sizeClasses = new Map<string, string>();
@@ -5752,6 +6228,7 @@ export function findControlScaleViolations(
     }
   }
 
+  const scanRawHex = (source: ts.SourceFile, rel: string) => {
   const visit = (node: ts.Node) => {
     if (isTextNode(node)) {
       const hexes = [...node.text.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map(
@@ -5760,15 +6237,39 @@ export function findControlScaleViolations(
       if (hexes.length > 0) {
         found.push({
           rule,
-          file: relButton,
-          line: lineOf(sf, node),
+            file: rel,
+            line: lineOf(source, node),
           message: `Control primitive must use design tokens instead of raw hex ${hexes.join(", ")}`,
         });
       }
     }
     ts.forEachChild(node, visit);
   };
-  visit(sf);
+    visit(source);
+  };
+  scanRawHex(sf, relButton);
+  for (const control of extraControls) {
+    if (control.rel === relButton) continue;
+    const controlSf = ts.createSourceFile(
+      control.rel,
+      control.source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    scanRawHex(controlSf, control.rel);
+  }
+  if (
+    stylesCssText !== undefined &&
+    !stylesCssText.includes("var(--ctl-2xs)")
+  ) {
+    found.push({
+      rule,
+      file: relStyles,
+      message:
+        "Control scale token --ctl-2xs must be consumed (for example as a minimum control height)",
+    });
+  }
   return found;
 }
 
@@ -5801,78 +6302,296 @@ function composerTagKind(tagName: string): string {
   return /^[a-z]/.test(tagName) ? `tag:${tagName}` : `component:${tagName}`;
 }
 
-function classifyComposerExpression(
+type ComposerSlotNode = ts.JsxChild | ts.Expression;
+
+function composerPathKey(parentPath: string, kind: string): string {
+  return parentPath ? `${parentPath}>${kind}` : kind;
+}
+
+function addComposerKind(
+  counts: Record<string, number>,
+  parentPath: string,
+  kind: string,
+): string {
+  const key = composerPathKey(parentPath, kind);
+  counts[key] = (counts[key] ?? 0) + 1;
+  return key;
+}
+
+function collectComposerDeclarations(
+  sf: ts.SourceFile,
+): Map<string, ts.Expression> {
+  const declarations = new Map<string, ts.Expression>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      !declarations.has(node.name.text)
+    ) {
+      declarations.set(node.name.text, node.initializer);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return declarations;
+}
+
+function collectJsxElementsInExpression(
   expr: ts.Expression,
   sf: ts.SourceFile,
-): string[] {
-  const unwrapped = unwrapExpr(expr);
-  if (ts.isJsxElement(unwrapped)) {
-    return [composerTagKind(unwrapped.openingElement.tagName.getText(sf))];
+  out: ts.JsxElement[] = [],
+): ts.JsxElement[] {
+  const node = unwrapExpr(expr);
+  if (ts.isJsxElement(node)) {
+    out.push(node);
+    return out;
   }
-  if (ts.isJsxSelfClosingElement(unwrapped)) {
-    return [composerTagKind(unwrapped.tagName.getText(sf))];
+  if (ts.isConditionalExpression(node)) {
+    collectJsxElementsInExpression(node.whenTrue, sf, out);
+    collectJsxElementsInExpression(node.whenFalse, sf, out);
+    return out;
   }
-  if (ts.isIdentifier(unwrapped)) return [`ident:${unwrapped.text}`];
-  if (ts.isPropertyAccessExpression(unwrapped)) {
-    return [`ident:${unwrapped.getText(sf)}`];
+  if (ts.isBinaryExpression(node)) {
+    collectJsxElementsInExpression(node.left, sf, out);
+    collectJsxElementsInExpression(node.right, sf, out);
+    return out;
   }
-  if (ts.isConditionalExpression(unwrapped)) {
-    return [
-      ...classifyComposerExpression(unwrapped.whenTrue, sf),
-      ...classifyComposerExpression(unwrapped.whenFalse, sf),
-    ];
+  if (ts.isParenthesizedExpression(node)) {
+    collectJsxElementsInExpression(node.expression, sf, out);
+    return out;
+  }
+  if (ts.isCallExpression(node)) {
+    for (const arg of node.arguments) {
+      if (ts.isExpression(arg)) collectJsxElementsInExpression(arg, sf, out);
+    }
+    return out;
+  }
+  if (ts.isArrowFunction(node) && ts.isExpression(node.body)) {
+    collectJsxElementsInExpression(node.body, sf, out);
+  }
+  return out;
+}
+
+function collectComposerExpression(
+  expr: ts.Expression,
+  sf: ts.SourceFile,
+  declarations: ReadonlyMap<string, ts.Expression>,
+  parentPath: string,
+  counts: Record<string, number>,
+  seenIdentifiers: Set<string> = new Set(),
+): void {
+  const node = unwrapExpr(expr);
+  if (ts.isJsxElement(node)) {
+    const kind = composerTagKind(node.openingElement.tagName.getText(sf));
+    const key = addComposerKind(counts, parentPath, kind);
+    collectComposerNodes(
+      node.children,
+      sf,
+      declarations,
+      key,
+      counts,
+      seenIdentifiers,
+    );
+    return;
+  }
+  if (ts.isJsxSelfClosingElement(node)) {
+    addComposerKind(
+      counts,
+      parentPath,
+      composerTagKind(node.tagName.getText(sf)),
+    );
+    return;
+  }
+  if (ts.isIdentifier(node)) {
+    const kind = `ident:${node.text}`;
+    const key = addComposerKind(counts, parentPath, kind);
+    if (seenIdentifiers.has(node.text)) return;
+    const initializer = declarations.get(node.text);
+    if (!initializer) return;
+    const nextSeen = new Set(seenIdentifiers);
+    nextSeen.add(node.text);
+    collectComposerExpression(
+      initializer,
+      sf,
+      declarations,
+      key,
+      counts,
+      nextSeen,
+    );
+    return;
+  }
+  if (ts.isPropertyAccessExpression(node)) {
+    addComposerKind(counts, parentPath, `ident:${node.getText(sf)}`);
+    return;
+  }
+  if (ts.isConditionalExpression(node)) {
+    collectComposerExpression(
+      node.whenTrue,
+      sf,
+      declarations,
+      parentPath,
+      counts,
+      seenIdentifiers,
+    );
+    collectComposerExpression(
+      node.whenFalse,
+      sf,
+      declarations,
+      parentPath,
+      counts,
+      seenIdentifiers,
+    );
+    return;
   }
   if (
-    ts.isBinaryExpression(unwrapped) &&
-    unwrapped.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
   ) {
-    return classifyComposerExpression(unwrapped.right, sf);
+    collectComposerExpression(
+      node.right,
+      sf,
+      declarations,
+      parentPath,
+      counts,
+      seenIdentifiers,
+    );
+    return;
   }
-  if (ts.isCallExpression(unwrapped)) {
-    return [`call:${unwrapped.expression.getText(sf)}`];
+  if (ts.isCallExpression(node)) {
+    const kind = `call:${node.expression.getText(sf)}`;
+    const key = addComposerKind(counts, parentPath, kind);
+    for (const arg of node.arguments) {
+      if (!ts.isExpression(arg)) continue;
+      const unwrapped = unwrapExpr(arg);
+      if (ts.isArrowFunction(unwrapped)) {
+        if (ts.isExpression(unwrapped.body)) {
+          collectComposerExpression(
+            unwrapped.body,
+            sf,
+            declarations,
+            key,
+            counts,
+            seenIdentifiers,
+          );
   }
-  if (unwrapped.kind === ts.SyntaxKind.NullKeyword) return [];
-  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
-    return [`text:${unwrapped.text}`];
+      } else if (
+        ts.isJsxElement(unwrapped) ||
+        ts.isJsxSelfClosingElement(unwrapped)
+      ) {
+        collectComposerExpression(
+          unwrapped,
+          sf,
+          declarations,
+          key,
+          counts,
+          seenIdentifiers,
+        );
   }
-  if (ts.isArrayLiteralExpression(unwrapped)) {
-    return unwrapped.elements.flatMap((element) =>
-      ts.isExpression(element) ? classifyComposerExpression(element, sf) : [],
+  }
+    return;
+  }
+  if (node.kind === ts.SyntaxKind.NullKeyword) return;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    addComposerKind(counts, parentPath, `text:${node.text}`);
+    return;
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    for (const element of node.elements) {
+      if (ts.isExpression(element)) {
+        collectComposerExpression(
+          element,
+          sf,
+          declarations,
+          parentPath,
+          counts,
+          seenIdentifiers,
     );
   }
-  return [`expr:${ts.SyntaxKind[unwrapped.kind]}`];
-}
-
-function classifyComposerChildren(
-  children: readonly ts.JsxChild[],
-  sf: ts.SourceFile,
-): string[] {
-  const kinds: string[] = [];
-  for (const child of children) {
-    if (ts.isJsxText(child)) {
-      const trimmed = child.text.trim();
-      if (trimmed) kinds.push(`text:${trimmed.slice(0, 40)}`);
-      continue;
     }
-    if (ts.isJsxExpression(child)) {
-      if (!child.expression) continue;
-      kinds.push(...classifyComposerExpression(child.expression, sf));
-      continue;
-    }
-    if (ts.isJsxElement(child)) {
-      kinds.push(composerTagKind(child.openingElement.tagName.getText(sf)));
-      continue;
-    }
-    if (ts.isJsxSelfClosingElement(child)) {
-      kinds.push(composerTagKind(child.tagName.getText(sf)));
-      continue;
-    }
-    if (ts.isJsxFragment(child)) kinds.push("fragment");
+    return;
   }
-  return kinds;
+  addComposerKind(counts, parentPath, `expr:${ts.SyntaxKind[node.kind]}`);
 }
 
-function jsxElementClassName(el: ts.JsxElement, sf: ts.SourceFile): string | null {
+function collectComposerNodes(
+  nodes: readonly ComposerSlotNode[],
+  sf: ts.SourceFile,
+  declarations: ReadonlyMap<string, ts.Expression>,
+  parentPath: string,
+  counts: Record<string, number>,
+  seenIdentifiers: Set<string> = new Set(),
+): void {
+  for (const node of nodes) {
+    if (ts.isJsxText(node)) {
+      const trimmed = node.text.trim();
+      if (trimmed && parentPath === "") {
+        addComposerKind(counts, parentPath, `text:${trimmed.slice(0, 40)}`);
+      }
+      continue;
+    }
+    if (ts.isJsxExpression(node)) {
+      if (!node.expression) continue;
+      collectComposerExpression(
+        node.expression,
+        sf,
+        declarations,
+        parentPath,
+        counts,
+        seenIdentifiers,
+      );
+      continue;
+    }
+    if (ts.isJsxElement(node)) {
+      const kind = composerTagKind(node.openingElement.tagName.getText(sf));
+      const key = addComposerKind(counts, parentPath, kind);
+      collectComposerNodes(
+        node.children,
+        sf,
+        declarations,
+        key,
+        counts,
+        seenIdentifiers,
+      );
+      continue;
+    }
+    if (ts.isJsxSelfClosingElement(node)) {
+      addComposerKind(
+        counts,
+        parentPath,
+        composerTagKind(node.tagName.getText(sf)),
+      );
+      continue;
+    }
+    if (ts.isJsxFragment(node)) {
+      const key = addComposerKind(counts, parentPath, "fragment");
+      collectComposerNodes(
+        node.children,
+        sf,
+        declarations,
+        key,
+        counts,
+        seenIdentifiers,
+      );
+      continue;
+    }
+    if (ts.isExpression(node)) {
+      collectComposerExpression(
+        node,
+        sf,
+        declarations,
+        parentPath,
+        counts,
+        seenIdentifiers,
+      );
+    }
+  }
+}
+
+function jsxElementClassName(
+  el: ts.JsxElement,
+  sf: ts.SourceFile,
+): string | null {
   for (const attr of el.openingElement.attributes.properties) {
     if (!ts.isJsxAttribute(attr)) continue;
     if (attr.name.getText(sf) !== "className") continue;
@@ -5884,8 +6603,9 @@ function jsxElementClassName(el: ts.JsxElement, sf: ts.SourceFile): string | nul
 function findComposerSlotElements(
   sf: ts.SourceFile,
   rel: string,
-): Array<{ slotKey: string; element: ts.JsxElement }> {
-  const out: Array<{ slotKey: string; element: ts.JsxElement }> = [];
+): Array<{ slotKey: string; nodes: readonly ComposerSlotNode[] }> {
+  const out: Array<{ slotKey: string; nodes: readonly ComposerSlotNode[] }> =
+    [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxElement(node)) {
       const tag = node.openingElement.tagName.getText(sf);
@@ -5893,11 +6613,13 @@ function findComposerSlotElements(
         rel === "app/src/components/channels/conversation-view.tsx" &&
         tag === "ComposerDock"
       ) {
-        out.push({ slotKey: `${rel}#ComposerDock`, element: node });
+        out.push({ slotKey: `${rel}#ComposerDock`, nodes: node.children });
       }
       if (
         rel === "app/src/components/channels/group-chat-view.tsx" &&
-        (jsxElementClassName(node, sf) ?? "").includes("group-chat-composer-box")
+        (jsxElementClassName(node, sf) ?? "").includes(
+          "group-chat-composer-box",
+        )
       ) {
         const form = node.children.find(
           (child): child is ts.JsxElement =>
@@ -5907,7 +6629,7 @@ function findComposerSlotElements(
         if (form) {
           out.push({
             slotKey: `${rel}#group-chat-composer-box>form`,
-            element: form,
+            nodes: form.children,
           });
         }
       }
@@ -5915,7 +6637,44 @@ function findComposerSlotElements(
         rel === "app/src/components/channels/composer/dock.tsx" &&
         (jsxElementClassName(node, sf) ?? "").includes("chat-composer-box")
       ) {
-        out.push({ slotKey: `${rel}#chat-composer-box`, element: node });
+        out.push({ slotKey: `${rel}#chat-composer-box`, nodes: node.children });
+      }
+    }
+    if (
+      rel === "app/src/components/channels/channel-chat.tsx" &&
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      node.tagName.getText(sf) === "ConversationView"
+    ) {
+      for (const attr of node.attributes.properties) {
+        if (!ts.isJsxAttribute(attr)) continue;
+        const name = attr.name.getText(sf);
+        if (name !== "notice" && name !== "starters") continue;
+        if (
+          attr.initializer &&
+          ts.isJsxExpression(attr.initializer) &&
+          attr.initializer.expression
+        ) {
+          out.push({
+            slotKey: `${rel}#${name}`,
+            nodes: [attr.initializer.expression],
+          });
+        }
+      }
+    }
+    if (
+      rel ===
+        "app/src/components/channels/channel-chat/use-channel-controls.tsx" &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === "notice" &&
+      node.initializer
+    ) {
+      const elements = collectJsxElementsInExpression(node.initializer, sf);
+      if (elements.length > 0) {
+        out.push({
+          slotKey: `${rel}#notice`,
+          nodes: elements,
+        });
       }
     }
     ts.forEachChild(node, visit);
@@ -5930,11 +6689,10 @@ export function collectComposerSlotCounts(
 ): Record<string, Record<string, number>> {
   const normalized = toPosix(relFile);
   const result: Record<string, Record<string, number>> = {};
-  for (const { slotKey, element } of findComposerSlotElements(sf, normalized)) {
+  const declarations = collectComposerDeclarations(sf);
+  for (const { slotKey, nodes } of findComposerSlotElements(sf, normalized)) {
     const counts: Record<string, number> = {};
-    for (const kind of classifyComposerChildren(element.children, sf)) {
-      counts[kind] = (counts[kind] ?? 0) + 1;
-    }
+    collectComposerNodes(nodes, sf, declarations, "", counts);
     result[slotKey] = counts;
   }
   return result;
@@ -6020,13 +6778,28 @@ function checkDesignGuards(): void {
       });
     }
   }
-  const buttonPath = path.join(ROOT, "app", "src", "components", "ui", "button.tsx");
+  const buttonPath = path.join(
+    ROOT,
+    "app",
+    "src",
+    "components",
+    "ui",
+    "button.tsx",
+  );
   const tokensPath = path.join(ROOT, "app", "src", "styles", "tokens.css");
+  const stylesPath = path.join(ROOT, "app", "src", "styles.css");
+  const uiDir = path.join(ROOT, "app", "src", "components", "ui");
+  const extraControls = collectFiles(uiDir, (name) => name.endsWith(".tsx"))
+    .map((file) => ({ rel: relPath(file), source: readFileSync(file, "utf8") }))
+    .filter((entry) => entry.rel !== relPath(buttonPath));
   for (const violation of findControlScaleViolations(
     readFileSync(buttonPath, "utf8"),
     readFileSync(tokensPath, "utf8"),
     relPath(buttonPath),
     relPath(tokensPath),
+    extraControls,
+    readFileSync(stylesPath, "utf8"),
+    relPath(stylesPath),
   )) {
     violations.push(violation);
   }
@@ -6037,12 +6810,21 @@ function checkFullMatrixContrast(): void {
   for (const violation of findFullMatrixContrastViolations(
     readFileSync(tokensPath, "utf8"),
     relPath(tokensPath),
+    readSurfaceContrastBaseline(),
   )) {
     violations.push(violation);
   }
 }
 
 if (import.meta.main) {
+  if (process.argv.includes("--write-surface-baseline")) {
+    if (!writeSurfaceContrastBaseline()) {
+      console.error("Surface contrast baseline was not written.");
+      process.exit(1);
+    }
+    console.log("OK: surface contrast baseline lowered.");
+    process.exit(0);
+  }
   if (process.argv.includes("--write-style-debt")) {
     if (!writeStyleDebtBaseline()) {
       console.error("Style-debt baseline was not written.");

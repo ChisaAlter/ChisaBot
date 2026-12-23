@@ -17,7 +17,14 @@
 @source "../../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));
-@custom-variant touch (@media (hover: none), (pointer: coarse));
+@custom-variant touch {
+  @media (hover: none) {
+    @slot;
+  }
+  @media (pointer: coarse) {
+    @slot;
+  }
+}
 
 html {
   /* 16px root so Tailwind's text-xs/sm/base/xl/2xl land exactly on the 12/14/16/20/24 scale (DESIGN.md §10.2). */
@@ -2510,7 +2517,9 @@ html.dark .sg-card.is-dashed { background: rgba(255, 255, 255, 0.03); border-col
 [data-slot="select-trigger"]:focus-visible:not([aria-invalid="true"]) {
   background-color: var(--glass-3);
 }
-[data-slot="select-trigger"] { min-height: 40px; }
+[data-slot="button"] { min-height: var(--ctl-2xs); }
+[data-slot="select-trigger"] { min-height: var(--ctl-md); }
+[data-slot="select-trigger"][data-size="sm"] { min-height: var(--ctl-xs); }
 [data-slot="switch"][data-size="default"] { width: 40px; height: 24px; }
 [data-slot="switch"][data-size="default"] [data-slot="switch-thumb"] { width: 20px; height: 20px; }
 [data-slot="switch"][data-unchecked] {

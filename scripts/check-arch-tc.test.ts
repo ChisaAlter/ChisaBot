@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import ts from "typescript";
 import {
+  collectComposerSlotCounts,
+  collectStyleDebt,
   FOCUS_VISIBLE_MATCHES_ALLOWLIST,
   findBuiltInThemeAccentContrastViolations,
   findChatDirAutoViolations,
@@ -699,9 +704,82 @@ describe("Rule 25: full-matrix skin contrast", () => {
       focus.some((v) => v.message.includes("--focus must resolve to --accent-ring")),
     ).toBe(true);
   });
+
+  test("discovers new themes dynamically and ignores non-phone media blocks", () => {
+    const newTheme = `${matrixTokens()}\nhtml[data-theme="newtheme"] { --ink-1: #cccccc; }`;
+    const newThemeViolations = findFullMatrixContrastViolations(newTheme);
+    expect(
+      newThemeViolations.some((v) => v.message.includes("newtheme")),
+    ).toBe(true);
+
+    const nonPhone = `${matrixTokens()}\n@media (max-width: 640px) { html[data-theme="sky"] { --ink-1: #cccccc; } }`;
+    expect(findFullMatrixContrastViolations(nonPhone)).toEqual([]);
+
+    const rangePhone = `${matrixTokens()}\n@media (width <= 768px) { html[data-theme="sky"] { --ink-1: #cccccc; } }`;
+    expect(
+      findFullMatrixContrastViolations(rangePhone).some((v) =>
+        v.message.includes("(phone)"),
+      ),
+    ).toBe(true);
+  });
+
+  test("ratchets surface distinguishability floors instead of hardcoding them", () => {
+    const lowSurface = `${matrixTokens({ "--card-bg-elevated": "#f6f6f6" })}\nhtml.dark[data-theme="sky"] { --card-bg-elevated: #efefef; }`;
+    const key = "light:sky:--card-bg/--card-bg-elevated";
+    expect(
+      findFullMatrixContrastViolations(lowSurface).some((v) =>
+        v.message.includes("no baseline floor"),
+      ),
+    ).toBe(true);
+    expect(
+      findFullMatrixContrastViolations(lowSurface, "tokens.css", { [key]: 1.008 }),
+    ).toEqual([]);
+    expect(
+      findFullMatrixContrastViolations(lowSurface, "tokens.css", { [key]: 1.02 }).some(
+        (v) => v.message.includes("below baseline floor"),
+      ),
+    ).toBe(true);
+    expect(
+      findFullMatrixContrastViolations(lowSurface, "tokens.css", { [key]: 1.04 }).some(
+        (v) => v.message.includes("above the 1.03:1 minimum"),
+      ),
+    ).toBe(true);
+    expect(
+      findFullMatrixContrastViolations(matrixTokens(), "tokens.css", { [key]: 1.02 }).some(
+        (v) => v.message.includes("remove stale baseline floor"),
+      ),
+    ).toBe(true);
+    expect(
+      findFullMatrixContrastViolations(lowSurface, "tokens.css", { [key]: 1.001 }).some(
+        (v) => v.message.includes("lower baseline floor"),
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("Rule 26: style-debt ratchet", () => {
+  test("counts TSX arbitrary z-index, zIndex style, and !important", () => {
+    const dir = mkdtempSync(join(tmpdir(), "chisabot-style-debt-"));
+    try {
+      writeFileSync(
+        join(dir, "probe.tsx"),
+        'export const X = () => <div className="z-[50] !important bg-[#fff] rounded-[7px]" style={{ zIndex: 60, color: "#abc" }} />;\n',
+      );
+      const counts = collectStyleDebt(dir);
+      const entry = Object.entries(counts).find(([file]) =>
+        file.endsWith("probe.tsx"),
+      )?.[1];
+      expect(entry).toMatchObject({
+        colors: 2,
+        radii: 1,
+        importants: 1,
+        layerSpecks: 2,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("passes at baseline and fails on increase or unrecorded decrease", () => {
     const baseline = {
       "app/src/a.tsx": { colors: 2, radii: 1 },
@@ -734,6 +812,40 @@ describe("Rule 27: hover reveal touch/focus counterparts", () => {
       "app/src/x.tsx",
     );
     expect(findHoverRevealViolations(good, "app/src/x.tsx")).toEqual([]);
+  });
+
+  test("merges cn() arguments and template strings, ignores non-reveal colors, and checks hover:", () => {
+    const cnGood = sourceFile(
+      '<div className={cn("group-hover:opacity-100", "touch:opacity-100 group-focus-within:opacity-100")} />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(cnGood, "app/src/x.tsx")).toEqual([]);
+    const templateGood = sourceFile(
+      '<div className={`group-hover:opacity-100 $' +
+        '{active ? "x" : ""} touch:opacity-100 focus-visible:opacity-100`} />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(templateGood, "app/src/x.tsx")).toEqual([]);
+    const colorOnly = sourceFile(
+      '<div className="group-hover:text-primary" />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(colorOnly, "app/src/x.tsx")).toEqual([]);
+    const plainHover = sourceFile(
+      '<div className="opacity-0 hover:opacity-100" />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(plainHover, "app/src/x.tsx")).toHaveLength(1);
+    const plainHoverFeedback = sourceFile(
+      '<div className="hover:opacity-95" />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(plainHoverFeedback, "app/src/x.tsx")).toEqual([]);
+    const plainHoverColor = sourceFile(
+      '<div className="hover:text-primary" />',
+      "app/src/x.tsx",
+    );
+    expect(findHoverRevealViolations(plainHoverColor, "app/src/x.tsx")).toEqual([]);
   });
 });
 
@@ -770,6 +882,18 @@ describe("Rule 29: chat inputs dir=auto", () => {
         file,
       ),
     ).toHaveLength(1);
+    expect(
+      findChatDirAutoViolations(
+        sourceFile('<div contentEditable={false} />', file),
+        file,
+      ),
+    ).toEqual([]);
+    expect(
+      findChatDirAutoViolations(
+        sourceFile('<div contentEditable />', file),
+        file,
+      ),
+    ).toHaveLength(1);
   });
 });
 
@@ -789,11 +913,28 @@ describe("Rule 30: clipboard helper", () => {
       ),
     ).toEqual([]);
   });
+
+  test("catches destructuring and navigator aliases", () => {
+    const cases = [
+      "const { clipboard } = navigator;",
+      "const { clipboard: cb } = window.navigator;",
+      'const nav = navigator; nav.clipboard.writeText("x");',
+      'const nav = window.navigator; nav["clipboard"].readText();',
+    ];
+    for (const source of cases) {
+      expect(
+        findClipboardBypassViolations(
+          sourceFile(source, "app/src/x.ts"),
+          "app/src/x.ts",
+        ),
+      ).toHaveLength(1);
+    }
+  });
 });
 
 describe("Rule 31: control scale tokens", () => {
   const tokens =
-    ":root { --ctl-xs: 24px; --ctl-2xs: 28px; --ctl-sm: 32px; --ctl-md: 40px; --ctl-lg: 48px; }";
+    ":root { --ctl-2xs: 24px; --ctl-xs: 28px; --ctl-sm: 32px; --ctl-md: 40px; --ctl-lg: 48px; }";
   const goodButton = `const v = cva("base", { variants: { size: { default: "h-10", xs: "h-6", sm: "h-8", lg: "h-12", icon: "size-8", "icon-xs": "size-6", "icon-sm": "size-7", "icon-lg": "size-10" } } });`;
 
   test("accepts the canonical control scale and rejects drift", () => {
@@ -806,6 +947,32 @@ describe("Rule 31: control scale tokens", () => {
     expect(findControlScaleViolations(goodButton, badTokens)).toMatchObject([
       { rule: "Rule 31 (ui-control-scale-tokens)" },
     ]);
+    const swapped = tokens.replace("--ctl-2xs: 24px", "--ctl-2xs: 28px");
+    expect(findControlScaleViolations(goodButton, swapped)).toMatchObject([
+      { rule: "Rule 31 (ui-control-scale-tokens)" },
+    ]);
+  });
+
+  test("scans other control primitives for raw hex and requires --ctl-2xs consumption", () => {
+    const extra = [
+      {
+        rel: "app/src/components/ui/input.tsx",
+        source: 'export const X = () => <input className="bg-[#fff]" />;',
+      },
+    ];
+    expect(
+      findControlScaleViolations(goodButton, tokens, undefined, undefined, extra),
+    ).toMatchObject([
+      { rule: "Rule 31 (ui-control-scale-tokens)", file: "app/src/components/ui/input.tsx" },
+    ]);
+    expect(
+      findControlScaleViolations(goodButton, tokens, undefined, undefined, [], "button { min-height: 24px; }"),
+    ).toMatchObject([
+      { rule: "Rule 31 (ui-control-scale-tokens)", file: "app/src/styles.css" },
+    ]);
+    expect(
+      findControlScaleViolations(goodButton, tokens, undefined, undefined, [], "button { min-height: var(--ctl-2xs); }"),
+    ).toEqual([]);
   });
 });
 
@@ -833,5 +1000,47 @@ describe("Rule 32: composer-above closed allowlist", () => {
     expect(findComposerSlotViolations(stale, file, allowlist)).toMatchObject([
       { rule: "Rule 32 (ui-composer-slot-allowlist)" },
     ]);
+  });
+
+  test("rejects nested children inside allowed components and expands notice identifiers", () => {
+    const nested = sourceFile(
+      "<ComposerDock><Composer><NewStatusBar /></Composer></ComposerDock>",
+      file,
+    );
+    expect(
+      findComposerSlotViolations(nested, file, {
+        [slotKey]: { "component:Composer": 1 },
+      }),
+    ).toMatchObject([
+      {
+        rule: "Rule 32 (ui-composer-slot-allowlist)",
+        message: expect.stringContaining("component:Composer>component:NewStatusBar"),
+      },
+    ]);
+    const expanded = sourceFile(
+      "const notice = <NewStatusBar />; export const X = () => <ComposerDock>{notice}</ComposerDock>;",
+      file,
+    );
+    expect(
+      findComposerSlotViolations(expanded, file, {
+        [slotKey]: { "ident:notice": 1 },
+      }),
+    ).toMatchObject([
+      {
+        rule: "Rule 32 (ui-composer-slot-allowlist)",
+        message: expect.stringContaining("ident:notice>component:NewStatusBar"),
+      },
+    ]);
+  });
+
+  test("covers notice and starters props passed to ConversationView", () => {
+    const chatFile = "app/src/components/channels/channel-chat.tsx";
+    const sf = sourceFile(
+      "<ConversationView notice={<NewNotice />} starters={<ChatStarters />} />",
+      chatFile,
+    );
+    const counts = collectComposerSlotCounts(sf, chatFile);
+    expect(counts[`${chatFile}#notice`]).toEqual({ "component:NewNotice": 1 });
+    expect(counts[`${chatFile}#starters`]).toEqual({ "component:ChatStarters": 1 });
   });
 });

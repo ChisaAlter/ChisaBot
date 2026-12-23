@@ -17,6 +17,73 @@ import type { UnsafeSqlRunner } from "./db/runtime-tables/types";
  */
 export const DATA_FORMAT = { writes: 1, reads: 1 } as const;
 
+export type DataFormatReleaseRecord = {
+  version: string;
+  writes: number;
+  reads: number;
+  previous?: {
+    version: string;
+    writes: number;
+    reads: number;
+  };
+};
+
+/**
+ * Validates a released data-format record, including the two-version rule:
+ * a release may only raise `writes` when the previous release already raised `reads`
+ * to at least the new `writes`.
+ */
+export function validateDataFormatReleaseRecord(
+  record: DataFormatReleaseRecord,
+): string[] {
+  const errors: string[] = [];
+  const checkPair = (label: string, writes: number, reads: number) => {
+    if (!Number.isSafeInteger(writes) || writes < 1) {
+      errors.push(`${label} writes must be a positive integer`);
+    }
+    if (!Number.isSafeInteger(reads) || reads < 1) {
+      errors.push(`${label} reads must be a positive integer`);
+    }
+    if (
+      Number.isSafeInteger(writes) &&
+      Number.isSafeInteger(reads) &&
+      reads < writes
+    ) {
+      errors.push(`${label} reads (${reads}) must be >= writes (${writes})`);
+    }
+  };
+  checkPair("current", record.writes, record.reads);
+  if (record.previous) {
+    checkPair("previous", record.previous.writes, record.previous.reads);
+    if (record.previous.version === record.version) {
+      errors.push("previous release version must differ from current version");
+    }
+    if (record.writes < record.previous.writes) {
+      errors.push(
+        `writes must not decrease (previous ${record.previous.writes}, current ${record.writes})`,
+      );
+    }
+    if (record.reads < record.previous.reads) {
+      errors.push(
+        `reads must not decrease (previous ${record.previous.reads}, current ${record.reads})`,
+      );
+    }
+    if (
+      record.writes > record.previous.writes &&
+      record.previous.reads < record.writes
+    ) {
+      errors.push(
+        `two-version rule violated: previous release ${record.previous.version} reads ${record.previous.reads}, but current writes ${record.writes}; raise reads in a prior release first`,
+      );
+    }
+  } else if (record.writes > 1 || record.reads > 1) {
+    errors.push(
+      "previous release record is required once writes or reads exceed 1",
+    );
+  }
+  return errors;
+}
+
 export const DATA_FORMAT_FILE = "data-format.json";
 
 export type DataFormatMarker = {
