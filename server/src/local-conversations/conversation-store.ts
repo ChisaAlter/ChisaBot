@@ -6,15 +6,20 @@ import {
 } from "../channels/search-index";
 import { stripInboxContext } from "../conversations/inbox-message";
 import type { Database } from "../db/client";
+import {
+  hasOrganizationMembersTable,
+  organizationScopeSql,
+} from "../organizations/sql";
 import { hasBranchTree, syncBranchNodesFromMessages } from "../thread-branches";
 import { LocalConversationError } from "./message-preparation";
 
 export const THREAD_META_COLUMNS =
-  "id, owner_user_id, agent_id, name, archived, run_id, lock_expires_at, created_at, updated_at, snapshot_sequence";
+  "id, owner_user_id, organization_id, agent_id, name, archived, run_id, lock_expires_at, created_at, updated_at, snapshot_sequence";
 
 export type ThreadMetaRow = {
   id: string;
   owner_user_id: string;
+  organization_id?: string | null;
   agent_id: string;
   name: string | null;
   archived: boolean;
@@ -49,7 +54,7 @@ export function record(row: ThreadMetaRow) {
     name: row.name,
     agentId: row.agent_id,
     createdById: row.owner_user_id,
-    organizationId: "",
+    organizationId: row.organization_id ?? "",
     archived: row.archived,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -84,20 +89,32 @@ export class ConversationStore {
   }
 
   async owned({ threadId, userId }: ThreadIdentity): Promise<ThreadRow> {
-    const row = await this.thread(threadId);
-    if (row.owner_user_id !== userId)
-      throw new LocalConversationError("Thread not found", 404);
-    return row;
+    const scope = organizationScopeSql({
+      hasTable: await hasOrganizationMembersTable(this.database),
+      userParam: "$2",
+    });
+    const rows = await this.database.$client.unsafe<ThreadRow[]>(
+      `SELECT * FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2 ${scope}`,
+      [threadId, userId],
+    );
+    if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
+    return rows[0];
   }
 
   async ownedMeta({
     threadId,
     userId,
   }: ThreadIdentity): Promise<ThreadMetaRow> {
-    const row = await this.threadMeta(threadId);
-    if (row.owner_user_id !== userId)
-      throw new LocalConversationError("Thread not found", 404);
-    return row;
+    const scope = organizationScopeSql({
+      hasTable: await hasOrganizationMembersTable(this.database),
+      userParam: "$2",
+    });
+    const rows = await this.database.$client.unsafe<ThreadMetaRow[]>(
+      `SELECT ${THREAD_META_COLUMNS} FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2 ${scope}`,
+      [threadId, userId],
+    );
+    if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
+    return rows[0];
   }
 
   async threadMessages(threadId: string): Promise<Message[]> {
@@ -165,14 +182,17 @@ export class ConversationStore {
     threadId,
     userId,
   }: ThreadIdentity): Promise<Message[]> {
+    const scope = organizationScopeSql({
+      hasTable: await hasOrganizationMembersTable(this.database),
+      userParam: "$2",
+    });
     const rows = await this.database.$client.unsafe<
       { owner_user_id: string; messages: Message[] }[]
     >(
-      "SELECT owner_user_id, messages FROM chisabot_local_threads WHERE id = $1",
-      [threadId],
+      `SELECT owner_user_id, messages FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2 ${scope}`,
+      [threadId, userId],
     );
-    if (!rows[0] || rows[0].owner_user_id !== userId)
-      throw new LocalConversationError("Thread not found", 404);
+    if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
     return rows[0].messages;
   }
 

@@ -39,6 +39,7 @@ export default defineConfig({
     "./src/db/schema/devices.ts",
     "./src/db/schema/workflows.ts",
     "./src/db/schema/live-panels.ts",
+    "./src/db/schema/organizations.ts",
   ],
   out: "./drizzle",
   dbCredentials: {

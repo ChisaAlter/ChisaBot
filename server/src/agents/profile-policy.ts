@@ -1,3 +1,4 @@
+import { hasPermission } from "../auth/permissions";
 import type { AgentActor, AgentProfile } from "./profile-types";
 
 export function canAccessAgent(
@@ -5,11 +6,12 @@ export function canAccessAgent(
   agent: AgentProfile,
 ): boolean {
   if (agent.deletedAt !== null) return false;
+  if (!hasPermission(actor, "bots.read")) return false;
 
   return (
     agent.visibility === "public" ||
     agent.ownerUserId === actor.id ||
-    actor.role === "admin"
+    hasPermission(actor, "admin.access")
   );
 }
 
@@ -18,8 +20,9 @@ export function canManageAgent(
   agent: AgentProfile,
 ): boolean {
   if (agent.systemOwned || agent.deletedAt !== null) return false;
+  if (!hasPermission(actor, "bots.write")) return false;
 
-  return agent.ownerUserId === actor.id || actor.role === "admin";
+  return agent.ownerUserId === actor.id || hasPermission(actor, "admin.access");
 }
 
 /**
@@ -31,7 +34,8 @@ export function canDeleteAgent(
   agent: AgentProfile,
 ): boolean {
   if (agent.deletedAt !== null) return false;
-  if (agent.systemOwned) return actor.role === "admin";
+  if (!hasPermission(actor, "bots.delete")) return false;
+  if (agent.systemOwned) return hasPermission(actor, "admin.access");
   return canManageAgent(actor, agent);
 }
 

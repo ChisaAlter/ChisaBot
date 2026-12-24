@@ -1,12 +1,16 @@
 import type { BotPersonaConfig } from "../../../shared/bot-persona";
 import type { StarterPrompt } from "../../../shared/starter-templates";
 import type { ApprovalLevel } from "../approvals/level";
+import type { OrgRole, Permission } from "../auth/permissions";
 
 export type AgentVisibility = "public" | "private";
 
 export type AgentActor = {
   id: string;
   role: "admin" | "user";
+  organizationId?: string;
+  orgRole?: OrgRole;
+  permissions?: readonly Permission[];
 };
 
 export type AgentProfile = {

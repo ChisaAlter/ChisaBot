@@ -9,6 +9,7 @@ import {
 function parseCredentialInput(
   value: unknown,
   actorUserId: string,
+  organizationId?: string,
 ): CredentialInput | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -40,6 +41,7 @@ function parseCredentialInput(
     metadata: body.metadata as Record<string, unknown>,
     plaintext: body.plaintext,
     actorUserId,
+    ...(organizationId ? { organizationId } : {}),
   };
 }
 
@@ -61,7 +63,11 @@ export function createCredentialRoutes(options: {
       );
     }
 
-    return context.json({ credentials: await credentialService.list() });
+    return context.json({
+      credentials: await credentialService.list(
+        context.var.actor.organizationId,
+      ),
+    });
   });
 
   routes.post("/", requireUser, jsonWriteBodyLimit, async (context) => {
@@ -75,7 +81,11 @@ export function createCredentialRoutes(options: {
     }
 
     const body = await context.req.json().catch(() => null);
-    const input = parseCredentialInput(body, context.var.actor.id);
+    const input = parseCredentialInput(
+      body,
+      context.var.actor.id,
+      context.var.actor.organizationId,
+    );
     if (!input) {
       return context.json({ error: "Credential input is invalid." }, 400);
     }
@@ -101,7 +111,11 @@ export function createCredentialRoutes(options: {
       }
 
       const body = await context.req.json().catch(() => null);
-      const input = parseCredentialInput(body, context.var.actor.id);
+      const input = parseCredentialInput(
+        body,
+        context.var.actor.id,
+        context.var.actor.organizationId,
+      );
       if (!input) {
         return context.json({ error: "Credential input is invalid." }, 400);
       }
@@ -141,6 +155,7 @@ export function createCredentialRoutes(options: {
           credential: await credentialService.revoke(
             context.req.param("credentialId"),
             context.var.actor.id,
+            context.var.actor.organizationId,
           ),
         });
       } catch (error) {

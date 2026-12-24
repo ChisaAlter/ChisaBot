@@ -5,6 +5,7 @@ import {
 } from "../../../shared/bot-persona";
 import { parseStarterPrompts } from "../../../shared/starter-templates";
 import { isApprovalLevel } from "../approvals/level";
+import { hasPermission } from "../auth/permissions";
 import type { CredentialStore } from "../credentials";
 import type { Database } from "../db/client";
 import {
@@ -223,12 +224,19 @@ function joinedProfiles(executor: DatabaseExecutor, actor: AgentActor) {
 }
 
 function accessFilter(actor: AgentActor) {
-  if (actor.role === "admin") return undefined;
+  const org = actor.organizationId
+    ? or(
+        eq(agentProfiles.organizationId, actor.organizationId),
+        isNull(agentProfiles.organizationId),
+      )
+    : undefined;
+  if (hasPermission(actor, "admin.access")) return org;
 
-  return or(
+  const visibility = or(
     eq(agentProfiles.visibility, "public"),
     eq(agentProfiles.ownerUserId, actor.id),
   );
+  return org ? and(org, visibility) : visibility;
 }
 
 function mapProfile(
@@ -657,6 +665,7 @@ export function createAgentProfileStore(
     await transaction.insert(agentProfiles).values({
       agentId: id,
       ownerUserId: actor.id,
+      organizationId: actor.organizationId ?? null,
       title: input.title,
       roleDescription: input.roleDescription,
       avatarSeed: id,
@@ -951,6 +960,7 @@ export function createAgentProfileStore(
         await transaction.insert(agentProfiles).values({
           agentId: duplicateId,
           ownerUserId: actor.id,
+          organizationId: actor.organizationId ?? null,
           title: source.title,
           roleDescription: source.roleDescription,
           avatarSeed: source.avatarSeed,

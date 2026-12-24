@@ -23,6 +23,7 @@ export const localThreads = pgTable(
   {
     id: text("id").primaryKey(),
     ownerUserId: text("owner_user_id").notNull(),
+    organizationId: text("organization_id"),
     agentId: text("agent_id").notNull(),
     name: text("name"),
     archived: boolean("archived").notNull().default(false),
@@ -53,6 +54,11 @@ export const localThreads = pgTable(
     index("chisabot_local_threads_owner_agent_updated_idx").on(
       table.ownerUserId,
       table.agentId,
+      table.updatedAt.desc().nullsFirst(),
+    ),
+    index("chisabot_local_threads_org_owner_updated_idx").on(
+      table.organizationId,
+      table.ownerUserId,
       table.updatedAt.desc().nullsFirst(),
     ),
     index("chisabot_local_threads_locked_idx")
@@ -324,6 +330,7 @@ export const confirmRequests = pgTable(
   {
     id: text("id").primaryKey(),
     ownerUserId: text("owner_user_id").notNull(),
+    organizationId: text("organization_id"),
     agentId: text("agent_id").notNull(),
     threadId: text("thread_id"),
     toolCallId: text("tool_call_id"),

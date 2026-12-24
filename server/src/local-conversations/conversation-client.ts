@@ -5,6 +5,10 @@ import {
   reportCapacityState,
 } from "../conversations/capacity";
 import { createDshRunJournal } from "../conversations/run-journal";
+import {
+  hasOrganizationMembersTable,
+  organizationValueSql,
+} from "../organizations/sql";
 import { publicErrorMessage } from "../public-error";
 import {
   type ConversationStore,
@@ -35,8 +39,13 @@ export class LocalConversationClient {
         "Thread, user, and agent are required",
         400,
       );
+    const orgValue = organizationValueSql({
+      hasTable: await hasOrganizationMembersTable(this.store.database),
+      userParam: "$2",
+    });
     await this.store.database.$client.unsafe(
-      `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id) VALUES ($1, $2, $3)
+      `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, organization_id)
+       VALUES ($1, $2, $3, ${orgValue})
        ON CONFLICT (id) DO NOTHING`,
       [identity.threadId, identity.userId, identity.agentId],
     );

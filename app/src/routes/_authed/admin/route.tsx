@@ -7,7 +7,10 @@ export const Route = createFileRoute("/_authed/admin")({
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
     );
-    if (user?.role !== "admin") {
+    const isAdmin =
+      user?.permissions?.includes("admin.access") === true ||
+      user?.role === "admin";
+    if (!isAdmin) {
       if (typeof window !== "undefined") {
         toast.info("需要管理员权限才能访问该页面");
       }

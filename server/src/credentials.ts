@@ -28,6 +28,7 @@ export type CredentialStatus = {
   provider: string;
   keyId: string;
   metadata: Record<string, unknown>;
+  organizationId?: string | null;
   revokedAt: Date | null;
 };
 
@@ -42,6 +43,7 @@ export type CredentialStoreValue = {
   keyId: string;
   metadata: Record<string, unknown>;
   encryptedValue: string;
+  organizationId?: string | null;
 };
 
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -101,7 +103,7 @@ export type CredentialStore = {
     input: CredentialStoreValue & { previousCredentialId: string },
     executor?: CredentialExecutor,
   ) => Promise<StoredCredential>;
-  revoke: (id: string, executor?: CredentialExecutor) => Promise<Date>;
+  revoke: (id: string, executor?: CredentialExecutor, organizationId?: string) => Promise<Date>;
   /** Whether this credential exists and has not been revoked. */
   isLive: (id: string, executor?: CredentialExecutor) => Promise<boolean>;
   /**
@@ -125,7 +127,7 @@ export type CredentialSecretReader = {
 };
 
 export type CredentialStatusReader = {
-  list: () => Promise<CredentialStatus[]>;
+  list: (organizationId?: string) => Promise<CredentialStatus[]>;
 };
 
 export type ModelCredentialSecretReader = {
@@ -316,7 +318,10 @@ export function createCredentialStore(
     create: async (value, executor = database) => {
       const [credential] = await executor
         .insert(credentials)
-        .values(value)
+        .values({
+          ...value,
+          organizationId: value.organizationId ?? null,
+        })
         .returning({ id: credentials.id, revokedAt: credentials.revokedAt });
 
       if (!credential) {
@@ -358,6 +363,7 @@ export function createCredentialStore(
             kind: credentials.kind,
             provider: credentials.provider,
             keyId: credentials.keyId,
+            organizationId: credentials.organizationId,
           })
           .from(credentials)
           .where(eq(credentials.id, input.previousCredentialId))
@@ -382,6 +388,16 @@ export function createCredentialStore(
           throw new CredentialRefusedError(
             "Previous credential does not match the input's kind, provider or keyId",
             409,
+          );
+        }
+        if (
+          input.organizationId &&
+          previous.organizationId &&
+          previous.organizationId !== input.organizationId
+        ) {
+          throw new CredentialRefusedError(
+            "Previous credential was not found",
+            404,
           );
         }
 
@@ -415,6 +431,8 @@ export function createCredentialStore(
             keyId: input.keyId,
             metadata: input.metadata,
             encryptedValue: input.encryptedValue,
+            organizationId:
+              input.organizationId ?? previous.organizationId ?? null,
           })
           .returning({
             id: credentials.id,
@@ -431,15 +449,19 @@ export function createCredentialStore(
       // the credential belongs to it rather than to a transaction of its own.
       return executor ? write(executor) : database.transaction(write);
     },
-    revoke: async (id, executor = database) => {
+    revoke: async (id, executor = database, organizationId) => {
       const revokedAt = new Date();
+      const filters = [eq(credentials.id, id), isNull(credentials.revokedAt)];
+      if (organizationId) {
+        filters.push(eq(credentials.organizationId, organizationId));
+      }
       const [credential] = await executor
         .update(credentials)
         .set({ revokedAt, updatedAt: revokedAt })
         // Only a live row is stamped. Without the guard a second revoke would
         // overwrite the first one's timestamp and report success, so a caller
         // could not tell retiring a credential from finding it already gone.
-        .where(and(eq(credentials.id, id), isNull(credentials.revokedAt)))
+        .where(and(...filters))
         .returning({ revokedAt: credentials.revokedAt });
 
       if (!credential?.revokedAt) {
@@ -523,7 +545,7 @@ export function createCredentialStore(
 
       return credential ?? null;
     },
-    list: async () => {
+    list: async (organizationId?: string) => {
       const records = await database
         .select({
           id: credentials.id,
@@ -531,9 +553,15 @@ export function createCredentialStore(
           provider: credentials.provider,
           keyId: credentials.keyId,
           metadata: credentials.metadata,
+          organizationId: credentials.organizationId,
           revokedAt: credentials.revokedAt,
         })
         .from(credentials)
+        .where(
+          organizationId
+            ? eq(credentials.organizationId, organizationId)
+            : undefined,
+        )
         .orderBy(credentials.createdAt);
 
       return records.map((credential) => ({
@@ -551,6 +579,7 @@ export type CredentialInput = {
   metadata: Record<string, unknown>;
   plaintext: string;
   actorUserId?: string;
+  organizationId?: string;
 };
 
 export type CredentialAdminService = CredentialStatusReader & {
@@ -561,6 +590,7 @@ export type CredentialAdminService = CredentialStatusReader & {
   revoke: (
     credentialId: string,
     actorUserId?: string,
+    organizationId?: string,
   ) => Promise<{
     id: string;
     revokedAt: Date;
@@ -577,6 +607,7 @@ async function persistCredential(
     keyId: input.keyId,
     metadata: input.metadata,
     encryptedValue: await encryptSecret(service.encryptionKey, input.plaintext),
+    organizationId: input.organizationId ?? null,
   });
 
   return {
@@ -585,6 +616,7 @@ async function persistCredential(
     provider: input.provider,
     keyId: input.keyId,
     metadata: input.metadata,
+    organizationId: input.organizationId ?? null,
     revokedAt: stored.revokedAt,
   };
 }
@@ -656,6 +688,7 @@ export async function rotateCredential(
         service.encryptionKey,
         input.plaintext,
       ),
+      ...(input.organizationId ? { organizationId: input.organizationId } : {}),
     });
   } catch (error) {
     /*
@@ -714,6 +747,7 @@ export async function rotateCredential(
     provider: input.provider,
     keyId: input.keyId,
     metadata: input.metadata,
+    organizationId: input.organizationId ?? null,
     revokedAt: stored.revokedAt,
   };
 }
@@ -722,8 +756,13 @@ export async function revokeCredential(
   service: CredentialService,
   credentialId: string,
   actorUserId?: string,
+  organizationId?: string,
 ) {
-  const revokedAt = await service.store.revoke(credentialId);
+  const revokedAt = await service.store.revoke(
+    credentialId,
+    undefined,
+    organizationId,
+  );
 
   await recordAuditEvent(service.auditStore, {
     eventType: "credential.revoked",
@@ -744,10 +783,10 @@ export function createCredentialAdminService(
   const service = { encryptionKey, store, auditStore };
 
   return {
-    list: store.list,
+    list: (organizationId) => store.list(organizationId),
     create: (input) => createCredential(service, input),
     rotate: (input) => rotateCredential(service, input),
-    revoke: (credentialId, actorUserId) =>
-      revokeCredential(service, credentialId, actorUserId),
+    revoke: (credentialId, actorUserId, organizationId) =>
+      revokeCredential(service, credentialId, actorUserId, organizationId),
   };
 }

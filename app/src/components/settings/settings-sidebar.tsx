@@ -95,6 +95,7 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const viewer: SettingsViewer = useMemo(
     () => ({
       admin: user?.role === "admin",
+      permissions: user?.permissions,
       desktop: Boolean(pcBridge()),
       extras: capabilities?.extras ?? [],
       accountsUi: capabilities?.accountsUi !== false,
@@ -102,6 +103,7 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
     }),
     [
       user?.role,
+      user?.permissions,
       capabilities?.extras,
       capabilities?.accountsUi,
       capabilities?.deploymentMode,

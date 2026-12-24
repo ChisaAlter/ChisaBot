@@ -36,6 +36,7 @@ export const agentProfiles = pgTable(
     ownerUserId: text("owner_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    organizationId: text("organization_id"),
     title: text("title").notNull(),
     roleDescription: text("role_description").notNull(),
     avatarSeed: text("avatar_seed").notNull(),
@@ -75,6 +76,10 @@ export const agentProfiles = pgTable(
     ),
     index("agent_profiles_owner_deleted_idx").on(
       table.ownerUserId,
+      table.deletedAt,
+    ),
+    index("agent_profiles_org_deleted_idx").on(
+      table.organizationId,
       table.deletedAt,
     ),
     // "Which Bots did this Bot create" — the managed-bots listing and the per-user cap both read it.

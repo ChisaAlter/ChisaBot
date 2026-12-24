@@ -496,6 +496,14 @@ export const auditEventTypes = [
   "gateway.invite_used",
   "gateway.invites_toggled",
   "gateway.password_reset_requested",
+  /** Organization, membership and invite changes. */
+  "organization.created",
+  "organization.updated",
+  "organization.member_invited",
+  "organization.invite_accepted",
+  "organization.invite_revoked",
+  "organization.member_role_changed",
+  "organization.member_removed",
   // Upstream enterprise controls ("capability.changed", "enterprise.setting_changed", "auth.sessions_revoked",
   // "network_policy.changed" / "network_policy.removed", "computer.terminated" / "computer.terminated_inactive",
   // "delivery.linked" / "delivery.unlinked", "model.refused") are no longer written since slimming P6-1;
