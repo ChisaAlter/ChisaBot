@@ -34,6 +34,7 @@ import androidx.lifecycle.lifecycleScope
 import cn.ayase.chisabot.ui.ChisaTheme
 import cn.ayase.chisabot.ui.LoginScreen
 import cn.ayase.chisabot.ui.NshChatScreen
+import cn.ayase.chisabot.ui.PushSettingsScreen
 import cn.ayase.chisabot.ui.SkyBackground
 import cn.ayase.chisabot.ui.WebScreen
 import com.journeyapps.barcodescanner.ScanContract
@@ -73,6 +74,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         updater = Updater(this)
+        PushNotifications.ensureChannels(this)
+        BackgroundPolicyController.apply(this)
         vm.start()
         setContent {
             // 外观（设置 → 外观）：跟随系统 / 浅色 / 深色；状态栏 / 导航栏图标颜色跟着变
@@ -98,10 +101,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        PushRuntime.foreground = true
+        BackgroundPolicyController.apply(this)
         updater.onResume()
     }
 
+    override fun onPause() {
+        PushRuntime.foreground = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        PushRuntime.foreground = false
         if (::updater.isInitialized) updater.close()
         super.onDestroy()
     }
@@ -117,6 +128,7 @@ class MainActivity : ComponentActivity() {
             ACTION_SERVER -> vm.switchServer()
             ACTION_LOGOUT -> confirmLogout = true
             ACTION_CHECK_UPDATE -> checkUpdate()
+            ACTION_PUSH_SETTINGS -> vm.openPushSettings()
             Intent.ACTION_VIEW -> intent.data?.toString()?.let { text ->
                 val deepLink = DeepLinks.parse(text)
                 if (deepLink != null) {
@@ -184,6 +196,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Login -> LoginScreen(vm, this@MainActivity)
                     Screen.Bots -> if (useWebFallbackForBots) WebScreen(vm, "/", "ChisaBot") else Box(Modifier.fillMaxSize())
                     Screen.Settings -> WebScreen(vm, "/settings", "设置")
+                    Screen.PushSettings -> PushSettingsScreen(vm)
                     is Screen.Web -> WebScreen(vm, s.path, s.title)
                 }
             }
@@ -222,5 +235,6 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SERVER = "cn.ayase.chisabot.SERVER"
         const val ACTION_LOGOUT = "cn.ayase.chisabot.LOGOUT"
         const val ACTION_CHECK_UPDATE = "cn.ayase.chisabot.CHECK_UPDATE"
+        const val ACTION_PUSH_SETTINGS = "cn.ayase.chisabot.PUSH_SETTINGS"
     }
 }

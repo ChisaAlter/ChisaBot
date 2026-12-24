@@ -509,8 +509,62 @@ export function extractBarkEndpointFromCurl(raw: string): BarkEndpoint | null {
   return null;
 }
 
-export type PushProvider = "bark" | "fcm" | "apns";
+export type PushProvider = "bark" | "fcm" | "apns" | "unifiedpush";
 export type PushPlatform = "ios" | "android";
+
+/** 通知去重折叠键：同一会话/机器人/类型的推送在系统通知栏互相替换。 */
+export const PUSH_COLLAPSE_ID_MAX_LENGTH = 64;
+
+/**
+ * 生成跨端一致的短折叠键（仅 `[A-Za-z0-9_-]`，默认 ≤ 32 字符，满足 Web Push `Topic` 头限制）。
+ * 输入本身已是安全短标识时原样返回；否则用确定性 FNV-1a 双通道哈希，避免泄露会话/机器人 ID。
+ */
+export function stablePushCollapseId(raw: string, maxLength = 32): string {
+  const clean = String(raw ?? "").trim();
+  const limit = Math.max(8, Math.min(maxLength, PUSH_COLLAPSE_ID_MAX_LENGTH));
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(clean) && clean.length <= limit) {
+    return clean;
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < clean.length; i += 1) {
+    const code = clean.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (code + i) & 0xffff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  const digest = `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+  return `c_${digest}`.slice(0, limit);
+}
+
+export function buildPushCollapseId(input: {
+  channelId?: string;
+  agentId?: string;
+  kind: string;
+  id?: string;
+}): string {
+  const channel = String(input.channelId ?? "").trim();
+  const agent = String(input.agentId ?? "").trim();
+  if (channel || agent) {
+    return stablePushCollapseId(`${channel}:${agent}:${input.kind}`, 32);
+  }
+  return stablePushCollapseId(String(input.id ?? input.kind), 32);
+}
+
+/** 无内容推送载荷：只携带路由与类型，不含回复正文/摘要。 */
+export type ContentFreePushPayload = {
+  v: 1;
+  notificationId: string;
+  kind: NotificationKind | "test";
+  title: string;
+  body: string;
+  channelId?: string;
+  agentId?: string;
+  deepLink: string;
+  collapseId: string;
+  contentFree: true;
+};
 
 export type PushDeviceView = {
   id: string;

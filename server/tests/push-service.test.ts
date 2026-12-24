@@ -397,3 +397,345 @@ describe("delivery/push-service delivery, APNs ES256 JWT, SSRF, invalid token cl
     expect(delMissing.status).toBe(404);
   });
 });
+
+describe("delivery/push-service UnifiedPush, content-free payloads, collapse-id dedupe, and per-device send", () => {
+  test("UnifiedPush registration is disabled by default and requires explicit configuration", async () => {
+    const { store } = createMemoryPushStore();
+    const disabled = createPushService({ store, encryptionKey: ENC_KEY });
+    await expect(
+      disabled.registerDevice("u-1", {
+        provider: "unifiedpush",
+        endpoint: "https://ntfy.example.com/up/abc123",
+      }),
+    ).rejects.toBeInstanceOf(DeliveryRefusedError);
+    expect(disabled.getConfig()).toEqual({
+      unifiedPushEnabled: false,
+      contentFree: true,
+    });
+
+    const app = disabled.routes(makeRequireUser("u-1"));
+    const res = await app.request("/devices", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "unifiedpush",
+        endpoint: "https://ntfy.example.com/up/abc123",
+      }),
+    });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toContain("CHISABOT_PUSH_UNIFIEDPUSH_ENABLED");
+  });
+
+  test("UnifiedPush sends content-free payload with collapse-id Topic header and removes invalid endpoints", async () => {
+    const { store, rows } = createMemoryPushStore();
+    const captured: Array<{
+      url: string;
+      headers: Record<string, string>;
+      body: string;
+    }> = [];
+    let status = 200;
+    const service = createPushService({
+      store,
+      encryptionKey: ENC_KEY,
+      unifiedPushEnabled: true,
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs: Record<string, string> = {};
+        if (init?.headers) {
+          new Headers(init.headers).forEach((v, k) => {
+            hdrs[k.toLowerCase()] = v;
+          });
+        }
+        captured.push({
+          url: String(input),
+          headers: hdrs,
+          body: typeof init?.body === "string" ? init.body : "",
+        });
+        return new Response("", { status });
+      }) as unknown as typeof fetch,
+    });
+
+    const device = await service.registerDevice("u-1", {
+      provider: "unifiedpush",
+      endpoint: "https://ntfy.example.com/up/secret-capability",
+      label: "My Android",
+    });
+    expect(device.provider).toBe("unifiedpush");
+    expect(device.platform).toBe("android");
+    expect(device.host).toBe("ntfy.example.com");
+    expect(rows.size).toBe(1);
+
+    const secretPreview = "这是绝不应该出现在推送里的回复正文";
+    const outcomes = await service.sendToUser("u-1", {
+      id: "notif-up-1",
+      title: "规划师",
+      body: secretPreview,
+      channelId: "channel_abc",
+      agentId: "agent_xyz",
+      deepLink: "chisabot://channel/channel_abc?agent=agent_xyz",
+      kind: "reply",
+    });
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]?.ok).toBe(true);
+    expect(captured).toHaveLength(1);
+    const call = captured[0];
+    if (!call) throw new Error("missing UnifiedPush capture");
+    expect(call.url).toBe("https://ntfy.example.com/up/secret-capability");
+    expect(call.headers.topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/);
+    expect(call.headers.ttl).toBe("86400");
+    expect(call.headers.priority).toBe("normal");
+    expect(call.body).not.toContain(secretPreview);
+    expect(call.body).not.toContain("规划师");
+    const payload = JSON.parse(call.body) as Record<string, unknown>;
+    expect(payload.contentFree).toBe(true);
+    expect(payload.kind).toBe("reply");
+    expect(payload.channelId).toBe("channel_abc");
+    expect(payload.agentId).toBe("agent_xyz");
+    expect(payload.deepLink).toBe("chisabot://channel/channel_abc?agent=agent_xyz");
+    expect(payload.collapseId).toBe(call.headers.topic);
+    expect(payload.title).toBe("ChisaBot");
+    expect(payload.body).toBe("收到一条新回复");
+    expect(Buffer.byteLength(call.body, "utf8")).toBeLessThanOrEqual(4096);
+
+    // Same conversation/kind collapses to the same Topic; a different channel gets a different one.
+    await service.sendToUser("u-1", {
+      id: "notif-up-2",
+      title: "规划师",
+      body: "另一条正文",
+      channelId: "channel_abc",
+      agentId: "agent_xyz",
+      deepLink: "chisabot://channel/channel_abc?agent=agent_xyz",
+      kind: "reply",
+    });
+    await service.sendToUser("u-1", {
+      id: "notif-up-3",
+      title: "规划师",
+      body: "另一个会话",
+      channelId: "channel_other",
+      agentId: "agent_xyz",
+      deepLink: "chisabot://channel/channel_other?agent=agent_xyz",
+      kind: "reply",
+    });
+    expect(captured[1]?.headers.topic).toBe(call.headers.topic);
+    expect(captured[2]?.headers.topic).not.toBe(call.headers.topic);
+
+    // needs-input uses high priority
+    await service.sendToUser("u-1", {
+      id: "notif-up-4",
+      title: "规划师",
+      body: "需要审批",
+      channelId: "channel_abc",
+      agentId: "agent_xyz",
+      deepLink: "chisabot://channel/channel_abc?agent=agent_xyz",
+      kind: "needs-input",
+    });
+    expect(captured[3]?.headers.priority).toBe("high");
+
+    // 410 Gone removes the endpoint device
+    status = 410;
+    const gone = await service.sendToUser("u-1", {
+      id: "notif-up-gone",
+      title: "ChisaBot",
+      body: "gone",
+      deepLink: "chisabot://channel/home",
+      kind: "test",
+    });
+    expect(gone[0]?.ok).toBe(false);
+    expect(gone[0]?.invalidTokenRemoved).toBe(true);
+    expect(rows.has(device.id)).toBe(false);
+  });
+
+  test("content-free is the default for Bark/FCM/APNs and collapse-id maps to provider fields", async () => {
+    const { store } = createMemoryPushStore();
+    const captured: Array<{
+      url: string;
+      headers: Record<string, string>;
+      body: string;
+    }> = [];
+    const service = createPushService({
+      store,
+      encryptionKey: ENC_KEY,
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs: Record<string, string> = {};
+        if (init?.headers) {
+          new Headers(init.headers).forEach((v, k) => {
+            hdrs[k.toLowerCase()] = v;
+          });
+        }
+        captured.push({
+          url: String(input),
+          headers: hdrs,
+          body: typeof init?.body === "string" ? init.body : "",
+        });
+        return new Response(JSON.stringify({ code: 200 }), { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    await service.registerDevice("u-1", {
+      provider: "bark",
+      serverUrl: "https://api.day.app",
+      deviceKey: "bark-key-123456",
+    });
+    await service.registerDevice("u-1", {
+      provider: "fcm",
+      deviceToken: "fcm-token-1234567890",
+      fcmProjectId: "proj-1",
+      accessToken: "fcm-access-token",
+    });
+    await service.registerDevice("u-1", {
+      provider: "apns",
+      deviceToken: "c".repeat(64),
+      topic: "com.chisabot.ios",
+      environment: "production",
+      bearerToken: "apns-static-bearer-token-1234",
+    });
+
+    const secretPreview = "机密回复正文-不应出现在推送";
+    const outcomes = await service.sendToUser("u-1", {
+      id: "notif-cf-1",
+      title: "规划师",
+      body: secretPreview,
+      channelId: "channel_cf",
+      agentId: "agent_cf",
+      deepLink: "chisabot://channel/channel_cf?agent=agent_cf",
+      kind: "task-complete",
+    });
+    expect(outcomes).toHaveLength(3);
+    expect(outcomes.every((o) => o.ok)).toBe(true);
+
+    const bark = captured.find((c) => c.url.includes("api.day.app"));
+    const fcm = captured.find((c) => c.url.includes("fcm.googleapis.com"));
+    const apns = captured.find((c) => c.url.includes("api.push.apple.com"));
+    expect(bark).toBeDefined();
+    expect(fcm).toBeDefined();
+    expect(apns).toBeDefined();
+    if (!bark || !fcm || !apns) throw new Error("missing provider capture");
+    for (const call of [bark, fcm, apns]) {
+      expect(call.body).not.toContain(secretPreview);
+      expect(call.body).not.toContain("规划师");
+    }
+    const barkBody = JSON.parse(bark.body) as Record<string, unknown>;
+    expect(barkBody.title).toBe("ChisaBot");
+    expect(barkBody.body).toBe("任务已完成");
+    expect(typeof barkBody.id).toBe("string");
+
+    const fcmBody = JSON.parse(fcm.body) as {
+      message: {
+        notification: { title: string; body: string; tag: string };
+        android: { collapse_key: string; notification: { tag: string } };
+        data: Record<string, string>;
+      };
+    };
+    expect(fcmBody.message.notification.title).toBe("ChisaBot");
+    expect(fcmBody.message.notification.body).toBe("任务已完成");
+    expect(fcmBody.message.notification.tag).toBe(fcmBody.message.android.collapse_key);
+    expect(fcmBody.message.android.notification.tag).toBe(fcmBody.message.android.collapse_key);
+    expect(fcmBody.message.data.contentFree).toBe("true");
+    expect(fcmBody.message.data.collapseId).toBe(fcmBody.message.android.collapse_key);
+
+    const apnsBody = JSON.parse(apns.body) as {
+      aps: { alert: { title: string; body: string }; "thread-id": string };
+      contentFree: boolean;
+      collapseId: string;
+    };
+    expect(apnsBody.aps.alert.title).toBe("ChisaBot");
+    expect(apnsBody.aps.alert.body).toBe("任务已完成");
+    expect(apnsBody.contentFree).toBe(true);
+    expect(apns.headers["apns-collapse-id"]).toBe(apnsBody.collapseId);
+    expect(apns.headers["apns-collapse-id"]).toBe(apnsBody.aps["thread-id"]);
+    expect(Buffer.byteLength(apns.headers["apns-collapse-id"] ?? "", "utf8")).toBeLessThanOrEqual(64);
+
+    // Legacy opt-out still includes the preview when explicitly requested.
+    captured.length = 0;
+    await service.sendToUser("u-1", {
+      id: "notif-legacy",
+      title: "规划师",
+      body: secretPreview,
+      deepLink: "chisabot://channel/home",
+      kind: "reply",
+      contentFree: false,
+    });
+    const legacyBark = captured.find((c) => c.url.includes("api.day.app"));
+    expect(legacyBark?.body).toContain(secretPreview);
+  });
+
+  test("sendToDevice targets one device, enforces ownership, and serves /config and /devices/:id/send routes", async () => {
+    const { store } = createMemoryPushStore();
+    const captured: string[] = [];
+    const service = createPushService({
+      store,
+      encryptionKey: ENC_KEY,
+      unifiedPushEnabled: true,
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        captured.push(String(input));
+        return new Response("", { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+    const first = await service.registerDevice("u-1", {
+      provider: "unifiedpush",
+      endpoint: "https://ntfy.example.com/up/first",
+    });
+    const second = await service.registerDevice("u-1", {
+      provider: "unifiedpush",
+      endpoint: "https://ntfy.example.com/up/second",
+    });
+
+    const outcome = await service.sendToDevice("u-1", first.id, {
+      id: "direct-1",
+      title: "ChisaBot",
+      body: "direct",
+      deepLink: "chisabot://channel/home",
+      kind: "test",
+    });
+    expect(outcome?.ok).toBe(true);
+    expect(captured).toEqual(["https://ntfy.example.com/up/first"]);
+
+    // Another user cannot send to u-1's device.
+    const foreign = await service.sendToDevice("u-2", second.id, {
+      id: "direct-2",
+      title: "ChisaBot",
+      body: "direct",
+      deepLink: "chisabot://channel/home",
+      kind: "test",
+    });
+    expect(foreign).toBeNull();
+
+    const app = service.routes(makeRequireUser("u-1"));
+    const configRes = await app.request("/config");
+    expect(configRes.status).toBe(200);
+    expect(await configRes.json()).toEqual({
+      unifiedPushEnabled: true,
+      contentFree: true,
+    });
+
+    const sendRes = await app.request(`/devices/${second.id}/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "needs-input",
+        channelId: "ch-1",
+        agentId: "bot-1",
+        collapseId: "custom-collapse",
+      }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(captured).toEqual([
+      "https://ntfy.example.com/up/first",
+      "https://ntfy.example.com/up/second",
+    ]);
+
+    const missingRes = await app.request("/devices/push_missing/send", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(missingRes.status).toBe(404);
+
+    const badRes = await app.request(`/devices/${second.id}/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channelId: ".." }),
+    });
+    expect(badRes.status).toBe(400);
+  });
+});
