@@ -22,17 +22,12 @@ import {
   cancelFollowUpMutationOptions,
   stopHandoffMutationOptions,
 } from "@/lib/bot-lifecycle/mutations";
-import type {
-  ActivityItem,
-  ActivityKind,
-} from "@/lib/bot-lifecycle/queries";
+import type { ActivityItem, ActivityKind } from "@/lib/bot-lifecycle/queries";
+import { type MessageKey, useT } from "@/lib/i18n";
 import { relativeTime } from "@/lib/relative-time";
-import { queryClient } from "@/query-client";
-import {
-  activityStatusIsFailure,
-  activityStatusZh,
-} from "../../../../shared/activity-labels";
 import { cn } from "@/lib/utils";
+import { queryClient } from "@/query-client";
+import { activityStatusIsFailure } from "../../../../shared/activity-labels";
 
 const ICONS: Record<ActivityKind, typeof IconBell> = {
   schedule: IconCalendarRepeat,
@@ -43,13 +38,32 @@ const ICONS: Record<ActivityKind, typeof IconBell> = {
   follow_up: IconClockPlay,
 };
 
-const KIND_LABEL: Record<ActivityKind, string> = {
-  schedule: "定时任务",
-  responsibility: "职责",
-  handoff: "委派任务",
-  approval: "审批",
-  question: "提问",
-  follow_up: "跟进",
+const KIND_KEYS: Record<ActivityKind, MessageKey> = {
+  schedule: "botProfile.activity.kind.schedule",
+  responsibility: "botProfile.activity.kind.responsibility",
+  handoff: "botProfile.activity.kind.handoff",
+  approval: "botProfile.activity.kind.approval",
+  question: "botProfile.activity.kind.question",
+  follow_up: "botProfile.activity.kind.follow_up",
+};
+
+const STATUS_KEYS: Record<string, MessageKey> = {
+  running: "botProfile.activityStatus.running",
+  queued: "botProfile.activityStatus.queued",
+  succeeded: "botProfile.activityStatus.succeeded",
+  ok: "botProfile.activityStatus.ok",
+  failed: "botProfile.activityStatus.failed",
+  stopped: "botProfile.activityStatus.stopped",
+  delivered: "botProfile.activityStatus.delivered",
+  retrying: "botProfile.activityStatus.retrying",
+  scheduled: "botProfile.activityStatus.scheduled",
+  active: "botProfile.activityStatus.active",
+  done: "botProfile.activityStatus.done",
+  waiting: "botProfile.activityStatus.waiting",
+  "waiting for you": "botProfile.activityStatus.waitingForYou",
+  skipped: "botProfile.activityStatus.skipped",
+  error: "botProfile.activityStatus.error",
+  cancelled: "botProfile.activityStatus.cancelled",
 };
 
 /** Where an item opens: its conversation when it has one, otherwise the screen that owns its kind. */
@@ -78,6 +92,11 @@ export function ActivityRow({
   agentId: string;
   item: ActivityItem;
 }) {
+  const t = useT();
+  const statusLabel = (status: string) => {
+    const key = STATUS_KEYS[status];
+    return key ? t(key) : status;
+  };
   const stop = useMutation(stopHandoffMutationOptions(queryClient));
   const cancel = useMutation(cancelFollowUpMutationOptions(queryClient));
   const Icon = ICONS[item.kind];
@@ -93,7 +112,7 @@ export function ActivityRow({
       size="sm"
       variant="outline"
     >
-      {"停止"}
+      {t("botProfile.activity.stop")}
     </Button>
   ) : item.cancellable ? (
     <Button
@@ -105,7 +124,7 @@ export function ActivityRow({
       size="sm"
       variant="outline"
     >
-      {"取消"}
+      {t("botProfile.activity.cancel")}
     </Button>
   ) : null;
   const content = (
@@ -120,12 +139,12 @@ export function ActivityRow({
             activityStatusIsFailure(item.status) && "text-destructive",
           )}
         >
-          {KIND_LABEL[item.kind]} ·{" "}
+          {t(KIND_KEYS[item.kind])} ·{" "}
           {item.needsYou
             ? activityStatusIsFailure(item.status)
-              ? activityStatusZh(item.status)
-              : "需要你"
-            : activityStatusZh(item.status)}
+              ? statusLabel(item.status)
+              : t("botProfile.activity.needsYou")
+            : statusLabel(item.status)}
           {when ? ` · ${when}` : ""}
           {item.detail ? ` · ${item.detail}` : ""}
         </ItemDescription>
@@ -139,12 +158,16 @@ export function ActivityRow({
   const failed = activityStatusIsFailure(item.status);
   if (control)
     return (
-      <Item className={cn(failed && "is-failed")} data-status={item.status} size="sm">
+      <Item
+        className={cn(failed && "is-failed")}
+        data-status={item.status}
+        size="sm"
+      >
         {content}
         <ItemActions>
           {link ? (
             <Button render={link} size="sm" variant="ghost">
-              {"打开"}
+              {t("botProfile.activity.open")}
             </Button>
           ) : null}
           {control}
@@ -152,10 +175,21 @@ export function ActivityRow({
       </Item>
     );
   return link ? (
-    <Item className={cn(failed && "is-failed")} data-status={item.status} render={link} size="sm">
+    <Item
+      className={cn(failed && "is-failed")}
+      data-status={item.status}
+      render={link}
+      size="sm"
+    >
       {content}
     </Item>
   ) : (
-    <Item className={cn(failed && "is-failed")} data-status={item.status} size="sm">{content}</Item>
+    <Item
+      className={cn(failed && "is-failed")}
+      data-status={item.status}
+      size="sm"
+    >
+      {content}
+    </Item>
   );
 }

@@ -37,46 +37,65 @@ export function ModelProviderPresetPicker({
     ? MODEL_PROVIDER_PRESETS
     : MODEL_PROVIDER_PRESETS.filter((preset) => preset.featured);
   const hiddenCount = MODEL_PROVIDER_PRESETS.length - visiblePresets.length;
+  const activePreset = MODEL_PROVIDER_PRESETS.find(
+    (preset) => preset.id === activePresetId,
+  );
 
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center gap-2",
-        align === "center" ? "justify-center" : "justify-start",
+        "flex flex-col gap-2",
+        align === "center" ? "items-center" : "items-start",
         className,
       )}
-      data-testid={`${testIdPrefix}-list`}
     >
-      {visiblePresets.map((preset) => {
-        const selected = activePresetId === preset.id;
-        return (
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2",
+          align === "center" ? "justify-center" : "justify-start",
+        )}
+        data-testid={`${testIdPrefix}-list`}
+      >
+        {visiblePresets.map((preset) => {
+          const selected = activePresetId === preset.id;
+          return (
+            <Button
+              aria-pressed={selected}
+              className="rounded-full"
+              data-testid={`${testIdPrefix}-${preset.id}`}
+              disabled={disabled}
+              key={preset.id}
+              onClick={() => onSelect(preset)}
+              size="sm"
+              title={preset.description}
+              type="button"
+              variant={selected ? "default" : "outline"}
+            >
+              {preset.label}
+            </Button>
+          );
+        })}
+        {collapsible && hiddenCount > 0 ? (
           <Button
-            aria-pressed={selected}
-            className="rounded-full"
-            data-testid={`${testIdPrefix}-${preset.id}`}
+            className="rounded-full text-muted-foreground"
+            data-testid={`${testIdPrefix}-expand`}
             disabled={disabled}
-            key={preset.id}
-            onClick={() => onSelect(preset)}
+            onClick={() => setExpanded(true)}
             size="sm"
             type="button"
-            variant={selected ? "default" : "outline"}
+            variant="ghost"
           >
-            {preset.label}
+            {`更多服务商 (+${hiddenCount})`}
           </Button>
-        );
-      })}
-      {collapsible && hiddenCount > 0 ? (
-        <Button
-          className="rounded-full text-muted-foreground"
-          data-testid={`${testIdPrefix}-expand`}
-          disabled={disabled}
-          onClick={() => setExpanded(true)}
-          size="sm"
-          type="button"
-          variant="ghost"
+        ) : null}
+      </div>
+      {activePreset?.description ? (
+        <p
+          className="max-w-lg text-center text-muted-foreground text-xs leading-relaxed"
+          data-testid={`${testIdPrefix}-description`}
         >
-          {`更多服务商 (+${hiddenCount})`}
-        </Button>
+          {activePreset.description}
+        </p>
       ) : null}
     </div>
   );

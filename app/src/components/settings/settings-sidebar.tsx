@@ -26,31 +26,19 @@ import {
   settingsPageTitle,
 } from "@/lib/settings/i18n";
 import {
+  COMMON_SETTINGS_PAGE_IDS,
   GENERAL_SECTIONS,
   generalSectionForHash,
   navGroups,
   type SettingsViewer,
 } from "@/lib/settings/registry";
 
-const primaryPages = [
-  "models",
-  "agent-providers",
-  "memory",
-  "skills",
-  "schedules",
-  "notifications",
-  "devices",
-  "connected-accounts",
-  "permissions",
-  "quota",
-  "updates",
-];
-
 function preferenceGroups(
   viewer: SettingsViewer,
   current: string | undefined,
   locale: Locale,
-  moreLabel: string,
+  commonLabel: string,
+  advancedLabel: string,
 ): RailGroup[] {
   const pages = navGroups(viewer).flatMap(({ pages }) => pages);
   const primary: RailItem[] = GENERAL_SECTIONS.map(({ id, title, icon }) => ({
@@ -69,17 +57,20 @@ function preferenceGroups(
       icon: page.icon,
       linkOptions: { to: page.to } as LinkOptions,
     };
-    if (primaryPages.includes(page.id)) links.set(page.id, item);
-    else more.push(item);
+    if ((COMMON_SETTINGS_PAGE_IDS as readonly string[]).includes(page.id)) {
+      links.set(page.id, item);
+    } else {
+      more.push(item);
+    }
   }
-  for (const id of primaryPages) {
+  for (const id of COMMON_SETTINGS_PAGE_IDS) {
     const item = links.get(id);
     if (item) primary.push(item);
   }
-  const groups: RailGroup[] = [{ items: primary }];
+  const groups: RailGroup[] = [{ label: commonLabel, items: primary }];
   if (more.length) {
     groups.push({
-      label: moreLabel,
+      label: advancedLabel,
       collapsible: { storageKey: "chisabot-preferences-more" },
       items: more,
     });
@@ -116,7 +107,14 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
         : undefined,
   });
   const groups = useMemo(
-    () => preferenceGroups(viewer, current, locale, t("settings.more")),
+    () =>
+      preferenceGroups(
+        viewer,
+        current,
+        locale,
+        t("settings.common"),
+        t("settings.advanced"),
+      ),
     [viewer, current, locale, t],
   );
   const search = useSettingsSearch(viewer);

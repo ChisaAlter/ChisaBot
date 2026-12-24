@@ -26,8 +26,11 @@ export const MAX_CHAT_SHELL_COMBINED_GZIP_BYTES = 105_000;
 // over the current build so dictionary additions are caught before they bloat every first screen.
 // Wave 2 i18n coverage added ~500 chat/settings/login keys to both dictionaries; the budget was
 // raised once to fit them while keeping the same ~3% headroom.
-export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 910_000;
-export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 290_000;
+// Wave 3 added ~430 low-frequency chat/settings keys (browser activity, export/share, side chat,
+// local agent, crew strip, bot profile); the budget was raised again to fit them while keeping
+// the same ~3% headroom.
+export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 975_000;
+export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 305_000;
 export const MAX_MAIN_CSS_RAW_BYTES = 950_000;
 export const MAX_MAIN_CSS_GZIP_BYTES = 160_000;
 export const MAX_INDEX_HTML_RAW_BYTES = 40_000;
@@ -52,15 +55,19 @@ export const ROUTE_PRELOAD_BUDGETS: Readonly<
   bots: { maxRawBytes: 1_900_000, maxGzipBytes: 650_000 },
 };
 
-/** Combined first-screen gzip budgets (entry + global preloads + route preloads + CSS + HTML). */
+/**
+ * Combined first-screen gzip budgets (entry + global preloads + route preloads + CSS + HTML).
+ * compose/settings/admin/approvals were raised in Wave 3 to absorb the expanded shared i18n
+ * dictionary while keeping ~3% headroom; chat/tasks/workflows/bots budgets are unchanged.
+ */
 export const FIRST_SCREEN_GZIP_BUDGETS: Readonly<Record<string, number>> = {
-  compose: 920_000,
+  compose: 960_000,
   chat: 1_280_000,
-  settings: 680_000,
-  admin: 680_000,
+  settings: 715_000,
+  admin: 715_000,
   tasks: 1_120_000,
   workflows: 1_120_000,
-  approvals: 760_000,
+  approvals: 785_000,
   bots: 1_120_000,
 };
 

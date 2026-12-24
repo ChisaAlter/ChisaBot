@@ -79,7 +79,7 @@ export function PendingQuestion({
       answers?: Record<string, unknown>;
     }) => {
       if (externalBusy)
-        throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+        throw new Error("机器人仍在处理另一个请求。请等待或先停止该任务。");
       // 暂停态下回答问题是用户的明确动作：先解除线程暂停位，否则服务端会把答案挡在暂停门禁外。
       await ensureThreadUnpaused(input.threadId);
       // CB-147：结构化表单答案必须经服务端 schema 校验与渲染——不走会话消息捷径。

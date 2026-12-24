@@ -813,7 +813,7 @@ describe("HOME-395 Bug 6 · PendingQuestion busy guard and dismiss failure", () 
     expect(input.value).toBe("蓝色");
     fireEvent.submit(view.getByTestId("user-form-fields"));
     await waitFor(() => {
-      expect(document.body.textContent).toContain("代理仍在处理另一个请求");
+      expect(document.body.textContent).toContain("机器人仍在处理另一个请求");
     });
     expect(answers).toBe(0);
     expect(input.value).toBe("蓝色");

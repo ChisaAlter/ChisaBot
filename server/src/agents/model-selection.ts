@@ -69,13 +69,13 @@ function canSelect(actor: AgentActor, profile: AgentProfile): boolean {
 function local(type: string | undefined) {
   if (type !== "built_in")
     throw new ModelSelectionError(
-      "此 BOT 在外部服务运行，模型请在其服务中配置。",
+      "此机器人在外部服务运行，模型请在其服务中配置。",
       409,
     );
 }
 
 function found(profile: AgentProfile | null): asserts profile is AgentProfile {
-  if (!profile) throw new ModelSelectionError("找不到此 BOT。", 404);
+  if (!profile) throw new ModelSelectionError("找不到此机器人。", 404);
 }
 
 function state(
@@ -112,7 +112,7 @@ export function createAgentModelService(options: {
       result = await options.catalog.list();
     } catch {
       // Upstream response bodies and connection errors can contain credentials.
-      throw new ModelSelectionError("模型列表暂时无法加载，请稍后重试。", 409);
+      throw new ModelSelectionError("模型列表暂时无法加载，请重试。", 409);
     }
     if (result.configured === false) {
       throw new ModelSelectionError(
@@ -131,7 +131,7 @@ export function createAgentModelService(options: {
         .select({ type: agents.type, override: agents.override })
         .from(agents)
         .where(eq(agents.id, id));
-      if (!row) throw new ModelSelectionError("找不到此 BOT。", 404);
+      if (!row) throw new ModelSelectionError("找不到此机器人。", 404);
       const [configuredDefault, available, missing] = await Promise.all([
         options.resolveDefaultModel(),
         row.type === "built_in"
@@ -166,7 +166,7 @@ export function createAgentModelService(options: {
       const initial = await profiles.get(actor, id);
       found(initial);
       if (!canSelect(actor, initial))
-        throw new ModelSelectionError("您无权修改此 BOT 的模型。", 403);
+        throw new ModelSelectionError("您无权修改此机器人的模型。", 403);
       const [initialRow] = await database
         .select({ type: agents.type })
         .from(agents)
@@ -209,7 +209,7 @@ export function createAgentModelService(options: {
         const profile = await profiles.getWithin(transaction, actor, id);
         found(profile);
         if (!canSelect(actor, profile))
-          throw new ModelSelectionError("您无权修改此 BOT 的模型。", 403);
+          throw new ModelSelectionError("您无权修改此机器人的模型。", 403);
         const [row] = await transaction
           .select({ type: agents.type, override: agents.override })
           .from(agents)

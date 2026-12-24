@@ -196,7 +196,7 @@ describe("OnboardingPage wizard", () => {
     });
 
     // Advance to roster without saving
-    fireEvent.click(view.getByRole("button", { name: "稍后在设置中配置" }));
+    fireEvent.click(view.getByRole("button", { name: "暂不配置，继续" }));
     expect(
       await view.findByText("选择你的开箱助理，或直接开始"),
     ).toBeTruthy();

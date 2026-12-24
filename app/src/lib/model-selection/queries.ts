@@ -40,7 +40,7 @@ export function agentModelQueryOptions(agentId: string) {
     enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: async ({ signal }): Promise<AgentModelState> => {
       const response = await client(`${agentApiPath(agentId)}/model`, {
-        fallback: "无法加载此 BOT 的模型设置。",
+        fallback: "无法加载此机器人的模型设置。",
         signal,
       });
       return response.json();

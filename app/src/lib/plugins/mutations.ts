@@ -163,7 +163,7 @@ export function grantPlugin(variables: {
       ref: variables.ref,
       agentId: variables.agentId,
     },
-    fallback: "该代理无法更改。",
+    fallback: "该机器人无法更改。",
   });
 }
 
@@ -187,7 +187,7 @@ export function setPluginGrantMutationOptions(queryClient: QueryClient) {
       }
       await client(
         `/api/plugins/grants?kind=${variables.kind}&ref=${encodeURIComponent(variables.ref)}&agentId=${encodeURIComponent(variables.agentId)}`,
-        { method: "DELETE", fallback: "该代理无法更改。" },
+        { method: "DELETE", fallback: "该机器人无法更改。" },
       );
     },
     onSettled: () => invalidatePlugins(queryClient),

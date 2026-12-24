@@ -223,7 +223,7 @@ describe("F11 PendingQuestion answer ordering", () => {
           channelId: "ch-1",
           onAnswer: async () => {
             events.push("onAnswer");
-            throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+            throw new Error("机器人仍在处理另一个请求。请等待或先停止该任务。");
           },
         }),
         h(mod.Toaster, null),
@@ -238,7 +238,7 @@ describe("F11 PendingQuestion answer ordering", () => {
       expect(events).toEqual(["onAnswer"]);
     });
     await waitFor(() => {
-      expect(document.body.textContent).toContain("代理仍在处理另一个请求");
+      expect(document.body.textContent).toContain("机器人仍在处理另一个请求");
     });
     expect(fetchLogs.some((l) => l.url.includes("/dismiss"))).toBe(false);
     expect(textarea.value).toBe("我选方案甲");
@@ -408,7 +408,7 @@ describe("F11 PendingQuestion answer ordering", () => {
     fireEvent.change(textarea, { target: { value: "我选方案丙" } });
     fireEvent.click(noticeView.getByRole("button", { name: "发送" }));
     await waitFor(() => {
-      expect(document.body.textContent).toContain("代理仍在处理另一个请求");
+      expect(document.body.textContent).toContain("机器人仍在处理另一个请求");
     });
     expect(said).toBe(0);
     expect(textarea.value).toBe("我选方案丙");

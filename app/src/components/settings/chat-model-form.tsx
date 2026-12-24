@@ -140,7 +140,7 @@ export function ChatModelFormFields({
         <div className="min-w-0">
           <div className="font-medium text-sm">{"此接口需要 API Key"}</div>
           <div className="text-muted-foreground text-xs">
-            {"无需鉴权的自建模型接口（如本机 Ollama）可以关闭此项。"}
+            {"无需鉴权的自建模型接口（如服务器本机的 Ollama）可以关闭此项。"}
           </div>
         </div>
         <Switch

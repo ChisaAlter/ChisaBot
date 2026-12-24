@@ -396,9 +396,9 @@ export function SharingWorkbench() {
 
   return (
     <PageSection
-      description="脱敏打包机器人人设、多文件技能包、暂停态定时任务与插件依赖元数据为 .zip；自动拦截私钥/API 密钥与 .env/.db 文件，双端记忆默认全空需逐条勾选，导入支持缺失依赖体检与断点续导。"
+      description="把机器人的设定、技能包和定时任务打包发给朋友；密钥和隐私文件会自动拦截，记忆默认不导出，需要逐条勾选。"
       settingItem="share.share-recipes"
-      title="路径三 · Bot 配方与多文件技能包导入 / 导出"
+      title="路径三 · 分享机器人配置与技能包"
     >
       <PageRows data-testid="sharing-workbench-card">
         <Item size="sm">
@@ -406,9 +406,9 @@ export function SharingWorkbench() {
             <IconFileZip className="size-4" />
           </ItemMedia>
           <ItemContent>
-            <ItemTitle>{"Bot 配方与技能包工作台"}</ItemTitle>
+            <ItemTitle>{"机器人配置与技能包"}</ItemTitle>
             <ItemDescription>
-              {"密钥零出境 · 记忆逐条勾选 · 定时任务强制暂停 · 断点续导不重复"}
+              {"密钥不会打包 · 记忆逐条勾选 · 定时任务保持暂停 · 导入可续传"}
             </ItemDescription>
           </ItemContent>
           <ItemActions className="shrink-0">
@@ -431,6 +431,18 @@ export function SharingWorkbench() {
             />
           </ItemActions>
         </Item>
+
+        <details
+          className="px-4 text-muted-foreground text-xs"
+          data-testid="sharing-technical-details"
+        >
+          <summary className="cursor-pointer select-none font-medium">
+            {"技术细节"}
+          </summary>
+          <p className="mt-2 leading-relaxed">
+            {"导出为 .zip，包含机器人人设、多文件技能包、暂停态定时任务与插件依赖元数据；自动拦截私钥、API 密钥与 .env/.db 文件；导入支持缺失依赖体检与断点续导。"}
+          </p>
+        </details>
 
         <Separator />
 

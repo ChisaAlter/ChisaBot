@@ -18,6 +18,7 @@ import {
   HeadlessToolsMiddleware,
 } from "../computer/headless-tools";
 import type { IdentifyActor } from "../conversation-runtime";
+import { localizeMessageForRequest } from "../i18n";
 import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
 import {
@@ -192,7 +193,9 @@ export function createConversationRoutes(options: {
   }) => Promise<unknown>;
   commitAdmissionPin?: (
     prepared: unknown,
-    tx: { unsafe: <T = unknown[]>(sql: string, params?: unknown[]) => Promise<T> },
+    tx: {
+      unsafe: <T = unknown[]>(sql: string, params?: unknown[]) => Promise<T>;
+    },
   ) => Promise<void>;
   overrideAgent?: (
     actorId: string,
@@ -395,7 +398,10 @@ export function createConversationRoutes(options: {
         }
         return context.json(
           {
-            error: publicConversationError(error),
+            error: localizeMessageForRequest(
+              context.req.raw,
+              publicConversationError(error),
+            ),
             ...(error.code ? { code: error.code } : {}),
           },
           error.status,
@@ -515,7 +521,10 @@ export function createConversationRoutes(options: {
             if (error instanceof AgentCoreError) {
               return context.json(
                 {
-                  error: error.message,
+                  error: localizeMessageForRequest(
+                    context.req.raw,
+                    error.message,
+                  ),
                   ...(error.code ? { code: error.code } : {}),
                 },
                 error.status,
@@ -639,7 +648,10 @@ export function createConversationRoutes(options: {
         : undefined;
     return context.json(
       {
-        error: publicConversationError(error),
+        error: localizeMessageForRequest(
+          context.req.raw,
+          publicConversationError(error),
+        ),
         ...(code ? { code } : {}),
       },
       status as 400,
@@ -674,7 +686,10 @@ export function createConversationRoutes(options: {
       ) {
         return context.json(
           {
-            error: publicConversationError(error),
+            error: localizeMessageForRequest(
+              context.req.raw,
+              publicConversationError(error),
+            ),
             ...(error.code ? { code: error.code } : {}),
           },
           error.status,
@@ -793,8 +808,14 @@ export function createConversationRoutes(options: {
         if (thread.agentId !== agentId)
           return context.json({ error: "Thread not found." }, 404);
       }
-      const target = await resolveStopTarget(context.req.raw, backend.commands, actor.id, threadId);
-      if (!target.ok) return context.json({ error: target.error }, target.status);
+      const target = await resolveStopTarget(
+        context.req.raw,
+        backend.commands,
+        actor.id,
+        threadId,
+      );
+      if (!target.ok)
+        return context.json({ error: target.error }, target.status);
       return context.json({
         stopped: await backend.runner.stop({
           threadId,

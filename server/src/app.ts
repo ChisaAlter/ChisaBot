@@ -59,6 +59,7 @@ import { mountDesktopConnectionFailure } from "./desktop-connection-failure";
 import { createTranscriptionProvider } from "./dictation/provider";
 import { createDictationRoutes } from "./dictation/routes";
 import { markEventStreamUnbuffered } from "./event-stream-headers";
+import { localizeMessageForRequest } from "./i18n";
 import type { LocalConversationBackend } from "./local-conversations";
 import {
   createLocalMigrationRoutes,
@@ -382,15 +383,32 @@ export function createApp(
 
   const jsonWriteBodyLimit = bodyLimit({
     maxSize: 256 * 1024,
-    onError: (context) => context.json({ error: "请求体过大。" }, 413),
+    onError: (context) =>
+      context.json(
+        { error: localizeMessageForRequest(context.req.raw, "请求体过大。") },
+        413,
+      ),
   });
   const agentToolBodyLimit = bodyLimit({
     maxSize: 2 * 1024 * 1024,
-    onError: (context) => context.json({ error: "工具调用请求体过大。" }, 413),
+    onError: (context) =>
+      context.json(
+        {
+          error: localizeMessageForRequest(
+            context.req.raw,
+            "工具调用请求体过大。",
+          ),
+        },
+        413,
+      ),
   });
   const conversationRunBodyLimit = bodyLimit({
     maxSize: 2 * 1024 * 1024,
-    onError: (context) => context.json({ error: "请求体过大。" }, 413),
+    onError: (context) =>
+      context.json(
+        { error: localizeMessageForRequest(context.req.raw, "请求体过大。") },
+        413,
+      ),
   });
 
   app.route(

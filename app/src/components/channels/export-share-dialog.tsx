@@ -39,6 +39,7 @@ import {
   triggerTextFileDownload,
 } from "@/lib/channels/export-api";
 import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
+import { type MessageKey, type TranslateParams, useT } from "@/lib/i18n";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import type {
@@ -61,7 +62,9 @@ type DialogTab = "export" | "share";
 
 const DIALOG_TABS: readonly DialogTab[] = ["export", "share"];
 
-function formatShareMeta(share: ChannelShareView): string {
+type Translate = (key: MessageKey, params?: TranslateParams) => string;
+
+function formatShareMeta(share: ChannelShareView, t: Translate): string {
   const created = new Date(share.createdAt);
   let createdText = "";
   if (Number.isFinite(created.getTime())) {
@@ -73,20 +76,24 @@ function formatShareMeta(share: ChannelShareView): string {
     const hh = String(created.getHours()).padStart(2, "0");
     const mm = String(created.getMinutes()).padStart(2, "0");
     if (sameDay) {
-      createdText = `今天 ${hh}:${mm}`;
+      createdText = t("exportShare.todayAt", { time: `${hh}:${mm}` });
     } else {
       const m = created.getMonth() + 1;
       const d = created.getDate();
-      createdText = `${m}月${d}日 ${hh}:${mm}`;
+      createdText = t("exportShare.dateAt", {
+        month: m,
+        day: d,
+        time: `${hh}:${mm}`,
+      });
     }
   }
 
-  let expiryText = "永久有效";
+  let expiryText = t("exportShare.permanent");
   if (share.expiresAt) {
     const expires = new Date(share.expiresAt);
     const diffMs = expires.getTime() - created.getTime();
     const days = Math.max(1, Math.round(diffMs / (24 * 60 * 60 * 1000)));
-    expiryText = `${days} 天有效`;
+    expiryText = t("exportShare.daysValid", { days });
   }
 
   return createdText ? `${createdText} · ${expiryText}` : expiryText;
@@ -114,6 +121,7 @@ export function ExportShareDialog({
   open,
   onOpenChange,
 }: ExportShareDialogProps) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<DialogTab>("export");
   const [format, setFormat] = useState<ChannelExportFormat>("md");
@@ -147,7 +155,7 @@ export function ExportShareDialog({
   const summary = summaryQuery.data;
   const isSummaryReady =
     summaryQuery.isSuccess && summary !== undefined && !summaryQuery.isFetching;
-  const resolvedTitle = summary?.title || channelTitle || "当前会话";
+  const resolvedTitle = summary?.title || channelTitle || t("exportShare.currentChat");
   const messageCount = summary?.messageCount ?? (isEmpty ? 0 : undefined);
   const hasNoMessages =
     summary !== undefined ? summary.messageCount === 0 : isEmpty;
@@ -170,10 +178,12 @@ export function ExportShareDialog({
         exported.contentType,
       );
       toast.success(
-        format === "json" ? "已下载 JSON 对话记录" : "已下载 Markdown 对话记录",
+        format === "json"
+          ? t("exportShare.downloadedJson")
+          : t("exportShare.downloadedMarkdown"),
       );
     } catch (error) {
-      toast.error(formatUserError(error, "导出对话记录失败"));
+      toast.error(formatUserError(error, t("exportShare.exportFailed")));
     } finally {
       setDownloading(false);
     }
@@ -184,6 +194,7 @@ export function ExportShareDialog({
     hasNoMessages,
     includeTimestamps,
     includeToolSummaries,
+    t,
   ]);
 
   const handleCopyMarkdown = useCallback(async () => {
@@ -197,14 +208,14 @@ export function ExportShareDialog({
       });
       const ok = await copyText(exported.content);
       if (!ok) {
-        toast.error("无法访问剪贴板，请直接下载文件。");
+        toast.error(t("exportShare.clipboardUnavailableDownload"));
         return;
       }
       setCopiedMd(true);
-      toast.success("已复制完整 Markdown 到剪贴板");
+      toast.success(t("exportShare.copiedMarkdownToast"));
       window.setTimeout(() => setCopiedMd(false), 1800);
     } catch (error) {
-      toast.error(formatUserError(error, "复制 Markdown 失败"));
+      toast.error(formatUserError(error, t("exportShare.copyMarkdownFailed")));
     } finally {
       setCopyingMd(false);
     }
@@ -214,6 +225,7 @@ export function ExportShareDialog({
     hasNoMessages,
     includeTimestamps,
     includeToolSummaries,
+    t,
   ]);
 
   const createShareMutation = useMutation({
@@ -229,13 +241,13 @@ export function ExportShareDialog({
         window.setTimeout(() => {
           setCopiedShareId((prev) => (prev === created.id ? null : prev));
         }, 1800);
-        toast.success("已创建只读链接并复制到剪贴板");
+        toast.success(t("exportShare.linkCreatedCopied"));
       } else {
-        toast.success("已创建只读链接");
+        toast.success(t("exportShare.linkCreated"));
       }
     },
     onError: (error) => {
-      toast.error(formatUserError(error, "创建只读链接失败"));
+      toast.error(formatUserError(error, t("exportShare.linkCreateFailed")));
     },
   });
 
@@ -245,11 +257,10 @@ export function ExportShareDialog({
   const handleRevoke = useCallback(
     async (shareId: string) => {
       const confirmed = await confirmDialog({
-        title: "撤销只读链接？",
-        description:
-          "撤销后该链接将立即失效，已收到链接的人将无法继续访问此会话快照。",
-        confirmLabel: "确认撤销",
-        cancelLabel: "取消",
+        title: t("exportShare.revokeTitle"),
+        description: t("exportShare.revokeDescription"),
+        confirmLabel: t("exportShare.revokeConfirm"),
+        cancelLabel: t("common.cancel"),
         destructive: true,
       });
       if (!confirmed) return;
@@ -259,27 +270,27 @@ export function ExportShareDialog({
         await queryClient.invalidateQueries({
           queryKey: channelShareKeys.summary(channelId),
         });
-        toast.success("已撤销只读链接，该地址将立即失效");
+        toast.success(t("exportShare.revokedToast"));
       } catch (error) {
-        toast.error(formatUserError(error, "撤销只读链接失败"));
+        toast.error(formatUserError(error, t("exportShare.revokeFailed")));
       } finally {
         setRevokingId((prev) => (prev === shareId ? null : prev));
       }
     },
-    [channelId, queryClient],
+    [channelId, queryClient, t],
   );
 
   const handleCopyLink = useCallback(async (share: ChannelShareView) => {
     const ok = await copyText(buildShareUrl(share.path));
     if (!ok) {
-      toast.error("无法访问剪贴板，请手动复制链接。");
+      toast.error(t("exportShare.clipboardUnavailableManual"));
       return;
     }
     setCopiedShareId(share.id);
     window.setTimeout(() => {
       setCopiedShareId((prev) => (prev === share.id ? null : prev));
     }, 1500);
-  }, []);
+  }, [t]);
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
@@ -289,18 +300,20 @@ export function ExportShareDialog({
       >
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">
-            {"导出与分享"}
+            {t("exportShare.title")}
           </DialogTitle>
           <DialogDescription className="truncate">
-            {`当前会话 · ${resolvedTitle}`}
-            {messageCount !== undefined ? `（${messageCount} 条消息）` : ""}
+            {t("exportShare.subtitle", { title: resolvedTitle })}
+            {messageCount !== undefined
+              ? t("exportShare.messageCount", { count: messageCount })
+              : ""}
           </DialogDescription>
         </DialogHeader>
 
         <DialogBody className="gap-4">
           {/* Two-Segment Tab Switcher */}
           <div
-            aria-label="导出或分享方式"
+            aria-label={t("exportShare.tabsAria")}
             className="grid grid-cols-2 rounded-lg border border-border/70 bg-muted/50 p-1"
             ref={tabKeys.groupRef}
             role="tablist"
@@ -320,7 +333,7 @@ export function ExportShareDialog({
               tabIndex={tabKeys.itemTabIndex("export")}
               type="button"
             >
-              {"导出文件"}
+              {t("exportShare.tabExport")}
             </button>
             <button
               aria-selected={tab === "share"}
@@ -336,7 +349,7 @@ export function ExportShareDialog({
               tabIndex={tabKeys.itemTabIndex("share")}
               type="button"
             >
-              {"只读链接"}
+              {t("exportShare.tabShare")}
             </button>
           </div>
 
@@ -345,7 +358,7 @@ export function ExportShareDialog({
               className="rounded-lg border border-border/70 bg-muted/40 px-4 py-3 text-xs text-muted-foreground"
               data-testid="export-share-empty-state"
             >
-              {"当前会话还没有消息，发送第一条消息后即可导出文件或创建只读链接。"}
+              {t("exportShare.empty")}
             </div>
           ) : null}
 
@@ -358,7 +371,7 @@ export function ExportShareDialog({
               <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                 {formatUserError(
                   summaryQuery.error,
-                  "加载会话信息失败，请稍后重试。",
+                  t("exportShare.summaryLoadFailed"),
                 )}
               </span>
               <Button
@@ -369,7 +382,9 @@ export function ExportShareDialog({
                 size="xs"
                 variant="outline"
               >
-                {summaryQuery.isFetching ? "重试中…" : "重试"}
+                {summaryQuery.isFetching
+                  ? t("exportShare.retrying")
+                  : t("common.retry")}
               </Button>
             </div>
           ) : null}
@@ -378,10 +393,10 @@ export function ExportShareDialog({
             <div className="flex flex-col gap-4" role="tabpanel">
               <div className="flex flex-col gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
-                  {"导出格式"}
+                  {t("exportShare.exportFormat")}
                 </span>
                 <fieldset
-                  aria-label="选择导出格式"
+                  aria-label={t("exportShare.chooseFormatAria")}
                   className="grid grid-cols-2 gap-2.5 border-0 p-0 m-0"
                 >
                   <button
@@ -402,7 +417,7 @@ export function ExportShareDialog({
                         {"Markdown (.md)"}
                       </span>
                       <span className="block text-[11px] text-muted-foreground">
-                        {"适合阅读、笔记与文档归档"}
+                        {t("exportShare.markdownDesc")}
                       </span>
                     </span>
                   </button>
@@ -424,7 +439,7 @@ export function ExportShareDialog({
                         {"JSON (.json)"}
                       </span>
                       <span className="block text-[11px] text-muted-foreground">
-                        {"结构化数据，便于程序处理"}
+                        {t("exportShare.jsonDesc")}
                       </span>
                     </span>
                   </button>
@@ -435,14 +450,14 @@ export function ExportShareDialog({
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-foreground">
-                      {"包含消息时间戳"}
+                      {t("exportShare.includeTimestamps")}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {"在每条消息旁附上服务端权威发送时间"}
+                      {t("exportShare.includeTimestampsDesc")}
                     </div>
                   </div>
                   <Switch
-                    aria-label="包含消息时间戳"
+                    aria-label={t("exportShare.includeTimestamps")}
                     checked={includeTimestamps}
                     disabled={hasNoMessages}
                     onCheckedChange={setIncludeTimestamps}
@@ -453,14 +468,14 @@ export function ExportShareDialog({
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-foreground">
-                      {"包含工具调用摘要"}
+                      {t("exportShare.includeToolSummaries")}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {"仅附加工具名称摘要，不包含原始系统/思考负载"}
+                      {t("exportShare.includeToolSummariesDesc")}
                     </div>
                   </div>
                   <Switch
-                    aria-label="包含工具调用摘要"
+                    aria-label={t("exportShare.includeToolSummaries")}
                     checked={includeToolSummaries}
                     disabled={hasNoMessages}
                     onCheckedChange={setIncludeToolSummaries}
@@ -482,7 +497,9 @@ export function ExportShareDialog({
                   ) : (
                     <IconCopy className="size-4" />
                   )}
-                  {copiedMd ? "已复制 Markdown" : "复制 Markdown"}
+                  {copiedMd
+                    ? t("exportShare.copiedMarkdown")
+                    : t("exportShare.copyMarkdown")}
                 </Button>
                 <Button
                   data-testid="export-download-btn"
@@ -492,10 +509,10 @@ export function ExportShareDialog({
                 >
                   <IconDownload className="size-4" />
                   {downloading
-                    ? "正在导出…"
+                    ? t("exportShare.exporting")
                     : format === "json"
-                      ? "下载 .json 文件"
-                      : "下载 .md 文件"}
+                      ? t("exportShare.downloadJson")
+                      : t("exportShare.downloadMarkdown")}
                 </Button>
               </div>
             </div>
@@ -509,7 +526,7 @@ export function ExportShareDialog({
                 >
                   <IconAlertTriangle className="mt-0.5 size-[18px] shrink-0 text-[var(--sem-danger)]" />
                   <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
-                    {"敏感信息检查未完成，请先重试加载会话信息后再创建公开链接"}
+                    {t("exportShare.privacyError")}
                   </p>
                 </div>
               ) : summaryQuery.isPending || !isSummaryReady ? (
@@ -519,7 +536,7 @@ export function ExportShareDialog({
                 >
                   <IconLoader2 className="mt-0.5 size-[18px] shrink-0 animate-spin text-muted-foreground" />
                   <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
-                    {"正在检查会话敏感信息… 检查完成后即可创建只读链接"}
+                    {t("exportShare.privacyLoading")}
                   </p>
                 </div>
               ) : secretFindings.length > 0 ? (
@@ -529,7 +546,11 @@ export function ExportShareDialog({
                 >
                   <IconAlertTriangle className="mt-0.5 size-[18px] shrink-0 text-[var(--sem-warn)]" />
                   <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
-                    {`检测到可能的敏感信息（${secretFindings.map((f) => `${f.label} ×${f.count}`).join("、")}）· 请确认后再创建公开链接；链接内容在创建时冻结，后续新消息不会同步`}
+                    {t("exportShare.privacyWarning", {
+                      findings: secretFindings
+                        .map((f) => `${f.label} ×${f.count}`)
+                        .join("、"),
+                    })}
                   </p>
                 </div>
               ) : (
@@ -539,7 +560,7 @@ export function ExportShareDialog({
                 >
                   <IconShieldCheck className="mt-0.5 size-[18px] shrink-0 text-[var(--sem-success)]" />
                   <p className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13px] leading-5">
-                    {"敏感信息检查已通过 · 链接内容在创建时冻结，后续新消息不会同步"}
+                    {t("exportShare.privacyPassed")}
                   </p>
                 </div>
               )}
@@ -549,9 +570,9 @@ export function ExportShareDialog({
                 <div className="relative min-w-[10rem] flex-1">
                   <Select
                     items={{
-                      "7d": "7 天后过期",
-                      "30d": "30 天后过期",
-                      never: "永久有效",
+                      "7d": t("exportShare.expiry7d"),
+                      "30d": t("exportShare.expiry30d"),
+                      never: t("exportShare.expiryNever"),
                     }}
                     onValueChange={(next) => {
                       if (next) setExpiresIn(String(next) as ShareExpiryOption);
@@ -559,16 +580,16 @@ export function ExportShareDialog({
                     value={expiresIn}
                   >
                     <SelectTrigger
-                      aria-label="链接有效期"
+                      aria-label={t("exportShare.expiryAria")}
                       className="w-full"
                       disabled={shareCreateDisabled}
                     >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="7d">{"7 天后过期"}</SelectItem>
-                      <SelectItem value="30d">{"30 天后过期"}</SelectItem>
-                      <SelectItem value="never">{"永久有效"}</SelectItem>
+                      <SelectItem value="7d">{t("exportShare.expiry7d")}</SelectItem>
+                      <SelectItem value="30d">{t("exportShare.expiry30d")}</SelectItem>
+                      <SelectItem value="never">{t("exportShare.expiryNever")}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -579,23 +600,23 @@ export function ExportShareDialog({
                   onClick={() => createShareMutation.mutate()}
                 >
                   {createShareMutation.isPending
-                    ? "创建中…"
-                    : "创建只读链接"}
+                    ? t("exportShare.creating")
+                    : t("exportShare.createLink")}
                 </Button>
               </div>
 
               {/* 3. Section: 已创建的只读链接 */}
               <div className="flex flex-col gap-2.5 border-t border-border/70 pt-3">
                 <h3 className="text-xs font-medium text-muted-foreground">
-                  {"已创建的只读链接"}
+                  {t("exportShare.createdLinks")}
                 </h3>
                 {summaryQuery.isPending ? (
                   <p className="text-xs text-muted-foreground">
-                    {"正在加载已创建的链接…"}
+                    {t("exportShare.loadingLinks")}
                   </p>
                 ) : activeShares.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {"暂无已创建的只读链接"}
+                    {t("exportShare.noLinks")}
                   </p>
                 ) : (
                   <div className="flex flex-col gap-2">
@@ -619,7 +640,7 @@ export function ExportShareDialog({
                               {fullUrl}
                             </a>
                             <div className="text-xs text-muted-foreground">
-                              {formatShareMeta(share)}
+                              {formatShareMeta(share, t)}
                             </div>
                           </div>
                           <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
@@ -628,7 +649,7 @@ export function ExportShareDialog({
                               size="sm"
                               variant="outline"
                             >
-                              {isCopied ? "已复制" : "复制链接"}
+                              {isCopied ? t("exportShare.copied") : t("exportShare.copyLink")}
                             </Button>
                             <Button
                               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -637,7 +658,7 @@ export function ExportShareDialog({
                               size="sm"
                               variant="ghost"
                             >
-                              {isRevoking ? "撤销中…" : "撤销"}
+                              {isRevoking ? t("exportShare.revoking") : t("exportShare.revoke")}
                             </Button>
                           </div>
                         </div>

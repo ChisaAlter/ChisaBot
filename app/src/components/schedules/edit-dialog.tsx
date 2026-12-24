@@ -940,7 +940,7 @@ function ScheduleEditor({
                   </SelectContent>
                 </Select>
                 <FieldDescription>
-                  {"指定子代理实例后，到点将直接把指令派发给该智能体执行。"}
+                  {"指定子代理实例后，到点将直接把指令派发给该机器人执行。"}
                 </FieldDescription>
               </Field>
             ) : null}
