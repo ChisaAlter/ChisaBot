@@ -469,6 +469,28 @@ export const auditEventTypes = [
    * Records requested/effective model IDs and fallback reason only — never credentials or keys.
    */
   "turn.model_resolved",
+  /** 管理员修改了用户配额（日/月 token 上限、日请求上限或管理员豁免开关）。 */
+  "quota.changed",
+  /** 管理员导出了审计日志（CSV / JSON），记录筛选条件与格式，不记录导出内容。 */
+  "audit.exported",
+  /** 管理员修改了审计日志保留天数（或改为永久保留）。 */
+  "audit.retention_changed",
+  /*
+   * 登录网关（deploy/public/auth/server.ts）里的账号与邀请操作。
+   *
+   * 这些操作发生在独立的网关 SQLite 库里，应用审计表原本看不到它们：谁创建了账号、谁把谁设成
+   * 管理员、谁停用或删除了账号、谁生成了重置密码链接，都没有记录。网关把事件写入自己的
+   * gateway_audit 表并推送到应用审计表（/api/internal/gateway/audit-events），失败时重试。
+   * 载荷只记录账号名、角色、停用状态等元数据，绝不包含密码或会话令牌。
+   */
+  "gateway.account_created",
+  "gateway.account_updated",
+  "gateway.account_deleted",
+  "gateway.invite_created",
+  "gateway.invite_revoked",
+  "gateway.invite_used",
+  "gateway.invites_toggled",
+  "gateway.password_reset_requested",
   // Upstream enterprise controls ("capability.changed", "enterprise.setting_changed", "auth.sessions_revoked",
   // "network_policy.changed" / "network_policy.removed", "computer.terminated" / "computer.terminated_inactive",
   // "delivery.linked" / "delivery.unlinked", "model.refused") are no longer written since slimming P6-1;
@@ -481,6 +503,20 @@ export const auditEventTypes = [
 ] as const;
 
 export type AuditEventType = (typeof auditEventTypes)[number];
+
+/** 网关账号操作事件：应用内部网关审计接收端点只接受这一组事件类型。 */
+export const gatewayAuditEventTypes = [
+  "gateway.account_created",
+  "gateway.account_updated",
+  "gateway.account_deleted",
+  "gateway.invite_created",
+  "gateway.invite_revoked",
+  "gateway.invite_used",
+  "gateway.invites_toggled",
+  "gateway.password_reset_requested",
+] as const;
+
+export type GatewayAuditEventType = (typeof gatewayAuditEventTypes)[number];
 
 /**
  * Which surface a person spoke from. `web` covers the browser, PWA and desktop clients — the whole
@@ -531,6 +567,8 @@ export type AuditEventInput = {
   actorUserId?: string;
   /** Omitted means a person did it. */
   initiator?: AuditInitiator;
+  /** 网关转发的事件保留原始发生时间；应用内写入省略即使用数据库默认值。 */
+  createdAt?: Date;
   payload: Record<string, unknown>;
 };
 

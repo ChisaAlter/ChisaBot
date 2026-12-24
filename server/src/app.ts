@@ -22,6 +22,7 @@ import {
   type DeploymentToolCallInput,
 } from "./agents/tool-call-route";
 import type { AuditReader, AuditStore } from "./audit";
+import { createAuditRetentionService } from "./audit-retention-setting";
 import { createDevRequireUser } from "./auth/dev-actor";
 import {
   type AppVariables,
@@ -448,6 +449,8 @@ export function createApp(
       requireUser,
       jsonWriteBodyLimit,
       auditReader,
+      auditStore,
+      database: attachmentDatabase,
       modelCatalog,
       magpie,
       modelSettings,
@@ -458,6 +461,17 @@ export function createApp(
     }),
   );
 
+  if (attachmentDatabase) {
+    app.route(
+      "/api/admin/audit-retention",
+      createAuditRetentionService({
+        database: attachmentDatabase,
+        envDays: config.auditRetentionDays,
+        auditStore,
+      }).routes(requireUser),
+    );
+  }
+
   app.route(
     "/",
     createQuotaRoutes({
@@ -465,6 +479,7 @@ export function createApp(
       jsonWriteBodyLimit,
       quotaService: options.quotaService,
       peopleStore,
+      auditStore,
     }),
   );
 

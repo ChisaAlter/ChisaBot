@@ -4,19 +4,25 @@
 
 ## 1. 报告安全问题
 
-请不要在公开 Issue 中粘贴密钥、个人路径、完整会话内容或可利用细节。请优先通过仓库的私密安全报告渠道（[GitHub Security Advisories](https://github.com/ChisaAlter/ChisaBot/security/advisories/new)）联系维护者；如无法使用该渠道，请发送邮件至 [安全邮箱占位]，只描述影响面与复现所需的最小信息，等待维护者提供私密渠道。报告时请说明：
+请不要在公开 Issue 中粘贴密钥、个人路径、完整会话内容或可利用细节。请优先通过仓库的私密安全报告渠道（[GitHub Security Advisories](https://github.com/ChisaAlter/ChisaBot/security/advisories/new)）联系维护者；如无法使用该渠道，请发送邮件至 **security@chisabot.dev**，只描述影响面与复现所需的最小信息，等待维护者提供私密渠道。报告时请说明：
 
 - 受影响的版本/提交与部署形态（Docker 自托管、桌面本地模式、Android、浏览器扩展）；
 - 攻击者起点（未登录、普通用户、管理员、Bot 工具输出、外部网页/IM 消息、恶意插件/MCP 服务）；
 - 影响资产与是否已经外发；
 - 最小复现步骤与期望行为。
 
+### 安全联系邮箱与 PGP
+
+- **安全联系邮箱**：`security@chisabot.dev`（仅用于安全漏洞、事件与合规安全联系；正式运营前由运营主体确保邮箱可投递）。
+- **PGP 加密**：如需加密发送报告，请使用运营主体发布的 PGP 公钥（计划发布于仓库 `docs/legal/security-pgp.asc`，公钥指纹在发布时写入本节与[信任页](docs/legal/TRUST.md)）。在公钥发布前，请优先使用 GitHub Security Advisories 私密报告；如必须使用邮件，请先发送不含敏感细节的邮件索取公钥与指纹，再加密发送复现细节。
+- **不要**在未加密邮件或公开 Issue 中发送密钥、令牌、用户数据或完整利用代码。
+
 ### 响应预期
 
 - 我们会在 **2 个工作日内**确认收到报告，并在 **7 个工作日内**给出初步评估（严重度、影响范围与修复计划）。
 - 确认修复后，我们会协调披露时间，并在 Release Notes 或安全公告中致谢（如你愿意）。
 - 请勿在修复发布前公开披露细节。
-- 付费客户的安全事件通知按合同与 [事件响应流程](docs/support/incident-response.md) 执行。
+- 付费客户的安全事件通知按合同与[事件响应与泄露通知流程](docs/legal/INCIDENT_RESPONSE.md)（运维手册见 [docs/support/incident-response.md](docs/support/incident-response.md)）执行。
 
 ## 2. 系统运行形态
 

@@ -384,7 +384,17 @@ export function createAuthApp(config: AuthConfig) {
     role TEXT,
     version INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
-  );`);
+  ); CREATE TABLE IF NOT EXISTS gateway_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type TEXT NOT NULL,
+    actor_id TEXT,
+    actor_name TEXT,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    synced INTEGER NOT NULL DEFAULT 0
+  ); CREATE INDEX IF NOT EXISTS gateway_audit_synced ON gateway_audit(synced, id);`);
   db.exec(
     "INSERT OR IGNORE INTO account_role_versions (user_id, version) SELECT id, role_version FROM accounts",
   );
@@ -417,6 +427,10 @@ export function createAuthApp(config: AuthConfig) {
     db.query(
       "DELETE FROM invites WHERE expires_at <= ? AND used_at IS NULL",
     ).run(time - 7 * 24 * 3600_000);
+    // 已推送到应用审计表的网关审计行保留 90 天，避免 SQLite 无限增长；未同步的行不删。
+    db.query(
+      "DELETE FROM gateway_audit WHERE synced = 1 AND created_at < ?",
+    ).run(time - 90 * 24 * 3600_000);
     cleanedAt = time;
   }
   // 将每 60s 的 4 条 SQLite DELETE 移出鉴权请求热路径，避免尾延迟写锁抖动；close() 时清理。
@@ -724,6 +738,157 @@ export function createAuthApp(config: AuthConfig) {
     return flushingOutbox;
   }
   scheduleOutboxRetry(250);
+  type GatewayAuditInput = {
+    eventType: string;
+    actor?: { id: string; name: string } | null;
+    targetType: string;
+    targetId?: string | null;
+    payload?: Record<string, unknown>;
+  };
+  type GatewayAuditRow = {
+    id: number;
+    event_type: string;
+    actor_id: string | null;
+    actor_name: string | null;
+    target_type: string;
+    target_id: string | null;
+    payload: string;
+    created_at: number;
+  };
+  let auditTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearAuditTimer() {
+    if (auditTimer !== null) {
+      clearTimeout(auditTimer);
+      auditTimer = null;
+    }
+  }
+  function shouldPushGatewayAudit(): boolean {
+    if (!multi || !config.identitySecret) return false;
+    if (config.skipAppIdentityCheck && !config.appFetch && !config.appUrl)
+      return false;
+    return true;
+  }
+  function scheduleAuditRetry(delayMs = 2000) {
+    if (closed || auditTimer !== null) return;
+    const pending = db
+      .query("SELECT 1 FROM gateway_audit WHERE synced = 0 LIMIT 1")
+      .get();
+    if (!pending) return;
+    auditTimer = setTimeout(() => {
+      auditTimer = null;
+      if (closed) return;
+      void flushGatewayAudit().catch(() => {});
+    }, delayMs);
+    auditTimer.unref();
+  }
+  let flushingAudit: Promise<{ flushed: number; remaining: number }> | null =
+    null;
+  async function flushGatewayAudit(): Promise<{
+    flushed: number;
+    remaining: number;
+  }> {
+    if (closed) return { flushed: 0, remaining: 0 };
+    if (flushingAudit) return flushingAudit;
+    const secret = config.identitySecret;
+    if (!multi || !secret || !shouldPushGatewayAudit())
+      return { flushed: 0, remaining: 0 };
+    const run = async () => {
+      if (closed) return { flushed: 0, remaining: 0 };
+      const rows = db
+        .query(
+          "SELECT id, event_type, actor_id, actor_name, target_type, target_id, payload, created_at FROM gateway_audit WHERE synced = 0 ORDER BY id ASC LIMIT 50",
+        )
+        .all() as GatewayAuditRow[];
+      if (rows.length === 0) return { flushed: 0, remaining: 0 };
+      try {
+        const response = await appFetch(
+          `${appUrl}/api/internal/gateway/audit-events`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-ChisaBot-Local-Caller": secret,
+            },
+            body: JSON.stringify({
+              events: rows.map((row) => ({
+                eventType: row.event_type,
+                ...(row.actor_id ? { actorUserId: row.actor_id } : {}),
+                ...(row.actor_name ? { actorName: row.actor_name } : {}),
+                targetType: row.target_type,
+                ...(row.target_id ? { targetId: row.target_id } : {}),
+                payload: (() => {
+                  try {
+                    return JSON.parse(row.payload) as Record<string, unknown>;
+                  } catch {
+                    return {};
+                  }
+                })(),
+                createdAt: row.created_at,
+              })),
+            }),
+            signal: AbortSignal.timeout(3000),
+          },
+        );
+        if (response.ok) {
+          const ids = rows.map((row) => row.id);
+          db.query(
+            `UPDATE gateway_audit SET synced = 1 WHERE id IN (${ids.map(() => "?").join(",")})`,
+          ).run(...ids);
+          const rem = db
+            .query("SELECT count(*) AS n FROM gateway_audit WHERE synced = 0")
+            .get() as { n: number };
+          if (rem.n > 0) scheduleAuditRetry();
+          return { flushed: rows.length, remaining: rem.n };
+        }
+        console.warn(
+          JSON.stringify({
+            type: "gateway-audit-push-rejected",
+            status: response.status,
+          }),
+        );
+      } catch (error) {
+        console.warn(
+          JSON.stringify({
+            type: "gateway-audit-push-failed",
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+      scheduleAuditRetry();
+      return { flushed: 0, remaining: rows.length };
+    };
+    flushingAudit = run().finally(() => {
+      flushingAudit = null;
+    });
+    return flushingAudit;
+  }
+  function recordGatewayAudit(input: GatewayAuditInput) {
+    try {
+      db.query(
+        "INSERT INTO gateway_audit (event_type, actor_id, actor_name, target_type, target_id, payload, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(
+        input.eventType,
+        input.actor?.id ?? null,
+        input.actor?.name ?? null,
+        input.targetType,
+        input.targetId ?? null,
+        JSON.stringify(input.payload ?? {}),
+        now(),
+      );
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          type: "gateway-audit-write-failed",
+          eventType: input.eventType,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      return;
+    }
+    if (shouldPushGatewayAudit()) void flushGatewayAudit().catch(() => {});
+  }
+  // 网关重启后把上次没推成功的审计行继续推给应用。
+  scheduleAuditRetry(250);
   /** 这个请求是谁（会话有效时）；否则 null。 */
   async function authenticated(request: Request): Promise<Principal | null> {
     const token = sessionToken(request);
@@ -1098,6 +1263,13 @@ export function createAuthApp(config: AuthConfig) {
       db.query(
         "INSERT INTO settings (key, value) VALUES ('invites_enabled', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(body.enabled ? "1" : "0");
+      recordGatewayAudit({
+        eventType: "gateway.invites_toggled",
+        actor: { id: principal.id, name: principal.name },
+        targetType: "settings",
+        targetId: "invites_enabled",
+        payload: { enabled: body.enabled },
+      });
       return json({ ok: true, invitesEnabled: isInvitesOpen() });
     }
     if (rest[0] === "accounts" && rest.length === 1) {
@@ -1178,19 +1350,30 @@ export function createAuthApp(config: AuthConfig) {
           inFlight--;
         }
         const id = `u_${randomBytes(9).toString("base64url")}`;
+        const displayName = cleanName(body.displayName, username);
         db.query(
           "INSERT INTO accounts (id, username, username_key, display_name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         ).run(
           id,
           username,
           username.toLowerCase(),
-          cleanName(body.displayName, username),
+          displayName,
           hash,
           role,
           now(),
           now(),
         );
-        return json({ ok: true, account: accountView(requireAccount(id)) }, 201);
+        recordGatewayAudit({
+          eventType: "gateway.account_created",
+          actor: { id: principal.id, name: principal.name },
+          targetType: "user",
+          targetId: id,
+          payload: { username, displayName, role },
+        });
+        return json(
+          { ok: true, account: accountView(requireAccount(id)) },
+          201,
+        );
       }
       return json({ ok: false, error: "请求方法不支持。" }, 405);
     }
@@ -1226,10 +1409,15 @@ export function createAuthApp(config: AuthConfig) {
           { ok: false, error: "未使用的邀请太多了，先撤销一些。" },
           429,
         );
-      return json(
-        { ok: true, invite: newInvite("invite", hours, note, null, role) },
-        201,
-      );
+      const invite = newInvite("invite", hours, note, null, role);
+      recordGatewayAudit({
+        eventType: "gateway.invite_created",
+        actor: { id: principal.id, name: principal.name },
+        targetType: "invite",
+        targetId: invite.id,
+        payload: { role, hours, note },
+      });
+      return json({ ok: true, invite }, 201);
     }
     if (rest[0] === "invites" && rest.length === 2 && method === "DELETE") {
       const id = rest[1] || "";
@@ -1238,6 +1426,12 @@ export function createAuthApp(config: AuthConfig) {
       db.query(
         "DELETE FROM invites WHERE substr(token_hash, 1, 16) = ? AND used_at IS NULL",
       ).run(id);
+      recordGatewayAudit({
+        eventType: "gateway.invite_revoked",
+        actor: { id: principal.id, name: principal.name },
+        targetType: "invite",
+        targetId: id,
+      });
       return json({ ok: true });
     }
     if (rest[0] === "accounts" && rest.length >= 2) {
@@ -1290,10 +1484,14 @@ export function createAuthApp(config: AuthConfig) {
             body.role !== undefined || body.disabled !== undefined;
           let nextVersion: number | undefined;
           let targetRole: "admin" | "user" | null = null;
+          let beforeRole: "admin" | "user" | null = null;
+          let beforeDisabled = false;
           const willSyncToApp = roleChanged && shouldSyncRoleToApp(id);
           const updated = db.transaction(() => {
             const current = account(id);
             if (!current) return null;
+            beforeRole = current.role;
+            beforeDisabled = Boolean(current.disabled);
             const updatedAt = now();
             if (roleChanged) {
               nextVersion = nextAccountVersion(id, current.role_version);
@@ -1334,10 +1532,36 @@ export function createAuthApp(config: AuthConfig) {
             if (body.displayName !== undefined)
               db.query(
                 "UPDATE accounts SET display_name = ?, updated_at = ? WHERE id = ?",
-              ).run(cleanName(body.displayName, current.username), updatedAt, id);
+              ).run(
+                cleanName(body.displayName, current.username),
+                updatedAt,
+                id,
+              );
             return account(id);
           })();
           if (!updated) return json({ ok: false, error: "账号不存在。" }, 404);
+          const changes: Record<string, unknown> = {};
+          if (body.role !== undefined && body.role !== beforeRole)
+            changes.role = { from: beforeRole, to: body.role };
+          if (
+            body.disabled !== undefined &&
+            Boolean(body.disabled) !== beforeDisabled
+          )
+            changes.disabled = {
+              from: beforeDisabled,
+              to: Boolean(body.disabled),
+            };
+          if (body.password !== undefined) changes.passwordChanged = true;
+          if (body.displayName !== undefined) changes.displayNameChanged = true;
+          if (Object.keys(changes).length > 0) {
+            recordGatewayAudit({
+              eventType: "gateway.account_updated",
+              actor: { id: principal.id, name: principal.name },
+              targetType: "user",
+              targetId: id,
+              payload: { username: updated.username, changes },
+            });
+          }
           if (willSyncToApp && nextVersion !== undefined) {
             const acked = await pushOutboxEntry(id, targetRole, nextVersion);
             if (!acked) {
@@ -1383,6 +1607,13 @@ export function createAuthApp(config: AuthConfig) {
             return true;
           })();
           if (!deleted) return json({ ok: false, error: "账号不存在。" }, 404);
+          recordGatewayAudit({
+            eventType: "gateway.account_deleted",
+            actor: { id: principal.id, name: principal.name },
+            targetType: "user",
+            targetId: id,
+            payload: { username: current.username },
+          });
           if (willSyncToApp) {
             const acked = await pushOutboxEntry(id, null, nextVersion);
             if (!acked) {
@@ -1397,10 +1628,15 @@ export function createAuthApp(config: AuthConfig) {
         db.query(
           "DELETE FROM invites WHERE account_id = ? AND used_at IS NULL",
         ).run(id);
-        return json(
-          { ok: true, invite: newInvite("reset", 24, null, id, row.role) },
-          201,
-        );
+        const invite = newInvite("reset", 24, null, id, row.role);
+        recordGatewayAudit({
+          eventType: "gateway.password_reset_requested",
+          actor: { id: principal.id, name: principal.name },
+          targetType: "user",
+          targetId: id,
+          payload: { username: row.username },
+        });
+        return json({ ok: true, invite }, 201);
       }
     }
     return json({ ok: false, error: "页面不存在。" }, 404);
@@ -1552,6 +1788,13 @@ export function createAuthApp(config: AuthConfig) {
         409,
       );
     const principal = accountPrincipal(requireAccount(accountId));
+    recordGatewayAudit({
+      eventType: "gateway.invite_used",
+      actor: { id: principal.id, name: principal.name },
+      targetType: "user",
+      targetId: accountId,
+      payload: { kind: row.kind, role: row.role },
+    });
     const remember = body.remember === true;
     const token = issueSession(
       request,
@@ -1811,11 +2054,13 @@ export function createAuthApp(config: AuthConfig) {
   return {
     fetch,
     flushRoleSyncOutbox,
+    flushGatewayAudit,
     close: () => {
       if (closed) return;
       closed = true;
       clearInterval(cleanTimer);
       clearOutboxTimer();
+      clearAuditTimer();
       db.close();
     },
   };

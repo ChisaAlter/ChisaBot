@@ -12,6 +12,10 @@ import {
 } from "./approvals/runtime-hooks";
 import type { AuditInitiator } from "./audit";
 import { startRetentionSweeps } from "./audit-retention";
+import {
+  createAuditRetentionStore,
+  resolveAuditRetention,
+} from "./audit-retention-setting";
 import { startDraftSweeps } from "./channels/drafts";
 import type { GroupConversations } from "./channels/group";
 import { createStallGuard } from "./channels/stall-guard";
@@ -237,11 +241,19 @@ export async function startChisaBotServer(
     resourceLocks: localBackend.resourceLocks,
   });
 
+  const auditRetentionStore = createAuditRetentionStore(database);
   const retentionSweeps = startRetentionSweeps(
     config.databaseUrl,
     config.auditRetentionDays,
     infra.pageFrameStore,
     {
+      resolveAuditRetentionDays: async () =>
+        (
+          await resolveAuditRetention({
+            store: auditRetentionStore,
+            envDays: config.auditRetentionDays,
+          })
+        ).days,
       localEventRetentionDays: config.localEventRetentionDays,
       localEventRetentionKeepRuns: config.localEventRetentionKeepRuns,
       database,

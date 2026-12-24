@@ -1,4 +1,5 @@
 import { Hono, type MiddlewareHandler } from "hono";
+import { type AuditStore, recordAuditEvent } from "../audit";
 import { type AppVariables, requireAdmin } from "../auth/guards";
 import { MAX_PAGE, type PeopleStore } from "../people/store";
 import {
@@ -56,9 +57,15 @@ export function createQuotaRoutes(options: {
   jsonWriteBodyLimit: MiddlewareHandler;
   quotaService?: QuotaService;
   peopleStore?: PeopleStore;
+  auditStore?: AuditStore;
 }) {
-  const { requireUser, jsonWriteBodyLimit, quotaService, peopleStore } =
-    options;
+  const {
+    requireUser,
+    jsonWriteBodyLimit,
+    quotaService,
+    peopleStore,
+    auditStore,
+  } = options;
   const routes = new Hono<{ Variables: AppVariables }>();
 
   routes.get("/api/me/quota", requireUser, async (context) => {
@@ -195,6 +202,7 @@ export function createQuotaRoutes(options: {
         return context.json({ error: "配额字段类型无效。" }, 400);
       }
       try {
+        const previous = await quotaService.getQuota(userId).catch(() => null);
         const quota = await quotaService.setQuota({
           userId,
           dailyTokenLimit: record.dailyTokenLimit ?? null,
@@ -203,6 +211,30 @@ export function createQuotaRoutes(options: {
           bypassAdmin: record.bypassAdmin ?? true,
           updatedBy: context.var.actor.id,
         });
+        if (auditStore) {
+          await recordAuditEvent(auditStore, {
+            eventType: "quota.changed",
+            targetType: "user",
+            targetId: userId,
+            actorUserId: context.var.actor.id,
+            payload: {
+              before: previous
+                ? {
+                    dailyTokenLimit: previous.dailyTokenLimit,
+                    monthlyTokenLimit: previous.monthlyTokenLimit,
+                    dailyRequestLimit: previous.dailyRequestLimit,
+                    bypassAdmin: previous.bypassAdmin,
+                  }
+                : null,
+              after: {
+                dailyTokenLimit: quota.dailyTokenLimit,
+                monthlyTokenLimit: quota.monthlyTokenLimit,
+                dailyRequestLimit: quota.dailyRequestLimit,
+                bypassAdmin: quota.bypassAdmin,
+              },
+            },
+          });
+        }
         return context.json({ quota });
       } catch (error) {
         if (error instanceof QuotaValidationError) {

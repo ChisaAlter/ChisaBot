@@ -9,14 +9,28 @@ import {
   type AgentModelService,
   ModelSelectionError,
 } from "../agents/model-selection";
-import { AuditQueryError, type AuditReader, auditQueryFromUrl } from "../audit";
+import {
+  AuditQueryError,
+  type AuditReader,
+  type AuditStore,
+  auditQueryFromUrl,
+  recordAuditEvent,
+} from "../audit";
+import {
+  auditExportContentType,
+  auditExportFilename,
+  parseAuditExportFormat,
+  streamAuditExport,
+} from "../audit-export";
 import { type AppVariables, requireAdmin } from "../auth/guards";
+import type { Database } from "../db/client";
 import { MAGPIE_MOUNT, type MagpieService } from "../magpie";
 import { ModelCatalogError, type ModelCatalogService } from "../model-catalog";
 import {
   type ModelSettingsService,
   ModelSettingsValidationError,
 } from "../model-settings";
+import { exportAccountData } from "../people/account-data";
 import {
   handleGetBotCore,
   handlePutBotCore,
@@ -38,6 +52,8 @@ export function createPlatformAdminRoutes(options: {
   requireUser: MiddlewareHandler<{ Variables: AppVariables }>;
   jsonWriteBodyLimit: MiddlewareHandler;
   auditReader?: AuditReader;
+  auditStore?: AuditStore;
+  database?: Database;
   modelCatalog?: ModelCatalogService;
   magpie?: MagpieService;
   modelSettings?: ModelSettingsService;
@@ -50,6 +66,8 @@ export function createPlatformAdminRoutes(options: {
     requireUser,
     jsonWriteBodyLimit,
     auditReader,
+    auditStore,
+    database,
     modelCatalog,
     magpie,
     modelSettings,
@@ -83,6 +101,97 @@ export function createPlatformAdminRoutes(options: {
       throw error;
     }
   });
+
+  routes.get("/api/admin/audit-events/export", requireUser, async (context) => {
+    const denied = requireAdmin(context);
+    if (denied) return denied;
+    if (!auditReader) {
+      return context.json({ error: "Audit logging is not configured." }, 503);
+    }
+    const url = new URL(context.req.url);
+    let format: ReturnType<typeof parseAuditExportFormat>;
+    let query: ReturnType<typeof auditQueryFromUrl>;
+    try {
+      format = parseAuditExportFormat(url.searchParams.get("format"));
+      query = auditQueryFromUrl(url);
+    } catch (error) {
+      if (error instanceof AuditQueryError) {
+        return context.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
+    if (auditStore) {
+      await recordAuditEvent(auditStore, {
+        eventType: "audit.exported",
+        targetType: "audit",
+        targetId: "audit_events",
+        actorUserId: context.var.actor.id,
+        payload: {
+          format,
+          filters: {
+            eventType: query.eventType ?? null,
+            actorUserId: query.actorUserId ?? null,
+            initiatorKind: query.initiatorKind ?? null,
+            targetType: query.targetType ?? null,
+            targetId: query.targetId ?? null,
+            from: query.from ?? null,
+            to: query.to ?? null,
+          },
+        },
+      });
+    }
+    context.header("Cache-Control", "no-store");
+    context.header("Content-Type", auditExportContentType(format));
+    context.header(
+      "Content-Disposition",
+      `attachment; filename="${auditExportFilename(format)}"`,
+    );
+    context.header("X-Content-Type-Options", "nosniff");
+    return context.body(
+      streamAuditExport({
+        reader: auditReader,
+        query: { ...query, cursor: undefined, limit: 500 },
+        format,
+      }),
+    );
+  });
+
+  routes.get(
+    "/api/admin/users/:userId/export",
+    requireUser,
+    async (context) => {
+      const denied = requireAdmin(context);
+      if (denied) return denied;
+      context.header("Cache-Control", "no-store");
+      if (!database) {
+        return context.json({ error: "账号数据导出暂不可用。" }, 503);
+      }
+      const userId = context.req.param("userId").trim();
+      if (!userId || userId.length > 128) {
+        return context.json({ error: "用户 ID 无效。" }, 400);
+      }
+      const exported = await exportAccountData(database, userId);
+      if (!exported) return context.json({ error: "账号不存在。" }, 404);
+      if (auditStore) {
+        await recordAuditEvent(auditStore, {
+          eventType: "account.data_exported",
+          targetType: "user",
+          targetId: userId,
+          actorUserId: context.var.actor.id,
+          payload: {
+            tables: Object.keys(exported.data).length,
+            byAdmin: true,
+          },
+        });
+      }
+      const date = exported.exportedAt.slice(0, 10);
+      context.header(
+        "Content-Disposition",
+        `attachment; filename="chisabot-export-${userId}-${date}.json"`,
+      );
+      return context.json(exported);
+    },
+  );
 
   routes.get("/api/models", requireUser, async (context) => {
     context.header("Cache-Control", "no-store");

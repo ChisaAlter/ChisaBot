@@ -454,6 +454,7 @@ export function buildExtraRoutesFactory(deps: {
       "/api/internal/gateway",
       createGatewayRoleSyncRoutes({
         gatewaySecret,
+        auditStore,
         syncAccountRole,
       }),
     ],

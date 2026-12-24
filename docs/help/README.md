@@ -20,6 +20,7 @@
 - 问题反馈：[GitHub Issues](https://github.com/ChisaAlter/ChisaBot/issues)
 - 安全报告：[SECURITY.md](../../SECURITY.md)
 - 服务条款与隐私：[docs/legal](../legal/TERMS.md)
+- 信任与安全：[信任页](../legal/TRUST.md)、[安全白皮书](../legal/SECURITY_WHITEPAPER.md)、[子处理者清单](../legal/SUBPROCESSORS.md)、[事件响应与泄露通知](../legal/INCIDENT_RESPONSE.md)
 
 ## 应用内入口
 
