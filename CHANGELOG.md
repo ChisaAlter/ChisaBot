@@ -4,6 +4,17 @@
 
 ## Unreleased
 
+## 0.1.226 — 2026-12-24
+
+[完整发布说明](.github/release-notes/v0.1.226.md) · 本次为 Windows PC 客户端补丁发布（基于 `main` `39ecf4d2` 本地构建），无新增 Drizzle 迁移。
+
+- PC 登录页补齐中英双语（跟随系统/应用语言切换），聊天主界面、设置导航与设置页残余文案同步完成中英翻译。
+- 修复设置窗口最大化图标状态不同步；主窗口与设置窗口改为圆角无边框并共用窗控。
+- 修复 PC 小窗最大化/全屏后还原小窗按钮失效：离开小窗时保留进入前位置，还原/退出全屏时恢复宽屏尺寸。
+- 修复抽屉/面板遮罩打开时顶部窗控被遮挡：新增 `--z-desk-strip` 层级并加入 z-index 阶梯门禁。
+- 同步 `main` 上 0.1.225 之后的其他改动（外部 API/MCP/CLI、本地密码与 2FA、组织 RBAC、记忆复盘与 MCP 健康检查、Android UnifiedPush 与 macOS 原地更新等）；本 Release 仅上传 Windows PC 资产。
+- 回滚：本版无新增 Drizzle 迁移；如遇异常可回退到 0.1.225 并恢复升级前备份。
+
 ## 0.1.225 — 2026-12-20
 
 [完整发布说明](.github/release-notes/v0.1.225.md) · Android `versionCode 405`，无新增 Drizzle 迁移；启动时自动补齐 `chisabot_mcp_global_grants` 运行时表。
