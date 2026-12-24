@@ -570,6 +570,54 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     ],
   },
   {
+    id: "organization",
+    group: "general",
+    title: "组织与成员",
+    sub: "成员、角色与邀请链接",
+    icon: IconUsers,
+    to: "/settings/organization",
+    keywords: [
+      "zz",
+      "cy",
+      "组织",
+      "团队",
+      "成员",
+      "角色",
+      "邀请",
+      "权限",
+      "organization",
+      "team",
+      "members",
+      "roles",
+      "invite",
+      "rbac",
+    ],
+    items: [
+      {
+        id: "members",
+        title: "成员与角色",
+        description: "查看成员、调整角色或移除成员",
+        find: "成员",
+        keywords: [
+          "成员",
+          "角色",
+          "管理员",
+          "所有者",
+          "只读",
+          "members",
+          "roles",
+        ],
+      },
+      {
+        id: "invites",
+        title: "邀请成员",
+        description: "生成一次性邀请链接或按邮箱邀请",
+        find: "邀请成员",
+        keywords: ["邀请", "链接", "invite", "link"],
+      },
+    ],
+  },
+  {
     id: "help",
     group: "general",
     title: "帮助与关于",
@@ -1834,6 +1882,35 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
   // ── 系统管理（仅管理员）────────────────────────────────
   {
+    id: "members",
+    group: "system",
+    title: "成员与角色",
+    sub: "组织成员、角色与权限一览",
+    icon: IconUsers,
+    to: "/admin/members",
+    admin: true,
+    keywords: [
+      "zzcy",
+      "成员",
+      "角色",
+      "组织",
+      "权限",
+      "members",
+      "roles",
+      "organization",
+      "rbac",
+    ],
+    items: [
+      {
+        id: "member-list",
+        title: "组织成员列表",
+        description: "查看全部成员及其组织角色",
+        find: "成员",
+        keywords: ["成员", "角色", "组织", "members", "roles"],
+      },
+    ],
+  },
+  {
     id: "accounts",
     group: "system",
     title: "成员与账号",
@@ -2002,17 +2079,22 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
 
 export type SettingsViewer = {
   admin: boolean;
+  permissions?: readonly string[];
   desktop?: boolean;
   extras: readonly string[];
   accountsUi: boolean;
   desktopLocal?: boolean;
 };
 
+export function viewerIsAdmin(viewer: SettingsViewer): boolean {
+  return viewer.admin || viewer.permissions?.includes("admin.access") === true;
+}
+
 /** 这个人能看到的页（管理员 / 部署开关过滤后），按登记顺序。 */
 export function visiblePages(viewer: SettingsViewer): SettingsPage[] {
   return SETTINGS_PAGES.filter(
     (page) =>
-      (!page.admin || viewer.admin) &&
+      (!page.admin || viewerIsAdmin(viewer)) &&
       (!page.extra || viewer.extras.includes(page.extra)) &&
       (!page.accountsUi || viewer.accountsUi) &&
       (!page.serverOnly || !viewer.desktopLocal),

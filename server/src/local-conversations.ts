@@ -70,6 +70,10 @@ import {
   handleThreadUnlockRoute,
   handleThreadWorkersPostRoute,
 } from "./local-conversations/thread-routes";
+import {
+  hasOrganizationMembersTable,
+  organizationScopeSql,
+} from "./organizations/sql";
 import { publicErrorMessage } from "./public-error";
 import { cancelSchedulesForDeletedThreads } from "./schedules/service";
 import { isWorkerResult, ThreadInbox } from "./thread-inbox";
@@ -218,7 +222,7 @@ export async function createLocalConversations(
   await createConversationInteractions(database).ensure();
   // Independent tables avoid any dependency on a hosted migration service.
   await database.$client.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_local_threads (
-    id text PRIMARY KEY, owner_user_id text NOT NULL, agent_id text NOT NULL,
+    id text PRIMARY KEY, owner_user_id text NOT NULL, organization_id text, agent_id text NOT NULL,
     name text, archived boolean NOT NULL DEFAULT false,
     messages jsonb NOT NULL DEFAULT '[]'::jsonb, state jsonb NOT NULL DEFAULT '{}'::jsonb,
     run_id text, lock_expires_at timestamptz,
@@ -240,6 +244,9 @@ export async function createLocalConversations(
   );
   await database.$client.unsafe(
     "ALTER TABLE chisabot_local_threads ADD COLUMN IF NOT EXISTS snapshot_sequence bigint",
+  );
+  await database.$client.unsafe(
+    "ALTER TABLE chisabot_local_threads ADD COLUMN IF NOT EXISTS organization_id text",
   );
   await database.$client.unsafe(
     "ALTER TABLE chisabot_local_threads ADD COLUMN IF NOT EXISTS messages_version bigint NOT NULL DEFAULT 0",
@@ -1015,8 +1022,13 @@ export async function createLocalConversations(
             throw new LocalConversationError("Invalid cursor", 400);
           }
         }
+        const scope = organizationScopeSql({
+          hasTable: await hasOrganizationMembersTable(database),
+          userParam: "$1",
+        });
         const rows = await database.$client.unsafe<ThreadMetaRow[]>(
           `SELECT ${THREAD_META_COLUMNS} FROM chisabot_local_threads WHERE owner_user_id = $1
+           ${scope}
            AND ($2::text IS NULL OR agent_id = $2) AND ($3::boolean OR NOT archived)
            AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4::timestamptz, $5::text))
            ORDER BY updated_at DESC, id DESC LIMIT $6`,
@@ -1155,9 +1167,14 @@ export async function createLocalConversations(
         request.method === "GET" &&
         Boolean(operation) &&
         Object.hasOwn(EMPTY_THREAD_READS, operation);
+      const hasOrgTable = await hasOrganizationMembersTable(database);
+      const scope = organizationScopeSql({
+        hasTable: hasOrgTable,
+        userParam: "$2",
+      });
       const metaRows = await database.$client.unsafe<ThreadMetaRow[]>(
-        `SELECT ${THREAD_META_COLUMNS} FROM chisabot_local_threads WHERE id = $1`,
-        [threadId],
+        `SELECT ${THREAD_META_COLUMNS} FROM chisabot_local_threads WHERE id = $1 ${scope}`,
+        hasOrgTable ? [threadId, actorId] : [threadId],
       );
       const row = metaRows[0];
       if (!row || row.owner_user_id !== actorId) {

@@ -1,5 +1,6 @@
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { managedAgentHeaders } from "../../../shared/protocol-headers";
+import { hasPermission } from "../auth/permissions";
 import type { ManagedAgentConfig } from "../config";
 import {
   type RegisteredAgent,
@@ -170,12 +171,18 @@ const activeAgentSelection = {
 };
 
 function actorVisibilityPredicate(actor: AgentActor) {
-  return actor.role === "admin"
-    ? undefined
-    : or(
-        eq(agentProfiles.visibility, "public"),
-        eq(agentProfiles.ownerUserId, actor.id),
-      );
+  const org = actor.organizationId
+    ? or(
+        eq(agentProfiles.organizationId, actor.organizationId),
+        isNull(agentProfiles.organizationId),
+      )
+    : undefined;
+  if (hasPermission(actor, "admin.access")) return org;
+  const visibility = or(
+    eq(agentProfiles.visibility, "public"),
+    eq(agentProfiles.ownerUserId, actor.id),
+  );
+  return org ? and(org, visibility) : visibility;
 }
 
 function selectActiveAgents(database: Database, actor: AgentActor) {

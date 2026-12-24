@@ -7,6 +7,7 @@ import {
   GatewayReplayCache,
   isReplayedGatewayIdentity,
 } from "../auth/gateway-identity";
+import type { OrgRole, Permission } from "../auth/permissions";
 import type { ChisaBotRole } from "../auth/roles";
 import { websocket as channelSocket } from "../channels/socket";
 import {
@@ -62,6 +63,9 @@ export async function startHttpAndWebSocketServer(deps: {
     id: string;
     name: string;
     role: ChisaBotRole;
+    organizationId?: string;
+    orgRole?: OrgRole;
+    permissions?: readonly Permission[];
   }>;
   agentProfileStore: AgentProfileStore;
   demonstrationStore: DemonstrationStore;

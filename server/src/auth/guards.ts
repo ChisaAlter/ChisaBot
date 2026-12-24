@@ -1,7 +1,14 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import type { Database } from "../db/client";
-import { userRoles } from "../db/schema";
+import { organizationMembers, userRoles } from "../db/schema";
+import { ensureMembershipForUser } from "../organizations/store";
+import {
+  hasPermission,
+  type OrgRole,
+  type Permission,
+  permissionsForRole,
+} from "./permissions";
 import type { ChisaBotRole } from "./roles";
 
 export type AuthenticatedActor = {
@@ -12,6 +19,9 @@ export type AuthenticatedActor = {
   role: ChisaBotRole;
   /** Whether TOTP two-factor authentication is active for this account. */
   twoFactorEnabled?: boolean;
+  organizationId?: string;
+  orgRole?: OrgRole;
+  permissions?: readonly Permission[];
 };
 
 export type AuthService = {
@@ -42,6 +52,14 @@ export type AuthService = {
 
 export type RoleRepository = {
   rolesForUser: (userId: string) => Promise<ChisaBotRole[]>;
+  membershipForUser?: (
+    userId: string,
+    organizationId?: string,
+  ) => Promise<{ organizationId: string; role: OrgRole } | null>;
+  ensureMembership?: (
+    userId: string,
+    role: ChisaBotRole,
+  ) => Promise<{ organizationId: string; role: OrgRole }>;
 };
 
 export type AppVariables = {
@@ -58,6 +76,27 @@ export function createRoleRepository(database: Database): RoleRepository {
 
       return records.map((record) => record.role);
     },
+    membershipForUser: async (userId, organizationId) => {
+      const rows = await database
+        .select({
+          organizationId: organizationMembers.organizationId,
+          role: organizationMembers.role,
+        })
+        .from(organizationMembers)
+        .where(
+          organizationId
+            ? and(
+                eq(organizationMembers.userId, userId),
+                eq(organizationMembers.organizationId, organizationId),
+              )
+            : eq(organizationMembers.userId, userId),
+        )
+        .orderBy(asc(organizationMembers.createdAt))
+        .limit(1);
+      return rows[0] ?? null;
+    },
+    ensureMembership: (userId, role) =>
+      ensureMembershipForUser(database, userId, role),
   };
 }
 
@@ -88,6 +127,11 @@ export function createRequireUser(
       return context.json({ error: "Authorization required." }, 403);
     }
 
+    let membership = await roleRepository.membershipForUser?.(session.user.id);
+    if (!membership && roleRepository.ensureMembership) {
+      membership = await roleRepository.ensureMembership(session.user.id, role);
+    }
+
     context.set("actor", {
       id: session.user.id,
       email: session.user.email,
@@ -97,17 +141,39 @@ export function createRequireUser(
       ...(typeof session.user.twoFactorEnabled === "boolean"
         ? { twoFactorEnabled: session.user.twoFactorEnabled }
         : {}),
+      ...(membership
+        ? {
+            organizationId: membership.organizationId,
+            orgRole: membership.role,
+            permissions: permissionsForRole(membership.role),
+          }
+        : {}),
     });
     await next();
   };
 }
 
-export function requireAdmin<V extends AppVariables>(
+export function requirePermission<V extends AppVariables>(
   context: Context<{ Variables: V }>,
+  permission: Permission,
 ) {
-  if (context.var.actor.role !== "admin") {
-    return context.json({ error: "Administrator access required." }, 403);
+  if (!hasPermission(context.var.actor, permission)) {
+    return context.json(
+      {
+        error:
+          permission === "admin.access"
+            ? "Administrator access required."
+            : "Insufficient permissions.",
+      },
+      403,
+    );
   }
 
   return undefined;
+}
+
+export function requireAdmin<V extends AppVariables>(
+  context: Context<{ Variables: V }>,
+) {
+  return requirePermission(context, "admin.access");
 }

@@ -21,6 +21,7 @@ import { DEV_ACTOR } from "../auth/dev-actor";
 import { createGatewayRequireUser } from "../auth/gateway-identity";
 import type { GatewayProvisioner } from "../auth/gateway-provision";
 import type { AuthService, RoleRepository } from "../auth/guards";
+import type { OrgRole, Permission } from "../auth/permissions";
 import type { ChisaBotRole } from "../auth/roles";
 import type { ChannelEventHub } from "../channels/events";
 import type { ChannelStore } from "../channels/routes";
@@ -39,6 +40,7 @@ import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SingleInstanceLease } from "../ops/single-instance";
 import { flushOpsMetrics, startOpsMetricsStore } from "../ops-metrics-store";
+import type { OrganizationStore } from "../organizations/store";
 import { createOnboardingStore } from "../people/onboarding";
 import type { PeopleStore } from "../people/store";
 import { createProviderOAuthProxy } from "../provider-oauth";
@@ -85,6 +87,9 @@ export async function bootHttpServerAndLifecycle(deps: {
     id: string;
     name: string;
     role: ChisaBotRole;
+    organizationId?: string;
+    orgRole?: OrgRole;
+    permissions?: readonly Permission[];
   }>;
   resolveOAuthSessionUserId: (headers: Headers) => Promise<string | null>;
   actorFor: (userId: string) => Promise<AgentActor>;
@@ -102,6 +107,7 @@ export async function bootHttpServerAndLifecycle(deps: {
   sandboxedStore: SandboxedStore;
   threadIdentity: ThreadIdentity;
   peopleStore: PeopleStore;
+  organizationStore: OrganizationStore;
   userInstructionsStore: UserInstructionsStore;
   userPreferencesStore: UserPreferencesStore;
   primaryAgentService: PrimaryAgentService;
@@ -166,6 +172,7 @@ export async function bootHttpServerAndLifecycle(deps: {
     sandboxedStore,
     threadIdentity,
     peopleStore,
+    organizationStore,
     userInstructionsStore,
     userPreferencesStore,
     primaryAgentService,
@@ -273,6 +280,7 @@ export async function bootHttpServerAndLifecycle(deps: {
       agentCoreService,
       quotaService,
       demonstrationStore,
+      organizationStore,
       dictation: {
         isReady: async () =>
           (await mediaTools.speechService.statusView()).asrReady,
@@ -328,6 +336,7 @@ export async function bootHttpServerAndLifecycle(deps: {
               singleUserGuard: createGatewayRequireUser(
                 gatewaySecret,
                 provisionGatewayUser,
+                roleRepository,
               ),
             }
           : {}),

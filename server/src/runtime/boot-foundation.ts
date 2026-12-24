@@ -10,7 +10,7 @@ import { createWakeUpStore } from "../agents/wake-up";
 import { createAuditStore } from "../audit";
 import { createAuth } from "../auth";
 import { buildDesktopLocalAllowedOrigins } from "../auth/desktop-local-guard";
-import { initializeDevActorUser } from "../auth/dev-actor";
+import { DEV_ACTOR, initializeDevActorUser } from "../auth/dev-actor";
 import { gatewaySecretFromEnvironment } from "../auth/gateway-identity";
 import {
   createActorIdentityResolvers,
@@ -45,6 +45,10 @@ import {
   acquireSingleInstanceLease,
   readSingleInstanceMode,
 } from "../ops/single-instance";
+import {
+  createOrganizationStore,
+  ensureOrganizationMemberships,
+} from "../organizations/store";
 import { createPeopleStore } from "../people/store";
 import type { PluginStore } from "../plugins/store";
 import { createPgQuotaStorage, createQuotaService } from "../quotas/service";
@@ -222,6 +226,14 @@ export async function bootCoreFoundation(deps: {
       return pluginStoreRef.retireConnectionsFor(userId, by);
     },
   );
+  const bootAuditStoreForOrg = createAuditStore(database);
+  const organizationStore = createOrganizationStore(database, {
+    auditStore: bootAuditStoreForOrg,
+  });
+  await organizationStore.ensureDefaultOrganization(
+    config.singleUser ? { ownerUserId: DEV_ACTOR.id } : undefined,
+  );
+  await ensureOrganizationMemberships(database);
   auth = config.auth
     ? createAuth(
         config,
@@ -310,6 +322,7 @@ export async function bootCoreFoundation(deps: {
     loadAgentsForActor,
     loadAgentForActor,
     peopleStore,
+    organizationStore,
     bootAuditStore,
     sandboxedStore,
     workflowStore,

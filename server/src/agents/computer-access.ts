@@ -1,3 +1,4 @@
+import { hasPermission } from "../auth/permissions";
 import type { AgentProfileStore } from "./profile-store";
 import type { AgentActor } from "./profile-types";
 
@@ -12,11 +13,11 @@ import type { AgentActor } from "./profile-types";
  */
 export function canUseComputer(
   profile: { visibility: string; ownerUserId: string | null } | null,
-  actor: Pick<AgentActor, "id" | "role">,
+  actor: Pick<AgentActor, "id" | "role" | "orgRole" | "permissions">,
 ): boolean {
   if (!profile) return false;
   return (
-    actor.role === "admin" ||
+    hasPermission(actor, "admin.access") ||
     profile.visibility === "public" ||
     profile.ownerUserId === actor.id
   );

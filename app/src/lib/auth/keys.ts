@@ -11,12 +11,17 @@ export type OnboardingStatus = {
   completedAt: string | null;
 };
 
+export type OrgRole = "owner" | "admin" | "member" | "viewer";
+
 export type AuthenticatedUser = {
   id: string;
   email: string;
   name?: string | null;
   image?: string | null;
   role: "admin" | "user";
+  organizationId?: string;
+  orgRole?: OrgRole;
+  permissions?: string[];
   /** 名称还没设置（空或仍是邮箱）：在工作区顶部展示非阻塞提示条。 */
   profileNeedsSetup?: boolean;
   /** 是否已启用 TOTP 两步验证（本地账号或 SSO 账号均可启用）。 */

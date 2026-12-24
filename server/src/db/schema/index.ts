@@ -13,6 +13,7 @@ export * from "./group";
 export * from "./im-delivery";
 export * from "./lifecycle";
 export * from "./live-panels";
+export * from "./organizations";
 export * from "./panels";
 export * from "./passwords";
 export * from "./personal-delivery";

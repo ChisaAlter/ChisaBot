@@ -6,6 +6,11 @@ import type { AppVariables } from "../auth/guards";
 import { clipTitle } from "../bot-threads";
 import type { Database } from "../db/client";
 import { toIsoString as iso } from "../lib/runtime-helpers";
+import {
+  hasOrganizationMembersTable,
+  organizationScopeSql,
+  organizationValueSql,
+} from "../organizations/sql";
 import { publicErrorMessage } from "../public-error";
 import { INBOX_TEXT_LIMIT } from "../thread-inbox";
 import type { TurnRunner } from "../turns/types";
@@ -500,10 +505,14 @@ export function createSideThreadStore(
     const sideThreadId = `side_${randomUUID()}`;
     const statePayload = JSON.stringify({ contextDigest });
 
+    const orgValue = organizationValueSql({
+      hasTable: await hasOrganizationMembersTable(database),
+      userParam: "$2",
+    });
     const inserted = await sql.unsafe<SideThreadRow[]>(
       `INSERT INTO chisabot_local_threads (
-         id, owner_user_id, agent_id, name, messages, state, thread_kind, parent_thread_id, anchor_message_id
-       ) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb, 'side', $7, $8)
+         id, owner_user_id, organization_id, agent_id, name, messages, state, thread_kind, parent_thread_id, anchor_message_id
+       ) VALUES ($1, $2, ${orgValue}, $3, $4, $5::text::jsonb, $6::text::jsonb, 'side', $7, $8)
        RETURNING ${SIDE_COLUMNS}`,
       [
         sideThreadId,
@@ -528,10 +537,14 @@ export function createSideThreadStore(
     parentThreadId: string,
   ): Promise<SideThreadSummary[]> {
     const cleanParentId = assertValidThreadId(parentThreadId, "parentThreadId");
+    const scope = organizationScopeSql({
+      hasTable: await hasOrganizationMembersTable(database),
+      userParam: "$1",
+    });
     const rows = await sql.unsafe<SideThreadRow[]>(
       `SELECT ${SIDE_COLUMNS}
        FROM chisabot_local_threads
-       WHERE owner_user_id = $1
+       WHERE owner_user_id = $1 ${scope}
          AND thread_kind = 'side'
          AND parent_thread_id = $2
        ORDER BY updated_at DESC, created_at DESC`,

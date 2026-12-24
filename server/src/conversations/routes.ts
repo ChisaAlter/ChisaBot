@@ -12,6 +12,7 @@ import { ToolOutcomeResolutionSchema } from "../../../shared/conversations";
 import { isPlainRecord } from "../../../shared/record-guards";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import { AgentCoreError } from "../agents/core-engine-service";
+import { hasPermission } from "../auth/permissions";
 import {
   type HeadlessTool,
   HeadlessToolsMiddleware,
@@ -286,7 +287,7 @@ export function createConversationRoutes(options: {
     const threadOverride = parseThreadTurnOverride(rawInput.forwardedProps);
     await options.checkQuota?.({
       id: actor.id,
-      isAdmin: actor.role === "admin",
+      isAdmin: hasPermission(actor, "admin.access"),
     });
     const sanitizedForwardedProps = sanitizeClientForwardedProps(
       rawInput.forwardedProps,
@@ -497,7 +498,7 @@ export function createConversationRoutes(options: {
         await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
         await options.checkQuota?.({
           id: actor.id,
-          isAdmin: actor.role === "admin",
+          isAdmin: hasPermission(actor, "admin.access"),
         });
         await options.prepareAgent?.(actor.id, agent);
         if (options.prepareAdmissionPin && options.commitAdmissionPin) {

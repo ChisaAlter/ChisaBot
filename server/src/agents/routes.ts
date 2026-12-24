@@ -5,6 +5,7 @@ import type { BotCoreSummaryView } from "../../../shared/agent-core";
 import type { AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
+import { hasPermission } from "../auth/permissions";
 import { testAgentConnection } from "./connection-test";
 import { canDeleteAgent, canManageAgent } from "./profile-policy";
 import {
@@ -604,7 +605,7 @@ export function createAgentRoutes(
         handoff: {
           enabled: handoff?.enabled ?? false,
           // Granting is an administrator's, the same as it is on every other grant.
-          canGrant: context.var.actor.role === "admin",
+          canGrant: hasPermission(context.var.actor, "admin.access"),
           reachable: handoff ? await handoff.reachableFrom(agentId) : [],
           // Whether this Bot can hold such a grant at all; the write path refuses one that cannot,
           // and the screen should say so before a person flips switches that can only bounce.

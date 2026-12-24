@@ -470,6 +470,7 @@ export const credentials = pgTable(
     encryptedValue: text("encrypted_value").notNull(),
     keyId: text("key_id").notNull(),
     metadata: jsonb("metadata").notNull(),
+    organizationId: text("organization_id"),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -481,6 +482,7 @@ export const credentials = pgTable(
     uniqueIndex("credentials_active_key_idx")
       .on(table.kind, table.provider, table.keyId)
       .where(sql`${table.revokedAt} IS NULL`),
+    index("credentials_org_idx").on(table.organizationId),
   ],
 );
 

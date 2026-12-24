@@ -9,7 +9,7 @@ import {
   settingsPageSub,
   settingsPageTitle,
 } from "./i18n";
-import { generalSectionForHash, type SettingsItem, type SettingsPage, type SettingsViewer, visiblePages } from "./registry";
+import { generalSectionForHash, type SettingsItem, type SettingsPage, type SettingsViewer, viewerIsAdmin, visiblePages } from "./registry";
 
 /**
  * 设置搜索（DESIGN.md §97）：在登记表里搜页和页里的项。标题、说明、同义词（中文 / 拼音首字母 / 英文）、组名都算。
@@ -81,7 +81,7 @@ export function searchSettings(
         score: pageScore,
       });
     for (const item of page.items) {
-      if (item.admin && !viewer.admin) continue;
+      if (item.admin && !viewerIsAdmin(viewer)) continue;
       if (item.desktop && !viewer.desktop) continue;
       const itemTitle = settingsItemTitle(page.id, item, locale);
       const itemDescription = settingsItemDescription(page.id, item, locale);

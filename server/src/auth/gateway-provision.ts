@@ -20,6 +20,11 @@ import type {
   RoleRepository,
 } from "./guards";
 import {
+  type OrgRole,
+  type Permission,
+  permissionsForRole,
+} from "./permissions";
+import {
   type ChisaBotRole,
   setRoleInTx,
   syncExistingUserRoleInTx,
@@ -165,6 +170,9 @@ export function createActorIdentityResolvers(options: {
     id: string;
     name: string;
     role: ChisaBotRole;
+    organizationId?: string;
+    orgRole?: OrgRole;
+    permissions?: readonly Permission[];
   }> {
     if (config.singleUser) {
       if (config.desktopLocal && config.desktopLocalToken) {
@@ -233,10 +241,21 @@ export function createActorIdentityResolvers(options: {
         "A conversation runtime run requires an authorized user.",
       );
     }
+    const role = roles.includes("admin") ? "admin" : "user";
+    const membership =
+      (await roleRepository.membershipForUser?.(user.id)) ??
+      (await roleRepository.ensureMembership?.(user.id, role));
     return {
       id: user.id,
       name: user.name ?? user.email ?? user.id,
-      role: roles.includes("admin") ? "admin" : "user",
+      role,
+      ...(membership
+        ? {
+            organizationId: membership.organizationId,
+            orgRole: membership.role,
+            permissions: permissionsForRole(membership.role),
+          }
+        : {}),
     };
   }
 
@@ -265,9 +284,23 @@ export function createActorIdentityResolvers(options: {
     if (!roles.includes("admin") && !roles.includes("user")) {
       throw new Error("A routine requires an authorized owner.");
     }
+    const role = roles.includes("admin") ? "admin" : "user";
+    if (config.singleUser) {
+      return { id: ownerUserId, role };
+    }
+    const membership =
+      (await roleRepository.membershipForUser?.(ownerUserId)) ??
+      (await roleRepository.ensureMembership?.(ownerUserId, role));
     return {
       id: ownerUserId,
-      role: roles.includes("admin") ? "admin" : "user",
+      role,
+      ...(membership
+        ? {
+            organizationId: membership.organizationId,
+            orgRole: membership.role,
+            permissions: permissionsForRole(membership.role),
+          }
+        : {}),
     };
   }
 

@@ -29,6 +29,7 @@ import { Route as AuthedAdminBoundariesRouteImport } from './routes/_authed/admi
 import { Route as AuthedAdminComputersRouteImport } from './routes/_authed/admin/computers'
 import { Route as AuthedAdminCredentialsRouteImport } from './routes/_authed/admin/credentials'
 import { Route as AuthedAdminEnterpriseRouteImport } from './routes/_authed/admin/enterprise'
+import { Route as AuthedAdminMembersRouteImport } from './routes/_authed/admin/members'
 import { Route as AuthedAdminModelsRouteImport } from './routes/_authed/admin/models'
 import { Route as AuthedAdminSkillsRouteImport } from './routes/_authed/admin/skills'
 import { Route as AuthedAdminSystemUpdateRouteImport } from './routes/_authed/admin/system-update'
@@ -44,6 +45,7 @@ import { Route as AuthedSettingsImportHistoryRouteImport } from './routes/_authe
 import { Route as AuthedSettingsMediaRouteImport } from './routes/_authed/settings/media'
 import { Route as AuthedSettingsMemoryRouteImport } from './routes/_authed/settings/memory'
 import { Route as AuthedSettingsNotificationsRouteImport } from './routes/_authed/settings/notifications'
+import { Route as AuthedSettingsOrganizationRouteImport } from './routes/_authed/settings/organization'
 import { Route as AuthedSettingsPagesRouteImport } from './routes/_authed/settings/pages'
 import { Route as AuthedSettingsQuotaRouteImport } from './routes/_authed/settings/quota'
 import { Route as AuthedSettingsSchedulesRouteImport } from './routes/_authed/settings/schedules'
@@ -175,6 +177,11 @@ const AuthedAdminEnterpriseRoute = AuthedAdminEnterpriseRouteImport.update({
   path: '/enterprise',
   getParentRoute: () => AuthedAdminRouteRoute,
 } as any)
+const AuthedAdminMembersRoute = AuthedAdminMembersRouteImport.update({
+  id: '/members',
+  path: '/members',
+  getParentRoute: () => AuthedAdminRouteRoute,
+} as any)
 const AuthedAdminModelsRoute = AuthedAdminModelsRouteImport.update({
   id: '/models',
   path: '/models',
@@ -252,6 +259,12 @@ const AuthedSettingsNotificationsRoute =
   AuthedSettingsNotificationsRouteImport.update({
     id: '/notifications',
     path: '/notifications',
+    getParentRoute: () => AuthedSettingsRouteRoute,
+  } as any)
+const AuthedSettingsOrganizationRoute =
+  AuthedSettingsOrganizationRouteImport.update({
+    id: '/organization',
+    path: '/organization',
     getParentRoute: () => AuthedSettingsRouteRoute,
   } as any)
 const AuthedSettingsPagesRoute = AuthedSettingsPagesRouteImport.update({
@@ -442,6 +455,7 @@ export interface FileRoutesByFullPath {
   '/admin/computers': typeof AuthedAdminComputersRoute
   '/admin/credentials': typeof AuthedAdminCredentialsRoute
   '/admin/enterprise': typeof AuthedAdminEnterpriseRoute
+  '/admin/members': typeof AuthedAdminMembersRoute
   '/admin/models': typeof AuthedAdminModelsRoute
   '/admin/skills': typeof AuthedAdminSkillsRoute
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
@@ -456,6 +470,7 @@ export interface FileRoutesByFullPath {
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
   '/settings/notifications': typeof AuthedSettingsNotificationsRoute
+  '/settings/organization': typeof AuthedSettingsOrganizationRoute
   '/settings/pages': typeof AuthedSettingsPagesRoute
   '/settings/quota': typeof AuthedSettingsQuotaRoute
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
@@ -506,6 +521,7 @@ export interface FileRoutesByTo {
   '/admin/computers': typeof AuthedAdminComputersRoute
   '/admin/credentials': typeof AuthedAdminCredentialsRoute
   '/admin/enterprise': typeof AuthedAdminEnterpriseRoute
+  '/admin/members': typeof AuthedAdminMembersRoute
   '/admin/models': typeof AuthedAdminModelsRoute
   '/admin/skills': typeof AuthedAdminSkillsRoute
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
@@ -520,6 +536,7 @@ export interface FileRoutesByTo {
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
   '/settings/notifications': typeof AuthedSettingsNotificationsRoute
+  '/settings/organization': typeof AuthedSettingsOrganizationRoute
   '/settings/pages': typeof AuthedSettingsPagesRoute
   '/settings/quota': typeof AuthedSettingsQuotaRoute
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
@@ -574,6 +591,7 @@ export interface FileRoutesById {
   '/_authed/admin/computers': typeof AuthedAdminComputersRoute
   '/_authed/admin/credentials': typeof AuthedAdminCredentialsRoute
   '/_authed/admin/enterprise': typeof AuthedAdminEnterpriseRoute
+  '/_authed/admin/members': typeof AuthedAdminMembersRoute
   '/_authed/admin/models': typeof AuthedAdminModelsRoute
   '/_authed/admin/skills': typeof AuthedAdminSkillsRoute
   '/_authed/admin/system-update': typeof AuthedAdminSystemUpdateRoute
@@ -588,6 +606,7 @@ export interface FileRoutesById {
   '/_authed/settings/media': typeof AuthedSettingsMediaRoute
   '/_authed/settings/memory': typeof AuthedSettingsMemoryRoute
   '/_authed/settings/notifications': typeof AuthedSettingsNotificationsRoute
+  '/_authed/settings/organization': typeof AuthedSettingsOrganizationRoute
   '/_authed/settings/pages': typeof AuthedSettingsPagesRoute
   '/_authed/settings/quota': typeof AuthedSettingsQuotaRoute
   '/_authed/settings/schedules': typeof AuthedSettingsSchedulesRoute
@@ -643,6 +662,7 @@ export interface FileRouteTypes {
     | '/admin/computers'
     | '/admin/credentials'
     | '/admin/enterprise'
+    | '/admin/members'
     | '/admin/models'
     | '/admin/skills'
     | '/admin/system-update'
@@ -657,6 +677,7 @@ export interface FileRouteTypes {
     | '/settings/media'
     | '/settings/memory'
     | '/settings/notifications'
+    | '/settings/organization'
     | '/settings/pages'
     | '/settings/quota'
     | '/settings/schedules'
@@ -707,6 +728,7 @@ export interface FileRouteTypes {
     | '/admin/computers'
     | '/admin/credentials'
     | '/admin/enterprise'
+    | '/admin/members'
     | '/admin/models'
     | '/admin/skills'
     | '/admin/system-update'
@@ -721,6 +743,7 @@ export interface FileRouteTypes {
     | '/settings/media'
     | '/settings/memory'
     | '/settings/notifications'
+    | '/settings/organization'
     | '/settings/pages'
     | '/settings/quota'
     | '/settings/schedules'
@@ -774,6 +797,7 @@ export interface FileRouteTypes {
     | '/_authed/admin/computers'
     | '/_authed/admin/credentials'
     | '/_authed/admin/enterprise'
+    | '/_authed/admin/members'
     | '/_authed/admin/models'
     | '/_authed/admin/skills'
     | '/_authed/admin/system-update'
@@ -788,6 +812,7 @@ export interface FileRouteTypes {
     | '/_authed/settings/media'
     | '/_authed/settings/memory'
     | '/_authed/settings/notifications'
+    | '/_authed/settings/organization'
     | '/_authed/settings/pages'
     | '/_authed/settings/quota'
     | '/_authed/settings/schedules'
@@ -973,6 +998,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAdminEnterpriseRouteImport
       parentRoute: typeof AuthedAdminRouteRoute
     }
+    '/_authed/admin/members': {
+      id: '/_authed/admin/members'
+      path: '/members'
+      fullPath: '/admin/members'
+      preLoaderRoute: typeof AuthedAdminMembersRouteImport
+      parentRoute: typeof AuthedAdminRouteRoute
+    }
     '/_authed/admin/models': {
       id: '/_authed/admin/models'
       path: '/models'
@@ -1076,6 +1108,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/settings/notifications'
       preLoaderRoute: typeof AuthedSettingsNotificationsRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
+    '/_authed/settings/organization': {
+      id: '/_authed/settings/organization'
+      path: '/organization'
+      fullPath: '/settings/organization'
+      preLoaderRoute: typeof AuthedSettingsOrganizationRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/pages': {
@@ -1305,6 +1344,7 @@ interface AuthedAdminRouteRouteChildren {
   AuthedAdminComputersRoute: typeof AuthedAdminComputersRoute
   AuthedAdminCredentialsRoute: typeof AuthedAdminCredentialsRoute
   AuthedAdminEnterpriseRoute: typeof AuthedAdminEnterpriseRoute
+  AuthedAdminMembersRoute: typeof AuthedAdminMembersRoute
   AuthedAdminModelsRoute: typeof AuthedAdminModelsRoute
   AuthedAdminSkillsRoute: typeof AuthedAdminSkillsRoute
   AuthedAdminSystemUpdateRoute: typeof AuthedAdminSystemUpdateRoute
@@ -1328,6 +1368,7 @@ const AuthedAdminRouteRouteChildren: AuthedAdminRouteRouteChildren = {
   AuthedAdminComputersRoute: AuthedAdminComputersRoute,
   AuthedAdminCredentialsRoute: AuthedAdminCredentialsRoute,
   AuthedAdminEnterpriseRoute: AuthedAdminEnterpriseRoute,
+  AuthedAdminMembersRoute: AuthedAdminMembersRoute,
   AuthedAdminModelsRoute: AuthedAdminModelsRoute,
   AuthedAdminSkillsRoute: AuthedAdminSkillsRoute,
   AuthedAdminSystemUpdateRoute: AuthedAdminSystemUpdateRoute,
@@ -1359,6 +1400,7 @@ interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsMediaRoute: typeof AuthedSettingsMediaRoute
   AuthedSettingsMemoryRoute: typeof AuthedSettingsMemoryRoute
   AuthedSettingsNotificationsRoute: typeof AuthedSettingsNotificationsRoute
+  AuthedSettingsOrganizationRoute: typeof AuthedSettingsOrganizationRoute
   AuthedSettingsPagesRoute: typeof AuthedSettingsPagesRoute
   AuthedSettingsQuotaRoute: typeof AuthedSettingsQuotaRoute
   AuthedSettingsSchedulesRoute: typeof AuthedSettingsSchedulesRoute
@@ -1386,6 +1428,7 @@ const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsMediaRoute: AuthedSettingsMediaRoute,
   AuthedSettingsMemoryRoute: AuthedSettingsMemoryRoute,
   AuthedSettingsNotificationsRoute: AuthedSettingsNotificationsRoute,
+  AuthedSettingsOrganizationRoute: AuthedSettingsOrganizationRoute,
   AuthedSettingsPagesRoute: AuthedSettingsPagesRoute,
   AuthedSettingsQuotaRoute: AuthedSettingsQuotaRoute,
   AuthedSettingsSchedulesRoute: AuthedSettingsSchedulesRoute,

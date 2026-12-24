@@ -9,7 +9,8 @@ import type { MiddlewareHandler } from "hono";
 import { defaultRuntimeEnvironment } from "../config";
 import { authenticationRequired } from "../conversations/protocol";
 import { DEV_ACTOR } from "./dev-actor";
-import type { AppVariables, AuthenticatedActor } from "./guards";
+import type { AppVariables, AuthenticatedActor, RoleRepository } from "./guards";
+import { permissionsForRole } from "./permissions";
 import type { ChisaBotRole } from "./roles";
 
 /**
@@ -403,6 +404,7 @@ export type ProvisionUser =
 export function createGatewayRequireUser(
   secret: string,
   provision: ProvisionUser,
+  roleRepository?: RoleRepository,
 ): MiddlewareHandler<{ Variables: AppVariables }> {
   return async (context, next) => {
     const headers = context.req.raw.headers;
@@ -427,7 +429,26 @@ export function createGatewayRequireUser(
         401,
       );
     }
-    context.set("actor", effective ?? resolved.actor);
+    const actor = effective ?? resolved.actor;
+    let enriched = actor;
+    if (roleRepository) {
+      let membership = await roleRepository.membershipForUser?.(actor.id);
+      if (!membership && roleRepository.ensureMembership) {
+        membership = await roleRepository.ensureMembership(
+          actor.id,
+          actor.role,
+        );
+      }
+      if (membership) {
+        enriched = {
+          ...actor,
+          organizationId: membership.organizationId,
+          orgRole: membership.role,
+          permissions: permissionsForRole(membership.role),
+        };
+      }
+    }
+    context.set("actor", enriched);
     await next();
   };
 }

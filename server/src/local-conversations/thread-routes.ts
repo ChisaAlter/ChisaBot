@@ -6,6 +6,10 @@ import { deleteDirectThreadSearchMessages } from "../channels/search-index";
 import { resolveStopTarget } from "../conversations/stop-target";
 import { imageDimsFor } from "../image-dims";
 import { messageTimestampsFor } from "../message-timestamps";
+import {
+  hasOrganizationMembersTable,
+  organizationScopeSql,
+} from "../organizations/sql";
 import { cancelSchedulesForDeletedThreads } from "../schedules/service";
 import {
   annotateMessagesWithBranches,
@@ -488,9 +492,14 @@ export async function handleThreadDeleteRoute(
       );
       if (row?.present) await tx.unsafe(statement, params);
     };
+    const scope = organizationScopeSql({
+      hasTable: await hasOrganizationMembersTable(database),
+      userParam: "$2",
+    });
     const removed = await database.$client.begin(async (tx) => {
       const rows = await tx.unsafe<{ id: string }[]>(
         `SELECT id FROM chisabot_local_threads WHERE id = $1 AND owner_user_id = $2
+         ${scope}
          AND (run_id IS NULL OR lock_expires_at <= now()) FOR UPDATE`,
         [threadId, actorId],
       );
@@ -596,9 +605,14 @@ export async function handleThreadPatchRoute(
       throw new LocalConversationError("Thread name must be text", 400);
     if (body.archived !== undefined && typeof body.archived !== "boolean")
       throw new LocalConversationError("Archived must be boolean", 400);
+    const scope = organizationScopeSql({
+      hasTable: await hasOrganizationMembersTable(database),
+      userParam: "$2",
+    });
     const changed = await database.$client.unsafe<ThreadMetaRow[]>(
       `UPDATE chisabot_local_threads SET name = $3, archived = $4, updated_at = now()
-       WHERE id = $1 AND owner_user_id = $2 RETURNING ${THREAD_META_COLUMNS}`,
+       WHERE id = $1 AND owner_user_id = $2 ${scope}
+       RETURNING ${THREAD_META_COLUMNS}`,
       [
         threadId,
         actorId,

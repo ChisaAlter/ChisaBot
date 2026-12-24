@@ -78,6 +78,11 @@ import {
   requestIdFor,
 } from "./observability/request-observability";
 import { collectRuntimeMetrics } from "./observability/runtime-metrics";
+import { createOrganizationRoutes } from "./organizations/routes";
+import {
+  createOrganizationStore,
+  type OrganizationStore,
+} from "./organizations/store";
 import type { PanelServices } from "./panels/service";
 import { createMeRoutes } from "./people/me-routes";
 import type { OnboardingStore } from "./people/onboarding";
@@ -177,6 +182,7 @@ export function createApp(
     };
     localMigration?: LocalMigrationDeps;
     pingDatabase?: () => Promise<void>;
+    organizationStore?: OrganizationStore;
   } = {},
 ) {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -407,6 +413,21 @@ export function createApp(
       userInstructions,
       auditStore,
       database: attachmentDatabase,
+    }),
+  );
+
+  const organizationStore =
+    options.organizationStore ??
+    (attachmentDatabase
+      ? createOrganizationStore(attachmentDatabase, { auditStore })
+      : undefined);
+  app.route(
+    "/",
+    createOrganizationRoutes({
+      requireUser,
+      jsonWriteBodyLimit,
+      store: organizationStore,
+      baseUrl: config.appUrl,
     }),
   );
 
