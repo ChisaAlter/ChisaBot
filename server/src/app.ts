@@ -46,7 +46,11 @@ import type { ComputerGateway } from "./computer/gateway";
 import type { PageFrameStore } from "./computer/page-frames";
 import type { PolicyStore } from "./computer/policy-store";
 import { createComputerRoutes } from "./computer/routes";
-import { configuredAuthProviders, type DeploymentConfig } from "./config";
+import {
+  configuredAuthProviders,
+  type DeploymentConfig,
+  localAuthCapabilities,
+} from "./config";
 import { createLocalConversationGuardMiddleware } from "./conversations/local-guard-middleware";
 import type { CredentialAdminService } from "./credentials";
 import { createCredentialRoutes } from "./credentials-routes";
@@ -300,12 +304,14 @@ export function createApp(
 
   app.get("/api/capabilities", async (context) => {
     const authProviders = configuredAuthProviders(config.auth);
+    const localAuth = localAuthCapabilities(config.auth);
     context.header("Cache-Control", "no-store");
     if (!(await isAuthenticatedRequest(context.req.raw.headers))) {
       return context.json({
         mode: config.runtime.mode,
         deploymentMode: config.desktopLocal ? "desktop-local" : "server",
         authProviders,
+        localAuth,
       });
     }
     const transcription = options.dictation
@@ -325,6 +331,7 @@ export function createApp(
       extras: [...(config.extras ?? [])],
       transcription,
       authProviders,
+      localAuth,
     });
   });
 
@@ -466,6 +473,8 @@ export function createApp(
       agentCoreService: options.agentCoreService,
       packageStatusReader,
       modelCatalogRefreshMinutes: options.modelCatalogRefreshMinutes,
+      auth,
+      config,
     }),
   );
 

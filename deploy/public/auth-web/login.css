@@ -117,7 +117,9 @@ a { color: inherit; }
   font-size: 12px;
 }
 .password-toggle:hover { background: #edf1e7; color: #30482f; }
-.login-options { display: flex; align-items: center; margin-top: -1px; }
+.login-options { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: -1px; }
+.link-button { border: 0; background: none; padding: 0; min-height: 28px; font: inherit; font-size: 13px; color: #365e41; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link-button:hover { color: #284b32; }
 .remember { display: inline-flex; align-items: center; gap: 9px; min-height: 28px; font-size: 13px; color: #616d5b; cursor: pointer; }
 .remember input { margin: 0; width: 16px; height: 16px; accent-color: #365e41; cursor: pointer; outline: none; }
 .login-error { margin: 14px 0 0; color: #a14335; font-size: 13px; line-height: 1.7; }
@@ -302,6 +304,8 @@ body.chisabot .field input[aria-invalid="true"] { border-color: var(--danger); b
 body.chisabot .password-toggle { top: 1px; height: 44px; border-radius: 12px; color: var(--ink-3); font-size: 13px; transition: background .15s, color .15s; }
 body.chisabot .password-toggle:hover { background: var(--glass-3); color: var(--ink-1); }
 body.chisabot .remember { min-height: 44px; color: var(--ink-2); font-size: 14px; }
+body.chisabot .link-button { min-height: 44px; color: var(--accent); font-size: 14px; }
+body.chisabot .link-button:hover { color: var(--primary-hover); }
 body.chisabot .login-options { margin-block: -9px -8px; }
 body.chisabot .remember input { width: 18px; height: 18px; accent-color: var(--accent); }
 body.chisabot .login-error { color: var(--danger); padding: 9px 12px; border-radius: 10px; background: var(--danger-soft); animation: enter .2s ease-out both; }

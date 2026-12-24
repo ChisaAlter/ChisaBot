@@ -103,6 +103,8 @@ export const users = pgTable("users", {
     withTimezone: true,
   }),
   lastSignedInAt: timestamp("last_signed_in_at", { withTimezone: true }),
+  /** Whether TOTP two-factor authentication is active for this account. */
+  twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -183,6 +185,33 @@ export const verifications = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [index("verifications_identifier_idx").on(table.identifier)],
+);
+
+/**
+ * Better Auth two-factor plugin state: encrypted TOTP secret and encrypted backup codes.
+ *
+ * The plugin's model name is `twoFactor`; with the adapter's usePlural option the schema key is
+ * `twoFactors`. Secrets are encrypted by Better Auth with BETTER_AUTH_SECRET before storage.
+ */
+export const twoFactors = pgTable(
+  "two_factors",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    secret: text("secret").notNull(),
+    backupCodes: text("backup_codes").notNull(),
+    verified: boolean("verified").notNull().default(true),
+    failedVerificationCount: integer("failed_verification_count")
+      .notNull()
+      .default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  },
+  (table) => [
+    index("two_factors_user_id_idx").on(table.userId),
+    index("two_factors_secret_idx").on(table.secret),
+  ],
 );
 
 export const userRoles = pgTable(

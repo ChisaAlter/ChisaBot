@@ -47,7 +47,7 @@ export const en: MessageDictionary = {
   "sign.continueWith": "Continue with {provider}",
   "sign.noProvidersTitle": "No sign-in method is configured",
   "sign.noProvidersBody":
-    "Ask your administrator to configure at least one OAuth provider (such as Google, Microsoft, or Okta) in the deployment environment variables and restart the service.",
+    "Ask your administrator to configure at least one OAuth provider (such as Google, Microsoft, or Okta) or enable local accounts (CHISABOT_LOCAL_AUTH=1) in the deployment environment variables and restart the service.",
   "sign.retryProviders": "Check again",
   "sign.checking": "Checking…",
   "sign.startFailed": "Couldn't start sign-in with {provider}.",

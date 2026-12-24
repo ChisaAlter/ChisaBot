@@ -19,6 +19,8 @@ export type AuthenticatedUser = {
   role: "admin" | "user";
   /** 名称还没设置（空或仍是邮箱）：在工作区顶部展示非阻塞提示条。 */
   profileNeedsSetup?: boolean;
+  /** 是否已启用 TOTP 两步验证（本地账号或 SSO 账号均可启用）。 */
+  twoFactorEnabled?: boolean;
   /** Null means this deployment does not track onboarding, which reads as nothing to finish. */
   onboarding: OnboardingStatus | null;
 };

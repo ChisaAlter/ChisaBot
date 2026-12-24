@@ -46,7 +46,7 @@ export const zhCN = {
   "sign.continueWith": "继续使用 {provider}",
   "sign.noProvidersTitle": "此部署尚未配置登录方式",
   "sign.noProvidersBody":
-    "请联系管理员在部署环境变量中配置至少一个 OAuth 登录提供者（如 Google、Microsoft 或 Okta）并重启服务。",
+    "请联系管理员在部署环境变量中配置至少一个 OAuth 登录提供者（如 Google、Microsoft 或 Okta），或启用本地账号（CHISABOT_LOCAL_AUTH=1）并重启服务。",
   "sign.retryProviders": "重新检测登录方式",
   "sign.checking": "正在检测…",
   "sign.startFailed": "无法启动 {provider} 登录。",

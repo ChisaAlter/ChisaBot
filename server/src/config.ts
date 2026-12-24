@@ -63,6 +63,30 @@ export type AuthProviderId = "google" | "microsoft" | "okta";
 /** An OAuth client, as every provider here needs one. */
 export type OAuthClient = { clientId: string; clientSecret: string };
 
+/** Outbound SMTP used for local-account verification and password-reset mail. */
+export type SmtpConfig = {
+  host: string;
+  port: number;
+  secure: boolean;
+  user?: string;
+  pass?: string;
+  from: string;
+};
+
+/**
+ * Local email/password accounts on the main service, alongside any OIDC providers.
+ *
+ * Off unless CHISABOT_LOCAL_AUTH=1. Without SMTP, reset and verification links are captured for an
+ * administrator to hand out instead of being mailed.
+ */
+export type LocalAuthConfig = {
+  signupEnabled: boolean;
+  requireEmailVerification: boolean;
+  smtp?: SmtpConfig;
+  resetPasswordTokenExpiresIn: number;
+  verificationTokenExpiresIn: number;
+};
+
 export type AuthConfig = {
   baseUrl: string;
   secret: string;
@@ -84,6 +108,8 @@ export type AuthConfig = {
   microsoft?: OAuthClient & { tenantId: string };
   /** Okta is an OIDC provider rather than a named one, so it is identified by its issuer. */
   okta?: OAuthClient & { issuer: string };
+  /** Local email/password accounts, when CHISABOT_LOCAL_AUTH=1. */
+  localAuth?: LocalAuthConfig;
   /**
    * Better Auth session cookies carry Secure when this is true (Track D / PRD-P2-04).
    * Derived from https public/auth URLs or CHISABOT_SECURE_COOKIES; see shared/secure-cookies.ts.
@@ -107,6 +133,29 @@ export function configuredAuthProviders(
   if (auth.microsoft) providers.push("microsoft");
   if (auth.okta) providers.push("okta");
   return providers;
+}
+
+/** What the sign-in screen and settings UI may know about local accounts. */
+export type LocalAuthCapabilities = {
+  enabled: boolean;
+  signupEnabled?: boolean;
+  requireEmailVerification?: boolean;
+  passwordResetEnabled?: boolean;
+  smtpConfigured?: boolean;
+};
+
+export function localAuthCapabilities(
+  auth: AuthConfig | undefined,
+): LocalAuthCapabilities {
+  const local = auth?.localAuth;
+  if (!local) return { enabled: false };
+  return {
+    enabled: true,
+    signupEnabled: local.signupEnabled,
+    requireEmailVerification: local.requireEmailVerification,
+    passwordResetEnabled: true,
+    smtpConfigured: Boolean(local.smtp),
+  };
 }
 
 export type ManagedAgentConfig = {
@@ -1150,14 +1199,15 @@ function authConfig(
 ): AuthConfig | undefined {
   const microsoft = microsoftAuth(environment);
   const okta = oktaAuth(environment);
+  const localAuth = localAuthConfig(environment);
 
   const secret = optional(environment, "BETTER_AUTH_SECRET");
   const baseUrl = url(environment, "BETTER_AUTH_URL");
 
-  if (!google && !microsoft && !okta) {
+  if (!google && !microsoft && !okta && !localAuth) {
     if (secret || baseUrl) {
       throw new Error(
-        "BETTER_AUTH_SECRET or BETTER_AUTH_URL is set but no identity provider is. Configure GOOGLE_OAUTH_*, MICROSOFT_OAUTH_* or OKTA_OAUTH_*, or unset both",
+        "BETTER_AUTH_SECRET or BETTER_AUTH_URL is set but no identity provider is. Configure GOOGLE_OAUTH_*, MICROSOFT_OAUTH_* or OKTA_OAUTH_*, enable CHISABOT_LOCAL_AUTH=1, or unset both",
       );
     }
     return undefined;
@@ -1274,6 +1324,106 @@ function authConfig(
     ...(google ? { google } : {}),
     ...(microsoft ? { microsoft } : {}),
     ...(okta ? { okta } : {}),
+    ...(localAuth ? { localAuth } : {}),
+  };
+}
+
+function booleanFlag(
+  environment: Environment,
+  name: string,
+  fallback: boolean,
+): boolean {
+  const raw = optional(environment, name);
+  if (raw === undefined) return fallback;
+  const normalized = raw.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  throw new Error(`${name} must be true/false or 1/0`);
+}
+
+function positiveSeconds(
+  environment: Environment,
+  name: string,
+  fallback: number,
+): number {
+  const raw = optional(environment, name);
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 60 || parsed > 7 * 24 * 3600) {
+    throw new Error(`${name} must be an integer between 60 and 604800 seconds`);
+  }
+  return parsed;
+}
+
+function smtpConfig(environment: Environment): SmtpConfig | undefined {
+  const host = optional(environment, "CHISABOT_SMTP_HOST");
+  if (!host) {
+    if (
+      optional(environment, "CHISABOT_SMTP_FROM") ||
+      optional(environment, "CHISABOT_SMTP_USER") ||
+      optional(environment, "CHISABOT_SMTP_PASS")
+    ) {
+      throw new Error(
+        "CHISABOT_SMTP_HOST is required when any other CHISABOT_SMTP_* variable is set",
+      );
+    }
+    return undefined;
+  }
+  const from = optional(environment, "CHISABOT_SMTP_FROM");
+  if (!from) {
+    throw new Error(
+      "CHISABOT_SMTP_FROM is required when CHISABOT_SMTP_HOST is set (for example ChisaBot <no-reply@example.com>)",
+    );
+  }
+  const rawPort = optional(environment, "CHISABOT_SMTP_PORT");
+  const port = rawPort === undefined ? 587 : Number(rawPort);
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+    throw new Error("CHISABOT_SMTP_PORT must be a TCP port between 1 and 65535");
+  }
+  const secure = booleanFlag(environment, "CHISABOT_SMTP_SECURE", port === 465);
+  const user = optional(environment, "CHISABOT_SMTP_USER");
+  const pass = optional(environment, "CHISABOT_SMTP_PASS");
+  if (Boolean(user) !== Boolean(pass)) {
+    throw new Error(
+      "CHISABOT_SMTP_USER and CHISABOT_SMTP_PASS must be set together",
+    );
+  }
+  return {
+    host,
+    port,
+    secure,
+    from,
+    ...(user && pass ? { user, pass } : {}),
+  };
+}
+
+function localAuthConfig(environment: Environment): LocalAuthConfig | undefined {
+  if (!booleanFlag(environment, "CHISABOT_LOCAL_AUTH", false)) return undefined;
+  const smtp = smtpConfig(environment);
+  const requireEmailVerification = booleanFlag(
+    environment,
+    "CHISABOT_LOCAL_REQUIRE_EMAIL_VERIFICATION",
+    false,
+  );
+  if (requireEmailVerification && !smtp) {
+    console.warn(
+      "CHISABOT_LOCAL_REQUIRE_EMAIL_VERIFICATION=1 without CHISABOT_SMTP_HOST: new accounts stay unverified until an administrator generates a verification link from the admin API.",
+    );
+  }
+  return {
+    signupEnabled: booleanFlag(environment, "CHISABOT_LOCAL_SIGNUP", true),
+    requireEmailVerification,
+    ...(smtp ? { smtp } : {}),
+    resetPasswordTokenExpiresIn: positiveSeconds(
+      environment,
+      "CHISABOT_LOCAL_RESET_TTL_SECONDS",
+      3600,
+    ),
+    verificationTokenExpiresIn: positiveSeconds(
+      environment,
+      "CHISABOT_LOCAL_VERIFY_TTL_SECONDS",
+      3600,
+    ),
   };
 }
 
@@ -1841,10 +1991,7 @@ export function loadConfig(
     desktopLocal && !optional(environment, "CHISABOT_SINGLE_USER")
       ? { ...environment, CHISABOT_SINGLE_USER: "true" }
       : environment;
-  const singleUser = singleUserAllowed(
-    singleUserEnv,
-    configuredAuthProviders(auth).length > 0,
-  );
+  const singleUser = singleUserAllowed(singleUserEnv, auth !== undefined);
   const bindHost =
     optional(environment, "CHISABOT_BIND_HOST") ||
     (desktopLocal || singleUser ? "127.0.0.1" : "0.0.0.0");

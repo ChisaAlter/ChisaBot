@@ -27,8 +27,25 @@ export function needsOnboarding(user: AuthenticatedUser): boolean {
 export type AuthProviderId = "google" | "microsoft" | "okta";
 
 /** What the sign-in screen may offer, answered by the process that knows. */
+export type LocalAuthOptions = {
+  enabled: boolean;
+  signupEnabled: boolean;
+  requireEmailVerification: boolean;
+  passwordResetEnabled: boolean;
+  smtpConfigured: boolean;
+};
+
 export type SignInOptions = {
   providers: AuthProviderId[];
+  localAuth: LocalAuthOptions;
+};
+
+const LOCAL_AUTH_OFF: LocalAuthOptions = {
+  enabled: false,
+  signupEnabled: false,
+  requireEmailVerification: false,
+  passwordResetEnabled: false,
+  smtpConfigured: false,
 };
 
 async function signInOptions(): Promise<SignInOptions> {
@@ -39,10 +56,22 @@ async function signInOptions(): Promise<SignInOptions> {
     await client("/api/capabilities", { fallback: "无法加载登录" })
   ).json()) as {
     authProviders?: AuthProviderId[];
+    localAuth?: Partial<LocalAuthOptions>;
   };
 
+  const local = body.localAuth;
   return {
     providers: body.authProviders ?? [],
+    localAuth:
+      local?.enabled === true
+        ? {
+            enabled: true,
+            signupEnabled: local.signupEnabled === true,
+            requireEmailVerification: local.requireEmailVerification === true,
+            passwordResetEnabled: local.passwordResetEnabled === true,
+            smtpConfigured: local.smtpConfigured === true,
+          }
+        : LOCAL_AUTH_OFF,
   };
 }
 

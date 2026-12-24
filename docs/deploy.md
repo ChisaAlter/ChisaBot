@@ -63,6 +63,14 @@ sh deploy/start.sh
 
 首次部署需先准备 `deploy/public/auth/config.json`，包含管理员 `username`、Argon2id 格式的 `passwordHash` 和含实际端口的 HTTPS `publicOrigin`。多账号模式将至少 32 字符的 `identitySecret` 与服务端 `CHISABOT_GATEWAY_SECRET` 配成同一密钥，需要邀请时再启用 `invites`。确保 UID 1002 可读配置、可写 `deploy/public/auth-data/`。使用 [VPS 初始化脚本](../deploy/vps-bootstrap.sh) 时由脚本准备这些文件和网关的 `magpie-private.conf`。
 
+#### 本地账号、2FA 与找回密码
+
+- **本地账号 = 登录网关**：公网部署的本地账号（管理员与朋友账号）由 `chisabot-web-auth` 网关管理，密码使用 Argon2id，会话 Cookie 为 `__Host-` + Secure/HttpOnly/SameSite=Lax，并带登录限速。主服务 Better Auth 的 OIDC（Google/Microsoft/Okta）与网关本地账号是两套入口；SSO 部署继承 IdP 的 MFA。
+- **主服务本地邮箱密码账号（可选）**：设置 `CHISABOT_LOCAL_AUTH=1` 并配置 `BETTER_AUTH_SECRET`、`BETTER_AUTH_URL`、`INITIAL_ADMIN_EMAILS` 后，主服务启用 Better Auth `emailAndPassword` 与 `twoFactor` 插件（可与 OIDC 同时启用）。支持注册/登录、密码强度校验、TOTP 2FA + 一次性备份码、密码重置与邮箱验证。SMTP 通过 `CHISABOT_SMTP_HOST`、`CHISABOT_SMTP_PORT`、`CHISABOT_SMTP_SECURE`、`CHISABOT_SMTP_USER`、`CHISABOT_SMTP_PASS`、`CHISABOT_SMTP_FROM` 配置；未配置 SMTP 时，管理员可调用 `POST /api/admin/auth/password-reset-link` 或 `POST /api/admin/auth/verification-link`（body `{ "email": "..." }`）生成一次性链接并交给用户。注册开关 `CHISABOT_LOCAL_SIGNUP`、邮箱验证开关 `CHISABOT_LOCAL_REQUIRE_EMAIL_VERIFICATION` 见 `.env.example`。
+- **网关 TOTP 2FA**：登录后在网关接口 `POST /auth/2fa/setup`（需当前密码）获取密钥与 `otpauth://` 链接，`POST /auth/2fa/enable` 提交 6 位验证码后启用并返回一次性备份码；`POST /auth/2fa/disable` 与 `POST /auth/2fa/backup-codes` 需当前密码 + 验证码/备份码。TOTP 密钥使用 AES-256-GCM 加密存储（密钥材料来自 `config.json` 的 `totpEncryptionKey`，未设置时由 `identitySecret` 或 `passwordHash` 派生），备份码只存哈希并防重放。启用后登录会先返回 `requiresTotp`，再通过 `POST /auth/login/totp` 完成验证；通过重置链接改密后同样需要完成 TOTP 验证才会建立会话。
+- **网关自助找回密码**：默认关闭。管理员可在应用「设置 → 管理 → 账号」打开「允许自助找回密码」（`PUT /auth/admin/security`），或在 `config.json` 设置 `passwordResetEnabled: true`。开启且配置 `smtp`（`host`、`port`、`secure`、`user`、`pass`、`from`）与账号 `email`（内置管理员用 `config.json` 的 `email`，朋友账号在创建/编辑时填写）后，登录页「忘记密码？」会发送一次性重置链接。未配置 SMTP 时，管理员仍可通过 `POST /auth/admin/accounts/<id>/reset`（内置管理员 id 为 `adminUserId`，默认 `dev-local-user`）或 `POST /auth/admin/security/reset-link` 生成 24 小时有效的一次性链接。
+- **会话与远程登出**：`GET /auth/sessions` 列出当前账号的会话（含创建/过期/最近活跃时间、User-Agent、客户端 IP、设备 id），`POST /auth/sessions/<id>` 或 `DELETE /auth/sessions/<id>` 远程登出指定会话，`POST /auth/sessions/revoke-others` 登出除当前外的全部会话。
+
 在 `deploy/.env` 填入 `CHISABOT_DOMAIN`、`CHISABOT_HTTPS_PORT` 和 `CHISABOT_CERT_DIRECTORY`。证书目录名与域名不同时填写 `CHISABOT_CERT_NAME`。新模板已设置 `CHISABOT_NGINX_CONF=./nginx.generated.conf`。已有部署也要确认此项，缺省时 Compose 会挂载 `nginx.conf`。渲染后使用同一份 `deploy/.env` 启动网关。
 
 ```sh

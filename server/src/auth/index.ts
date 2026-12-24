@@ -1,14 +1,22 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
-import { genericOAuth, okta } from "better-auth/plugins";
+import { genericOAuth, okta, twoFactor } from "better-auth/plugins";
 import { eq, sql } from "drizzle-orm";
+import { passwordStrengthProblem } from "../../../shared/password-policy";
 import type { AuditEventInput, AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { DeploymentConfig } from "../config";
 import type { Database } from "../db/client";
-import { accounts, sessions, users, verifications } from "../db/schema";
+import {
+  accounts,
+  sessions,
+  twoFactors,
+  users,
+  verifications,
+} from "../db/schema";
 import { DOMAIN_REFUSAL_MESSAGE, emailDomainAllowed } from "./email-domain";
+import { createLocalAuthMailer } from "./local-auth-mailer";
 import { applyConfiguredAdmin, seedRole } from "./roles";
 
 /**
@@ -143,7 +151,17 @@ export function createAuth(
    * sign-in screen has one code path and does not need to know which kind each provider is.
    */
 
+  const localAuth = authConfig.localAuth;
+  const mailer = localAuth
+    ? createLocalAuthMailer(localAuth, config.appUrl ?? authConfig.baseUrl)
+    : undefined;
+
   const plugins = [
+    twoFactor({
+      issuer: "ChisaBot",
+      allowPasswordless: true,
+      backupCodeOptions: { storeBackupCodes: "encrypted" },
+    }),
     ...(authConfig.okta
       ? [
           genericOAuth({
@@ -173,6 +191,7 @@ export function createAuth(
     baseURL: authConfig.baseUrl,
     secret: authConfig.secret,
     trustedOrigins: authConfig.trustedOrigins,
+    rateLimit: { enabled: process.env.NODE_ENV !== "test" },
     // CR-P2-11 + Track D：https 公网 / CHISABOT_SECURE_COOKIES 强制 Secure；http 本机开发不加。
     advanced: {
       useSecureCookies: authConfig.useSecureCookies,
@@ -180,8 +199,101 @@ export function createAuth(
     database: drizzleAdapter(database, {
       provider: "pg",
       usePlural: true,
-      schema: { users, sessions, accounts, verifications },
+      schema: { users, sessions, accounts, verifications, twoFactors },
     }),
+    ...(localAuth
+      ? {
+          emailAndPassword: {
+            enabled: true,
+            disableSignUp: !localAuth.signupEnabled,
+            requireEmailVerification: localAuth.requireEmailVerification,
+            minPasswordLength: 8,
+            maxPasswordLength: 128,
+            resetPasswordTokenExpiresIn:
+              localAuth.resetPasswordTokenExpiresIn,
+            revokeSessionsOnPasswordReset: true,
+            password: {
+              hash: async (password: string) => {
+                const problem = passwordStrengthProblem(password);
+                if (problem) {
+                  throw new APIError("BAD_REQUEST", { message: problem });
+                }
+                return Bun.password.hash(password, { algorithm: "argon2id" });
+              },
+              verify: async ({
+                hash,
+                password,
+              }: {
+                hash: string;
+                password: string;
+              }) => Bun.password.verify(password, hash).catch(() => false),
+            },
+            sendResetPassword: async ({
+              user,
+              token,
+            }: {
+              user: { id: string; email: string; name?: string | null };
+              token: string;
+            }) => {
+              await mailer?.sendPasswordReset({
+                email: user.email,
+                name: user.name,
+                token,
+                expiresInSeconds: localAuth.resetPasswordTokenExpiresIn,
+              });
+              await record(auditStore, {
+                eventType: "auth.password_reset_requested",
+                targetType: "person",
+                targetId: user.id,
+                payload: { email: user.email },
+              });
+            },
+            onPasswordReset: async ({
+              user,
+            }: {
+              user: { id: string; email: string };
+            }) => {
+              await record(auditStore, {
+                eventType: "auth.password_reset_completed",
+                targetType: "person",
+                targetId: user.id,
+                actorUserId: user.id,
+                payload: { email: user.email },
+              });
+            },
+          },
+          emailVerification: {
+            expiresIn: localAuth.verificationTokenExpiresIn,
+            sendOnSignUp: localAuth.requireEmailVerification,
+            sendVerificationEmail: async ({
+              user,
+              token,
+            }: {
+              user: { id: string; email: string; name?: string | null };
+              token: string;
+            }) => {
+              await mailer?.sendVerification({
+                email: user.email,
+                name: user.name,
+                token,
+                expiresInSeconds: localAuth.verificationTokenExpiresIn,
+              });
+            },
+            afterEmailVerification: async (user: {
+              id: string;
+              email: string;
+            }) => {
+              await record(auditStore, {
+                eventType: "auth.email_verified",
+                targetType: "person",
+                targetId: user.id,
+                actorUserId: user.id,
+                payload: { email: user.email },
+              });
+            },
+          },
+        }
+      : {}),
     account: {
       /*
        * The provider's access and refresh tokens, encrypted at rest.

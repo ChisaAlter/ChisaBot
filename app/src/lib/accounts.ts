@@ -10,9 +10,11 @@ export type GatewayAccount = {
   id: string;
   username: string;
   displayName: string;
+  email?: string | null;
   role: "admin" | "user";
   disabled: boolean;
   builtin: boolean;
+  totpEnabled?: boolean;
   createdAt: number | null;
   lastLoginAt: number | null;
 };
@@ -32,6 +34,8 @@ export type AccountsState =
       accounts: GatewayAccount[];
       invites: GatewayInvite[];
       invitesEnabled: boolean;
+      passwordResetEnabled: boolean;
+      smtpConfigured: boolean;
     }
   | { available: false; reason: string };
 
@@ -75,6 +79,8 @@ export function accountsQueryOptions() {
         accounts?: GatewayAccount[];
         invites?: GatewayInvite[];
         invitesEnabled?: boolean;
+        passwordResetEnabled?: boolean;
+        smtpConfigured?: boolean;
       } | null;
       if (response.status === 404 && data?.multiAccount === false)
         return {
@@ -91,6 +97,8 @@ export function accountsQueryOptions() {
         accounts: data.accounts,
         invites: data.invites ?? [],
         invitesEnabled: data.invitesEnabled !== false,
+        passwordResetEnabled: data.passwordResetEnabled === true,
+        smtpConfigured: data.smtpConfigured === true,
       };
     },
     staleTime: 10_000,
@@ -104,6 +112,14 @@ export async function setInvitesEnabled(enabled: boolean) {
       body: { enabled },
     })
   ).invitesEnabled;
+}
+export async function setPasswordResetEnabled(enabled: boolean) {
+  return (
+    await call<{ passwordResetEnabled: boolean }>("/auth/admin/security", {
+      method: "PUT",
+      body: { passwordResetEnabled: enabled },
+    })
+  ).passwordResetEnabled;
 }
 export async function createInvite(input: {
   note?: string;
@@ -124,6 +140,7 @@ export async function createInvite(input: {
 export async function createAccount(input: {
   username: string;
   displayName?: string;
+  email?: string;
   password: string;
   role?: "admin" | "user";
 }) {
@@ -161,6 +178,14 @@ export async function setAccountRole(id: string, role: "admin" | "user") {
     account: data.account,
     synced: data?.synced !== false,
   };
+}
+export async function setAccountEmail(id: string, email: string | null) {
+  return (
+    await call<{ account: GatewayAccount }>(
+      `/auth/admin/accounts/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: { email } },
+    )
+  ).account;
 }
 export async function setAccountPassword(id: string, password: string) {
   return (

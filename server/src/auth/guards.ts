@@ -10,6 +10,8 @@ export type AuthenticatedActor = {
   name?: string | null;
   image?: string | null;
   role: ChisaBotRole;
+  /** Whether TOTP two-factor authentication is active for this account. */
+  twoFactorEnabled?: boolean;
 };
 
 export type AuthService = {
@@ -26,8 +28,15 @@ export type AuthService = {
         image?: string | null;
         /** Set only by a server-verified organization authority. */
         role?: ChisaBotRole;
+        twoFactorEnabled?: boolean;
       };
     } | null>;
+    requestPasswordReset?: (input: {
+      body: { email: string; redirectTo?: string };
+    }) => Promise<unknown>;
+    sendVerificationEmail?: (input: {
+      body: { email: string; callbackURL?: string };
+    }) => Promise<unknown>;
   };
 };
 
@@ -85,6 +94,9 @@ export function createRequireUser(
       name: session.user.name,
       image: session.user.image,
       role,
+      ...(typeof session.user.twoFactorEnabled === "boolean"
+        ? { twoFactorEnabled: session.user.twoFactorEnabled }
+        : {}),
     });
     await next();
   };
