@@ -97,6 +97,7 @@ html {
   --z-index-island: var(--z-island);
   --z-index-island-expanded: var(--z-island-expanded);
   --z-index-sheet: var(--z-sheet);
+  --z-index-desk-strip: var(--z-desk-strip);
   --z-index-modal: var(--z-modal);
   --z-index-popover: var(--z-popover);
   --z-index-tooltip: var(--z-tooltip);
@@ -3280,7 +3281,6 @@ html:not(.dark)[data-canvas="wallpaper"] .win-ctrl {
   position: fixed;
   inset: 0 0 auto 0;
   height: var(--glass-top, 48px);
-  z-index: var(--z-chrome);
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -9863,7 +9863,7 @@ html[data-desktop] body[data-has-sheet] :is(.glass-topbar, .desk-strip) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-/* 窗口控制提到遮罩之上：抽屉开着时用全局那条 desk-strip 的副本（z-60），只有按钮接收指针，
+/* 窗口控制提到遮罩之上：抽屉开着时用全局那条 desk-strip 的副本（z-desk-strip，高于 z-sheet），只有按钮接收指针，
    其余部分让点击落到遮罩上（点遮罩任何地方都关抽屉）。 */
 html[data-desktop] body[data-has-sheet] .desk-strip { display: flex; pointer-events: none; background: transparent; }
 html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrls { pointer-events: auto; }

@@ -701,6 +701,10 @@ describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · �
     const stripGroup = view.container.querySelector(".desk-strip .win-ctrls");
     expect(topbarGroup).not.toBeNull();
     expect(stripGroup).not.toBeNull();
+    // 抽屉打开时顶栏窗控隐藏、由 desk-strip 接管；它必须高于 z-sheet 遮罩才能点到。
+    expect(
+      view.container.querySelector(".desk-strip")?.classList.contains("z-desk-strip"),
+    ).toBe(true);
     expect(topbarGroup?.getAttribute("data-count")).toBe("4");
     expect(stripGroup?.getAttribute("data-count")).toBe("4");
 

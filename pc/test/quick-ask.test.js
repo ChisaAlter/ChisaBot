@@ -824,6 +824,101 @@ describe("window-bounds debounce & compact-window resize throttle", () => {
     assert.equal(ctrl.isCompact(fakeWin), false);
     assert.deepEqual(changes, [true, false]);
   });
+
+  function createCompactFakeWindow(initialBounds) {
+    const listeners = new Map();
+    const on = (evt, fn) => {
+      const arr = listeners.get(evt) ?? [];
+      arr.push(fn);
+      listeners.set(evt, arr);
+    };
+    const emit = (evt) => {
+      for (const fn of listeners.get(evt) ?? []) fn();
+    };
+    let bounds = { ...initialBounds };
+    let maximized = false;
+    let fullScreen = false;
+    const win = {
+      on,
+      isDestroyed: () => false,
+      isMaximized: () => maximized,
+      isFullScreen: () => fullScreen,
+      getMinimumSize: () => [380, 560],
+      getNormalBounds: () => ({ ...bounds }),
+      getBounds: () => ({ ...bounds }),
+      setBounds: (next) => {
+        bounds = { ...next };
+      },
+      maximize: () => {
+        maximized = true;
+        emit("maximize");
+      },
+      unmaximize: () => {
+        maximized = false;
+        emit("unmaximize");
+      },
+      setFullScreen: (value) => {
+        fullScreen = value;
+        emit(value ? "enter-full-screen" : "leave-full-screen");
+      },
+    };
+    const ctrl = createCompactController({
+      screen: {
+        getDisplayMatching: () => ({
+          id: 1,
+          workArea: { x: 0, y: 0, width: 1920, height: 1080 },
+        }),
+        getAllDisplays: () => [
+          { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1080 } },
+        ],
+      },
+      onChange: () => {},
+    });
+    ctrl.watch(win);
+    return { win, ctrl, bounds: () => ({ ...bounds }) };
+  }
+
+  it("restores pre-compact bounds when unmaximizing after maximizing from compact", () => {
+    const wide = { x: 100, y: 100, width: 1280, height: 840 };
+    const { win, ctrl, bounds } = createCompactFakeWindow(wide);
+    ctrl.toggle(win);
+    assert.equal(ctrl.isCompact(win), true);
+    assert.ok(bounds().width <= 640);
+
+    win.maximize();
+    assert.equal(ctrl.isCompact(win), false);
+    assert.equal(win.isMaximized(), true);
+
+    win.unmaximize();
+    assert.equal(win.isMaximized(), false);
+    assert.deepEqual(bounds(), wide);
+    assert.equal(ctrl.isCompact(win), false);
+
+    // 回到宽屏后小窗按钮重新可用：再进小窗、全屏离开、退出全屏也回到宽屏。
+    ctrl.toggle(win);
+    assert.equal(ctrl.isCompact(win), true);
+    win.setFullScreen(true);
+    assert.equal(ctrl.isCompact(win), false);
+    win.setFullScreen(false);
+    assert.deepEqual(bounds(), wide);
+  });
+
+  it("keeps pre-compact bounds when entering compact again while maximized after compact", () => {
+    const wide = { x: 100, y: 100, width: 1280, height: 840 };
+    const { win, ctrl, bounds } = createCompactFakeWindow(wide);
+    ctrl.toggle(win);
+    win.maximize();
+    assert.equal(ctrl.isCompact(win), false);
+
+    ctrl.toggle(win);
+    assert.equal(ctrl.isCompact(win), true);
+    assert.ok(bounds().width <= 640);
+
+    ctrl.toggle(win);
+    assert.equal(ctrl.isCompact(win), false);
+    assert.equal(win.isMaximized(), true);
+    assert.deepEqual(bounds(), wide);
+  });
 });
 
 describe("quick-ask.html & quick-ask.js combobox ARIA, focus sync, native Enter, and privacy-safe clipboard copy", () => {

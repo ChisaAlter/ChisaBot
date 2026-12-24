@@ -33,6 +33,7 @@ import {
   findSourceScanningTestViolations,
   findStyleDebtViolations,
   findTsxNoFocusBorderViolations,
+  findZIndexLadderViolations,
   findZIndexTokenViolations,
   guideHeadings,
   LEGACY_INLINE_DDL_ALLOWLIST,
@@ -1262,6 +1263,26 @@ describe("Rule 8: canonical z-index tokens", () => {
         'export const x = <div className="z-modal" style={{ zIndex: 5 }} />;',
       ),
     ).toEqual([]);
+  });
+
+  test("flags z-index ladder tokens that are not strictly increasing", () => {
+    expect(
+      findZIndexLadderViolations(
+        "app/src/styles/tokens.css",
+        ":root { --z-sheet: 60; --z-desk-strip: 65; --z-modal: 70; }",
+      ),
+    ).toEqual([]);
+    expect(
+      findZIndexLadderViolations(
+        "app/src/styles/tokens.css",
+        ":root { --z-sheet: 60; --z-desk-strip: 35; --z-modal: 70; }",
+      ),
+    ).toMatchObject([
+      {
+        rule: "Rule 8 (canonical-z-index-tokens)",
+        file: "app/src/styles/tokens.css",
+      },
+    ]);
   });
 });
 
