@@ -12,7 +12,7 @@ import {
 import type { PersistedDraftFile } from "@/lib/chat/draft-attachment-store";
 import { newId } from "@/lib/new-id";
 import type { FailedUpload } from "./attachment-strip";
-import { PASTED_TEXT_NAME, pasteTooLongReason } from "./composer-helpers";
+import { pastedTextName, pasteTooLongReason } from "./composer-helpers";
 import { LONG_PASTE_CHARS, pastedTextFile } from "./picked-files";
 import type { RejectedFile } from "./rejected-files";
 
@@ -129,7 +129,7 @@ export function useComposerStagingTail(params: UseComposerStagingTailParams) {
           ...current,
           {
             id: newId(),
-            name: PASTED_TEXT_NAME,
+            name: pastedTextName(),
             reason: pasteTooLongReason(pasted.length),
           },
         ]);

@@ -1,5 +1,7 @@
 # ChisaBot 最终用户许可协议（EULA）
 
+English: [English](en/EULA.md)
+
 > **模板声明**：本文是商业发布前的最终用户许可协议模板，尚未经执业律师审阅。正式发布前请由法务根据分发渠道（官网、Microsoft Store、Google Play、App Store、Chrome Web Store）与目标市场审阅并补全 `[占位]` 信息。
 
 **生效日期**：[生效日期]  

@@ -1,5 +1,5 @@
-import { Link, useRouterState } from "@tanstack/react-router";
 import { IconCompass } from "@tabler/icons-react";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Empty,
@@ -9,6 +9,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { useT } from "@/lib/i18n";
 
 /**
  * 这个地址在这个版本里不存在。
@@ -26,6 +27,7 @@ export function NotFoundRoute() {
 }
 
 export function NotFoundPage({ path }: { path?: string }) {
+  const t = useT();
   return (
     <main className="flex min-h-dvh w-full items-center justify-center p-6">
       <Empty className="max-w-md border">
@@ -33,14 +35,14 @@ export function NotFoundPage({ path }: { path?: string }) {
           <EmptyMedia variant="icon">
             <IconCompass className="size-4" />
           </EmptyMedia>
-          <EmptyTitle>页面不存在</EmptyTitle>
+          <EmptyTitle>{t("notFound.title")}</EmptyTitle>
           <EmptyDescription>
             {path ? (
               <code className="mr-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 {path}
               </code>
             ) : null}
-            {"这个地址在这个版本里没有。可能是链接过期了，或者地址里打错了一个字符。"}
+            {t("notFound.description")}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -50,10 +52,10 @@ export function NotFoundPage({ path }: { path?: string }) {
            */}
           <div className="flex flex-wrap items-center justify-center gap-2">
             <Link className={buttonVariants()} to="/">
-              <span className="btn-t">{"回到聊天"}</span>
+              <span className="btn-t">{t("notFound.home")}</span>
             </Link>
             <Link className={buttonVariants({ variant: "outline" })} to="/settings">
-              <span className="btn-t">{"打开设置"}</span>
+              <span className="btn-t">{t("notFound.settings")}</span>
             </Link>
           </div>
         </EmptyContent>

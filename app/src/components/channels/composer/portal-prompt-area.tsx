@@ -18,6 +18,7 @@ import {
 import { createPortal } from "react-dom";
 import { LiveRegion } from "@/components/ui/live-announcer";
 import { useAutoFocus, useDocumentEvent, useElementSync } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 const TRIGGER_MENU_MAX_HEIGHT = 240;
@@ -49,6 +50,7 @@ function TriggerPortalMenu({
   triggerRect: DOMRect | null;
   triggerChar: string;
 }) {
+  const t = useT();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const selectedRef = useRef<HTMLButtonElement | null>(null);
 
@@ -122,7 +124,7 @@ function TriggerPortalMenu({
       >
         {loading ? (
           <div className="px-3 py-2 text-xs text-[var(--ink-3)]">
-            {"正在加载…"}
+            {t("chat.composer.loading")}
           </div>
         ) : error ? (
           <div
@@ -180,8 +182,8 @@ function TriggerPortalMenu({
           aria-hidden="true"
           className="flex items-center justify-between border-t border-[var(--line)] px-2.5 py-1 text-[11px] text-[var(--ink-4)]"
         >
-          <span>{"↑↓ 切换 · Enter 选择"}</span>
-          <span>{"Esc 关闭"}</span>
+          <span>{t("chat.composer.navHint")}</span>
+          <span>{t("chat.composer.escClose")}</span>
         </div>
       ) : null}
     </div>
@@ -243,6 +245,7 @@ export function PortalPromptArea({
 > & {
   ref?: Ref<PromptAreaHandle>;
 }) {
+  const t = useT();
   const {
     editorRef,
     activeTrigger,
@@ -345,12 +348,12 @@ export function PortalPromptArea({
   const statusAnnouncement = !isMenuOpen
     ? ""
     : suggestionsLoading
-      ? "正在加载…"
+      ? t("chat.composer.loading")
       : suggestionsError
         ? ""
         : suggestions.length === 0
           ? (activeTrigger?.config.emptyMessage ?? "")
-          : `共 ${suggestions.length} 项建议`;
+          : t("chat.composer.suggestionCount", { count: suggestions.length });
 
   const isEmpty =
     value.length === 0 ||

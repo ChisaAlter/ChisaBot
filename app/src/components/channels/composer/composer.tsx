@@ -18,6 +18,7 @@ import {
 import { objectConnectionKey } from "@/lib/connection-key";
 import { inboxState } from "@/lib/conversations/thread-inbox";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
+import { useT } from "@/lib/i18n";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import { cn } from "@/lib/utils";
 import { AttachmentStrip } from "./attachment-strip";
@@ -118,6 +119,7 @@ function ComposerImpl({
   queuedAttachmentCount = 0,
   onShapeChange,
 }: ComposerProps) {
+  const t = useT();
   const router = useRouter({ warn: false });
   const [conversationNarrow, setConversationNarrowState] = useState(
     () => conversation && readComposerNarrow(),
@@ -472,7 +474,7 @@ function ComposerImpl({
             ? await inboxState(conversationScope.threadId)
             : undefined;
           if (trackingId && conversationScope?.threadId && !state)
-            throw new Error("尚未确认附件的排队状态，联网后点重试。");
+            throw new Error(t("chat.composer.uploadPending"));
           const queued =
             trackingId &&
             state?.items.some((item) =>
@@ -537,8 +539,8 @@ function ComposerImpl({
             error instanceof Error
               ? error.message
               : handedOffToStage
-                ? "上传失败，请重试。"
-                : "附件状态暂时无法核对，请重试。";
+                ? t("chat.composer.uploadFailed")
+                : t("chat.composer.attachmentCheckFailed");
           if (handedOffToStage) {
             if (restoringFiles.current) removedDuringRestore.current.delete(id);
             fileDraft.current.set(id, {
@@ -927,7 +929,7 @@ function ComposerImpl({
       }
       editorNode={
         <PortalPromptArea
-          aria-label={"消息"}
+          aria-label={t("chat.composer.messageAria")}
           className={cn(
             "glass-composer-editor min-w-0 border-0 bg-transparent p-0 text-sm shadow-none",
             shape === "pill" ? "flex-1" : "w-full flex-1",
@@ -1013,14 +1015,14 @@ function ComposerImpl({
             {renderAttachButton(true)}
             <button
               aria-expanded={expanded}
-              aria-label={expanded ? "收起工具" : "展开工具"}
+              aria-label={t(expanded ? "chat.composer.collapseTools" : "chat.composer.expandTools")}
               className="composer-tools-toggle"
               data-testid={expanded ? "composer-collapse" : "composer-expand"}
               onClick={() => setExpanded(!expanded)}
               type="button"
             >
               <IconAdjustmentsHorizontal aria-hidden size={17} stroke={1.8} />
-              <span>工具</span>
+              <span>{t("chat.composer.tools")}</span>
             </button>
             {workspaceControl}
           </>

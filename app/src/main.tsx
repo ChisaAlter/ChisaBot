@@ -16,6 +16,7 @@ import { installFocusModality } from "./lib/focus-modality";
 import { installHaltProbe } from "./lib/halt";
 import { installSingleKeyShortcutsPreference } from "./lib/hotkeys/hotkey-preferences";
 import { installHotkeyOverrides } from "./lib/hotkeys/hotkeys";
+import { installLocale, t } from "./lib/i18n";
 import { installPerfMode } from "./lib/perf-mode";
 import { installPrivacyMask } from "./lib/privacy-mask";
 import { installPreviewWindowBridge } from "./lib/proto-preview";
@@ -38,6 +39,7 @@ import "./perf-noblur.css";
 import "./a11y-modes.css";
 
 reportBootStage("entry-executing");
+installLocale();
 installPhoneLayout();
 installFocusModality();
 installPerfMode();
@@ -56,7 +58,7 @@ installPrimaryAgentSync(queryClient);
 const rootElement = document.getElementById("root");
 
 if (!rootElement) {
-  throw new Error("ChisaBot 无法找到应用程序根元素。");
+  throw new Error(t("app.rootMissing"));
 }
 
 createRoot(rootElement).render(

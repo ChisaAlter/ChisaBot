@@ -5,6 +5,7 @@ import {
   MAX_IMAGE_BYTES,
 } from "@/lib/channels/attachments";
 import type { AttachmentsConfig } from "@/lib/chat/attachment-state";
+import { t } from "@/lib/i18n";
 import { readImageDims } from "@/lib/image-dims";
 import {
   ACCEPTED_CHAT_DOCUMENT_MIME,
@@ -88,7 +89,7 @@ export function uploadToChannel(
     const body: unknown = parseJson(response.text);
     // NOT named after the file: the failed tile and the refusal line both already print the name
     // beside this sentence, and repeating it read as 「a.png: 无法上传 "a.png"。」.
-    const couldNotUpload = new Error(UPLOAD_FAILED_MESSAGE);
+    const couldNotUpload = new Error(uploadFailedMessage());
 
     if (!response.ok) {
       // The server phrases refusals in the product's voice — naming the mime type or the limit
@@ -145,7 +146,7 @@ export function uploadChatDocumentToBot(
     );
 
     const body: unknown = parseJson(response.text);
-    const couldNotUpload = new Error(UPLOAD_FAILED_MESSAGE);
+    const couldNotUpload = new Error(uploadFailedMessage());
 
     if (!response.ok) {
       throw refusalIn(body) ?? couldNotUpload;
@@ -177,11 +178,27 @@ export const UPLOAD_NETWORK_MESSAGE = "网络出错，没能上传。请点「�
 /** Said when the upload was cancelled on purpose; the composer drops it rather than showing it. */
 export const UPLOAD_ABORTED_MESSAGE = "已取消上传。";
 
+export function uploadFailedMessage(): string {
+  return t("chat.composer.uploadFailed");
+}
+
+export function uploadOfflineMessage(): string {
+  return t("chat.composer.uploadNetworkOffline");
+}
+
+export function uploadNetworkMessage(): string {
+  return t("chat.composer.uploadNetwork");
+}
+
+export function uploadAbortedMessage(): string {
+  return t("chat.composer.uploadAborted");
+}
+
 /** An upload cancelled through its AbortSignal, told apart from a dropped connection. */
 export class UploadAbortedError extends Error {
   override name = "AbortError";
   constructor() {
-    super(UPLOAD_ABORTED_MESSAGE);
+    super(uploadAbortedMessage());
   }
 }
 
@@ -243,8 +260,8 @@ function postWithProgress(
       reject(
         new Error(
           typeof navigator !== "undefined" && navigator.onLine === false
-            ? UPLOAD_OFFLINE_MESSAGE
-            : UPLOAD_NETWORK_MESSAGE,
+            ? uploadOfflineMessage()
+            : uploadNetworkMessage(),
         ),
       );
     xhr.onerror = networkFailure;

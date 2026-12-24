@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { getLocale, type Locale, t } from "@/lib/i18n";
 import {
   createVisibilityClock,
   type VisibilityClock,
@@ -6,19 +7,47 @@ import {
 
 const DAY_MS = 86_400_000;
 
-const relativeFormat = new Intl.RelativeTimeFormat("zh-CN", {
-  numeric: "auto",
-});
+const relativeFormats = new Map<Locale, Intl.RelativeTimeFormat>();
+const absoluteFormats = new Map<Locale, Intl.DateTimeFormat>();
 
-const absoluteFormat = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
+function relativeFormatFor(locale: Locale): Intl.RelativeTimeFormat {
+  let format = relativeFormats.get(locale);
+  if (!format) {
+    format = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+    relativeFormats.set(locale, format);
+  }
+  return format;
+}
+
+function absoluteFormatFor(locale: Locale): Intl.DateTimeFormat {
+  let format = absoluteFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    absoluteFormats.set(locale, format);
+  }
+  return format;
+}
+
+function monthDayParts(
+  date: Date,
+  locale: Locale,
+): { month: string; day: string } {
+  if (locale === "zh-CN") {
+    return { month: String(date.getMonth() + 1), day: String(date.getDate()) };
+  }
+  return {
+    month: new Intl.DateTimeFormat(locale, { month: "short" }).format(date),
+    day: String(date.getDate()),
+  };
+}
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
@@ -42,14 +71,15 @@ function calendarDayDiff(from: Date, to: Date): number {
 export function formatAbsoluteTime(iso: string): string {
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return "";
-  return absoluteFormat.format(new Date(time));
+  return absoluteFormatFor(getLocale()).format(new Date(time));
 }
 
-/** 面向设置与管理面板的 24 小时制中文时间戳；非法或空串保留原值。 */
+/** 面向设置与管理面板的 24 小时制时间戳；非法或空串保留原值。 */
 export function formatDateTime(iso: string): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
-  return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
+  const locale = getLocale();
+  return new Date(parsed).toLocaleString(locale, { hour12: false });
 }
 
 /**
@@ -73,17 +103,23 @@ export function formatMessageTime(
   const nowDate = new Date(safeNow);
   const dayDiff = calendarDayDiff(date, nowDate);
   const clock = formatClockTime(date);
+  const locale = getLocale();
+  const { month, day } = monthDayParts(date, locale);
 
   if (dayDiff === 0 && rawElapsed >= -60_000 && rawElapsed < 60_000) {
-    return "刚刚";
+    return t("time.justNow", undefined, locale);
   }
   if (dayDiff === 0) return clock;
-  if (dayDiff === 1) return `昨天 ${clock}`;
-  if (dayDiff === 2) return `前天 ${clock}`;
+  if (dayDiff === 1) return t("time.yesterdayClock", { clock }, locale);
+  if (dayDiff === 2) return t("time.dayBeforeYesterdayClock", { clock }, locale);
   if (date.getFullYear() === nowDate.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+    return t("time.monthDayClock", { month, day, clock }, locale);
   }
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+  return t(
+    "time.yearMonthDayClock",
+    { year: date.getFullYear(), month, day, clock },
+    locale,
+  );
 }
 
 export type RelativeTimeOptions = {
@@ -103,39 +139,62 @@ export function relativeTime(
   if (!Number.isFinite(time)) return iso;
   const safeNow = Number.isFinite(now) ? now : Date.now();
   const rawElapsed = safeNow - time;
+  const locale = getLocale();
   if (options?.allowFuture && rawElapsed < 0) {
     const ahead = -rawElapsed;
+    const format = relativeFormatFor(locale);
     if (ahead < 60_000) {
       const secs = Math.round(ahead / 1_000);
-      return secs <= 0 ? "刚刚" : relativeFormat.format(secs, "second");
+      return secs <= 0
+        ? t("time.justNow", undefined, locale)
+        : format.format(secs, "second");
     }
     if (ahead < 3_600_000) {
-      return relativeFormat.format(Math.round(ahead / 60_000), "minute");
+      return format.format(Math.round(ahead / 60_000), "minute");
     }
     if (ahead < DAY_MS) {
-      return relativeFormat.format(Math.round(ahead / 3_600_000), "hour");
+      return format.format(Math.round(ahead / 3_600_000), "hour");
     }
     if (ahead < 7 * DAY_MS) {
-      return relativeFormat.format(Math.round(ahead / DAY_MS), "day");
+      return format.format(Math.round(ahead / DAY_MS), "day");
     }
-    return relativeFormat.format(Math.round(ahead / (7 * DAY_MS)), "week");
+    return format.format(Math.round(ahead / (7 * DAY_MS)), "week");
   }
 
   const elapsed = Math.max(0, rawElapsed);
-  if (elapsed < 60_000) return "刚刚";
-  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`;
+  if (elapsed < 60_000) return t("time.justNow", undefined, locale);
+  if (elapsed < 3_600_000) {
+    return t(
+      "time.minutesAgo",
+      { count: Math.floor(elapsed / 60_000) },
+      locale,
+    );
+  }
 
   const date = new Date(time);
   const nowDate = new Date(safeNow);
   const dayDiff = calendarDayDiff(date, nowDate);
-  if (dayDiff === 0) return `${Math.floor(elapsed / 3_600_000)} 小时前`;
-  if (dayDiff === 1) return "昨天";
-  if (dayDiff === 2) return "前天";
-  if (dayDiff > 2 && dayDiff < 7) return `${dayDiff} 天前`;
-  if (date.getFullYear() === nowDate.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  if (dayDiff === 0) {
+    return t(
+      "time.hoursAgo",
+      { count: Math.floor(elapsed / 3_600_000) },
+      locale,
+    );
   }
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+  if (dayDiff === 1) return t("time.yesterday", undefined, locale);
+  if (dayDiff === 2) return t("time.dayBeforeYesterday", undefined, locale);
+  if (dayDiff > 2 && dayDiff < 7) {
+    return t("time.daysAgo", { count: dayDiff }, locale);
+  }
+  const { month, day } = monthDayParts(date, locale);
+  if (date.getFullYear() === nowDate.getFullYear()) {
+    return t("time.monthDay", { month, day }, locale);
+  }
+  return t(
+    "time.yearMonthDay",
+    { year: date.getFullYear(), month, day },
+    locale,
+  );
 }
 
 /*

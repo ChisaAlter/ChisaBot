@@ -7,26 +7,7 @@ import {
   setBusySendMode,
   useBusySendMode,
 } from "@/lib/chat/busy-send-mode";
-
-const BUSY_SEND_MODE_ITEMS: readonly GlassTabItem<BusySendMode>[] = [
-  {
-    value: "smart",
-    label: "智能插话",
-    testId: "busy-send-mode-smart",
-  },
-  {
-    value: "queue",
-    label: "排队等待",
-    testId: "busy-send-mode-queue",
-  },
-];
-
-function descriptionForMode(mode: BusySendMode): string {
-  if (mode === "queue") {
-    return "排队：先进入输入框上方队列，本轮结束后按顺序发送，支持随时编辑、排序或插队。按 ⌘/Ctrl + Enter 可临时直接插话。";
-  }
-  return "不排队：AI 正在回复时直接发送，由 AI 自动判断打断当前任务，或将当前任务转入后台继续。按 ⌘/Ctrl + Enter 可临时改为排队。";
-}
+import { useT } from "@/lib/i18n";
 
 /**
  * 「AI 忙碌时发送消息」偏好行（设置 → 常规）：
@@ -34,8 +15,21 @@ function descriptionForMode(mode: BusySendMode): string {
  * 默认 `"smart"`（智能插话 / 不排队），切换后即时写入本地缓存并同步 `/api/settings/preferences`。
  */
 export function BusySendModePreference() {
+  const t = useT();
   const mode = useBusySendMode();
   const queryClient = useContext(QueryClientContext);
+  const items: readonly GlassTabItem<BusySendMode>[] = [
+    {
+      value: "smart",
+      label: t("settings.general.busySend.smart"),
+      testId: "busy-send-mode-smart",
+    },
+    {
+      value: "queue",
+      label: t("settings.general.busySend.queue"),
+      testId: "busy-send-mode-queue",
+    },
+  ];
 
   const handleChange = useCallback(
     (next: BusySendMode) => {
@@ -61,8 +55,8 @@ export function BusySendModePreference() {
     <SettingsRow
       actions={
         <GlassTabs<BusySendMode>
-          ariaLabel="AI 忙碌时发送消息"
-          items={BUSY_SEND_MODE_ITEMS}
+          ariaLabel={t("settings.general.busySend.title")}
+          items={items}
           onValueChange={handleChange}
           role="radiogroup"
           size="default"
@@ -70,11 +64,15 @@ export function BusySendModePreference() {
           value={mode}
         />
       }
-      description={descriptionForMode(mode)}
+      description={t(
+        mode === "queue"
+          ? "settings.general.busySend.description.queue"
+          : "settings.general.busySend.description.smart",
+      )}
       kind="control"
       settingItem="general.busy-send-mode"
       testId="busy-send-mode-row"
-      title={"AI 忙碌时发送消息"}
+      title={t("settings.general.busySend.title")}
     />
   );
 }

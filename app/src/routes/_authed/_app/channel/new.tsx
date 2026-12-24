@@ -59,12 +59,13 @@ import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import { ClientError } from "@/lib/client";
 import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { useT } from "@/lib/i18n";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { agentModelQueryOptions } from "@/lib/model-selection/queries";
 import { newId } from "@/lib/new-id";
 import { restampOverlayMarker } from "@/lib/overlay-back";
-import { pageHead } from "@/lib/page-title";
+import { pageHeadKey } from "@/lib/page-title";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { needsChatCredential } from "../../../../../../shared/model-selection";
 
@@ -72,7 +73,7 @@ import { needsChatCredential } from "../../../../../../shared/model-selection";
 const AGENT_NOT_FOUND = "Agent not found.";
 
 export const Route = createFileRoute("/_authed/_app/channel/new")({
-  head: () => pageHead("新对话"),
+  head: () => pageHeadKey("page.newChat"),
   validateSearch: (
     search: Record<string, unknown>,
   ): { agent?: string; topic?: "new"; watch?: boolean } => ({
@@ -112,6 +113,7 @@ function BotChat({
    * 只在挂载时读一次草稿。所以挂上这一页时先同步把字挪回来（`reclaimDraftText`），输入框第一帧就有（#399 回归）。
    * 放在 useState 的初始化里：只在挂载时做一次，比任何子组件的渲染都早。
    */
+  const t = useT();
   useState(() => reclaimDraftText(`new:${agent}`));
   const modelQueryClient = useQueryClient();
   const navigate = useNavigate();
@@ -213,7 +215,7 @@ function BotChat({
   const urlAgentDetailFailed = needsUrlAgentDetail && detailError && !fetched;
   const loadError =
     rosterError && profiles === undefined
-      ? "机器人列表没有加载出来，请刷新重试。"
+      ? t("chat.loadError.roster")
       : urlAgentDetailFailed
         ? /*
            * The server's 404 sentence (agents/routes.ts `mapStoreError`) means this person cannot see
@@ -221,8 +223,8 @@ function BotChat({
            * other failure is a load that can be retried, and says so.
            */
           detailFailure?.message === AGENT_NOT_FOUND
-          ? "这个机器人不存在或已被删除。"
-          : "这个机器人没有加载出来，请刷新重试。"
+          ? t("chat.loadError.notFound")
+          : t("chat.loadError.detail")
         : null;
   const recipients: Recipient[] = chosen
     ? [{ id: chosen.id, name: chosen.name }]
@@ -264,10 +266,7 @@ function BotChat({
     if (!recipient || !canSend(recipients, text)) return;
     if (needsSetup || coreNotReady) {
       if (coreNotReady) {
-        toast.error(
-          coreBlockedMessage ??
-            "当前核心引擎暂时不可用，消息发送已暂停，请先完成上方修复后再发送。",
-        );
+        toast.error(coreBlockedMessage ?? t("chat.coreUnavailable"));
       }
       return;
     }
@@ -284,9 +283,7 @@ function BotChat({
         });
       } catch (caught) {
         setError(
-          caught instanceof Error
-            ? caught.message
-            : "核心引擎切换未完成，请重试。",
+          caught instanceof Error ? caught.message : t("chat.coreSwitchFailed"),
         );
         throw caught;
       }
@@ -325,9 +322,9 @@ function BotChat({
         // Preserve the unsent draft when channel creation fails.
         setSent(null);
         if (caught instanceof ClientError && caught.code === "AGENT_PAUSED") {
-          setPausedAgentError(caught.message || "该机器人已暂停运行。");
+          setPausedAgentError(caught.message || t("chat.agentPaused"));
         } else {
-          setError(caught instanceof Error ? caught.message : "无法开始会话。");
+          setError(caught instanceof Error ? caught.message : t("chat.startFailed"));
         }
         throw caught;
       }
@@ -378,9 +375,9 @@ function BotChat({
       const unsent = [...pendingFiles, ...queued.current.splice(0)];
       if (unsent.length > 0) stashDraftFiles(`new:${agent}`, unsent);
       if (caught instanceof ClientError && caught.code === "AGENT_PAUSED") {
-        setPausedAgentError(caught.message || "该机器人已暂停运行。");
+        setPausedAgentError(caught.message || t("chat.agentPaused"));
       } else {
-        setError(caught instanceof Error ? caught.message : "无法开始会话。");
+        setError(caught instanceof Error ? caught.message : t("chat.startFailed"));
       }
     } finally {
       queued.current = [];
@@ -446,7 +443,7 @@ function BotChat({
         onComputerChange={setWatching}
         onHistory={() => setHistoryOpen(true)}
       />
-      <h1 className="sr-only">{chosen?.name ?? "新对话"}</h1>
+      <h1 className="sr-only">{chosen?.name ?? t("chat.newChat")}</h1>
       {chosen ? (
         <>
           <TopicTitle
@@ -508,7 +505,9 @@ function BotChat({
               >
                 <span className="min-w-0 flex-[1_1_14rem] break-words [overflow-wrap:anywhere] text-foreground">
                   {pausedAgentError ??
-                    `${chosen?.name ?? "当前机器人"}已暂停运行，请先恢复或切换其他机器人，已输入的草稿将保留。`}
+                    t("chat.pausedBanner", {
+                      name: chosen?.name ?? t("chat.currentBot"),
+                    })}
                 </span>
                 <div className="flex max-w-full flex-wrap items-center gap-2">
                   <Button
@@ -521,7 +520,9 @@ function BotChat({
                     variant="secondary"
                   >
                     <IconPlayerPlay className="size-3.5 shrink-0" />
-                    {resumeBot.isPending ? "恢复中…" : "恢复运行"}
+                    {resumeBot.isPending
+                      ? t("chat.resuming")
+                      : t("chat.resume")}
                   </Button>
                   {fallbackCandidate ? (
                     <Button
@@ -535,7 +536,9 @@ function BotChat({
                       variant="outline"
                     >
                       <IconArrowsExchange className="size-3.5 shrink-0" />
-                      <span className="truncate">{`切换到 ${fallbackCandidate.name}`}</span>
+                      <span className="truncate">
+                        {t("chat.switchTo", { name: fallbackCandidate.name })}
+                      </span>
                     </Button>
                   ) : null}
                 </div>

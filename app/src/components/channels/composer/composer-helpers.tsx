@@ -12,6 +12,7 @@ import {
 import { releaseStagedAttachment } from "@/lib/channels/staged-attachment";
 import type { Attachment, AttachmentsConfig } from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
+import { formatNumber, getLocale, t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "../../ui/button";
 import { chatFileRowId, stagedRowId } from "./attachments";
@@ -142,11 +143,13 @@ export function resolveComposerPlaceholder({
   if (composing) return "";
   if (isBusy && canQueue && !disabled) {
     return portrait
-      ? "可直接输入插话…"
-      : "正在回复，可直接输入插话…（Esc 停止）";
+      ? t("chat.composer.placeholder.busySmartPortrait")
+      : t("chat.composer.placeholder.busySmart");
   }
-  if (agentName) return `给${agentName}发消息`;
-  return compact ? "输入消息…" : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
+  if (agentName) return t("chat.composer.placeholder.agent", { name: agentName });
+  return compact
+    ? t("chat.composer.placeholder.default")
+    : t("chat.composer.placeholder.full");
 }
 
 /**
@@ -515,9 +518,10 @@ export function StopFailedButton({
   className?: string;
   onRetry: () => void;
 }) {
+  const t = useT();
   return (
     <Button
-      aria-label={"停止失败，重试"}
+      aria-label={t("chat.composer.stopFailed")}
       className={cn(
         className,
         "w-auto whitespace-nowrap px-3 text-xs font-medium",
@@ -529,7 +533,7 @@ export function StopFailedButton({
       style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
       type="button"
     >
-      {"停止失败，重试"}
+      {t("chat.composer.stopFailed")}
     </Button>
   );
 }
@@ -542,6 +546,7 @@ export function UploadingHint({
   progress: ReturnType<typeof createUploadProgressStore>;
   uploading: readonly { key: string; size: number }[];
 }) {
+  const t = useT();
   const percent = useOverallUploadPercent(progress, uploading);
   return (
     <span
@@ -549,7 +554,9 @@ export function UploadingHint({
       data-testid="composer-upload-hint"
       role="status"
     >
-      {percent === undefined ? "上传中…" : `上传中 ${percent}%`}
+      {percent === undefined
+        ? t("chat.composer.uploading")
+        : t("chat.composer.uploadingPercent", { percent })}
     </span>
   );
 }
@@ -557,7 +564,19 @@ export function UploadingHint({
 /** What a refused paste is called in the refusal list. */
 export const PASTED_TEXT_NAME = "粘贴的文字";
 
+export function pastedTextName(): string {
+  return t("chat.composer.pastedText");
+}
+
 /** Why a paste longer than the model can read was not added. */
 export function pasteTooLongReason(length: number): string {
-  return `共 ${length.toLocaleString("en-US")} 字，超过 ${MAX_EXTRACTED_CHARACTERS.toLocaleString("en-US")} 字的部分模型读不到，所以没有粘贴。请分几次粘贴。`;
+  const locale = getLocale();
+  return t(
+    "chat.composer.pasteTooLong",
+    {
+      length: formatNumber(length, undefined, locale),
+      limit: formatNumber(MAX_EXTRACTED_CHARACTERS, undefined, locale),
+    },
+    locale,
+  );
 }
