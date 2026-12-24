@@ -56,8 +56,10 @@ fi
 RELEASE_ALLOWED=1
 PUBLIC='@PUBLIC_HEALTH_URL@'
 if [ -n "$PUBLIC" ]; then
-  CURL_TLS=()
-  [ -z "${CHISABOT_PUBLIC_CA_FILE:-}" ] || CURL_TLS=(--cacert "$CHISABOT_PUBLIC_CA_FILE")
-  curl -sS "${CURL_TLS[@]:0}" -o /dev/null -w "$PUBLIC %{http_code}\n" "$PUBLIC" || true
+  if [ -n "${CHISABOT_PUBLIC_CA_FILE:-}" ]; then
+    curl -sS --cacert "$CHISABOT_PUBLIC_CA_FILE" -o /dev/null -w "$PUBLIC %{http_code}\n" "$PUBLIC" || true
+  else
+    curl -sS -o /dev/null -w "$PUBLIC %{http_code}\n" "$PUBLIC" || true
+  fi
 fi
 echo ROLLBACK_DONE
