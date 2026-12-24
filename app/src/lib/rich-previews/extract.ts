@@ -54,8 +54,40 @@ export function normalizeLink(raw: string): string | null {
   }
 }
 
+function currentOrigin(): string {
+  return typeof window !== "undefined" ? (window.location?.origin ?? "") : "";
+}
+
+/** 同源 http(s) 地址（含相对路径）：浏览器可直接加载，不必经服务器转存。 */
+export function isSameOriginHttpUrl(
+  raw: string,
+  origin = currentOrigin(),
+): boolean {
+  const value = raw.trim();
+  if (!value || !origin) return false;
+  if (value.startsWith("#") || value.startsWith("?")) return false;
+  try {
+    const url = new URL(value, origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    return url.origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+}
+
+/** 需要服务器转存的第三方图片：http(s) 且不同源。 */
+export function isExternalImageSrc(
+  raw: string,
+  origin = currentOrigin(),
+): boolean {
+  return /^https?:/i.test(raw) && !isSameOriginHttpUrl(raw, origin);
+}
+
 /** 图片地址：http(s)、本站相对地址（/api/…）、data:image/…（常见格式）。 */
-export function normalizeImageSrc(raw: string): string | null {
+export function normalizeImageSrc(
+  raw: string,
+  origin = currentOrigin(),
+): string | null {
   const value = raw.trim().replace(/^<|>$/g, "");
   if (
     /^data:image\/(png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=\s]+$/i.test(
@@ -64,6 +96,14 @@ export function normalizeImageSrc(raw: string): string | null {
   )
     return value.replace(/\s+/g, "");
   if (value.startsWith("/") && !value.startsWith("//")) return value;
+  if (isSameOriginHttpUrl(value, origin)) {
+    try {
+      const url = new URL(value, origin);
+      if (!url.username && !url.password) return url.toString();
+    } catch {
+      return null;
+    }
+  }
   return normalizeLink(value);
 }
 
@@ -380,11 +420,11 @@ export function extractUserLinks(text: string): LinkRef[] {
 }
 
 /** 一条（已经写完的）消息里的链接卡和图片。 */
-export function extractRichContent(text: string): Extracted {
+export function extractRichContent(text: string, origin?: string): Extracted {
   if (!text) return { links: [], images: [] };
   const images: ExtractedImage[] = [];
   stripCode(text).replace(MD_IMAGE, (match, alt: string, target: string) => {
-    const src = normalizeImageSrc(target.replace(/^<|>$/g, ""));
+    const src = normalizeImageSrc(target.replace(/^<|>$/g, ""), origin);
     if (src && !images.some((i) => i.src === src))
       images.push({ src, alt: alt.trim() });
     return match;

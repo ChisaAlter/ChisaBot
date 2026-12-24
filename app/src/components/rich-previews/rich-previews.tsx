@@ -69,6 +69,7 @@ import {
   extractRichContent,
   extractUserLinks,
   formatBytes,
+  isExternalImageSrc,
   type LinkLines,
   type LinkRef,
   splitLinkLines,
@@ -123,7 +124,6 @@ const LazyDocxPreviewBody = lazyPart(() =>
 export type { LinkPreviewData } from "./link-preview-query";
 export { useDisplayText, useSettledText };
 
-const HTTP_SCHEME_RE = /^https?:/i;
 const EMPTY_EXTRACTED_IMAGES: readonly ExtractedImage[] = [];
 const EMPTY_FILES: readonly NonNullable<MessageMedia["files"]>[number][] = [];
 const EMPTY_LINK_LINES: LinkLines = {
@@ -883,7 +883,7 @@ function useResolvedImages(
   images: readonly ExtractedImage[],
 ): ResolvedPreviewImage[] {
   const external = useMemo(
-    () => images.filter((image) => HTTP_SCHEME_RE.test(image.src)),
+    () => images.filter((image) => isExternalImageSrc(image.src)),
     [images],
   );
   const results = useQueries(
@@ -894,7 +894,7 @@ function useResolvedImages(
   );
   let externalIndex = 0;
   return images.map((image): ResolvedPreviewImage => {
-    if (!HTTP_SCHEME_RE.test(image.src)) {
+    if (!isExternalImageSrc(image.src)) {
       return { kind: "ready", image: { src: image.src, alt: image.alt } };
     }
     const result = results[externalIndex];
@@ -1970,7 +1970,7 @@ function MessageRichPreviewsInner({
     [settled],
   );
   const hasExternalImages = useMemo(
-    () => foundImages.some((image) => HTTP_SCHEME_RE.test(image.src)),
+    () => foundImages.some((image) => isExternalImageSrc(image.src)),
     [foundImages],
   );
   const imageSet = useMemo(
