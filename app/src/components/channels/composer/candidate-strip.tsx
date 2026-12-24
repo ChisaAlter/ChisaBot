@@ -8,6 +8,7 @@ import {
   composerCandidatesQueryOptions,
   composerSettingsQueryOptions,
 } from "@/lib/composer/queries";
+import { t, useT } from "@/lib/i18n";
 
 /**
  * 本地输入候选条：快捷短语与高频习惯，按服务器的排序原样渲染。
@@ -30,15 +31,16 @@ export function CandidateStrip({
   candidates: readonly ComposerCandidate[];
   onAccept: (text: string) => void;
 }) {
+  useT();
   if (candidates.length === 0) return null;
   return (
     <fieldset
-      aria-label="输入候选"
+      aria-label={t("candidate.aria")}
       className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0 px-0.5 pb-1"
     >
       {candidates.map((candidate) => (
         <button
-          aria-label={`填入候选：${candidate.text}`}
+          aria-label={t("candidate.fillAria", { text: candidate.text })}
           className="max-w-full truncate rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-left text-[var(--ink-2)] text-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-ink)] outline-none"
           data-surface="control"
           key={candidate.text}
@@ -185,10 +187,7 @@ export function ComposerCandidates({
   });
 
   return (
-    <div
-      className={hasVisibleCandidates ? "pb-2" : undefined}
-      ref={stripRef}
-    >
+    <div className={hasVisibleCandidates ? "pb-2" : undefined} ref={stripRef}>
       <CandidateStrip candidates={candidates} onAccept={acceptWithFeedback} />
     </div>
   );

@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useMemo, useRef } from "react";
 import { readWakeUpTurn } from "@/lib/channels/follow-up-turn";
 import { readResponsibilityTurn } from "@/lib/channels/responsibility-turn";
+import { t, useT } from "@/lib/i18n";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
@@ -119,6 +120,7 @@ export function Arriving({
  * line, the scaffolding behind "详情".
  */
 export function RoutineFiring({ instruction }: { instruction: string }) {
+  useT();
   const responsibility = readResponsibilityTurn(instruction);
   if (responsibility) {
     return <ResponsibilityFiring raw={instruction} turn={responsibility} />;
@@ -131,7 +133,7 @@ export function RoutineFiring({ instruction }: { instruction: string }) {
     <div className="flex min-w-0 items-baseline gap-2 text-muted-foreground text-sm">
       <IconClock aria-hidden className="size-4 shrink-0 translate-y-0.5" />
       <span className="min-w-0">
-        <span className="font-medium">{"定时任务已运行"}</span>{" "}
+        <span className="font-medium">{t("arriving.scheduleRan")}</span>{" "}
         <span className="whitespace-pre-wrap">{instruction}</span>
       </span>
     </div>
@@ -161,18 +163,19 @@ export function ResponsibilityFiring({
   raw: string;
   turn: { instruction: string; trigger: string };
 }) {
+  useT();
   return (
     <div className="flex min-w-0 items-baseline gap-2 text-muted-foreground text-sm">
       <IconClock aria-hidden className="size-4 shrink-0 translate-y-0.5" />
       <div className="min-w-0">
         <p>
-          <span className="font-medium">{"长期任务已运行。"}</span> {"触发："}{" "}
-          {describeTrigger(turn.trigger)}
+          <span className="font-medium">{t("arriving.longTaskRan")}</span>{" "}
+          {t("arriving.trigger")} {describeTrigger(turn.trigger)}
         </p>
         <p className="whitespace-pre-wrap">{turn.instruction}</p>
         <details className="group mt-1">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none [&::-webkit-details-marker]:hidden">
-            {"详情"}
+            {t("arriving.details")}
             <IconChevronDown
               aria-hidden
               className="size-3 transition-transform group-open:rotate-180 motion-reduce:transition-none"
@@ -201,12 +204,13 @@ export function FollowUpFiring({
   raw: string;
   turn: { scheduledAt: string; reason: string; instruction: string };
 }) {
+  useT();
   return (
     <div className="flex min-w-0 items-baseline gap-2 text-muted-foreground text-sm">
       <IconClock aria-hidden className="size-4 shrink-0 translate-y-0.5" />
       <div className="min-w-0">
         <p>
-          <span className="font-medium">{"定时任务已运行。"}</span>{" "}
+          <span className="font-medium">{t("arriving.scheduleRanPeriod")}</span>{" "}
           {turn.reason}
         </p>
         {turn.instruction ? (
@@ -214,7 +218,7 @@ export function FollowUpFiring({
         ) : null}
         <details className="group mt-1">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-sm text-xs outline-none [&::-webkit-details-marker]:hidden">
-            {"详情"}
+            {t("arriving.details")}
             <IconChevronDown
               aria-hidden
               className="size-3 transition-transform group-open:rotate-180 motion-reduce:transition-none"

@@ -45,6 +45,7 @@ import {
   channelFromRoster,
   channelKeys,
 } from "@/lib/channels/queries";
+import { useT } from "@/lib/i18n";
 import { scheduleKeys, schedulesQueryOptions } from "@/lib/schedules";
 import type { MessageListEmphasis } from "@/lib/settings/message-list";
 import { useTypedReveal } from "@/lib/typed-reveal";
@@ -85,6 +86,7 @@ export const Channel = memo(function Channel({
   busy: boolean;
   emphasis: MessageListEmphasis;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const closeDrawer = useCloseMobileDrawer();
@@ -98,7 +100,7 @@ export const Channel = memo(function Channel({
   });
   /* Types in only on arrival; an already-named row draws it outright. */
   const revealed = useTypedReveal(summary);
-  const threadTitle = revealed.text || lastMessage || "新会话";
+  const threadTitle = revealed.text || lastMessage || t("channel.newChat");
   const setPinned = useMutation(setChannelPinnedMutationOptions(queryClient));
   const [linkedSchedules, setLinkedSchedules] = useState<ScheduleView[] | null>(
     null,
@@ -258,7 +260,7 @@ export const Channel = memo(function Channel({
             <ChannelItemContent
               participantIds={participantIds}
               name={name}
-              title={summary || lastMessage || "新会话"}
+              title={summary || lastMessage || t("channel.newChat")}
               displayedTitle={threadTitle}
               lastMessageAt={lastMessageAt}
               emphasis={emphasis}
@@ -281,14 +283,16 @@ export const Channel = memo(function Channel({
             }}
           >
             {pinned ? <IconPinnedOff /> : <IconPin />}
-            {pinned ? "取消固定会话" : "固定会话"}
+            {pinned ? t("channel.unpin") : t("channel.pin")}
           </ContextMenuItem>
           <ContextMenuItem
             disabled={!hasMessages}
             onClick={() => setExportShareOpen(true)}
           >
             <IconShare2 />
-            {hasMessages ? "导出与分享…" : "导出与分享…（暂无消息）"}
+            {hasMessages
+              ? t("channel.exportShare")
+              : t("channel.exportShareEmpty")}
           </ContextMenuItem>
           <ContextMenuItem
             disabled={checkingSchedules}
@@ -298,7 +302,7 @@ export const Channel = memo(function Channel({
             }}
           >
             <IconTrash />
-            {"删除会话"}
+            {t("channel.delete")}
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
@@ -315,14 +319,16 @@ export const Channel = memo(function Channel({
       >
         <DialogContent data-testid="channel-linked-schedules-dialog">
           <DialogHeader>
-            <DialogTitle>{"该对话关联了定时任务"}</DialogTitle>
+            <DialogTitle>{t("channel.linkedSchedulesTitle")}</DialogTitle>
             <DialogDescription>
-              {`删除此对话后，以下 ${linkedSchedules?.length ?? 0} 个定时任务将无法继续向原对话投递结果，确定要继续删除吗？`}
+              {t("channel.linkedSchedulesDesc", {
+                count: linkedSchedules?.length ?? 0,
+              })}
             </DialogDescription>
           </DialogHeader>
           {linkedSchedules && linkedSchedules.length > 0 ? (
             <ul
-              aria-label={"受影响的定时任务"}
+              aria-label={t("channel.linkedSchedulesAria")}
               className="max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm"
               data-testid="channel-linked-schedules-list"
             >
@@ -337,7 +343,7 @@ export const Channel = memo(function Channel({
                   </span>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {item.status === "paused"
-                      ? `${item.schedule} · 已暂停`
+                      ? t("channel.pausedSuffix", { schedule: item.schedule })
                       : item.schedule}
                   </span>
                 </li>
@@ -351,7 +357,7 @@ export const Channel = memo(function Channel({
               type="button"
               variant="ghost"
             >
-              {"取消"}
+              {t("common.cancel")}
             </Button>
             <Button
               data-testid="confirm-delete-linked-channel"
@@ -363,7 +369,7 @@ export const Channel = memo(function Channel({
               type="button"
               variant="destructive"
             >
-              {"确认删除"}
+              {t("channel.confirmDelete")}
             </Button>
           </DialogFooter>
         </DialogContent>

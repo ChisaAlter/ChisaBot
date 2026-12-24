@@ -19,6 +19,7 @@ import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import type { ConversationSession } from "@/lib/chat/session-client";
 import { client } from "@/lib/client";
+import { t, useT } from "@/lib/i18n";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
 import { pollingInterval } from "@/lib/polling";
@@ -38,14 +39,16 @@ function instanceKey(value: object): number {
   return created;
 }
 
-const OUTCOME_OPTIONS: readonly {
+function outcomeOptions(): readonly {
   value: ToolOutcomeResolution["outcome"];
   label: string;
-}[] = [
-  { value: "completed", label: "操作已经完成" },
-  { value: "not_executed", label: "操作没有执行" },
-  { value: "failed", label: "操作未完成（说明已产生的影响）" },
-];
+}[] {
+  return [
+    { value: "completed", label: t("outcome.completed") },
+    { value: "not_executed", label: t("outcome.notExecuted") },
+    { value: "failed", label: t("outcome.failed") },
+  ];
+}
 
 /**
  * 待核对操作结果的阻塞决策卡（收编至唯一 `DecisionCard` 原语，使用项目 `<Select>` 替换原生 `<select>`）。
@@ -59,6 +62,7 @@ export function ToolOutcomeNotice({
   ready: boolean;
   onResolved: (continued: boolean) => void;
 }) {
+  useT();
   const cache = useQueryClient();
   const visibility = useKeptVisibility();
   const endpoint = `/api/conversations/${encodeURIComponent(agent.threadId)}/operations`;
@@ -69,7 +73,7 @@ export function ToolOutcomeNotice({
     queryFn: async ({ signal }) => {
       const response = await client(endpoint, {
         signal,
-        fallback: "无法读取待核对操作。",
+        fallback: t("outcome.loadFailed"),
       });
       return ((await response.json()) as { operations: UnknownToolOperation[] })
         .operations;
@@ -120,7 +124,7 @@ export function ToolOutcomeNotice({
         icon={<IconAlertTriangle className="size-4" />}
         role="alert"
         testId="tool-outcome-error"
-        title="无法读取待核对操作。"
+        title={t("outcome.loadFailed")}
         tone="danger"
         trailing={
           <Button
@@ -129,7 +133,7 @@ export function ToolOutcomeNotice({
             size="sm"
             variant="outline"
           >
-            {"重试"}
+            {t("common.retry")}
           </Button>
         }
       />
@@ -164,6 +168,7 @@ function OutcomeForm({
   endpoint: string;
   onResolved: (continued: boolean) => void;
 }) {
+  useT();
   const selectId = useId();
   const noteId = useId();
   const [outcome, setOutcome] = useState<ToolOutcomeResolution["outcome"] | "">(
@@ -178,43 +183,42 @@ function OutcomeForm({
         {
           method: "POST",
           body: resolution,
-          fallback: "核对结果未保存。",
+          fallback: t("outcome.saveFailed"),
         },
       );
       return response.json() as Promise<{ continued: boolean }>;
     },
     onSuccess: ({ continued }) => {
       toast.success(
-        continued ? "核对结果已记录，任务继续。" : "核对结果已记录。",
+        continued ? t("outcome.recordedContinue") : t("outcome.recorded"),
       );
       onResolved(continued);
     },
     onError: (error) => toast.error(error.message),
   });
 
+  const options = outcomeOptions();
   const selectedLabel =
-    OUTCOME_OPTIONS.find((item) => item.value === outcome)?.label ??
-    "请选择核对结果";
+    options.find((item) => item.value === outcome)?.label ??
+    t("outcome.selectPlaceholder");
 
   return (
     <DecisionCard
-      ariaLabel={active ? "核对操作结果" : undefined}
+      ariaLabel={active ? t("outcome.aria") : undefined}
       className="to-card mb-2"
-      eyebrow="需要你核对 · 未知结果"
+      eyebrow={t("outcome.eyebrow")}
       fullWidth
       icon={<IconClipboardCheck className="size-4" />}
       role="region"
-      subtitle="查看目标服务或文件的实际状态，再记录结果。"
+      subtitle={t("outcome.subtitle")}
       testId="tool-outcome-card"
-      title="这一步的结果需要你核对"
+      title={t("outcome.title")}
       tone="warn"
     >
       <DecisionInsetSlot>
-        <details
-          onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
-        >
+        <details onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer text-xs font-medium text-[var(--ink-2)]">
-            {"查看操作内容"}
+            {t("outcome.viewOperation")}
           </summary>
           <SmoothCollapse open={detailsOpen}>
             <p className="mt-1.5 break-all font-mono text-xs text-[var(--ink-1)]">
@@ -256,7 +260,7 @@ function OutcomeForm({
               className="text-xs font-medium text-[var(--ink-2)]"
               htmlFor={selectId}
             >
-              {"实际结果"}
+              {t("outcome.actualResult")}
             </label>
             <Select
               disabled={resolve.isPending}
@@ -266,16 +270,16 @@ function OutcomeForm({
               value={outcome}
             >
               <SelectTrigger
-                aria-label="实际结果"
+                aria-label={t("outcome.actualResult")}
                 className="w-full"
                 id={selectId}
               >
-                <SelectValue placeholder="请选择核对结果">
+                <SelectValue placeholder={t("outcome.selectPlaceholder")}>
                   {outcome ? selectedLabel : undefined}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {OUTCOME_OPTIONS.map((item) => (
+                {options.map((item) => (
                   <SelectItem key={item.value} value={item.value}>
                     {item.label}
                   </SelectItem>
@@ -288,16 +292,16 @@ function OutcomeForm({
               className="text-xs font-medium text-[var(--ink-2)]"
               htmlFor={noteId}
             >
-              {"核对说明"}
+              {t("outcome.noteLabel")}
             </label>
             <Textarea
-              aria-label="核对说明"
+              aria-label={t("outcome.noteLabel")}
               dir="auto"
               disabled={resolve.isPending}
               id={noteId}
               maxLength={2000}
               onChange={(event) => setNote(event.target.value)}
-              placeholder="例如：已在目标系统看到发送成功的记录。"
+              placeholder={t("outcome.notePlaceholder")}
               required
               value={note}
             />
@@ -310,7 +314,9 @@ function OutcomeForm({
               size="sm"
               type="submit"
             >
-              {operation.canContinue ? "记录并继续" : "记录结果"}
+              {operation.canContinue
+                ? t("outcome.recordAndContinue")
+                : t("outcome.record")}
             </Button>
           </div>
         </form>

@@ -15,12 +15,17 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
-import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
 import { useWindowEvent } from "@/hooks";
-import { readClipboard } from "@/lib/clipboard";
 import { botsTarget, isBotsChatPath } from "@/lib/bots-location";
 import {
   CHISABOT_QUOTE_EVENT,
@@ -28,6 +33,8 @@ import {
   openQuickSpotlight,
   sendPromptToChat,
 } from "@/lib/chat/quote-event";
+import { readClipboard } from "@/lib/clipboard";
+import { t, useT } from "@/lib/i18n";
 import { type PcQuickAskPrompt, pcBridge, usePcLocal } from "@/lib/pc-bridge";
 import { generateMorningBrief } from "@/lib/personal-sources/mutations";
 import {
@@ -51,12 +58,25 @@ export const SPOTLIGHT_PROMPTS = QUICK_ASK_PROMPTS;
 function renderSpotlightIcon(iconKey: QuickAskIconKey): React.ReactNode {
   switch (iconKey) {
     case "sun":
-      return <IconSun aria-hidden="true" className="size-[var(--icon-sm)] text-amber-500" />;
+      return (
+        <IconSun
+          aria-hidden="true"
+          className="size-[var(--icon-sm)] text-amber-500"
+        />
+      );
     case "bolt":
-      return <IconBolt aria-hidden="true" className="size-[var(--icon-sm)] text-orange-500" />;
+      return (
+        <IconBolt
+          aria-hidden="true"
+          className="size-[var(--icon-sm)] text-orange-500"
+        />
+      );
     case "message-reply":
       return (
-        <IconMessageReply aria-hidden="true" className="size-[var(--icon-sm)] text-sky-500" />
+        <IconMessageReply
+          aria-hidden="true"
+          className="size-[var(--icon-sm)] text-sky-500"
+        />
       );
     case "clipboard":
       return (
@@ -73,7 +93,12 @@ function renderSpotlightIcon(iconKey: QuickAskIconKey): React.ReactNode {
         />
       );
     case "mail":
-      return <IconMail aria-hidden="true" className="size-[var(--icon-sm)] text-violet-500" />;
+      return (
+        <IconMail
+          aria-hidden="true"
+          className="size-[var(--icon-sm)] text-violet-500"
+        />
+      );
     case "plug":
       return (
         <IconPlugConnected
@@ -82,7 +107,12 @@ function renderSpotlightIcon(iconKey: QuickAskIconKey): React.ReactNode {
         />
       );
     case "wand":
-      return <IconWand aria-hidden="true" className="size-[var(--icon-sm)] text-pink-500" />;
+      return (
+        <IconWand
+          aria-hidden="true"
+          className="size-[var(--icon-sm)] text-pink-500"
+        />
+      );
     case "command":
       return (
         <IconCommand
@@ -103,7 +133,16 @@ type SpotlightActionItem = {
   onSelect: () => void | Promise<void>;
 };
 
+function localizedAction(action: QuickAskAction): QuickAskAction {
+  return {
+    ...action,
+    title: t(`spotlight.action.${action.id}.title` as never),
+    sub: t(`spotlight.action.${action.id}.sub` as never),
+  };
+}
+
 export function QuickSpotlight() {
+  useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [briefMarkdown, setBriefMarkdown] = useState<string | null>(null);
@@ -122,7 +161,7 @@ export function QuickSpotlight() {
   const activeShortcutLabel = quickAskEnabled
     ? pcLocal?.quickAskShortcutLabel ||
       formatQuickAskAccelerator(activeAccelerator, pcLocal?.platform)
-    : "已关闭";
+    : t("spotlight.shortcutOff");
 
   const handleOpenChange = useCallback((next: boolean) => {
     setOpen(next);
@@ -163,7 +202,7 @@ export function QuickSpotlight() {
         navigate,
         text,
         payload.mode === "quote"
-          ? payload.sourceLabel || "快捷追问"
+          ? payload.sourceLabel || t("spotlight.fallbackQuoteSource")
           : payload.sourceLabel,
       );
     },
@@ -203,9 +242,9 @@ export function QuickSpotlight() {
       setBriefMarkdown(markdown);
     } catch (error) {
       toast.fromError(error, {
-        fallback: "暂时无法生成今日晨报，请稍后重试。",
+        fallback: t("spotlight.briefFailed"),
         action: {
-          label: "重试",
+          label: t("spotlight.retry"),
           onClick: () => {
             void handlePreviewMorningBrief();
           },
@@ -225,7 +264,10 @@ export function QuickSpotlight() {
         case "quote": {
           const trimmed = query.trim();
           if (trimmed) {
-            submitToComposer(trimmed, action.sourceLabel || "快捷追问");
+            submitToComposer(
+              trimmed,
+              action.sourceLabel || t("spotlight.fallbackQuoteSource"),
+            );
           } else {
             submitToComposer(
               action.fallbackPrompt || SPOTLIGHT_PROMPTS.quoteEmpty,
@@ -241,7 +283,7 @@ export function QuickSpotlight() {
             if (clip) {
               submitToComposer(
                 clip.slice(0, 2000),
-                action.sourceLabel || "剪贴板上下文",
+                action.sourceLabel || t("spotlight.clipboardSource"),
               );
             } else {
               submitToComposer(fallback);
@@ -279,9 +321,9 @@ export function QuickSpotlight() {
     icon: renderSpotlightIcon(action.iconKey),
     title:
       action.id === "brief" && loadingBrief
-        ? "正在生成今日晨报…"
-        : action.title,
-    sub: action.sub,
+        ? t("spotlight.generatingBrief")
+        : localizedAction(action).title,
+    sub: localizedAction(action).sub,
     disabled: action.id === "brief" ? loadingBrief : undefined,
     onSelect: () => handleSelectSharedAction(action),
   }));
@@ -344,22 +386,18 @@ export function QuickSpotlight() {
   };
 
   return (
-    <DialogPrimitive.Root
-      modal
-      onOpenChange={handleOpenChange}
-      open={open}
-    >
+    <DialogPrimitive.Root modal onOpenChange={handleOpenChange} open={open}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="chat-spotlight-backdrop" />
         <DialogPrimitive.Popup
-          aria-label="快捷指令与随手问浮窗"
+          aria-label={t("spotlight.panelAria")}
           className="chat-spotlight-panel fixed top-[min(14vh,110px)] left-1/2 z-modal flex max-h-[min(80dvh,640px)] -translate-x-1/2 flex-col overflow-hidden border border-[var(--line-strong)] shadow-[var(--elevated-shadow)]"
           data-surface="elevated"
           data-testid="quick-spotlight"
           initialFocus={inputRef}
         >
           <DialogPrimitive.Title className="sr-only">
-            {"快捷指令与随手问浮窗"}
+            {t("spotlight.panelAria")}
           </DialogPrimitive.Title>
           <form
             className="chat-spotlight-bar shrink-0"
@@ -372,22 +410,25 @@ export function QuickSpotlight() {
               <IconSparkles className="size-[var(--icon-sm)]" />
             </span>
             <input
-              aria-label="快捷输入或指令"
+              aria-label={t("spotlight.inputAria")}
               className="chat-spotlight-input"
               data-testid="quick-spotlight-input"
               dir="auto"
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => setActiveIndex(-1)}
               onKeyDown={handleInputKeyDown}
-              placeholder="随手问 ChisaBot，或输入引用内容…"
+              placeholder={t("spotlight.placeholder")}
               ref={inputRef}
               value={query}
             />
-            <kbd className="chat-spotlight-kbd" data-testid="quick-spotlight-kbd">
+            <kbd
+              className="chat-spotlight-kbd"
+              data-testid="quick-spotlight-kbd"
+            >
               {activeShortcutLabel}
             </kbd>
             <DialogPrimitive.Close
-              aria-label="关闭快捷浮窗"
+              aria-label={t("spotlight.closeAria")}
               className="chat-spotlight-close outline-none"
               data-testid="quick-spotlight-close"
               type="button"
@@ -409,8 +450,11 @@ export function QuickSpotlight() {
                   onClick={() => setBriefMarkdown(null)}
                   type="button"
                 >
-                  <IconArrowLeft aria-hidden="true" className="size-[var(--icon-sm)] shrink-0" />
-                  {"返回快捷指令列表"}
+                  <IconArrowLeft
+                    aria-hidden="true"
+                    className="size-[var(--icon-sm)] shrink-0"
+                  />
+                  {t("spotlight.backToList")}
                 </button>
                 <button
                   className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 outline-none"
@@ -420,8 +464,11 @@ export function QuickSpotlight() {
                   }
                   type="button"
                 >
-                  <IconMessageReply aria-hidden="true" className="size-[var(--icon-sm)] shrink-0" />
-                  {"带入聊天继续追问"}
+                  <IconMessageReply
+                    aria-hidden="true"
+                    className="size-[var(--icon-sm)] shrink-0"
+                  />
+                  {t("spotlight.continueInChat")}
                 </button>
               </div>
               <BotBubbles text={briefMarkdown} />
@@ -429,7 +476,7 @@ export function QuickSpotlight() {
           ) : (
             <ContentEnter
               key="actions"
-              aria-label="快捷指令列表"
+              aria-label={t("spotlight.listAria")}
               className="chat-spotlight-actions min-h-0 flex-1 overflow-y-auto overscroll-contain"
               role="menu"
             >

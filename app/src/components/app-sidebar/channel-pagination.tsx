@@ -2,6 +2,7 @@ import type { UseInfiniteQueryResult } from "@tanstack/react-query";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { ChannelSummary } from "@/lib/channels/queries";
+import { useT } from "@/lib/i18n";
 
 /*
  * 「加载更早的会话」——只由这一颗按钮驱动，没有滚动自动加载。
@@ -23,6 +24,7 @@ type Props = {
 };
 
 export function ChannelPagination({ query }: Props) {
+  const t = useT();
   const sentinel = useRef<HTMLDivElement>(null);
   const {
     hasNextPage,
@@ -38,7 +40,7 @@ export function ChannelPagination({ query }: Props) {
     <div ref={sentinel} className="px-2 py-3 text-center">
       {isFetchNextPageError ? (
         <p role="alert" className="mb-2 text-xs text-muted-foreground">
-          {"无法加载较旧的对话。"}
+          {t("sidebar.loadOlderError")}
         </p>
       ) : null}
       <Button
@@ -49,10 +51,10 @@ export function ChannelPagination({ query }: Props) {
         onClick={() => void fetchNextPage({ cancelRefetch: false })}
       >
         {isFetchingNextPage
-          ? "正在加载更早的会话…"
+          ? t("sidebar.loadingOlder")
           : isFetchNextPageError
-            ? "重试加载更早对话"
-            : "加载更早的会话"}
+            ? t("sidebar.retryOlder")
+            : t("sidebar.loadOlder")}
       </Button>
     </div>
   );

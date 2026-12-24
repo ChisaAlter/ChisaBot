@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import type { CommandOption } from "./draft";
 
 /**
@@ -10,6 +11,32 @@ import type { CommandOption } from "./draft";
  * Agents are deliberately not placeheld: `agentListQueryOptions` already returns the real roster,
  * so the `@` source is wired to it at the call sites.
  */
+export function placeholderCommands(): CommandOption[] {
+  return [
+    {
+      id: "summarize",
+      name: "summarize",
+      description: t("sources.summarizeDesc"),
+      kind: "prompt",
+      prompt: t("sources.summarizePrompt"),
+    },
+    {
+      id: "side",
+      name: "side",
+      description: t("sources.sideDesc"),
+      kind: "prompt",
+      prompt: "/side ",
+    },
+    {
+      id: "goal",
+      name: "goal",
+      description: t("sources.goalDesc"),
+      kind: "prompt",
+      prompt: "/goal ",
+    },
+  ];
+}
+
 export const PLACEHOLDER_COMMANDS: CommandOption[] = [
   {
     id: "summarize",

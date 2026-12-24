@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#9dbddc" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#0c1730" media="(prefers-color-scheme: dark)">
-    <title>登录 · ChisaBot</title>
+    <title data-i18n="title">登录 · ChisaBot</title>
     <link rel="icon" href="/auth/brand/favicon.ico" sizes="16x16 32x32 48x48">
     <link rel="icon" type="image/png" href="/auth/brand/favicon-32.png" sizes="32x32">
     <link rel="apple-touch-icon" href="/auth/brand/apple-touch-icon.png">
@@ -16,14 +16,14 @@
   <body class="chisabot">
     <main class="login-page">
       <section class="brand" aria-label="ChisaBot">
-        <a class="brand-mark" href="/login" aria-label="ChisaBot 登录首页">
+        <a class="brand-mark" href="/login" aria-label="ChisaBot 登录首页" data-i18n-aria-label="brand.homeAria">
           <img class="brand-logo" src="/auth/brand/logo.png" alt="" width="40" height="40">
           <span>CHISABOT</span>
         </a>
         <div class="brand-content">
-          <p class="eyebrow">你的 AI 工作空间</p>
+          <p class="eyebrow" data-i18n="brand.eyebrow">你的 AI 工作空间</p>
           <h1>ChisaBot<span class="brand-dot">.</span></h1>
-          <p class="brand-description">管理对话、助手与任务。</p>
+          <p class="brand-description" data-i18n="brand.description">管理对话、助手与任务。</p>
         </div>
         <svg class="orbit" viewBox="0 0 560 390" fill="none" aria-hidden="true">
           <ellipse cx="282" cy="218" rx="231" ry="110" transform="rotate(-23 282 218)"/>
@@ -37,100 +37,100 @@
           <circle class="orbit-node" cx="224" cy="124" r="5"/>
           <circle class="orbit-node" cx="339" cy="314" r="5"/>
         </svg>
-        <p class="brand-footer">对话 · 协作 · 创作</p>
+        <p class="brand-footer" data-i18n="brand.footer">对话 · 协作 · 创作</p>
       </section>
 
       <section class="login-section" aria-labelledby="login-heading">
         <div class="login-content">
-          <p class="section-label">欢迎回来</p>
-          <h2 id="login-heading">登录工作空间</h2>
-          <p class="login-description">使用你的账号继续。</p>
+          <p class="section-label" data-i18n="login.eyebrow">欢迎回来</p>
+          <h2 id="login-heading" data-i18n="login.heading">登录工作空间</h2>
+          <p class="login-description" data-i18n="login.description">使用你的账号继续。</p>
 
           <form id="login-form" action="/auth/login" method="post">
             <div class="field">
-              <label for="username">账号</label>
-              <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="" placeholder="请输入账号" required maxlength="100" aria-describedby="login-error">
+              <label for="username" data-i18n="login.usernameLabel">账号</label>
+              <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="" placeholder="请输入账号" data-i18n-placeholder="login.usernamePlaceholder" required maxlength="100" aria-describedby="login-error">
             </div>
             <div class="field">
-              <label for="password">密码</label>
+              <label for="password" data-i18n="login.passwordLabel">密码</label>
               <div class="password-control">
-                <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required maxlength="1024" aria-describedby="login-error" enterkeyhint="go">
-                <button id="password-toggle" class="password-toggle" type="button" aria-label="显示密码" aria-controls="password" aria-pressed="false">显示</button>
+                <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" data-i18n-placeholder="login.passwordPlaceholder" required maxlength="1024" aria-describedby="login-error" enterkeyhint="go">
+                <button id="password-toggle" class="password-toggle" type="button" aria-label="显示密码" data-i18n-aria-label="login.showPasswordAria" aria-controls="password" aria-pressed="false" data-i18n="login.showPassword">显示</button>
               </div>
             </div>
             <div class="login-options">
               <label class="remember" for="remember">
                 <input id="remember" name="remember" type="checkbox">
-                <span>记住登录</span>
+                <span data-i18n="login.remember">记住登录</span>
               </label>
-              <button id="forgot-link" class="link-button" type="button">忘记密码？</button>
+              <button id="forgot-link" class="link-button" type="button" data-i18n="login.forgot">忘记密码？</button>
             </div>
             <p id="login-error" class="login-error" role="alert" aria-live="polite"></p>
             <button id="login-submit" class="login-submit" type="submit">
-              <span id="submit-label">登录</span>
+              <span id="submit-label" data-i18n="login.submit">登录</span>
               <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="submit-spinner" aria-hidden="true"></span>
             </button>
           </form>
           <form id="totp-form" hidden autocomplete="on">
             <div class="field">
-              <label for="totp-code">两步验证码</label>
-              <input id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="16" placeholder="6 位验证码或备份码" required aria-describedby="totp-error">
+              <label for="totp-code" data-i18n="totp.label">两步验证码</label>
+              <input id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="16" placeholder="6 位验证码或备份码" data-i18n-placeholder="totp.placeholder" required aria-describedby="totp-error">
             </div>
             <p id="totp-error" class="login-error" role="alert" aria-live="polite"></p>
             <button id="totp-submit" class="login-submit" type="submit">
-              <span id="totp-label">验证并登录</span>
+              <span id="totp-label" data-i18n="totp.submit">验证并登录</span>
               <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="submit-spinner" aria-hidden="true"></span>
             </button>
-            <p class="login-note"><button id="totp-back" class="link-button" type="button">返回重新登录</button></p>
+            <p class="login-note"><button id="totp-back" class="link-button" type="button" data-i18n="totp.back">返回重新登录</button></p>
           </form>
           <form id="forgot-form" hidden autocomplete="on">
             <div class="field">
-              <label for="forgot-username">账号</label>
-              <input id="forgot-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="请输入账号名" required aria-describedby="forgot-error">
+              <label for="forgot-username" data-i18n="forgot.label">账号</label>
+              <input id="forgot-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="请输入账号名" data-i18n-placeholder="forgot.placeholder" required aria-describedby="forgot-error">
             </div>
             <p id="forgot-error" class="login-error" role="alert" aria-live="polite"></p>
             <p id="forgot-notice" class="login-note" role="status" hidden></p>
             <button id="forgot-submit" class="login-submit" type="submit">
-              <span id="forgot-label">发送重置链接</span>
+              <span id="forgot-label" data-i18n="forgot.submit">发送重置链接</span>
               <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="submit-spinner" aria-hidden="true"></span>
             </button>
-            <p class="login-note"><button id="forgot-back" class="link-button" type="button">返回登录</button></p>
+            <p class="login-note"><button id="forgot-back" class="link-button" type="button" data-i18n="forgot.back">返回登录</button></p>
           </form>
           <form id="invite-form" hidden autocomplete="on">
             <div class="field" id="invite-username-field">
-              <label for="invite-username">账号名</label>
-              <input id="invite-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="以后用它登录，2–32 个字符">
+              <label for="invite-username" data-i18n="invite.usernameLabel">账号名</label>
+              <input id="invite-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="以后用它登录，2–32 个字符" data-i18n-placeholder="invite.usernamePlaceholder">
             </div>
             <div class="field" id="invite-name-field">
-              <label for="invite-name">怎么称呼你</label>
-              <input id="invite-name" name="displayName" type="text" autocomplete="nickname" maxlength="32" placeholder="可选，机器人会这样叫你">
+              <label for="invite-name" data-i18n="invite.nameLabel">怎么称呼你</label>
+              <input id="invite-name" name="displayName" type="text" autocomplete="nickname" maxlength="32" placeholder="可选，机器人会这样叫你" data-i18n-placeholder="invite.namePlaceholder">
             </div>
             <div class="field">
-              <label for="invite-password">密码</label>
-              <input id="invite-password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="1024" placeholder="至少 8 位">
+              <label for="invite-password" data-i18n="invite.passwordLabel">密码</label>
+              <input id="invite-password" name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="1024" placeholder="至少 8 位" data-i18n-placeholder="invite.passwordPlaceholder">
             </div>
             <div class="field">
-              <label for="invite-confirm">再输一次密码</label>
-              <input id="invite-confirm" name="confirm" type="password" autocomplete="new-password" placeholder="请再次输入密码" required minlength="8" maxlength="1024">
+              <label for="invite-confirm" data-i18n="invite.confirmLabel">再输一次密码</label>
+              <input id="invite-confirm" name="confirm" type="password" autocomplete="new-password" placeholder="请再次输入密码" data-i18n-placeholder="invite.confirmPlaceholder" required minlength="8" maxlength="1024">
             </div>
             <p id="invite-error" class="login-error" role="alert" aria-live="polite"></p>
             <button id="invite-submit" class="login-submit" type="submit">
-              <span id="invite-label">创建账号并登录</span>
+              <span id="invite-label" data-i18n="invite.submit">创建账号并登录</span>
               <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="submit-spinner" aria-hidden="true"></span>
             </button>
           </form>
-          <noscript><p class="noscript-message">请启用浏览器的 JavaScript 后登录。</p></noscript>
-          <p class="login-note">使用 ChisaBot 客户端（PC / Android）时，在客户端的登录页填写这个服务器地址即可。</p>
+          <noscript><p class="noscript-message" data-i18n="login.noscript">请启用浏览器的 JavaScript 后登录。</p></noscript>
+          <p class="login-note" data-i18n="login.clientNote">使用 ChisaBot 客户端（PC / Android）时，在客户端的登录页填写这个服务器地址即可。</p>
         </div>
         <p class="login-footer">
-          <span>ChisaBot 工作空间</span>
-          <a href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/legal/TERMS.md" target="_blank" rel="noopener noreferrer">服务条款</a>
-          <a href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/legal/PRIVACY.md" target="_blank" rel="noopener noreferrer">隐私政策</a>
-          <a href="https://github.com/ChisaAlter/ChisaBot/tree/main/docs/help" target="_blank" rel="noopener noreferrer">帮助</a>
+          <span data-i18n="footer.workspace">ChisaBot 工作空间</span>
+          <a href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/legal/TERMS.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.terms">服务条款</a>
+          <a href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/legal/PRIVACY.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.privacy">隐私政策</a>
+          <a href="https://github.com/ChisaAlter/ChisaBot/tree/main/docs/help" target="_blank" rel="noopener noreferrer" data-i18n="footer.help">帮助</a>
         </p>
       </section>
     </main>

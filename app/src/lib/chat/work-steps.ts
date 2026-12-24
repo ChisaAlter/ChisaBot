@@ -1,5 +1,49 @@
+import { getLocale, type Locale, t } from "@/lib/i18n";
 import { describeWorkerStep } from "../../../../shared/work-step";
 import { toolResultFailed } from "../plugins/tool-result";
+
+const EN_PAST: Record<string, string> = {
+  Searching: "Searched",
+  Reading: "Read",
+  Opening: "Opened",
+  Looking: "Looked",
+  Clicking: "Clicked",
+  Typing: "Typed",
+  Pressing: "Pressed",
+  Scrolling: "Scrolled",
+  Writing: "Wrote",
+  Running: "Ran",
+  Asking: "Asked",
+  Building: "Built",
+  Saving: "Saved",
+  Updating: "Updated",
+  Deleting: "Deleted",
+  Checking: "Checked",
+  Starting: "Started",
+  Preparing: "Prepared",
+  Sending: "Sent",
+  Finding: "Found",
+  Creating: "Created",
+  Handing: "Handed",
+  Messaging: "Messaged",
+  Operating: "Operated",
+  Using: "Used",
+  Getting: "Got",
+  Working: "Worked",
+  Doing: "Did",
+  Switching: "Switched",
+  Closing: "Closed",
+  Adding: "Added",
+  Removing: "Removed",
+};
+
+function isGenericToolLine(line: string): boolean {
+  return line.startsWith("正在使用 ") || line.startsWith("Using ");
+}
+
+function stepDescription(name: string, args: Record<string, unknown>): string {
+  return describeWorkerStep(name, args, getLocale()) ?? "";
+}
 
 /**
  * 主对话这一轮干了哪些活（DESIGN.md §70 干活卡）：从这一轮的工具调用里数步骤、取「当前步骤」那一行。
@@ -46,7 +90,9 @@ const PREP = new Set(["skill_list", "skill_load"]);
 export function parseWorkArgs(raw: string): Record<string, unknown> {
   try {
     const value = JSON.parse(raw || "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   } catch {
     // 流式时参数还没写完：先当没有参数，下一次渲染再读。
     return {};
@@ -54,7 +100,9 @@ export function parseWorkArgs(raw: string): Record<string, unknown> {
 }
 
 /** 当前在做的那一步（准备动作不算）：给右栏「正在搭建」的面板看（DESIGN.md §77.1）。 */
-export function currentWorkStep(calls: readonly WorkCall[]): { name: string; label: string } | null {
+export function currentWorkStep(
+  calls: readonly WorkCall[],
+): { name: string; label: string } | null {
   const summary = summarizeWork(calls);
   const last = [...calls].reverse().find((call) => !PREP.has(call.name));
   return last && summary ? { name: last.name, label: summary.current } : null;
@@ -68,31 +116,38 @@ function parallelLabel(running: readonly WorkCall[]): string | null {
   if (running.length < 2) return null;
   const names = new Set(running.map((call) => call.name));
   if (names.size === 1) {
-    if (names.has("web_search")) return `正在搜索 ${running.length} 项`;
-    if (names.has("web_fetch")) return `正在读取 ${running.length} 个网页`;
-    if (names.has("computer_navigate")) return `正在打开 ${running.length} 个网页`;
+    if (names.has("web_search"))
+      return t("work.parallel.search", { count: running.length });
+    if (names.has("web_fetch"))
+      return t("work.parallel.read", { count: running.length });
+    if (names.has("computer_navigate"))
+      return t("work.parallel.open", { count: running.length });
   }
-  return `正在同时做 ${running.length} 件事`;
+  return t("work.parallel.mixed", { count: running.length });
 }
 
 export function summarizeWork(calls: readonly WorkCall[]): WorkSummary | null {
   if (calls.length === 0) return null;
   // 只数干活的调用：同时在画的卡片（render_ui 等）不算「同时在做的事」。
-  const running = calls.filter((call) => isWorkCall(call.name) && workCallState(call, true) === "running");
+  const running = calls.filter(
+    (call) => isWorkCall(call.name) && workCallState(call, true) === "running",
+  );
   let current = parallelLabel(running) ?? "";
   for (let i = calls.length - 1; i >= 0 && !current; i--) {
     const call = calls[i];
     if (!call || PREP.has(call.name)) continue;
-    const line = describeWorkerStep(call.name, parseWorkArgs(call.arguments)) ?? "";
+    const line = stepDescription(call.name, parseWorkArgs(call.arguments));
     // 没有中文说法的工具（skill_load 等）不当「当前步骤」，往前找一个说得出来的；都没有就「正在处理」（§69.3 不给用户看工具名）。
-    current = line.startsWith("正在使用 ") ? "" : line;
+    current = isGenericToolLine(line) ? "" : line;
   }
   const counted = calls.filter((call) => !PREP.has(call.name));
   return {
     count: counted.length,
     done: counted.filter((call) => call.done).length,
     // 只做了准备动作：「正在准备」；有别的工具但都说不出来：「正在处理」。
-    current: current || (counted.length === 0 ? "正在准备" : "正在处理"),
+    current:
+      current ||
+      (counted.length === 0 ? t("work.preparing") : t("work.processing")),
   };
 }
 
@@ -143,13 +198,17 @@ export function summarizeDoneWork(calls: readonly WorkCall[]): DoneWork | null {
   const work = calls.filter((call) => !NOT_WORK.has(call.name));
   if (work.length === 0) return null;
   const failed = work.filter((call) => workCallState(call) === "failed").length;
-  const stopped = work.filter((call) => workCallState(call) === "stopped").length;
+  const stopped = work.filter(
+    (call) => workCallState(call) === "stopped",
+  ).length;
   const label = doneLabel(work);
   return {
     label,
     steps: workStepLines(work),
     // 只是「做了 N 步」：除了步数什么也没说，收起来（§93，2026-10-20）。
-    ...(label === `做了 ${work.length} 步` ? { generic: true } : {}),
+    ...(label === t("work.done.steps", { count: work.length })
+      ? { generic: true }
+      : {}),
     ...(failed ? { failed } : {}),
     ...(stopped ? { stopped } : {}),
   };
@@ -159,19 +218,33 @@ export function summarizeDoneWork(calls: readonly WorkCall[]): DoneWork | null {
  * 一步的那一句：做完的去掉「正在」；失败的带「（失败）」；停掉时没返回的带「（已停止）」；还在跑的保留「正在…」
  * （审查模块 7：进行中就是进行中，不标失败）。
  */
+function pastStep(line: string, locale: Locale): string {
+  if (locale === "zh-CN") return line.replace(/^正在/, "");
+  const [first, ...rest] = line.split(" ");
+  const past = EN_PAST[first ?? ""];
+  return past ? [past, ...rest].join(" ") : line;
+}
+
 function stepText(line: string, state: WorkCallState): string {
   if (state === "running") return line;
-  const past = line.replace(/^正在/, "");
-  return state === "failed" ? `${past}（失败）` : state === "stopped" ? `${past}（已停止）` : past;
+  const past = pastStep(line, getLocale());
+  return state === "failed"
+    ? t("work.step.failed", { line: past })
+    : state === "stopped"
+      ? t("work.step.stopped", { line: past })
+      : past;
 }
 
 /** 每一步一句（相同的连着只记一次，说不出来的不列）。干活卡点开、收成的一行点开都用它。`live`：这一轮还在跑。 */
-export function workStepLines(calls: readonly WorkCall[], live = false): string[] {
+export function workStepLines(
+  calls: readonly WorkCall[],
+  live = false,
+): string[] {
   const steps: string[] = [];
   for (const call of calls) {
     if (NOT_WORK.has(call.name)) continue;
-    const line = describeWorkerStep(call.name, parseWorkArgs(call.arguments));
-    if (!line || line.startsWith("正在使用 ")) continue;
+    const line = stepDescription(call.name, parseWorkArgs(call.arguments));
+    if (!line || isGenericToolLine(line)) continue;
     const marked = stepText(line, workCallState(call, live));
     if (steps[steps.length - 1] !== marked) steps.push(marked);
   }
@@ -236,15 +309,16 @@ export function workTimeline(
       if (!next || next.at > upTo) break;
       pending.shift();
       const text = plainNote(next.text);
-      if (text && !isBlankNote(text) && lines.at(-1)?.text !== text) lines.push({ kind: "note", text });
+      if (text && !isBlankNote(text) && lines.at(-1)?.text !== text)
+        lines.push({ kind: "note", text });
     }
   };
   let lastStep: string | undefined;
   calls.forEach((call, index) => {
     flush(index);
     if (NOT_WORK.has(call.name)) return;
-    const line = describeWorkerStep(call.name, parseWorkArgs(call.arguments));
-    if (!line || line.startsWith("正在使用 ")) return;
+    const line = stepDescription(call.name, parseWorkArgs(call.arguments));
+    if (!line || isGenericToolLine(line)) return;
     const state = workCallState(call, live);
     const marked = stepText(line, state);
     if (lines.at(-1)?.kind === "step" && lastStep === marked) return;
@@ -283,23 +357,34 @@ function doneLabel(work: readonly WorkCall[]): string {
       else pages += 1;
     }
   }
-  const stoppedText = stopped ? `${stopped} 步已停止` : "";
+  const stoppedText = stopped ? t("work.done.stopped", { count: stopped }) : "";
   const webOnly =
     searches + pages + failedSearches + failedPages + stopped === work.length &&
-    work.every((c) => c.name === "web_search" || c.name === "web_fetch" || c.name === "computer_navigate");
+    work.every(
+      (c) =>
+        c.name === "web_search" ||
+        c.name === "web_fetch" ||
+        c.name === "computer_navigate",
+    );
   if (webOnly) {
     const parts = [
-      searches ? `搜索 ${searches} 次` : "",
-      pages ? `看了 ${pages} 个网页` : "",
+      searches ? t("work.done.searches", { count: searches }) : "",
+      pages ? t("work.done.pages", { count: pages }) : "",
       failedPages || failedSearches
-        ? `${failedPages + failedSearches} 步失败`
+        ? t("work.done.failed", { count: failedPages + failedSearches })
         : "",
       stoppedText,
     ].filter(Boolean);
-    return parts.join(" · ") || "未读到网页";
+    return parts.join(" · ") || t("work.done.noPages");
   }
   const failed = work.filter((c) => workCallState(c) === "failed").length;
-  return [`做了 ${work.length} 步`, failed ? `${failed} 步失败` : "", stoppedText].filter(Boolean).join(" · ");
+  return [
+    t("work.done.steps", { count: work.length }),
+    failed ? t("work.done.failed", { count: failed }) : "",
+    stoppedText,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** web_fetch（server/src/web/tools.ts）结果的头几行：「网址：…」「状态：NNN」。只认 4xx / 5xx。 */
@@ -307,7 +392,9 @@ const HTTP_ERROR_HEAD = /^(?:网址：[^\n]*\n)?状态：[45]\d\d\b/;
 
 /** 这一步被打断、没有返回：没有结果，或者服务器补了「This call produced no result」。 */
 export function workCallInterrupted(result: string | undefined): boolean {
-  return result === undefined || result.includes("This call produced no result");
+  return (
+    result === undefined || result.includes("This call produced no result")
+  );
 }
 
 /**
@@ -334,7 +421,12 @@ export function workCallFailed(result: string | undefined): boolean {
   if (text.startsWith("{")) {
     try {
       const parsed = JSON.parse(text) as Record<string, unknown> | null;
-      if (parsed && typeof parsed === "object" && (Boolean(parsed.error) || parsed.ok === false)) return true;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        (Boolean(parsed.error) || parsed.ok === false)
+      )
+        return true;
     } catch {
       // 截断的 JSON：不算出错。
     }

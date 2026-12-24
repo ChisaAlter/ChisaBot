@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useDocumentEvent, useElementEvent } from "@/hooks/use-dom-events";
+import { useT } from "@/lib/i18n";
 import { presentUserError } from "@/lib/user-error";
 
 /**
@@ -212,6 +213,7 @@ const ICONS = {
 } as const;
 
 function ToastEntry({ item }: { item: ToastItem }) {
+  const t = useT();
   const Icon = ICONS[item.kind];
   const rowRef = useRef<HTMLDivElement | null>(null);
   const [hovered, setHovered] = useState(false);
@@ -304,7 +306,7 @@ function ToastEntry({ item }: { item: ToastItem }) {
         </button>
       ) : null}
       <button
-        aria-label={"关闭通知"}
+        aria-label={t("toast.closeAria")}
         className="glass-toast-close shrink-0"
         onClick={() => dismiss(item.id)}
         type="button"
@@ -316,6 +318,7 @@ function ToastEntry({ item }: { item: ToastItem }) {
 }
 
 export function Toaster({ pathname }: { pathname?: string } = {}) {
+  const t = useT();
   const list = useSyncExternalStore(subscribe, snapshot, snapshot);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -419,7 +422,7 @@ export function Toaster({ pathname }: { pathname?: string } = {}) {
 
   return (
     <div
-      aria-label={"通知"}
+      aria-label={t("toast.regionAria")}
       aria-live="polite"
       className="glass-toaster"
       ref={ref}

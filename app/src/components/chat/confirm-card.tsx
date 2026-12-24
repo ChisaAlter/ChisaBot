@@ -34,6 +34,7 @@ import {
 } from "@/lib/confirmations";
 import { isChatRunning } from "@/lib/conversations/computer-activity";
 import { workerKeys } from "@/lib/conversations/workers";
+import { t, useT } from "@/lib/i18n";
 import { formatUserError } from "@/lib/user-error";
 import {
   CONFIRM_CATEGORY_INFO,
@@ -62,12 +63,34 @@ const ICON: Record<CardCategory, typeof IconSend2> = {
   admin: IconPlugConnected,
 };
 
-const DECIDED_TEXT: Record<Exclude<ConfirmStatus, "pending">, string> = {
-  approved: "已确认",
-  denied: "已取消，没有执行",
-  expired: "已过期，没有执行",
-  cancelled: "已停止，没有执行",
-};
+function decidedText(status: Exclude<ConfirmStatus, "pending">): string {
+  switch (status) {
+    case "approved":
+      return t("confirm.approved");
+    case "denied":
+      return t("confirm.denied");
+    case "expired":
+      return t("confirm.expired");
+    case "cancelled":
+      return t("confirm.cancelled");
+  }
+}
+
+function categoryLabel(category: CardCategory): string {
+  if (category === "bot") return t("confirm.manageBot");
+  switch (category) {
+    case "message":
+      return t("confirm.category.message");
+    case "delete":
+      return t("confirm.category.delete");
+    case "purchase":
+      return t("confirm.category.purchase");
+    case "device":
+      return t("confirm.category.device");
+    case "admin":
+      return t("confirm.category.admin");
+  }
+}
 
 export type ConfirmCardModel = {
   category: CardCategory;
@@ -106,9 +129,9 @@ export function ConfirmCardView({
   onAlways,
   onAllowAlways,
   onRetry,
-  approveLabel = "确认",
-  sessionLabel = "本次对话允许",
-  denyLabel = "取消",
+  approveLabel = t("confirm.approve"),
+  sessionLabel = t("confirm.allowSession"),
+  denyLabel = t("confirm.cancel"),
   alwaysLabel,
   scopeHint,
   actionBusy = false,
@@ -140,6 +163,7 @@ export function ConfirmCardView({
   fullWidth?: boolean;
   testId?: string;
 }) {
+  useT();
   const decidingRef = useRef(false);
   const runExclusive = async (handler?: () => unknown) => {
     if (!handler || decidingRef.current || actionBusy) return;
@@ -152,22 +176,19 @@ export function ConfirmCardView({
   };
   const alwaysAction = onAllowAlways ?? onAlways;
   const resolvedAlwaysLabel =
-    alwaysLabel ?? (onAllowAlways ? "始终允许此范围" : "以后这类直接做");
+    alwaysLabel ??
+    (onAllowAlways ? t("confirm.alwaysScope") : t("confirm.alwaysFuture"));
   const approve = useAsyncAction(() => runExclusive(onApprove), {
-    errorToast: (error) =>
-      formatUserError(error, "确认操作未能完成，请稍后重试。"),
+    errorToast: (error) => formatUserError(error, t("confirm.approveFailed")),
   });
   const session = useAsyncAction(() => runExclusive(onAllowSession), {
-    errorToast: (error) =>
-      formatUserError(error, "本次对话授权未能保存，请稍后重试。"),
+    errorToast: (error) => formatUserError(error, t("confirm.sessionFailed")),
   });
   const deny = useAsyncAction(() => runExclusive(onDeny), {
-    errorToast: (error) =>
-      formatUserError(error, "拒绝操作未能完成，请稍后重试。"),
+    errorToast: (error) => formatUserError(error, t("confirm.denyFailed")),
   });
   const always = useAsyncAction(() => runExclusive(alwaysAction), {
-    errorToast: (error) =>
-      formatUserError(error, "保存授权偏好失败，请稍后重试。"),
+    errorToast: (error) => formatUserError(error, t("confirm.prefFailed")),
   });
   const pending = model.status === "pending";
   const busy =
@@ -177,9 +198,13 @@ export function ConfirmCardView({
     deny.state === "pending" ||
     always.state === "pending";
   const Icon = ICON[model.category] ?? IconShieldCheck;
-  const info = model.category === "bot"
-    ? { label: "管理机器人", locked: false }
-    : CONFIRM_CATEGORY_INFO[model.category] ?? { label: "敏感操作", locked: false };
+  const info =
+    model.category === "bot"
+      ? { label: t("confirm.manageBot"), locked: false }
+      : (CONFIRM_CATEGORY_INFO[model.category] ?? {
+          label: t("confirm.sensitive"),
+          locked: false,
+        });
   const details = Array.isArray(model.details) ? model.details : [];
   const failure = continuationError(model.continuation);
   const trimmedScopeHint = scopeHint?.trim();
@@ -199,7 +224,7 @@ export function ConfirmCardView({
 
   const settledStatusText = pending
     ? ""
-    : DECIDED_TEXT[model.status as Exclude<ConfirmStatus, "pending">];
+    : decidedText(model.status as Exclude<ConfirmStatus, "pending">);
 
   const settledTrailing =
     !pending && model.continuation ? (
@@ -219,9 +244,9 @@ export function ConfirmCardView({
               data-testid="confirm-approve"
               disabled={busy && approve.state !== "pending"}
               feedback={{
-                pending: "确认中…",
-                success: "已确认",
-                error: "确认失败",
+                pending: t("confirm.approving"),
+                success: t("confirm.approveSuccess"),
+                error: t("confirm.approveError"),
               }}
               onClick={() => void approve.run()}
               size="sm"
@@ -235,9 +260,9 @@ export function ConfirmCardView({
                 data-testid="confirm-allow-session"
                 disabled={busy && session.state !== "pending"}
                 feedback={{
-                  pending: "授权中…",
-                  success: "已允许本次对话",
-                  error: "授权失败",
+                  pending: t("confirm.authorizing"),
+                  success: t("confirm.authorized"),
+                  error: t("confirm.authorizeFailed"),
                 }}
                 onClick={() => void session.run()}
                 size="sm"
@@ -268,24 +293,29 @@ export function ConfirmCardView({
                 state={always.state}
                 variant="ghost"
               >
-                {always.state === "pending" ? "保存中…" : resolvedAlwaysLabel}
+                {always.state === "pending"
+                  ? t("confirm.saving")
+                  : resolvedAlwaysLabel}
               </Button>
             ) : info.locked ? (
               <span className="cf-lock inline-flex items-center gap-1 text-xs text-[var(--ink-4)]">
-                <IconShieldCheck aria-hidden="true" className="size-3.5 shrink-0" />
-                {`${info.label}一律先问你`}
+                <IconShieldCheck
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0"
+                />
+                {t("confirm.alwaysAsk", { label: info.label })}
               </span>
             ) : null}
           </>
         ) : undefined
       }
-      ariaLabel={`${pending ? "需要你确认" : settledStatusText}：${model.title}`}
+      ariaLabel={`${pending ? t("confirm.needsYou") : settledStatusText}：${model.title}`}
       category={model.category}
       className="cf-card"
       eyebrow={
         pending ? (
           <span role={failure ? "status" : undefined}>
-            {model.eyebrow ?? `需要你确认 · ${info.label}`}
+            {model.eyebrow ?? t("confirm.needsYouWith", { label: info.label })}
           </span>
         ) : undefined
       }
@@ -326,7 +356,7 @@ export function ConfirmCardView({
 
 function viaNote(request: ConfirmRequestView) {
   if (request.status !== "approved" && request.status !== "denied") return null;
-  if (request.decidedVia === "device") return "在电脑上决定";
+  if (request.decidedVia === "device") return t("confirm.decidedOnDevice");
   return null;
 }
 
@@ -352,6 +382,7 @@ export function ConfirmRequestCard({
   replyToExcerpt?: string | null;
   replyToMessageId?: string | null;
 }) {
+  useT();
   const resolvedOriginTaskTitle =
     originTaskTitle ?? request.originTaskTitle ?? null;
   const resolvedReplyToExcerpt =
@@ -413,11 +444,13 @@ export function ConfirmRequestCard({
         await setConfirmPref(
           request.category,
           "auto",
-          "在确认卡片上选了「以后这类直接做」",
+          t("confirm.alwaysChosenNote"),
         );
         await decide("approve");
         toast.success(
-          `以后「${CONFIRM_CATEGORY_INFO[request.category].label}」直接做，可在 设置 → 权限与审批 改回`,
+          t("confirm.alwaysSaved", {
+            label: categoryLabel(request.category),
+          }),
         );
       }}
       onApprove={() => decide("approve")}
@@ -569,14 +602,13 @@ export function LooseConfirmCards({
 
 /** 后来才确认、服务器叫机器人接着做的那条消息：一行小字，不是用户气泡。 */
 export function ConfirmResumeRow({ text }: { text: string }): ReactNode {
+  useT();
   const title = /用户确认了「([^」]*)」/.exec(text)?.[1] ?? "";
   return (
     <div className="cf-resume" data-testid="confirm-resume-row">
       <IconCheck aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="min-w-0 break-words">
-        {title
-          ? `你确认了「${title}」，机器人接着做`
-          : "你确认了，机器人接着做"}
+        {title ? t("confirm.resumeWithTitle", { title }) : t("confirm.resume")}
       </span>
     </div>
   );

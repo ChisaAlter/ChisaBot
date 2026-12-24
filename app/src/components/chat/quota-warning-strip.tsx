@@ -2,6 +2,7 @@ import { IconAlertTriangle } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { memo } from "react";
+import { t, useT } from "@/lib/i18n";
 import { myQuotaQueryOptions, selectQuotaWarning } from "@/lib/quotas";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +17,7 @@ export const QuotaWarningStrip = memo(function QuotaWarningStrip({
 }: {
   className?: string;
 }) {
+  useT();
   const quotaQuery = useQuery({
     ...myQuotaQueryOptions(),
     retry: false,
@@ -49,7 +51,7 @@ export const QuotaWarningStrip = memo(function QuotaWarningStrip({
         data-testid="composer-quota-warning-link"
         to="/settings/quota"
       >
-        {"查看配额 →"}
+        {t("quota.view")}
       </Link>
     </div>
   );

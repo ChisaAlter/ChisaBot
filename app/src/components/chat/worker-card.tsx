@@ -33,9 +33,10 @@ import {
   parseWorkerResult,
   useThreadWorkers,
   useWorkerAction,
-  WORKER_STATUS_ZH,
+  type WorkerStatus,
   type WorkerView,
 } from "@/lib/conversations/workers";
+import { t, useT } from "@/lib/i18n";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { useRetainedValue } from "@/lib/motion";
 import { useNow } from "@/lib/use-now";
@@ -45,6 +46,23 @@ import { cn } from "@/lib/utils";
  * 后台任务富节点（收编至 `TurnTimeline` 单轨体系）：
  * 单层 `data-surface="inset"`（`12px`），已完成默认收起为 `30px` 摘要行，点击可跳回结果消息或展开步骤清单。
  */
+function workerStatusLabel(status: WorkerStatus): string {
+  switch (status) {
+    case "queued":
+      return t("worker.status.queued");
+    case "running":
+      return t("worker.status.running");
+    case "waiting":
+      return t("worker.status.waiting");
+    case "done":
+      return t("worker.status.done");
+    case "failed":
+      return t("worker.status.failed");
+    case "cancelled":
+      return t("worker.status.cancelled");
+  }
+}
+
 export function WorkerCard({
   workerId,
   pendingTitle,
@@ -52,6 +70,7 @@ export function WorkerCard({
   workerId?: string;
   pendingTitle?: string;
 }) {
+  useT();
   const chat = useConversationScope();
   const threadId = chat?.threadId;
   const workers = useThreadWorkers(threadId);
@@ -81,20 +100,20 @@ export function WorkerCard({
       isError && lookup.error instanceof Error && lookup.error.message
         ? lookup.error.message
         : isError
-          ? "未能加载任务状态，请检查连接后重试"
-          : "未找到该后台任务记录，可能已清理或尚未同步";
+          ? t("worker.loadFailed")
+          : t("worker.notFound");
     return (
       <InlineRecoveryBanner
         className="worker-card"
         dataStatus={lookup.status}
         message={errorMessage}
         onRetry={lookup.retry}
-        retryAriaLabel="重试加载后台任务"
-        retryLabel="重试"
+        retryAriaLabel={t("worker.retryAria")}
+        retryLabel={t("worker.retry")}
         retrying={workers.isFetching}
         role={isError ? "alert" : "status"}
         testId="worker-card"
-        title={pendingTitle || "后台任务"}
+        title={pendingTitle || t("worker.backgroundTask")}
         tone="neutral"
       />
     );
@@ -114,8 +133,8 @@ export function WorkerCard({
         role="status"
       >
         {pendingTitle
-          ? `后台任务「${pendingTitle}」正在交给后台`
-          : "正在安排后台任务"}
+          ? t("worker.handingOffWithTitle", { title: pendingTitle })
+          : t("worker.arranging")}
       </span>
       <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
         <IconLoader2
@@ -123,10 +142,12 @@ export function WorkerCard({
           className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
         />
         <span className="truncate font-medium text-[var(--ink-1)]">
-          {pendingTitle || "正在安排后台任务…"}
+          {pendingTitle || t("worker.arrangingEllipsis")}
         </span>
         {pendingTitle ? (
-          <span className="tl-branch-badge shrink-0">{"正在交给后台…"}</span>
+          <span className="tl-branch-badge shrink-0">
+            {t("worker.handingOff")}
+          </span>
         ) : null}
       </div>
     </div>
@@ -157,12 +178,23 @@ export function collapsedProps(open: boolean): {
 export function workerProgressText(worker: WorkerView): string {
   const done = worker.plan.filter((step) => step.status === "done").length;
   if (ACTIVE_WORKER.includes(worker.status)) {
-    const plan = worker.plan.length
-      ? `，步骤 ${done}/${worker.plan.length}`
-      : "";
-    return `后台任务「${worker.title}」${stepLine(worker)}${plan}`;
+    if (worker.plan.length) {
+      return t("worker.progressWithPlan", {
+        title: worker.title,
+        step: stepLine(worker),
+        done,
+        total: worker.plan.length,
+      });
+    }
+    return t("worker.progress", {
+      title: worker.title,
+      status: stepLine(worker),
+    });
   }
-  return `后台任务「${worker.title}」${WORKER_STATUS_ZH[worker.status]}`;
+  return t("worker.progress", {
+    title: worker.title,
+    status: workerStatusLabel(worker.status),
+  });
 }
 
 function WorkerProgressStatus({ worker }: { worker: WorkerView }) {
@@ -180,12 +212,17 @@ function WorkerProgressStatus({ worker }: { worker: WorkerView }) {
 
 /** 当前步骤那一行：服务器给的；还没有就用清单里正在做的那一步。 */
 function stepLine(worker: WorkerView): string {
-  if (worker.status === "queued") return "等待空闲工作槽，即将开始";
-  if (worker.step && !worker.step.startsWith("正在使用 ")) return worker.step;
+  if (worker.status === "queued") return t("worker.waitingSlot");
+  if (
+    worker.step &&
+    !worker.step.startsWith("正在使用 ") &&
+    !worker.step.startsWith("Using ")
+  )
+    return worker.step;
   const current =
     worker.plan.find((step) => step.status === "current") ??
     worker.plan.find((step) => step.status === "pending");
-  return current?.text || "正在看任务要求";
+  return current?.text || t("worker.readingTask");
 }
 
 function workerNodeState(status: WorkerView["status"]): TimelineAnchorState {
@@ -204,6 +241,7 @@ export function WorkerCardBody({
   threadId: string;
   worker: WorkerView;
 }) {
+  useT();
   const keptVisible = useKeptVisible();
   const active = ACTIVE_WORKER.includes(worker.status);
   const planId = useId();
@@ -239,7 +277,9 @@ export function WorkerCardBody({
         setTimeout(() => setSent(false), 2400);
       }
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "操作失败");
+      setError(
+        failure instanceof Error ? failure.message : t("worker.actionFailed"),
+      );
     } finally {
       setBusy("");
     }
@@ -256,10 +296,11 @@ export function WorkerCardBody({
     ? `${worker.title} · ${stepLine(worker)}`
     : `${worker.title} · ${
         ok
-          ? (worker.summary ? plainSummary(worker.summary) : "") || "已完成"
+          ? (worker.summary ? plainSummary(worker.summary) : "") ||
+            t("worker.done")
           : worker.status === "cancelled"
-            ? "已停止"
-            : worker.error || "没有完成"
+            ? t("worker.stopped")
+            : worker.error || t("worker.notFinished")
       }`;
 
   return (
@@ -276,10 +317,10 @@ export function WorkerCardBody({
             <button
               className="tl-inline-btn"
               onClick={openResult}
-              title="跳到结果"
+              title={t("worker.jumpToResult")}
               type="button"
             >
-              <span>{"查看汇报"}</span>
+              <span>{t("handoff.viewReport")}</span>
               <IconArrowUpRight aria-hidden="true" className="size-3.5" />
             </button>
           ) : null
@@ -310,7 +351,7 @@ export function WorkerCardBody({
                   className="tl-branch-badge"
                   data-testid="worker-demoted-badge"
                 >
-                  {"主对话转入"}
+                  {t("parallel.demoted")}
                 </span>
               ) : null}
               <span
@@ -324,7 +365,7 @@ export function WorkerCardBody({
                 )}
                 data-testid="worker-status"
               >
-                {WORKER_STATUS_ZH[worker.status]}
+                {workerStatusLabel(worker.status)}
               </span>
             </span>
           }
@@ -341,8 +382,8 @@ export function WorkerCardBody({
                 ? stepLine(worker)
                 : ok
                   ? (worker.summary ? plainSummary(worker.summary) : "") ||
-                    "已完成"
-                  : worker.error || WORKER_STATUS_ZH[worker.status]}
+                    t("worker.done")
+                  : worker.error || workerStatusLabel(worker.status)}
             </div>
 
             {worker.usage && worker.usage.totalTokens > 0 ? (
@@ -351,13 +392,19 @@ export function WorkerCardBody({
                 data-testid="worker-usage"
               >
                 <span>
-                  {`用量：${formatTokens(worker.usage.totalTokens)} tokens（入 ${formatTokens(worker.usage.inputTokens)} / 出 ${formatTokens(worker.usage.outputTokens)}）`}
+                  {t("worker.usage", {
+                    total: formatTokens(worker.usage.totalTokens),
+                    input: formatTokens(worker.usage.inputTokens),
+                    output: formatTokens(worker.usage.outputTokens),
+                  })}
                 </span>
                 <span>{"·"}</span>
                 <span>
                   {worker.usage.costUsd !== null
-                    ? `估算 ${formatUsdCost(worker.usage.costUsd)}${worker.usage.hasUnpricedTurns ? "（含未收录单价）" : ""}`
-                    : "费用不可用"}
+                    ? `${t("worker.estimatedCost", {
+                        cost: formatUsdCost(worker.usage.costUsd),
+                      })}${worker.usage.hasUnpricedTurns ? t("worker.unpricedNote") : ""}`
+                    : t("worker.costUnavailable")}
                 </span>
               </div>
             ) : null}
@@ -365,7 +412,10 @@ export function WorkerCardBody({
             {worker.plan.length ? (
               <div className="flex flex-col gap-1.5">
                 <div className="text-[11.5px] font-medium text-[var(--ink-4)]">
-                  {`步骤 ${done}/${worker.plan.length}`}
+                  {t("worker.steps", {
+                    done,
+                    total: worker.plan.length,
+                  })}
                 </div>
                 <ol
                   className="flex flex-col gap-1"
@@ -404,7 +454,9 @@ export function WorkerCardBody({
                           <span className="size-1.5 rounded-full bg-[var(--line-strong)]" />
                         )}
                       </span>
-                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{step.text}</span>
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                        {step.text}
+                      </span>
                     </li>
                   ))}
                 </ol>
@@ -426,7 +478,7 @@ export function WorkerCardBody({
                       }}
                     >
                       <input
-                        aria-label="给这个后台任务补充说明"
+                        aria-label={t("worker.steerAria")}
                         className="h-8 min-w-[9rem] flex-1 rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none"
                         dir="auto"
                         maxLength={2000}
@@ -434,7 +486,7 @@ export function WorkerCardBody({
                         onKeyDown={(event) => {
                           if (event.key === "Escape") setSteering(false);
                         }}
-                        placeholder="补充说明，例如：只看 2026 年的"
+                        placeholder={t("worker.steerPlaceholder")}
                         ref={input}
                         value={note}
                       />
@@ -448,10 +500,10 @@ export function WorkerCardBody({
                         ) : (
                           <IconSend2 className="size-3.5" />
                         )}
-                        {"发送"}
+                        {t("worker.send")}
                       </Button>
                       <Button
-                        aria-label="取消"
+                        aria-label={t("worker.cancel")}
                         onClick={() => setSteering(false)}
                         size="sm"
                         type="button"
@@ -474,7 +526,7 @@ export function WorkerCardBody({
                         ) : (
                           <IconMessagePlus className="size-3.5" />
                         )}
-                        {sent ? "已发送" : "补充说明"}
+                        {sent ? t("worker.sent") : t("worker.steer")}
                       </Button>
                       <Button
                         data-testid="worker-cancel"
@@ -489,7 +541,9 @@ export function WorkerCardBody({
                         ) : (
                           <IconPlayerStopFilled className="size-3 text-[var(--sem-danger)]" />
                         )}
-                        {busy === "cancel" ? "停止中…" : "停止"}
+                        {busy === "cancel"
+                          ? t("worker.stopping")
+                          : t("worker.stop")}
                       </Button>
                     </>
                   )}
@@ -522,6 +576,7 @@ export function WorkerResultRow({
   messageId: string;
   text: string;
 }) {
+  useT();
   const parsed = parseWorkerResult(text);
   if (!parsed) return null;
   const ok = parsed.status === "done";
@@ -536,7 +591,13 @@ export function WorkerResultRow({
       data-testid="worker-result"
     >
       <TurnTimeline
-        meta={stopped ? "已停止" : ok ? "查看结果" : "未完成"}
+        meta={
+          stopped
+            ? t("worker.stopped")
+            : ok
+              ? t("worker.viewResult")
+              : t("worker.notFinishedShort")
+        }
         summary={parsed.headline.replace(/。$/, "")}
         testId="worker-result-timeline"
         tone={ok ? "default" : stopped ? "warn" : "failed"}
@@ -544,9 +605,12 @@ export function WorkerResultRow({
       >
         <TurnTimelineNode
           state={ok ? "done" : stopped ? "neutral" : "failed"}
-          title="后台任务详情"
+          title={t("worker.details")}
         >
-          <div className="tl-inset-node whitespace-pre-wrap" data-surface="inset">
+          <div
+            className="tl-inset-node whitespace-pre-wrap"
+            data-surface="inset"
+          >
             {parsed.body}
           </div>
         </TurnTimelineNode>

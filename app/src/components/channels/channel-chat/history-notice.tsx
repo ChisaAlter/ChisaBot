@@ -1,5 +1,6 @@
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { t, useT } from "@/lib/i18n";
 
 /**
  * 会话顶部（不是输入框上方）的一句历史提示；读不到时带「重试」按钮。按钮走 DESIGN.md 的按钮状态机：
@@ -12,10 +13,11 @@ export function HistoryNotice({
   text: string;
   onRetry?: () => Promise<boolean>;
 }) {
+  useT();
   const retry = useAsyncAction(
     async () => {
       if (!onRetry) return;
-      if (!(await onRetry())) throw new Error("仍无法加载");
+      if (!(await onRetry())) throw new Error(t("historyNotice.stillFailed"));
     },
     { errorToast: false },
   );
@@ -31,9 +33,9 @@ export function HistoryNotice({
       {onRetry ? (
         <Button
           feedback={{
-            pending: "重试中…",
-            success: "已加载",
-            error: "仍无法加载",
+            pending: t("historyNotice.retrying"),
+            success: t("historyNotice.loaded"),
+            error: t("historyNotice.stillFailed"),
           }}
           onClick={() => void retry.run()}
           size="sm"
@@ -41,7 +43,7 @@ export function HistoryNotice({
           type="button"
           variant="outline"
         >
-          {"重试"}
+          {t("common.retry")}
         </Button>
       ) : null}
     </div>

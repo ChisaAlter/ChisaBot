@@ -1,13 +1,9 @@
 import { IconZoomIn, IconZoomOut } from "@tabler/icons-react";
-import {
-  type ReactNode,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { useElementEvent } from "@/hooks";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useElementEvent } from "@/hooks";
 import { svgNaturalWidth } from "@/lib/chat/svg-size";
+import { t, useT } from "@/lib/i18n";
 
 export { svgNaturalWidth };
 
@@ -30,6 +26,7 @@ export function DiagramZoom({
   naturalWidth: number;
   children: ReactNode;
 }) {
+  useT();
   const [zoom, setZoom] = useState(1);
   const viewport = useRef<HTMLDivElement>(null);
   const lastZoom = useRef(zoom);
@@ -62,12 +59,12 @@ export function DiagramZoom({
   return (
     <div className="chat-artifact-zoom">
       <div
-        aria-label={"缩放"}
+        aria-label={t("diagram.zoom")}
         className="chat-artifact-zoom-bar"
         role="toolbar"
       >
         <Button
-          aria-label={"缩小"}
+          aria-label={t("diagram.zoomOut")}
           data-testid="artifact-zoom-out"
           disabled={zoom <= MIN_ZOOM}
           onClick={() => setZoom((z) => clampZoom(z / STEP))}
@@ -81,13 +78,13 @@ export function DiagramZoom({
           data-testid="artifact-zoom-reset"
           onClick={() => setZoom(1)}
           size="xs"
-          title={"还原"}
+          title={t("diagram.reset")}
           variant="ghost"
         >
           {`${Math.round(zoom * 100)}%`}
         </Button>
         <Button
-          aria-label={"放大"}
+          aria-label={t("diagram.zoomIn")}
           data-testid="artifact-zoom-in"
           disabled={zoom >= MAX_ZOOM}
           onClick={() => setZoom((z) => clampZoom(z * STEP))}

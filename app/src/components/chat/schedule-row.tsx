@@ -1,7 +1,11 @@
 import { IconAlarm } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { TurnTimeline, TurnTimelineNode } from "@/components/chat/turn-timeline";
+import {
+  TurnTimeline,
+  TurnTimelineNode,
+} from "@/components/chat/turn-timeline";
+import { t, useT } from "@/lib/i18n";
 import {
   firedGroupParts,
   firedHeadline,
@@ -39,6 +43,7 @@ export function ScheduleFiredRow({
   messageId: string;
   text: string;
 }) {
+  useT();
   const parsed = parseScheduleMessage(text);
   const group = scheduleGroupOf(messageId);
   const times = useRunTimes(parsed?.scheduleId ?? "", group?.length ?? 1);
@@ -85,7 +90,7 @@ export function ScheduleFiredRow({
           testId="schedule-fired-group-timeline"
           turnKey={`schedule-group:${messageId}`}
         >
-          <TurnTimelineNode state="done" title="定时触发记录">
+          <TurnTimelineNode state="done" title={t("schedule.firedRecord")}>
             <div className="tl-inset-node" data-surface="inset">
               <ul
                 className="schedule-fired-list flex flex-col gap-1 text-xs text-[var(--ink-2)]"
@@ -106,7 +111,7 @@ export function ScheduleFiredRow({
                 className="schedule-fired-link text-xs text-[var(--accent-ink)] underline underline-offset-2"
                 to="/settings/schedules"
               >
-                {"管理定时任务"}
+                {t("schedule.manage")}
               </Link>
             </div>
           </TurnTimelineNode>
@@ -115,7 +120,10 @@ export function ScheduleFiredRow({
     );
   }
 
-  const singleParts = firedHeadlineParts(parsed.headline, times.get(parsed.runId));
+  const singleParts = firedHeadlineParts(
+    parsed.headline,
+    times.get(parsed.runId),
+  );
   return (
     <div
       className="worker-result schedule-fired"
@@ -146,16 +154,18 @@ export function ScheduleFiredRow({
         testId="schedule-fired-timeline"
         turnKey={`schedule:${messageId}`}
       >
-        <TurnTimelineNode state="done" title="定时任务指令">
+        <TurnTimelineNode state="done" title={t("schedule.instruction")}>
           <div className="tl-inset-node" data-surface="inset">
             {parsed.instruction ? (
-              <p className="text-xs text-[var(--ink-2)]">{parsed.instruction}</p>
+              <p className="text-xs text-[var(--ink-2)]">
+                {parsed.instruction}
+              </p>
             ) : null}
             <Link
               className="schedule-fired-link text-xs text-[var(--accent-ink)] underline underline-offset-2"
               to="/settings/schedules"
             >
-              {"管理定时任务"}
+              {t("schedule.manage")}
             </Link>
           </div>
         </TurnTimelineNode>

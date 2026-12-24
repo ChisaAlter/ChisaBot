@@ -16,6 +16,7 @@ import {
   pickToolRenderer,
   registeredCardChecks,
 } from "@/lib/conversations/tool-renderers";
+import { t } from "@/lib/i18n";
 import { extractRichContent } from "@/lib/rich-previews/extract";
 import { canonicalChatFilePath } from "@/lib/rich-previews/files";
 import { CHAT_FILE_URL_PREFIX } from "../../../../../shared/chat-files";
@@ -515,7 +516,11 @@ export function compactTurns(
             id: botItem.replyToMessageId,
             text: excerpt,
             ...(botItem.originTaskTitle
-              ? { label: `来自后台任务「${botItem.originTaskTitle}」` }
+              ? {
+                  label: t("compaction.fromBackgroundTask", {
+                    title: botItem.originTaskTitle,
+                  }),
+                }
               : {}),
           });
         }
@@ -590,7 +595,8 @@ export function compactTurns(
     if (activityKey && (calls.length || isLastTurn)) {
       activityTurns.push({
         key: activityKey,
-        title: userExcerptById.get(activityKey) || "会话活动",
+        title:
+          userExcerptById.get(activityKey) || t("compaction.sessionActivity"),
         calls,
         live,
         stopped: isStopped,
@@ -652,7 +658,8 @@ export function compactTurns(
       Boolean(handedOffTurns?.size) &&
       turn.users.some((user) => handedOffTurns?.has(turnOf(user)));
     const interjectedByNext =
-      handedOff || (Boolean(nextTurn?.users.some(isPersonText)) && !hasFailedCall);
+      handedOff ||
+      (Boolean(nextTurn?.users.some(isPersonText)) && !hasFailedCall);
     if (isStopped) {
       if (lastBotItem) {
         stoppedInBubble.add(lastBotItem.id);

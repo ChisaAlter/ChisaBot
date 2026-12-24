@@ -20,6 +20,7 @@ import {
 } from "@/lib/channels/attachments";
 import { InlineMediaCard } from "@/lib/conversations/chat-file-tools";
 import type { EditableAttachment } from "@/lib/conversations/regenerate";
+import { t, useT } from "@/lib/i18n";
 import { formatAbsoluteTime } from "@/lib/relative-time";
 import { probeRemoteFile } from "@/lib/rich-previews/files";
 import { imageUnavailableMessage } from "@/lib/rich-previews/image-state";
@@ -74,12 +75,12 @@ export function toEditableAttachments(
       label:
         attachment.filename ??
         (attachment.modality === "image"
-          ? "图片附件"
+          ? t("attachments.image")
           : attachment.modality === "audio"
-            ? "音频附件"
+            ? t("attachments.audio")
             : attachment.modality === "video"
-              ? "视频附件"
-              : "文件附件"),
+              ? t("attachments.video")
+              : t("attachments.file")),
     });
   }
   return items.length > 0 ? items : undefined;
@@ -264,6 +265,8 @@ export function AttachmentTiles({
   attachments: readonly SentAttachment[];
   className?: string;
 }) {
+  useT();
+  useT();
   /*
    * 本站的图片收成一张图卡 / 一摞（点开看大图：左右切换、缩放、下载，DESIGN.md §31）；文件和不可用的
    * 附件仍是一格一格。哪张图读不出来，它自己从一摞里退出。
@@ -299,8 +302,13 @@ export function AttachmentTiles({
               src: picture.url,
               thumb: attachmentThumbUrl(picture.url, thumbWidth),
               ...(picture.filename
-                ? { name: picture.filename, alt: `附件：${picture.filename}` }
-                : { alt: "附件" }),
+                ? {
+                    name: picture.filename,
+                    alt: t("attachments.labelWithName", {
+                      name: picture.filename,
+                    }),
+                  }
+                : { alt: t("attachments.label") }),
               ...(picture.width && picture.height
                 ? { width: picture.width, height: picture.height }
                 : {}),
@@ -477,6 +485,7 @@ export function SentAttachmentTile({
 }: {
   attachment: SentAttachment;
 }) {
+  useT();
   const { filename, modality, url } = attachment;
   /*
    * An off-site url is treated as a missing file, whatever kind of file it says it is.
@@ -525,7 +534,12 @@ export function SentAttachmentTile({
       <InlineMediaCard
         kind={modality}
         mimeType={attachment.mimeType}
-        name={filename ?? (modality === "video" ? "视频附件" : "音频附件")}
+        name={
+          filename ??
+          (modality === "video"
+            ? t("attachments.video")
+            : t("attachments.audio"))
+        }
         size={size}
         testId={modality === "video" ? "user-video-card" : "user-audio-card"}
         url={url}
@@ -551,7 +565,11 @@ export function SentAttachmentTile({
         data-surface="inset"
       >
         <img
-          alt={filename ? `附件：${filename}` : "附件"}
+          alt={
+            filename
+              ? t("attachments.labelWithName", { name: filename })
+              : t("attachments.label")
+          }
           className="size-32 rounded-xl object-cover"
           decoding="async"
           onError={onError}
@@ -565,5 +583,5 @@ export function SentAttachmentTile({
 }
 
 export function unavailableSentence(filename?: string): string {
-  return imageUnavailableMessage([filename], 1, "此附件不可用。");
+  return imageUnavailableMessage([filename], 1, t("attachments.unavailable"));
 }

@@ -8,7 +8,7 @@ import { normalizePickedImages } from "@/lib/image-normalize";
 import { newId } from "@/lib/new-id";
 import {
   claimedClipboardFiles,
-  UNACCEPTED_DROP_REASON,
+  unacceptedDropReason,
 } from "./composer-helpers";
 import { screenPickedFiles } from "./picked-files";
 import type { RejectedFile } from "./rejected-files";
@@ -249,8 +249,9 @@ export function useComposerDragDrop(params: UseComposerDragDropParams) {
        * gets the "not yet" sentence, and a disabled channel still gets "can no longer take
        * messages".
        */
-      const reason =
-        UNACCEPTED_DROP_REASON[disabled ? "cannot-send" : "no-conversation"];
+      const reason = unacceptedDropReason(
+        disabled ? "cannot-send" : "no-conversation",
+      );
       /*
        * `setRejected` directly rather than through `recordRejection`, which takes the SDK's
        * `UploadFailure` shape — a `file` plus a `message` — and would mean fabricating an upload

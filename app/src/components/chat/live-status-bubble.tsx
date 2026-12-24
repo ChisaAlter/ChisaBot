@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getLocale, t, useT } from "@/lib/i18n";
 import { describeWorkerStep } from "../../../../shared/work-step";
 import { cn } from "../../lib/utils";
 import { Bubble, BubbleContent } from "../ui/bubble";
@@ -45,30 +46,34 @@ export function formatLiveStatusLabel(
   rawLabel?: string | null,
   toolStep?: LiveToolStep | null,
 ): string {
+  const fallback = t("live.default");
   let candidate = "";
   if (toolStep) {
     const described =
-      describeWorkerStep(toolStep.name, toolStep.args ?? {}) ?? "";
-    candidate = described.startsWith("正在使用 ")
-      ? "正在处理"
-      : described || "正在处理";
+      describeWorkerStep(toolStep.name, toolStep.args ?? {}, getLocale()) ?? "";
+    candidate =
+      described.startsWith(t("live.usingPrefix")) ||
+      described.startsWith("正在使用 ")
+        ? t("live.processing")
+        : described || t("live.processing");
   }
 
   if (!candidate && rawLabel) {
     const trimmed = rawLabel.trim();
-    if (trimmed === "思考中") {
-      candidate = DEFAULT_LIVE_STATUS_LABEL;
-    } else if (trimmed.startsWith("正在使用 ")) {
-      candidate = "正在处理";
+    if (trimmed === "思考中" || trimmed === "Thinking") {
+      candidate = fallback;
+    } else if (
+      trimmed.startsWith("正在使用 ") ||
+      trimmed.startsWith("Using ")
+    ) {
+      candidate = t("live.processing");
     } else {
       candidate = trimmed;
     }
   }
 
-  const normalized = (candidate || DEFAULT_LIVE_STATUS_LABEL)
-    .replace(/[.…\s]+$/u, "")
-    .trim();
-  return normalized || DEFAULT_LIVE_STATUS_LABEL;
+  const normalized = (candidate || fallback).replace(/[.…\s]+$/u, "").trim();
+  return normalized || fallback;
 }
 
 /**
@@ -132,6 +137,7 @@ export function LiveStatusBubble({
   testId = "live-status-bubble",
   className,
 }: LiveStatusBubbleProps) {
+  useT();
   const visible = useMinimumDwell(active, minDwellMs, now, handoffImmediate);
   const wasVisibleRef = useRef(visible);
   const lastTextRef = useRef<{ label: string; stepCount?: number }>({
@@ -161,7 +167,10 @@ export function LiveStatusBubble({
     typeof displayStepCount === "number" && displayStepCount > 0;
   const announcement = visible
     ? hasStepCount
-      ? `${displayLabel}，第 ${displayStepCount} 步`
+      ? t("live.stepAnnouncement", {
+          label: displayLabel,
+          step: displayStepCount,
+        })
       : displayLabel
     : "";
   const isEmbedded = surfaceMode === "embedded";
@@ -187,10 +196,7 @@ export function LiveStatusBubble({
             surface={isEmbedded ? "bare" : "bubble"}
           >
             <div className="live-status-row">
-              <span
-                className="live-status-label"
-                data-slot="live-status-label"
-              >
+              <span className="live-status-label" data-slot="live-status-label">
                 {displayLabel}
               </span>
               <span
@@ -203,11 +209,8 @@ export function LiveStatusBubble({
                 <span className="live-status-dot" />
               </span>
               {hasStepCount ? (
-                <span
-                  className="live-status-step"
-                  data-slot="live-status-step"
-                >
-                  {`第 ${displayStepCount} 步`}
+                <span className="live-status-step" data-slot="live-status-step">
+                  {t("live.step", { step: displayStepCount })}
                 </span>
               ) : null}
             </div>

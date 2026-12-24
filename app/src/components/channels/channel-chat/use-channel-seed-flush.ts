@@ -9,6 +9,7 @@ import {
 } from "@/lib/agent-core/core-admission";
 import { takeFirstMessageSkillInstructions } from "@/lib/channels/start";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import { t } from "@/lib/i18n";
 
 type UseChannelSeedFlushParams = {
   channelId: string;
@@ -75,7 +76,7 @@ export function useChannelSeedFlush(params: UseChannelSeedFlushParams) {
           setRunError(
             error instanceof Error && error.message
               ? error.message
-              : "消息未能发送，请重试。",
+              : t("channelChat.sendFailedRetry"),
           );
         }
       })

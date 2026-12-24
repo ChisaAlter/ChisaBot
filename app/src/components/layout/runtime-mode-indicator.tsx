@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { memo } from "react";
 import { useCloseMobileDrawer } from "@/components/ui/sidebar";
 import { useRuntimeMode } from "@/lib/deployment/runtime-mode";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -17,6 +18,7 @@ export const TopBarRuntimeModeBadge = memo(function TopBarRuntimeModeBadge({
   compact?: boolean;
   className?: string;
 }) {
+  const t = useT();
   const mode = useRuntimeMode();
   const navigate = useNavigate();
   const closeDrawer = useCloseMobileDrawer();
@@ -25,7 +27,7 @@ export const TopBarRuntimeModeBadge = memo(function TopBarRuntimeModeBadge({
 
   return (
     <button
-      aria-label={`${mode.fullLabel}，点击前往运行环境设置核查`}
+      aria-label={t("runtime.mismatchAria", { label: mode.fullLabel })}
       className={cn(
         "runtime-mode-pill is-mismatch",
         compact && "is-compact",
@@ -37,7 +39,7 @@ export const TopBarRuntimeModeBadge = memo(function TopBarRuntimeModeBadge({
         closeDrawer();
         void navigate({ to: "/settings/connection" });
       }}
-      title={`${mode.tooltip}（点击核查或切换运行环境）`}
+      title={t("runtime.tooltip", { tooltip: mode.tooltip })}
       type="button"
     >
       <IconAlertTriangle
@@ -60,6 +62,7 @@ export const SidebarRuntimeModeBar = memo(function SidebarRuntimeModeBar({
 }: {
   className?: string;
 }) {
+  const t = useT();
   const mode = useRuntimeMode();
   const navigate = useNavigate();
   const closeDrawer = useCloseMobileDrawer();
@@ -69,7 +72,7 @@ export const SidebarRuntimeModeBar = memo(function SidebarRuntimeModeBar({
   return (
     <div className={cn("side-env-wrap", className)}>
       <button
-        aria-label={`${mode.sidebarLabel}，点击前往运行环境设置核查`}
+        aria-label={t("runtime.mismatchAria", { label: mode.sidebarLabel })}
         className="side-env-bar is-mismatch"
         data-runtime-mode={mode.kind}
         data-testid="sidebar-runtime-mode"
@@ -77,7 +80,7 @@ export const SidebarRuntimeModeBar = memo(function SidebarRuntimeModeBar({
           closeDrawer();
           void navigate({ to: "/settings/connection" });
         }}
-        title={`${mode.tooltip}（点击核查或切换运行环境）`}
+        title={t("runtime.tooltip", { tooltip: mode.tooltip })}
         type="button"
       >
         <span aria-hidden="true" className="side-env-lead">
@@ -91,7 +94,7 @@ export const SidebarRuntimeModeBar = memo(function SidebarRuntimeModeBar({
           {mode.sidebarLabel}
         </span>
         <span className="side-env-action">
-          <span className="side-env-action-label">{"核查"}</span>
+          <span className="side-env-action-label">{t("runtime.review")}</span>
           <IconChevronRight
             aria-hidden="true"
             className="side-env-chevron"

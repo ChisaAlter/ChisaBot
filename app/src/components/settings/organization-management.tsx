@@ -41,12 +41,11 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { type MessageKey, useT } from "@/lib/i18n";
 import {
   acceptInvite,
   type CreatedInvite,
   inviteMember,
-  ORG_ROLE_DESCRIPTIONS,
-  ORG_ROLE_LABELS,
   type OrgRole,
   organizationKeys,
   organizationQueryOptions,
@@ -58,6 +57,20 @@ import {
 
 const ASSIGNABLE_ROLES: readonly OrgRole[] = ["admin", "member", "viewer"];
 const ALL_ROLES: readonly OrgRole[] = ["owner", "admin", "member", "viewer"];
+
+const ROLE_LABEL_KEYS: Record<OrgRole, MessageKey> = {
+  owner: "org.role.owner",
+  admin: "org.role.admin",
+  member: "org.role.member",
+  viewer: "org.role.viewer",
+};
+
+const ROLE_DESCRIPTION_KEYS: Record<OrgRole, MessageKey> = {
+  owner: "org.roleDesc.owner",
+  admin: "org.roleDesc.admin",
+  member: "org.roleDesc.member",
+  viewer: "org.roleDesc.viewer",
+};
 
 function roleIcon(role: OrgRole) {
   if (role === "owner") return <IconCrown className="size-4" />;
@@ -72,26 +85,33 @@ function roleTone(role: OrgRole) {
   return "neutral" as const;
 }
 
-function expiryText(iso: string): string {
+function expiryText(iso: string, t: ReturnType<typeof useT>): string {
   const at = Date.parse(iso);
-  if (Number.isNaN(at)) return "有效期未知";
+  if (Number.isNaN(at)) return t("org.expiry.unknown");
   const hours = Math.max(0, (at - Date.now()) / 3_600_000);
-  if (hours < 1) return "不到 1 小时后过期";
-  if (hours < 48) return `${Math.round(hours)} 小时后过期`;
-  return `${Math.round(hours / 24)} 天后过期`;
+  if (hours < 1) return t("org.expiry.underHour");
+  if (hours < 48) return t("org.expiry.hours", { count: Math.round(hours) });
+  return t("org.expiry.days", { count: Math.round(hours / 24) });
 }
 
 export function OrganizationManagement({
-  title = "组织与成员",
-  description = "管理组织成员、角色与一次性邀请链接。",
+  title,
+  description,
   inviteToken,
   onInviteAccepted,
+  variant = "settings",
 }: {
   title?: string;
   description?: string;
   inviteToken?: string;
   onInviteAccepted?: () => void;
+  variant?: "settings" | "admin";
 }) {
+  const t = useT();
+  const resolvedTitle = title ?? t("org.title");
+  const resolvedDescription =
+    description ??
+    (variant === "admin" ? t("org.adminDescription") : t("org.description"));
   const queryClient = useQueryClient();
   const organization = useQuery(organizationQueryOptions());
   const currentUser = useQuery(currentUserQueryOptions());
@@ -119,7 +139,9 @@ export function OrganizationManagement({
     try {
       await action();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "操作失败");
+      toast.error(
+        error instanceof Error ? error.message : t("org.actionFailed"),
+      );
     } finally {
       setBusy(null);
     }
@@ -135,7 +157,7 @@ export function OrganizationManagement({
       setCreatedInvite(created);
       setInviteEmail("");
       await refresh();
-      toast.success("邀请链接已生成，只能使用一次。");
+      toast.success(t("org.invite.created"));
     });
   }
 
@@ -144,24 +166,23 @@ export function OrganizationManagement({
     await run(`role:${userId}`, async () => {
       await updateMemberRole(data.organization.id, userId, role);
       await refresh();
-      toast.success(`角色已改为「${ORG_ROLE_LABELS[role]}」`);
+      toast.success(t("org.role.changed", { role: t(ROLE_LABEL_KEYS[role]) }));
     });
   }
 
   async function remove(userId: string, label: string) {
     if (!data) return;
     const ok = await confirmDialog({
-      title: `移除成员「${label}」？`,
-      description:
-        "移除后该成员将无法再访问这个组织。其个人数据不会被删除，可以重新邀请加入。",
-      confirmLabel: "移除",
+      title: t("org.remove.title", { label }),
+      description: t("org.remove.description"),
+      confirmLabel: t("org.remove.confirm"),
       destructive: true,
     });
     if (!ok) return;
     await run(`remove:${userId}`, async () => {
       await removeMember(data.organization.id, userId);
       await refresh();
-      toast.success(`已移除「${label}」`);
+      toast.success(t("org.removed", { label }));
     });
   }
 
@@ -169,13 +190,13 @@ export function OrganizationManagement({
     if (!data) return;
     const name = orgName.trim();
     if (!name) {
-      toast.error("组织名称不能为空。");
+      toast.error(t("org.name.empty"));
       return;
     }
     await run("org-name", async () => {
       await updateOrganization(data.organization.id, name);
       await refresh();
-      toast.success("组织名称已保存。");
+      toast.success(t("org.name.saved"));
     });
   }
 
@@ -186,17 +207,17 @@ export function OrganizationManagement({
       await queryClient.invalidateQueries({
         queryKey: currentUserQueryOptions().queryKey,
       });
-      toast.success(`已加入「${accepted.organization.name}」`);
+      toast.success(t("org.joined", { name: accepted.organization.name }));
       onInviteAccepted?.();
     });
   }
 
   return (
-    <PageShell description={description} title={title}>
+    <PageShell description={resolvedDescription} title={resolvedTitle}>
       {inviteToken ? (
         <PageSection
-          description="接受后你会加入邀请对应的组织，并获得邀请中指定的角色。"
-          title="接受邀请"
+          description={t("org.accept.description")}
+          title={t("org.accept.title")}
         >
           <PageRows>
             <Item size="sm">
@@ -204,10 +225,8 @@ export function OrganizationManagement({
                 <IconMail className="size-4" />
               </ItemMedia>
               <ItemContent>
-                <ItemTitle>{"你收到了一个组织邀请"}</ItemTitle>
-                <ItemDescription>
-                  {"邀请链接只能使用一次，过期或已使用会失效。"}
-                </ItemDescription>
+                <ItemTitle>{t("org.accept.received")}</ItemTitle>
+                <ItemDescription>{t("org.accept.note")}</ItemDescription>
               </ItemContent>
               <ItemActions className="shrink-0">
                 <Button
@@ -216,7 +235,9 @@ export function OrganizationManagement({
                   size="sm"
                   type="button"
                 >
-                  {busy === "accept" ? "正在加入…" : "接受邀请"}
+                  {busy === "accept"
+                    ? t("org.accept.joining")
+                    : t("org.accept.button")}
                 </Button>
               </ItemActions>
             </Item>
@@ -235,19 +256,19 @@ export function OrganizationManagement({
               size="sm"
               variant="outline"
             >
-              {"重试"}
+              {t("org.retry")}
             </Button>
           }
           description={organization.error.message}
-          title="组织信息暂时无法读取"
+          title={t("org.loadError.title")}
         />
       ) : !data ? (
-        <PageEmpty>{"组织信息不可用。"}</PageEmpty>
+        <PageEmpty>{t("org.unavailable")}</PageEmpty>
       ) : (
         <>
           <PageSection
-            description="组织名称会显示在成员与邀请页面中。"
-            title="组织信息"
+            description={t("org.info.description")}
+            title={t("org.info.title")}
           >
             <PageRows>
               <Item size="sm">
@@ -258,18 +279,18 @@ export function OrganizationManagement({
                   <ItemTitle className="flex flex-wrap items-center gap-2">
                     <span>{data.organization.name}</span>
                     <StatusPill tone={roleTone(data.membership.role)}>
-                      {ORG_ROLE_LABELS[data.membership.role]}
+                      {t(ROLE_LABEL_KEYS[data.membership.role])}
                     </StatusPill>
                   </ItemTitle>
                   <ItemDescription>
-                    {ORG_ROLE_DESCRIPTIONS[data.membership.role]}
+                    {t(ROLE_DESCRIPTION_KEYS[data.membership.role])}
                   </ItemDescription>
                 </ItemContent>
                 {canManageOrganization ? (
                   <ItemActions className="shrink-0">
                     <div className="flex items-center gap-2">
                       <Input
-                        aria-label="组织名称"
+                        aria-label={t("org.name.aria")}
                         className="w-44"
                         maxLength={80}
                         onChange={(event) => setOrgName(event.target.value)}
@@ -283,7 +304,7 @@ export function OrganizationManagement({
                         type="button"
                         variant="outline"
                       >
-                        {"保存名称"}
+                        {t("org.name.save")}
                       </Button>
                     </div>
                   </ItemActions>
@@ -295,10 +316,10 @@ export function OrganizationManagement({
           <PageSection
             description={
               canManage
-                ? "调整成员角色或移除成员。组织至少保留一名所有者。"
-                : "你的角色只能查看成员列表，无法修改角色或移除成员。"
+                ? t("org.members.description.manage")
+                : t("org.members.description.readonly")
             }
-            title={`成员 · ${data.members.length}`}
+            title={t("org.members.title", { count: data.members.length })}
           >
             <PageRows>
               {data.members.map((member, index) => {
@@ -317,17 +338,23 @@ export function OrganizationManagement({
                         <ItemTitle className="flex flex-wrap items-center gap-2">
                           <span>{label}</span>
                           <StatusPill tone={roleTone(member.role)}>
-                            {ORG_ROLE_LABELS[member.role]}
+                            {t(ROLE_LABEL_KEYS[member.role])}
                           </StatusPill>
                           {isSelf ? (
-                            <StatusPill tone="accent">{"你"}</StatusPill>
+                            <StatusPill tone="accent">
+                              {t("org.member.you")}
+                            </StatusPill>
                           ) : null}
                         </ItemTitle>
                         <ItemDescription>
                           {member.email}
                           {member.lastSignedInAt
-                            ? ` · 最近登录 ${new Date(member.lastSignedInAt).toLocaleString()}`
-                            : " · 尚未登录"}
+                            ? t("org.member.lastSignedIn", {
+                                time: new Date(
+                                  member.lastSignedInAt,
+                                ).toLocaleString(),
+                              })
+                            : t("org.member.neverSignedIn")}
                         </ItemDescription>
                       </ItemContent>
                       {canManage ? (
@@ -348,7 +375,9 @@ export function OrganizationManagement({
                               value={member.role}
                             >
                               <SelectTrigger
-                                aria-label={`${label} 的角色`}
+                                aria-label={t("org.member.roleAria", {
+                                  label,
+                                })}
                                 className="h-8 w-28"
                                 disabled={
                                   busy === `role:${member.userId}` ||
@@ -356,7 +385,7 @@ export function OrganizationManagement({
                                 }
                               >
                                 <SelectValue>
-                                  {ORG_ROLE_LABELS[member.role]}
+                                  {t(ROLE_LABEL_KEYS[member.role])}
                                 </SelectValue>
                               </SelectTrigger>
                               <SelectContent>
@@ -366,13 +395,15 @@ export function OrganizationManagement({
                                     key={role}
                                     value={role}
                                   >
-                                    {ORG_ROLE_LABELS[role]}
+                                    {t(ROLE_LABEL_KEYS[role])}
                                   </SelectItem>
                                 ))}
                               </SelectContent>
                             </Select>
                             <Button
-                              aria-label={`移除 ${label}`}
+                              aria-label={t("org.member.removeAria", {
+                                label,
+                              })}
                               disabled={
                                 busy === `remove:${member.userId}` ||
                                 isSelf ||
@@ -382,10 +413,10 @@ export function OrganizationManagement({
                               size="icon-sm"
                               title={
                                 isSelf
-                                  ? "不能移除自己"
+                                  ? t("org.member.cannotRemoveSelf")
                                   : isLastOwner
-                                    ? "至少保留一名所有者"
-                                    : "移除成员"
+                                    ? t("org.member.keepOwner")
+                                    : t("org.member.remove")
                               }
                               type="button"
                               variant="ghost"
@@ -404,8 +435,8 @@ export function OrganizationManagement({
 
           {canManage ? (
             <PageSection
-              description="生成一次性邀请链接。填写邮箱后只有该邮箱的账号可以接受；留空则任何拿到链接的登录用户都可以接受。"
-              title="邀请成员"
+              description={t("org.invites.description")}
+              title={t("org.invites.title")}
             >
               <PageRows>
                 <Item size="sm">
@@ -413,18 +444,18 @@ export function OrganizationManagement({
                     <IconUserPlus className="size-4" />
                   </ItemMedia>
                   <ItemContent>
-                    <ItemTitle>{"生成邀请链接"}</ItemTitle>
+                    <ItemTitle>{t("org.invite.generate.title")}</ItemTitle>
                     <ItemDescription>
-                      {"链接默认 72 小时内有效，只能使用一次，可随时作废。"}
+                      {t("org.invite.generate.note")}
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions className="shrink-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Input
-                        aria-label="邀请邮箱（可选）"
+                        aria-label={t("org.invite.emailAria")}
                         className="w-52"
                         onChange={(event) => setInviteEmail(event.target.value)}
-                        placeholder="邮箱（可选）"
+                        placeholder={t("org.invite.emailPlaceholder")}
                         type="email"
                         value={inviteEmail}
                       />
@@ -437,17 +468,17 @@ export function OrganizationManagement({
                         value={inviteRole}
                       >
                         <SelectTrigger
-                          aria-label="邀请角色"
+                          aria-label={t("org.invite.roleAria")}
                           className="h-8 w-28"
                         >
                           <SelectValue>
-                            {ORG_ROLE_LABELS[inviteRole]}
+                            {t(ROLE_LABEL_KEYS[inviteRole])}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {ASSIGNABLE_ROLES.map((role) => (
                             <SelectItem key={role} value={role}>
-                              {ORG_ROLE_LABELS[role]}
+                              {t(ROLE_LABEL_KEYS[role])}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -459,7 +490,9 @@ export function OrganizationManagement({
                         type="button"
                       >
                         <IconLink className="size-4" />
-                        {busy === "invite" ? "正在生成…" : "生成邀请链接"}
+                        {busy === "invite"
+                          ? t("org.invite.generating")
+                          : t("org.invite.generate.button")}
                       </Button>
                     </div>
                   </ItemActions>
@@ -470,16 +503,18 @@ export function OrganizationManagement({
                       <IconLink className="size-4" />
                     </ItemMedia>
                     <ItemContent>
-                      <ItemTitle>{"新邀请链接（只显示一次）"}</ItemTitle>
+                      <ItemTitle>{t("org.invite.created.title")}</ItemTitle>
                       <ItemDescription>
                         {createdInvite.invite.email
-                          ? `仅限 ${createdInvite.invite.email} · `
+                          ? t("org.invite.created.emailOnly", {
+                              email: createdInvite.invite.email,
+                            })
                           : ""}
-                        {ORG_ROLE_LABELS[createdInvite.invite.role]} ·{" "}
-                        {expiryText(createdInvite.invite.expiresAt)}
+                        {t(ROLE_LABEL_KEYS[createdInvite.invite.role])} ·{" "}
+                        {expiryText(createdInvite.invite.expiresAt, t)}
                       </ItemDescription>
                       <Input
-                        aria-label="邀请链接"
+                        aria-label={t("org.invite.linkAria")}
                         className="mt-2 font-mono text-xs"
                         readOnly
                         value={createdInvite.url}
@@ -487,7 +522,7 @@ export function OrganizationManagement({
                     </ItemContent>
                     <ItemActions className="shrink-0">
                       <CopyButton size="sm" value={createdInvite.url}>
-                        {"复制链接"}
+                        {t("org.invite.copy")}
                       </CopyButton>
                     </ItemActions>
                   </Item>
@@ -498,8 +533,8 @@ export function OrganizationManagement({
 
           {canManage ? (
             <PageSection
-              description="尚未使用的邀请链接。过期或已使用的链接会自动失效。"
-              title={`待接受的邀请 · ${data.invites.length}`}
+              description={t("org.pending.description")}
+              title={t("org.pending.title", { count: data.invites.length })}
             >
               {data.invites.length ? (
                 <PageRows>
@@ -513,14 +548,14 @@ export function OrganizationManagement({
                         <ItemContent>
                           <ItemTitle>
                             {invite.email
-                              ? `邀请 ${invite.email}`
-                              : "通用邀请链接"}
+                              ? t("org.pending.email", { email: invite.email })
+                              : t("org.pending.generic")}
                           </ItemTitle>
                           <ItemDescription>
-                            {ORG_ROLE_LABELS[invite.role]} ·{" "}
+                            {t(ROLE_LABEL_KEYS[invite.role])} ·{" "}
                             {invite.expired
-                              ? "已过期"
-                              : expiryText(invite.expiresAt)}
+                              ? t("org.pending.expired")
+                              : expiryText(invite.expiresAt, t)}
                           </ItemDescription>
                         </ItemContent>
                         <ItemActions className="shrink-0">
@@ -533,14 +568,14 @@ export function OrganizationManagement({
                                   invite.id,
                                 );
                                 await refresh();
-                                toast.success("邀请链接已作废");
+                                toast.success(t("org.pending.revoked"));
                               })
                             }
                             size="sm"
                             type="button"
                             variant="ghost"
                           >
-                            {"作废"}
+                            {t("org.pending.revoke")}
                           </Button>
                         </ItemActions>
                       </Item>
@@ -548,7 +583,7 @@ export function OrganizationManagement({
                   ))}
                 </PageRows>
               ) : (
-                <PageEmpty>{"没有待接受的邀请。"}</PageEmpty>
+                <PageEmpty>{t("org.pending.empty")}</PageEmpty>
               )}
             </PageSection>
           ) : null}

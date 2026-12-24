@@ -10,7 +10,10 @@ import {
   shouldClaimPaste,
 } from "@/lib/channels/attachments";
 import { releaseStagedAttachment } from "@/lib/channels/staged-attachment";
-import type { Attachment, AttachmentsConfig } from "@/lib/chat/attachment-state";
+import type {
+  Attachment,
+  AttachmentsConfig,
+} from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { formatNumber, getLocale, t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -146,7 +149,8 @@ export function resolveComposerPlaceholder({
       ? t("chat.composer.placeholder.busySmartPortrait")
       : t("chat.composer.placeholder.busySmart");
   }
-  if (agentName) return t("chat.composer.placeholder.agent", { name: agentName });
+  if (agentName)
+    return t("chat.composer.placeholder.agent", { name: agentName });
   return compact
     ? t("chat.composer.placeholder.default")
     : t("chat.composer.placeholder.full");
@@ -358,10 +362,11 @@ export function overCap(draft: ComposerDraft): boolean {
 
 /** What the person is told when Send is held shut by the cap, and what to do about it. */
 export function tooManyStagedReason(count: number): string {
-  return (
-    `已经选了 ${count} 个附件，一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个。` +
-    `再去掉 ${count - MAX_ATTACHMENTS_PER_MESSAGE} 个才能发送。`
-  );
+  return t("composer.tooManyStaged", {
+    count,
+    max: MAX_ATTACHMENTS_PER_MESSAGE,
+    extra: count - MAX_ATTACHMENTS_PER_MESSAGE,
+  });
 }
 
 /**
@@ -371,10 +376,13 @@ export function tooManyStagedReason(count: number): string {
  * A removal names the removal and nothing else: there is no limit to explain, and inventing one
  * would send somebody hunting for a rule they never hit.
  */
-export const DROPPED_REASON: Record<DroppedAttachmentCause, string> = {
-  "merged-over-cap": `合并排队消息时去掉了：一条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件。`,
-  "queued-message-removed": "随排队消息一起去掉了。",
-};
+export function droppedReason(cause: DroppedAttachmentCause): string {
+  return cause === "merged-over-cap"
+    ? t("composer.dropped.mergedOverCap", {
+        max: MAX_ATTACHMENTS_PER_MESSAGE,
+      })
+    : t("composer.dropped.queuedRemoved");
+}
 
 /**
  * WHAT A FILE DROPPED ON A COMPOSER THAT CANNOT TAKE IT IS TOLD, AND WHY IT IS TOLD ANYTHING.
@@ -400,11 +408,13 @@ export const DROPPED_REASON: Record<DroppedAttachmentCause, string> = {
  * matching `DROPPED_REASON` above rather than `picked-files.ts`, whose strings quote the name a
  * second time.
  */
-export const UNACCEPTED_DROP_REASON = {
-  "cannot-send": "没有附上：这个对话已经不能发消息了。",
-  "no-conversation":
-    "没有附上：还没有对话。先发出这条消息，再往打开的对话里附文件。",
-} as const;
+export function unacceptedDropReason(
+  cause: "cannot-send" | "no-conversation",
+): string {
+  return cause === "cannot-send"
+    ? t("composer.unaccepted.cannotSend")
+    : t("composer.unaccepted.noConversation");
+}
 
 /*
  * 不随渲染变的按钮内容和默认值放模块级（jank FIX-PLAN §5 / P2-1）：同一个元素 / 数组引用，
@@ -501,7 +511,11 @@ export function retrySavedDecision<
   queued: boolean,
 ):
   | { status: "accepted" }
-  | { status: "restore"; saved: T | Omit<T, "submission">; clearedSubmission: boolean } {
+  | {
+      status: "restore";
+      saved: T | Omit<T, "submission">;
+      clearedSubmission: boolean;
+    } {
   if (queued) return { status: "accepted" };
   if (saved.submission && !saved.submission.commandId) {
     const { submission: _submission, ...rest } = saved;

@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useTimeout } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import { useRetainedValue } from "@/lib/motion";
 
 /**
@@ -45,6 +46,7 @@ function DetailPanelPane({
   detail?: ReactNode;
   detailWidth: number;
 }) {
+  const t = useT();
   // Reduced motion drops slide motion and cleans up promptly on close.
   const shouldReduceMotion = useReducedMotion();
   const retainedDetail = useRetainedValue(open ? detail : null);
@@ -79,11 +81,9 @@ function DetailPanelPane({
           style={{ width: `min(${detailWidth}px, 100vw)`, maxWidth: "100vw" }}
         >
           <SheetTitle className="h-12 shrink-0 px-4 pr-12 flex items-center">
-            {title ?? "详情"}
+            {title ?? t("detail.title")}
           </SheetTitle>
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            {retainedDetail}
-          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto">{retainedDetail}</div>
         </SheetContent>
       </Sheet>
     );
@@ -118,7 +118,7 @@ function DetailPanelPane({
           </div>
           <div className="flex flex-row gap-1.5">
             <Button
-              aria-label={"关闭详情"}
+              aria-label={t("detail.close")}
               onClick={onClose}
               variant="ghost"
               size="icon"

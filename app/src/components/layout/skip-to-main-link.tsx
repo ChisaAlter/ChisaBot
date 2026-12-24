@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export const MAIN_CONTENT_ID = "main-content";
@@ -10,13 +11,14 @@ export const MAIN_CONTENT_ID = "main-content";
  */
 export function SkipToMainLink({
   targetId = MAIN_CONTENT_ID,
-  label = "跳至主内容",
+  label,
   className,
 }: {
   targetId?: string;
   label?: string;
   className?: string;
 }) {
+  const t = useT();
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     const target = document.getElementById(targetId);
     if (!target) return;
@@ -38,7 +40,7 @@ export function SkipToMainLink({
       href={`#${targetId}`}
       onClick={handleClick}
     >
-      {label}
+      {label ?? t("a11y.skipToMain")}
     </a>
   );
 }

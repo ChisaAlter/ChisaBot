@@ -1,5 +1,9 @@
 import type { KeyboardEvent, ReactNode } from "react";
-import { jumpToQuotedMessage, QuoteElbowIcon } from "@/components/chat/reply-quote";
+import {
+  jumpToQuotedMessage,
+  QuoteElbowIcon,
+} from "@/components/chat/reply-quote";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import "./turn-timeline.css";
 
@@ -22,6 +26,7 @@ export function DecisionOriginRow({
   replyToMessageId,
   onJumpOrigin,
 }: DecisionOriginProps) {
+  useT();
   const cleanTask = originTaskTitle?.trim();
   const cleanExcerpt = replyToExcerpt?.replace(/\s+/g, " ").trim();
   if (!cleanTask && !cleanExcerpt) return null;
@@ -32,12 +37,14 @@ export function DecisionOriginRow({
       <span className="decision-origin-excerpt">
         {cleanTask ? (
           <>
-            {"来自后台任务"}
+            {t("decision.fromBackgroundTask")}
             <strong>{`「${cleanTask}」`}</strong>
           </>
         ) : null}
         {cleanTask && cleanExcerpt ? " · " : null}
-        {cleanExcerpt ? `对应「${cleanExcerpt}」` : null}
+        {cleanExcerpt
+          ? t("decision.corresponding", { text: cleanExcerpt })
+          : null}
       </span>
     </>
   );
@@ -58,7 +65,7 @@ export function DecisionOriginRow({
             }
             jumpToQuotedMessage(replyToMessageId);
           }}
-          title="点击定位对应用户消息"
+          title={t("decision.jumpTitle")}
           type="button"
         >
           {content}
@@ -168,7 +175,7 @@ export function DecisionCard({
             </span>
           ) : null}
           <span className="decision-settled-text">{title}</span>
-          {settledSummary ?? subtitle ? (
+          {(settledSummary ?? subtitle) ? (
             <span className="decision-settled-sub">
               {settledSummary ?? subtitle}
             </span>
@@ -204,11 +211,7 @@ export function DecisionCard({
             <div className="flex shrink-0 items-start pt-0.5">{leading}</div>
           ) : null}
           {icon ? (
-            <span
-              aria-hidden="true"
-              className="decision-icon"
-              data-tone={tone}
-            >
+            <span aria-hidden="true" className="decision-icon" data-tone={tone}>
               {icon}
             </span>
           ) : null}

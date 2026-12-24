@@ -3,6 +3,7 @@ import type { Attachment } from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import { shouldStopOnEscape } from "@/lib/conversations/held-supplements";
 import type { DictationSession, DictationState } from "@/lib/dictation/session";
+import { t } from "@/lib/i18n";
 import { UploadingHint } from "./composer-helpers";
 import { type ComposerDraft, canSendDraft } from "./draft";
 import { busySendAriaLabel, busySendTitle } from "./submission-policy";
@@ -126,8 +127,12 @@ export function useComposerSendability(params: UseComposerSendabilityParams) {
    * The same arrow either way, because it is the same gesture, but a screen reader is told which of
    * the two it is about to do.
    */
-  const sendLabel = parking ? busySendAriaLabel(busySendMode) : "发送消息";
-  const sendTitle = parking ? busySendTitle(busySendMode) : "发送消息 (Enter)";
+  const sendLabel = parking
+    ? busySendAriaLabel(busySendMode)
+    : t("composer.sendMessage");
+  const sendTitle = parking
+    ? busySendTitle(busySendMode)
+    : t("composer.sendMessageEnter");
   const preventFocusLoss = (event: { preventDefault: () => void }) => {
     event.preventDefault();
   };

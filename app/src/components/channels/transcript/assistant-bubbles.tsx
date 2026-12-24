@@ -25,9 +25,10 @@ import { tryOpenActiveModelPicker } from "@/lib/chat/quote-event";
 import {
   nextWaitingCopyIndex,
   pickWaitingCopyIndex,
-  WAITING_COPY_POOL,
   WAITING_COPY_ROTATE_MS,
+  waitingCopyPool,
 } from "@/lib/chat/waiting-copy";
+import { getLocale, t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { WorkEntry } from "./turn-compaction";
 export let lastWaitingCopyIndex: number | undefined;
@@ -45,6 +46,8 @@ export function AssistantWaitingDots({
   label?: string | undefined;
   seed?: string | number | undefined;
 }) {
+  useT();
+  const pool = waitingCopyPool(getLocale());
   const explicitLabel = label?.trim().replace(/[.…\s]+$/u, "") || undefined;
   const [copyIndex, setCopyIndex] = useState<number>(() => {
     const next = pickWaitingCopyIndex(seed, lastWaitingCopyIndex);
@@ -75,8 +78,7 @@ export function AssistantWaitingDots({
     };
   }, [explicitLabel]);
 
-  const displayLabel =
-    explicitLabel ?? WAITING_COPY_POOL[copyIndex] ?? WAITING_COPY_POOL[0] ?? "";
+  const displayLabel = explicitLabel ?? pool[copyIndex] ?? pool[0] ?? "";
 
   return (
     <div
@@ -90,7 +92,7 @@ export function AssistantWaitingDots({
         </span>
       ) : null}
       <span
-        aria-label={displayLabel || "等待回复"}
+        aria-label={displayLabel || t("bubbles.waitingAria")}
         className="chat-wait-dots"
         role="status"
       >
@@ -346,6 +348,7 @@ export function AssistantNoAnswerBubble({
   stoppedOnly?: boolean | undefined;
   work?: WorkEntry | undefined;
 }) {
+  useT();
   const [workOpen] = useTimelineOpen(work?.key ?? "");
   const calls = work && !showToolActivity ? work.calls : [];
   const showWork = Boolean(
@@ -409,9 +412,9 @@ export function AssistantNoAnswerBubble({
                 <span className="chat-noanswer-text min-w-0 break-words">
                   {stopped
                     ? explained
-                      ? "◼ 已停止"
-                      : "◼ 已停止，这一轮没有回答"
-                    : "这一轮没有回答"}
+                      ? t("bubbles.stopped")
+                      : t("bubbles.stoppedNoAnswer")
+                    : t("bubbles.noAnswer")}
                 </span>
                 {onRetry ? (
                   <Button onClick={onRetry} size="sm" type="button">
@@ -419,13 +422,13 @@ export function AssistantNoAnswerBubble({
                       aria-hidden="true"
                       className="size-3.5 shrink-0"
                     />
-                    {"重试"}
+                    {t("common.retry")}
                   </Button>
                 ) : null}
               </div>
             ) : stopped ? (
               <div className="chat-stopped-mark" data-testid="turn-stopped">
-                {"◼ 已停止"}
+                {t("bubbles.stopped")}
               </div>
             ) : null}
             {fallbackNote ? (
@@ -464,6 +467,7 @@ export function Stopped({
   onWithdraw?: () => Promise<void> | void;
   reason: string;
 }) {
+  const t = useT();
   const friendly = friendlyError(reason);
   const [open, setOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -476,7 +480,7 @@ export function Stopped({
       setCopied(true);
     },
     {
-      errorToast: "复制失败，请手动展开并选择错误详情复制。",
+      errorToast: t("bubbles.copyErrorFailed"),
     },
   );
   const settingsLink = friendly.settingsLink;
@@ -527,7 +531,7 @@ export function Stopped({
                   onClick={() => setOpen((value) => !value)}
                   type="button"
                 >
-                  {open ? "收起详情" : "查看详情"}
+                  {open ? t("group.collapseDetails") : t("common.viewDetails")}
                 </button>
               ) : null}
               {showCopy ? (
@@ -550,7 +554,7 @@ export function Stopped({
                       className="size-3.5 shrink-0"
                     />
                   )}
-                  {copied ? "已复制" : "复制错误详情"}
+                  {copied ? t("common.copied") : t("bubbles.copyErrorDetail")}
                 </button>
               ) : null}
             </div>
@@ -589,7 +593,7 @@ export function Stopped({
                 variant={switchPrimary ? "default" : "outline"}
               >
                 <IconSparkles className="size-3.5 shrink-0" />
-                {"切换模型"}
+                {t("bubbles.switchModel")}
               </Button>
             ) : null}
             {onWithdraw ? (
@@ -602,13 +606,17 @@ export function Stopped({
                 variant="outline"
               >
                 <IconArrowBackUp className="size-3.5 shrink-0" />
-                {withdrawing ? "撤回中…" : showRetry ? "撤回" : "撤回这条消息"}
+                {withdrawing
+                  ? t("msg.withdrawing")
+                  : showRetry
+                    ? t("msg.withdraw")
+                    : t("bubbles.withdrawThis")}
               </Button>
             ) : null}
             {showRetry ? (
               <Button onClick={onRetry} size="sm" type="button">
                 <IconRefresh className="size-3.5 shrink-0" />
-                {"重试"}
+                {t("common.retry")}
               </Button>
             ) : null}
           </div>

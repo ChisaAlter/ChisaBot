@@ -20,6 +20,7 @@ import type { ThreadActivity } from "@/lib/conversations/bot-thread";
 import { lastUserIndex } from "@/lib/conversations/regenerate";
 import { ensureThreadUnpaused } from "@/lib/conversations/thread-inbox";
 import { useComputerAvailable } from "@/lib/deployment/queries";
+import { t, useT } from "@/lib/i18n";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { HISTORY_UNAVAILABLE_NOTICE, turnAnswered } from "./chat-helpers";
 import { HistoryNotice } from "./history-notice";
@@ -77,6 +78,7 @@ type UseChannelControlsParams = {
 };
 
 export function useChannelControls(params: UseChannelControlsParams) {
+  useT();
   const {
     activity,
     agent,
@@ -182,8 +184,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
   );
   const handlePendingQuestionAnswer = useCallback(
     async (response: string) => {
-      if (chatBusy || threadLive)
-        throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+      if (chatBusy || threadLive) throw new Error(t("channelChat.agentBusy"));
       await ensureThreadUnpaused(channel.threadId);
       return noticeCallbacksRef.current.say(response, [], []);
     },
@@ -263,7 +264,7 @@ export function useChannelControls(params: UseChannelControlsParams) {
             className="pb-2 text-sm text-muted-foreground break-words"
             role="status"
           >
-            {"这个机器人已被删除。对话还能看，但它不会再回复。"}
+            {t("channelChat.botDeleted")}
           </p>
         )}
       </div>

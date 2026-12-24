@@ -1,4 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton";
+import { t, useT } from "@/lib/i18n";
 
 /**
  * The shape of a conversation, while it is still being fetched. Shaped like what is coming rather
@@ -16,9 +17,10 @@ const RESTORING_ANSWER_LINES = [
 ] as const;
 
 export function RestoringTranscript() {
+  useT();
   return (
     // One announcement, with every bar hidden from it: nine empty shapes read aloud is worse.
-    <div aria-label={"正在加载此会话"} role="status">
+    <div aria-label={t("restoring.loading")} role="status">
       <div aria-hidden="true" className="flex justify-end pb-5">
         <Skeleton className="h-10 w-64 rounded-[18px] bg-muted/40 motion-reduce:animate-none" />
       </div>

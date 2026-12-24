@@ -101,6 +101,7 @@ import {
   usePendingBot,
 } from "@/lib/chat/pending-switch";
 import { botUi } from "@/lib/chat/ui-memory";
+import { t, useT } from "@/lib/i18n";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
@@ -240,7 +241,7 @@ export function resolveSearchHitBotName(
     const speaker = botNameById.get(hit.agentId);
     if (speaker) return speaker;
   }
-  if (agentIds.length > 1) return "群聊";
+  if (agentIds.length > 1) return t("sidebar.groupChat");
   const first = agentIds[0];
   return first ? botNameById.get(first) : undefined;
 }
@@ -338,6 +339,7 @@ function SearchHitRow({
   /** 同一会话有多条命中时点击徽章展开该会话全部命中。 */
   onExpandChannel?: (channelId: string) => void;
 }) {
+  const t = useT();
   const now = useRelativeNow();
   // CB-106 r2：摘要里的 markdown 图片显示成「[图片]」；时间写成「最近活动 8分钟前」。
   const clean = cleanSearchSnippet(hit.snippet, hit.highlight);
@@ -395,13 +397,13 @@ function SearchHitRow({
       </Link>
       {hasMultiBadge && onExpandChannel ? (
         <button
-          aria-label={`展开 ${matchCount} 条匹配`}
+          aria-label={t("sidebar.expandMatches", { count: matchCount })}
           className="absolute right-2 top-2 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary tabular-nums transition-colors hover:bg-primary/25"
           data-testid="search-hit-multi-badge"
           onClick={() => onExpandChannel(hit.channelId)}
           type="button"
         >
-          {`${matchCount} 条匹配`}
+          {t("sidebar.matchCount", { count: matchCount })}
         </button>
       ) : null}
     </div>
@@ -436,19 +438,21 @@ function SearchBotRow({
   conversation: BotConversationTarget | undefined;
   attention: BotAttention | undefined;
 }) {
+  const t = useT();
   const closeDrawer = useCloseMobileDrawer();
   const waiting = attention ? needsInput(attention) : 0;
   const unread = !selected && attention ? attention.unread > 0 : false;
   const paused = attention?.paused ?? false;
   const status = paused
-    ? "已暂停"
+    ? t("sidebar.paused")
     : main
-      ? "主机器人"
+      ? t("sidebar.mainBot")
       : conversation
         ? undefined
-        : "开始对话";
+        : t("sidebar.startChat");
   const subtitle =
-    bot.title?.trim() || (conversation ? "打开最近对话" : "尚未开始对话");
+    bot.title?.trim() ||
+    (conversation ? t("sidebar.openRecent") : t("sidebar.noChatYet"));
   const body = (
     <>
       <span className="glass-bot-ava shrink-0">
@@ -562,6 +566,7 @@ const BotRow = memo(function BotRow({
   onSelect?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
 }) {
+  const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuMount = usePresenceMount(menuOpen);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -651,17 +656,17 @@ const BotRow = memo(function BotRow({
           <span className="truncate">{bot.name}</span>
         </span>
         {paused ? (
-          <span className="glass-item-s">{"已暂停"}</span>
+          <span className="glass-item-s">{t("sidebar.paused")}</span>
         ) : null}
       </span>
       {main ? (
-        <span className="sr-only">主机器人</span>
+        <span className="sr-only">{t("sidebar.mainBot")}</span>
       ) : bot.pinned ? (
         <span
-          aria-label="已固定"
+          aria-label={t("sidebar.pinned")}
           className="shrink-0 text-muted-foreground/75"
           role="img"
-          title="已固定"
+          title={t("sidebar.pinned")}
         >
           <IconPin className="size-3.5" />
         </span>
@@ -716,9 +721,9 @@ const BotRow = memo(function BotRow({
         <DropdownMenuTrigger
           render={
             <button
-              aria-label={`${bot.name} 机器人菜单`}
+              aria-label={t("sidebar.botMenuAria", { name: bot.name })}
               className="glass-bot-more"
-              title={"机器人菜单"}
+              title={t("sidebar.botMenu")}
               type="button"
             />
           }
@@ -803,15 +808,19 @@ function BotMenuContent({
   onHistory?: () => void;
   onSelect?: () => void;
 }) {
+  const t = useT();
   const icon = "size-[18px] shrink-0 opacity-80";
   // 菜单离左栏卡片右边 8px、顶边与机器人行齐平（DESIGN.md §34.3），而不是挨着 ⋯ 小按钮压在卡片上。
   const anchor = useMemo(
     () =>
-      snapAnchor(openTriggerByLabel(`${bot.name} 机器人菜单`), {
-        x: ".glass-side-card",
-        y: ".glass-bot-row",
-      }),
-    [bot.name],
+      snapAnchor(
+        openTriggerByLabel(t("sidebar.botMenuAria", { name: bot.name })),
+        {
+          x: ".glass-side-card",
+          y: ".glass-bot-row",
+        },
+      ),
+    [bot.name, t],
   );
   const closeDrawer = useCloseMobileDrawer();
   const finishNavigation = useCallback(() => {
@@ -846,7 +855,7 @@ function BotMenuContent({
         }
       >
         <IconUserCircle className={icon} />
-        <span className="min-w-0 flex-1">{"机器人资料"}</span>
+        <span className="min-w-0 flex-1">{t("sidebar.botProfile")}</span>
       </DropdownMenuItem>
       <BotChatMenuItems
         agentId={bot.id}
@@ -865,14 +874,14 @@ function BotMenuContent({
             <IconStar className={icon} />
           )}
           <span className="min-w-0 flex-1">
-            {main ? "取消主机器人" : "设为主机器人"}
+            {main ? t("sidebar.unsetMain") : t("sidebar.setMain")}
           </span>
         </DropdownMenuItem>
       ) : null}
       {main && onReplaceMain ? (
         <DropdownMenuItem className="glass-mi" onClick={onReplaceMain}>
           <IconArrowsExchange className={icon} />
-          <span className="min-w-0 flex-1">{"更换主机器人…"}</span>
+          <span className="min-w-0 flex-1">{t("sidebar.replaceMain")}</span>
         </DropdownMenuItem>
       ) : null}
       {onTogglePinned ? (
@@ -883,14 +892,14 @@ function BotMenuContent({
             <IconPin className={icon} />
           )}
           <span className="min-w-0 flex-1">
-            {bot.pinned ? "取消固定" : "固定在顶部"}
+            {bot.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
           </span>
         </DropdownMenuItem>
       ) : null}
       {paused ? (
         <DropdownMenuItem className="glass-mi" onClick={onResume}>
           <IconPlayerPause className={icon} />
-          <span className="min-w-0 flex-1">{"恢复运行"}</span>
+          <span className="min-w-0 flex-1">{t("sidebar.resume")}</span>
         </DropdownMenuItem>
       ) : null}
       {/* 主机器人不能从菜单直接删（CB-091）：先取消或更换主机器人。 */}
@@ -903,7 +912,7 @@ function BotMenuContent({
             variant="destructive"
           >
             <IconTrash className={icon} />
-            <span className="min-w-0 flex-1">{"删除机器人…"}</span>
+            <span className="min-w-0 flex-1">{t("sidebar.deleteBot")}</span>
           </DropdownMenuItem>
         </>
       ) : null}
@@ -924,6 +933,7 @@ function HiddenChatBotRow({
   onSelect?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
 }) {
+  const t = useT();
   const current = useCurrentBotChat();
   const agents = useQuery(agentListQueryOptions());
   if (!current || known.has(current.agentId)) return null;
@@ -940,7 +950,7 @@ function HiddenChatBotRow({
   return (
     <>
       <div className="glass-sec">
-        <span>{"当前对话"}</span>
+        <span>{t("sidebar.currentChat")}</span>
       </div>
       <div className="glass-bot-list mb-2">
         <HiddenBotRow
@@ -965,6 +975,7 @@ function HiddenBotRow({
   onSelect?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
 }) {
+  const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuMount = usePresenceMount(menuOpen);
   const onMenuOpenChangeRef = useRef(onMenuOpenChange);
@@ -1003,9 +1014,9 @@ function HiddenBotRow({
         <DropdownMenuTrigger
           render={
             <button
-              aria-label={`${bot.name} 机器人菜单`}
+              aria-label={t("sidebar.botMenuAria", { name: bot.name })}
               className="glass-bot-more"
-              title={"机器人菜单"}
+              title={t("sidebar.botMenu")}
               type="button"
             />
           }
@@ -1030,6 +1041,7 @@ function HiddenBotRow({
 }
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+  const t = useT();
   const emphasis = useMessageListEmphasis();
   const channels = useInfiniteQuery(channelListQueryOptions());
   const hiddenChannelIds = useOptimisticDeletedChannelIds();
@@ -1081,10 +1093,22 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   // 未读仍优先。没有未读时，回到该 Bot 上次打开的话题。
   const conversationTargetByBot = useMemo(
     () =>
-      botConversationTargetsFor(orderedIds, visibleChannelsData, attentionById, (id) =>
-        id === routeBotId && activeChannelId ? activeChannelId : botUi(id)?.lastChannelId,
+      botConversationTargetsFor(
+        orderedIds,
+        visibleChannelsData,
+        attentionById,
+        (id) =>
+          id === routeBotId && activeChannelId
+            ? activeChannelId
+            : botUi(id)?.lastChannelId,
       ),
-    [orderedIds, visibleChannelsData, attentionById, activeChannelId, routeBotId],
+    [
+      orderedIds,
+      visibleChannelsData,
+      attentionById,
+      activeChannelId,
+      routeBotId,
+    ],
   );
   // 空闲时预取主机器人和左栏前几个的对话，切过去就是现成的（DESIGN.md §83）。
   usePrefetchBotChats(orderedIds, conversationTargetByBot, routeBotId);
@@ -1215,17 +1239,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         id={rosterIdForScope("app")}
       >
         <section
-          aria-label={searching ? "搜索结果" : "机器人"}
+          aria-label={
+            searching ? t("sidebar.searchResults") : t("sidebar.bots")
+          }
           className="glass-card glass-side-card a-sidebar-card min-h-0 flex-1"
           data-surface="bare"
           ref={cardRef}
         >
           <div className="chat-sidebar-caption">
             <button
-              aria-label="搜索会话"
+              aria-label={t("sidebar.searchChats")}
               className="chat-shortcut"
               onClick={requestSidebarSearchFocus}
-              title="搜索会话"
+              title={t("sidebar.searchChats")}
               type="button"
             >
               <IconSearch aria-hidden size={17} stroke={1.8} />
@@ -1241,12 +1267,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           <SidebarSearchField />
           {!searching ? (
             <div className="side-sec-label">
-              <span>{"我的 Bot"}</span>
+              <span>{t("sidebar.myBots")}</span>
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <button
-                      aria-label={"新建机器人"}
+                      aria-label={t("sidebar.newBot")}
                       className="side-sec-add"
                       onClick={openCreateBot}
                       type="button"
@@ -1256,7 +1282,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   <IconPlus className="size-3.5" />
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={6}>
-                  {"新建机器人"}
+                  {t("sidebar.newBot")}
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -1268,7 +1294,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             >
               {/* 紧凑筛选胶囊条（机器人 / 角色 / 时间范围 / 当前对话 + 一键清除） */}
               <fieldset
-                aria-label="搜索筛选条件"
+                aria-label={t("sidebar.searchFilters")}
                 className="flex min-w-0 items-center justify-between gap-1.5 border-0 px-2 pb-1.5"
                 data-testid="sidebar-search-filters"
               >
@@ -1289,12 +1315,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       }
                     >
                       {filterAgentId
-                        ? `机器人: ${botNameById.get(filterAgentId) ?? "已选"}`
-                        : "机器人"}
+                        ? t("sidebar.filter.botSelected", {
+                            name:
+                              botNameById.get(filterAgentId) ??
+                              t("sidebar.filter.selected"),
+                          })
+                        : t("sidebar.filter.bot")}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="min-w-36">
                       <DropdownMenuItem onClick={() => setFilterAgentId(null)}>
-                        {"全部机器人"}
+                        {t("sidebar.filter.allBots")}
                       </DropdownMenuItem>
                       {ordered.map((bot) => (
                         <DropdownMenuItem
@@ -1323,22 +1353,22 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       }
                     >
                       {filterRole === "user"
-                        ? "角色: 用户"
+                        ? t("sidebar.filter.roleUser")
                         : filterRole === "assistant"
-                          ? "角色: 助手"
-                          : "角色"}
+                          ? t("sidebar.filter.roleAssistant")
+                          : t("sidebar.filter.role")}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="min-w-28">
                       <DropdownMenuItem onClick={() => setFilterRole(null)}>
-                        {"全部角色"}
+                        {t("sidebar.filter.allRoles")}
                       </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => setFilterRole("user")}>
-                        {"用户"}
+                        {t("sidebar.filter.user")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => setFilterRole("assistant")}
                       >
-                        {"助手"}
+                        {t("sidebar.filter.assistant")}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -1359,33 +1389,33 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       }
                     >
                       {filterDateRange === "7d"
-                        ? "近 7 天"
+                        ? t("sidebar.filter.last7")
                         : filterDateRange === "30d"
-                          ? "近 30 天"
+                          ? t("sidebar.filter.last30")
                           : filterDateRange === "90d"
-                            ? "近 90 天"
-                            : "时间"}
+                            ? t("sidebar.filter.last90")
+                            : t("sidebar.filter.date")}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="min-w-28">
                       <DropdownMenuItem
                         onClick={() => setFilterDateRange(null)}
                       >
-                        {"全部时间"}
+                        {t("sidebar.filter.allTime")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => setFilterDateRange("7d")}
                       >
-                        {"近 7 天"}
+                        {t("sidebar.filter.last7")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => setFilterDateRange("30d")}
                       >
-                        {"近 30 天"}
+                        {t("sidebar.filter.last30")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => setFilterDateRange("90d")}
                       >
-                        {"近 90 天"}
+                        {t("sidebar.filter.last90")}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -1408,8 +1438,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       type="button"
                     >
                       {filterChannelId && filterChannelId !== activeChannelId
-                        ? `会话: ${channelById.get(filterChannelId)?.name ?? "已选"}`
-                        : "当前对话"}
+                        ? t("sidebar.filter.channelSelected", {
+                            name:
+                              channelById.get(filterChannelId)?.name ??
+                              t("sidebar.filter.selected"),
+                          })
+                        : t("sidebar.currentChat")}
                     </button>
                   ) : null}
                 </div>
@@ -1421,7 +1455,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     onClick={clearSearchFilters}
                     type="button"
                   >
-                    {"清除"}
+                    {t("sidebar.filter.clear")}
                   </button>
                 ) : null}
               </fieldset>
@@ -1431,12 +1465,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   className="px-2.5 pb-1 text-[10.5px] text-muted-foreground"
                   data-testid="sidebar-search-approx-note"
                 >
-                  {"1:1 旧消息按会话时间近似筛选"}
+                  {t("sidebar.filter.approxNote")}
                 </div>
               ) : null}
 
               <div className="glass-sec flex items-center justify-between">
-                <span>{`搜索“${trimmedSearch}”`}</span>
+                <span>{t("sidebar.searchFor", { query: trimmedSearch })}</span>
                 {!contentSearch.isSearching &&
                 visibleChannels.length + extraHits.length > 0 ? (
                   <span className="text-[11px] tabular-nums text-muted-foreground">
@@ -1446,7 +1480,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               </div>
               {/* CB-106 r2 / CB-157：读屏的 listbox；每条结果外面包一层 option，和输入框的 combobox 对上。 */}
               <div
-                aria-label={"搜索结果"}
+                aria-label={t("sidebar.searchResults")}
                 className="glass-side-scroll"
                 id={SEARCH_RESULTS_ID}
                 ref={scrollRoot}
@@ -1458,11 +1492,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       <div className="py-4">
                         <Empty className="border border-dashed min-h-[30dvh]">
                           <EmptyHeader>
-                            <EmptyTitle>{"搜索暂时不可用"}</EmptyTitle>
+                            <EmptyTitle>
+                              {t("sidebar.searchUnavailable")}
+                            </EmptyTitle>
                             <EmptyDescription className="text-pretty">
-                              {
-                                "消息正文搜索没成功，请稍后再试。机器人、会话名和摘要的匹配结果仍会显示在下面（如果有）。"
-                              }
+                              {t("sidebar.searchUnavailableDesc")}
                             </EmptyDescription>
                           </EmptyHeader>
                         </Empty>
@@ -1472,9 +1506,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       <div className="py-4">
                         <Empty className="border border-dashed min-h-[30dvh]">
                           <EmptyHeader>
-                            <EmptyTitle>{"没有会话匹配您的搜索"}</EmptyTitle>
+                            <EmptyTitle>{t("sidebar.searchEmpty")}</EmptyTitle>
                             <EmptyDescription className="text-pretty">
-                              {`“${trimmedSearch}”不在机器人、会话名、摘要或消息正文里。`}
+                              {t("sidebar.searchEmptyDesc", {
+                                query: trimmedSearch,
+                              })}
                             </EmptyDescription>
                           </EmptyHeader>
                         </Empty>
@@ -1483,7 +1519,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     {matchedBots.length > 0 ? (
                       <>
                         <div className="glass-sec" role="presentation">
-                          <span>{"机器人"}</span>
+                          <span>{t("sidebar.bots")}</span>
                         </div>
                         {matchedBots.map((bot) => (
                           <div
@@ -1508,14 +1544,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       extraHits.length > 0 ||
                       contentSearch.isSearching) ? (
                       <div className="glass-sec" role="presentation">
-                        <span>{"会话与消息"}</span>
+                        <span>{t("sidebar.chatsAndMessages")}</span>
                       </div>
                     ) : null}
                     {contentSearch.isSearching &&
                     visibleChannels.length === 0 &&
                     extraHits.length === 0 ? (
                       <div className="px-2 py-3 text-[12px] text-muted-foreground">
-                        {"正在搜索消息…"}
+                        {t("sidebar.searchingMessages")}
                       </div>
                     ) : null}
                     <AnimatePresence initial={false}>
@@ -1619,7 +1655,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 {rosterLoading ? (
                   <div
                     aria-busy="true"
-                    aria-label={"正在加载机器人列表"}
+                    aria-label={t("sidebar.loadingBots")}
                     className="flex flex-col gap-1 px-1 py-1"
                     data-testid="sidebar-roster-skeleton"
                     role="status"
@@ -1644,7 +1680,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     role="alert"
                   >
                     <p className="text-[12.5px] text-destructive">
-                      {"机器人列表暂时无法加载"}
+                      {t("sidebar.rosterError")}
                     </p>
                     <Button
                       data-testid="sidebar-roster-retry"
@@ -1655,7 +1691,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       variant="outline"
                     >
                       <IconRefresh className="size-3.5" />
-                      {agents.isFetching ? "重试中…" : "重试"}
+                      {agents.isFetching
+                        ? t("sidebar.retrying")
+                        : t("sidebar.retry")}
                     </Button>
                   </div>
                 ) : (
@@ -1675,7 +1713,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         type="button"
                       >
                         <IconPlus className="size-4" />
-                        {"新建一个机器人"}
+                        {t("sidebar.createBot")}
                       </button>
                     ) : null}
                   </>

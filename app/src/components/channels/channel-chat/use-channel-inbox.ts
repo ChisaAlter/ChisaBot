@@ -11,10 +11,7 @@ import { toast } from "@/components/ui/toast";
 import { useWindowEvent } from "@/hooks";
 import type { BotCoreAdmissionHandle } from "@/lib/agent-core/core-admission";
 import type { Attachment } from "@/lib/chat/attachment-state";
-import {
-  type BusySendMode,
-  getBusySendMode,
-} from "@/lib/chat/busy-send-mode";
+import { type BusySendMode, getBusySendMode } from "@/lib/chat/busy-send-mode";
 import {
   composerTargetPath,
   currentChatTargetPath,
@@ -48,6 +45,7 @@ import {
 } from "@/lib/conversations/thread-inbox";
 import { useThreadInbox } from "@/lib/conversations/use-thread-inbox";
 import { workerKeys } from "@/lib/conversations/workers";
+import { t } from "@/lib/i18n";
 import { newId } from "@/lib/new-id";
 import type { TriageOverrideAction } from "../../../../../shared/interaction-protocol";
 import {
@@ -346,12 +344,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         void reconcileStoredTail();
       }
     },
-    [
-      attachNextRun,
-      channel.threadId,
-      modelQueryClient,
-      reconcileStoredTail,
-    ],
+    [attachNextRun, channel.threadId, modelQueryClient, reconcileStoredTail],
   );
 
   /*
@@ -483,18 +476,12 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           // 本地 failed 项服务端没有对应行，传了必然 409。
           const sourceId = inboxSourceIdForRetry(item);
           void sayRef
-            .current(
-              text,
-              skillInstructions,
-              [],
-              contentOverride,
-              sourceId,
-            )
+            .current(text, skillInstructions, [], contentOverride, sourceId)
             .catch((error) => {
               const reason =
                 error instanceof Error && error.message
                   ? error.message
-                  : "发送失败，请稍后重试。";
+                  : t("channelChat.sendFailedLater");
               restoreFailedQueue(channel.threadId, [
                 { ...item, status: "failed", error: reason },
               ]);
@@ -511,7 +498,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         toast.error(
           error instanceof Error && error.message
             ? error.message
-            : "发送失败，请稍后重试。",
+            : t("channelChat.sendFailedLater"),
         );
       });
     },
@@ -536,8 +523,8 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         if (!res.withdrawn) {
           toast.error(
             res.alreadyRead
-              ? "消息已被 AI 读取。"
-              : "还未确认撤回，请稍后重试。",
+              ? t("channelChat.messageReadByAi")
+              : t("channelChat.withdrawUnconfirmed"),
           );
         }
       });
@@ -568,7 +555,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           body?.code === "workspace_conflict" ||
           body?.error === "workspace_conflict";
         const serverMessage = isWorkspaceConflict
-          ? "当前对话正在操作同一工作区或浏览器，暂不能同时恢复原任务到后台。"
+          ? t("channelChat.workspaceBusy")
           : typeof body?.error === "string" && body.error.trim()
             ? body.error.trim()
             : typeof body?.message === "string" && body.message.trim()
@@ -615,9 +602,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
             }
             return next;
           });
-          toast.info(
-            serverMessage || "该消息已进入执行阶段，已同步最新路由状态。",
-          );
+          toast.info(serverMessage || t("channelChat.executionSynced"));
           await Promise.all([
             modelQueryClient.invalidateQueries({
               queryKey: workerKeys.thread(channel.threadId),
@@ -626,7 +611,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
           ]);
           return;
         }
-        throw new Error(serverMessage || "切换路由失败，请稍后重试。");
+        throw new Error(serverMessage || t("triage.switchFailed"));
       }
       const body = (await response.json()) as {
         committedAction?: unknown;
@@ -713,7 +698,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         reportBudgetEvent("SEND_REPLY_HANG");
         void reconcileStoredTail();
         void runPromise.catch(() => undefined);
-        throw new Error("回答迟迟没回来，已释放当前等待。请重试或刷新查看。");
+        throw new Error(t("channelChat.answerTimeout"));
       }
       return await runPromise;
     },
@@ -738,7 +723,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
         ) {
           turnFailure.current =
             unfinishedTurnReason(options.agent.messages as never, new Set()) ??
-            "工具执行失败。";
+            t("channelChat.toolFailed");
         }
         return result;
       } finally {
@@ -762,8 +747,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
   useThreadInbox(channel.threadId, agent, runInboxTurn as never, {
     pullServerTurns: false,
     turnRunning: turnsInFlight > 0,
-    canFlush: () =>
-      turnsRef.current === 0 && turnFailure.current === null,
+    canFlush: () => turnsRef.current === 0 && turnFailure.current === null,
   });
 
   /**
@@ -822,7 +806,7 @@ export function useChannelInbox(params: UseChannelInboxParams) {
     const messageId = newId();
     const outcome = await queueMessage(
       channel.threadId,
-      "把当前任务转入后台继续",
+      t("channelChat.moveToBackground"),
       messageId,
       {
         mode: "smart",
@@ -830,7 +814,9 @@ export function useChannelInbox(params: UseChannelInboxParams) {
       },
     );
     if (outcome === "send")
-      await sayRef.current("把当前任务转入后台继续").catch(() => undefined);
+      await sayRef
+        .current(t("channelChat.moveToBackground"))
+        .catch(() => undefined);
   }, [channel.threadId, recordInboxTriage, sayRef]);
 
   return {

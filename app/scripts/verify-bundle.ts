@@ -24,8 +24,10 @@ export const MAX_SHELL_COMMON_GZIP_BYTES = 35_000;
 export const MAX_CHAT_SHELL_COMBINED_GZIP_BYTES = 105_000;
 // Global modulepreloads include the shared i18n dictionary chunk (#948); keep ~3-4% headroom
 // over the current build so dictionary additions are caught before they bloat every first screen.
-export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 820_000;
-export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 255_000;
+// Wave 2 i18n coverage added ~500 chat/settings/login keys to both dictionaries; the budget was
+// raised once to fit them while keeping the same ~3% headroom.
+export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 910_000;
+export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 290_000;
 export const MAX_MAIN_CSS_RAW_BYTES = 950_000;
 export const MAX_MAIN_CSS_GZIP_BYTES = 160_000;
 export const MAX_INDEX_HTML_RAW_BYTES = 40_000;
@@ -389,7 +391,9 @@ export function verifyBundleArtifacts(
     for (const [group, budget] of Object.entries(FIRST_SCREEN_GZIP_BUDGETS)) {
       const gzipBytes = input.firstScreenGzipBytes[group];
       if (gzipBytes === undefined) {
-        errors.push(`Missing first-screen gzip measurement for group "${group}"`);
+        errors.push(
+          `Missing first-screen gzip measurement for group "${group}"`,
+        );
         continue;
       }
       if (gzipBytes > budget) {
@@ -426,7 +430,9 @@ export function verifyDistDirectory(distDir: string): BundleVerificationResult {
   if (!entrySrc) {
     return {
       ok: false,
-      errors: [`Could not find <script type="module" src="..."> in ${htmlPath}`],
+      errors: [
+        `Could not find <script type="module" src="..."> in ${htmlPath}`,
+      ],
       globalPreloads: extractStaticModulePreloads(html),
     };
   }
@@ -568,7 +574,9 @@ export function verifyDistDirectory(distDir: string): BundleVerificationResult {
     } catch {
       // Corrupt, missing or stale originals are all invalid build outputs.
     }
-    result.errors.push(`Compressed asset does not match the final output: ${name}`);
+    result.errors.push(
+      `Compressed asset does not match the final output: ${name}`,
+    );
   }
   return { ...result, ok: !result.errors.length };
 }

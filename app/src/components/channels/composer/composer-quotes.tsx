@@ -7,6 +7,7 @@ import {
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
 import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
+import { t, useT } from "@/lib/i18n";
 import { useRetainedValue } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +41,7 @@ export function ComposerQuotes({
   onClearAll,
   onReveal = defaultRevealQuote,
 }: ComposerQuotesProps) {
+  useT();
   const open = quotes.length > 0;
   const retainedQuotes = useRetainedValue(open ? quotes : null);
   const shownQuotes = retainedQuotes ?? [];
@@ -59,7 +61,7 @@ export function ComposerQuotes({
     <SmoothCollapse open={open} unmountOnExit>
       {shownQuotes.length > 0 ? (
         <section
-          aria-label="已引用的上下文"
+          aria-label={t("quotes.contextAria")}
           className={cn(
             "composer-quote-bar",
             multiple && "flex-col items-stretch gap-1.5",
@@ -78,7 +80,7 @@ export function ComposerQuotes({
                 type="button"
               >
                 <QuoteElbowIcon className="composer-quote-icon" />
-                <span>{`已引用 ${shownQuotes.length} 段内容`}</span>
+                <span>{t("quotes.count", { count: shownQuotes.length })}</span>
                 <IconChevronDown
                   aria-hidden="true"
                   className={cn(
@@ -88,33 +90,33 @@ export function ComposerQuotes({
                 />
               </button>
               <button
-                aria-label="清空全部引用"
+                aria-label={t("quotes.clearAll")}
                 className="inline-flex h-6 shrink-0 items-center rounded-md px-2 text-xs text-[var(--ink-3)] outline-none transition-colors hover:bg-[var(--control-bg)] hover:text-[var(--ink-1)]"
                 data-testid="composer-quotes-clear-all"
                 disabled={!open}
                 onClick={onClearAll}
-                title="清空全部引用"
+                title={t("quotes.clearAll")}
                 type="button"
               >
-                {"清空"}
+                {t("quotes.clear")}
               </button>
             </div>
           ) : multiple ? (
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-3)]">
                 <QuoteElbowIcon className="composer-quote-icon" />
-                <span>{`已引用 ${shownQuotes.length} 段内容`}</span>
+                <span>{t("quotes.count", { count: shownQuotes.length })}</span>
               </span>
               <button
-                aria-label="清空全部引用"
+                aria-label={t("quotes.clearAll")}
                 className="inline-flex h-6 shrink-0 items-center rounded-md px-2 text-xs text-[var(--ink-3)] outline-none transition-colors hover:bg-[var(--control-bg)] hover:text-[var(--ink-1)]"
                 data-testid="composer-quotes-clear-all"
                 disabled={!open}
                 onClick={onClearAll}
-                title="清空全部引用"
+                title={t("quotes.clearAll")}
                 type="button"
               >
-                {"清空"}
+                {t("quotes.clear")}
               </button>
             </div>
           ) : null}
@@ -138,12 +140,16 @@ export function ComposerQuotes({
                     key={itemKey}
                   >
                     <button
-                      aria-label={`定位引用片段：${cleanPreview}`}
+                      aria-label={t("quotes.jumpAria", {
+                        preview: cleanPreview,
+                      })}
                       className="composer-quote-main cursor-pointer rounded-md py-0.5 text-left outline-none transition-colors hover:text-[var(--ink-1)]"
                       data-testid="composer-quote-jump"
                       disabled={!open}
                       onClick={() => onReveal(item)}
-                      title={`点击定位原消息：${cleanPreview}`}
+                      title={t("quotes.jumpTitle", {
+                        preview: cleanPreview,
+                      })}
                       type="button"
                     >
                       {multiple ? (
@@ -168,8 +174,8 @@ export function ComposerQuotes({
                       aria-label={
                         open
                           ? multiple
-                            ? `移除第 ${index + 1} 条引用`
-                            : "取消引用"
+                            ? t("quotes.removeAria", { index: index + 1 })
+                            : t("quotes.cancel")
                           : undefined
                       }
                       className="composer-reply-clear shrink-0"
@@ -185,8 +191,8 @@ export function ComposerQuotes({
                       title={
                         open
                           ? multiple
-                            ? `移除第 ${index + 1} 条引用`
-                            : "取消引用"
+                            ? t("quotes.removeAria", { index: index + 1 })
+                            : t("quotes.cancel")
                           : undefined
                       }
                       type="button"

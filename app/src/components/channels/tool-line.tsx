@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { useDrawnOnceOpened } from "@/components/chat/turn-timeline";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -38,6 +39,7 @@ export function ToolLine({
   output?: string;
   children?: ReactNode;
 }) {
+  useT();
   const [open, setOpen] = useState(false);
   const drawn = useDrawnOnceOpened(open);
   const visible = useToolActivityVisible();
@@ -69,7 +71,11 @@ export function ToolLine({
         className={cn("size-1.5 shrink-0 rounded-full", dotClass)}
       />
       <span className="shrink-0 font-medium">
-        {refused ? `已阻止：${label}` : failed ? `${label}，无法工作` : label}
+        {refused
+          ? t("toolLine.refused", { label })
+          : failed
+            ? t("toolLine.failed", { label })
+            : label}
       </span>
       {detail ? (
         <span className="truncate text-[var(--ink-4)]">{detail}</span>
@@ -113,7 +119,7 @@ export function ToolLine({
                 </pre>
                 {clipped.hidden ? (
                   <p className="mt-1 text-[var(--ink-4)]">
-                    {`（还有 ${clipped.hidden} 字没显示）`}
+                    {t("toolLine.hiddenChars", { count: clipped.hidden })}
                   </p>
                 ) : null}
               </>

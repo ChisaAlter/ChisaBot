@@ -6,6 +6,7 @@ import {
   useThreadWorkers,
   useWorkerAction,
 } from "@/lib/conversations/workers";
+import { t } from "@/lib/i18n";
 import type { ParallelTaskSummary } from "../../../../../shared/interaction-protocol";
 
 type UseChannelParallelTasksParams = {
@@ -59,7 +60,7 @@ export function useChannelParallelTasks(params: UseChannelParallelTasksParams) {
         toast.error(
           error instanceof Error && error.message
             ? error.message
-            : "停止后台任务失败，请稍后重试。",
+            : t("channelChat.stopBackgroundFailed"),
         );
       }
     },

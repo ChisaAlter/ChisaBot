@@ -1,4 +1,5 @@
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
+import { t, useT } from "@/lib/i18n";
 import { smoothScrollIntoView } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import "./turn-timeline.css";
@@ -522,6 +523,7 @@ export function ReplyQuote({
   className,
   testId = "reply-quote",
 }: ReplyQuoteProps) {
+  useT();
   const cleanExcerpt = excerpt.replace(/\s+/g, " ").trim();
   if (!cleanExcerpt) return null;
 
@@ -556,13 +558,16 @@ export function ReplyQuote({
 
   return (
     <button
-      aria-label={`跳转到${label}：${cleanExcerpt}`}
+      aria-label={t("replyQuote.jumpAria", {
+        label,
+        excerpt: cleanExcerpt,
+      })}
       className={cn("reply-quote-pill", className)}
       data-surface="inset"
       data-target-message-id={resolvedTargetId || undefined}
       data-testid={testId}
       onClick={handleClick}
-      title={`点击定位原消息：${cleanExcerpt}`}
+      title={t("replyQuote.jumpTitle", { excerpt: cleanExcerpt })}
       type="button"
     >
       <QuoteElbowIcon />

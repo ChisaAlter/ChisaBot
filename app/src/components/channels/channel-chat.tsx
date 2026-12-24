@@ -61,6 +61,7 @@ import {
 } from "@/lib/conversations/thread-messages";
 import { messagesStructurallyEqual } from "@/lib/conversations/use-conversation-sync";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
+import { t } from "@/lib/i18n";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { newId } from "@/lib/new-id";
 import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
@@ -584,15 +585,13 @@ export function ChannelChat({
     // 核心引擎未就绪：发送前 fail-closed 拦截，避免已确认不可用的运行时发出去后才失败。
     if (coreNotReadyRef.current) {
       const message =
-        coreBlockedMessageRef.current ??
-        "当前核心引擎暂时不可用，消息发送已暂停，请先完成上方修复后再发送。";
+        coreBlockedMessageRef.current ?? t("chat.coreUnavailable");
       toast.error(message);
       throw new Error(message);
     }
     // 当前模型下线时，保留草稿并直接打开当前对话的模型列表。
     if (modelMissingRef.current) {
-      const message =
-        "当前模型已失效（不在可用模型列表中），这一条没有发出去，请在下方更换模型后再发送。";
+      const message = t("channelChat.modelMissing");
       toast.error(message);
       tryOpenActiveModelPicker();
       throw new Error(message);
@@ -637,7 +636,7 @@ export function ChannelChat({
     });
     if (stopRequestedRef.current) {
       stopRequestedRef.current = false;
-      throw new Error("已停止发送。");
+      throw new Error(t("channelChat.stoppedSending"));
     }
     const target = agentRef.current;
     const existingMessageIds = new Set(
@@ -1269,9 +1268,14 @@ export function ChannelChat({
           <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col">
             <ConversationView
               agentName={draftProfile?.name}
-              starters={freshDraft && displayMessages.length === 0 && draftProfile ? (
-                <ChatStarters agent={draftProfile} disabled={sendLocked || !channel.active} />
-              ) : null}
+              starters={
+                freshDraft && displayMessages.length === 0 && draftProfile ? (
+                  <ChatStarters
+                    agent={draftProfile}
+                    disabled={sendLocked || !channel.active}
+                  />
+                ) : null
+              }
               agentId={runtimeAgentId}
               modelControl={modelControl}
               leadingControl={leadingControl}

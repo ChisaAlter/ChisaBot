@@ -23,6 +23,7 @@ import {
   threadUi,
 } from "@/lib/chat/ui-memory";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { t } from "@/lib/i18n";
 import { useKeptVisibility } from "@/lib/kept-visible";
 
 type UseComposerReplyQuoteParams = {
@@ -151,7 +152,7 @@ export function useComposerReplyQuote(params: UseComposerReplyQuoteParams) {
               merged.overBudget &&
               merged.quotes.length === replyQuotesRef.current.length
             ) {
-              toast.info("引用内容已达 4000 字上限，请先精简已有引用。");
+              toast.info(t("composer.quoteLimit"));
             } else if (!merged.duplicate) {
               quoteRevision.current++;
               replyQuotesRef.current = merged.quotes;

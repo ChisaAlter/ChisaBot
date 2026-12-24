@@ -15,6 +15,7 @@ import {
   type BotThreadSummary,
   botThreadHistoryQueryOptions,
 } from "@/lib/conversations/bot-thread";
+import { getLocale, t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /** 「刚刚 / 3 分钟前 / 5 小时前 / 10月12日」（跨年带年份）。 */
@@ -22,14 +23,14 @@ function whenText(at: string | null): string {
   if (!at) return "";
   const ms = Date.now() - Date.parse(at);
   const minutes = Math.round(ms / 60_000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return t("time.justNow");
+  if (minutes < 60) return t("time.minutesAgo", { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return t("time.hoursAgo", { count: hours });
   const date = new Date(at);
   const sameYear = date.getFullYear() === new Date().getFullYear();
   return date.toLocaleDateString(
-    "zh-CN",
+    getLocale(),
     sameYear
       ? { month: "long", day: "numeric" }
       : { year: "numeric", month: "long", day: "numeric" },
@@ -53,6 +54,7 @@ export function BotThreadHistoryDialog({
   onOpenChange: (open: boolean) => void;
   onPick: (threadId: string) => void;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const list = useQuery({
     ...botThreadHistoryQueryOptions(agentId),
@@ -76,10 +78,8 @@ export function BotThreadHistoryDialog({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent className="bot-history max-w-[440px]">
         <DialogHeader>
-          <DialogTitle>{"历史对话"}</DialogTitle>
-          <DialogDescription>
-            {"点一条打开，接着聊。旧对话都会保留。"}
-          </DialogDescription>
+          <DialogTitle>{t("history.title")}</DialogTitle>
+          <DialogDescription>{t("history.description")}</DialogDescription>
         </DialogHeader>
         {list.isPending ? (
           <div className="bot-history-list">
@@ -90,22 +90,25 @@ export function BotThreadHistoryDialog({
         ) : list.isError ? (
           <div className="bot-history-list">
             <p className="bot-history-empty">
-              {"历史对话没加载出来。"}
+              {t("history.loadFailed")}
               <button
                 className="bot-history-retry"
                 onClick={() => void list.refetch()}
                 type="button"
               >
-                {"重试"}
+                {t("common.retry")}
               </button>
             </p>
           </div>
         ) : list.data === "unsupported" || threads.length === 0 ? (
           <div className="bot-history-list">
-            <p className="bot-history-empty">{"还没有别的对话。"}</p>
+            <p className="bot-history-empty">{t("history.empty")}</p>
           </div>
         ) : (
-          <ItemList aria-label="历史对话列表" className="bot-history-list">
+          <ItemList
+            aria-label={t("history.listAria")}
+            className="bot-history-list"
+          >
             {threads.map((thread) => {
               const current = thread.threadId === currentThreadId;
               return (
@@ -120,11 +123,16 @@ export function BotThreadHistoryDialog({
                     <span className="bot-history-main">
                       <span className="bot-history-title">{thread.title}</span>
                       <span className="bot-history-sub">
-                        {`${thread.messages} 条消息 · ${whenText(thread.updatedAt)}`}
+                        {t("history.messagesCount", {
+                          count: thread.messages,
+                          when: whenText(thread.updatedAt),
+                        })}
                       </span>
                     </span>
                     {current ? (
-                      <span className="bot-history-badge">{"当前"}</span>
+                      <span className="bot-history-badge">
+                        {t("history.current")}
+                      </span>
                     ) : null}
                   </button>
                 </ItemListRow>
@@ -141,7 +149,7 @@ export function BotThreadHistoryDialog({
             variant="outline"
           >
             <IconUpload className="mr-1.5 size-4" />
-            {"导入历史记录"}
+            {t("history.import")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,5 +1,6 @@
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { Component, type ReactNode } from "react";
+import { t } from "@/lib/i18n";
 
 /**
  * A component that throws must not take the conversation with it.
@@ -42,7 +43,7 @@ export class ToolRenderBoundary extends Component<
           />
           <p className="min-w-0 break-words [overflow-wrap:anywhere]">
             <span className="font-medium">{this.props.name}</span>{" "}
-            {"无法绘制。对话的其余部分不受影响。"}
+            {t("toolBoundary.renderFailed")}
           </p>
         </div>
       );

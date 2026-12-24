@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import { t, useT } from "@/lib/i18n";
 import { forgetMemoryNote } from "@/lib/memory-notes";
 import { useRetainedValue } from "@/lib/motion";
 export type MemoryPillItem = {
@@ -45,9 +46,10 @@ export function QuoteReplyAction({
   messageId?: string | undefined;
   role: "user" | "assistant";
 }) {
+  useT();
   return (
     <button
-      aria-label="引用追问"
+      aria-label={t("memory.quoteReplyAria")}
       className="chat-msg-action"
       data-testid="msg-quote-reply"
       onClick={() => {
@@ -60,16 +62,17 @@ export function QuoteReplyAction({
         dispatchComposerQuote({
           text: clean,
           messageId,
-          source: role === "user" ? "我的消息" : "机器人回复",
+          source:
+            role === "user" ? t("memory.sourceUser") : t("memory.sourceBot"),
         });
       }}
-      title="引用此消息继续追问"
+      title={t("memory.quoteReplyTitle")}
       type="button"
     >
       <span aria-hidden="true" className="icon-slot-14">
         <IconMessageReply className="size-3.5" />
       </span>
-      <span>{"引用"}</span>
+      <span>{t("memory.quote")}</span>
     </button>
   );
 }
@@ -81,7 +84,19 @@ export const KIND_LABELS: Record<string, string> = {
   todo: "待办",
   log: "日志",
 };
+const KIND_KEYS: Record<string, string> = {
+  preference: "memory.kind.preference",
+  fact: "memory.kind.fact",
+  decision: "memory.kind.decision",
+  todo: "memory.kind.todo",
+  log: "memory.kind.log",
+};
+function kindLabel(kind: string | undefined): string {
+  const key = KIND_KEYS[kind ?? "fact"];
+  return key ? t(key as never) : t("memory.kind.memory");
+}
 export function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
+  useT();
   const [active, setActive] = useState<MemoryPillItem | null>(null);
   const shownActive = useRetainedValue(active);
   const [undoneIds, setUndoneIds] = useState<Record<string, boolean>>({});
@@ -99,7 +114,9 @@ export function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
       }
       setUndoneIds((prev) => ({ ...prev, [item.id]: true }));
     } catch (error) {
-      setUndoError(error instanceof Error ? error.message : "撤销失败");
+      setUndoError(
+        error instanceof Error ? error.message : t("memory.undoFailed"),
+      );
     } finally {
       setUndoBusy(false);
     }
@@ -125,11 +142,11 @@ export function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
               />
               <span className="chat-memory-pill-text truncate">
                 {isUndone
-                  ? `已撤销记忆：${item.summary}`
-                  : `已记住：${item.summary}`}
+                  ? t("memory.undoneWith", { summary: item.summary })
+                  : t("memory.remembered", { summary: item.summary })}
               </span>
               <span className="chat-memory-pill-cta">
-                {isUndone ? "已撤销" : "点击查看/撤销"}
+                {isUndone ? t("memory.undone") : t("memory.viewOrUndo")}
               </span>
             </button>
           );
@@ -152,16 +169,18 @@ export function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                 aria-hidden="true"
                 className="size-4 text-amber-400"
               />
-              <DialogTitle className="text-base">{"记忆写入详情"}</DialogTitle>
+              <DialogTitle className="text-base">
+                {t("memory.detailTitle")}
+              </DialogTitle>
             </div>
             <div className="space-y-3 text-sm">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">
-                  {KIND_LABELS[shownActive.kind ?? "fact"] ?? "记忆"}
+                  {kindLabel(shownActive.kind)}
                 </span>
                 {shownActive.subject ? (
                   <span className="rounded-md bg-muted/60 px-2 py-0.5">
-                    {`对象：${shownActive.subject}`}
+                    {t("memory.subject", { subject: shownActive.subject })}
                   </span>
                 ) : null}
               </div>
@@ -179,14 +198,14 @@ export function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                   onClick={() => setActive(null)}
                   to="/settings/memory"
                 >
-                  {"管理全部长期记忆 →"}
+                  {t("memory.manageAll")}
                 </Link>
                 {undoneIds[shownActive.id] ? (
                   <span
                     className="text-[13px] font-medium text-success"
                     data-testid="memory-undone-status"
                   >
-                    {"✓ 已从长期记忆中撤销"}
+                    {t("memory.undoneFromLongTerm")}
                   </span>
                 ) : (
                   <button
@@ -197,7 +216,9 @@ export function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                     type="button"
                   >
                     <IconTrash className="size-3.5 shrink-0" />
-                    <span>{undoBusy ? "正在撤销…" : "撤销此记忆"}</span>
+                    <span>
+                      {undoBusy ? t("memory.undoing") : t("memory.undoThis")}
+                    </span>
                   </button>
                 )}
               </div>

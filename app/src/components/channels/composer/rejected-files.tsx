@@ -1,5 +1,6 @@
 import { IconX } from "@tabler/icons-react";
 
+import { t, useT } from "@/lib/i18n";
 import { Collapse } from "./collapse";
 
 /**
@@ -37,6 +38,7 @@ export function RejectedFiles({
   onDismiss: () => void;
   rejected: readonly RejectedFile[];
 }) {
+  useT();
   return (
     /*
      * Collapsed rather than switched on and off, because this sits directly against the composer:
@@ -72,13 +74,13 @@ export function RejectedFiles({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[var(--sem-danger)] text-sm font-medium">
-              {`${rejected.length} 个文件未添加`}
+              {t("rejected.count", { count: rejected.length })}
             </span>
             <button
               aria-label={
                 rejected.length === 1
-                  ? "关闭这条提示"
-                  : `关闭这 ${rejected.length} 条提示`
+                  ? t("rejected.dismissOne")
+                  : t("rejected.dismissMany", { count: rejected.length })
               }
               className="touch-target relative -m-1 shrink-0 rounded-full p-1 text-[var(--sem-danger)] opacity-75 transition-opacity hover:opacity-100 outline-none"
               onClick={onDismiss}
@@ -89,7 +91,7 @@ export function RejectedFiles({
           </div>
           {/* Keep the editor and the dismiss action reachable even after a large rejected drop. */}
           <section
-            aria-label="未添加的文件及原因"
+            aria-label={t("rejected.listAria")}
             className="flex max-h-[min(20svh,8rem)] min-w-0 flex-col gap-1 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: This bounded scroll region needs keyboard focus so all refusal reasons can be read without a pointer.
             tabIndex={0}

@@ -7,6 +7,7 @@ import {
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
 import { useExternalConnection } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -43,9 +44,12 @@ const WIDTHS: Record<ShellWidth, string> = {
 };
 
 /** The eyebrow a page gets when it does not name one: the area it lives in. */
-function areaOf(pathname: string): { label: string; to: string } | null {
+function areaOf(
+  pathname: string,
+  t: ReturnType<typeof useT>,
+): { label: string; to: string } | null {
   if (pathname.startsWith("/settings") || pathname.startsWith("/admin"))
-    return { label: "设置", to: "/settings" };
+    return { label: t("page.settings"), to: "/settings" };
   return null;
 }
 
@@ -132,6 +136,7 @@ export function PageShell({
     label: string;
   };
 }) {
+  const t = useT();
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
@@ -175,7 +180,7 @@ export function PageShell({
       }
     };
   });
-  const area = areaOf(pathname);
+  const area = areaOf(pathname, t);
   const resolvedWidth: ShellWidth =
     width ?? (pathname.startsWith("/admin") ? "wide" : "prose");
 
@@ -380,10 +385,11 @@ export function PageSkeleton({
   rows?: number;
   tall?: boolean;
 }) {
+  const t = useT();
   return (
     <div
       aria-busy="true"
-      aria-label={"正在加载"}
+      aria-label={t("page.loading")}
       className="page-rows page-skeleton"
       role="status"
     >

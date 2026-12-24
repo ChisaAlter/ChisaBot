@@ -2,6 +2,7 @@ import type { Message } from "@ag-ui/core";
 import { uploadedAttachment } from "@/components/channels/attachment-parts";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { reportFrontendResultsFinished } from "@/lib/conversations/frontend-tool-activity";
+import { t } from "@/lib/i18n";
 import {
   type MessageBranchInfo,
   readMessageBranch,
@@ -123,8 +124,8 @@ export function channelHistoryNotice({
 
   if (unreadable > 0) {
     return unreadable === 1
-      ? "有一条较早的消息无法读取，未显示。会话其余部分完整。"
-      : `${unreadable} 条较早的消息无法读取，未显示。会话其余部分完整。`;
+      ? t("history.unreadableOne")
+      : t("history.unreadableMany", { count: unreadable });
   }
 
   return null;
@@ -309,9 +310,11 @@ export function describeAttachments(
 ): string {
   if (attachments.length === 1) {
     const { filename } = uploadedAttachment(attachments[0]);
-    return filename ? `已发送 ${filename}` : "发送了附件";
+    return filename
+      ? t("history.sentFile", { name: filename })
+      : t("history.sentAttachment");
   }
-  return `已发送 ${attachments.length} 个附件`;
+  return t("history.sentAttachments", { count: attachments.length });
 }
 
 /**

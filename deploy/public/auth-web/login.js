@@ -1,4 +1,267 @@
 (() => {
+  const I18N_MESSAGES = {
+    "zh-CN": {
+      title: "登录 · ChisaBot",
+      "brand.homeAria": "ChisaBot 登录首页",
+      "brand.eyebrow": "你的 AI 工作空间",
+      "brand.description": "管理对话、助手与任务。",
+      "brand.footer": "对话 · 协作 · 创作",
+      "login.eyebrow": "欢迎回来",
+      "login.heading": "登录工作空间",
+      "login.description": "使用你的账号继续。",
+      "login.usernameLabel": "账号",
+      "login.usernamePlaceholder": "请输入账号",
+      "login.passwordLabel": "密码",
+      "login.passwordPlaceholder": "请输入密码",
+      "login.showPassword": "显示",
+      "login.showPasswordAria": "显示密码",
+      "login.hidePassword": "隐藏",
+      "login.hidePasswordAria": "隐藏密码",
+      "login.remember": "记住登录",
+      "login.forgot": "忘记密码？",
+      "login.submit": "登录",
+      "login.submitting": "正在登录",
+      "login.noscript": "请启用浏览器的 JavaScript 后登录。",
+      "login.clientNote":
+        "使用 ChisaBot 客户端（PC / Android）时，在客户端的登录页填写这个服务器地址即可。",
+      "footer.workspace": "ChisaBot 工作空间",
+      "footer.terms": "服务条款",
+      "footer.privacy": "隐私政策",
+      "footer.help": "帮助",
+      "totp.label": "两步验证码",
+      "totp.placeholder": "6 位验证码或备份码",
+      "totp.submit": "验证并登录",
+      "totp.back": "返回重新登录",
+      "totp.eyebrow": "两步验证",
+      "totp.heading": "输入验证码",
+      "totp.description":
+        "请输入身份验证器中的 6 位验证码，或使用一次性备份码。",
+      "totp.verifying": "正在验证",
+      "totp.rateLimited": "尝试次数较多，请稍后再试。",
+      "totp.invalid": "验证码或备份码不正确，请重试。",
+      "totp.failed": "暂时无法验证，请稍后重试。",
+      "forgot.label": "账号",
+      "forgot.placeholder": "请输入账号名",
+      "forgot.submit": "发送重置链接",
+      "forgot.back": "返回登录",
+      "forgot.eyebrow": "找回密码",
+      "forgot.heading": "重置密码",
+      "forgot.description":
+        "输入账号名，我们会把一次性重置链接发送到绑定邮箱。",
+      "forgot.sending": "正在发送",
+      "forgot.sent": "如果账号存在且绑定了邮箱，重置链接已发送。",
+      "forgot.failed": "暂时无法发送重置链接，请稍后重试。",
+      "invite.usernameLabel": "账号名",
+      "invite.usernamePlaceholder": "以后用它登录，2–32 个字符",
+      "invite.nameLabel": "怎么称呼你",
+      "invite.namePlaceholder": "可选，机器人会这样叫你",
+      "invite.passwordLabel": "密码",
+      "invite.passwordPlaceholder": "至少 8 位",
+      "invite.confirmLabel": "再输一次密码",
+      "invite.confirmPlaceholder": "请再次输入密码",
+      "invite.submit": "创建账号并登录",
+      "invite.eyebrow": "邀请",
+      "invite.opening": "正在打开邀请…",
+      "invite.unavailable": "链接不可用",
+      "invite.invalid": "邀请链接无效或已过期，请向管理员要一个新的。",
+      "invite.resetEyebrow": "重置密码",
+      "invite.resetHeading": "设置新密码",
+      "invite.resetDescription":
+        "账号：{username}。设好后旧密码和已登录的设备都会失效。",
+      "invite.saveAndSignIn": "保存并登录",
+      "invite.joinHeading": "加入 ChisaBot",
+      "invite.joinDescription":
+        "设一个账号名和密码，以后用它登录网页、PC 和手机客户端。",
+      "invite.mismatch": "两次输入的密码不一样。",
+      "invite.saving": "正在保存",
+      "invite.saveFailed": "暂时无法保存，请稍后重试。",
+      "error.credentials": "账号或密码不正确，请重新输入。",
+      "error.rateLimited": "登录尝试次数较多，请稍后再试。",
+      "error.expired": "登录请求已失效，请刷新页面后重试。",
+      "error.loginFailed": "暂时无法登录，请稍后重试。",
+      "error.timeout": "连接超时，请重试。",
+      "error.network": "无法连接，请检查网络后重试。",
+    },
+    en: {
+      title: "Sign in · ChisaBot",
+      "brand.homeAria": "ChisaBot sign-in home",
+      "brand.eyebrow": "Your AI workspace",
+      "brand.description": "Manage conversations, assistants, and tasks.",
+      "brand.footer": "Chat · Collaborate · Create",
+      "login.eyebrow": "Welcome back",
+      "login.heading": "Sign in to your workspace",
+      "login.description": "Continue with your account.",
+      "login.usernameLabel": "Account",
+      "login.usernamePlaceholder": "Enter your account",
+      "login.passwordLabel": "Password",
+      "login.passwordPlaceholder": "Enter your password",
+      "login.showPassword": "Show",
+      "login.showPasswordAria": "Show password",
+      "login.hidePassword": "Hide",
+      "login.hidePasswordAria": "Hide password",
+      "login.remember": "Remember me",
+      "login.forgot": "Forgot password?",
+      "login.submit": "Sign in",
+      "login.submitting": "Signing in",
+      "login.noscript": "Enable JavaScript in your browser to sign in.",
+      "login.clientNote":
+        "Using the ChisaBot desktop or Android app? Enter this server address on the app's sign-in page.",
+      "footer.workspace": "ChisaBot Workspace",
+      "footer.terms": "Terms of Service",
+      "footer.privacy": "Privacy Policy",
+      "footer.help": "Help",
+      "totp.label": "Two-factor code",
+      "totp.placeholder": "6-digit code or backup code",
+      "totp.submit": "Verify and sign in",
+      "totp.back": "Back to sign in",
+      "totp.eyebrow": "Two-factor authentication",
+      "totp.heading": "Enter your code",
+      "totp.description":
+        "Enter the 6-digit code from your authenticator app, or use a one-time backup code.",
+      "totp.verifying": "Verifying",
+      "totp.rateLimited": "Too many attempts. Please try again later.",
+      "totp.invalid":
+        "That code or backup code is incorrect. Please try again.",
+      "totp.failed": "Unable to verify right now. Please try again later.",
+      "forgot.label": "Account",
+      "forgot.placeholder": "Enter your username",
+      "forgot.submit": "Send reset link",
+      "forgot.back": "Back to sign in",
+      "forgot.eyebrow": "Password recovery",
+      "forgot.heading": "Reset password",
+      "forgot.description":
+        "Enter your username and we'll send a one-time reset link to the email on file.",
+      "forgot.sending": "Sending",
+      "forgot.sent":
+        "If the account exists and has an email on file, a reset link has been sent.",
+      "forgot.failed":
+        "Unable to send the reset link right now. Please try again later.",
+      "invite.usernameLabel": "Username",
+      "invite.usernamePlaceholder": "Used to sign in later, 2–32 characters",
+      "invite.nameLabel": "What should we call you?",
+      "invite.namePlaceholder": "Optional; bots will call you this",
+      "invite.passwordLabel": "Password",
+      "invite.passwordPlaceholder": "At least 8 characters",
+      "invite.confirmLabel": "Confirm password",
+      "invite.confirmPlaceholder": "Enter your password again",
+      "invite.submit": "Create account and sign in",
+      "invite.eyebrow": "Invitation",
+      "invite.opening": "Opening invitation…",
+      "invite.unavailable": "Link unavailable",
+      "invite.invalid":
+        "This invitation link is invalid or expired. Ask your administrator for a new one.",
+      "invite.resetEyebrow": "Password reset",
+      "invite.resetHeading": "Set a new password",
+      "invite.resetDescription":
+        "Account: {username}. After saving, the old password and signed-in devices will stop working.",
+      "invite.saveAndSignIn": "Save and sign in",
+      "invite.joinHeading": "Join ChisaBot",
+      "invite.joinDescription":
+        "Choose a username and password to sign in on the web, desktop, and mobile apps.",
+      "invite.mismatch": "The passwords don't match.",
+      "invite.saving": "Saving",
+      "invite.saveFailed": "Unable to save right now. Please try again later.",
+      "error.credentials": "Incorrect account or password. Please try again.",
+      "error.rateLimited": "Too many sign-in attempts. Please try again later.",
+      "error.expired":
+        "Your sign-in request expired. Refresh the page and try again.",
+      "error.loginFailed":
+        "Unable to sign in right now. Please try again later.",
+      "error.timeout": "The connection timed out. Please try again.",
+      "error.network": "Unable to connect. Check your network and try again.",
+    },
+  };
+
+  function normalizeLocale(value) {
+    if (!value) return null;
+    const normalized = String(value).trim().toLowerCase();
+    if (
+      normalized === "en" ||
+      normalized.startsWith("en-") ||
+      normalized.startsWith("en_")
+    )
+      return "en";
+    if (
+      normalized === "zh" ||
+      normalized.startsWith("zh-") ||
+      normalized.startsWith("zh_")
+    )
+      return "zh-CN";
+    return null;
+  }
+
+  function readLocaleCookie() {
+    try {
+      for (const part of document.cookie ? document.cookie.split(";") : []) {
+        const index = part.indexOf("=");
+        if (index < 0) continue;
+        if (part.slice(0, index).trim() !== "chisabot.locale") continue;
+        return decodeURIComponent(part.slice(index + 1).trim());
+      }
+    } catch {
+      // Cookies may be unavailable; fall back to browser languages.
+    }
+    return null;
+  }
+
+  function detectLocale() {
+    try {
+      const stored = normalizeLocale(
+        window.localStorage.getItem("chisabot.locale"),
+      );
+      if (stored) return stored;
+    } catch {
+      // Storage may be blocked; continue with cookies and browser languages.
+    }
+    const fromCookie = normalizeLocale(readLocaleCookie());
+    if (fromCookie) return fromCookie;
+    const candidates = [
+      ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+      navigator.language,
+    ];
+    for (const candidate of candidates) {
+      const normalized = normalizeLocale(candidate);
+      if (normalized) return normalized;
+    }
+    return "zh-CN";
+  }
+
+  const I18N_ENABLED = Boolean(document.body?.classList.contains("chisabot"));
+  const locale = I18N_ENABLED ? detectLocale() : "zh-CN";
+  const messages = I18N_MESSAGES[locale] || I18N_MESSAGES["zh-CN"];
+
+  function tr(key, params) {
+    const template = messages[key] || I18N_MESSAGES["zh-CN"][key] || key;
+    if (!params) return template;
+    return template.replace(/\{(\w+)\}/g, (match, name) =>
+      params[name] === undefined ? match : String(params[name]),
+    );
+  }
+
+  function applyStaticTranslations() {
+    if (!I18N_ENABLED) return;
+    document.documentElement.lang = locale;
+    for (const element of document.querySelectorAll("[data-i18n]")) {
+      element.textContent = tr(element.getAttribute("data-i18n"));
+    }
+    for (const element of document.querySelectorAll(
+      "[data-i18n-placeholder]",
+    )) {
+      element.setAttribute(
+        "placeholder",
+        tr(element.getAttribute("data-i18n-placeholder")),
+      );
+    }
+    for (const element of document.querySelectorAll("[data-i18n-aria-label]")) {
+      element.setAttribute(
+        "aria-label",
+        tr(element.getAttribute("data-i18n-aria-label")),
+      );
+    }
+  }
+
+  applyStaticTranslations();
+
   const form = document.getElementById("login-form");
   const username = document.getElementById("username");
   const password = document.getElementById("password");
@@ -35,19 +298,17 @@
     totpForm.hidden = panel !== "totp";
     forgotForm.hidden = panel !== "forgot";
     if (panel === "login") {
-      sectionLabel.textContent = "欢迎回来";
-      heading.textContent = "登录工作空间";
-      description.textContent = "使用你的账号继续。";
+      sectionLabel.textContent = tr("login.eyebrow");
+      heading.textContent = tr("login.heading");
+      description.textContent = tr("login.description");
     } else if (panel === "totp") {
-      sectionLabel.textContent = "两步验证";
-      heading.textContent = "输入验证码";
-      description.textContent =
-        "请输入身份验证器中的 6 位验证码，或使用一次性备份码。";
+      sectionLabel.textContent = tr("totp.eyebrow");
+      heading.textContent = tr("totp.heading");
+      description.textContent = tr("totp.description");
     } else {
-      sectionLabel.textContent = "找回密码";
-      heading.textContent = "重置密码";
-      description.textContent =
-        "输入账号名，我们会把一次性重置链接发送到绑定邮箱。";
+      sectionLabel.textContent = tr("forgot.eyebrow");
+      heading.textContent = tr("forgot.heading");
+      description.textContent = tr("forgot.description");
     }
   }
 
@@ -89,14 +350,21 @@
     submitting = busy;
     submit.disabled = busy;
     submit.setAttribute("aria-busy", String(busy));
-    submitLabel.textContent = busy ? "正在登录" : "登录";
+    submitLabel.textContent = busy
+      ? tr("login.submitting")
+      : tr("login.submit");
   }
 
   toggle.addEventListener("click", () => {
     const visible = password.type === "password";
     password.type = visible ? "text" : "password";
-    toggle.textContent = visible ? "隐藏" : "显示";
-    toggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+    toggle.textContent = visible
+      ? tr("login.hidePassword")
+      : tr("login.showPassword");
+    toggle.setAttribute(
+      "aria-label",
+      visible ? tr("login.hidePasswordAria") : tr("login.showPasswordAria"),
+    );
     toggle.setAttribute("aria-pressed", String(visible));
   });
 
@@ -159,21 +427,21 @@
         return;
       }
       if (response.status === 401) {
-        setError("账号或密码不正确，请重新输入。", true);
+        setError(tr("error.credentials"), true);
         password.focus();
         password.select();
       } else if (response.status === 429) {
-        setError("登录尝试次数较多，请稍后再试。");
+        setError(tr("error.rateLimited"));
       } else if (response.status === 403) {
-        setError("登录请求已失效，请刷新页面后重试。");
+        setError(tr("error.expired"));
       } else {
-        setError("暂时无法登录，请稍后重试。");
+        setError(tr("error.loginFailed"));
       }
     } catch (cause) {
       setError(
         cause?.name === "AbortError"
-          ? "连接超时，请重试。"
-          : "无法连接，请检查网络后重试。",
+          ? tr("error.timeout")
+          : tr("error.network"),
       );
     } finally {
       window.clearTimeout(timeout);
@@ -195,7 +463,7 @@
     totpBusy = true;
     totpSubmit.disabled = true;
     totpSubmit.setAttribute("aria-busy", "true");
-    totpLabel.textContent = "正在验证";
+    totpLabel.textContent = tr("totp.verifying");
     totpError.textContent = "";
     try {
       const response = await fetch("/auth/login/totp", {
@@ -218,22 +486,21 @@
         return;
       }
       if (response.status === 429) {
-        totpError.textContent = "尝试次数较多，请稍后再试。";
+        totpError.textContent = tr("totp.rateLimited");
       } else if (response.status === 401) {
-        totpError.textContent =
-          data?.error || "验证码或备份码不正确，请重试。";
+        totpError.textContent = data?.error || tr("totp.invalid");
         totpCode.focus();
         totpCode.select();
       } else {
-        totpError.textContent = data?.error || "暂时无法验证，请稍后重试。";
+        totpError.textContent = data?.error || tr("totp.failed");
       }
     } catch {
-      totpError.textContent = "无法连接，请检查网络后重试。";
+      totpError.textContent = tr("error.network");
     } finally {
       totpBusy = false;
       totpSubmit.disabled = false;
       totpSubmit.setAttribute("aria-busy", "false");
-      totpLabel.textContent = "验证并登录";
+      totpLabel.textContent = tr("totp.submit");
     }
   });
 
@@ -260,7 +527,7 @@
     forgotBusy = true;
     forgotSubmit.disabled = true;
     forgotSubmit.setAttribute("aria-busy", "true");
-    forgotLabel.textContent = "正在发送";
+    forgotLabel.textContent = tr("forgot.sending");
     forgotError.textContent = "";
     forgotNotice.hidden = true;
     try {
@@ -275,24 +542,22 @@
       });
       const data = await response.json().catch(() => null);
       if (response.ok && data?.ok === true) {
-        forgotNotice.textContent =
-          data.message || "如果账号存在且绑定了邮箱，重置链接已发送。";
+        forgotNotice.textContent = data.message || tr("forgot.sent");
         forgotNotice.hidden = false;
         return;
       }
       if (response.status === 429) {
-        forgotError.textContent = "尝试次数较多，请稍后再试。";
+        forgotError.textContent = tr("error.rateLimited");
       } else {
-        forgotError.textContent =
-          data?.error || "暂时无法发送重置链接，请稍后重试。";
+        forgotError.textContent = data?.error || tr("forgot.failed");
       }
     } catch {
-      forgotError.textContent = "无法连接，请检查网络后重试。";
+      forgotError.textContent = tr("error.network");
     } finally {
       forgotBusy = false;
       forgotSubmit.disabled = false;
       forgotSubmit.setAttribute("aria-busy", "false");
-      forgotLabel.textContent = "发送重置链接";
+      forgotLabel.textContent = tr("forgot.submit");
     }
   });
 
@@ -342,11 +607,11 @@
     let kind = "invite";
     let busy = false;
     form.hidden = true;
-    label.textContent = "邀请";
-    heading.textContent = "正在打开邀请…";
+    label.textContent = tr("invite.eyebrow");
+    heading.textContent = tr("invite.opening");
     description.textContent = "";
     const fail = (message) => {
-      heading.textContent = "链接不可用";
+      heading.textContent = tr("invite.unavailable");
       description.textContent = message;
       inviteForm.hidden = true;
     };
@@ -361,31 +626,27 @@
       }))
       .then(({ response, data }) => {
         if (!response.ok || data?.ok !== true)
-          return fail(
-            data?.error || "邀请链接无效或已过期，请向管理员要一个新的。",
-          );
+          return fail(data?.error || tr("invite.invalid"));
         kind = data.kind;
         inviteForm.hidden = false;
         if (kind === "reset") {
-          label.textContent = "重置密码";
-          heading.textContent = "设置新密码";
-          description.textContent =
-            "账号：" +
-            (data.username || "") +
-            "。设好后旧密码和已登录的设备都会失效。";
+          label.textContent = tr("invite.resetEyebrow");
+          heading.textContent = tr("invite.resetHeading");
+          description.textContent = tr("invite.resetDescription", {
+            username: data.username || "",
+          });
           document.getElementById("invite-username-field").hidden = true;
           document.getElementById("invite-name-field").hidden = true;
-          inviteLabel.textContent = "保存并登录";
+          inviteLabel.textContent = tr("invite.saveAndSignIn");
           invitePassword.focus();
         } else {
-          heading.textContent = "加入 ChisaBot";
-          description.textContent =
-            "设一个账号名和密码，以后用它登录网页、PC 和手机客户端。";
+          heading.textContent = tr("invite.joinHeading");
+          description.textContent = tr("invite.joinDescription");
           inviteUser.required = true;
           inviteUser.focus();
         }
       })
-      .catch(() => fail("无法连接，请检查网络后重试。"));
+      .catch(() => fail(tr("error.network")));
     for (const input of [inviteUser, inviteName, invitePassword, inviteConfirm])
       input.addEventListener("input", () => {
         inviteError.textContent = "";
@@ -394,7 +655,7 @@
       event.preventDefault();
       if (busy || !inviteForm.reportValidity()) return;
       if (invitePassword.value !== inviteConfirm.value) {
-        inviteError.textContent = "两次输入的密码不一样。";
+        inviteError.textContent = tr("invite.mismatch");
         inviteConfirm.focus();
         return;
       }
@@ -402,7 +663,7 @@
       inviteSubmit.disabled = true;
       inviteSubmit.setAttribute("aria-busy", "true");
       const idle = inviteLabel.textContent;
-      inviteLabel.textContent = "正在保存";
+      inviteLabel.textContent = tr("invite.saving");
       try {
         const response = await fetch("/auth/invite", {
           method: "POST",
@@ -442,10 +703,10 @@
         inviteError.textContent =
           data?.error ||
           (response.status === 429
-            ? "尝试次数较多，请稍后再试。"
-            : "暂时无法保存，请稍后重试。");
+            ? tr("error.rateLimited")
+            : tr("invite.saveFailed"));
       } catch {
-        inviteError.textContent = "无法连接，请检查网络后重试。";
+        inviteError.textContent = tr("error.network");
       } finally {
         busy = false;
         inviteSubmit.disabled = false;

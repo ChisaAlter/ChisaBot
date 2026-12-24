@@ -10,7 +10,15 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "@/components/ui/toast";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import {
@@ -24,6 +32,7 @@ import {
   useInboxRunning,
   useQueuedMessages,
 } from "@/lib/conversations/thread-inbox";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { QueueHoldReason } from "../../../../../shared/interaction-protocol";
 
@@ -44,28 +53,29 @@ export type QueueDockProps = {
   className?: string;
 };
 
-export function holdReasonLabel(reason?: QueueHoldReason | string | null): string {
+export function holdReasonLabel(
+  reason?: QueueHoldReason | string | null,
+): string {
   switch (reason) {
     case "user_stop":
-      return "已停止当前回复，队列已暂停";
+      return t("queue.hold.userStop");
     case "run_error":
-      return "上一轮未完成，队列已暂停";
+      return t("queue.hold.runError");
     case "server_restart":
-      return "服务已重启，请确认是否继续发送队列";
+      return t("queue.hold.serverRestart");
     case "demote_aborted":
-      return "原任务转后台未完成，队列已暂停";
+      return t("queue.hold.demoteAborted");
     default:
-      return "队列已暂停，等待继续发送";
+      return t("queue.hold.default");
   }
 }
 
 function inboxErrorText(error: string | undefined, fallback: string): string {
   if (!error) return fallback;
   if (/no longer pending|not found|已不在/i.test(error))
-    return "这条消息已不在待发队列中，请刷新后查看。";
-  if (/queue is full|too many/i.test(error))
-    return "待发队列已满，请稍后重试。";
-  if (/too long/i.test(error)) return "消息太长，无法保存。";
+    return t("queue.error.notPending");
+  if (/queue is full|too many/i.test(error)) return t("queue.error.full");
+  if (/too long/i.test(error)) return t("queue.error.tooLong");
   if (/[\u4e00-\u9fa5]/.test(error)) return error;
   return fallback;
 }
@@ -110,6 +120,7 @@ function QueueDockImpl({
   onClearHeld,
   className,
 }: QueueDockProps) {
+  useT();
   const subscribedItems = useQueuedMessages(
     externalItems === undefined ? threadId : null,
   );
@@ -144,8 +155,9 @@ function QueueDockImpl({
     [dockItems],
   );
   const hasHeld = heldItems.length > 0;
-  const primaryHoldReason = heldItems.find((item) => item.holdReason)
-    ?.holdReason;
+  const primaryHoldReason = heldItems.find(
+    (item) => item.holdReason,
+  )?.holdReason;
 
   // 若用户在编辑期间该条已被服务端认领出队，把未保存修改退回输入框，避免丢字。
   useEffect(() => {
@@ -157,7 +169,7 @@ function QueueDockImpl({
     if (dockItems.some((item) => item.id === editing.id)) return;
     if (editing.text.trim() && editing.text !== editing.original) {
       dispatchComposerPrefill(editing.text.trim());
-      toast.info("原排队消息已发出，未保存的修改已暂存到输入框");
+      toast.info(t("queue.prefillSaved"));
     }
     setEditing(null);
   }, [busyId, collapsed, dockItems, editing, toggled]);
@@ -189,16 +201,14 @@ function QueueDockImpl({
         });
         ok = res.ok;
         if (!ok) {
-          toast.error(
-            inboxErrorText(res.error, "保存队列修改失败，请重试"),
-          );
+          toast.error(inboxErrorText(res.error, t("queue.error.saveFailed")));
           return;
         }
       }
       if (ok) {
         setEditing(null);
       } else {
-        toast.error("保存队列修改失败，请重试");
+        toast.error(t("queue.error.saveFailed"));
       }
     } finally {
       setBusyId((cur) => (cur === editing.id ? null : cur));
@@ -250,11 +260,11 @@ function QueueDockImpl({
           });
           ok = res.ok;
           if (!ok) {
-            toast.error(inboxErrorText(res.error, "调整队列顺序失败"));
+            toast.error(inboxErrorText(res.error, t("queue.error.moveFailed")));
             return;
           }
         }
-        if (!ok) toast.error("调整队列顺序失败");
+        if (!ok) toast.error(t("queue.error.moveFailed"));
       } finally {
         setBusyId((cur) => (cur === id ? null : cur));
       }
@@ -280,15 +290,12 @@ function QueueDockImpl({
           ok = res.ok;
           if (!ok) {
             toast.error(
-              inboxErrorText(
-                res.error,
-                "移除排队消息失败，可能已被 AI 读取",
-              ),
+              inboxErrorText(res.error, t("queue.error.removeFailed")),
             );
             return;
           }
         }
-        if (!ok) toast.error("移除排队消息失败，可能已被 AI 读取");
+        if (!ok) toast.error(t("queue.error.removeFailed"));
       } finally {
         setBusyId((cur) => (cur === id ? null : cur));
       }
@@ -306,7 +313,7 @@ function QueueDockImpl({
         } else if (threadId) {
           ok = await retryFailedMessage(threadId, id);
         }
-        if (!ok) toast.error("重试发送失败，请稍后重试");
+        if (!ok) toast.error(t("queue.error.retryFailed"));
       } finally {
         setBusyId((cur) => (cur === id ? null : cur));
       }
@@ -320,7 +327,7 @@ function QueueDockImpl({
       try {
         if (onPromoteItem) {
           const ok = Boolean(await onPromoteItem(id));
-          if (!ok) toast.error("立刻发送失败，请稍后重试");
+          if (!ok) toast.error(t("queue.error.promoteFailed"));
           return;
         }
         if (!threadId) return;
@@ -329,7 +336,9 @@ function QueueDockImpl({
           action: "promote_now",
         });
         if (!res.ok) {
-          toast.error(inboxErrorText(res.error, "立刻发送失败，请稍后重试"));
+          toast.error(
+            inboxErrorText(res.error, t("queue.error.promoteFailed")),
+          );
           return;
         }
         if (res.nextRunId) {
@@ -347,7 +356,7 @@ function QueueDockImpl({
     try {
       if (onResumeQueue) {
         const ok = Boolean(await onResumeQueue());
-        if (!ok) toast.error("继续队列失败，请稍后重试");
+        if (!ok) toast.error(t("queue.error.resumeFailed"));
         return;
       }
       if (!threadId) return;
@@ -355,7 +364,7 @@ function QueueDockImpl({
         action: "resume_queue",
       });
       if (!res.ok) {
-        toast.error(inboxErrorText(res.error, "继续队列失败，请稍后重试"));
+        toast.error(inboxErrorText(res.error, t("queue.error.resumeFailed")));
         return;
       }
       if (res.nextRunId) {
@@ -378,7 +387,7 @@ function QueueDockImpl({
         });
         ok = res.ok;
       }
-      if (!ok) toast.error("清空队列失败，请稍后重试");
+      if (!ok) toast.error(t("queue.error.clearFailed"));
     } finally {
       setBatchBusy((cur) => (cur === "clear" ? null : cur));
     }
@@ -390,7 +399,8 @@ function QueueDockImpl({
   const interactionLocked = editing !== null || busyId !== null;
   const expanded =
     isSingleSimple || !collapsed || interactionLocked || (hasHeld && !toggled);
-  const firstPreview = dockItems[0]?.text.trim() || "附件消息";
+  const firstPreview =
+    dockItems[0]?.text.trim() || t("queue.attachmentMessage");
 
   return (
     <div
@@ -421,7 +431,11 @@ function QueueDockImpl({
               type="button"
             >
               <IconPlayerPlay aria-hidden="true" className="size-3 shrink-0" />
-              <span>{batchBusy === "resume" ? "继续中…" : "继续队列"}</span>
+              <span>
+                {batchBusy === "resume"
+                  ? t("queue.resuming")
+                  : t("queue.resume")}
+              </span>
             </button>
             <button
               className="queue-dock-pill"
@@ -430,7 +444,9 @@ function QueueDockImpl({
               onClick={() => void handleClearHeld()}
               type="button"
             >
-              <span>{batchBusy === "clear" ? "清空中…" : "清空队列"}</span>
+              <span>
+                {batchBusy === "clear" ? t("queue.clearing") : t("queue.clear")}
+              </span>
             </button>
           </div>
         </div>
@@ -455,7 +471,7 @@ function QueueDockImpl({
               className="size-3.5 shrink-0 text-[var(--ink-3)]"
             />
             <span className="queue-dock-title">
-              {`待发队列 · ${dockItems.length} 条`}
+              {t("queue.title", { count: dockItems.length })}
             </span>
             {!expanded ? (
               <span className="queue-dock-brief" title={firstPreview}>
@@ -464,7 +480,7 @@ function QueueDockImpl({
             ) : null}
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[var(--ink-3)]">
-            <span>{expanded ? "收起" : "展开"}</span>
+            <span>{expanded ? t("queue.collapse") : t("queue.expand")}</span>
             <IconChevronDown
               aria-hidden="true"
               className={cn(
@@ -478,7 +494,7 @@ function QueueDockImpl({
 
       {expanded ? (
         <ul
-          aria-label="待发送消息队列"
+          aria-label={t("queue.listAria")}
           className="queue-dock-list m-0 list-none"
           id={listId}
         >
@@ -489,7 +505,8 @@ function QueueDockImpl({
             const isPaused = item.status === "paused";
             const rowDisabled =
               isSending || busyId !== null || batchBusy !== null;
-            const displayText = item.text.trim() || "附件消息";
+            const displayText =
+              item.text.trim() || t("queue.attachmentMessage");
 
             return (
               <li
@@ -519,7 +536,7 @@ function QueueDockImpl({
 
                 {isEditing ? (
                   <input
-                    aria-label="编辑排队消息"
+                    aria-label={t("queue.editAria")}
                     className="queue-dock-edit-input"
                     data-testid={`queue-dock-edit-input-${item.id}`}
                     dir="auto"
@@ -553,43 +570,45 @@ function QueueDockImpl({
 
                 {isSending ? (
                   <span className="queue-dock-status" role="status">
-                    {"排队中…"}
+                    {t("queue.sending")}
                   </span>
                 ) : isFailed ? (
                   <span className="queue-dock-status is-danger" role="status">
-                    {item.error || "发送失败"}
+                    {item.error || t("queue.sendFailed")}
                   </span>
                 ) : isPaused ? (
                   <span className="queue-dock-status" role="status">
-                    {"已暂停"}
+                    {t("queue.paused")}
                   </span>
                 ) : item.remote ? (
-                  <span className="queue-dock-status">{"其他设备"}</span>
+                  <span className="queue-dock-status">
+                    {t("queue.otherDevice")}
+                  </span>
                 ) : null}
 
                 <div className="queue-dock-actions">
                   {isEditing ? (
                     <>
                       <button
-                        aria-label="保存修改"
+                        aria-label={t("queue.saveEdit")}
                         className="queue-dock-icon-btn"
                         data-testid={`queue-dock-save-${item.id}`}
                         disabled={
                           busyId !== null || editing.text.trim().length === 0
                         }
                         onClick={() => void handleEditSave()}
-                        title="保存 (Enter)"
+                        title={t("queue.saveTitle")}
                         type="button"
                       >
                         <IconCheck aria-hidden="true" className="size-3.5" />
                       </button>
                       <button
-                        aria-label="取消编辑"
+                        aria-label={t("queue.cancelEdit")}
                         className="queue-dock-icon-btn"
                         data-testid={`queue-dock-cancel-edit-${item.id}`}
                         disabled={busyId !== null}
                         onClick={() => setEditing(null)}
-                        title="取消 (Esc)"
+                        title={t("queue.cancelTitle")}
                         type="button"
                       >
                         <IconX aria-hidden="true" className="size-3.5" />
@@ -597,12 +616,12 @@ function QueueDockImpl({
                     </>
                   ) : isPaused ? (
                     <button
-                      aria-label="移除暂停消息"
+                      aria-label={t("queue.removePausedAria")}
                       className="queue-dock-icon-btn is-danger"
                       data-testid={`queue-dock-remove-${item.id}`}
                       disabled={rowDisabled}
                       onClick={() => void handleRemove(item.id)}
-                      title="移除"
+                      title={t("queue.remove")}
                       type="button"
                     >
                       <IconTrash aria-hidden="true" className="size-3.5" />
@@ -610,22 +629,22 @@ function QueueDockImpl({
                   ) : isFailed ? (
                     <>
                       <button
-                        aria-label="重试发送"
+                        aria-label={t("queue.retrySendAria")}
                         className="queue-dock-pill"
                         data-testid={`queue-dock-retry-${item.id}`}
                         disabled={rowDisabled}
                         onClick={() => void handleRetry(item.id)}
-                        title="重新发送"
+                        title={t("queue.resendTitle")}
                         type="button"
                       >
                         <IconSend2
                           aria-hidden="true"
                           className="size-3 shrink-0"
                         />
-                        <span>{"重试"}</span>
+                        <span>{t("queue.retry")}</span>
                       </button>
                       <button
-                        aria-label="编辑失败消息"
+                        aria-label={t("queue.editFailedAria")}
                         className="queue-dock-icon-btn"
                         data-testid={`queue-dock-edit-${item.id}`}
                         disabled={rowDisabled}
@@ -636,18 +655,18 @@ function QueueDockImpl({
                             original: item.text,
                           })
                         }
-                        title="编辑"
+                        title={t("queue.edit")}
                         type="button"
                       >
                         <IconEdit aria-hidden="true" className="size-3.5" />
                       </button>
                       <button
-                        aria-label="移除失败消息"
+                        aria-label={t("queue.removeFailedAria")}
                         className="queue-dock-icon-btn is-danger"
                         data-testid={`queue-dock-remove-${item.id}`}
                         disabled={rowDisabled}
                         onClick={() => void handleRemove(item.id)}
-                        title="移除"
+                        title={t("queue.remove")}
                         type="button"
                       >
                         <IconTrash aria-hidden="true" className="size-3.5" />
@@ -658,12 +677,14 @@ function QueueDockImpl({
                       {dockItems.length > 1 ? (
                         <>
                           <button
-                            aria-label={`上移第 ${index + 1} 条消息`}
+                            aria-label={t("queue.moveUpAria", {
+                              index: index + 1,
+                            })}
                             className="queue-dock-icon-btn"
                             data-testid={`queue-dock-up-${item.id}`}
                             disabled={rowDisabled || index === 0}
                             onClick={() => void handleMove(item.id, index - 1)}
-                            title="上移"
+                            title={t("queue.moveUp")}
                             type="button"
                           >
                             <IconArrowUp
@@ -672,14 +693,16 @@ function QueueDockImpl({
                             />
                           </button>
                           <button
-                            aria-label={`下移第 ${index + 1} 条消息`}
+                            aria-label={t("queue.moveDownAria", {
+                              index: index + 1,
+                            })}
                             className="queue-dock-icon-btn"
                             data-testid={`queue-dock-down-${item.id}`}
                             disabled={
                               rowDisabled || index === dockItems.length - 1
                             }
                             onClick={() => void handleMove(item.id, index + 1)}
-                            title="下移"
+                            title={t("queue.moveDown")}
                             type="button"
                           >
                             <IconArrowDown
@@ -690,7 +713,7 @@ function QueueDockImpl({
                         </>
                       ) : null}
                       <button
-                        aria-label="编辑排队消息"
+                        aria-label={t("queue.editAria")}
                         className="queue-dock-icon-btn"
                         data-testid={`queue-dock-edit-${item.id}`}
                         disabled={rowDisabled}
@@ -701,33 +724,33 @@ function QueueDockImpl({
                             original: item.text,
                           })
                         }
-                        title="编辑"
+                        title={t("queue.edit")}
                         type="button"
                       >
                         <IconEdit aria-hidden="true" className="size-3.5" />
                       </button>
                       <button
-                        aria-label="立刻发送"
+                        aria-label={t("queue.promoteAria")}
                         className="queue-dock-pill"
                         data-testid={`queue-dock-promote-${item.id}`}
                         disabled={rowDisabled}
                         onClick={() => void handlePromote(item.id)}
-                        title="插队立刻发送"
+                        title={t("queue.promoteTitle")}
                         type="button"
                       >
                         <IconSend2
                           aria-hidden="true"
                           className="size-3 shrink-0"
                         />
-                        <span>{"立刻发送"}</span>
+                        <span>{t("queue.promote")}</span>
                       </button>
                       <button
-                        aria-label="移除排队消息"
+                        aria-label={t("queue.removeQueuedAria")}
                         className="queue-dock-icon-btn is-danger"
                         data-testid={`queue-dock-remove-${item.id}`}
                         disabled={rowDisabled}
                         onClick={() => void handleRemove(item.id)}
-                        title="移除"
+                        title={t("queue.remove")}
                         type="button"
                       >
                         <IconTrash aria-hidden="true" className="size-3.5" />

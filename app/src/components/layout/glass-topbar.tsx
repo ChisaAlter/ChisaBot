@@ -18,6 +18,7 @@ import {
   triggerMaximizeToggle,
   useDesktopWindow,
 } from "@/lib/desktop-window";
+import { useT } from "@/lib/i18n";
 import {
   openPanelSheet,
   PANEL_RAIL_HOTKEY_LABEL,
@@ -110,12 +111,13 @@ const TopBarWindowControls = memo(function TopBarWindowControls() {
  * 宽屏切换常驻右栏，窄屏切换右侧抽屉。收起且有待审批项时右上显示琥珀点。
  */
 const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
+  const t = useT();
   const wide = useWideForRail();
   const railOpen = usePanelRailOpen();
   const sheetOpen = usePanelSheetOpen();
   const pending = usePendingActionCount();
   const active = wide ? railOpen : sheetOpen;
-  const label = active ? "关闭工作台" : "打开工作台";
+  const label = active ? t("topbar.closeWorkbench") : t("topbar.openWorkbench");
   const handleToggle = () => {
     if (wide) {
       togglePanelRail();
@@ -154,41 +156,46 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
 });
 
 /** 桌面聊天右栏或抽屉收起时，标题区提供展开入口。 */
-export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton() {
-  const wide = useWideForRail();
-  const railOpen = usePanelRailOpen();
-  const sheetOpen = usePanelSheetOpen();
-  const pending = usePendingActionCount();
-  const active = wide ? railOpen : sheetOpen;
-  if (active) return null;
-  const handleOpen = () => {
-    if (wide) {
-      togglePanelRail();
-    } else {
-      openPanelSheet("user");
-    }
-  };
-  return (
-    <ToggleTip
-      keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
-      label="展开工作台"
-      side="bottom"
-    >
-      <button
-        aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
-        aria-expanded={false}
-        aria-label="展开工作台"
-        className="rail-head-icon stage-rail-toggle"
-        data-testid="stage-rail-toggle"
-        onClick={handleOpen}
-        type="button"
+export const StageWorkbenchOpenButton = memo(
+  function StageWorkbenchOpenButton() {
+    const t = useT();
+    const wide = useWideForRail();
+    const railOpen = usePanelRailOpen();
+    const sheetOpen = usePanelSheetOpen();
+    const pending = usePendingActionCount();
+    const active = wide ? railOpen : sheetOpen;
+    if (active) return null;
+    const handleOpen = () => {
+      if (wide) {
+        togglePanelRail();
+      } else {
+        openPanelSheet("user");
+      }
+    };
+    return (
+      <ToggleTip
+        keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
+        label={t("topbar.expandWorkbench")}
+        side="bottom"
       >
-        <IconLayoutSidebarRight aria-hidden className="size-4" stroke={1.8} />
-        {pending > 0 ? <span aria-hidden className="topbar-rail-dot" /> : null}
-      </button>
-    </ToggleTip>
-  );
-});
+        <button
+          aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
+          aria-expanded={false}
+          aria-label={t("topbar.expandWorkbench")}
+          className="rail-head-icon stage-rail-toggle"
+          data-testid="stage-rail-toggle"
+          onClick={handleOpen}
+          type="button"
+        >
+          <IconLayoutSidebarRight aria-hidden className="size-4" stroke={1.8} />
+          {pending > 0 ? (
+            <span aria-hidden className="topbar-rail-dot" />
+          ) : null}
+        </button>
+      </ToggleTip>
+    );
+  },
+);
 
 export const GlassTopBar = memo(function GlassTopBar({
   scope = "app",
@@ -197,20 +204,27 @@ export const GlassTopBar = memo(function GlassTopBar({
   scope?: ShellScope;
   workbenchAvailable?: boolean;
 }) {
+  const t = useT();
   const sidebar = useOptionalSidebar();
   const mobile = Boolean(sidebar?.isMobile);
-  const collapsed = Boolean(sidebar && !mobile && sidebar.state === "collapsed");
+  const collapsed = Boolean(
+    sidebar && !mobile && sidebar.state === "collapsed",
+  );
   const bridge = desktopWindow();
   const drawerLabel =
     scope === "app"
-      ? "机器人列表"
+      ? t("sidebar.botList")
       : scope === "settings"
-        ? "设置分区"
-        : "管理导航";
+        ? t("sidebar.settingsSections")
+        : t("sidebar.adminNav");
   const isMacDesktop = bridge?.platform === "darwin";
   // macOS 的三栏标题区接管窗框，根页面的备用拖拽条也要让出按钮点击区。
   usePresenceFlag("has-topbar", "body");
-  if (scope !== "app" && !mobile && (!bridge || bridge.settingsWindow || isMacDesktop)) {
+  if (
+    scope !== "app" &&
+    !mobile &&
+    (!bridge || bridge.settingsWindow || isMacDesktop)
+  ) {
     return (
       <>
         <header className="preferences-toolbar">
@@ -272,13 +286,17 @@ export const GlassTopBar = memo(function GlassTopBar({
         <div className="a-top-mobile-bar">
           <div className="glass-topbar-start">
             <button
-              aria-label={`打开${drawerLabel}`}
+              aria-label={t("topbar.openDrawer", { what: drawerLabel })}
               className="ico-btn portrait-menu-btn"
               data-testid="mobile-drawer-toggle"
               onClick={() => sidebar?.setOpenMobile(true)}
               type="button"
             >
-              <IconMenu2 aria-hidden className="portrait-menu-ico" stroke={1.8} />
+              <IconMenu2
+                aria-hidden
+                className="portrait-menu-ico"
+                stroke={1.8}
+              />
               <MobileDrawerPendingDot />
             </button>
             {bridge && !isMacDesktop && workbenchAvailable ? (
@@ -315,11 +333,9 @@ export const GlassTopBar = memo(function GlassTopBar({
                 {PROTO_PREVIEW && !collapsed ? (
                   <span
                     className="proto-badge"
-                    title={
-                      "这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"
-                    }
+                    title={t("topbar.protoBadgeTitle")}
                   >
-                    {"原型预览"}
+                    {t("topbar.protoBadge")}
                   </span>
                 ) : null}
               </span>
@@ -354,11 +370,12 @@ function MobileDrawerPendingDot() {
 
 /** 竖屏（无桌面窗控）右边的搜索按钮：打开左栏抽屉，聚焦抽屉顶部的搜索框（设置 / 管理里先回聊天）。 */
 function MobileSearchButton({ scope }: { scope: ShellScope }) {
+  const t = useT();
   const sidebar = useOptionalSidebar();
   const navigate = useNavigate();
   return (
     <button
-      aria-label={"搜索会话"}
+      aria-label={t("sidebar.searchChats")}
       className="ico-btn portrait-search-btn"
       data-testid="mobile-search-toggle"
       onClick={() => {

@@ -77,6 +77,7 @@ import {
 } from "@/lib/conversations/tool-renderers";
 import type { WorkerView } from "@/lib/conversations/workers";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
+import { t, useT } from "@/lib/i18n";
 import { preferredScrollBehavior, smoothScrollIntoView } from "@/lib/motion";
 import { canonicalChatFilePath } from "@/lib/rich-previews/files";
 import { collapseScheduleRuns } from "@/lib/schedule-fired";
@@ -124,7 +125,7 @@ import {
 } from "./transcript/transcript-message";
 import type { DirectDeliveryState } from "./transcript/transcript-rows";
 import {
-  BOTTOM_PILL,
+  bottomPill,
   StatusCheckOverlayRow,
   TurnInterruptedMarker,
   VisibleApprovalPoll,
@@ -487,6 +488,7 @@ function ChatTranscriptImpl({
   onDemoteCurrentTurn,
   onStopAndRetryStalled,
 }: ChatTranscriptProps) {
+  useT();
   // 以内容快照而非纯数组引用驱动消息管线缓存：兼顾就地变更安全性与非消息重渲零重算。
   const itemsCacheRef = useRef<{
     snapshot: MessageEntrySnapshot[];
@@ -857,21 +859,24 @@ function ChatTranscriptImpl({
     lastCommittedItem.role === "assistant" &&
     !rowHidden(lastCommittedItem.id) &&
     liveWork.calls.every((call) => call.done);
-  const connectionLabel = reconnecting ? "正在恢复连接" : undefined;
+  const connectionLabel = reconnecting
+    ? t("transcript.reconnecting")
+    : undefined;
   const workStatusLabel =
-    connectionLabel ?? (streamingAfterWork ? "正在整理回复" : undefined);
+    connectionLabel ??
+    (streamingAfterWork ? t("transcript.organizingReply") : undefined);
   const liveWorkOverview = liveWork ? summarizeWork(liveWork.calls) : null;
   const liveStatus =
     awaitingPerson && !live
-      ? "等待你确认"
+      ? t("work.waitingApproval")
       : !live
         ? ""
         : (connectionLabel ??
           (liveWork?.calls.some((call) => isWorkCall(call.name) && !call.done)
-            ? (liveWorkOverview?.current ?? "正在处理")
+            ? (liveWorkOverview?.current ?? t("work.processing"))
             : showThinking && liveWork?.reasoning
-              ? "思考中"
-              : "正在生成回复"));
+              ? t("work.thinking")
+              : t("status.generating")));
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   useHotkey(
@@ -900,15 +905,15 @@ function ChatTranscriptImpl({
         }
       }
       if (!latestText) {
-        toast.info("当前对话暂无可复制的回复");
+        toast.info(t("transcript.noCopyableReply"));
         return;
       }
       void writeClipboard(latestText).then(
         () => {
-          toast.success("已复制最新回复");
+          toast.success(t("transcript.copiedLatest"));
         },
         () => {
-          toast.error("复制失败，请手动选择文本复制。");
+          toast.error(t("transcript.copyFailedManual"));
         },
       );
     },
@@ -1435,10 +1440,10 @@ function ChatTranscriptImpl({
                       type="button"
                     >
                       {earlierHistoryLoading
-                        ? "正在加载更早的消息…"
+                        ? t("transcript.loadingEarlier")
                         : earlierHistoryFailed
-                          ? "更早的消息加载失败，点这里重试"
-                          : "显示更早的消息"}
+                          ? t("transcript.earlierFailed")
+                          : t("transcript.showEarlier")}
                     </button>
                   ) : null}
                 </div>
@@ -1530,7 +1535,7 @@ function ChatTranscriptImpl({
               containerRef={viewportRef}
               syncKey={`${channelId ?? scrollKey ?? ""}:${items.length}:${items[items.length - 1]?.id ?? ""}`}
             />
-            {BOTTOM_PILL}
+            {bottomPill()}
             <VisibleApprovalPoll enabled={approvalsEnabled} />
             <SettleAtEnd
               busy={busy || live}
@@ -1614,7 +1619,9 @@ function ChatTranscriptImpl({
                   : undefined)
               }
               worker={
-                handoff.workerId ? workersById?.get(handoff.workerId) : undefined
+                handoff.workerId
+                  ? workersById?.get(handoff.workerId)
+                  : undefined
               }
               workerId={handoff.workerId}
               workerTitle={handoff.workerTitle}
