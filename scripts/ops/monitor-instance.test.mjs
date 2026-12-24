@@ -81,3 +81,45 @@ test("unconfigured optional observations are neutral instead of failing", () => 
   assert.equal(result.status.certificate, null);
   assert.equal(Object.values(result.status).includes(false), false);
 });
+
+test("DSH disabled and no bound owner keep assistant neutral", () => {
+  const now = 1730000000;
+  const backup = {
+    ok: true,
+    details: {
+      local: "ready",
+      offsite: "ready",
+      completedAt: new Date(now * 1000).toISOString(),
+    },
+  };
+  const disabled = evaluateHealth(
+    {
+      app: { ok: true },
+      dsh: { ok: true, state: "not_selected" },
+      assistant: { ok: null, state: "not_selected" },
+      backup,
+      certificate: { ok: null, state: "unconfigured" },
+      disk: { ok: true },
+    },
+    null,
+    now,
+  );
+  assert.equal(disabled.status.dsh, true);
+  assert.equal(disabled.status.assistant, null);
+  assert.equal(disabled.status.certificate, null);
+
+  const unbound = evaluateHealth(
+    {
+      app: { ok: true },
+      dsh: { ok: true, state: "ready" },
+      assistant: { ok: null, state: "not_bound", owners: 0 },
+      backup,
+      certificate: { ok: null, state: "unconfigured" },
+      disk: { ok: true },
+    },
+    null,
+    now,
+  );
+  assert.equal(unbound.status.assistant, null);
+  assert.equal(Object.values(unbound.status).includes(false), false);
+});

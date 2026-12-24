@@ -79,14 +79,14 @@ set_env() {
 file_sum() { [ -f "$1" ] && cksum < "$1" || echo missing; }
 
 # ---------- 现状 ----------
-SCRIPTS="compose-image.sh dsh-release.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh chisabot-updater.py Dockerfile.update install.sh chisabot-backup.service chisabot-backup.timer logrotate.chisabot-updater"
+SCRIPTS="compose-image.sh dsh-release.sh pg-compat.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh chisabot-updater.py Dockerfile.update install.sh chisabot-backup.service chisabot-backup.timer logrotate.chisabot-updater"
 WANT_VERSION=$(sed -n 's/^VERSION = "\([0-9]*\)".*/\1/p' "$SRC/chisabot-updater.py")
 HAVE_VERSION=$(sed -n 's/^VERSION = "\([0-9]*\)".*/\1/p' "$U/chisabot-updater.py" 2>/dev/null || true)
 STALE=""
 for f in $SCRIPTS; do
   [ "$(file_sum "$SRC/$f")" = "$(file_sum "$U/$f")" ] || STALE="$STALE $f"
 done
-for pair in "magpie.compose.yaml:$HERE/magpie.compose.yaml" "isolate-sidecar-app.sh:$HERE/../scripts/ops/isolate-sidecar-app.sh"; do
+for pair in "magpie.compose.yaml:$HERE/magpie.compose.yaml" "isolate-sidecar-app.sh:$HERE/../scripts/ops/isolate-sidecar-app.sh" "monitor-instance.mjs:$HERE/../scripts/ops/monitor-instance.mjs"; do
   name=${pair%%:*}
   src_file=${pair#*:}
   [ -f "$src_file" ] || continue
@@ -124,6 +124,13 @@ fi
 BACKUP_TIMER_CFG=$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_BACKUP_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
 BACKUP_TIMER_CFG=${BACKUP_TIMER_CFG:-on}
 BACKUP_TIMER_ACTIVE=$(systemctl is-active chisabot-backup.timer 2>/dev/null || true)
+OBSERVER_TIMER_CFG=$( [ -f "$U/config.env" ] && sed -n 's/^CHISABOT_OBSERVER_TIMER=//p' "$U/config.env" | tail -n 1 | tr -d '"' || true)
+OBSERVER_TIMER_CFG=${OBSERVER_TIMER_CFG:-on}
+OBSERVER_TIMER_ACTIVE=$(systemctl is-active chisabot-observer.timer 2>/dev/null || true)
+OBSERVER_UNIT_FILE=${CHISABOT_SYSTEMD_UNIT_DIR:-/etc/systemd/system}/chisabot-observer.service
+if [ "$OBSERVER_TIMER_CFG" != off ] && [ -f "$OBSERVER_UNIT_FILE" ] && ! grep -Fq "$U/monitor-instance.mjs" "$OBSERVER_UNIT_FILE"; then
+  STALE="$STALE chisabot-observer.service"
+fi
 NEED=0
 [ "$INSTALLED" = 1 ] || NEED=1
 [ -z "$STALE" ] || NEED=1
@@ -134,6 +141,11 @@ if [ "$BACKUP_TIMER_CFG" = off ]; then
   [ "$BACKUP_TIMER_ACTIVE" != active ] || NEED=1
 else
   [ "$BACKUP_TIMER_ACTIVE" = active ] || NEED=1
+fi
+if [ "$OBSERVER_TIMER_CFG" = off ]; then
+  [ "$OBSERVER_TIMER_ACTIVE" != active ] || NEED=1
+else
+  [ "$OBSERVER_TIMER_ACTIVE" = active ] || NEED=1
 fi
 
 if [ "$CHECK" = 1 ]; then
@@ -147,6 +159,11 @@ if [ "$CHECK" = 1 ]; then
     [ "$BACKUP_TIMER_ACTIVE" != active ] || say "CHISABOT_BACKUP_TIMER=off，会停用每日全量备份定时器"
   else
     [ "$BACKUP_TIMER_ACTIVE" = active ] || say "每日全量备份定时器未启用，会启用 chisabot-backup.timer"
+  fi
+  if [ "$OBSERVER_TIMER_CFG" = off ]; then
+    [ "$OBSERVER_TIMER_ACTIVE" != active ] || say "CHISABOT_OBSERVER_TIMER=off，会停用宿主机监控定时器"
+  else
+    [ "$OBSERVER_TIMER_ACTIVE" = active ] || say "宿主机监控定时器未启用，会启用 chisabot-observer.timer"
   fi
   if [ "$NEED" = 1 ]; then say "需要安装 / 升级（--check 模式，未做任何改动）"; exit 10; fi
   say "已是最新"

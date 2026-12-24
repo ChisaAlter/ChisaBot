@@ -3,11 +3,14 @@
 # Reuse the account timer; never restart or repair services here.
 set -uo pipefail
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
+CERT_OVERRIDE=${CHISABOT_MONITOR_CERT_FILE:-}
 # shellcheck source=/dev/null
 if ! . "$U/config.env" 2>/dev/null; then
   printf '%s\n' '{"type":"host-monitor","check":"config","ok":false,"state":"unreadable"}'
   exit 1
 fi
+# A systemd drop-in Environment= must win over the blank template value in config.env.
+[ -z "$CERT_OVERRIDE" ] || CHISABOT_MONITOR_CERT_FILE=$CERT_OVERRIDE
 export U CONTAINER COMPOSE_DIR
 RESULT=0
 ROWS=""
@@ -80,7 +83,7 @@ if [[ "$LIMIT" =~ ^([1-9][0-9]?|100)$ ]]; then
     [ -e "$p" ] || continue
     USED=$(df -P "$p" 2>/dev/null | awk 'END {value=$(NF-1); gsub(/%/, "", value); print value}')
     [[ "$USED" =~ ^[0-9]+$ ]] || continue
-    DETAILS="${DETAILS:+,}\"$p\":$USED"
+    DETAILS="${DETAILS:+$DETAILS,}\"$p\":$USED"
     [ "$USED" -gt "$WORST" ] && WORST=$USED
   done
   if [ "$WORST" -gt 0 ]; then

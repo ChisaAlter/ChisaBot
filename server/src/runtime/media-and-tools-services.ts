@@ -22,6 +22,7 @@ import { createDesktopBrowserBridge } from "../computer/desktop-browser-bridge";
 import type { ComputerGateway } from "../computer/gateway";
 import type { DeploymentConfig } from "../config";
 import type { Database } from "../db/client";
+import { createAlertChannels } from "../delivery/alert-channels";
 import { createHostNotifications } from "../delivery/host-notifications";
 import { createPersonalNotifications } from "../delivery/personal-notifications";
 import type { ReplyNotifier } from "../delivery/reply-notifier";
@@ -214,10 +215,13 @@ export async function createMediaAndToolsServices(deps: {
     sources: personalSources,
     publicUrl: config.rawPublicUrl,
   });
+  const alertChannels = createAlertChannels({ env: config.environment });
   const hostNotificationSweep = createHostNotifications({
     updaterDir: config.updaterDir,
     database,
     deliver: personalNotifications.deliver,
+    alerts: alertChannels,
+    env: config.environment,
   });
 
   const deliveryNotifications: DeliveryNotificationSender = async (

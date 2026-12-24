@@ -16,7 +16,16 @@ const owner = process.env.CHISABOT_MONITOR_NOTIFY_OWNER?.trim() || null;
 const at = new Date().toISOString();
 const monitored = new Set(["app", "dsh", "assistant", "disk", "certificate"]);
 const failures = checks
-  .filter((check) => monitored.has(check.check) && check.ok === false)
+  .filter((check) => {
+    if (check.ok !== false) return false;
+    if (check.check === "backup") {
+      // A fresh install has no backup yet; alert only once a backup exists or a run failed.
+      return (
+        check.details?.local !== "missing" || Number(check.details?.failed ?? 0) > 0
+      );
+    }
+    return monitored.has(check.check);
+  })
   .map((check) => check.check)
   .sort();
 let previous;

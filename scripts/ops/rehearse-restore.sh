@@ -5,7 +5,7 @@ set -euo pipefail
 batch=${1:?Supply the absolute directory of a completed full backup}
 [[ "$batch" = /* && -d "$batch" && ! -L "$batch" && "$batch" != *','* ]] || exit 64
 [[ -s "$batch/backup-manifest.json" && ! -L "$batch/backup-manifest.json" ]] || exit 64
-image=$(docker inspect -f '{{.Image}}' "${2:-chisabot-zh}")
+image=$(docker inspect -f '{{.Image}}' "${2:-${CHISABOT_APP_CONTAINER:-chisabot-zh}}")
 root=$(docker info --format '{{.DockerRootDir}}')
 (( $(df -PB1 "$root" | awk 'END {print $4}') > 32*1024*1024*1024 )) || exit 73
 name="chisabot-rehearsal-$(date +%s)-$$"
@@ -17,7 +17,6 @@ trap 'exit 130' INT TERM
 docker start -ai "$id" <<'INSIDE'
 set -euo pipefail
 umask 077
-export PATH="/usr/lib/postgresql/16/bin:$PATH"
 export PGHOST=/tmp/rehearsal PGUSER=postgres PGDATABASE=postgres
 install -d -m 700 -o postgres -g postgres "$PGHOST"
 pg() { runuser -u postgres -- "$@"; }
@@ -65,6 +64,26 @@ assert {"auth","workspace","profiles","config","cutover"} <= groups.keys()
 PY
 dump=/backup/cutover/accounts/chisabot.dump
 if [[ ! -s "$dump" ]]; then dump=/backup/cutover/chisabot.dump; fi
+root=${CHISABOT_PG_CLIENT_ROOT:-/usr/lib/postgresql}
+newest_restore=""
+for v in 18 17 16; do
+  if [[ -x "$root/$v/bin/pg_restore" ]]; then newest_restore="$root/$v/bin/pg_restore"; break; fi
+done
+[[ -n "$newest_restore" ]] || { echo "No pg_restore client found under $root" >&2; exit 1; }
+header=$("$newest_restore" -l "$dump" 2>/dev/null || true)
+source_major=$(sed -n 's/.*Dumped from database version: *\([0-9][0-9]*\).*/\1/p' <<<"$header" | head -n 1)
+if [[ -z "$source_major" ]]; then
+  source_major=$(sed -n 's/.*Dumped by pg_dump version: *\([0-9][0-9]*\).*/\1/p' <<<"$header" | head -n 1)
+fi
+[[ -n "$source_major" ]] || { echo "Cannot determine the PostgreSQL version of the backup dump (supported: 16, 17, 18)" >&2; exit 1; }
+restore_major=$source_major
+[[ "$restore_major" -lt 16 ]] && restore_major=16
+if [[ ! -x "$root/$restore_major/bin/initdb" || ! -x "$root/$restore_major/bin/pg_restore" ]]; then
+  echo "Backup dump is from PostgreSQL $source_major, but this image has no PostgreSQL $restore_major server/client (supported: 16, 17, 18)." >&2
+  exit 1
+fi
+export PATH="$root/$restore_major/bin:$PATH"
+echo "rehearsal server PostgreSQL $restore_major (dump from PostgreSQL $source_major)"
 pg initdb -D "$PGHOST/db" --auth-local=trust --auth-host=reject -E UTF8 --locale=C >/dev/null
 pg pg_ctl -D "$PGHOST/db" -o "-k $PGHOST -c listen_addresses='' -c max_connections=12" -l "$PGHOST/log" -w start >/dev/null
 trap 'pg pg_ctl -D "$PGHOST/db" -m fast -w stop >/dev/null' EXIT

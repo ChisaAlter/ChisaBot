@@ -4,8 +4,12 @@ After=docker.service
 
 [Service]
 Type=oneshot
-# Set CHISABOT_MONITOR_CERT_FILE in a host-specific systemd drop-in.
-ExecStart=/usr/bin/node /opt/chisabot-ops/monitor-instance.mjs
+# Installed by deploy/updater/install.sh; container names and paths come from config.env.
+ExecStart=@NODE@ @U@/monitor-instance.mjs
+Environment=CHISABOT_UPDATER_HOME=@U@
+Environment=CHISABOT_APP_CONTAINER=@APP_CONTAINER@
+Environment=CHISABOT_GATEWAY_CONTAINER=@GATEWAY_CONTAINER@
+Environment=CHISABOT_OBSERVER_DIR=@OBSERVER_DIR@
 StateDirectory=chisabot-observer
 StateDirectoryMode=0700
 UMask=0077

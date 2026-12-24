@@ -65,11 +65,15 @@ import type { ModelCatalogService } from "./model-catalog";
 import { withModelConnectionScope } from "./model-connection-context";
 import type { ModelSettingsService } from "./model-settings";
 import { captureError } from "./observability/error-tracking";
-import { renderPrometheusMetrics } from "./observability/metrics";
+import {
+  normalizeRoute,
+  renderPrometheusMetrics,
+} from "./observability/metrics";
 import {
   createRequestObservabilityMiddleware,
   requestIdFor,
 } from "./observability/request-observability";
+import { collectRuntimeMetrics } from "./observability/runtime-metrics";
 import type { PanelServices } from "./panels/service";
 import { createMeRoutes } from "./people/me-routes";
 import type { OnboardingStore } from "./people/onboarding";
@@ -199,13 +203,15 @@ export function createApp(
     const start = performance.now();
     await next();
     const durationMs = Math.round(performance.now() - start);
-    if (durationMs > 1000) {
+    const threshold = Number(process.env.CHISABOT_SLOW_REQUEST_MS ?? 1000);
+    if (Number.isFinite(threshold) && threshold > 0 && durationMs > threshold) {
       console.info(
         JSON.stringify({
           type: "slow-request",
           requestId: requestIdFor(context.req.raw) ?? null,
           method: context.req.method,
           path: context.req.path,
+          route: context.req.routePath || normalizeRoute(context.req.path),
           durationMs,
         }),
       );
@@ -343,17 +349,19 @@ export function createApp(
       : authenticationUnavailable;
 
   app.route("/api/sandbox/render", createSandboxRenderRoutes(requireUser));
-  app.get("/metrics", requireUser, (context) => {
+  app.get("/metrics", requireUser, async (context) => {
     const denied = requireAdmin(context);
     if (denied) return denied;
     context.header("Cache-Control", "no-store");
     context.header("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+    const runtimeLines = await collectRuntimeMetrics(attachmentDatabase);
     return context.body(
       renderPrometheusMetrics({
         extra: [
           "# HELP chisabot_sse_connections_active Active SSE/WS connections.",
           "# TYPE chisabot_sse_connections_active gauge",
           `chisabot_sse_connections_active ${sseConnections.totalCount()}`,
+          ...runtimeLines,
         ],
       }),
     );

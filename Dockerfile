@@ -174,11 +174,14 @@ WORKDIR /app
 RUN mkdir -p /app/server /app/examples /app/runtime/dsh /app/deploy/dsh /app/agent-computer /app/pc/src /app/scripts /app/app \
   && chown -R apiuser:apiuser /app
 
-# Single apt layer installing embedded PostgreSQL 16 + pgvector, Python + Office libs for the Bot's
+# Single apt layer installing embedded PostgreSQL 16 + pgvector, PostgreSQL 17/18 servers and
+# clients for external-database backups and restore rehearsals, Python + Office libs for the Bot's
 # shell (DESIGN.md §101.7), and sudo constrained strictly to `/usr/local/bin/chisabot-apt`.
 # Placed BEFORE all application COPY steps so source changes never invalidate this ~350MB+ apt layer.
 #
 # PostgreSQL stays OFF unless `EMBEDDED_POSTGRES=on` is set (leave it off for managed DATABASE_URL).
+# The embedded server remains 16; 17/18 are installed so pg_dump/pg_restore match a managed server
+# and rehearse-restore.sh can restore a newer dump into a matching temporary server.
 # `sudo` is restricted to `/usr/local/bin/chisabot-apt` (not `NOPASSWD: ALL`): `pwuser` can run
 # `apt-get update` and install named packages, never `sudo cat /proc/1/environ` or arbitrary flags.
 # Run with `--security-opt no-new-privileges` where supported; per-Bot computers + gVisor remain
@@ -188,11 +191,21 @@ RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
   && printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\n' \
     > /etc/apt/apt.conf.d/keep-cache \
+  && install -d /usr/share/postgresql-common/pgdg /etc/postgresql-common \
+  && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+  && . /etc/os-release \
+  && printf 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt %s-pgdg main\n' "${VERSION_CODENAME}" \
+    > /etc/apt/sources.list.d/pgdg.list \
+  && printf 'create_main_cluster = false\n' > /etc/postgresql-common/createcluster.conf \
   && apt-get -o Acquire::Retries=4 update \
-  && apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
+  && apt-get -o Acquire::Retries=4 -o Dpkg::Options::="--force-confold" install -y --no-install-recommends \
       postgresql-16 postgresql-16-pgvector \
+      postgresql-17 postgresql-17-pgvector \
+      postgresql-18 postgresql-18-pgvector \
       python3 python3-pip python3-venv python-is-python3 python3-openpyxl python3-docx \
       sudo \
+  && rm -rf /var/lib/postgresql/17 /var/lib/postgresql/18 /etc/postgresql/17 /etc/postgresql/18 \
   && mkdir -p /var/lib/postgresql/data /var/run/postgresql \
   && chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql \
   && python -c 'import openpyxl, docx' \

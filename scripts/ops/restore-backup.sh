@@ -209,7 +209,15 @@ docker exec "$CONTAINER" sh -c 'pg_isready -d "$(cat /run/s6/container_environme
 DUMP="$BATCH/cutover/chisabot.dump"
 [ -s "$DUMP" ] || DUMP="$BATCH/cutover/accounts/chisabot.dump"
 [ -s "$DUMP" ] || { echo 'Backup has no database dump' >&2; exit 1; }
-docker exec -i "$CONTAINER" sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges --exit-on-error -d "$(cat /run/s6/container_environment/DATABASE_URL)"' < "$DUMP"
+docker exec -i "$CONTAINER" sh -c '
+  root=${CHISABOT_PG_CLIENT_ROOT:-/usr/lib/postgresql}
+  restore=""
+  for v in 18 17 16; do
+    if [ -x "$root/$v/bin/pg_restore" ]; then restore="$root/$v/bin/pg_restore"; break; fi
+  done
+  [ -n "$restore" ] || { echo "No pg_restore client found under $root" >&2; exit 1; }
+  exec "$restore" --clean --if-exists --no-owner --no-privileges --exit-on-error -d "$(cat /run/s6/container_environment/DATABASE_URL)"
+' < "$DUMP"
 
 if [ "$NO_START" != 1 ]; then
   echo "Starting services..."

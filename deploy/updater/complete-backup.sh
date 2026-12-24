@@ -6,6 +6,8 @@ umask 077
 U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
 # shellcheck source=/dev/null
 . "$U/config.env"
+# shellcheck source=pg-compat.sh
+. "$U/pg-compat.sh"
 # shellcheck source=dsh-release.sh
 . "$U/dsh-release.sh"
 NODE=${CHISABOT_DSH_NODE:-node}
@@ -131,6 +133,8 @@ if [ "$AUTH_PRESENT" = 1 ]; then
   [ -n "$AUTH_DATA" ] && [ -d "$AUTH_DATA" ] || { echo 'Authentication database mount is missing' >&2; exit 1; }
 fi
 disk_preflight || exit 1
+pg_require_compatible_client >/dev/null \
+  || { echo 'PostgreSQL client/server version mismatch: the image bundles pg_dump 16/17/18; upgrade the image or use a matching client.' >&2; exit 1; }
 # Capture configuration as restricted files, never stdout. Container identities/secret env remain inside this batch.
 mkdir -p "$DEST/config"
 chmod 0700 "$ROOT" "$DEST" "$DEST/config"
@@ -168,7 +172,7 @@ mkdir -p "$DEST/cutover"
 if [ "$DSH_ENABLED" = 1 ]; then
   dsh_snapshot "$DEST/cutover"
 else
-  docker exec "$CONTAINER" sh -c 'pg_dump -Fc "$(cat /run/s6/container_environment/DATABASE_URL)"' > "$DEST/cutover/chisabot.dump"
+  pg_dump_to "$DEST/cutover/chisabot.dump"
   [ -s "$DEST/cutover/chisabot.dump" ] || { echo 'Database dump is empty' >&2; exit 1; }
 fi
 for volume in workspace profiles; do

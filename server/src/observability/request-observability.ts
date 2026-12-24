@@ -1,11 +1,25 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
-import { recordHttpRequest } from "./metrics";
+import { normalizeRoute, recordHttpRequest } from "./metrics";
 
 const requestIds = new WeakMap<Request, string>();
 
+export type RequestContext = {
+  requestId: string;
+  method: string;
+  path: string;
+  route: string;
+};
+
+const requestContext = new AsyncLocalStorage<RequestContext>();
+
 export function requestIdFor(request: Request): string | undefined {
   return requestIds.get(request);
+}
+
+export function currentRequestContext(): RequestContext | undefined {
+  return requestContext.getStore();
 }
 
 export function createRequestObservabilityMiddleware(options?: {
@@ -23,16 +37,28 @@ export function createRequestObservabilityMiddleware(options?: {
         : randomUUID();
     requestIds.set(context.req.raw, requestId);
     context.header("x-request-id", requestId);
+    const requestState: RequestContext = {
+      requestId,
+      method: context.req.method,
+      path: context.req.path,
+      route: "",
+    };
     let failed = false;
     try {
-      await next();
+      await requestContext.run(requestState, () => next());
     } catch (error) {
       failed = true;
       throw error;
     } finally {
       const durationMs = Math.max(0, Math.round(now() - start));
       const status = failed ? 500 : (context.res?.status ?? 200);
-      recordHttpRequest(context.req.method, status, durationMs);
+      const routePath = context.req.routePath;
+      const route =
+        routePath && routePath !== "/*"
+          ? routePath
+          : normalizeRoute(context.req.path);
+      requestState.route = route;
+      recordHttpRequest(context.req.method, status, durationMs, route);
       if (process.env.CHISABOT_ACCESS_LOG !== "off") {
         log(
           JSON.stringify({
@@ -40,6 +66,7 @@ export function createRequestObservabilityMiddleware(options?: {
             requestId,
             method: context.req.method,
             path: context.req.path,
+            route,
             status,
             durationMs,
           }),
