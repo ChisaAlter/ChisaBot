@@ -13,8 +13,8 @@ import {
   MOBILE_PLATFORMS,
   normalizeCapabilities,
 } from "../../../shared/devices";
+import { logger } from "../lib/logger";
 import { sameTimingSafeString as sameHash, sha256Hex } from "../lib/runtime-helpers";
-
 /** 有人（网页 / 手机 / PC 本机）改过这台电脑配置时写的审计动作。系统自动迁移不算。 */
 export const USER_CONFIG_ACTIONS = [
   "config_changed",
@@ -268,7 +268,7 @@ export function createDeviceStore(database: Database) {
         );
         fullAccessColumn = true;
       } catch (error) {
-        console.warn("devices.full_access_until column unavailable", error);
+        logger.warn("devices.full_access_until column unavailable", error);
       }
     },
 

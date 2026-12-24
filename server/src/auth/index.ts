@@ -15,6 +15,7 @@ import {
   users,
   verifications,
 } from "../db/schema";
+import { logger } from "../lib/logger";
 import { DOMAIN_REFUSAL_MESSAGE, emailDomainAllowed } from "./email-domain";
 import { createLocalAuthMailer } from "./local-auth-mailer";
 import { applyConfiguredAdmin, seedRole } from "./roles";
@@ -34,7 +35,7 @@ async function record(
   try {
     await recordAuditEvent(auditStore, event);
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "sign-in-audit-write-failed",
         eventType: event.eventType,
@@ -58,7 +59,7 @@ export async function stampSignIn(
       })
       .where(eq(users.id, userId));
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "sign-in-stamp-write-failed",
         userId,
@@ -97,7 +98,7 @@ export function mapEntraProfile(profile: Record<string, unknown>) {
 
   const email = claim("email") ?? claim("upn") ?? claim("preferred_username");
   if (!email) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "entra-profile-missing-email",
         note: "Entra returned no email, upn or preferred_username claim, so this person cannot be identified. Add `email` as an optional claim on the app registration, or use a single-tenant MICROSOFT_OAUTH_TENANT_ID.",

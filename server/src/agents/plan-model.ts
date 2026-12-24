@@ -7,9 +7,9 @@ import {
   clearDesktopConnectionFailure,
   recordDesktopConnectionFailure,
 } from "../desktop-connection-failure";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
-
 // The same provider contract used by the deployment model adapters.
 export type PlanLanguageModel = LanguageModelV3;
 type Options = Parameters<PlanLanguageModel["doStream"]>[0];
@@ -211,7 +211,7 @@ export class PlanModel implements PlanLanguageModel {
         } catch {
           // No request details: the URL and token belong to the deployment. The
           // harness's finite query timeout remains its final cleanup boundary.
-          console.error("The owned Claude model query could not be cancelled.");
+          logger.error("The owned Claude model query could not be cancelled.");
         }
       },
       { once: true },

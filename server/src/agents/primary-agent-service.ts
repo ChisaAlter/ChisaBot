@@ -5,10 +5,10 @@ import {
   type PrimaryAgentResolution,
 } from "../../../shared/validators/primary-agent";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import type { UserPreferencesStore } from "../user-preferences";
 import type { AgentProfileStore } from "./profile-store";
 import type { AgentActor, AgentProfile } from "./profile-types";
-
 export class PrimaryAgentError extends Error {
   readonly status: 400 | 403 | 404 | 409 | 422 | 503;
   readonly code: PrimaryAgentErrorCode;
@@ -99,7 +99,7 @@ export function createPrimaryAgentService(deps: PrimaryAgentServiceDeps) {
     if (!clearCas) return;
     queueMicrotask(() => {
       void clearCas(userId, invalidAgentId).catch((error) => {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "primary-agent-self-heal-failed",
             userId,

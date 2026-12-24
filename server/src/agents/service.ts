@@ -20,6 +20,7 @@ import {
   type AuditStore,
   recordAuditEvent,
 } from "../audit";
+import { logger } from "../lib/logger";
 import { checkAgentEndpoint } from "./endpoint";
 import type { AgentProfileStore, ProfileWriteExecutor } from "./profile-store";
 import type {
@@ -322,7 +323,7 @@ export function createCoworkerService(deps: CoworkerServiceDeps) {
         payload: { bot: agentId, actor: actor?.email ?? "unknown", ...payload },
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "bot-audit-write-failed",
           eventType,
@@ -458,7 +459,7 @@ export function createCoworkerService(deps: CoworkerServiceDeps) {
         try {
           purged = await options.purge.purge(actor, agentId);
         } catch (error) {
-          console.error(
+          logger.error(
             `[agents] purge after deleting ${agentId} failed:`,
             error,
           );

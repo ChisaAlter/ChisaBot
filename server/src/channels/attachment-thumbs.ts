@@ -1,5 +1,6 @@
 import type { AttachmentThumbWidth } from "../../../shared/attachments";
 
+import { logger } from "../lib/logger";
 /**
  * `GET /api/attachments/:id?w=` 的缩略图：用 sharp 按宽度缩小，转成 WebP，放在进程内存里的 LRU 缓存里。
  *
@@ -98,7 +99,7 @@ export const SHARP_LOAD_FAILED_WARNING =
 export async function loadSharp(
   importSharp: () => Promise<SharpModule> = () =>
     import("sharp") as unknown as Promise<SharpModule>,
-  warn: (message: string, detail: string) => void = console.warn,
+  warn: (message: string, detail: string) => void = logger.warn,
 ): Promise<SharpLike | null> {
   try {
     const module = await importSharp();
@@ -234,7 +235,7 @@ export function createThumbnailer(
         mimeType: "image/webp",
       };
     } catch (error) {
-      console.warn(
+      logger.warn(
         `Could not make a ${width}px thumbnail; serving the original.`,
         error,
       );

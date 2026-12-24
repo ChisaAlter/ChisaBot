@@ -5,6 +5,7 @@ import { forgetHistorySummaries } from "../agents/history-budget";
 import { deleteDirectThreadSearchMessages } from "../channels/search-index";
 import { resolveStopTarget } from "../conversations/stop-target";
 import { imageDimsFor } from "../image-dims";
+import { logger } from "../lib/logger";
 import { messageTimestampsFor } from "../message-timestamps";
 import {
   hasOrganizationMembersTable,
@@ -39,7 +40,6 @@ import type {
   ThreadRoutesContext,
   ThreadRouteWorkers,
 } from "./route-context";
-
 export async function handleThreadGetRoutes(
   input: ThreadRouteInput,
   context: ThreadRoutesContext,
@@ -294,7 +294,7 @@ export async function handleThreadTruncateRoute(
         throw new LocalConversationError(error.message, error.status);
       const driver = error as { errno?: unknown; code?: unknown } | null;
       const code = driver?.errno ?? driver?.code;
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "thread-truncate-failed",
           mode,
@@ -314,12 +314,12 @@ export async function handleThreadTruncateRoute(
         await (context.getWorkers() as ThreadRouteWorkers)
           .cancel(threadId, workerId, actorId, { quiet: true })
           .catch(() => {
-            console.warn(
+            logger.warn(
               JSON.stringify({ type: "thread-worker-cancel-failed", mode }),
             );
           });
     }
-    console.log(
+    logger.info(
       JSON.stringify({
         type: "thread-truncated",
         threadId,
@@ -385,7 +385,7 @@ export async function handleThreadBranchSelectRoute(
       threadId,
       await dims.annotateMessages(result.messages),
     );
-    console.log(
+    logger.info(
       JSON.stringify({
         type: "thread-branch-selected",
         threadId,
@@ -653,7 +653,7 @@ export async function handleThreadUnlockRoute(
     // runner.stop already handles orphaned leases. A second unlock could release the next run.
     const stopped = await runner.stop({ threadId, runId: target.runId });
     const released = stopped;
-    console.info(
+    logger.info(
       JSON.stringify({
         type: "conversation-force-unlock",
         thread: threadId,

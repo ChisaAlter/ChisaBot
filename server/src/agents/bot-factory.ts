@@ -27,6 +27,7 @@ import type { BotFactoryCaps } from "../config";
 import type { Database } from "../db/client";
 import { agentProfiles, agents } from "../db/schema";
 import { botLifecycle } from "../db/schema/lifecycle";
+import { logger } from "../lib/logger";
 import type { GrantedTool } from "../plugins/tools";
 import type { RunAssertion } from "./callback-token";
 import { validModelId } from "./model-selection";
@@ -37,7 +38,6 @@ import type {
 import type { AgentActor } from "./profile-types";
 import type { AgentPurge } from "./purge";
 import type { CoworkerActor, CoworkerService } from "./service";
-
 export const CREATE_BOT_TOOL = "create_bot";
 export const LIST_MANAGED_BOTS_TOOL = "list_managed_bots";
 export const UPDATE_BOT_TOOL = "update_bot";
@@ -462,7 +462,7 @@ export function createBotFactory(options: {
         },
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "bot-audit-write-failed",
           eventType: "bot.factory_refused",

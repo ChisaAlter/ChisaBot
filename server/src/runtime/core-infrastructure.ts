@@ -46,6 +46,7 @@ import { createConversationInteractions } from "../conversations/interactions";
 import type { Database } from "../db/client";
 import type { DatabaseNotificationDriver } from "../db/listener";
 import type { DeliveryStore } from "../delivery/store";
+import { logger } from "../lib/logger";
 import { createSignInNotifier, createSignInResumer } from "../passwords/resume";
 import { createSignInService } from "../passwords/service";
 import { createPasswordStore } from "../passwords/store";
@@ -89,7 +90,6 @@ import type {
   FullCredentialStore,
   TurnRunnerFn,
 } from "./service-types";
-
 /**
  * Initializes the computer execution node/provider/gateway stack, plugin/Composio store,
  * sign-in service, responsibility trigger stores, and conversation interactions.
@@ -304,7 +304,7 @@ export async function createPlatformInfrastructure(deps: {
 
   if (composio) {
     void backfillComposioLogos(database, composio.broker).catch(() => {
-      console.warn(
+      logger.warn(
         "Composio app logos could not be updated. Existing icons remain available; missing logos will be retried on the next restart.",
       );
     });
@@ -422,7 +422,7 @@ export async function createPlatformInfrastructure(deps: {
       note: isolation.note,
     },
   }).catch(() => undefined);
-  console.info(
+  logger.info(
     JSON.stringify({
       type: "computer-isolation",
       provider: hasConfiguredComputer() ? computerProvider.name : "none",

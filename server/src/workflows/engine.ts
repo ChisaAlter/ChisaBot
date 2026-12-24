@@ -39,6 +39,7 @@ import {
   HeadlessToolSuspension,
   type HeadlessWaiting,
 } from "../computer/headless-tools";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { TurnRunner } from "../turns/types";
 import {
@@ -55,7 +56,6 @@ import type {
   StoredRun,
   WorkflowStore,
 } from "./store";
-
 /** 一个人同时最多跑几个工作流（不含等待审批的）。 */
 export const MAX_ACTIVE_RUNS_PER_USER = 3;
 export const DEFAULT_MAX_REWORKS = 3;
@@ -475,7 +475,7 @@ function applyReworkReset(
 export function createWorkflowEngine(deps: WorkflowEngineDeps) {
   const { store } = deps;
   const now = deps.now ?? (() => new Date());
-  const log = deps.log ?? ((line: string) => console.info(line));
+  const log = deps.log ?? ((line: string) => logger.info(line));
   /** 正在这个进程里跑的运行。 */
   const active = new Map<
     string,

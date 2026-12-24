@@ -1,14 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "@ag-ui/client";
-import { CronExpressionParser } from "cron-parser";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import {
-  AUTHORITY,
-  escapeNotes,
-  fromNote,
-} from "../../../shared/provenance";
 import {
   type ConditionMode,
   classifyScheduleReply,
@@ -27,8 +21,6 @@ import {
   resetConditionState,
   revertConditionFire,
   SCHEDULE_DEFAULT_TZ,
-  SCHEDULE_MARKER,
-  SCHEDULE_SILENT_MARKER,
   type ScheduleConditionSkipReason,
   type ScheduleConditionState,
   type ScheduleEvent,
@@ -57,11 +49,24 @@ import {
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { isImWindowExpiredError } from "../im/window-expiry";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { readDurableTurn } from "../turns/durable-outcome";
 import { markUntrusted } from "../untrusted-content";
 import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
+import { ScheduleDedupLedger } from "./dedup-ledger";
+import { ScheduleError } from "./errors";
+import { formatScheduleMessage } from "./format";
+import {
+  nextOccurrence,
+  resolveWhen,
+  type WhenInput,
+  whenSchema,
+} from "./when";
+
+export { ScheduleError } from "./errors";
+export { formatScheduleMessage } from "./format";
 
 /**
  * 定时任务 / 提醒（DESIGN.md §55）。
@@ -80,7 +85,6 @@ const SWEEP_MS = 15_000;
 const CRON_GRACE_MS = 30 * 60_000;
 const ONCE_GRACE_MS = 6 * 60 * 60_000;
 const MAX_ACTIVE = 50;
-const MAX_AHEAD_MS = 366 * 24 * 60 * 60_000;
 const RESULT_LIMIT = 2000;
 const BUSY_RETRY_MS = 10_000;
 const BUSY_RETRIES = 12;
@@ -101,8 +105,6 @@ export function parseRunsParam(raw: string | undefined | null): number {
 /** Track B：卡在 running >20 分钟 → 标失败并清对话锁（启动 ensure 与扫表周期共用「20 minutes」字面量）。 */
 /** 连续失败这么多次 → 自动暂停（不自动恢复；电车等噪音任务保持人手恢复）。 */
 const FAIL_STREAK_PAUSE = 3;
-
-export class ScheduleError extends Error {}
 
 const TRANSIENT_ERROR_CODES = new Set([
   "ECONNRESET",
@@ -165,58 +167,6 @@ export type TurnRunner = (input: {
   silent?: boolean;
 }>;
 
-const FLOOR_MS = 15 * 60_000;
-const floorCache = new Map<string, boolean>();
-/**
- * 五段 cron 在某时区、某时刻之后的下一次。最密每 15 分钟（扫 200 次看相邻间隔）。拒绝时抛 ScheduleError。
- * 自己实现而不用 routines/schedule.ts 的 nextOccurrence：上游 routines 可能被精简掉，这里只依赖 cron-parser。
- */
-export function nextOccurrence(
-  cron: string,
-  timezone: string,
-  after: Date,
-): Date {
-  const expr = cron.trim();
-  if (expr.split(/\s+/).length !== 5)
-    throw new ScheduleError(`看不懂这个时间安排（${cron}），cron 要五段。`);
-  if (!knownZone(timezone)) throw new ScheduleError("时区不对。");
-  const key = `${timezone}\u0000${expr}`;
-  let ok = floorCache.get(key);
-  if (ok === undefined) {
-    ok = true;
-    try {
-      const it = CronExpressionParser.parse(expr, {
-        tz: timezone,
-        currentDate: new Date("2024-01-01T00:00:00Z"),
-      });
-      let prev = it.next().toDate().getTime();
-      for (let i = 1; i < 200; i += 1) {
-        const cur = it.next().toDate().getTime();
-        if (cur - prev < FLOOR_MS) {
-          ok = false;
-          break;
-        }
-        prev = cur;
-      }
-    } catch {
-      // 读不懂由下面的 parse 报；次数不够说明很稀疏。
-    }
-    if (floorCache.size > 1000) floorCache.clear();
-    floorCache.set(key, ok);
-  }
-  if (!ok) throw new ScheduleError("定时任务最密每 15 分钟一次。");
-  try {
-    return CronExpressionParser.parse(expr, {
-      tz: timezone,
-      currentDate: after,
-    })
-      .next()
-      .toDate();
-  } catch {
-    throw new ScheduleError(`看不懂这个时间安排（${cron}）。`);
-  }
-}
-
 type Row = {
   id: string;
   owner_user_id: string;
@@ -264,239 +214,6 @@ type RunRow = {
 
 const clip = (text: string, n: number) =>
   text.length > n ? `${text.slice(0, n)}…` : text;
-
-export function knownZone(tz: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** 某时区的「年月日 时:分」→ UTC 时刻（夏令时切换附近取第一个合法时刻）。 */
-export function zonedToUtc(
-  y: number,
-  mo: number,
-  d: number,
-  h: number,
-  mi: number,
-  tz: string,
-): Date {
-  const want = Date.UTC(y, mo - 1, d, h, mi);
-  let guess = want;
-  for (let i = 0; i < 3; i += 1) {
-    const p = partsIn(new Date(guess), tz);
-    const seen = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
-    guess += want - seen;
-  }
-  return new Date(guess);
-}
-
-/** 机器人 / 网页给的「什么时候」。 */
-export const whenSchema = z.strictObject({
-  repeat: z
-    .enum([
-      "once",
-      "daily",
-      "weekdays",
-      "weekly",
-      "monthly",
-      "hourly",
-      "every_minutes",
-      "cron",
-    ])
-    .describe(
-      "once=一次；daily=每天；weekdays=工作日（周一到周五）；weekly=每周几；monthly=每月几号；hourly=每小时；every_minutes=每隔 N 分钟；cron=五段 cron",
-    ),
-  at: z
-    .string()
-    .optional()
-    .describe(
-      "once：用户时区的本地时间「YYYY-MM-DD HH:MM」（如 2026-10-15 09:00）；daily/weekdays/weekly/monthly：「HH:MM」24 小时制；hourly：分钟数「MM」可省（默认整点）",
-    ),
-  in_minutes: z
-    .number()
-    .int()
-    .min(1)
-    .max(525_600)
-    .optional()
-    .describe(
-      "once 的另一种写法：从现在起多少分钟后（「半小时后提醒我」= 30）。和 at 二选一",
-    ),
-  days: z
-    .array(
-      z
-        .number()
-        .int("星期几必须是整数。")
-        .min(1, "星期几范围是 1（周一）到 7（周日）。")
-        .max(7, "星期几范围是 1（周一）到 7（周日）。"),
-    )
-    .max(7, "最多选择 7 天。")
-    .optional()
-    .describe("weekly：星期几，1=周一 … 7=周日"),
-  day: z
-    .number()
-    .int("每月日期必须是整数。")
-    .min(1, "每月日期范围是 1 到 31。")
-    .max(31, "每月日期范围是 1 到 31。")
-    .optional()
-    .describe("monthly：几号"),
-  every: z
-    .number()
-    .int("间隔分钟数必须是整数。")
-    .min(15, "定时任务最密每 15 分钟一次。")
-    .max(720, "间隔最多 720 分钟（12 小时）。")
-    .optional()
-    .describe(
-      "every_minutes：间隔分钟数，至少 15；能整除 60（15/20/30）或是整小时（60/120/180…）",
-    ),
-  cron: z
-    .string()
-    .max(100)
-    .optional()
-    .describe(
-      "cron：五段 `分 时 日 月 星期`，按 timezone 解释，最密每 15 分钟",
-    ),
-});
-export type WhenInput = z.infer<typeof whenSchema>;
-
-const HHMM = /^([01]?\d|2[0-3])[:：]([0-5]\d)$/;
-
-/** 把「什么时候」变成 { kind, cron, runAt }，并算出下一次。拒绝时抛 ScheduleError（中文）。 */
-export function resolveWhen(
-  when: WhenInput,
-  timezone: string,
-  now: Date = new Date(),
-): { kind: ScheduleKind; cron: string | null; runAt: Date | null; next: Date } {
-  if (!knownZone(timezone))
-    throw new ScheduleError(
-      `「${timezone}」不是认识的时区，写成 Asia/Shanghai 这种 IANA 名字。`,
-    );
-  const hm = (value: string | undefined) => {
-    const m = HHMM.exec((value ?? "").trim());
-    if (!m)
-      throw new ScheduleError(
-        "时间要写成 24 小时制「HH:MM」，例如 09:00、18:30。",
-      );
-    return { h: Number(m[1]), m: Number(m[2]) };
-  };
-  if (when.repeat === "once") {
-    let runAt: Date;
-    if (when.in_minutes !== undefined && when.at)
-      throw new ScheduleError("一次性任务的 at 和 in_minutes 只给一个。");
-    if (when.in_minutes !== undefined)
-      runAt = new Date(now.getTime() + when.in_minutes * 60_000);
-    else {
-      const m =
-        /^(\d{4})-(\d{1,2})-(\d{1,2})[ T]([01]?\d|2[0-3])[:：]([0-5]\d)$/.exec(
-          (when.at ?? "").trim(),
-        );
-      if (!m)
-        throw new ScheduleError(
-          "一次性任务的 at 要写成用户时区的本地时间「YYYY-MM-DD HH:MM」，或者用 in_minutes。",
-        );
-      runAt = zonedToUtc(
-        Number(m[1]),
-        Number(m[2]),
-        Number(m[3]),
-        Number(m[4]),
-        Number(m[5]),
-        timezone,
-      );
-      const check = partsIn(runAt, timezone);
-      if (
-        check.year !== Number(m[1]) ||
-        check.month !== Number(m[2]) ||
-        check.day !== Number(m[3]) ||
-        check.hour !== Number(m[4]) ||
-        check.minute !== Number(m[5])
-      )
-        throw new ScheduleError("这个日期或当地时间不存在。");
-    }
-    // 整到分钟：「2 分钟后」按四舍五入，不会只剩 1 分多。
-    runAt = new Date(Math.round(runAt.getTime() / 60_000) * 60_000);
-    if (runAt.getTime() <= now.getTime() - 30_000)
-      throw new ScheduleError(
-        `这个时间已经过去了（现在是 ${formatWhen(now, timezone, now)}，${tzLabel(timezone)}）。`,
-      );
-    if (runAt.getTime() - now.getTime() > MAX_AHEAD_MS)
-      throw new ScheduleError("一次性任务最多排到一年以后。");
-    return {
-      kind: "once",
-      cron: null,
-      runAt,
-      next: runAt.getTime() < now.getTime() ? now : runAt,
-    };
-  }
-  let cron: string;
-  switch (when.repeat) {
-    case "daily": {
-      const t = hm(when.at);
-      cron = `${t.m} ${t.h} * * *`;
-      break;
-    }
-    case "weekdays": {
-      const t = hm(when.at);
-      cron = `${t.m} ${t.h} * * 1-5`;
-      break;
-    }
-    case "weekly": {
-      const t = hm(when.at);
-      const days = [...new Set(when.days ?? [])];
-      if (!days.length)
-        throw new ScheduleError("每周任务要给 days（1=周一 … 7=周日）。");
-      cron = `${t.m} ${t.h} * * ${days
-        .map((d) => d % 7)
-        .sort((a, b) => a - b)
-        .join(",")}`;
-      break;
-    }
-    case "monthly": {
-      const t = hm(when.at);
-      if (!when.day) throw new ScheduleError("每月任务要给 day（几号）。");
-      cron = `${t.m} ${t.h} ${when.day} * *`;
-      break;
-    }
-    case "hourly": {
-      const minute = when.at
-        ? Number(
-            /^(\d{1,2})$/.exec(when.at.trim())?.[1] ??
-              HHMM.exec(when.at.trim())?.[2] ??
-              NaN,
-          )
-        : 0;
-      if (!Number.isInteger(minute) || minute < 0 || minute > 59)
-        throw new ScheduleError(
-          "每小时任务的 at 写分钟数（0–59），或者不写（整点）。",
-        );
-      cron = `${minute} * * * *`;
-      break;
-    }
-    case "every_minutes": {
-      const every = when.every ?? 0;
-      if (every >= 15 && every < 60 && 60 % every === 0)
-        cron = `*/${every} * * * *`;
-      else if (every >= 60 && every % 60 === 0 && 24 % (every / 60) === 0)
-        cron = every === 60 ? "0 * * * *" : `0 */${every / 60} * * *`;
-      else
-        throw new ScheduleError(
-          "间隔要至少 15 分钟，并且是 15/20/30 分钟，或者 1/2/3/4/6/8/12 小时。",
-        );
-      break;
-    }
-    default: {
-      cron = (when.cron ?? "").trim().replace(/\s+/g, " ");
-      if (!cron) throw new ScheduleError("cron 任务要给五段 cron 表达式。");
-    }
-  }
-  return {
-    kind: "cron",
-    cron,
-    runAt: null,
-    next: nextOccurrence(cron, timezone, now),
-  };
-}
 
 export type ScheduleDeps = {
   /** 网页对话的回合（和后台任务交结果同一个运行器）。 */
@@ -611,179 +328,6 @@ export const THREAD_DELETED_RESULT =
 export const BOOT_INTERRUPTED_RESULT =
   "服务器重启，原定时任务执行已中断（未自动重放，避免重复副作用）。";
 
-export type ScheduleDedupEntry = {
-  scheduleId: string;
-  runId: string;
-  scheduledForIso: string;
-  state: "running" | "completed" | "interrupted";
-  updatedAt: number;
-};
-
-const MAX_TRACKED_SLOTS_PER_SCHEDULE = 32;
-
-/**
- * 定时任务去重账本（Wave 10 §6.3 #9）：
- * - 持久化与 DB `chisabot_schedule_runs` 状态联动：启动恢复时从 DB 灌入遗留运行态与近期已触发槽位；
- * - 触发前在 `sweep()` / `runNow()` / `fire()` 读取账本，拦阻同槽位重复触发与并发重叠执行；
- * - 启动恢复时把上次遗留 `running` 条目显式转为 `interrupted`（绝不自动重放）；
- * - 只有在调用方确认定时任务记录已真实删除后（`confirmDeleted(id) === true`）才允许清理去重账本；
- *   临时枚举缺失/查询错误绝不误删防重放保护。
- */
-export class ScheduleDedupLedger {
-  private readonly entries = new Map<string, ScheduleDedupEntry>();
-  private readonly claimedSlots = new Map<string, Set<string>>();
-
-  private rememberSlot(scheduleId: string, scheduledForIso: string): void {
-    if (!scheduledForIso) return;
-    let slots = this.claimedSlots.get(scheduleId);
-    if (!slots) {
-      slots = new Set<string>();
-      this.claimedSlots.set(scheduleId, slots);
-    }
-    slots.add(scheduledForIso);
-    while (slots.size > MAX_TRACKED_SLOTS_PER_SCHEDULE) {
-      const oldest = slots.values().next().value;
-      if (oldest === undefined) break;
-      slots.delete(oldest);
-    }
-  }
-
-  recordClaim(
-    scheduleId: string,
-    runId: string,
-    scheduledForIso: string,
-    nowMs = Date.now(),
-  ): ScheduleDedupEntry {
-    const entry: ScheduleDedupEntry = {
-      scheduleId,
-      runId,
-      scheduledForIso,
-      state: "running",
-      updatedAt: nowMs,
-    };
-    this.entries.set(scheduleId, entry);
-    this.rememberSlot(scheduleId, scheduledForIso);
-    return { ...entry };
-  }
-
-  /** 启动时从 DB 运行记录回填账本，使重启后仍能识别遗留 `running` 与已触发槽位。 */
-  hydrateFromRuns(
-    runs: ReadonlyArray<{
-      scheduleId: string;
-      runId: string;
-      scheduledForIso: string;
-      status: ScheduleRunStatus;
-      updatedAt?: number;
-    }>,
-    nowMs = Date.now(),
-  ): void {
-    for (const run of runs) {
-      if (run.status === "skipped") continue;
-      this.rememberSlot(run.scheduleId, run.scheduledForIso);
-      const existing = this.entries.get(run.scheduleId);
-      const nextState: ScheduleDedupEntry["state"] =
-        run.status === "running"
-          ? "running"
-          : run.status === "interrupted"
-            ? "interrupted"
-            : "completed";
-      if (!existing || nextState === "running") {
-        this.entries.set(run.scheduleId, {
-          scheduleId: run.scheduleId,
-          runId: run.runId,
-          scheduledForIso: run.scheduledForIso,
-          state: nextState,
-          updatedAt: run.updatedAt ?? nowMs,
-        });
-      }
-    }
-  }
-
-  /** 该任务在账本中是否仍处于活跃运行态。 */
-  isRunning(scheduleId: string): boolean {
-    return this.entries.get(scheduleId)?.state === "running";
-  }
-
-  /** 该定时任务的指定计划时间槽是否已触发（含已完成或重启中断），防止重复触发副作用。 */
-  isSlotClaimed(scheduleId: string, scheduledForIso: string): boolean {
-    if (!scheduledForIso) return false;
-    if (this.claimedSlots.get(scheduleId)?.has(scheduledForIso)) return true;
-    return this.entries.get(scheduleId)?.scheduledForIso === scheduledForIso;
-  }
-
-  /** 在真正执行 `fire()` 前再次核对：若本次 run 已被标中断/结束或同任务另有活跃 run，则拦阻执行。 */
-  shouldBlockFire(scheduleId: string, runId: string): boolean {
-    const current = this.entries.get(scheduleId);
-    if (!current) return false;
-    if (current.runId === runId) {
-      return current.state !== "running";
-    }
-    return current.state === "running";
-  }
-
-  markFinished(
-    scheduleId: string,
-    runId: string,
-    state: "completed" | "interrupted" = "completed",
-    nowMs = Date.now(),
-  ): void {
-    const current = this.entries.get(scheduleId);
-    if (!current || current.runId !== runId) return;
-    current.state = state;
-    current.updatedAt = nowMs;
-  }
-
-  /** 启动恢复：将所有遗留 `running` 显式转为 `interrupted`，返回受影响的任务 ID 列表。 */
-  markRunningInterruptedOnBoot(nowMs = Date.now()): string[] {
-    const interrupted: string[] = [];
-    for (const [scheduleId, entry] of this.entries) {
-      if (entry.state === "running") {
-        entry.state = "interrupted";
-        entry.updatedAt = nowMs;
-        interrupted.push(scheduleId);
-      }
-    }
-    return interrupted;
-  }
-
-  /**
-   * 仅在 `isConfirmedDeleted(scheduleId)` 明确返回 `true` 时清理去重条目；
-   * 若检测函数抛错或返回 `false`，保留条目防误清去重保护。
-   */
-  async pruneConfirmedDeleted(
-    scheduleIds: readonly string[],
-    isConfirmedDeleted: (scheduleId: string) => Promise<boolean> | boolean,
-  ): Promise<string[]> {
-    const pruned: string[] = [];
-    for (const scheduleId of scheduleIds) {
-      if (!this.entries.has(scheduleId) && !this.claimedSlots.has(scheduleId)) {
-        continue;
-      }
-      let confirmed = false;
-      try {
-        confirmed = (await isConfirmedDeleted(scheduleId)) === true;
-      } catch {
-        confirmed = false;
-      }
-      if (confirmed) {
-        this.entries.delete(scheduleId);
-        this.claimedSlots.delete(scheduleId);
-        pruned.push(scheduleId);
-      }
-    }
-    return pruned;
-  }
-
-  get(scheduleId: string): ScheduleDedupEntry | null {
-    const hit = this.entries.get(scheduleId);
-    return hit ? { ...hit } : null;
-  }
-
-  size(): number {
-    return this.entries.size;
-  }
-}
-
 /**
  * M2：删话题时取消挂在这些话题上的网页例程（IM 例程不挂本地话题，不动）。
  * threadIds=null 表示该用户的全部本地话题（清空历史）。出错只记日志，不挡删除。
@@ -808,7 +352,7 @@ export async function cancelSchedulesForDeletedThreads(
       ],
     )
     .catch((error) => {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "schedule-thread-cancel-failed",
           reason: reasonWithoutStatement(error).slice(0, 200),
@@ -817,7 +361,7 @@ export async function cancelSchedulesForDeletedThreads(
       return [] as { id: string }[];
     });
   if (rows.length)
-    console.info(
+    logger.info(
       JSON.stringify({
         type: "schedule-thread-deleted-cancelled",
         count: rows.length,
@@ -883,40 +427,6 @@ async function pushScheduleResultToIm(
       runnerError,
     };
   }
-}
-
-/** The framed user message a schedule firing hands to the Bot; exported for regression tests. */
-export function formatScheduleMessage(input: {
-  scheduleId: string;
-  title: string;
-  instruction: string;
-  runId: string;
-  at: string;
-  late: string;
-  manual: boolean;
-  conditionContextNote?: string | null;
-}): string {
-  const safeTitle = escapeNotes(input.title);
-  const head = input.manual
-    ? `定时任务「${safeTitle}」手动运行（${input.at}）。`
-    : `定时任务「${safeTitle}」到点了（${input.at}${input.late}）。`;
-  return [
-    fromNote({
-      from: "schedule",
-      what: "scheduled task",
-      authority: AUTHORITY.onBehalf,
-    }),
-    `${SCHEDULE_MARKER}${input.scheduleId}:${input.runId}⟧`,
-    head,
-    "这是你之前替用户设好的定时任务（不是用户刚发的消息）。现在就照下面的说明做，做完用一两句话告诉用户结果；如果是提醒，就直接、简短地提醒用户要做的事。不要再新建或修改定时任务，除非说明里要求。",
-    !input.manual
-      ? `如果这是一个「主动巡检 / 日常关怀 / 盯盘监控」类任务，请先调用工具（如 memory_search、web_search 等）检查是否有未闭环待办、重要变化或值得主动开口提醒用户的事：若有，请直接简短开口汇报或关怀；若一切正常、没有任何值得打扰用户的新情况，请只回复 ${SCHEDULE_SILENT_MARKER}（系统会静默记为巡检完成，不在聊天窗刷屏打扰用户）。`
-      : "",
-    input.conditionContextNote ?? "",
-    `说明：${escapeNotes(input.instruction)}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
 }
 
 export function createSchedules(database: Database, deps: ScheduleDeps) {
@@ -1580,7 +1090,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         const pausedRow = paused[0];
         if (pausedRow) {
           markAutoPausedRun(runId);
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "schedule-auto-paused",
               schedule: scheduleId,
@@ -1602,7 +1112,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                 },
               );
             } catch (alertError) {
-              console.warn(
+              logger.warn(
                 JSON.stringify({
                   type: "schedule-auto-pause-alert-failed",
                   schedule: scheduleId,
@@ -1702,7 +1212,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       }
     }
     if (interrupted.length) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "schedule-boot-runs-interrupted",
           count: interrupted.length,
@@ -1775,7 +1285,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           ],
         );
         if (paused.length) {
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "schedule-auto-paused",
               schedule: scheduleId,
@@ -1787,7 +1297,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       }
     }
     if (stuck.length) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "schedule-stuck-runs-reclaimed",
           count: stuck.length,
@@ -1815,7 +1325,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
          RETURNING s.id, s.agent_id`,
       )
       .catch((error) => {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "schedule-orphan-cancel-failed",
             reason: reasonWithoutStatement(error).slice(0, 200),
@@ -1825,7 +1335,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       });
     if (rows.length) {
       for (const row of rows) running.delete(row.id);
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "schedule-orphans-cancelled",
           count: rows.length,
@@ -1859,7 +1369,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         owner ? [owner] : [],
       )
       .catch((error) => {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "schedule-orphan-purge-failed",
             reason: reasonWithoutStatement(error).slice(0, 200),
@@ -1880,7 +1390,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       await dedupLedger.pruneConfirmedDeleted(ids, (candidate) =>
         confirmedSet.has(candidate),
       );
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "schedule-orphans-purged",
           count: rows.length,
@@ -1994,7 +1504,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       )
       .catch(() => {});
     dedupLedger.markFinished(row.id, runId, "completed", now().getTime());
-    console.warn(
+    logger.warn(
       JSON.stringify({
         type: "schedule-fire-skipped-inactive",
         schedule: row.id,
@@ -2040,7 +1550,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           }
         }
         if (!known) {
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "schedule-bot-check-failed",
               schedule: row.id,
@@ -2509,7 +2019,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                 transientRetryDelays[transientAttempt] ??
                 TRANSIENT_RETRY_DELAYS_MS[0];
               transientAttempt += 1;
-              console.warn(
+              logger.warn(
                 JSON.stringify({
                   type: "schedule-run-transient-retry",
                   schedule: row.id,
@@ -2531,7 +2041,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       }
     } catch (error) {
       const reason = reasonWithoutStatement(error);
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "schedule-run-failed",
           schedule: row.id,
@@ -2665,7 +2175,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         );
         void fire(row, runId, { manual: false, lateMs });
       } catch (error) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "schedule-sweep-row-failed",
             schedule: row.id,
@@ -2840,7 +2350,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       let hadWork = false;
       try {
         const reclaimed = await reclaimStuckRuns().catch((error) => {
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "schedule-stuck-reclaim-failed",
               reason: reasonWithoutStatement(error).slice(0, 200),
@@ -2853,7 +2363,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         if (Date.now() - lastAutoPurge >= ORPHAN_PURGE_EVERY_MS) {
           lastAutoPurge = Date.now();
           const cancelled = await cancelOrphanSchedules().catch((error) => {
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "schedule-orphan-cancel-tick-failed",
                 reason: reasonWithoutStatement(error).slice(0, 200),
@@ -2863,7 +2373,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
           });
           if (cancelled > 0) hadWork = true;
           await purgeOrphanSchedules().catch((error) =>
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "schedule-orphan-purge-tick-failed",
                 reason: reasonWithoutStatement(error).slice(0, 200),
@@ -2874,11 +2384,11 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         const report = await sweep();
         if (report.fired.length || report.skipped.length) {
           hadWork = true;
-          console.info(JSON.stringify({ type: "schedule-sweep", ...report }));
+          logger.info(JSON.stringify({ type: "schedule-sweep", ...report }));
         }
         return hadWork || running.size > 0;
       } catch (error) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "schedule-sweep-failed",
             reason: reasonWithoutStatement(error).slice(0, 300),
@@ -3250,7 +2760,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         return c.json({ error: error.message }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "schedules-error",
           error: error.name,

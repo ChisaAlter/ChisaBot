@@ -1,6 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { Database } from "../db/client";
 
+import { logger } from "../lib/logger";
 /**
  * 草稿对话（A1）：新话题页上先加附件时提前建好、还没说过话的对话。
  *
@@ -136,10 +137,10 @@ export function startDraftSweeps(
     })
       .then((removed) => {
         if (!removed) return;
-        console.info(JSON.stringify({ type: "draft-channels-swept", removed }));
+        logger.info(JSON.stringify({ type: "draft-channels-swept", removed }));
       })
       .catch((error) => {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "draft-channels-sweep-failed",
             note: "Abandoned empty draft conversations were not removed. Nothing is visible to anyone; they will be retried next hour.",

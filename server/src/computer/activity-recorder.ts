@@ -15,6 +15,7 @@ import {
   ApprovalRefusedError,
   currentApprovalContext,
 } from "../approvals/types";
+import { logger } from "../lib/logger";
 import {
   clip,
   isSensitiveField,
@@ -44,7 +45,6 @@ import {
 } from "./gateway";
 import { HeadlessToolSuspension } from "./headless-tools";
 import type { PageFrameStore } from "./page-frames";
-
 export type ActivityScope = {
   threadId?: string | null;
   runId?: string | null;
@@ -476,7 +476,7 @@ export function withComputerActivity(
     try {
       plan = store ? planFor(method, args) : undefined;
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "computer-activity-write-failed",
           phase: "plan",
@@ -549,7 +549,7 @@ export function withComputerActivity(
         ...(plan.detail ? { detail: plan.detail } : {}),
       });
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "computer-activity-write-failed",
           phase: "begin",
@@ -574,7 +574,7 @@ export function withComputerActivity(
         try {
           extra = plan.finish?.(result) ?? {};
         } catch (error) {
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "computer-activity-write-failed",
               phase: "plan-finish",
@@ -585,7 +585,7 @@ export function withComputerActivity(
         }
         const id = stepId;
         await store.finish(id, { status: "ok", ...extra }).catch((error) =>
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "computer-activity-write-failed",
               phase: "finish",

@@ -21,6 +21,7 @@ import {
   type DeploymentToolCaller,
   type DeploymentToolCallInput,
 } from "./agents/tool-call-route";
+import { createApiVersionMiddleware } from "./api-version";
 import type { AuditReader, AuditStore } from "./audit";
 import { createAuditRetentionService } from "./audit-retention-setting";
 import { createDevRequireUser } from "./auth/dev-actor";
@@ -60,6 +61,8 @@ import { createTranscriptionProvider } from "./dictation/provider";
 import { createDictationRoutes } from "./dictation/routes";
 import { markEventStreamUnbuffered } from "./event-stream-headers";
 import { localizeMessageForRequest } from "./i18n";
+import { logger } from "./lib/logger";
+import { sseConnections } from "./lib/sse";
 import type { LocalConversationBackend } from "./local-conversations";
 import {
   createLocalMigrationRoutes,
@@ -97,7 +100,7 @@ import {
 } from "./provider-oauth";
 import { createQuotaRoutes } from "./quotas/routes";
 import type { QuotaService } from "./quotas/service";
-import { createApiRateLimitMiddleware, sseConnections } from "./rate-limit";
+import { createApiRateLimitMiddleware } from "./rate-limit";
 import {
   type CoworkerRouteDeps,
   mountAttachmentAndCoworkerRoutes,
@@ -210,13 +213,14 @@ export function createApp(
   });
   app.use("*", createRequestObservabilityMiddleware());
   app.use("/api/*", createApiRateLimitMiddleware());
+  app.use("/api/*", createApiVersionMiddleware());
   app.use("/api/*", async (context, next) => {
     const start = performance.now();
     await next();
     const durationMs = Math.round(performance.now() - start);
     const threshold = Number(process.env.CHISABOT_SLOW_REQUEST_MS ?? 1000);
     if (Number.isFinite(threshold) && threshold > 0 && durationMs > threshold) {
-      console.info(
+      logger.info(
         JSON.stringify({
           type: "slow-request",
           requestId: requestIdFor(context.req.raw) ?? null,

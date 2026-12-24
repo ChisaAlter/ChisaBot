@@ -12,11 +12,11 @@ import {
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import type { Vault } from "../vault/service";
-
 /**
  * GitHub 账号连接（DESIGN.md §53）。
  *
@@ -929,7 +929,7 @@ export function createGithub(
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
       if (error instanceof TypeError || error.name === "TimeoutError")
         return c.json({ error: "连不上 GitHub，请稍后再试。" }, 502);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "github-error",
           error: error.name,

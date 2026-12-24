@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { reasonWithoutStatement } from "../db/query-failure";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import type { ActionActor, ComputerGateway } from "../computer/gateway";
 import type { SignInFillResult } from "../computer/schema";
 import { decryptSecret, encryptSecret } from "../credentials";
+import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import {
   originOf,
   type PasswordStore,
@@ -14,7 +15,6 @@ import {
   type SignInRequestView,
   type SignInStatus,
 } from "./types";
-
 /**
  * The private sign-in request and the Passwords vault.
  *
@@ -135,7 +135,7 @@ export function createSignInService(deps: SignInServiceDependencies) {
         payload: { actor: actor.id, ...payload },
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "sign-in-audit-failed",
           eventType,
@@ -184,7 +184,7 @@ export function createSignInService(deps: SignInServiceDependencies) {
       await deps.onResolved(request);
     } catch (error) {
       // The outcome is recorded either way; a turn that could not be resumed is reported, not hidden.
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "sign-in-resume-failed",
           request: request.id,
@@ -326,7 +326,7 @@ export function createSignInService(deps: SignInServiceDependencies) {
       try {
         await store.touchLogin(owner, extra.loginId);
       } catch (error) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "saved-login-touch-failed",
             request: id,
@@ -351,7 +351,7 @@ export function createSignInService(deps: SignInServiceDependencies) {
           login: saved.id,
         });
       } catch (error) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "password-save-failed",
             request: id,
@@ -410,7 +410,7 @@ export function createSignInService(deps: SignInServiceDependencies) {
         try {
           await deps.notify(request);
         } catch (error) {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "sign-in-notify-failed",
               request: request.id,

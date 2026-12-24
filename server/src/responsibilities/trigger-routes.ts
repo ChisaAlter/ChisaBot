@@ -17,6 +17,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type AuditStore, recordAuditEvent } from "../audit";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import {
   linearTimestampFresh,
@@ -34,7 +35,6 @@ import {
   type TriggerDirectory,
 } from "./triggers";
 import type { ResponsibilityEvent, ResponsibilityEventResult } from "./types";
-
 export const TRIGGER_BODY_LIMIT = 256 * 1024;
 
 export type TriggerIngressDeps = {
@@ -99,7 +99,7 @@ export async function deliverToTrigger(
         runIds: result.runIds,
       },
     }).catch((error) =>
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "responsibility-trigger-audit-failed",
           triggerId: trigger.id,
@@ -154,7 +154,7 @@ export function createTriggerIngressRoutes(deps: TriggerIngressDeps) {
     }),
   );
   routes.onError((error, context) => {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "responsibility-trigger-error",
         errorType: error.name,

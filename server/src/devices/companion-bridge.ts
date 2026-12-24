@@ -29,6 +29,7 @@ import { eventStream } from "../conversations/routes";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { users } from "../db/schema";
+import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SignInService } from "../passwords/service";
 import type { QuotaService } from "../quotas/service";
@@ -481,7 +482,7 @@ export function createCompanionRouteBridge(deps: {
           })
           .subscribe({
             error: (error) =>
-              console.warn(
+              logger.warn(
                 JSON.stringify({
                   type: "companion-dispatch-error",
                   runId: record.run_id,

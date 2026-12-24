@@ -38,6 +38,7 @@ import type { Database } from "../db/client";
 import { isPgliteUrl, parsePgliteDataDir } from "../db/pglite-client";
 import type { DeviceHub } from "../devices/hub";
 import type { DeviceStore } from "../devices/store";
+import { logger } from "../lib/logger";
 import {
   createLocalAgentRuntimeRegistry,
   createLocalAgentService,
@@ -56,7 +57,6 @@ import type {
   DesktopBrowserBridgeService,
   TurnRunnerFn,
 } from "./service-types";
-
 /**
  * Resolves the managed DSH runtime root directory:
  * - Explicit `dshKernel.root` / `CHISABOT_DSH_ROOT` wins when provided;
@@ -264,7 +264,7 @@ export async function createAgentCoreWiring(deps: {
     });
     await runtimeRegistry.ensureSchema();
   } catch (error) {
-    console.warn("local agents runtime registry unavailable", error);
+    logger.warn("local agents runtime registry unavailable", error);
     runtimeRegistry = undefined;
   }
 
@@ -422,7 +422,7 @@ export async function createAgentCoreWiring(deps: {
       await localAgents.ensure();
       const interrupted = await localAgents.recover();
       if (interrupted)
-        console.log(
+        logger.info(
           JSON.stringify({
             type: "local-agent-tasks-interrupted-by-restart",
             count: interrupted,
@@ -440,7 +440,7 @@ export async function createAgentCoreWiring(deps: {
           localAgents?.extension.gate?.(record, operation, args) ?? null,
       });
     } catch (error) {
-      console.warn("local agents unavailable", error);
+      logger.warn("local agents unavailable", error);
       localAgents = undefined;
       deviceHub.setExtension({
         onMessage: async (record, message) => {

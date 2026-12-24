@@ -5,8 +5,8 @@
  * 当前用户过滤，别人的操作记录看不到。
  */
 import type { Context, Hono, MiddlewareHandler } from "hono";
-import { streamSSE } from "hono/streaming";
 import type { AppVariables } from "../auth/guards";
+import { createSseResponse, sseEvent } from "../lib/sse";
 import { withActivityScope } from "./activity-recorder";
 import { type ActivityCursor, activityStore } from "./activity-store";
 import type { PageFrameStore } from "./page-frames";
@@ -106,44 +106,49 @@ export function registerActivityRoutes(
       );
     const botId = context.req.param("botId");
     const actorId = context.var.actor.id;
-    context.header("x-accel-buffering", "no");
-    context.header("cache-control", "no-cache, no-transform");
-    return streamSSE(context, async (stream) => {
-      const queue: string[] = [];
-      let wake: (() => void) | undefined;
-      const unsubscribe = store.subscribe((event) => {
-        if (event.computerId !== botId) return;
-        queue.push(event.stepId);
-        wake?.();
-      });
-      stream.onAbort(() => {
-        unsubscribe();
-        wake?.();
-      });
-      await stream.writeSSE({ event: "ready", data: "{}" });
-      while (!stream.aborted) {
-        if (!queue.length) {
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-            setTimeout(resolve, 25_000);
-          });
-          wake = undefined;
-          if (!queue.length && !stream.aborted)
-            await stream.writeSSE({ event: "ping", data: "{}" });
-          continue;
-        }
-        const ids = [...new Set(queue.splice(0))];
-        for (const id of ids) {
-          // 只推这个人自己的步骤；按 id 再查一次，顺便拿到完整的行。
-          const step = await store.get(botId, actorId, id).catch(() => null);
-          if (step)
-            await stream.writeSSE({
-              event: "step",
-              data: JSON.stringify(step),
-            });
-        }
-      }
-      unsubscribe();
+    return createSseResponse({
+      heartbeatMs: 25_000,
+      heartbeatText: sseEvent("{}", { event: "ping" }),
+      start(stream) {
+        const queue: string[] = [];
+        let wake: (() => void) | undefined;
+        const unsubscribe = store.subscribe((event) => {
+          if (event.computerId !== botId) return;
+          queue.push(event.stepId);
+          wake?.();
+        });
+        stream.onAbort(() => {
+          unsubscribe();
+          wake?.();
+        });
+        stream.send("{}", { event: "ready" });
+        void (async () => {
+          try {
+            while (!stream.closed) {
+              if (!queue.length) {
+                await new Promise<void>((resolve) => {
+                  wake = resolve;
+                });
+                wake = undefined;
+                if (stream.closed) break;
+                if (!queue.length) continue;
+              }
+              const ids = [...new Set(queue.splice(0))];
+              for (const id of ids) {
+                if (stream.closed) break;
+                // 只推这个人自己的步骤；按 id 再查一次，顺便拿到完整的行。
+                const step = await store
+                  .get(botId, actorId, id)
+                  .catch(() => null);
+                if (step)
+                  stream.send(JSON.stringify(step), { event: "step" });
+              }
+            }
+          } finally {
+            unsubscribe();
+          }
+        })();
+      },
     });
   });
 

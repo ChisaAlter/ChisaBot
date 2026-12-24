@@ -1,6 +1,6 @@
 import { type BaseEvent, EventType, type Message } from "@ag-ui/client";
 import { capConnectMessages } from "../../../shared/connect-snapshot";
-import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
+import { CHISABOT_WAITING_METADATA } from "../../../shared/conversations";
 
 /**
  * Cap mid-run `MESSAGES_SNAPSHOT` events to the browser connect window so long threads

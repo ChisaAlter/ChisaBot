@@ -1,5 +1,6 @@
 import { guardedFetch } from "../../../shared/net/guarded-fetch";
 import { compareSemver } from "../../../shared/system-update";
+import { logger } from "../lib/logger";
 import { unrefTimer } from "../lib/runtime-helpers";
 import type { DeviceHub } from "./hub";
 
@@ -104,7 +105,7 @@ export function createPcReleaseWatcher(options: {
   const enabled = Boolean(feedUrl);
   const fetchFn: WatcherFetch = options.fetchFn ?? guardedFetch;
   const runningVersion = options.runningVersion?.trim() || null;
-  const logger = options.logger ?? console;
+  const log = options.logger ?? logger;
 
   let latestVersion: string | null = null;
   let lastNotifiedVersion: string | null = null;
@@ -276,7 +277,7 @@ export function createPcReleaseWatcher(options: {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      logger.warn?.(`pc release watch failed: ${message}`);
+      log.warn?.(`pc release watch failed: ${message}`);
       const known = getKnownLatestVersion();
       if (force) {
         const res = options.hub.notifyUpdateAvailable({

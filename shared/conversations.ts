@@ -75,3 +75,6 @@ export type UnknownToolOperation = {
   canContinue: boolean;
   details: { label: string; value: string }[];
 };
+
+/** Metadata key carrying a suspended native approval wait on an AG-UI interrupt. */
+export const CHISABOT_WAITING_METADATA = "chisabotWaiting";

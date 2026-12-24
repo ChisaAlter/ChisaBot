@@ -17,6 +17,7 @@
 import { evaluate } from "cel-js";
 import type { AuditInitiator, AuditInitiatorKind } from "../audit";
 
+import { logger } from "../lib/logger";
 export type PolicyMode = "dry-run" | "enforce";
 
 export type ActionPolicy = {
@@ -273,7 +274,7 @@ function matches(
     );
     if (typeof result === "boolean") return result;
 
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "computer-policy-expression-error",
         expression,
@@ -283,7 +284,7 @@ function matches(
     );
     return onError;
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "computer-policy-expression-error",
         expression,

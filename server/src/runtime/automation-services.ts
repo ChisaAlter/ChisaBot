@@ -30,6 +30,7 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import { chisabotChannelMappings } from "../db/schema";
 import { createImService, type ImService, imConnectionOf } from "../im/service";
 import { runWithConcurrency } from "../lib/concurrency";
+import { logger } from "../lib/logger";
 import type { LocalAgentService } from "../local-agents/service";
 import {
   getLocalAgentTaskSnapshot,
@@ -51,7 +52,6 @@ import type {
   PersonalNotificationsService,
   TurnRunnerFn,
 } from "./service-types";
-
 export async function createWorkerRuntime(deps: {
   config: DeploymentConfig;
   database: Database;
@@ -171,22 +171,22 @@ export async function createWorkerRuntime(deps: {
   try {
     const interrupted = await workerService.recover();
     if (interrupted)
-      console.log(
+      logger.info(
         JSON.stringify({
           type: "workers-interrupted-by-restart",
           count: interrupted,
         }),
       );
   } catch (error) {
-    console.warn("marking interrupted workers failed", error);
+    logger.warn("marking interrupted workers failed", error);
   }
   if (config.workerOrphanSweepEnabled) {
     try {
       const swept = await workerService.sweepOrphans();
       if (swept.workers || swept.inbox)
-        console.log(JSON.stringify({ type: "worker-orphans-swept", ...swept }));
+        logger.info(JSON.stringify({ type: "worker-orphans-swept", ...swept }));
     } catch (error) {
-      console.warn("sweeping orphaned worker rows failed", error);
+      logger.warn("sweeping orphaned worker rows failed", error);
     }
   }
   localBackend.setWorkers(workerService);
@@ -293,12 +293,12 @@ export async function createAutomationServices(deps: {
       .sweepOrphans()
       .then((swept) => {
         if (swept.total > 0)
-          console.log(
+          logger.info(
             JSON.stringify({ type: "bot-thread-orphans-swept", ...swept }),
           );
       })
       .catch((error) => {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "bot-thread-orphan-sweep-failed",
             reason: reasonWithoutStatement(error),

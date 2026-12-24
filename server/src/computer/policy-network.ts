@@ -12,6 +12,7 @@
 import type { EgressPolicy, EgressRule } from "../../../shared/egress-policy";
 import { computerHeaders } from "../../../shared/protocol-headers";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import type { ComputerProvider } from "./provider";
 
 export type { EgressPolicy, EgressRule };
@@ -94,11 +95,11 @@ export function startEgressPolicyPush(options: {
         if (!runningIds.has(botId)) confirmed.delete(botId);
       }
       if (report.failed.length > 0)
-        console.warn(
+        logger.warn(
           JSON.stringify({ type: "egress-policy-push-incomplete", ...report }),
         );
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "egress-policy-push-failed",
           error: String(error),
@@ -235,7 +236,7 @@ export function withPolicyPushOnWake(
       });
       pushed.set(botId, { url, run, at: Date.now() });
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "egress-policy-push-on-wake-failed",
           botId,

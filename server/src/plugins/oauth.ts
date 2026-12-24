@@ -3,6 +3,7 @@ import { guardedFetchResponse } from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
 import { seal, unseal } from "../auth/signed-value";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { CatalogueAuth } from "./catalogue";
 
@@ -476,7 +477,7 @@ export async function redeemAuthorizationCode(input: {
    * quietly standing in for a mistake in a frozen literal.
    */
   if (!URL.canParse(input.tokenUrl)) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "oauth-token-endpoint-unusable",
         tokenUrl: input.tokenUrl,
@@ -494,7 +495,7 @@ export async function redeemAuthorizationCode(input: {
   {
     const verdict = checkPublicUrl(input.tokenUrl);
     if (!verdict.ok) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "oauth-token-endpoint-blocked",
           tokenUrl: input.tokenUrl,
@@ -547,7 +548,7 @@ export async function redeemAuthorizationCode(input: {
      * says which vendor and why. Neither the code nor the client secret is in a transport error:
      * they are in the request body, which never got sent.
      */
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "oauth-token-endpoint-unreachable",
         tokenUrl: input.tokenUrl,
@@ -612,7 +613,7 @@ export async function registerDynamicClient(input: {
   // that is not an address is this deployment's mistake, not the vendor's outage, and only the log
   // can tell them apart.
   if (!URL.canParse(input.registrationUrl)) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "oauth-registration-endpoint-unusable",
         registrationUrl: input.registrationUrl,
@@ -628,7 +629,7 @@ export async function registerDynamicClient(input: {
   {
     const verdict = checkPublicUrl(input.registrationUrl);
     if (!verdict.ok) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "oauth-registration-endpoint-blocked",
           registrationUrl: input.registrationUrl,
@@ -665,7 +666,7 @@ export async function registerDynamicClient(input: {
     // Logged for the same reason the redemption above is: the caller's 502 tells an administrator
     // to check the vendor's status, and this is the line that says the vendor could not be reached
     // at all rather than that it turned us down.
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "oauth-registration-endpoint-unreachable",
         registrationUrl: input.registrationUrl,

@@ -16,8 +16,8 @@ import {
   type TranscriptionConfig,
   transcriptionConfig,
 } from "./dictation/config";
+import { logger } from "./lib/logger";
 import { validateHermeticReplayGate } from "./testing/hermetic-replay-model";
-
 export type RuntimeCapabilities = {
   mode: "local";
   durableHistory: true;
@@ -921,7 +921,7 @@ function keyEncryptionKey(environment: Environment): string {
         "KEY_ENCRYPTION_KEY is still the example key from .env.example, which is public. Generate one with: openssl rand -base64 32",
       );
     }
-    console.warn(
+    logger.warn(
       "KEY_ENCRYPTION_KEY is the example key from .env.example, which is public. Fine locally. Generate a real one before deploying: openssl rand -base64 32",
     );
   }
@@ -978,7 +978,7 @@ function singleUserAllowed(
    */
   const shared = reachable.filter((value) => reachOf(value) === "private");
   if (shared.length > 0) {
-    console.warn(
+    logger.warn(
       `CHISABOT_SINGLE_USER admits every request as one administrator with no sign-in, and this deployment answers on an address beyond this machine: ${shared.join(", ")}. Anybody on that network is that administrator. Configure a sign-in provider before anybody else is on it.`,
     );
   }
@@ -1305,7 +1305,7 @@ function authConfig(
     allowedEmailDomains.length === 0 &&
     namesNoDirectory(microsoft?.tenantId)
   ) {
-    console.warn(
+    logger.warn(
       "MICROSOFT_OAUTH_TENANT_ID is unset, so it is `common` and any Microsoft account may sign in, including personal ones, and SIGNIN_ALLOWED_EMAIL_DOMAINS names no domain either. Set your directory GUID, or name the domains you admit.",
     );
   }
@@ -1414,7 +1414,7 @@ function localAuthConfig(environment: Environment): LocalAuthConfig | undefined 
     false,
   );
   if (requireEmailVerification && !smtp) {
-    console.warn(
+    logger.warn(
       "CHISABOT_LOCAL_REQUIRE_EMAIL_VERIFICATION=1 without CHISABOT_SMTP_HOST: new accounts stay unverified until an administrator generates a verification link from the admin API.",
     );
   }
@@ -1580,7 +1580,7 @@ function privateHostsAllowed(environment: Environment): boolean {
       "AGENT_COMPUTER_ALLOW_PRIVATE_HOSTS=true is for local development only: it lets a Bot reach this deployment's own network. Remove it from this deployment's environment.",
     );
   }
-  console.warn(
+  logger.warn(
     "AGENT_COMPUTER_ALLOW_PRIVATE_HOSTS=true lets a Bot reach this machine's own services. Fine locally, and for local development only. Remove it before deploying.",
   );
 

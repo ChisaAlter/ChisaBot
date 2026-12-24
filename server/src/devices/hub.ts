@@ -22,6 +22,7 @@ import { getHarnessFlags } from "../admin/harness-settings";
 import { redactText } from "../computer/activity-redact";
 import { defaultRuntimeEnvironment } from "../config";
 import { TOOL_STOPPED_ZH } from "../confirmations/context";
+import { logger } from "../lib/logger";
 import {
   createDesktopSnapshotStore,
   type DesktopSnapshotStore,
@@ -686,7 +687,7 @@ export function createDeviceHub(options: {
             expiresAt: view.expiresAt,
           })
           .catch((error) =>
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "device-confirm-card-failed",
                 reason: errorText(error),
@@ -916,7 +917,7 @@ export function createDeviceHub(options: {
                     >,
                   ),
                 ).catch((error) =>
-                  console.warn("device extension message failed", error),
+                  logger.warn("device extension message failed", error),
                 );
               return;
           }

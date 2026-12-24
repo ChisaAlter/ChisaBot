@@ -14,9 +14,9 @@ import {
   type NotificationSubscription,
 } from "../db/listener";
 import { computerActivitySteps } from "../db/schema";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { redactDetail, redactText } from "./activity-redact";
-
 export const ACTIVITY_TOPIC = "computer_activity";
 /** 记录保留 90 天（CB-101 待确认第 3 项，按默认）。 */
 export const ACTIVITY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
@@ -344,7 +344,7 @@ export function createActivityStore(
         subscription = sub;
       })
       .catch((error) => {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "computer-activity-listen-failed",
             error: String(error),
@@ -364,7 +364,7 @@ export function createActivityStore(
         for (const listener of listeners) listener(event);
       }
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "computer-activity-notify-failed",
           error: String(error),
@@ -805,7 +805,7 @@ export function installActivityStore(
     ])
       .then(([removed, expired]) => {
         if (removed || expired)
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "computer-activity-swept",
               removed,
@@ -814,7 +814,7 @@ export function installActivityStore(
           );
       })
       .catch((error) =>
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "computer-activity-sweep-failed",
             note: "Old activity rows were not removed. Nothing is broken; the table is larger than it should be.",

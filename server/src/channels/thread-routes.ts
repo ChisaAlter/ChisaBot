@@ -2,8 +2,8 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppVariables } from "../auth/guards";
+import { logger } from "../lib/logger";
 import type { ThreadIdentity } from "./thread-identity";
-
 /**
  * A thread id for a conversation this deployment keeps no channel for.
  *
@@ -89,7 +89,7 @@ export function createThreadRoutes(
         // logged, not its content. The browser gets "the check failed", which is exactly as much as
         // it is owed: enough to know not to trust `known: false`, nothing that was not already true
         // before this request.
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "thread-status-check-failed",
             note: "Could not determine whether Intelligence still has this thread.",

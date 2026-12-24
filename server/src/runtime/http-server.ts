@@ -22,7 +22,9 @@ import {
   isConversationPath,
 } from "../conversations/protocol";
 import { reasonWithoutStatement } from "../db/query-failure";
-import { rateLimitPrincipalFor, sseConnections } from "../rate-limit";
+import { logger } from "../lib/logger";
+import { sseConnections } from "../lib/sse";
+import { rateLimitPrincipalFor } from "../rate-limit";
 import {
   liveConnections,
   liveDisconnectWsClose,
@@ -293,7 +295,7 @@ export async function startHttpAndWebSocketServer(deps: {
         try {
           inward = new WebSocket(stream.upstream);
         } catch (error) {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "computer-stream-upstream-open-failed",
               error: reasonWithoutStatement(error).slice(0, 200),

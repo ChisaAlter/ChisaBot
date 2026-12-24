@@ -32,6 +32,7 @@ import {
   chisabotChannelMappings,
 } from "../db/schema";
 import { imageDimsFor } from "../image-dims";
+import { logger } from "../lib/logger";
 import { sniffMimeType } from "./attachment-mime";
 import type { StoredAttachment } from "./attachment-parts";
 import { attachmentThumbnailer, type Thumbnailer } from "./attachment-thumbs";
@@ -492,7 +493,7 @@ export async function markAttachmentsSent(
       // The ids that are actually unaccounted for, not the whole list that was asked about: a
       // message may name four files and have one of them go missing, and it is the one that has to
       // be findable from a log line.
-      console.error(
+      logger.error(
         `Could not record attachments as sent for ${turn.actorId} in ${turn.threadId}: ${unrecorded.join(", ")}.`,
         error,
       );
@@ -857,7 +858,7 @@ export function createChannelAttachmentRoutes(
       // FIRST: without it a database that cannot answer takes the door out before the body is even
       // read, as a plain-text 500 the composer can only report as "could not upload".
       .catch((error: unknown) => {
-        console.error(
+        logger.error(
           `Could not check ${actor.id}'s membership of ${channelId} for an upload.`,
           error,
         );
@@ -1163,7 +1164,7 @@ export function createChannelAttachmentRoutes(
        * right now" and is worth retrying, which is what the sentence tells the person to do.
        */
       .catch((error: unknown) => {
-        console.error(
+        logger.error(
           `Could not store an attachment for ${actor.id} in ${channelId} (${mimeType}, ${bytes.byteLength} bytes).`,
           error,
         );
@@ -1261,7 +1262,7 @@ export function createChannelAttachmentRoutes(
         mimeType: outcome.inserted.mimeType,
         bytes: Buffer.from(bytes),
       }).catch((error: unknown) => {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "channel-upload-mirror-failed",
             channelId,
@@ -1599,7 +1600,7 @@ async function readOrNull<TRows>(
   try {
     return await query;
   } catch (error) {
-    console.error(`Could not read attachment ${id} for ${actorId}.`, error);
+    logger.error(`Could not read attachment ${id} for ${actorId}.`, error);
     return null;
   }
 }
@@ -1947,7 +1948,7 @@ export function createAttachmentRoutes(
       // an unguarded throw is a plain-text 500, and the composer's only other reading of a failed
       // withdrawal is that the file is still staged. Say that the store could not be reached.
       .catch((error: unknown) => {
-        console.error(
+        logger.error(
           `Could not withdraw attachment ${id} for ${actor.id}.`,
           error,
         );
@@ -2012,7 +2013,7 @@ export function createAttachmentRoutes(
       // delete above already declined to withdraw anything, and answering "no such attachment"
       // because the second query failed would tell the composer to drop a row that is still there.
       .catch((error: unknown) => {
-        console.error(
+        logger.error(
           `Could not explain a refused withdrawal of ${id} for ${actor.id}.`,
           error,
         );

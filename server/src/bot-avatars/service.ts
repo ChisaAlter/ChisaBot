@@ -13,6 +13,7 @@ import { canManageAgent } from "../agents/profile-policy";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { validateAvatarImage } from "./validate-image";
 
@@ -301,7 +302,7 @@ export function createBotAvatars(database: Database, agents: BotAvatarAgents) {
     app.onError((error, c) => {
       if (error instanceof BotAvatarError)
         return c.json({ error: error.message }, error.status);
-      console.error("[bot-avatars]", error);
+      logger.error("[bot-avatars]", error);
       return c.json({ error: "头像没能处理，请稍后再试。" }, 500);
     });
     app.get("/", async (c) => c.json({ avatars: await listFor(c.var.actor) }));

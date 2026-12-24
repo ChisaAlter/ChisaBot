@@ -7,6 +7,7 @@ import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
 
+import { logger } from "../lib/logger";
 /**
  * 浏览器收藏夹（DESIGN.md §95）。
  *
@@ -235,7 +236,7 @@ export function createBrowserBookmarks(
     );
     app.onError((error, c) => {
       if (error instanceof BookmarkError) return c.json({ error: error.message }, error.status);
-      console.error("[browser-bookmarks]", error);
+      logger.error("[browser-bookmarks]", error);
       return c.json({ error: "收藏夹没能处理，请稍后再试。" }, 500);
     });
     const body = async (c: { req: { json(): Promise<unknown> } }) =>

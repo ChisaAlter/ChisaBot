@@ -14,18 +14,18 @@ import {
   eventStream,
 } from "../src/conversations/routes";
 import {
+  createPgliteDatabase,
+  type PgliteDatabaseHandle,
+} from "../src/db/pglite-client";
+import { users } from "../src/db/schema";
+import {
   commandReplayKey,
   parseLastEventId,
   SseReplayBuffer,
   SseReplayHub,
   SseReplayRegistry,
   SseReplaySubscriber,
-} from "../src/conversations/sse-replay";
-import {
-  createPgliteDatabase,
-  type PgliteDatabaseHandle,
-} from "../src/db/pglite-client";
-import { users } from "../src/db/schema";
+} from "../src/lib/sse";
 import { createLocalConversations } from "../src/local-conversations";
 
 const MIGRATIONS_DIR = resolve(import.meta.dir, "../drizzle");

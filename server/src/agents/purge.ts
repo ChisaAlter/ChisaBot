@@ -53,9 +53,9 @@ import {
   panelTaskRequests,
   users,
 } from "../db/schema";
+import { logger } from "../lib/logger";
 import type { BotReset, ResetPlan } from "./lifecycle-reset";
 import type { AgentActor } from "./profile-types";
-
 export type PurgeReport = {
   agentId: string;
   /** What the per-person reset removed. */
@@ -345,7 +345,7 @@ export function createAgentPurge(options: {
     try {
       await rm(target, { recursive: true, force: true });
     } catch (error) {
-      console.warn(
+      logger.warn(
         `[agents] could not remove browser profile for ${agentId}:`,
         reasonWithoutStatement(error),
       );
@@ -377,7 +377,7 @@ export function createAgentPurge(options: {
     await options
       .retirePanels?.(agentId)
       .catch((error: unknown) =>
-        console.warn(
+        logger.warn(
           `[agents] retiring live panels of ${agentId} failed:`,
           reasonWithoutStatement(error),
         ),
@@ -393,7 +393,7 @@ export function createAgentPurge(options: {
       await options
         .stopWorkers?.(agentId)
         .catch((error: unknown) =>
-          console.warn(
+          logger.warn(
             `[agents] stopping background tasks of ${agentId} failed:`,
             reasonWithoutStatement(error),
           ),
@@ -406,7 +406,7 @@ export function createAgentPurge(options: {
           await options.forgetComputer(agentId, actor);
           forgotten = true;
         } catch (error) {
-          console.warn(
+          logger.warn(
             `[agents] deleting the browser of ${agentId} failed:`,
             reasonWithoutStatement(error),
           );

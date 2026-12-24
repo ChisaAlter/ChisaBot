@@ -6984,6 +6984,53 @@ function checkNoSilentEmptyCatch(): void {
   }
 }
 
+/* ── Rule 34: server code logs through server/src/lib/logger.ts, never bare console ── */
+export function findBareConsoleViolations(
+  sf: ts.SourceFile,
+  file: string,
+): Violation[] {
+  if (file === "server/src/lib/logger.ts") return [];
+  const violations: Violation[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isIdentifier(node) &&
+      node.text === "console" &&
+      !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+      !(ts.isPropertyAssignment(node.parent) && node.parent.name === node) &&
+      !(ts.isBindingElement(node.parent) && node.parent.name === node) &&
+      !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
+      !(ts.isParameter(node.parent) && node.parent.name === node) &&
+      !(ts.isPropertySignature(node.parent) && node.parent.name === node)
+    ) {
+      violations.push({
+        rule: "Rule 34 (no-bare-console)",
+        file,
+        line: lineOf(sf, node),
+        message:
+          "Use server/src/lib/logger.ts instead of bare console.* (structured, redacted, requestId-aware).",
+      });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return violations;
+}
+
+function checkNoBareConsole(): void {
+  const serverSrc = path.join(ROOT, "server", "src");
+  const files = collectFiles(serverSrc, (name) =>
+    SOURCE_EXTS.has(path.extname(name)),
+  );
+  for (const file of files) {
+    const rel = relPath(file);
+    if (rel === "server/src/lib/logger.ts") continue;
+    const { sf } = parseSource(file);
+    for (const violation of findBareConsoleViolations(sf, rel)) {
+      violations.push(violation);
+    }
+  }
+}
+
 function checkDesignGuards(): void {
   const appSrc = path.join(ROOT, "app", "src");
   const sourceFiles = collectFiles(appSrc, (name) =>
@@ -7105,6 +7152,7 @@ if (import.meta.main) {
   checkStyleDebtRatchet();
   checkDesignGuards();
   checkNoSilentEmptyCatch();
+  checkNoBareConsole();
 
   if (violations.length > 0) {
     console.error(
@@ -7117,5 +7165,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 33 rules clean).");
+  console.log("OK: AST architecture guard passed (all 34 rules clean).");
 }

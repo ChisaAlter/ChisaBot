@@ -35,6 +35,7 @@ import {
 import type { AppVariables } from "../auth/guards";
 import type { ChisaBotRole } from "../auth/roles";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { listAcpRegistryEntries } from "./acp-registry";
 import type { LocalAgentCoreDispatch } from "./core-dispatch";
 import {
@@ -58,7 +59,6 @@ import {
   type LocalAgentWorkspaceAuth,
   settingsPatchSchema,
 } from "./workspace-auth";
-
 export const driverConfigSchema: z.ZodType<AgentDriverConfig> = z.strictObject({
   commandPath: z.string().max(600).nullable().optional(),
   homePath: z.string().max(600).nullable().optional(),
@@ -303,7 +303,7 @@ export function createLocalAgentRoutes(deps: LocalAgentRoutesDeps) {
         return c.json({ error: error.message, code: error.code }, error.status);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "local-agents-error",
           error: error.name,

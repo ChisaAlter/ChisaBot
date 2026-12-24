@@ -35,11 +35,11 @@ import {
   localThreads,
   workItems,
 } from "../db/schema";
+import { logger } from "../lib/logger";
 import { markUntrusted } from "../untrusted-content";
 import { DEFAULT_MAX_ATTEMPTS, type WorkQueue } from "../work/queue";
 import { CHANNEL_ACTIVITY_TOPIC, type ChannelActivityEvent } from "./events";
 import { oneLine } from "./text";
-
 export const CHANNEL_SUMMARY_KIND = "channel.summary";
 const NOT_READABLE = "the conversation is not readable yet";
 
@@ -298,7 +298,7 @@ export async function summariseClaimedChannels(
       // Said out loud when it gives up, because at the cap this loop simply never sees the channel
       // again and every pass afterwards looks clean.
       if (item.attempts >= (options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS)) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "channel-summary-gave-up",
             channelId,

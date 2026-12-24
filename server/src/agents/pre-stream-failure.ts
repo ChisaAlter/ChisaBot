@@ -8,6 +8,7 @@ import {
 import { Observable } from "rxjs";
 import { defaultRuntimeEnvironment } from "../config";
 
+import { logger } from "../lib/logger";
 /**
  * CB-100：智能体运行时（DSH、远程 AG-UI）在流开始之前就连不上时，给这一轮一个终止错误。
  *
@@ -106,7 +107,7 @@ export class FailFastTransport extends AbstractAgent {
         finished = true;
         clearTimer();
         const message = preStreamFailureMessage(error);
-        console.error({
+        logger.error({
           error: "agent_runtime_pre_stream_failure",
           context: {
             agentId: this.inner.agentId,

@@ -40,8 +40,9 @@ import {
   type ConversationRunner,
   createEventLifecycles,
 } from "../conversations/runner";
-import { sanitizeWireEvent } from "../conversations/wire-events";
 import { imageDimsFor } from "../image-dims";
+import { logger } from "../lib/logger";
+import { sanitizeWireEvent } from "../lib/wire-events";
 import { messageTimestampsFor } from "../message-timestamps";
 import { publicErrorMessage } from "../public-error";
 import { beginTurn } from "../runtime/quiesce";
@@ -142,7 +143,7 @@ export class PostgresAgentRunner implements ConversationRunner {
              * 这条对话看起来永远忙碌。到点让位：腾出槽位让新回合进得来；
              * 没收尾的收件箱行维持原状（queued 的由下一轮 claim 读走，read 的留痕可查）。
              */
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "frontend-close-gave-up",
                 threadId,
@@ -1493,7 +1494,7 @@ export class PostgresAgentRunner implements ConversationRunner {
             : {}),
         });
         if (since)
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "connect-snapshot-delta",
               thread: request.threadId,
@@ -1502,7 +1503,7 @@ export class PostgresAgentRunner implements ConversationRunner {
             }),
           );
         else if (capped.truncated) {
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "connect-snapshot-capped",
               thread: request.threadId,

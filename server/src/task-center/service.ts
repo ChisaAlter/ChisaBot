@@ -55,6 +55,7 @@ import {
 import { conversationAdmissionClosedAsync } from "../conversations/maintenance";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { repeatWithBackoff, type WakeableRepeating } from "../work/loop";
@@ -1775,7 +1776,7 @@ export function createTaskCenter(
           ),
         )
         .catch((error) =>
-          console.warn(
+          logger.warn(
             "task capacity feedback failed",
             reasonWithoutStatement(error),
           ),
@@ -1973,7 +1974,7 @@ export function createTaskCenter(
     try {
       await options.learn(task.ownerUserId, task, outcome);
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "task-center-learn-failed",
           task: task.id,
@@ -1990,7 +1991,7 @@ export function createTaskCenter(
     try {
       await options.onSettled(task.ownerUserId, task, outcome);
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "task-center-settled-hook-failed",
           task: task.id,
@@ -2030,7 +2031,7 @@ export function createTaskCenter(
         hadWork = true;
         if (task === "skipped") continue;
         const job = run(task).catch((error) => {
-          console.error("[task-center]", reasonWithoutStatement(error));
+          logger.error("[task-center]", reasonWithoutStatement(error));
         });
         jobs.add(job);
         void job.finally(() => jobs.delete(job));
@@ -2052,7 +2053,7 @@ export function createTaskCenter(
       fallbackDelayMs: 5_000,
       run: () => sweepPass(false),
       onError: (error) => {
-        console.error("[task-center]", reasonWithoutStatement(error));
+        logger.error("[task-center]", reasonWithoutStatement(error));
       },
     });
   }

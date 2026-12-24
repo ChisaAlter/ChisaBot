@@ -14,6 +14,8 @@ import type { AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
 
+import { logger } from "../lib/logger";
+
 const putPrimaryAgentSchema = z
   .strictObject({
     agentId: z.string(),
@@ -85,7 +87,7 @@ function logPrimaryAgentAudit(
     context.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
     context.req.header("x-real-ip") ||
     undefined;
-  console.info(
+  logger.info(
     JSON.stringify({
       level: "info",
       timestamp: new Date().toISOString(),

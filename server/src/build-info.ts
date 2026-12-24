@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
-import { API_VERSION, MIN_CLIENT_VERSION } from "../../shared/api-version";
+import {
+  API_VERSION,
+  API_VERSION_POLICY,
+  MIN_CLIENT_VERSION,
+} from "../../shared/api-version";
 import type { BuildVersion } from "../../shared/system-update";
 import { safeText } from "../../shared/system-update";
 import { defaultRuntimeEnvironment } from "./config";
@@ -93,6 +97,7 @@ export function versionPayload(build: RunningBuild): BuildVersion {
     buildId: build.buildId,
     apiVersion: API_VERSION,
     minClientVersion: MIN_CLIENT_VERSION,
+    supportedApiVersions: [...API_VERSION_POLICY.supportedVersions],
     ...(build.commit ? { commit: build.commit } : {}),
     ...(build.builtAt ? { builtAt: build.builtAt } : {}),
   };

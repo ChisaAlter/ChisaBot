@@ -12,6 +12,7 @@ import type { RuntimeModelConnection } from "../conversation-runtime";
 import type { Database } from "../db/client";
 import { agents } from "../db/schema";
 import { panelTaskRequests } from "../db/schema/panels";
+import { logger } from "../lib/logger";
 import { createLinkPreviews } from "../link-preview/service";
 import { createLivePanelService } from "../live-panels/service";
 import { createLivePanelStore } from "../live-panels/store";
@@ -360,7 +361,7 @@ export async function createPanelAndWorkflowServices(deps: {
   if (config.livePanelSweepEnabled) livePanelService.start();
 
   void workflowEngine.recover().catch((error) =>
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "workflow-recover-failed",
         reason: String(error),

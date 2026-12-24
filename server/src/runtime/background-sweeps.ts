@@ -53,6 +53,7 @@ import type { Database } from "../db/client";
 import type { DatabaseNotificationDriver } from "../db/listener";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { AlertChannels } from "../delivery/alert-channels";
+import { logger } from "../lib/logger";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
 import { STALE_LOCK_SWEEP_MS } from "../local-conversations/run-support";
@@ -80,7 +81,6 @@ import { repeatAfterEach, repeatWithBackoff } from "../work/loop";
 import { createWorkQueue, type WorkQueue } from "../work/queue";
 import { startHandoffAndSummarySweeps } from "./handoff-and-summary-sweeps";
 import type { MemoryNotesService, TurnRunnerFn } from "./service-types";
-
 /**
  * Starts and manages all background work loops: DSH recovery, responsibility dispatch,
  * wake-up follow-ups, group conversation relays, person-response resumes, bot handoffs,
@@ -198,7 +198,7 @@ export async function startBackgroundSweeps(deps: {
       });
     } finally {
       await getPersonalNotificationSweep()?.().catch(() => {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "personal-notification-sweep",
             state: "failed",
@@ -374,11 +374,11 @@ export async function startBackgroundSweeps(deps: {
         report.failed.length ||
         report.waiting.length
       )
-        console.info(
+        logger.info(
           JSON.stringify({ type: "responsibility-dispatch", ...report }),
         );
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "responsibility-dispatch-error",
           error: reasonWithoutStatement(error).slice(0, 300),
@@ -432,9 +432,9 @@ export async function startBackgroundSweeps(deps: {
     try {
       const report = await wakeUpRunner.sweep();
       if (report.ran.length || report.skipped.length)
-        console.info(JSON.stringify({ type: "bot-follow-up", ...report }));
+        logger.info(JSON.stringify({ type: "bot-follow-up", ...report }));
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "bot-follow-up-error",
           error: reasonWithoutStatement(error),
@@ -505,7 +505,7 @@ export async function startBackgroundSweeps(deps: {
     try {
       while (await groupConversations.sweep()) {}
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "group-sweep-error",
           error: reasonWithoutStatement(error),
@@ -651,7 +651,7 @@ export async function startBackgroundSweeps(deps: {
         throw error;
       }
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "person-response-error",
           error: reasonWithoutStatement(error),
@@ -726,10 +726,10 @@ export async function startBackgroundSweeps(deps: {
             report.quarantined.length ||
             report.alerted.length
           ) {
-            console.info(JSON.stringify({ type: "mcp-health", ...report }));
+            logger.info(JSON.stringify({ type: "mcp-health", ...report }));
           }
         } catch (error) {
-          console.warn(
+          logger.warn(
             "[mcp-health] a sweep could not run:",
             reasonWithoutStatement(error),
           );
@@ -752,14 +752,14 @@ export async function startBackgroundSweeps(deps: {
         async run() {
           const report = await localBackend.client.sweepExpiredLocks();
           if (report.threads || report.runs) {
-            console.info(
+            logger.info(
               JSON.stringify({ type: "conversation-locks-swept", ...report }),
             );
           }
           return Boolean(report.threads || report.runs);
         },
         onError(error) {
-          console.warn(
+          logger.warn(
             "sweeping expired conversation locks failed",
             reasonWithoutStatement(error),
           );

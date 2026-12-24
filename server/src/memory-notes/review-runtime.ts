@@ -1,5 +1,6 @@
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import type { ModelCompleter } from "../routing/model";
 import type { MemoryNotesService } from "../runtime/service-types";
 import { repeatAfterEach } from "../work/loop";
@@ -52,7 +53,7 @@ export function createRuntimeMemoryReviewSweep(options: {
       }),
     applyReview: (owner, input) =>
       options.memoryNotes.applyReview(owner, input),
-    log: (line) => console.info(line),
+    log: (line) => logger.info(line),
   });
 }
 
@@ -66,10 +67,10 @@ export function startRuntimeMemoryReviewSweep(options: {
     try {
       const report = await sweep.runOnce();
       if (report.reviewed.length || report.failed.length) {
-        console.info(JSON.stringify({ type: "memory-review", ...report }));
+        logger.info(JSON.stringify({ type: "memory-review", ...report }));
       }
     } catch (error) {
-      console.warn(
+      logger.warn(
         "[memory-review] a sweep could not run:",
         reasonWithoutStatement(error),
       );

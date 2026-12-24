@@ -32,6 +32,7 @@ import type { Database } from "../db/client";
 import type { DatabaseNotificationDriver } from "../db/listener";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { chisabotChannelMappings } from "../db/schema";
+import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import { repeatAfterEach } from "../work/loop";
 import {
@@ -39,7 +40,6 @@ import {
   startWorkOfferedListener,
   type WorkOfferedListener,
 } from "../work/queue";
-
 /**
  * Starts handoff delivery, handoff reaping, channel title summarization,
  * and channel search index backfill background sweeps.
@@ -143,10 +143,10 @@ export async function startHandoffAndSummarySweeps(deps: {
       try {
         const report = await runner.sweep();
         if (report.delivered.length > 0 || report.skipped.length > 0) {
-          console.info(JSON.stringify({ type: "bot-handoff", ...report }));
+          logger.info(JSON.stringify({ type: "bot-handoff", ...report }));
         }
       } catch (error) {
-        console.warn(
+        logger.warn(
           "[handoff] a sweep could not run:",
           reasonWithoutStatement(error),
         );
@@ -196,10 +196,10 @@ export async function startHandoffAndSummarySweeps(deps: {
     try {
       const purged = await reaper.reap();
       if (purged > 0) {
-        console.info(JSON.stringify({ type: "bot-handoff-reaped", purged }));
+        logger.info(JSON.stringify({ type: "bot-handoff-reaped", purged }));
       }
     } catch (error) {
-      console.warn(
+      logger.warn(
         "[handoff] hops that are over could not be dropped:",
         reasonWithoutStatement(error),
       );
@@ -228,13 +228,13 @@ export async function startHandoffAndSummarySweeps(deps: {
       await offerChannelsAwaitingSummary(channelSummaries);
       const report = await summariseClaimedChannels(channelSummaries);
       if (report.written.length > 0) {
-        console.info(
+        logger.info(
           JSON.stringify({ type: "channel-summaries", written: report.written }),
         );
       }
       await forgetSettledSummaries(channelSummaries);
     } catch (error) {
-      console.warn(
+      logger.warn(
         "[channels] conversations could not be named:",
         reasonWithoutStatement(error),
       );

@@ -25,6 +25,7 @@ import type { AgentChannel } from "../channels/routes";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
 import { workItems } from "../db/schema/work";
+import { logger } from "../lib/logger";
 import type { GrantedTool } from "../plugins/tools";
 import { REFUSAL_MARKER } from "../plugins/tools";
 import type { WorkQueue } from "../work/queue";
@@ -35,7 +36,6 @@ import {
   defaultTurnRetryClaimLedger,
   evaluateReplyGate,
 } from "./reply-gate";
-
 export const WAKE_UP_KIND = "bot.wakeup";
 export const WAKE_UP_MIN_DELAY_MS = 60_000;
 export const WAKE_UP_MAX_DELAY_MS = 7 * 24 * 60 * 60_000;
@@ -142,7 +142,7 @@ export function createWakeUpStore(
         },
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "follow-up-audit-write-failed",
           eventType,
@@ -561,7 +561,7 @@ export function createWakeUpRunner(options: {
               },
               { id: `follow-up:${item.key}`, text: replyText, kind: "reply" },
             ).catch((error: unknown) =>
-              console.warn("Could not notify about a follow-up.", error),
+              logger.warn("Could not notify about a follow-up.", error),
             );
           } catch (error) {
             if (error instanceof BotPausedError) {

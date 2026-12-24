@@ -33,9 +33,9 @@ import { requireAdmin } from "./auth/guards";
 import { readRunningBuild, versionPayload } from "./build-info";
 import type { Database } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
+import { logger } from "./lib/logger";
 import type { MagpieService } from "./magpie";
 import type { OpsRuntimeSnapshot } from "./observability/runtime-metrics";
-
 export type CheckOk = boolean | null;
 
 export type AppCheck = { ok: true; status: "ok" };
@@ -138,7 +138,7 @@ export async function collectOpsHealth(options: {
   now?: () => number;
   log?: (line: string) => void;
 }): Promise<OpsHealthReport> {
-  const log = options.log ?? ((line: string) => console.info(line));
+  const log = options.log ?? ((line: string) => logger.info(line));
   const checkedAt = new Date(options.now?.() ?? Date.now()).toISOString();
   const version = versionPayload(readRunningBuild());
 

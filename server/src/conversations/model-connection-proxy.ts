@@ -7,6 +7,7 @@ import {
 import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import type { ModelObservationService } from "../agents/model-observation";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import {
   buildConnectionPoolKeys,
   type ModelConnectionPooledKeyRuntime,
@@ -19,7 +20,6 @@ import {
   type RecordUsageInput,
 } from "../quotas/service";
 import type { ModelKeyPool, ModelPoolKey } from "./key-pool";
-
 export type ModelProxyQuotaOptions = {
   userId: string;
   isAdmin?: boolean;
@@ -775,7 +775,7 @@ function createUsageTracker(input: {
             }),
           ).catch((error) => {
             // 流结束后异步记账失败不能打断已返回给调用方的流，但必须可观测。
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "quota-usage-record-failed",
                 userId: quota.userId,
@@ -1000,7 +1000,7 @@ export function createModelConnectionProxy(
           reservation: released,
         });
       } catch (error) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "quota-reservation-release-failed",
             userId: quota.userId,

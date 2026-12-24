@@ -4,6 +4,7 @@ import type { AuditInitiator } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { createConfirmations } from "../confirmations/service";
 import type { Database } from "../db/client";
+import { stripWaitingContinuationMessages } from "../lib/wire-events";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { TurnRunner } from "../turns/types";
 import {
@@ -26,7 +27,6 @@ import {
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
 import { runAssertionValue } from "./protocol";
 import { createDshRunJournal } from "./run-journal";
-import { stripWaitingContinuationMessages } from "./wire-events";
 
 /** Resume the saved effect once, then continue the conversation from its real receipt. */
 export function createConfirmationResumer(options: {

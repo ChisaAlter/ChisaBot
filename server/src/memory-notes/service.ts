@@ -33,6 +33,7 @@ import {
 import type { AppVariables } from "../auth/guards";
 import { isTurnTainted } from "../confirmations/context";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
@@ -1787,7 +1788,7 @@ export function createMemoryNotes(
         return c.json({ error: error.message }, 409);
       if (error instanceof z.ZodError)
         return c.json({ error: "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "memory-notes-error",
           error: error.name,

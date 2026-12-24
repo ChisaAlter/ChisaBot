@@ -1,6 +1,6 @@
 import { SQL } from "bun";
+import { logger } from "../lib/logger";
 import { currentRequestContext } from "../observability/request-observability";
-
 /** Includes acquiring a pooled connection, receiving its response, and transaction finalization. */
 export const DATABASE_TIMEOUT_MS = 30_000;
 
@@ -180,7 +180,7 @@ export function recoveringSql(
           durationMs >= threshold
         ) {
           const request = currentRequestContext();
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "slow-query",
               durationMs: Math.round(durationMs),

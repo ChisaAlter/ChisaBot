@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CHAT_HISTORY_IMPORT_LIMITS } from "../../../shared/chat-history-import";
 import type { AgentActor } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
+import { logger } from "../lib/logger";
 import {
   ChatHistoryImportError,
   type ChatHistoryImportService,
@@ -144,7 +145,7 @@ export function createChatHistoryImportRoutes(deps: {
       );
     }
     // 严格禁止输出任何原始对话内容或错误体文本，仅记录错误类型与路径
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "chat-history-import-error",
         route: c.req.path,

@@ -14,6 +14,7 @@ import type { ActivityStore } from "../activity/activity";
 import type { AuditEventType, AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
+import { logger } from "../lib/logger";
 import {
   type BotLifecycleStore,
   type BotNotify,
@@ -77,7 +78,7 @@ export function createBotLifecycleRoutes(
         payload: { bot: agentId, actor: actor?.email ?? "unknown", ...payload },
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "bot-audit-write-failed",
           eventType,

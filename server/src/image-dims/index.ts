@@ -1,5 +1,6 @@
 import { CHAT_FILE_URL_PREFIX, CHAT_FILES_MARKER } from "../../../shared/chat-files";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import { type ImageDims, imageSize } from "./image-size";
 
 export { type ImageDims, imageSize } from "./image-size";
@@ -102,7 +103,7 @@ export function createImageDims(database: Database) {
     try {
       await save([[key, dims]]);
     } catch (error) {
-      console.error(JSON.stringify({ type: "image-dims-save-failed", error: error instanceof Error ? error.name : "UnknownError" }));
+      logger.error(JSON.stringify({ type: "image-dims-save-failed", error: error instanceof Error ? error.name : "UnknownError" }));
     }
     return dims;
   }
@@ -178,7 +179,7 @@ export function createImageDims(database: Database) {
       }
     } catch (error) {
       complete = false;
-      console.error(JSON.stringify({ type: "image-dims-lookup-failed", error: error instanceof Error ? error.name : "UnknownError" }));
+      logger.error(JSON.stringify({ type: "image-dims-lookup-failed", error: error instanceof Error ? error.name : "UnknownError" }));
     }
     return { dims: found, complete };
   }

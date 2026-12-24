@@ -15,6 +15,7 @@ import {
   skills as skillTable,
   skillTools,
 } from "./db/schema";
+import { logger } from "./lib/logger";
 import { sha256Hex } from "./lib/runtime-helpers";
 import { sweepPackageOrphans } from "./package-orphans";
 
@@ -1062,7 +1063,7 @@ export async function synchronizeTenantPackage(
         .returning({ id: skillTable.id });
 
       if (!seeded) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "package-skill-skipped",
             slug: skill.slug,

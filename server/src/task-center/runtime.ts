@@ -47,6 +47,7 @@ import {
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { Github } from "../github/service";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { createMemoryNotes } from "../memory-notes/service";
 import type { PersonalSourcesService } from "../personal-sources/service";
@@ -358,7 +359,7 @@ export function createTaskCenterRuntime(
       const tokensUsed = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
       return { verdict, tokensUsed };
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "task-center-triage-fallback",
           source: source.id,
@@ -509,7 +510,7 @@ export function createTaskCenterRuntime(
     } catch (error) {
       if (signal.aborted || error instanceof BackgroundTurnNeedsReview)
         throw error;
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "task-center-plan-fallback",
           task: task.id,

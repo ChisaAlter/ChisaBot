@@ -23,13 +23,13 @@ import {
   recordAuditEvent,
 } from "../audit";
 import { cutAtCodeUnits } from "../channels/text";
+import { logger } from "../lib/logger";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { DEFAULT_MAX_ATTEMPTS, type WorkQueue } from "../work/queue";
 import { HANDOFF_KIND } from "./handoff";
 import { ThreadBusyError } from "./handoff-delivery";
 import type { HandoffExecution, HandoffExecutions } from "./handoff-execution";
 import { BOT_PAUSED_REASON, isBotPaused } from "./lifecycle";
-
 /** What a hop carries, as `handoff.ts` wrote it. */
 export type HandoffWork = {
   fromBotId: string;
@@ -517,7 +517,7 @@ export function createHandoffRunner(options: {
               await tell(work, item.key, reason).catch((failure) => {
                 // A notice that cannot be queued must not take the release with it: leaving the row
                 // claimed would be worse than a hop nobody was told about.
-                console.warn(
+                logger.warn(
                   "Could not queue the notice for a hop that failed for good.",
                   failure,
                 );

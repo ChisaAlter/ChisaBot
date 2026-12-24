@@ -6,6 +6,7 @@ import type { BotAccessCheck } from "../agents/profile-policy";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import {
   type BrokerApp,
   type BrokerField,
@@ -52,7 +53,6 @@ import {
   PluginRefusedError,
   type PluginStore,
 } from "./store";
-
 /**
  * Whether the person a consent was started for still has access to this deployment.
  *
@@ -1119,7 +1119,7 @@ export function createPluginRoutes(
        * mid-way — and its own message is the statement plus every value bound to it.
        */
       if (brokerSentence(error) === null && vendorSentence(error) === null) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "mcp-server-not-removed",
             server: serverId,
@@ -1479,7 +1479,7 @@ export function createPluginRoutes(
        * `ensureAuthConfig`, which is a call to the vendor.
        */
       if (brokerSentence(error) === null && vendorSentence(error) === null) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "composio-app-not-enabled",
             slug: app.slug,
@@ -2692,7 +2692,7 @@ export function createPluginRoutes(
           scope: grant.scope,
         });
       } catch (error) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "oauth-connection-not-recorded",
             serverId: state.serverId,
@@ -2729,7 +2729,7 @@ export function createPluginRoutes(
         ),
       );
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "oauth-callback-failed",
           note: "A person came back from a consent screen and a check on this route raised instead of answering. They were sent back to Settings with a failure, nothing was written, and they will have to connect again.",

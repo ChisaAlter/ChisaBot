@@ -6,6 +6,7 @@ import { checkPublicUrl } from "../../../shared/net/ssrf";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin as defaultRequireAdmin } from "../auth/guards";
 import { currentConfirmTurn, currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
+import { logger } from "../lib/logger";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import { formatSearchHits, SEARCH_GROUNDING_NOTE, SEARCH_TURN_ENOUGH, takeSearchSlot } from "./search-grounding";
@@ -232,7 +233,7 @@ function noteSearchMiss(engine: string, reason: string, detail: string, now = Da
   const key = `${engine}:${reason}`;
   if (now - (lastMissLog.get(key) ?? Number.NEGATIVE_INFINITY) < 600_000) return;
   lastMissLog.set(key, now);
-  console.warn(JSON.stringify({ type: "web-search-engine-miss", engine, reason, detail: detail.replace(/https?:\/\/\S+/g, "<url>").slice(0, 200) }));
+  logger.warn(JSON.stringify({ type: "web-search-engine-miss", engine, reason, detail: detail.replace(/https?:\/\/\S+/g, "<url>").slice(0, 200) }));
 }
 
 /**

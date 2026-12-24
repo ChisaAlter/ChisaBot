@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { type AppVariables, requireAdmin } from "../auth/guards";
+import { createSseResponse } from "../lib/sse";
 import type { ApprovalService } from "./service";
 import {
   ApprovalNotFoundError,
@@ -93,10 +94,8 @@ export function createApprovalRoutes(
     const onAbort = () => action.abort(caller.reason);
     if (caller.aborted) onAbort();
     else caller.addEventListener("abort", onAbort, { once: true });
-    let beat: ReturnType<typeof setInterval> | undefined;
     const cleanup = () => {
       caller.removeEventListener("abort", onAbort);
-      clearInterval(beat);
     };
     /*
      * 结果 → 状态码 + 内容。和以前一样：200 { result }、202 { waiting… }，别的错误交给 onError 的规则。
@@ -171,47 +170,33 @@ export function createApprovalRoutes(
      * （`status` 字段），前端按正文判断（app/src/lib/chat/approval-tools.tsx）。
      * text/event-stream：nginx 的 gzip 不压它（不攒缓冲），Cloudflare 也按流式转发。
      */
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const write = (text: string) => {
-          try {
-            controller.enqueue(encoder.encode(text));
-          } catch {
-            // A cancelled response no longer owns an executing computer action.
-            action.abort();
-            cleanup();
-          }
-        };
-        write(" ");
-        beat = setInterval(() => write(" "), heartbeatMs);
+    return createSseResponse({
+      signal: caller,
+      heartbeatMs,
+      heartbeatText: " ",
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-store",
+        "x-chisabot-long-action": "1",
+      },
+      onCancel: (reason) => {
+        // A cancelled response no longer owns an executing computer action.
+        action.abort(reason);
+        cleanup();
+      },
+      onClose: cleanup,
+      start(stream) {
+        stream.writeRaw(" ");
         void work.then((settled) => {
-          clearInterval(beat);
-          write(
+          stream.writeRaw(
             JSON.stringify(
               settled.status === 200
                 ? settled.body
                 : { ...settled.body, status: settled.status },
             ),
           );
-          try {
-            controller.close();
-          } catch { /* ignore: stream already closed */ }
+          stream.close();
         });
-      },
-      cancel(reason) {
-        // Bun can surface a disconnected streaming response here as well as on request.signal.
-        action.abort(reason);
-        cleanup();
-      },
-    });
-    return new Response(stream, {
-      status: 200,
-      headers: {
-        "content-type": "text/event-stream; charset=utf-8",
-        "cache-control": "no-store",
-        "x-accel-buffering": "no",
-        "x-chisabot-long-action": "1",
       },
     });
   });

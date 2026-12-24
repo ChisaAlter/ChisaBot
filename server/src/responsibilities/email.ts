@@ -21,9 +21,9 @@ import { createVerify, X509Certificate } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { guardedFetch } from "../../../shared/net/guarded-fetch";
+import { logger } from "../lib/logger";
 import { deliverToTrigger, type TriggerIngressDeps } from "./trigger-routes";
 import { matchesFilter } from "./triggers";
-
 export type InboundEmailConfig = { domain: string; topicArns: string[] };
 
 /** Read from the environment by the assembly; absent means the email route is not mounted. */
@@ -266,7 +266,7 @@ export function createEmailTriggerRoutes(
     }),
   );
   routes.onError((error, context) => {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "email-trigger-error",
         errorType: error.name,

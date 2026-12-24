@@ -62,6 +62,7 @@ import {
 } from "../db/schema/core";
 import { groupBotThreads, groupMessages } from "../db/schema/group";
 import { workItems } from "../db/schema/work";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { CheckPrivateShare } from "../proactive/private-share";
 import { publicErrorMessage } from "../public-error";
@@ -69,7 +70,6 @@ import type { TurnRunner } from "../turns/types";
 import type { WorkQueue } from "../work/queue";
 import type { GroupTodoStore } from "./group-todo";
 import { syncGroupMessageSearchRow } from "./search-index";
-
 export const GROUP_TURN_KIND = "group.turn";
 export const GROUP_RELAY_MAX_DEPTH = 6;
 export const GROUP_PAIR_PINGPONG_LIMIT = 2;
@@ -1363,7 +1363,7 @@ export function createGroupConversations(deps: {
       // The reply is already saved: a fault handing it on is not this Bot's answer failing, and
       // writing it over the row would replace a good reply with an error that no retry repairs.
       if (saved) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "group-turn-after-reply-error",
             error: reasonWithoutStatement(error),
@@ -1375,7 +1375,7 @@ export function createGroupConversations(deps: {
           try {
             await run();
           } catch (stepError) {
-            console.error(
+            logger.error(
               JSON.stringify({
                 type: "group-turn-after-reply-error",
                 step,

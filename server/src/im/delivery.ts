@@ -4,6 +4,7 @@ import {
   type DispatchState,
   dispatchDurable,
 } from "../delivery/durable-dispatch";
+import { logger } from "../lib/logger";
 import type {
   ImApprovalCard,
   ImDeliveryReceipt,
@@ -12,7 +13,6 @@ import type {
   ImReplyFile,
 } from "./types";
 import { isImWindowExpiredError } from "./window-expiry";
-
 export type ImDeliveryState =
   | "queued"
   | "sending"
@@ -345,7 +345,7 @@ export function createImDelivery(
               capture.expired.reason,
             );
           } catch (notifyError) {
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "im-window-expired-notify-failed",
                 outboxId: id,

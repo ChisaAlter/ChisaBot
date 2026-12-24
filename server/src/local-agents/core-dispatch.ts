@@ -56,6 +56,7 @@ import type { AuditInitiator } from "../audit";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceRecord } from "../devices/store";
 import { resolveDevice } from "../devices/tools";
+import { logger } from "../lib/logger";
 import {
   AgentInstanceConfigCorruptError,
   type InstanceRow,
@@ -81,7 +82,6 @@ import {
   isPinStoppedOrTerminal,
   type LocalAgentTaskStore,
 } from "./task-store";
-
 export type CoreDispatchDeps = {
   registry: LocalAgentRuntimeRegistry;
   taskStore: LocalAgentTaskStore;
@@ -873,7 +873,7 @@ export function createLocalAgentCoreDispatch(deps: CoreDispatchDeps) {
 
     const row = await savedTaskRow(taskId);
     void dispatchQueued(row, wireMessage).catch((error) => {
-      console.warn(
+      logger.warn(
         "core attempt dispatch failed",
         reasonWithoutStatement(error),
       );
@@ -1565,7 +1565,7 @@ export function createLocalAgentCoreDispatch(deps: CoreDispatchDeps) {
       }
       await dispatchQueued(await savedTaskRow(id), run);
     })().catch((error) => {
-      console.warn("local agent start failed", error);
+      logger.warn("local agent start failed", error);
       void finish(id, "failed", { error: "启动失败。" });
     });
     return view(await savedTaskRow(id));
@@ -2275,7 +2275,7 @@ export function createLocalAgentCoreDispatch(deps: CoreDispatchDeps) {
 
     const refreshed = await savedTaskRow(row.id);
     void dispatchQueued(refreshed, continueMsg).catch((error) => {
-      console.warn("local agent continue dispatch failed", error);
+      logger.warn("local agent continue dispatch failed", error);
       void finish(row.id, "failed", { error: "续接派发失败。" });
     });
 

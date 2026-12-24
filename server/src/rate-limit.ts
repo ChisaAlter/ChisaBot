@@ -1,9 +1,9 @@
 import type { MiddlewareHandler } from "hono";
+import { logger } from "./lib/logger";
 import {
   createPrincipalRateLimiter,
   resolveRateLimitPrincipal,
 } from "./security/http-hardening";
-
 export type RateLimitSettings = {
   apiPerMinute: number;
   maxConcurrentTurnsPerUser: number;
@@ -65,7 +65,7 @@ export function createApiRateLimitMiddleware(options?: {
     if (!result.allowed) {
       const retryAfter = Math.max(1, Math.ceil(result.retryAfterMs / 1000));
       context.header("Retry-After", String(retryAfter));
-      (options?.log ?? ((line: string) => console.warn(line)))(
+      (options?.log ?? ((line: string) => logger.warn(line)))(
         JSON.stringify({
           type: "rate-limited",
           scope: "api",
@@ -130,50 +130,4 @@ export function createTurnConcurrencyLimiter(options?: {
   };
 }
 
-export type SseConnectionLimiter = {
-  tryAcquire(principal: string): (() => void) | null;
-  activeCount(principal?: string): number;
-  totalCount(): number;
-};
-
-export function createSseConnectionLimiter(options?: {
-  maxPerPrincipal?: number;
-  maxTotal?: number;
-}): SseConnectionLimiter {
-  const settings = readRateLimitSettings();
-  const maxPerPrincipal =
-    options?.maxPerPrincipal ?? settings.maxSsePerPrincipal;
-  const maxTotal = options?.maxTotal ?? settings.maxSseTotal;
-  const byPrincipal = new Map<string, number>();
-  let total = 0;
-  return {
-    tryAcquire(principal: string) {
-      if (maxPerPrincipal <= 0 && maxTotal <= 0) return () => {};
-      const key = principal.trim() || "anonymous";
-      const current = byPrincipal.get(key) ?? 0;
-      if (maxPerPrincipal > 0 && current >= maxPerPrincipal) return null;
-      if (maxTotal > 0 && total >= maxTotal) return null;
-      byPrincipal.set(key, current + 1);
-      total += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        total = Math.max(0, total - 1);
-        const next = (byPrincipal.get(key) ?? 1) - 1;
-        if (next <= 0) byPrincipal.delete(key);
-        else byPrincipal.set(key, next);
-      };
-    },
-    activeCount(principal?: string) {
-      if (principal === undefined) return total;
-      return byPrincipal.get(principal.trim() || "anonymous") ?? 0;
-    },
-    totalCount() {
-      return total;
-    },
-  };
-}
-
-export const sseConnections = createSseConnectionLimiter();
 export const turnConcurrency = createTurnConcurrencyLimiter();

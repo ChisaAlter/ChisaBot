@@ -36,6 +36,7 @@ import { createCredentialAdminService } from "../credentials";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { ForegroundRegistry } from "../delivery/foreground-registry";
+import { logger } from "../lib/logger";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SingleInstanceLease } from "../ops/single-instance";
@@ -67,7 +68,6 @@ import type {
   FullCredentialStore,
 } from "./service-types";
 import type { createSocialAndVoiceServices } from "./social-and-voice-services";
-
 /**
  * Assembles the HTTP Hono app, starts Bun HTTP/WebSocket server, registers startup logs/timers,
  * and returns a unified idempotent shutdown handler.
@@ -398,7 +398,7 @@ export async function bootHttpServerAndLifecycle(deps: {
   }
 
   if (config.singleUser && !config.desktopLocal) {
-    console.warn(
+    logger.warn(
       "No identity provider is configured, so every request is treated as " +
         `${DEV_ACTOR.email} (administrator). Configure GOOGLE_OAUTH_*, ` +
         "MICROSOFT_OAUTH_* or OKTA_OAUTH_* before anybody else can reach this.",
@@ -413,12 +413,12 @@ export async function bootHttpServerAndLifecycle(deps: {
         .then(
           (count) =>
             count &&
-            console.info(
+            logger.info(
               JSON.stringify({ type: "im-started", connections: count }),
             ),
         )
         .catch((error) =>
-          console.error(
+          logger.error(
             JSON.stringify({ type: "im-start-failed", reason: String(error) }),
           ),
         );
@@ -476,19 +476,19 @@ export async function bootHttpServerAndLifecycle(deps: {
     }
   }
 
-  console.info(
+  logger.info(
     `ChisaBot server listening on http://${config.bindHost}:${boundPort}`,
   );
   void startOpsMetricsStore(
     config.opsMetricsPath ? { path: config.opsMetricsPath } : undefined,
   )
     .then(({ path: metricsPath, loaded }) => {
-      console.info(
+      logger.info(
         JSON.stringify({ type: "ops-metrics", path: metricsPath, loaded }),
       );
     })
     .catch((error) => {
-      console.warn(
+      logger.warn(
         `[ops-metrics] start failed: ${reasonWithoutStatement(error)}`,
       );
     });

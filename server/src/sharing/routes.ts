@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { SHARE_LIMITS } from "../../../shared/sharing";
 import type { AppVariables } from "../auth/guards";
+import { logger } from "../lib/logger";
 import { SharePackageError } from "./package";
 import type { SharingActor, SharingService } from "./service";
 import { ZipFormatError } from "./zip";
@@ -177,7 +178,7 @@ export function createSharingRoutes(
         error.status,
       );
     }
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "sharing-route-error",
         route: c.req.path,
