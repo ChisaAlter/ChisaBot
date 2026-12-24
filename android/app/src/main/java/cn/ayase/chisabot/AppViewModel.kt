@@ -38,6 +38,7 @@ sealed class Screen {
     data object Bots : Screen()
     data class Web(val path: String, val title: String) : Screen()
     data object Settings : Screen()
+    data object PushSettings : Screen()
 }
 
 data class NshChatTarget(
@@ -188,6 +189,10 @@ class AppViewModel internal constructor(
 
     fun openNshSettings() {
         push(Screen.Settings)
+    }
+
+    fun openPushSettings() {
+        push(Screen.PushSettings)
     }
 
     fun openNshWebFallback(

@@ -425,6 +425,11 @@ function createUpdateController(ctx, options = {}) {
         : {}),
       fullInstall: !!ctx.updater.state.fullInstall,
       manualInstall: !!ctx.updater.state.manualInstall,
+      ...(st.disabledReason ? { disabledReason: st.disabledReason } : {}),
+      ...(st.disabledMessage ? { disabledMessage: st.disabledMessage } : {}),
+      ...(st.macUpdateDisabled
+        ? { macUpdateDisabled: st.macUpdateDisabled }
+        : {}),
       deploymentMode: activeDeploymentMode(),
       error: st.error || "",
       downloadUrl: manualUpdateDownloadUrl(),
@@ -656,6 +661,7 @@ function createUpdateController(ctx, options = {}) {
       fetchImpl: updateFetch,
       trustedHosts: resolveTrustedUpdateHosts(),
       getAutoUpdate: () => ctx.config.peek().autoUpdate !== false,
+      macInPlace: process.platform === "darwin",
       logger: updateLogger(),
       onState: (nextState) => {
         sendUpdateState();
@@ -688,8 +694,11 @@ function createUpdateController(ctx, options = {}) {
             : `发现新版本 ${version || ""}，正在后台下载`,
         });
         if (isManual && !isVersionDismissed(version)) {
+          const disabledMessage = ctx.updater?.state?.disabledMessage || "";
           showClickableUpdateNotification(
-            `发现新版本 ${version || ""}，点击下载最新版本手动安装。`,
+            disabledMessage
+              ? `发现新版本 ${version || ""}：${disabledMessage}`
+              : `发现新版本 ${version || ""}，点击下载最新版本手动安装。`,
           );
         }
       },

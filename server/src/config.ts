@@ -419,6 +419,14 @@ export type DeploymentConfig = {
   sourceDir?: string;
   /** PC 客户端更新源（latest.yml 地址，CHISABOT_PC_UPDATE_FEED_URL；设为 off 禁用自动监听）。 */
   pcUpdateFeedUrl?: string;
+  /**
+   * 移动推送策略：UnifiedPush 默认关闭，需 CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1 才允许注册/投递；
+   * 无内容推送默认开启（只发类型与路由，不含回复正文），CHISABOT_PUSH_CONTENT_FREE=0 可关闭。
+   */
+  push: {
+    unifiedPushEnabled: boolean;
+    contentFree: boolean;
+  };
   /** 服务端监听 PC latest.yml 的轮询间隔毫秒（CHISABOT_PC_UPDATE_WATCH_INTERVAL_MS，默认 120000；0 关闭）。 */
   pcUpdateWatchIntervalMs: number;
   modelCatalogRefreshMinutes: number;
@@ -2116,6 +2124,16 @@ export function loadConfig(
     ...(environment.CHISABOT_PC_UPDATE_FEED_URL !== undefined
       ? { pcUpdateFeedUrl: environment.CHISABOT_PC_UPDATE_FEED_URL }
       : {}),
+    push: {
+      unifiedPushEnabled: ["1", "true", "yes"].includes(
+        (
+          optional(environment, "CHISABOT_PUSH_UNIFIEDPUSH_ENABLED") ?? ""
+        ).toLowerCase(),
+      ),
+      contentFree: !["0", "false", "no"].includes(
+        (optional(environment, "CHISABOT_PUSH_CONTENT_FREE") ?? "").toLowerCase(),
+      ),
+    },
     pcUpdateWatchIntervalMs: (() => {
       const raw = environment.CHISABOT_PC_UPDATE_WATCH_INTERVAL_MS;
       if (raw === undefined || raw.trim() === "") return 120_000;

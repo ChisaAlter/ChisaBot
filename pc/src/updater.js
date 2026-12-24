@@ -30,9 +30,11 @@
  *      运行：卸载旧版（保留数据）、全新安装、重建快捷方式、刷新图标缓存，装好后自动打开。弹窗文案换成
  *      「此更新需要重新安装，以更新图标/组件」。选「稍后」时退出程序那一刻同样走重新安装（installOnQuit）。
  */
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const childProcess = require("node:child_process");
+const macUpdate = require("./mac-update");
 const updateSignature = require("./update-signature");
 
 const FIRST_CHECK_MS = 30 * 1000;
@@ -994,10 +996,12 @@ function createUpdater({
   quitApp = defaultQuit,
   timers = { setTimeout, setInterval, clearTimeout, clearInterval },
   now = () => new Date(),
+  macInPlace = false,
+  macUpdateDeps = {},
 }) {
   // Windows：只有 NSIS 安装版能更新（安装目录里有卸载程序）；开发运行、免安装 zip 不行。
   // macOS：打包好的 .app 还得带证书签名——adhoc 签名过不了 Squirrel 的 requirement 校验。
-  const supported = Boolean(
+  const legacySupported = Boolean(
     isPackaged &&
       autoUpdater &&
       (platform === "win32"
@@ -1006,6 +1010,45 @@ function createUpdater({
           ? hasStableMacSignature({ execPath, spawnSync })
           : false),
   );
+  const macInPlaceRequested = platform === "darwin" && macInPlace === true;
+  const macSignatureStable = macInPlaceRequested
+    ? hasStableMacSignature({ execPath, spawnSync })
+    : false;
+  const macBundle = macInPlaceRequested
+    ? macUpdate.resolveMacAppBundle(execPath, { access: macUpdateDeps.access })
+    : null;
+  let macDisabledReason = "";
+  let macDisabledMessage = "";
+  if (macInPlaceRequested) {
+    if (!isPackaged) {
+      macDisabledReason = "not-packaged";
+      macDisabledMessage = "当前为开发运行，未启用 macOS 原地自动更新。";
+    } else if (!macSignatureStable) {
+      macDisabledReason = "unsigned";
+      macDisabledMessage =
+        "当前 macOS 构建未使用开发者证书签名，自动更新已安全禁用，请手动下载安装。";
+    } else if (!macBundle?.eligible) {
+      macDisabledReason = macBundle?.reason || "not-bundle";
+      macDisabledMessage =
+        "当前应用不在可写的 .app 安装目录中，自动更新已安全禁用，请手动下载安装。";
+    } else if (!feedUrl) {
+      macDisabledReason = "unconfigured";
+      macDisabledMessage = "未配置更新源，macOS 自动更新已禁用。";
+    }
+  }
+  const macInPlaceActive = macInPlaceRequested && !macDisabledReason;
+  const supported = macInPlaceRequested ? macInPlaceActive : legacySupported;
+  const macRunCommand = macUpdateDeps.runCommand || macUpdate.defaultRunCommand;
+  const macReadPlist =
+    macUpdateDeps.readPlist ||
+    ((plistPath) =>
+      macUpdate.defaultReadPlist(plistPath, { runCommand: macRunCommand }));
+  const macVerifyCodesign =
+    macUpdateDeps.verifyCodesign ||
+    ((args) =>
+      macUpdate.defaultVerifyCodesign({ ...args, runCommand: macRunCommand }));
+  const macFs = macUpdateDeps.fsImpl || fs;
+  let macStaged = null;
   const gateByClient = Boolean(String(clientHash || "").trim());
   // updateKeys：update-signature.loadKeys() 的结果。不给（旧调用方 / 测试）= 不验签。
   const signing = Boolean(updateKeys?.enforce);
@@ -1046,6 +1089,31 @@ function createUpdater({
   let activeFeed = feedUrl || "";
   const state = { supported, status: "idle", feedUrl: activeFeed };
   if (updateKeys) state.signing = signing;
+  if (macInPlaceRequested) {
+    state.macInPlace = true;
+    if (macDisabledReason) {
+      state.disabledReason = macDisabledReason;
+      state.disabledMessage = macDisabledMessage;
+    }
+  }
+  if (macInPlaceActive && macBundle?.appPath) {
+    try {
+      const parentDir = path.dirname(macBundle.appPath);
+      const baseName = path.basename(macBundle.appPath);
+      const backups = fs
+        .readdirSync(parentDir)
+        .filter((name) => name.startsWith(`${baseName}.backup-`))
+        .sort()
+        .reverse();
+      if (!fs.existsSync(macBundle.appPath) && backups.length > 0) {
+        macUpdate.recoverInterruptedSwap({
+          appPath: macBundle.appPath,
+          backupPath: path.join(parentDir, backups[0]),
+          fsImpl: macFs,
+        });
+      }
+    } catch {}
+  }
   let installing = false;
   let downloading = null;
   let verifySeq = 0;
@@ -1070,6 +1138,9 @@ function createUpdater({
     if (!state.fullInstall) delete state.fullInstall;
     if (!state.manualInstall) delete state.manualInstall;
     if (!state.feedStale) delete state.feedStale;
+    if (!state.disabledReason) delete state.disabledReason;
+    if (!state.disabledMessage) delete state.disabledMessage;
+    if (!state.macUpdateDisabled) delete state.macUpdateDisabled;
     onState?.({ ...state });
   }
 
@@ -1112,7 +1183,7 @@ function createUpdater({
     return false;
   }
 
-  if (supported) {
+  if (supported && !macInPlaceActive) {
     // 传入 clientHash 时先检查清单指纹再决定要不要下安装包：PC 代码没变的版本留给网页「点此刷新」通道。
     autoUpdater.autoDownload = !gateByClient;
     // 验签时退出安装由 installOnQuit 负责：electron-updater 在 update-downloaded 之后才挂退出安装，那时还没验完。
@@ -1316,6 +1387,429 @@ function createUpdater({
     });
   }
 
+  function resolveMacArtifact(info) {
+    const baseStr = String(activeFeed || "").endsWith("/")
+      ? String(activeFeed)
+      : `${activeFeed}/`;
+    const candidates = [];
+    if (typeof info?.path === "string" && info.path.trim()) {
+      candidates.push(info.path.trim());
+    }
+    if (Array.isArray(info?.files)) {
+      for (const file of info.files) {
+        if (typeof file?.url === "string" && file.url.trim()) {
+          candidates.push(file.url.trim());
+        }
+      }
+    }
+    for (const candidate of candidates) {
+      try {
+        const resolved = new URL(candidate, baseStr);
+        const name = decodeURIComponent(path.posix.basename(resolved.pathname));
+        if (!macUpdate.isSafeSingleName(name)) continue;
+        return { url: resolved.toString(), name };
+      } catch {}
+    }
+    return null;
+  }
+
+  async function fetchMacSumsText() {
+    const baseStr = String(activeFeed || "").endsWith("/")
+      ? String(activeFeed)
+      : `${activeFeed}/`;
+    for (const name of macUpdate.SHA256SUMS_NAMES) {
+      const url = new URL(name, baseStr).toString();
+      const response = await fetchWithTrustedRedirects(url, {
+        method: "GET",
+        headers: { Accept: "text/plain, */*" },
+        fetchImpl,
+        trustedHosts: configuredTrustedHosts,
+        timeoutMs: UPDATE_FETCH_TIMEOUT_MS,
+      });
+      if (response?.status === 404) continue;
+      if (!response?.ok) {
+        throw new macUpdate.MacUpdateError(
+          "ERR_SUMS",
+          `下载 ${name} 失败（HTTP ${response?.status || 0}）`,
+        );
+      }
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > macUpdate.MAX_SHA256SUMS_BYTES) {
+        throw new macUpdate.MacUpdateError("ERR_SUMS", `${name} 体积超过安全上限`);
+      }
+      return { name, text };
+    }
+    return null;
+  }
+
+  function cleanupMacStaging(stagingRoot) {
+    if (!stagingRoot) return;
+    try {
+      macFs.rmSync(stagingRoot, { recursive: true, force: true });
+    } catch {}
+  }
+
+  async function checkMacInPlace() {
+    if (checking) return checking;
+    lastCheckAt = now().getTime();
+    checking = (async () => {
+      let stagingRoot = "";
+      let feedVersion = "";
+      try {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          set({ status: "checking", manualInstall: false });
+          const info = await loadManifest(activeFeed);
+          feedVersion =
+            typeof info?.version === "string" ||
+            typeof info?.version === "number"
+              ? String(info.version).trim()
+              : "";
+          if (
+            feedVersion &&
+            currentVersion &&
+            compareVersion(feedVersion, currentVersion) < 0
+          ) {
+            set({ feedStale: { url: activeFeed, version: feedVersion } });
+            logger?.warn?.(
+              `更新源已失效：${activeFeed} 上最高 ${feedVersion}，低于当前版本 ${currentVersion}`,
+            );
+            if (fallbackFeed && fallbackFeed !== activeFeed) {
+              activeFeed = fallbackFeed;
+              set({ feedUrl: activeFeed });
+              logger?.warn?.(`已退回下一级更新源：${activeFeed}`);
+              continue;
+            }
+          } else if (state.feedStale && activeFeed === state.feedStale.url) {
+            set({ feedStale: undefined });
+          }
+
+          if (
+            !feedVersion ||
+            (currentVersion && compareVersion(feedVersion, currentVersion) <= 0)
+          ) {
+            set({
+              status: "none",
+              version: undefined,
+              fullInstall: false,
+              manualInstall: false,
+              checkedAt: now().toISOString(),
+            });
+            return { ...state };
+          }
+
+          validateManifestArtifactUrls(info, activeFeed, {
+            trustedHosts: configuredTrustedHosts,
+          });
+
+          if (signing) {
+            try {
+              updateSignature.verifyManifest(info, updateKeys.keys);
+            } catch (error) {
+              const reason =
+                error instanceof updateSignature.UpdateSignatureError
+                  ? error.message
+                  : cleanMessage(error);
+              logger?.warn?.(
+                `更新清单签名校验失败（${error?.code || "ERR"}）：${feedVersion} ${reason}`,
+              );
+              set({
+                status: "error",
+                version: undefined,
+                error: `更新清单签名校验失败，已拒绝安装：${reason}`,
+                fullInstall: false,
+                manualInstall: false,
+                checkedAt: now().toISOString(),
+              });
+              onRejected?.({
+                version: feedVersion,
+                code: error?.code || "ERR",
+                reason,
+              });
+              return { ...state };
+            }
+          }
+
+          if (
+            !requiresClientDownload(info, {
+              localShell: shellHash,
+              localClient: clientHash,
+            })
+          ) {
+            logger?.info?.(
+              `远端版本 ${feedVersion} 客户端指纹未变（${clientHash}），跳过 macOS 原地更新，由网页刷新生效`,
+            );
+            set({
+              status: "none",
+              version: undefined,
+              fullInstall: false,
+              manualInstall: false,
+              checkedAt: now().toISOString(),
+            });
+            return { ...state };
+          }
+
+          const fullInstall = requiresFullInstall(info, shellHash);
+          if (
+            macStaged &&
+            macStaged.version === feedVersion &&
+            state.status === "downloaded"
+          ) {
+            set({ checkedAt: now().toISOString() });
+            return { ...state };
+          }
+          if (macStaged && macStaged.version !== feedVersion) {
+            cleanupMacStaging(macStaged.stagingRoot);
+            macStaged = null;
+          }
+          const artifact = resolveMacArtifact(info);
+          if (!artifact) {
+            throw new macUpdate.MacUpdateError(
+              "ERR_MANIFEST",
+              "更新清单缺少有效的 macOS 安装包地址",
+            );
+          }
+          const sums = await fetchMacSumsText();
+          const expectedHash = sums
+            ? macUpdate.findSha256ForFile(sums.text, artifact.name)
+            : "";
+          if (!expectedHash) {
+            const reason = sums ? "sha256sums-missing-entry" : "sha256sums-missing";
+            const message = sums
+              ? `更新源 ${sums.name} 未列出 ${artifact.name}，已安全禁用原地更新，请手动下载安装。`
+              : "更新源未提供 SHA256SUMS，已安全禁用原地更新，请手动下载安装。";
+            logger?.warn?.(message);
+            set({
+              status: "available",
+              version: feedVersion,
+              manualInstall: true,
+              fullInstall,
+              macUpdateDisabled: reason,
+              disabledReason: reason,
+              disabledMessage: message,
+              checkedAt: now().toISOString(),
+            });
+            if (feedVersion !== lastAvailableVersion) {
+              lastAvailableVersion = feedVersion;
+              onAvailable?.(feedVersion, {
+                manualInstall: true,
+                fullInstall,
+                reason,
+              });
+            }
+            return { ...state };
+          }
+
+          set({
+            status: "downloading",
+            version: feedVersion,
+            percent: 0,
+            connecting: true,
+            fullInstall,
+            manualInstall: false,
+            macUpdateDisabled: undefined,
+            disabledReason: undefined,
+            disabledMessage: undefined,
+          });
+          if (feedVersion !== lastAvailableVersion) {
+            lastAvailableVersion = feedVersion;
+            onAvailable?.(feedVersion, { manualInstall: false, fullInstall });
+          }
+
+          const parentDir = path.dirname(macBundle.appPath);
+          stagingRoot = path.join(
+            parentDir,
+            `.chisabot-update-${process.pid}-${Date.now().toString(36)}`,
+          );
+          const stageDir = path.join(stagingRoot, "stage");
+          macFs.mkdirSync(stageDir, { recursive: true, mode: 0o700 });
+          const partPath = path.join(stageDir, `${artifact.name}.part`);
+          const zipPath = path.join(stageDir, artifact.name);
+
+          const response = await fetchWithTrustedRedirects(artifact.url, {
+            method: "GET",
+            headers: { Accept: "application/octet-stream" },
+            fetchImpl,
+            trustedHosts: configuredTrustedHosts,
+            timeoutMs: 0,
+          });
+          if (!response?.ok) {
+            throw new macUpdate.MacUpdateError(
+              "ERR_DOWNLOAD",
+              `下载更新包失败（HTTP ${response?.status || 0}）`,
+            );
+          }
+          const actualHash = await macUpdate.streamToFileWithSha256(
+            response,
+            partPath,
+            {
+              fsImpl: macFs,
+              onProgress: (progress) => {
+                set({
+                  status: "downloading",
+                  connecting: false,
+                  percent: progress.percent,
+                  transferred: progress.transferred,
+                  total: progress.total,
+                });
+              },
+            },
+          );
+          const expectedBuf = Buffer.from(expectedHash, "hex");
+          const actualBuf = Buffer.from(actualHash, "hex");
+          if (
+            expectedBuf.length !== actualBuf.length ||
+            !crypto.timingSafeEqual(expectedBuf, actualBuf)
+          ) {
+            throw new macUpdate.MacUpdateError(
+              "ERR_SHA256",
+              `更新包 SHA-256 校验失败（${artifact.name}），已拒绝安装`,
+            );
+          }
+          macFs.renameSync(partPath, zipPath);
+
+          const extractDir = path.join(stageDir, "extracted");
+          macFs.mkdirSync(extractDir, { recursive: true, mode: 0o700 });
+          if (typeof macUpdateDeps.extract === "function") {
+            await macUpdateDeps.extract({
+              zipPath,
+              extractDir,
+              runCommand: macRunCommand,
+            });
+          } else {
+            const extracted = macRunCommand("/usr/bin/ditto", [
+              "-x",
+              "-k",
+              "--noqtn",
+              zipPath,
+              extractDir,
+            ]);
+            if (extracted?.status !== 0) {
+              throw new macUpdate.MacUpdateError(
+                "ERR_EXTRACT",
+                `ditto 解压失败：${String(extracted?.stderr || extracted?.error || "").trim().slice(0, 200)}`,
+              );
+            }
+          }
+          try {
+            macFs.rmSync(zipPath, { force: true });
+          } catch {}
+
+          let expectedBundleId = "";
+          try {
+            const currentPlist = macReadPlist(
+              path.join(macBundle.appPath, "Contents", "Info.plist"),
+            );
+            expectedBundleId = String(currentPlist?.CFBundleIdentifier || "");
+          } catch (error) {
+            logger?.warn?.(
+              `读取当前应用 Info.plist 失败，继续校验版本与签名：${cleanMessage(error)}`,
+            );
+          }
+          const verified = macUpdate.verifyExtractedBundle({
+            extractDir,
+            expectedVersion: feedVersion,
+            expectedBundleId,
+            readPlist: macReadPlist,
+            verifyCodesign: macVerifyCodesign,
+            runCommand: macRunCommand,
+            fsImpl: macFs,
+            currentApp: macBundle.appPath,
+          });
+
+          macStaged = {
+            version: feedVersion,
+            appPath: verified.appPath,
+            stagingRoot,
+            fullInstall,
+          };
+          set({
+            status: "downloaded",
+            version: feedVersion,
+            fullInstall,
+            manualInstall: false,
+            macUpdateDisabled: undefined,
+            disabledReason: undefined,
+            disabledMessage: undefined,
+            checkedAt: now().toISOString(),
+          });
+          onDownloaded?.(feedVersion);
+          return { ...state };
+        }
+        return { ...state };
+      } catch (error) {
+        cleanupMacStaging(stagingRoot);
+        const code = error?.code || "ERR";
+        const reason =
+          error instanceof macUpdate.MacUpdateError
+            ? error.message
+            : cleanMessage(error);
+        if (!feedVersion || lastAvailableVersion === feedVersion) {
+          lastAvailableVersion = "";
+        }
+        logger?.warn?.(
+          `macOS 原地更新失败（${code}）：${feedVersion || ""} ${reason}`,
+        );
+        set({
+          status: "error",
+          version: undefined,
+          error: reason,
+          fullInstall: false,
+          manualInstall: false,
+          checkedAt: now().toISOString(),
+        });
+        onRejected?.({ version: feedVersion, code, reason });
+        return { ...state };
+      } finally {
+        checking = null;
+      }
+    })();
+    return checking;
+  }
+
+  function installMacInPlace({ relaunch }) {
+    if (!macInPlaceActive || !macStaged || installing) return false;
+    if (state.status !== "downloaded") return false;
+    installing = true;
+    const staged = macStaged;
+    try {
+      const backupPath = `${macBundle.appPath}.backup-${Date.now().toString(36)}`;
+      macUpdate.swapAppBundle({
+        appPath: macBundle.appPath,
+        stagedApp: staged.appPath,
+        backupPath,
+        fsImpl: macFs,
+        runCommand: macRunCommand,
+        atomicReplace: macUpdateDeps.atomicReplace,
+        platform,
+        verifySwapped: macUpdateDeps.verifySwapped,
+      });
+      cleanupMacStaging(staged.stagingRoot);
+      macStaged = null;
+      if (relaunch) {
+        if (typeof macUpdateDeps.relaunch === "function") {
+          macUpdateDeps.relaunch(macBundle.appPath);
+        } else {
+          spawn("/usr/bin/open", ["-n", macBundle.appPath]);
+        }
+        quitApp();
+      }
+      return true;
+    } catch (error) {
+      installing = false;
+      const code = error?.code || "ERR_SWAP";
+      const reason = error?.message || String(error);
+      logger?.warn?.(`macOS 原地更新安装失败（${code}）：${reason}`);
+      set({
+        status: "error",
+        error: reason,
+        manualInstall: false,
+        checkedAt: now().toISOString(),
+      });
+      onRejected?.({ version: staged.version, code, reason });
+      return false;
+    }
+  }
+
   async function checkManual() {
     if (checking) return checking;
     lastCheckAt = now().getTime();
@@ -1423,7 +1917,11 @@ function createUpdater({
           });
           if (feedVersion !== lastAvailableVersion) {
             lastAvailableVersion = feedVersion;
-            onAvailable?.(feedVersion, { manualInstall: true, fullInstall });
+            onAvailable?.(feedVersion, {
+              manualInstall: true,
+              fullInstall,
+              ...(macDisabledReason ? { reason: macDisabledReason } : {}),
+            });
           }
           return { ...state };
         }
@@ -1445,6 +1943,7 @@ function createUpdater({
   }
 
   async function check() {
+    if (macInPlaceActive) return checkMacInPlace();
     if (!supported) {
       if (
         isPackaged &&
@@ -1593,6 +2092,7 @@ function createUpdater({
 
   /** 退出并静默安装，装好后自动重新打开。只在已经下载好时有效。 */
   function install() {
+    if (macInPlaceActive) return installMacInPlace({ relaunch: true });
     if (!supported || state.status !== "downloaded" || installing) return false;
     // 「重新安装」是 NSIS 专属概念（不带 --updated 重跑安装包）；macOS 每次更新都整包替换 .app，
     // fullInstall 标记不改变行为，照常 quitAndInstall。
@@ -1619,6 +2119,7 @@ function createUpdater({
    * 撑到抓完；没撑住就只是一次没装成的普通退出，下次启动会再提示已下载。
    */
   function installOnQuit() {
+    if (macInPlaceActive) return installMacInPlace({ relaunch: false });
     if (!supported || state.status !== "downloaded" || installing) return false;
     if (platform === "darwin") {
       if (!signing) return false;

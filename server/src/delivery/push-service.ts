@@ -17,11 +17,14 @@ import {
 } from "../../../shared/net/guarded-fetch";
 import {
   buildChannelDeepLink,
+  buildPushCollapseId,
+  type ContentFreePushPayload,
   extractBarkEndpointFromCurl,
   type NotificationKind,
   type PushDeviceView,
   type PushPlatform,
   type PushProvider,
+  stablePushCollapseId,
   truncateNotificationText,
 } from "../../../shared/notifications";
 import type { AppVariables } from "../auth/guards";
@@ -53,6 +56,10 @@ export type PushNotificationMessage = {
   agentId?: string;
   deepLink: string;
   kind: NotificationKind | "test";
+  /** 折叠去重键；缺省按 channelId/agentId/kind 派生。 */
+  collapseId?: string;
+  /** 是否剥离正文（默认遵循服务端 contentFree 配置，默认开启）。 */
+  contentFree?: boolean;
 };
 
 export type PushDeliveryOutcome = {
@@ -70,6 +77,12 @@ type StoredDeviceMetadata = {
   label: string;
   host: string | null;
   fingerprint: string;
+};
+
+type UnifiedPushSecretPayload = {
+  provider: "unifiedpush";
+  endpoint: string;
+  instance?: string;
 };
 
 type BarkSecretPayload = {
@@ -100,7 +113,8 @@ type ApnsSecretPayload = {
 type PushSecretPayload =
   | BarkSecretPayload
   | FcmSecretPayload
-  | ApnsSecretPayload;
+  | ApnsSecretPayload
+  | UnifiedPushSecretPayload;
 
 function derivePushKey(encryptionKey: string): Buffer {
   return createHash("sha256")
@@ -204,7 +218,8 @@ function parseMetadata(projectId: string): StoredDeviceMetadata | null {
       parsed.v === 1 &&
       (parsed.provider === "bark" ||
         parsed.provider === "fcm" ||
-        parsed.provider === "apns") &&
+        parsed.provider === "apns" ||
+        parsed.provider === "unifiedpush") &&
       typeof parsed.label === "string" &&
       typeof parsed.fingerprint === "string"
     ) {
@@ -262,13 +277,48 @@ function signApnsJwt(input: {
   return `${unsigned}.${signature.toString("base64url")}`;
 }
 
-function buildApnsPayloadJson(message: PushNotificationMessage): string {
+function genericPushCopy(kind: NotificationKind | "test"): {
+  title: string;
+  body: string;
+} {
+  if (kind === "needs-input") return { title: "ChisaBot", body: "需要你处理" };
+  if (kind === "task-complete") return { title: "ChisaBot", body: "任务已完成" };
+  if (kind === "test") {
+    return { title: "ChisaBot 推送测试", body: "推送通道已联通" };
+  }
+  return { title: "ChisaBot", body: "收到一条新回复" };
+}
+
+function resolveCollapseId(message: PushNotificationMessage): string {
+  const explicit = message.collapseId?.trim();
+  if (explicit) return stablePushCollapseId(explicit, 32);
+  return buildPushCollapseId({
+    channelId: message.channelId,
+    agentId: message.agentId,
+    kind: message.kind,
+    id: message.id,
+  });
+}
+
+function resolvePushCopy(
+  message: PushNotificationMessage,
+  contentFree: boolean,
+): { title: string; body: string } {
+  if (contentFree) return genericPushCopy(message.kind);
+  return { title: message.title, body: message.body };
+}
+
+function buildApnsPayloadJson(
+  message: PushNotificationMessage,
+  options: { contentFree: boolean; collapseId: string },
+): string {
+  const copy = resolvePushCopy(message, options.contentFree);
   const title = truncateUtf8Bytes(
-    truncateNotificationText(message.title, 80),
+    truncateNotificationText(copy.title, 80),
     160,
   );
   let body = truncateUtf8Bytes(
-    truncateNotificationText(message.body, 180),
+    truncateNotificationText(copy.body, 180),
     1024,
   );
   const build = (currentBody: string) =>
@@ -276,12 +326,15 @@ function buildApnsPayloadJson(message: PushNotificationMessage): string {
       aps: {
         alert: { title, body: currentBody },
         sound: "default",
-        ...(message.channelId ? { "thread-id": message.channelId } : {}),
+        "thread-id": options.collapseId,
       },
       notificationId: message.id,
       ...(message.channelId ? { channelId: message.channelId } : {}),
       ...(message.agentId ? { agentId: message.agentId } : {}),
-      deepLink: message.deepLink,
+      deepLink: truncateUtf8Bytes(message.deepLink, 512),
+      kind: message.kind,
+      collapseId: options.collapseId,
+      contentFree: options.contentFree,
     });
 
   let encoded = build(body);
@@ -304,26 +357,44 @@ function buildApnsPayloadJson(message: PushNotificationMessage): string {
 function buildFcmPayloadJson(
   deviceToken: string,
   message: PushNotificationMessage,
+  options: { contentFree: boolean; collapseId: string },
 ): string {
+  const copy = resolvePushCopy(message, options.contentFree);
   const title = truncateUtf8Bytes(
-    truncateNotificationText(message.title, 80),
+    truncateNotificationText(copy.title, 80),
     160,
   );
   let body = truncateUtf8Bytes(
-    truncateNotificationText(message.body, 180),
+    truncateNotificationText(copy.body, 180),
     1024,
   );
+  const channelId =
+    message.kind === "needs-input" ? "chisabot_needs_you" : "chisabot_replies";
   const build = (currentBody: string) =>
     JSON.stringify({
       message: {
         token: deviceToken,
-        notification: { title, body: currentBody },
+        notification: {
+          title,
+          body: currentBody,
+          tag: options.collapseId,
+        },
         data: {
           notificationId: message.id,
-          deepLink: message.deepLink,
+          deepLink: truncateUtf8Bytes(message.deepLink, 512),
           ...(message.channelId ? { channelId: message.channelId } : {}),
           ...(message.agentId ? { agentId: message.agentId } : {}),
           kind: message.kind,
+          collapseId: options.collapseId,
+          contentFree: options.contentFree ? "true" : "false",
+        },
+        android: {
+          collapse_key: options.collapseId,
+          priority: message.kind === "needs-input" ? "HIGH" : "NORMAL",
+          notification: {
+            channel_id: channelId,
+            tag: options.collapseId,
+          },
         },
       },
     });
@@ -343,6 +414,25 @@ function buildFcmPayloadJson(
     encoded = build(body);
   }
   return encoded;
+}
+
+function buildUnifiedPushPayload(
+  message: PushNotificationMessage,
+  collapseId: string,
+): ContentFreePushPayload {
+  const copy = genericPushCopy(message.kind);
+  return {
+    v: 1,
+    notificationId: message.id,
+    kind: message.kind,
+    title: copy.title,
+    body: copy.body,
+    ...(message.channelId ? { channelId: message.channelId } : {}),
+    ...(message.agentId ? { agentId: message.agentId } : {}),
+    deepLink: truncateUtf8Bytes(message.deepLink, 512),
+    collapseId,
+    contentFree: true,
+  };
 }
 
 function isInvalidTokenResponse(
@@ -435,6 +525,30 @@ const testDeviceBodySchema = z.strictObject({
     .optional(),
 });
 
+const sendDeviceBodySchema = z.strictObject({
+  title: z.string().trim().min(1).max(120).optional(),
+  body: z.string().trim().max(1024).optional(),
+  kind: z.enum(["reply", "task-complete", "needs-input", "test"]).optional(),
+  channelId: z
+    .string()
+    .trim()
+    .regex(SAFE_DEEP_LINK_ID_RE, "channelId 格式无效。")
+    .refine((value) => value !== "." && value !== "..", "channelId 格式无效。")
+    .optional(),
+  agentId: z
+    .string()
+    .trim()
+    .regex(SAFE_DEEP_LINK_ID_RE, "agentId 格式无效。")
+    .refine((value) => value !== "." && value !== "..", "agentId 格式无效。")
+    .optional(),
+  collapseId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._:-]{1,128}$/, "collapseId 格式无效。")
+    .optional(),
+  contentFree: z.boolean().optional(),
+});
+
 const registerDeviceSchema = z.discriminatedUnion("provider", [
   z.strictObject({
     provider: z.literal("bark"),
@@ -479,6 +593,13 @@ const registerDeviceSchema = z.discriminatedUnion("provider", [
       .optional(),
     privateKey: z.string().trim().min(32).max(16384).optional(),
   }),
+  z.strictObject({
+    provider: z.literal("unifiedpush"),
+    platform: z.literal("android").optional(),
+    label: z.string().trim().min(1).max(80).optional(),
+    endpoint: z.string().trim().min(1).max(1024),
+    instance: z.string().trim().min(1).max(100).optional(),
+  }),
 ]);
 
 export type RegisterPushDeviceInput = z.infer<typeof registerDeviceSchema>;
@@ -486,6 +607,10 @@ export type RegisterPushDeviceInput = z.infer<typeof registerDeviceSchema>;
 export type PushServiceOptions = {
   store: PushDeviceStore;
   encryptionKey: string;
+  /** UnifiedPush 默认关闭，需显式配置 CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1 才允许注册/投递。 */
+  unifiedPushEnabled?: boolean;
+  /** 无内容推送（默认开启）：推送载荷只含类型与路由，不含回复正文/摘要。 */
+  contentFree?: boolean;
   /** 测试依赖注入用，会透传至 `guardedFetch`（生产默认走内置 DNS 钉死公网校验）。 */
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -494,6 +619,8 @@ export type PushServiceOptions = {
 export function createPushService(options: PushServiceOptions) {
   const { store, encryptionKey } = options;
   const clock = options.now ?? (() => Date.now());
+  const unifiedPushEnabled = options.unifiedPushEnabled === true;
+  const contentFreeDefault = options.contentFree !== false;
 
   async function listDevices(ownerUserId: string): Promise<PushDeviceView[]> {
     const rows = await store.devices(ownerUserId);
@@ -563,6 +690,30 @@ export function createPushService(options: PushServiceOptions) {
         endpoint,
         accessToken: input.accessToken,
         ...(input.fcmProjectId ? { fcmProjectId: input.fcmProjectId } : {}),
+      };
+    } else if (input.provider === "unifiedpush") {
+      if (!unifiedPushEnabled) {
+        throw new DeliveryRefusedError(
+          "UnifiedPush 推送未启用，请在服务端设置 CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1 后重试。",
+        );
+      }
+      const rawEndpoint = input.endpoint.trim();
+      if (rawEndpoint.length > 1024) {
+        throw new DeliveryRefusedError("UnifiedPush endpoint 过长。");
+      }
+      const parsedUrl = validatePublicPushUrl(rawEndpoint);
+      if (parsedUrl.protocol !== "https:") {
+        throw new DeliveryRefusedError("UnifiedPush endpoint 必须使用 HTTPS。");
+      }
+      const endpoint = parsedUrl.toString();
+      host = parsedUrl.host;
+      platform = "android";
+      defaultLabel = `UnifiedPush · ${parsedUrl.host}`;
+      canonicalId = `unifiedpush:${endpoint}`;
+      secretPayload = {
+        provider: "unifiedpush",
+        endpoint,
+        ...(input.instance ? { instance: input.instance } : {}),
       };
     } else {
       const hasJwtParts = Boolean(
@@ -678,6 +829,8 @@ export function createPushService(options: PushServiceOptions) {
       };
     }
 
+    const contentFree = message.contentFree ?? contentFreeDefault;
+    const collapseId = resolveCollapseId(message);
     let endpoint: string;
     let body: string;
     const headers: Record<string, string> = {
@@ -685,25 +838,47 @@ export function createPushService(options: PushServiceOptions) {
     };
 
     if (secret.provider === "bark") {
+      const copy = resolvePushCopy(message, contentFree);
       endpoint = `${secret.serverUrl.replace(/\/+$/, "")}/push`;
       body = JSON.stringify({
         device_key: secret.deviceKey,
         title: truncateUtf8Bytes(
-          truncateNotificationText(message.title, 80),
+          truncateNotificationText(copy.title, 80),
           160,
         ),
         body: truncateUtf8Bytes(
-          truncateNotificationText(message.body, 180),
+          truncateNotificationText(copy.body, 180),
           1024,
         ),
         group: "ChisaBot",
+        id: collapseId,
         url: message.deepLink,
         isArchive: "1",
       });
     } else if (secret.provider === "fcm") {
       endpoint = secret.endpoint;
       headers.authorization = `Bearer ${secret.accessToken}`;
-      body = buildFcmPayloadJson(secret.deviceToken, message);
+      body = buildFcmPayloadJson(secret.deviceToken, message, {
+        contentFree,
+        collapseId,
+      });
+    } else if (secret.provider === "unifiedpush") {
+      if (!unifiedPushEnabled) {
+        return {
+          deviceId: record.id,
+          provider: "unifiedpush",
+          ok: false,
+          status: 0,
+          invalidTokenRemoved: false,
+          error:
+            "UnifiedPush 推送未启用，请在服务端设置 CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1。",
+        };
+      }
+      endpoint = secret.endpoint;
+      headers.TTL = "86400";
+      headers.Priority = message.kind === "needs-input" ? "high" : "normal";
+      headers.Topic = stablePushCollapseId(collapseId, 32);
+      body = JSON.stringify(buildUnifiedPushPayload(message, collapseId));
     } else {
       const origin =
         secret.environment === "development"
@@ -735,7 +910,8 @@ export function createPushService(options: PushServiceOptions) {
       headers["apns-push-type"] = "alert";
       headers["apns-priority"] = "10";
       headers["apns-id"] = randomUUID();
-      body = buildApnsPayloadJson(message);
+      headers["apns-collapse-id"] = stablePushCollapseId(collapseId, 64);
+      body = buildApnsPayloadJson(message, { contentFree, collapseId });
     }
 
     let response: Awaited<ReturnType<typeof guardedFetch>>;
@@ -835,6 +1011,29 @@ export function createPushService(options: PushServiceOptions) {
     return results;
   }
 
+  async function sendToDevice(
+    ownerUserId: string,
+    deviceId: string,
+    message: PushNotificationMessage,
+  ): Promise<PushDeliveryOutcome | null> {
+    const existing = await store.device(deviceId);
+    if (
+      !existing ||
+      existing.ownerUserId !== ownerUserId ||
+      !existing.enabled
+    ) {
+      return null;
+    }
+    return deliverToRecord(existing, message);
+  }
+
+  function getConfig() {
+    return {
+      unifiedPushEnabled,
+      contentFree: contentFreeDefault,
+    };
+  }
+
   async function sendTest(
     ownerUserId: string,
     deviceId: string,
@@ -865,6 +1064,10 @@ export function createPushService(options: PushServiceOptions) {
   function routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>) {
     const app = new Hono<{ Variables: AppVariables }>();
     app.use("*", requireUser);
+
+    app.get("/config", async (context) => {
+      return context.json(getConfig());
+    });
 
     app.get("/devices", async (context) => {
       const devices = await listDevices(context.var.actor.id);
@@ -954,6 +1157,60 @@ export function createPushService(options: PushServiceOptions) {
     );
 
     app.post(
+      "/devices/:id/send",
+      bodyLimit({ maxSize: 16 * 1024 }),
+      async (context) => {
+        const id = context.req.param("id").trim();
+        if (!id || id.length > 200) {
+          return context.json({ error: "设备 ID 无效。" }, 400);
+        }
+        const rawText = await context.req.text().catch(() => "");
+        let rawBody: unknown = {};
+        if (rawText.trim().length > 0) {
+          try {
+            rawBody = JSON.parse(rawText);
+          } catch {
+            return context.json({ error: "推送请求体 JSON 无效。" }, 400);
+          }
+        }
+        const parsed = sendDeviceBodySchema.safeParse(rawBody);
+        if (!parsed.success) {
+          return context.json(
+            {
+              error:
+                parsed.error.issues[0]?.message ?? "推送消息参数无效。",
+            },
+            400,
+          );
+        }
+        const deepLink = parsed.data.channelId
+          ? buildChannelDeepLink(parsed.data.channelId, parsed.data.agentId)
+          : "chisabot://channel/home";
+        const outcome = await sendToDevice(context.var.actor.id, id, {
+          id: `manual:${randomUUID()}`,
+          title: parsed.data.title ?? "ChisaBot",
+          body: parsed.data.body ?? "",
+          ...(parsed.data.channelId
+            ? { channelId: parsed.data.channelId }
+            : {}),
+          ...(parsed.data.agentId ? { agentId: parsed.data.agentId } : {}),
+          deepLink,
+          kind: parsed.data.kind ?? "test",
+          ...(parsed.data.collapseId
+            ? { collapseId: parsed.data.collapseId }
+            : {}),
+          ...(parsed.data.contentFree !== undefined
+            ? { contentFree: parsed.data.contentFree }
+            : {}),
+        });
+        if (!outcome) {
+          return context.json({ error: "推送设备不存在。" }, 404);
+        }
+        return context.json(outcome, outcome.ok ? 200 : 502);
+      },
+    );
+
+    app.post(
       "/bark/parse",
       bodyLimit({ maxSize: 16 * 1024 }),
       async (context) => {
@@ -993,6 +1250,8 @@ export function createPushService(options: PushServiceOptions) {
     registerDevice,
     removeDevice,
     sendToUser,
+    sendToDevice,
+    getConfig,
     sendTest,
     routes,
   };

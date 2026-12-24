@@ -1,5 +1,6 @@
 import {
   IconBellRinging,
+  IconBrandAndroid,
   IconDeviceMobile,
   IconPlayerPlay,
   IconPlus,
@@ -48,8 +49,11 @@ import {
 } from "@/hooks/use-reply-notifications";
 import {
   deletePushDeviceMutationOptions,
+  hasAndroidPushSettingsBridge,
   notificationPreferencesFrom,
+  openAndroidPushSettings,
   parseBarkInput,
+  pushConfigQueryOptions,
   pushDevicesKeys,
   pushDevicesQueryOptions,
   type RegisterPushDevicePayload,
@@ -288,6 +292,7 @@ const PUSH_PROVIDER_TABS: readonly { id: PushProvider; label: string }[] = [
   { id: "bark", label: "Bark" },
   { id: "fcm", label: "FCM" },
   { id: "apns", label: "APNs" },
+  { id: "unifiedpush", label: "UnifiedPush" },
 ];
 
 const APNS_ENV_TABS: readonly {
@@ -738,12 +743,14 @@ export function NotificationPreferencesSection() {
 export function PushDevicesSection() {
   const queryClient = useQueryClient();
   const devicesQuery = useQuery(pushDevicesQueryOptions());
+  const configQuery = useQuery(pushConfigQueryOptions());
   const registerDevice = useMutation(
     registerPushDeviceMutationOptions(queryClient),
   );
   const deleteDevice = useMutation(
     deletePushDeviceMutationOptions(queryClient),
   );
+  const androidBridge = hasAndroidPushSettingsBridge();
 
   const [testingId, setTestingId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -760,6 +767,7 @@ export function PushDevicesSection() {
   const [apnsEnv, setApnsEnv] = useState<"production" | "development">(
     "production",
   );
+  const [upEndpoint, setUpEndpoint] = useState("");
 
   const labelInputId = useId();
   const barkInputId = useId();
@@ -769,6 +777,7 @@ export function PushDevicesSection() {
   const apnsTopicInputId = useId();
   const apnsTokenInputId = useId();
   const apnsBearerInputId = useId();
+  const upEndpointInputId = useId();
 
   const parsedBark = barkInput.trim() ? parseBarkInput(barkInput) : null;
 
@@ -779,7 +788,8 @@ export function PushDevicesSection() {
       fcmToken.trim() ||
       fcmAccessToken.trim() ||
       apnsToken.trim() ||
-      apnsBearerToken.trim(),
+      apnsBearerToken.trim() ||
+      upEndpoint.trim(),
   );
 
   const resetAddDraft = () => {
@@ -793,6 +803,7 @@ export function PushDevicesSection() {
     setApnsToken("");
     setApnsBearerToken("");
     setApnsEnv("production");
+    setUpEndpoint("");
   };
 
   const openAddDialog = () => {
@@ -825,6 +836,28 @@ export function PushDevicesSection() {
         fcmProjectId: fcmProjectId.trim(),
         deviceToken: fcmToken.trim(),
         accessToken: fcmAccessToken.trim(),
+      };
+    } else if (providerTab === "unifiedpush") {
+      const endpoint = upEndpoint.trim();
+      let valid = false;
+      try {
+        const parsed = new URL(endpoint);
+        valid =
+          parsed.protocol === "https:" &&
+          !parsed.username &&
+          !parsed.password &&
+          Boolean(parsed.hostname);
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        toast.error("请填写以 https:// 开头的 UnifiedPush endpoint");
+        return;
+      }
+      payload = {
+        provider: "unifiedpush",
+        ...(label ? { label } : {}),
+        endpoint,
       };
     } else {
       if (!apnsTopic.trim() || !apnsToken.trim() || !apnsBearerToken.trim()) {
@@ -909,11 +942,31 @@ export function PushDevicesSection() {
         </Button>
       }
       description={
-        "离开电脑时把 AI 回复、任务完成与审批提醒推送到手机（支持 Bark、FCM、APNs，凭据使用 AES-256-GCM 加密保存）。"
+        "离开电脑时把 AI 回复、任务完成与审批提醒推送到手机（支持 Bark、FCM、APNs 与 UnifiedPush，凭据使用 AES-256-GCM 加密保存；推送默认不含回复正文）。"
       }
       settingItem="notifications.push-devices"
       title={"移动端推送设备"}
     >
+      {androidBridge ? (
+        <SettingsRow
+          actions={
+            <Button
+              onClick={() => openAndroidPushSettings()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {"打开设置"}
+            </Button>
+          }
+          description={
+            "在手机上开启 UnifiedPush 离线推送、选择实时 / 均衡 / 省电三档后台策略并查看注册状态。"
+          }
+          icon={IconBrandAndroid}
+          kind="control"
+          title={"Android 离线推送与后台策略"}
+        />
+      ) : null}
       {devicesQuery.isPending ? (
         <PageSkeleton rows={2} />
       ) : devicesQuery.isError ? (
@@ -1006,7 +1059,9 @@ export function PushDevicesSection() {
                 ? "添加 Bark 推送"
                 : providerTab === "fcm"
                   ? "添加 FCM 设备"
-                  : "添加 APNs 设备"}
+                  : providerTab === "apns"
+                    ? "添加 APNs 设备"
+                    : "添加 UnifiedPush 设备"}
             </Button>
           </>
         }
@@ -1110,7 +1165,7 @@ export function PushDevicesSection() {
                   />
                 </Field>
               </>
-            ) : (
+            ) : providerTab === "apns" ? (
               <>
                 <Field>
                   <FieldLabel htmlFor={apnsTopicInputId}>
@@ -1154,6 +1209,37 @@ export function PushDevicesSection() {
                     value={apnsEnv}
                   />
                 </Field>
+              </>
+            ) : (
+              <>
+                <Field>
+                  <FieldLabel htmlFor={upEndpointInputId}>
+                    {"UnifiedPush endpoint"}
+                  </FieldLabel>
+                  <Input
+                    id={upEndpointInputId}
+                    onChange={(event) => setUpEndpoint(event.target.value)}
+                    placeholder={"https://ntfy.example.com/up/..."}
+                    value={upEndpoint}
+                  />
+                  <FieldDescription>
+                    {
+                      "Android 端在「设置 → 通知 → Android 离线推送与后台策略」启用后会自动登记 endpoint；也可以在这里手动粘贴分发器给出的 HTTPS endpoint。"
+                    }
+                  </FieldDescription>
+                </Field>
+                {configQuery.data && !configQuery.data.unifiedPushEnabled ? (
+                  <p className="text-destructive text-xs">
+                    {
+                      "服务端尚未启用 UnifiedPush：请设置 CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1 后重启服务端。"
+                    }
+                  </p>
+                ) : null}
+                <p className="text-muted-foreground text-xs">
+                  {
+                    "UnifiedPush 推送默认不含回复正文，只发送通知类型与会话深链；同一会话的通知会按 collapse-id 折叠替换。"
+                  }
+                </p>
               </>
             )}
           </FieldGroup>

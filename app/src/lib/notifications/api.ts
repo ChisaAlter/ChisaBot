@@ -164,7 +164,32 @@ export type RegisterPushDevicePayload =
       keyId?: string;
       teamId?: string;
       privateKey?: string;
+    }
+  | {
+      provider: "unifiedpush";
+      platform?: "android";
+      label?: string;
+      endpoint: string;
+      instance?: string;
     };
+
+export type PushConfig = {
+  unifiedPushEnabled: boolean;
+  contentFree: boolean;
+};
+
+export function pushConfigQueryOptions() {
+  return queryOptions({
+    queryKey: [...pushDevicesKeys.all, "config"] as const,
+    queryFn: async ({ signal }): Promise<PushConfig> => {
+      const response = await client("/api/push/config", {
+        signal,
+        fallback: "无法读取推送配置",
+      });
+      return (await response.json()) as PushConfig;
+    },
+  });
+}
 
 export function registerPushDeviceMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
@@ -196,7 +221,7 @@ export function deletePushDeviceMutationOptions(queryClient: QueryClient) {
 
 export type TestPushResult = {
   deviceId: string;
-  provider: "bark" | "fcm" | "apns";
+  provider: "bark" | "fcm" | "apns" | "unifiedpush";
   ok: boolean;
   status: number;
   invalidTokenRemoved: boolean;
@@ -237,4 +262,23 @@ export async function testPushDevice(
 /** 本地实时解析 Bark curl 命令或链接。 */
 export function parseBarkInput(raw: string) {
   return extractBarkEndpointFromCurl(raw);
+}
+
+/** Android 壳是否提供原生「推送与后台」设置页入口。 */
+export function hasAndroidPushSettingsBridge(): boolean {
+  if (typeof window === "undefined") return false;
+  const bridge = (
+    window as Window & { ChisaAndroid?: { openPushSettings?: () => void } }
+  ).ChisaAndroid;
+  return Boolean(bridge && typeof bridge.openPushSettings === "function");
+}
+
+export function openAndroidPushSettings(): boolean {
+  if (typeof window === "undefined") return false;
+  const bridge = (
+    window as Window & { ChisaAndroid?: { openPushSettings?: () => void } }
+  ).ChisaAndroid;
+  if (!bridge || typeof bridge.openPushSettings !== "function") return false;
+  bridge.openPushSettings();
+  return true;
 }

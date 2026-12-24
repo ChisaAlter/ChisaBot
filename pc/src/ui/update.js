@@ -92,13 +92,19 @@ function deriveUpdateView(info) {
 
   if (status === "available") {
     if (info?.manualInstall) {
+      const disabledMessage =
+        typeof info?.disabledMessage === "string"
+          ? info.disabledMessage.trim()
+          : "";
       return {
         status,
         action: "发现新版本",
         brand: "ChisaBot",
-        subtitle: version
-          ? `ChisaBot ${version} 需要手动下载安装`
-          : "新版本需要手动下载安装",
+        subtitle: disabledMessage
+          ? disabledMessage
+          : version
+            ? `ChisaBot ${version} 需要手动下载安装`
+            : "新版本需要手动下载安装",
         progressMode: "hidden",
         percent: 0,
         percentText: "",
@@ -234,11 +240,17 @@ function deriveUpdateView(info) {
     };
   }
 
+  const disabledMessage =
+    typeof info?.disabledMessage === "string" ? info.disabledMessage.trim() : "";
   return {
     status,
     action: "已是最新版本",
     brand: "ChisaBot",
-    subtitle: currentVersion ? `当前已运行 ChisaBot ${currentVersion} 最新版本` : "当前已是最新版本",
+    subtitle: disabledMessage
+      ? disabledMessage
+      : currentVersion
+        ? `当前已运行 ChisaBot ${currentVersion} 最新版本`
+        : "当前已是最新版本",
     progressMode: "hidden",
     percent: 100,
     percentText: "",

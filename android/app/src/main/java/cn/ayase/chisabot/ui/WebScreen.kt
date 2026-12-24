@@ -84,6 +84,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.ayase.chisabot.AppViewModel
 import cn.ayase.chisabot.BuildConfig
+import cn.ayase.chisabot.PushPolicy
+import cn.ayase.chisabot.PushRuntime
 import cn.ayase.chisabot.R
 import cn.ayase.chisabot.ShareDraft
 import cn.ayase.chisabot.VoiceAudioBridge
@@ -404,6 +406,14 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                                         if (next != vm.themeMode) vm.setTheme(next)
                                     }
                                 }
+                                @JavascriptInterface
+                                fun openPushSettings() {
+                                    post {
+                                        if (webDestroyed.get()) return@post
+                                        if (originKey(this@apply.url) != originKey(origin)) return@post
+                                        vm.openPushSettings()
+                                    }
+                                }
                             },
                             "ChisaAndroid",
                         )
@@ -460,6 +470,9 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                                 mainFrameUrlHolder.url = url
                                 loadError = null
                                 pageReady = false
+                                if (originKey(url) == originKey(origin)) {
+                                    PushRuntime.activeChannelId = PushPolicy.activeChannelFromPath(Uri.parse(url).path)
+                                }
                                 if (originKey(url) != originKey(origin)) {
                                     runCatching { voiceCallAudioManager.release() }
                                 }
@@ -479,6 +492,7 @@ fun WebScreen(vm: AppViewModel, path: String, title: String) {
                                 mainFrameUrlHolder.url = url
                                 if (originKey(url)?.let { it == originKey(origin) } == true) {
                                     val uri = Uri.parse(url)
+                                    PushRuntime.activeChannelId = PushPolicy.activeChannelFromPath(uri.path)
                                     if (isWebSignOutPath(uri.path)) {
                                         runCatching { voiceCallAudioManager.release() }
                                         vm.logout()

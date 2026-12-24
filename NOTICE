@@ -19,6 +19,8 @@ Key attributions:
 - Browser automation and screen streaming include code inspired by or
   derived from steel-browser (Apache-2.0) and Chrome DevTools (BSD-3-Clause).
 - Chat rendering includes code inspired by DS-Bot and Hermes (see notices).
+- Android UnifiedPush notifications/background policy and macOS in-place updates
+  include code adapted from DS-Bot (Apache-2.0); see docs/THIRD_PARTY_NOTICES.md.
 - Desktop agent runtime includes code inspired by T3 Code (see notices).
 - Workflow tooling includes code inspired by LoopForge (see notices).
 - Plugin MCP shape includes ideas from DoroBot (no MITNC code copied).

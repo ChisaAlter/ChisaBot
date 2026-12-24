@@ -92,6 +92,8 @@ export async function createSocialAndVoiceServices(deps: {
   const pushService = createPushService({
     store: deliveryStore,
     encryptionKey: config.keyEncryptionKey,
+    unifiedPushEnabled: config.push.unifiedPushEnabled,
+    contentFree: config.push.contentFree,
   });
 
   const replyNotifier = createReplyNotifier({

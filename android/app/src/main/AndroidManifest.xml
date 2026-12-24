@@ -6,8 +6,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 仅侧载/自托管构建需要应用内自更新；play flavor 通过 src/play/AndroidManifest.xml 移除。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- 通知运行时权限（Android 13+）：为后续推送/后台通知通道预留；当前版本不发送推送。 -->
+    <!-- 通知运行时权限（Android 13+）：离线推送与后台连接通知使用；默认关闭，需在「推送与后台」开启。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- UnifiedPush 离线推送（默认关闭）：接收分发器广播、均衡策略周期同步、实时策略前台保活。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- 扫码绑定（DESIGN.md §33）：只在点「扫码绑定」时请求；没有摄像头的设备也能安装（用账号密码登录）。 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -82,6 +86,31 @@
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:stateNotNeeded="true"
             tools:remove="android:screenOrientation" />
+
+        <!-- UnifiedPush 分发器（ntfy / NextPush / Sunup 等）回调：endpoint、消息与注销事件。 -->
+        <receiver
+            android:name=".UnifiedPushReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.TEMP_UNAVAILABLE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 均衡后台策略：每 15 分钟刷新会话（JobScheduler 持久任务）。 -->
+        <service
+            android:name=".BackgroundSyncJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- 实时后台策略：低优先级常驻通知保活。 -->
+        <service
+            android:name=".BackgroundKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
