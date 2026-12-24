@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import {
+  type AuditStore,
+  gatewayAuditEventTypes,
+  recordAuditEvent,
+} from "../audit";
 import { DEV_ACTOR } from "./dev-actor";
 import { localCallerAuthorized } from "./gateway-identity";
 import type { AuthenticatedActor } from "./guards";
@@ -297,8 +302,23 @@ export function createGatewayRoleVersionCoordinator(
  * 接收登录网关（deploy/public/auth/server.ts）在管理员修改/停用/删除账号后推送的角色变更，
  * 立即刷新应用库中的 `user_roles` 与持久化 `role_version`，仅在版本真实生效或幂等重放时返回 200。
  */
+const gatewayAuditEventSchema = z.strictObject({
+  eventType: z.enum(gatewayAuditEventTypes),
+  actorUserId: z.string().trim().min(1).max(128).nullable().optional(),
+  actorName: z.string().trim().max(128).optional(),
+  targetType: z.string().trim().min(1).max(64),
+  targetId: z.string().trim().max(256).nullable().optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
+  createdAt: z.number().int().positive().optional(),
+});
+
+const gatewayAuditBatchSchema = z.strictObject({
+  events: z.array(gatewayAuditEventSchema).min(1).max(100),
+});
+
 export function createGatewayRoleSyncRoutes(options: {
   gatewaySecret?: string;
+  auditStore?: AuditStore;
   syncAccountRole: (
     userId: string,
     role: ChisaBotRole | null,
@@ -360,6 +380,56 @@ export function createGatewayRoleSyncRoutes(options: {
         applied: true,
         version: result.currentVersion,
       });
+    },
+  );
+
+  routes.post(
+    "/audit-events",
+    bodyLimit({
+      maxSize: 64 * 1024,
+      onError: (context) => context.json({ error: "请求体过大。" }, 413),
+    }),
+    async (context) => {
+      context.header("Cache-Control", "no-store");
+      const headers = context.req.raw.headers;
+      const forwarded = Boolean(
+        headers.get("x-forwarded-for") || headers.get("x-real-ip"),
+      );
+      if (
+        forwarded ||
+        !options.gatewaySecret ||
+        !localCallerAuthorized(options.gatewaySecret, headers)
+      ) {
+        return context.json({ error: "页面不存在。" }, 404);
+      }
+      if (!options.auditStore) {
+        return context.json({ error: "审计日志暂不可用。" }, 503);
+      }
+      let rawBody: unknown;
+      try {
+        rawBody = await context.req.json();
+      } catch {
+        return context.json({ error: "请求体不是合法 JSON。" }, 400);
+      }
+      const parsed = gatewayAuditBatchSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return context.json({ error: "网关审计事件参数无效。" }, 400);
+      }
+      for (const event of parsed.data.events) {
+        await recordAuditEvent(options.auditStore, {
+          eventType: event.eventType,
+          targetType: event.targetType,
+          ...(event.targetId ? { targetId: event.targetId } : {}),
+          ...(event.actorUserId ? { actorUserId: event.actorUserId } : {}),
+          ...(event.createdAt ? { createdAt: new Date(event.createdAt) } : {}),
+          payload: {
+            ...(event.payload ?? {}),
+            gateway: true,
+            ...(event.actorName ? { actorName: event.actorName } : {}),
+          },
+        });
+      }
+      return context.json({ ok: true, accepted: parsed.data.events.length });
     },
   );
 

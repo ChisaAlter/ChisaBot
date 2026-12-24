@@ -178,6 +178,20 @@ export async function resetAccount(id: string) {
     )
   ).invite;
 }
+export async function exportAccountDataAsAdmin(userId: string) {
+  const response = await tryClient(
+    `/api/admin/users/${encodeURIComponent(userId)}/export`,
+    { headers: { Accept: "application/json" }, timeoutMs: 120_000 },
+  );
+  if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw new Error(data?.error || `导出失败（${response.status}）`);
+  }
+  return response.blob();
+}
+
 export async function deleteAccount(id: string) {
   const data = await call<{ synced?: boolean }>(
     `/auth/admin/accounts/${encodeURIComponent(id)}`,

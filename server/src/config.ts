@@ -1588,7 +1588,7 @@ function auditRetentionDays(environment: Environment): number | undefined {
   const days = Number(raw);
   if (!Number.isInteger(days) || days < 1) {
     throw new Error(
-      "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1. Leave it unset to keep the audit trail forever.",
+      "AUDIT_RETENTION_DAYS must be a whole number of days, at least 1. Leave it unset to use the default 365 days (administrators can change it in the admin UI).",
     );
   }
   return days;

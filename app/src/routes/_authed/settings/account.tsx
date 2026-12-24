@@ -139,14 +139,23 @@ function AccountDataPage() {
         </PageSection>
 
         <PageSection
-          description="审计日志默认长期保留，可通过部署环境变量 AUDIT_RETENTION_DAYS 设置保留天数；本地运行事件默认保留 14 天或最近 2 次运行，可通过 LOCAL_EVENT_RETENTION_DAYS / LOCAL_EVENT_RETENTION_KEEP_RUNS 调整。"
+          description="审计日志默认保留 365 天，管理员可在「活动记录」页修改保留期或改为永久保留；本地运行事件默认保留 14 天或最近 2 次运行，可通过 LOCAL_EVENT_RETENTION_DAYS / LOCAL_EVENT_RETENTION_KEEP_RUNS 调整。"
           id="account-retention"
           settingItem="account.retention"
           title="数据保留策略"
         >
-          <p className="text-sm text-muted-foreground">
-            详细说明见仓库文档 docs/data-retention.md。
-          </p>
+          <SettingsRow
+            description="默认保留策略、账号导出与删除行为、管理员操作说明。"
+            href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/data-retention.md"
+            kind="action"
+            title="查看数据保留与账号删除说明"
+          />
+          <SettingsRow
+            description="隐私政策、数据处理协议、信任页与子处理者清单。"
+            href="https://github.com/ChisaAlter/ChisaBot/tree/main/docs/legal"
+            kind="action"
+            title="查看法律与隐私文档"
+          />
         </PageSection>
       </PageRows>
     </PageShell>

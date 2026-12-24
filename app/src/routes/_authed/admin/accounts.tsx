@@ -1,5 +1,6 @@
 import {
   IconDots,
+  IconDownload,
   IconKey,
   IconLink,
   IconLock,
@@ -12,7 +13,7 @@ import {
   IconUserShield,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   PageEmpty,
@@ -54,7 +55,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
-import { ErrorCard } from "@/components/ui/skyglass";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
@@ -65,6 +66,7 @@ import {
   createInvite,
   deleteAccount,
   expiresText,
+  exportAccountDataAsAdmin,
   type GatewayAccount,
   type GatewayInvite,
   lastSeenText,
@@ -106,6 +108,7 @@ function AccountsPage() {
   const [passwordTarget, setPasswordTarget] = useState<GatewayAccount | null>(
     null,
   );
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const [link, setLink] = useState<{
     title: string;
     url: string;
@@ -207,6 +210,24 @@ function AccountsPage() {
       notifyAccountSync(`已删除「${account.displayName}」`, result.synced);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "删除失败");
+    }
+  }
+  async function exportData(account: GatewayAccount) {
+    if (exportingId) return;
+    setExportingId(account.id);
+    try {
+      const blob = await exportAccountDataAsAdmin(account.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `chisabot-export-${account.username}-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(`已开始下载「${account.displayName}」的数据导出。`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "导出失败");
+    } finally {
+      setExportingId(null);
     }
   }
   async function changeInvites(enabled: boolean) {
@@ -458,6 +479,18 @@ function AccountsPage() {
                                   {account.disabled ? "恢复" : "停用…"}
                                 </span>
                               </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="glass-mi"
+                                disabled={exportingId === account.id}
+                                onClick={() => void exportData(account)}
+                              >
+                                <IconDownload className="size-[18px] shrink-0 opacity-80" />
+                                <span className="min-w-0 flex-1">
+                                  {exportingId === account.id
+                                    ? "正在导出…"
+                                    : "导出数据…"}
+                                </span>
+                              </DropdownMenuItem>
                               <DropdownMenuSeparator className="glass-sep" />
                               <DropdownMenuItem
                                 className="glass-mi is-danger"
@@ -520,6 +553,39 @@ function AccountsPage() {
           </>
         )}
         <AdminQuotaSection gatewayAccounts={accounts} />
+        <PageSection
+          description="成员自助导出/删除入口，以及管理员只读导出。"
+          title="用户数据导出与删除"
+        >
+          <Card className="space-y-2 p-4 text-sm">
+            <p>
+              {
+                "成员可在「设置 → 账号与数据」自助导出 JSON 备份或永久删除账号；删除会清理其机器人、会话、记忆、技能、定时任务、凭据与设备，审计日志按保留策略保留。"
+              }
+            </p>
+            <p className="text-muted-foreground">
+              {
+                "管理员可在上方账号菜单选择「导出数据」下载该成员的数据副本（只读，写入审计事件 account.data_exported）。为避免误删，管理后台不提供直接删除他人数据的按钮；请让成员自助删除，或按数据保留文档由部署者处理。"
+              }
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Link
+                className="underline underline-offset-2"
+                to="/settings/account"
+              >
+                {"前往「账号与数据」"}
+              </Link>
+              <a
+                className="underline underline-offset-2"
+                href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/data-retention.md"
+                rel="noreferrer"
+                target="_blank"
+              >
+                {"数据保留与账号删除说明"}
+              </a>
+            </div>
+          </Card>
+        </PageSection>
       </PageShell>
     </>
   );

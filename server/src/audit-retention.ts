@@ -7,9 +7,10 @@
  * enterprise buyer asking "what is your retention policy" had no answer to be given: the honest one
  * was "we keep everything forever and you cannot express anything else".
  *
- * Off unless configured. Deleting somebody's audit trail because a default said so is the worse
- * failure of the two, and a deployment that has not thought about retention should keep everything
- * until it has.
+ * The deployment default is 365 days (see `audit-retention-setting.ts`); an administrator can
+ * change it in the admin UI or set `AUDIT_RETENTION_DAYS`, and can explicitly choose to keep the
+ * trail forever. A caller that passes no window and no resolver still sweeps nothing, so tests and
+ * embedded callers that only exercise other sweepers do not delete audit rows by accident.
  *
  * The trail stays append-only. The database refuses every delete unless the transaction declares a
  * retention window, and refuses any row inside that window whatever it is set to, so "we removed the
@@ -970,9 +971,16 @@ export function startRetentionSweeps(
     /** PERF-03：DSH 会话目录根与保留天数。 */
     dshRoot?: string;
     dshSessionRetentionDays?: number | null;
+    /**
+     * 每次清扫时解析当前生效的审计保留天数（管理后台设置 > 环境变量 > 默认 365 天）。
+     * 返回 null 表示显式永久保留，跳过审计清扫。
+     */
+    resolveAuditRetentionDays?: () => Promise<number | null | undefined>;
   } = {},
 ): RetentionSweeper {
-  const sweepsAudit = Boolean(retentionDays && retentionDays >= 1);
+  const sweepsAudit =
+    Boolean(options.resolveAuditRetentionDays) ||
+    Boolean(retentionDays && retentionDays >= 1);
   const localEventDays = options.localEventRetentionDays;
   const localEventKeepRuns =
     options.localEventRetentionKeepRuns ??
@@ -1093,7 +1101,11 @@ export function startRetentionSweeps(
           );
         });
     }
-    if (sweepsDshSessions && options.dshRoot && typeof dshSessionDays === "number") {
+    if (
+      sweepsDshSessions &&
+      options.dshRoot &&
+      typeof dshSessionDays === "number"
+    ) {
       void pruneDshSessions(options.dshRoot, dshSessionDays)
         .then(({ removed }) => {
           if (removed === 0) return;
@@ -1115,17 +1127,34 @@ export function startRetentionSweeps(
           );
         });
     }
-    if (!sweepsAudit || !retentionDays) return;
-    void sweepAuditTrail(databaseUrl, retentionDays, {
-      ...(options.database ? { database: options.database } : {}),
-    })
-      .then(({ deleted }) => {
+    if (!sweepsAudit) return;
+    const resolveAuditDays = async (): Promise<number | null> => {
+      if (options.resolveAuditRetentionDays) {
+        const resolved = await options.resolveAuditRetentionDays();
+        return typeof resolved === "number" &&
+          Number.isInteger(resolved) &&
+          resolved >= 1
+          ? resolved
+          : null;
+      }
+      return typeof retentionDays === "number" &&
+        Number.isInteger(retentionDays) &&
+        retentionDays >= 1
+        ? retentionDays
+        : null;
+    };
+    void resolveAuditDays()
+      .then(async (days) => {
+        if (days === null) return;
+        const { deleted } = await sweepAuditTrail(databaseUrl, days, {
+          ...(options.database ? { database: options.database } : {}),
+        });
         if (deleted === null || deleted === 0) return;
         console.info(
           JSON.stringify({
             type: "audit-retention-swept",
             deleted,
-            retentionDays,
+            retentionDays: days,
           }),
         );
       })

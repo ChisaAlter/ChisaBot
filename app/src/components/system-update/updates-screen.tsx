@@ -27,6 +27,7 @@ import {
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import { AdminHealthPanel } from "@/components/settings/admin-health-panel";
 import { ClientUpdateSection } from "@/components/settings/client-update-section";
 import { DiagnosticsExportSection } from "@/components/settings/diagnostics-export";
 import {
@@ -445,6 +446,7 @@ export function UpdatesScreen() {
           <Overview data={data} />
         )
       ) : null}
+      {isAdmin && !capabilities.isPending ? <AdminHealthPanel /> : null}
       {isAdmin && !capabilities.isPending ? <DebugSection /> : null}
       <DiagnosticsExportSection />
     </PageShell>

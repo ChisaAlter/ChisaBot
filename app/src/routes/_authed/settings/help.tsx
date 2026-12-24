@@ -1,5 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PageRows, PageSection, PageShell } from "@/components/layout/page-shell";
+import {
+  PageRows,
+  PageSection,
+  PageShell,
+} from "@/components/layout/page-shell";
 import { SettingsRow } from "@/components/settings/settings-primitives";
 import { pageHead } from "@/lib/page-title";
 
@@ -66,6 +70,50 @@ function HelpPage() {
             href={`${REPO}/security/advisories/new`}
             kind="action"
             title="安全报告"
+          />
+        </PageSection>
+
+        <PageSection
+          description="安全能力、子处理者、事件响应与数据保留说明。"
+          id="help-trust"
+          settingItem="help.trust"
+          title="信任与安全"
+        >
+          <SettingsRow
+            description="ChisaBot 的安全能力、数据保护措施、合规路线图与联系方式。"
+            href={`${REPO}/blob/main/docs/legal/TRUST.md`}
+            kind="action"
+            title="信任页"
+          />
+          <SettingsRow
+            description="架构、信任边界、加密、认证、审计与事件响应的完整说明。"
+            href={`${REPO}/blob/main/docs/legal/SECURITY_WHITEPAPER.md`}
+            kind="action"
+            title="安全白皮书"
+          />
+          <SettingsRow
+            description="托管服务使用的子处理者类别、用途、所在地与保障措施。"
+            href={`${REPO}/blob/main/docs/legal/SUBPROCESSORS.md`}
+            kind="action"
+            title="子处理者清单"
+          />
+          <SettingsRow
+            description="安全事件分级、响应流程与数据泄露通知义务。"
+            href={`${REPO}/blob/main/docs/legal/INCIDENT_RESPONSE.md`}
+            kind="action"
+            title="事件响应与泄露通知"
+          />
+          <SettingsRow
+            description="安全模型、威胁边界、已知限制与漏洞报告方式。"
+            href={`${REPO}/blob/main/SECURITY.md`}
+            kind="action"
+            title="安全模型与漏洞报告"
+          />
+          <SettingsRow
+            description="默认保留策略、账号导出与删除行为。"
+            href={`${REPO}/blob/main/docs/data-retention.md`}
+            kind="action"
+            title="数据保留与账号删除"
           />
         </PageSection>
 
@@ -145,7 +193,9 @@ function HelpPage() {
               <li>Playwright / Chromium：Apache-2.0 / BSD-3-Clause</li>
               <li>Electron：MIT；Chromium：BSD-3-Clause</li>
               <li>LibreOffice 与 @deepseek-ai/libreoffice-kit：MPL-2.0</li>
-              <li>@deepseek-ai/dsh*：以发布包内声明为准（当前 0.2.2-rc.1 预发布）</li>
+              <li>
+                @deepseek-ai/dsh*：以发布包内声明为准（当前 0.2.2-rc.1 预发布）
+              </li>
               <li>Sora 字体：SIL Open Font License 1.1</li>
             </ul>
           </div>

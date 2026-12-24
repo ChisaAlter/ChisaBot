@@ -1,6 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   PageEmpty,
   PageSection,
@@ -8,9 +12,12 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { SettingsTabs } from "@/components/settings/settings-primitives";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { Card, ErrorCard } from "@/components/ui/skyglass";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -20,19 +27,34 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
 import { useBotNames } from "@/lib/agents/bot-names";
 import {
   auditFailureLabel,
   computerActionLabel,
 } from "@/lib/audit/action-label";
 import {
+  type AuditFilters,
+  applyAuditPreset,
+  auditFiltersToSearch,
+  EMPTY_AUDIT_FILTERS,
+  presetMatches,
+} from "@/lib/audit/filters";
+import {
   DID_NOT_HAPPEN_EVENT_TYPES,
   eventTypeFilter,
   outcomeOf,
   REFUSED_EVENT_TYPES,
 } from "@/lib/audit/outcome";
-import { auditEventsQueryOptions } from "@/lib/audit/queries";
+import {
+  type AuditEvent,
+  auditEventsInfiniteQueryOptions,
+  auditRetentionKeys,
+  auditRetentionQueryOptions,
+  saveAuditRetention,
+} from "@/lib/audit/queries";
 import { silenceOf } from "@/lib/audit/silence";
+import { client } from "@/lib/client";
 import { pageHead } from "@/lib/page-title";
 import { urlHost } from "../../../../../shared/net/url-host";
 
@@ -43,20 +65,6 @@ export const Route = createFileRoute("/_authed/admin/audit")({
   head: () => pageHead("活动记录"),
   component: AuditPage,
 });
-
-/** One row as the API returns it. */
-type AuditEvent = {
-  id: string;
-  actorUserId: string | null;
-  /** Absent on a deployment that has not migrated yet. */
-  initiatorKind?: string;
-  initiatorId?: string | null;
-  eventType: string;
-  targetType: string;
-  targetId: string | null;
-  payload: Record<string, unknown>;
-  createdAt: string;
-};
 
 /*
  * The saved views, built from the same lists the row label and colour are decided by.
@@ -81,10 +89,58 @@ const FILTERS = [
 ] as const;
 
 function AuditPage() {
-  const [search, setSearch] = useState<string>(FILTERS[0].search);
-  const events = useQuery(auditEventsQueryOptions(search));
-  const rows = (events.data?.events ?? []) as AuditEvent[];
+  const [filters, setFilters] = useState<AuditFilters>(EMPTY_AUDIT_FILTERS);
+  const [draft, setDraft] = useState<AuditFilters>(EMPTY_AUDIT_FILTERS);
+  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
+  const search = auditFiltersToSearch(filters);
+  const events = useInfiniteQuery(auditEventsInfiniteQueryOptions(search));
+  const rows = events.data?.pages.flatMap((page) => page.events) ?? [];
   const nameFor = useBotNames();
+  const activePreset =
+    FILTERS.find((filter) => presetMatches(filters, filter.search))?.search ??
+    "";
+
+  const updateDraft = (key: keyof AuditFilters, value: string) =>
+    setDraft((previous) => ({ ...previous, [key]: value }));
+  const applyFilters = () => setFilters({ ...draft });
+  const resetFilters = () => {
+    setDraft(EMPTY_AUDIT_FILTERS);
+    setFilters(EMPTY_AUDIT_FILTERS);
+  };
+  const selectPreset = (next: string) => {
+    const nextFilters = applyAuditPreset(filters, next);
+    setFilters(nextFilters);
+    setDraft(nextFilters);
+  };
+
+  async function exportAudit(format: "csv" | "json") {
+    if (exporting) return;
+    setExporting(format);
+    try {
+      const params = new URLSearchParams(
+        search.startsWith("?") ? search.slice(1) : search,
+      );
+      params.set("format", format);
+      const response = await client(
+        `/api/admin/audit-events/export?${params.toString()}`,
+        { fallback: "导出审计日志失败。", timeoutMs: 120_000 },
+      );
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `audit-events-${new Date().toISOString().slice(0, 10)}.${format === "json" ? "json" : "csv"}`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(`已开始下载 ${format.toUpperCase()} 导出文件。`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "导出审计日志失败。",
+      );
+    } finally {
+      setExporting(null);
+    }
+  }
 
   return (
     /*
@@ -112,9 +168,107 @@ function AuditPage() {
             id: filter.search,
             label: filter.label,
           }))}
-          onChange={(next) => setSearch(next)}
-          value={search}
+          onChange={selectPreset}
+          value={activePreset}
         />
+
+        <Card className="mt-4 p-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="flex flex-col gap-1 text-sm">
+              <span>{"开始时间"}</span>
+              <Input
+                aria-label="开始时间"
+                onChange={(event) => updateDraft("from", event.target.value)}
+                type="datetime-local"
+                value={draft.from}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span>{"结束时间"}</span>
+              <Input
+                aria-label="结束时间"
+                onChange={(event) => updateDraft("to", event.target.value)}
+                type="datetime-local"
+                value={draft.to}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span>{"操作者 ID"}</span>
+              <Input
+                aria-label="操作者 ID"
+                onChange={(event) =>
+                  updateDraft("actorUserId", event.target.value)
+                }
+                placeholder="用户 ID"
+                value={draft.actorUserId}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span>{"目标类型"}</span>
+              <Input
+                aria-label="目标类型"
+                onChange={(event) =>
+                  updateDraft("targetType", event.target.value)
+                }
+                placeholder="user / computer / configuration"
+                value={draft.targetType}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span>{"目标 ID"}</span>
+              <Input
+                aria-label="目标 ID"
+                onChange={(event) =>
+                  updateDraft("targetId", event.target.value)
+                }
+                placeholder="目标对象 ID"
+                value={draft.targetId}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span>{"事件类型"}</span>
+              <Input
+                aria-label="事件类型"
+                onChange={(event) =>
+                  updateDraft("eventType", event.target.value)
+                }
+                placeholder="quota.changed，多个用逗号"
+                value={draft.eventType}
+              />
+            </label>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button onClick={applyFilters} size="sm" type="button">
+              {"应用筛选"}
+            </Button>
+            <Button
+              onClick={resetFilters}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {"重置"}
+            </Button>
+            <Button
+              disabled={exporting !== null}
+              onClick={() => void exportAudit("csv")}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {exporting === "csv" ? "正在导出…" : "导出 CSV"}
+            </Button>
+            <Button
+              disabled={exporting !== null}
+              onClick={() => void exportAudit("json")}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {exporting === "json" ? "正在导出…" : "导出 JSON"}
+            </Button>
+          </div>
+        </Card>
 
         {events.isPending ? (
           <PageSkeleton />
@@ -127,7 +281,7 @@ function AuditPage() {
           />
         ) : rows.length === 0 ? (
           <ContentEnter key={search}>
-            <PageEmpty>{"这一类还没有记录。"}</PageEmpty>
+            <PageEmpty>{"没有符合条件的记录。"}</PageEmpty>
           </ContentEnter>
         ) : (
           <ContentEnter key={search}>
@@ -136,7 +290,7 @@ function AuditPage() {
                 <TableCaption>{"活动审计日志"}</TableCaption>
                 <TableHeader className="text-muted-foreground text-xs uppercase">
                   <TableRow className="border-border border-b">
-                    <TableHead className="w-[88px] whitespace-nowrap px-3 py-2 font-medium lg:w-[100px] lg:px-4">
+                    <TableHead className="w-[112px] whitespace-nowrap px-3 py-2 font-medium lg:w-[128px] lg:px-4">
                       {"时间"}
                     </TableHead>
                     <TableHead className="w-[132px] px-3 py-2 font-medium lg:w-[152px] lg:px-4">
@@ -151,7 +305,9 @@ function AuditPage() {
                     <TableHead className="w-[76px] whitespace-nowrap px-3 py-2 font-medium lg:w-[88px] lg:px-4">
                       {"谁发起"}
                     </TableHead>
-                    <TableHead className="px-3 py-2 font-medium lg:px-4">{"结果"}</TableHead>
+                    <TableHead className="px-3 py-2 font-medium lg:px-4">
+                      {"结果"}
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -161,10 +317,154 @@ function AuditPage() {
                 </TableBody>
               </Table>
             </Card>
+            {events.hasNextPage ? (
+              <div className="mt-3 flex justify-center">
+                <Button
+                  disabled={events.isFetchingNextPage}
+                  onClick={() => void events.fetchNextPage()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {events.isFetchingNextPage ? "正在加载…" : "加载更多"}
+                </Button>
+              </div>
+            ) : null}
           </ContentEnter>
         )}
       </PageSection>
+
+      <AuditRetentionSection />
     </PageShell>
+  );
+}
+
+function retentionSourceLabel(status: {
+  source: "setting" | "env" | "default";
+  envDays: number | null;
+  defaultDays: number;
+}): string {
+  if (status.source === "setting") return "管理后台设置";
+  if (status.source === "env")
+    return `环境变量 AUDIT_RETENTION_DAYS=${status.envDays ?? ""}`;
+  return `默认值 ${status.defaultDays} 天`;
+}
+
+function AuditRetentionSection() {
+  const queryClient = useQueryClient();
+  const retention = useQuery(auditRetentionQueryOptions());
+  const [days, setDays] = useState("");
+  const [forever, setForever] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!retention.data) return;
+    setForever(retention.data.days === null);
+    setDays(retention.data.days === null ? "" : String(retention.data.days));
+  }, [retention.data]);
+
+  async function save() {
+    if (saving) return;
+    let nextDays: number | null = null;
+    if (!forever) {
+      const parsed = Number(days);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 3650) {
+        toast.error("保留天数必须是 1–3650 的整数。");
+        return;
+      }
+      nextDays = parsed;
+    }
+    setSaving(true);
+    try {
+      await saveAuditRetention(nextDays);
+      await queryClient.invalidateQueries({
+        queryKey: auditRetentionKeys.all,
+      });
+      toast.success(
+        nextDays === null
+          ? "已改为永久保留审计日志。"
+          : `审计日志保留期已设为 ${nextDays} 天。`,
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "保存审计保留策略失败。",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <PageSection
+      description="审计日志按保留期每小时清理一次；修改后立即生效。审计行只追加，不随账号删除。"
+      title="审计保留策略"
+    >
+      {retention.isPending ? (
+        <PageSkeleton rows={1} />
+      ) : retention.isError ? (
+        <ErrorCard
+          description="审计保留策略暂时读不到，刷新一下再试。"
+          onRetry={() => void retention.refetch()}
+          title="审计保留策略读取失败"
+        />
+      ) : (
+        <Card className="p-4">
+          <div className="space-y-3">
+            <div className="text-sm">
+              <span>{"当前保留期："}</span>
+              <span className="font-medium">
+                {retention.data.days === null
+                  ? "永久保留"
+                  : `${retention.data.days} 天`}
+              </span>
+              <span className="text-muted-foreground">
+                {`（${retentionSourceLabel(retention.data)}）`}
+              </span>
+              {retention.data.updatedAt ? (
+                <span className="text-muted-foreground">
+                  {` · 最近修改 ${new Date(retention.data.updatedAt).toLocaleString("zh-CN")}`}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-sm">
+                <span>{"保留天数"}</span>
+                <Input
+                  aria-label="审计保留天数"
+                  disabled={forever}
+                  max={3650}
+                  min={1}
+                  onChange={(event) => setDays(event.target.value)}
+                  type="number"
+                  value={days}
+                />
+              </label>
+              <label className="flex items-center gap-2 pb-2 text-sm">
+                <Switch
+                  aria-label="永久保留"
+                  checked={forever}
+                  onCheckedChange={(value) => setForever(Boolean(value))}
+                />
+                <span>{"永久保留"}</span>
+              </label>
+              <Button
+                disabled={saving}
+                onClick={() => void save()}
+                size="sm"
+                type="button"
+              >
+                {saving ? "正在保存…" : "保存保留策略"}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {
+                "默认保留 365 天。环境变量 AUDIT_RETENTION_DAYS 可覆盖默认值；管理后台设置优先于环境变量。"
+              }
+            </p>
+          </div>
+        </Card>
+      )}
+    </PageSection>
   );
 }
 
@@ -260,7 +560,12 @@ function Row({
   return (
     <TableRow className="border-border border-t align-top">
       <TableCell className="whitespace-nowrap px-3 py-2 text-muted-foreground tabular-nums lg:px-4">
-        {new Date(event.createdAt).toLocaleTimeString("zh-CN")}
+        {new Date(event.createdAt).toLocaleString("zh-CN", {
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}
       </TableCell>
       <TableCell className="break-words px-3 py-2 font-medium [overflow-wrap:anywhere] lg:px-4">
         {/* 电脑工具名中文化（DOG-02）；原始 computer_* 仍在 payload。 */}
@@ -512,6 +817,17 @@ const DECISIONS: Record<string, string> = {
   "configuration.changed": "配置已更改",
   "credential.created": "凭据已保存",
   "turn.model_resolved": "已解析回合模型",
+  "quota.changed": "已修改",
+  "audit.exported": "已导出",
+  "audit.retention_changed": "已修改",
+  "gateway.account_created": "已创建",
+  "gateway.account_updated": "已修改",
+  "gateway.account_deleted": "已删除",
+  "gateway.invite_created": "已创建",
+  "gateway.invite_revoked": "已作废",
+  "gateway.invite_used": "已使用",
+  "gateway.invites_toggled": "已修改",
+  "gateway.password_reset_requested": "已生成重置链接",
 };
 
 /** 「操作」列：事件类型的中文名。没收录的按「对象 + 动作」拼，再不行显示原始类型。 */
@@ -550,6 +866,22 @@ const EVENT_LABELS: Record<string, string> = {
   "workflow.approval_decided": "工作流审批",
   "agent.stream_stalled": "回答中断",
   "turn.model_resolved": "回合解析模型",
+  "quota.changed": "修改配额",
+  "audit.exported": "导出审计日志",
+  "audit.retention_changed": "修改审计保留策略",
+  "gateway.account_created": "新建账号",
+  "gateway.account_updated": "修改账号",
+  "gateway.account_deleted": "删除账号",
+  "gateway.invite_created": "创建邀请",
+  "gateway.invite_revoked": "作废邀请",
+  "gateway.invite_used": "使用邀请",
+  "gateway.invites_toggled": "开关邀请",
+  "gateway.password_reset_requested": "请求重置密码",
+  "account.data_exported": "导出账号数据",
+  "account.deleted": "删除账号",
+  "session.signed_in": "登录",
+  "session.refused": "登录被拒",
+  "person.admin_by_configuration": "配置授予管理员",
 };
 const EVENT_NOUNS: Record<string, string> = {
   bot: "机器人",
