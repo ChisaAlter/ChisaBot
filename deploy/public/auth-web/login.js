@@ -7,7 +7,49 @@
   const submit = document.getElementById("login-submit");
   const submitLabel = document.getElementById("submit-label");
   const error = document.getElementById("login-error");
+  const heading = document.getElementById("login-heading");
+  const sectionLabel = document.querySelector(".section-label");
+  const description = document.querySelector(".login-description");
+  const totpForm = document.getElementById("totp-form");
+  const totpCode = document.getElementById("totp-code");
+  const totpError = document.getElementById("totp-error");
+  const totpSubmit = document.getElementById("totp-submit");
+  const totpLabel = document.getElementById("totp-label");
+  const totpBack = document.getElementById("totp-back");
+  const forgotLink = document.getElementById("forgot-link");
+  const forgotForm = document.getElementById("forgot-form");
+  const forgotUsername = document.getElementById("forgot-username");
+  const forgotError = document.getElementById("forgot-error");
+  const forgotNotice = document.getElementById("forgot-notice");
+  const forgotSubmit = document.getElementById("forgot-submit");
+  const forgotLabel = document.getElementById("forgot-label");
+  const forgotBack = document.getElementById("forgot-back");
   let submitting = false;
+  let pendingRemember = false;
+  let pendingNext = "/";
+  let totpBusy = false;
+  let forgotBusy = false;
+
+  function showPanel(panel) {
+    form.hidden = panel !== "login";
+    totpForm.hidden = panel !== "totp";
+    forgotForm.hidden = panel !== "forgot";
+    if (panel === "login") {
+      sectionLabel.textContent = "欢迎回来";
+      heading.textContent = "登录工作空间";
+      description.textContent = "使用你的账号继续。";
+    } else if (panel === "totp") {
+      sectionLabel.textContent = "两步验证";
+      heading.textContent = "输入验证码";
+      description.textContent =
+        "请输入身份验证器中的 6 位验证码，或使用一次性备份码。";
+    } else {
+      sectionLabel.textContent = "找回密码";
+      heading.textContent = "重置密码";
+      description.textContent =
+        "输入账号名，我们会把一次性重置链接发送到绑定邮箱。";
+    }
+  }
 
   function safeNext(value) {
     if (
@@ -100,6 +142,17 @@
         signal: controller.signal,
       });
       const data = await response.json().catch(() => null);
+      if (response.ok && data?.ok === true && data?.requiresTotp === true) {
+        pendingRemember = remember.checked;
+        pendingNext = next;
+        password.value = "";
+        setError("");
+        showPanel("totp");
+        totpCode.value = "";
+        totpError.textContent = "";
+        totpCode.focus();
+        return;
+      }
       if (response.ok && data?.ok === true) {
         password.value = "";
         window.location.replace(safeNext(data.next || next));
@@ -127,6 +180,125 @@
       setBusy(false);
     }
   });
+
+  totpCode.addEventListener("input", () => {
+    totpError.textContent = "";
+  });
+  totpBack.addEventListener("click", () => {
+    showPanel("login");
+    totpError.textContent = "";
+    password.focus();
+  });
+  totpForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (totpBusy || !totpForm.reportValidity()) return;
+    totpBusy = true;
+    totpSubmit.disabled = true;
+    totpSubmit.setAttribute("aria-busy", "true");
+    totpLabel.textContent = "正在验证";
+    totpError.textContent = "";
+    try {
+      const response = await fetch("/auth/login/totp", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          code: totpCode.value.trim(),
+          remember: pendingRemember,
+          next: pendingNext,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.ok === true) {
+        totpCode.value = "";
+        window.location.replace(safeNext(data.next || pendingNext));
+        return;
+      }
+      if (response.status === 429) {
+        totpError.textContent = "尝试次数较多，请稍后再试。";
+      } else if (response.status === 401) {
+        totpError.textContent =
+          data?.error || "验证码或备份码不正确，请重试。";
+        totpCode.focus();
+        totpCode.select();
+      } else {
+        totpError.textContent = data?.error || "暂时无法验证，请稍后重试。";
+      }
+    } catch {
+      totpError.textContent = "无法连接，请检查网络后重试。";
+    } finally {
+      totpBusy = false;
+      totpSubmit.disabled = false;
+      totpSubmit.setAttribute("aria-busy", "false");
+      totpLabel.textContent = "验证并登录";
+    }
+  });
+
+  forgotLink.addEventListener("click", () => {
+    showPanel("forgot");
+    forgotError.textContent = "";
+    forgotNotice.hidden = true;
+    forgotNotice.textContent = "";
+    forgotUsername.value = username.value.trim();
+    forgotUsername.focus();
+  });
+  forgotBack.addEventListener("click", () => {
+    showPanel("login");
+    forgotError.textContent = "";
+    forgotNotice.hidden = true;
+    username.focus();
+  });
+  forgotUsername.addEventListener("input", () => {
+    forgotError.textContent = "";
+  });
+  forgotForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (forgotBusy || !forgotForm.reportValidity()) return;
+    forgotBusy = true;
+    forgotSubmit.disabled = true;
+    forgotSubmit.setAttribute("aria-busy", "true");
+    forgotLabel.textContent = "正在发送";
+    forgotError.textContent = "";
+    forgotNotice.hidden = true;
+    try {
+      const response = await fetch("/auth/password-reset/request", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ username: forgotUsername.value.trim() }),
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.ok === true) {
+        forgotNotice.textContent =
+          data.message || "如果账号存在且绑定了邮箱，重置链接已发送。";
+        forgotNotice.hidden = false;
+        return;
+      }
+      if (response.status === 429) {
+        forgotError.textContent = "尝试次数较多，请稍后再试。";
+      } else {
+        forgotError.textContent =
+          data?.error || "暂时无法发送重置链接，请稍后重试。";
+      }
+    } catch {
+      forgotError.textContent = "无法连接，请检查网络后重试。";
+    } finally {
+      forgotBusy = false;
+      forgotSubmit.disabled = false;
+      forgotSubmit.setAttribute("aria-busy", "false");
+      forgotLabel.textContent = "发送重置链接";
+    }
+  });
+
+  if (new URLSearchParams(window.location.search).get("forgot") === "1") {
+    showPanel("forgot");
+  }
 
   // 邀请 / 重置密码链接（CB-040）：/login?invite=cbi_… —— 朋友自己设账号名和密码。
   const inviteToken = new URLSearchParams(window.location.search).get("invite");
@@ -249,6 +421,18 @@
           }),
         });
         const data = await response.json().catch(() => null);
+        if (response.ok && data?.ok === true && data?.requiresTotp === true) {
+          invitePassword.value = "";
+          inviteConfirm.value = "";
+          pendingRemember = true;
+          pendingNext = "/";
+          inviteForm.hidden = true;
+          showPanel("totp");
+          totpCode.value = "";
+          totpError.textContent = "";
+          totpCode.focus();
+          return;
+        }
         if (response.ok && data?.ok === true) {
           invitePassword.value = "";
           inviteConfirm.value = "";

@@ -22,7 +22,13 @@ import {
   parseAuditExportFormat,
   streamAuditExport,
 } from "../audit-export";
-import { type AppVariables, requireAdmin } from "../auth/guards";
+import {
+  type AppVariables,
+  type AuthService,
+  requireAdmin,
+} from "../auth/guards";
+import { takePendingAuthLink } from "../auth/local-auth-mailer";
+import type { DeploymentConfig } from "../config";
 import type { Database } from "../db/client";
 import { MAGPIE_MOUNT, type MagpieService } from "../magpie";
 import { ModelCatalogError, type ModelCatalogService } from "../model-catalog";
@@ -61,6 +67,8 @@ export function createPlatformAdminRoutes(options: {
   agentCoreService?: AgentCoreEngineService;
   packageStatusReader?: PackageStatusReader;
   modelCatalogRefreshMinutes?: number;
+  auth?: AuthService;
+  config?: DeploymentConfig;
 }) {
   const {
     requireUser,
@@ -75,6 +83,8 @@ export function createPlatformAdminRoutes(options: {
     agentCoreService,
     packageStatusReader,
     modelCatalogRefreshMinutes,
+    auth,
+    config,
   } = options;
   const routes = new Hono<{ Variables: AppVariables }>();
 
@@ -82,6 +92,79 @@ export function createPlatformAdminRoutes(options: {
     const denied = requireAdmin(context);
     return denied ?? context.json({ status: "ok" });
   });
+
+  const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+  const localAuthAdmin = () => {
+    const local = config?.auth?.localAuth;
+    if (!local || !auth) return null;
+    return { local, appUrl: config?.appUrl ?? config?.auth?.baseUrl ?? "" };
+  };
+
+  routes.post(
+    "/api/admin/auth/password-reset-link",
+    requireUser,
+    jsonWriteBodyLimit,
+    async (context) => {
+      const denied = requireAdmin(context);
+      if (denied) return denied;
+      const local = localAuthAdmin();
+      if (!local || !auth?.api.requestPasswordReset) {
+        return context.json({ error: "本地账号未启用。" }, 404);
+      }
+      const body = (await context.req.json().catch(() => undefined)) as
+        | { email?: unknown }
+        | undefined;
+      const email =
+        typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (!EMAIL_PATTERN.test(email) || email.length > 320) {
+        return context.json({ error: "请填写有效的邮箱地址。" }, 400);
+      }
+      await auth.api.requestPasswordReset({
+        body: { email, redirectTo: `${local.appUrl}/reset-password` },
+      });
+      const url = local.local.smtp
+        ? null
+        : takePendingAuthLink("reset", email);
+      return context.json({
+        ok: true,
+        sent: Boolean(local.local.smtp),
+        ...(url ? { url } : {}),
+      });
+    },
+  );
+
+  routes.post(
+    "/api/admin/auth/verification-link",
+    requireUser,
+    jsonWriteBodyLimit,
+    async (context) => {
+      const denied = requireAdmin(context);
+      if (denied) return denied;
+      const local = localAuthAdmin();
+      if (!local || !auth?.api.sendVerificationEmail) {
+        return context.json({ error: "本地账号未启用。" }, 404);
+      }
+      const body = (await context.req.json().catch(() => undefined)) as
+        | { email?: unknown }
+        | undefined;
+      const email =
+        typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (!EMAIL_PATTERN.test(email) || email.length > 320) {
+        return context.json({ error: "请填写有效的邮箱地址。" }, 400);
+      }
+      await auth.api.sendVerificationEmail({
+        body: { email, callbackURL: `${local.appUrl}/` },
+      });
+      const url = local.local.smtp
+        ? null
+        : takePendingAuthLink("verify", email);
+      return context.json({
+        ok: true,
+        sent: Boolean(local.local.smtp),
+        ...(url ? { url } : {}),
+      });
+    },
+  );
 
   routes.get("/api/admin/audit-events", requireUser, async (context) => {
     const denied = requireAdmin(context);

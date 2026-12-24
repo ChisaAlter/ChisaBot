@@ -367,6 +367,11 @@ export const auditEventTypes = [
    */
   "session.signed_in",
   "session.refused",
+  "auth.password_reset_requested",
+  "auth.password_reset_completed",
+  "auth.email_verified",
+  "auth.two_factor_enabled",
+  "auth.two_factor_disabled",
   "person.admin_by_configuration",
   // "identity_provider.registered" / "identity_provider.removed" (SSO identity providers) are no longer
   // written since slimming P6-2; old rows stay readable.

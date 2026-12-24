@@ -1,13 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageRows, PageSection, PageShell } from "@/components/layout/page-shell";
 import { SettingsRow } from "@/components/settings/settings-primitives";
+import { TwoFactorSection } from "@/components/settings/two-factor-section";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { authKeys, currentUserQueryOptions } from "@/lib/auth/queries";
 import { client } from "@/lib/client";
 import { useT } from "@/lib/i18n";
 import { pageHeadKey } from "@/lib/page-title";
@@ -19,6 +20,7 @@ export const Route = createFileRoute("/_authed/settings/account")({
 
 function AccountDataPage() {
   const t = useT();
+  const queryClient = useQueryClient();
   const { data: user } = useQuery(currentUserQueryOptions());
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -111,6 +113,15 @@ function AccountDataPage() {
             }
           />
         </PageSection>
+
+        <TwoFactorSection
+          enabled={user?.twoFactorEnabled === true}
+          onChanged={() => {
+            void queryClient.invalidateQueries({
+              queryKey: authKeys.currentUser(),
+            });
+          }}
+        />
 
         <PageSection
           description={t("settings.account.delete.description")}

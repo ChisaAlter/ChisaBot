@@ -63,6 +63,7 @@
                 <input id="remember" name="remember" type="checkbox">
                 <span>记住登录</span>
               </label>
+              <button id="forgot-link" class="link-button" type="button">忘记密码？</button>
             </div>
             <p id="login-error" class="login-error" role="alert" aria-live="polite"></p>
             <button id="login-submit" class="login-submit" type="submit">
@@ -70,6 +71,33 @@
               <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="submit-spinner" aria-hidden="true"></span>
             </button>
+          </form>
+          <form id="totp-form" hidden autocomplete="on">
+            <div class="field">
+              <label for="totp-code">两步验证码</label>
+              <input id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="16" placeholder="6 位验证码或备份码" required aria-describedby="totp-error">
+            </div>
+            <p id="totp-error" class="login-error" role="alert" aria-live="polite"></p>
+            <button id="totp-submit" class="login-submit" type="submit">
+              <span id="totp-label">验证并登录</span>
+              <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="submit-spinner" aria-hidden="true"></span>
+            </button>
+            <p class="login-note"><button id="totp-back" class="link-button" type="button">返回重新登录</button></p>
+          </form>
+          <form id="forgot-form" hidden autocomplete="on">
+            <div class="field">
+              <label for="forgot-username">账号</label>
+              <input id="forgot-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="请输入账号名" required aria-describedby="forgot-error">
+            </div>
+            <p id="forgot-error" class="login-error" role="alert" aria-live="polite"></p>
+            <p id="forgot-notice" class="login-note" role="status" hidden></p>
+            <button id="forgot-submit" class="login-submit" type="submit">
+              <span id="forgot-label">发送重置链接</span>
+              <svg class="submit-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="submit-spinner" aria-hidden="true"></span>
+            </button>
+            <p class="login-note"><button id="forgot-back" class="link-button" type="button">返回登录</button></p>
           </form>
           <form id="invite-form" hidden autocomplete="on">
             <div class="field" id="invite-username-field">

@@ -11,7 +11,7 @@
 
 ## 账号与认证
 
-- **本地登录网关暂无 TOTP/WebAuthn 2FA**：企业部署建议使用 OIDC 继承 IdP MFA；本地 2FA 列入后续计划。
+- **本地账号 2FA 已支持 TOTP，但暂无 WebAuthn/Passkey**：主服务本地账号（`CHISABOT_LOCAL_AUTH=1`）与独立登录网关均支持 TOTP + 备份码；企业部署若已有 IdP，仍建议使用 OIDC 继承 IdP MFA。
 - **自助找回密码**：本地账号需管理员生成重置链接；OAuth 账号通过 IdP 找回。
 - **团队/组织与 SCIM/SAML**：当前角色为 `admin` / `user`，团队级配额、SCIM 自动化与 SAML 尚未提供。
 

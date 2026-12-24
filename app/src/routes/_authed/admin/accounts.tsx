@@ -4,6 +4,7 @@ import {
   IconKey,
   IconLink,
   IconLock,
+  IconMail,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlus,
@@ -73,9 +74,11 @@ import {
   resetAccount,
   revokeInvite,
   setAccountDisabled,
+  setAccountEmail,
   setAccountPassword,
   setAccountRole,
   setInvitesEnabled,
+  setPasswordResetEnabled,
 } from "@/lib/accounts";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
@@ -109,6 +112,7 @@ function AccountsPage() {
     null,
   );
   const [exportingId, setExportingId] = useState<string | null>(null);
+  const [emailTarget, setEmailTarget] = useState<GatewayAccount | null>(null);
   const [link, setLink] = useState<{
     title: string;
     url: string;
@@ -241,6 +245,19 @@ function AccountsPage() {
       toast.error(error instanceof Error ? error.message : "操作失败");
     }
   }
+  async function changePasswordReset(enabled: boolean) {
+    try {
+      await setPasswordResetEnabled(enabled);
+      await refresh();
+      toast.success(
+        enabled
+          ? "已允许成员自助找回密码"
+          : "已关闭自助找回密码，成员需联系管理员生成重置链接",
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "操作失败");
+    }
+  }
   async function revoke(invite: GatewayInvite) {
     try {
       await revokeInvite(invite.id);
@@ -255,6 +272,10 @@ function AccountsPage() {
   const accounts = data?.available ? data.accounts : [];
   const invites = data?.available ? data.invites : [];
   const invitesEnabled = data?.available ? data.invitesEnabled : false;
+  const passwordResetEnabled = data?.available
+    ? data.passwordResetEnabled
+    : false;
+  const smtpConfigured = data?.available ? data.smtpConfigured : false;
   const nameOf = (id: string | null) =>
     accounts.find((a) => a.id === id)?.displayName ?? "账号";
   return (
@@ -290,6 +311,15 @@ function AccountsPage() {
           void refresh();
           setPasswordTarget(null);
           toast.success(`已修改「${account.displayName}」的密码`);
+        }}
+      />
+      <EmailDialog
+        account={emailTarget}
+        onOpenChange={(open) => (open ? null : setEmailTarget(null))}
+        onSaved={(account) => {
+          void refresh();
+          setEmailTarget(null);
+          toast.success(`已更新「${account.displayName}」的邮箱`);
         }}
       />
       <LinkDialog
@@ -372,6 +402,30 @@ function AccountsPage() {
                     />
                   </ItemActions>
                 </Item>
+                <Item size="sm">
+                  <ItemMedia variant="icon">
+                    <IconKey className="size-4" />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>{"允许自助找回密码"}</ItemTitle>
+                    <ItemDescription>
+                      {smtpConfigured
+                        ? passwordResetEnabled
+                          ? "已开启：成员可在登录页输入账号名，通过邮箱接收一次性重置链接。"
+                          : "已关闭（默认）：成员忘记密码时需联系管理员生成重置链接。"
+                        : "未配置邮件服务（smtp）：即使开启，成员也无法自助收取链接，仍需管理员生成重置链接。"}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions className="shrink-0">
+                    <Switch
+                      aria-label="允许自助找回密码"
+                      checked={passwordResetEnabled}
+                      onCheckedChange={(value) =>
+                        void changePasswordReset(!!value)
+                      }
+                    />
+                  </ItemActions>
+                </Item>
               </PageRows>
             </PageSection>
             <PageSection title={`账号 · ${accounts.length}`}>
@@ -403,6 +457,9 @@ function AccountsPage() {
                           {account.disabled ? (
                             <StatusPill tone="neutral">{"已停用"}</StatusPill>
                           ) : null}
+                          {account.totpEnabled ? (
+                            <StatusPill tone="accent">{"2FA"}</StatusPill>
+                          ) : null}
                           {account.id === data.me ? (
                             <StatusPill tone="accent">{"你"}</StatusPill>
                           ) : null}
@@ -411,6 +468,7 @@ function AccountsPage() {
                           {account.builtin
                             ? "内置管理员 · 在服务器配置里改密码"
                             : lastSeenText(account.lastLoginAt)}
+                          {account.email ? ` · ${account.email}` : ""}
                         </ItemDescription>
                       </ItemContent>
                       {account.builtin ? null : (
@@ -440,6 +498,15 @@ function AccountsPage() {
                                 <IconLock className="size-[18px] shrink-0 opacity-80" />
                                 <span className="min-w-0 flex-1">
                                   {"直接修改密码…"}
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="glass-mi"
+                                onClick={() => setEmailTarget(account)}
+                              >
+                                <IconMail className="size-[18px] shrink-0 opacity-80" />
+                                <span className="min-w-0 flex-1">
+                                  {"修改邮箱…"}
                                 </span>
                               </DropdownMenuItem>
                               <DropdownMenuItem
@@ -602,6 +669,7 @@ function CreateAccountDialog({
 }) {
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"user" | "admin">("user");
   const create = useAsyncAction(
@@ -609,6 +677,7 @@ function CreateAccountDialog({
       const account = await createAccount({
         username: username.trim(),
         displayName: displayName.trim() || undefined,
+        email: email.trim() || undefined,
         password,
         role,
       });
@@ -620,6 +689,7 @@ function CreateAccountDialog({
   useExternalConnection(open ? objectConnectionKey(resetCreate) : false, () => {
     setUsername("");
     setDisplayName("");
+    setEmail("");
     setPassword("");
     setRole("user");
     resetCreate();
@@ -684,6 +754,21 @@ function CreateAccountDialog({
             value={displayName}
           />
           <FieldDescription>{"可选，留空同账号名"}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="create-account-email">{"邮箱"}</FieldLabel>
+          <Input
+            autoComplete="off"
+            id="create-account-email"
+            maxLength={320}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder={"例如：xiaoming@example.com"}
+            type="email"
+            value={email}
+          />
+          <FieldDescription>
+            {"可选，用于自助找回密码和接收通知"}
+          </FieldDescription>
         </Field>
         <Field>
           <FieldLabel htmlFor="create-account-password">
@@ -803,6 +888,86 @@ function PasswordDialog({
             value={password}
           />
           <FieldDescription>{"至少 8 位"}</FieldDescription>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
+  );
+}
+
+function EmailDialog({
+  account,
+  onOpenChange,
+  onSaved,
+}: {
+  account: GatewayAccount | null;
+  onOpenChange: (open: boolean) => void;
+  onSaved: (account: GatewayAccount) => void;
+}) {
+  const [email, setEmail] = useState("");
+  const retainedAccount = useRetainedValue(account);
+  const save = useAsyncAction(
+    async () => {
+      if (!account) return;
+      const updated = await setAccountEmail(account.id, email.trim() || null);
+      window.setTimeout(() => onSaved(updated), 300);
+    },
+    { errorToast: (error) => error.message },
+  );
+  const resetSave = save.reset;
+  useExternalConnection(
+    account
+      ? `${objectConnectionKey(account)}:${objectConnectionKey(resetSave)}`
+      : false,
+    () => {
+      setEmail(account?.email ?? "");
+      resetSave();
+    },
+  );
+  return (
+    <SettingsDialog
+      className="max-w-md"
+      description={
+        "邮箱用于自助找回密码。留空表示不设置邮箱，成员忘记密码时需由管理员生成重置链接。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button feedback="save" state={save.state} type="submit">
+            {"保存邮箱"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (save.state !== "pending") void save.run();
+      }}
+      open={!!account}
+      title={
+        retainedAccount
+          ? `修改「${retainedAccount.displayName}」的邮箱`
+          : "修改邮箱"
+      }
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="account-email">{"邮箱"}</FieldLabel>
+          <Input
+            autoComplete="off"
+            id="account-email"
+            maxLength={320}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder={"例如：xiaoming@example.com"}
+            type="email"
+            value={email}
+          />
+          <FieldDescription>{"可选，留空即清除邮箱"}</FieldDescription>
         </Field>
       </FieldGroup>
     </SettingsDialog>

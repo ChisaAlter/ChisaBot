@@ -63,7 +63,7 @@ ChisaBot 是 server-centric 自托管工作台，主要运行形态：
 
 ## 6. 现有控制（按边界）
 
-- **认证与授权**：Better Auth 仅启用 Google/Microsoft/Okta OIDC（可选邮箱域限制，**未启用邮箱密码登录**）；`admin`/`user` 角色；`requireAdmin`；本地账号由独立登录网关（`deploy/public/auth/server.ts`，argon2id + `__Host-` 会话 Cookie + 限速）提供，当前没有 TOTP/WebAuthn 2FA，SSO 部署继承 IdP 的 MFA；单用户桌面模式由 `desktop-local-guard.ts` 校验回环来源与本地令牌；单用户服务端模式默认只接受回环 Host 且拒绝带转发头的请求（`CHISABOT_SINGLE_USER_ALLOW_REMOTE=1` 才放行远程）；网关身份由 `server/src/auth/gateway-identity.ts` 校验。
+- **认证与授权**：Better Auth 支持 Google/Microsoft/Okta OIDC（可选邮箱域限制），并可通过 `CHISABOT_LOCAL_AUTH=1` 启用本地邮箱密码账号（argon2id 哈希、共享密码强度策略 `shared/password-policy.ts`、可配置注册开关与邮箱验证）；启用后支持 TOTP 两步验证与一次性备份码（Better Auth `twoFactor` 插件，密钥与备份码由 `BETTER_AUTH_SECRET` 加密存储），密码重置与邮箱验证通过 SMTP 发送，未配置 SMTP 时可由管理员 API 生成一次性链接兜底。`admin`/`user` 角色；`requireAdmin`；本地账号=独立登录网关（`deploy/public/auth/server.ts`，argon2id + `__Host-` 会话 Cookie + 限速），网关支持 TOTP 2FA（AES-256-GCM 加密存储密钥、哈希存储备份码、防重放）、管理员开关控制的自助找回密码（SMTP 邮件；未配置 SMTP 时由管理员生成一次性重置链接）、会话列表与远程登出；SSO 部署继承 IdP 的 MFA；单用户桌面模式由 `desktop-local-guard.ts` 校验回环来源与本地令牌；单用户服务端模式默认只接受回环 Host 且拒绝带转发头的请求（`CHISABOT_SINGLE_USER_ALLOW_REMOTE=1` 才放行远程）；网关身份由 `server/src/auth/gateway-identity.ts` 校验。
 - **审批与确认**：`server/src/approvals/policy.ts` 的规则匹配、`allow_always`/`allow_session` 会话授权、内置 `SAFETY_REQUIREMENTS`（凭据/安全设置/支付等敏感动作）与 `autoReview`；审批确认门禁栈与一次性 CAS 审批由形式化测试覆盖。
 - **不可信内容**：`markUntrusted` / `withUntrustedNotice` 统一包裹外部内容并中和闭合标签；回合污点标记让审批与工具链知道当前上下文来自外部；Markdown 渲染默认用 `rehype-harden` 拦截远程图片与 `data:` 图片（只允许同源路径），防止提示注入通过图片 URL 外泄；HTML 微应用/产物预览改由 `/api/sandbox/render` 独立文档承载，响应自带 `sandbox allow-scripts` CSP。
 - **出站与 SSRF**：`guardedFetch` / `guardedFetchResponse` 校验协议、DNS 解析与私网地址；`agent-computer` 站点拦截、下载与 egress 策略；vault 只向绑定域名发送且不跟随重定向，响应回抹密钥。
@@ -106,7 +106,7 @@ ChisaBot 是 server-centric 自托管工作台，主要运行形态：
 - **数据格式回滚**：标记只保护包含该检查的版本；早于本机制的旧版本不会读取标记。回滚前请确认目标版本支持当前数据格式。
 - **DSH 上游遥测**：默认关闭与排除谓词覆盖 ChisaBot 的 profile；若部署者自行修改 profile 或显式 opt-in，需自行承担数据外发风险。
 - **扫描器误报/漏报**：`scripts/scan.mjs` 是卫生门禁，不替代专业密钥扫描；测试文件中的假密钥按测试目录豁免，真实密钥仍可能被漏掉。
-- **本地管理员 2FA**：独立登录网关目前只有密码 + 限速，没有 TOTP/WebAuthn；企业部署建议使用 OIDC 继承 IdP MFA，本地 2FA 列入 Wave 2。
+- **本地账号 2FA 与找回密码**：主服务本地账号与独立登录网关均支持 TOTP 2FA + 一次性备份码，但尚未实现 WebAuthn/Passkey；主服务与网关的邮件发送都需要部署者配置 SMTP，未配置 SMTP 时密码重置/邮箱验证只能由管理员生成一次性链接；网关自助找回密码默认关闭，需管理员开启（`/auth/admin/security` 或 `config.json` 的 `passwordResetEnabled`）。企业部署若已有 IdP，优先使用 OIDC 继承 IdP 的 MFA 与账号生命周期管理。
 
 ## 10. 严重度分级
 

@@ -1,6 +1,15 @@
 import { Database } from "bun:sqlite";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import { chmodSync } from "node:fs";
+import { connect as netConnect, type Socket } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 
 const COOKIE = "__Host-chisabot_session";
 const clientAddress = (headers: Headers): string =>
@@ -207,11 +216,28 @@ function startupBrowser(agent: string): string {
   return "Other";
 }
 
+export type GatewaySmtpConfig = {
+  host: string;
+  port: number;
+  secure?: boolean;
+  user?: string;
+  pass?: string;
+  from: string;
+};
+
 export type AuthConfig = {
   databasePath: string;
   username: string;
   passwordHash: string;
   publicOrigin: string;
+  /** Optional email address for the built-in administrator (password reset delivery). */
+  email?: string;
+  /** Optional SMTP server used for self-service password reset emails. */
+  smtp?: GatewaySmtpConfig;
+  /** Optional key material for encrypting TOTP secrets at rest (>= 32 chars). */
+  totpEncryptionKey?: string;
+  /** Whether self-service password reset starts enabled (default false; admin can toggle). */
+  passwordResetEnabled?: boolean;
   now?: () => number;
   /**
    * 应用服务的本机地址（手机扫码绑定用，DESIGN.md §33）：网关用它校验手机的设备令牌、定期确认手机没被撤销。
@@ -291,6 +317,272 @@ function cleanName(value: unknown, fallback: string): string {
 const DEVICE_RECHECK_MS = 30_000;
 const DEVICE_GRACE_MS = 10 * 60_000;
 
+const TOTP_COOKIE = "__Host-chisabot_2fa";
+const TOTP_PERIOD_SECONDS = 30;
+const TOTP_CHALLENGE_TTL_MS = 5 * 60_000;
+const TOTP_MAX_ATTEMPTS = 5;
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const BACKUP_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+function base32Encode(buffer: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = "";
+  for (const byte of buffer) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return output;
+}
+
+function totpAt(secret: Buffer, step: number, digits = 6): string {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const digest = createHmac("sha1", secret).update(counter).digest();
+  const offset = (digest.at(-1) ?? 0) & 0x0f;
+  const binary =
+    ((digest[offset] ?? 0) & 0x7f) << 24 |
+    ((digest[offset + 1] ?? 0) & 0xff) << 16 |
+    ((digest[offset + 2] ?? 0) & 0xff) << 8 |
+    ((digest[offset + 3] ?? 0) & 0xff);
+  return String(binary % 10 ** digits).padStart(digits, "0");
+}
+
+function constantTimeEqualText(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+function verifyTotpCode(
+  secret: Buffer,
+  code: string,
+  nowMs: number,
+  window = 1,
+): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
+  const current = Math.floor(nowMs / (TOTP_PERIOD_SECONDS * 1000));
+  for (let offset = -window; offset <= window; offset++) {
+    const step = current + offset;
+    if (step < 0) continue;
+    if (constantTimeEqualText(totpAt(secret, step), code)) return step;
+  }
+  return null;
+}
+
+function deriveTotpKey(config: AuthConfig): Buffer {
+  const material =
+    config.totpEncryptionKey || config.identitySecret || config.passwordHash;
+  return createHash("sha256")
+    .update(`chisabot-gateway-totp:${material}`)
+    .digest();
+}
+
+function encryptTotpSecret(config: AuthConfig, secret: Buffer): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", deriveTotpKey(config), iv);
+  const ciphertext = Buffer.concat([cipher.update(secret), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${iv.toString("base64url")}.${tag.toString("base64url")}.${ciphertext.toString("base64url")}`;
+}
+
+function decryptTotpSecret(config: AuthConfig, value: string): Buffer {
+  const parts = value.split(".");
+  if (parts.length !== 4 || parts[0] !== "v1") {
+    throw new Error("Unsupported TOTP secret format");
+  }
+  const ivPart = parts[1];
+  const tagPart = parts[2];
+  const cipherPart = parts[3];
+  if (!ivPart || !tagPart || !cipherPart) {
+    throw new Error("Unsupported TOTP secret format");
+  }
+  const iv = Buffer.from(ivPart, "base64url");
+  const tag = Buffer.from(tagPart, "base64url");
+  const ciphertext = Buffer.from(cipherPart, "base64url");
+  const decipher = createDecipheriv("aes-256-gcm", deriveTotpKey(config), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+function generateBackupCodes(count = 10): string[] {
+  return Array.from({ length: count }, () => {
+    const bytes = randomBytes(10);
+    let raw = "";
+    for (let i = 0; i < 10; i++) {
+      const byte = bytes[i] ?? 0;
+      raw += BACKUP_CODE_ALPHABET[byte % BACKUP_CODE_ALPHABET.length] ?? "a";
+    }
+    return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+  });
+}
+
+function hashBackupCode(code: string): string {
+  return digest(`backup:${code.trim().toLowerCase()}`);
+}
+
+function smtpAddress(value: string): string {
+  const match = value.match(/<([^>]+)>/);
+  return (match?.[1] ?? value).trim();
+}
+
+function encodeMailHeader(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value)
+    ? value
+    : `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
+async function sendSmtpMail(
+  smtp: GatewaySmtpConfig,
+  message: { to: string; subject: string; text: string },
+): Promise<void> {
+  const fromAddress = smtpAddress(smtp.from);
+  const body = Buffer.from(message.text, "utf8")
+    .toString("base64")
+    .replace(/(.{76})/g, "$1\r\n");
+  const raw = [
+    `From: ${smtp.from}`,
+    `To: ${message.to}`,
+    `Subject: ${encodeMailHeader(message.subject)}`,
+    `Date: ${new Date().toUTCString()}`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=utf-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    body,
+  ].join("\r\n");
+  await new Promise<void>((resolve, reject) => {
+    let socket: Socket = smtp.secure
+      ? tlsConnect({
+          host: smtp.host,
+          port: smtp.port,
+          servername: smtp.host,
+        })
+      : netConnect({ host: smtp.host, port: smtp.port });
+    let buffer = "";
+    const lines: string[] = [];
+    let waiter: ((line: string) => void) | null = null;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    timer = setTimeout(() => finish(new Error("SMTP timeout")), 10_000);
+    const attach = (target: Socket) => {
+      target.setEncoding("utf8");
+      target.on("data", (chunk: string) => {
+        buffer += chunk;
+        let index = buffer.indexOf("\n");
+        while (index >= 0) {
+          const line = buffer.slice(0, index).replace(/\r$/, "");
+          buffer = buffer.slice(index + 1);
+          if (waiter) {
+            const resume = waiter;
+            waiter = null;
+            resume(line);
+          } else {
+            lines.push(line);
+          }
+          index = buffer.indexOf("\n");
+        }
+      });
+      target.on("error", (error) =>
+        finish(error instanceof Error ? error : new Error(String(error))),
+      );
+      target.on("close", () => {
+        if (!settled) finish(new Error("SMTP connection closed"));
+      });
+    };
+    attach(socket);
+    const readLine = (): Promise<string> => {
+      const next = lines.shift();
+      if (next !== undefined) return Promise.resolve(next);
+      return new Promise((resume) => {
+        waiter = resume;
+      });
+    };
+    const readResponse = async (): Promise<{
+      code: number;
+      lines: string[];
+    }> => {
+      const collected: string[] = [];
+      for (;;) {
+        const line = await readLine();
+        collected.push(line);
+        if (/^\d{3} /.test(line)) {
+          return { code: Number(line.slice(0, 3)), lines: collected };
+        }
+      }
+    };
+    const send = (line: string) => {
+      socket.write(`${line}\r\n`);
+    };
+    const expect = async (codes: number[], label: string) => {
+      const response = await readResponse();
+      if (!codes.includes(response.code)) {
+        throw new Error(
+          `SMTP ${label} failed: ${response.lines.join(" ")}`,
+        );
+      }
+      return response;
+    };
+    (async () => {
+      await expect([220], "greeting");
+      send("EHLO chisabot.local");
+      const ehlo = await expect([250], "EHLO");
+      if (
+        !smtp.secure &&
+        ehlo.lines.some((line) => /STARTTLS/i.test(line))
+      ) {
+        send("STARTTLS");
+        await expect([220], "STARTTLS");
+        socket.removeAllListeners("data");
+        socket.removeAllListeners("error");
+        socket.removeAllListeners("close");
+        socket = tlsConnect({ socket, servername: smtp.host });
+        buffer = "";
+        lines.length = 0;
+        waiter = null;
+        attach(socket);
+        send("EHLO chisabot.local");
+        await expect([250], "EHLO");
+      }
+      if (smtp.user && smtp.pass) {
+        send("AUTH LOGIN");
+        await expect([334], "AUTH LOGIN");
+        send(Buffer.from(smtp.user, "utf8").toString("base64"));
+        await expect([334], "AUTH username");
+        send(Buffer.from(smtp.pass, "utf8").toString("base64"));
+        await expect([235], "AUTH password");
+      }
+      send(`MAIL FROM:<${fromAddress}>`);
+      await expect([250], "MAIL FROM");
+      send(`RCPT TO:<${message.to}>`);
+      await expect([250, 251], "RCPT TO");
+      send("DATA");
+      await expect([354], "DATA");
+      socket.write(`${raw.replace(/\r\n\./g, "\r\n..")}\r\n.\r\n`);
+      await expect([250], "message");
+      send("QUIT");
+      await expect([221], "QUIT").catch(() => undefined);
+      finish();
+    })().catch((error) =>
+      finish(error instanceof Error ? error : new Error(String(error))),
+    );
+  });
+}
+
 export function createAuthApp(config: AuthConfig) {
   if (
     !config.username ||
@@ -319,7 +611,21 @@ export function createAuthApp(config: AuthConfig) {
   const appFetch =
     config.appFetch ||
     ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
-  const credentialKey = digest(`${config.username}\0${config.passwordHash}`);
+  if (
+    config.totpEncryptionKey !== undefined &&
+    (typeof config.totpEncryptionKey !== "string" ||
+      config.totpEncryptionKey.length < 32)
+  )
+    throw new Error("totpEncryptionKey must be at least 32 characters");
+  if (
+    config.smtp !== undefined &&
+    (!config.smtp.host ||
+      !Number.isInteger(config.smtp.port) ||
+      config.smtp.port < 1 ||
+      config.smtp.port > 65535 ||
+      !config.smtp.from)
+  )
+    throw new Error("Invalid smtp configuration");
   const accountKey = (id: string, hash: string) =>
     digest(`account\0${id}\0${hash}`);
   const hashPassword = (password: string) =>
@@ -356,6 +662,12 @@ export function createAuthApp(config: AuthConfig) {
     db.exec("ALTER TABLE sessions ADD COLUMN verified_at INTEGER");
   if (!columns.has("user_id"))
     db.exec("ALTER TABLE sessions ADD COLUMN user_id TEXT");
+  if (!columns.has("user_agent"))
+    db.exec("ALTER TABLE sessions ADD COLUMN user_agent TEXT");
+  if (!columns.has("client_ip"))
+    db.exec("ALTER TABLE sessions ADD COLUMN client_ip TEXT");
+  if (!columns.has("last_seen_at"))
+    db.exec("ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER");
   // 朋友账号与邀请（CB-040）。管理员仍然只在 config.json 里，不进这张表。
   db.exec(`CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, username TEXT NOT NULL, username_key TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
@@ -366,6 +678,12 @@ export function createAuthApp(config: AuthConfig) {
     token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('invite','reset')), account_id TEXT,
     role TEXT NOT NULL DEFAULT 'user', note TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
     used_at INTEGER, used_by TEXT
+  ); CREATE TABLE IF NOT EXISTS totp_credentials (
+    principal_key TEXT PRIMARY KEY, secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0,
+    backup_codes TEXT, last_step INTEGER, updated_at INTEGER NOT NULL
+  ); CREATE TABLE IF NOT EXISTS totp_challenges (
+    token_hash TEXT PRIMARY KEY, principal_key TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
   );`);
   const accountColumns = new Set(
     (db.query("PRAGMA table_info(accounts)").all() as { name: string }[]).map(
@@ -376,6 +694,8 @@ export function createAuthApp(config: AuthConfig) {
     db.exec(
       "ALTER TABLE accounts ADD COLUMN role_version INTEGER NOT NULL DEFAULT 1",
     );
+  if (!accountColumns.has("email"))
+    db.exec("ALTER TABLE accounts ADD COLUMN email TEXT");
   db.exec(`CREATE TABLE IF NOT EXISTS account_role_versions (
     user_id TEXT PRIMARY KEY,
     version INTEGER NOT NULL
@@ -418,12 +738,13 @@ export function createAuthApp(config: AuthConfig) {
     if (!force && time - cleanedAt < 60_000) return;
     db.query(
       "DELETE FROM sessions WHERE expires_at <= ? OR (user_id IS NULL AND credential_key <> ?)",
-    ).run(time, credentialKey);
+    ).run(time, adminCredentialKey());
     // 停用 / 删除的账号：会话立刻作废（查会话时也逐条核对密码指纹，见 authenticated）。
     db.query(
       "DELETE FROM sessions WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM accounts WHERE disabled = 0)",
     ).run();
     db.query("DELETE FROM attempts WHERE expires_at <= ?").run(time);
+    db.query("DELETE FROM totp_challenges WHERE expires_at <= ?").run(time);
     db.query(
       "DELETE FROM invites WHERE expires_at <= ? AND used_at IS NULL",
     ).run(time - 7 * 24 * 3600_000);
@@ -453,6 +774,7 @@ export function createAuthApp(config: AuthConfig) {
     created_at: number;
     updated_at: number;
     last_login_at: number | null;
+    email: string | null;
   };
   const adminPrincipal = (): Principal => ({
     id: adminUserId,
@@ -478,6 +800,122 @@ export function createAuthApp(config: AuthConfig) {
     const found = account(id);
     if (!found) throw new Error(`Account missing after write: ${id}`);
     return found;
+  }
+  function settingValue(key: string): string | null {
+    const row = db
+      .query("SELECT value FROM settings WHERE key = ?")
+      .get(key) as { value: string } | null;
+    return row?.value ?? null;
+  }
+  function setSettingValue(key: string, value: string): void {
+    db.query(
+      "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(key, value);
+  }
+  function adminPasswordHash(): string {
+    return settingValue("admin_password_hash") || config.passwordHash;
+  }
+  function adminCredentialKey(): string {
+    return digest(`${config.username}\0${adminPasswordHash()}`);
+  }
+  function isPasswordResetEnabled(): boolean {
+    const stored = settingValue("password_reset_enabled");
+    if (stored !== null) return stored === "1";
+    return config.passwordResetEnabled === true;
+  }
+  function principalKey(principal: Principal): string {
+    return principal.builtin ? "admin" : principal.id;
+  }
+  type TotpRow = {
+    principal_key: string;
+    secret: string;
+    enabled: number;
+    backup_codes: string | null;
+    last_step: number | null;
+    updated_at: number;
+  };
+  function totpRow(key: string): TotpRow | null {
+    return db
+      .query("SELECT * FROM totp_credentials WHERE principal_key = ?")
+      .get(key) as TotpRow | null;
+  }
+  function totpEnabled(key: string): boolean {
+    return totpRow(key)?.enabled === 1;
+  }
+  function backupCodeHashes(row: TotpRow | null): string[] {
+    if (!row?.backup_codes) return [];
+    try {
+      const parsed = JSON.parse(row.backup_codes);
+      return Array.isArray(parsed)
+        ? parsed.filter((value): value is string => typeof value === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  }
+  async function verifyPrincipalPassword(
+    principal: Principal,
+    password: unknown,
+  ): Promise<boolean> {
+    if (typeof password !== "string" || password.length === 0 || password.length > 1024)
+      return false;
+    if (principal.builtin) {
+      return Bun.password.verify(password, adminPasswordHash());
+    }
+    const row = account(principal.id);
+    if (!row || row.disabled) return false;
+    return Bun.password.verify(password, row.password_hash);
+  }
+  function verifySecondFactor(
+    key: string,
+    code: string,
+    options: {
+      allowBackup?: boolean;
+      enforceReplay?: boolean;
+      allowPending?: boolean;
+    } = {},
+  ): { ok: boolean; step?: number; usedBackup?: boolean } {
+    const row = totpRow(key);
+    if (!row || (row.enabled !== 1 && !options.allowPending)) {
+      return { ok: false };
+    }
+    const trimmed = code.trim();
+    if (/^\d{6}$/.test(trimmed)) {
+      try {
+        const secret = decryptTotpSecret(config, row.secret);
+        const step = verifyTotpCode(secret, trimmed, now());
+        if (step === null) return { ok: false };
+        if (
+          options.enforceReplay !== false &&
+          row.last_step !== null &&
+          step <= row.last_step
+        ) {
+          return { ok: false };
+        }
+        db.query(
+          "UPDATE totp_credentials SET last_step = ?, updated_at = ? WHERE principal_key = ?",
+        ).run(step, now(), key);
+        return { ok: true, step };
+      } catch {
+        return { ok: false };
+      }
+    }
+    if (options.allowBackup === false) return { ok: false };
+    const hashes = backupCodeHashes(row);
+    const candidate = hashBackupCode(trimmed);
+    const index = hashes.indexOf(candidate);
+    if (index === -1) return { ok: false };
+    hashes.splice(index, 1);
+    db.query(
+      "UPDATE totp_credentials SET backup_codes = ?, updated_at = ? WHERE principal_key = ?",
+    ).run(JSON.stringify(hashes), now(), key);
+    return { ok: true, usedBackup: true };
+  }
+  function principalForKey(key: string): Principal | null {
+    if (key === "admin") return adminPrincipal();
+    const row = account(key);
+    if (!row || row.disabled) return null;
+    return accountPrincipal(row);
   }
   /** 问应用：这台手机还有效吗？true / false；连不上或回答异常 = null。 */
   async function deviceActive(deviceId: string): Promise<boolean | null> {
@@ -896,18 +1334,19 @@ export function createAuthApp(config: AuthConfig) {
     const hash = digest(token);
     const row = db
       .query(
-        "SELECT credential_key, device_id, verified_at, user_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+        "SELECT credential_key, device_id, verified_at, user_id, last_seen_at FROM sessions WHERE token_hash = ? AND expires_at > ?",
       )
       .get(hash, now()) as {
       credential_key: string;
       device_id: string | null;
       verified_at: number | null;
       user_id: string | null;
+      last_seen_at: number | null;
     } | null;
     if (!row) return null;
     let principal: Principal;
     if (row.user_id === null) {
-      if (row.credential_key !== credentialKey) return null;
+      if (row.credential_key !== adminCredentialKey()) return null;
       principal = adminPrincipal();
     } else {
       if (!multi) return null;
@@ -921,6 +1360,12 @@ export function createAuthApp(config: AuthConfig) {
         return null;
       if (!(await appUnderstandsIdentity())) return null;
       principal = accountPrincipal(found);
+    }
+    if (!row.last_seen_at || now() - row.last_seen_at > 5 * 60_000) {
+      db.query("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?").run(
+        now(),
+        hash,
+      );
     }
     if (!row.device_id) return principal;
     // 手机会话：撤销 / 删除设备后，最迟约 30 秒失效。
@@ -965,7 +1410,7 @@ export function createAuthApp(config: AuthConfig) {
     deviceId: string | null = null,
   ): string {
     const token = randomBytes(32).toString("base64url");
-    let key = credentialKey;
+    let key = adminCredentialKey();
     let userId: string | null = null;
     if (!principal.builtin) {
       const row = account(principal.id);
@@ -980,8 +1425,12 @@ export function createAuthApp(config: AuthConfig) {
     db.transaction(() => {
       revoke(request);
       db.query("DELETE FROM sessions WHERE expires_at <= ?").run(now());
+      const userAgent = (request.headers.get("User-Agent") || "")
+        .replace(/[\u0000-\u001f\u007f]/g, "")
+        .slice(0, 200);
+      const clientIp = clientAddress(request.headers).slice(0, 64);
       db.query(
-        "INSERT INTO sessions (token_hash, credential_key, expires_at, created_at, device_id, verified_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (token_hash, credential_key, expires_at, created_at, device_id, verified_at, user_id, user_agent, client_ip, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         digest(token),
         key,
@@ -990,6 +1439,9 @@ export function createAuthApp(config: AuthConfig) {
         deviceId,
         deviceId ? now() : null,
         userId,
+        userAgent || null,
+        clientIp === "unknown" ? null : clientIp,
+        now(),
       );
       if (userId !== null) {
         db.query(
@@ -1186,12 +1638,24 @@ export function createAuthApp(config: AuthConfig) {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
+    email: row.email,
     role: row.role,
     disabled: !!row.disabled,
     builtin: false,
+    totpEnabled: totpEnabled(row.id),
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
   });
+  const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+  function cleanEmail(value: unknown): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null || value === "") return null;
+    if (typeof value !== "string") return undefined;
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed) return null;
+    if (trimmed.length > 320 || !EMAIL_PATTERN.test(trimmed)) return undefined;
+    return trimmed;
+  }
   function inviteUrl(token: string) {
     return `${config.publicOrigin}/login?invite=${token}`;
   }
@@ -1235,11 +1699,6 @@ export function createAuthApp(config: AuthConfig) {
     return null;
   }
   async function admin(request: Request, path: string): Promise<Response> {
-    if (!multi)
-      return json(
-        { ok: false, error: "这个部署没有开启多账号。", multiAccount: false },
-        404,
-      );
     const principal = await authenticated(request);
     if (!principal) return unauthorized();
     if (principal.role !== "admin")
@@ -1251,6 +1710,84 @@ export function createAuthApp(config: AuthConfig) {
     )
       return json({ ok: false, error: "请求来源无效，请刷新页面重试。" }, 403);
     const rest = path.slice("/auth/admin/".length).split("/");
+    if (rest[0] === "security" && rest.length === 1) {
+      if (method === "GET") {
+        return json({
+          ok: true,
+          passwordResetEnabled: isPasswordResetEnabled(),
+          smtpConfigured: Boolean(config.smtp),
+          totpEnabled: totpEnabled(principalKey(principal)),
+        });
+      }
+      if (method === "PUT" || method === "POST") {
+        const body = await readJson(request);
+        if (body instanceof Response) return body;
+        if (
+          body.passwordResetEnabled !== undefined &&
+          typeof body.passwordResetEnabled !== "boolean"
+        ) {
+          return json(
+            { ok: false, error: "passwordResetEnabled 必须是 true / false。" },
+            400,
+          );
+        }
+        if (typeof body.passwordResetEnabled === "boolean") {
+          setSettingValue(
+            "password_reset_enabled",
+            body.passwordResetEnabled ? "1" : "0",
+          );
+        }
+        return json({
+          ok: true,
+          passwordResetEnabled: isPasswordResetEnabled(),
+          smtpConfigured: Boolean(config.smtp),
+          totpEnabled: totpEnabled(principalKey(principal)),
+        });
+      }
+      return json({ ok: false, error: "请求方法不支持。" }, 405);
+    }
+    if (rest[0] === "security" && rest[1] === "reset-link" && method === "POST") {
+      const body = await readJson(request);
+      if (body instanceof Response) return body;
+      const requestedId =
+        typeof body.accountId === "string" ? body.accountId : null;
+      if (requestedId && requestedId !== adminUserId) {
+        const target = /^u_[A-Za-z0-9_-]{12}$/.test(requestedId)
+          ? account(requestedId)
+          : null;
+        if (!target)
+          return json({ ok: false, error: "账号不存在。" }, 404);
+        db.query(
+          "DELETE FROM invites WHERE account_id = ? AND used_at IS NULL",
+        ).run(target.id);
+        const invite = newInvite("reset", 24, null, target.id, target.role);
+        recordGatewayAudit({
+          eventType: "gateway.password_reset_requested",
+          actor: { id: principal.id, name: principal.name },
+          targetType: "user",
+          targetId: target.id,
+          payload: { username: target.username, selfService: false },
+        });
+        return json({ ok: true, invite }, 201);
+      }
+      db.query(
+        "DELETE FROM invites WHERE account_id IS NULL AND kind = 'reset' AND used_at IS NULL",
+      ).run();
+      const invite = newInvite("reset", 24, null, null, "admin");
+      recordGatewayAudit({
+        eventType: "gateway.password_reset_requested",
+        actor: { id: principal.id, name: principal.name },
+        targetType: "user",
+        targetId: adminUserId,
+        payload: { username: config.username, selfService: false },
+      });
+      return json({ ok: true, invite }, 201);
+    }
+    if (!multi)
+      return json(
+        { ok: false, error: "这个部署没有开启多账号。", multiAccount: false },
+        404,
+      );
     if (
       rest[0] === "invites-enabled" &&
       rest.length === 1 &&
@@ -1310,15 +1847,19 @@ export function createAuthApp(config: AuthConfig) {
               id: adminUserId,
               username: config.username,
               displayName: config.username,
+              email: config.email ?? null,
               role: "admin",
               disabled: false,
               builtin: true,
+              totpEnabled: totpEnabled("admin"),
               createdAt: null,
               lastLoginAt: null,
             },
             ...rows.map(accountView),
           ],
           invites,
+          passwordResetEnabled: isPasswordResetEnabled(),
+          smtpConfigured: Boolean(config.smtp),
         });
       }
       if (method === "POST") {
@@ -1335,6 +1876,10 @@ export function createAuthApp(config: AuthConfig) {
         const role: "admin" | "user" = body.role === "admin" ? "admin" : "user";
         const username =
           typeof body.username === "string" ? body.username.trim() : "";
+        const email = cleanEmail(body.email);
+        if (body.email !== undefined && email === undefined) {
+          return json({ ok: false, error: "邮箱格式不正确。" }, 400);
+        }
         const problem =
           usernameProblem(username) || passwordProblem(body.password);
         if (problem) return json({ ok: false, error: problem }, 400);
@@ -1352,7 +1897,7 @@ export function createAuthApp(config: AuthConfig) {
         const id = `u_${randomBytes(9).toString("base64url")}`;
         const displayName = cleanName(body.displayName, username);
         db.query(
-          "INSERT INTO accounts (id, username, username_key, display_name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO accounts (id, username, username_key, display_name, password_hash, role, created_at, updated_at, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ).run(
           id,
           username,
@@ -1362,6 +1907,7 @@ export function createAuthApp(config: AuthConfig) {
           role,
           now(),
           now(),
+          email ?? null,
         );
         recordGatewayAudit({
           eventType: "gateway.account_created",
@@ -1436,7 +1982,19 @@ export function createAuthApp(config: AuthConfig) {
     }
     if (rest[0] === "accounts" && rest.length >= 2) {
       const id = rest[1] || "";
-      if (id === adminUserId)
+      if (id === adminUserId) {
+        if (rest.length === 3 && rest[2] === "reset" && method === "POST") {
+          db.query(
+            "DELETE FROM invites WHERE account_id IS NULL AND kind = 'reset' AND used_at IS NULL",
+          ).run();
+          return json(
+            {
+              ok: true,
+              invite: newInvite("reset", 24, null, null, "admin"),
+            },
+            201,
+          );
+        }
         return json(
           {
             ok: false,
@@ -1444,6 +2002,7 @@ export function createAuthApp(config: AuthConfig) {
           },
           400,
         );
+      }
       const row = /^u_[A-Za-z0-9_-]{12}$/.test(id) ? account(id) : null;
       if (!row) return json({ ok: false, error: "账号不存在。" }, 404);
       if (rest.length === 2 && method === "PATCH") {
@@ -1460,6 +2019,9 @@ export function createAuthApp(config: AuthConfig) {
           body.role !== "user"
         )
           return json({ ok: false, error: "role 必须是 admin 或 user。" }, 400);
+        const email = cleanEmail(body.email);
+        if (body.email !== undefined && email === undefined)
+          return json({ ok: false, error: "邮箱格式不正确。" }, 400);
         let hash: string | undefined;
         if (body.password !== undefined) {
           const problem = passwordProblem(body.password);
@@ -1537,6 +2099,10 @@ export function createAuthApp(config: AuthConfig) {
                 updatedAt,
                 id,
               );
+            if (email !== undefined)
+              db.query(
+                "UPDATE accounts SET email = ?, updated_at = ? WHERE id = ?",
+              ).run(email, updatedAt, id);
             return account(id);
           })();
           if (!updated) return json({ ok: false, error: "账号不存在。" }, 404);
@@ -1553,6 +2119,7 @@ export function createAuthApp(config: AuthConfig) {
             };
           if (body.password !== undefined) changes.passwordChanged = true;
           if (body.displayName !== undefined) changes.displayNameChanged = true;
+          if (body.email !== undefined) changes.emailChanged = true;
           if (Object.keys(changes).length > 0) {
             recordGatewayAudit({
               eventType: "gateway.account_updated",
@@ -1595,6 +2162,9 @@ export function createAuthApp(config: AuthConfig) {
             const deletedAt = now();
             db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
             db.query("DELETE FROM invites WHERE account_id = ?").run(id);
+            db.query("DELETE FROM totp_credentials WHERE principal_key = ?").run(
+              id,
+            );
             db.query("DELETE FROM accounts WHERE id = ?").run(id);
             db.query(
               "INSERT INTO account_role_versions (user_id, version) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET version = excluded.version",
@@ -1659,15 +2229,15 @@ export function createAuthApp(config: AuthConfig) {
       )
       .get(digest(token)) as InviteRow | null;
     if (!row || row.used_at !== null || row.expires_at <= now()) return null;
-    if (row.kind === "invite" && !isInvitesOpen()) return null;
-    if (row.kind === "reset") {
-      const target = row.account_id ? account(row.account_id) : null;
+    if (row.kind === "invite" && (!multi || !isInvitesOpen())) return null;
+    if (row.kind === "reset" && row.account_id !== null) {
+      if (!multi) return null;
+      const target = account(row.account_id);
       if (!target || target.disabled) return null;
     }
     return row;
   }
   async function invite(request: Request): Promise<Response> {
-    if (!multi) return json({ ok: false, error: "这个链接无效。" }, 404);
     const clientKey = digest(`client:${clientAddress(request.headers)}`);
     if (request.method === "GET") {
       const limited = tooMany(clientKey);
@@ -1682,7 +2252,11 @@ export function createAuthApp(config: AuthConfig) {
         );
       }
       const target =
-        row.kind === "reset" && row.account_id ? account(row.account_id) : null;
+        row.kind === "reset"
+          ? row.account_id
+            ? account(row.account_id)
+            : { username: config.username, display_name: config.username }
+          : null;
       return json({
         ok: true,
         kind: row.kind,
@@ -1728,6 +2302,7 @@ export function createAuthApp(config: AuthConfig) {
     }
     // 一次性：用 used_at IS NULL 条件抢占，两个并发请求只有一个成功。
     let accountId: string | null = null;
+    let builtinReset = false;
     db.transaction(() => {
       // An administrator can disable the account or close invites while Argon2 is running.
       // Recheck those conditions before consuming the token or changing a password.
@@ -1764,6 +2339,10 @@ export function createAuthApp(config: AuthConfig) {
           now(),
           now(),
         );
+      } else if (row.account_id === null) {
+        builtinReset = true;
+        setSettingValue("admin_password_hash", hash);
+        db.query("DELETE FROM sessions WHERE user_id IS NULL").run();
       } else {
         accountId = row.account_id;
         db.query(
@@ -1772,11 +2351,11 @@ export function createAuthApp(config: AuthConfig) {
         db.query("DELETE FROM sessions WHERE user_id = ?").run(accountId);
       }
       db.query("UPDATE invites SET used_by = ? WHERE token_hash = ?").run(
-        accountId,
+        accountId ?? adminUserId,
         row.token_hash,
       );
     })();
-    if (!accountId)
+    if (!accountId && !builtinReset)
       return json(
         {
           ok: false,
@@ -1787,14 +2366,18 @@ export function createAuthApp(config: AuthConfig) {
         },
         409,
       );
-    const principal = accountPrincipal(requireAccount(accountId));
+    const principal = builtinReset
+      ? adminPrincipal()
+      : accountPrincipal(requireAccount(String(accountId)));
     recordGatewayAudit({
       eventType: "gateway.invite_used",
       actor: { id: principal.id, name: principal.name },
       targetType: "user",
-      targetId: accountId,
+      targetId: accountId ?? adminUserId,
       payload: { kind: row.kind, role: row.role },
     });
+    if (totpEnabled(principalKey(principal)))
+      return startTotpChallenge(principal);
     const remember = body.remember === true;
     const token = issueSession(
       request,
@@ -1806,6 +2389,438 @@ export function createAuthApp(config: AuthConfig) {
       200,
       sessionHeaders(token, remember ? LONG_LIFETIME : undefined),
     );
+  }
+
+  function challengeToken(request: Request): string | null {
+    return cookieToken(request, TOTP_COOKIE).token;
+  }
+  function sessionHeadersWithClear(
+    token: string,
+    lifetime: number | undefined,
+  ): Headers {
+    const headers = new Headers();
+    headers.append("Set-Cookie", cookieHeader(token, lifetime));
+    headers.append("Set-Cookie", cookieHeader("", 0, TOTP_COOKIE));
+    return headers;
+  }
+  function challengeHeaders(token: string): Headers {
+    const headers = new Headers();
+    headers.append(
+      "Set-Cookie",
+      cookieHeader(token, TOTP_CHALLENGE_TTL_MS / 1000, TOTP_COOKIE),
+    );
+    headers.append("Set-Cookie", cookieHeader("", 0, COOKIE));
+    return headers;
+  }
+
+  function startTotpChallenge(principal: Principal): Response {
+    const challenge = randomBytes(32).toString("base64url");
+    db.query("DELETE FROM totp_challenges WHERE expires_at <= ?").run(now());
+    db.query(
+      "INSERT INTO totp_challenges (token_hash, principal_key, expires_at, attempts, created_at) VALUES (?, ?, ?, 0, ?)",
+    ).run(
+      digest(challenge),
+      principalKey(principal),
+      now() + TOTP_CHALLENGE_TTL_MS,
+      now(),
+    );
+    return json(
+      { ok: true, requiresTotp: true },
+      200,
+      challengeHeaders(challenge),
+    );
+  }
+
+  async function securityRoute(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    const principal = await authenticated(request);
+    if (!principal) return unauthorized();
+    const key = principalKey(principal);
+    if (path === "/auth/2fa/status" && request.method === "GET") {
+      const row = totpRow(key);
+      return json({
+        ok: true,
+        enabled: row?.enabled === 1,
+        backupCodesRemaining: backupCodeHashes(row).length,
+      });
+    }
+    if (request.method !== "POST")
+      return json({ ok: false, error: "请求方法不支持。" }, 405, {
+        Allow: "GET, POST",
+      });
+    if (request.headers.get("Origin") !== config.publicOrigin)
+      return json(
+        { ok: false, error: "请求来源无效，请刷新页面重试。" },
+        403,
+      );
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    if (path === "/auth/2fa/setup") {
+      if (totpEnabled(key))
+        return json({ ok: false, error: "两步验证已启用。" }, 400);
+      if (!(await verifyPrincipalPassword(principal, body.password)))
+        return json({ ok: false, error: "当前密码不正确。" }, 400);
+      const secret = randomBytes(20);
+      const encrypted = encryptTotpSecret(config, secret);
+      db.query(
+        "INSERT INTO totp_credentials (principal_key, secret, enabled, backup_codes, last_step, updated_at) VALUES (?, ?, 0, NULL, NULL, ?) ON CONFLICT(principal_key) DO UPDATE SET secret = excluded.secret, enabled = 0, backup_codes = NULL, last_step = NULL, updated_at = excluded.updated_at",
+      ).run(key, encrypted, now());
+      const encoded = base32Encode(secret);
+      const label = encodeURIComponent(`ChisaBot:${principal.username}`);
+      return json({
+        ok: true,
+        secret: encoded,
+        otpauthUrl: `otpauth://totp/${label}?secret=${encoded}&issuer=ChisaBot&digits=6&period=${TOTP_PERIOD_SECONDS}`,
+      });
+    }
+    if (path === "/auth/2fa/enable") {
+      const row = totpRow(key);
+      if (!row)
+        return json({ ok: false, error: "请先生成两步验证密钥。" }, 400);
+      if (row.enabled === 1)
+        return json({ ok: false, error: "两步验证已启用。" }, 400);
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      const verified = verifySecondFactor(key, code, {
+        allowBackup: false,
+        enforceReplay: false,
+        allowPending: true,
+      });
+      if (!verified.ok)
+        return json({ ok: false, error: "验证码不正确，请重试。" }, 400);
+      const backupCodes = generateBackupCodes();
+      const hashes = backupCodes.map(hashBackupCode);
+      db.query(
+        "UPDATE totp_credentials SET enabled = 1, backup_codes = ?, last_step = ?, updated_at = ? WHERE principal_key = ?",
+      ).run(JSON.stringify(hashes), verified.step ?? null, now(), key);
+      return json({ ok: true, backupCodes });
+    }
+    if (path === "/auth/2fa/disable") {
+      if (!(await verifyPrincipalPassword(principal, body.password)))
+        return json({ ok: false, error: "当前密码不正确。" }, 400);
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      if (
+        !verifySecondFactor(key, code, {
+          allowBackup: true,
+          enforceReplay: false,
+        }).ok
+      )
+        return json({ ok: false, error: "验证码或备份码不正确。" }, 400);
+      db.query("DELETE FROM totp_credentials WHERE principal_key = ?").run(key);
+      return json({ ok: true });
+    }
+    if (path === "/auth/2fa/backup-codes") {
+      if (!(await verifyPrincipalPassword(principal, body.password)))
+        return json({ ok: false, error: "当前密码不正确。" }, 400);
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      if (
+        !verifySecondFactor(key, code, {
+          allowBackup: true,
+          enforceReplay: false,
+        }).ok
+      )
+        return json({ ok: false, error: "验证码或备份码不正确。" }, 400);
+      const backupCodes = generateBackupCodes();
+      const hashes = backupCodes.map(hashBackupCode);
+      db.query(
+        "UPDATE totp_credentials SET backup_codes = ?, updated_at = ? WHERE principal_key = ?",
+      ).run(JSON.stringify(hashes), now(), key);
+      return json({ ok: true, backupCodes });
+    }
+    return json({ ok: false, error: "页面不存在。" }, 404);
+  }
+
+  async function loginTotp(request: Request): Promise<Response> {
+    if (request.method !== "POST")
+      return json({ ok: false, error: "请求方法不支持。" }, 405, {
+        Allow: "POST",
+      });
+    if (request.headers.get("Origin") !== config.publicOrigin)
+      return json(
+        { ok: false, error: "登录请求来源无效，请刷新页面重试。" },
+        403,
+      );
+    const contentType = (request.headers.get("Content-Type") || "")
+      .split(";")[0]
+      ?.trim()
+      .toLowerCase();
+    if (contentType !== "application/json")
+      return json({ ok: false, error: "请求格式无效。" }, 415);
+    const text = await request.text();
+    if (Buffer.byteLength(text) > 4096)
+      return json({ ok: false, error: "请求过长。" }, 413);
+    let body: Record<string, unknown>;
+    try {
+      body = JSON.parse(text);
+      if (!body || typeof body !== "object" || Array.isArray(body))
+        throw new Error();
+    } catch {
+      return json({ ok: false, error: "请求格式无效。" }, 400);
+    }
+    const clientKey = digest(`client:${clientAddress(request.headers)}`);
+    const limited = tooMany(clientKey);
+    if (limited) return limited;
+    const token = challengeToken(request);
+    if (!token)
+      return json(
+        { ok: false, error: "两步验证已过期，请重新登录。" },
+        401,
+      );
+    const hash = digest(token);
+    const challenge = db
+      .query(
+        "SELECT principal_key, expires_at, attempts FROM totp_challenges WHERE token_hash = ?",
+      )
+      .get(hash) as {
+      principal_key: string;
+      expires_at: number;
+      attempts: number;
+    } | null;
+    if (!challenge || challenge.expires_at <= now()) {
+      db.query("DELETE FROM totp_challenges WHERE token_hash = ?").run(hash);
+      return json(
+        { ok: false, error: "两步验证已过期，请重新登录。" },
+        401,
+      );
+    }
+    if (challenge.attempts >= TOTP_MAX_ATTEMPTS) {
+      db.query("DELETE FROM totp_challenges WHERE token_hash = ?").run(hash);
+      attempt(clientKey);
+      return json(
+        { ok: false, error: "尝试次数过多，请重新登录。" },
+        429,
+      );
+    }
+    const principal = principalForKey(challenge.principal_key);
+    if (!principal) {
+      db.query("DELETE FROM totp_challenges WHERE token_hash = ?").run(hash);
+      return json({ ok: false, error: "账号不可用。" }, 401);
+    }
+    const code = typeof body.code === "string" ? body.code.trim() : "";
+    const verified = verifySecondFactor(challenge.principal_key, code, {
+      allowBackup: true,
+      enforceReplay: true,
+    });
+    if (!verified.ok) {
+      db.query(
+        "UPDATE totp_challenges SET attempts = attempts + 1 WHERE token_hash = ?",
+      ).run(hash);
+      attempt(clientKey);
+      return json(
+        { ok: false, error: "验证码或备份码不正确，请重试。" },
+        401,
+      );
+    }
+    db.query("DELETE FROM totp_challenges WHERE token_hash = ?").run(hash);
+    db.query("DELETE FROM attempts WHERE client_key = ?").run(clientKey);
+    const lifetime = body.remember === true ? LONG_LIFETIME : SHORT_LIFETIME;
+    const session = issueSession(request, principal, lifetime);
+    return json(
+      { ok: true, next: safeNext(body.next) },
+      200,
+      sessionHeadersWithClear(
+        session,
+        body.remember === true ? lifetime : undefined,
+      ),
+    );
+  }
+
+  async function passwordResetRequest(request: Request): Promise<Response> {
+    if (request.method !== "POST")
+      return json({ ok: false, error: "请求方法不支持。" }, 405, {
+        Allow: "POST",
+      });
+    if (request.headers.get("Origin") !== config.publicOrigin)
+      return json(
+        { ok: false, error: "请求来源无效，请刷新页面重试。" },
+        403,
+      );
+    const resetKey = digest(
+      `reset:${clientAddress(request.headers)}`,
+    );
+    const limited = tooMany(resetKey);
+    if (limited) return limited;
+    const body = await readJson(request);
+    if (body instanceof Response) return body;
+    if (!isPasswordResetEnabled())
+      return json(
+        {
+          ok: false,
+          error: "自助找回密码未开启，请联系管理员生成重置链接。",
+        },
+        403,
+      );
+    if (!config.smtp)
+      return json(
+        {
+          ok: false,
+          error: "未配置邮件服务，请联系管理员生成重置链接。",
+        },
+        503,
+      );
+    const username =
+      typeof body.username === "string" ? body.username.trim() : "";
+    if (!username || username.length > 64)
+      return json({ ok: false, error: "请输入账号名。" }, 400);
+    attempt(resetKey);
+    const isAdminName =
+      username.toLowerCase() === config.username.toLowerCase();
+    let target: {
+      email: string | null;
+      username: string;
+      displayName: string;
+      accountId: string | null;
+      role: "admin" | "user";
+    } | null = null;
+    if (isAdminName) {
+      target = {
+        email: config.email ?? null,
+        username: config.username,
+        displayName: config.username,
+        accountId: null,
+        role: "admin",
+      };
+    } else if (multi) {
+      const row = db
+        .query(
+          "SELECT * FROM accounts WHERE username_key = ? AND disabled = 0",
+        )
+        .get(username.toLowerCase()) as AccountRow | null;
+      if (row) {
+        target = {
+          email: row.email,
+          username: row.username,
+          displayName: row.display_name,
+          accountId: row.id,
+          role: row.role,
+        };
+      }
+    }
+    if (target) {
+      recordGatewayAudit({
+        eventType: "gateway.password_reset_requested",
+        actor: null,
+        targetType: "user",
+        targetId: target.accountId ?? adminUserId,
+        payload: {
+          username: target.username,
+          selfService: true,
+          emailSent: Boolean(target.email && config.smtp),
+        },
+      });
+    }
+    if (target?.email && config.smtp) {
+      if (target.accountId === null) {
+        db.query(
+          "DELETE FROM invites WHERE account_id IS NULL AND kind = 'reset' AND used_at IS NULL",
+        ).run();
+      } else {
+        db.query(
+          "DELETE FROM invites WHERE account_id = ? AND kind = 'reset' AND used_at IS NULL",
+        ).run(target.accountId);
+      }
+      const invite = newInvite(
+        "reset",
+        1,
+        null,
+        target.accountId,
+        target.role,
+      );
+      try {
+        await sendSmtpMail(config.smtp, {
+          to: target.email,
+          subject: "重置你的 ChisaBot 密码",
+          text: `你好 ${target.displayName}，\n\n请在 1 小时内打开下面的链接重置密码：\n${invite.url}\n\n如果不是你本人操作，请忽略这封邮件。`,
+        });
+      } catch {
+        /* Keep the response generic; the admin can still generate a link. */
+      }
+    }
+    return json({
+      ok: true,
+      message: "如果账号存在且绑定了邮箱，重置链接已发送。",
+    });
+  }
+
+  async function sessionsRoute(request: Request): Promise<Response> {
+    const principal = await authenticated(request);
+    if (!principal) return unauthorized();
+    const path = new URL(request.url).pathname;
+    const token = sessionToken(request);
+    const currentHash = token ? digest(token) : null;
+    const ownerClause = principal.builtin ? "user_id IS NULL" : "user_id = ?";
+    const ownerParams = principal.builtin ? [] : [principal.id];
+    if (path === "/auth/sessions" && request.method === "GET") {
+      const rows = db
+        .query(
+          `SELECT token_hash, created_at, expires_at, last_seen_at, user_agent, client_ip, device_id FROM sessions WHERE ${ownerClause} AND expires_at > ? ORDER BY created_at DESC`,
+        )
+        .all(...ownerParams, now()) as {
+        token_hash: string;
+        created_at: number;
+        expires_at: number;
+        last_seen_at: number | null;
+        user_agent: string | null;
+        client_ip: string | null;
+        device_id: string | null;
+      }[];
+      return json({
+        ok: true,
+        sessions: rows.map((row) => ({
+          id: row.token_hash.slice(0, 16),
+          current: row.token_hash === currentHash,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+          lastSeenAt: row.last_seen_at,
+          userAgent: row.user_agent,
+          clientIp: row.client_ip,
+          deviceId: row.device_id,
+        })),
+      });
+    }
+    if (request.method !== "POST" && request.method !== "DELETE")
+      return json({ ok: false, error: "请求方法不支持。" }, 405);
+    if (request.headers.get("Origin") !== config.publicOrigin)
+      return json(
+        { ok: false, error: "请求来源无效，请刷新页面重试。" },
+        403,
+      );
+    if (path === "/auth/sessions/revoke-others" && request.method === "POST") {
+      const result = principal.builtin
+        ? db
+            .query(
+              "DELETE FROM sessions WHERE user_id IS NULL AND token_hash <> ?",
+            )
+            .run(currentHash ?? "")
+        : db
+            .query(
+              "DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?",
+            )
+            .run(principal.id, currentHash ?? "");
+      return json({ ok: true, revoked: result.changes });
+    }
+    const match = path.match(/^\/auth\/sessions\/([0-9a-f]{16})$/);
+    if (match && (request.method === "POST" || request.method === "DELETE")) {
+      const id = match[1] ?? "";
+      const result = principal.builtin
+        ? db
+            .query(
+              "DELETE FROM sessions WHERE user_id IS NULL AND substr(token_hash, 1, 16) = ?",
+            )
+            .run(id)
+        : db
+            .query(
+              "DELETE FROM sessions WHERE user_id = ? AND substr(token_hash, 1, 16) = ?",
+            )
+            .run(principal.id, id);
+      if (result.changes === 0)
+        return json({ ok: false, error: "会话不存在。" }, 404);
+      const headers = new Headers();
+      if (currentHash && id === currentHash.slice(0, 16)) {
+        headers.append("Set-Cookie", cookieHeader("", 0));
+      }
+      return json({ ok: true, revoked: result.changes }, 200, headers);
+    }
+    return json({ ok: false, error: "页面不存在。" }, 404);
   }
 
   async function fetch(request: Request): Promise<Response> {
@@ -1937,6 +2952,12 @@ export function createAuthApp(config: AuthConfig) {
       }
       if (path === "/auth/device-session") return await deviceSession(request);
       if (path.startsWith("/auth/admin/")) return await admin(request, path);
+      if (path.startsWith("/auth/2fa/")) return await securityRoute(request);
+      if (path === "/auth/login/totp") return await loginTotp(request);
+      if (path === "/auth/password-reset/request")
+        return await passwordResetRequest(request);
+      if (path === "/auth/sessions" || path.startsWith("/auth/sessions/"))
+        return await sessionsRoute(request);
       if (path === "/auth/invite") return await invite(request);
       if (path !== "/auth/login" && path !== "/auth/logout")
         return json({ ok: false, error: "页面不存在。" }, 404);
@@ -2022,7 +3043,7 @@ export function createAuthApp(config: AuthConfig) {
           } else {
             const ok = await Bun.password.verify(
               body.password as string,
-              config.passwordHash,
+              adminPasswordHash(),
             );
             if (ok && isAdminName) principal = adminPrincipal();
           }
@@ -2036,6 +3057,8 @@ export function createAuthApp(config: AuthConfig) {
         return json({ ok: false, error: "账号或密码不正确，请重试。" }, 401);
       }
       db.query("DELETE FROM attempts WHERE client_key = ?").run(clientKey);
+      if (totpEnabled(principalKey(principal)))
+        return startTotpChallenge(principal);
       const lifetime = body.remember === true ? LONG_LIFETIME : SHORT_LIFETIME;
       const token = issueSession(request, principal, lifetime);
       return json(
