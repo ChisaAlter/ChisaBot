@@ -1,3 +1,5 @@
+// 必须最先执行：在任何 zod schema 构造前关闭 JIT，避免严格 CSP 下 new Function 被拦截。
+import "./lib/zod-config";
 // 先于路由装好「返回」监听（见 overlay-back-install.ts）。
 import "./lib/overlay-back-install";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -8,14 +10,14 @@ import { AuthLoopNotice } from "./components/auth/auth-loop-notice";
 import { VasoOpticsDefs } from "./components/ui/vaso-optics";
 import { installLoginRedirect } from "./lib/auth/login-redirect";
 import { BootCommitMarker, reportBootStage } from "./lib/boot-status";
+import { installShowThinking } from "./lib/chat/thinking-visibility";
 import { installPhoneLayout } from "./lib/device";
 import { installFocusModality } from "./lib/focus-modality";
 import { installHaltProbe } from "./lib/halt";
-import { installPerfMode } from "./lib/perf-mode";
-import { installHotkeyOverrides } from "./lib/hotkeys/hotkeys";
-import { installPrivacyMask } from "./lib/privacy-mask";
-import { installShowThinking } from "./lib/chat/thinking-visibility";
 import { installSingleKeyShortcutsPreference } from "./lib/hotkeys/hotkey-preferences";
+import { installHotkeyOverrides } from "./lib/hotkeys/hotkeys";
+import { installPerfMode } from "./lib/perf-mode";
+import { installPrivacyMask } from "./lib/privacy-mask";
 import { installPreviewWindowBridge } from "./lib/proto-preview";
 import { installPwa } from "./lib/pwa";
 import { initResizeState } from "./lib/resize-state";
