@@ -6,6 +6,7 @@ import {
   reconnectChannelEventsNow,
   useChannelConnectionState,
 } from "@/lib/channels/use-channel-events";
+import { useT } from "@/lib/i18n";
 import { pcBridge } from "@/lib/pc-bridge";
 
 /** 断连宽限期（毫秒）：短于 3 秒的瞬时抖动不显示横幅，避免视觉干扰。 */
@@ -22,6 +23,7 @@ export function ServerConnectionBanner({
 }: {
   graceMs?: number;
 }) {
+  const t = useT();
   const connection = useChannelConnectionState();
   const [graceElapsed, setGraceElapsed] = useState(false);
 
@@ -67,9 +69,7 @@ export function ServerConnectionBanner({
           className="size-3.5 shrink-0 text-[var(--sem-warn)]"
         />
         <span className="truncate font-medium">
-          {isOffline
-            ? "当前网络已断开，恢复联网后将自动重新连接服务器。"
-            : "与服务器的实时连接已断开，正在自动重连…"}
+          {isOffline ? t("server.offline") : t("server.disconnected")}
         </span>
       </span>
       <Button
@@ -81,7 +81,7 @@ export function ServerConnectionBanner({
         variant="outline"
       >
         <IconRefresh aria-hidden="true" className="size-3" />
-        {"立即重连"}
+        {t("server.reconnectNow")}
       </Button>
     </div>
   );

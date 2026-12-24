@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { Skeleton } from "@/components/ui/skeleton";
+import { t, useT } from "@/lib/i18n";
 import { EASE_OUT, ENTRANCE_SECONDS } from "@/lib/motion";
 import { formatByteSize } from "../../../../../shared/format-bytes";
 import { Collapse } from "./collapse";
@@ -248,6 +249,7 @@ export function AttachmentStrip({
   onReturnFocusToEditor?: () => void;
   progress?: UploadProgressStore;
 }) {
+  useT();
   const occupied = images.length > 0 || files.length > 0 || failed.length > 0;
   const [previewImageId, setPreviewImageId] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
@@ -342,7 +344,7 @@ export function AttachmentStrip({
             id: image.id,
             lightbox: {
               src,
-              alt: image.alt ?? "附件",
+              alt: image.alt ?? t("attachments.label"),
               name: displayName,
             } satisfies LightboxImage,
           },
@@ -381,7 +383,7 @@ export function AttachmentStrip({
       <Collapse open={occupied}>
         <ul
           aria-hidden={!occupied}
-          aria-label={"附件"}
+          aria-label={t("attachments.label")}
           className={
             embedded
               ? "composer-attachments flex flex-wrap items-start gap-1.5 pb-2"
@@ -391,14 +393,17 @@ export function AttachmentStrip({
         >
           {images.map((image) => {
             const previewSrc = resolveImagePreviewSrc(image);
-            const imageLabel = image.alt ?? "附件";
+            const imageLabel = image.alt ?? t("attachments.label");
             const compressionLabel = formatCompressedBytesLabel(
               image.originalSize,
               image.compressedSize,
             );
             const previewTitle = compressionLabel
-              ? `预览 ${imageLabel}（已压缩：${compressionLabel}）`
-              : `预览 ${imageLabel}`;
+              ? t("attach.previewCompressed", {
+                  name: imageLabel,
+                  size: compressionLabel,
+                })
+              : t("attach.preview", { name: imageLabel });
             const progressKey =
               image.progressKey ?? uploadKey(image.alt, image.size);
 
@@ -418,8 +423,11 @@ export function AttachmentStrip({
                     <Skeleton
                       aria-label={
                         compressionLabel
-                          ? `${imageLabel}（${compressionLabel}），正在上传`
-                          : `${imageLabel}，正在上传`
+                          ? t("attach.uploadingCompressed", {
+                              name: imageLabel,
+                              size: compressionLabel,
+                            })
+                          : t("attach.uploading", { name: imageLabel })
                       }
                       className="size-20 rounded-xl"
                       role="img"
@@ -462,7 +470,9 @@ export function AttachmentStrip({
                       <span
                         className="pointer-events-none absolute inset-x-1 bottom-1 truncate rounded bg-background/85 px-1 text-center text-[10px] text-foreground tabular-nums shadow-xs"
                         data-testid="attachment-compressed-size"
-                        title={`已自动压缩：${compressionLabel}`}
+                        title={t("attach.autoCompressed", {
+                          size: compressionLabel,
+                        })}
                       >
                         {compressionLabel}
                       </span>
@@ -471,7 +481,7 @@ export function AttachmentStrip({
                 )}
                 <RemoveButton
                   buttonRef={(node) => bindRemoveButtonRef(image.id, node)}
-                  name={image.alt ?? "附件"}
+                  name={image.alt ?? t("attachments.label")}
                   onRemove={() => {
                     scheduleFocusAfterRemoval(image.id);
                     onRemove(image.id);
@@ -525,7 +535,7 @@ export function AttachmentStrip({
                     className="truncate text-muted-foreground text-xs"
                     title={
                       file.mayTruncate === true
-                        ? "该模型读取此文件的头 120,000 个字符。"
+                        ? t("attach.truncateNote")
                         : undefined
                     }
                   >
@@ -533,7 +543,7 @@ export function AttachmentStrip({
                       space: "",
                       kbDecimals: "round",
                     })}
-                    {file.mayTruncate === true ? "· 可能被截断" : null}
+                    {file.mayTruncate === true ? t("attach.mayTruncate") : null}
                   </p>
                 )}
               </div>
@@ -568,7 +578,9 @@ export function AttachmentStrip({
                   {upload.reason}
                 </p>
                 <button
-                  aria-label={`重试上传 ${upload.name}`}
+                  aria-label={t("attach.retryUpload", {
+                    name: upload.name,
+                  })}
                   className="touch-target relative flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 text-xs text-foreground hover:bg-muted"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -577,7 +589,7 @@ export function AttachmentStrip({
                   type="button"
                 >
                   <IconRefresh className="size-3 shrink-0" />
-                  {"重试"}
+                  {t("attach.retry")}
                 </button>
               </div>
               <RemoveButton
@@ -660,9 +672,10 @@ function RemoveButton({
   name: string;
   onRemove: () => void;
 }) {
+  useT();
   return (
     <button
-      aria-label={`移除 ${name}`}
+      aria-label={t("attach.remove", { name })}
       // `touch-target` widens the hit area to 44×44 with a pseudo-element (styles.css) while the
       // drawn circle stays 20px: a finger could not reliably land on the visible dot.
       className="touch-target absolute top-1 right-1 z-10 grid size-5 place-items-center rounded-full border border-border bg-background/90 text-muted-foreground shadow-sm outline-none transition-colors hover:text-foreground"
@@ -683,14 +696,15 @@ function RemoveButton({
  * whole text exactly as it will be sent.
  */
 function PastedTextPreview({ name, text }: { name: string; text: string }) {
+  useT();
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
-        aria-label={`预览 ${name}`}
+        aria-label={t("attach.preview", { name })}
         className="block w-full truncate text-left font-medium text-xs underline-offset-2 hover:underline"
         onClick={() => setOpen(true)}
-        title={`${name}（点开预览）`}
+        title={t("attach.openPreview", { name })}
         type="button"
       >
         {name}
@@ -727,10 +741,13 @@ function UploadPercent({
   progressKey: string;
   store: UploadProgressStore | undefined;
 }) {
+  useT();
   const percent = useUploadPercent(store, progressKey);
   return (
     <p className={className} data-testid="upload-percent">
-      {percent === undefined ? "上传中…" : `上传中 ${percent}%`}
+      {percent === undefined
+        ? t("attach.uploadingEllipsis")
+        : t("attach.uploadingPercent", { percent })}
     </p>
   );
 }

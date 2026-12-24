@@ -8,6 +8,7 @@ import {
 import type * as React from "react";
 import { useRef } from "react";
 import { useElementSync } from "@/hooks";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "../../ui/button";
 import type { ComposerShape } from "./dock-geometry";
@@ -34,6 +35,7 @@ type UseComposerShapeParams = {
 };
 
 export function useComposerShape(params: UseComposerShapeParams) {
+  useT();
   const {
     attachmentsEnabled,
     compact,
@@ -78,7 +80,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
   const renderAttachButton = (inToolbar: boolean) =>
     attachmentsEnabled || handsOff ? (
       <Button
-        aria-label={"附加文件"}
+        aria-label={t("composer.attachFile")}
         className={cn("glass-composer-icon", inToolbar && "cmp-attach-btn")}
         disabled={disabled}
         onClick={openFilePicker}
@@ -90,7 +92,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
       </Button>
     ) : compact ? (
       <Button
-        aria-label={"更多消息选项不可用"}
+        aria-label={t("composer.moreOptionsUnavailable")}
         className={cn(
           "glass-composer-icon disabled:opacity-40",
           inToolbar && "cmp-attach-btn",
@@ -106,12 +108,16 @@ export function useComposerShape(params: UseComposerShapeParams) {
 
   const expandToggle = compact ? (
     <Button
-      aria-label={expanded ? "收起输入框选项" : "展开输入框选项"}
+      aria-label={
+        expanded ? t("composer.collapseOptions") : t("composer.expandOptions")
+      }
       className="glass-composer-icon shrink-0"
       data-testid={expanded ? "composer-collapse" : "composer-expand"}
       onClick={() => setExpanded(!expanded)}
       size="icon"
-      title={expanded ? "收起输入框选项" : "展开输入框选项"}
+      title={
+        expanded ? t("composer.collapseOptions") : t("composer.expandOptions")
+      }
       type="button"
       variant="ghost"
     >
@@ -126,13 +132,15 @@ export function useComposerShape(params: UseComposerShapeParams) {
 
   const conversationShapeToggle = conversation ? (
     <Button
-      aria-label={conversationNarrow ? "切换为宽条输入框" : "切换为窄条输入框"}
+      aria-label={
+        conversationNarrow ? t("composer.toWide") : t("composer.toNarrow")
+      }
       aria-pressed={conversationNarrow}
       className="glass-composer-icon shrink-0"
       data-testid="composer-shape-toggle"
       onClick={() => onConversationNarrowChange(!conversationNarrow)}
       size="icon"
-      title={conversationNarrow ? "切换为宽条输入框" : "切换为窄条输入框"}
+      title={conversationNarrow ? t("composer.toWide") : t("composer.toNarrow")}
       type="button"
       variant="ghost"
     >
@@ -146,7 +154,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
 
   const spotlightButton = (
     <Button
-      aria-label={"助理快捷指令与随手问 (Alt+Space)"}
+      aria-label={t("composer.spotlight")}
       className="glass-composer-icon cmp-tool-icon"
       data-testid="composer-spotlight-btn"
       disabled={disabled}
@@ -154,7 +162,7 @@ export function useComposerShape(params: UseComposerShapeParams) {
         window.dispatchEvent(new CustomEvent("chisabot-spotlight"))
       }
       size="icon"
-      title={"助理快捷指令与随手问 (Alt+Space)"}
+      title={t("composer.spotlight")}
       type="button"
       variant="ghost"
     >

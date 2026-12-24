@@ -14,9 +14,9 @@ import {
   botPermissionQueryOptions,
   useSetBotPermission,
 } from "@/lib/bot-permission";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
-  BOT_PERMISSION_INFO,
   BOT_PERMISSION_MODES,
   type BotPermissionMode,
 } from "../../../../shared/bot-permission";
@@ -25,6 +25,16 @@ const ICON: Record<BotPermissionMode, typeof IconHandStop> = {
   ask: IconHandStop,
   full: IconAlertCircle,
 };
+
+function permLabel(mode: BotPermissionMode): string {
+  return mode === "full" ? t("perm.fullLabel") : t("perm.askLabel");
+}
+function permShort(mode: BotPermissionMode): string {
+  return mode === "full" ? t("perm.fullShort") : t("perm.askShort");
+}
+function permDescription(mode: BotPermissionMode): string {
+  return mode === "full" ? t("perm.fullDesc") : t("perm.askDesc");
+}
 
 /**
  * 输入框左下角权限开关「请求批准 / 完全访问」：
@@ -39,6 +49,7 @@ function PermissionChipImpl({
   agentId: string;
   disabled?: boolean;
 }) {
+  useT();
   const state = useQuery(botPermissionQueryOptions(agentId));
   const agent = useQuery(agentQueryOptions(agentId));
   const botName = agent.data?.name;
@@ -61,11 +72,13 @@ function PermissionChipImpl({
     try {
       const done = await choose(next);
       if (done) {
-        toast.success(next === "full" ? "已开启完全访问" : "已改为请求批准");
+        toast.success(
+          next === "full" ? t("perm.enabledFull") : t("perm.changedAsk"),
+        );
       }
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "权限没保存上，请重试",
+        error instanceof Error ? error.message : t("perm.saveFailed"),
       );
     }
   }
@@ -90,7 +103,9 @@ function PermissionChipImpl({
     event.preventDefault();
   }
 
-  const title = `应如何批准${botName ? `「${botName}」` : "机器人"}的操作？`;
+  const title = botName
+    ? t("perm.titleWithBot", { name: botName })
+    : t("perm.title");
   return (
     <Popover.Root
       open={open}
@@ -108,7 +123,7 @@ function PermissionChipImpl({
       <Popover.Trigger
         aria-expanded={open}
         aria-haspopup="menu"
-        aria-label={`权限：${BOT_PERMISSION_INFO[mode].label}`}
+        aria-label={t("perm.aria", { label: permLabel(mode) })}
         className={cn(
           "perm-chip shrink-0",
           `is-${mode}`,
@@ -120,8 +135,8 @@ function PermissionChipImpl({
         disabled={disabled || state.isError || saving}
         title={
           state.isError
-            ? (state.error?.message ?? "无法读取机器人权限")
-            : `${BOT_PERMISSION_INFO[mode].label}：${BOT_PERMISSION_INFO[mode].description}`
+            ? (state.error?.message ?? t("perm.readFailed"))
+            : `${permLabel(mode)}：${permDescription(mode)}`
         }
         type="button"
       >
@@ -133,9 +148,7 @@ function PermissionChipImpl({
         ) : (
           <Icon aria-hidden="true" className="perm-chip-icon" />
         )}
-        <span className="perm-chip-label">
-          {BOT_PERMISSION_INFO[mode].short}
-        </span>
+        <span className="perm-chip-label">{permShort(mode)}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner
@@ -158,11 +171,11 @@ function PermissionChipImpl({
                 onClick={() => setOpen(false)}
                 to="/settings/approvals"
               >
-                {"了解更多"}
+                {t("perm.learnMore")}
               </Link>
             </div>
             <div
-              aria-label="权限档位"
+              aria-label={t("perm.levels")}
               className="perm-popover-list"
               onKeyDown={onKeyDown}
               ref={listRef}
@@ -193,10 +206,10 @@ function PermissionChipImpl({
                     />
                     <span className="perm-option-text">
                       <span className="perm-option-title">
-                        {BOT_PERMISSION_INFO[option].label}
+                        {permLabel(option)}
                       </span>
                       <span className="perm-option-sub">
-                        {BOT_PERMISSION_INFO[option].description}
+                        {permDescription(option)}
                       </span>
                     </span>
                     <IconCheck
@@ -208,9 +221,7 @@ function PermissionChipImpl({
               })}
             </div>
             {state.data && !state.data.stored ? (
-              <p className="perm-popover-foot">
-                {"没单独设过：现在沿用 设置 → 权限与审批 里「操作你的电脑」。"}
-              </p>
+              <p className="perm-popover-foot">{t("perm.inheritNote")}</p>
             ) : null}
           </Popover.Popup>
         </Popover.Positioner>

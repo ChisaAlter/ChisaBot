@@ -27,6 +27,7 @@ import {
   workCallState,
   workTimeline,
 } from "@/lib/chat/work-steps";
+import { useT } from "@/lib/i18n";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -123,9 +124,7 @@ export function workSeconds(turnKey: string, now = Date.now()): number | null {
   const start = startedAt.get(turnKey);
   if (start === undefined) return null;
   remember(finishedAt, turnKey, Math.max(start, now));
-  const seconds = Math.round(
-    ((finishedAt.get(turnKey) ?? now) - start) / 1000,
-  );
+  const seconds = Math.round(((finishedAt.get(turnKey) ?? now) - start) / 1000);
   return seconds >= 1 ? seconds : null;
 }
 
@@ -217,10 +216,7 @@ type WorkRowProps = {
   onOpenChange?: (open: boolean) => void;
 };
 
-function sameCalls(
-  a: readonly WorkCall[],
-  b: readonly WorkCall[],
-): boolean {
+function sameCalls(a: readonly WorkCall[], b: readonly WorkCall[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -301,6 +297,7 @@ export const WorkRow = memo(function WorkRow({
   open: controlledOpen,
   onOpenChange,
 }: WorkRowProps) {
+  const t = useT();
   const scope = useConversationScope();
   const threadId = scope?.threadId;
   const storedShowThinking = useShowThinking();
@@ -378,7 +375,9 @@ export const WorkRow = memo(function WorkRow({
 
   const cleanReasoning = showThinking ? liveReasoning.trim() : "";
   const hasReasoning = cleanReasoning.length > 0;
-  const workCount = effectiveCalls.filter((call) => isWorkCall(call.name)).length;
+  const workCount = effectiveCalls.filter((call) =>
+    isWorkCall(call.name),
+  ).length;
   const hasRunningCall =
     live &&
     effectiveCalls.some(
@@ -386,12 +385,13 @@ export const WorkRow = memo(function WorkRow({
         isWorkCall(call.name) && workCallState(call, true) === "running",
     );
   const summary = live && workCount > 0 ? summarizeWork(effectiveCalls) : null;
-  const done = !live && workCount > 0 ? summarizeDoneWork(effectiveCalls) : null;
+  const done =
+    !live && workCount > 0 ? summarizeDoneWork(effectiveCalls) : null;
 
   const isWaitingApproval = awaitingApproval && !live;
   const text = isWaitingApproval
     ? hasReasoning || workCount > 0
-      ? "等待你确认"
+      ? t("work.waitingApproval")
       : null
     : live
       ? statusLabel && (hasReasoning || workCount > 0)
@@ -399,18 +399,18 @@ export const WorkRow = memo(function WorkRow({
         : hasRunningCall && summary
           ? summary.current
           : hasReasoning
-            ? "思考中"
+            ? t("work.thinking")
             : summary
               ? summary.current
               : null
       : done && hasReasoning
         ? done.generic && !done.failed && !done.stopped
-          ? `已思考并完成 ${workCount} 步`
-          : `已思考 · ${done.label}`
+          ? t("work.thoughtDoneSteps", { count: workCount })
+          : t("work.thoughtWith", { label: done.label })
         : done
           ? done.label
           : hasReasoning
-            ? "已思考"
+            ? t("work.thought")
             : null;
 
   if (text === null) return null;
@@ -423,20 +423,29 @@ export const WorkRow = memo(function WorkRow({
       : doneSeconds;
   const metaFailed =
     !live && done?.failed && !done.label.includes("步失败") ? done.failed : 0;
-  const failedText = metaFailed ? `，${metaFailed} 步失败` : "";
-  const toggleWord = hasReasoning && workCount === 0 ? "思考过程" : "步骤";
+  const failedText = metaFailed
+    ? t("work.failedSuffix", { count: metaFailed })
+    : "";
+  const toggleWord =
+    hasReasoning && workCount === 0
+      ? t("work.thinkingProcess")
+      : t("work.steps");
   // 当关闭思考显示且仅有工具步进行中时，仅在失败或完成后展示克制耗时，避免把纯思考秒表外露。
   const showSeconds =
     seconds !== null && seconds >= 1 && (showThinking || workCount > 0);
   const metaText = [
-    metaFailed ? `${metaFailed} 步失败` : "",
-    showSeconds ? `${seconds} 秒` : "",
+    metaFailed ? t("work.done.failed", { count: metaFailed }) : "",
+    showSeconds ? t("work.seconds", { count: seconds }) : "",
   ]
     .filter(Boolean)
     .join(" · ");
 
   const liveReasoningPreview =
-    showThinking && live && !statusLabel && text === "思考中" && hasReasoning
+    showThinking &&
+    live &&
+    !statusLabel &&
+    text === t("work.thinking") &&
+    hasReasoning
       ? reasoningPreviewLine(cleanReasoning)
       : "";
 
@@ -448,7 +457,11 @@ export const WorkRow = memo(function WorkRow({
       ref={rootRef}
     >
       <TurnTimeline
-        ariaLabel={`${text}${failedText}，切换${toggleWord}`}
+        ariaLabel={t("work.toggleAria", {
+          text,
+          failed: failedText,
+          word: toggleWord,
+        })}
         bodyClassName="chat-work-steps max-h-80 overflow-y-auto"
         bodyTestId="chat-work-steps"
         className={embedded ? "is-embedded" : undefined}
@@ -484,7 +497,7 @@ export const WorkRow = memo(function WorkRow({
             {hasReasoning ? (
               <TurnTimelineNode
                 state={live && !hasRunningCall ? "running" : "done"}
-                title={live ? "思考中" : "思考过程"}
+                title={live ? t("work.thinking") : t("work.thinkingProcess")}
               >
                 <div
                   className="tl-thought-box chat-work-reasoning"
@@ -499,7 +512,10 @@ export const WorkRow = memo(function WorkRow({
               <ol className="tl-steps-list chat-work-steps-list">
                 {steps.length === 0 ? (
                   <li>
-                    <TurnTimelineNode state="running" title="正在准备" />
+                    <TurnTimelineNode
+                      state="running"
+                      title={t("work.preparing")}
+                    />
                   </li>
                 ) : (
                   steps.map((item, index) => (

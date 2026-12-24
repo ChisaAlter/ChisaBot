@@ -47,6 +47,7 @@ import {
   isHotkeyCaptureActive,
   matchesHotkey,
 } from "@/lib/hotkeys/hotkeys";
+import { t, useT } from "@/lib/i18n";
 import {
   DURATION_MS,
   preferredScrollBehavior,
@@ -324,7 +325,11 @@ export function VirtualTranscriptRows({
           startMargin={startMargin}
         >
           {(cell) => (
-            <div className={CELL_CLASS} data-virtual-cell={cell.id} key={cell.id}>
+            <div
+              className={CELL_CLASS}
+              data-virtual-cell={cell.id}
+              key={cell.id}
+            >
               {cell.node}
             </div>
           )}
@@ -332,7 +337,11 @@ export function VirtualTranscriptRows({
       ) : (
         <div data-virtual-fallback="zero-viewport">
           {fallbackCells?.map((cell) => (
-            <div className={CELL_CLASS} data-virtual-cell={cell.id} key={cell.id}>
+            <div
+              className={CELL_CLASS}
+              data-virtual-cell={cell.id}
+              key={cell.id}
+            >
               {cell.node}
             </div>
           ))}
@@ -396,7 +405,14 @@ export function useVirtuaDataLayer<Row extends { id: string }>(
         return scrollToMessage(id, options);
       },
     }),
-    [items, prependHistory, scrollToEnd, scrollToMessage, handleRef, viewportRef],
+    [
+      items,
+      prependHistory,
+      scrollToEnd,
+      scrollToMessage,
+      handleRef,
+      viewportRef,
+    ],
   );
 }
 
@@ -423,7 +439,8 @@ function localSnippetAround(
   const needle = query.trim().toLocaleLowerCase();
   const at = needle ? lower.indexOf(needle) : -1;
   if (at < 0) {
-    const snippet = clean.length > radius * 2 ? `${clean.slice(0, radius * 2)}…` : clean;
+    const snippet =
+      clean.length > radius * 2 ? `${clean.slice(0, radius * 2)}…` : clean;
     return { snippet, highlight: { start: 0, end: 0 } };
   }
   const start = Math.max(0, at - radius);
@@ -459,12 +476,12 @@ function formatHitTimestamp(
   const base = sameDay
     ? `${hh}:${mm}`
     : `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${hh}:${mm}`;
-  return approximate ? `约 ${base}` : base;
+  return approximate ? t("find.approxTime", { time: base }) : base;
 }
 
 function roleLabelOf(role: string | null | undefined): string {
-  if (role === "user") return "用户";
-  if (role === "assistant") return "助手";
+  if (role === "user") return t("find.roleUser");
+  if (role === "assistant") return t("find.roleAssistant");
   return "";
 }
 
@@ -489,6 +506,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
   channelId?: string;
   onLoadMessageWindow?: (messageId: string) => Promise<boolean>;
 }) {
+  useT();
   const [query, setQuery] = useState("");
   const [listOpen, setListOpen] = useState(false);
   const trimmedQuery = query.trim();
@@ -500,7 +518,11 @@ export function TranscriptFindBar<Row extends { id: string }>({
 
   const localHits = useMemo<TranscriptFindHit[]>(() => {
     if (!trimmedQuery) return [];
-    const matchedIds = findTranscriptMatches(dataLayer.items, trimmedQuery, textOf);
+    const matchedIds = findTranscriptMatches(
+      dataLayer.items,
+      trimmedQuery,
+      textOf,
+    );
     if (matchedIds.length === 0) return [];
     const byId = new Map(dataLayer.items.map((item) => [item.id, item]));
     return matchedIds.map((id) => {
@@ -567,10 +589,10 @@ export function TranscriptFindBar<Row extends { id: string }>({
       serverSearch.isError &&
       !serverSearch.isSearching
     ) {
-      return "服务端搜索暂不可用，当前仅搜索已加载消息";
+      return t("find.serverUnavailable");
     }
     if (hasServerData && serverSearch.data?.backfillComplete === false) {
-      return "历史索引补齐中，结果可能不完整";
+      return t("find.backfillPending");
     }
     return null;
   }, [
@@ -586,18 +608,23 @@ export function TranscriptFindBar<Row extends { id: string }>({
   const hitIdsKey = useMemo(() => hits.map((h) => h.id).join("\0"), [hits]);
   const [prevQuery, setPrevQuery] = useState(trimmedQuery);
   const [prevHitIdsKey, setPrevHitIdsKey] = useState(hitIdsKey);
-  const [current, setCurrent] = useState(hits.length > 0 ? hits.length - 1 : -1);
+  const [current, setCurrent] = useState(
+    hits.length > 0 ? hits.length - 1 : -1,
+  );
 
   if (prevQuery !== trimmedQuery) {
     setPrevQuery(trimmedQuery);
     setPrevHitIdsKey(hitIdsKey);
     setCurrent(hits.length > 0 ? hits.length - 1 : -1);
   } else if (prevHitIdsKey !== hitIdsKey) {
-    const prevTargetId = current >= 0 ? prevHitIdsKey.split("\0")[current] : undefined;
+    const prevTargetId =
+      current >= 0 ? prevHitIdsKey.split("\0")[current] : undefined;
     setPrevHitIdsKey(hitIdsKey);
     if (prevTargetId) {
       const nextIndex = hits.findIndex((h) => h.id === prevTargetId);
-      setCurrent(nextIndex >= 0 ? nextIndex : hits.length > 0 ? hits.length - 1 : -1);
+      setCurrent(
+        nextIndex >= 0 ? nextIndex : hits.length > 0 ? hits.length - 1 : -1,
+      );
     } else {
       setCurrent(hits.length > 0 ? hits.length - 1 : -1);
     }
@@ -645,7 +672,9 @@ export function TranscriptFindBar<Row extends { id: string }>({
         }
         frame = requestAnimationFrame(mark);
       };
-      const isLoaded = layerRef.current.items.some((item) => item.id === target);
+      const isLoaded = layerRef.current.items.some(
+        (item) => item.id === target,
+      );
       if (!isLoaded && loadWindowRef.current) {
         void loadWindowRef.current(target).then(() => {
           if (!signal.aborted) {
@@ -670,10 +699,12 @@ export function TranscriptFindBar<Row extends { id: string }>({
   return (
     <search
       aria-hidden={leaving || undefined}
-      aria-label="在对话中查找"
+      aria-label={t("find.inConversation")}
       className={cn(
         "absolute top-12 right-4 z-find-bar flex flex-col items-end gap-1.5 transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
-        leaving ? "pointer-events-none -translate-y-1 opacity-0" : "ch-content-enter",
+        leaving
+          ? "pointer-events-none -translate-y-1 opacity-0"
+          : "ch-content-enter",
       )}
       data-testid={leaving ? undefined : "transcript-find"}
       inert={leaving}
@@ -683,7 +714,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
         data-surface="elevated"
       >
         <Input
-          aria-label="查找"
+          aria-label={t("find.find")}
           autoFocus
           className="h-7 w-44"
           dir="auto"
@@ -701,7 +732,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
               step(event.shiftKey ? 1 : -1);
             }
           }}
-          placeholder="在对话中查找"
+          placeholder={t("find.inConversation")}
           value={query}
         />
         <span
@@ -714,7 +745,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
             : ""}
         </span>
         <Button
-          aria-label="上一个"
+          aria-label={t("find.previous")}
           disabled={hits.length === 0}
           onClick={() => step(-1)}
           size="icon-sm"
@@ -723,7 +754,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
           <IconChevronUp />
         </Button>
         <Button
-          aria-label="下一个"
+          aria-label={t("find.next")}
           disabled={hits.length === 0}
           onClick={() => step(1)}
           size="icon-sm"
@@ -733,7 +764,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
         </Button>
         <Button
           aria-expanded={listOpen}
-          aria-label="匹配列表"
+          aria-label={t("find.matchList")}
           className={cn(
             listOpen && "bg-primary/15 text-primary hover:bg-primary/20",
           )}
@@ -746,7 +777,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
           <IconList />
         </Button>
         <Button
-          aria-label="关闭查找"
+          aria-label={t("find.close")}
           onClick={onClose}
           size="icon-sm"
           variant="ghost"
@@ -768,13 +799,13 @@ export function TranscriptFindBar<Row extends { id: string }>({
 
       {listOpen && trimmedQuery && hits.length > 0 ? (
         <section
-          aria-label="匹配消息列表"
+          aria-label={t("find.matchMessages")}
           className="w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--line-strong)] p-1.5 shadow-md"
           data-surface="elevated"
           data-testid="transcript-find-popover"
         >
           <div className="flex items-center justify-between px-2.5 py-1 text-[11px] text-muted-foreground">
-            <span>{"在对话中查找 · 匹配消息"}</span>
+            <span>{t("find.matchesHeader")}</span>
             <span className="tabular-nums">
               {`${hits.length === 0 ? 0 : current + 1} / ${displayTotal}`}
             </span>
@@ -812,7 +843,8 @@ export function TranscriptFindBar<Row extends { id: string }>({
                           : "bg-muted text-muted-foreground",
                       )}
                     >
-                      {roleLabel || (hit.loaded ? "消息" : "历史")}
+                      {roleLabel ||
+                        (hit.loaded ? t("find.message") : t("find.history"))}
                     </span>
                     {ts ? (
                       <span

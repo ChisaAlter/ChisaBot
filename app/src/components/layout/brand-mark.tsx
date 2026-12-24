@@ -15,6 +15,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useTimeout } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import { usePresenceMount } from "@/lib/motion";
 import {
   saveUserPreferencesMutationOptions,
@@ -95,13 +96,14 @@ export function BrandAvatar({ size = 24 }: { size?: number }) {
 
 /** 顶栏里的品牌名，点一下就能改。`avatar={false}`：头像已经在旁边的圆形主页按钮里。 */
 export function BrandMark({ avatar = true }: { avatar?: boolean } = {}) {
+  const t = useT();
   const { accent, rest } = useBrandName();
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
-            aria-label={`${accent}${rest}，点击修改名称`}
+            aria-label={t("brand.renameAria", { name: `${accent}${rest}` })}
             className="brand-mark-btn"
             onClick={() => openAccountDialog("brand")}
             type="button"
@@ -112,7 +114,7 @@ export function BrandMark({ avatar = true }: { avatar?: boolean } = {}) {
         <BrandWordmark accent={accent} rest={rest} />
       </TooltipTrigger>
       <TooltipContent side="bottom" sideOffset={8}>
-        {"点击修改名称"}
+        {t("brand.clickToRename")}
       </TooltipContent>
     </Tooltip>
   );
@@ -125,6 +127,7 @@ export function BrandDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const t = useT();
   const formMount = usePresenceMount(open);
   return (
     <Dialog
@@ -136,12 +139,10 @@ export function BrandDialog({
     >
       <DialogContent className="glass-modal brand-dialog max-w-[400px]">
         <DialogTitle className="font-semibold text-lg">
-          {"修改名称"}
+          {t("brand.rename")}
         </DialogTitle>
         <DialogDescription className="text-xs">
-          {
-            "自定义左上角显示的名字。只对你自己生效。"
-          }
+          {t("brand.renameDescription")}
         </DialogDescription>
         {formMount.mounted ? (
           <BrandForm onSaved={() => onOpenChange(false)} />
@@ -152,6 +153,7 @@ export function BrandDialog({
 }
 
 function BrandForm({ onSaved }: { onSaved: () => void }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const { userId } = useUserPreferences();
   const current = useBrandName();
@@ -186,7 +188,7 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
       </div>
       <div className="brand-fields">
         <label className="profile-field">
-          <span>{"名称前半段"}</span>
+          <span>{t("brand.firstHalf")}</span>
           <Input
             autoFocus
             maxLength={24}
@@ -196,7 +198,7 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
           />
         </label>
         <label className="profile-field">
-          <span>{"名称后半段"}</span>
+          <span>{t("brand.secondHalf")}</span>
           <Input
             maxLength={24}
             onChange={(e) => setRest(e.target.value)}
@@ -207,7 +209,9 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
       </div>
       {save.isError ? (
         <p className="text-destructive text-xs" role="alert">
-          {save.error instanceof Error ? save.error.message : "保存失败"}
+          {save.error instanceof Error
+            ? save.error.message
+            : t("brand.saveFailed")}
         </p>
       ) : null}
       <div className="brand-actions">
@@ -219,10 +223,10 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
           type="button"
           variant="ghost"
         >
-          {"恢复默认"}
+          {t("brand.restoreDefault")}
         </Button>
         <Button disabled={!dirty} feedback="save" mutation={save} type="submit">
-          {"保存"}
+          {t("common.save")}
         </Button>
       </div>
     </form>

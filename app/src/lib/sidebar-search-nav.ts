@@ -7,6 +7,7 @@
  * 每个 option 一直带 `aria-selected`（高亮的那条是 true，其余 false），输入框（combobox）用
  * `aria-controls` 指向 listbox、`aria-activedescendant` 指向高亮的 option，读屏能念出来。
  */
+import { t } from "@/lib/i18n";
 import { scrollIntoViewWithin } from "@/lib/scroll-within";
 
 export const SEARCH_RESULTS_ID = "sidebar-search-results";
@@ -98,7 +99,7 @@ export function clearSearchActive(root?: ParentNode | null) {
 export function searchHitWhen(
   relative: string | undefined,
 ): string | undefined {
-  return relative ? `最近活动 ${relative}` : undefined;
+  return relative ? t("sidebar.recentActivity", { time: relative }) : undefined;
 }
 
 /** 摘要里的 markdown 图片（含被截断、没收尾的）。 */
@@ -118,8 +119,9 @@ export function cleanSearchSnippet(
   if (!cuts.length) return { snippet, highlight };
   let out = "";
   let at = 0;
+  const imagePlaceholder = t("sidebar.imagePlaceholder");
   for (const cut of cuts) {
-    out += snippet.slice(at, cut.from) + SNIPPET_IMAGE_ZH;
+    out += snippet.slice(at, cut.from) + imagePlaceholder;
     at = cut.to;
   }
   out += snippet.slice(at);

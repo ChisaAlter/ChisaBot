@@ -18,6 +18,7 @@ import {
   useReadMark,
 } from "@/lib/conversations/thread-inbox";
 import { WORKER_RESULT_MARKER } from "@/lib/conversations/workers";
+import { t, useT } from "@/lib/i18n";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import type {
   MidTurnTriageInfo,
@@ -128,10 +129,11 @@ export function VisibleApprovalPoll({ enabled }: { enabled: boolean }) {
 
 /** 回答期间发的这条刚被机器人读到（DESIGN.md §38.1），几秒后淡出。 */
 export function ReadMark({ messageId }: { messageId: string }) {
+  const t = useT();
   return useReadMark(messageId) ? (
     <div className="flex justify-end">
       <span className="queued-read-mark" data-testid="queued-read">
-        {"已读取"}
+        {t("transcript.read")}
       </span>
     </div>
   ) : null;
@@ -155,6 +157,7 @@ export function DirectDeliveryHint({
 }: {
   delivery: DirectDeliveryState;
 }) {
+  const t = useT();
   const dotClass =
     delivery.status === "failed"
       ? "triage-dot is-danger"
@@ -164,11 +167,11 @@ export function DirectDeliveryHint({
   const label =
     delivery.status === "failed"
       ? delivery.error
-        ? `没发出去 · ${delivery.error}`
-        : "没发出去"
+        ? t("transcript.notSentWithError", { error: delivery.error })
+        : t("transcript.notSent")
       : delivery.status === "paused"
-        ? "已暂停 · 等待继续发送"
-        : "待发出";
+        ? t("transcript.pausedWaiting")
+        : t("transcript.pendingSend");
   return (
     <div
       className="user-triage-hint self-end"
@@ -188,7 +191,9 @@ export function DirectDeliveryHint({
           type="button"
         >
           {delivery.retryLabel ??
-            (delivery.status === "paused" ? "发送这条" : "重试")}
+            (delivery.status === "paused"
+              ? t("transcript.sendThis")
+              : t("common.retry"))}
         </button>
       ) : null}
       {delivery.onWithdraw ? (
@@ -198,7 +203,7 @@ export function DirectDeliveryHint({
           onClick={delivery.onWithdraw}
           type="button"
         >
-          {delivery.withdrawLabel ?? "撤回"}
+          {delivery.withdrawLabel ?? t("msg.withdraw")}
         </button>
       ) : null}
     </div>
@@ -212,13 +217,13 @@ function overridePillLabel(
 ): string | null {
   switch (override) {
     case "stop_demoted_worker":
-      return "停止后台任务";
+      return t("triage.stopBackgroundTask");
     case "restore_interrupted_to_background":
-      return "改放后台继续";
+      return t("triage.restoreToBackground");
     case "switch_to_revision":
-      return "改为直接打断";
+      return t("triage.switchToRevision");
     case "switch_to_parallel":
-      return "转为独立后台任务";
+      return t("triage.switchToParallel");
     default:
       return null;
   }
@@ -228,43 +233,43 @@ function defaultTriageLabel(triage: MidTurnTriageInfo): string {
   const title = triage.demotedTaskTitle || triage.taskTitle;
   switch (triage.committedAction) {
     case "queued":
-      return "已加入待发队列";
+      return t("triage.queued");
     case "steer_cut":
-      return "已打断上一轮，按新要求继续";
+      return t("triage.steerCut");
     case "safe_boundary_steer":
     case "safe_boundary_revision":
-      return "等待当前操作完成后，按新要求继续";
+      return t("triage.safeBoundary");
     case "demoted_current_to_background":
-      return "原任务已转后台，主对话立即回复";
+      return t("triage.demotedCurrent");
     case "demote_pending_safe_boundary":
-      return "当前步骤完成后原任务转后台，随即回复此消息";
+      return t("triage.demotePending");
     case "delegated_new_to_background":
     case "delegated_parallel":
       return title
-        ? `已派发独立后台任务「${title}」`
-        : "已派发独立后台任务并行推进";
+        ? t("triage.delegatedWithTitle", { title })
+        : t("triage.delegated");
     case "status_replied":
-      return "已返回当前运行状态";
+      return t("triage.statusReplied");
     case "cancelled":
-      return "已停止当前任务";
+      return t("triage.cancelled");
     case "supplement":
-      return "已补充至当前对话";
+      return t("triage.supplement");
     default:
       break;
   }
-  if (triage.status === "detecting") return "正在判断打断或转后台…";
+  if (triage.status === "detecting") return t("triage.detecting");
   if (triage.status === "revision") {
     return triage.safeBoundaryRequired
-      ? "等待当前操作完成后，按新要求继续"
-      : "已打断上一轮，按新要求继续";
+      ? t("triage.safeBoundary")
+      : t("triage.steerCut");
   }
   if (triage.status === "parallel") {
     return title
-      ? `已派发后台并行任务「${title}」`
-      : "已派发独立后台任务并行推进";
+      ? t("triage.parallelWithTitle", { title })
+      : t("triage.delegated");
   }
-  if (triage.status === "supplement") return "已补充至当前对话";
-  return "已停止当前任务";
+  if (triage.status === "supplement") return t("triage.supplement");
+  return t("triage.cancelled");
 }
 
 /** 直插用户气泡下方极轻分诊过渡提示与 1 键纠偏轻胶囊（`detecting` 防抖 150ms 避免 Tier-1 零毫秒命中闪烁）。 */
@@ -280,6 +285,7 @@ export function UserTriageHint({
   ) => Promise<void> | void;
   detectingDebounceMs?: number;
 }) {
+  const t = useT();
   const [showDetecting, setShowDetecting] = useState(
     triage.status === "detecting" && detectingDebounceMs <= 0,
   );
@@ -301,7 +307,7 @@ export function UserTriageHint({
     async (override: TriageOverrideAction) => {
       await onOverride?.(triage.messageId, override);
     },
-    { errorToast: (error) => error.message || "切换路由失败，请稍后重试。" },
+    { errorToast: (error) => error.message || t("triage.switchFailed") },
   );
 
   if (triage.status === "detecting" && !showDetecting) {
@@ -348,7 +354,9 @@ export function UserTriageHint({
           onClick={() => void switchAction.run(override)}
           type="button"
         >
-          {switchAction.state === "pending" ? "切换中…" : overrideLabel}
+          {switchAction.state === "pending"
+            ? t("triage.switching")
+            : overrideLabel}
         </button>
       ) : null}
     </div>
@@ -363,11 +371,12 @@ export function TurnInterruptedMarker({
   canRestore?: boolean;
   onRestoreToBackground?: () => Promise<void> | void;
 }) {
+  const t = useT();
   const restoreAction = useAsyncAction(
     async () => {
       await onRestoreToBackground?.();
     },
-    { errorToast: (error) => error.message || "恢复原任务到后台失败。" },
+    { errorToast: (error) => error.message || t("triage.restoreFailed") },
   );
   return (
     <div
@@ -376,7 +385,7 @@ export function TurnInterruptedMarker({
       role="status"
     >
       <IconCornerDownRight aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>{"已由下方新消息打断"}</span>
+      <span>{t("triage.interruptedByNew")}</span>
       {canRestore && onRestoreToBackground ? (
         <button
           className="triage-switch-pill"
@@ -385,7 +394,9 @@ export function TurnInterruptedMarker({
           onClick={() => void restoreAction.run()}
           type="button"
         >
-          {restoreAction.state === "pending" ? "恢复中…" : "改放后台继续"}
+          {restoreAction.state === "pending"
+            ? t("triage.restoring")
+            : t("triage.restoreToBackground")}
         </button>
       ) : null}
     </div>
@@ -400,21 +411,21 @@ function phaseLabelZh(
   switch (phase) {
     case "model_streaming":
       if (!suspectedStall && msSinceLastEvent >= 15_000) {
-        return "模型深度思考中";
+        return t("status.modelThinking");
       }
-      return "正在生成回复";
+      return t("status.generating");
     case "read_tool":
-      return "正在读取信息";
+      return t("status.reading");
     case "write_tool":
-      return "正在执行操作";
+      return t("status.executing");
     case "waiting_approval":
-      return "正在等待审批确认";
+      return t("status.waitingApproval");
     case "frontend_handoff":
-      return "正在执行端侧工具";
+      return t("status.frontendTool");
     case "external_core":
-      return "外部引擎运行中";
+      return t("status.externalCore");
     default:
-      return "正在处理中";
+      return t("status.processing");
   }
 }
 
@@ -439,6 +450,7 @@ export function StatusCheckOverlayRow({
   onDemoteCurrentTurn?: () => Promise<void> | void;
   onStopAndRetryStalled?: () => Promise<void> | void;
 }) {
+  const t = useT();
   const { snapshot } = overlay;
   const [retrying, setRetrying] = useState(false);
   const stalled = snapshot.suspectedStall === true;
@@ -456,11 +468,23 @@ export function StatusCheckOverlayRow({
     snapshot.phase === "model_streaming" &&
     snapshot.msSinceLastEvent >= 15_000;
   const summaryText = stalled
-    ? `当前任务响应停滞 · 已无输出 ${formatSeconds(snapshot.msSinceLastEvent)}`
+    ? t("status.stalled", {
+        elapsed: formatSeconds(snapshot.msSinceLastEvent),
+      })
     : deepThinkingNotice
-      ? `${phaseLabel} · 已耗时 ${formatSeconds(snapshot.elapsedMs)}，当前未卡死`
-      : `${phaseLabel} · 已耗时 ${formatSeconds(snapshot.elapsedMs)}${
-          activeToolNames.length > 0 ? `（${activeToolNames.join("、")}）` : ""
+      ? t("status.deepThinking", {
+          phase: phaseLabel,
+          elapsed: formatSeconds(snapshot.elapsedMs),
+        })
+      : `${t("status.elapsed", {
+          phase: phaseLabel,
+          elapsed: formatSeconds(snapshot.elapsedMs),
+        })}${
+          activeToolNames.length > 0
+            ? t("status.toolsSuffix", {
+                tools: activeToolNames.join(t("status.toolSeparator")),
+              })
+            : ""
         }`;
 
   return (
@@ -476,16 +500,16 @@ export function StatusCheckOverlayRow({
         <span className="inline-flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
-            className={
-              stalled ? "triage-dot is-warn" : "triage-dot is-pulsing"
-            }
+            className={stalled ? "triage-dot is-warn" : "triage-dot is-pulsing"}
           />
           <span className="min-w-0 break-words font-medium text-[var(--ink-1)]">
             {summaryText}
           </span>
         </span>
         {overlay.text ? (
-          <span className="status-overlay-query">{`问：「${overlay.text}」`}</span>
+          <span className="status-overlay-query">
+            {t("status.query", { text: overlay.text })}
+          </span>
         ) : null}
       </div>
 
@@ -497,7 +521,7 @@ export function StatusCheckOverlayRow({
             onClick={onStopCurrentTurn}
             type="button"
           >
-            {"停止当前任务"}
+            {t("status.stopCurrent")}
           </button>
         ) : null}
         {canDemote && onDemoteCurrentTurn ? (
@@ -507,7 +531,7 @@ export function StatusCheckOverlayRow({
             onClick={() => void onDemoteCurrentTurn()}
             type="button"
           >
-            {"将当前任务转后台"}
+            {t("status.demoteCurrent")}
           </button>
         ) : null}
         {stalled && onStopAndRetryStalled ? (
@@ -524,7 +548,7 @@ export function StatusCheckOverlayRow({
             }}
             type="button"
           >
-            {retrying ? "停止中…" : "停止并重试"}
+            {retrying ? t("status.stopping") : t("status.stopAndRetry")}
           </button>
         ) : stalled && onStopCurrentTurn ? (
           <button
@@ -533,7 +557,7 @@ export function StatusCheckOverlayRow({
             onClick={onStopCurrentTurn}
             type="button"
           >
-            {"停止当前任务"}
+            {t("status.stopCurrent")}
           </button>
         ) : null}
       </div>
@@ -545,12 +569,14 @@ export function StatusCheckOverlayRow({
  * 「回到底部」整个元素放模块级：transcript 每个 token 重渲，元素不变 React 就跳过它；按钮自己的滚动状态照常更新
  * （jank FIX-PLAN §5 / P2-1）。
  */
-export const BOTTOM_PILL = (
-  <MessageScrollerButton className="chat-bottom-pill">
-    <IconChevronDown className="size-4" />
-    <span className="chat-bottom-pill-t">{"回到底部"}</span>
-  </MessageScrollerButton>
-);
+export function bottomPill() {
+  return (
+    <MessageScrollerButton className="chat-bottom-pill">
+      <IconChevronDown className="size-4" />
+      <span className="chat-bottom-pill-t">{t("group.backToBottom")}</span>
+    </MessageScrollerButton>
+  );
+}
 
 /**
  * Split a person's message into the skill they invoked and the rest of what they typed.

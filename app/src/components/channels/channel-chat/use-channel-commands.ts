@@ -6,6 +6,7 @@ import type { ConversationSession } from "@/lib/chat/session-client";
 import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import { useActiveBot } from "@/lib/conversations/active-bot";
 import { rememberTranscript } from "@/lib/conversations/transcript-cache";
+import { t } from "@/lib/i18n";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { channelHistoryNotice } from "./chat-helpers";
 
@@ -59,7 +60,7 @@ export function useChannelCommands(params: UseChannelCommandsParams) {
       {
         id: "side",
         name: "side",
-        description: "开启侧边临时提问（不污染主对话）",
+        description: t("sources.sideDesc"),
         kind: "action",
         run: () => onOpenSideChatRef.current?.(),
       },

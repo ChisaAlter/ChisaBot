@@ -16,6 +16,7 @@ import {
 import { measureViewportScrollbarGutters } from "@/components/ui/message-scroller";
 import { announceSpatialStatus } from "@/components/ui/spatial-controls";
 import { useExternalConnection } from "@/hooks";
+import { t, useT } from "@/lib/i18n";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import {
@@ -197,6 +198,7 @@ export function ComposerDock({
   shape?: ComposerShape;
   children: ReactNode;
 }) {
+  useT();
   const boxRef = useRef<HTMLDivElement | null>(null);
   const handlesRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -594,7 +596,10 @@ export function ComposerDock({
       }
     };
 
-    const runSync = (immediate = false, settledTarget: number | null = null) => {
+    const runSync = (
+      immediate = false,
+      settledTarget: number | null = null,
+    ) => {
       if (isKeptHidden()) return;
       syncDomPill();
       observeContent(ro);
@@ -825,7 +830,7 @@ export function ComposerDock({
     setRect(null);
     if (box) applyDockStyle(box, null, pillRef.current, paneW);
     scheduleSyncRef.current(true);
-    announceSpatialStatus("输入框已恢复默认尺寸与位置");
+    announceSpatialStatus(t("dock.restored"));
   }, []);
 
   const stepDockSize = useCallback((deltaW: number, deltaH: number) => {
@@ -859,13 +864,13 @@ export function ComposerDock({
     if (vertical) {
       if (next.h === null || Math.abs(next.h - (start.h ?? 0)) < 1) {
         announceSpatialStatus(
-          deltaH > 0 ? "输入框已达到最大高度" : "输入框已达到最小高度",
+          deltaH > 0 ? t("dock.maxHeight") : t("dock.minHeight"),
         );
         return;
       }
     } else if (Math.abs(next.w - start.w) < 1) {
       announceSpatialStatus(
-        deltaW > 0 ? "输入框已达到最大宽度" : "输入框已达到最小宽度",
+        deltaW > 0 ? t("dock.maxWidth") : t("dock.minWidth"),
       );
       return;
     }
@@ -877,8 +882,8 @@ export function ComposerDock({
     scheduleSyncRef.current(true);
     announceSpatialStatus(
       vertical
-        ? `输入框高度 ${Math.round(next.h ?? contentH)} 像素`
-        : `输入框宽度 ${Math.round(next.w)} 像素`,
+        ? t("dock.heightPx", { px: Math.round(next.h ?? contentH) })
+        : t("dock.widthPx", { px: Math.round(next.w) }),
     );
   }, []);
 
@@ -940,7 +945,7 @@ export function ComposerDock({
         {children}
         {dockDisabled ? null : (
           <button
-            aria-label="调整输入框尺寸：左右方向键调宽，上下方向键调高，按 0 或 Enter 恢复默认"
+            aria-label={t("dock.resizeAria")}
             className="chat-dock-kbd-resizer"
             data-dock-kbd-resizer=""
             data-testid="composer-dock-kbd-resizer"
@@ -948,7 +953,7 @@ export function ComposerDock({
             onKeyDown={onKeyboardResize}
             type="button"
           >
-            {"调整输入框宽度 ←/→ · 0 恢复默认"}
+            {t("dock.resizeLabel")}
           </button>
         )}
         {dockDisabled ? null : (
@@ -969,7 +974,7 @@ export function ComposerDock({
                 onPointerDown={onHandleDown(dir)}
                 onPointerMove={onHandleMove}
                 onPointerUp={onHandleEnd}
-                title="拖动调整输入框大小，双击还原"
+                title={t("dock.dragTitle")}
               />
             ))}
           </div>

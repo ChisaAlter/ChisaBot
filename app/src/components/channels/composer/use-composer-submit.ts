@@ -25,6 +25,7 @@ import {
 import { recordComposerHabit } from "@/lib/composer/mutations";
 import { SendDeliveryUnknownError } from "@/lib/conversations/connection-drop";
 import type { DictationSession, DictationState } from "@/lib/dictation/session";
+import { t } from "@/lib/i18n";
 import { clearSubmittedDraftSegments, overCap } from "./composer-helpers";
 import { type ComposerDraft, canSendDraft, toDraft } from "./draft";
 import {
@@ -144,14 +145,10 @@ export function useComposerSubmit(params: UseComposerSubmitParams) {
         (canSendDraft(rawSubmitted) || replyQuotesRef.current.length > 0)
       ) {
         if (effectiveIsAdmin) {
-          toast.info(
-            "尚未配置聊天模型，草稿已保留，请先点击「配置模型」完成设置。",
-          );
+          toast.info(t("composer.noModelAdmin"));
           configureModelBtnRef.current?.focus();
         } else {
-          toast.info(
-            "当前尚未配置聊天模型，草稿已保留，请联系管理员配置模型后再发送。",
-          );
+          toast.info(t("composer.noModelMember"));
         }
         return;
       }

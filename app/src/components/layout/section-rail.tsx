@@ -12,13 +12,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import type * as React from "react";
-import {
-  memo,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   AccountDock,
   AccountMenu,
@@ -42,6 +36,7 @@ import {
   useResizeObserver,
   useWindowEvent,
 } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import { scrollIntoViewWithinAsync } from "@/lib/scroll-within";
 import { cn } from "@/lib/utils";
 
@@ -121,6 +116,7 @@ export function SectionRail({
   /** 给了就替换掉分组列表（设置搜索有结果 / 没结果时）。 */
   body?: React.ReactNode;
 } & React.ComponentProps<typeof Sidebar>) {
+  const t = useT();
   const sidebar = useOptionalSidebar();
   const collapsed = Boolean(
     sidebar && !sidebar.isMobile && sidebar.state === "collapsed",
@@ -168,7 +164,11 @@ export function SectionRail({
   const inlineDrawerClose = isMobileDrawer && props.collapsible === "none";
 
   return (
-    <Sidebar collapsible={preferences ? "offcanvas" : "icon"} variant="floating" {...props}>
+    <Sidebar
+      collapsible={preferences ? "offcanvas" : "icon"}
+      variant="floating"
+      {...props}
+    >
       <SidebarContent
         className="glass-side-full overflow-hidden"
         id={props.parked ? undefined : rosterIdForScope(scope)}
@@ -180,21 +180,25 @@ export function SectionRail({
           ref={cardRef}
         >
           {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名；竖屏抽屉不显示品牌头。 */}
-          {(!preferences || isMobileDrawer) && <div className={cn("rail-title", isMobileDrawer && "rail-title-row")}>
-            <span className="rail-title-text">{title}</span>
-            {inlineDrawerClose ? (
-              <button
-                aria-label={"关闭侧栏"}
-                className="sidebar-mobile-close ico-btn"
-                data-testid="sidebar-drawer-close"
-                onClick={() => sidebar?.setOpenMobile(false)}
-                title={"关闭侧栏"}
-                type="button"
-              >
-                <IconX aria-hidden className="size-[18px]" />
-              </button>
-            ) : null}
-          </div>}
+          {(!preferences || isMobileDrawer) && (
+            <div
+              className={cn("rail-title", isMobileDrawer && "rail-title-row")}
+            >
+              <span className="rail-title-text">{title}</span>
+              {inlineDrawerClose ? (
+                <button
+                  aria-label={t("sidebar.close")}
+                  className="sidebar-mobile-close ico-btn"
+                  data-testid="sidebar-drawer-close"
+                  onClick={() => sidebar?.setOpenMobile(false)}
+                  title={t("sidebar.close")}
+                  type="button"
+                >
+                  <IconX aria-hidden className="size-[18px]" />
+                </button>
+              ) : null}
+            </div>
+          )}
           {header}
           <div className="glass-side-scroll rail-scroll" ref={scrollRef}>
             <div className="ch-view-enter" key={body ? "search" : "groups"}>
@@ -349,7 +353,10 @@ const NavRow = memo(function NavRow({
   return (
     <Link
       {...item.linkOptions}
-      activeOptions={{ exact: item.exact ?? false, includeHash: item.selected !== undefined }}
+      activeOptions={{
+        exact: item.exact ?? false,
+        includeHash: item.selected !== undefined,
+      }}
       activeProps={{ className: item.selected === false ? "" : "is-on" }}
       aria-current={item.selected ? "page" : undefined}
       className={cn("nav-row", item.selected && "is-on")}
@@ -430,6 +437,7 @@ function SectionMiniRail({
     icon: React.ComponentType<{ className?: string }>;
   };
 }) {
+  const t = useT();
   const sidebar = useOptionalSidebar();
   const router = useRouter();
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -491,7 +499,8 @@ function SectionMiniRail({
   useResizeObserver(parked ? null : trackRef, () => measureLens(false));
   useWindowEvent("resize", parked ? null : () => measureLens(false));
 
-  const expandLabel = scope === "admin" ? "展开管理导航" : "展开设置分区";
+  const expandLabel =
+    scope === "admin" ? t("sidebar.expandAdmin") : t("sidebar.expandSettings");
   const preloadFooter = () => {
     if (!footerLink) return;
     preloadSidebarForTarget(footerLink.to);
@@ -520,8 +529,12 @@ function SectionMiniRail({
             hideTip();
             sidebar?.toggleSidebar();
           }}
-          onFocus={(event) => showTip(event.currentTarget, "展开左栏")}
-          onPointerEnter={(event) => showTip(event.currentTarget, "展开左栏")}
+          onFocus={(event) =>
+            showTip(event.currentTarget, t("sidebar.expandLeft"))
+          }
+          onPointerEnter={(event) =>
+            showTip(event.currentTarget, t("sidebar.expandLeft"))
+          }
           onPointerLeave={hideTip}
           type="button"
         >

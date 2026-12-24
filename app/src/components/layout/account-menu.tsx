@@ -58,7 +58,12 @@ import {
   type ResolvedRuntimeMode,
   useRuntimeMode,
 } from "@/lib/deployment/runtime-mode";
-import { canCompact, desktopWindow, triggerCompactToggle } from "@/lib/desktop-window";
+import {
+  canCompact,
+  desktopWindow,
+  triggerCompactToggle,
+} from "@/lib/desktop-window";
+import { useT } from "@/lib/i18n";
 import {
   type PcEnvironmentProfile,
   pcBridge,
@@ -73,24 +78,38 @@ import { cn } from "@/lib/utils";
 import { openAccountDialog, preloadAccountDialog } from "./account-dialogs";
 import { preloadSidebarForTarget } from "./sidebar-preload";
 
-const ACCOUNT_MODE_OPTIONS: readonly {
-  value: AppearanceMode;
-  shortLabel: string;
-  label: string;
-}[] = [
-  { value: "system", shortLabel: "系统", label: "跟随系统" },
-  { value: "light", shortLabel: "浅色", label: "浅色" },
-  { value: "dark", shortLabel: "深色", label: "深色" },
-];
-
-const ACCOUNT_MODE_TAB_ITEMS: readonly GlassTabItem<AppearanceMode>[] =
-  ACCOUNT_MODE_OPTIONS.map((opt) => ({
+function accountModeTabItems(
+  t: ReturnType<typeof useT>,
+): readonly GlassTabItem<AppearanceMode>[] {
+  const options: readonly {
+    value: AppearanceMode;
+    shortLabel: string;
+    label: string;
+  }[] = [
+    {
+      value: "system",
+      shortLabel: t("account.mode.systemShort"),
+      label: t("account.mode.system"),
+    },
+    {
+      value: "light",
+      shortLabel: t("account.mode.light"),
+      label: t("account.mode.light"),
+    },
+    {
+      value: "dark",
+      shortLabel: t("account.mode.dark"),
+      label: t("account.mode.dark"),
+    },
+  ];
+  return options.map((opt) => ({
     value: opt.value,
     label: opt.shortLabel,
     ariaLabel: opt.label,
     title: opt.label,
     testId: `account-mode-${opt.value}`,
   }));
+}
 
 const MINI_TIP_TOP_MIN = 48;
 const MINI_TIP_BOTTOM_PAD = 12;
@@ -171,6 +190,7 @@ export function AccountMenu({
   onMenuOpenChange?: (open: boolean) => void;
   onNavigate?: () => void;
 }) {
+  const t = useT();
   const { data: user } = useQuery(currentUserQueryOptions());
   const { mode, setMode } = useTheme();
   const queryClient = useQueryClient();
@@ -260,14 +280,14 @@ export function AccountMenu({
     if (PROTO_PREVIEW) {
       // 沙箱和线上共用一个登录会话：真的退出会把线上也退掉。
       setMenuOpen(false);
-      toast.info("原型预览：退出登录已停用（会话与线上共用）");
+      toast.info(t("account.protoSignOutDisabled"));
       return;
     }
     try {
       await signOut.mutateAsync();
       await navigate({ to: "/sign" });
     } catch {
-      toast.error("退出失败，请检查网络后重试。");
+      toast.error(t("account.signOutFailed"));
     }
   };
 
@@ -277,11 +297,11 @@ export function AccountMenu({
     try {
       const result = await bridge.switchProfile(profile.id);
       if (!result.ok) {
-        toast.error(result.error || "切换运行环境失败，请重试。");
+        toast.error(result.error || t("account.switchEnvFailed"));
         return;
       }
       resetEnvironmentClientState(queryClient);
-      toast.success(`正在切换至 ${profile.name}…`);
+      toast.success(t("account.switchingTo", { name: profile.name }));
       setMenuOpen(false);
       if (sidebar?.isMobile) sidebar.setOpenMobile(false);
       onNavigate?.();
@@ -290,7 +310,7 @@ export function AccountMenu({
       });
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "切换运行环境失败，请重试。",
+        error instanceof Error ? error.message : t("account.switchEnvFailed"),
       );
     } finally {
       setSwitchingEnvId(null);
@@ -301,7 +321,9 @@ export function AccountMenu({
   const name = displayNameOf(user);
   const icon = "size-[var(--icon-md)] shrink-0";
   const [compactTip, setCompactTip] = useState<MiniTipState | null>(null);
-  const compactTipText = name ? `${name} · 设置与账号` : "账号与设置";
+  const compactTipText = name
+    ? t("account.settingsAndAccount", { name })
+    : t("account.accountAndSettings");
 
   const showCompactTip = (el: HTMLElement) => {
     if (open) return;
@@ -314,7 +336,7 @@ export function AccountMenu({
     Boolean(name) || Boolean(runtimeMode.visible && runtimeMode.tinyLabel);
   const trigger = compact ? (
     <button
-      aria-label={"账号与设置"}
+      aria-label={t("account.accountAndSettings")}
       className="mini-acct-btn acct-mini"
       onBlur={hideCompactTip}
       onClick={hideCompactTip}
@@ -325,7 +347,9 @@ export function AccountMenu({
     />
   ) : (
     <button
-      aria-label={hasVisibleTriggerLabel ? undefined : "账号与设置"}
+      aria-label={
+        hasVisibleTriggerLabel ? undefined : t("account.accountAndSettings")
+      }
       className="acct-row"
       type="button"
     />
@@ -384,7 +408,7 @@ export function AccountMenu({
           <>
             <div className="acct-env-subhead">
               <button
-                aria-label={"返回账号菜单"}
+                aria-label={t("account.backToMenu")}
                 className="acct-env-back"
                 data-testid="account-env-back"
                 onClick={() => setMenuView("main")}
@@ -392,7 +416,9 @@ export function AccountMenu({
               >
                 <IconChevronLeft aria-hidden className="size-3.5" />
               </button>
-              <span className="acct-env-subhead-title">{"运行环境"}</span>
+              <span className="acct-env-subhead-title">
+                {t("account.runtimeEnv")}
+              </span>
             </div>
             <DropdownMenuSeparator className="glass-sep" />
             <DropdownMenuGroup className="py-1">
@@ -403,10 +429,10 @@ export function AccountMenu({
                 const switching = switchingEnvId === profile.id;
                 const kindLabel =
                   profile.kind === "local"
-                    ? "本机"
+                    ? t("account.env.local")
                     : profile.kind === "cloud-ssh"
                       ? "SSH"
-                      : "云端";
+                      : t("account.env.cloud");
                 return (
                   <DropdownMenuItem
                     className="glass-mi"
@@ -430,10 +456,10 @@ export function AccountMenu({
                     </span>
                     <span className="acct-env-opt-hint">
                       {switching ? (
-                        "切换中…"
+                        t("account.switching")
                       ) : isActive ? (
                         <IconCheck
-                          aria-label={"当前环境"}
+                          aria-label={t("account.currentEnv")}
                           className="acct-env-check size-3.5"
                         />
                       ) : (
@@ -449,7 +475,7 @@ export function AccountMenu({
               <Row
                 hint={<IconChevronRight aria-hidden className="size-3" />}
                 icon={<IconSettings className={icon} />}
-                label={"管理环境与部署…"}
+                label={t("account.manageEnv")}
                 onClick={() => go("/settings/connection")}
                 onPrefetch={() =>
                   preloadSettingsRoute(router, "/settings/connection")
@@ -478,7 +504,7 @@ export function AccountMenu({
             <DropdownMenuGroup className="py-1">
               <Row
                 icon={<IconUserCircle className={icon} />}
-                label={"个人资料"}
+                label={t("account.profile")}
                 onClick={() => {
                   setMenuOpen(false);
                   if (sidebar?.isMobile) sidebar.setOpenMobile(false);
@@ -489,13 +515,13 @@ export function AccountMenu({
               />
               <Row
                 icon={<IconSettings className={icon} />}
-                label={"设置"}
+                label={t("account.settings")}
                 onClick={() => go("/settings")}
                 onPrefetch={() => preloadSettingsRoute(router, "/settings")}
               />
               <Row
                 icon={<IconListCheck className={icon} />}
-                label={"任务中心"}
+                label={t("account.taskCenter")}
                 onClick={() => go("/tasks")}
                 onPrefetch={() =>
                   void router
@@ -505,24 +531,30 @@ export function AccountMenu({
               />
               <Row
                 icon={<IconAlarm className={icon} />}
-                label={"定时任务"}
+                label={t("account.schedules")}
                 onClick={() => go("/settings/schedules")}
                 onPrefetch={() =>
                   preloadSettingsRoute(router, "/settings/schedules")
                 }
               />
-              {desktop?.platform === "darwin" && canCompact(desktop) && !sidebar?.isMobile ? (
+              {desktop?.platform === "darwin" &&
+              canCompact(desktop) &&
+              !sidebar?.isMobile ? (
                 <Row
                   hint="⌘⇧M"
                   icon={<IconDeviceMobile className={icon} />}
-                  label="切换竖屏小窗"
+                  label={t("account.compactWindow")}
                   onClick={() => triggerCompactToggle(desktop)}
                 />
               ) : null}
               <Row
-                hint={pending > 0 ? `${pending} 项` : undefined}
+                hint={
+                  pending > 0
+                    ? t("account.pendingCount", { count: pending })
+                    : undefined
+                }
                 icon={<IconInbox className={icon} />}
-                label={"待处理"}
+                label={t("account.pending")}
                 onClick={() => go("/approvals")}
                 onPrefetch={() =>
                   void router
@@ -532,7 +564,7 @@ export function AccountMenu({
               />
               <Row
                 icon={<IconCompass className={icon} />}
-                label={"设置向导"}
+                label={t("account.setupWizard")}
                 onClick={() => go("/onboarding")}
                 onPrefetch={() =>
                   void router
@@ -546,7 +578,7 @@ export function AccountMenu({
               {/* 扫码绑定手机：直接弹出二维码（网页和 PC 客户端里都一样，DESIGN.md §33）。 */}
               <Row
                 icon={<IconQrcode className={icon} />}
-                label={"绑定手机"}
+                label={t("account.pairPhone")}
                 onClick={() => {
                   setMenuOpen(false);
                   if (sidebar?.isMobile) sidebar.setOpenMobile(false);
@@ -570,16 +602,18 @@ export function AccountMenu({
                     <IconMoon className={icon} />
                   )}
                 </span>
-                <span className="t-line min-w-0 flex-1">{"外观"}</span>
+                <span className="t-line min-w-0 flex-1">
+                  {t("account.appearance")}
+                </span>
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: 容器仅阻止冒泡到外层菜单项，交互控件在内部 GlassTabs */}
                 <div
                   onClick={(event) => event.stopPropagation()}
                   onKeyDown={(event) => event.stopPropagation()}
                 >
                   <GlassTabs
-                    ariaLabel={"外观模式"}
+                    ariaLabel={t("account.appearanceMode")}
                     className="acct-mode-tabs"
-                    items={ACCOUNT_MODE_TAB_ITEMS}
+                    items={accountModeTabItems(t)}
                     onValueChange={setMode}
                     tabClassName="acct-mode-tab"
                     value={mode}
@@ -615,7 +649,9 @@ export function AccountMenu({
                     <span className="mi-lead">
                       <IconServer className={icon} />
                     </span>
-                    <span className="t-line min-w-0 flex-1">{"运行环境"}</span>
+                    <span className="t-line min-w-0 flex-1">
+                      {t("account.runtimeEnv")}
+                    </span>
                     <span
                       className={cn(
                         "acct-env-trigger-hint",
@@ -625,10 +661,13 @@ export function AccountMenu({
                     >
                       <span className="acct-env-trigger-label">
                         {runtimeMode.isMismatch
-                          ? "异常"
+                          ? t("account.envMismatch")
                           : runtimeMode.tinyLabel}
                       </span>
-                      <IconChevronRight aria-hidden className="size-3 shrink-0" />
+                      <IconChevronRight
+                        aria-hidden
+                        className="size-3 shrink-0"
+                      />
                     </span>
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
@@ -639,7 +678,11 @@ export function AccountMenu({
               <Row
                 danger
                 icon={<IconLogout className={icon} />}
-                label={signOut.isPending ? "正在退出…" : "退出登录"}
+                label={
+                  signOut.isPending
+                    ? t("account.signingOut")
+                    : t("account.signOut")
+                }
                 onClick={handleSignOut}
               />
             </DropdownMenuGroup>
@@ -742,6 +785,7 @@ export function AccountDock({
   onOpenChange?: (open: boolean) => void;
   onAction?: () => void;
 }) {
+  const t = useT();
   const router = useRouter();
   const dockRef = useRef<HTMLDivElement>(null);
   const prefetchTasks = () => {
@@ -781,24 +825,24 @@ export function AccountDock({
         <>
           <Link
             activeProps={{ "aria-current": "page" }}
-            aria-label="任务"
+            aria-label={t("account.tasks")}
             className="chat-shortcut"
             onFocus={prefetchTasks}
             onPointerDown={prefetchTasks}
             onPointerEnter={prefetchTasks}
-            title="任务"
+            title={t("account.tasks")}
             to="/tasks"
           >
             <IconListCheck aria-hidden size={17} stroke={1.8} />
           </Link>
           <Link
             activeProps={{ "aria-current": "page" }}
-            aria-label="设置"
+            aria-label={t("account.settings")}
             className="chat-shortcut"
             onFocus={prefetchSettings}
             onPointerDown={prefetchSettings}
             onPointerEnter={prefetchSettings}
-            title="设置"
+            title={t("account.settings")}
             to="/settings"
           >
             <IconSettings aria-hidden size={17} stroke={1.8} />

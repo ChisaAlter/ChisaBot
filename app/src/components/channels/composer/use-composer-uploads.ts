@@ -4,6 +4,7 @@ import { useExternalConnection } from "@/hooks";
 import { type Attachment, useAttachments } from "@/lib/chat/attachment-state";
 import type { PersistedDraftFile } from "@/lib/chat/draft-attachment-store";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { t } from "@/lib/i18n";
 import { newId } from "@/lib/new-id";
 import type { FailedUpload } from "./attachment-strip";
 import {
@@ -12,7 +13,7 @@ import {
   stagedRowId,
 } from "./attachments";
 import type { DroppedAttachments, UploadFailure } from "./composer-helpers";
-import { DROPPED_REASON, draftTrackingId } from "./composer-helpers";
+import { draftTrackingId, droppedReason } from "./composer-helpers";
 import type { RejectedFile } from "./rejected-files";
 import { createUploadIdentity } from "./upload-identity";
 import { createUploadProgressStore } from "./upload-progress";
@@ -314,7 +315,7 @@ export function useComposerUploads(params: UseComposerUploadsParams) {
       if (!droppedAttachments || droppedAttachments.attachments.length === 0) {
         return;
       }
-      const reason = DROPPED_REASON[droppedAttachments.cause];
+      const reason = droppedReason(droppedAttachments.cause);
       releaseStagedRows(droppedAttachments.attachments);
       setRejected((current) => [
         ...current,
@@ -324,7 +325,7 @@ export function useComposerUploads(params: UseComposerUploadsParams) {
           // `http://` a queue drop would answer by tearing down the tree that was about to explain
           // it — a blank conversation instead of a list of the files it just lost.
           id: newId(),
-          name: attachment.filename ?? "附件",
+          name: attachment.filename ?? t("attachments.label"),
           reason,
         })),
       ]);

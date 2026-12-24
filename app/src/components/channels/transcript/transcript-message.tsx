@@ -38,6 +38,7 @@ import {
 } from "@/lib/chat/session-client";
 import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import type { WorkCall } from "@/lib/chat/work-steps";
+import { t, useT } from "@/lib/i18n";
 import { markdownComponents } from "@/lib/markdown";
 import { formatAbsoluteTime } from "@/lib/relative-time";
 import { splitChatOrigin } from "../../../../../shared/chat-origin";
@@ -521,7 +522,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                         className="chat-stopped-mark"
                         data-testid="turn-stopped"
                       >
-                        {"◼ 已停止"}
+                        {t("bubbles.stopped")}
                       </div>
                     ) : null}
                     {fallbackNote ? (
@@ -542,7 +543,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                   ) ? (
                     <ReplyQuote
                       excerpt={replyToText}
-                      label={replyToLabel ?? "回复"}
+                      label={replyToLabel ?? t("bubbles.reply")}
                       onJump={onJumpToMessage}
                       targetMessageId={replyToId}
                     />
@@ -574,7 +575,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 <ReplyQuote
                   className="self-end"
                   excerpt={userQuoteSplit.quote}
-                  label="引用"
+                  label={t("memory.quote")}
                   onJump={onJumpToMessage}
                   targetMessageId={replyToId}
                 />
@@ -585,7 +586,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                   <span className="whitespace-pre-wrap [font-feature-settings:'calt'_0]">
                     {origin && (
                       <span className="mr-1.5 inline-flex items-center rounded bg-foreground/10 px-1.5 py-0.5 align-middle text-foreground/70 text-xs">
-                        {"通过"}
+                        {t("transcript.via")}
                         {origin.via}
                       </span>
                     )}
@@ -725,6 +726,8 @@ export function BotMessageFooter({
   showBotActions: boolean;
   showBotTimestamp: boolean;
 }) {
+  useT();
+  useT();
   const ttsReady = useContext(TtsReadyContext);
   const [copyActive, setCopyActive] = useState(false);
   const [speechActive, setSpeechActive] = useState(false);
@@ -742,7 +745,7 @@ export function BotMessageFooter({
             {showBotActions ? (
               <>
                 <CopyAction
-                  ariaLabel="复制回答"
+                  ariaLabel={t("msg.copyAnswerAria")}
                   onActiveChange={setCopyActive}
                   text={copyText}
                 />

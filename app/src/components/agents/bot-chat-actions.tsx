@@ -28,6 +28,7 @@ import {
   useEffectiveHotkey,
 } from "@/lib/hotkeys/hotkeys";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
+import { useT } from "@/lib/i18n";
 
 type RegisterProps = {
   agentId: string | undefined;
@@ -165,8 +166,9 @@ export function RegisterBotChat({
 
 /** 只在浏览器需要本人处理、且未打开时提供快捷入口。 */
 export function BotRowComputerChip({ chat }: { chat: BotChatContext | null }) {
+  const t = useT();
   if (!chat?.canComputer || chat.computerOpen || !chat.needsYou) return null;
-  const label = "浏览器需要你操作";
+  const label = t("botChat.browserNeedsYou");
   return (
     <Tooltip>
       <TooltipTrigger
@@ -202,6 +204,7 @@ export function BotChatMenuItems({
   /** 选完一项之后（例如手机抽屉里的菜单要收起抽屉，M3-11）。 */
   onDone?: () => void;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const icon = "size-[18px] shrink-0 opacity-80";
@@ -224,7 +227,7 @@ export function BotChatMenuItems({
           }}
         >
           <IconHistory className={icon} />
-          <span className="min-w-0 flex-1">{"历史对话"}</span>
+          <span className="min-w-0 flex-1">{t("botChat.history")}</span>
         </DropdownMenuItem>
       ) : null}
       {chat ? (
@@ -238,9 +241,11 @@ export function BotChatMenuItems({
         >
           <IconShare2 className={icon} />
           <span className="min-w-0 flex-1">
-            <span className="block">{"导出与分享…"}</span>
+            <span className="block">{t("botChat.exportShare")}</span>
             {chat.exportShareDisabled || !chat.canExportShare ? (
-              <span className="glass-mi-sub">{"发送消息后可导出或分享"}</span>
+              <span className="glass-mi-sub">
+                {t("botChat.exportShareHint")}
+              </span>
             ) : null}
           </span>
         </DropdownMenuItem>
@@ -260,8 +265,8 @@ export function BotChatMenuItems({
       >
         <IconMessagePlus className={icon} />
         <span className="min-w-0 flex-1">
-          <span className="block">{"新话题"}</span>
-          <span className="glass-mi-sub">{"清空上下文，旧对话保留"}</span>
+          <span className="block">{t("botChat.newTopic")}</span>
+          <span className="glass-mi-sub">{t("botChat.newTopicHint")}</span>
         </span>
         {showTopicShortcut ? (
           <DropdownMenuShortcut className="glass-mi-key">

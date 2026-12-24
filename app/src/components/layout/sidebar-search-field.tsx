@@ -3,13 +3,19 @@ import { useContext, useRef, useState } from "react";
 import { RailParked } from "@/components/layout/rail-sidebar";
 import { useExternalConnection } from "@/hooks";
 import { isComposing } from "@/lib/composing";
+import { useT } from "@/lib/i18n";
 import {
   onSidebarSearchFocusRequest,
   setSidebarSearch,
   takeSidebarSearchFocus,
   useSidebarSearch,
 } from "@/lib/sidebar-search";
-import { clearSearchActive, moveSearchActive, openSearchActive, SEARCH_RESULTS_ID } from "@/lib/sidebar-search-nav";
+import {
+  clearSearchActive,
+  moveSearchActive,
+  openSearchActive,
+  SEARCH_RESULTS_ID,
+} from "@/lib/sidebar-search-nav";
 
 const MAC = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 
@@ -20,6 +26,7 @@ const MAC = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
  * ↑ / ↓ 在结果里移动高亮、Enter 打开（CB-106，lib/sidebar-search-nav.ts）；焦点一直留在输入框。
  */
 export function SidebarSearchField() {
+  const t = useT();
   const c = RAIL_CLASSES;
   const search = useSidebarSearch();
   const searching = search.trim().length > 0;
@@ -52,59 +59,70 @@ export function SidebarSearchField() {
     return onSidebarSearchFocusRequest(focus);
   });
   return (
-    <div className="side-search-wrap side-search-row" data-open={open || searching}>
-    <label className={c.root} data-surface="inset">
-      <IconSearch aria-hidden className={c.ico} />
-      <input
-        aria-activedescendant={searching && activeId ? activeId : undefined}
-        aria-autocomplete="list"
-        aria-controls={searching ? SEARCH_RESULTS_ID : undefined}
-        aria-expanded={searching}
-        aria-label={"搜索会话"}
-        className={c.input}
-        dir="auto"
-        onBlur={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-        onChange={(event) => setSidebarSearch(event.target.value)}
-        onKeyDown={(event) => {
-          if (isComposing(event)) {
-            // CB-106 r2：组字时的 Esc 是输入法在取消候选词，不是要关抽屉（360 宽左栏是抽屉）。
-            if (event.key === "Escape") event.stopPropagation();
-            return;
-          }
-          if (searching && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-            event.preventDefault();
-            setActiveId(moveSearchActive(event.key === "ArrowDown" ? 1 : -1));
-            return;
-          }
-          if (searching && event.key === "Enter") {
-            if (openSearchActive()) {
-              event.preventDefault();
-              clearSearchActive();
-              setActiveId(undefined);
+    <div
+      className="side-search-wrap side-search-row"
+      data-open={open || searching}
+    >
+      <label className={c.root} data-surface="inset">
+        <IconSearch aria-hidden className={c.ico} />
+        <input
+          aria-activedescendant={searching && activeId ? activeId : undefined}
+          aria-autocomplete="list"
+          aria-controls={searching ? SEARCH_RESULTS_ID : undefined}
+          aria-expanded={searching}
+          aria-label={t("sidebar.searchChats")}
+          className={c.input}
+          dir="auto"
+          onBlur={() => setOpen(false)}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => setSidebarSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (isComposing(event)) {
+              // CB-106 r2：组字时的 Esc 是输入法在取消候选词，不是要关抽屉（360 宽左栏是抽屉）。
+              if (event.key === "Escape") event.stopPropagation();
+              return;
             }
-            return;
-          }
-          if (event.key === "Escape") {
-            setSidebarSearch("");
-            event.currentTarget.blur();
-          }
-        }}
-        placeholder={"搜索会话"}
-        ref={input}
-        role="combobox"
-        value={search}
-      />
-      {search ? (
-        <button aria-label={"清除搜索"} className={c.clear} onClick={() => setSidebarSearch("")} type="button">
-          <IconX className="size-3.5" />
-        </button>
-      ) : (
-        <kbd aria-hidden className={c.kbd}>
-          {MAC ? "⌘K" : "Ctrl K"}
-        </kbd>
-      )}
-    </label>
+            if (
+              searching &&
+              (event.key === "ArrowDown" || event.key === "ArrowUp")
+            ) {
+              event.preventDefault();
+              setActiveId(moveSearchActive(event.key === "ArrowDown" ? 1 : -1));
+              return;
+            }
+            if (searching && event.key === "Enter") {
+              if (openSearchActive()) {
+                event.preventDefault();
+                clearSearchActive();
+                setActiveId(undefined);
+              }
+              return;
+            }
+            if (event.key === "Escape") {
+              setSidebarSearch("");
+              event.currentTarget.blur();
+            }
+          }}
+          placeholder={t("sidebar.searchChats")}
+          ref={input}
+          role="combobox"
+          value={search}
+        />
+        {search ? (
+          <button
+            aria-label={t("sidebar.clearSearch")}
+            className={c.clear}
+            onClick={() => setSidebarSearch("")}
+            type="button"
+          >
+            <IconX className="size-3.5" />
+          </button>
+        ) : (
+          <kbd aria-hidden className={c.kbd}>
+            {MAC ? "⌘K" : "Ctrl K"}
+          </kbd>
+        )}
+      </label>
     </div>
   );
 }
@@ -116,4 +134,3 @@ const RAIL_CLASSES = {
   clear: "side-search-clear",
   kbd: "side-search-kbd",
 };
-

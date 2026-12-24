@@ -56,6 +56,7 @@ import {
   useFilePreviewState,
 } from "@/lib/file-preview-store";
 import { markKeyboardFocus } from "@/lib/focus-modality";
+import { useT } from "@/lib/i18n";
 import { useMarkBotHidden } from "@/lib/kept-visible";
 import { restampOverlayMarker } from "@/lib/overlay-back";
 import {
@@ -112,6 +113,7 @@ export const ChannelPage = memo(function ChannelPage({
   visible,
   epoch,
 }: ChannelPageProps) {
+  const t = useT();
   const queryClient = useQueryClient();
   /*
    * 左栏里点过来的对话，左栏的列表里已经有它（DESIGN.md §83）：先用那一行画聊天，详情读到再换上，
@@ -389,10 +391,7 @@ export const ChannelPage = memo(function ChannelPage({
   useElementEvent(channelStageRef, "keydown", (event) => {
     if (
       event.defaultPrevented ||
-      !(
-        event.key === "ContextMenu" ||
-        (event.key === "F10" && event.shiftKey)
-      )
+      !(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
     ) {
       return;
     }
@@ -420,7 +419,7 @@ export const ChannelPage = memo(function ChannelPage({
     });
   });
 
-  const channelHeading = channel.data?.name?.trim() || "对话";
+  const channelHeading = channel.data?.name?.trim() || t("channelPage.chat");
   const liveChannelName = channel.data?.name?.trim();
 
   useExternalConnection(
@@ -491,7 +490,7 @@ export const ChannelPage = memo(function ChannelPage({
           onClose={handleCloseActiveDetail}
           // 窄窗口里 DetailPanel 降级为画在 body 上的 Sheet：频道隐藏时一律收起，避免盖在别的页面上。
           open={visible && (showFilePreviewPane || showSettingsPane)}
-          title={showFilePreviewPane ? "文件预览" : undefined}
+          title={showFilePreviewPane ? t("channelPage.filePreview") : undefined}
         >
           {agentId && !isGroupChannel ? (
             <TopicTitle
@@ -576,13 +575,13 @@ export const ChannelPage = memo(function ChannelPage({
         {sideEverOpened && !isGroupChannel && channel.data?.threadId ? (
           <ScopedErrorBoundary
             channelId={channelId}
-            description="旁白侧边问答渲染出现异常，不影响主对话继续使用。"
+            description={t("channelPage.sideChatError")}
             onDismiss={handleDismissSideError}
             region="overlay-side-chat"
             resetKey={`${channelId}:${channel.data.threadId}:${visible && isSideOpen ? "open" : "closed"}`}
             routePath="overlay:side-chat"
             scope="overlay"
-            title="侧边问答暂时不可用"
+            title={t("channelPage.sideChatUnavailable")}
             variant="overlay"
           >
             <LazySideChatDrawer
@@ -667,6 +666,7 @@ export const ChannelBody = memo(function ChannelBody({
   onOpenSideChat?: (initialQuestion?: string) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const t = useT();
   // Nothing while the channel loads: a placeholder inside a local round-trip is a flicker.
   if (isPending) return null;
   if (error && !isChannelNotFoundError(error)) {
@@ -684,13 +684,13 @@ export const ChannelBody = memo(function ChannelBody({
               size="sm"
               variant="outline"
             >
-              {"回到聊天"}
+              {t("channelPage.backToChat")}
             </Button>
           }
-          description={"加载这段对话时出现异常，请稍后重试。"}
+          description={t("channelPage.loadErrorDesc")}
           detail={detail}
           onRetry={onRetry}
-          title={"对话加载失败"}
+          title={t("channelPage.loadErrorTitle")}
         />
       </div>
     );
@@ -708,11 +708,11 @@ export const ChannelBody = memo(function ChannelBody({
               size="sm"
               variant="outline"
             >
-              {"回到聊天"}
+              {t("channelPage.backToChat")}
             </Button>
           }
-          description={"可能已经删掉了，或者这个链接不是你账号里的对话。"}
-          title={"找不到这段对话"}
+          description={t("channelPage.notFoundDesc")}
+          title={t("channelPage.notFoundTitle")}
         />
       </div>
     );
@@ -727,7 +727,7 @@ export const ChannelBody = memo(function ChannelBody({
   if (!runtimeAgentId) {
     return (
       <p className="p-8 text-sm text-muted-foreground" role="status">
-        {"当前频道尚未分配可用的机器人成员。"}
+        {t("channelPage.noBotMember")}
       </p>
     );
   }

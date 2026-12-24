@@ -24,16 +24,14 @@ import { registerSidebarPreloader } from "@/components/layout/sidebar-preload";
 import { WorkspaceSetupBanner } from "@/components/layout/workspace-setup-banner";
 import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
 import { lazyPart } from "@/components/ui/lazy-part";
-import {
-  useExternalConnection,
-  useReplyNotifications,
-} from "@/hooks";
+import { useExternalConnection, useReplyNotifications } from "@/hooks";
 import { isChannelDeleted } from "@/lib/agents/deleted-guard";
 import { useLanding } from "@/lib/agents/landing";
 import { draftKeptTtl } from "@/lib/channels/draft-channel";
 import { useChannelEvents } from "@/lib/channels/use-channel-events";
 import { clearPendingBot } from "@/lib/chat/pending-switch";
 import { desktopWindow } from "@/lib/desktop-window";
+import { useT } from "@/lib/i18n";
 import { preloadNavigationWhenIdle } from "@/lib/perf/preload-navigation";
 
 /*
@@ -83,7 +81,9 @@ const PanelRail = lazyPart(() =>
 
 registerSidebarPreloader((to) => {
   if (to === "/settings" || to.startsWith("/settings/")) {
-    void import("@/components/settings/settings-sidebar").catch(() => undefined);
+    void import("@/components/settings/settings-sidebar").catch(
+      () => undefined,
+    );
     return;
   }
   if (to === "/admin" || to.startsWith("/admin/")) {
@@ -127,9 +127,14 @@ export function AuthedShell() {
 }
 
 function SettingsFrame() {
-  const scope = useRouterState({ select: (s) => scopeOfPath(s.location.pathname) });
+  const scope = useRouterState({
+    select: (s) => scopeOfPath(s.location.pathname),
+  });
   return (
-    <GlassShell scope={scope} sidebar={<SettingsSidebar className="glass-sidebar-container" />}>
+    <GlassShell
+      scope={scope}
+      sidebar={<SettingsSidebar className="glass-sidebar-container" />}
+    >
       <Outlet />
     </GlassShell>
   );
@@ -171,7 +176,8 @@ function ShellFrame() {
   });
   const conversationRoute = scope === "app" && !rightHidden;
   // 进过一次聊天就保持会话上下文挂载（见上面 ChatConversation）。
-  const [conversationMounted, setConversationMounted] = useState(conversationRoute);
+  const [conversationMounted, setConversationMounted] =
+    useState(conversationRoute);
   if (conversationRoute && !conversationMounted) setConversationMounted(true);
   const conversationPreloadedRef = useRef(false);
   if (conversationMounted && !conversationPreloadedRef.current) {
@@ -218,11 +224,10 @@ export const ShellSidebar = memo(function ShellSidebar({
 }: {
   scope: ShellScope;
 }) {
+  const t = useT();
   // 首次访问设置 / 管理后保持侧栏常驻挂载（parked 时 hidden + inert，不占位、不计入 backdrop-filter），
   // 来回切换聊天与设置 / 管理不再重复卸载挂载。
-  const [settingsMounted, setSettingsMounted] = useState(
-    scope === "settings",
-  );
+  const [settingsMounted, setSettingsMounted] = useState(scope === "settings");
   if (scope === "settings" && !settingsMounted) setSettingsMounted(true);
   const [adminMounted, setAdminMounted] = useState(scope === "admin");
   if (scope === "admin" && !adminMounted) setAdminMounted(true);
@@ -232,15 +237,18 @@ export const ShellSidebar = memo(function ShellSidebar({
     <>
       <ScopedErrorBoundary
         className="glass-sidebar-container"
-        description="聊天侧边栏渲染出现异常，主工作区仍可正常使用。"
+        description={t("shell.sidebarChatError")}
         region="sidebar-chat"
         resetKey={scope}
         routePath="sidebar:chat"
         scope="sidebar"
-        title="侧边栏暂时无法显示"
+        title={t("shell.sidebarUnavailable")}
         variant="sidebar"
       >
-        <LeftRail className="glass-sidebar-container" parked={scope !== "app"} />
+        <LeftRail
+          className="glass-sidebar-container"
+          parked={scope !== "app"}
+        />
       </ScopedErrorBoundary>
       {settingsMounted ? (
         <div
@@ -252,12 +260,12 @@ export const ShellSidebar = memo(function ShellSidebar({
           <RailParked value={settingsParked}>
             <ScopedErrorBoundary
               className="glass-sidebar-container"
-              description="设置导航渲染出现异常，右侧内容区仍可正常使用。"
+              description={t("shell.sidebarSettingsError")}
               region="sidebar-settings"
               resetKey={scope}
               routePath="sidebar:settings"
               scope="sidebar"
-              title="侧边栏暂时无法显示"
+              title={t("shell.sidebarUnavailable")}
               variant="sidebar"
             >
               <SettingsSidebar
@@ -278,12 +286,12 @@ export const ShellSidebar = memo(function ShellSidebar({
           <RailParked value={adminParked}>
             <ScopedErrorBoundary
               className="glass-sidebar-container"
-              description="管理导航渲染出现异常，右侧内容区仍可正常使用。"
+              description={t("shell.sidebarAdminError")}
               region="sidebar-admin"
               resetKey={scope}
               routePath="sidebar:admin"
               scope="sidebar"
-              title="侧边栏暂时无法显示"
+              title={t("shell.sidebarUnavailable")}
               variant="sidebar"
             >
               <AdminSidebar

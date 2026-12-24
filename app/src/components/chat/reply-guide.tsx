@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "../../lib/utils";
 
 export interface ReplyAnchorItem {
@@ -52,9 +53,7 @@ function clipAnchorText(raw: string, maxLen = 22): string {
  * - 优先使用 `h1`–`h3` 标题并分配稳定锚点；
  * - 无标题时，降级提取正文段落（`p` / `blockquote` / `pre`）兜底跳转，不重复抓取折叠卡片内部文本。
  */
-export function extractReplyAnchors(
-  container: HTMLElement,
-): ReplyAnchorItem[] {
+export function extractReplyAnchors(container: HTMLElement): ReplyAnchorItem[] {
   const headings = Array.from(
     container.querySelectorAll<HTMLElement>(
       ".chat-doc-flow [data-slot='bubble-content'] h1, .chat-doc-flow [data-slot='bubble-content'] h2, .chat-doc-flow [data-slot='bubble-content'] h3",
@@ -89,7 +88,7 @@ export function extractReplyAnchors(
     if (raw.length < 8) continue;
     const label =
       el.tagName.toLowerCase() === "pre"
-        ? "代码块片段"
+        ? t("replyGuide.codeBlock")
         : clipAnchorText(raw, 20);
     const id = el.id || `reply-anchor-p-${i}`;
     if (!el.id) el.id = id;
@@ -147,6 +146,7 @@ export function ReplyGuide({
   forceVisible,
   className,
 }: ReplyGuideProps) {
+  useT();
   const [visible, setVisible] = useState(Boolean(forceVisible));
   const [open, setOpen] = useState(false);
   const [anchors, setAnchors] = useState<ReplyAnchorItem[]>([]);
@@ -225,9 +225,8 @@ export function ReplyGuide({
   useEffect(() => {
     if (!open) return;
 
-    const firstItem = menuRef.current?.querySelector<HTMLButtonElement>(
-      "[role='menuitem']",
-    );
+    const firstItem =
+      menuRef.current?.querySelector<HTMLButtonElement>("[role='menuitem']");
     firstItem?.focus();
 
     const onPointerDown = (event: PointerEvent) => {
@@ -266,8 +265,9 @@ export function ReplyGuide({
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = Array.from(
-      menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") ??
-        [],
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        "[role='menuitem']",
+      ) ?? [],
     );
     if (event.key === "Escape") {
       event.preventDefault();
@@ -322,7 +322,7 @@ export function ReplyGuide({
             type="button"
           >
             <IconArrowUp aria-hidden="true" className="h-3 w-3 shrink-0" />
-            <span>{"回到开头"}</span>
+            <span>{t("replyGuide.backToTop")}</span>
           </button>
           {anchors.length > 0 ? (
             <>
@@ -337,15 +337,18 @@ export function ReplyGuide({
                 ref={triggerRef}
                 type="button"
               >
-                <IconListDetails aria-hidden="true" className="h-3 w-3 shrink-0" />
-                <span>{`目录 · ${anchors.length}`}</span>
+                <IconListDetails
+                  aria-hidden="true"
+                  className="h-3 w-3 shrink-0"
+                />
+                <span>{t("replyGuide.toc", { count: anchors.length })}</span>
               </button>
             </>
           ) : null}
         </div>
         {open && anchors.length > 0 ? (
           <div
-            aria-label="回复目录"
+            aria-label={t("replyGuide.tocAria")}
             className="reply-guide-popover"
             data-surface="elevated"
             id={menuId}

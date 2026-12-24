@@ -5,6 +5,7 @@ import {
   triggerCompactToggle,
   triggerMaximizeToggle,
 } from "@/lib/desktop-window";
+import { useT } from "@/lib/i18n";
 
 export const COMPACT_KEYS =
   typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent)
@@ -25,17 +26,20 @@ export const WindowControls = memo(function WindowControls({
   maximized: boolean;
   compact?: boolean;
 }) {
+  const t = useT();
   const isMac = bridge.platform === "darwin";
   const showCompactBtn = canCompact(bridge);
   // macOS 的窗口控制是系统红绿灯；不支持小窗按钮时这一组整个不渲染。
   if (isMac && !showCompactBtn) return null;
-  const compactLabel = compact ? "切回宽屏窗口" : "切换竖屏小窗";
+  const compactLabel = compact
+    ? t("window.compactToWide")
+    : t("window.compactToNarrow");
   const compactKeys = isMac ? "⌘⇧M" : "Ctrl+Shift+M";
   const count = isMac ? 1 : showCompactBtn ? 4 : 3;
   return (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
     <div
-      aria-label={"窗口"}
+      aria-label={t("window.group")}
       className="win-ctrls"
       data-count={count}
       data-surface="bare"
@@ -48,7 +52,10 @@ export const WindowControls = memo(function WindowControls({
           className="win-ctrl is-compact-toggle"
           data-testid="window-compact-toggle"
           onClick={() => triggerCompactToggle(bridge)}
-          title={`${compactLabel}（${compactKeys}）`}
+          title={t("window.compactTitle", {
+            label: compactLabel,
+            keys: compactKeys,
+          })}
           type="button"
         >
           {compact ? (
@@ -90,10 +97,10 @@ export const WindowControls = memo(function WindowControls({
       {isMac ? null : (
         <>
           <button
-            aria-label={"最小化"}
+            aria-label={t("window.minimize")}
             className="win-ctrl"
             onClick={() => bridge.minimize()}
-            title={"最小化"}
+            title={t("window.minimize")}
             type="button"
           >
             <svg
@@ -110,10 +117,10 @@ export const WindowControls = memo(function WindowControls({
             </svg>
           </button>
           <button
-            aria-label={maximized ? "还原" : "最大化"}
+            aria-label={maximized ? t("window.restore") : t("window.maximize")}
             className="win-ctrl"
             onClick={() => triggerMaximizeToggle(bridge)}
-            title={maximized ? "还原" : "最大化"}
+            title={maximized ? t("window.restore") : t("window.maximize")}
             type="button"
           >
             {maximized ? (
@@ -148,10 +155,10 @@ export const WindowControls = memo(function WindowControls({
             )}
           </button>
           <button
-            aria-label={"关闭"}
+            aria-label={t("window.close")}
             className="win-ctrl is-close"
             onClick={() => bridge.close()}
-            title={"关闭"}
+            title={t("window.close")}
             type="button"
           >
             <svg

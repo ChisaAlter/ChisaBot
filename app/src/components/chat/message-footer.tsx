@@ -1,15 +1,10 @@
 import { IconCheck, IconCopy, IconLoader2 } from "@tabler/icons-react";
-import {
-  type MouseEvent,
-  memo,
-  type ReactNode,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, memo, type ReactNode, useRef, useState } from "react";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { useExternalConnection, useTimeout } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { useT } from "@/lib/i18n";
 import {
   formatAbsoluteTime,
   formatMessageTime,
@@ -39,7 +34,15 @@ function MessageTimestampText({
   return (
     <time
       className="chat-msg-time"
-      data-date-size={label.includes("年") ? "year" : label.includes("月") ? "month" : label.includes("天") ? "day" : undefined}
+      data-date-size={
+        label.includes("年")
+          ? "year"
+          : label.includes("月")
+            ? "month"
+            : label.includes("天")
+              ? "day"
+              : undefined
+      }
       dateTime={createdAt}
       title={absolute}
     >
@@ -87,9 +90,9 @@ export const MessageTimestamp = memo(function MessageTimestamp({
  */
 export function CopyAction({
   text,
-  label = "复制",
-  copiedLabel = "已复制",
-  ariaLabel = "复制回答",
+  label,
+  copiedLabel,
+  ariaLabel,
   onActiveChange,
 }: {
   text: string;
@@ -98,6 +101,10 @@ export function CopyAction({
   ariaLabel?: string;
   onActiveChange?: ((active: boolean) => void) | undefined;
 }) {
+  const t = useT();
+  const resolvedLabel = label ?? t("common.copy");
+  const resolvedCopiedLabel = copiedLabel ?? t("common.copied");
+  const resolvedAriaLabel = ariaLabel ?? t("msg.copyAnswerAria");
   const [copied, setCopied] = useState(false);
   useTimeout(() => setCopied(false), copied ? 1800 : null);
   const copy = useAsyncAction(
@@ -106,7 +113,7 @@ export function CopyAction({
       setCopied(true);
     },
     {
-      errorToast: "复制失败，请手动选择文本复制。",
+      errorToast: t("msg.copyFailed"),
     },
   );
   const isPending = copy.state === "pending" && !copied;
@@ -127,7 +134,7 @@ export function CopyAction({
 
   return (
     <button
-      aria-label={copied ? copiedLabel : ariaLabel}
+      aria-label={copied ? resolvedCopiedLabel : resolvedAriaLabel}
       className={cn("chat-msg-action", copied && "is-copied")}
       data-btn-state={copied ? "success" : copy.state}
       disabled={isPending}
@@ -143,7 +150,7 @@ export function CopyAction({
           <IconCopy className="size-3.5" />
         )}
       </span>
-      <span>{copied ? copiedLabel : label}</span>
+      <span>{copied ? resolvedCopiedLabel : resolvedLabel}</span>
     </button>
   );
 }
@@ -171,8 +178,10 @@ export function MessageFooter({
   actionsPinned?: boolean;
   className?: string;
 }) {
-  const hasTime = timestamp !== null && timestamp !== undefined && timestamp !== false;
-  const hasActions = actions !== null && actions !== undefined && actions !== false;
+  const hasTime =
+    timestamp !== null && timestamp !== undefined && timestamp !== false;
+  const hasActions =
+    actions !== null && actions !== undefined && actions !== false;
   if (!hasTime && !hasActions) return null;
   const effectiveActionsPinned = Boolean(actionsPinned ?? pinned);
   return (

@@ -4,6 +4,7 @@ import {
   IconPlayerStopFilled,
 } from "@tabler/icons-react";
 import { memo, useCallback, useMemo, useState } from "react";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type {
   ParallelTaskStatus,
@@ -23,11 +24,11 @@ function isActiveParallelTask(task: ParallelTaskSummary): boolean {
 function statusLabel(status: ParallelTaskStatus): string {
   switch (status) {
     case "waiting":
-      return "等待确认";
+      return t("parallel.waiting");
     case "queued":
-      return "准备中";
+      return t("parallel.queued");
     default:
-      return "推进中";
+      return t("parallel.running");
   }
 }
 
@@ -59,6 +60,7 @@ function ParallelTaskStripImpl({
   defaultOpen = false,
   className,
 }: ParallelTaskStripProps) {
+  useT();
   const [open, setOpen] = useState(defaultOpen);
   const [localStopping, setLocalStopping] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -124,14 +126,14 @@ function ParallelTaskStripImpl({
             className="inline-block size-2 shrink-0 rounded-full bg-[var(--task-info)] motion-safe:animate-pulse"
           />
           <span className="parallel-strip-title">
-            {`${activeTasks.length} 个任务并行推进中`}
+            {t("parallel.count", { count: activeTasks.length })}
           </span>
           <span className="parallel-strip-brief" title={briefSummary}>
             {briefSummary}
           </span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-[var(--ink-3)]">
-          <span>{open ? "收起" : "展开查看"}</span>
+          <span>{open ? t("parallel.collapse") : t("parallel.expand")}</span>
           <IconChevronDown
             aria-hidden="true"
             className={cn(
@@ -144,7 +146,7 @@ function ParallelTaskStripImpl({
 
       {open ? (
         <ul
-          aria-label="并行后台任务列表"
+          aria-label={t("parallel.listAria")}
           className="parallel-strip-list m-0 list-none"
           id="parallel-task-strip-list"
         >
@@ -155,7 +157,7 @@ function ParallelTaskStripImpl({
             const stepText =
               task.step?.trim() ||
               task.originMessageExcerpt?.trim() ||
-              "后台持续推进中…";
+              t("parallel.ongoing");
             const originMessageId =
               task.demotedFromMessageId ?? task.originMessageId;
             const isDemoted = task.originKind === "demoted_turn";
@@ -187,7 +189,7 @@ function ParallelTaskStripImpl({
                         className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-[var(--accent-ink)]"
                         data-testid={`parallel-task-demoted-badge-${task.id}`}
                       >
-                        {"主对话转入"}
+                        {t("parallel.demoted")}
                       </span>
                     ) : null}
                     <span
@@ -208,14 +210,18 @@ function ParallelTaskStripImpl({
                 <div className="parallel-task-ops">
                   {originMessageId && onJumpToMessage ? (
                     <button
-                      aria-label={`定位「${task.title}」对应的原话`}
+                      aria-label={t("parallel.jumpAria", {
+                        title: task.title,
+                      })}
                       className="touch-target relative inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--line)] bg-[var(--control-bg)] px-2 text-[11.5px] font-medium text-[var(--ink-2)] transition-colors hover:border-[var(--line-strong)] hover:text-[var(--ink-1)] outline-none"
                       data-testid={`parallel-task-jump-${task.id}`}
                       onClick={() => onJumpToMessage(originMessageId)}
                       title={
                         task.originMessageExcerpt
-                          ? `原话：${task.originMessageExcerpt}`
-                          : "定位原话"
+                          ? t("parallel.originQuote", {
+                              text: task.originMessageExcerpt,
+                            })
+                          : t("parallel.jump")
                       }
                       type="button"
                     >
@@ -223,12 +229,14 @@ function ParallelTaskStripImpl({
                         aria-hidden="true"
                         className="size-3 shrink-0"
                       />
-                      <span>{"原话"}</span>
+                      <span>{t("parallel.origin")}</span>
                     </button>
                   ) : null}
                   {onStopTask && task.canStop !== false ? (
                     <button
-                      aria-label={`停止并行任务「${task.title}」`}
+                      aria-label={t("parallel.stopAria", {
+                        title: task.title,
+                      })}
                       className="touch-target relative inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[color-mix(in_srgb,var(--sem-danger)_36%,transparent)] bg-[var(--sem-danger-soft)] px-2 text-[11.5px] font-medium text-[var(--sem-danger)] transition-opacity hover:opacity-90 outline-none disabled:cursor-default disabled:opacity-55"
                       data-testid={`parallel-task-stop-${task.id}`}
                       disabled={isStopping}
@@ -239,7 +247,11 @@ function ParallelTaskStripImpl({
                         aria-hidden="true"
                         className="size-2.5 shrink-0"
                       />
-                      <span>{isStopping ? "停止中…" : "停止"}</span>
+                      <span>
+                        {isStopping
+                          ? t("parallel.stopping")
+                          : t("parallel.stop")}
+                      </span>
                     </button>
                   ) : null}
                 </div>

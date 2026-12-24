@@ -30,6 +30,7 @@ import {
   useStoppedTurns,
 } from "@/lib/conversations/turn-compaction";
 import type { ConversationSyncControl } from "@/lib/conversations/use-conversation-sync";
+import { t } from "@/lib/i18n";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { splitChatOrigin } from "../../../../../shared/chat-origin";
 
@@ -96,7 +97,9 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     turnsRef,
   } = params;
 
-  const { ids: stoppedTurns, mark: markStopped } = useStoppedTurns(channel.threadId);
+  const { ids: stoppedTurns, mark: markStopped } = useStoppedTurns(
+    channel.threadId,
+  );
   // 上一条用户消息的服务器发送时刻（§94：30 分钟内连续发消息不翻页；§94.7 补了「回答中补话」）。
   const lastSentAt = useLastSentAt(channel.threadId);
   // CB-104: follow-ups held by Stop are shown once, as held items, not also as transcript bubbles.
@@ -105,9 +108,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     () =>
       new Set(
         inboxQueue
-          .filter(
-            (item) => item.status === "paused" || item.status === "held",
-          )
+          .filter((item) => item.status === "paused" || item.status === "held")
           .map((item) => item.id),
       ),
     [inboxQueue],
@@ -194,14 +195,13 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
       await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
         sinceSeq: admission.seq,
       });
-      if (turnsRef.current > 0)
-        throw new Error("机器人正在回答，等它说完再试。");
+      if (turnsRef.current > 0) throw new Error(t("channelChat.botAnswering"));
       // 从这里到 say 接手：sync 不许再开接入；正在跑的闲置接入先让路（见 say）。
       resendingRef.current = true;
       try {
         await syncControl.current.yieldForSend();
         if (turnsRef.current > 0 || agentRef.current.isRunning)
-          throw new Error("机器人正在回答，等它说完再试。");
+          throw new Error(t("channelChat.botAnswering"));
         assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
         await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
           sinceSeq: admission.seq,
@@ -251,7 +251,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
       setRunError(
         error instanceof Error && error.message
           ? error.message
-          : "核心引擎切换未完成，未重新发送，请重试。",
+          : t("channelChat.coreSwitchIncomplete"),
       );
       throw error;
     }
@@ -293,7 +293,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         setRunError(
           error instanceof Error && error.message
             ? error.message
-            : "重试没有发出去，请再点一次。",
+            : t("channelChat.retryNotSent"),
         );
       }
       throw error;
@@ -311,7 +311,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
       setRunError(
         error instanceof Error && error.message
           ? error.message
-          : "重试没有发出去，请再点一次。",
+          : t("channelChat.retryNotSent"),
       );
     },
     [turnFailure, setRunError],
@@ -323,7 +323,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         const targetAt = list.findIndex(
           (message) => message.id === assistantMessageId,
         );
-        if (targetAt < 0) throw new Error("这条回答已经不在了，刷新看看。");
+        if (targetAt < 0) throw new Error(t("channelChat.answerGone"));
         let userAt = -1;
         for (let i = targetAt - 1; i >= 0; i -= 1) {
           if (list[i]?.role === "user") {
@@ -332,7 +332,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
           }
         }
         const user = userAt >= 0 ? list[userAt] : undefined;
-        if (!user) throw new Error("没有可以重新生成的回答。");
+        if (!user) throw new Error(t("channelChat.noRegenerableAnswer"));
         await resendRef.current(
           assistantMessageId,
           "regenerate",
@@ -343,7 +343,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
       }
       const at = lastUserIndex(list);
       const user = at >= 0 ? list[at] : undefined;
-      if (!user) throw new Error("没有可以重新生成的回答。");
+      if (!user) throw new Error(t("channelChat.noRegenerableAnswer"));
       await resendRef.current(
         user.id,
         "regenerate",
@@ -380,21 +380,20 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
       const user = agentRef.current.messages.find(
         (message) => message.id === messageId,
       );
-      if (user?.role !== "user")
-        throw new Error("这条消息已经不在了，刷新看看。");
+      if (user?.role !== "user") throw new Error(t("channelChat.messageGone"));
       const content = withEditedText(user.content, text, removedPartIndices);
-      if (content === null) throw new Error("消息不能是空的。");
+      if (content === null) throw new Error(t("channelChat.emptyMessage"));
       await resendRef.current(messageId, "edit", content as Message["content"]);
     },
     [agentRef],
   );
   const withdrawFrom = async (fromMessageId: string) => {
-    if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
+    if (turnsRef.current > 0) throw new Error(t("channelChat.botAnswering"));
     resendingRef.current = true;
     try {
       await syncControl.current.yieldForSend();
       if (turnsRef.current > 0 || agentRef.current.isRunning)
-        throw new Error("机器人正在回答，等它说完再试。");
+        throw new Error(t("channelChat.botAnswering"));
       const target = agentRef.current;
       const at = target.messages.findIndex(
         (message) => message.id === fromMessageId,
@@ -438,12 +437,12 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     await withdrawRef.current(messageId);
   }, []);
   const selectBranchFrom = async (messageId: string) => {
-    if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
+    if (turnsRef.current > 0) throw new Error(t("channelChat.botAnswering"));
     resendingRef.current = true;
     try {
       await syncControl.current.yieldForSend();
       if (turnsRef.current > 0 || agentRef.current.isRunning)
-        throw new Error("机器人正在回答，等它说完再试。");
+        throw new Error(t("channelChat.botAnswering"));
       const result = await selectThreadBranch(channel.threadId, messageId);
       serverTruncation.current = null;
       void restoreQueue(channel.threadId);

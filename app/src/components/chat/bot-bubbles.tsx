@@ -60,10 +60,8 @@ import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import { useSandboxFrameUrl } from "@/lib/chat/sandbox-surface";
 import { svgNaturalWidth } from "@/lib/chat/svg-size";
 import { useConversation } from "@/lib/conversations/conversation";
-import {
-  formatGithubConnectedPrompt,
-  githubQueryOptions,
-} from "@/lib/github";
+import { formatGithubConnectedPrompt, githubQueryOptions } from "@/lib/github";
+import { t, useT } from "@/lib/i18n";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
@@ -245,7 +243,10 @@ function splitInteractionFences(
 ): BubbleSegment[] {
   const out: BubbleSegment[] = [];
   for (const seg of segments) {
-    if (seg.kind !== "text" || !/(?:```+|~~~+)\s*interaction\b/i.test(seg.text)) {
+    if (
+      seg.kind !== "text" ||
+      !/(?:```+|~~~+)\s*interaction\b/i.test(seg.text)
+    ) {
       out.push(seg);
       continue;
     }
@@ -303,10 +304,16 @@ function splitInteractionFences(
     const prev = out[idx - 1];
     const next = out[idx + 1];
     const joinTop = Boolean(
-      prev && prev.kind === "text" && !prev.wide && !isActionPillText(prev.text),
+      prev &&
+        prev.kind === "text" &&
+        !prev.wide &&
+        !isActionPillText(prev.text),
     );
     const joinBottom = Boolean(
-      next && next.kind === "text" && !next.wide && !isActionPillText(next.text),
+      next &&
+        next.kind === "text" &&
+        !next.wide &&
+        !isActionPillText(next.text),
     );
     if (!joinTop && !joinBottom) {
       const { joinTop: _t, joinBottom: _b, ...rest } = seg;
@@ -523,6 +530,7 @@ export const BotBubbles = memo(function BotBubbles({
     ];
   }, [hasProcessHeader, hasTurnNotice, segments, surfaceMode]);
 
+  const t = useT();
   let firstPlainTextIdx = -1;
   let lastPlainTextIdx = -1;
   for (let i = 0; i < effectiveSegments.length; i += 1) {
@@ -549,7 +557,7 @@ export const BotBubbles = memo(function BotBubbles({
           <ReplyQuote
             allowTextFallback={!effectiveReplyId}
             excerpt={effectiveReplyText}
-            label="回复"
+            label={t("bubbles.reply")}
             targetMessageId={effectiveReplyId}
           />
         ) : null}
@@ -624,7 +632,7 @@ export const BotBubbles = memo(function BotBubbles({
         <ReplyQuote
           allowTextFallback={!effectiveReplyId}
           excerpt={effectiveReplyText}
-          label="回复"
+          label={t("bubbles.reply")}
           targetMessageId={effectiveReplyId}
         />
       ) : null}
@@ -729,7 +737,7 @@ export const BotBubbles = memo(function BotBubbles({
             type="button"
           >
             <IconChevronUp aria-hidden="true" className="size-3.5" />
-            <span>{"收起长消息"}</span>
+            <span>{t("bubbles.collapseLong")}</span>
           </button>
         ) : (
           <button
@@ -742,7 +750,9 @@ export const BotBubbles = memo(function BotBubbles({
           >
             <IconChevronDown aria-hidden="true" className="size-3.5" />
             <span>
-              {`展开完整内容（剩余 ${baseFoldState.hiddenChars.toLocaleString("zh-CN")} 字）`}
+              {t("bubbles.expandLong", {
+                count: baseFoldState.hiddenChars.toLocaleString(),
+              })}
             </span>
           </button>
         )
@@ -768,21 +778,25 @@ const ACTION_PATH_MENTION_RE =
 function actionPillForPath(href: string): string {
   let label: string;
   if (href === GITHUB_CONNECT_HREF) {
-    label = "连接 GitHub";
+    label = t("bubbles.connectGithub");
   } else if (href === CONNECTED_ACCOUNTS_PREFIX) {
-    label = "打开账号连接";
+    label = t("bubbles.openConnectedAccounts");
   } else if (href.startsWith(`${CONNECTED_ACCOUNTS_PREFIX}/`)) {
     const key = href.slice(CONNECTED_ACCOUNTS_PREFIX.length + 1);
-    const candidate = `去连接 ${key} 账号`;
-    label = candidate.length <= 32 ? candidate : "去连接账号";
+    const candidate = t("bubbles.connectAccount", { key });
+    label =
+      candidate.length <= 32 ? candidate : t("bubbles.connectAccountShort");
   } else if (href === "/admin/plugins/directory") {
-    label = "浏览国内应用目录";
+    label = t("bubbles.browseAppDirectory");
   } else if (href === ADMIN_PLUGINS_PREFIX) {
-    label = "管理插件与 MCP";
+    label = t("bubbles.managePluginsMcp");
   } else {
     const key = href.slice(ADMIN_PLUGINS_PREFIX.length + 1);
-    const candidate = `管理 ${key} 插件设置`;
-    label = candidate.length <= 32 ? candidate : "管理插件设置";
+    const candidate = t("bubbles.managePluginSettings", { key });
+    label =
+      candidate.length <= 32
+        ? candidate
+        : t("bubbles.managePluginSettingsShort");
   }
   return `[${label}](${href})`;
 }
@@ -1000,7 +1014,7 @@ export function parseStatusCardsFence(
       const titleMatch = /title="([^"]+)"/.exec(trimmed);
       const statusMatch = /status="([^"]+)"/.exec(trimmed);
       curCard = {
-        title: titleMatch?.[1]?.trim() || "信息卡片",
+        title: titleMatch?.[1]?.trim() || t("bubbles.infoCard"),
         status: statusMatch?.[1]?.trim(),
         bodyLines: [],
       };
@@ -1106,10 +1120,10 @@ export function parseArtifactFence(
 
   const defaultTitle =
     lang === "mermaid"
-      ? "架构与流程图"
+      ? t("bubbles.artifact.mermaid")
       : lang === "svg"
-        ? "SVG 矢量图"
-        : "HTML 交互微应用";
+        ? t("bubbles.artifact.svg")
+        : t("bubbles.artifact.html");
 
   return {
     lang,
@@ -1336,6 +1350,7 @@ const Segment = memo(function Segment({
   headerSlot?: ReactNode | undefined;
   footerSlot?: ReactNode | undefined;
 }) {
+  const t = useT();
   const explicitInteractionBlock = useMemo<InteractionBlockSpec | null>(
     () => (kind === "code" ? parseInteractionBlockFence(text) : null),
     [kind, text],
@@ -1440,7 +1455,7 @@ const Segment = memo(function Segment({
     <ReplyQuote
       allowTextFallback={!targetMessageId}
       excerpt={quote}
-      label="回复"
+      label={t("bubbles.reply")}
       targetMessageId={targetMessageId}
     />
   ) : null;
@@ -1525,12 +1540,14 @@ const DOC_MORE_TALL_ICON = (
 const DOC_MORE_ICON = <IconMaximize aria-hidden="true" className="size-3.5" />;
 
 /** 「追问」按钮的内容：流式时摘要每个 token 都变，图标和字不变，放模块级（P2-1）。 */
-const FOLLOWUP_CONTENT = (
-  <>
-    <IconMessageReply aria-hidden="true" className="size-3.5" />
-    <span>{"追问"}</span>
-  </>
-);
+function followupContent(t: ReturnType<typeof useT>) {
+  return (
+    <>
+      <IconMessageReply aria-hidden="true" className="size-3.5" />
+      <span>{t("bubbles.followup")}</span>
+    </>
+  );
+}
 
 /** 卡片级「追问」按钮：将卡片标题和摘要塞入输入框引用栏。 */
 function CardFollowupButtonImpl({
@@ -1544,6 +1561,7 @@ function CardFollowupButtonImpl({
   source: string;
   onDone?: (() => void) | undefined;
 }) {
+  const t = useT();
   return (
     <button
       className="chat-card-followup-btn"
@@ -1552,15 +1570,17 @@ function CardFollowupButtonImpl({
         e.stopPropagation();
         const summary = snippet.replace(/\s+/g, " ").trim().slice(0, 90);
         dispatchComposerQuote({
-          text: summary ? `${title}：${summary}` : title,
+          text: summary
+            ? t("bubbles.followupQuote", { title, summary })
+            : title,
           source,
         });
         onDone?.();
       }}
-      title={`针对「${title}」继续追问`}
+      title={t("bubbles.followupTitle", { title })}
       type="button"
     >
-      {FOLLOWUP_CONTENT}
+      {followupContent(t)}
     </button>
   );
 }
@@ -1573,10 +1593,13 @@ export function DraftCard({
   text: string;
   title?: string | undefined;
 }) {
-  const heading = title || "草稿";
+  const t = useT();
+  const heading = title || t("bubbles.draft");
   return (
     <section
-      aria-label={title ? `草稿：${title}` : "草稿"}
+      aria-label={
+        title ? t("bubbles.draftAria", { title }) : t("bubbles.draft")
+      }
       className="chat-draft-card"
       data-surface="bubble"
       data-testid="chat-draft-card"
@@ -1593,7 +1616,7 @@ export function DraftCard({
         <div className="ml-auto flex items-center gap-1">
           <CardFollowupButton
             snippet={text}
-            source={`草稿 · ${heading}`}
+            source={t("bubbles.draftSource", { title: heading })}
             title={heading}
           />
           <CopyButton
@@ -1602,7 +1625,7 @@ export function DraftCard({
             value={text}
             variant="ghost"
           >
-            {"复制"}
+            {t("common.copy")}
           </CopyButton>
         </div>
       </header>
@@ -1634,6 +1657,7 @@ export function DocCard({
   title?: string | undefined;
   components: Record<string, unknown>;
 }) {
+  const t = useT();
   const [tall, setTall] = useState(false);
   const [open, setOpen] = useState(false);
   const inner = useRef<HTMLDivElement>(null);
@@ -1665,13 +1689,13 @@ export function DocCard({
   }, []);
   // 文字清空（极少）时 RO 可能不回调（高度本来就 0），这里兜底收起状态。
   if (!hasText && tall) setTall(false);
-  const heading = title || "文档";
-  const moreLabel = tall ? "展开全文" : "阅读全文";
+  const heading = title || t("bubbles.doc");
+  const moreLabel = tall ? t("bubbles.expandFull") : t("bubbles.readFull");
   return (
     <>
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: 卡片外层点击仅为指针快捷入口，键盘用户通过内部 .chat-doc-more 按钮打开全文 */}
       <section
-        aria-label={title ? `文档：${title}` : "文档"}
+        aria-label={title ? t("bubbles.docAria", { title }) : t("bubbles.doc")}
         className="chat-doc-card"
         data-surface="bubble"
         data-testid="chat-doc-card"
@@ -1698,7 +1722,7 @@ export function DocCard({
           <div className="chat-doc-head-actions shrink-0">
             <CardFollowupButton
               snippet={text}
-              source={`文档 · ${heading}`}
+              source={t("bubbles.docSource", { title: heading })}
               title={heading}
             />
             <CopyButton
@@ -1707,7 +1731,7 @@ export function DocCard({
               value={text}
               variant="ghost"
             >
-              {"复制"}
+              {t("common.copy")}
             </CopyButton>
           </div>
         </header>
@@ -1733,7 +1757,10 @@ export function DocCard({
           </div>
           <button
             aria-expanded={open}
-            aria-label={`${moreLabel}：${heading}`}
+            aria-label={t("bubbles.docMoreAria", {
+              label: moreLabel,
+              title: heading,
+            })}
             className="chat-doc-more"
             data-testid="chat-doc-more"
             onClick={(e) => {
@@ -1752,11 +1779,11 @@ export function DocCard({
           <DialogHeader className="chat-doc-dialog-head">
             <div className="chat-doc-dialog-title-wrap">
               <button
-                aria-label="收起文档"
+                aria-label={t("bubbles.collapseDoc")}
                 className="chat-doc-collapse-btn"
                 data-testid="chat-doc-collapse-btn"
                 onClick={() => setOpen(false)}
-                title="收起文档 (Esc)"
+                title={t("bubbles.collapseDocTitle")}
                 type="button"
               >
                 <svg
@@ -1780,7 +1807,7 @@ export function DocCard({
               <CardFollowupButton
                 onDone={() => setOpen(false)}
                 snippet={text}
-                source={`文档 · ${heading}`}
+                source={t("bubbles.docSource", { title: heading })}
                 title={heading}
               />
               <CopyButton
@@ -1789,7 +1816,7 @@ export function DocCard({
                 value={text}
                 variant="ghost"
               >
-                {"复制"}
+                {t("common.copy")}
               </CopyButton>
             </div>
           </DialogHeader>
@@ -1846,7 +1873,10 @@ function readHostSandboxTheme(): HtmlSandboxTheme {
   if (!root) return LIGHT_SANDBOX_THEME;
   const isDark = root.classList.contains("dark");
   const fallback = isDark ? DARK_SANDBOX_THEME : LIGHT_SANDBOX_THEME;
-  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
     return fallback;
   }
   const style = window.getComputedStyle(root);
@@ -1907,7 +1937,10 @@ export function buildHtmlSandboxDoc(
     if (/<head[\s>]/i.test(code)) {
       return code.replace(/<head([^>]*)>/i, `<head$1>\n${themeStyle}`);
     }
-    return code.replace(/<html([^>]*)>/i, `<html$1>\n<head>${themeStyle}</head>`);
+    return code.replace(
+      /<html([^>]*)>/i,
+      `<html$1>\n<head>${themeStyle}</head>`,
+    );
   }
   return `<!doctype html>
 <html lang="zh-CN">
@@ -2047,6 +2080,7 @@ export function ArtifactCard({
 }) {
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [open, setOpen] = useState(false);
+  const t = useT();
   const [sandboxTheme, setSandboxTheme] = useState<HtmlSandboxTheme>(() =>
     readHostSandboxTheme(),
   );
@@ -2184,7 +2218,11 @@ export function ArtifactCard({
       return (
         <LazyDiagramZoom naturalWidth={svgNaturalWidth(renderedSvg)}>
           <div
-            aria-label={artifact.title ? `${artifact.title} 图表` : "Mermaid 图表"}
+            aria-label={
+              artifact.title
+                ? t("bubbles.chartAria", { title: artifact.title })
+                : t("bubbles.mermaidChart")
+            }
             className="chat-artifact-svg chat-artifact-svg-modal"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: 同下——sanitizedMermaidSvg 过 DOMPurify 的输出，正则是删字不是注入
             dangerouslySetInnerHTML={{
@@ -2199,7 +2237,11 @@ export function ArtifactCard({
     if (renderedSvg) {
       return (
         <div
-          aria-label={artifact.title ? `${artifact.title} 图表` : "Mermaid 图表"}
+          aria-label={
+            artifact.title
+              ? t("bubbles.chartAria", { title: artifact.title })
+              : t("bubbles.mermaidChart")
+          }
           className={
             inModal
               ? "chat-artifact-svg chat-artifact-svg-modal"
@@ -2249,7 +2291,9 @@ export function ArtifactCard({
           </div>
           <div className="chat-doc-head-actions">
             <div
-              aria-label={`${artifact.title} 视图切换`}
+              aria-label={t("bubbles.viewSwitchAria", {
+                title: artifact.title,
+              })}
               className="chat-artifact-tabs"
               ref={tabKeys.groupRef}
               role="tablist"
@@ -2268,7 +2312,7 @@ export function ArtifactCard({
                 type="button"
               >
                 <IconEye aria-hidden="true" className="size-3.5" />
-                <span>{"预览"}</span>
+                <span>{t("bubbles.preview")}</span>
               </button>
               <button
                 aria-controls={panelId}
@@ -2283,7 +2327,7 @@ export function ArtifactCard({
                 type="button"
               >
                 <IconCode aria-hidden="true" className="size-3.5" />
-                <span>{"源码"}</span>
+                <span>{t("bubbles.source")}</span>
               </button>
             </div>
             <CardFollowupButton
@@ -2297,14 +2341,14 @@ export function ArtifactCard({
               value={artifact.code}
               variant="ghost"
             >
-              {"复制"}
+              {t("common.copy")}
             </CopyButton>
             <button
-              aria-label="全屏查看"
+              aria-label={t("bubbles.fullscreen")}
               className="chat-card-followup-btn"
               data-testid="artifact-expand-btn"
               onClick={() => setOpen(true)}
-              title="放大查看"
+              title={t("bubbles.zoom")}
               type="button"
             >
               <IconMaximize aria-hidden="true" className="size-3.5" />
@@ -2357,7 +2401,7 @@ export function ArtifactCard({
                 value={artifact.code}
                 variant="ghost"
               >
-                {"复制"}
+                {t("common.copy")}
               </CopyButton>
             </div>
           </DialogHeader>
@@ -2376,7 +2420,7 @@ type BriefSection = {
 
 function parseBriefBody(raw: string, fallbackTitle?: string) {
   const lines = raw.replace(/\r\n?/g, "\n").split("\n");
-  let title = fallbackTitle || "今日晨报";
+  let title = fallbackTitle || t("bubbles.brief.title");
   let dateStr = "";
   let weather = "";
   let greeting = "";
@@ -2421,7 +2465,11 @@ function parseBriefBody(raw: string, fallbackTitle?: string) {
     const bm = /^(?:[-*+]|\d+[.)、])\s+(.+)$/.exec(l);
     if (bm?.[1]) {
       if (!curSection) {
-        curSection = { heading: "今日要点", items: [], kind: "highlight" };
+        curSection = {
+          heading: t("bubbles.brief.highlights"),
+          items: [],
+          kind: "highlight",
+        };
         sections.push(curSection);
       }
       curSection.items.push(cleanInline(bm[1]));
@@ -2450,6 +2498,7 @@ export function BriefCard({
   title?: string | undefined;
   components: Record<string, unknown>;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const parsed = useMemo(() => parseBriefBody(text, title), [text, title]);
 
@@ -2469,7 +2518,7 @@ export function BriefCard({
                 aria-hidden="true"
                 className="size-4 text-[var(--sem-warn)]"
               />
-              <span>{"今日晨报"}</span>
+              <span>{t("bubbles.brief.title")}</span>
             </div>
             <div className="flex items-center gap-1.5">
               {parsed.weather ? (
@@ -2482,7 +2531,7 @@ export function BriefCard({
               ) : null}
               <CardFollowupButton
                 snippet={parsed.greeting || text}
-                source={`晨报 · ${parsed.title}`}
+                source={t("bubbles.brief.source", { title: parsed.title })}
                 title={parsed.title}
               />
             </div>
@@ -2550,7 +2599,7 @@ export function BriefCard({
           onClick={() => setOpen(true)}
           type="button"
         >
-          <span>{"展开完整晨报"}</span>
+          <span>{t("bubbles.brief.expand")}</span>
           <IconMaximize aria-hidden="true" className="size-3.5" />
         </button>
       </section>
@@ -2577,7 +2626,7 @@ export function BriefCard({
               <CardFollowupButton
                 onDone={() => setOpen(false)}
                 snippet={parsed.greeting || text}
-                source={`晨报 · ${parsed.title}`}
+                source={t("bubbles.brief.source", { title: parsed.title })}
                 title={parsed.title}
               />
               <CopyButton
@@ -2586,7 +2635,7 @@ export function BriefCard({
                 value={text}
                 variant="ghost"
               >
-                {"复制"}
+                {t("common.copy")}
               </CopyButton>
             </div>
           </DialogHeader>
@@ -2614,6 +2663,7 @@ export function StatusCardGroup({
   cards: ParsedStatusCard[];
   components: Record<string, unknown>;
 }) {
+  const t = useT();
   const singleCard = cards.length === 1 ? cards[0] : undefined;
   if (singleCard) {
     const card = singleCard;
@@ -2648,7 +2698,7 @@ export function StatusCardGroup({
               value={card.body}
               variant="ghost"
             >
-              {"复制"}
+              {t("common.copy")}
             </CopyButton>
           </div>
         </header>

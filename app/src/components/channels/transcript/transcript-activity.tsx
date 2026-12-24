@@ -16,6 +16,7 @@ import {
   ToolTurnEndedContext,
   unfinishedToolText,
 } from "@/lib/conversations/tool-renderers";
+import { t, useT } from "@/lib/i18n";
 import { readToolName } from "@/lib/plugins/tool-name";
 import {
   asText,
@@ -38,7 +39,7 @@ import { Arriving } from "./arriving";
  */
 export function activityName(activityType: string): string {
   return activityType === "open-generative-ui"
-    ? "此机器人生成的界面"
+    ? t("activity.generatedUi")
     : activityType;
 }
 
@@ -97,20 +98,29 @@ export function readCompactionNoticeData(
 }
 
 export function CompactionNoticePill({ content }: { content: unknown }) {
+  useT();
   const data = readCompactionNoticeData(content);
-  const parts: string[] = ["上下文已自动压缩"];
+  const parts: string[] = [t("activity.contextCompacted")];
   if (data.beforeTokens !== undefined && data.afterTokens !== undefined) {
     const saved =
       data.savedTokens ?? Math.max(0, data.beforeTokens - data.afterTokens);
     parts.push(
       saved > 0
-        ? `释放 ${formatTokens(saved)} tok（${formatTokens(data.beforeTokens)} → ${formatTokens(data.afterTokens)}）`
+        ? t("activity.freedTokens", {
+            saved: formatTokens(saved),
+            before: formatTokens(data.beforeTokens),
+            after: formatTokens(data.afterTokens),
+          })
         : `${formatTokens(data.beforeTokens)} → ${formatTokens(data.afterTokens)} tok`,
     );
   } else if (data.savedTokens !== undefined && data.savedTokens > 0) {
-    parts.push(`释放 ${formatTokens(data.savedTokens)} tok`);
+    parts.push(
+      t("activity.freedTokensShort", {
+        saved: formatTokens(data.savedTokens),
+      }),
+    );
   } else if (data.removedMessages !== undefined && data.removedMessages > 0) {
-    parts.push(`折叠 ${data.removedMessages} 条历史`);
+    parts.push(t("activity.collapsedHistory", { count: data.removedMessages }));
   }
   const timeText = data.at ? formatAbsoluteTime(data.at) : "";
   return (
@@ -332,13 +342,12 @@ export function ServerToolLine({
 }
 
 export function HostAccessHint() {
+  useT();
   return (
     <p className="chat-host-hint" role="note">
-      {
-        "机器人想读取这台电脑上的文件夹，但电脑还没有连接或没有授权。可以在机器人「⋯」菜单 → "
-      }
-      <strong>{"电脑操作"}</strong>
-      {" 里连接电脑并授权文件夹。"}
+      {t("activity.hostHintBefore")}
+      <strong>{t("activity.hostHintComputer")}</strong>
+      {t("activity.hostHintAfter")}
     </p>
   );
 }

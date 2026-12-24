@@ -1,3 +1,5 @@
+import { getLocale, t } from "@/lib/i18n";
+
 /**
  * AI 等待首字 / 纯思考隐藏期（`showThinking=false`）默认趣味提示文案池。
  *
@@ -23,6 +25,15 @@ export const WAITING_COPY_POOL = [
   "翻两页笔记就回来",
   "正在酝酿一句好回复",
 ] as const;
+
+export function waitingCopyPool(
+  locale: string = getLocale(),
+): readonly string[] {
+  if (locale !== "en") return WAITING_COPY_POOL;
+  return WAITING_COPY_POOL.map((_, index) =>
+    t(`waiting.copy.${index}` as never),
+  );
+}
 
 /** 长等待时默认轮换文案的间隔（毫秒）。 */
 export const WAITING_COPY_ROTATE_MS = 5500;
@@ -64,5 +75,5 @@ export function pickWaitingCopyIndex(
 export function nextWaitingCopyIndex(currentIndex: number): number {
   const count = WAITING_COPY_POOL.length;
   const safe = Number.isFinite(currentIndex) ? Math.trunc(currentIndex) : 0;
-  return (((safe % count) + count + 1) % count);
+  return ((safe % count) + count + 1) % count;
 }

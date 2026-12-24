@@ -15,6 +15,7 @@ import {
   MAX_SINGLE_QUOTE_CHARS,
   normalizeComposerQuoteText,
 } from "@/lib/chat/quote-event";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export type SelectionRectBox = {
@@ -192,6 +193,7 @@ export function AssistantSelectionBar({
   syncKey,
   onQuoteSelection,
 }: AssistantSelectionBarProps) {
+  useT();
   const [action, setAction] = useState<SelectionActionState | null>(null);
   const frameRef = useRef<number | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -350,7 +352,7 @@ export function AssistantSelectionBar({
   const commitQuote = (mode: ComposerQuoteMode) => {
     const payload: ComposerQuotePayload = {
       text: action.text,
-      source: "机器人回复",
+      source: t("memory.sourceBot"),
       messageId: action.messageId,
       mode,
       startOffset: action.startOffset,
@@ -367,7 +369,7 @@ export function AssistantSelectionBar({
 
   return createPortal(
     <div
-      aria-label="划词引用操作"
+      aria-label={t("selection.aria")}
       className={cn(
         "fixed z-popover inline-flex h-9 max-w-[calc(100vw-24px)] select-none items-center rounded-full border border-[var(--line-strong)] bg-[var(--surface-solid-elevated)] p-0.5 text-[13px] font-medium text-[var(--ink-1)] shadow-[var(--shadow-3)]",
         "transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
@@ -386,30 +388,30 @@ export function AssistantSelectionBar({
       }}
     >
       <button
-        aria-label="追问所选内容"
+        aria-label={t("selection.askAria")}
         className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[var(--ink-1)] outline-none transition-colors hover:bg-[var(--control-bg)]"
         data-testid="selection-bar-ask"
         onClick={() => commitQuote("focus")}
-        title="摘录所选内容并聚焦输入框追问"
+        title={t("selection.askTitle")}
         type="button"
       >
         <IconMessageCircle aria-hidden="true" className="size-3.5 shrink-0" />
-        <span>{"追问"}</span>
+        <span>{t("selection.ask")}</span>
       </button>
       <span
         aria-hidden="true"
         className="mx-0.5 h-4 w-px shrink-0 bg-[var(--line-strong)]"
       />
       <button
-        aria-label="追加引用片段"
+        aria-label={t("selection.appendAria")}
         className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[var(--ink-2)] outline-none transition-colors hover:bg-[var(--control-bg)] hover:text-[var(--ink-1)]"
         data-testid="selection-bar-append"
         onClick={() => commitQuote("append")}
-        title="追加到输入框引用列表并保留当前阅读位置，可连续摘录多段"
+        title={t("selection.appendTitle")}
         type="button"
       >
         <IconPlus aria-hidden="true" className="size-3.5 shrink-0" />
-        <span>{"追加"}</span>
+        <span>{t("selection.append")}</span>
       </button>
     </div>,
     document.body,

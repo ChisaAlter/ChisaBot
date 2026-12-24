@@ -6,6 +6,7 @@ import {
 } from "@tabler/icons-react";
 import { memo, useState } from "react";
 import { ACTIVE_WORKER, type WorkerView } from "@/lib/conversations/workers";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export type TurnHandoffChipState =
@@ -51,15 +52,15 @@ export function resolveTurnHandoffChipState(
 function statusCopy(state: TurnHandoffChipState): string {
   switch (state) {
     case "pending":
-      return "正在转入后台…";
+      return t("handoff.pending");
     case "active":
-      return "已在后台继续";
+      return t("handoff.active");
     case "done":
-      return "后台已完成";
+      return t("handoff.done");
     case "stopped":
-      return "已停止后台任务";
+      return t("handoff.stopped");
     case "failed":
-      return "后台任务未完成";
+      return t("handoff.failed");
   }
 }
 
@@ -77,15 +78,16 @@ function TurnHandoffChipImpl({
   onOpenResult,
   className,
 }: TurnHandoffChipProps) {
+  useT();
   const [stopping, setStopping] = useState(false);
   const state = resolveTurnHandoffChipState(kind, worker);
   const resolvedWorkerId = worker?.id ?? workerId ?? null;
-  const title = worker?.title || workerTitle || "原对话任务";
+  const title = worker?.title || workerTitle || t("handoff.originalTask");
   const stepText =
     state === "active"
-      ? worker?.step?.trim() || "后台推进中…"
+      ? worker?.step?.trim() || t("handoff.advancing")
       : state === "pending"
-        ? "等待当前操作完成安全切换"
+        ? t("handoff.waitingSafeSwitch")
         : undefined;
   const canStop =
     Boolean(resolvedWorkerId && onStopWorker) &&
@@ -151,7 +153,7 @@ function TurnHandoffChipImpl({
             onClick={() => onOpenResult(worker.resultMessageId as string)}
             type="button"
           >
-            <span>{"查看汇报"}</span>
+            <span>{t("handoff.viewReport")}</span>
             <IconArrowUpRight aria-hidden="true" className="size-3" />
           </button>
         ) : resolvedWorkerId && onInspectWorker ? (
@@ -161,7 +163,7 @@ function TurnHandoffChipImpl({
             onClick={() => onInspectWorker(resolvedWorkerId)}
             type="button"
           >
-            <span>{"查看详情"}</span>
+            <span>{t("common.viewDetails")}</span>
           </button>
         ) : null}
 
@@ -184,7 +186,9 @@ function TurnHandoffChipImpl({
                 className="size-2.5 text-[var(--sem-danger)]"
               />
             )}
-            <span>{stopping ? "停止中…" : "停止后台任务"}</span>
+            <span>
+              {stopping ? t("status.stopping") : t("triage.stopBackgroundTask")}
+            </span>
           </button>
         ) : null}
       </div>

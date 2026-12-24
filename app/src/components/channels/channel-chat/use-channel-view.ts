@@ -15,6 +15,7 @@ import {
   useTurnHandoffs,
 } from "@/lib/conversations/thread-inbox";
 import { ACTIVE_WORKER, type WorkerView } from "@/lib/conversations/workers";
+import { t } from "@/lib/i18n";
 import type { MidTurnTriageInfo } from "../../../../../shared/interaction-protocol";
 import { EMPTY_MESSAGES } from "./chat-helpers";
 
@@ -111,7 +112,12 @@ export function useChannelView(params: UseChannelViewParams) {
     const seen = new Set(base.map((message) => message.id));
     const extras: Message[] = [];
     for (const item of inboxQueue) {
-      if (item.kind === "worker_result" || dockIds.has(item.id) || seen.has(item.id)) continue;
+      if (
+        item.kind === "worker_result" ||
+        dockIds.has(item.id) ||
+        seen.has(item.id)
+      )
+        continue;
       seen.add(item.id);
       extras.push(
         item.message ??
@@ -134,8 +140,8 @@ export function useChannelView(params: UseChannelViewParams) {
         map.set(item.id, {
           status: "failed",
           ...(item.error ? { error: item.error } : {}),
-          retryLabel: "重试",
-          withdrawLabel: "撤回",
+          retryLabel: t("common.retry"),
+          withdrawLabel: t("msg.withdraw"),
           onRetry: () => retryInboxItem(item),
           onWithdraw: () => withdrawInboxItem(item.id),
         });
@@ -144,23 +150,29 @@ export function useChannelView(params: UseChannelViewParams) {
           status: "paused",
           ...(item.status === "paused"
             ? {
-                retryLabel: "发送这条",
+                retryLabel: t("transcript.sendThis"),
                 onRetry: () => sendPausedInboxItem(item.id),
               }
             : {}),
-          withdrawLabel: "撤回",
+          withdrawLabel: t("msg.withdraw"),
           onWithdraw: () => withdrawInboxItem(item.id),
         });
       } else {
         map.set(item.id, {
           status: "pending",
-          withdrawLabel: "撤回",
+          withdrawLabel: t("msg.withdraw"),
           onWithdraw: () => withdrawInboxItem(item.id),
         });
       }
     }
     return map.size > 0 ? map : undefined;
-  }, [inboxQueue, dockIds, retryInboxItem, sendPausedInboxItem, withdrawInboxItem]);
+  }, [
+    inboxQueue,
+    dockIds,
+    retryInboxItem,
+    sendPausedInboxItem,
+    withdrawInboxItem,
+  ]);
   // 合并收件箱恢复出的非终态分诊元数据与当前会话实时分诊结果，并在纠偏窗口到期时自动收敛按钮。
   const mergedTriageByMessageId = useMemo(() => {
     if (restoredInboxTriage.size === 0 && rawTriageByMessageId.size === 0) {

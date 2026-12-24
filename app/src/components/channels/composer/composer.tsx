@@ -1,7 +1,13 @@
 import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { useRouter } from "@tanstack/react-router";
 import { hasChips, isSegmentsEmpty, type Segment } from "prompt-area/helpers";
-import { memo, type KeyboardEvent as ReactKeyboardEvent, useCallback, useRef, useState } from "react";
+import {
+  memo,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useRef,
+  useState,
+} from "react";
 import { ModelPickerOpenRequestContext } from "@/components/agents/model-picker";
 import {
   useModelSetupReturnTo,
@@ -43,7 +49,7 @@ import { InlineCompletionGhost } from "./inline-completion";
 import { PortalPromptArea } from "./portal-prompt-area";
 import { PromptTemplatePopover } from "./prompt-template-popover";
 import { RejectedFiles } from "./rejected-files";
-import { PLACEHOLDER_COMMANDS } from "./sources";
+import { placeholderCommands } from "./sources";
 import { useComposerActionSections } from "./use-composer-action-sections";
 import { useComposerDerivedDraft } from "./use-composer-derived-draft";
 import { useComposerDragDrop } from "./use-composer-drag-drop";
@@ -96,7 +102,7 @@ function ComposerImpl({
   editorClassName,
   compact = false,
   agents = NO_AGENTS,
-  commands = PLACEHOLDER_COMMANDS,
+  commands = placeholderCommands(),
   onSubmit,
   onQueue,
   onStop,
@@ -480,10 +486,7 @@ function ComposerImpl({
             state?.items.some((item) =>
               attachmentIdsInContent(item.message.content).includes(trackingId),
             );
-          const decision = retrySavedDecision(
-            failed.saved,
-            Boolean(queued),
-          );
+          const decision = retrySavedDecision(failed.saved, Boolean(queued));
           if (decision.status === "accepted") {
             status = "accepted";
           } else {
@@ -1015,7 +1018,11 @@ function ComposerImpl({
             {renderAttachButton(true)}
             <button
               aria-expanded={expanded}
-              aria-label={t(expanded ? "chat.composer.collapseTools" : "chat.composer.expandTools")}
+              aria-label={t(
+                expanded
+                  ? "chat.composer.collapseTools"
+                  : "chat.composer.expandTools",
+              )}
               className="composer-tools-toggle"
               data-testid={expanded ? "composer-collapse" : "composer-expand"}
               onClick={() => setExpanded(!expanded)}

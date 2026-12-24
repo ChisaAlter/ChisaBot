@@ -13,6 +13,7 @@ import {
   type AuthenticatedUser,
   currentUserQueryOptions,
 } from "@/lib/auth/queries";
+import { useT } from "@/lib/i18n";
 import {
   canLoadModelCatalog,
   type ModelSettingsCurrent,
@@ -119,6 +120,7 @@ export function selectWorkspaceSetupPrompt(input: {
  * chat workspace. Replaces the blocking first-run onboarding redirect and ProfileSetupGate modal.
  */
 export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
+  const t = useT();
   const navigate = useNavigate();
   const returnTo = useModelSetupReturnTo();
   const { data: user } = useQuery(currentUserQueryOptions());
@@ -163,7 +165,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
 
   return (
     <section
-      aria-label={isModelPrompt ? "模型配置提示" : "个人资料设置提示"}
+      aria-label={isModelPrompt ? t("setup.modelAria") : t("setup.profileAria")}
       className="mx-3 mt-1 shrink-0 sm:mx-4 sm:mt-2.5"
       data-prompt-kind={prompt.kind}
       data-testid="workspace-setup-banner"
@@ -185,9 +187,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
             />
           )}
           <p className="min-w-0 break-words text-[13px] text-muted-foreground leading-5">
-            {isModelPrompt
-              ? "先配置聊天模型，即可开始对话。"
-              : "设置你的显示名称和头像。"}
+            {isModelPrompt ? t("setup.modelBody") : t("setup.profileBody")}
           </p>
         </div>
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
@@ -205,7 +205,7 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
               type="button"
               variant="default"
             >
-              {"配置模型"}
+              {t("setup.configureModel")}
             </Button>
           ) : (
             <Button
@@ -218,11 +218,11 @@ export function WorkspaceSetupBanner({ scope }: { scope: ShellScope }) {
               type="button"
               variant="outline"
             >
-              {"设置显示名称"}
+              {t("setup.setDisplayName")}
             </Button>
           )}
           <button
-            aria-label="关闭提示"
+            aria-label={t("setup.dismiss")}
             className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground outline-none max-sm:size-11"
             data-testid="workspace-setup-dismiss"
             onClick={handleDismiss}

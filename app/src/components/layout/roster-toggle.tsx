@@ -2,11 +2,9 @@ import { IconLayoutSidebar } from "@tabler/icons-react";
 import { useLayoutEffect, useRef } from "react";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { isPhone } from "@/lib/device";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import {
-  rosterIdForScope,
-  type ShellScope,
-} from "./roster-scope";
+import { rosterIdForScope, type ShellScope } from "./roster-scope";
 import { ToggleTip } from "./toggle-tip";
 
 const MOD_LABEL = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
@@ -28,6 +26,7 @@ export function RosterToggle({
   scope: ShellScope;
   className?: string;
 }) {
+  const t = useT();
   const sidebar = useOptionalSidebar();
   const ref = useRef<HTMLButtonElement>(null);
   const open = sidebar?.open;
@@ -46,11 +45,13 @@ export function RosterToggle({
   const expanded = drawer ? true : open;
   const what =
     scope === "app"
-      ? "机器人列表"
+      ? t("sidebar.botList")
       : scope === "settings"
-        ? "设置分区"
-        : "管理导航";
-  const label = expanded ? `收起${what}` : `展开${what}`;
+        ? t("sidebar.settingsSections")
+        : t("sidebar.adminNav");
+  const label = expanded
+    ? t("sidebar.collapse", { what })
+    : t("sidebar.expand", { what });
   return (
     <ToggleTip keys={MOD_LABEL} label={label} side="bottom">
       <button
@@ -71,7 +72,11 @@ export function RosterToggle({
         ref={ref}
         type="button"
       >
-        <IconLayoutSidebar aria-hidden className="glass-ghost-btn-ico" stroke={1.8} />
+        <IconLayoutSidebar
+          aria-hidden
+          className="glass-ghost-btn-ico"
+          stroke={1.8}
+        />
       </button>
     </ToggleTip>
   );

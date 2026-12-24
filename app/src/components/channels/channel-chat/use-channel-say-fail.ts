@@ -25,6 +25,7 @@ import {
   restoreQueue,
 } from "@/lib/conversations/thread-inbox";
 import type { ConversationSyncControl } from "@/lib/conversations/use-conversation-sync";
+import { t } from "@/lib/i18n";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { interruptWaitingKind } from "./chat-helpers";
 
@@ -137,7 +138,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
       });
       if (stopRequestedRef.current) {
         stopRequestedRef.current = false;
-        throw new Error("已停止发送。");
+        throw new Error(t("channelChat.stoppedSending"));
       }
 
       /*
@@ -157,7 +158,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
         turnsRef.current > 0 ||
         (joinGateSettledRef.current && agentRef.current.isRunning)
       ) {
-        throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
+        throw new Error(t("channelChat.agentBusy"));
       }
 
       turnsRef.current += 1;
@@ -239,18 +240,16 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           const messageId = [...agent.messages]
             .reverse()
             .find((message) => message.role === "user")?.id;
-          void reconcilePausedHold(channel.threadId, messageId).then(
-            (held) => {
-              if (held) {
-                stopRequestedRef.current = false;
-                awaitingReply.current = false;
-                return;
-              }
-              const reason = stoppedReason(event?.message);
-              if (awaitingReply.current) fail(reason);
-              else setRunError(reason);
-            },
-          );
+          void reconcilePausedHold(channel.threadId, messageId).then((held) => {
+            if (held) {
+              stopRequestedRef.current = false;
+              awaitingReply.current = false;
+              return;
+            }
+            const reason = stoppedReason(event?.message);
+            if (awaitingReply.current) fail(reason);
+            else setRunError(reason);
+          });
           return;
         }
         const reason = stoppedReason(event?.message);
@@ -270,16 +269,14 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           const messageId = [...agent.messages]
             .reverse()
             .find((message) => message.role === "user")?.id;
-          void reconcilePausedHold(channel.threadId, messageId).then(
-            (held) => {
-              if (held) {
-                stopRequestedRef.current = false;
-                awaitingReply.current = false;
-                return;
-              }
-              fail(stoppedReason(error));
-            },
-          );
+          void reconcilePausedHold(channel.threadId, messageId).then((held) => {
+            if (held) {
+              stopRequestedRef.current = false;
+              awaitingReply.current = false;
+              return;
+            }
+            fail(stoppedReason(error));
+          });
           return;
         }
         fail(stoppedReason(error));
@@ -297,7 +294,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           );
           if (uncertain) {
             const message =
-              uncertain.message ?? "这一步可能已经执行，但结果尚待核对。";
+              uncertain.message ?? t("channelChat.stepMaybeExecuted");
             turnFailure.current = message;
             setRunError(message);
           }
@@ -368,7 +365,7 @@ export function useChannelSayFail(params: UseChannelSayFailParams) {
           item.id === detail.id &&
           (item.status === "paused" || item.status === "failed"),
       );
-      if (!item) throw new Error("这条消息已不再待发，请刷新后查看。");
+      if (!item) throw new Error(t("channelChat.messageNoLongerPending"));
       // CB-104: the resent copy replaces a held original the stopped turn had read (server does the same).
       const target = agentRef.current;
       if (

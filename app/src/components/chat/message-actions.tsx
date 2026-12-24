@@ -9,12 +9,7 @@ import {
   IconVolume,
   IconX,
 } from "@tabler/icons-react";
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -32,6 +27,7 @@ import {
   type EditableAttachment,
   useMessageActions,
 } from "@/lib/conversations/regenerate";
+import { t, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { MessageBranchInfo } from "../../../../shared/message-branch";
 
@@ -42,7 +38,7 @@ import type { MessageBranchInfo } from "../../../../shared/message-branch";
  * 异步的那个走按钮状态机：重新生成 → 圈「生成中…」→ 成功时这条回答本来就被换掉了；失败 ✕ + toast 原因。
  */
 
-const FAILED = (error: Error) => error.message || "没能重发，稍后再试。";
+const FAILED = (error: Error) => error.message || t("msg.regenerateFailed");
 
 /** 一个无框轻操作钮；固定 14px 图标槽原位变形，文字按自然宽渲染，失败一律走 errorToast。 */
 function PillAction({
@@ -117,15 +113,16 @@ export function RegenerateAction({
   messageId?: string | undefined;
   onPendingChange?: ((pending: boolean) => void) | undefined;
 } = {}) {
+  const t = useT();
   const actions = useMessageActions();
   if (!actions) return null;
   return (
     <PillAction
       held={!actions.canAct}
       icon={<IconRefresh className="size-3.5" />}
-      label="重新生成"
+      label={t("msg.regenerate")}
       onPendingChange={onPendingChange}
-      pending="生成中…"
+      pending={t("msg.generating")}
       run={() => actions.regenerate(messageId)}
       testId="msg-regenerate"
     />
@@ -143,6 +140,7 @@ export function BranchSwitcher({
   branch?: MessageBranchInfo | undefined;
   onPendingChange?: ((pending: boolean) => void) | undefined;
 }) {
+  const t = useT();
   const actions = useMessageActions();
   const [switching, setSwitching] = useState(false);
   const pendingChangeRef = useRef(onPendingChange);
@@ -159,11 +157,17 @@ export function BranchSwitcher({
     },
   );
   if (!branch || branch.branchCount <= 1) return null;
-  const canSwitch = Boolean(actions?.canAct && actions?.selectBranch && !switching);
+  const canSwitch = Boolean(
+    actions?.canAct && actions?.selectBranch && !switching,
+  );
   const hasPrev = branch.branchIndex > 0;
   const hasNext = branch.branchIndex < branch.branchCount - 1;
-  const prevId = hasPrev ? branch.siblingIds[branch.branchIndex - 1] : undefined;
-  const nextId = hasNext ? branch.siblingIds[branch.branchIndex + 1] : undefined;
+  const prevId = hasPrev
+    ? branch.siblingIds[branch.branchIndex - 1]
+    : undefined;
+  const nextId = hasNext
+    ? branch.siblingIds[branch.branchIndex + 1]
+    : undefined;
 
   const goTo = async (targetId: string | undefined) => {
     if (!targetId || !actions?.selectBranch || !actions.canAct || switching) {
@@ -176,7 +180,7 @@ export function BranchSwitcher({
       toast.error(
         error instanceof Error && error.message
           ? error.message
-          : "切换分支失败，稍后再试。",
+          : t("msg.branchSwitchFailed"),
       );
     } finally {
       setSwitching(false);
@@ -190,7 +194,7 @@ export function BranchSwitcher({
       data-testid="msg-branch-switcher"
     >
       <button
-        aria-label="上一版本"
+        aria-label={t("msg.branchPrev")}
         className="chat-branch-nav"
         data-testid="msg-branch-prev"
         disabled={!canSwitch || !hasPrev}
@@ -203,7 +207,7 @@ export function BranchSwitcher({
         {branch.branchIndex + 1} / {branch.branchCount}
       </span>
       <button
-        aria-label="下一版本"
+        aria-label={t("msg.branchNext")}
         className="chat-branch-nav"
         data-testid="msg-branch-next"
         disabled={!canSwitch || !hasNext}
@@ -227,6 +231,7 @@ export function SpeakAction({
   /** 朗读加载或播放活跃态变化回调，用于页脚操作行打标 `data-pinned="true"` 常显。 */
   onActiveChange?: ((active: boolean) => void) | undefined;
 }) {
+  const t = useT();
   const playback = useSpeechPlayback({
     onError: (message) => toast.error(message),
   });
@@ -253,11 +258,15 @@ export function SpeakAction({
   if (!readableText) return null;
 
   const ariaLabel = isLoading
-    ? "取消语音合成"
+    ? t("msg.cancelSpeakAria")
     : isPlaying
-      ? "停止朗读"
-      : "朗读回答";
-  const label = isLoading ? "合成中…" : isPlaying ? "停止" : "朗读";
+      ? t("msg.stopSpeakAria")
+      : t("msg.speakAria");
+  const label = isLoading
+    ? t("msg.synthesizing")
+    : isPlaying
+      ? t("msg.speaking")
+      : t("msg.speak");
 
   return (
     <button
@@ -293,6 +302,7 @@ export function SpeakAction({
 
 /** 用户消息下面的「编辑」：只是打开编辑框（同步）。 */
 export function EditAction({ onEdit }: { onEdit: () => void }) {
+  const t = useT();
   const actions = useMessageActions();
   if (!actions) return null;
   // 在回答时占位不显示（同 PillAction 的 held）：发送那一刻每条用户消息不能矮一截。
@@ -300,7 +310,7 @@ export function EditAction({ onEdit }: { onEdit: () => void }) {
   return (
     <button
       aria-hidden={held || undefined}
-      aria-label="编辑这条消息"
+      aria-label={t("msg.editAria")}
       className="chat-msg-action"
       data-held={held || undefined}
       data-testid={held ? undefined : "msg-edit"}
@@ -312,7 +322,7 @@ export function EditAction({ onEdit }: { onEdit: () => void }) {
       <span aria-hidden="true" className="icon-slot-14">
         <IconPencil className="size-3.5" />
       </span>
-      <span>{"编辑"}</span>
+      <span>{t("msg.edit")}</span>
     </button>
   );
 }
@@ -325,6 +335,7 @@ export function WithdrawAction({
   messageId: string;
   onPendingChange?: ((pending: boolean) => void) | undefined;
 }) {
+  const t = useT();
   const actions = useMessageActions();
   if (!actions?.withdraw) return null;
   const withdraw = actions.withdraw;
@@ -332,9 +343,9 @@ export function WithdrawAction({
     <PillAction
       held={!actions.canAct}
       icon={<IconArrowBackUp className="size-3.5" />}
-      label="撤回"
+      label={t("msg.withdraw")}
       onPendingChange={onPendingChange}
-      pending="撤回中…"
+      pending={t("msg.withdrawing")}
       run={() => withdraw(messageId)}
       testId="msg-withdraw"
     />
@@ -356,6 +367,7 @@ export function MessageEditor({
   messageId: string;
   onClose: () => void;
 }) {
+  const t = useT();
   const actions = useMessageActions();
   const [text, setText] = useState(initial);
   const [removedIndices, setRemovedIndices] = useState<ReadonlySet<number>>(
@@ -371,7 +383,7 @@ export function MessageEditor({
   );
   const send = useAsyncAction(
     async () => {
-      if (!actions) throw new Error("现在不能重发。");
+      if (!actions) throw new Error(t("msg.cannotResend"));
       await actions.edit(
         messageId,
         text,
@@ -406,7 +418,9 @@ export function MessageEditor({
             <span className="chat-msg-editor-chip" key={item.partIndex}>
               <span className="truncate">{item.label}</span>
               <button
-                aria-label={`移除附件 ${item.label}`}
+                aria-label={t("msg.removeAttachmentAria", {
+                  label: item.label,
+                })}
                 className="chat-msg-editor-chip-remove"
                 data-testid="msg-editor-remove-attachment"
                 onClick={() =>
@@ -426,7 +440,7 @@ export function MessageEditor({
       ) : null}
       {/* 刷新会丢掉正在改的这一版：`lib/activity.ts` 的「有新版本」确认只认带这个标记的输入。 */}
       <Textarea
-        aria-label="编辑消息"
+        aria-label={t("msg.editAriaLabel")}
         dir="auto"
         className="chat-msg-editor-input"
         data-unsent-watch
@@ -434,7 +448,7 @@ export function MessageEditor({
         onKeyDown={onKeyDown}
         placeholder={
           keptAttachments.length === 0 && (attachments?.length ?? 0) > 0
-            ? "输入文字后发送，或取消后点「撤回」…"
+            ? t("msg.editPlaceholder")
             : undefined
         }
         ref={ref}
@@ -444,8 +458,8 @@ export function MessageEditor({
       <div className="chat-msg-editor-bar">
         <span className="chat-msg-editor-hint">
           {!hasContent && (attachments?.length ?? 0) > 0
-            ? "补一句文字后发送，或取消后点「撤回」删除整条消息"
-            : "发送后会创建新分支，原有对话和回答都会保留"}
+            ? t("msg.editHintEmpty")
+            : t("msg.editHint")}
         </span>
         <Button
           onClick={onClose}
@@ -454,7 +468,7 @@ export function MessageEditor({
           variant="ghost"
           disabled={send.state === "pending"}
         >
-          {"取消"}
+          {t("common.cancel")}
         </Button>
         <Button
           data-testid="msg-editor-send"
@@ -465,7 +479,7 @@ export function MessageEditor({
           state={send.state}
           type="button"
         >
-          {"发送"}
+          {t("msg.send")}
         </Button>
       </div>
     </div>

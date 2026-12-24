@@ -29,12 +29,13 @@ before(async () => {
 });
 after(() => browser?.close());
 
-async function openPage(t, width, height) {
+async function openPage(t, width, height, options = {}) {
   const page = await browser.newPage({
     viewport: { width, height },
     isMobile: true,
     hasTouch: true,
     reducedMotion: "reduce",
+    ...options,
   });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -129,3 +130,62 @@ for (const client of ["chisabot", "openbot"]) {
     await page.waitForURL(`${origin}/login?next=${encodeURIComponent(next)}`);
   });
 }
+
+test("login page follows browser language and stored locale", async (t) => {
+  const enPage = await openPage(t, 768, 1024, { locale: "en-US" });
+  await enPage.goto(`${origin}/login`);
+  assert.equal(
+    await enPage.evaluate(() => document.documentElement.lang),
+    "en",
+  );
+  assert.equal(await enPage.title(), "Sign in · ChisaBot");
+  assert.equal(
+    await enPage.locator("#login-heading").textContent(),
+    "Sign in to your workspace",
+  );
+  assert.equal(await enPage.locator("#submit-label").textContent(), "Sign in");
+  assert.equal(
+    await enPage.locator(".brand-footer").textContent(),
+    "Chat · Collaborate · Create",
+  );
+  assert.equal(
+    (await enPage.locator(".login-footer").textContent())
+      .replace(/\s+/g, " ")
+      .trim(),
+    "ChisaBot Workspace Terms of Service Privacy Policy Help",
+  );
+
+  const zhPage = await openPage(t, 768, 1024, { locale: "zh-CN" });
+  await zhPage.addInitScript(() => {
+    window.localStorage.setItem("chisabot.locale", "zh-CN");
+  });
+  await zhPage.goto(`${origin}/login`);
+  assert.equal(
+    await zhPage.evaluate(() => document.documentElement.lang),
+    "zh-CN",
+  );
+  assert.equal(
+    await zhPage.locator("#login-heading").textContent(),
+    "登录工作空间",
+  );
+  assert.equal(
+    (await zhPage.locator(".login-footer").textContent())
+      .replace(/\s+/g, " ")
+      .trim(),
+    "ChisaBot 工作空间 服务条款 隐私政策 帮助",
+  );
+
+  const storedEn = await openPage(t, 768, 1024, { locale: "zh-CN" });
+  await storedEn.addInitScript(() => {
+    window.localStorage.setItem("chisabot.locale", "en");
+  });
+  await storedEn.goto(`${origin}/login`);
+  assert.equal(
+    await storedEn.evaluate(() => document.documentElement.lang),
+    "en",
+  );
+  assert.equal(
+    await storedEn.locator("#login-heading").textContent(),
+    "Sign in to your workspace",
+  );
+});

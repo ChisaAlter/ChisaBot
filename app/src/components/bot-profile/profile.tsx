@@ -72,6 +72,7 @@ import {
   type ResetPlan,
 } from "@/lib/bot-lifecycle/queries";
 import { useBotChat } from "@/lib/channels/bot-chat";
+import { useT } from "@/lib/i18n";
 import {
   agentModelQueryOptions,
   modelCatalogQueryOptions,
@@ -97,24 +98,33 @@ import { BotLibrarySection } from "./library-section";
  * 三个常年空着的任务分区、对所有机器人生效的「更新发到哪里」（搬到通知页）、「消息 xx」行（头部有开始聊天）。
  */
 
-const NOTIFY_LABEL: Record<BotNotify, string> = {
-  all: "全部",
-  needs_input: "仅在需要我时",
-  none: "不通知（只显示角标）",
-};
+function notifyLabels(t: ReturnType<typeof useT>): Record<BotNotify, string> {
+  return {
+    all: t("profile.notify.all"),
+    needs_input: t("profile.notify.needsInput"),
+    none: t("profile.notify.none"),
+  };
+}
 
 /** 重置会删的每一类，中文计数；没有的类不列。 */
-function resetLines(plan: ResetPlan): string[] {
+function resetLines(plan: ResetPlan, t: ReturnType<typeof useT>): string[] {
   const lines: [number, string][] = [
-    [plan.conversations, "个对话"],
-    [plan.schedules, "个定时任务"],
-    [plan.responsibilities, "项职责"],
-    [plan.followUps, "个定时跟进"],
-    [plan.standingApprovals, "条长期授权"],
+    [
+      plan.conversations,
+      t("profile.reset.conversations", { count: plan.conversations }),
+    ],
+    [plan.schedules, t("profile.reset.schedules", { count: plan.schedules })],
+    [
+      plan.responsibilities,
+      t("profile.reset.responsibilities", { count: plan.responsibilities }),
+    ],
+    [plan.followUps, t("profile.reset.followUps", { count: plan.followUps })],
+    [
+      plan.standingApprovals,
+      t("profile.reset.standingApprovals", { count: plan.standingApprovals }),
+    ],
   ];
-  return lines
-    .filter(([count]) => count > 0)
-    .map(([count, what]) => `${count} ${what}`);
+  return lines.filter(([count]) => count > 0).map(([, label]) => label);
 }
 
 function ResetDialog({
@@ -126,19 +136,22 @@ function ResetDialog({
   onOpenChange: (open: boolean) => void;
   open: boolean;
 }) {
+  const t = useT();
   const plan = useQuery({
     ...botResetPlanQueryOptions(agent.id),
     enabled: open,
   });
   const reset = useMutation(resetBotMutationOptions(sharedQueryClient));
-  const lines = plan.data ? resetLines(plan.data) : [];
+  const lines = plan.data ? resetLines(plan.data, t) : [];
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{`重置「${agent.name}」？`}</DialogTitle>
+          <DialogTitle>
+            {t("profile.reset.title", { name: agent.name })}
+          </DialogTitle>
           <DialogDescription>
-            {"只删除你和它之间的内容，不影响别人。删除后无法恢复。"}
+            {t("profile.reset.description")}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="mt-4 overflow-y-auto">
@@ -155,20 +168,24 @@ function ResetDialog({
                   type="button"
                   variant="outline"
                 >
-                  {plan.isFetching ? "重试中…" : "重试"}
+                  {plan.isFetching
+                    ? t("profile.reset.retrying")
+                    : t("profile.reset.retry")}
                 </Button>
               }
-              description={"刷新一下再试。"}
-              detail={plan.error instanceof Error ? plan.error.message : undefined}
-              title={"无法计算重置会删除的内容。"}
+              description={t("profile.reset.refreshHint")}
+              detail={
+                plan.error instanceof Error ? plan.error.message : undefined
+              }
+              title={t("profile.reset.planError")}
             />
           ) : (
             <div className="grid gap-2 text-sm">
               {lines.length === 0 ? (
-                <p>{"没有可以删除的内容。"}</p>
+                <p>{t("profile.reset.nothing")}</p>
               ) : (
                 <>
-                  <p>{"将删除："}</p>
+                  <p>{t("profile.reset.willDelete")}</p>
                   <ul className="list-disc pl-5">
                     {lines.map((line) => (
                       <li key={line}>{line}</li>
@@ -178,16 +195,21 @@ function ResetDialog({
               )}
               {plan.data.sharedConversationsKept > 0 ? (
                 <p className="text-muted-foreground">
-                  {`${plan.data.sharedConversationsKept} 个和别人共享的对话会保留。`}
+                  {t("profile.reset.sharedKept", {
+                    count: plan.data.sharedConversationsKept,
+                  })}
                 </p>
               ) : null}
               <p className="text-muted-foreground">
-                {"你直接告诉它要记住的内容会保留。"}
+                {t("profile.reset.memoryKept")}
               </p>
             </div>
           )}
           {reset.error ? (
-            <p className="mt-2 break-words text-destructive text-sm [overflow-wrap:anywhere]" role="alert">
+            <p
+              className="mt-2 break-words text-destructive text-sm [overflow-wrap:anywhere]"
+              role="alert"
+            >
               {reset.error.message}
             </p>
           ) : null}
@@ -198,7 +220,7 @@ function ResetDialog({
             size="sm"
             variant="outline"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             disabled={!plan.data || lines.length === 0 || reset.isPending}
@@ -207,10 +229,10 @@ function ResetDialog({
               onOpenChange(false);
               void runWithPageLoader(
                 {
-                  title: "正在重置机器人…",
-                  description: "正在删除它的数据并恢复到初始状态，请稍候。",
-                  successText: "已重置",
-                  errorTitle: "重置失败",
+                  title: t("profile.reset.loadingTitle"),
+                  description: t("profile.reset.loadingDesc"),
+                  successText: t("profile.reset.success"),
+                  errorTitle: t("profile.reset.errorTitle"),
                 },
                 () => reset.mutateAsync(agent.id),
               ).catch(() => undefined);
@@ -218,7 +240,7 @@ function ResetDialog({
             size="sm"
             variant="destructive"
           >
-            {"删除并重置"}
+            {t("profile.reset.confirm")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -234,6 +256,7 @@ function StatusLine({
   agent: AgentProfile;
   isMain: boolean;
 }) {
+  const t = useT();
   const isLocalManagedBot = agent.builtIn || !agent.endpoint;
   const queryClient = useQueryClient();
   const lifecycle = useQuery(botLifecycleQueryOptions(agent.id));
@@ -276,14 +299,14 @@ function StatusLine({
   const modelId = model.data?.available ? model.data.model : null;
   const modelLabel =
     modelMode.kind === "provider_managed"
-      ? (modelMode.providerModelLabel ?? "由提供方管理")
+      ? (modelMode.providerModelLabel ?? t("profile.providerManaged"))
       : modelMode.kind === "loading" || modelMode.kind === "error"
         ? null
         : modelId
           ? (catalog.data?.models.find((entry) => entry.id === modelId)
               ?.label ?? modelId)
           : model.data && !model.data.available
-            ? "外部机器人"
+            ? t("profile.externalBot")
             : null;
   const paused = lifecycle.data?.paused;
   return (
@@ -295,7 +318,7 @@ function StatusLine({
           dot
           tone={coreBadge.tone}
         >
-          {`核心：${coreBadge.name}`}
+          {t("profile.coreBadge", { name: coreBadge.name })}
         </StatusPill>
       ) : null}
       {modelLabel ? (
@@ -312,7 +335,7 @@ function StatusLine({
           }
         >
           <span aria-hidden className="bp-state-dot" />
-          {paused ? "已暂停" : "运行中"}
+          {paused ? t("profile.paused") : t("profile.running")}
         </span>
       )}
       {isMain ? (
@@ -322,7 +345,7 @@ function StatusLine({
           size="xs"
           tone="warn"
         >
-          {"主机器人"}
+          {t("profile.mainBot")}
         </StatusBadge>
       ) : null}
     </span>
@@ -341,6 +364,7 @@ export function IdentityCard({
   setEditing: (editing: boolean) => void;
   firstFieldRef: React.RefObject<HTMLInputElement | null>;
 }) {
+  const t = useT();
   const [expanded, setExpanded] = useState(false);
 
   if (editing) {
@@ -366,17 +390,17 @@ export function IdentityCard({
     <Card className="bp-card">
       <ContentEnter key="read">
         <div className="bp-row">
-          <span className="bp-label">{"名称"}</span>
+          <span className="bp-label">{t("profile.name")}</span>
           <span className="bp-value" data-private="">
             {agent.name}
           </span>
         </div>
         <div className="bp-row">
-          <span className="bp-label">{"职责"}</span>
+          <span className="bp-label">{t("profile.role")}</span>
           <span className="bp-value">{agent.title}</span>
         </div>
         <div className="bp-row is-block">
-          <span className="bp-label">{"它做什么"}</span>
+          <span className="bp-label">{t("profile.whatItDoes")}</span>
           <p
             className={
               expanded || !long
@@ -396,7 +420,7 @@ export function IdentityCard({
               onClick={() => setExpanded((v) => !v)}
               type="button"
             >
-              {expanded ? "收起" : "展开全部"}
+              {expanded ? t("profile.collapse") : t("profile.expandAll")}
             </button>
           ) : null}
         </div>
@@ -407,6 +431,7 @@ export function IdentityCard({
 
 /** 运行：核心引擎 · 模型 · 暂停 · 通知（· 浏览器通知还没开时）。 */
 function RunCard({ agent }: { agent: AgentProfile }) {
+  const t = useT();
   const isLocalManagedBot = agent.builtIn || !agent.endpoint;
   const queryClient = useQueryClient();
   const lifecycle = useQuery(botLifecycleQueryOptions(agent.id));
@@ -446,11 +471,9 @@ function RunCard({ agent }: { agent: AgentProfile }) {
               </div>
             }
             className="bp-srow"
-            description={
-              "决定驱动此机器人对话的主执行引擎；切换后下一轮生效，历史对话与记忆自动衔接。"
-            }
+            description={t("profile.coreEngineDesc")}
             kind="control"
-            title={"核心引擎"}
+            title={t("profile.coreEngine")}
           />
           <Separator />
         </>
@@ -463,7 +486,7 @@ function RunCard({ agent }: { agent: AgentProfile }) {
               data-testid="bot-model-provider-managed"
             >
               <StatusPill className="font-mono text-[11.5px]" tone="neutral">
-                {modelMode.providerModelLabel || "由提供方管理"}
+                {modelMode.providerModelLabel || t("profile.providerManaged")}
               </StatusPill>
               <Button
                 nativeButton={false}
@@ -471,28 +494,30 @@ function RunCard({ agent }: { agent: AgentProfile }) {
                 size="sm"
                 variant="ghost"
               >
-                {"去提供方配置 →"}
+                {t("profile.goProviderConfig")}
               </Button>
             </div>
           }
           className="bp-srow"
-          description={`由当前核心引擎「${modelMode.effectiveName}」的配置管理，可在智能体提供方页覆盖。`}
+          description={t("profile.modelManagedByCore", {
+            name: modelMode.effectiveName,
+          })}
           kind="control"
-          title={"模型"}
+          title={t("profile.model")}
         />
       ) : modelMode.kind === "loading" ? (
         <SettingsRow
           actions={
             <div className="bp-model" data-testid="bot-model-mode-loading">
               <p className="py-1 text-xs text-muted-foreground" role="status">
-                {"加载模型配置…"}
+                {t("profile.loadingModelConfig")}
               </p>
             </div>
           }
           className="bp-srow"
-          description={"正在确认当前核心引擎的模型管理方式…"}
+          description={t("profile.checkingModelMode")}
           kind="control"
-          title={"模型"}
+          title={t("profile.model")}
         />
       ) : modelMode.kind === "error" ? (
         <SettingsRow
@@ -502,7 +527,7 @@ function RunCard({ agent }: { agent: AgentProfile }) {
               data-testid="bot-model-mode-error"
             >
               <p className="text-xs text-muted-foreground">
-                {"暂无法确认模型配置。"}
+                {t("profile.modelConfigUnknown")}
               </p>
               <Button
                 onClick={() => void core.refetch()}
@@ -510,14 +535,14 @@ function RunCard({ agent }: { agent: AgentProfile }) {
                 type="button"
                 variant="ghost"
               >
-                {"重新加载"}
+                {t("profile.reload")}
               </Button>
             </div>
           }
           className="bp-srow"
-          description={"核心引擎状态加载失败，暂无法确认模型是否由提供方管理。"}
+          description={t("profile.coreLoadFailed")}
           kind="control"
-          title={"模型"}
+          title={t("profile.model")}
         />
       ) : (
         <SettingsRow
@@ -527,9 +552,9 @@ function RunCard({ agent }: { agent: AgentProfile }) {
             </div>
           }
           className="bp-srow"
-          description={"与聊天输入框同步，下一轮使用所选模型。"}
+          description={t("profile.modelSynced")}
           kind="control"
-          title={"模型"}
+          title={t("profile.model")}
         />
       )}
       {lifecycle.isPending ? (
@@ -548,16 +573,18 @@ function RunCard({ agent }: { agent: AgentProfile }) {
                 type="button"
                 variant="outline"
               >
-                {lifecycle.isFetching ? "重试中…" : "重试"}
+                {lifecycle.isFetching
+                  ? t("profile.reset.retrying")
+                  : t("profile.reset.retry")}
               </Button>
             }
-            description={"刷新一下再试。"}
+            description={t("profile.reset.refreshHint")}
             detail={
               lifecycle.error instanceof Error
                 ? lifecycle.error.message
                 : undefined
             }
-            title={"无法加载运行状态。"}
+            title={t("profile.lifecycleLoadFailed")}
           />
         </div>
       ) : (
@@ -566,21 +593,21 @@ function RunCard({ agent }: { agent: AgentProfile }) {
           <SettingsRow
             checked={lifecycle.data.paused}
             className="bp-srow is-inline"
-            description={"暂停后，定时任务、长期任务和后台工作都不再运行。"}
+            description={t("profile.pauseDesc")}
             disabled={pause.isPending}
             kind="toggle"
             onCheckedChange={(paused) =>
               pause.mutate({ agentId: agent.id, paused })
             }
-            switchLabel={"暂停"}
-            title={"暂停"}
+            switchLabel={t("profile.pause")}
+            title={t("profile.pause")}
           />
           <Separator />
           <SettingsRow
             actions={
               <Select
                 disabled={notify.isPending}
-                items={NOTIFY_LABEL}
+                items={notifyLabels(t)}
                 onValueChange={(next) =>
                   next &&
                   notify.mutate({
@@ -590,22 +617,27 @@ function RunCard({ agent }: { agent: AgentProfile }) {
                 }
                 value={lifecycle.data.notify}
               >
-                <SelectTrigger aria-label={"通知"} className="bp-select">
+                <SelectTrigger
+                  aria-label={t("profile.notifications")}
+                  className="bp-select"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {(Object.keys(NOTIFY_LABEL) as BotNotify[]).map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {NOTIFY_LABEL[value]}
-                    </SelectItem>
-                  ))}
+                  {(Object.keys(notifyLabels(t)) as BotNotify[]).map(
+                    (value) => (
+                      <SelectItem key={value} value={value}>
+                        {notifyLabels(t)[value]}
+                      </SelectItem>
+                    ),
+                  )}
                 </SelectContent>
               </Select>
             }
             className="bp-srow"
-            description={"左栏的角标始终显示。"}
+            description={t("profile.notifyDesc")}
             kind="control"
-            title={"通知"}
+            title={t("profile.notifications")}
           />
           {permission === "default" && lifecycle.data.notify !== "none" ? (
             <>
@@ -623,21 +655,24 @@ function RunCard({ agent }: { agent: AgentProfile }) {
                     size="sm"
                     variant="outline"
                   >
-                    {"允许"}
+                    {t("profile.allow")}
                   </Button>
                 }
                 className="bp-srow is-inline"
-                description={"这个浏览器还没允许通知。"}
+                description={t("profile.browserNotifyNotAllowed")}
                 kind="control"
-                title={"浏览器通知"}
+                title={t("profile.browserNotifications")}
               />
             </>
           ) : null}
           {pause.error || notify.error ? (
-            <p className="bp-error break-words px-5 pb-4 text-xs [overflow-wrap:anywhere]" role="alert">
+            <p
+              className="bp-error break-words px-5 pb-4 text-xs [overflow-wrap:anywhere]"
+              role="alert"
+            >
               {(pause.error ?? notify.error) instanceof Error
                 ? (pause.error ?? notify.error)?.message
-                : "操作失败，请稍后重试。"}
+                : t("profile.actionFailed")}
             </p>
           ) : null}
         </>
@@ -648,10 +683,11 @@ function RunCard({ agent }: { agent: AgentProfile }) {
 
 /** 任务：只在有任务或加载失败时出现；进行中、已计划、最近完成（最多 5 条）一张卡。 */
 function TasksSection({ agentId }: { agentId: string }) {
+  const t = useT();
   const activity = useQuery(botActivityQueryOptions(agentId));
   if (activity.isError && !activity.data) {
     return (
-      <PageSection title={"任务"}>
+      <PageSection title={t("profile.tasks")}>
         <ErrorCard
           action={
             <Button
@@ -662,27 +698,29 @@ function TasksSection({ agentId }: { agentId: string }) {
               type="button"
               variant="outline"
             >
-              {activity.isFetching ? "重试中…" : "重试"}
+              {activity.isFetching
+                ? t("profile.reset.retrying")
+                : t("profile.reset.retry")}
             </Button>
           }
-          description={"刷新一下再试；不会影响正在运行的任务。"}
+          description={t("profile.tasksRefreshHint")}
           detail={
             activity.error instanceof Error ? activity.error.message : undefined
           }
-          title={"任务列表暂时无法加载"}
+          title={t("profile.tasksLoadFailed")}
         />
       </PageSection>
     );
   }
   if (!activity.data) return null;
   const groups: [string, ActivityItem[]][] = [
-    ["进行中", activity.data.inProgress],
-    ["已计划", activity.data.scheduled],
-    ["最近完成", activity.data.completed.slice(0, 5)],
+    [t("profile.tasks.inProgress"), activity.data.inProgress],
+    [t("profile.tasks.scheduled"), activity.data.scheduled],
+    [t("profile.tasks.completed"), activity.data.completed.slice(0, 5)],
   ];
   if (groups.every(([, items]) => items.length === 0)) return null;
   return (
-    <PageSection title={"任务"}>
+    <PageSection title={t("profile.tasks")}>
       <Card className="bp-card">
         {groups.map(([label, items]) =>
           items.length === 0 ? null : (
@@ -703,6 +741,7 @@ function TasksSection({ agentId }: { agentId: string }) {
 
 /** 机器人资料页。 */
 export function BotProfilePage({ agent }: { agent: AgentProfile }) {
+  const t = useT();
   const openChat = useBotChat();
   const { mainBotId, setMainBotAsync } = useMainBot();
   const lifecycle = useQuery({
@@ -720,7 +759,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
     },
     {
       errorToast: (err) =>
-        err instanceof Error ? err.message : "设置主机器人失败",
+        err instanceof Error ? err.message : t("profile.setMainFailed"),
     },
   );
   const effectiveIntent =
@@ -732,14 +771,14 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
   const mainFeedback =
     effectiveIntent === "set"
       ? {
-          pending: "设置中…",
-          success: "已设为主机器人",
-          error: "设置失败",
+          pending: t("profile.settingMain"),
+          success: t("profile.mainSet"),
+          error: t("profile.setFailed"),
         }
       : {
-          pending: "取消中…",
-          success: "已取消主机器人",
-          error: "取消失败",
+          pending: t("profile.clearingMain"),
+          success: t("profile.mainCleared"),
+          error: t("profile.clearFailed"),
         };
   const [editing, setEditing] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -764,7 +803,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
         <div className="bp-actions">
           <Button onClick={() => void openChat(agent.id)} size="sm">
             <IconMessage />
-            {"开始聊天"}
+            {t("profile.startChat")}
           </Button>
           {isMain || !agent.hidden ? (
             <Button
@@ -782,7 +821,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
               variant={isMain ? "secondary" : "outline"}
             >
               {isMain ? <IconStarFilled /> : <IconStar />}
-              {isMain ? "取消主机器人" : "设为主机器人"}
+              {isMain ? t("profile.unsetMain") : t("profile.setMain")}
             </Button>
           ) : null}
           {canEdit ? (
@@ -793,28 +832,32 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
               variant="outline"
             >
               <IconPencil />
-              {"编辑"}
+              {t("profile.edit")}
             </Button>
           ) : null}
           {canDelete ? (
-            <span title={isMain ? "先把别的机器人设为主机器人" : undefined}>
+            <span title={isMain ? t("profile.setOtherMainFirst") : undefined}>
               <Button
-                aria-label={"删除机器人"}
+                aria-label={t("profile.deleteBot")}
                 className="bp-delete"
                 disabled={isMain}
                 onClick={() => setDeleteOpen(true)}
                 size="sm"
-                title={isMain ? "先把别的机器人设为主机器人" : "删除机器人"}
+                title={
+                  isMain
+                    ? t("profile.setOtherMainFirst")
+                    : t("profile.deleteBot")
+                }
                 variant="ghost"
               >
                 <IconTrash />
-                <span className="bp-delete-text">{"删除"}</span>
+                <span className="bp-delete-text">{t("profile.delete")}</span>
               </Button>
             </span>
           ) : null}
         </div>
       }
-      backButton={{ label: "机器人", linkProps: { to: "/bots" } }}
+      backButton={{ label: t("profile.bots"), linkProps: { to: "/bots" } }}
       className="bot-profile"
       description={<StatusLine agent={agent} isMain={isMain} />}
       media={
@@ -842,7 +885,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
         <BotCoreReadinessAlert agentId={agent.id} className="mb-4" />
       ) : null}
       <div ref={identityRef}>
-        <PageSection title={"资料"}>
+        <PageSection title={t("profile.info")}>
           <IdentityCard
             agent={agent}
             editing={editing}
@@ -854,7 +897,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
           />
         </PageSection>
       </div>
-      <PageSection title={"运行"}>
+      <PageSection title={t("profile.run")}>
         <RunCard agent={agent} />
       </PageSection>
       {isLocalManagedBot ? (
@@ -867,13 +910,11 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
               variant="outline"
             >
               <IconExternalLink className="size-3.5" />
-              {"管理提供方 ↗"}
+              {t("profile.manageProviders")}
             </Button>
           }
-          description={
-            "授权此机器人把代码实现、深度推理或自动化任务委派给指定子代理（含 DSH、Codex、Claude Code、Antigravity），支持同步拿回结果或后台并行。"
-          }
-          title={"派任务子代理"}
+          description={t("profile.subagentsDesc")}
+          title={t("profile.subagents")}
         >
           <BotSubagentsSection
             agentId={agent.id}
@@ -890,7 +931,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
       <div className="bp-footer">
         <Button onClick={() => setResetOpen(true)} size="sm" variant="ghost">
           <IconRefresh />
-          {"重置对话和记忆…"}
+          {t("profile.resetFooter")}
         </Button>
       </div>
       <ResetDialog agent={agent} onOpenChange={setResetOpen} open={resetOpen} />
