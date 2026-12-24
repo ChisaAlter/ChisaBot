@@ -101,16 +101,30 @@ for unit in chisabot-backup.service chisabot-backup.timer; do
   fi
 done
 
-if [ -d /etc/logrotate.d ] && [ -f "$HERE/logrotate.chisabot-updater" ]; then
-  sed "s#/opt/chisabot-updater#$U#g" "$HERE/logrotate.chisabot-updater" > /etc/logrotate.d/chisabot-updater.new.$$ \
-    && chmod 0644 /etc/logrotate.d/chisabot-updater.new.$$ \
-    && mv -f /etc/logrotate.d/chisabot-updater.new.$$ /etc/logrotate.d/chisabot-updater
+LOGROTATE_DIR=${CHISABOT_LOGROTATE_DIR:-/etc/logrotate.d}
+if [ -d "$LOGROTATE_DIR" ] && [ -w "$LOGROTATE_DIR" ] && [ -f "$HERE/logrotate.chisabot-updater" ]; then
+  sed "s#/opt/chisabot-updater#$U#g" "$HERE/logrotate.chisabot-updater" > "$LOGROTATE_DIR/chisabot-updater.new.$$" \
+    && chmod 0644 "$LOGROTATE_DIR/chisabot-updater.new.$$" \
+    && mv -f "$LOGROTATE_DIR/chisabot-updater.new.$$" "$LOGROTATE_DIR/chisabot-updater"
 fi
+
+configure_backup_timer() {
+  if [ "${CHISABOT_BACKUP_TIMER:-on}" != off ]; then
+    systemctl enable --now chisabot-backup.timer >/dev/null 2>&1 \
+      && echo "daily full backup timer enabled (chisabot-backup.timer)" \
+      || echo "warning: could not enable chisabot-backup.timer; run: systemctl enable --now chisabot-backup.timer" >&2
+  else
+    systemctl disable --now chisabot-backup.timer >/dev/null 2>&1 || true
+    echo "CHISABOT_BACKUP_TIMER=off: daily full backup timer disabled"
+  fi
+}
 
 if [ "$SCRIPTS_ONLY" = 1 ]; then
   # Called from inside update.sh (which holds update.lock). No restart: the daemon notices its new file and
   # re-execs itself once the job is finished; a changed unit only needs daemon-reload.
   [ "$UNIT_CHANGED" = 0 ] && [ "$BACKUP_UNIT_CHANGED" = 0 ] || systemctl daemon-reload
+  [ ! -f "$U/config.env" ] || . "$U/config.env"
+  configure_backup_timer
   exit 0
 fi
 
@@ -148,11 +162,4 @@ systemctl daemon-reload
 systemctl enable chisabot-updater >/dev/null 2>&1
 systemctl restart chisabot-updater
 systemctl --no-pager status chisabot-updater | head -n 5 || true
-if [ "${CHISABOT_BACKUP_TIMER:-on}" != off ]; then
-  systemctl enable --now chisabot-backup.timer >/dev/null 2>&1 \
-    && echo "daily full backup timer enabled (chisabot-backup.timer)" \
-    || echo "warning: could not enable chisabot-backup.timer; run: systemctl enable --now chisabot-backup.timer" >&2
-else
-  systemctl disable --now chisabot-backup.timer >/dev/null 2>&1 || true
-  echo "CHISABOT_BACKUP_TIMER=off: daily full backup timer disabled"
-fi
+configure_backup_timer

@@ -56,6 +56,31 @@ backup_state() {
 mv_replace_file() {
   if mv --version >/dev/null 2>&1; then mv -fT "$1" "$2"; else [ ! -d "$2" ] && mv -f "$1" "$2"; fi
 }
+AUTH_WEB_SYNCED=0
+AUTH_WEB_BACKUP=""
+sync_auth_web() {
+  local src="$B/src/deploy/public/auth-web" dest="$COMPOSE_DIR/public/auth-web" f
+  [ -d "$src" ] || return 0
+  AUTH_WEB_BACKUP=""
+  [ ! -d "$BK/config/auth-web" ] || AUTH_WEB_BACKUP="$BK/config/auth-web"
+  mkdir -p "$dest" || return 1
+  AUTH_WEB_SYNCED=1
+  (cd "$src" && find . -type f -print0) | while IFS= read -r -d '' f; do
+    mkdir -p "$dest/$(dirname "$f")" || exit 1
+    cp -p "$src/$f" "$dest/$f.new.$$" && chmod 0644 "$dest/$f.new.$$" && mv -f "$dest/$f.new.$$" "$dest/$f" || exit 1
+  done
+}
+restore_auth_web() {
+  [ "$AUTH_WEB_SYNCED" = 1 ] || return 0
+  [ -n "${COMPOSE_DIR:-}" ] || return 1
+  local dest="$COMPOSE_DIR/public/auth-web"
+  if [ -n "$AUTH_WEB_BACKUP" ] && [ -d "$AUTH_WEB_BACKUP" ]; then
+    rm -rf "$dest" && cp -a "$AUTH_WEB_BACKUP" "$dest" || return 1
+  else
+    rm -rf "$dest" || return 1
+  fi
+  AUTH_WEB_SYNCED=0
+}
 
 JOB="" TARGET="" DRY=0 BUILD_ONLY=0 TAG="" MODE_REQ=auto
 while [ $# -gt 0 ]; do
@@ -118,6 +143,9 @@ finish() {
     backup_state prune "$U/backups" update "$KEEP_BACKUPS" >/dev/null 2>&1 || true
   fi
   [ -z "$RB_TMP" ] || rm -f -- "$RB_TMP"
+  if [ "$RESULT" != succeeded ]; then
+    restore_auth_web || echo "::error:: 登录页资源恢复失败，请从备份 ${BK:-$U/backups} 手动恢复"
+  fi
   if [ -n "$B" ]; then
     [ ! -d "$B" ] || rm -rf "$B"
     [ "$RESULT" = succeeded ] || [ ! -d "$U/deps-$TAG.partial" ] || rm -rf "$U/deps-$TAG.partial"
@@ -217,6 +245,7 @@ else
   cp -p "$COMPOSE_DIR/$COMPOSE_FILE" "$BK/compose.yaml" || fail "复制 compose 失败"
   [ ! -f "$COMPOSE_DIR/.env" ] || cp -p "$COMPOSE_DIR/.env" "$BK/config/deploy.env" || fail "复制部署 .env 失败"
   [ ! -f "$COMPOSE_DIR/public/auth/config.json" ] || cp -p "$COMPOSE_DIR/public/auth/config.json" "$BK/config/auth-config.json" || fail "复制认证配置失败"
+  [ ! -d "$COMPOSE_DIR/public/auth-web" ] || cp -a "$COMPOSE_DIR/public/auth-web" "$BK/config/auth-web" || fail "复制登录页资源失败"
   for f in nginx.generated.conf nginx.conf; do
     [ ! -f "$COMPOSE_DIR/public/$f" ] || cp -p "$COMPOSE_DIR/public/$f" "$BK/config/$f" || fail "复制网关配置失败"
   done
@@ -490,6 +519,8 @@ BK_STATE=complete
 
 # ---------- swap ----------
 step swap "切换到 $NEW_IMAGE"
+# 网关从 $COMPOSE_DIR/public/auth-web 直接提供登录页等静态资源：同步新提交里的仓库文件，部署特有文件保留不动。
+sync_auth_web || fail "同步登录页资源失败"
 RB="$COMPOSE_DIR/rollback-to-$CUR_TAG.sh"
 RB_TMP=$(mktemp "$RB.XXXXXX") || fail "无法创建回滚脚本"
 if ! sed -e "s#@NEW@#$NEW_IMAGE#g" -e "s#@NEW_TAG@#$TAG#g" -e "s#@PREV@#$CUR_IMAGE#g" -e "s#@JOB@#$JOB#g" \
