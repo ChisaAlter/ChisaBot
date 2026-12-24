@@ -429,9 +429,7 @@ export async function startChisaBotServer(
       instruction: instruction || "处理排队的任务",
       userMessage: input.message,
       runId: input.runId,
-      ...(input.forwardedProps
-        ? { forwardedProps: input.forwardedProps }
-        : {}),
+      ...(input.forwardedProps ? { forwardedProps: input.forwardedProps } : {}),
     });
   });
 
@@ -584,6 +582,9 @@ export async function startChisaBotServer(
     componentStore,
     auditStore: bootAuditStore,
     pluginStore: infra.pluginStore,
+    mcpHealthStore: infra.mcpHealthStore,
+    alertChannels: mediaTools.alertChannels,
+    memoryNotes: mediaTools.memoryNotes,
     approvalService: approvals.approvalService,
     approvalQueue: approvalLoops.approvalQueue,
     authoriseQuestion: approvals.authoriseQuestion,

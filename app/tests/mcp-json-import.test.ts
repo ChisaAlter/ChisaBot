@@ -217,3 +217,197 @@ describe("parseMcpServersJson", () => {
     ]);
   });
 });
+
+describe("parseMcpServersJson command paste (claude mcp add / npx / uvx / docker run)", () => {
+  test("parses claude mcp add remote commands with transport and headers", () => {
+    const result = parseMcpServersJson(
+      'claude mcp add --transport http docs https://mcp.example.com/mcp --header "Authorization: Bearer tok-123" --header "X-Tenant: t1"',
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.entries).toEqual([
+      {
+        sourceKey: "docs",
+        id: "docs",
+        title: "docs",
+        url: "https://mcp.example.com/mcp",
+        transport: "streamable-http",
+        token: "tok-123",
+        customHeaders: [{ key: "X-Tenant", value: "t1" }],
+      },
+    ]);
+    expect(result.stdioEntries).toEqual([]);
+  });
+
+  test("parses claude mcp add sse and infers remote from https URL", () => {
+    const sse = parseMcpServersJson(
+      "claude mcp add --transport sse kb https://kb.example.com/sse",
+    );
+    expect(sse.ok).toBe(true);
+    if (sse.ok) expect(sse.entries[0]?.transport).toBe("sse");
+
+    const inferred = parseMcpServersJson(
+      "claude mcp add docs https://docs.example.com/mcp",
+    );
+    expect(inferred.ok).toBe(true);
+    if (inferred.ok) {
+      expect(inferred.entries[0]?.url).toBe("https://docs.example.com/mcp");
+      expect(inferred.entries[0]?.transport).toBe("auto");
+    }
+  });
+
+  test("parses claude mcp add stdio commands with env flags", () => {
+    const result = parseMcpServersJson(
+      "claude mcp add --env API_KEY=abc --env DEBUG=1 postgres uvx mcp-server-postgres",
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.kind).toBe("stdio");
+    expect(result.stdioEntries).toEqual([
+      {
+        sourceKey: "postgres",
+        id: "postgres",
+        title: "postgres",
+        command: "uvx",
+        args: ["mcp-server-postgres"],
+        envKeys: ["API_KEY", "DEBUG"],
+      },
+    ]);
+  });
+
+  test("parses bare npx, uvx, and docker run commands into stdio entries", () => {
+    const npx = parseMcpServersJson(
+      "npx -y @modelcontextprotocol/server-filesystem /workspace",
+    );
+    expect(npx.ok).toBe(false);
+    if (!npx.ok) {
+      expect(npx.kind).toBe("stdio");
+      expect(npx.stdioEntries[0]).toEqual({
+        sourceKey: "modelcontextprotocol-server-filesystem",
+        id: "modelcontextprotocol-server-filesystem",
+        title: "modelcontextprotocol-server-filesystem",
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+        envKeys: [],
+      });
+    }
+
+    const uvx = parseMcpServersJson("uvx mcp-server-postgres@latest");
+    expect(uvx.ok).toBe(false);
+    if (!uvx.ok) {
+      expect(uvx.stdioEntries[0]?.id).toBe("mcp-server-postgres");
+      expect(uvx.stdioEntries[0]?.command).toBe("uvx");
+    }
+
+    const docker = parseMcpServersJson(
+      "docker run -i --rm --name github-mcp -e GITHUB_TOKEN=ghp_abc ghcr.io/github/github-mcp-server",
+    );
+    expect(docker.ok).toBe(false);
+    if (!docker.ok) {
+      expect(docker.stdioEntries[0]).toEqual({
+        sourceKey: "github-mcp",
+        id: "github-mcp",
+        title: "github-mcp",
+        command: "docker",
+        args: [
+          "run",
+          "-i",
+          "--rm",
+          "--name",
+          "github-mcp",
+          "-e",
+          "GITHUB_TOKEN=ghp_abc",
+          "ghcr.io/github/github-mcp-server",
+        ],
+        envKeys: ["GITHUB_TOKEN"],
+      });
+    }
+  });
+
+  test("parses claude mcp add-json and mixed remote + stdio command lines", () => {
+    const addJson = parseMcpServersJson(
+      `claude mcp add-json docs '{"url":"https://docs.example.com/mcp","headers":{"Authorization":"Bearer tok-9"}}'`,
+    );
+    expect(addJson.ok).toBe(true);
+    if (addJson.ok) {
+      expect(addJson.entries[0]?.id).toBe("docs");
+      expect(addJson.entries[0]?.token).toBe("tok-9");
+    }
+
+    const mixed = parseMcpServersJson(
+      [
+        "claude mcp add --transport http docs https://docs.example.com/mcp",
+        "npx -y @modelcontextprotocol/server-filesystem /tmp",
+      ].join("\n"),
+    );
+    expect(mixed.ok).toBe(true);
+    if (!mixed.ok) return;
+    expect(mixed.entries.map((entry) => entry.id)).toEqual(["docs"]);
+    expect(mixed.stdioEntries.map((entry) => entry.id)).toEqual([
+      "modelcontextprotocol-server-filesystem",
+    ]);
+    expect(
+      mixed.warnings.some((warning) =>
+        warning.includes("已跳过 1 个本地 stdio"),
+      ),
+    ).toBe(true);
+  });
+
+  test("warns on placeholder credentials and reserved env keys, and rejects reserved ids / http URLs", () => {
+    const placeholder = parseMcpServersJson(
+      'claude mcp add --transport http docs https://mcp.example.com/mcp --header "Authorization: Bearer <YOUR_API_KEY>"',
+    );
+    expect(placeholder.ok).toBe(true);
+    if (placeholder.ok) {
+      expect(
+        placeholder.warnings.some((warning) => warning.includes("占位符")),
+      ).toBe(true);
+    }
+
+    const reservedEnv = parseMcpServersJson(
+      "docker run --name bad-env -e 1BAD=x -e NODE_ENV=prod image",
+    );
+    expect(reservedEnv.ok).toBe(false);
+    if (!reservedEnv.ok) {
+      expect(reservedEnv.stdioEntries[0]?.envKeys).toEqual([
+        "1BAD",
+        "NODE_ENV",
+      ]);
+    }
+
+    const reservedId = parseMcpServersJson(
+      "claude mcp add composio https://mcp.example.com/mcp",
+    );
+    expect(reservedId.ok).toBe(false);
+    if (!reservedId.ok) expect(reservedId.error).toContain("保留");
+
+    const http = parseMcpServersJson(
+      "claude mcp add --transport http docs http://mcp.example.com/mcp",
+    );
+    expect(http.ok).toBe(false);
+    if (!http.ok) expect(http.error).toContain("https://");
+  });
+
+  test("tokenizes quoted arguments and line continuations", () => {
+    const quoted = parseMcpServersJson(
+      "npx -y some-mcp --root \"/tmp/my dir\" --flag 'a b'",
+    );
+    expect(quoted.ok).toBe(false);
+    if (!quoted.ok) {
+      expect(quoted.stdioEntries[0]?.args).toEqual([
+        "-y",
+        "some-mcp",
+        "--root",
+        "/tmp/my dir",
+        "--flag",
+        "a b",
+      ]);
+    }
+
+    const continued = parseMcpServersJson(
+      "claude mcp add --transport http \\\n  docs https://docs.example.com/mcp",
+    );
+    expect(continued.ok).toBe(true);
+    if (continued.ok) expect(continued.entries[0]?.id).toBe("docs");
+  });
+});

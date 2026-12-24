@@ -7,7 +7,11 @@ import {
   IconRefresh,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMutation, useQuery, type useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  type useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import * as React from "react";
 import {
@@ -437,7 +441,8 @@ export function CustomMcpDialog({
   };
 
   const activePairedDevice = React.useMemo(
-    () => pairedDevices.find((device) => device.id === selectedDeviceId) ?? null,
+    () =>
+      pairedDevices.find((device) => device.id === selectedDeviceId) ?? null,
     [pairedDevices, selectedDeviceId],
   );
 
@@ -518,7 +523,9 @@ export function CustomMcpDialog({
       (item) => item.key.toLowerCase() === lower,
     );
     if (existingIdx === -1 && headers.length >= MAX_CUSTOM_HEADERS) {
-      setHeaderError(`自定义加密 Header 数量不能超过 ${MAX_CUSTOM_HEADERS} 个。`);
+      setHeaderError(
+        `自定义加密 Header 数量不能超过 ${MAX_CUSTOM_HEADERS} 个。`,
+      );
       return;
     }
     setHeaders((prev) => {
@@ -660,7 +667,9 @@ export function CustomMcpDialog({
       } else if (parsedJson && !parsedJson.ok && parsedJson.kind !== "stdio") {
         setError(parsedJson.error);
       } else {
-        setError("请先粘贴有效的 mcpServers JSON 并勾选要导入的远程服务器。");
+        setError(
+          "请先粘贴有效的 mcpServers JSON 或命令行，并勾选要导入的远程服务器。",
+        );
       }
       return;
     }
@@ -702,7 +711,7 @@ export function CustomMcpDialog({
     <SettingsDialog
       className="max-w-[680px]"
       description={
-        "支持直接粘贴标准 mcpServers JSON 批量导入远程服务器，自动识别本地 stdio 配置并登记到已配对电脑。"
+        "支持粘贴 mcpServers JSON，或 claude mcp add / npx / uvx / docker run 命令；自动识别远程服务器与本地 stdio 配置。"
       }
       error={error}
       footer={
@@ -815,7 +824,9 @@ export function CustomMcpDialog({
           <div className="space-y-3" data-testid="custom-mcp-json-panel">
             <Field>
               <FieldLabel htmlFor="custom-mcp-json">
-                {"粘贴 mcpServers JSON 或单服务器配置"}
+                {
+                  "粘贴 mcpServers JSON、单服务器配置或命令行（claude mcp add / npx / uvx / docker run）"
+                }
               </FieldLabel>
               <Textarea
                 className="min-h-[140px] max-h-[200px] resize-y overflow-y-auto font-mono text-xs"
@@ -841,6 +852,26 @@ export function CustomMcpDialog({
                 <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                   {parsedJson.error}
                 </span>
+              </div>
+            ) : null}
+
+            {parsedJson && (parsedJson.warnings?.length ?? 0) > 0 ? (
+              <div
+                className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
+                data-testid="custom-mcp-json-warnings"
+                role="status"
+              >
+                <IconAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <ul className="min-w-0 flex-1 list-disc space-y-1 pl-4">
+                  {(parsedJson.warnings ?? []).map((warning) => (
+                    <li
+                      className="break-words [overflow-wrap:anywhere]"
+                      key={warning}
+                    >
+                      {warning}
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 

@@ -302,3 +302,99 @@ export function tidyItems(
 export const tidyHasWork = (preview: MemoryTidyPreview) =>
   preview.groups.some((group) => !group.skipped) ||
   preview.deduplicatedCount > 0;
+
+// ── 空闲后自动记忆复盘（memory-review） ─────────────────────────────────────
+
+export const MEMORY_REVIEW_LIMITS = {
+  idleMinutesMin: 5,
+  idleMinutesMax: 1440,
+  defaultIdleMinutes: 30,
+  maxActionsPerReview: 10,
+  maxTranscriptChars: 12_000,
+  maxNotesInPrompt: 80,
+  maxBatchAgeDays: 7,
+} as const;
+
+export type MemoryReviewConfig = {
+  enabled: boolean;
+  idleMinutes: number;
+};
+
+export const DEFAULT_MEMORY_REVIEW_CONFIG: MemoryReviewConfig = {
+  enabled: false,
+  idleMinutes: MEMORY_REVIEW_LIMITS.defaultIdleMinutes,
+};
+
+export function normalizeMemoryReviewConfig(
+  input: Partial<MemoryReviewConfig> | null | undefined,
+): MemoryReviewConfig {
+  const rawIdle = Number(input?.idleMinutes);
+  const idleMinutes = Number.isFinite(rawIdle)
+    ? Math.min(
+        MEMORY_REVIEW_LIMITS.idleMinutesMax,
+        Math.max(MEMORY_REVIEW_LIMITS.idleMinutesMin, Math.round(rawIdle)),
+      )
+    : MEMORY_REVIEW_LIMITS.defaultIdleMinutes;
+  return {
+    enabled: Boolean(input?.enabled),
+    idleMinutes,
+  };
+}
+
+export type MemoryReviewAction =
+  | {
+      op: "add";
+      kind: MemoryKind;
+      subject?: string | null;
+      content: string;
+      context?: string | null;
+    }
+  | {
+      op: "update";
+      id: string;
+      kind?: MemoryKind;
+      subject?: string | null;
+      content?: string;
+      context?: string | null;
+    }
+  | { op: "delete"; id: string };
+
+export type MemoryReviewNoteSnapshot = {
+  kind: MemoryKind;
+  subject: string | null;
+  content: string;
+  context: string | null;
+};
+
+export type MemoryReviewChangeView = {
+  op: "add" | "update" | "delete";
+  noteId: string;
+  kind: MemoryKind;
+  subject: string | null;
+  content: string;
+  context: string | null;
+  before: MemoryReviewNoteSnapshot | null;
+};
+
+export type MemoryReviewBatchView = {
+  batchId: string;
+  createdAt: string;
+  agentId: string | null;
+  threadId: string | null;
+  summary: string;
+  addedCount: number;
+  updatedCount: number;
+  deletedCount: number;
+  changes: MemoryReviewChangeView[];
+  undoneAt: string | null;
+};
+
+export type MemoryReviewUndoResult = { restored: number; skipped: number };
+
+export type MemoryReviewStateView = {
+  config: MemoryReviewConfig;
+  last: MemoryReviewBatchView | null;
+};
+
+export const memoryReviewUndoHref = (batchId: string) =>
+  `/settings/memory?undoReview=${encodeURIComponent(batchId)}`;

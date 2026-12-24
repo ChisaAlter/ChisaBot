@@ -229,14 +229,14 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
   async function refreshTools(
     serverId: string,
     actorId = "",
-  ): Promise<{ tools: number }> {
+  ): Promise<{ tools: number; ok: boolean; error?: string }> {
     const { row, entry, access } = await requireServer(serverId);
     if (row.provenance === "device") {
       const held = await database
         .select({ name: mcpTools.name })
         .from(mcpTools)
         .where(eq(mcpTools.serverId, serverId));
-      return { tools: held.length };
+      return { tools: held.length, ok: true };
     }
 
     const auditActor = actorId || DEPLOYMENT_ACTOR;
@@ -290,7 +290,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
           .recordProbeFailure(serverId, message)
           .catch(() => {});
       }
-      return { tools: 0 };
+      return { tools: 0, ok: false, error: message };
     }
 
     // Empty-listing guard: preserve already-held tools rather than wiping them.
@@ -311,7 +311,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
             .recordProbeFailure(serverId, emptyMsg)
             .catch(() => {});
         }
-        return { tools: held.length };
+        return { tools: held.length, ok: false, error: emptyMsg };
       }
     }
 
@@ -321,18 +321,19 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
     } catch (error) {
       const reason =
         error instanceof Error ? withoutStatement(error) : String(error);
+      const schemaError =
+        `This app answered with an action whose schema could not be stored as it arrived, so the actions already recorded for it were kept rather than replaced. ${reason}`.slice(
+          0,
+          400,
+        );
       await database
         .update(mcpServers)
         .set({
-          lastError:
-            `This app answered with an action whose schema could not be stored as it arrived, so the actions already recorded for it were kept rather than replaced. ${reason}`.slice(
-              0,
-              400,
-            ),
+          lastError: schemaError,
           updatedAt: new Date(),
         })
         .where(eq(mcpServers.id, serverId));
-      return { tools: 0 };
+      return { tools: 0, ok: false, error: schemaError };
     }
 
     try {
@@ -384,13 +385,50 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
       });
     }
 
-    return { tools: storable.length };
+    return { tools: storable.length, ok: true };
+  }
+
+  async function quarantineServer(
+    serverId: string,
+    by: string,
+    reason: string,
+  ): Promise<{ released: Array<{ ref: string; agentId: string }> }> {
+    const released = await database.transaction(async (transaction) => {
+      const removed = await transaction
+        .delete(pluginGrants)
+        .where(
+          and(
+            eq(pluginGrants.kind, "mcp"),
+            eq(sql`split_part(${pluginGrants.ref}, '/', 1)`, serverId),
+          ),
+        )
+        .returning({ ref: pluginGrants.ref, agentId: pluginGrants.agentId });
+      await transaction
+        .update(mcpServers)
+        .set({ lastError: reason.slice(0, 400), updatedAt: new Date() })
+        .where(eq(mcpServers.id, serverId));
+      return removed.sort((left, right) => left.ref.localeCompare(right.ref));
+    });
+    await database.$client.unsafe(
+      `UPDATE chisabot_mcp_global_grants
+       SET enabled = false, updated_at = now()
+       WHERE server_id = $1`,
+      [serverId],
+    );
+    await audit.recordServerQuarantined({
+      serverId,
+      by,
+      reason,
+      released,
+    });
+    return { released };
   }
 
   return {
     requireServer,
     listServers,
     refreshTools,
+    quarantineServer,
 
     async serverAddress(serverId: string): Promise<ServerAddress | undefined> {
       const [row] = await database
@@ -625,10 +663,7 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         provenance: "custom",
       });
 
-      if (
-        enhancements &&
-        (validatedTransport !== undefined || hasNewHeaders)
-      ) {
+      if (enhancements && (validatedTransport !== undefined || hasNewHeaders)) {
         await enhancements.update(
           input.id,
           {
@@ -750,7 +785,9 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
           );
         }
 
-        const shouldClearCred = Boolean(input.clearCredentials && !nextCredentialId);
+        const shouldClearCred = Boolean(
+          input.clearCredentials && !nextCredentialId,
+        );
         const resolvedCredentialId = nextCredentialId
           ? nextCredentialId
           : shouldClearCred
@@ -907,7 +944,10 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
             changedFields.push("customHeaders");
           }
         }
-        if (validatedTransport !== undefined || validatedHeaders !== undefined) {
+        if (
+          validatedTransport !== undefined ||
+          validatedHeaders !== undefined
+        ) {
           await enhancements.update(
             row.id,
             {

@@ -32,18 +32,12 @@ import {
   CONTINUATION_GUARD_SCHEMA_SQL,
   ensureContinuationGuardTable,
 } from "./continuation-guard";
-import {
-  DATA_FORMAT_SCHEMA_SQL,
-  ensureDataFormatTable,
-} from "./data-format";
+import { DATA_FORMAT_SCHEMA_SQL, ensureDataFormatTable } from "./data-format";
 import {
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
-import {
-  ensureGroupTodosTable,
-  GROUP_TODOS_SCHEMA_SQL,
-} from "./group-todo";
+import { ensureGroupTodosTable, GROUP_TODOS_SCHEMA_SQL } from "./group-todo";
 import {
   ensureLocalAgentInstancesTables,
   ensureLocalAgentSettingsTable,
@@ -52,10 +46,15 @@ import {
   LOCAL_AGENT_INSTANCES_SCHEMA_SQL,
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
 } from "./local-agents";
+import { ensureMcpHealthTable, MCP_HEALTH_SCHEMA_SQL } from "./mcp-health";
 import {
   ensureMcpOAuthLeasesTable,
   MCP_OAUTH_LEASES_SCHEMA_SQL,
 } from "./mcp-oauth-leases";
+import {
+  ensureMemoryReviewTables,
+  MEMORY_REVIEW_SCHEMA_SQL,
+} from "./memory-review";
 import {
   ensurePromptTemplatesTable,
   PROMPT_TEMPLATES_SCHEMA_SQL,
@@ -142,9 +141,17 @@ export {
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
 } from "./local-agents";
 export {
+  ensureMcpHealthTable,
+  MCP_HEALTH_SCHEMA_SQL,
+} from "./mcp-health";
+export {
   ensureMcpOAuthLeasesTable,
   MCP_OAUTH_LEASES_SCHEMA_SQL,
 } from "./mcp-oauth-leases";
+export {
+  ensureMemoryReviewTables,
+  MEMORY_REVIEW_SCHEMA_SQL,
+} from "./memory-review";
 export {
   ensurePromptTemplatesTable,
   PROMPT_TEMPLATES_SCHEMA_SQL,
@@ -176,6 +183,8 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   GROUP_TODOS_SCHEMA_SQL,
   PROMPT_TEMPLATES_SCHEMA_SQL,
   MCP_GLOBAL_GRANTS_SCHEMA_SQL,
+  MCP_HEALTH_SCHEMA_SQL,
+  MEMORY_REVIEW_SCHEMA_SQL,
   MCP_OAUTH_LEASES_SCHEMA_SQL,
   CHANNEL_SEARCH_MESSAGES_SCHEMA_SQL,
   THREAD_BRANCHES_SCHEMA_SQL,
@@ -199,6 +208,8 @@ export async function ensureAllRuntimeTables(
   await ensureGroupTodosTable(client);
   await ensurePromptTemplatesTable(client);
   await client.unsafe(MCP_GLOBAL_GRANTS_SCHEMA_SQL);
+  await ensureMcpHealthTable(client);
+  await ensureMemoryReviewTables(client);
   await ensureMcpOAuthLeasesTable(client);
   await ensureChannelSearchMessagesTable(client);
   await ensureThreadBranchesTables(client);

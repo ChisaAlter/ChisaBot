@@ -3,7 +3,10 @@ import {
   proposedSkillSchema,
   savedSkillAnswer,
 } from "../../../shared/skill-authoring";
-import { createExecutionNodeStore, createPgExecutionNodeStorage } from "../admin/execution-node-store";
+import {
+  createExecutionNodeStore,
+  createPgExecutionNodeStorage,
+} from "../admin/execution-node-store";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
 import type { DeliveryNotificationSender } from "../approvals/runtime-hooks";
@@ -59,6 +62,7 @@ import {
   createPgMcpEnhancementStorage,
   extractValidatedMcpImages,
 } from "../plugins/mcp-enhancements";
+import { createMcpHealthStore } from "../plugins/mcp-health";
 import { redirectUriFor } from "../plugins/oauth";
 import { createPluginStore } from "../plugins/store";
 import { createPrivateShareCheck } from "../proactive/private-share";
@@ -269,6 +273,8 @@ export async function createPlatformInfrastructure(deps: {
     storage: createPgMcpEnhancementStorage(database),
     encryptionKey: config.keyEncryptionKey,
   });
+  const mcpHealthStore = createMcpHealthStore(database);
+  await mcpHealthStore.ensure();
   const appPackageStore = createAppPackageStore({
     storage: createPgAppPackageStorage(database),
     encryptionKey: config.keyEncryptionKey,
@@ -290,7 +296,9 @@ export async function createPlatformInfrastructure(deps: {
     privateShareCheck: createPrivateShareCheck({
       approvals: approvalService.store,
     }),
-    redirectUri: config.publicUrl ? redirectUriFor(config.publicUrl) : undefined,
+    redirectUri: config.publicUrl
+      ? redirectUriFor(config.publicUrl)
+      : undefined,
     broker: composio?.broker,
   });
 
@@ -352,7 +360,13 @@ export async function createPlatformInfrastructure(deps: {
   });
 
   const conversationInteractions = createConversationInteractions(database, {
-    saveSkill: async ({ actor, values, proposed, transaction, afterCommit }) => {
+    saveSkill: async ({
+      actor,
+      values,
+      proposed,
+      transaction,
+      afterCommit,
+    }) => {
       const skill = proposedSkillSchema
         .extend({
           slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/),
@@ -430,6 +444,7 @@ export async function createPlatformInfrastructure(deps: {
     composio,
     signInService,
     mcpEnhancementStore,
+    mcpHealthStore,
     appPackageStore,
     appSandboxRunner,
     pluginStore,

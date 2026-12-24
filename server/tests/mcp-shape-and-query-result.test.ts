@@ -51,11 +51,7 @@ describe("MCP large result shaping and JMESPath query_result", () => {
     const names = queryHeldResult(scope, "r1", "items[0:3].name");
     expect(names.ok).toBe(true);
     if (names.ok) {
-      expect(JSON.parse(names.text)).toEqual([
-        "item-0",
-        "item-1",
-        "item-2",
-      ]);
+      expect(JSON.parse(names.text)).toEqual(["item-0", "item-1", "item-2"]);
     }
 
     const openIds = queryHeldResult(
@@ -160,7 +156,11 @@ describe("MCP large result shaping and JMESPath query_result", () => {
 
   test("resultText can return the full payload for shaping while keeping visible truncation by default", () => {
     const huge = "A".repeat(MAX_RESULT_CHARS + 500);
-    const full = resultText([{ type: "text", text: huge }], undefined, Infinity);
+    const full = resultText(
+      [{ type: "text", text: huge }],
+      undefined,
+      Infinity,
+    );
     expect(full.truncated).toBe(false);
     expect(full.text).toBe(huge);
 
@@ -200,7 +200,9 @@ describe("MCP large result shaping and JMESPath query_result", () => {
       botId: "bot-1",
       actorId: "u-1",
     });
-    const queryTool = tools.find((tool) => tool.name === QUERY_RESULT_TOOL_NAME);
+    const queryTool = tools.find(
+      (tool) => tool.name === QUERY_RESULT_TOOL_NAME,
+    );
     expect(queryTool).toBeDefined();
     expect(queryTool?.effect).toBe("read");
 
@@ -227,6 +229,33 @@ describe("MCP large result shaping and JMESPath query_result", () => {
       await queryTool?.execute({ result: "r404", query: "total" }),
     );
     expect(wrongScope).toContain(REFUSAL_MARKER);
+  });
+
+  test("array-root payloads are summarized and oversized query answers are visibly truncated", () => {
+    const rows = Array.from({ length: 300 }, (_, index) => ({
+      id: index,
+      name: `row-${index}`,
+      body: "y".repeat(80),
+    }));
+    const shaped = shapeMcpResult(JSON.stringify(rows), scope);
+    expect(shaped.held).toBe(true);
+    expect(shaped.text).toContain("root: array of 300 item(s)");
+    expect(shaped.text).toContain("item[0]");
+
+    const limited = queryHeldResult(scope, "r1", "[*].name", 120);
+    expect(limited.ok).toBe(true);
+    if (limited.ok) {
+      expect(limited.truncated).toBe(true);
+      expect(limited.text).toContain("[truncated: query returned");
+      expect(limited.text.length).toBeLessThan(300);
+    }
+
+    const filtered = queryHeldResult(scope, "r1", "[?id < `2`].name");
+    expect(filtered.ok).toBe(true);
+    if (filtered.ok) {
+      expect(JSON.parse(filtered.text)).toEqual(["row-0", "row-1"]);
+      expect(filtered.truncated).toBe(false);
+    }
   });
 
   test("grantedTools does not expose query_result without remote MCP grants", async () => {
