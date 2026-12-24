@@ -16,6 +16,7 @@ import {
   redetectDeviceAgentsMutationOptions,
   updateDeviceAgentMutationOptions,
 } from "@/lib/local-agents";
+import { pollingInterval } from "@/lib/polling";
 import {
   readStoredPreference,
   writeStoredPreference,
@@ -129,7 +130,9 @@ function DeviceAgentBlock({ device }: { device: DeviceView }) {
   const state = useQuery({
     ...deviceAgentQueryOptions(device.id),
     // 检测结果 / 档位不是推送的，在线设备 30s 轮询跟上（和设备列表的 5 秒错开频率）；离线设备停止轮询。
-    refetchInterval: device.online ? 30_000 : false,
+    refetchInterval: pollingInterval({
+      intervalMs: device.online ? 30_000 : false,
+    }),
     refetchIntervalInBackground: false,
   });
   const save = useMutation({

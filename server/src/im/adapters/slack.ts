@@ -346,7 +346,7 @@ export class SlackAdapter extends LoopAdapter {
     let parsed: JsonRecord = {};
     try {
       parsed = parseJsonRecord(raw);
-    } catch {}
+    } catch { /* ignore: non-JSON response body falls back to empty object */ }
     return { response, parsed };
   }
 
@@ -404,7 +404,7 @@ export class SlackAdapter extends LoopAdapter {
     if (!envelopeId) return;
     try {
       this.sendJson({ envelope_id: envelopeId });
-    } catch {}
+    } catch { /* ignore: ack failure is handled by socket close */ }
   }
 
   private async handle(text: string) {
@@ -520,7 +520,7 @@ export class SlackAdapter extends LoopAdapter {
         timestamp: entry.ts,
         name: "hourglass_flowing_sand",
       });
-    } catch {}
+    } catch { /* ignore: best-effort reaction removal */ }
   }
 
   async typing(inbound: ImInbound): Promise<void> {
@@ -544,7 +544,7 @@ export class SlackAdapter extends LoopAdapter {
         timestamp: ts,
         name: "hourglass_flowing_sand",
       });
-    } catch {}
+    } catch { /* ignore: best-effort typing reaction */ }
   }
 
   async beginStream(inbound: ImInbound): Promise<ImStreamSession | null> {

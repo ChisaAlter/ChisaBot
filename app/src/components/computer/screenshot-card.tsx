@@ -116,7 +116,7 @@ export function ScreenshotCard({
   let host = url ?? shot?.url ?? "";
   try {
     if (host) host = new URL(host).hostname.replace(/^www\./, "");
-  } catch {}
+  } catch { /* ignore: invalid URL falls back to raw host */ }
   if (running)
     return (
       <span

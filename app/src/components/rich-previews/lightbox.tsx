@@ -63,7 +63,7 @@ function downloadNameOf(image: LightboxImage, index: number): string {
     const last =
       new URL(image.src, location.href).pathname.split("/").pop() ?? "";
     if (/\.[a-z0-9]{2,5}$/i.test(last)) return decodeURIComponent(last);
-  } catch {}
+  } catch { /* ignore: invalid URL falls back to generated filename */ }
   return `图片-${index + 1}.jpg`;
 }
 

@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 
 /** A component authored in the browser, as the playground edits it. */
 export type SandboxedRecord = {
@@ -61,7 +62,8 @@ export function sandboxedListQueryOptions() {
 export function publishedSandboxedQueryOptions() {
   return queryOptions({
     queryKey: sandboxedKeys.published(),
-    refetchInterval: 30_000,
+    refetchInterval: pollingInterval({ intervalMs: 30_000 }),
+    refetchIntervalInBackground: false,
     queryFn: async (): Promise<PublishedSandboxed[]> => {
       return (
         (await client("/api/sandboxed/published", "components", {

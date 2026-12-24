@@ -439,7 +439,7 @@ export function createConfirmations(
     if (!userId) return;
     try {
       onChanged?.(userId);
-    } catch {}
+    } catch (error) { console.warn("[confirmations] change listener failed", reasonWithoutStatement(error)); }
   }
 
   const ensure = () => ensureConfirmationTables(sql);
@@ -989,7 +989,7 @@ export function createConfirmations(
       });
       try {
         onOpened?.(requestView(deferredRow));
-      } catch {}
+      } catch (error) { console.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
       return {
         ok: false,
         message: DEFERRED(CONFIRM_CATEGORY_INFO[input.category].label),
@@ -1009,7 +1009,7 @@ export function createConfirmations(
     });
     try {
       onOpened?.(requestView(row));
-    } catch {}
+    } catch (error) { console.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
     if (durable) {
       const continuation = approval;
       if (!continuation)
@@ -1397,7 +1397,7 @@ export function createConfirmations(
     let host = "";
     try {
       host = input.pageUrl ? new URL(input.pageUrl).host : "";
-    } catch {}
+    } catch { /* ignore: invalid page URL falls back to empty host */ }
     const initiator = currentConfirmActor()?.initiator;
     return check({
       ownerUserId: input.ownerUserId,
@@ -1536,7 +1536,7 @@ export function createConfirmations(
       });
       try {
         onOpened?.(requestView(row));
-      } catch {}
+      } catch (error) { console.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
     },
     async closed(approvalId, decision, by) {
       const updated = await sql.unsafe<{ owner_user_id: string }[]>(

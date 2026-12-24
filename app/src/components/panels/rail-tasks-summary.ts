@@ -4,6 +4,7 @@ import { ACTIVE_STATUSES } from "@/components/task-center/labels";
 import { client } from "@/lib/client";
 import { confirmationPageQueryOptions } from "@/lib/confirmations";
 import { useOwnerWorkers } from "@/lib/conversations/workers";
+import { pollingInterval } from "@/lib/polling";
 import { taskCenterSnapshotOptions } from "@/lib/task-center-api";
 import type { TaskStatus } from "../../../../shared/task-center";
 import type {
@@ -57,19 +58,21 @@ function railWorkflowLibraryOptions(poll: boolean) {
       client("/api/workflows", { fallback: "无法加载工作流", signal }).then(
         (r) => r.json(),
       ),
-    refetchInterval: (query) => {
-      if (!poll) return false;
-      const failed =
-        query.state.status === "error" ||
-        (query.state.data === undefined && query.state.errorUpdateCount > 0);
-      if (failed) return 5_000;
-      return Array.isArray(query.state.data?.runs) &&
-        query.state.data.runs.some((run) =>
-          ACTIVE_WORKFLOW_RUN_STATUSES.includes(run.status),
-        )
-        ? 3_000
-        : false;
-    },
+    refetchInterval: pollingInterval<{ runs?: { status: WorkflowRunStatus }[] }>({
+      intervalMs: (query) => {
+        const failed =
+          query.state.status === "error" ||
+          (query.state.data === undefined && (query.state.errorUpdateCount ?? 0) > 0);
+        if (failed) return 5_000;
+        return Array.isArray(query.state.data?.runs) &&
+          query.state.data.runs.some((run) =>
+            ACTIVE_WORKFLOW_RUN_STATUSES.includes(run.status),
+          )
+          ? 3_000
+          : false;
+      },
+      enabled: poll,
+    }),
     refetchIntervalInBackground: false,
   });
 }

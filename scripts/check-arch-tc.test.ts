@@ -28,6 +28,7 @@ import {
   findRawFocusVisibleMatchesViolations,
   findRouteModuleImportViolations,
   findRuntimeCapabilityDuckTypingViolations,
+  findSilentEmptyCatchViolations,
   findSourceScanningTestViolations,
   findStyleDebtViolations,
   findTsxNoFocusBorderViolations,
@@ -1258,6 +1259,71 @@ describe("Rule 8: canonical z-index tokens", () => {
       findZIndexTokenViolations(
         "app/src/x.tsx",
         'export const x = <div className="z-modal" style={{ zIndex: 5 }} />;',
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 33: no silent empty catch blocks", () => {
+  const parse = (source: string) =>
+    ts.createSourceFile(
+      "app/src/example.ts",
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+
+  test("flags empty catches and void-only catches without an explanation", () => {
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch {}"),
+        "app/src/example.ts",
+      ),
+    ).toMatchObject([
+      {
+        rule: "Rule 33 (no-silent-empty-catch)",
+        file: "app/src/example.ts",
+        line: 1,
+      },
+    ]);
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch (error) { void error; }"),
+        "app/src/example.ts",
+      ),
+    ).toHaveLength(1);
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch (error) { /* */ }"),
+        "app/src/example.ts",
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("allows logging, control flow, and documented ignores", () => {
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch (error) { console.warn(error); }"),
+        "app/src/example.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch { /* ignore: best-effort cleanup */ }"),
+        "app/src/example.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch {\n  // ignore: malformed input\n}"),
+        "app/src/example.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      findSilentEmptyCatchViolations(
+        parse("try { run(); } catch { return; }"),
+        "app/src/example.ts",
       ),
     ).toEqual([]);
   });

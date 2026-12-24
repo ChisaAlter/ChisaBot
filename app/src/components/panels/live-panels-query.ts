@@ -6,6 +6,7 @@ import { client } from "@/lib/client";
 import { isChatRunning } from "@/lib/conversations/computer-activity";
 import { useKeptVisible } from "@/lib/kept-visible";
 import type { LiveSource } from "@/lib/panels/live-values";
+import { pollingInterval } from "@/lib/polling";
 
 /*
  * 实时面板的数据层（类型、查询键、轮询）。从 live-panels.tsx 拆出来，是为了让右栏外壳只为了一个
@@ -115,16 +116,17 @@ export function useLivePanels(
         { fallback: "面板无法加载" },
       ),
     // 有卡片在搭建 / 刷新时 3 秒看一次，平时 30 秒（机器人在对话里建的卡片要马上出现）。
-    refetchInterval: (query) => {
-      if (!onScreen) return false;
-      if (!pollActive) return false;
-      const items = query.state.data;
-      if (running) return 2500;
-      return Array.isArray(items) &&
-        items.some((p) => p.status === "building" || p.refreshing)
-        ? 3000
-        : 30_000;
-    },
+    refetchInterval: pollingInterval<LivePanel[]>({
+      intervalMs: (query) => {
+        const items = query.state.data;
+        if (running) return 2500;
+        return Array.isArray(items) &&
+          items.some((p) => p.status === "building" || p.refreshing)
+          ? 3000
+          : 30_000;
+      },
+      enabled: () => onScreen && pollActive,
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: pollActive,
   });

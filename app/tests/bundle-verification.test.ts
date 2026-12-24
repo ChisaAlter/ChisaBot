@@ -3,15 +3,23 @@ import {
   extractEntryScriptSrc,
   extractRoutePreloadMap,
   extractStaticModulePreloads,
+  FIRST_SCREEN_GZIP_BUDGETS,
   MAX_CHAT_SHELL_COMBINED_GZIP_BYTES,
   MAX_ENTRY_GZIP_BYTES,
   MAX_ENTRY_RAW_BYTES,
+  MAX_GLOBAL_PRELOAD_GZIP_BYTES,
+  MAX_GLOBAL_PRELOAD_RAW_BYTES,
+  MAX_INDEX_HTML_GZIP_BYTES,
+  MAX_INDEX_HTML_RAW_BYTES,
+  MAX_MAIN_CSS_GZIP_BYTES,
+  MAX_MAIN_CSS_RAW_BYTES,
   MAX_SHELL_CHAT_GZIP_BYTES,
   MAX_SHELL_CHAT_RAW_BYTES,
   MAX_SHELL_COMMON_GZIP_BYTES,
   MAX_SHELL_COMMON_RAW_BYTES,
   MAX_SHELL_SETTINGS_GZIP_BYTES,
   MAX_SHELL_SETTINGS_RAW_BYTES,
+  ROUTE_PRELOAD_BUDGETS,
   verifyBundleArtifacts,
 } from "../scripts/verify-bundle";
 
@@ -281,6 +289,129 @@ describe("verify-bundle production guard", () => {
     expect(combinedFail.ok).toBe(false);
     expect(
       combinedFail.errors.some((e) => e.includes("Combined chat shell gzip")),
+    ).toBe(true);
+  });
+});
+
+describe("verify-bundle first-screen budgets", () => {
+  const html = makeHtml({});
+
+  function makeBudgetInput() {
+    return {
+      html,
+      entryFileName: "assets/index-HHH.js",
+      entryRawBytes: 400_000,
+      entryGzipBytes: 135_000,
+      globalPreloadMeasurements: [
+        {
+          fileName: "assets/vendor-react-AAA.js",
+          rawBytes: 200_000,
+          gzipBytes: 65_000,
+        },
+      ],
+      routePreloadMeasurements: Object.fromEntries(
+        Object.keys(ROUTE_PRELOAD_BUDGETS).map((group) => [
+          group,
+          { files: 10, rawBytes: 500_000, gzipBytes: 150_000 },
+        ]),
+      ),
+      mainCss: {
+        fileName: "assets/index-CCC.css",
+        rawBytes: 800_000,
+        gzipBytes: 140_000,
+      },
+      indexHtml: { rawBytes: 30_000, gzipBytes: 10_000 },
+      firstScreenGzipBytes: Object.fromEntries(
+        Object.keys(FIRST_SCREEN_GZIP_BUDGETS).map((group) => [group, 500_000]),
+      ),
+    };
+  }
+
+  test("passes when route, CSS, HTML, global preload, and first-screen budgets are met", () => {
+    const result = verifyBundleArtifacts(makeBudgetInput());
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  test("fails when a route preload group exceeds raw or gzip budget", () => {
+    const input = makeBudgetInput();
+    const chatBudget = ROUTE_PRELOAD_BUDGETS.chat;
+    if (!chatBudget) throw new Error("missing chat route preload budget");
+    input.routePreloadMeasurements.chat = {
+      files: 40,
+      rawBytes: chatBudget.maxRawBytes + 1,
+      gzipBytes: chatBudget.maxGzipBytes + 1,
+    };
+    const result = verifyBundleArtifacts(input);
+    expect(result.ok).toBe(false);
+    expect(
+      result.errors.some(
+        (error) =>
+          error.includes("routePreloadMap.chat raw size") &&
+          error.includes("exceeds budget"),
+      ),
+    ).toBe(true);
+    expect(
+      result.errors.some(
+        (error) =>
+          error.includes("routePreloadMap.chat gzip size") &&
+          error.includes("exceeds budget"),
+      ),
+    ).toBe(true);
+  });
+
+  test("fails when global preloads, main CSS, or index.html exceed budget", () => {
+    const input = makeBudgetInput();
+    input.globalPreloadMeasurements = [
+      {
+        fileName: "assets/vendor-react-AAA.js",
+        rawBytes: MAX_GLOBAL_PRELOAD_RAW_BYTES + 1,
+        gzipBytes: MAX_GLOBAL_PRELOAD_GZIP_BYTES + 1,
+      },
+    ];
+    input.mainCss = {
+      fileName: "assets/index-CCC.css",
+      rawBytes: MAX_MAIN_CSS_RAW_BYTES + 1,
+      gzipBytes: MAX_MAIN_CSS_GZIP_BYTES + 1,
+    };
+    input.indexHtml = {
+      rawBytes: MAX_INDEX_HTML_RAW_BYTES + 1,
+      gzipBytes: MAX_INDEX_HTML_GZIP_BYTES + 1,
+    };
+    const result = verifyBundleArtifacts(input);
+    expect(result.ok).toBe(false);
+    expect(result.errors.some((e) => e.includes("Global modulepreload raw"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("Global modulepreload gzip"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("Main stylesheet"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("index.html raw"))).toBe(true);
+    expect(result.errors.some((e) => e.includes("index.html gzip"))).toBe(true);
+  });
+
+  test("fails when the combined first-screen gzip budget is exceeded or a group is missing", () => {
+    const input = makeBudgetInput();
+    const chatFirstScreenBudget = FIRST_SCREEN_GZIP_BUDGETS.chat;
+    if (chatFirstScreenBudget === undefined) {
+      throw new Error("missing chat first-screen budget");
+    }
+    input.firstScreenGzipBytes.chat = chatFirstScreenBudget + 1;
+    delete input.firstScreenGzipBytes.admin;
+    const result = verifyBundleArtifacts(input);
+    expect(result.ok).toBe(false);
+    expect(
+      result.errors.some((e) => e.includes('First-screen gzip size for "chat"')),
+    ).toBe(true);
+    expect(
+      result.errors.some((e) => e.includes('Missing first-screen gzip measurement for group "admin"')),
+    ).toBe(true);
+  });
+
+  test("fails when a route preload measurement is missing", () => {
+    const input = makeBudgetInput();
+    delete (input.routePreloadMeasurements as Record<string, unknown>).bots;
+    const result = verifyBundleArtifacts(input);
+    expect(result.ok).toBe(false);
+    expect(
+      result.errors.some((e) => e.includes('Missing route preload measurement for group "bots"')),
     ).toBe(true);
   });
 });

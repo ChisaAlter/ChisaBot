@@ -1,5 +1,6 @@
 import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type { MagpieOverview } from "../../../shared/model-selection";
 
 /**
@@ -40,7 +41,8 @@ export function magpieOverviewQueryOptions() {
     queryKey: magpieKeys.overview,
     queryFn: ({ signal }) => loadMagpieOverview(false, signal),
     staleTime: 15_000,
-    refetchInterval: 60_000,
+    refetchInterval: pollingInterval({ intervalMs: 60_000 }),
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
 }

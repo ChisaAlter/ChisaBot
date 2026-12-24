@@ -15,6 +15,7 @@ import { useExternalConnection } from "@/hooks";
 import { client } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import { pollingInterval } from "@/lib/polling";
 import type { ContinuationView } from "../../../../shared/confirmations";
 import { continuationIsActive } from "./continuation";
 import { useConversationScope } from "./conversation-scope";
@@ -209,13 +210,15 @@ function InteractionCard({
   const interaction = useQuery<InteractionState>({
     queryKey: key,
     enabled: props.status !== "inProgress",
-    refetchInterval: (query) =>
-      visibility.get() &&
-      ((query.state.data?.status !== "answered" &&
-        props.result === undefined) ||
-        continuationIsActive(query.state.data?.continuation))
-        ? 1000
-        : false,
+    refetchInterval: pollingInterval<InteractionState>({
+      intervalMs: (query) =>
+        (query.state.data?.status !== "answered" &&
+          props.result === undefined) ||
+        continuationIsActive(query.state.data?.continuation)
+          ? 1000
+          : false,
+      enabled: () => visibility.get(),
+    }),
     refetchIntervalInBackground: false,
     queryFn: async ({ signal }): Promise<InteractionState> =>
       (

@@ -514,7 +514,7 @@ export function parametersFor(inputSchema: Record<string, unknown>): z.ZodType {
     const normalized = normalizeMcpJsonSchema(inputSchema);
     const converted = z.fromJSONSchema(normalized as never);
     if (converted instanceof z.ZodObject) return converted;
-  } catch {}
+  } catch { /* ignore: unsupported JSON schema falls back to permissive object */ }
   return z.object({}).catchall(z.unknown());
 }
 

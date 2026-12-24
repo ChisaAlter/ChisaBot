@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 
 /** How loudly one Bot may reach the signed-in person. Badges on the web always show. */
 export type BotNotify = "all" | "needs_input" | "none";
@@ -92,7 +93,8 @@ export function botAttentionQueryOptions() {
         fallback: "无法加载您的机器人所需内容",
       }),
     // Questions and approvals arrive from headless work nobody is watching, so this polls.
-    refetchInterval: 15_000,
+    refetchInterval: pollingInterval({ intervalMs: 15_000 }),
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -115,7 +117,8 @@ export function botActivityQueryOptions(agentId: string) {
       client(`${botPath(agentId)}/activity`, "activity", {
         fallback: "无法加载此机器人的活动",
       }),
-    refetchInterval: 10_000,
+    refetchInterval: pollingInterval({ intervalMs: 10_000 }),
+    refetchIntervalInBackground: false,
   });
 }
 

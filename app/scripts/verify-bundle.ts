@@ -22,6 +22,45 @@ export const MAX_SHELL_SETTINGS_GZIP_BYTES = 35_000;
 export const MAX_SHELL_COMMON_RAW_BYTES = 90_000;
 export const MAX_SHELL_COMMON_GZIP_BYTES = 35_000;
 export const MAX_CHAT_SHELL_COMBINED_GZIP_BYTES = 105_000;
+// Global modulepreloads include the shared i18n dictionary chunk (#948); keep ~3-4% headroom
+// over the current build so dictionary additions are caught before they bloat every first screen.
+export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 820_000;
+export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 255_000;
+export const MAX_MAIN_CSS_RAW_BYTES = 950_000;
+export const MAX_MAIN_CSS_GZIP_BYTES = 160_000;
+export const MAX_INDEX_HTML_RAW_BYTES = 40_000;
+export const MAX_INDEX_HTML_GZIP_BYTES = 15_000;
+
+export type RoutePreloadBudget = {
+  maxRawBytes: number;
+  maxGzipBytes: number;
+};
+
+/** Per-route first-screen preload budgets (raw and gzip), with ~5-8% headroom over the current build. */
+export const ROUTE_PRELOAD_BUDGETS: Readonly<
+  Record<string, RoutePreloadBudget>
+> = {
+  compose: { maxRawBytes: 1_300_000, maxGzipBytes: 450_000 },
+  chat: { maxRawBytes: 2_400_000, maxGzipBytes: 800_000 },
+  settings: { maxRawBytes: 520_000, maxGzipBytes: 195_000 },
+  admin: { maxRawBytes: 520_000, maxGzipBytes: 195_000 },
+  tasks: { maxRawBytes: 1_900_000, maxGzipBytes: 650_000 },
+  workflows: { maxRawBytes: 1_900_000, maxGzipBytes: 650_000 },
+  approvals: { maxRawBytes: 750_000, maxGzipBytes: 270_000 },
+  bots: { maxRawBytes: 1_900_000, maxGzipBytes: 650_000 },
+};
+
+/** Combined first-screen gzip budgets (entry + global preloads + route preloads + CSS + HTML). */
+export const FIRST_SCREEN_GZIP_BUDGETS: Readonly<Record<string, number>> = {
+  compose: 920_000,
+  chat: 1_280_000,
+  settings: 680_000,
+  admin: 680_000,
+  tasks: 1_120_000,
+  workflows: 1_120_000,
+  approvals: 760_000,
+  bots: 1_120_000,
+};
 
 export type ShellChunkKey = "shell-chat" | "shell-settings" | "shell-common";
 
@@ -131,12 +170,29 @@ export function extractRoutePreloadMap(
   }
 }
 
+export type AssetMeasurement = {
+  fileName: string;
+  rawBytes: number;
+  gzipBytes: number;
+};
+
+export type RoutePreloadMeasurement = {
+  files: number;
+  rawBytes: number;
+  gzipBytes: number;
+};
+
 export type BundleVerificationInput = {
   html: string;
   entryFileName: string;
   entryRawBytes: number;
   entryGzipBytes: number;
   shellChunks?: Partial<Record<ShellChunkKey, ShellChunkMeasurement>>;
+  globalPreloadMeasurements?: AssetMeasurement[];
+  routePreloadMeasurements?: Record<string, RoutePreloadMeasurement>;
+  mainCss?: AssetMeasurement;
+  indexHtml?: { rawBytes: number; gzipBytes: number };
+  firstScreenGzipBytes?: Record<string, number>;
 };
 
 export type BundleVerificationResult = {
@@ -262,6 +318,88 @@ export function verifyBundleArtifacts(
     }
   }
 
+  if (input.globalPreloadMeasurements) {
+    const rawBytes = input.globalPreloadMeasurements.reduce(
+      (sum, item) => sum + item.rawBytes,
+      0,
+    );
+    const gzipBytes = input.globalPreloadMeasurements.reduce(
+      (sum, item) => sum + item.gzipBytes,
+      0,
+    );
+    if (rawBytes > MAX_GLOBAL_PRELOAD_RAW_BYTES) {
+      errors.push(
+        `Global modulepreload raw size ${(rawBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_GLOBAL_PRELOAD_RAW_BYTES / 1000).toFixed(0)} kB)`,
+      );
+    }
+    if (gzipBytes > MAX_GLOBAL_PRELOAD_GZIP_BYTES) {
+      errors.push(
+        `Global modulepreload gzip size ${(gzipBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_GLOBAL_PRELOAD_GZIP_BYTES / 1000).toFixed(0)} kB)`,
+      );
+    }
+  }
+
+  if (input.routePreloadMeasurements) {
+    for (const [group, budget] of Object.entries(ROUTE_PRELOAD_BUDGETS)) {
+      const measurement = input.routePreloadMeasurements[group];
+      if (!measurement) {
+        errors.push(`Missing route preload measurement for group "${group}"`);
+        continue;
+      }
+      if (measurement.rawBytes > budget.maxRawBytes) {
+        errors.push(
+          `routePreloadMap.${group} raw size ${(measurement.rawBytes / 1000).toFixed(2)} kB (${measurement.files} files) exceeds budget (<= ${(budget.maxRawBytes / 1000).toFixed(0)} kB)`,
+        );
+      }
+      if (measurement.gzipBytes > budget.maxGzipBytes) {
+        errors.push(
+          `routePreloadMap.${group} gzip size ${(measurement.gzipBytes / 1000).toFixed(2)} kB (${measurement.files} files) exceeds budget (<= ${(budget.maxGzipBytes / 1000).toFixed(0)} kB)`,
+        );
+      }
+    }
+  }
+
+  if (input.mainCss) {
+    if (input.mainCss.rawBytes > MAX_MAIN_CSS_RAW_BYTES) {
+      errors.push(
+        `Main stylesheet ${input.mainCss.fileName} raw size ${(input.mainCss.rawBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_MAIN_CSS_RAW_BYTES / 1000).toFixed(0)} kB)`,
+      );
+    }
+    if (input.mainCss.gzipBytes > MAX_MAIN_CSS_GZIP_BYTES) {
+      errors.push(
+        `Main stylesheet ${input.mainCss.fileName} gzip size ${(input.mainCss.gzipBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_MAIN_CSS_GZIP_BYTES / 1000).toFixed(0)} kB)`,
+      );
+    }
+  }
+
+  if (input.indexHtml) {
+    if (input.indexHtml.rawBytes > MAX_INDEX_HTML_RAW_BYTES) {
+      errors.push(
+        `index.html raw size ${(input.indexHtml.rawBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_INDEX_HTML_RAW_BYTES / 1000).toFixed(0)} kB)`,
+      );
+    }
+    if (input.indexHtml.gzipBytes > MAX_INDEX_HTML_GZIP_BYTES) {
+      errors.push(
+        `index.html gzip size ${(input.indexHtml.gzipBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(MAX_INDEX_HTML_GZIP_BYTES / 1000).toFixed(0)} kB)`,
+      );
+    }
+  }
+
+  if (input.firstScreenGzipBytes) {
+    for (const [group, budget] of Object.entries(FIRST_SCREEN_GZIP_BUDGETS)) {
+      const gzipBytes = input.firstScreenGzipBytes[group];
+      if (gzipBytes === undefined) {
+        errors.push(`Missing first-screen gzip measurement for group "${group}"`);
+        continue;
+      }
+      if (gzipBytes > budget) {
+        errors.push(
+          `First-screen gzip size for "${group}" ${(gzipBytes / 1000).toFixed(2)} kB exceeds budget (<= ${(budget / 1000).toFixed(0)} kB)`,
+        );
+      }
+    }
+  }
+
   if (input.entryRawBytes >= MAX_ENTRY_RAW_BYTES) {
     errors.push(
       `Main entry chunk ${input.entryFileName} raw size ${(input.entryRawBytes / 1000).toFixed(2)} kB exceeds budget (< ${(MAX_ENTRY_RAW_BYTES / 1000).toFixed(0)} kB)`,
@@ -282,7 +420,8 @@ export function verifyBundleArtifacts(
 
 export function verifyDistDirectory(distDir: string): BundleVerificationResult {
   const htmlPath = path.join(distDir, "index.html");
-  const html = readFileSync(htmlPath, "utf8");
+  const htmlBuffer = readFileSync(htmlPath);
+  const html = htmlBuffer.toString("utf8");
   const entrySrc = extractEntryScriptSrc(html);
   if (!entrySrc) {
     return {
@@ -295,6 +434,33 @@ export function verifyDistDirectory(distDir: string): BundleVerificationResult {
   const entryPath = path.join(distDir, relativeEntry);
   const rawBuffer = readFileSync(entryPath);
   const gzipBuffer = Bun.gzipSync(rawBuffer);
+  const gzipByFile = new Map<string, number>();
+  gzipByFile.set(relativeEntry, gzipBuffer.byteLength);
+  const measurementCache = new Map<string, AssetMeasurement | null>();
+  const errors: string[] = [];
+
+  const readAsset = (relative: string): AssetMeasurement | null => {
+    const normalized = relative.replace(/^\/+/, "");
+    if (measurementCache.has(normalized)) {
+      return measurementCache.get(normalized) ?? null;
+    }
+    try {
+      const buf = readFileSync(path.join(distDir, normalized));
+      const gzipBytes = Bun.gzipSync(buf).byteLength;
+      gzipByFile.set(normalized, gzipBytes);
+      const measurement = {
+        fileName: normalized,
+        rawBytes: buf.byteLength,
+        gzipBytes,
+      };
+      measurementCache.set(normalized, measurement);
+      return measurement;
+    } catch {
+      errors.push(`Missing asset referenced by index.html: ${normalized}`);
+      measurementCache.set(normalized, null);
+      return null;
+    }
+  };
 
   const assets = path.join(distDir, "assets");
   const assetNames = readdirSync(assets);
@@ -316,13 +482,83 @@ export function verifyDistDirectory(distDir: string): BundleVerificationResult {
     }
   }
 
+  const globalPreloadMeasurements: AssetMeasurement[] = [];
+  for (const href of extractStaticModulePreloads(html)) {
+    const measurement = readAsset(href);
+    if (measurement) globalPreloadMeasurements.push(measurement);
+  }
+
+  const preloadMap = extractRoutePreloadMap(html) ?? {};
+  const routePreloadMeasurements: Record<string, RoutePreloadMeasurement> = {};
+  const routeFilesByGroup: Record<string, string[]> = {};
+  for (const [group, files] of Object.entries(preloadMap)) {
+    let rawBytes = 0;
+    let gzipBytes = 0;
+    let count = 0;
+    const normalizedFiles: string[] = [];
+    for (const file of files) {
+      const measurement = readAsset(file);
+      if (!measurement) continue;
+      rawBytes += measurement.rawBytes;
+      gzipBytes += measurement.gzipBytes;
+      count += 1;
+      normalizedFiles.push(measurement.fileName);
+    }
+    routePreloadMeasurements[group] = { files: count, rawBytes, gzipBytes };
+    routeFilesByGroup[group] = normalizedFiles;
+  }
+
+  const stylesheetHrefs = [
+    ...html.matchAll(/<link\b[^>]*\brel=["']stylesheet["'][^>]*>/gi),
+  ]
+    .map((match) => /\bhref=["']([^"']+)["']/i.exec(match[0])?.[1])
+    .filter((href): href is string => Boolean(href));
+  let mainCss: AssetMeasurement | undefined;
+  const cssFiles: string[] = [];
+  for (const href of stylesheetHrefs) {
+    const measurement = readAsset(href);
+    if (!measurement) continue;
+    cssFiles.push(measurement.fileName);
+    mainCss = mainCss
+      ? {
+          fileName: `${mainCss.fileName}, ${measurement.fileName}`,
+          rawBytes: mainCss.rawBytes + measurement.rawBytes,
+          gzipBytes: mainCss.gzipBytes + measurement.gzipBytes,
+        }
+      : measurement;
+  }
+  if (!mainCss) errors.push("Missing stylesheet link in index.html");
+
+  const indexHtml = {
+    rawBytes: htmlBuffer.byteLength,
+    gzipBytes: Bun.gzipSync(htmlBuffer).byteLength,
+  };
+  const firstScreenGzipBytes: Record<string, number> = {};
+  for (const [group, files] of Object.entries(routeFilesByGroup)) {
+    const unique = new Set<string>([
+      relativeEntry,
+      ...globalPreloadMeasurements.map((item) => item.fileName),
+      ...files,
+      ...cssFiles,
+    ]);
+    let total = indexHtml.gzipBytes;
+    for (const file of unique) total += gzipByFile.get(file) ?? 0;
+    firstScreenGzipBytes[group] = total;
+  }
+
   const result = verifyBundleArtifacts({
     html,
     entryFileName: relativeEntry,
     entryRawBytes: rawBuffer.byteLength,
     entryGzipBytes: gzipBuffer.byteLength,
     shellChunks,
+    globalPreloadMeasurements,
+    routePreloadMeasurements,
+    ...(mainCss ? { mainCss } : {}),
+    indexHtml,
+    firstScreenGzipBytes,
   });
+  result.errors.push(...errors);
   for (const name of assetNames) {
     if (!name.endsWith(".gz")) continue;
     const file = path.join(assets, name);

@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { type ClientRequestBody, client, tryClient } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type {
   WorkflowDefinition,
   WorkflowDetail,
@@ -35,19 +36,21 @@ export function workflowLibraryQueryOptions(options?: { poll?: boolean }) {
     // 最近运行里有还在跑的，就跟着刷新。
     // 失败或还没有数据时也继续轮询：右栏同时拉任务和工作流，工作流失败后若停掉轮询，
     // 提示要等用户点「重试」才会消失。折叠或不可见时（poll=false）暂停轮询。
-    refetchInterval: (query) => {
-      if (!poll) return false;
-      const failed =
-        query.state.status === "error" ||
-        (query.state.data === undefined && query.state.errorUpdateCount > 0);
-      if (failed) return 5_000;
-      return Array.isArray(query.state.data?.runs) &&
-        query.state.data.runs.some((run) =>
-          ACTIVE_RUN_STATUSES.includes(run.status),
-        )
-        ? 3_000
-        : false;
-    },
+    refetchInterval: pollingInterval<WorkflowLibrary>({
+      intervalMs: (query) => {
+        const failed =
+          query.state.status === "error" ||
+          (query.state.data === undefined && (query.state.errorUpdateCount ?? 0) > 0);
+        if (failed) return 5_000;
+        return Array.isArray(query.state.data?.runs) &&
+          query.state.data.runs.some((run) =>
+            ACTIVE_RUN_STATUSES.includes(run.status),
+          )
+          ? 3_000
+          : false;
+      },
+      enabled: poll,
+    }),
     refetchIntervalInBackground: false,
   });
 }
@@ -73,15 +76,18 @@ export function workflowRunQueryOptions(id: string) {
         fallback: "无法加载这次运行",
         signal,
       }),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      if (!status) return 3_000;
-      return status === "running" || status === "queued"
-        ? 1_500
-        : status === "waiting_approval"
-          ? 5_000
-          : false;
-    },
+    refetchInterval: pollingInterval<WorkflowRunView>({
+      intervalMs: (query) => {
+        const status = query.state.data?.status;
+        if (!status) return 3_000;
+        return status === "running" || status === "queued"
+          ? 1_500
+          : status === "waiting_approval"
+            ? 5_000
+            : false;
+      },
+    }),
+    refetchIntervalInBackground: false,
   });
 }
 

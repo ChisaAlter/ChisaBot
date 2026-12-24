@@ -754,7 +754,7 @@ export function syncComputerMessages(
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             args = parsed as Record<string, unknown>;
           }
-        } catch {}
+        } catch { /* ignore: malformed tool arguments fall back to empty object */ }
       }
       const rawResult = toolResults.get(callId);
       const finished = rawResult !== undefined;

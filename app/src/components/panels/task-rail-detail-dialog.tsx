@@ -57,6 +57,7 @@ import { friendlyError } from "@/lib/chat/friendly-error";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { ClientError } from "@/lib/client";
 import { copyText } from "@/lib/conversations/json-render/rich-context";
+import { pollingInterval } from "@/lib/polling";
 import {
   type TaskControl,
   taskCenterApi,
@@ -995,7 +996,8 @@ function ModalTaskTracePanel({ task }: { task: TaskCenterTask }) {
   const running = ACTIVE_STATUSES.includes(task.status);
   const trace = useQuery({
     ...taskTraceOptions(task.id),
-    refetchInterval: running ? 30_000 : false,
+    refetchInterval: pollingInterval({ intervalMs: running ? 30_000 : false }),
+    refetchIntervalInBackground: false,
   });
   const threads = trace.data?.threads ?? [];
 

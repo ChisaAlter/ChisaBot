@@ -114,7 +114,7 @@ export function PcLinkHint() {
     if (problem === "outdated") {
       try {
         window.localStorage.setItem(OUTDATED_KEY, String(Date.now()));
-      } catch {}
+      } catch { /* ignore: storage may be unavailable */ }
     }
     setClosing(true);
     window.setTimeout(() => setGone(true), 160);

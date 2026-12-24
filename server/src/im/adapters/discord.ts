@@ -353,7 +353,7 @@ export class DiscordAdapter extends LoopAdapter {
     this.heartbeat = setInterval(() => {
       try {
         this.sendJson({ op: 1, d: this.seq });
-      } catch {}
+      } catch { /* ignore: heartbeat send failure is handled by socket close */ }
     }, intervalMs);
     this.heartbeat.unref?.();
   }
@@ -395,7 +395,7 @@ export class DiscordAdapter extends LoopAdapter {
       case 1: {
         try {
           this.sendJson({ op: 1, d: this.seq });
-        } catch {}
+        } catch { /* ignore: heartbeat send failure is handled by socket close */ }
         return;
       }
       case 11:
@@ -549,7 +549,7 @@ export class DiscordAdapter extends LoopAdapter {
     let parsed: JsonRecord = {};
     try {
       parsed = parseJsonRecord(rawBody);
-    } catch {}
+    } catch { /* ignore: non-JSON response body falls back to empty object */ }
     if (!response.ok) {
       const codeStr = parsed.code != null ? String(parsed.code) : "";
       const msgStr = asString(parsed.message) ?? rawBody.slice(0, 200);
@@ -587,7 +587,7 @@ export class DiscordAdapter extends LoopAdapter {
     let parsed: JsonRecord = {};
     try {
       parsed = parseJsonRecord(rawBody);
-    } catch {}
+    } catch { /* ignore: non-JSON response body falls back to empty object */ }
     if (!response.ok) {
       const codeStr = parsed.code != null ? String(parsed.code) : "";
       const msgStr = asString(parsed.message) ?? rawBody.slice(0, 200);
@@ -617,7 +617,7 @@ export class DiscordAdapter extends LoopAdapter {
           headers: { Authorization: `Bot ${this.botToken}` },
         },
       );
-    } catch {}
+    } catch { /* ignore: best-effort typing indicator */ }
   }
 
   async beginStream(inbound: ImInbound): Promise<ImStreamSession | null> {

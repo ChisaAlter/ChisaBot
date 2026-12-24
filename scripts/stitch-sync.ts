@@ -308,7 +308,7 @@ async function runProcess(
       timer = setTimeout(() => {
         try {
           child.kill("SIGTERM");
-        } catch {}
+        } catch { /* ignore: process already exited */ }
         finish(124, `Process timed out after ${options.timeoutMs}ms`);
       }, options.timeoutMs);
     }
@@ -441,7 +441,7 @@ async function readRepoMetadata(): Promise<{
       await readFile(path.join(ROOT, "package.json"), "utf8"),
     ) as { version?: string };
     if (pkg.version) version = pkg.version;
-  } catch {}
+  } catch { /* ignore: version falls back to git describe */ }
   const [branchRes, shaRes] = await Promise.all([
     runProcess(["git", "-C", ROOT, "rev-parse", "--abbrev-ref", "HEAD"]),
     runProcess(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"]),
@@ -825,7 +825,7 @@ async function collectUsageAnalytics(
       if (client) {
         try {
           await client.close();
-        } catch {}
+        } catch { /* ignore: best-effort close */ }
       }
     }
   }

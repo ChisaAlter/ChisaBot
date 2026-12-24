@@ -71,7 +71,7 @@ function markRedirect(
 ): void {
   try {
     storageOf(win)?.setItem(LOGIN_REDIRECT_KEY, String(now));
-  } catch {}
+  } catch { /* ignore: storage may be unavailable */ }
 }
 
 /**
@@ -83,7 +83,7 @@ export function clearLoginRedirectMark(
 ): void {
   try {
     storageOf(win)?.removeItem?.(LOGIN_REDIRECT_KEY);
-  } catch {}
+  } catch { /* ignore: storage may be unavailable */ }
 }
 
 function setLoopDetected(value: boolean): void {
@@ -223,7 +223,7 @@ export async function signOutAndReLogin(
       method: "POST",
       credentials: "same-origin",
     });
-  } catch {}
+  } catch { /* ignore: logout is best-effort; local caches are cleared regardless */ }
   // 解析缓存里是消息原文；退出失败也照清（反正要去重新登录）。
   mdCache.clear();
   markRedirect(win, now);

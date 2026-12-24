@@ -6,7 +6,7 @@ export function reportBootStage(stage: "entry-executing" | "react-mounted") {
     window.dispatchEvent(
       new CustomEvent("chisabot-boot-stage", { detail: stage }),
     );
-  } catch {}
+  } catch { /* ignore: boot stage listeners are best-effort */ }
 }
 
 export function BootCommitMarker() {

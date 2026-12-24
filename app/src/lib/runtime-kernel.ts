@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 
 /**
  * 管理后台 → 系统更新 里的「执行内核」状态。
@@ -32,7 +33,8 @@ export function runtimeKernelQueryOptions() {
       return (await response.json()) as RuntimeKernelStatus;
     },
     staleTime: 10_000,
-    refetchInterval: 30_000,
+    refetchInterval: pollingInterval({ intervalMs: 30_000 }),
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
 }

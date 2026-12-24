@@ -21,6 +21,7 @@ import type { ConversationSession } from "@/lib/chat/session-client";
 import { client } from "@/lib/client";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
+import { pollingInterval } from "@/lib/polling";
 import type {
   ToolOutcomeResolution,
   UnknownToolOperation,
@@ -73,8 +74,10 @@ export function ToolOutcomeNotice({
       return ((await response.json()) as { operations: UnknownToolOperation[] })
         .operations;
     },
-    refetchInterval: (state) =>
-      visibility.get() && state.state.data?.length ? 5000 : false,
+    refetchInterval: pollingInterval<UnknownToolOperation[]>({
+      intervalMs: (state) => (state.state.data?.length ? 5000 : false),
+      enabled: () => visibility.get(),
+    }),
     refetchIntervalInBackground: false,
   });
   const hasOperationsRef = useRef(false);

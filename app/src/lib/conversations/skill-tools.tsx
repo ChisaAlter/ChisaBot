@@ -12,6 +12,7 @@ import {
   agentPluginsQueryOptions,
   pluginsPageQueryOptions,
 } from "@/lib/plugins/queries";
+import { pollingInterval } from "@/lib/polling";
 import {
   ownershipOf,
   type ProposedSkill,
@@ -58,10 +59,10 @@ export function SkillTools() {
   // "no Bot declared yet", so the placeholder never reaches the server.
   const { data: granted } = useQuery({
     ...agentPluginsQueryOptions(declared ?? ""),
-    refetchInterval: () =>
-      visibility.get() && declaredOnScreenRef.current
-        ? AGENT_PLUGINS_POLL_MS
-        : false,
+    refetchInterval: pollingInterval({
+      intervalMs: AGENT_PLUGINS_POLL_MS,
+      enabled: () => visibility.get() && declaredOnScreenRef.current,
+    }),
     refetchIntervalInBackground: false,
   });
   const authoring = (granted?.skills ?? []).some(

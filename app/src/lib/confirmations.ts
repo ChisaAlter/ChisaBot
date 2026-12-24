@@ -10,6 +10,7 @@ import { continuationIsActive } from "@/lib/chat/continuation";
 import { client } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import { pollingInterval } from "@/lib/polling";
 import type {
   ConfirmCategory,
   ConfirmMode,
@@ -61,15 +62,11 @@ export function recentConfirmationsQueryOptions(options?: {
     queryKey: confirmKeys.recent,
     queryFn: ({ signal }): Promise<ConfirmRequestView[]> =>
       loadConfirmations({ limit: 20 }, signal),
-    refetchInterval:
-      poll === false
-        ? false
-        : (query) => {
-            if (typeof poll === "function" && !poll()) return false;
-            return (query.state.data ?? []).some(confirmationIsUnsettled)
-              ? 2000
-              : false;
-          },
+    refetchInterval: pollingInterval<ConfirmRequestView[]>({
+      intervalMs: (query) =>
+        (query.state.data ?? []).some(confirmationIsUnsettled) ? 2000 : false,
+      enabled: poll,
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
@@ -121,20 +118,19 @@ export function confirmationPageQueryOptions(options: {
   return queryOptions({
     queryKey: [...confirmKeys.pages, pageOptions] as const,
     queryFn: ({ signal }) => loadConfirmationPage(pageOptions, signal),
-    refetchInterval:
-      poll === false
-        ? false
-        : (query) => {
-            const failed =
-              query.state.status === "error" ||
-              (query.state.data === undefined &&
-                query.state.errorUpdateCount > 0);
-            if (failed) return 5_000;
-            return Array.isArray(query.state.data?.requests) &&
-              query.state.data.requests.some(confirmationIsUnsettled)
-              ? 2000
-              : false;
-          },
+    refetchInterval: pollingInterval<ConfirmationsPage>({
+      intervalMs: (query) => {
+        const failed =
+          query.state.status === "error" ||
+          (query.state.data === undefined && (query.state.errorUpdateCount ?? 0) > 0);
+        if (failed) return 5_000;
+        return Array.isArray(query.state.data?.requests) &&
+          query.state.data.requests.some(confirmationIsUnsettled)
+          ? 2000
+          : false;
+      },
+      enabled: poll,
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
     staleTime: 1000,
@@ -208,11 +204,13 @@ export function useThreadConfirmations(
       threadId
         ? loadConfirmations({ threadId, limit: 100 }, signal)
         : Promise.resolve([]),
-    refetchInterval: (state) =>
-      visibility.get() &&
-      (watching || (state.state.data ?? []).some(confirmationIsUnsettled))
-        ? 1500
-        : false,
+    refetchInterval: pollingInterval<ConfirmRequestView[]>({
+      intervalMs: (state) =>
+        watching || (state.state.data ?? []).some(confirmationIsUnsettled)
+          ? 1500
+          : false,
+      enabled: () => visibility.get(),
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     staleTime: 1000,

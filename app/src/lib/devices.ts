@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { ClientError, client, tryClient } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type { CompanionExtensionDownloadMeta } from "../../../shared/browser-companion";
 import {
   type DeviceApprovalView,
@@ -38,7 +39,8 @@ export function deviceListQueryOptions(all = false) {
         fallback: "无法加载设备列表",
         signal,
       }).then((r) => r.json()),
-    refetchInterval: 5_000,
+    refetchInterval: pollingInterval({ intervalMs: 5_000 }),
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
 }
@@ -51,7 +53,8 @@ export function deviceQueryOptions(id: string) {
         fallback: "无法加载这台设备",
         signal,
       }),
-    refetchInterval: 5_000,
+    refetchInterval: pollingInterval({ intervalMs: 5_000 }),
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -64,7 +67,8 @@ export function deviceAuditQueryOptions(id: string) {
         "entries",
         { fallback: "无法加载操作记录", signal },
       ),
-    refetchInterval: 8_000,
+    refetchInterval: pollingInterval({ intervalMs: 8_000 }),
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -144,7 +148,8 @@ export function deviceActivityQueryOptions(id: string, enabled = true) {
         fallback: "无法读取运行中的命令",
         signal,
       }).then((r) => r.json()),
-    refetchInterval: 3_000,
+    refetchInterval: pollingInterval({ intervalMs: 3_000, enabled }),
+    refetchIntervalInBackground: false,
     enabled,
   });
 }

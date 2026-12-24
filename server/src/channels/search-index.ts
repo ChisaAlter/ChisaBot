@@ -6,6 +6,7 @@
  *   diffing direct thread messages so unchanged turns incur zero bigram recomputation or DB writes.
  * - Provides an idempotent bounded-batch backfill routine for existing threads and group messages.
  */
+import { createHash } from "node:crypto";
 import { and, sql as drizzleSql, eq } from "drizzle-orm";
 import { makePgArray } from "drizzle-orm/pg-core";
 import type { Database } from "../db/client";
@@ -125,6 +126,7 @@ type DesiredDirectRow = {
   agentId: string | null;
   messageOrd: number;
   messageCreatedAt: Date;
+  explicitTimestamp: boolean;
   bodyText: string;
 };
 
@@ -135,8 +137,12 @@ type ExistingDirectRow = {
   agent_id: string | null;
   message_ord: number;
   message_created_at: Date | string;
-  body_text: string;
+  body_hash: string;
 };
+
+function md5Hex(text: string): string {
+  return createHash("md5").update(text, "utf8").digest("hex");
+}
 
 type ThreadTargetRow = {
   channel_id: string | null;
@@ -160,16 +166,17 @@ function parseValidDate(value: unknown): Date | null {
 function extractMessageTimestamp(
   message: SearchableMessageInput,
   fallback: Date,
-): Date {
+): { date: Date; explicit: boolean } {
   const meta =
     message.metadata && typeof message.metadata === "object"
       ? (message.metadata as Record<string, unknown>)
       : null;
   const fromMeta =
     parseValidDate(meta?.createdAt) ?? parseValidDate(meta?.created_at);
-  if (fromMeta) return fromMeta;
+  if (fromMeta) return { date: fromMeta, explicit: true };
   const fromTop = parseValidDate(message.createdAt);
-  return fromTop ?? fallback;
+  if (fromTop) return { date: fromTop, explicit: true };
+  return { date: fallback, explicit: false };
 }
 
 const searchIndexTablesCache = new WeakMap<
@@ -483,12 +490,14 @@ function collectDesiredDirectRows(
       typeof message.id === "string" && message.id.length > 0
         ? message.id
         : `${SYNTHETIC_ORD_MESSAGE_ID_PREFIX}${ord}`;
+    const timestamp = extractMessageTimestamp(message, fallbackAt);
     desired.set(messageId, {
       messageId,
       role: message.role,
       agentId,
       messageOrd: ord,
-      messageCreatedAt: extractMessageTimestamp(message, fallbackAt),
+      messageCreatedAt: timestamp.date,
+      explicitTimestamp: timestamp.explicit,
       bodyText,
     });
   }
@@ -633,7 +642,8 @@ export async function syncDirectThreadSearchMessages(
 
   const existingRows = await queryRows<ExistingDirectRow>(
     sql,
-    `SELECT channel_id, message_id, role, agent_id, message_ord, message_created_at, body_text
+    `SELECT channel_id, message_id, role, agent_id, message_ord, message_created_at,
+            md5(body_text) AS body_hash
      FROM channel_search_messages
      WHERE source_kind = 'direct' AND thread_id = $1`,
     [input.threadId],
@@ -688,11 +698,11 @@ export async function syncDirectThreadSearchMessages(
     const prevTime = parseValidDate(prev.message_created_at)?.getTime() ?? null;
     const nextTime = next.messageCreatedAt.getTime();
     if (
-      prev.body_text !== next.bodyText ||
+      prev.body_hash !== md5Hex(next.bodyText) ||
       prev.role !== next.role ||
       (prev.agent_id ?? null) !== (next.agentId ?? null) ||
       Number(prev.message_ord) !== next.messageOrd ||
-      prevTime !== nextTime
+      (next.explicitTimestamp && prevTime !== nextTime)
     ) {
       toUpsert.push(next);
     }
@@ -752,7 +762,7 @@ export async function upsertDirectSearchMessage(
   const messageCreatedAt = extractMessageTimestamp(
     input.message,
     resolved.fallbackAt,
-  );
+  ).date;
   const hasExplicitOrd = typeof input.messageOrd === "number";
 
   await sql.unsafe(

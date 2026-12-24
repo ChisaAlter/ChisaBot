@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 
 /**
  * Re-exported, not re-declared.
@@ -400,7 +401,8 @@ export function agentPluginsQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: pluginKeys.forAgent(agentId),
     enabled: agentId.length > 0 && !isBotDeleted(agentId),
-    refetchInterval: 15_000,
+    refetchInterval: pollingInterval({ intervalMs: 15_000 }),
+    refetchIntervalInBackground: false,
     // 切机器人再切回来不立刻重读（DESIGN.md §83）：轮询本来就每 15 秒读一次。
     staleTime: 15_000,
     queryFn: async (): Promise<GrantedPlugins> => {

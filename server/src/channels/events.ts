@@ -10,6 +10,7 @@ import {
   createPostgresNotificationDriver,
   type DatabaseNotificationDriver,
 } from "../db/listener";
+import { reasonWithoutStatement } from "../db/query-failure";
 import {
   type LiveDisconnectKind,
   liveConnections,
@@ -114,7 +115,8 @@ function sendToAll(
     try {
       // A connection that cannot be written to is closing and detaches via its own close handler.
       send(payload);
-    } catch {
+    } catch (error) {
+      console.warn("[channels] event send failed", reasonWithoutStatement(error));
     }
   }
 }

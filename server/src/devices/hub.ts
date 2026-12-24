@@ -731,7 +731,7 @@ export function createDeviceHub(options: {
         dropConnection(previous, "设备在别处重新连接。");
         try {
           previous.socket.close(4000, "replaced");
-        } catch {}
+        } catch { /* ignore: socket already closed */ }
       }
       const connection: Connection = {
         deviceId: record.id,
@@ -939,7 +939,7 @@ export function createDeviceHub(options: {
       dropConnection(connection, "设备已被撤销。");
       try {
         connection.socket.close(4401, "revoked");
-      } catch {}
+      } catch { /* ignore: socket already closed */ }
     },
 
     cancelAllFor,

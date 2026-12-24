@@ -207,7 +207,7 @@ export function startPageHtml(links: readonly StartLink[] = DEFAULT_START_LINKS)
       let host = "";
       try {
         host = new URL(link.url).host;
-      } catch {}
+      } catch { /* ignore: invalid URL falls back to raw link */ }
       const title = (link.title || host || link.url).slice(0, 40);
       const known = KNOWN_DOTS[host];
       const letter = known?.[0] ?? (Array.from(title.trim())[0] ?? "?").toUpperCase();

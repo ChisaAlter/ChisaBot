@@ -20,12 +20,14 @@ import { ErrorCard, SaveBar } from "@/components/ui/skyglass";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
 import { saveEnvironmentSettingsMutationOptions } from "@/lib/agent-core/mutations";
 import {
+  type DeviceAgentState,
   deviceAgentQueryOptions,
   invalidateAgentProviderQueries,
   redetectDeviceAgents,
 } from "@/lib/local-agents";
 import { smoothScrollIntoView } from "@/lib/motion";
 import { pcBridge } from "@/lib/pc-bridge";
+import { pollingInterval } from "@/lib/polling";
 import { cn } from "@/lib/utils";
 import type { DeviceView } from "../../../../shared/devices";
 import {
@@ -76,7 +78,18 @@ export function DeviceProfileBadge({ device }: { device: Pick<DeviceView, "id" |
  */
 export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; isThisPc: boolean }) {
   const queryClient = useQueryClient();
-  const state = useQuery({ ...deviceAgentQueryOptions(device.id), refetchInterval: (query) => (query.state.data?.tasks.some((t) => ["pending_approval", "starting", "running"].includes(t.status)) ? 2000 : false) });
+  const state = useQuery({
+    ...deviceAgentQueryOptions(device.id),
+    refetchInterval: pollingInterval<DeviceAgentState>({
+      intervalMs: (query) =>
+        query.state.data?.tasks.some((t) =>
+          ["pending_approval", "starting", "running"].includes(t.status),
+        )
+          ? 2000
+          : false,
+    }),
+    refetchIntervalInBackground: false,
+  });
   const base = useMemo(() => (state.data ? pick(state.data.settings) : null), [state.data]);
   const [edits, setEdits] = useState<Draft | null>(null);
   const [newRoot, setNewRoot] = useState("");

@@ -30,7 +30,7 @@ export function rememberInstallHintDismiss(): void {
       INSTALL_HINT_KEY,
       JSON.stringify({ dismissed: true, dismissedAt: Date.now() }),
     );
-  } catch {}
+  } catch { /* ignore: storage may be unavailable */ }
 }
 
 /** Install dialog cancelled / timed out → snooze 14 days (not every session). */
@@ -44,5 +44,5 @@ export function rememberInstallHintSnooze(): void {
         snoozeUntil: now + INSTALL_HINT_SNOOZE_MS,
       }),
     );
-  } catch {}
+  } catch { /* ignore: storage may be unavailable */ }
 }

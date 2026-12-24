@@ -17,6 +17,7 @@ import {
   galleryManifest,
 } from "@/lib/conversations/gallery-registry";
 import { useBotOnScreen, useKeptVisibility } from "@/lib/kept-visible";
+import { pollingInterval } from "@/lib/polling";
 import {
   NOT_SHOWN,
   NOT_SHOWN_TAIL,
@@ -58,10 +59,10 @@ export function GalleryTools() {
   const { data: grantedNames } = useQuery({
     ...agentComponentsQueryOptions(declared),
     select: selectGrantedComponentNames,
-    refetchInterval: () =>
-      visibility.get() && declaredOnScreenRef.current
-        ? AGENT_COMPONENTS_POLL_MS
-        : false,
+    refetchInterval: pollingInterval({
+      intervalMs: AGENT_COMPONENTS_POLL_MS,
+      enabled: () => visibility.get() && declaredOnScreenRef.current,
+    }),
     refetchIntervalInBackground: false,
   });
   const held = useMemo(() => new Set(grantedNames ?? []), [grantedNames]);

@@ -269,7 +269,7 @@ export function normalizeInputs(
         try {
           const url = new URL(text);
           ok = url.protocol === "http:" || url.protocol === "https:";
-        } catch {}
+        } catch { /* ignore: invalid URL fails validation below */ }
         if (!ok)
           throw new WorkflowRunError(`「${input.label}」需要是 http(s) 网址。`);
         out[input.key] = text;
@@ -326,7 +326,7 @@ export function extractJson(text: string): string | null {
     try {
       JSON.parse(candidate);
       return candidate;
-    } catch {}
+    } catch { /* ignore: non-JSON candidate is skipped */ }
   }
   return null;
 }

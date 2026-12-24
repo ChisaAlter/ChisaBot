@@ -1,8 +1,8 @@
-import type { Database } from "../db/client";
 import { CHAT_FILE_URL_PREFIX, CHAT_FILES_MARKER } from "../../../shared/chat-files";
+import type { Database } from "../db/client";
 import { type ImageDims, imageSize } from "./image-size";
 
-export { imageSize, type ImageDims } from "./image-size";
+export { type ImageDims, imageSize } from "./image-size";
 
 /**
  * 图片宽高（DESIGN.md §83.2）：存图 / 生成图 / 转存链接预览图的时候顺手读出宽高，记在 `chisabot_image_dims`；
@@ -262,7 +262,7 @@ function markerFiles(content: unknown): { files: Rec[]; rebuild: (files: Rec[]) 
         text = inner;
         wrapped = true;
       }
-    } catch {}
+    } catch { /* ignore: non-JSON wrapper is treated as plain text */ }
   }
   const at = text.lastIndexOf(CHAT_FILES_MARKER);
   if (at < 0) return null;

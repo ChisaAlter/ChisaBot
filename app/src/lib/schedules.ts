@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type {
   ScheduleCreatePayload,
   ScheduleEditPatch,
@@ -31,12 +32,15 @@ export function schedulesQueryOptions() {
       }),
     refetchOnWindowFocus: "always",
     // 有任务在跑时勤快一点，看得到「运行中 → 已完成」。
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some(
-        (s) => s.running || s.lastStatus === "running",
-      )
-        ? 3000
-        : 30_000,
+    refetchInterval: pollingInterval<ScheduleView[]>({
+      intervalMs: (query) =>
+        (query.state.data ?? []).some(
+          (s) => s.running || s.lastStatus === "running",
+        )
+          ? 3000
+          : 30_000,
+    }),
+    refetchIntervalInBackground: false,
   });
 }
 

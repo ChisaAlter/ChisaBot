@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type { GithubActionView, GithubConnectionView } from "../../../shared/github";
 
 /** GitHub 账号连接（DESIGN.md §53）。令牌只往服务器送，从不读回来。 */
@@ -37,7 +38,10 @@ export function githubActionQueryOptions(input: { id?: string; kind: string; rep
       input.id
         ? client(`/api/github/actions/${encodeURIComponent(input.id)}`, "action", { fallback: "无法读取操作", signal })
         : client(`/api/github/actions/latest?kind=${encodeURIComponent(input.kind)}&repo=${encodeURIComponent(input.repo)}`, "action", { fallback: "无法读取操作", signal }),
-    refetchInterval: input.poll ? 1500 : false,
+    refetchInterval: pollingInterval({
+      intervalMs: input.poll ? 1500 : false,
+    }),
+    refetchIntervalInBackground: false,
     enabled: Boolean(input.id || (input.kind && input.repo)),
   });
 }

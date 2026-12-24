@@ -126,7 +126,7 @@ function unwrap(result: unknown): string | null {
     try {
       const inner = JSON.parse(text) as unknown;
       if (typeof inner === "string") return inner;
-    } catch {}
+    } catch { /* ignore: non-JSON text is returned as-is */ }
   }
   return result;
 }

@@ -154,7 +154,7 @@ export class WecomBotAdapter extends LoopAdapter {
               cmd: "ping",
               headers: { req_id: `ping_${randomId()}` },
             });
-          } catch {}
+          } catch { /* ignore: ping failure is handled by reconnect */ }
         }, 30_000);
         this.markConnected(`企业微信机器人 ${botId.slice(0, 8)}…`);
         this.ctx.log("info", "已连上企业微信长连接");
@@ -211,7 +211,7 @@ export class WecomBotAdapter extends LoopAdapter {
             stream: { id: streamId, finish: false, content: "" },
           },
         });
-      } catch {}
+      } catch { /* ignore: best-effort stream ack */ }
       this.emit(inbound);
       return;
     }
@@ -319,7 +319,7 @@ export class WecomBotAdapter extends LoopAdapter {
             "respond",
             5_000,
           );
-        } catch {}
+        } catch { /* ignore: best-effort stream response */ }
       },
     };
   }
@@ -423,7 +423,7 @@ export async function testWecomBot(
     const timer = setTimeout(() => {
       try {
         socket.close();
-      } catch {}
+      } catch { /* ignore: socket already closed */ }
       resolve({ ok: false, detail: "15 秒内没有完成订阅" });
     }, 15_000);
     try {
@@ -456,7 +456,7 @@ export async function testWecomBot(
                 detail: `订阅失败：${String(frame.errcode ?? "")} ${String(frame.errmsg ?? "")}`,
               },
         );
-      } catch {}
+      } catch { /* ignore: best-effort subscribe frame */ }
     };
     socket.onerror = () => {};
     socket.onclose = () => {

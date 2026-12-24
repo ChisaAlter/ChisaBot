@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { tryClient } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import { urlHostname } from "../../../../shared/net/url-host";
 
 /**
@@ -209,13 +210,14 @@ export function previewQuery(url: string) {
       !(error instanceof PreviewMissing) && failures < 1,
     refetchOnWindowFocus: false,
     // 截图在服务器后台做：先拿到标题，图还在路上时每 2.5 秒问一次，最多约 30 秒。
-    refetchInterval: (query: {
-      state: { data?: LinkPreviewData; dataUpdateCount: number };
-    }) =>
-      query.state.data?.imagePending &&
-      query.state.dataUpdateCount < PREVIEW_PENDING_POLL_MAX
-        ? 2500
-        : false,
+    refetchInterval: pollingInterval<LinkPreviewData>({
+      intervalMs: (query) =>
+        query.state.data?.imagePending &&
+        (query.state.dataUpdateCount ?? 0) < PREVIEW_PENDING_POLL_MAX
+          ? 2500
+          : false,
+    }),
+    refetchIntervalInBackground: false,
   };
 }
 
