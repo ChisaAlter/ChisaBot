@@ -31,7 +31,7 @@ check() {
   local scenario=$1 expected=$2 marker=$3 service=$4 result=$5 mode=${6:-compose} rc=0
   local U="$ROOT/$scenario" S="$ROOT/$scenario/compose"
   mkdir -p "$U"/{deps/node_modules,dsh,source,build,backups,jobs,volume,compose,image/browser-extension/dist}
-  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,rollback.template.sh,Dockerfile.update,verify-release.sh,verify-release.mjs} "$U/"
+  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,pg-compat.sh,rollback.template.sh,Dockerfile.update,verify-release.sh,verify-release.mjs} "$U/"
   echo 'test@example.invalid ssh-ed25519 AAAA' > "$U/allowed_signers"
   printf 'prior\n' > "$U/image/browser-extension/dist/$ZIP"
   touch "$U/image/browser-extension/dist/old-only.js" "$U/build/in-use"

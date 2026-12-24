@@ -33,6 +33,8 @@ U=${CHISABOT_UPDATER_HOME:-/opt/chisabot-updater}
 [ -f "$U/base.env" ] && . "$U/base.env"
 # shellcheck source=compose-image.sh
 . "$U/compose-image.sh"
+# shellcheck source=pg-compat.sh
+. "$U/pg-compat.sh"
 # shellcheck source=dsh-release.sh
 . "$U/dsh-release.sh"
 IMAGE_MODE=$(image_mode)
@@ -237,6 +239,8 @@ if [ "$BUILD_ONLY" = 1 ] || [ "$DRY" = 1 ]; then
   step backup "演练/只构建模式：跳过备份"
 else
   step backup "备份数据库与 compose"
+  pg_require_compatible_client >/dev/null \
+    || fail "PostgreSQL 客户端与服务器版本不兼容：镜像内置 pg_dump 16/17/18，无法备份更高主版本的服务器。升级 ChisaBot 镜像或使用匹配版本的客户端后重试。"
   BK="$U/backups/$(date -u +%Y%m%dT%H%M%SZ)-$JOB"
   mkdir -p "$BK/config" || fail "无法创建更新备份目录"
   chmod 0700 "$BK" "$BK/config" || fail "无法设置更新备份权限"
@@ -478,7 +482,7 @@ if [ "$DSH_ADMISSION_HELD" = 1 ]; then
   done
   dsh_require_compatible_image "$NEW_IMAGE" || fail "新镜像不能读取现有 DSH 日志，保持旧镜像"
 else
-  docker exec "$CONTAINER" sh -c 'pg_dump -Fc "$(cat /run/s6/container_environment/DATABASE_URL)"' > "$BK/cutover/chisabot.dump" \
+  pg_dump_to "$BK/cutover/chisabot.dump" \
     || fail "pg_dump 失败"
   [ -s "$BK/cutover/chisabot.dump" ] || fail "数据库备份是空的"
   for v in profiles workspace; do

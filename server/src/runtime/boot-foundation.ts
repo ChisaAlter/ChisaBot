@@ -41,6 +41,10 @@ import { createForegroundRegistry } from "../delivery/foreground-registry";
 import type { ReplyNotifier } from "../delivery/reply-notifier";
 import { createDeliveryStore } from "../delivery/store";
 import { createLocalConversations } from "../local-conversations";
+import {
+  acquireSingleInstanceLease,
+  readSingleInstanceMode,
+} from "../ops/single-instance";
 import { createPeopleStore } from "../people/store";
 import type { PluginStore } from "../plugins/store";
 import { createPgQuotaStorage, createQuotaService } from "../quotas/service";
@@ -79,6 +83,13 @@ export async function bootCoreFoundation(deps: {
     notificationDriver,
     close: closeDatabase,
   } = await host.createDatabase(config);
+  const singleInstanceLease =
+    isPgliteUrl(config.databaseUrl) || config.desktopLocal
+      ? { acquired: true, mode: "off" as const, release: async () => {} }
+      : await acquireSingleInstanceLease({
+          databaseUrl: config.databaseUrl,
+          mode: readSingleInstanceMode(config.environment),
+        });
   if (!isPgliteUrl(config.databaseUrl)) {
     await assertDataFormatTableReadable(database.$client);
     await writeDataFormatTable(database.$client, readRunningBuild().version);
@@ -277,6 +288,7 @@ export async function bootCoreFoundation(deps: {
     database,
     notificationDriver,
     closeDatabase,
+    singleInstanceLease,
     localBackend,
     credentialStore,
     agentProfileStore,

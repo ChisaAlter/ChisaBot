@@ -26,6 +26,7 @@ import { createDeviceRoutes } from "../devices/routes";
 import { createFederationRoutes } from "../federation/routes";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
+import { collectOpsRuntimeSnapshot } from "../observability/runtime-metrics";
 import { createOpsBudgetRoutes } from "../ops-budget";
 import {
   createAssistantSignalsProbe,
@@ -159,6 +160,7 @@ export function buildExtraRoutesFactory(deps: {
         requireUser,
         pingDatabase: createDatabasePinger(database),
         probeAssistant: createAssistantSignalsProbe(database),
+        probeRuntime: () => collectOpsRuntimeSnapshot(database),
         magpie: modelStack.magpie,
         gatewayMode: gatewaySecret ? "on" : "off",
         dshRequired: !!config.dshKernel,

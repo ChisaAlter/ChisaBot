@@ -1,5 +1,7 @@
 #!/bin/bash
 # Shared deployment contract. The same API uid, environment and durable volumes are used by health and rollback.
+# shellcheck source=pg-compat.sh
+[ ! -f "${U:-}/pg-compat.sh" ] || . "$U/pg-compat.sh"
 dsh_exec() {
   # docker exec does not inherit s6's service PATH; with-contenv itself needs execline's ifelse.
   docker exec -e PATH=/command:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
@@ -214,6 +216,6 @@ dsh_snapshot() {
   dsh_ops snapshot > "$destination/dsh-watermarks.json" || return 1
   dsh_record_reader || return 1
   tar czf "$destination/dsh-volume.tgz" --exclude='./.maintenance' -C "$source" . || return 1
-  docker exec "$CONTAINER" sh -c 'pg_dump -Fc "$(cat /run/s6/container_environment/DATABASE_URL)"' > "$destination/chisabot.dump" || return 1
+  pg_dump_to "$destination/chisabot.dump" || return 1
   [ -s "$destination/chisabot.dump" ] && [ -s "$destination/dsh-volume.tgz" ]
 }

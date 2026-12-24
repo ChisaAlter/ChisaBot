@@ -25,7 +25,7 @@ case "${1:-}" in
   "") ;;
   *) BASE_COMMIT=$1 ;;
 esac
-FILES="compose-image.sh dsh-release.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh verify-release.sh verify-release.mjs chisabot-updater.py Dockerfile.update install.sh chisabot-backup.service chisabot-backup.timer logrotate.chisabot-updater"
+FILES="compose-image.sh dsh-release.sh pg-compat.sh accounts-release.mjs backup-state.mjs backup-config.mjs complete-backup.sh host-monitor.sh host-monitor-state.mjs update.sh request.sh rollback.sh health.sh post-deploy-smoke.sh smoke.sh deps-fingerprint.sh rollback.template.sh git-askpass.sh magpie.sh verify-release.sh verify-release.mjs chisabot-updater.py Dockerfile.update install.sh chisabot-backup.service chisabot-backup.timer logrotate.chisabot-updater"
 pick_python() { # python3 (>= 3.6) first, then python2
   local c
   for c in python3 python2 python; do
@@ -65,7 +65,7 @@ done
 [ -z "$CHANGED" ] || echo "updated:$CHANGED"
 # 一键安装 Magpie（magpie.sh do_install）用的 compose 模板，和装完给新容器补隔离规则的脚本。
 # 跟着版本走：模板在 deploy/，隔离脚本在 scripts/ops/，都不在本目录，所以单独拷。
-for pair in "../magpie.compose.yaml:magpie.compose.yaml:0644" "../../scripts/ops/isolate-sidecar-app.sh:isolate-sidecar-app.sh:0755"; do
+for pair in "../magpie.compose.yaml:magpie.compose.yaml:0644" "../../scripts/ops/isolate-sidecar-app.sh:isolate-sidecar-app.sh:0755" "../../scripts/ops/monitor-instance.mjs:monitor-instance.mjs:0755"; do
   src="$HERE/${pair%%:*}"; rest="${pair#*:}"; dest="$U/${rest%%:*}"; mode="${rest#*:}"
   [ -f "$src" ] || continue
   if ! cmp -s "$src" "$dest"; then
@@ -101,6 +101,28 @@ for unit in chisabot-backup.service chisabot-backup.timer; do
   fi
 done
 
+[ ! -f "$U/config.env" ] || . "$U/config.env"
+OBSERVER_UNIT_DIR=${CHISABOT_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
+mkdir -p "$OBSERVER_UNIT_DIR"
+OBSERVER_UNIT_CHANGED=0
+OBSERVER_SRC="$HERE/../../scripts/ops"
+if [ -f "$OBSERVER_SRC/chisabot-observer.service" ] && [ -f "$OBSERVER_SRC/chisabot-observer.timer" ]; then
+  APP_CONTAINER=${CONTAINER:-chisabot-zh}
+  GATEWAY_CONTAINER=${CHISABOT_BACKUP_GATEWAY_CONTAINER:-chisabot-public-gateway}
+  OBSERVER_DIR=${CHISABOT_OBSERVER_DIR:-/var/lib/chisabot-observer}
+  NODE_PATH=$(command -v "${CHISABOT_DSH_NODE:-node}" 2>/dev/null || echo /usr/bin/node)
+  for unit in chisabot-observer.service chisabot-observer.timer; do
+    UNIT_NEW=$(sed -e "s#@U@#$U#g" -e "s#@APP_CONTAINER@#$APP_CONTAINER#g" \
+      -e "s#@GATEWAY_CONTAINER@#$GATEWAY_CONTAINER#g" -e "s#@OBSERVER_DIR@#$OBSERVER_DIR#g" \
+      -e "s#@NODE@#$NODE_PATH#g" "$OBSERVER_SRC/$unit")
+    if [ "$UNIT_NEW" != "$(cat "$OBSERVER_UNIT_DIR/$unit" 2>/dev/null)" ]; then
+      printf '%s\n' "$UNIT_NEW" > "$OBSERVER_UNIT_DIR/$unit.new.$$" && chmod 0644 "$OBSERVER_UNIT_DIR/$unit.new.$$" \
+        && mv -f "$OBSERVER_UNIT_DIR/$unit.new.$$" "$OBSERVER_UNIT_DIR/$unit"
+      OBSERVER_UNIT_CHANGED=1
+    fi
+  done
+fi
+
 LOGROTATE_DIR=${CHISABOT_LOGROTATE_DIR:-/etc/logrotate.d}
 if [ -d "$LOGROTATE_DIR" ] && [ -w "$LOGROTATE_DIR" ] && [ -f "$HERE/logrotate.chisabot-updater" ]; then
   sed "s#/opt/chisabot-updater#$U#g" "$HERE/logrotate.chisabot-updater" > "$LOGROTATE_DIR/chisabot-updater.new.$$" \
@@ -119,12 +141,24 @@ configure_backup_timer() {
   fi
 }
 
+configure_observer_timer() {
+  if [ "${CHISABOT_OBSERVER_TIMER:-on}" != off ]; then
+    systemctl enable --now chisabot-observer.timer >/dev/null 2>&1 \
+      && echo "host observer timer enabled (chisabot-observer.timer)" \
+      || echo "warning: could not enable chisabot-observer.timer; run: systemctl enable --now chisabot-observer.timer" >&2
+  else
+    systemctl disable --now chisabot-observer.timer >/dev/null 2>&1 || true
+    echo "CHISABOT_OBSERVER_TIMER=off: host observer timer disabled"
+  fi
+}
+
 if [ "$SCRIPTS_ONLY" = 1 ]; then
   # Called from inside update.sh (which holds update.lock). No restart: the daemon notices its new file and
   # re-execs itself once the job is finished; a changed unit only needs daemon-reload.
-  [ "$UNIT_CHANGED" = 0 ] && [ "$BACKUP_UNIT_CHANGED" = 0 ] || systemctl daemon-reload
+  [ "$UNIT_CHANGED" = 0 ] && [ "$BACKUP_UNIT_CHANGED" = 0 ] && [ "$OBSERVER_UNIT_CHANGED" = 0 ] || systemctl daemon-reload
   [ ! -f "$U/config.env" ] || . "$U/config.env"
   configure_backup_timer
+  configure_observer_timer
   exit 0
 fi
 
@@ -163,3 +197,4 @@ systemctl enable chisabot-updater >/dev/null 2>&1
 systemctl restart chisabot-updater
 systemctl --no-pager status chisabot-updater | head -n 5 || true
 configure_backup_timer
+configure_observer_timer

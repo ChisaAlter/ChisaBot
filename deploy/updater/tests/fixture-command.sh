@@ -71,6 +71,11 @@ case "${0##*/}" in
       exec)
         case "$*" in
           *'test -f /app/deploy/dsh/ops.ts'*) exit 0 ;;
+          *chisabot-pg-compat*)
+            case "$*" in
+              *'--check'*) echo 'PostgreSQL server major 17 is supported by the bundled pg_dump clients (16/17/18).' ;;
+              *) echo dump ;;
+            esac ;;
           *'pg_dump '*) echo dump ;;
           *'select count('*|*'ops.ts busy'|*'ops.ts bindings') echo 0 ;;
           *'ops.ts enabled') echo 1 ;;

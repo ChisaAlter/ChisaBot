@@ -20,6 +20,11 @@
 | `CHISABOT_DESKTOP_LOCAL` / `CHISABOT_DESKTOP_LOCAL_TOKEN` | 桌面壳注入 | 桌面本地 | 桌面本地模式标记与一次性令牌 |
 | `CHISABOT_DESKTOP_HOST_TOKEN` | 空 | 桌面 | 桌面宿主令牌 |
 | `CHISABOT_APP_DIST_DIR` | 内置 | 服务端 | Web 静态资源目录 |
+| `CHISABOT_SINGLE_INSTANCE_GUARD` | `warn` | 服务端 | 多副本检测：`warn` 记录警告继续运行，`reject` 拒绝启动，`off` 跳过；单实例是唯一支持拓扑 |
+| `CHISABOT_ACCESS_LOG` | 开 | 服务端 | 设为 `off` 关闭 `http-access` 结构化访问日志 |
+| `CHISABOT_SLOW_REQUEST_MS` | `1000` | 服务端 | `/api/*` 慢请求日志阈值（毫秒） |
+| `CHISABOT_SLOW_QUERY_MS` | `200` | 服务端 | 慢数据库操作日志阈值（毫秒） |
+| `CHISABOT_OPS_METRICS_PATH` | `/workspace/.chisabot-ops/budgets.json` | 服务端 | 运维预算指标文件路径；告警投递状态默认写同目录 `alert-state.json` |
 
 ## 2. 认证、会话与安全
 
@@ -110,6 +115,14 @@
 | `CHISABOT_APP_ID` / `CHISABOT_APP_FORMAT` / `CHISABOT_APP_DIGEST` / `CHISABOT_BUILD_ID` / `CHISABOT_BUILD_INFO_FILE` | 构建注入 | 服务端/客户端 | 构建与版本标识 |
 | `CHISABOT_DOMAIN` / `CHISABOT_HTTPS_PORT` | 空 | 部署 | 域名与 HTTPS 端口 |
 | `CHISABOT_APP_NETWORK_ORIGINS` / `CHISABOT_APP_AUTH_HEADERS` | 空 | 部署 | 应用网络来源与认证头 |
+| `CHISABOT_ALERT_WEBHOOK_URL` | 空 | 服务端 | 宿主机故障通用 JSON Webhook |
+| `CHISABOT_ALERT_SLACK_WEBHOOK_URL` | 空 | 服务端 | 宿主机故障 Slack Incoming Webhook |
+| `CHISABOT_ALERT_EMAIL_TO` / `CHISABOT_ALERT_EMAIL_FROM` | 空 | 服务端 | 宿主机故障邮件收件人（逗号分隔）与发件人 |
+| `CHISABOT_ALERT_SMTP_HOST` / `CHISABOT_ALERT_SMTP_PORT` / `CHISABOT_ALERT_SMTP_USER` / `CHISABOT_ALERT_SMTP_PASS` | 空 / `587` | 服务端 | 告警邮件 SMTP 配置（465 使用 TLS） |
+| `CHISABOT_ALERT_REPEAT_MINUTES` | `60` | 服务端 | 故障未恢复重复提醒间隔（分钟，`0` 关闭） |
+| `CHISABOT_OBSERVER_TIMER` | `on` | 宿主机 | `install-updater.sh` 默认安装并启用 `chisabot-observer.timer`；`off` 退出 |
+| `CHISABOT_OBSERVER_DIR` | `/var/lib/chisabot-observer` | 宿主机 | 监控观察数据目录 |
+| `CHISABOT_APP_CONTAINER` / `CHISABOT_GATEWAY_CONTAINER` | `chisabot-zh` / `chisabot-public-gateway` | 宿主机 | 监控与恢复脚本使用的容器名 |
 
 ## 7. 电脑操控与沙箱
 

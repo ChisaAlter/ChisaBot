@@ -37,6 +37,7 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import type { ForegroundRegistry } from "../delivery/foreground-registry";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
+import type { SingleInstanceLease } from "../ops/single-instance";
 import { flushOpsMetrics, startOpsMetricsStore } from "../ops-metrics-store";
 import { createOnboardingStore } from "../people/onboarding";
 import type { PeopleStore } from "../people/store";
@@ -74,6 +75,7 @@ export async function bootHttpServerAndLifecycle(deps: {
   config: DeploymentConfig;
   database: Database;
   closeDatabase?: () => Promise<void>;
+  singleInstanceLease?: SingleInstanceLease;
   hermeticReplay?: HermeticReplayHandle;
   desktopLocalAllowedOrigins: Set<string>;
   gatewaySecret: string | undefined;
@@ -141,6 +143,7 @@ export async function bootHttpServerAndLifecycle(deps: {
     config,
     database,
     closeDatabase,
+    singleInstanceLease,
     hermeticReplay,
     desktopLocalAllowedOrigins,
     gatewaySecret,
@@ -450,6 +453,7 @@ export async function bootHttpServerAndLifecycle(deps: {
       ]);
       cleanupAgentCoreBindings();
       await hermeticReplay?.close().catch(() => {});
+      await singleInstanceLease?.release().catch(() => {});
       await closeDatabase?.().catch(() => {});
     })();
     return shutdownPromise;

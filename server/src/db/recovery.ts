@@ -1,4 +1,5 @@
 import { SQL } from "bun";
+import { currentRequestContext } from "../observability/request-observability";
 
 /** Includes acquiring a pooled connection, receiving its response, and transaction finalization. */
 export const DATABASE_TIMEOUT_MS = 30_000;
@@ -148,6 +149,7 @@ export function recoveringSql(
     nativeQuery = false,
   ): Promise<T> {
     if (pool.failed) return Promise.reject(pool.failed.error);
+    const startedAt = performance.now();
     return new Promise<T>((resolve, reject) => {
       let done = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -170,6 +172,24 @@ export function recoveringSql(
         done = true;
         clock.pause();
         pool.pending.delete(operation);
+        const durationMs = performance.now() - startedAt;
+        const threshold = Number(process.env.CHISABOT_SLOW_QUERY_MS ?? 200);
+        if (
+          Number.isFinite(threshold) &&
+          threshold > 0 &&
+          durationMs >= threshold
+        ) {
+          const request = currentRequestContext();
+          console.warn(
+            JSON.stringify({
+              type: "slow-query",
+              durationMs: Math.round(durationMs),
+              requestId: request?.requestId ?? null,
+              method: request?.method ?? null,
+              route: request?.route || request?.path || null,
+            }),
+          );
+        }
         action();
       };
       const operation: Pending = {

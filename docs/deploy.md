@@ -12,7 +12,7 @@
 
 - **工具链与依赖层**：Node 使用 `node:24.18.1-bookworm-slim`，Bun 使用带摘要的 `oven/bun:1.3.14`。从 `agent-computer/package.json` 读取 Playwright 版本，安装匹配的 Chromium。根工作区使用 `--linker hoisted` 安装依赖。
 - **前端与扩展构建（`app-build`）**：构建 `browser-extension/dist`、`scripts/generate-app-config.ts` 与 `app/dist`（注入 `VITE_CHISABOT_BUILD_ID`），由 API 同源托管（`APP_DIST_DIR=/app/app/dist`）。
-- **运行时层（`runtime` → `chisabot`）**：集成 `s6-overlay`（v3.2.1.0，自动适配 `amd64`/`arm64`）、内嵌 PostgreSQL 16 + `pgvector`（默认关闭，`EMBEDDED_POSTGRES=off`）、Python 3 + Office 套件（`openpyxl`、`python-docx`）及白名单受限包装器 `/usr/local/bin/chisabot-apt`。镜像尾部写入 `/app/build-info.json` 供 `GET /api/version` 上报。
+- **运行时层（`runtime` → `chisabot`）**：集成 `s6-overlay`（v3.2.1.0，自动适配 `amd64`/`arm64`）、内嵌 PostgreSQL 16 + `pgvector`（默认关闭，`EMBEDDED_POSTGRES=off`）、PostgreSQL 17/18 服务端与客户端（用于外部高版本数据库的备份、恢复与恢复演练）、Python 3 + Office 套件（`openpyxl`、`python-docx`）及白名单受限包装器 `/usr/local/bin/chisabot-apt`。镜像尾部写入 `/app/build-info.json` 供 `GET /api/version` 上报。
 
 > 兼容性叠加镜像 [deploy/Dockerfile.zh](../deploy/Dockerfile.zh) 仅在已有底座镜像上覆盖代码与 DSH 运行时时使用；全新独立部署统一使用根目录 [Dockerfile](../Dockerfile)。
 
@@ -83,13 +83,34 @@ sh scripts/ops/check-trust-boundary.sh
 
 ### 3.1 外部托管 PostgreSQL（生产推荐）
 
-在 `deploy/.env` 中显式设置 `EMBEDDED_POSTGRES=off`，填写 `postgres://` 或 `postgresql://` 开头的 `DATABASE_URL`。外部库需要支持 `pgvector`。在安装了仓库依赖、能访问同一数据库的环境中执行一次迁移，完成后再启动所有副本。容器不会为外部库自动执行迁移。若从仓库根目录执行，确保当前 shell 和根 `.env` 没有覆盖部署连接。
+在 `deploy/.env` 中显式设置 `EMBEDDED_POSTGRES=off`，填写 `postgres://` 或 `postgresql://` 开头的 `DATABASE_URL`。外部库需要支持 `pgvector`。在安装了仓库依赖、能访问同一数据库的环境中执行一次迁移，完成后再启动应用。容器不会为外部库自动执行迁移。若从仓库根目录执行，确保当前 shell 和根 `.env` 没有覆盖部署连接。
 
 ```sh
 bun --env-file=deploy/.env server/scripts/migrate.ts
 ```
 
 [server/scripts/migrate.ts](../server/scripts/migrate.ts) 直接调用运行时依赖 `drizzle-orm/postgres-js/migrator`（`max: 1` 单连接，不依赖生产镜像中已裁掉的开发期 `drizzle-kit`），按序执行 `server/drizzle/` 编号 SQL 后再调用 `ensureAllRuntimeTables()`（[server/src/db/ensure-runtime-tables.ts](../server/src/db/ensure-runtime-tables.ts)）。
+
+**支持的 PostgreSQL 版本**：内嵌数据库固定为 PostgreSQL 16；外部托管 PostgreSQL 支持 16、17、18（镜像内置 16/17/18 的 `pg_dump`/`pg_restore` 与临时恢复服务端，备份脚本按服务器主版本选择匹配客户端）。服务器主版本高于 18 时，更新备份、全量备份和恢复演练会在开始前明确报错并停止，不会在停服后才失败。更早的服务器版本（12–15）由较新的客户端兼容。
+
+### 3.1.1 单实例边界（唯一支持的拓扑）
+
+**单实例是 ChisaBot 唯一支持的部署拓扑。** 以下状态保存在单个进程或本机卷内，多副本之间不会共享或同步：
+
+- SSE 重放注册表、活流吊销（`liveConnections`）、网关身份防重放缓存、API/SSE/回合限流器；
+- 运维预算指标文件 `/workspace/.chisabot-ops/budgets.json`（多进程会互相覆盖）；
+- 更新器只管理单个 `CONTAINER`（默认 `chisabot-zh`），`deploy/compose.yaml` 固定 `container_name`；
+- DSH 会话使用本地持久卷，认证网关使用单进程 SQLite 会话库。
+
+因此不要对同一数据库启动多个应用副本，也不要通过 `docker compose up --scale` 扩容。需要横向扩容时，必须先把上述状态迁移到共享存储（PostgreSQL/Redis）并改造更新器与认证会话存储，这不在当前支持范围内。
+
+启动时服务端会在共享 PostgreSQL 上尝试获取会话级 advisory lock 来检测多副本：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `CHISABOT_SINGLE_INSTANCE_GUARD` | `warn` | `warn`：检测到另一实例时记录 `single-instance-conflict` 结构化警告并继续运行；`reject`：拒绝启动并退出；`off`：跳过检测。 |
+
+检测只覆盖共享同一 PostgreSQL 数据库的实例；同一宿主机上的固定 `container_name` 冲突由 Docker Compose 直接拒绝。
 
 ### 3.2 容器内嵌 PostgreSQL
 
@@ -164,9 +185,23 @@ sudo bash /opt/chisabot-updater/complete-backup.sh --status --require-offsite
 
 #### 断网恢复演练与持续检查
 
-在有完整批次和现有 ChisaBot 镜像的 Docker 宿主机运行 `sudo bash scripts/ops/rehearse-restore.sh "$batch"`。脚本只读挂载该批次，隔离网络，不挂载线上卷。它检查清单、恢复工作区和账号归档的常规文件、流式读取配置归档、检查认证 SQLite 完整性，并向全新 PostgreSQL 16 恢复数据库后检查索引、迁移和消息。归档链接不跟随。容器在退出时删除，不会启动第二套对外服务。异地仓库的 `Check` 与这次数据库恢复是两项不同验证。
+在有完整批次和现有 ChisaBot 镜像的 Docker 宿主机运行 `sudo bash scripts/ops/rehearse-restore.sh "$batch"`。脚本只读挂载该批次，隔离网络，不挂载线上卷。它检查清单、恢复工作区和账号归档的常规文件、流式读取配置归档、检查认证 SQLite 完整性，并按备份 dump 的 PostgreSQL 主版本选择匹配的临时 PostgreSQL 16/17/18 服务端与 `pg_restore` 恢复数据库后检查索引、迁移和消息。归档链接不跟随。容器在退出时删除，不会启动第二套对外服务。异地仓库的 `Check` 与这次数据库恢复是两项不同验证。
 
-私有实例的 [monitor-instance.mjs](../scripts/ops/monitor-instance.mjs) 复用宿主 `host-monitor.sh`，另查维护标记、上次已确认的异地副本和分类错误数。将脚本装到 `/opt/chisabot-ops/`，把同目录 `chisabot-observer.service` 和 `.timer` 装到 `/etc/systemd/system/`。在主机的 `chisabot-observer.service.d/certificate.conf` 中配置 `[Service]` 下的 `Environment=CHISABOT_MONITOR_CERT_FILE=/实际证书路径/fullchain.pem`，核对容器名后启用定时器。每 5 分钟执行，首次最多读取 36 小时，之后按上次结束时间增量读取。`/var/lib/chisabot-observer/health.json` 保留 14 天，不留原始请求或消息。`latestCopied=false` 表示最新批次尚未确认。上个已验证批次超过 30 小时会报告异地故障。回执代表当时验证成功，不替代定期在恢复机上执行 `Check`。容器在两次采样间被删除时，尚未采集的输出可能丢失。
+私有实例的 [monitor-instance.mjs](../scripts/ops/monitor-instance.mjs) 复用宿主 `host-monitor.sh`，另查维护标记、上次已确认的异地副本和分类错误数。`deploy/install-updater.sh`（`deploy/start.sh` 会自动调用）默认把 `monitor-instance.mjs` 与 `chisabot-observer.service`/`.timer` 安装到 `/opt/chisabot-updater/` 和 `/etc/systemd/system/` 并启用定时器；不需要时在 `config.env` 设置 `CHISABOT_OBSERVER_TIMER=off`（或安装时传同名环境变量）退出。容器名、更新器目录、观察数据目录通过 `CHISABOT_APP_CONTAINER`、`CHISABOT_GATEWAY_CONTAINER`、`CHISABOT_UPDATER_HOME`、`CHISABOT_OBSERVER_DIR` 配置，不再硬编码。证书检查在未配置 `CHISABOT_MONITOR_CERT_FILE` 时返回 `ok:null`（中性，不触发故障）；DSH 未启用或尚无绑定会话时 `assistant` 同样返回 `ok:null`。在 `config.env` 或 `chisabot-observer.service.d/certificate.conf` 中配置 `CHISABOT_MONITOR_CERT_FILE=/实际证书路径/fullchain.pem` 后启用证书检查。每 5 分钟执行，首次最多读取 36 小时，之后按上次结束时间增量读取。`/var/lib/chisabot-observer/health.json` 保留 14 天，不留原始请求或消息。`latestCopied=false` 表示最新批次尚未确认。上个已验证批次超过 30 小时会报告异地故障。回执代表当时验证成功，不替代定期在恢复机上执行 `Check`。容器在两次采样间被删除时，尚未采集的输出可能丢失。
+
+#### 告警渠道与重复提醒
+
+宿主监控把当前故障写入 `host-monitor.json`，由 API 的 `host-notifications` 扫描投递。除管理员个人 Webhook 外，可在 `deploy/.env` 配置以下渠道（任一即可，全部可选）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `CHISABOT_ALERT_WEBHOOK_URL` | 通用 JSON Webhook，POST `{source,type,id,status,title,message,incidentId,checks,startedAt,changedAt,recoveredAt}` |
+| `CHISABOT_ALERT_SLACK_WEBHOOK_URL` | Slack Incoming Webhook，POST `{text}` |
+| `CHISABOT_ALERT_EMAIL_TO` / `CHISABOT_ALERT_EMAIL_FROM` | 邮件收件人（逗号分隔）与发件人 |
+| `CHISABOT_ALERT_SMTP_HOST` / `CHISABOT_ALERT_SMTP_PORT` / `CHISABOT_ALERT_SMTP_USER` / `CHISABOT_ALERT_SMTP_PASS` | SMTP 服务器配置（端口默认 587；465 使用 TLS） |
+| `CHISABOT_ALERT_REPEAT_MINUTES` | 故障未恢复时的重复提醒间隔（分钟，默认 60；0 关闭） |
+
+故障首次出现、异常项变化、持续未恢复（按间隔重复）和恢复时各发送一次；同一事件 ID 在持久化状态中只投递一次，重启后不会重复轰炸。`CHISABOT_MONITOR_NOTIFY_OWNER` 仍可指定接收个人 Webhook 的管理员；未配置任何渠道时监控仍记录健康状态。
 
 ### 为已有部署安装更新器
 
@@ -215,3 +250,31 @@ sudo ACTOR=ops sh /opt/chisabot-updater/request.sh rollback
 ```
 
 回滚过程中会自动验证目标镜像兼容现有 DSH 历史（`dsh_require_compatible_image`）、恢复上线前的 `compose.yaml` / 镜像标签、验证健康检查并重新应用 `isolate-sidecar-app.sh --apply` 侧车隔离规则。
+
+---
+
+## 6. 可观测性与指标
+
+`GET /metrics` 仅管理员可访问（与 `/api/admin/health` 相同的管理员鉴权），返回 Prometheus 文本格式，`Cache-Control: no-store`。包含：
+
+- HTTP 请求计数（按方法/状态码）、按路由的延迟直方图（5 ms–30 s 分桶）与 p50/p90/p95/p99 分位；动态路径段归一化为 `:id`，避免高基数；
+- 进程 RSS、堆内存、外部内存、CPU 时间、事件循环最大延迟与运行时长；
+- 运维预算事件计数（`chisabot_ops_events_total`）、SSE 活跃连接数；
+- 数据库大小、用户表大小与估算行数（前 20 张表）、当前库连接数（按状态）；
+- 队列深度：活跃 DSH 运行、活跃线程锁、待处理工具操作；
+- 最近 24 小时 LLM 请求数、输入/输出/缓存读取 token、缓存命中率与按内置单价估算的成本（未收录模型不输出成本）。
+
+`GET /api/admin/health` 同时返回 `runtime` 字段（数据库大小、队列深度、24 小时用量与估算成本），以及既有的 `budgets`、DSH/computer/Magpie/assistant 检查。`assistant` 在未配置或尚无绑定会话时返回 `ok:null`，不使聚合健康失败。
+
+结构化日志（JSON 行，写入容器标准输出，由 Docker `json-file` 轮转）：
+
+| `type` | 说明 |
+| --- | --- |
+| `http-access` | 每个请求的 `requestId`、方法、路径、路由、状态码、耗时（`CHISABOT_ACCESS_LOG=off` 可关闭） |
+| `slow-request` | 超过 `CHISABOT_SLOW_REQUEST_MS`（默认 1000 ms）的 `/api/*` 请求，带 `requestId` 与路由 |
+| `slow-query` | 超过 `CHISABOT_SLOW_QUERY_MS`（默认 200 ms）的数据库操作，带 `requestId` 与路由；不记录 SQL 文本 |
+| `run-timing` | 每轮执行的排队、组装、首 token、工具调用与总耗时 |
+| `single-instance-conflict` | 检测到共享同一数据库的另一实例（见 3.1.1） |
+| `alert-channel` | 告警渠道投递失败或状态写入失败 |
+
+相关环境变量：`CHISABOT_ACCESS_LOG`、`CHISABOT_SLOW_REQUEST_MS`、`CHISABOT_SLOW_QUERY_MS`、`CHISABOT_SINGLE_INSTANCE_GUARD`、`CHISABOT_ALERT_*`（见 5.1 告警渠道）。

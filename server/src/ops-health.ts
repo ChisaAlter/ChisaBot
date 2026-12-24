@@ -34,6 +34,7 @@ import { readRunningBuild, versionPayload } from "./build-info";
 import type { Database } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
 import type { MagpieService } from "./magpie";
+import type { OpsRuntimeSnapshot } from "./observability/runtime-metrics";
 
 export type CheckOk = boolean | null;
 
@@ -89,6 +90,8 @@ export type OpsHealthReport = {
   };
   /** PRD-P1-02: SEND/STREAM/SSRF budgets — totals, last15m, rates, 1h series. */
   budgets: OpsCounterSnapshot;
+  /** Database size, queue depth and 24h usage/cost snapshot (best effort). */
+  runtime?: OpsRuntimeSnapshot;
 };
 
 export type PingDatabase = () => Promise<DatabaseCheck>;
@@ -130,6 +133,7 @@ export async function collectOpsHealth(options: {
   dshRequired?: boolean;
   probeDsh?: (() => Promise<DshHealthCheck>) | null;
   probeAssistant?: (() => Promise<AssistantSignals>) | null;
+  probeRuntime?: (() => Promise<OpsRuntimeSnapshot>) | null;
   gatewayMode: "on" | "off";
   now?: () => number;
   log?: (line: string) => void;
@@ -238,13 +242,23 @@ export async function collectOpsHealth(options: {
       return { ok: false, state: "unavailable" };
     }
   };
-  const [database, magpie, computer, dsh, assistant] = await Promise.all([
-    checkDatabase(),
-    checkMagpie(),
-    checkComputer(),
-    checkDsh(),
-    checkAssistant(),
-  ]);
+  const checkRuntime = async (): Promise<OpsRuntimeSnapshot | undefined> => {
+    if (!options.probeRuntime) return undefined;
+    try {
+      return await withTimeout(options.probeRuntime(), DB_TIMEOUT_MS, "runtime");
+    } catch {
+      return undefined;
+    }
+  };
+  const [database, magpie, computer, dsh, assistant, runtime] =
+    await Promise.all([
+      checkDatabase(),
+      checkMagpie(),
+      checkComputer(),
+      checkDsh(),
+      checkAssistant(),
+      checkRuntime(),
+    ]);
 
   const required: Array<{ name: string; ok: CheckOk }> = [
     { name: "app", ok: app.ok },
@@ -292,6 +306,7 @@ export async function collectOpsHealth(options: {
       localCaller,
     },
     budgets: opsCounterSnapshot(options.now?.() ?? Date.now()),
+    ...(runtime ? { runtime } : {}),
   };
 }
 
@@ -320,6 +335,7 @@ export function createOpsHealthRoutes(options: {
   dshRequired?: boolean;
   probeDsh?: ((actorId: string) => Promise<DshHealthCheck>) | null;
   probeAssistant?: ((actorId: string) => Promise<AssistantSignals>) | null;
+  probeRuntime?: (() => Promise<OpsRuntimeSnapshot>) | null;
   gatewayMode: "on" | "off";
   log?: (line: string) => void;
 }) {
@@ -343,6 +359,7 @@ export function createOpsHealthRoutes(options: {
       probeAssistant: probeAssistant
         ? () => probeAssistant(context.var.actor.id)
         : undefined,
+      probeRuntime: options.probeRuntime,
       gatewayMode: options.gatewayMode,
       log: options.log,
     });
