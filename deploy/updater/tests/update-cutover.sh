@@ -134,6 +134,90 @@ HEALTH
   esac
   printf 'PASS %-12s exit=%s result=%s active=%s fence=%s\n' "$scenario" "$rc" "$result" "$service" "$marker"
 }
+POSIX_SH=
+if command -v dash >/dev/null 2>&1; then
+  POSIX_SH=dash
+elif [ -z "$(sh -c 'printf %s "${BASH_VERSION:-}"' 2>/dev/null)" ]; then
+  POSIX_SH=sh
+fi
+
+render_rollback() {
+  local template=$1 output=$2 updater=$3 compose=$4 public=${5:-}
+  sed -e "s#@NEW@#local/fake:new#g" -e "s#@NEW_TAG@#new#g" -e "s#@PREV@#local/fake:old#g" -e "s#@JOB@#job1#g" \
+    -e "s#@UPDATER_HOME@#$updater#g" -e "s#@COMPOSE_DIR@#$compose#g" -e "s#@COMPOSE_FILE@#compose.yaml#g" \
+    -e "s#@PROJECT@#fixture#g" -e "s#@SERVICE@#app#g" -e "s#@CONTAINER@#fixture#g" \
+    -e "s#@LOCAL_URL@#http://127.0.0.1:3001#g" -e "s#@PUBLIC_HEALTH_URL@#$public#g" "$template" > "$output"
+}
+
+check_template_syntax() {
+  local out="$ROOT/template-syntax.sh"
+  render_rollback "$UPDATER/rollback.template.sh" "$out" /opt/chisabot-updater /opt/chisabot "https://public.example.test/login"
+  if [ -n "$POSIX_SH" ]; then
+    "$POSIX_SH" -n "$out" || { echo "FAIL template-syntax: $POSIX_SH -n rejected rollback template" >&2; exit 1; }
+    printf 'PASS %-12s %s -n\n' template-syntax "$POSIX_SH"
+  else
+    printf 'PASS %-12s skipped (no POSIX sh)\n' template-syntax
+  fi
+}
+
+check_public_health() {
+  local scenario=public-health U="$ROOT/public-health/updater" S="$ROOT/public-health/compose"
+  local bin="$ROOT/public-health/bin" log="$ROOT/public-health/curl.log" ca="$ROOT/public-health/ca.pem"
+  local shell=${POSIX_SH:-sh} run public_line
+  mkdir -p "$U" "$S" "$bin"
+  : > "$U/config.env"
+  cat > "$U/dsh-release.sh" <<'DSH'
+dsh_require_compatible_image() { return 0; }
+dsh_enabled() { echo 0; }
+dsh_accounts_check() { return 0; }
+dsh_prepare_candidate_reader() { return 0; }
+dsh_readiness() { return 0; }
+dsh_accounts_replace() { return 0; }
+dsh_hold_admission() { return 0; }
+dsh_wait_idle() { return 0; }
+dsh_release_admission() { return 0; }
+DSH
+  printf '#!/bin/sh\nexit 0\n' > "$bin/docker"
+  cat > "$bin/curl" <<'CURL'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CURL_LOG"
+exit 0
+CURL
+  chmod +x "$bin/docker" "$bin/curl"
+  printf 'test ca\n' > "$ca"
+  render_rollback "$UPDATER/rollback.template.sh" "$S/rollback-to-old.sh" "$U" "$S" "https://public.example.test/login"
+  for run in without-ca with-ca; do
+    printf '    image: local/fake:new\n' > "$S/compose.yaml"
+    : > "$log"
+    if [ "$run" = with-ca ]; then
+      env -i PATH="$bin:/usr/bin:/bin" CURL_LOG="$log" CHISABOT_PUBLIC_CA_FILE="$ca" \
+        "$shell" "$S/rollback-to-old.sh" > "$ROOT/public-health/$run.log" 2>&1 \
+        || { cat "$ROOT/public-health/$run.log" >&2; echo "FAIL $scenario: $run rollback failed" >&2; exit 1; }
+    else
+      env -i PATH="$bin:/usr/bin:/bin" CURL_LOG="$log" \
+        "$shell" "$S/rollback-to-old.sh" > "$ROOT/public-health/$run.log" 2>&1 \
+        || { cat "$ROOT/public-health/$run.log" >&2; echo "FAIL $scenario: $run rollback failed" >&2; exit 1; }
+    fi
+    grep -Fxq ROLLBACK_DONE "$ROOT/public-health/$run.log" || { cat "$ROOT/public-health/$run.log" >&2; echo "FAIL $scenario: $run missing ROLLBACK_DONE" >&2; exit 1; }
+    grep -Fq 'http://127.0.0.1:3001/health' "$log" || { cat "$log" >&2; echo "FAIL $scenario: $run skipped local health check" >&2; exit 1; }
+    [ "$(grep -Fc 'https://public.example.test/login' "$log")" = 1 ] || { cat "$log" >&2; echo "FAIL $scenario: $run did not run public health check once" >&2; exit 1; }
+    public_line=$(grep -F 'https://public.example.test/login' "$log")
+    if [ "$run" = with-ca ]; then
+      case "$public_line" in
+        *"--cacert $ca"*) ;;
+        *) cat "$log" >&2; echo "FAIL $scenario: $run omitted --cacert" >&2; exit 1 ;;
+      esac
+    else
+      case "$public_line" in
+        *--cacert*) cat "$log" >&2; echo "FAIL $scenario: $run passed --cacert without CA file" >&2; exit 1 ;;
+      esac
+    fi
+  done
+  printf 'PASS %-12s %s public health curl\n' "$scenario" "$shell"
+}
+
+check_template_syntax
+check_public_health
 check locked   2 none old failed
 check unsigned 2 none old failed
 check missing  2 none old failed
