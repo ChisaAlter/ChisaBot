@@ -12,18 +12,19 @@ import {
 import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { WebhooksPanel } from "@/components/settings/webhooks-panel";
 import { ContentEnter } from "@/components/ui/motion-primitives";
-import { pageHead } from "@/lib/page-title";
+import { type MessageKey, useT } from "@/lib/i18n";
+import { pageHeadKey } from "@/lib/page-title";
 import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 
 export type NotificationsTab = "preferences" | "channels" | "webhooks";
 
 export const NOTIFICATIONS_TABS: readonly {
   id: NotificationsTab;
-  label: string;
+  labelKey: MessageKey;
 }[] = [
-  { id: "preferences", label: "通知偏好" },
-  { id: "channels", label: "推送渠道" },
-  { id: "webhooks", label: "入站 Webhook" },
+  { id: "preferences", labelKey: "notificationsPage.tabPreferences" },
+  { id: "channels", labelKey: "notificationsPage.tabChannels" },
+  { id: "webhooks", labelKey: "notificationsPage.tabWebhooks" },
 ];
 
 export function normalizeNotificationsTab(raw: unknown): NotificationsTab {
@@ -57,7 +58,7 @@ export function notificationsTabFromHash(hash: string): NotificationsTab | null 
 }
 
 export const Route = createFileRoute("/_authed/settings/notifications")({
-  head: () => pageHead("通知与 Webhook"),
+  head: () => pageHeadKey("settings.page.notifications.title"),
   validateSearch: (
     search: Record<string, unknown>,
   ): { tab?: NotificationsTab } => {
@@ -75,6 +76,7 @@ export const Route = createFileRoute("/_authed/settings/notifications")({
 });
 
 function NotificationsPage() {
+  const t = useT();
   const { tab: searchTab } = Route.useSearch();
   const hash = useRouterState({ select: (state) => state.location.hash });
   const navigate = useNavigate();
@@ -96,13 +98,13 @@ function NotificationsPage() {
   );
 
   return (
-    <PageShell title="通知">
+    <PageShell title={t("notificationsPage.title")}>
       <div className="mb-6" data-testid="notifications-tabs">
         <SettingsTabs
-          ariaLabel="通知与 Webhook 分类"
+          ariaLabel={t("notificationsPage.tabsAria")}
           items={NOTIFICATIONS_TABS.map((item) => ({
             id: item.id,
-            label: item.label,
+            label: t(item.labelKey),
             testId: `notifications-tab-${item.id}`,
           }))}
           onChange={setTab}

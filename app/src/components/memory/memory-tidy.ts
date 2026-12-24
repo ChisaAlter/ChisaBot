@@ -1,17 +1,17 @@
-import {
-  MEMORY_LIMITS,
-  type MemoryTidyPreview,
-  tidyHasWork,
-  tidyItems,
-} from "../../../../shared/memory-notes";
 import { confirmDialog } from "@/components/ui/confirm";
 import { toast } from "@/components/ui/toast";
+import { t } from "@/lib/i18n";
 import {
   applyMemoryTidy,
   previewMemoryTidy,
   undoMemoryTidy,
 } from "@/lib/memory-notes";
-import { MEMORY_UNDO_MS } from "./memory-notes";
+import {
+  MEMORY_LIMITS,
+  type MemoryTidyPreview,
+  tidyHasWork,
+} from "../../../../shared/memory-notes";
+import { MEMORY_UNDO_MS, memoryKindLabel } from "./memory-notes";
 
 /**
  * 设置 → 记忆 →「更多」→「整理记忆…」（审计 12-settings 必修 1）。
@@ -27,11 +27,30 @@ export function tidyConfirmItems(
   preview: MemoryTidyPreview,
   botName: (agentId: string) => string | null = () => null,
 ): string[] {
-  return tidyItems(
-    preview,
-    (agentId) => (agentId ? (botName(agentId) ?? "机器人") : "你"),
-    TIDY_ITEMS_LIMIT,
+  const lines = preview.groups.map((group) =>
+    t("memoryNotes.tidyGroupLine", {
+      kind: memoryKindLabel(group.kind),
+      title: group.title || t("memoryNotes.untitled"),
+      who: group.agentId
+        ? (botName(group.agentId) ?? t("memoryNotes.botFallback"))
+        : t("memoryNotes.you"),
+      context: group.context
+        ? t("memoryNotes.tidyContextSuffix", { context: group.context })
+        : "",
+    }),
   );
+  const out = lines.slice(0, TIDY_ITEMS_LIMIT);
+  if (lines.length > TIDY_ITEMS_LIMIT) {
+    out.push(
+      t("memoryNotes.tidyMore", { count: lines.length - TIDY_ITEMS_LIMIT }),
+    );
+  }
+  if (preview.deduplicatedCount) {
+    out.push(
+      t("memoryNotes.tidyDedup", { count: preview.deduplicatedCount }),
+    );
+  }
+  return out;
 }
 
 /** 撤销一次整理，并刷新列表。 */
@@ -43,16 +62,19 @@ export async function undoTidy(
     const result = await undoMemoryTidy(batchId);
     await refresh().catch(() => undefined);
     if (!result.restored && !result.skipped)
-      toast.info("这次整理已经撤销过，或者已超过 7 天，没有可以恢复的。");
+      toast.info(t("memoryNotes.tidyUndoEmpty"));
     else
       toast.success(
         result.skipped
-          ? `已恢复 ${result.restored} 条；${result.skipped} 条整理后又改过，没有覆盖。`
-          : `已恢复整理前的 ${result.restored} 条记忆。`,
+          ? t("memoryNotes.tidyUndoPartial", {
+              restored: result.restored,
+              skipped: result.skipped,
+            })
+          : t("memoryNotes.tidyUndoRestored", { restored: result.restored }),
       );
   } catch (error) {
     toast.error(
-      error instanceof Error ? error.message : "撤销整理失败，请重试",
+      error instanceof Error ? error.message : t("memoryNotes.tidyUndoFailed"),
     );
   }
 }
@@ -68,18 +90,21 @@ export async function runMemoryTidy(options: {
     const skipped = preview.groups.length;
     toast.info(
       skipped
-        ? `没有可以合并的记忆（${skipped} 组合并后会超过 ${MEMORY_LIMITS.content} 字，保持原样）。`
-        : "记忆已经很整洁，没有要合并的。",
+        ? t("memoryNotes.tidyNothingSkipped", {
+            skipped,
+            limit: MEMORY_LIMITS.content,
+          })
+        : t("memoryNotes.tidyNothing"),
     );
     return false;
   }
   const ok = await confirmDialog({
     title: merging.length
-      ? `合并 ${merging.length} 组重复的记忆？`
-      : "去掉记忆里重复的行？",
-    description: `同一个机器人、同种类、同主题（情境也相同）的笔记会并成一条，被并掉的条目会删除。整理后 8 秒内可以撤销，之后也能在「更多」里撤销上次整理。`,
+      ? t("memoryNotes.tidyConfirmTitle", { count: merging.length })
+      : t("memoryNotes.tidyDedupTitle"),
+    description: t("memoryNotes.tidyConfirmDesc"),
     items: tidyConfirmItems(preview, options.botName),
-    confirmLabel: "整理",
+    confirmLabel: t("memoryNotes.tidyConfirm"),
     destructive: true,
   });
   if (!ok) return false;
@@ -102,10 +127,9 @@ export async function undoTidyFromLink(
   refresh: () => Promise<unknown>,
 ): Promise<boolean> {
   const ok = await confirmDialog({
-    title: "撤销这次整理？",
-    description:
-      "把这次整理合并、改动的笔记放回整理前的样子。整理后你又改过的笔记不会被覆盖。",
-    confirmLabel: "撤销整理",
+    title: t("memoryNotes.tidyUndoLinkTitle"),
+    description: t("memoryNotes.tidyUndoLinkDesc"),
+    confirmLabel: t("memoryNotes.tidyUndoLinkConfirm"),
   });
   if (!ok) return false;
   await undoTidy(batchId, refresh);

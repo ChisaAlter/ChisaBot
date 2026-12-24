@@ -29,8 +29,10 @@ export const MAX_CHAT_SHELL_COMBINED_GZIP_BYTES = 105_000;
 // Wave 3 added ~430 low-frequency chat/settings keys (browser activity, export/share, side chat,
 // local agent, crew strip, bot profile); the budget was raised again to fit them while keeping
 // the same ~3% headroom.
-export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 975_000;
-export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 305_000;
+// Wave 3 i18n residual added ~400 keys for the memory/API token/notification/webhook settings
+// pages and chat aria strings; the budget was raised once more to fit them with ~3% headroom.
+export const MAX_GLOBAL_PRELOAD_RAW_BYTES = 1_060_000;
+export const MAX_GLOBAL_PRELOAD_GZIP_BYTES = 328_000;
 export const MAX_MAIN_CSS_RAW_BYTES = 950_000;
 export const MAX_MAIN_CSS_GZIP_BYTES = 160_000;
 export const MAX_INDEX_HTML_RAW_BYTES = 40_000;
@@ -62,13 +64,13 @@ export const ROUTE_PRELOAD_BUDGETS: Readonly<
  */
 export const FIRST_SCREEN_GZIP_BUDGETS: Readonly<Record<string, number>> = {
   compose: 960_000,
-  chat: 1_280_000,
+  chat: 1_330_000,
   settings: 715_000,
   admin: 715_000,
-  tasks: 1_120_000,
-  workflows: 1_120_000,
-  approvals: 785_000,
-  bots: 1_120_000,
+  tasks: 1_175_000,
+  workflows: 1_175_000,
+  approvals: 810_000,
+  bots: 1_175_000,
 };
 
 export type ShellChunkKey = "shell-chat" | "shell-settings" | "shell-common";

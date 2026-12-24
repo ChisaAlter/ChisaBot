@@ -70,6 +70,7 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { type MessageKey, t, useT } from "@/lib/i18n";
 import { agoText } from "@/lib/im";
 import { useRetainedValue } from "@/lib/motion";
 import {
@@ -94,6 +95,7 @@ import {
 export { personalSourcesKeys };
 
 export function PersonalSourcesSection() {
+  const t = useT();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const status = useQuery(personalSourcesStatusQueryOptions());
@@ -102,7 +104,9 @@ export function PersonalSourcesSection() {
   const [mailOpen, setMailOpen] = useState(false);
   const [briefMarkdown, setBriefMarkdown] = useState<string | null>(null);
   const retainedBriefMarkdown = useRetainedValue(briefMarkdown);
-  const [briefModalTitle, setBriefModalTitle] = useState("每日晨报卡片预览");
+  const [briefModalTitle, setBriefModalTitle] = useState(() =>
+    t("personalSources.briefPreviewTitle"),
+  );
   const [cityInput, setCityInput] = useState("");
   const serverCity = status.data?.weatherCity;
   const [prevServerCity, setPrevServerCity] = useState<string | undefined>(undefined);
@@ -115,7 +119,8 @@ export function PersonalSourcesSection() {
 
   const generateBrief = useAsyncAction(
     async () => {
-      const city = cityInput.trim() || status.data?.weatherCity || "上海";
+      const city =
+        cityInput.trim() || status.data?.weatherCity || t("personalSources.defaultCity");
       if (city !== status.data?.weatherCity) {
         await saveWeatherCity(city);
         await queryClient.invalidateQueries({
@@ -123,19 +128,19 @@ export function PersonalSourcesSection() {
         });
       }
       const markdown = await generateMorningBrief(city);
-      setBriefModalTitle("每日晨报卡片预览");
+      setBriefModalTitle(t("personalSources.briefPreviewTitle"));
       setBriefMarkdown(markdown);
     },
     {
       errorToast: (err) =>
-        formatUserError(err, "暂时无法生成今日晨报，请稍后重试。"),
+        formatUserError(err, t("personalSources.briefGenerateFailed")),
     },
   );
 
   const checkUpdates = useAsyncAction(
     async () => {
       const markdown = await runCheckUpdates();
-      setBriefModalTitle("⚡ 个人助理主动巡检动态");
+      setBriefModalTitle(t("personalSources.checkUpdatesTitle"));
       setBriefMarkdown(markdown);
       await queryClient.invalidateQueries({
         queryKey: personalSourcesKeys.all,
@@ -143,7 +148,7 @@ export function PersonalSourcesSection() {
     },
     {
       errorToast: (err) =>
-        formatUserError(err, "暂时无法巡检今日动态，请稍后重试。"),
+        formatUserError(err, t("personalSources.checkUpdatesFailed")),
     },
   );
 
@@ -153,11 +158,13 @@ export function PersonalSourcesSection() {
   const disconnectCalendarAction = useAsyncAction(
     async () => {
       await disconnectCalendarMutation.mutateAsync();
-      toast.success("已断开日历");
+      toast.success(t("personalSources.calendarDisconnected"));
     },
     {
       errorToast: (err) =>
-        `断开日历失败：${formatUserError(err, "请稍后重试。")}`,
+        t("personalSources.calendarDisconnectFailed", {
+          error: formatUserError(err, t("personalSources.retryLater")),
+        }),
     },
   );
   const disconnectEmailMutation = useMutation(
@@ -166,20 +173,21 @@ export function PersonalSourcesSection() {
   const disconnectEmailAction = useAsyncAction(
     async () => {
       await disconnectEmailMutation.mutateAsync();
-      toast.success("已断开收件箱");
+      toast.success(t("personalSources.emailDisconnected"));
     },
     {
       errorToast: (err) =>
-        `断开收件箱失败：${formatUserError(err, "请稍后重试。")}`,
+        t("personalSources.emailDisconnectFailed", {
+          error: formatUserError(err, t("personalSources.retryLater")),
+        }),
     },
   );
 
   async function disconnectCalendar() {
     const ok = await confirmDialog({
-      title: "断开日历？",
-      description:
-        "将从服务器移除你的 ICS 日历订阅地址，机器人不再读取你的日程。",
-      confirmLabel: "断开",
+      title: t("personalSources.disconnectCalendarTitle"),
+      description: t("personalSources.disconnectCalendarDesc"),
+      confirmLabel: t("personalSources.disconnect"),
       destructive: true,
     });
     if (!ok) return;
@@ -188,10 +196,9 @@ export function PersonalSourcesSection() {
 
   async function disconnectEmail() {
     const ok = await confirmDialog({
-      title: "断开收件箱？",
-      description:
-        "将从服务器永久删除加密保存的邮箱专用密码，机器人不再读取你的收件箱。",
-      confirmLabel: "断开",
+      title: t("personalSources.disconnectEmailTitle"),
+      description: t("personalSources.disconnectEmailDesc"),
+      confirmLabel: t("personalSources.disconnect"),
       destructive: true,
     });
     if (!ok) return;
@@ -203,9 +210,9 @@ export function PersonalSourcesSection() {
 
   return (
     <PageSection
-      description="连接只读日历（ICS/WebCal）、邮件头摘要与 SMTP 发信，以及每日晨报。通知推送与入站 Webhook 已统一迁至「通知与 Webhook」。"
+      description={t("personalSources.sectionDesc")}
       settingItem="connected-accounts.personal-calendar connected-accounts.personal-email connected-accounts.morning-brief"
-      title="日程、收件箱与每日晨报"
+      title={t("personalSources.sectionTitle")}
     >
       <CalendarConnectDialog onOpenChange={setCalOpen} open={calOpen} />
       <EmailConnectDialog
@@ -216,9 +223,7 @@ export function PersonalSourcesSection() {
       />
       <SettingsDialog
         className="max-w-2xl"
-        description={
-          "在聊天中对机器人说「早安」或「巡检今日动态」，机器人也会自动调用对应工具生成这张结构化卡片。"
-        }
+        description={t("personalSources.briefDialogDesc")}
         footer={
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <Button
@@ -227,7 +232,7 @@ export function PersonalSourcesSection() {
                 setBriefMarkdown(null);
                 sendPromptToChat(
                   navigate,
-                  "请根据刚才的晨报与动态巡检结果，帮我梳理今天最优先的 3 项行动计划",
+                  t("personalSources.briefSendPrompt"),
                 );
               }}
               size="sm"
@@ -235,14 +240,14 @@ export function PersonalSourcesSection() {
               variant="outline"
             >
               <IconMessageReply className="size-3.5" />
-              {"带入聊天继续追问"}
+              {t("personalSources.bringToChat")}
             </Button>
             <Button
               onClick={() => setBriefMarkdown(null)}
               type="button"
               variant="outline"
             >
-              {"关闭"}
+              {t("personalSources.close")}
             </Button>
           </div>
         }
@@ -277,12 +282,12 @@ export function PersonalSourcesSection() {
               size="sm"
               variant="outline"
             >
-              {"重新读取"}
+              {t("personalSources.reload")}
             </Button>
           }
           error={status.error}
-          fallbackDescription="暂时无法读取连接状态，请稍后重试。"
-          title="连接状态读取失败"
+          fallbackDescription={t("personalSources.statusLoadFailedDesc")}
+          title={t("personalSources.statusLoadFailedTitle")}
         />
       ) : (
         <div
@@ -297,14 +302,14 @@ export function PersonalSourcesSection() {
               </ItemMedia>
               <ItemContent>
                 <ItemTitle className="flex flex-wrap items-center gap-2">
-                  <span>{cal ? cal.label : "个人日历（ICS / WebCal 只读）"}</span>
+                  <span>{cal ? cal.label : t("personalSources.personalCalendar")}</span>
                   {cal ? (
                     <>
                       <StatusPill dot tone="ok">
-                        {"已连接（只读）"}
+                        {t("personalSources.connectedReadOnly")}
                       </StatusPill>
                       <StatusPill tone="neutral">
-                        {`${cal.eventCount} 个日程事件`}
+                        {t("personalSources.eventCount", { count: cal.eventCount })}
                       </StatusPill>
                       <StatusPill tone="neutral">{cal.urlHint}</StatusPill>
                     </>
@@ -312,8 +317,11 @@ export function PersonalSourcesSection() {
                 </ItemTitle>
                 <ItemDescription>
                   {cal
-                    ? `${agoText(cal.checkedAt)}同步 · ${cal.timeZone || "Asia/Shanghai"} · 聊天与晨报共用`
-                    : "未连接 · 支持 Apple iCloud / Google / Outlook / 飞书日历的 ICS 订阅链接或直接粘贴 ICS"}
+                    ? t("personalSources.calendarSynced", {
+                        ago: agoText(cal.checkedAt) ?? "",
+                        timeZone: cal.timeZone || "Asia/Shanghai",
+                      })
+                    : t("personalSources.calendarNotConnected")}
                 </ItemDescription>
               </ItemContent>
               <ItemActions className="shrink-0">
@@ -324,15 +332,15 @@ export function PersonalSourcesSection() {
                   size="sm"
                   variant={cal ? "outline" : "default"}
                 >
-                  {cal ? "更换日历" : "连接日历"}
+                  {cal ? t("personalSources.changeCalendar") : t("personalSources.connectCalendar")}
                 </Button>
                 {cal ? (
                   <Button
-                    aria-label="断开日历"
+                    aria-label={t("personalSources.disconnectCalendarAria")}
                     feedback={{
-                      pending: "断开中…",
-                      success: "已断开",
-                      error: "断开失败",
+                      pending: t("personalSources.disconnecting"),
+                      success: t("personalSources.disconnected"),
+                      error: t("personalSources.disconnectFailed"),
                     }}
                     onClick={() => void disconnectCalendar()}
                     size="icon-sm"
@@ -355,37 +363,41 @@ export function PersonalSourcesSection() {
               <ItemContent>
                 <ItemTitle className="flex flex-wrap items-center gap-2">
                   <span>
-                    {mail
-                      ? mail.email
-                      : "电子邮箱（IMAP 收件箱 + SMTP 确认发信）"}
+                    {mail ? mail.email : t("personalSources.emailTitle")}
                   </span>
                   {mail ? (
                     <>
                       <StatusPill dot tone="ok">
-                        {"收件箱已验证"}
+                        {t("personalSources.inboxVerified")}
                       </StatusPill>
                       <StatusPill tone="neutral">
-                        {`未读 ${mail.unreadCount} 封`}
+                        {t("personalSources.unreadCount", {
+                          count: mail.unreadCount,
+                        })}
                       </StatusPill>
                       <StatusPill tone="neutral">
                         {`${mail.imapHost}:${mail.imapPort}`}
                       </StatusPill>
                       <StatusPill tone={mail.smtpCheckedAt ? "ok" : "neutral"}>
                         {mail.smtpCheckedAt
-                          ? "SMTP 连接已验证"
-                          : "SMTP 连接未验证"}
+                          ? t("personalSources.smtpVerified")
+                          : t("personalSources.smtpUnverified")}
                       </StatusPill>
                     </>
                   ) : null}
                 </ItemTitle>
                 <ItemDescription>
                   {mail
-                    ? `${agoText(mail.checkedAt)}检查过 · 读取标题、发件人与时间；发信按审批偏好确认${
-                        mail.smtpCheckedAt
-                          ? ` · 发信：${mail.smtpHost}:${mail.smtpPort}`
-                          : ""
-                      }`
-                    : "未连接 · 用应用专用密码连接 QQ / 163 / Gmail / Outlook / iCloud（支持收件箱摘要与确认后发信）"}
+                    ? t("personalSources.emailChecked", {
+                        ago: agoText(mail.checkedAt) ?? "",
+                        smtp: mail.smtpCheckedAt
+                          ? t("personalSources.smtpSuffix", {
+                              host: mail.smtpHost ?? "",
+                              port: mail.smtpPort ?? "",
+                            })
+                          : "",
+                      })
+                    : t("personalSources.emailNotConnected")}
                 </ItemDescription>
               </ItemContent>
               <ItemActions className="shrink-0">
@@ -396,15 +408,15 @@ export function PersonalSourcesSection() {
                   size="sm"
                   variant={mail ? "outline" : "default"}
                 >
-                  {mail ? "配置邮箱" : "连接邮箱"}
+                  {mail ? t("personalSources.configureEmail") : t("personalSources.connectEmail")}
                 </Button>
                 {mail ? (
                   <Button
-                    aria-label="断开收件箱"
+                    aria-label={t("personalSources.disconnectInboxAria")}
                     feedback={{
-                      pending: "断开中…",
-                      success: "已断开",
-                      error: "断开失败",
+                      pending: t("personalSources.disconnecting"),
+                      success: t("personalSources.disconnected"),
+                      error: t("personalSources.disconnectFailed"),
                     }}
                     onClick={() => void disconnectEmail()}
                     size="icon-sm"
@@ -420,17 +432,17 @@ export function PersonalSourcesSection() {
 
           <section
             className="px-1 py-2"
-            aria-label="最近发送记录"
+            aria-label={t("personalSources.recentDeliveriesAria")}
             data-testid="personal-deliveries"
           >
             <div className="mb-2 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-medium">最近发送记录</h3>
+              <h3 className="text-sm font-medium">{t("personalSources.recentDeliveries")}</h3>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => void status.refetch()}
               >
-                刷新记录
+                {t("personalSources.refreshRecords")}
               </Button>
             </div>
             {status.data?.deliveries?.length ? (
@@ -449,16 +461,9 @@ export function PersonalSourcesSection() {
                             : "text-muted-foreground"
                         }
                       >
-                        {
-                          {
-                            queued: "等待发送",
-                            sending: "正在发送",
-                            sent: "平台已接受",
-                            failed: "发送失败",
-                            outcome_unknown: "结果待核对",
-                            cancelled: "已取消",
-                          }[item.state]
-                        }
+                        {t(
+                          `personalSources.delivery.${item.state}` as MessageKey,
+                        )}
                       </span>
                     </div>
                     <p className="mt-1 break-words text-muted-foreground">
@@ -474,7 +479,7 @@ export function PersonalSourcesSection() {
               </ul>
             ) : (
               <p className="text-sm text-muted-foreground">
-                还没有邮件或通知发送记录。
+                {t("personalSources.noDeliveries")}
               </p>
             )}
           </section>
@@ -485,26 +490,26 @@ export function PersonalSourcesSection() {
                 <IconSun className="size-4" />
               </ItemMedia>
               <ItemContent>
-                <ItemTitle>{"每日晨报卡片 & 主动动态巡检（Morning Brief）"}</ItemTitle>
+                <ItemTitle>{t("personalSources.morningBriefTitle")}</ItemTitle>
                 <ItemDescription>
-                  {"汇总实时天气、今日日历安排、重要未读邮件、定时任务与近期记忆，生成可交互的「每日晨报卡片」或「主动巡检动态」。"}
+                  {t("personalSources.morningBriefDesc")}
                 </ItemDescription>
               </ItemContent>
               <ItemActions className="flex flex-wrap justify-end gap-2">
                 <Input
-                  aria-label="晨报天气城市"
+                  aria-label={t("personalSources.cityAria")}
                   className="h-8 w-28 text-xs"
                   data-testid="morning-brief-city-input"
                   onChange={(e) => setCityInput(e.target.value)}
-                  placeholder="城市（如 上海）"
+                  placeholder={t("personalSources.cityPlaceholder")}
                   value={cityInput}
                 />
                 <Button
                   data-testid="personal-check-updates-btn"
                   feedback={{
-                    pending: "巡检中…",
-                    success: "已巡检",
-                    error: "失败",
+                    pending: t("personalSources.checkingUpdates"),
+                    success: t("personalSources.checkedUpdates"),
+                    error: t("personalSources.failed"),
                   }}
                   onClick={() => void checkUpdates.run()}
                   size="sm"
@@ -512,21 +517,21 @@ export function PersonalSourcesSection() {
                   variant="outline"
                 >
                   <IconBolt className="size-3.5 text-amber-500" />
-                  {"巡检动态"}
+                  {t("personalSources.checkUpdates")}
                 </Button>
                 <Button
                   data-testid="generate-morning-brief-btn"
                   feedback={{
-                    pending: "生成中…",
-                    success: "已生成",
-                    error: "失败",
+                    pending: t("personalSources.generating"),
+                    success: t("personalSources.generated"),
+                    error: t("personalSources.failed"),
                   }}
                   onClick={() => void generateBrief.run()}
                   size="sm"
                   state={generateBrief.state}
                 >
                   <IconSparkles className="mr-1 size-3.5" />
-                  {"预览今日晨报"}
+                  {t("personalSources.previewBrief")}
                 </Button>
               </ItemActions>
             </Item>
@@ -542,6 +547,7 @@ export function PersonalSourcesSection() {
  * 飞书 / 钉钉 / 企业微信 / Server酱 / 自定义 Webhook 随身推送通道（Bark 移动端已收口至上方「移动端推送设备」）。
  */
 export function PersonalPushWebhookSection() {
+  const t = useT();
   const queryClient = useQueryClient();
   const status = useQuery(personalSourcesStatusQueryOptions());
   const [notifyOpen, setNotifyOpen] = useState(false);
@@ -552,19 +558,21 @@ export function PersonalPushWebhookSection() {
   const disconnectNotifyAction = useAsyncAction(
     async () => {
       await disconnectNotifyMutation.mutateAsync();
-      toast.success("已断开随身通知推送");
+      toast.success(t("personalSources.notifyDisconnected"));
     },
     {
       errorToast: (err) =>
-        `断开通知推送失败：${formatUserError(err, "请稍后重试。")}`,
+        t("personalSources.notifyDisconnectFailed", {
+          error: formatUserError(err, t("personalSources.retryLater")),
+        }),
     },
   );
 
   async function disconnectNotifyWebhook() {
     const ok = await confirmDialog({
-      title: "断开随身通知推送？",
-      description: "将移除已绑定的通知推送地址。",
-      confirmLabel: "断开",
+      title: t("personalSources.disconnectNotifyTitle"),
+      description: t("personalSources.disconnectNotifyDesc"),
+      confirmLabel: t("personalSources.disconnect"),
       destructive: true,
     });
     if (!ok) return;
@@ -580,11 +588,11 @@ export function PersonalPushWebhookSection() {
           queryKey: personalSourcesKeys.all,
         });
       }
-      toast.success("通知平台已接受测试通知");
+      toast.success(t("personalSources.notifyTestAccepted"));
     },
     {
       errorToast: (err) =>
-        formatUserError(err, "发送测试通知失败，请稍后重试。"),
+        formatUserError(err, t("personalSources.notifyTestFailed")),
     },
   );
 
@@ -601,12 +609,12 @@ export function PersonalPushWebhookSection() {
           type="button"
           variant={notifyWh ? "default" : "default"}
         >
-          {"绑定通知推送"}
+          {t("personalSources.bindNotify")}
         </Button>
       }
-      description="绑定飞书、钉钉、企业微信群机器人、Server酱或自定义 Webhook，自动推送任务完成、审批与定时摘要（Bark 手机推送建议直接添加至上方「移动端推送设备」）。"
+      description={t("personalSources.notifySectionDesc")}
       settingItem="notifications.push-webhooks connected-accounts.notify-webhook"
-      title="群机器人与随身推送"
+      title={t("personalSources.notifySectionTitle")}
     >
       <NotifyWebhookDialog onOpenChange={setNotifyOpen} open={notifyOpen} />
       {status.isPending ? (
@@ -620,12 +628,12 @@ export function PersonalPushWebhookSection() {
               size="sm"
               variant="outline"
             >
-              {"重试"}
+              {t("common.retry")}
             </Button>
           }
           error={status.error}
-          fallbackDescription="暂时无法读取通知推送状态，请稍后重试。"
-          title="通知推送状态读取失败"
+          fallbackDescription={t("personalSources.notifyLoadFailedDesc")}
+          title={t("personalSources.notifyLoadFailedTitle")}
         />
       ) : notifyWh ? (
         <PageRows>
@@ -637,12 +645,12 @@ export function PersonalPushWebhookSection() {
               <ItemTitle className="flex flex-wrap items-center gap-2">
                 <span>{notifyWh.label}</span>
                 <StatusPill dot tone="ok">
-                  {"已绑定"}
+                  {t("personalSources.bound")}
                 </StatusPill>
                 <StatusPill tone="neutral">{notifyWh.urlHint}</StatusPill>
               </ItemTitle>
               <ItemDescription>
-                {"自动推送任务完成、审批与定时摘要"}
+                {t("personalSources.autoPushDesc")}
               </ItemDescription>
             </ItemContent>
             <ItemActions className="flex flex-wrap justify-end gap-2">
@@ -650,16 +658,16 @@ export function PersonalPushWebhookSection() {
                 data-testid="test-notify-webhook-btn"
                 disabled={disconnectNotifyAction.state === "pending"}
                 feedback={{
-                  pending: "推送中…",
-                  success: "已推送",
-                  error: "失败",
+                  pending: t("personalSources.pushing"),
+                  success: t("personalSources.pushed"),
+                  error: t("personalSources.failed"),
                 }}
                 onClick={() => void testNotify.run()}
                 size="sm"
                 state={testNotify.state}
                 variant="outline"
               >
-                {"测试推送"}
+                {t("personalSources.testPush")}
               </Button>
               <Button
                 disabled={disconnectNotifyAction.state === "pending"}
@@ -668,14 +676,14 @@ export function PersonalPushWebhookSection() {
                 type="button"
                 variant="outline"
               >
-                {"更换推送"}
+                {t("personalSources.changePush")}
               </Button>
               <Button
-                aria-label="断开通知推送"
+                aria-label={t("personalSources.disconnectNotifyAria")}
                 feedback={{
-                  pending: "断开中…",
-                  success: "已断开",
-                  error: "断开失败",
+                  pending: t("personalSources.disconnecting"),
+                  success: t("personalSources.disconnected"),
+                  error: t("personalSources.disconnectFailed"),
                 }}
                 onClick={() => void disconnectNotifyWebhook()}
                 size="icon-sm"
@@ -689,9 +697,7 @@ export function PersonalPushWebhookSection() {
         </PageRows>
       ) : (
         <PageEmpty>
-          {
-            "尚未绑定群机器人或随身推送 Webhook。点击右上角「绑定通知推送」接入飞书、钉钉、企业微信、Server酱或自定义 Webhook。"
-          }
+          {t("personalSources.notifyEmpty")}
         </PageEmpty>
       )}
     </PageSection>
@@ -703,22 +709,23 @@ export function PersonalPushWebhookSection() {
  * 供个人快捷外部脚本/服务向 ChisaBot 投递入站事件（无需签名规则配置）。
  */
 export function PersonalInboundTriggerSection() {
+  const t = useT();
   const queryClient = useQueryClient();
   const status = useQuery(personalSourcesStatusQueryOptions());
 
   const simulateInboundWebhook = useAsyncAction(
     async () => {
       const path = status.data?.inboundWebhook?.path;
-      if (!path) throw new Error("入站事件接收地址尚未就绪");
+      if (!path) throw new Error(t("personalSources.inboundNotReady"));
       await simulateInboundEvent(path);
       await queryClient.invalidateQueries({
         queryKey: personalSourcesKeys.all,
       });
-      toast.success("已触发模拟入站事件！可在个人动态巡检中查看捕获结果");
+      toast.success(t("personalSources.inboundSimulated"));
     },
     {
       errorToast: (err) =>
-        formatUserError(err, "触发模拟事件失败，请稍后重试。"),
+        formatUserError(err, t("personalSources.inboundSimulateFailed")),
     },
   );
 
@@ -728,11 +735,11 @@ export function PersonalInboundTriggerSection() {
   const rotateInboundToken = useAsyncAction(
     async () => {
       await rotateInboundTokenMutation.mutateAsync();
-      toast.success("已生成新的入站接收密钥");
+      toast.success(t("personalSources.inboundRotated"));
     },
     {
       errorToast: (err) =>
-        formatUserError(err, "重新生成密钥失败，请稍后重试。"),
+        formatUserError(err, t("personalSources.inboundRotateFailed")),
     },
   );
 
@@ -740,9 +747,9 @@ export function PersonalInboundTriggerSection() {
 
   return (
     <PageSection
-      description="专属个人外部事件入站接收地址，含私密密钥；适合快速接入脚本或第三方轻量事件通知。"
+      description={t("personalSources.inboundSectionDesc")}
       settingItem="notifications.personal-inbound"
-      title="个人入站事件触发器"
+      title={t("personalSources.inboundSectionTitle")}
     >
       {status.isPending ? (
         <PageSkeleton rows={1} />
@@ -755,12 +762,12 @@ export function PersonalInboundTriggerSection() {
               size="sm"
               variant="outline"
             >
-              {"重试"}
+              {t("common.retry")}
             </Button>
           }
           error={status.error}
-          fallbackDescription="暂时无法读取入站触发器状态，请稍后重试。"
-          title="个人入站触发器状态读取失败"
+          fallbackDescription={t("personalSources.inboundLoadFailedDesc")}
+          title={t("personalSources.inboundLoadFailedTitle")}
         />
       ) : inboundWh ? (
         <PageRows>
@@ -769,11 +776,13 @@ export function PersonalInboundTriggerSection() {
               <IconBolt className="size-4" />
             </ItemMedia>
             <ItemContent>
-              <ItemTitle>{"个人入站接收地址"}</ItemTitle>
+              <ItemTitle>{t("personalSources.inboundAddressTitle")}</ItemTitle>
               <ItemDescription>
                 {inboundWh.lastSummary
-                  ? `最近入站事件：${inboundWh.lastSummary}`
-                  : "入站接收地址含私密密钥，可通过右侧按钮复制、模拟事件或重置密钥。"}
+                  ? t("personalSources.inboundLastSummary", {
+                      summary: inboundWh.lastSummary,
+                    })
+                  : t("personalSources.inboundAddressDesc")}
               </ItemDescription>
             </ItemContent>
             <ItemActions className="flex flex-wrap justify-end gap-2">
@@ -782,36 +791,36 @@ export function PersonalInboundTriggerSection() {
                 onClick={() => {
                   const fullUrl = `${window.location.origin}${inboundWh.path}`;
                   void writeClipboard(fullUrl).catch(() => {});
-                  toast.success("已复制入站接收地址");
+                  toast.success(t("personalSources.inboundCopied"));
                 }}
                 size="sm"
                 variant="outline"
               >
                 <IconCopy className="mr-1 size-3.5" />
-                {"复制入站地址"}
+                {t("personalSources.copyInbound")}
               </Button>
               <Button
                 data-testid="test-inbound-webhook-btn"
                 feedback={{
-                  pending: "触发中…",
-                  success: "已触发",
-                  error: "失败",
+                  pending: t("personalSources.triggering"),
+                  success: t("personalSources.triggered"),
+                  error: t("personalSources.failed"),
                 }}
                 onClick={() => void simulateInboundWebhook.run()}
                 size="sm"
                 state={simulateInboundWebhook.state}
-                title="发送一条模拟外部事件到入站接收地址"
+                title={t("personalSources.simulateTitle")}
                 variant="outline"
               >
                 <IconBolt className="mr-1 size-3.5 text-amber-500" />
-                {"模拟入站事件"}
+                {t("personalSources.simulateInbound")}
               </Button>
               <Button
-                aria-label="重置入站接收密钥"
+                aria-label={t("personalSources.resetInboundAria")}
                 data-testid="rotate-inbound-webhook-btn"
                 onClick={() => void rotateInboundToken.run()}
                 size="icon-sm"
-                title="重置入站接收密钥"
+                title={t("personalSources.resetInboundAria")}
                 variant="ghost"
               >
                 <IconRefresh className="size-3.5" />
@@ -820,7 +829,7 @@ export function PersonalInboundTriggerSection() {
           </Item>
         </PageRows>
       ) : (
-        <PageEmpty>{"个人入站接收地址尚未初始化，请稍后刷新重试。"}</PageEmpty>
+        <PageEmpty>{t("personalSources.inboundNotInitialized")}</PageEmpty>
       )}
     </PageSection>
   );
@@ -834,18 +843,33 @@ export function formatPersonalSourceConnectedPrompt(
   status: PersonalSourcesStatusView,
   replacing: boolean,
 ): string {
-  const verb = replacing ? "已更新" : "已连接";
+  const paren = (value?: string) =>
+    value ? t("personalSources.labelParen", { label: value }) : "";
   if (kind === "calendar") {
     const label = status.calendar?.label?.trim();
-    return `${verb}个人日历${label ? `（${label}）` : ""}，请继续刚才的日程操作。`;
+    return t(
+      replacing
+        ? "personalSources.connectedPrompt.calendarReplacing"
+        : "personalSources.connectedPrompt.calendar",
+      { label: paren(label) },
+    );
   }
   if (kind === "email") {
     const email = status.email?.email?.trim();
-    return `${verb}电子邮箱${email ? `（${email}）` : ""}，请继续刚才的邮件操作。`;
+    return t(
+      replacing
+        ? "personalSources.connectedPrompt.emailReplacing"
+        : "personalSources.connectedPrompt.email",
+      { label: paren(email) },
+    );
   }
   const label = status.notifyWebhook?.label?.trim();
-  const action = replacing ? "已更新随身通知推送配置" : "已绑定随身通知推送";
-  return `${action}${label ? `（${label}）` : ""}，请继续刚才的通知操作。`;
+  return t(
+    replacing
+      ? "personalSources.connectedPrompt.notifyReplacing"
+      : "personalSources.connectedPrompt.notify",
+    { label: paren(label) },
+  );
 }
 
 export function CalendarConnectDialog({
@@ -857,9 +881,12 @@ export function CalendarConnectDialog({
   onOpenChange: (open: boolean) => void;
   onSaved?: (next: PersonalSourcesStatusView) => void;
 }) {
+  const t = useT();
   const defaultTimeZone = () =>
     Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
-  const [label, setLabel] = useState("我的日程");
+  const [label, setLabel] = useState(() =>
+    t("personalSources.defaultCalendarLabel"),
+  );
   const [icsUrl, setIcsUrl] = useState("");
   const [icsText, setIcsText] = useState("");
   const [timeZone, setTimeZone] = useState(defaultTimeZone);
@@ -871,7 +898,7 @@ export function CalendarConnectDialog({
 
   useEffect(() => {
     if (!open) {
-      setLabel("我的日程");
+      setLabel(t("personalSources.defaultCalendarLabel"));
       setIcsUrl("");
       setIcsText("");
       setTimeZone(
@@ -879,11 +906,11 @@ export function CalendarConnectDialog({
       );
       resetSave();
     }
-  }, [open, resetSave]);
+  }, [open, resetSave, t]);
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
-      setLabel("我的日程");
+      setLabel(t("personalSources.defaultCalendarLabel"));
       setIcsUrl("");
       setIcsText("");
       setTimeZone(defaultTimeZone());
@@ -895,7 +922,7 @@ export function CalendarConnectDialog({
   const submit = () => {
     save.mutate(
       {
-        label: label.trim() || "我的日历",
+        label: label.trim() || t("personalSources.defaultCalendarName"),
         icsUrl: icsUrl.trim() || undefined,
         icsText: icsText.trim() || undefined,
         timeZone,
@@ -903,11 +930,11 @@ export function CalendarConnectDialog({
       {
         onSuccess: (data) => {
           onSaved?.(data);
-          toast.success("日历已连接");
+          toast.success(t("personalSources.calendarConnected"));
           handleOpenChange(false);
         },
         onError: (error: Error) =>
-          toast.fromError(error, { fallback: "连接日历失败，请检查后重试。" }),
+          toast.fromError(error, { fallback: t("personalSources.calendarConnectFailed") }),
       },
     );
   };
@@ -919,9 +946,7 @@ export function CalendarConnectDialog({
   return (
     <SettingsDialog
       className="max-w-lg"
-      description={
-        "粘贴 iCloud / Google / Outlook / 飞书日历的私密 ICS/WebCal 订阅链接，或直接粘贴 .ics 日历内容。"
-      }
+      description={t("personalSources.calendarDialogDesc")}
       footer={
         <>
           <Button
@@ -929,20 +954,20 @@ export function CalendarConnectDialog({
             type="button"
             variant="ghost"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             data-testid="calendar-save-btn"
             disabled={!valid}
             feedback={{
-              pending: "验证中…",
-              success: "已连接",
-              error: "失败",
+              pending: t("personalSources.verifying"),
+              success: t("personalSources.connected"),
+              error: t("personalSources.failed"),
             }}
             state={saveState}
             type="submit"
           >
-            {"保存并连接"}
+            {t("personalSources.saveAndConnect")}
           </Button>
         </>
       }
@@ -953,22 +978,22 @@ export function CalendarConnectDialog({
       }}
       open={open}
       testId="calendar-connect-dialog"
-      title={"连接个人日历（ICS 只读）"}
+      title={t("personalSources.calendarDialogTitle")}
     >
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="calendar-label-input">{"日历名称"}</FieldLabel>
+          <FieldLabel htmlFor="calendar-label-input">{t("personalSources.calendarNameLabel")}</FieldLabel>
           <Input
             data-testid="calendar-label-input"
             id="calendar-label-input"
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="工作与个人日程"
+            placeholder={t("personalSources.calendarNamePlaceholder")}
             value={label}
           />
         </Field>
         <Field>
           <FieldLabel htmlFor="calendar-url-input">
-            {"ICS / WebCal 订阅地址"}
+            {t("personalSources.calendarUrlLabel")}
           </FieldLabel>
           <Input
             className="font-mono text-xs"
@@ -979,13 +1004,13 @@ export function CalendarConnectDialog({
               setIcsUrl(next);
               if (next) setIcsText("");
             }}
-            placeholder="https://calendar.google.com/calendar/ical/.../basic.ics 或 webcal://..."
+            placeholder={t("personalSources.calendarUrlPlaceholder")}
             value={icsUrl}
           />
         </Field>
         <Field>
           <FieldLabel htmlFor="calendar-timezone-input">
-            {"日历时区（无时区日程采用此设置）"}
+            {t("personalSources.calendarTimezoneLabel")}
           </FieldLabel>
           <Input
             data-testid="calendar-timezone-input"
@@ -997,7 +1022,7 @@ export function CalendarConnectDialog({
         </Field>
         <Field>
           <FieldLabel htmlFor="calendar-ics-textarea">
-            {"或直接粘贴 ICS 日历内容"}
+            {t("personalSources.calendarIcsLabel")}
           </FieldLabel>
           <Textarea
             className="min-h-[110px] font-mono text-xs"
@@ -1028,6 +1053,7 @@ export function EmailConnectDialog({
   onSaved?: (next: PersonalSourcesStatusView) => void;
   connection: EmailConnectionView | null;
 }) {
+  const t = useT();
   const [email, setEmail] = useState(connection?.email ?? "");
   const [imapHost, setImapHost] = useState(connection?.imapHost ?? "");
   const [imapPort, setImapPort] = useState(String(connection?.imapPort ?? 993));
@@ -1115,12 +1141,14 @@ export function EmailConnectDialog({
         onSuccess: (data) => {
           onSaved?.(data);
           toast.success(
-            configureSmtp ? "收信与发信连接已验证" : "邮箱收件箱已连接",
+            configureSmtp
+              ? t("personalSources.emailConnectedSmtp")
+              : t("personalSources.emailConnected"),
           );
           handleOpenChange(false);
         },
         onError: (error: Error) =>
-          toast.fromError(error, { fallback: "连接邮箱失败，请检查后重试。" }),
+          toast.fromError(error, { fallback: t("personalSources.emailConnectFailed") }),
       },
     );
   };
@@ -1134,9 +1162,7 @@ export function EmailConnectDialog({
   return (
     <SettingsDialog
       className="max-w-lg"
-      description={
-        "使用邮箱后台的应用专用密码或客户端授权码，密码会加密保存。收件箱读取邮件标题、发件人和时间，不读取正文或附件。"
-      }
+      description={t("personalSources.emailDialogDesc")}
       footer={
         <>
           <Button
@@ -1144,20 +1170,20 @@ export function EmailConnectDialog({
             type="button"
             variant="ghost"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             data-testid="email-save-btn"
             disabled={!valid}
             feedback={{
-              pending: "验证中…",
-              success: "已连接",
-              error: "连接失败",
+              pending: t("personalSources.verifying"),
+              success: t("personalSources.connected"),
+              error: t("personalSources.connectFailed"),
             }}
             state={saveState}
             type="submit"
           >
-            {"验证并连接"}
+            {t("personalSources.verifyAndConnect")}
           </Button>
         </>
       }
@@ -1168,13 +1194,13 @@ export function EmailConnectDialog({
       }}
       open={open}
       testId="email-connect-dialog"
-      title={"连接电子邮箱"}
+      title={t("personalSources.emailDialogTitle")}
     >
       <FieldGroup>
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { key: "qq", label: "QQ 邮箱", domain: "qq.com" },
-            { key: "163", label: "163 邮箱", domain: "163.com" },
+            { key: "qq", label: t("personalSources.qqMail"), domain: "qq.com" },
+            { key: "163", label: t("personalSources.mail163"), domain: "163.com" },
             { key: "gmail", label: "Gmail", domain: "gmail.com" },
             { key: "outlook", label: "Outlook", domain: "outlook.com" },
             { key: "icloud", label: "iCloud", domain: "icloud.com" },
@@ -1202,7 +1228,7 @@ export function EmailConnectDialog({
           ))}
         </div>
         <Field>
-          <FieldLabel htmlFor="email-address-input">{"邮箱地址"}</FieldLabel>
+          <FieldLabel htmlFor="email-address-input">{t("personalSources.emailAddressLabel")}</FieldLabel>
           <Input
             data-testid="email-address-input"
             id="email-address-input"
@@ -1214,7 +1240,7 @@ export function EmailConnectDialog({
         <div className="grid grid-cols-3 gap-2">
           <Field className="col-span-2">
             <FieldLabel htmlFor="email-host-input">
-              {"IMAP 服务器 (SSL)"}
+              {t("personalSources.imapServerLabel")}
             </FieldLabel>
             <Input
               className="font-mono text-xs"
@@ -1226,7 +1252,7 @@ export function EmailConnectDialog({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="email-port-input">{"端口"}</FieldLabel>
+            <FieldLabel htmlFor="email-port-input">{t("personalSources.portLabel")}</FieldLabel>
             <Input
               className="font-mono text-xs"
               data-testid="email-port-input"
@@ -1239,7 +1265,7 @@ export function EmailConnectDialog({
         </div>
         <Field>
           <FieldLabel htmlFor="email-password-input">
-            {"应用专用密码 / 授权码"}
+            {t("personalSources.appPasswordLabel")}
           </FieldLabel>
           <SecretInput
             className="font-mono"
@@ -1256,17 +1282,17 @@ export function EmailConnectDialog({
             data-testid="email-configure-smtp"
             onCheckedChange={(checked) => setConfigureSmtp(checked)}
           />
-          配置并验证 SMTP 发信连接
+          {t("personalSources.configureSmtp")}
         </label>
         {configureSmtp ? (
           <FieldGroup>
             <FieldDescription>
-              验证时只登录发信服务器，不发送邮件。
+              {t("personalSources.smtpVerifyNote")}
             </FieldDescription>
             <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
               <Field>
                 <FieldLabel htmlFor="email-smtp-host-input">
-                  SMTP 发信服务器
+                  {t("personalSources.smtpHostLabel")}
                 </FieldLabel>
                 <Input
                   data-testid="email-smtp-host-input"
@@ -1277,7 +1303,7 @@ export function EmailConnectDialog({
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="email-smtp-port-input">端口</FieldLabel>
+                <FieldLabel htmlFor="email-smtp-port-input">{t("personalSources.portLabel")}</FieldLabel>
                 <Select
                   onValueChange={(next) => {
                     if (next) setSmtpPort(next);
@@ -1301,32 +1327,32 @@ export function EmailConnectDialog({
               </Field>
             </div>
             <Field>
-              <FieldLabel htmlFor="email-smtp-user-input">SMTP 用户名</FieldLabel>
+              <FieldLabel htmlFor="email-smtp-user-input">{t("personalSources.smtpUserLabel")}</FieldLabel>
               <Input
                 autoComplete="username"
                 data-testid="email-smtp-user-input"
                 id="email-smtp-user-input"
                 onChange={(e) => setSmtpUser(e.target.value)}
-                placeholder={email || "默认使用邮箱地址"}
+                placeholder={email || t("personalSources.smtpDefaultUserPlaceholder")}
                 value={smtpUser}
               />
             </Field>
             <Field>
               <FieldLabel htmlFor="email-smtp-password-input">
-                SMTP 专用密码 / 授权码（可选）
+                {t("personalSources.smtpPasswordLabel")}
               </FieldLabel>
               <SecretInput
                 data-testid="email-smtp-password-input"
                 id="email-smtp-password-input"
                 onChange={(e) => setSmtpPassword(e.target.value)}
-                placeholder="留空使用上面的收信密码"
+                placeholder={t("personalSources.smtpPasswordPlaceholder")}
                 value={smtpPassword}
               />
             </Field>
           </FieldGroup>
         ) : (
           <FieldDescription>
-            本次只验证收件箱；需要发信时，可在这里填写 SMTP 参数并验证连接。
+            {t("personalSources.smtpOptionalNote")}
           </FieldDescription>
         )}
       </FieldGroup>
@@ -1343,7 +1369,10 @@ export function NotifyWebhookDialog({
   onOpenChange: (open: boolean) => void;
   onSaved?: (next: PersonalSourcesStatusView) => void;
 }) {
-  const [label, setLabel] = useState("我的随身通知");
+  const t = useT();
+  const [label, setLabel] = useState(() =>
+    t("personalSources.defaultNotifyLabel"),
+  );
   const [url, setUrl] = useState("");
 
   const queryClient = useQueryClient();
@@ -1353,15 +1382,15 @@ export function NotifyWebhookDialog({
 
   useEffect(() => {
     if (!open) {
-      setLabel("我的随身通知");
+      setLabel(t("personalSources.defaultNotifyLabel"));
       setUrl("");
       resetSave();
     }
-  }, [open, resetSave]);
+  }, [open, resetSave, t]);
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
-      setLabel("我的随身通知");
+      setLabel(t("personalSources.defaultNotifyLabel"));
       setUrl("");
       resetSave();
     }
@@ -1377,12 +1406,12 @@ export function NotifyWebhookDialog({
       {
         onSuccess: (data) => {
           onSaved?.(data);
-          toast.success("随身通知推送已绑定");
+          toast.success(t("personalSources.notifyBound"));
           handleOpenChange(false);
         },
         onError: (error: Error) =>
           toast.fromError(error, {
-            fallback: "绑定通知推送失败，请检查后重试。",
+            fallback: t("personalSources.notifyBindFailed"),
           }),
       },
     );
@@ -1393,9 +1422,7 @@ export function NotifyWebhookDialog({
   return (
     <SettingsDialog
       className="max-w-lg"
-      description={
-        "填入飞书群机器人、钉钉群机器人、企业微信机器人、Bark (iOS)、Server酱或任意自定义 JSON Webhook 链接。"
-      }
+      description={t("personalSources.notifyDialogDesc")}
       footer={
         <>
           <Button
@@ -1403,20 +1430,20 @@ export function NotifyWebhookDialog({
             type="button"
             variant="ghost"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             data-testid="notify-save-btn"
             disabled={!valid}
             feedback={{
-              pending: "保存中…",
-              success: "已绑定",
-              error: "失败",
+              pending: t("personalSources.saving"),
+              success: t("personalSources.bound"),
+              error: t("personalSources.failed"),
             }}
             state={saveState}
             type="submit"
           >
-            {"保存并启用"}
+            {t("personalSources.saveAndEnable")}
           </Button>
         </>
       }
@@ -1427,19 +1454,19 @@ export function NotifyWebhookDialog({
       }}
       open={open}
       testId="notify-webhook-dialog"
-      title={"绑定随身通知推送 Webhook"}
+      title={t("personalSources.notifyDialogTitle")}
     >
       <FieldGroup>
         <FieldDescription>
-          {"自动识别飞书 / 钉钉 / 企业微信 / Bark / Server酱 消息格式"}
+          {t("personalSources.notifyAutoDetect")}
         </FieldDescription>
         <Field>
-          <FieldLabel htmlFor="notify-label-input">{"通知渠道名称"}</FieldLabel>
+          <FieldLabel htmlFor="notify-label-input">{t("personalSources.notifyChannelLabel")}</FieldLabel>
           <Input
             data-testid="notify-label-input"
             id="notify-label-input"
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="飞书提醒 / Bark 手机推送"
+            placeholder={t("personalSources.notifyLabelPlaceholder")}
             value={label}
           />
         </Field>
@@ -1450,7 +1477,7 @@ export function NotifyWebhookDialog({
             data-testid="notify-url-input"
             id="notify-url-input"
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/... 或 https://api.day.app/..."
+            placeholder={t("personalSources.notifyUrlPlaceholder")}
             value={url}
           />
         </Field>

@@ -23,6 +23,7 @@ import { useDeferWhileResizing, useIsMobile, useWindowEvent } from "@/hooks";
 import { isComposing } from "@/lib/composing";
 import { isPhone } from "@/lib/device";
 import { keyOf } from "@/lib/hotkeys/hotkeys";
+import { useT } from "@/lib/i18n";
 import { useBackDismiss } from "@/lib/overlay-back";
 import { usePresenceFlag } from "@/lib/presence-flag";
 import { cn } from "@/lib/utils";
@@ -402,6 +403,7 @@ function SidebarTrigger({
   ...props
 }: React.ComponentProps<typeof Button>) {
   const { toggleSidebar } = useSidebar();
+  const t = useT();
 
   return (
     <Button
@@ -417,22 +419,23 @@ function SidebarTrigger({
       {...props}
     >
       <IconLayoutSidebar />
-      <span className="sr-only">{"切换侧边栏"}</span>
+      <span className="sr-only">{t("sidebar.toggle")}</span>
     </Button>
   );
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
   const { toggleSidebar } = useSidebar();
+  const t = useT();
 
   return (
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label={"切换侧边栏"}
+      aria-label={t("sidebar.toggle")}
       tabIndex={-1}
       onClick={toggleSidebar}
-      title={"切换侧边栏"}
+      title={t("sidebar.toggle")}
       className={cn(
         "absolute inset-y-0 z-bottom-pill hidden w-4 transition-colors duration-150 ease-out group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] after:transition-colors after:duration-150 hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",

@@ -38,7 +38,7 @@ import {
 } from "@/lib/chat/session-client";
 import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import type { WorkCall } from "@/lib/chat/work-steps";
-import { t, useT } from "@/lib/i18n";
+import { t, useLocale, useT } from "@/lib/i18n";
 import { markdownComponents } from "@/lib/markdown";
 import { formatAbsoluteTime } from "@/lib/relative-time";
 import { splitChatOrigin } from "../../../../../shared/chat-origin";
@@ -403,6 +403,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   triage,
   turnProcess,
 }: TranscriptMessageProps) {
+  useLocale();
   const [editing, setEditing] = useState(false);
   const [withdrawPending, setWithdrawPending] = useState(false);
   const showThinking = useShowThinking();

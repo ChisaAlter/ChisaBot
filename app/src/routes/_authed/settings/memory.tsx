@@ -28,6 +28,7 @@ import {
   initialNoteForm,
   MemoryBots,
   matches,
+  memoryKindLabel,
   NoteDialog,
   type NoteForm,
   type NotePreset,
@@ -68,6 +69,7 @@ import { useExternalConnection } from "@/hooks";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { useT } from "@/lib/i18n";
 import { agoText } from "@/lib/im";
 import {
   memoryNoteKeys,
@@ -77,9 +79,8 @@ import {
   setMemoryReviewConfig,
   undoMemoryReview,
 } from "@/lib/memory-notes";
-import { pageHead } from "@/lib/page-title";
+import { pageHeadKey } from "@/lib/page-title";
 import {
-  MEMORY_KIND_LABELS,
   MEMORY_KINDS,
   type MemoryKind,
   type MemoryNoteView,
@@ -87,7 +88,7 @@ import {
 } from "../../../../../shared/memory-notes";
 
 export const Route = createFileRoute("/_authed/settings/memory")({
-  head: () => pageHead("记忆"),
+  head: () => pageHeadKey("settings.page.memory.title"),
   // ?undoTidy=<batchId>：机器人整理完记忆在聊天里给的撤销链接（shared/memory-notes.ts tidyUndoHref）。
   validateSearch: (
     search: Record<string, unknown>,
@@ -107,6 +108,7 @@ export const Route = createFileRoute("/_authed/settings/memory")({
  * 管理员还可直接录入与维护「公共知识库（🌐）」，供全员及所有机器人共享。
  */
 function MemoryPage() {
+  const t = useT();
   const queryClient = useQueryClient();
   const { data: user } = useQuery(currentUserQueryOptions());
   const isAdmin = user?.role === "admin";
@@ -246,9 +248,9 @@ function MemoryPage() {
     try {
       await setMemoryReviewConfig(patch);
       await queryClient.invalidateQueries({ queryKey: memoryNoteKeys.review });
-      toast.success("已保存自动复盘设置");
+      toast.success(t("memoryPage.reviewSaved"));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
+      toast.error(error instanceof Error ? error.message : t("memoryPage.saveFailed"));
     } finally {
       setReviewSaving(false);
     }
@@ -259,13 +261,18 @@ function MemoryPage() {
       await refresh().catch(() => undefined);
       await queryClient.invalidateQueries({ queryKey: memoryNoteKeys.review });
       if (!result.restored && !result.skipped) {
-        toast.info("这次自动复盘已经撤销过，或者已超过 7 天，没有可以恢复的。");
+        toast.info(t("memoryPage.reviewUndoEmpty"));
       } else if (result.skipped) {
         toast.success(
-          `已恢复 ${result.restored} 条；${result.skipped} 条复盘后又改过，没有覆盖。`,
+          t("memoryPage.reviewUndoPartial", {
+            restored: result.restored,
+            skipped: result.skipped,
+          }),
         );
       } else {
-        toast.success(`已恢复自动复盘前的 ${result.restored} 条记忆。`);
+        toast.success(
+          t("memoryPage.reviewUndoRestored", { restored: result.restored }),
+        );
       }
     },
     { errorToast: (err) => err.message },
@@ -311,19 +318,19 @@ function MemoryPage() {
               size="sm"
             >
               <IconPlus />
-              {"添加"}
+              {t("memoryPage.add")}
             </Button>
             <DropdownMenu onOpenChange={setMoreOpen} open={moreOpen}>
               <DropdownMenuTrigger
                 render={
                   <Button
-                    aria-label={"更多记忆操作"}
+                    aria-label={t("memoryPage.moreAria")}
                     data-testid="memory-more-btn"
                     size="sm"
                     variant="outline"
                   >
                     <IconDots />
-                    {"更多"}
+                    {t("memoryPage.more")}
                   </Button>
                 }
               />
@@ -334,13 +341,13 @@ function MemoryPage() {
                     openNoteDialog(null, {
                       kind: "note",
                       subject: "[知识库] ",
-                      context: "个人知识库 · 手动录入",
+                      context: t("memoryPage.personalKnowledgeContext"),
                       shared: false,
                     })
                   }
                 >
                   <IconBook />
-                  {"录入个人知识库"}
+                  {t("memoryPage.addPersonalKnowledge")}
                 </DropdownMenuItem>
                 {isAdmin ? (
                   <DropdownMenuItem
@@ -349,13 +356,13 @@ function MemoryPage() {
                       openNoteDialog(null, {
                         kind: "note",
                         subject: "[知识库] ",
-                        context: "公共知识库 · 管理员统一配置",
+                        context: t("memoryPage.sharedKnowledgeContext"),
                         shared: true,
                       })
                     }
                   >
                     <IconWorld />
-                    {"录入公共知识库"}
+                    {t("memoryPage.addSharedKnowledge")}
                   </DropdownMenuItem>
                 ) : null}
                 <DropdownMenuSeparator />
@@ -365,7 +372,7 @@ function MemoryPage() {
                   onClick={() => void tidyAction.run()}
                 >
                   <IconSparkles />
-                  {"整理记忆…"}
+                  {t("memoryPage.tidy")}
                 </DropdownMenuItem>
                 {lastTidy.data ? (
                   <>
@@ -378,7 +385,7 @@ function MemoryPage() {
                       }}
                     >
                       <IconArrowBackUp />
-                      {"撤销上次整理"}
+                      {t("memoryPage.undoTidy")}
                     </DropdownMenuItem>
                   </>
                 ) : null}
@@ -386,8 +393,8 @@ function MemoryPage() {
             </DropdownMenu>
           </div>
         }
-        description="你的机器人共用个人记忆。公共知识库对所有成员可见。"
-        title="记忆"
+        description={t("memoryPage.description")}
+        title={t("memoryPage.title")}
       >
         {list.isPending ? (
           <PageSkeleton rows={4} />
@@ -400,17 +407,17 @@ function MemoryPage() {
                 size="sm"
                 variant="outline"
               >
-                {"重试"}
+                {t("common.retry")}
               </Button>
             }
             description={list.error.message}
-            title="记忆暂时无法读取"
+            title={t("memoryPage.loadFailedTitle")}
           />
         ) : (
           <>
             <Toolbar className="mem-toolbar">
               <GlassTabs<MemoryKind | "all">
-                ariaLabel={"按种类筛选"}
+                ariaLabel={t("memoryPage.filterAria")}
                 className="mem-seg"
                 items={kindOptions.map((kind) => {
                   const count =
@@ -420,7 +427,7 @@ function MemoryPage() {
                     label: (
                       <>
                         <T>
-                          {kind === "all" ? "全部" : MEMORY_KIND_LABELS[kind]}
+                          {kind === "all" ? t("memoryPage.all") : memoryKindLabel(kind)}
                         </T>
                         <span className="mem-count">
                           <T>{count}</T>
@@ -438,7 +445,7 @@ function MemoryPage() {
             </Toolbar>
             {query.trim() && shown.length ? (
               <div className="mem-bulk">
-                <span>{`找到 ${shown.length} 条和「${query.trim()}」有关的记忆`}</span>
+                <span>{t("memoryPage.searchSummary", { count: shown.length, query: query.trim() })}</span>
                 <Button
                   onClick={async () => {
                     if (await confirmBulkDelete(shown.length, query.trim()))
@@ -447,7 +454,7 @@ function MemoryPage() {
                   size="sm"
                   variant="outline"
                 >
-                  {"全部删除…"}
+                  {t("memoryPage.deleteAll")}
                 </Button>
               </div>
             ) : null}
@@ -461,7 +468,7 @@ function MemoryPage() {
                   return (
                     <PageSection
                       key={group.kind}
-                      title={`${MEMORY_KIND_LABELS[group.kind]} · ${group.notes.length}`}
+                      title={`${memoryKindLabel(group.kind)} · ${group.notes.length}`}
                     >
                       <PageRows>
                         {visible.map((note, index) => (
@@ -496,7 +503,7 @@ function MemoryPage() {
                           size="sm"
                           variant="ghost"
                         >
-                          {`显示其余 ${group.notes.length - visible.length} 条`}
+                          {t("memoryPage.showMore", { count: group.notes.length - visible.length })}
                         </Button>
                       ) : null}
                     </PageSection>
@@ -506,13 +513,13 @@ function MemoryPage() {
             ) : (
               <PageEmpty>
                 {notes.length
-                  ? "没有符合条件的记忆。"
-                  : "还没有记忆。和机器人聊天时，它会安静地记下值得记住的事；你也可以说「记住…」，或点右上角「添加」。"}
+                  ? t("memoryPage.emptyFiltered")
+                  : t("memoryPage.empty")}
               </PageEmpty>
             )}
             <PageSection
-              description="合并重复笔记并去掉冗余条目；整理后 7 天内支持整批撤销。"
-              title="整理与恢复"
+              description={t("memoryPage.tidySectionDesc")}
+              title={t("memoryPage.tidySectionTitle")}
             >
               <PageRows>
                 <SettingsRow
@@ -529,7 +536,7 @@ function MemoryPage() {
                           variant="outline"
                         >
                           <IconArrowBackUp className="size-3.5" />
-                          {"撤销上次整理"}
+                          {t("memoryPage.undoTidy")}
                         </Button>
                       ) : null}
                       <Button
@@ -541,23 +548,23 @@ function MemoryPage() {
                       >
                         <IconSparkles className="size-3.5" />
                         {tidyAction.state === "pending"
-                          ? "整理中…"
-                          : "整理记忆…"}
+                          ? t("memoryPage.tidying")
+                          : t("memoryPage.tidy")}
                       </Button>
                     </div>
                   }
-                  description="按主题扫描重复或可合并的记忆，确认后再执行合并，不会静默覆盖。"
+                  description={t("memoryPage.tidyRowDesc")}
                   icon={IconSparkles}
                   kind="control"
                   settingItem="memory.memory-dream"
-                  title="整理记忆"
+                  title={t("memoryPage.tidyRowTitle")}
                 />
               </PageRows>
             </PageSection>
             <PageSection
-              description="空闲超过设定时间后，用小模型阅读新增对话，自动新增、修改或删除记忆；默认关闭，会消耗少量模型 Token。复盘结果 7 天内可整批撤销。"
+              description={t("memoryPage.reviewSectionDesc")}
               settingItem="memory.memory-review"
-              title="自动记忆复盘"
+              title={t("memoryPage.reviewSectionTitle")}
             >
               <PageRows>
                 <SettingsRow
@@ -571,11 +578,11 @@ function MemoryPage() {
                       }
                     />
                   }
-                  description="开启后，空闲会话会自动复盘并更新记忆。"
+                  description={t("memoryPage.reviewEnabledDesc")}
                   icon={IconSparkles}
                   kind="control"
                   settingItem="memory.memory-review-enabled"
-                  title="空闲后自动复盘"
+                  title={t("memoryPage.reviewEnabledTitle")}
                 />
                 <SettingsRow
                   actions={
@@ -594,7 +601,7 @@ function MemoryPage() {
                         disabled={review.isPending || reviewSaving}
                       >
                         <SelectValue>
-                          {`${review.data?.config.idleMinutes ?? 30} 分钟`}
+                          {t("memoryPage.minutes", { count: review.data?.config.idleMinutes ?? 30 })}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
@@ -615,18 +622,18 @@ function MemoryPage() {
                           .map((minutes) => (
                             <SelectItem key={minutes} value={String(minutes)}>
                               {minutes >= 60
-                                ? `${minutes / 60} 小时`
-                                : `${minutes} 分钟`}
+                                ? t("memoryPage.hours", { count: minutes / 60 })
+                                : t("memoryPage.minutes", { count: minutes })}
                             </SelectItem>
                           ))}
                       </SelectContent>
                     </Select>
                   }
-                  description="会话最后一条消息超过这个时间没有新消息时触发复盘。"
+                  description={t("memoryPage.reviewIdleDesc")}
                   icon={IconClock}
                   kind="control"
                   settingItem="memory.memory-review-idle"
-                  title="空闲阈值"
+                  title={t("memoryPage.reviewIdleTitle")}
                 />
                 {review.data?.last ? (
                   <SettingsRow
@@ -643,22 +650,22 @@ function MemoryPage() {
                         variant="outline"
                       >
                         <IconArrowBackUp className="size-3.5" />
-                        {"撤销上次自动复盘"}
+                        {t("memoryPage.reviewUndo")}
                       </Button>
                     }
                     description={`${review.data.last.summary} · ${agoText(review.data.last.createdAt)}`}
                     icon={IconArrowBackUp}
                     kind="control"
                     settingItem="memory.memory-review-undo"
-                    title="最近一次自动复盘"
+                    title={t("memoryPage.reviewLastTitle")}
                   />
                 ) : null}
               </PageRows>
             </PageSection>
             <PageSection
-              description="关掉的机器人不读也不写共用记忆。"
+              description={t("memoryPage.botsSectionDesc")}
               settingItem="memory.memory-bots"
-              title="哪些机器人用记忆"
+              title={t("memoryPage.botsSectionTitle")}
             >
               <MemoryBots disabled={disabledBots} />
             </PageSection>

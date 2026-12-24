@@ -54,6 +54,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { type MessageKey, t, useT } from "@/lib/i18n";
 import { agoText } from "@/lib/im";
 import { useRetainedValue } from "@/lib/motion";
 import { formatUserError } from "@/lib/user-error";
@@ -62,7 +63,6 @@ import {
   deleteWebhookRule,
   rotateWebhookSecret,
   toggleWebhookRule,
-  WEBHOOK_RUN_STATUS_LABELS,
   WEBHOOK_RUN_STATUSES,
   WEBHOOK_TRIGGER_KINDS,
   WEBHOOK_VENDOR_META,
@@ -82,6 +82,18 @@ import {
  * - 停用或删除规则时提示自动取消的排队任务数；
  * - 7 态执行流水（queued/running/completed/failed/interrupted/cancelled/skipped）实时筛选。
  */
+
+function vendorLabel(kind: WebhookTriggerKind): string {
+  return t(`webhooks.vendor.${kind}.label` as MessageKey);
+}
+
+function vendorNote(kind: WebhookTriggerKind): string {
+  return t(`webhooks.vendor.${kind}.note` as MessageKey);
+}
+
+function runStatusLabel(status: WebhookRunStatus): string {
+  return t(`webhooks.status.${status}` as MessageKey);
+}
 
 function statusPillTone(
   status: WebhookRunStatus,
@@ -113,6 +125,7 @@ function OneTimeSecretDialog({
   payload: { title: string; ingressPath: string; secret: string } | null;
   onClose: () => void;
 }) {
+  const t = useT();
   const [revealed, setRevealed] = useState(false);
   const retainedPayload = useRetainedValue(payload);
 
@@ -128,7 +141,7 @@ function OneTimeSecretDialog({
       className="max-w-lg"
       description={
         retainedPayload
-          ? `规则「${retainedPayload.title}」的签名密钥仅在此刻展示一次，关闭弹窗后将无法再次查看。`
+          ? t("webhooks.secretDialogDesc", { title: retainedPayload.title })
           : undefined
       }
       footer={
@@ -138,19 +151,19 @@ function OneTimeSecretDialog({
           size="sm"
           type="button"
         >
-          {"我已妥善保存并关闭"}
+          {t("webhooks.savedClose")}
         </Button>
       }
       onOpenChange={handleOpenChange}
       open={Boolean(payload)}
       testId="webhook-secret-dialog"
-      title={"保存一次性 Webhook 签名密钥"}
+      title={t("webhooks.secretDialogTitle")}
     >
       {retainedPayload ? (
         <div className="space-y-3">
           <div className="space-y-1">
             <div className="font-medium text-muted-foreground text-xs">
-              {"入站请求地址（POST）"}
+              {t("webhooks.ingressAddress")}
             </div>
             <div className="flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-md border bg-muted/40 px-2.5 py-1.5 font-mono text-xs">
@@ -161,14 +174,14 @@ function OneTimeSecretDialog({
                 value={fullIngressUrl(retainedPayload.ingressPath)}
                 variant="outline"
               >
-                {"复制地址"}
+                {t("webhooks.copyAddress")}
               </CopyButton>
             </div>
           </div>
 
           <div className="space-y-1">
             <div className="font-medium text-muted-foreground text-xs">
-              {"一次性签名密钥（Signing Secret）"}
+              {t("webhooks.oneTimeSecret")}
             </div>
             <div className="flex items-center gap-2">
               <code
@@ -181,7 +194,11 @@ function OneTimeSecretDialog({
                   : "•".repeat(Math.min(retainedPayload.secret.length, 32))}
               </code>
               <Button
-                aria-label={revealed ? "隐藏密钥" : "显示密钥"}
+                aria-label={
+                  revealed
+                    ? t("webhooks.hideSecretAria")
+                    : t("webhooks.showSecretAria")
+                }
                 data-testid="webhook-secret-toggle"
                 onClick={() => setRevealed((prev) => !prev)}
                 size="sm"
@@ -193,14 +210,14 @@ function OneTimeSecretDialog({
                 ) : (
                   <IconEye className="size-4" />
                 )}
-                {revealed ? "隐藏" : "显示"}
+                {revealed ? t("webhooks.hide") : t("webhooks.show")}
               </Button>
               <CopyButton
                 size="sm"
                 value={retainedPayload.secret}
                 variant="outline"
               >
-                {"复制密钥"}
+                {t("webhooks.copySecret")}
               </CopyButton>
             </div>
           </div>
@@ -221,6 +238,7 @@ function CreateWebhookDialog({
   bots: readonly { id: string; name: string }[];
   onCreated: (result: { rule: WebhookRuleView; secret: string | null }) => void;
 }) {
+  const t = useT();
   const [title, setTitle] = useState("");
   const [agentId, setAgentId] = useState(() => bots[0]?.id ?? "");
   const [kind, setKind] = useState<WebhookTriggerKind>("webhook");
@@ -244,7 +262,7 @@ function CreateWebhookDialog({
   const createAction = useAsyncAction(
     async () => {
       if (!effectiveAgentId) {
-        throw new Error("请先创建一个机器人后再添加 Webhook 规则。");
+        throw new Error(t("webhooks.needBot"));
       }
       const eventTypes = eventTypesRaw
         .split(/[,，\s]+/)
@@ -269,7 +287,7 @@ function CreateWebhookDialog({
     },
     {
       errorToast: (error) =>
-        formatUserError(error, "创建规则失败，请检查后重试。"),
+        formatUserError(error, t("webhooks.createFailed")),
     },
   );
 
@@ -289,9 +307,7 @@ function CreateWebhookDialog({
   return (
     <SettingsDialog
       className="max-w-lg"
-      description={
-        "外部系统推送签名事件后，自动唤醒指定机器人执行任务并记录流水。"
-      }
+      description={t("webhooks.createDialogDesc")}
       dirty={dirty}
       footer={
         <>
@@ -304,7 +320,7 @@ function CreateWebhookDialog({
             type="button"
             variant="ghost"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             disabled={!canSubmit}
@@ -313,7 +329,7 @@ function CreateWebhookDialog({
             state={createAction.state}
             type="submit"
           >
-            {"创建规则"}
+            {t("webhooks.createRule")}
           </Button>
         </>
       }
@@ -328,22 +344,22 @@ function CreateWebhookDialog({
         }
       }}
       open={open}
-      title={"新建入站 Webhook 规则"}
+      title={t("webhooks.createDialogTitle")}
     >
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="webhook-create-title">{"规则名称"}</FieldLabel>
+          <FieldLabel htmlFor="webhook-create-title">{t("webhooks.ruleName")}</FieldLabel>
           <Input
             id="webhook-create-title"
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="例如：生产告警自动排查"
+            placeholder={t("webhooks.ruleNamePlaceholder")}
             value={title}
           />
         </Field>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="webhook-create-vendor">{"签名协议族"}</FieldLabel>
+            <FieldLabel htmlFor="webhook-create-vendor">{t("webhooks.vendorFamily")}</FieldLabel>
             <Select
               onValueChange={(value) => {
                 if (
@@ -356,21 +372,21 @@ function CreateWebhookDialog({
               value={kind}
             >
               <SelectTrigger id="webhook-create-vendor">
-                <SelectValue>{vendor.label}</SelectValue>
+                <SelectValue>{vendorLabel(kind)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {WEBHOOK_TRIGGER_KINDS.map((item) => (
                   <SelectItem key={item} value={item}>
-                    {WEBHOOK_VENDOR_META[item].label}
+                    {vendorLabel(item)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <FieldDescription>{vendor.note}</FieldDescription>
+            <FieldDescription>{vendorNote(kind)}</FieldDescription>
           </Field>
 
           <Field>
-            <FieldLabel htmlFor="webhook-create-bot">{"执行机器人"}</FieldLabel>
+            <FieldLabel htmlFor="webhook-create-bot">{t("webhooks.botLabel")}</FieldLabel>
             <Select
               onValueChange={(value) => {
                 if (typeof value === "string" && value) setAgentId(value);
@@ -380,7 +396,7 @@ function CreateWebhookDialog({
               <SelectTrigger id="webhook-create-bot">
                 <SelectValue>
                   {bots.find((b) => b.id === effectiveAgentId)?.name ??
-                    "选择机器人"}
+                    t("webhooks.selectBot")}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -397,7 +413,7 @@ function CreateWebhookDialog({
         {kind === "github" ? (
           <Field>
             <FieldLabel htmlFor="webhook-create-repo">
-              {"限定 GitHub 仓库（可选）"}
+              {t("webhooks.repoLabel")}
             </FieldLabel>
             <Input
               className="font-mono"
@@ -412,13 +428,13 @@ function CreateWebhookDialog({
 
         <Field>
           <FieldLabel htmlFor="webhook-create-events">
-            {"事件类型过滤（可选，逗号分隔）"}
+            {t("webhooks.eventsLabel")}
           </FieldLabel>
           <Input
             className="font-mono"
             id="webhook-create-events"
             onChange={(event) => setEventTypesRaw(event.target.value)}
-            placeholder="例如：issues.opened, pull_request.opened（留空接收全部）"
+            placeholder={t("webhooks.eventsPlaceholder")}
             spellCheck={false}
             value={eventTypesRaw}
           />
@@ -427,14 +443,14 @@ function CreateWebhookDialog({
         {!vendor.generatedSecret ? (
           <Field>
             <FieldLabel htmlFor="webhook-create-secret">
-              {`厂商签名密钥（${vendor.signatureHeader}，可稍后补充）`}
+              {t("webhooks.vendorSecretLabel", { header: vendor.signatureHeader })}
             </FieldLabel>
             <SecretInput
               autoComplete="new-password"
               className="font-mono"
               id="webhook-create-secret"
               onChange={(event) => setSecret(event.target.value)}
-              placeholder="粘贴第三方平台生成的签名密钥"
+              placeholder={t("webhooks.vendorSecretPlaceholder")}
               value={secret}
             />
           </Field>
@@ -442,12 +458,12 @@ function CreateWebhookDialog({
 
         <Field>
           <FieldLabel htmlFor="webhook-create-instruction">
-            {"触发后执行指令"}
+            {t("webhooks.instructionLabel")}
           </FieldLabel>
           <Textarea
             id="webhook-create-instruction"
             onChange={(event) => setInstruction(event.target.value)}
-            placeholder="例如：汇总告警堆栈、检查相关提交并给出修复建议。"
+            placeholder={t("webhooks.instructionPlaceholder")}
             rows={3}
             value={instruction}
           />
@@ -466,11 +482,12 @@ function PasteVendorSecretDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const t = useT();
   const [pasted, setPasted] = useState("");
   const retainedRule = useRetainedValue(rule);
   const saveAction = useAsyncAction(
     async () => {
-      if (!rule || !pasted.trim()) throw new Error("请粘贴厂商签名密钥。");
+      if (!rule || !pasted.trim()) throw new Error(t("webhooks.pasteSecretRequired"));
       await rotateWebhookSecret(rule.id, pasted.trim());
       setPasted("");
       onClose();
@@ -478,7 +495,7 @@ function PasteVendorSecretDialog({
     },
     {
       errorToast: (error) =>
-        formatUserError(error, "更新签名密钥失败，请重试。"),
+        formatUserError(error, t("webhooks.updateSecretFailed")),
     },
   );
 
@@ -487,7 +504,9 @@ function PasteVendorSecretDialog({
       className="max-w-md"
       description={
         retainedRule
-          ? `粘贴 ${WEBHOOK_VENDOR_META[retainedRule.kind].label} 提供的最新签名密钥，旧密钥会立即失效。`
+          ? t("webhooks.pasteSecretDesc", {
+              vendor: vendorLabel(retainedRule.kind),
+            })
           : undefined
       }
       dirty={Boolean(rule && pasted.trim())}
@@ -502,7 +521,7 @@ function PasteVendorSecretDialog({
             type="button"
             variant="ghost"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             disabled={!pasted.trim()}
@@ -511,7 +530,7 @@ function PasteVendorSecretDialog({
             state={saveAction.state}
             type="submit"
           >
-            {"保存密钥"}
+            {t("webhooks.saveSecret")}
           </Button>
         </>
       }
@@ -531,19 +550,19 @@ function PasteVendorSecretDialog({
       open={Boolean(rule)}
       title={
         retainedRule
-          ? `更新「${retainedRule.title}」的厂商密钥`
-          : "更新厂商密钥"
+          ? t("webhooks.updateVendorSecretTitle", { title: retainedRule.title })
+          : t("webhooks.updateVendorSecret")
       }
     >
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="webhook-paste-secret">{"新签名密钥"}</FieldLabel>
+          <FieldLabel htmlFor="webhook-paste-secret">{t("webhooks.newSecretLabel")}</FieldLabel>
           <SecretInput
             autoComplete="new-password"
             className="font-mono"
             id="webhook-paste-secret"
             onChange={(event) => setPasted(event.target.value)}
-            placeholder="粘贴厂商签名密钥"
+            placeholder={t("webhooks.pasteSecretPlaceholder")}
             value={pasted}
           />
         </Field>
@@ -554,6 +573,7 @@ function PasteVendorSecretDialog({
 
 /** 多 Webhook 规则与 7 态执行流水管理面板。 */
 export function WebhooksPanel() {
+  const t = useT();
   const queryClient = useQueryClient();
   const rulesQuery = useQuery(webhooksQueryOptions());
   const botsQuery = useQuery(agentListQueryOptions());
@@ -607,13 +627,16 @@ export function WebhooksPanel() {
       await refreshAll();
       toast.success(
         enabled
-          ? `已启用「${rule.title}」`
+          ? t("webhooks.enabledToast", { title: rule.title })
           : res.cancelledRuns > 0
-            ? `已停用「${rule.title}」，并自动取消 ${res.cancelledRuns} 条排队任务`
-            : `已停用「${rule.title}」`,
+            ? t("webhooks.disabledCancelledToast", {
+                title: rule.title,
+                count: res.cancelledRuns,
+              })
+            : t("webhooks.disabledToast", { title: rule.title }),
       );
     } catch (error) {
-      toast.fromError(error, { fallback: "切换状态失败，请稍后重试。" });
+      toast.fromError(error, { fallback: t("webhooks.toggleFailed") });
     } finally {
       unmarkBusy(rule.id);
     }
@@ -626,10 +649,9 @@ export function WebhooksPanel() {
       return;
     }
     const ok = await confirmDialog({
-      title: `重置「${rule.title}」的签名密钥？`,
-      description:
-        "重置后旧密钥立即失效，新密钥仅显示一次，请同步更新调用方配置。",
-      confirmLabel: "立即重置",
+      title: t("webhooks.resetTitle", { title: rule.title }),
+      description: t("webhooks.resetDesc"),
+      confirmLabel: t("webhooks.resetConfirm"),
       destructive: true,
     });
     if (!ok) return;
@@ -644,9 +666,9 @@ export function WebhooksPanel() {
           secret: rotated.secret,
         });
       }
-      toast.success(`已重置「${rule.title}」的签名密钥。`);
+      toast.success(t("webhooks.resetToast", { title: rule.title }));
     } catch (error) {
-      toast.fromError(error, { fallback: "重置密钥失败，请稍后重试。" });
+      toast.fromError(error, { fallback: t("webhooks.resetFailed") });
     } finally {
       unmarkBusy(rule.id);
     }
@@ -654,10 +676,9 @@ export function WebhooksPanel() {
 
   async function handleDelete(rule: WebhookRuleView) {
     const ok = await confirmDialog({
-      title: `删除 Webhook 规则「${rule.title}」？`,
-      description:
-        "删除后该入站地址立即失效，密钥同步吊销，尚未执行的排队事件会自动取消。",
-      confirmLabel: "删除规则",
+      title: t("webhooks.deleteTitle", { title: rule.title }),
+      description: t("webhooks.deleteDesc"),
+      confirmLabel: t("webhooks.deleteConfirm"),
       destructive: true,
     });
     if (!ok) return;
@@ -668,11 +689,14 @@ export function WebhooksPanel() {
       await refreshAll();
       toast.success(
         res.cancelledRuns > 0
-          ? `已删除「${rule.title}」，并取消 ${res.cancelledRuns} 条排队任务`
-          : `已删除「${rule.title}」`,
+          ? t("webhooks.deletedCancelledToast", {
+              title: rule.title,
+              count: res.cancelledRuns,
+            })
+          : t("webhooks.deletedToast", { title: rule.title }),
       );
     } catch (error) {
-      toast.fromError(error, { fallback: "删除规则失败，请稍后重试。" });
+      toast.fromError(error, { fallback: t("webhooks.deleteFailed") });
     } finally {
       unmarkBusy(rule.id);
     }
@@ -689,7 +713,7 @@ export function WebhooksPanel() {
         <div className="flex flex-wrap items-center gap-2">
           {quota ? (
             <span className="text-muted-foreground text-xs">
-              {`配额 ${quota.used} / ${quota.limit}`}
+              {t("webhooks.quota", { used: quota.used, limit: quota.limit })}
             </span>
           ) : null}
           <Button
@@ -700,13 +724,13 @@ export function WebhooksPanel() {
             variant="outline"
           >
             <IconPlus className="size-4" />
-            {"新建 Webhook"}
+            {t("webhooks.newWebhook")}
           </Button>
         </div>
       }
-      description="统一管理 Standard Webhooks / GitHub / Linear / Sentry / PagerDuty 签名入站规则与 7 态执行流水。停用或删除规则会自动取消排队中的事件。"
+      description={t("webhooks.sectionDesc")}
       settingItem="notifications.webhooks schedules.webhooks"
-      title="入站 Webhook"
+      title={t("webhooks.sectionTitle")}
     >
       <div className="space-y-4" data-testid="webhooks-panel">
         {/* 规则列表 */}
@@ -720,18 +744,16 @@ export function WebhooksPanel() {
                 size="sm"
                 variant="outline"
               >
-                {"重试"}
+                {t("common.retry")}
               </Button>
             }
             error={rulesQuery.error}
-            fallbackDescription="暂时无法读取规则列表，请稍后重试。"
-            title="无法加载 Webhook 规则"
+            fallbackDescription={t("webhooks.rulesLoadFailedDesc")}
+            title={t("webhooks.rulesLoadFailedTitle")}
           />
         ) : rules.length === 0 ? (
           <PageEmpty>
-            {
-              "还没有配置入站 Webhook 规则。点击右上角「新建 Webhook」创建一条签名规则。"
-            }
+            {t("webhooks.rulesEmpty")}
           </PageEmpty>
         ) : (
           <PageRows data-testid="webhook-rule-list">
@@ -749,12 +771,12 @@ export function WebhooksPanel() {
                     <ItemContent>
                       <ItemTitle className="flex flex-wrap items-center gap-2">
                         <span>{rule.title}</span>
-                        <StatusPill tone="neutral">{vendor.label}</StatusPill>
+                        <StatusPill tone="neutral">{vendorLabel(rule.kind)}</StatusPill>
                         <StatusPill tone="neutral">
                           {botNameById.get(rule.agentId) ?? rule.agentId}
                         </StatusPill>
                         {!rule.hasSecret ? (
-                          <StatusPill tone="warn">{"待配置签名密钥"}</StatusPill>
+                          <StatusPill tone="warn">{t("webhooks.secretPending")}</StatusPill>
                         ) : null}
                       </ItemTitle>
                       <ItemDescription className="line-clamp-2">
@@ -765,8 +787,8 @@ export function WebhooksPanel() {
                       <Switch
                         aria-label={
                           rule.enabled
-                            ? `停用「${rule.title}」`
-                            : `启用「${rule.title}」`
+                            ? t("webhooks.disableAria", { title: rule.title })
+                            : t("webhooks.enableAria", { title: rule.title })
                         }
                         checked={rule.enabled}
                         disabled={busy}
@@ -782,10 +804,12 @@ export function WebhooksPanel() {
                         variant="outline"
                       >
                         <IconKey className="size-3.5" />
-                        {vendor.generatedSecret ? "重置密钥" : "更新密钥"}
+                        {vendor.generatedSecret
+                          ? t("webhooks.resetSecret")
+                          : t("webhooks.updateSecret")}
                       </Button>
                       <Button
-                        aria-label={`删除「${rule.title}」`}
+                        aria-label={t("webhooks.deleteAria", { title: rule.title })}
                         disabled={busy}
                         onClick={() => void handleDelete(rule)}
                         size="icon-sm"
@@ -804,7 +828,7 @@ export function WebhooksPanel() {
                           {ingressUrl}
                         </code>
                         <CopyButton size="sm" value={ingressUrl} variant="outline">
-                          {"复制地址"}
+                          {t("webhooks.copyAddress")}
                         </CopyButton>
                       </div>
                       {rule.repository || rule.eventTypes.length > 0 ? (
@@ -832,7 +856,7 @@ export function WebhooksPanel() {
         {/* 7 态执行流水 */}
         <div className="space-y-3 pt-2" data-testid="webhook-runs-section">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-medium text-sm">{"执行流水（7 态）"}</h3>
+            <h3 className="font-medium text-sm">{t("webhooks.runsTitle")}</h3>
             <div className="flex flex-wrap items-center gap-2">
               {rules.length > 0 ? (
                 <Select
@@ -843,16 +867,16 @@ export function WebhooksPanel() {
                   }}
                   value={selectedRuleId}
                 >
-                  <SelectTrigger aria-label="按规则筛选" className="h-8 w-44">
+                  <SelectTrigger aria-label={t("webhooks.filterByRuleAria")} className="h-8 w-44">
                     <SelectValue>
                       {selectedRuleId === "all"
-                        ? "全部规则"
+                        ? t("webhooks.allRules")
                         : (rules.find((r) => r.id === selectedRuleId)?.title ??
-                          "全部规则")}
+                          t("webhooks.allRules"))}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">{"全部规则"}</SelectItem>
+                    <SelectItem value="all">{t("webhooks.allRules")}</SelectItem>
                     {rules.map((r) => (
                       <SelectItem key={r.id} value={r.id}>
                         {r.title}
@@ -869,7 +893,7 @@ export function WebhooksPanel() {
                 variant="outline"
               >
                 <IconRefresh className="size-3.5" />
-                {"刷新"}
+                {t("webhooks.refresh")}
               </Button>
             </div>
           </div>
@@ -882,18 +906,18 @@ export function WebhooksPanel() {
                 }}
                 value={selectedStatus}
               >
-                <SelectTrigger aria-label="按执行状态筛选" className="h-9 w-full">
+                <SelectTrigger aria-label={t("webhooks.filterByStatusAria")} className="h-9 w-full">
                   <SelectValue>
                     {selectedStatus === "all"
-                      ? "全部状态"
-                      : `${WEBHOOK_RUN_STATUS_LABELS[selectedStatus]} (${counts?.[selectedStatus] ?? 0})`}
+                      ? t("webhooks.allStatuses")
+                      : `${runStatusLabel(selectedStatus)} (${counts?.[selectedStatus] ?? 0})`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">{"全部状态"}</SelectItem>
+                  <SelectItem value="all">{t("webhooks.allStatuses")}</SelectItem>
                   {WEBHOOK_RUN_STATUSES.map((status) => (
                     <SelectItem key={status} value={status}>
-                      {`${WEBHOOK_RUN_STATUS_LABELS[status]} (${counts?.[status] ?? 0})`}
+                      {`${runStatusLabel(status)} (${counts?.[status] ?? 0})`}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -901,12 +925,12 @@ export function WebhooksPanel() {
             </div>
             <div className="hidden sm:block">
               <SettingsTabs
-                ariaLabel="按执行状态筛选"
+                ariaLabel={t("webhooks.filterByStatusAria")}
                 items={[
-                  { id: "all", label: "全部" },
+                  { id: "all", label: t("webhooks.all") },
                   ...WEBHOOK_RUN_STATUSES.map((status) => ({
                     id: status,
-                    label: `${WEBHOOK_RUN_STATUS_LABELS[status]} (${counts?.[status] ?? 0})`,
+                    label: `${runStatusLabel(status)} (${counts?.[status] ?? 0})`,
                   })),
                 ]}
                 onChange={(next) => setSelectedStatus(next as WebhookRunStatus | "all")}
@@ -928,15 +952,15 @@ export function WebhooksPanel() {
                   size="sm"
                   variant="outline"
                 >
-                  {"重试"}
+                  {t("common.retry")}
                 </Button>
               }
               error={runsQuery.error}
-              fallbackDescription="暂时无法读取执行流水，请稍后重试。"
-              title="执行流水暂时无法读取"
+              fallbackDescription={t("webhooks.runsLoadFailedDesc")}
+              title={t("webhooks.runsLoadFailedTitle")}
             />
           ) : runs.length === 0 ? (
-            <PageEmpty>{"暂无匹配的 Webhook 执行记录。"}</PageEmpty>
+            <PageEmpty>{t("webhooks.runsEmpty")}</PageEmpty>
           ) : (
             <PageRows data-testid="webhook-run-list">
               {runs.map((run, index) => (
@@ -946,7 +970,7 @@ export function WebhooksPanel() {
                     <ItemContent>
                       <ItemTitle className="flex flex-wrap items-center gap-2">
                         <StatusPill tone={statusPillTone(run.status)}>
-                          {WEBHOOK_RUN_STATUS_LABELS[run.status]}
+                          {runStatusLabel(run.status)}
                         </StatusPill>
                         <span>{run.ruleTitle}</span>
                         <span className="font-mono text-xs text-muted-foreground">
@@ -985,7 +1009,7 @@ export function WebhooksPanel() {
               secret: created.secret,
             });
           } else {
-            toast.success(`已创建规则「${created.rule.title}」。`);
+            toast.success(t("webhooks.createdToast", { title: created.rule.title }));
           }
         }}
         onOpenChange={setCreateOpen}
@@ -1000,7 +1024,7 @@ export function WebhooksPanel() {
       <PasteVendorSecretDialog
         onClose={() => setPasteTarget(null)}
         onSaved={() => {
-          toast.success("签名密钥已更新。");
+          toast.success(t("webhooks.secretUpdated"));
           void refreshAll();
         }}
         rule={pasteTarget}

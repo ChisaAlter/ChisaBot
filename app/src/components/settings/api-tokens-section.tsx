@@ -40,10 +40,10 @@ import {
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { client } from "@/lib/client";
+import { getLocale, type MessageKey, t, useT } from "@/lib/i18n";
 import {
   EXTERNAL_API_BASE_PATH,
   EXTERNAL_API_MCP_PATH,
-  EXTERNAL_API_SCOPE_INFO,
   EXTERNAL_API_SCOPES,
   type ExternalApiScope,
   type ExternalApiTokenListResponse,
@@ -55,17 +55,17 @@ const TOKEN_QUERY_KEY = ["api-tokens"] as const;
 
 type ExpiryOption = "30" | "90" | "365" | "never";
 
-const EXPIRY_ITEMS: readonly { id: ExpiryOption; label: string }[] = [
-  { id: "30", label: "30 天" },
-  { id: "90", label: "90 天" },
-  { id: "365", label: "1 年" },
-  { id: "never", label: "永不过期" },
+const EXPIRY_ITEMS: readonly { id: ExpiryOption; labelKey: MessageKey }[] = [
+  { id: "30", labelKey: "apiTokens.expiry30" },
+  { id: "90", labelKey: "apiTokens.expiry90" },
+  { id: "365", labelKey: "apiTokens.expiry365" },
+  { id: "never", labelKey: "apiTokens.neverExpires" },
 ];
 
-const STATUS_LABEL: Record<ExternalApiTokenStatus, string> = {
-  active: "有效",
-  expired: "已过期",
-  revoked: "已撤销",
+const STATUS_LABEL: Record<ExternalApiTokenStatus, MessageKey> = {
+  active: "apiTokens.statusActive",
+  expired: "apiTokens.statusExpired",
+  revoked: "apiTokens.statusRevoked",
 };
 
 const STATUS_TONE: Record<ExternalApiTokenStatus, "ok" | "warn" | "danger"> = {
@@ -75,20 +75,21 @@ const STATUS_TONE: Record<ExternalApiTokenStatus, "ok" | "warn" | "danger"> = {
 };
 
 function formatTime(value: string | null): string {
-  if (!value) return "从未";
+  if (!value) return t("apiTokens.neverUsed");
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", { hour12: false });
+  return date.toLocaleString(getLocale(), { hour12: false });
 }
 
 async function fetchTokens(): Promise<ExternalApiTokenListResponse> {
   const response = await client("/api/settings/api-tokens", {
-    fallback: "无法读取 API 令牌列表。",
+    fallback: t("apiTokens.loadFailed"),
   });
   return (await response.json()) as ExternalApiTokenListResponse;
 }
 
 export function ApiTokensSection() {
+  const t = useT();
   const queryClient = useQueryClient();
   const status = useQuery({
     queryKey: TOKEN_QUERY_KEY,
@@ -124,7 +125,7 @@ export function ApiTokensSection() {
           scopes,
           expiresInDays: expiry === "never" ? null : Number(expiry),
         },
-        fallback: "创建 API 令牌失败。",
+        fallback: t("apiTokens.createFailed"),
       });
       const payload = (await response.json()) as {
         token: ExternalApiTokenView;
@@ -140,19 +141,18 @@ export function ApiTokensSection() {
   const revokeAction = useAsyncAction(
     async (token: ExternalApiTokenView) => {
       const ok = await confirmDialog({
-        title: `撤销「${token.name}」？`,
-        description:
-          "使用这枚令牌的 CLI、脚本和 MCP 客户端会立刻失去访问权限。此操作不可恢复。",
-        confirmLabel: "撤销令牌",
+        title: t("apiTokens.revokeTitle", { name: token.name }),
+        description: t("apiTokens.revokeDesc"),
+        confirmLabel: t("apiTokens.revokeConfirm"),
         destructive: true,
       });
       if (!ok) return;
       await client(`/api/settings/api-tokens/${encodeURIComponent(token.id)}`, {
         method: "DELETE",
-        fallback: "撤销 API 令牌失败。",
+        fallback: t("apiTokens.revokeFailed"),
       });
       await queryClient.invalidateQueries({ queryKey: TOKEN_QUERY_KEY });
-      toast.success("已撤销 API 令牌");
+      toast.success(t("apiTokens.revoked"));
     },
     { errorToast: (error) => error.message },
   );
@@ -161,7 +161,7 @@ export function ApiTokensSection() {
   const restUrl = `${origin}${EXTERNAL_API_BASE_PATH}`;
   const mcpUrl = `${origin}${EXTERNAL_API_MCP_PATH}`;
   const cliLogin = `bun bin/chisabot.ts login --url ${origin} --token <token>`;
-  const cliSend = `bun bin/chisabot.ts chat send --agent <botId> "你好"`;
+  const cliSend = `bun bin/chisabot.ts chat send --agent <botId> "${t("apiTokens.cliHello")}"`;
   const validCreate = name.trim().length > 0 && scopes.length > 0;
 
   return (
@@ -177,12 +177,12 @@ export function ApiTokensSection() {
             type="button"
           >
             <IconPlus className="size-4" />
-            {"新建令牌"}
+            {t("apiTokens.newToken")}
           </Button>
         }
-        description="用 API 令牌从 CLI、脚本或 MCP 客户端访问 ChisaBot。令牌按最小权限授权，可设置过期时间并随时撤销。"
+        description={t("apiTokens.tokensSectionDesc")}
         settingItem="api-tokens.tokens"
-        title="API 令牌"
+        title={t("apiTokens.tokensSectionTitle")}
       >
         {status.isPending ? (
           <PageSkeleton rows={2} />
@@ -195,11 +195,11 @@ export function ApiTokensSection() {
                 size="sm"
                 variant="outline"
               >
-                {"重试"}
+                {t("common.retry")}
               </Button>
             }
             description={status.error.message}
-            title="API 令牌列表暂时无法读取"
+            title={t("apiTokens.listLoadFailedTitle")}
           />
         ) : (
           <>
@@ -208,13 +208,11 @@ export function ApiTokensSection() {
                 <Item size="sm">
                   <ItemContent>
                     <ItemTitle className="flex flex-wrap items-center gap-2">
-                      <span>{"外部 API 未启用"}</span>
-                      <StatusPill tone="warn">{"默认关闭"}</StatusPill>
+                      <span>{t("apiTokens.disabledTitle")}</span>
+                      <StatusPill tone="warn">{t("apiTokens.disabledBadge")}</StatusPill>
                     </ItemTitle>
                     <p className="text-muted-foreground text-sm">
-                      {
-                        "服务端设置 CHISABOT_EXTERNAL_API=1 并重启后，/api/v1 与 /api/mcp 才会响应。现在创建的令牌会保留，启用后即可使用。"
-                      }
+                      {t("apiTokens.disabledDesc")}
                     </p>
                   </ItemContent>
                 </Item>
@@ -222,7 +220,7 @@ export function ApiTokensSection() {
             )}
             {status.data.tokens.length === 0 ? (
               <PageEmpty>
-                {"还没有 API 令牌。点击右上角「新建令牌」创建第一枚。"}
+                {t("apiTokens.empty")}
               </PageEmpty>
             ) : (
               <PageRows data-testid="api-tokens-list">
@@ -233,20 +231,28 @@ export function ApiTokensSection() {
                         <IconKey className="size-4 opacity-70" />
                         <span>{token.name}</span>
                         <StatusPill dot tone={STATUS_TONE[token.status]}>
-                          {STATUS_LABEL[token.status]}
+                          {t(STATUS_LABEL[token.status])}
                         </StatusPill>
                         <span className="font-mono text-muted-foreground text-xs">
                           {`${token.prefix}…`}
                         </span>
                       </ItemTitle>
                       <p className="text-muted-foreground text-sm">
-                        {`权限：${token.scopes.join("、") || "无"} · 创建：${formatTime(token.createdAt)} · 过期：${token.expiresAt ? formatTime(token.expiresAt) : "永不过期"} · 最近使用：${formatTime(token.lastUsedAt)}`}
+                        {t("apiTokens.tokenMeta", {
+                          scopes:
+                            token.scopes.join(", ") || t("apiTokens.none"),
+                          created: formatTime(token.createdAt),
+                          expires: token.expiresAt
+                            ? formatTime(token.expiresAt)
+                            : t("apiTokens.neverExpires"),
+                          lastUsed: formatTime(token.lastUsedAt),
+                        })}
                       </p>
                     </ItemContent>
                     <ItemActions className="shrink-0">
                       {token.status === "active" ? (
                         <Button
-                          aria-label={`撤销令牌 ${token.name}`}
+                          aria-label={t("apiTokens.revokeAria", { name: token.name })}
                           disabled={revokeAction.state === "pending"}
                           onClick={() => void revokeAction.run(token)}
                           size="sm"
@@ -254,7 +260,7 @@ export function ApiTokensSection() {
                           variant="outline"
                         >
                           <IconTrash className="size-4" />
-                          {"撤销"}
+                          {t("apiTokens.revoke")}
                         </Button>
                       ) : null}
                     </ItemActions>
@@ -267,9 +273,9 @@ export function ApiTokensSection() {
       </PageSection>
 
       <PageSection
-        description="CLI 与 MCP 客户端使用同一枚 Bearer 令牌。请把令牌保存在安全位置，不要提交到仓库。"
+        description={t("apiTokens.connectDesc")}
         settingItem="api-tokens.connect"
-        title="接入信息"
+        title={t("apiTokens.connectTitle")}
       >
         <PageRows data-testid="api-tokens-endpoints">
           <SettingsRow
@@ -292,7 +298,7 @@ export function ApiTokensSection() {
             }
             icon={IconTerminal2}
             kind="control"
-            title="CLI 登录"
+            title={t("apiTokens.cliLogin")}
           />
           <SettingsRow
             description={
@@ -302,15 +308,15 @@ export function ApiTokensSection() {
             }
             icon={IconTerminal2}
             kind="control"
-            title="CLI 发送消息"
+            title={t("apiTokens.cliSend")}
           />
         </PageRows>
         <div className="mt-3 flex flex-wrap gap-2">
           <CopyButton size="sm" value={restUrl} variant="outline">
-            {"复制 REST 地址"}
+            {t("apiTokens.copyRest")}
           </CopyButton>
           <CopyButton size="sm" value={mcpUrl} variant="outline">
-            {"复制 MCP 地址"}
+            {t("apiTokens.copyMcp")}
           </CopyButton>
         </div>
       </PageSection>
@@ -319,14 +325,14 @@ export function ApiTokensSection() {
         className="max-w-lg"
         description={
           createdSecret
-            ? "令牌明文只显示这一次，关闭后无法再次查看。"
-            : "令牌按所选权限访问 ChisaBot，并代表你本人操作。"
+            ? t("apiTokens.secretOnceDesc")
+            : t("apiTokens.createDesc")
         }
         dirty={Boolean(!createdSecret && (name.trim() || scopes.length > 0))}
         footer={
           createdSecret ? (
             <>
-              <CopyButton value={createdSecret}>{"复制令牌"}</CopyButton>
+              <CopyButton value={createdSecret}>{t("apiTokens.copyToken")}</CopyButton>
               <Button
                 onClick={() => {
                   resetCreate();
@@ -334,7 +340,7 @@ export function ApiTokensSection() {
                 }}
                 type="button"
               >
-                {"完成"}
+                {t("apiTokens.done")}
               </Button>
             </>
           ) : (
@@ -347,19 +353,19 @@ export function ApiTokensSection() {
                 type="button"
                 variant="ghost"
               >
-                {"取消"}
+                {t("common.cancel")}
               </Button>
               <Button
                 disabled={!validCreate}
                 feedback={{
-                  pending: "创建中…",
-                  success: "已创建",
-                  error: "创建失败",
+                  pending: t("apiTokens.creating"),
+                  success: t("apiTokens.created"),
+                  error: t("apiTokens.createFailedShort"),
                 }}
                 state={createAction.state}
                 type="submit"
               >
-                {"创建令牌"}
+                {t("apiTokens.createToken")}
               </Button>
             </>
           )
@@ -378,12 +384,12 @@ export function ApiTokensSection() {
           }
         }}
         open={createOpen}
-        title={createdSecret ? "令牌已创建" : "新建 API 令牌"}
+        title={createdSecret ? t("apiTokens.createdTitle") : t("apiTokens.createTitle")}
       >
         {createdSecret ? (
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="api-token-secret">{"令牌明文"}</FieldLabel>
+              <FieldLabel htmlFor="api-token-secret">{t("apiTokens.secretLabel")}</FieldLabel>
               <Input
                 className="font-mono"
                 data-private=""
@@ -393,32 +399,43 @@ export function ApiTokensSection() {
               />
               <FieldDescription>
                 {createdToken
-                  ? `名称：${createdToken.name} · 权限：${createdToken.scopes.join("、")} · 过期：${createdToken.expiresAt ? formatTime(createdToken.expiresAt) : "永不过期"}`
-                  : "请立即复制并妥善保存。"}
+                  ? t("apiTokens.secretMeta", {
+                      name: createdToken.name,
+                      scopes: createdToken.scopes.join(", "),
+                      expires: createdToken.expiresAt
+                        ? formatTime(createdToken.expiresAt)
+                        : t("apiTokens.neverExpires"),
+                    })
+                  : t("apiTokens.secretHint")}
               </FieldDescription>
             </Field>
           </FieldGroup>
         ) : (
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="api-token-name">{"名称"}</FieldLabel>
+              <FieldLabel htmlFor="api-token-name">{t("apiTokens.nameLabel")}</FieldLabel>
               <Input
                 id="api-token-name"
                 maxLength={80}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="例如：CI 脚本、个人 CLI"
+                placeholder={t("apiTokens.namePlaceholder")}
                 value={name}
               />
               <FieldDescription>
-                {"用于在列表里辨认这枚令牌的用途。"}
+                {t("apiTokens.nameDesc")}
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel>{"权限范围"}</FieldLabel>
+              <FieldLabel>{t("apiTokens.scopesLabel")}</FieldLabel>
               <div className="flex flex-col gap-2">
                 {EXTERNAL_API_SCOPES.map((scope) => {
                   const checked = scopes.includes(scope);
-                  const info = EXTERNAL_API_SCOPE_INFO[scope];
+                  const scopeLabel = t(
+                    `apiTokens.scope.${scope}.label` as MessageKey,
+                  );
+                  const scopeDescription = t(
+                    `apiTokens.scope.${scope}.description` as MessageKey,
+                  );
                   return (
                     <label
                       className="flex cursor-pointer items-start gap-2 rounded-lg border border-border/60 p-2.5"
@@ -436,10 +453,10 @@ export function ApiTokensSection() {
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block font-medium text-sm">
-                          {`${info.label} (${scope})`}
+                          {`${scopeLabel} (${scope})`}
                         </span>
                         <span className="block text-muted-foreground text-xs">
-                          {info.description}
+                          {scopeDescription}
                         </span>
                       </span>
                     </label>
@@ -447,23 +464,23 @@ export function ApiTokensSection() {
                 })}
               </div>
               <FieldDescription>
-                {"只勾选实际需要的权限。未勾选的端点会返回 403。"}
+                {t("apiTokens.scopesDesc")}
               </FieldDescription>
             </Field>
             <Field>
-              <FieldLabel>{"有效期"}</FieldLabel>
+              <FieldLabel>{t("apiTokens.expiryLabel")}</FieldLabel>
               <SettingsTabs
-                ariaLabel="令牌有效期"
+                ariaLabel={t("apiTokens.expiryAria")}
                 items={EXPIRY_ITEMS.map((item) => ({
                   id: item.id,
-                  label: item.label,
+                  label: t(item.labelKey),
                   testId: `api-token-expiry-${item.id}`,
                 }))}
                 onChange={setExpiry}
                 value={expiry}
               />
               <FieldDescription>
-                {"到期后令牌自动失效，需要重新创建。"}
+                {t("apiTokens.expiryDesc")}
               </FieldDescription>
             </Field>
           </FieldGroup>

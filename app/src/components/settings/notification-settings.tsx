@@ -47,6 +47,7 @@ import {
   useDesktopNotificationsEnabled,
   useNotificationExcerptEnabled,
 } from "@/hooks/use-reply-notifications";
+import { type MessageKey, t, useT } from "@/lib/i18n";
 import {
   deletePushDeviceMutationOptions,
   hasAndroidPushSettingsBridge,
@@ -170,10 +171,9 @@ export function diagnoseBrowserNotification(
   if (!snapshot.isSecureContext) {
     return {
       state: "insecure",
-      badgeLabel: "需要 HTTPS",
+      badgeLabel: t("notify.diag.insecure.badge"),
       badgeTone: "warn",
-      description:
-        "当前处于非安全上下文（HTTP 连接），浏览器已禁用系统通知。请改用 HTTPS 或 localhost 访问后再开启通知。",
+      description: t("notify.diag.insecure.desc"),
       switchChecked: false,
       switchDisabled: true,
       canTest: false,
@@ -183,10 +183,9 @@ export function diagnoseBrowserNotification(
   if (snapshot.isIosNonStandalone) {
     return {
       state: "ios-pwa-required",
-      badgeLabel: "需添加到主屏幕",
+      badgeLabel: t("notify.diag.iosPwa.badge"),
       badgeTone: "warn",
-      description:
-        "iOS / iPadOS Safari 需先点击分享按钮并选择「添加到主屏幕」，从主屏幕打开应用后才能开启系统通知。",
+      description: t("notify.diag.iosPwa.desc"),
       switchChecked: false,
       switchDisabled: true,
       canTest: false,
@@ -196,10 +195,9 @@ export function diagnoseBrowserNotification(
   if (!snapshot.supported || snapshot.permission === "unsupported") {
     return {
       state: "unsupported",
-      badgeLabel: "不支持",
+      badgeLabel: t("notify.diag.unsupported.badge"),
       badgeTone: "neutral",
-      description:
-        "当前运行环境不支持浏览器 Notification API，将自动回落为站内轻提示。",
+      description: t("notify.diag.unsupported.desc"),
       switchChecked: false,
       switchDisabled: true,
       canTest: false,
@@ -209,10 +207,9 @@ export function diagnoseBrowserNotification(
   if (snapshot.permission === "denied") {
     return {
       state: "denied",
-      badgeLabel: "已拒绝",
+      badgeLabel: t("notify.diag.denied.badge"),
       badgeTone: "warn",
-      description:
-        "浏览器已禁止通知权限，请在浏览器地址栏左侧的站点权限设置中手动允许通知，切回本页后状态将自动刷新。",
+      description: t("notify.diag.denied.desc"),
       switchChecked: false,
       switchDisabled: true,
       canTest: false,
@@ -222,10 +219,9 @@ export function diagnoseBrowserNotification(
   if (snapshot.permission === "default") {
     return {
       state: "default",
-      badgeLabel: "待授权",
+      badgeLabel: t("notify.diag.default.badge"),
       badgeTone: "neutral",
-      description:
-        "尚未授予浏览器通知权限。开启右侧开关并在浏览器弹窗中选择「允许」，切到其他应用或标签页时也能收到系统提醒。",
+      description: t("notify.diag.default.desc"),
       switchChecked: false,
       switchDisabled: false,
       canTest: false,
@@ -235,10 +231,9 @@ export function diagnoseBrowserNotification(
   if (!options.desktopEnabled) {
     return {
       state: "paused",
-      badgeLabel: "已关闭",
+      badgeLabel: t("notify.diag.paused.badge"),
       badgeTone: "neutral",
-      description:
-        "浏览器通知权限已就绪，但当前已关闭系统桌面弹窗，仅在页面内显示轻提示。",
+      description: t("notify.diag.paused.desc"),
       switchChecked: false,
       switchDisabled: false,
       canTest: false,
@@ -248,10 +243,9 @@ export function diagnoseBrowserNotification(
   if (options.frequency === "muted") {
     return {
       state: "muted",
-      badgeLabel: "已静音",
+      badgeLabel: t("notify.diag.muted.badge"),
       badgeTone: "neutral",
-      description:
-        "浏览器通知权限已开启，但下方「通知频率」当前处于静音状态，主动桌面提醒已暂停。仍可点击「测试通知」验证系统弹窗链路。",
+      description: t("notify.diag.muted.desc"),
       switchChecked: true,
       switchDisabled: false,
       canTest: true,
@@ -260,11 +254,10 @@ export function diagnoseBrowserNotification(
 
   return {
     state: "ready",
-    badgeLabel: "已就绪",
+    badgeLabel: t("notify.diag.ready.badge"),
     badgeTone: "ok",
     badgeDot: true,
-    description:
-      "回复完成或需要确认时提醒你，点按通知即可回到对话。",
+    description: t("notify.diag.ready.desc"),
     switchChecked: true,
     switchDisabled: false,
     canTest: true,
@@ -297,10 +290,10 @@ const PUSH_PROVIDER_TABS: readonly { id: PushProvider; label: string }[] = [
 
 const APNS_ENV_TABS: readonly {
   id: "production" | "development";
-  label: string;
+  labelKey: MessageKey;
 }[] = [
-  { id: "production", label: "生产环境" },
-  { id: "development", label: "沙盒环境" },
+  { id: "production", labelKey: "notify.apnsEnv.production" },
+  { id: "development", labelKey: "notify.apnsEnv.development" },
 ];
 
 type NotificationInlineFeedback = {
@@ -315,6 +308,7 @@ type NotificationInlineFeedback = {
  * - 通知频率（`SettingsTabs` 分段切换）与 5 种跨平台 WebAudio 提示音试听
  */
 export function NotificationPreferencesSection() {
+  const t = useT();
   const queryClient = useQueryClient();
   const preferences = useUserPreferences();
   const { frequency, sound } = notificationPreferencesFrom(preferences.data);
@@ -443,8 +437,7 @@ export function NotificationPreferencesSection() {
     if (latest.permission === "denied") {
       setFeedback({
         tone: "warn",
-        message:
-          "浏览器已拦截通知权限，请先在浏览器地址栏左侧的站点设置中允许通知。",
+        message: t("notify.permissionBlocked"),
       });
       return;
     }
@@ -459,21 +452,19 @@ export function NotificationPreferencesSection() {
       refreshSnapshot();
       if (nextPermission === "granted") {
         setDesktopNotificationsEnabled(true);
-        toast.success("已开启桌面系统通知");
+        toast.success(t("notify.desktopEnabled"));
       } else if (nextPermission === "denied") {
         setDesktopNotificationsEnabled(false);
         setFeedback({
           tone: "warn",
-          message:
-            "浏览器已拒绝通知权限，请在浏览器地址栏站点设置中手动允许通知。",
+          message: t("notify.permissionDenied"),
         });
-        toast.error("浏览器已拦截通知权限，请在浏览器站点设置中重新允许。");
+        toast.error(t("notify.permissionBlockedAgain"));
       } else {
         setDesktopNotificationsEnabled(false);
         setFeedback({
           tone: "neutral",
-          message:
-            "尚未完成授权。请重新打开开关，并在浏览器弹出的权限请求中选择「允许」。",
+          message: t("notify.permissionPending"),
         });
       }
     } catch {
@@ -481,9 +472,9 @@ export function NotificationPreferencesSection() {
       refreshSnapshot();
       setFeedback({
         tone: "warn",
-        message: "无法请求浏览器通知权限，请检查当前浏览器设置后重试。",
+        message: t("notify.permissionRequestFailedDesc"),
       });
-      toast.error("无法请求浏览器通知权限");
+      toast.error(t("notify.permissionRequestFailed"));
     } finally {
       if (abortScope.alive() && opId === operationRef.current) {
         setRequestingPermission(false);
@@ -502,18 +493,18 @@ export function NotificationPreferencesSection() {
     ) {
       setFeedback({
         tone: "warn",
-        message: "当前通知权限未就绪，请先确认浏览器已允许通知后再试。",
+        message: t("notify.permissionNotReady"),
       });
       return;
     }
 
     const body =
       privacyMaskActive || !excerptEnabled
-        ? "测试桌面通知已送达（当前已开启摘要隐藏保护，真实消息正文不会暴露在弹窗中）。"
-        : "这是一条测试桌面通知。看到此弹窗即代表浏览器与系统通知链路畅通。";
+        ? t("notify.testBodyMasked")
+        : t("notify.testBody");
 
     try {
-      const notice = new Notification("ChisaBot 测试通知", {
+      const notice = new Notification(t("notify.testTitle"), {
         body,
         tag: `chisabot-test-notification-${Date.now()}`,
       });
@@ -530,17 +521,15 @@ export function NotificationPreferencesSection() {
       };
       setFeedback({
         tone: "ok",
-        message:
-          "已触发系统测试通知。若未看到桌面弹窗，请检查操作系统「勿扰 / 专注模式」及浏览器系统通知开关。",
+        message: t("notify.testTriggered"),
       });
-      toast.success("测试通知已发送，请留意屏幕弹窗");
+      toast.success(t("notify.testSent"));
     } catch {
       setFeedback({
         tone: "warn",
-        message:
-          "浏览器未能弹出桌面通知，请检查浏览器及操作系统的通知权限设置。",
+        message: t("notify.testPopupFailed"),
       });
-      toast.error("无法发送测试桌面通知，请检查系统通知权限。");
+      toast.error(t("notify.testFailed"));
     }
   };
 
@@ -549,10 +538,10 @@ export function NotificationPreferencesSection() {
     savePreferences.mutate(
       { notificationFrequency: next },
       {
-        onSuccess: () => toast.success("通知频率已保存"),
+        onSuccess: () => toast.success(t("notify.freqSaved")),
         onError: (error: Error) =>
           toast.fromError(error, {
-            fallback: "保存通知频率失败，请稍后重试。",
+            fallback: t("notify.freqSaveFailed"),
           }),
       },
     );
@@ -566,9 +555,9 @@ export function NotificationPreferencesSection() {
     savePreferences.mutate(
       { notificationSound: next },
       {
-        onSuccess: () => toast.success("提示音已保存"),
+        onSuccess: () => toast.success(t("notify.soundSaved")),
         onError: (error: Error) =>
-          toast.fromError(error, { fallback: "保存提示音失败，请稍后重试。" }),
+          toast.fromError(error, { fallback: t("notify.soundSaveFailed") }),
       },
     );
   };
@@ -631,13 +620,13 @@ export function NotificationPreferencesSection() {
                 variant="outline"
               >
                 <IconBellRinging className="size-3.5" />
-                {"测试通知"}
+                {t("notify.testButton")}
               </Button>
             ) : null
           }
-          switchLabel="系统弹窗通知"
+          switchLabel={t("notify.desktopSwitch")}
           testId="browser-notification-row"
-          title={"系统弹窗通知"}
+          title={t("notify.desktopSwitch")}
         />
 
         <Separator />
@@ -649,17 +638,17 @@ export function NotificationPreferencesSection() {
                 data-testid="notification-excerpt-masked-pill"
                 tone="warn"
               >
-                {"已自动隐藏"}
+                {t("notify.excerptMasked")}
               </StatusPill>
             ) : undefined
           }
           checked={effectiveExcerptChecked}
           description={
             privacyMaskActive
-              ? "隐私遮罩模式开启中，关闭后会恢复原来的摘要设置。"
+              ? t("notify.excerptMaskedDesc")
               : excerptEnabled
-                ? "在桌面通知中预览一行消息正文。"
-                : "只提示新回复或任务状态。"
+                ? t("notify.excerptOnDesc")
+                : t("notify.excerptOffDesc")
           }
           disabled={privacyMaskActive}
           kind="toggle"
@@ -667,9 +656,9 @@ export function NotificationPreferencesSection() {
             setNotificationExcerptEnabled(next);
           }}
           settingItem="notifications.excerpt-preview"
-          switchLabel="在通知中显示消息摘要"
+          switchLabel={t("notify.excerptSwitch")}
           testId="notification-excerpt-row"
-          title={"在通知中显示消息摘要"}
+          title={t("notify.excerptSwitch")}
         />
 
         <Separator />
@@ -677,11 +666,11 @@ export function NotificationPreferencesSection() {
         <SettingsRow
           actions={
             <SettingsTabs
-              ariaLabel="通知频率"
+              ariaLabel={t("notify.freqAria")}
               disabled={savePreferences.isPending}
               items={NOTIFICATION_FREQUENCY_OPTIONS.map((option) => ({
                 id: option.id,
-                label: option.label,
+                label: t(`notify.freq.${option.id}.label` as MessageKey),
                 testId: `notify-freq-${option.id}`,
               }))}
               onChange={handleFrequencyChange}
@@ -689,10 +678,14 @@ export function NotificationPreferencesSection() {
             />
           }
           description={
-            selectedFreqOption?.description ?? "选择触发主动提醒的时机。"
+            selectedFreqOption
+              ? t(
+                  `notify.freq.${selectedFreqOption.id}.description` as MessageKey,
+                )
+              : t("notify.freqFallbackDesc")
           }
           kind="control"
-          title={"通知频率"}
+          title={t("notify.freqTitle")}
         />
 
         <Separator />
@@ -700,7 +693,13 @@ export function NotificationPreferencesSection() {
         <SettingsRow
           actions={
             <Button
-              aria-label={`试听${selectedSoundOption?.label ?? "提示音"}`}
+              aria-label={t("notify.previewAria", {
+                label: selectedSoundOption
+                  ? t(
+                      `notify.sound.${selectedSoundOption.id}.label` as MessageKey,
+                    )
+                  : t("notify.soundFallbackLabel"),
+              })}
               disabled={sound === "none"}
               onClick={() => playNotificationSound(sound, { force: true })}
               size="sm"
@@ -708,20 +707,23 @@ export function NotificationPreferencesSection() {
               variant="outline"
             >
               <IconPlayerPlay className="size-3.5" />
-              {"试听"}
+              {t("notify.preview")}
             </Button>
           }
           description={
-            selectedSoundOption?.description ??
-            "纯 WebAudio 本地柔和合成，跨平台可用。"
+            selectedSoundOption
+              ? t(
+                  `notify.sound.${selectedSoundOption.id}.description` as MessageKey,
+                )
+              : t("notify.soundFallbackDesc")
           }
           footer={
             <SettingsTabs
-              ariaLabel="回复提示音"
+              ariaLabel={t("notify.soundAria")}
               disabled={savePreferences.isPending}
               items={NOTIFICATION_SOUND_OPTIONS.map((option) => ({
                 id: option.id,
-                label: option.label,
+                label: t(`notify.sound.${option.id}.label` as MessageKey),
                 testId: `notify-sound-${option.id}`,
               }))}
               onChange={handleSoundChange}
@@ -729,7 +731,7 @@ export function NotificationPreferencesSection() {
             />
           }
           kind="control"
-          title={"回复提示音"}
+          title={t("notify.soundTitle")}
         />
       </PageRows>
     </PageSection>
@@ -741,6 +743,7 @@ export function NotificationPreferencesSection() {
  * - 移动推送设备管理（行级操作 + 渐进披露弹窗录入 Bark / FCM / APNs）
  */
 export function PushDevicesSection() {
+  const t = useT();
   const queryClient = useQueryClient();
   const devicesQuery = useQuery(pushDevicesQueryOptions());
   const configQuery = useQuery(pushConfigQueryOptions());
@@ -817,7 +820,7 @@ export function PushDevicesSection() {
 
     if (providerTab === "bark") {
       if (!parsedBark) {
-        toast.error("请粘贴完整的 Bark 推送链接或 curl 命令");
+        toast.error(t("notify.barkInvalid"));
         return;
       }
       payload = {
@@ -827,7 +830,7 @@ export function PushDevicesSection() {
       };
     } else if (providerTab === "fcm") {
       if (!fcmProjectId.trim() || !fcmToken.trim() || !fcmAccessToken.trim()) {
-        toast.error("请填写完整的 FCM 项目 ID、设备令牌与访问令牌");
+        toast.error(t("notify.fcmInvalid"));
         return;
       }
       payload = {
@@ -851,7 +854,7 @@ export function PushDevicesSection() {
         valid = false;
       }
       if (!valid) {
-        toast.error("请填写以 https:// 开头的 UnifiedPush endpoint");
+        toast.error(t("notify.unifiedPushInvalid"));
         return;
       }
       payload = {
@@ -861,7 +864,7 @@ export function PushDevicesSection() {
       };
     } else {
       if (!apnsTopic.trim() || !apnsToken.trim() || !apnsBearerToken.trim()) {
-        toast.error("请填写完整的 APNs Topic、设备令牌与鉴权令牌");
+        toast.error(t("notify.apnsInvalid"));
         return;
       }
       payload = {
@@ -876,13 +879,13 @@ export function PushDevicesSection() {
 
     registerDevice.mutate(payload, {
       onSuccess: (created) => {
-        toast.success(`已添加推送设备：${created.label}`);
+        toast.success(t("notify.deviceAdded", { label: created.label }));
         resetAddDraft();
         setAddOpen(false);
       },
       onError: (error: Error) =>
         toast.fromError(error, {
-          fallback: "添加推送设备失败，请检查后重试。",
+          fallback: t("notify.deviceAddFailed"),
         }),
     });
   };
@@ -892,19 +895,19 @@ export function PushDevicesSection() {
     try {
       const outcome = await testPushDevice(deviceId);
       if (outcome.ok) {
-        toast.success("测试推送已发送，请在目标设备上查收。");
+        toast.success(t("notify.testPushSent"));
       } else {
         toast.error(
           outcome.error
-            ? formatUserError(outcome.error, "测试推送未能送达。")
-            : "测试推送未能送达。",
+            ? formatUserError(outcome.error, t("notify.testPushNotDelivered"))
+            : t("notify.testPushNotDelivered"),
         );
         if (outcome.invalidTokenRemoved) {
           void queryClient.invalidateQueries({ queryKey: pushDevicesKeys.all });
         }
       }
     } catch (error) {
-      toast.fromError(error, { fallback: "测试推送失败，请稍后重试。" });
+      toast.fromError(error, { fallback: t("notify.testPushFailed") });
     } finally {
       setTestingId(null);
     }
@@ -912,16 +915,16 @@ export function PushDevicesSection() {
 
   const handleRemoveDevice = async (device: PushDeviceView) => {
     const ok = await confirmDialog({
-      title: `移除推送设备「${device.label}」？`,
-      description: "移除后服务端将清理该设备凭据并停止发送离线提醒。",
-      confirmLabel: "移除",
+      title: t("notify.removeTitle", { label: device.label }),
+      description: t("notify.removeDesc"),
+      confirmLabel: t("notify.removeConfirm"),
       destructive: true,
     });
     if (!ok) return;
     deleteDevice.mutate(device.id, {
-      onSuccess: () => toast.success("已移除推送设备"),
+      onSuccess: () => toast.success(t("notify.deviceRemoved")),
       onError: (error: Error) =>
-        toast.fromError(error, { fallback: "移除推送设备失败，请稍后重试。" }),
+        toast.fromError(error, { fallback: t("notify.deviceRemoveFailed") }),
     });
   };
 
@@ -938,14 +941,12 @@ export function PushDevicesSection() {
           variant="outline"
         >
           <IconPlus className="size-3.5" />
-          {"添加推送设备"}
+          {t("notify.addDevice")}
         </Button>
       }
-      description={
-        "离开电脑时把 AI 回复、任务完成与审批提醒推送到手机（支持 Bark、FCM、APNs 与 UnifiedPush，凭据使用 AES-256-GCM 加密保存；推送默认不含回复正文）。"
-      }
+      description={t("notify.devicesSectionDesc")}
       settingItem="notifications.push-devices"
-      title={"移动端推送设备"}
+      title={t("notify.devicesSectionTitle")}
     >
       {androidBridge ? (
         <SettingsRow
@@ -956,15 +957,13 @@ export function PushDevicesSection() {
               type="button"
               variant="outline"
             >
-              {"打开设置"}
+              {t("notify.openSettings")}
             </Button>
           }
-          description={
-            "在手机上开启 UnifiedPush 离线推送、选择实时 / 均衡 / 省电三档后台策略并查看注册状态。"
-          }
+          description={t("notify.androidDesc")}
           icon={IconBrandAndroid}
           kind="control"
-          title={"Android 离线推送与后台策略"}
+          title={t("notify.androidTitle")}
         />
       ) : null}
       {devicesQuery.isPending ? (
@@ -978,18 +977,16 @@ export function PushDevicesSection() {
               type="button"
               variant="outline"
             >
-              {"重试"}
+              {t("common.retry")}
             </Button>
           }
           error={devicesQuery.error}
-          fallbackDescription="暂时无法读取推送设备列表，请稍后重试。"
-          title="推送设备列表读取失败"
+          fallbackDescription={t("notify.devicesLoadFailedDesc")}
+          title={t("notify.devicesLoadFailedTitle")}
         />
       ) : devices.length === 0 ? (
         <PageEmpty>
-          {
-            "还没有登记移动推送设备。点击上方「添加推送设备」，支持粘贴 Bark 链接 / curl、FCM 或 APNs。"
-          }
+          {t("notify.devicesEmpty")}
         </PageEmpty>
       ) : (
         <PageRows>
@@ -1007,10 +1004,10 @@ export function PushDevicesSection() {
                       variant="outline"
                     >
                       <IconSend className="size-3.5" />
-                      {"测试推送"}
+                      {t("notify.testPush")}
                     </Button>
                     <Button
-                      aria-label={`移除 ${device.label}`}
+                      aria-label={t("notify.removeDeviceAria", { label: device.label })}
                       disabled={deleteDevice.isPending}
                       onClick={() => void handleRemoveDevice(device)}
                       size="icon-sm"
@@ -1041,7 +1038,7 @@ export function PushDevicesSection() {
       )}
 
       <SettingsDialog
-        description="凭据在服务端加密保存，仅用于向你的移动设备推送任务与审批提醒。"
+        description={t("notify.addDialogDesc")}
         dirty={dialogDirty}
         footer={
           <>
@@ -1051,17 +1048,17 @@ export function PushDevicesSection() {
               type="button"
               variant="ghost"
             >
-              {"取消"}
+              {t("common.cancel")}
             </Button>
             <Button loading={registerDevice.isPending} type="submit">
               <IconPlus className="size-3.5" />
               {providerTab === "bark"
-                ? "添加 Bark 推送"
+                ? t("notify.addBark")
                 : providerTab === "fcm"
-                  ? "添加 FCM 设备"
+                  ? t("notify.addFcm")
                   : providerTab === "apns"
-                    ? "添加 APNs 设备"
-                    : "添加 UnifiedPush 设备"}
+                    ? t("notify.addApns")
+                    : t("notify.addUnifiedPush")}
             </Button>
           </>
         }
@@ -1075,11 +1072,11 @@ export function PushDevicesSection() {
         }}
         open={addOpen}
         testId="add-push-device-dialog"
-        title="添加移动推送设备"
+        title={t("notify.addDialogTitle")}
       >
         <div className="space-y-4">
           <SettingsTabs
-            ariaLabel="推送渠道"
+            ariaLabel={t("notify.providerTabsAria")}
             items={PUSH_PROVIDER_TABS}
             onChange={setProviderTab}
             value={providerTab}
@@ -1088,12 +1085,12 @@ export function PushDevicesSection() {
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor={labelInputId}>
-                {"设备备注名称（可选）"}
+                {t("notify.deviceLabel")}
               </FieldLabel>
               <Input
                 id={labelInputId}
                 onChange={(event) => setDeviceLabel(event.target.value)}
-                placeholder={"例如：我的主力手机"}
+                placeholder={t("notify.deviceLabelPlaceholder")}
                 value={deviceLabel}
               />
             </Field>
@@ -1101,30 +1098,29 @@ export function PushDevicesSection() {
             {providerTab === "bark" ? (
               <Field>
                 <FieldLabel htmlFor={barkInputId}>
-                  {"Bark 链接或 curl 命令"}
+                  {t("notify.barkLabel")}
                 </FieldLabel>
                 <Textarea
                   className="min-h-24 font-mono text-xs"
                   id={barkInputId}
                   onChange={(event) => setBarkInput(event.target.value)}
-                  placeholder={
-                    '例如：curl "https://api.day.app/你的Key/推送标题/推送内容"'
-                  }
+                  placeholder={t("notify.barkPlaceholder")}
                   value={barkInput}
                 />
                 <FieldDescription>
-                  {"直接从 Bark App 复制粘贴，自动提取服务器与 Key。"}
+                  {t("notify.barkHint")}
                 </FieldDescription>
                 {barkInput.trim() ? (
                   parsedBark ? (
                     <p className="text-success text-[13px]">
-                      {`已识别：${parsedBark.serverUrl} · Key ${maskKeyPreview(parsedBark.deviceKey)}`}
+                      {t("notify.barkRecognized", {
+                        server: parsedBark.serverUrl,
+                        key: maskKeyPreview(parsedBark.deviceKey),
+                      })}
                     </p>
                   ) : (
                     <p className="text-destructive text-xs">
-                      {
-                        "未识别出有效的 Bark 地址与 Key，请检查是否粘贴了完整 URL 或 curl 命令。"
-                      }
+                      {t("notify.barkUnrecognized")}
                     </p>
                   )
                 ) : null}
@@ -1144,12 +1140,12 @@ export function PushDevicesSection() {
                 </Field>
                 <Field>
                   <FieldLabel htmlFor={fcmTokenInputId}>
-                    {"FCM 设备令牌"}
+                    {t("notify.fcmTokenLabel")}
                   </FieldLabel>
                   <Input
                     id={fcmTokenInputId}
                     onChange={(event) => setFcmToken(event.target.value)}
-                    placeholder={"设备注册的 FCM Registration Token"}
+                    placeholder={t("notify.fcmTokenPlaceholder")}
                     value={fcmToken}
                   />
                 </Field>
@@ -1160,7 +1156,7 @@ export function PushDevicesSection() {
                   <SecretInput
                     id={fcmAccessInputId}
                     onChange={(event) => setFcmAccessToken(event.target.value)}
-                    placeholder={"服务端将加密保存，绝不明文落盘"}
+                    placeholder={t("notify.fcmAccessPlaceholder")}
                     value={fcmAccessToken}
                   />
                 </Field>
@@ -1180,12 +1176,12 @@ export function PushDevicesSection() {
                 </Field>
                 <Field>
                   <FieldLabel htmlFor={apnsTokenInputId}>
-                    {"APNs 十六进制设备令牌"}
+                    {t("notify.apnsTokenLabel")}
                   </FieldLabel>
                   <Input
                     id={apnsTokenInputId}
                     onChange={(event) => setApnsToken(event.target.value)}
-                    placeholder={"64 位十六进制 APNs Device Token"}
+                    placeholder={t("notify.apnsTokenPlaceholder")}
                     value={apnsToken}
                   />
                 </Field>
@@ -1196,15 +1192,18 @@ export function PushDevicesSection() {
                   <SecretInput
                     id={apnsBearerInputId}
                     onChange={(event) => setApnsBearerToken(event.target.value)}
-                    placeholder={"服务端加密保存"}
+                    placeholder={t("notify.apnsBearerPlaceholder")}
                     value={apnsBearerToken}
                   />
                 </Field>
                 <Field>
-                  <FieldLabel>{"APNs 推送环境"}</FieldLabel>
+                  <FieldLabel>{t("notify.apnsEnvLabel")}</FieldLabel>
                   <SettingsTabs
-                    ariaLabel="APNs 推送环境"
-                    items={APNS_ENV_TABS}
+                    ariaLabel={t("notify.apnsEnvAria")}
+                    items={APNS_ENV_TABS.map((item) => ({
+                      id: item.id,
+                      label: t(item.labelKey),
+                    }))}
                     onChange={setApnsEnv}
                     value={apnsEnv}
                   />
@@ -1223,22 +1222,16 @@ export function PushDevicesSection() {
                     value={upEndpoint}
                   />
                   <FieldDescription>
-                    {
-                      "Android 端在「设置 → 通知 → Android 离线推送与后台策略」启用后会自动登记 endpoint；也可以在这里手动粘贴分发器给出的 HTTPS endpoint。"
-                    }
+                    {t("notify.unifiedPushHint")}
                   </FieldDescription>
                 </Field>
                 {configQuery.data && !configQuery.data.unifiedPushEnabled ? (
                   <p className="text-destructive text-xs">
-                    {
-                      "服务端尚未启用 UnifiedPush：请设置 CHISABOT_PUSH_UNIFIEDPUSH_ENABLED=1 后重启服务端。"
-                    }
+                    {t("notify.unifiedPushDisabled")}
                   </p>
                 ) : null}
                 <p className="text-muted-foreground text-xs">
-                  {
-                    "UnifiedPush 推送默认不含回复正文，只发送通知类型与会话深链；同一会话的通知会按 collapse-id 折叠替换。"
-                  }
+                  {t("notify.unifiedPushNote")}
                 </p>
               </>
             )}
