@@ -130,6 +130,8 @@ function intersects(a, b) {
 function createCompactController({ screen, onChange, animate }) {
   /** @type {WeakMap<object, {restore: {bounds: object, maximized: boolean, fullScreen: boolean}, applying: boolean}>} */
   const states = new WeakMap();
+  /** 小窗里最大化/全屏离开小窗时记下进入小窗前的位置，还原/退出全屏时放回宽屏，避免窗口停在小窗尺寸却不再算小窗。 */
+  const pendingRestore = new WeakMap();
   /** 进行中的窗口动画：enter/leave 互相打断、窗口关闭时取消。 */
   const anims = new WeakMap();
   /** 同步执行 enter/leave 几何变更期间置位，用于屏蔽中间态 unmaximize/maximize 触发的冗余 IPC。 */
@@ -191,6 +193,7 @@ function createCompactController({ screen, onChange, animate }) {
     const state = states.get(win);
     if (!state) return;
     states.delete(win);
+    if (restore) pendingRestore.delete(win);
     // 进入动画还在跑就打断——窗口已经不算小窗了，别再把它往小窗里拉。
     cancelAnim(win);
     if (!win.isDestroyed()) {
@@ -237,8 +240,11 @@ function createCompactController({ screen, onChange, animate }) {
     const maximized = win.isMaximized();
     const fullScreen = win.isFullScreen();
     const currentBounds = win.getBounds();
+    const pending = pendingRestore.get(win);
+    if (pending) pendingRestore.delete(win);
     const restoreBounds =
-      maximized || fullScreen ? win.getNormalBounds() : currentBounds;
+      pending ??
+      (maximized || fullScreen ? win.getNormalBounds() : currentBounds);
     const display = screen.getDisplayMatching(currentBounds);
     const area = display.workArea;
     const [minWidth, minHeight] = win.getMinimumSize();
@@ -302,7 +308,21 @@ function createCompactController({ screen, onChange, animate }) {
     };
     const bail = () => {
       clearResizeThrottle();
-      if (isCompact(win)) leave(win, { restore: false });
+      const state = states.get(win);
+      if (!state) return;
+      if (!win.isDestroyed?.()) pendingRestore.set(win, state.restore.bounds);
+      leave(win, { restore: false });
+    };
+    const restorePending = () => {
+      const bounds = pendingRestore.get(win);
+      if (!bounds) return;
+      pendingRestore.delete(win);
+      if (win.isDestroyed?.() || isCompact(win)) return;
+      if (win.isMaximized?.() || win.isFullScreen?.()) return;
+      const current = win.getBounds();
+      if (current.width > LEAVE_WIDTH) return;
+      const area = screen.getDisplayMatching(current).workArea;
+      win.setBounds(clampToArea(bounds, area));
     };
     const checkCompactWidth = () => {
       lastResizeCheckAt = Date.now();
@@ -315,6 +335,8 @@ function createCompactController({ screen, onChange, animate }) {
     };
     win.on("maximize", bail);
     win.on("enter-full-screen", bail);
+    win.on("unmaximize", restorePending);
+    win.on("leave-full-screen", restorePending);
     win.on("resize", () => {
       const state = states.get(win);
       if (!state || state.applying) return;
@@ -338,6 +360,7 @@ function createCompactController({ screen, onChange, animate }) {
       transitioning.delete(win);
       restoring.delete(win);
       states.delete(win);
+      pendingRestore.delete(win);
     });
   }
 

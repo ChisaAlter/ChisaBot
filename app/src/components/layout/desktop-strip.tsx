@@ -13,7 +13,7 @@ export const DesktopStrip = memo(function DesktopStrip() {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上
     <div
-      className="desk-strip"
+      className="desk-strip z-desk-strip"
       onDoubleClick={(event) => {
         if ((event.target as HTMLElement).closest("button")) return;
         desktop.bridge.toggleMaximize();

@@ -1457,6 +1457,33 @@ export function findCssZIndexViolations(
   return found;
 }
 
+export function findZIndexLadderViolations(
+  rel: string,
+  cssText: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const ast = csstree.parse(cssText, { positions: true });
+  let prev: { name: string; value: number } | null = null;
+  csstree.walk(ast, {
+    visit: "Declaration",
+    enter(node) {
+      if (!node.property.startsWith("--z-")) return;
+      const value = Number(csstree.generate(node.value).trim());
+      if (!Number.isInteger(value)) return;
+      if (prev && value <= prev.value) {
+        found.push({
+          rule: "Rule 8 (canonical-z-index-tokens)",
+          file: rel,
+          line: node.loc?.start.line,
+          message: `z-index token ${node.property} (${value}) must be greater than ${prev.name} (${prev.value}) in the ladder`,
+        });
+      }
+      prev = { name: node.property, value };
+    },
+  });
+  return found;
+}
+
 export function findZIndexTokenViolations(
   rel: string,
   text: string,
@@ -1526,8 +1553,11 @@ function checkCanonicalZIndexTokens(): void {
   const appSrc = path.join(ROOT, "app", "src");
   for (const file of collectFiles(appSrc, (n) => n.endsWith(".css"))) {
     const rel = relPath(file);
-    for (const v of findCssZIndexViolations(rel, readFileSync(file, "utf8")))
-      violations.push(v);
+    const text = readFileSync(file, "utf8");
+    for (const v of findCssZIndexViolations(rel, text)) violations.push(v);
+    if (rel === "app/src/styles/tokens.css") {
+      for (const v of findZIndexLadderViolations(rel, text)) violations.push(v);
+    }
   }
   for (const file of collectFiles(appSrc, (n) =>
     SOURCE_EXTS.has(path.extname(n)),
