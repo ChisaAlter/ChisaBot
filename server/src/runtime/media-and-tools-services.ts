@@ -167,7 +167,10 @@ export async function createMediaAndToolsServices(deps: {
       const adopted = await deviceStore.adoptAskDefaults();
       if (adopted.length)
         console.log(
-          JSON.stringify({ type: "device-defaults-ask", count: adopted.length }),
+          JSON.stringify({
+            type: "device-defaults-ask",
+            count: adopted.length,
+          }),
         );
     } catch (error) {
       console.warn("adopting device ask defaults failed", error);
@@ -202,7 +205,9 @@ export async function createMediaAndToolsServices(deps: {
         }
       : {}),
   });
-  const vault = createVault(database, { encryptionKey: config.keyEncryptionKey });
+  const vault = createVault(database, {
+    encryptionKey: config.keyEncryptionKey,
+  });
   const github = createGithub(database, {
     vault,
     apiBase: config.githubApiBase,
@@ -315,7 +320,9 @@ export async function createMediaAndToolsServices(deps: {
     env: config.environment,
     userQuotaBytes: config.chatFilesUserQuotaBytes,
     scenarioVision: async () => {
-      const routes = await modelStack.scenarioRouting.config().catch(() => null);
+      const routes = await modelStack.scenarioRouting
+        .config()
+        .catch(() => null);
       const route = routes ? resolveScenarioRoute(routes, "vision") : null;
       if (!route?.model) return null;
       const connection = await modelStack
@@ -358,7 +365,9 @@ export async function createMediaAndToolsServices(deps: {
               (await modelStack.agentModels
                 .resolveModel(agentId)
                 .catch(() => null)) ??
-              (await modelStack.resolveRuntimeConnection()).model.defaultModel,
+              (
+                await modelStack.resolveRuntimeConnection()
+              ).model.defaultModel,
           ));
       return (await modelStack.modelCatalog.list()).models.find(
         (entry) => entry.id === id,
@@ -661,6 +670,7 @@ export async function createMediaAndToolsServices(deps: {
     personalNotifications,
     deliveryNotifications,
     personalNotificationSweep,
+    alertChannels,
     pages,
     chatFiles,
     chunkedUploads,

@@ -86,7 +86,10 @@ import {
   createPgUsageBreakdownStorage,
   createUsageBreakdownService,
 } from "../quotas/usage-breakdown";
-import { createModelCompleter, type ModelCompleterContext } from "../routing/model";
+import {
+  createModelCompleter,
+  type ModelCompleterContext,
+} from "../routing/model";
 import { createSystemUpdateService } from "../system-update";
 import type { TenantPackage } from "../tenant-package";
 import type { HermeticReplayHandle } from "../testing/hermetic-replay-model";
@@ -190,7 +193,11 @@ export function createTriageScenarioCompleter(options: {
             chain,
             chosenModel: modelId,
             outcome:
-              index === 0 ? (configured ? "resolved" : "inherited") : "fallback",
+              index === 0
+                ? configured
+                  ? "resolved"
+                  : "inherited"
+                : "fallback",
             detail:
               index === 0
                 ? null
@@ -475,6 +482,28 @@ export function createModelRuntimeStack(deps: {
       scenario: "triage",
     });
 
+  const makeMemoryReviewCompleter = (resolveConnection: RuntimeModelResolver) =>
+    createModelCompleter({
+      model: runtimeModel,
+      responseFormat: "json",
+      maxTokens: 1200,
+      timeoutMs: 30_000,
+      resolveConnection,
+      resolveApiKey: resolveRuntimeModelApiKey,
+      environment: modelEnv,
+      meter: modelCallMeter,
+      kind: "summary",
+      scenario: "memoryExtraction",
+    });
+  const memoryReviewModel = createScenarioCompleter({
+    scenario: "memoryExtraction",
+    consumer: "memory",
+    routing: scenarioRouting,
+    baseConnection: resolveRuntimeConnection,
+    completerFor: makeMemoryReviewCompleter,
+    log: logScenarioRouteEvent,
+  });
+
   const midTurnTriageModel = createTriageScenarioCompleter({
     routing: scenarioRouting,
     baseConnection: resolveRuntimeConnection,
@@ -533,8 +562,12 @@ export function createModelRuntimeStack(deps: {
       (await resolveRuntimeConnection()).model.defaultModel,
     missingCredential: async () => {
       const connection = await resolveRuntimeConnection();
-      return connection.model.useApiKey !== false && !connection.model.plan &&
-        !connection.apiKey && !connection.pooledKeys?.some((entry) => entry.apiKey);
+      return (
+        connection.model.useApiKey !== false &&
+        !connection.model.plan &&
+        !connection.apiKey &&
+        !connection.pooledKeys?.some((entry) => entry.apiKey)
+      );
     },
     catalog: modelCatalog,
   });
@@ -673,6 +706,7 @@ export function createModelRuntimeStack(deps: {
     agentModels,
     chooseSkills,
     reviewModel,
+    memoryReviewModel,
     midTurnTriageModel,
     triageClassifier,
     usageBreakdownService,

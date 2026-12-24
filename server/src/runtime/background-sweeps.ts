@@ -26,10 +26,7 @@ import {
   parseApprovalResult,
 } from "../approvals/types";
 import type { AuditInitiator, AuditStore } from "../audit";
-import {
-  createGroupConversations,
-  createGroupStore,
-} from "../channels/group";
+import { createGroupConversations, createGroupStore } from "../channels/group";
 import {
   createGroupTodoStore,
   groupTodoToolsForTurn,
@@ -55,10 +52,16 @@ import type { createDshToolGateway } from "../conversations/tool-gateway";
 import type { Database } from "../db/client";
 import type { DatabaseNotificationDriver } from "../db/listener";
 import { reasonWithoutStatement } from "../db/query-failure";
+import type { AlertChannels } from "../delivery/alert-channels";
 import type { LocalAgentService } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
 import { STALE_LOCK_SWEEP_MS } from "../local-conversations/run-support";
+import { startRuntimeMemoryReviewSweep } from "../memory-notes/review-runtime";
 import type { SignInService } from "../passwords/service";
+import {
+  createMcpHealthSweep,
+  type McpHealthStore,
+} from "../plugins/mcp-health";
 import type { PluginStore } from "../plugins/store";
 import { createPrivateShareCheck } from "../proactive/private-share";
 import {
@@ -70,12 +73,13 @@ import type {
   Responsibility,
   ResponsibilityStore,
 } from "../responsibilities/types";
+import type { ModelCompleter } from "../routing/model";
 import { createTurnRunner } from "../turns/run-turn";
 import { markUntrusted } from "../untrusted-content";
 import { repeatAfterEach, repeatWithBackoff } from "../work/loop";
 import { createWorkQueue, type WorkQueue } from "../work/queue";
 import { startHandoffAndSummarySweeps } from "./handoff-and-summary-sweeps";
-import type { TurnRunnerFn } from "./service-types";
+import type { MemoryNotesService, TurnRunnerFn } from "./service-types";
 
 /**
  * Starts and manages all background work loops: DSH recovery, responsibility dispatch,
@@ -95,6 +99,10 @@ export async function startBackgroundSweeps(deps: {
   componentStore: ComponentStore;
   auditStore: AuditStore;
   pluginStore: PluginStore;
+  mcpHealthStore?: McpHealthStore;
+  alertChannels?: AlertChannels;
+  memoryNotes?: MemoryNotesService;
+  memoryReviewModel?: ModelCompleter;
   approvalService: ApprovalService;
   approvalQueue: WorkQueue;
   authoriseQuestion: (question: PersonQuestion) => Promise<void>;
@@ -146,6 +154,10 @@ export async function startBackgroundSweeps(deps: {
     componentStore,
     auditStore,
     pluginStore,
+    mcpHealthStore,
+    alertChannels,
+    memoryNotes,
+    memoryReviewModel,
     approvalService,
     approvalQueue,
     authoriseQuestion,
@@ -668,6 +680,72 @@ export async function startBackgroundSweeps(deps: {
       logScenarioRouteEvent,
     });
 
+  const mcpHealthSweep = mcpHealthStore
+    ? createMcpHealthSweep({
+        store: mcpHealthStore,
+        listServers: async () =>
+          (await pluginStore.listServers()).map((server) => ({
+            id: server.id,
+            title: server.title,
+            provenance: server.provenance,
+            lastError: server.lastError,
+          })),
+        probeServer: async (serverId) => {
+          const result = await pluginStore.refreshTools(serverId, "mcp-health");
+          return {
+            ok: result.ok,
+            ...(result.error ? { error: result.error } : {}),
+          };
+        },
+        quarantineServer: async (serverId, by, reason) => {
+          await pluginStore.quarantineServer(serverId, by, reason);
+        },
+        alert: async (input) => {
+          if (!alertChannels?.configured) return;
+          await alertChannels.dispatch({
+            id: `mcp-health:${input.serverId}:${input.at}`,
+            status: "firing",
+            title: `MCP 服务器「${input.title}」连续 ${input.consecutiveTimeouts} 次超时，已自动摘除`,
+            message: `检测时间：${input.at}\n服务器：${input.title}（${input.serverId}）\n最后错误：${input.error}`,
+            incidentId: `mcp-health:${input.serverId}`,
+            checks: ["mcp"],
+            startedAt: input.at,
+            changedAt: input.at,
+            recoveredAt: null,
+          });
+        },
+      })
+    : undefined;
+  const mcpHealthLoop = mcpHealthSweep
+    ? repeatAfterEach(async () => {
+        try {
+          const report = await mcpHealthSweep.runOnce();
+          if (
+            report.checked.length ||
+            report.failed.length ||
+            report.quarantined.length ||
+            report.alerted.length
+          ) {
+            console.info(JSON.stringify({ type: "mcp-health", ...report }));
+          }
+        } catch (error) {
+          console.warn(
+            "[mcp-health] a sweep could not run:",
+            reasonWithoutStatement(error),
+          );
+        }
+      }, 60_000)
+    : undefined;
+
+  const memoryReviewLoop =
+    memoryNotes && memoryReviewModel
+      ? startRuntimeMemoryReviewSweep({
+          database,
+          memoryNotes,
+          memoryReviewModel,
+        })
+      : undefined;
+
   const lockSweep = config.releaseLocksOnStart
     ? repeatWithBackoff({
         delaysMs: [STALE_LOCK_SWEEP_MS],
@@ -681,13 +759,18 @@ export async function startBackgroundSweeps(deps: {
           return Boolean(report.threads || report.runs);
         },
         onError(error) {
-          console.warn("sweeping expired conversation locks failed", reasonWithoutStatement(error));
+          console.warn(
+            "sweeping expired conversation locks failed",
+            reasonWithoutStatement(error),
+          );
         },
       })
     : undefined;
 
   function stopSyncSweeps() {
     lockSweep?.stop();
+    mcpHealthLoop?.stop();
+    memoryReviewLoop?.stop();
     stopSearchBackfill();
     responsibilitySweep.stop();
     wakeUpSweep.stop();

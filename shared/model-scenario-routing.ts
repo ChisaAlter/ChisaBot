@@ -113,7 +113,8 @@ export const MODEL_SCENARIO_LABELS: Record<
   },
   triage: {
     label: "直插分诊（triage）",
-    description: "写工具或审批阻塞期的轻量非阻塞意图分诊（修订 vs 并行后台），要求低延迟",
+    description:
+      "写工具或审批阻塞期的轻量非阻塞意图分诊（修订 vs 并行后台），要求低延迟",
   },
   test: {
     label: "自检（test）",
@@ -353,6 +354,7 @@ export const SCENARIO_ROUTE_CONSUMERS = [
   "suggestions",
   "completion",
   "triage",
+  "memory",
   "dry-run",
 ] as const;
 export type ScenarioRouteConsumer = (typeof SCENARIO_ROUTE_CONSUMERS)[number];
@@ -432,8 +434,8 @@ export const SCENARIO_WIRING: Record<
     note: "压缩 / 摘要会话改用本场景链而非 chat。",
   },
   memoryExtraction: {
-    state: "unwired",
-    note: "消费方尚未落地，当前配置已保存待生效。",
+    state: "wired-completer",
+    note: "空闲后自动记忆复盘按主备链依次尝试，任一成功即返回。",
   },
   review: {
     state: "wired-completer",

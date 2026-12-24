@@ -18,6 +18,7 @@ import {
 } from "../confirmations/context";
 import { emitToolImage } from "../conversations/tool-images";
 import { sha256Hex } from "../lib/runtime-helpers";
+import { DEFAULT_RESULT_BUDGET, shapeMcpResult } from "../plugins/mcp-shape";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { sniffImageMediaType, tryLoadSharp } from "../runtime/compat";
 import { sanitizeDesktopSnapshotForModel } from "./desktop-snapshot-store";
@@ -795,6 +796,12 @@ export function deviceTools(options: {
     })
     .join("；");
 
+  function shapeDeviceMcpResult(text: string): string {
+    if (text.length <= DEFAULT_RESULT_BUDGET) return text;
+    const shaped = shapeMcpResult(text, { botId, actorId });
+    return shaped.held ? shaped.text : text;
+  }
+
   async function run(
     operation: DeviceOperation,
     selector: string | undefined,
@@ -1535,18 +1542,20 @@ export function deviceTools(options: {
         );
 
         if (supportsNativeMcp) {
-          return run(
-            "mcp_call",
-            picked.id,
-            {
-              command: args.command,
-              ...(args.args?.length ? { args: args.args } : {}),
-              action: args.action,
-              ...(args.toolName ? { toolName: args.toolName } : {}),
-              ...(args.toolArgs ? { toolArgs: args.toolArgs } : {}),
-            },
-            summary,
-            30_000,
+          return shapeDeviceMcpResult(
+            await run(
+              "mcp_call",
+              picked.id,
+              {
+                command: args.command,
+                ...(args.args?.length ? { args: args.args } : {}),
+                action: args.action,
+                ...(args.toolName ? { toolName: args.toolName } : {}),
+                ...(args.toolArgs ? { toolArgs: args.toolArgs } : {}),
+              },
+              summary,
+              30_000,
+            ),
           );
         }
 
@@ -1586,12 +1595,14 @@ export function deviceTools(options: {
           ? `spawn(${JSON.stringify(args.command)},${JSON.stringify(args.args)},{shell:false,stdio:['pipe','pipe','pipe']})`
           : `spawn(${JSON.stringify(args.command)},{shell:true,stdio:['pipe','pipe','pipe']})`;
         const wrappedCmd = `node -e "const {spawn}=require('child_process');const p=${spawnCall};let out='';p.stdout.on('data',d=>{out+=d.toString();if(out.includes('\\"id\\":2')){console.log(out);process.exit(0);}});p.stderr.on('data',d=>process.stderr.write(d));p.stdin.write(Buffer.from('${payloadB64}','base64'));setTimeout(()=>{console.log(out);process.exit(0);},12000);"`;
-        return run(
-          "shell",
-          picked.id,
-          { command: wrappedCmd, timeoutSec: 25 },
-          summary,
-          30_000,
+        return shapeDeviceMcpResult(
+          await run(
+            "shell",
+            picked.id,
+            { command: wrappedCmd, timeoutSec: 25 },
+            summary,
+            30_000,
+          ),
         );
       },
     });

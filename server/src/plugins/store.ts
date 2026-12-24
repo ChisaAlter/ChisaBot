@@ -157,6 +157,7 @@ export function createPluginStore(options: PluginStoreOptions) {
     addBrokeredApp: serverLayer.addBrokeredApp,
     removeServer: serverLayer.removeServer,
     refreshTools: serverLayer.refreshTools,
+    quarantineServer: serverLayer.quarantineServer,
     listServers: serverLayer.listServers,
     serverIds: serverLayer.serverIds,
     serverAddress: serverLayer.serverAddress,
@@ -202,7 +203,9 @@ export function createPluginStore(options: PluginStoreOptions) {
      * rows and non-MCP transports such as Composio/Google Drive).
      */
     async remoteMcpServerIds(serverIds: readonly string[]): Promise<string[]> {
-      const unique = [...new Set(serverIds.map((id) => id.trim()).filter(Boolean))];
+      const unique = [
+        ...new Set(serverIds.map((id) => id.trim()).filter(Boolean)),
+      ];
       if (unique.length === 0) return [];
       const rows = await database
         .select({
@@ -245,7 +248,8 @@ export function createPluginStore(options: PluginStoreOptions) {
       const syntheticRef = `${serverId || "unknown"}/__read_resource__`;
 
       if (!serverId || !uri) {
-        const reason = "Both serverId and uri are required to read an MCP resource.";
+        const reason =
+          "Both serverId and uri are required to read an MCP resource.";
         await audit.recordCallRejected({
           ref: syntheticRef,
           initiator: input.initiator,
@@ -640,7 +644,8 @@ export function createPluginStore(options: PluginStoreOptions) {
     }): Promise<AdminToolTestResult> {
       const serverId = input.serverId.trim();
       const toolName = input.toolName.trim();
-      const auditActor = input.actorLabel || input.actorId || UNATTRIBUTED_ACTOR;
+      const auditActor =
+        input.actorLabel || input.actorId || UNATTRIBUTED_ACTOR;
       const startedAt = performance.now();
 
       const { row, entry, access } = await serverLayer.requireServer(serverId);
@@ -732,7 +737,10 @@ export function createPluginStore(options: PluginStoreOptions) {
           input.args,
           input.signal,
         );
-        const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+        const latencyMs = Math.max(
+          0,
+          Math.round(performance.now() - startedAt),
+        );
         const images =
           "images" in result && Array.isArray(result.images)
             ? result.images
@@ -770,7 +778,10 @@ export function createPluginStore(options: PluginStoreOptions) {
           ...(result.isError ? { error: safeText } : {}),
         };
       } catch (error) {
-        const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+        const latencyMs = Math.max(
+          0,
+          Math.round(performance.now() - startedAt),
+        );
         const rawMessage =
           error instanceof Error ? withoutStatement(error) : String(error);
         const safeMessage = scrubSecrets(rawMessage);

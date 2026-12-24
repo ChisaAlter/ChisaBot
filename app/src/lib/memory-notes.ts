@@ -4,6 +4,9 @@ import type {
   MemoryBotSetting,
   MemoryKind,
   MemoryNoteView,
+  MemoryReviewBatchView,
+  MemoryReviewConfig,
+  MemoryReviewUndoResult,
   MemoryTidyLast,
   MemoryTidyPreview,
   MemoryTidyResult,
@@ -15,6 +18,7 @@ export const memoryNoteKeys = {
   all: ["memory-notes"] as const,
   list: ["memory-notes", "list"] as const,
   tidyLast: ["memory-notes", "tidy-last"] as const,
+  review: ["memory-notes", "review"] as const,
 };
 
 export type MemoryNotesPayload = {
@@ -184,4 +188,50 @@ export async function undoMemoryTidy(
     fallback: "撤销整理失败，请重试",
   });
   return (await response.json()) as MemoryTidyUndoResult;
+}
+
+export type MemoryReviewPayload = {
+  config: MemoryReviewConfig;
+  last: MemoryReviewBatchView | null;
+};
+
+export function memoryReviewQueryOptions() {
+  return queryOptions({
+    queryKey: memoryNoteKeys.review,
+    queryFn: async ({ signal }): Promise<MemoryReviewPayload> => {
+      const response = await client("/api/memory-notes/review", {
+        fallback: "无法加载自动复盘设置",
+        signal,
+      });
+      const body = (await response
+        .json()
+        .catch(() => null)) as MemoryReviewPayload | null;
+      if (!body?.config) throw new Error("无法加载自动复盘设置");
+      return { config: body.config, last: body.last ?? null };
+    },
+    staleTime: 0,
+  });
+}
+
+export async function setMemoryReviewConfig(
+  patch: Partial<MemoryReviewConfig>,
+): Promise<MemoryReviewConfig> {
+  const response = await client("/api/memory-notes/review/config", {
+    method: "PUT",
+    body: patch,
+    fallback: "保存失败，请重试",
+  });
+  const body = (await response.json()) as { config: MemoryReviewConfig };
+  return body.config;
+}
+
+export async function undoMemoryReview(
+  batchId: string,
+): Promise<MemoryReviewUndoResult> {
+  const response = await client("/api/memory-notes/review/undo", {
+    method: "POST",
+    body: { batchId },
+    fallback: "撤销失败，请重试",
+  });
+  return (await response.json()) as MemoryReviewUndoResult;
 }

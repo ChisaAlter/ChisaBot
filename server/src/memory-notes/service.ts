@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { scanContentSafety } from "../../../shared/content-safety-scanner";
 import {
   canModifyMemoryNote,
   canReadMemoryRowFields,
@@ -10,10 +9,15 @@ import {
   MEMORY_KIND_LABELS,
   MEMORY_KINDS,
   MEMORY_LIMITS,
+  MEMORY_REVIEW_LIMITS,
   MEMORY_VISIBILITIES,
   type MemoryBotSetting,
   type MemoryKind,
   type MemoryNoteView,
+  type MemoryReviewAction,
+  type MemoryReviewBatchView,
+  type MemoryReviewConfig,
+  type MemoryReviewUndoResult,
   type MemoryTidyLast,
   type MemoryTidyPreview,
   type MemoryTidyResult,
@@ -31,6 +35,21 @@ import { isTurnTainted } from "../confirmations/context";
 import type { Database } from "../db/client";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
+import {
+  applyMemoryReview,
+  getMemoryReviewConfig,
+  lastMemoryReviewBatch,
+  listMemoryReviewBatches,
+  MEMORY_REVIEW_SCHEMA,
+  setMemoryReviewConfig,
+  undoMemoryReview,
+} from "./review";
+import {
+  appendTaintedMarker,
+  assertSafeMemoryInput,
+  MemoryNoteError,
+  TAINTED_MEMORY_MARKER,
+} from "./safety";
 import {
   compareMemoryKindId,
   filterReadableMemoryNotes,
@@ -78,102 +97,13 @@ type Row = {
   updated_at: Date | string;
 };
 
-export class MemoryNoteError extends Error {}
-
-export const TAINTED_MEMORY_MARKER = "[inferred:tainted]";
-
-const PRIVATE_KEY_PEM_RE =
-  /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|PGP\s+|ENCRYPTED\s+)?PRIVATE\s+KEY-----/;
-const HIGH_RISK_CREDENTIAL_RE =
-  /(?:^|[\s"'`=:(/[{])(?:sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}\b|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|github_pat_[A-Za-z0-9_]{20,}\b|xox[baprs]-[A-Za-z0-9-]{12,}\b|AKIA[0-9A-Z]{16}\b|AIza[0-9A-Za-z_-]{30,}\b)|(?:\bBearer\s+eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)|\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s"']+:[^@\s"']+/i;
-const PASSWORD_SECRET_ASSIGN_RE =
-  /(?:\b(?:password|passwd|passphrase|secret_?key|api_?key|access_?token|refresh_?token|private_?key)\b|(?:登录密码|支付密码|交易密码|银行卡密码|密码|私钥))\s*(?:[:=：]|是|为)\s*["']?[A-Za-z0-9!@#$%^&*_+\-=.~]{6,}["']?/i;
-const KEYWORD_CARD_NUMBER_RE =
-  /(?:银行卡|卡号|信用卡|借记卡|储蓄卡|card\s*(?:no|number)?)\s*(?:[:=：]|是|为)?\s*(?:\d[\s-]?){12,18}\d/i;
-const STANDALONE_CARD_CANDIDATE_RE = /(?<!\d)(?:\d[\s-]?){13,18}\d(?!\d)/g;
-const CARD_BIN_RE =
-  /^(?:4\d{15}|5[1-5]\d{14}|2(?:2[2-9][1-9]|[3-6]\d\d|7[01]\d|720)\d{12}|3[47]\d{13}|62\d{14,17}|6011\d{12}|65\d{14}|35(?:2[89]|[3-8]\d)\d{12})$/;
-const OTP_CODE_RE =
-  /(?:一次性验证码|短信验证码|邮箱验证码|验证码|动态口令|动态码|校验码|otp|verification\s*code|2fa\s*code|auth\s*code)\s*(?:[:=：]|是|为)?\s*\d{4,8}\b/i;
-
-function isValidLuhn(digits: string): boolean {
-  let sum = 0;
-  let shouldDouble = false;
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let digit = digits.charCodeAt(i) - 48;
-    if (digit < 0 || digit > 9) return false;
-    if (shouldDouble) {
-      digit *= 2;
-      if (digit > 9) digit -= 9;
-    }
-    sum += digit;
-    shouldDouble = !shouldDouble;
-  }
-  return sum % 10 === 0;
-}
-
-/**
- * 轻量高危凭据/密码/私钥/银行卡/一次性验证码检测，避免误伤普通手机号、订单号或金额文本。
- */
-export function detectSensitiveMemorySecret(text: string): string | null {
-  if (!text) return null;
-  if (PRIVATE_KEY_PEM_RE.test(text)) return "私钥内容";
-  if (HIGH_RISK_CREDENTIAL_RE.test(text)) return "高危凭据或密钥";
-  if (PASSWORD_SECRET_ASSIGN_RE.test(text)) return "密码或密钥字段";
-  if (OTP_CODE_RE.test(text)) return "一次性验证码";
-  if (KEYWORD_CARD_NUMBER_RE.test(text)) return "银行卡号";
-  STANDALONE_CARD_CANDIDATE_RE.lastIndex = 0;
-  let match: RegExpExecArray | null = STANDALONE_CARD_CANDIDATE_RE.exec(text);
-  while (match !== null) {
-    const digits = match[0].replace(/[\s-]/g, "");
-    if (CARD_BIN_RE.test(digits) && isValidLuhn(digits)) {
-      STANDALONE_CARD_CANDIDATE_RE.lastIndex = 0;
-      return "银行卡号";
-    }
-    match = STANDALONE_CARD_CANDIDATE_RE.exec(text);
-  }
-  STANDALONE_CARD_CANDIDATE_RE.lastIndex = 0;
-  return null;
-}
-
-export function assertSafeMemoryInput(fields: {
-  subject: string | null;
-  content: string;
-  context: string | null;
-}): void {
-  const checks: Array<[string, string | null]> = [
-    ["主题", fields.subject],
-    ["正文", fields.content],
-    ["情境", fields.context],
-  ];
-  for (const [label, value] of checks) {
-    if (!value) continue;
-    const safety = scanContentSafety(value, { source: `memory:${label}` });
-    if (safety.level === "block") {
-      const reason =
-        safety.findings.find((f) => f.severity === "block")?.message ??
-        "包含高风险控制符或安全载荷";
-      throw new MemoryNoteError(
-        `记忆${label}触发安全拦截（${reason}），已拒绝保存。`,
-      );
-    }
-    const secretKind = detectSensitiveMemorySecret(value);
-    if (secretKind) {
-      throw new MemoryNoteError(
-        `记忆${label}疑似包含${secretKind}，严禁写入长期记忆。`,
-      );
-    }
-  }
-}
-
-export function appendTaintedMarker(contextValue: string | null): string {
-  if (!contextValue) return TAINTED_MEMORY_MARKER;
-  if (contextValue.includes(TAINTED_MEMORY_MARKER)) return contextValue;
-  const suffix = ` ${TAINTED_MEMORY_MARKER}`;
-  const maxPrefix = MEMORY_LIMITS.context - suffix.length;
-  const prefix = contextValue.slice(0, Math.max(0, maxPrefix)).trimEnd();
-  return prefix ? `${prefix}${suffix}` : TAINTED_MEMORY_MARKER;
-}
+export {
+  appendTaintedMarker,
+  assertSafeMemoryInput,
+  detectSensitiveMemorySecret,
+  MemoryNoteError,
+  TAINTED_MEMORY_MARKER,
+} from "./safety";
 
 function withTaintedMarker(contextValue: string | null): string | null {
   if (!isTurnTainted()) return contextValue;
@@ -629,10 +559,9 @@ function buildDynamicRecall(
       ? `${neutralizeRecallText(row.subject).slice(0, 200)}：`
       : "";
     const flat = neutralizeRecallText(
-      (
-        row.content.includes("\n")
-          ? row.content.replace(MULTI_NEWLINE_RE, "；")
-          : row.content
+      (row.content.includes("\n")
+        ? row.content.replace(MULTI_NEWLINE_RE, "；")
+        : row.content
       ).slice(0, 400),
     );
     const contextText = row.context
@@ -879,6 +808,7 @@ export function createMemoryNotes(
         PRIMARY KEY (owner_user_id, agent_id)
       );
       ${TIDY_SCHEMA}
+      ${MEMORY_REVIEW_SCHEMA}
     `);
   }
 
@@ -1288,7 +1218,10 @@ export function createMemoryNotes(
       throw new MemoryNoteError(
         "找不到这条记忆（可能已经删了或属于只读公共知识库）。",
       );
-    if (isSharedVisibility(currentVisibility) || isSharedVisibility(visibility)) {
+    if (
+      isSharedVisibility(currentVisibility) ||
+      isSharedVisibility(visibility)
+    ) {
       evictAllContextCache();
     } else {
       evictOwnerContextCache(row.owner_user_id);
@@ -1369,6 +1302,50 @@ export function createMemoryNotes(
   }
   async function lastDream(owner: string): Promise<MemoryTidyLast | null> {
     return await lastTidy(tidySql, owner);
+  }
+
+  async function reviewConfig(owner: string): Promise<MemoryReviewConfig> {
+    return await getMemoryReviewConfig(sql, owner);
+  }
+  async function setReviewConfig(
+    owner: string,
+    patch: Partial<MemoryReviewConfig>,
+  ): Promise<MemoryReviewConfig> {
+    return await setMemoryReviewConfig(sql, owner, patch);
+  }
+  async function lastReview(
+    owner: string,
+  ): Promise<MemoryReviewBatchView | null> {
+    return await lastMemoryReviewBatch(sql, owner);
+  }
+  async function listReviews(
+    owner: string,
+    limit = 10,
+  ): Promise<MemoryReviewBatchView[]> {
+    return await listMemoryReviewBatches(sql, owner, limit);
+  }
+  async function applyReview(
+    owner: string,
+    input: {
+      agentId: string | null;
+      threadId: string | null;
+      actions: readonly MemoryReviewAction[];
+    },
+  ): Promise<MemoryReviewBatchView | null> {
+    const batch = await applyMemoryReview(tidySql, owner, input);
+    if (batch) evictOwnerContextCache(owner);
+    return batch;
+  }
+  async function undoReview(
+    owner: string,
+    batchId: string,
+  ): Promise<MemoryReviewUndoResult> {
+    const result = await undoMemoryReview(tidySql, owner, batchId, {
+      deletedBotIds: await loadDeletedBotIds(),
+      isBotDeleted: (agentId) => isBotDeleted(agentId),
+    });
+    if (result.restored > 0) evictOwnerContextCache(owner);
+    return result;
   }
 
   async function botEnabled(owner: string, agentId: string) {
@@ -1725,6 +1702,25 @@ export function createMemoryNotes(
         },
       ),
       tool(
+        "memory_review_undo",
+        "撤销最近一次自动记忆复盘（memory-review）：把自动新增/修改/删除的笔记恢复到复盘前。用户说「撤销自动复盘」「把自动记的恢复回去」时调用；batchId 不填就撤销最近一次。",
+        z.strictObject({ batchId: z.string().max(64).optional() }),
+        async ({ batchId }) => {
+          if (toolOptions.isGroupChat) {
+            return `${REFUSAL_MARKER} 群聊中不会恢复私人记忆，请在私聊中操作。`;
+          }
+          const target = batchId ?? (await lastReview(owner))?.batchId;
+          if (!target)
+            return "没有可以撤销的自动复盘（最近 7 天没有自动复盘过，或者已经撤销了）。";
+          const res = await undoReview(owner, target);
+          if (!res.restored && !res.skipped)
+            return "这次自动复盘已经撤销过，或者已超过 7 天，没有可以恢复的。";
+          return res.skipped
+            ? `已恢复 ${res.restored} 条；${res.skipped} 条复盘后又改过，没有覆盖。`
+            : `已恢复自动复盘前的 ${res.restored} 条记忆。`;
+        },
+      ),
+      tool(
         "knowledge_save",
         "将重要文档、读书笔记、技术资料或网页精华存入用户的「个人知识库（第二大脑）」，带标题与出处，方便日后通过 knowledge_search 检索引用。",
         z.strictObject({
@@ -1857,6 +1853,35 @@ export function createMemoryNotes(
         .parse(await c.req.json());
       return c.json(await undoDream(c.var.actor.id, batchId));
     });
+    app.get("/review", async (c) =>
+      c.json({
+        config: await reviewConfig(c.var.actor.id),
+        last: await lastReview(c.var.actor.id),
+      }),
+    );
+    app.put("/review/config", async (c) => {
+      const body = z
+        .strictObject({
+          enabled: z.boolean().optional(),
+          idleMinutes: z
+            .number()
+            .int()
+            .min(MEMORY_REVIEW_LIMITS.idleMinutesMin)
+            .max(MEMORY_REVIEW_LIMITS.idleMinutesMax)
+            .optional(),
+        })
+        .parse(await c.req.json());
+      return c.json({ config: await setReviewConfig(c.var.actor.id, body) });
+    });
+    app.get("/review/history", async (c) =>
+      c.json({ batches: await listReviews(c.var.actor.id, 10) }),
+    );
+    app.post("/review/undo", async (c) => {
+      const { batchId } = z
+        .strictObject({ batchId: z.string().min(1).max(80) })
+        .parse(await c.req.json());
+      return c.json(await undoReview(c.var.actor.id, batchId));
+    });
     app.patch("/:id", async (c) => {
       const input = noteBody.partial().parse(await c.req.json());
       return c.json({
@@ -1911,6 +1936,12 @@ export function createMemoryNotes(
     dream,
     undoDream,
     lastDream,
+    reviewConfig,
+    setReviewConfig,
+    lastReview,
+    listReviews,
+    applyReview,
+    undoReview,
     botEnabled,
     setBot,
     botSettings,

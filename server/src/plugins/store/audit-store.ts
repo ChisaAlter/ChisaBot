@@ -139,6 +139,33 @@ export function createPluginAuditStore(auditStore: AuditStore) {
       });
     },
 
+    async recordServerQuarantined(input: {
+      serverId: string;
+      by: string;
+      reason: string;
+      released: Array<{ ref: string; agentId: string }>;
+    }): Promise<void> {
+      await recordAuditEvent(auditStore, {
+        eventType: "configuration.changed",
+        targetType: "mcp_server",
+        targetId: input.serverId,
+        payload: {
+          actor: input.by,
+          change: "mcp_server_quarantined",
+          server: input.serverId,
+          reason: input.reason.slice(0, 400),
+          ...(input.released.length > 0
+            ? {
+                releasedGrants: input.released.map((grant) => grant.ref),
+                bots: [
+                  ...new Set(input.released.map((grant) => grant.agentId)),
+                ],
+              }
+            : {}),
+        },
+      });
+    },
+
     async recordStrandedGrants(input: {
       serverId: string;
       actor: string;
