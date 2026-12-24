@@ -1,5 +1,7 @@
 # ChisaBot 信任页（Trust Center）
 
+English: [English](en/TRUST.md)
+
 > **模板声明**：本文是面向客户与采购方的信任页模板，尚未经执业律师或合规顾问审阅。正式发布前请由运营主体补全 `[占位]` 信息（公司主体、注册地、认证状态、联系邮箱等），并确保与[隐私政策](PRIVACY.md)、[数据处理协议](DPA.md)、[安全白皮书](SECURITY_WHITEPAPER.md)及实际部署一致。
 
 ## 1. 我们如何保护你的数据

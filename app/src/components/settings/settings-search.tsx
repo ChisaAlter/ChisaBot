@@ -9,7 +9,9 @@ import {
   useWindowEvent,
 } from "@/hooks";
 import { isComposing } from "@/lib/composing";
+import { useLocale, useT } from "@/lib/i18n";
 import { scrollIntoViewWithin } from "@/lib/scroll-within";
+import { settingsItemFind } from "@/lib/settings/i18n";
 import { locateSettingItem, settingTarget } from "@/lib/settings/locate";
 import {
   findEntry,
@@ -191,7 +193,11 @@ export function useSettingsSearch(viewer: SettingsViewer) {
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const sidebar = useOptionalSidebar();
-  const hits = useMemo(() => searchSettings(query, viewer), [query, viewer]);
+  const locale = useLocale();
+  const hits = useMemo(
+    () => searchSettings(query, viewer, 12, locale),
+    [query, viewer, locale],
+  );
   const updateQuery = (next: string) => {
     setQuery(next);
     setActive(0);
@@ -264,6 +270,7 @@ export function useSettingsSearch(viewer: SettingsViewer) {
 export type SettingsSearch = ReturnType<typeof useSettingsSearch>;
 
 export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
+  const t = useT();
   const parked = useContext(RailParked);
   const { query, setQuery, hits, active, setActive, inputRef, go } = search;
   return (
@@ -279,7 +286,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
         aria-autocomplete="list"
         aria-controls={parked ? undefined : "settings-search-results"}
         aria-expanded={Boolean(query.trim())}
-        aria-label="搜索设置"
+        aria-label={t("settings.search.aria")}
         className="settings-search-input"
         data-testid="settings-search"
         dir="auto"
@@ -301,7 +308,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
             event.preventDefault();
           }
         }}
-        placeholder="搜索"
+        placeholder={t("settings.search.placeholder")}
         ref={inputRef}
         role="combobox"
         type="text"
@@ -309,7 +316,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
       />
       {query ? (
         <button
-          aria-label="清空搜索"
+          aria-label={t("settings.search.clear")}
           className="settings-search-clear"
           onClick={() => {
             setQuery("");
@@ -329,6 +336,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
 }
 
 export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
+  const t = useT();
   const parked = useContext(RailParked);
   const { query, hits, active, setActive, go } = search;
   if (!hits.length)
@@ -339,16 +347,16 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
         role="status"
       >
         <p className="settings-search-empty-t">
-          没有找到「{query.trim()}」相关的设置
+          {t("settings.search.emptyTitle", { query: query.trim() })}
         </p>
         <p className="settings-search-empty-s">
-          换个说法试试，比如「模型」「密钥」「电脑」「完全访问」。
+          {t("settings.search.emptyHint")}
         </p>
       </div>
     );
   return (
     <div
-      aria-label="搜索结果"
+      aria-label={t("settings.search.resultsAria")}
       className="settings-search-list"
       id={parked ? undefined : "settings-search-results"}
       role="listbox"
@@ -392,6 +400,7 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
  * 普通的 `#某个id` 也一样处理。页面的数据是异步来的，所以最多等 4 秒。
  */
 export function SettingsFind() {
+  const locale = useLocale();
   const parked = useContext(RailParked);
   const hash = useRouterState({ select: (state) => state.location.hash });
   const pathname = useRouterState({
@@ -401,13 +410,15 @@ export function SettingsFind() {
     !parked &&
       hash &&
       !(pathname === "/settings" && GENERAL_SECTIONS.some(({ id }) => id === hash))
-      ? `${pathname}#${hash}`
+      ? `${pathname}#${hash}#${locale}`
       : false,
     (_key, signal) => {
       const raw = decodeSettingsHash(hash);
       const entry = raw.startsWith("find=") ? findEntry(raw.slice(5)) : null;
       const itemId = entry?.item ? `${entry.page.id}.${entry.item.id}` : null;
-      const text = entry?.item?.find ?? null;
+      const text = entry?.item
+        ? settingsItemFind(entry.page.id, entry.item, locale)
+        : null;
       const reveal = entry?.item?.reveal;
       if (raw.startsWith("find=") && !itemId) return;
       let timer: ReturnType<typeof setTimeout> | undefined;

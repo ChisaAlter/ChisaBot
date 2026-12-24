@@ -7,6 +7,7 @@ import { useState } from "react";
 import { PageRows, PageShell } from "@/components/layout/page-shell";
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
 import { BusySendModePreference } from "@/components/settings/busy-send-mode-preference";
+import { LanguagePreference } from "@/components/settings/language-preference";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
 import { SettingsRow } from "@/components/settings/settings-primitives";
 import { ShowThinkingPreference } from "@/components/settings/show-thinking-preference";
@@ -24,8 +25,10 @@ import {
   useHotkeyOverrides,
 } from "@/lib/hotkeys/hotkeys";
 import { openShortcutsDialog } from "@/lib/hotkeys/use-hotkey";
-import { pageHead } from "@/lib/page-title";
+import { type MessageKey, useLocale, useT } from "@/lib/i18n";
+import { pageHeadKey } from "@/lib/page-title";
 import { pcBridge, usePcLocal } from "@/lib/pc-bridge";
+import { generalSectionTitle } from "@/lib/settings/i18n";
 import {
   DESKTOP_PREFERENCES,
   generalSectionForHash,
@@ -35,7 +38,7 @@ import { decodeSettingsHash } from "@/lib/settings/tab-hash";
 const CHEATSHEET_HOTKEYS = [...ALL_HOTKEYS, ...LIGHTBOX_HOTKEYS];
 
 export const Route = createFileRoute("/_authed/settings/")({
-  head: () => pageHead("设置"),
+  head: () => pageHeadKey("page.settings"),
   beforeLoad: ({ location }) => {
     if (
       decodeSettingsHash(location.hash) ===
@@ -60,16 +63,21 @@ export const Route = createFileRoute("/_authed/settings/")({
 });
 
 function RouteComponent() {
+  const locale = useLocale();
   const section = useRouterState({
     select: ({ location }) => generalSectionForHash(location.hash),
   });
   return (
-    <PageShell key={section.id} title={section.title}>
+    <PageShell
+      key={section.id}
+      title={generalSectionTitle(section.id, section.title, locale)}
+    >
       {section.id === "appearance" && <AppearancePreferences />}
       {section.id === "personalization" && <StandingInstructions />}
       {section.id === "shortcuts" && <ShortcutPreferences />}
       {section.id === "general" && (
         <PageRows className="preference-rows">
+          <LanguagePreference />
           <DesktopPreferences />
           <BusySendModePreference />
           <ShowThinkingPreference />
@@ -83,6 +91,7 @@ function RouteComponent() {
 type DesktopPreference = (typeof DESKTOP_PREFERENCES)[number]["id"];
 
 function DesktopPreferences({ shortcuts = false }: { shortcuts?: boolean }) {
+  const t = useT();
   const [local, setLocal] = usePcLocal();
   const [saving, setSaving] = useState(false);
   const bridge = pcBridge();
@@ -94,13 +103,17 @@ function DesktopPreferences({ shortcuts = false }: { shortcuts?: boolean }) {
     try {
       setLocal(await bridge.setLocal({ [id]: checked }));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "设置保存失败");
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t("settings.general.desktop.saveFailed"),
+      );
     } finally {
       setSaving(false);
     }
   }
 
-  return DESKTOP_PREFERENCES.map(({ id, title, description }) => {
+  return DESKTOP_PREFERENCES.map(({ id }) => {
     const checked = local[id];
     if (
       typeof checked !== "boolean" ||
@@ -113,21 +126,24 @@ function DesktopPreferences({ shortcuts = false }: { shortcuts?: boolean }) {
         checked={checked}
         description={
           shortcuts && local.quickAskShortcutLabel
-            ? `在任意应用中按 ${local.quickAskShortcutLabel} 打开随手问。`
-            : description
+            ? t("settings.general.desktop.quickAskEnabled.descriptionWithShortcut", {
+                shortcut: local.quickAskShortcutLabel,
+              })
+            : t(`settings.general.desktop.${id}.description` as MessageKey)
         }
         disabled={saving}
         key={id}
         kind="toggle"
         onCheckedChange={(next) => void save(id, next)}
         settingItem={`general.${id}`}
-        title={title}
+        title={t(`settings.general.desktop.${id}.title` as MessageKey)}
       />
     );
   });
 }
 
 function ShortcutPreferences() {
+  const t = useT();
   const overrides = useHotkeyOverrides();
   const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const customizedCount = Object.keys(overrides).length;
@@ -138,28 +154,38 @@ function ShortcutPreferences() {
     ),
   ).length;
   const hotkeysDescription = customizedCount
-    ? `共 ${CHEATSHEET_HOTKEYS.length} 个快捷键，已自定义 ${customizedCount} 个。`
-    : `查看或修改全部 ${CHEATSHEET_HOTKEYS.length} 个快捷键。`;
+    ? t("settings.general.shortcuts.hotkeys.descriptionCustomized", {
+        total: CHEATSHEET_HOTKEYS.length,
+        customized: customizedCount,
+      })
+    : t("settings.general.shortcuts.hotkeys.descriptionDefault", {
+        total: CHEATSHEET_HOTKEYS.length,
+      });
 
   return (
     <PageRows className="preference-rows">
       <DesktopPreferences shortcuts />
       <SettingsRow
         checked={singleKeyShortcutsEnabled}
-        description={`已${singleKeyShortcutsEnabled ? "启用" : "停用"} ${singleKeyCount} 个单字符快捷键，包括 + 和 −。`}
+        description={t(
+          singleKeyShortcutsEnabled
+            ? "settings.general.shortcuts.singleKey.enabled"
+            : "settings.general.shortcuts.singleKey.disabled",
+          { count: singleKeyCount },
+        )}
         kind="toggle"
         onCheckedChange={setSingleKeyShortcutsEnabled}
         settingItem="general.single-key-shortcuts"
         testId="single-key-shortcuts-row"
-        title="启用单字符快捷键"
+        title={t("settings.general.shortcuts.singleKey.title")}
       />
       <SettingsRow
         description={hotkeysDescription}
         kind="action"
         onClick={openShortcutsDialog}
         settingItem="general.hotkeys"
-        title="键盘快捷键"
-        value="自定义"
+        title={t("settings.general.shortcuts.hotkeys.title")}
+        value={t("settings.general.shortcuts.hotkeys.value")}
       />
     </PageRows>
   );

@@ -7,6 +7,7 @@ import {
   renderPromptTemplate,
 } from "@/lib/composer/prompt-templates";
 import { isComposing } from "@/lib/composing";
+import { useT } from "@/lib/i18n";
 import type { PromptTemplatePayload } from "./draft";
 
 export type PromptTemplatePopoverProps = {
@@ -24,6 +25,7 @@ export function PromptTemplatePopover({
   onInsert,
   onCancel,
 }: PromptTemplatePopoverProps) {
+  const t = useT();
   const idPrefix = useId();
   const variables = useMemo(
     () => parseTemplateVariables(template.content),
@@ -69,7 +71,7 @@ export function PromptTemplatePopover({
 
   return (
     <div
-      aria-label={`填写模板变量 /${template.slug}`}
+      aria-label={t("chat.composer.templateVariables", { slug: template.slug })}
       className="portal-menu mb-2.5 flex w-full max-w-[460px] flex-col gap-3.5 rounded-xl border border-[var(--line-strong)] p-4 text-[var(--ink-1)] shadow-[var(--elevated-shadow)]"
       data-surface="elevated"
       data-testid="prompt-template-popover"
@@ -78,7 +80,7 @@ export function PromptTemplatePopover({
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 className="break-words [overflow-wrap:anywhere] text-sm font-semibold text-[var(--ink-1)]">
-          {`填写模板变量 · /${template.slug}`}
+          {t("chat.composer.templateVariables", { slug: template.slug })}
         </h2>
         <p className="break-words [overflow-wrap:anywhere] text-xs text-[var(--ink-2)]">
           {template.title}
@@ -108,7 +110,12 @@ export function PromptTemplatePopover({
                     [variable.name]: nextValue,
                   }));
                 }}
-                placeholder={variable.defaultValue || `输入 ${variable.name}`}
+                placeholder={
+                  variable.defaultValue ||
+                  t("chat.composer.templateVariablePlaceholder", {
+                    name: variable.name,
+                  })
+                }
                 ref={index === 0 ? firstInputRef : undefined}
                 type="text"
                 value={values[variable.name] ?? ""}
@@ -135,7 +142,7 @@ export function PromptTemplatePopover({
           type="button"
           variant="outline"
         >
-          {"取消"}
+          {t("chat.composer.cancel")}
         </Button>
         <Button
           data-testid="prompt-template-insert"
@@ -143,7 +150,7 @@ export function PromptTemplatePopover({
           size="sm"
           type="button"
         >
-          {"插入输入框"}
+          {t("chat.composer.insert")}
         </Button>
       </div>
     </div>

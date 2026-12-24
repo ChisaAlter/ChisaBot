@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
 import { useTimeout } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import { saveInstructionsMutationOptions } from "@/lib/settings/mutations";
 import {
   INSTRUCTIONS_LIMIT,
@@ -24,6 +25,7 @@ import { queryClient } from "@/query-client";
  * to write a job description here and get it applied to every coworker at once.
  */
 export function StandingInstructions() {
+  const t = useT();
   const stored = useQuery(instructionsQueryOptions());
   const save = useMutation(saveInstructionsMutationOptions(queryClient));
 
@@ -51,7 +53,11 @@ export function StandingInstructions() {
     save.mutate(sent, {
       onError: (thrown: Error) => {
         setProblem(thrown.message);
-        toast.error(`保存失败：${thrown.message}`);
+        toast.error(
+          t("settings.general.instructions.saveFailed", {
+            message: thrown.message,
+          }),
+        );
       },
       /* The server trims, so the box settles to what was actually stored rather than what was sent. */
       onSuccess: (asStored) => {
@@ -64,11 +70,9 @@ export function StandingInstructions() {
 
   return (
     <PageSection
-      description={
-        "所有机器人都会遵循这些偏好。可以写下你喜欢的语气、称呼和写作风格。"
-      }
+      description={t("settings.general.instructions.description")}
       settingItem="general.instructions"
-      title={"常驻指令"}
+      title={t("settings.general.instructions.title")}
     >
       {stored.isPending ? <PageSkeleton rows={1} tall /> : stored.error ? (
         <ErrorCard
@@ -79,7 +83,7 @@ export function StandingInstructions() {
               type="button"
               variant="outline"
             >
-              {"重试"}
+              {t("common.retry")}
             </Button>
           }
           title={stored.error.message}
@@ -87,15 +91,13 @@ export function StandingInstructions() {
       ) : (
         <div className="mt-4 flex flex-col gap-2">
           <Textarea
-            aria-label={"常驻指令"}
+            aria-label={t("settings.general.instructions.title")}
             className="min-h-40"
             onChange={(event) => {
               setDraft(event.target.value);
               setFlash(false);
             }}
-            placeholder={
-              "回答简洁，先说结论；中文回复，代码注释用英文。"
-            }
+            placeholder={t("settings.general.instructions.placeholder")}
             value={text}
           />
           <div className="flex min-w-0 flex-col gap-2">
@@ -106,7 +108,10 @@ export function StandingInstructions() {
                   : "shrink-0 text-muted-foreground text-xs"
               }
             >
-              {`${text.trim().length} / ${INSTRUCTIONS_LIMIT} 字`}
+              {t("settings.general.instructions.counter", {
+                count: text.trim().length,
+                limit: INSTRUCTIONS_LIMIT,
+              })}
             </p>
             {problem ? (
               <span className="text-destructive text-xs [overflow-wrap:anywhere]" role="alert">
@@ -125,7 +130,7 @@ export function StandingInstructions() {
               size="sm"
               variant="ghost"
             >
-              {"放弃"}
+              {t("common.discard")}
             </Button>
             <Button mutation={save}
               feedback="save"
@@ -133,7 +138,7 @@ export function StandingInstructions() {
               onClick={submit}
               size="sm"
             >
-              {"保存"}
+              {t("common.save")}
             </Button>
           </SaveBar>
         </div>

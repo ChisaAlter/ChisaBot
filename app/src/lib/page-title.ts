@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { hasMessage, type MessageKey, t } from "@/lib/i18n";
 
 export const APP_TITLE = "ChisaBot";
 
@@ -11,12 +12,29 @@ export function formatPageTitle(pageName?: string): string {
   return trimmed ? `${trimmed} · ${APP_TITLE}` : APP_TITLE;
 }
 
+export const PAGE_TITLE_KEY_META = "chisabot-title-key";
+
 /**
  * Helper for TanStack Router `head()` route metadata definitions.
+ * A message key is translated; any other string is used as-is.
  */
 export function pageHead(pageName?: string) {
+  if (pageName && hasMessage(pageName)) return pageHeadKey(pageName);
   return {
     meta: [{ title: formatPageTitle(pageName) }],
+  };
+}
+
+/**
+ * Route title backed by an i18n key. `RouteAnnouncer` reads the key meta back so switching the
+ * interface language updates `document.title` without remounting the route.
+ */
+export function pageHeadKey(key: MessageKey) {
+  return {
+    meta: [
+      { title: formatPageTitle(t(key)) },
+      { name: PAGE_TITLE_KEY_META, content: key },
+    ],
   };
 }
 

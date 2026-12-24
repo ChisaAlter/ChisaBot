@@ -19,7 +19,12 @@ import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { botsTarget } from "@/lib/bots-location";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { desktopWindow } from "@/lib/desktop-window";
+import { type Locale, useLocale, useT } from "@/lib/i18n";
 import { pcBridge } from "@/lib/pc-bridge";
+import {
+  generalSectionTitle,
+  settingsPageTitle,
+} from "@/lib/settings/i18n";
 import {
   GENERAL_SECTIONS,
   generalSectionForHash,
@@ -44,10 +49,12 @@ const primaryPages = [
 function preferenceGroups(
   viewer: SettingsViewer,
   current: string | undefined,
+  locale: Locale,
+  moreLabel: string,
 ): RailGroup[] {
   const pages = navGroups(viewer).flatMap(({ pages }) => pages);
   const primary: RailItem[] = GENERAL_SECTIONS.map(({ id, title, icon }) => ({
-    title,
+    title: generalSectionTitle(id, title, locale),
     icon,
     exact: true,
     selected: current === id,
@@ -58,7 +65,7 @@ function preferenceGroups(
   for (const page of pages) {
     if (page.id === "general") continue;
     const item = {
-      title: page.title,
+      title: settingsPageTitle(page, locale),
       icon: page.icon,
       linkOptions: { to: page.to } as LinkOptions,
     };
@@ -72,7 +79,7 @@ function preferenceGroups(
   const groups: RailGroup[] = [{ items: primary }];
   if (more.length) {
     groups.push({
-      label: "更多设置",
+      label: moreLabel,
       collapsible: { storageKey: "chisabot-preferences-more" },
       items: more,
     });
@@ -81,6 +88,8 @@ function preferenceGroups(
 }
 
 export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
+  const t = useT();
+  const locale = useLocale();
   const { data: user } = useQuery(currentUserQueryOptions());
   const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
   const viewer: SettingsViewer = useMemo(
@@ -105,8 +114,8 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
         : undefined,
   });
   const groups = useMemo(
-    () => preferenceGroups(viewer, current),
-    [viewer, current],
+    () => preferenceGroups(viewer, current, locale, t("settings.more")),
+    [viewer, current, locale, t],
   );
   const search = useSettingsSearch(viewer);
   const back = botsTarget();
@@ -114,14 +123,14 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
     <>
       <SettingsFind />
       <SectionRail
-        ariaLabel={"设置分区"}
-        title={"设置"}
+        ariaLabel={t("settings.ariaLabel")}
+        title={t("settings.title")}
         preferences
         footerLink={
           desktopWindow()?.settingsWindow
             ? undefined
             : {
-                label: "返回聊天",
+                label: t("settings.backToChat"),
                 to: back.to,
                 ...(back.search ? { search: back.search } : {}),
                 icon: IconMessageCircle,

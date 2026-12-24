@@ -1,4 +1,15 @@
-import { generalSectionForHash, groupLabel, type SettingsItem, type SettingsPage, type SettingsViewer, visiblePages } from "./registry";
+import { getLocale, type Locale, t } from "@/lib/i18n";
+import {
+  generalSectionTitle,
+  settingsGroupLabel,
+  settingsItemDescription,
+  settingsItemKeywords,
+  settingsItemTitle,
+  settingsPageKeywords,
+  settingsPageSub,
+  settingsPageTitle,
+} from "./i18n";
+import { generalSectionForHash, type SettingsItem, type SettingsPage, type SettingsViewer, visiblePages } from "./registry";
 
 /**
  * 设置搜索（DESIGN.md §97）：在登记表里搜页和页里的项。标题、说明、同义词（中文 / 拼音首字母 / 英文）、组名都算。
@@ -32,15 +43,24 @@ function fieldScore(token: string, title: string, keywords: readonly string[], d
   return 0;
 }
 
-export function searchSettings(query: string, viewer: SettingsViewer, limit = 12): SettingsHit[] {
+export function searchSettings(
+  query: string,
+  viewer: SettingsViewer,
+  limit = 12,
+  locale: Locale = getLocale(),
+): SettingsHit[] {
   const q = norm(query);
   if (!q) return [];
   // 中文常常不打空格：整句先当一个词试；不中再按空格拆开，每个词都要中。
   const tokens = q.includes(" ") ? q.split(" ").filter(Boolean) : [q];
   const hits: SettingsHit[] = [];
   for (const page of visiblePages(viewer)) {
-    const group = groupLabel(page.group) ?? "";
-    const pagePath = group && group !== page.title ? `${group} › ${page.title}` : page.title;
+    const group = settingsGroupLabel(page.group, locale) ?? "";
+    const pageTitle = settingsPageTitle(page, locale);
+    const pageSub = settingsPageSub(page, locale);
+    const pageKeywords = settingsPageKeywords(page, locale);
+    const pagePath =
+      group && group !== pageTitle ? `${group} › ${pageTitle}` : pageTitle;
     const score = (title: string, keywords: readonly string[], description: string, bonus: number) => {
       let total = 0;
       for (const token of tokens) {
@@ -50,26 +70,54 @@ export function searchSettings(query: string, viewer: SettingsViewer, limit = 12
       }
       return total + bonus;
     };
-    const pageScore = score(page.title, page.keywords, page.sub, 5);
-    if (pageScore) hits.push({ id: page.id, page, title: page.title, description: page.sub, path: group || "设置", score: pageScore });
+    const pageScore = score(pageTitle, pageKeywords, pageSub, 5);
+    if (pageScore)
+      hits.push({
+        id: page.id,
+        page,
+        title: pageTitle,
+        description: pageSub,
+        path: group || t("settings.title", undefined, locale),
+        score: pageScore,
+      });
     for (const item of page.items) {
       if (item.admin && !viewer.admin) continue;
       if (item.desktop && !viewer.desktop) continue;
-      const section = page.id === "general" ? generalSectionForHash(item.id).title : pagePath;
+      const itemTitle = settingsItemTitle(page.id, item, locale);
+      const itemDescription = settingsItemDescription(page.id, item, locale);
+      const itemKeywords = settingsItemKeywords(page.id, item, locale);
+      const section =
+        page.id === "general"
+          ? generalSectionTitle(
+              generalSectionForHash(item.id).id,
+              generalSectionForHash(item.id).title,
+              locale,
+            )
+          : pagePath;
       // 项也认页的标题（「模型 备用」）：页名命中的词不再要求项自己命中。
       const itemScore = (() => {
         let total = 0;
         let ownHits = 0;
         for (const token of tokens) {
-          const own = fieldScore(token, item.title, item.keywords ?? [], item.description, "");
-          const viaPage = own ? 0 : fieldScore(token, page.title, page.keywords, "", group) > 0 ? 5 : 0;
+          const own = fieldScore(token, itemTitle, itemKeywords, itemDescription, "");
+          const viaPage =
+            own ? 0 : fieldScore(token, pageTitle, pageKeywords, "", group) > 0 ? 5 : 0;
           if (!own && !viaPage) return 0;
           if (own) ownHits++;
           total += own || viaPage;
         }
         return ownHits ? total + (item.weight ?? 0) : 0;
       })();
-      if (itemScore) hits.push({ id: `${page.id}.${item.id}`, page, item, title: item.title, description: item.description, path: section, score: itemScore });
+      if (itemScore)
+        hits.push({
+          id: `${page.id}.${item.id}`,
+          page,
+          item,
+          title: itemTitle,
+          description: itemDescription,
+          path: section,
+          score: itemScore,
+        });
     }
   }
   return hits.sort((a, b) => b.score - a.score || a.title.length - b.title.length).slice(0, limit);

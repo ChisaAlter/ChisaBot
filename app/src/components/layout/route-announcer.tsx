@@ -1,20 +1,36 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useDocumentSync } from "@/hooks";
+import { hasMessage, type Locale, t, useLocale } from "@/lib/i18n";
 import {
   APP_TITLE,
+  formatPageTitle,
   getDynamicPageTitle,
+  PAGE_TITLE_KEY_META,
   useDynamicPageTitle,
 } from "@/lib/page-title";
 
-type MetaEntry = { title?: string } | undefined;
+type MetaEntry =
+  | { title?: string; name?: string; content?: string }
+  | undefined;
 
 function resolveMatchTitle(
   matches: ReadonlyArray<{ meta?: ReadonlyArray<MetaEntry> }>,
+  locale: Locale,
 ): string {
   for (let i = matches.length - 1; i >= 0; i--) {
     const meta = matches[i]?.meta;
     if (!meta) continue;
+    for (let j = meta.length - 1; j >= 0; j--) {
+      const entry = meta[j];
+      if (
+        entry?.name === PAGE_TITLE_KEY_META &&
+        typeof entry.content === "string" &&
+        hasMessage(entry.content)
+      ) {
+        return formatPageTitle(t(entry.content, undefined, locale));
+      }
+    }
     for (let j = meta.length - 1; j >= 0; j--) {
       const title = meta[j]?.title;
       if (typeof title === "string" && title.trim().length > 0) {
@@ -30,11 +46,13 @@ function resolveMatchTitle(
  * with `document.title` and announces route transitions via a polite live region.
  */
 export function RouteAnnouncer() {
+  const locale = useLocale();
   const { pathname, routeTitle } = useRouterState({
     select: (state) => ({
       pathname: state.location.pathname,
       routeTitle: resolveMatchTitle(
         state.matches as ReadonlyArray<{ meta?: ReadonlyArray<MetaEntry> }>,
+        locale,
       ),
     }),
   });

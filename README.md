@@ -4,6 +4,8 @@
 
 <h1 align="center">ChisaBot</h1>
 
+<p align="center"><a href="README.en.md">English</a> · 简体中文</p>
+
 <p align="center"><b>中文自托管 AI 伙伴工作台</b><br>以 Bot 联系人式持续对话组织日常协作、工具审批、本地智能体与云端浏览器执行。<br>支持 Web · Windows / macOS 桌面端 · Android 客户端 · 浏览器扩展。</p>
 
 ---
@@ -100,7 +102,7 @@ bun run check:licenses
 
 | 文档 | 内容范围 |
 | --- | --- |
-| [帮助中心](docs/help/README.md) | 新手指南、功能说明、常见问题、故障排查与已知问题 |
+| [帮助中心](docs/help/README.md) · [English](docs/help/en/README.md) | 新手指南、功能说明、常见问题、故障排查与已知问题 |
 | [快速上手](docs/help/getting-started.md) · [功能说明](docs/help/features.md) | 首次登录、首次引导、Bot 会话、技能、自动化与设置 |
 | [常见问题](docs/help/faq.md) · [故障排查](docs/help/troubleshooting.md) | 登录、模型、连接器、更新与数据问题 |
 | [配置参考](docs/configuration.md) | 环境变量、默认值、作用域与安全建议 |
@@ -111,7 +113,7 @@ bun run check:licenses
 | [数据保留](docs/data-retention.md) | 会话、事件、审计、附件与账号删除的保留策略 |
 | [发版手册](docs/release.md) · [发版检查清单](docs/release-checklist.md) | PC 双平台、Android 分包签名、服务端在线更新与真机检查项 |
 | [支持与 SLA](docs/support/sla.md) · [服务状态](docs/support/status.md) · [事件响应](docs/support/incident-response.md) | 支持渠道、响应预期、状态说明与安全事件处理 |
-| [法律文档](docs/legal/TERMS.md) | 服务条款、隐私政策、DPA、Cookie、退款与 EULA 模板（需法务审阅） |
+| [法律文档](docs/legal/TERMS.md) · [English](docs/legal/en/TERMS.md) | 服务条款、隐私政策、DPA、Cookie、退款与 EULA 模板（需法务审阅） |
 | [第三方许可](docs/THIRD_PARTY_NOTICES.md) · [许可清单](docs/licenses/summary.md) · [SBOM](docs/licenses/sbom.json) | 第三方组件、源码致谢与机器可读许可清单 |
 | [AGENTS.md](AGENTS.md) | 项目级工程红线、命令门禁、运行时陷阱与形式化验证要求 |
 | [变更记录](CHANGELOG.md) · [历史设计索引](DESIGN.md) | 查找发布说明和源码注释引用的历史设计章节 |
@@ -140,6 +142,7 @@ bun run check:licenses
 ## 法律与隐私
 
 - [服务条款](docs/legal/TERMS.md) · [隐私政策](docs/legal/PRIVACY.md) · [数据处理附录](docs/legal/DPA.md) · [Cookie 政策](docs/legal/COOKIE.md) · [退款政策](docs/legal/REFUND.md) · [最终用户许可协议](docs/legal/EULA.md)
+- [信任页](docs/legal/TRUST.md) · [安全白皮书](docs/legal/SECURITY_WHITEPAPER.md) · [子处理者清单](docs/legal/SUBPROCESSORS.md) · [事件响应与泄露通知](docs/legal/INCIDENT_RESPONSE.md)
 - 以上文档为**模板**，含 `[占位]` 主体信息，发布前需由法务审阅并替换为实际运营主体、联系方式与适用法域。
 - 自托管部署的数据控制者通常是部署该实例的个人或组织；默认不开启 DSH 遥测，详见 [数据保留](docs/data-retention.md)。
 

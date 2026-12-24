@@ -18,7 +18,6 @@ import {
 import {
   createStaggeredGazeScheduler,
   deriveSignAvatarMood,
-  SIGN_AVATAR_MOOD_LABELS,
   type SignAvatarMood,
   type SignFormAvatarInput,
 } from "@/lib/agents/avatar-expressions";
@@ -34,8 +33,9 @@ import {
 } from "@/lib/auth/queries";
 import { appConfig } from "@/lib/generated/application-config";
 
+import { type MessageKey, useT } from "@/lib/i18n";
 import { EASE_OUT } from "@/lib/motion";
-import { pageHead } from "@/lib/page-title";
+import { pageHeadKey } from "@/lib/page-title";
 
 const ENTRANCE_SECONDS = 0.4;
 const ENTRANCE_STAGGER_SECONDS = 0.08;
@@ -65,7 +65,7 @@ export function parseSignSearch(
 }
 
 export const Route = createFileRoute("/sign")({
-  head: () => pageHead("登录"),
+  head: () => pageHeadKey("page.sign"),
   validateSearch: parseSignSearch,
   beforeLoad: async ({ context }) => {
     const user = await context.queryClient.ensureQueryData(
@@ -93,6 +93,7 @@ function SignAvatarStage({
   hasError = false,
   succeeded = false,
 }: Omit<SignFormAvatarInput, "hasPointer">) {
+  const t = useT();
   const prefersReducedMotion = useReducedMotion();
   const faceWrapRef = useRef<HTMLDivElement | null>(null);
   const [hasPointer, setHasPointer] = useState(false);
@@ -173,7 +174,7 @@ function SignAvatarStage({
 
   return (
     <div
-      aria-label={SIGN_AVATAR_MOOD_LABELS[mood]}
+      aria-label={t(`sign.avatar.${mood}` as MessageKey)}
       className="sign-avatar-stage relative flex items-center justify-center"
       data-sign-mood={mood}
       data-testid="sign-avatar-stage"
@@ -212,6 +213,7 @@ function SignScreen({
 }: {
   signIn?: typeof signInWith;
 } = {}) {
+  const t = useT();
   const search = Route.useSearch();
   const callbackErrorKey = `${search.error ?? ""}:${search.error_description ?? ""}`;
   const callbackError = formatOAuthCallbackError(
@@ -255,7 +257,7 @@ function SignScreen({
       setError(
         caughtError instanceof Error
           ? caughtError.message
-          : `无法启动 ${providerName(provider)} 登录。`,
+          : t("sign.startFailed", { provider: providerName(provider) }),
       );
       setOpening(null);
     }
@@ -284,8 +286,8 @@ function SignScreen({
           {/* Centred against the button, not against the space left of the mark. */}
           <span className="flex-1 text-center">
             {opening === provider
-              ? `正在打开 ${providerName(provider)}…`
-              : `继续使用 ${providerName(provider)}`}
+              ? t("sign.opening", { provider: providerName(provider) })
+              : t("sign.continueWith", { provider: providerName(provider) })}
           </span>
           {/* Balances the mark so the label sits in the middle of the button. */}
           <span aria-hidden="true" className="size-[18px]" />
@@ -339,8 +341,7 @@ function SignScreen({
             transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
             variants={{ hidden, shown }}
           >
-            {"登录到 "}
-            {appConfig.brand.productName}
+            {t("sign.title", { product: appConfig.brand.productName })}
           </motion.h1>
           <motion.div
             className="mt-8 w-full"
@@ -355,12 +356,10 @@ function SignScreen({
                 data-testid="sign-no-providers"
               >
                 <p className="font-medium text-sm text-foreground">
-                  {"此部署尚未配置登录方式"}
+                  {t("sign.noProvidersTitle")}
                 </p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  {
-                    "请联系管理员在部署环境变量中配置至少一个 OAuth 登录提供者（如 Google、Microsoft 或 Okta）并重启服务。"
-                  }
+                  {t("sign.noProvidersBody")}
                 </p>
                 <Button
                   className="mt-1"
@@ -371,7 +370,7 @@ function SignScreen({
                   type="button"
                   variant="outline"
                 >
-                  {isRefetchingProviders ? "正在检测…" : "重新检测登录方式"}
+                  {isRefetchingProviders ? t("sign.checking") : t("sign.retryProviders")}
                 </Button>
               </div>
             )}

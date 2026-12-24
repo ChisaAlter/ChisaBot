@@ -1,4 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+// Initialize i18n before happy-dom exists so tests start in the product's default locale (zh-CN).
+import "../src/lib/i18n";
 
 const INSPECT_CUSTOM = Symbol.for("nodejs.util.inspect.custom");
 
@@ -83,6 +85,20 @@ if (
   typeof globalThis.getComputedStyle !== "function"
 ) {
   GlobalRegistrator.register({ url: "http://localhost/" });
+}
+
+// happy-dom reports en-US by default; existing UI tests assert the Chinese default copy.
+try {
+  Object.defineProperty(window.navigator, "language", {
+    configurable: true,
+    get: () => "zh-CN",
+  });
+  Object.defineProperty(window.navigator, "languages", {
+    configurable: true,
+    get: () => ["zh-CN"],
+  });
+} catch {
+  // Older DOM implementations may not allow redefining navigator fields.
 }
 
 installHappyDomInspectGuards();

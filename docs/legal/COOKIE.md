@@ -1,5 +1,7 @@
 # ChisaBot Cookie 与本地存储政策（Cookie Policy）
 
+English: [English](en/COOKIE.md)
+
 > **模板声明**：本文是商业发布前的 Cookie 政策模板，尚未经执业律师审阅。正式发布前请根据实际部署的域名、分析工具与同意管理方案补全 `[占位]` 信息。
 
 **生效日期**：[生效日期]  

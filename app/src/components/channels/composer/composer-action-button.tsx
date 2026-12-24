@@ -1,5 +1,6 @@
 import { IconPlaylistAdd } from "@tabler/icons-react";
 import { type CSSProperties, type Ref, useState } from "react";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Button } from "../../ui/button";
 import { SEND_ICON, STOP_ICON } from "./composer-helpers";
@@ -84,6 +85,7 @@ export function ComposerActionButton({
   sendTitle,
   state,
 }: ComposerActionButtonProps) {
+  const t = useT();
   const [morph, setMorph] = useState<{
     current: ComposerActionState;
     dir: 1 | -1 | 0;
@@ -123,7 +125,7 @@ export function ComposerActionButton({
 
   switch (state) {
     case "retry-stop":
-      ariaLabel = "停止失败，重试";
+      ariaLabel = t("chat.composer.stopFailed");
       testId = "composer-stop-failed";
       title = undefined;
       type = "button";
@@ -135,10 +137,10 @@ export function ComposerActionButton({
       );
       style = STOP_PILL_STYLE;
       onClick = onRetryStop;
-      content = "停止失败，重试";
+      content = t("chat.composer.stopFailed");
       break;
     case "stopping":
-      ariaLabel = "停止中";
+      ariaLabel = t("chat.composer.stoppingAria");
       testId = "composer-stopping";
       title = undefined;
       type = "button";
@@ -150,12 +152,12 @@ export function ComposerActionButton({
       );
       style = STOP_PILL_STYLE;
       onClick = undefined;
-      content = "停止中…";
+      content = t("chat.composer.stopping");
       break;
     case "stop":
-      ariaLabel = "停止机器人";
+      ariaLabel = t("chat.composer.stopAria");
       testId = "composer-stop";
-      title = "停止回复 (Esc)";
+      title = t("chat.composer.stopTitle");
       type = "button";
       disabled = false;
       size = "sm";
@@ -168,14 +170,14 @@ export function ComposerActionButton({
       content = (
         <>
           {STOP_ICON}
-          <span>{"停止"}</span>
+          <span>{t("chat.composer.stop")}</span>
         </>
       );
       break;
     case "configure-model":
-      ariaLabel = "配置模型";
+      ariaLabel = t("chat.composer.configureModel");
       testId = "composer-configure-model-cta";
-      title = "前往配置聊天模型，保存后可一键返回继续发送草稿";
+      title = t("chat.composer.configureModelTitle");
       type = "button";
       disabled = false;
       size = "sm";
@@ -184,12 +186,12 @@ export function ComposerActionButton({
       dataReturnTo = modelSetupReturnTo;
       onClick = onConfigureModel;
       buttonRef = configureModelBtnRef;
-      content = "配置模型";
+      content = t("chat.composer.configureModel");
       break;
     case "direct-insert":
       ariaLabel = sendLabel;
       testId = "composer-send";
-      title = sendTitle ?? "插话发送 (Enter)";
+      title = sendTitle ?? t("chat.composer.interjectTitle");
       type = "submit";
       disabled = !canSend;
       size = "icon";
@@ -204,7 +206,7 @@ export function ComposerActionButton({
     case "queue-insert":
       ariaLabel = sendLabel;
       testId = "composer-send";
-      title = sendTitle ?? "加入队列 (Enter)";
+      title = sendTitle ?? t("chat.composer.queueTitle");
       type = "submit";
       disabled = !canSend;
       size = "icon";
@@ -219,7 +221,7 @@ export function ComposerActionButton({
     case "send":
       ariaLabel = sendLabel;
       testId = "composer-send";
-      title = "发送消息 (Enter)";
+      title = t("chat.composer.sendTitle");
       type = "submit";
       disabled = !canSend;
       size = "icon";

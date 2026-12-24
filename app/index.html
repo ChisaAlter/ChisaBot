@@ -5,7 +5,16 @@
     <!-- viewport-fit=cover：刘海 / 圆角屏下铺满，安全区由样式表的 env(safe-area-inset-*) 让开；
          interactive-widget=resizes-content：安卓 Chrome 弹出键盘时缩小布局视口，输入框贴在键盘上沿（DESIGN.md §40）。 -->
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>ChisaBot · 中文版</title>
+    <title>ChisaBot</title>
+    <script>
+      // Apply the saved interface language before first paint so <html lang> matches the UI.
+      try {
+        var savedLocale = window.localStorage.getItem("chisabot.locale");
+        if (savedLocale === "en" || savedLocale === "zh-CN") {
+          document.documentElement.lang = savedLocale;
+        }
+      } catch {}
+    </script>
     <!-- 品牌图标：同一张头像（assets/brand/，node assets/brand/generate.mjs 生成），16–48px 用更紧的脸部裁切。 -->
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/png" href="/favicon-32.png" sizes="32x32" />

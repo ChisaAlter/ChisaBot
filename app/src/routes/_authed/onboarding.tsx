@@ -19,13 +19,15 @@ import { createAgentMutationOptions } from "@/lib/agents/mutations";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { appConfig } from "@/lib/generated/application-config";
+import { type MessageKey, useLocale, useT } from "@/lib/i18n";
+import { localizeStarterTemplate } from "@/lib/i18n/starter-templates";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import {
   type ChatModelFormController,
   useChatModelForm,
 } from "@/lib/model-settings/use-chat-model-form";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
-import { pageHead } from "@/lib/page-title";
+import { pageHeadKey } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 import {
   STARTER_TEMPLATES,
@@ -33,7 +35,7 @@ import {
 } from "../../../../shared/starter-templates";
 
 export const Route = createFileRoute("/_authed/onboarding")({
-  head: () => pageHead("欢迎使用"),
+  head: () => pageHeadKey("page.welcome"),
   beforeLoad: async ({ context }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
@@ -52,6 +54,7 @@ export const Route = createFileRoute("/_authed/onboarding")({
 });
 
 function WelcomeStep() {
+  const t = useT();
   return (
     <div className="w-full flex flex-col items-center justify-center">
       <h1
@@ -59,8 +62,9 @@ function WelcomeStep() {
         data-onboarding-step-heading
         tabIndex={-1}
       >
-        {"欢迎来到 "}
-        {appConfig.brand.productName}
+        {t("onboarding.welcomeTitle", {
+          product: appConfig.brand.productName,
+        })}
       </h1>
       <div className="h-32" />
       <AgentOrb size="72px" />
@@ -88,7 +92,7 @@ function WelcomeStep() {
           compact
           className="scale-90"
           editorClassName="text-base"
-          initialValue="帮我整理今天的待办"
+          initialValue={t("onboarding.posterPrompt")}
         />
       </div>
     </div>
@@ -104,6 +108,7 @@ function LocalModelSetupStep({
   onBack: () => void;
   onNext: () => void;
 }) {
+  const t = useT();
   const {
     presetId,
     feedback,
@@ -128,10 +133,10 @@ function LocalModelSetupStep({
         data-onboarding-step-heading
         tabIndex={-1}
       >
-        {"配置你的第一个模型"}
+        {t("onboarding.modelTitle")}
       </h1>
       <p className="mt-3 max-w-md text-center text-muted-foreground text-sm">
-        {"选择常见服务商预设，一键获取可用模型列表并测试连接。"}
+        {t("onboarding.modelSubtitle")}
       </p>
 
       <ModelProviderPresetPicker
@@ -147,8 +152,8 @@ function LocalModelSetupStep({
         <ChatModelFormFields
           form={form}
           idPrefix="onboarding"
-          modelLabel="模型 ID"
-          modelPlaceholderFallback="搜索或输入模型 ID"
+          modelLabel={t("onboarding.modelIdLabel")}
+          modelPlaceholderFallback={t("onboarding.modelPlaceholder")}
           showDescriptions={false}
           testIdPrefix="onboarding-model"
         />
@@ -181,7 +186,7 @@ function LocalModelSetupStep({
             type="button"
             variant="outline"
           >
-            {testing ? "测试中…" : "测试连接"}
+            {testing ? t("onboarding.testing") : t("onboarding.testConnection")}
           </Button>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -191,7 +196,7 @@ function LocalModelSetupStep({
               type="button"
               variant="ghost"
             >
-              {"稍后在设置中配置"}
+              {t("onboarding.configureLater")}
             </Button>
             <Button
               className="rounded-full"
@@ -200,7 +205,7 @@ function LocalModelSetupStep({
               size="sm"
               type="button"
             >
-              {saving ? "保存中…" : "保存并继续"}
+              {saving ? t("onboarding.saving") : t("onboarding.saveAndContinue")}
             </Button>
           </div>
         </div>
@@ -215,7 +220,7 @@ function LocalModelSetupStep({
           type="button"
           variant="secondary"
         >
-          {"返回"}
+          {t("onboarding.back")}
         </Button>
       </div>
     </div>
@@ -229,6 +234,12 @@ function RosterStep({
   selectedTemplateIds: ReadonlySet<string>;
   onToggleTemplate: (templateId: string) => void;
 }) {
+  const t = useT();
+  const locale = useLocale();
+  const templates = React.useMemo(
+    () => STARTER_TEMPLATES.map((template) => localizeStarterTemplate(template, locale)),
+    [locale],
+  );
   const { data: agents } = useQuery(agentListQueryOptions());
   const explore =
     agents?.filter((a) => !a.mine && a.visibility === "public") ?? [];
@@ -240,22 +251,22 @@ function RosterStep({
         data-onboarding-step-heading
         tabIndex={-1}
       >
-        {"选择你的开箱助理，或直接开始"}
+        {t("onboarding.rosterTitle")}
       </h1>
       <p className="mt-2 text-sm text-muted-foreground text-center max-w-lg">
         {selectedTemplateIds.size > 0
-          ? `已选 ${selectedTemplateIds.size} 个助理模板，点击「开始使用」后将自动创建为私有机器人。`
-          : "点击模板可一键创建专属私有机器人；也可以跳过，直接使用默认私人助手。"}
+          ? t("onboarding.rosterSelected", { count: selectedTemplateIds.size })
+          : t("onboarding.rosterHint")}
       </p>
       <div className="h-6" />
       {explore.length > 0 ? (
         <section
-          aria-label="工作区已有公共助理"
+          aria-label={t("onboarding.publicBotsAria")}
           className="mb-5 w-full max-w-lg rounded-xl border border-border/70 bg-muted/35 p-3.5"
           data-testid="onboarding-public-bots"
         >
           <p className="mb-2.5 text-xs font-medium text-muted-foreground">
-            {"工作区已有公共助理（进入后可直接使用）"}
+            {t("onboarding.publicBotsLabel")}
           </p>
           <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {explore.slice(0, 2).map((a) => (
@@ -287,7 +298,7 @@ function RosterStep({
         className="w-full max-w-lg grid grid-cols-1 md:grid-cols-2 gap-3"
         data-testid="onboarding-starter-templates"
       >
-        {STARTER_TEMPLATES.map((template: StarterTemplate) => {
+        {templates.map((template: StarterTemplate) => {
           const selected = selectedTemplateIds.has(template.id);
           return (
             <button
@@ -337,10 +348,10 @@ function RosterStep({
 
 type StepKind = "welcome" | "model" | "roster";
 
-const STEP_TITLES: Record<StepKind, string> = {
-  welcome: "欢迎",
-  model: "配置模型",
-  roster: "选择助理",
+const STEP_TITLE_KEYS: Record<StepKind, MessageKey> = {
+  welcome: "onboarding.step.welcome",
+  model: "onboarding.step.model",
+  roster: "onboarding.step.roster",
 };
 
 /** A pane arrives from the side the journey is moving toward, and leaves out the other. */
@@ -351,6 +362,8 @@ const variants = {
 };
 
 function OnboardingPage() {
+  const t = useT();
+  const locale = useLocale();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const complete = useMutation(completeOnboardingMutationOptions(queryClient));
@@ -400,7 +413,9 @@ function OnboardingPage() {
 
   const finishOnboarding = useMutation({
     mutationFn: async () => {
-      const chosen = STARTER_TEMPLATES.filter(
+      const chosen = STARTER_TEMPLATES.map((template) =>
+        localizeStarterTemplate(template, locale),
+      ).filter(
         (template) =>
           selectedTemplateIds.has(template.id) &&
           !createdTemplateIdsRef.current.has(template.id),
@@ -515,7 +530,7 @@ function OnboardingPage() {
       <div className="mx-auto w-full max-w-2xl px-4 py-8">
         <div className="mb-8 flex items-center justify-between gap-4">
           <div
-            aria-label={`第 ${safeStep + 1} 步，共 ${steps.length} 步`}
+            aria-label={t("onboarding.stepProgressAria", { current: safeStep + 1, total: steps.length })}
             aria-valuemax={steps.length}
             aria-valuemin={1}
             aria-valuenow={safeStep + 1}
@@ -552,7 +567,7 @@ function OnboardingPage() {
               type="button"
               variant="ghost"
             >
-              {skipOnboarding.isPending ? "正在跳过…" : "跳过引导"}
+              {skipOnboarding.isPending ? t("onboarding.skipping") : t("onboarding.skip")}
             </Button>
           ) : (
             <span aria-hidden="true" className="h-8" />
@@ -565,7 +580,11 @@ function OnboardingPage() {
           className="sr-only"
           data-testid="onboarding-step-announcement"
         >
-          {`第 ${safeStep + 1} 步，共 ${steps.length} 步：${STEP_TITLES[currentStep]}`}
+          {t("onboarding.stepAnnouncement", {
+            current: safeStep + 1,
+            total: steps.length,
+            title: t(STEP_TITLE_KEYS[currentStep]),
+          })}
         </p>
 
         <MotionConfig transition={{ duration: 0.3, ease: "easeOut" }}>
@@ -614,10 +633,10 @@ function OnboardingPage() {
                         ? {
                             pending:
                               selectedTemplateIds.size > 0
-                                ? "正在创建所选助理…"
-                                : "保存中…",
-                            success: "准备就绪",
-                            error: "保存失败",
+                                ? t("onboarding.creatingSelected")
+                                : t("onboarding.saving"),
+                            success: t("onboarding.ready"),
+                            error: t("onboarding.saveFailed"),
                           }
                         : undefined
                     }
@@ -631,7 +650,7 @@ function OnboardingPage() {
                     }}
                     size="lg"
                   >
-                    {last ? "开始使用" : "继续"}
+                    {last ? t("onboarding.start") : t("onboarding.continue")}
                   </Button>
                   {safeStep !== 0 && (
                     <Button
@@ -640,7 +659,7 @@ function OnboardingPage() {
                       size="lg"
                       variant="secondary"
                     >
-                      {"返回"}
+                      {t("onboarding.back")}
                     </Button>
                   )}
                 </motion.div>

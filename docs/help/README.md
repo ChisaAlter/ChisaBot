@@ -1,5 +1,7 @@
 # ChisaBot 用户手册
 
+English: [docs/help/en/README.md](en/README.md)
+
 本目录面向使用 ChisaBot 的个人与团队，覆盖快速上手、核心功能、常见问题与故障排查。部署与运维文档见 [docs/deploy.md](../deploy.md)，发版文档见 [docs/release.md](../release.md)。
 
 ## 目录

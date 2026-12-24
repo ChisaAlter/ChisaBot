@@ -10,6 +10,7 @@ import { type ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { LiveWaveform } from "@/components/ui/live-waveform";
 import { useAutoFocus } from "@/hooks";
+import { useT } from "@/lib/i18n";
 import {
   DURATION_MS,
   EASE_OUT,
@@ -29,14 +30,15 @@ export function DictationButton({
   dictation: Dictation;
   disabled: boolean;
 }) {
+  const t = useT();
   if (!dictation.available) return null;
   return (
     <Button
-      aria-label={"语音输入"}
+      aria-label={t("chat.composer.voiceInput")}
       title={
         dictation.supported
-          ? "语音输入"
-          : "语音输入需要支持的浏览器和 HTTPS（或 localhost）"
+          ? t("chat.composer.voiceInput")
+          : t("chat.composer.voiceInputUnsupported")
       }
       className="glass-composer-icon shrink-0"
       disabled={disabled || !dictation.supported || dictation.busy}
@@ -111,6 +113,7 @@ function RecordingControls({
   errorFlow?: boolean;
   leaving?: boolean;
 }) {
+  const t = useT();
   const { state, session } = dictation;
   const reduceMotion = useReducedMotion();
   const cancel = useRef<HTMLButtonElement>(null);
@@ -126,7 +129,7 @@ function RecordingControls({
   return (
     <motion.section
       aria-hidden={leaving || undefined}
-      aria-label="语音输入控制"
+      aria-label={t("chat.composer.dictation.controlsAria")}
       inert={leaving}
       initial={{ opacity: reduceMotion ? 1 : 0, y: reduceMotion ? 0 : 4 }}
       animate={
@@ -150,8 +153,8 @@ function RecordingControls({
     >
       <Button
         ref={cancel}
-        aria-label={"取消语音输入"}
-        title={"取消语音输入"}
+        aria-label={t("chat.composer.dictation.cancel")}
+        title={t("chat.composer.dictation.cancel")}
         size="icon"
         type="button"
         variant="ghost"
@@ -180,12 +183,12 @@ function RecordingControls({
           </p>
         ) : state.phase === "requesting" ? (
           <p className="text-sm text-[var(--ink-3)]" role="status">
-            {"正在等待麦克风权限…"}
+            {t("chat.composer.dictation.waiting")}
           </p>
         ) : (
           <div className="flex min-w-0 items-center gap-3">
             <span className="sr-only" role="status">
-              {transcribing ? "正在识别…" : "正在监听"}
+              {transcribing ? t("chat.composer.dictation.transcribing") : t("chat.composer.dictation.listening")}
             </span>
             <LiveWaveform
               stream={state.stream}
@@ -195,7 +198,7 @@ function RecordingControls({
             />
             <span
               role="timer"
-              aria-label={"录音时长"}
+              aria-label={t("chat.composer.dictation.durationAria")}
               className="shrink-0 text-xs text-[var(--ink-3)] tabular-nums"
             >
               {time}
@@ -220,13 +223,13 @@ function RecordingControls({
               void (state.canRetry ? session.retry() : session.start())
             }
           >
-            {state.canRetry ? "重试" : "重新录音"}
+            {state.canRetry ? t("chat.composer.dictation.retry") : t("chat.composer.dictation.recordAgain")}
           </Button>
         ) : (
           <div className="flex shrink-0 items-center gap-2">
             <Button
-              aria-label={"停止并转成文字"}
-              title={"停止，把文字放进输入框"}
+              aria-label={t("chat.composer.dictation.stopToText")}
+              title={t("chat.composer.dictation.stopToTextTitle")}
               disabled={!recording}
               size="icon"
               type="button"
@@ -237,8 +240,8 @@ function RecordingControls({
               <IconPlayerStopFilled className="size-3.5" />
             </Button>
             <Button
-              aria-label={"转成文字并发送"}
-              title={"转成文字并发送"}
+              aria-label={t("chat.composer.dictation.transcribeAndSend")}
+              title={t("chat.composer.dictation.transcribeAndSend")}
               disabled={!recording || !canSend}
               size="icon"
               type="button"

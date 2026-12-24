@@ -1,5 +1,7 @@
 # ChisaBot 安全白皮书（Security Whitepaper）
 
+English: [English](en/SECURITY_WHITEPAPER.md)
+
 > **模板声明**：本文是面向客户安全评审与采购问卷的安全白皮书模板，描述当前代码实际强制的控制；正式发布前请由运营主体补全部署形态、认证状态与联系信息。发现文档与代码不一致时，以代码与测试为准，并请通过 [SECURITY.md](../../SECURITY.md) 报告。
 
 ## 1. 产品与部署形态

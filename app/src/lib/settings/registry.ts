@@ -107,7 +107,7 @@ export type SettingsPage = {
 };
 
 export const GENERAL_SECTIONS = [
-  { id: "general", title: "常规", icon: IconSettings, items: [] },
+  { id: "general", title: "常规", icon: IconSettings, items: ["language"] },
   { id: "appearance", title: "外观", icon: IconAdjustmentsHorizontal,
     items: ["theme", "palette", "sky", "wallpaper", "material", "optics", "reading-size", "code-wrap"] },
   { id: "shortcuts", title: "快捷键", icon: IconKeyboard, items: ["hotkeys", "single-key-shortcuts", "quickAskEnabled"] },
@@ -142,6 +142,24 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     keywords: ["通用", "ty", "tongyong", "general", "preferences", "偏好"],
     items: [
       ...DESKTOP_PREFERENCES.map((item) => ({ ...item, desktop: true })),
+      {
+        id: "language",
+        title: "界面语言",
+        description: "选择界面显示语言，立即生效并记住你的选择。",
+        find: "界面语言",
+        keywords: [
+          "语言",
+          "界面语言",
+          "中文",
+          "英文",
+          "简体中文",
+          "English",
+          "language",
+          "locale",
+          "i18n",
+          "yy",
+        ],
+      },
       {
         id: "theme",
         title: "外观模式",

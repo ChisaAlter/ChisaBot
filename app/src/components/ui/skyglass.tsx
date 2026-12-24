@@ -4,6 +4,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { useT } from "@/lib/i18n";
 import { presentUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 
@@ -137,7 +138,7 @@ export function ErrorCard({
   fallbackDescription,
   action,
   onRetry,
-  retryLabel = "重试",
+  retryLabel,
   className,
 }: {
   title: React.ReactNode;
@@ -150,6 +151,7 @@ export function ErrorCard({
   retryLabel?: string;
   className?: string;
 }) {
+  const t = useT();
   const [detailOpen, setDetailOpen] = useState(false);
   const presented =
     error !== undefined
@@ -178,7 +180,7 @@ export function ErrorCard({
               type="button"
               variant="outline"
             >
-              {retryLabel}
+              {retryLabel ?? t("common.retry")}
             </Button>
             {action}
           </div>
@@ -200,7 +202,7 @@ export function ErrorCard({
                   detailOpen && "rotate-90",
                 )}
               />
-              {"查看详情"}
+              {t("common.viewDetails")}
             </button>
             <SmoothCollapse open={detailOpen}>
               <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
@@ -220,7 +222,7 @@ export function ErrorCard({
  */
 export function SaveBar({
   show,
-  message = "有未保存的更改",
+  message,
   children,
 }: {
   show: boolean;
@@ -228,18 +230,21 @@ export function SaveBar({
   /** The buttons: a ghost 放弃 then the async 保存 (Button feedback="save"). */
   children: React.ReactNode;
 }) {
+  const t = useT();
   const host = typeof document === "undefined" ? null : document.querySelector(".glass-main");
   const bar = (
     <div
       aria-hidden={!show || undefined}
-      aria-label={"未保存的更改"}
+      aria-label={t("common.unsavedChangesAria")}
       className={cn("sg-savebar", show && "is-shown")}
       data-surface="elevated"
       inert={!show}
       role="region"
     >
       <span aria-hidden className="sg-savebar-pulse shrink-0" />
-      <span className="sg-savebar-msg min-w-0">{message}</span>
+      <span className="sg-savebar-msg min-w-0">
+        {message ?? t("common.unsavedChanges")}
+      </span>
       <span className="flex shrink-0 flex-wrap items-center gap-2">{children}</span>
     </div>
   );

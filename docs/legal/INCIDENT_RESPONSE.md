@@ -1,5 +1,7 @@
 # 事件响应与数据泄露通知流程
 
+English: [English](en/INCIDENT_RESPONSE.md)
+
 > **模板声明**：本文是面向客户与监管要求的事件响应与数据泄露通知流程模板，尚未经执业律师审阅。正式发布前请由运营主体补全联系人、通知时限与监管沟通安排，并与[支持与 SLA](../support/sla.md)、[DPA](DPA.md) 及合同条款保持一致。运维操作手册见[事件响应流程](../support/incident-response.md)。
 
 ## 1. 目标与范围

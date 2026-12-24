@@ -1,4 +1,5 @@
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
+import { t } from "@/lib/i18n";
 
 export type BusySubmitGesture = "enter" | "button" | "mod-enter";
 export type ResolvedBusySubmitMode = "send" | "smart" | "queue";
@@ -43,19 +44,26 @@ export function busyComposerPlaceholder(
   options?: { portrait?: boolean; isMac?: boolean },
 ): string {
   if (options?.portrait) {
-    return mode === "queue" ? "输入后加入队列…" : "可直接输入插话…";
+    return mode === "queue"
+      ? t("chat.composer.placeholder.busyQueuePortrait")
+      : t("chat.composer.placeholder.busySmartPortrait");
   }
   const shortcut = invertShortcutLabel(options?.isMac);
-  const subject = agentName?.trim() ? `${agentName.trim()}正在回复` : "正在回复";
+  const trimmed = agentName?.trim();
+  const subject = trimmed
+    ? t("chat.composer.placeholder.replyingAgent", { name: trimmed })
+    : t("chat.composer.placeholder.replying");
   if (mode === "queue") {
-    return `${subject}，回车加入队列…（${shortcut} 插话 · Esc 停止）`;
+    return t("chat.composer.placeholder.busyQueue", { subject, shortcut });
   }
-  return `${subject}，回车直接发送…（${shortcut} 排队 · Esc 停止）`;
+  return t("chat.composer.placeholder.busySmartSubject", { subject, shortcut });
 }
 
 /** AI 忙碌期间主发送按钮的无障碍标签。 */
 export function busySendAriaLabel(mode: BusySendMode): string {
-  return mode === "queue" ? "加入待发队列" : "立即发送（智能打断或转后台）";
+  return mode === "queue"
+    ? t("chat.composer.busySendAria.queue")
+    : t("chat.composer.busySendAria.smart");
 }
 
 /** AI 忙碌期间主发送按钮的悬停提示。 */
@@ -65,7 +73,7 @@ export function busySendTitle(
 ): string {
   const shortcut = invertShortcutLabel(options?.isMac);
   if (mode === "queue") {
-    return `加入队列 (Enter) · ${shortcut} 直接插话`;
+    return t("chat.composer.busySendTitle.queue", { shortcut });
   }
-  return `直接发送 (Enter) · ${shortcut} 改为排队`;
+  return t("chat.composer.busySendTitle.smart", { shortcut });
 }

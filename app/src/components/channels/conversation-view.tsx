@@ -51,6 +51,7 @@ import {
   useQueuedMessages,
 } from "@/lib/conversations/thread-inbox";
 import type { WorkerView } from "@/lib/conversations/workers";
+import { useT } from "@/lib/i18n";
 import { newId } from "@/lib/new-id";
 import { quotaKeys } from "@/lib/quotas";
 import {
@@ -289,6 +290,7 @@ export function ConversationView({
   /** 可选只读交互观测槽（默认 NOOP_INTERACTION_OBSERVATION_SINK，零副作用）。 */
   interactionObservationSink?: InteractionObservationSink;
 }) {
+  const t = useT();
   const conversation = useConversation();
   const conversationScope = useConversationScope();
   const queryClient = useQueryClient();
@@ -897,13 +899,15 @@ export function ConversationView({
     for (const entry of queued) {
       merged.set(entry.id, {
         status: drainFailed ? "failed" : "pending",
-        withdrawLabel: "移除",
-        withdrawAriaLabel: `移除队列消息：${entry.text.trim()}`,
+        withdrawLabel: t("chat.queue.remove"),
+        withdrawAriaLabel: t("chat.queue.removeAria", {
+          text: entry.text.trim(),
+        }),
         onWithdraw: () => removeQueued(entry.id),
         ...(drainFailed
           ? {
-              retryLabel: "重试",
-              retryAriaLabel: "重试发送排队的消息",
+              retryLabel: t("chat.queue.retry"),
+              retryAriaLabel: t("chat.queue.retryAria"),
               onRetry: retryQueued,
             }
           : {}),
@@ -916,6 +920,7 @@ export function ConversationView({
     queued,
     removeQueued,
     retryQueued,
+    t,
   ]);
   const handleInteractionFollowup = useCallback(
     (event: InteractionFollowupEvent) => {
@@ -940,7 +945,7 @@ export function ConversationView({
             : undefined;
       if (copyText) {
         await writeClipboard(copyText);
-        toast.success("已复制");
+        toast.success(t("chat.copied"));
         return;
       }
       if (
@@ -959,7 +964,7 @@ export function ConversationView({
         }
       }
     },
-    [conversation],
+    [conversation, t],
   );
 
   const showTranscript = Boolean(
@@ -989,7 +994,7 @@ export function ConversationView({
           {welcome ? (
             <h2 className="chat-intro-name">
               <ChatBloom />
-              今天想做点什么？
+              {t("chat.welcome")}
             </h2>
           ) : null}
           {/*

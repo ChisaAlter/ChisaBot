@@ -1,4 +1,5 @@
 import { ClientError } from "@/lib/client";
+import { t } from "@/lib/i18n";
 
 export type UserFacingError = {
   summary: string;
@@ -10,8 +11,6 @@ export type UserFacingError = {
 export type PresentErrorOptions = {
   fallback?: string;
 };
-
-const DEFAULT_FALLBACK = "操作未能完成，请稍后重试。";
 
 const TIMEOUT_PATTERN =
   /\b(aborted|abort(?:error)?|timeout(?:error)?|timed?\s*out|etimedout|deadline\s+exceeded)\b/i;
@@ -141,7 +140,7 @@ export function presentUserError(
   error: unknown,
   options: PresentErrorOptions = {},
 ): UserFacingError {
-  const fallback = options.fallback?.trim() || DEFAULT_FALLBACK;
+  const fallback = options.fallback?.trim() || t("errors.fallback");
   const { rawMessage, name, status, code } = extractRawInfo(error);
   const cleaned = stripRawDecoration(rawMessage);
 
@@ -157,28 +156,28 @@ export function presentUserError(
 
   if (status !== undefined) {
     if (status === 401) {
-      return finalize("登录状态已失效，请重新登录后再试。");
+      return finalize(t("errors.http401"));
     }
     if (status === 403) {
-      return finalize("当前账号没有执行此操作的权限。");
+      return finalize(t("errors.http403"));
     }
     if (status === 404) {
       if (cleaned.includes("服务端版本") && isClearUserMessage(cleaned, rawMessage)) {
         return finalize(cleaned);
       }
-      return finalize("请求的内容不存在或已被移除。");
+      return finalize(t("errors.http404"));
     }
     if (status === 429) {
-      return finalize("操作过于频繁，请稍后再试。");
+      return finalize(t("errors.http429"));
     }
     if (status >= 500) {
-      return finalize("服务暂时不可用，请稍后重试。");
+      return finalize(t("errors.http5xx"));
     }
     if (status >= 400) {
       if (isClearUserMessage(cleaned, rawMessage)) {
         return finalize(cleaned);
       }
-      return finalize(options.fallback?.trim() || "请求参数有误，请检查后重试。");
+      return finalize(options.fallback?.trim() || t("errors.http4xx"));
     }
   }
 
@@ -187,11 +186,11 @@ export function presentUserError(
     name === "TimeoutError" ||
     TIMEOUT_PATTERN.test(rawMessage)
   ) {
-    return finalize("请求超时，请检查网络后重试。");
+    return finalize(t("errors.timeout"));
   }
 
   if (NETWORK_PATTERN.test(rawMessage)) {
-    return finalize("无法连接到服务，请检查网络后重试。");
+    return finalize(t("errors.network"));
   }
 
   if (isClearUserMessage(cleaned, rawMessage)) {

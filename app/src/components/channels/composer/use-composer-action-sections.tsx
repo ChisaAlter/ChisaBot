@@ -3,6 +3,7 @@ import type { ChangeEvent, DragEvent } from "react";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import type { BusySendMode } from "@/lib/chat/busy-send-mode";
 import type { ComposerQuotePayload } from "@/lib/chat/quote-event";
+import { useT } from "@/lib/i18n";
 import { Button } from "../../ui/button";
 import {
   FILE_PICKER_ACCEPT,
@@ -66,6 +67,7 @@ type UseComposerActionSectionsParams = {
 export function useComposerActionSections(
   params: UseComposerActionSectionsParams,
 ) {
+  const t = useT();
   const {
     actionClassName,
     attachmentsEnabled,
@@ -113,7 +115,7 @@ export function useComposerActionSections(
         />
       ) : stopping ? (
         <Button
-          aria-label={"停止中"}
+          aria-label={t("chat.composer.stoppingAria")}
           className="glass-composer-icon w-auto whitespace-nowrap px-2.5 text-xs"
           data-testid="composer-stopping"
           disabled
@@ -123,17 +125,17 @@ export function useComposerActionSections(
           type="button"
           variant="ghost"
         >
-          {"停止中…"}
+          {t("chat.composer.stopping")}
         </Button>
       ) : (
         <Button
-          aria-label={"停止机器人"}
+          aria-label={t("chat.composer.stopAria")}
           className="glass-composer-icon shrink-0"
           data-testid="composer-stop"
           onClick={onStop}
           onMouseDown={preventFocusLoss}
           size="icon"
-          title={"停止回复 (Esc)"}
+          title={t("chat.composer.stopTitle")}
           type="button"
           variant="ghost"
         >
@@ -166,7 +168,7 @@ export function useComposerActionSections(
       data-testid="composer-model-unconfigured-status"
       role="status"
     >
-      {"请联系管理员配置模型"}
+      {t("chat.composer.adminModelHint")}
     </span>
   ) : (
     <>
@@ -248,7 +250,7 @@ export function useComposerActionSections(
   const filePicker = attachmentsEnabled ? (
     <input
       accept={pickerAccept}
-      aria-label={"选择文件"}
+      aria-label={t("chat.composer.selectFile")}
       className="sr-only"
       // The input the `+` button clicks, shut along with it: a `click()` on a disabled input opens
       // no dialog, so the door is closed even to a caller that reaches past the button for the ref.
@@ -261,7 +263,7 @@ export function useComposerActionSections(
   ) : handsOff ? (
     <input
       accept={pickerAccept}
-      aria-label={"选择文件"}
+      aria-label={t("chat.composer.selectFile")}
       className="sr-only"
       multiple
       onChange={(event) => {
