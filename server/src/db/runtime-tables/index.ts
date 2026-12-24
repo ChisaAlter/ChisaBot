@@ -37,6 +37,10 @@ import {
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
+import {
+  EXTERNAL_API_SCHEMA_SQL,
+  ensureExternalApiTables,
+} from "./external-api";
 import { ensureGroupTodosTable, GROUP_TODOS_SCHEMA_SQL } from "./group-todo";
 import {
   ensureLocalAgentInstancesTables,
@@ -126,6 +130,10 @@ export {
   ensureDshPendingDisposalsTable,
 } from "./dsh-disposals";
 export {
+  EXTERNAL_API_SCHEMA_SQL,
+  ensureExternalApiTables,
+} from "./external-api";
+export {
   ensureGroupTodosTable,
   GROUP_TODOS_SCHEMA_SQL,
 } from "./group-todo";
@@ -181,6 +189,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   CHANNEL_SHARES_SCHEMA_SQL,
   CONTINUATION_GUARD_SCHEMA_SQL,
   GROUP_TODOS_SCHEMA_SQL,
+  EXTERNAL_API_SCHEMA_SQL,
   PROMPT_TEMPLATES_SCHEMA_SQL,
   MCP_GLOBAL_GRANTS_SCHEMA_SQL,
   MCP_HEALTH_SCHEMA_SQL,
@@ -206,6 +215,7 @@ export async function ensureAllRuntimeTables(
   await ensureChannelSharesTable(client);
   await ensureContinuationGuardTable(client);
   await ensureGroupTodosTable(client);
+  await ensureExternalApiTables(client);
   await ensurePromptTemplatesTable(client);
   await client.unsafe(MCP_GLOBAL_GRANTS_SCHEMA_SQL);
   await ensureMcpHealthTable(client);

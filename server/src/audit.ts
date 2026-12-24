@@ -72,6 +72,13 @@ export const auditEventTypes = [
    */
   "credential.rotation_refused",
   "credential.revoked",
+  /** 外部 API 令牌：创建与撤销（明文只在创建响应中出现一次）。 */
+  "api_token.created",
+  "api_token.revoked",
+  /** 外部 REST/SSE 与 MCP 请求、鉴权失败与限流。 */
+  "external_api.request",
+  "external_api.auth_failed",
+  "external_api.rate_limited",
   // "channel.routed" (upstream intent routing) is no longer written since slimming P4b; old rows stay readable.
   // "delivery.received|sent|opted_out|failed" (Slack/Teams/SMS/push router) are no longer written since slimming P4b.
   /**
