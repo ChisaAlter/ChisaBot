@@ -9,6 +9,7 @@ import { computerHeaders } from "../../../shared/protocol-headers";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
 import { imageDimsFor, imageKeyForUrl } from "../image-dims";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 import { type SharpFn, tryLoadSharp } from "../runtime/compat";
@@ -19,7 +20,6 @@ import {
   normalizeGithubTitle,
   parsePage,
 } from "./parse";
-
 /**
  * 聊天里的链接预览卡（2026-10-13）：`GET /api/link-preview?url=` 取网页的标题、站点、图标、预览图。
  *
@@ -683,7 +683,7 @@ export async function createLinkPreviews(
   const fetchUrl: PreviewFetch = options.fetch ?? guardedFetch;
   const log =
     options.log ??
-    ((event: Record<string, unknown>) => console.warn(JSON.stringify(event)));
+    ((event: Record<string, unknown>) => logger.warn(JSON.stringify(event)));
   await database.$client.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_link_previews (
     url_key text PRIMARY KEY, url text NOT NULL, ok boolean NOT NULL, data jsonb NOT NULL,
     fetched_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL

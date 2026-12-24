@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppVariables } from "../auth/guards";
+import { logger } from "../lib/logger";
 import type { ResponsibilityBindingStore } from "./bindings";
 import { inboundAddressFor } from "./email";
 import type { ResponsibilityEngine } from "./engine";
@@ -11,7 +12,6 @@ import {
   ResponsibilityRefusedError,
   type ResponsibilityStore,
 } from "./types";
-
 /** User-owned goals. Provider events have separately authenticated ingress. */
 export function createResponsibilityRoutes(
   store: ResponsibilityStore,
@@ -27,7 +27,7 @@ export function createResponsibilityRoutes(
       return context.json({ error: error.message }, 404);
     if (error instanceof ResponsibilityRefusedError)
       return context.json({ error: error.message }, 400);
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "responsibility-route-error",
         errorType: error.name,

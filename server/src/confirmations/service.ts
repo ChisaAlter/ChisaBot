@@ -42,6 +42,7 @@ import type { Database } from "../db/client";
 import { ensureConfirmationTables } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceConfirmLink } from "../devices/hub";
+import { logger } from "../lib/logger";
 import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
@@ -439,7 +440,7 @@ export function createConfirmations(
     if (!userId) return;
     try {
       onChanged?.(userId);
-    } catch (error) { console.warn("[confirmations] change listener failed", reasonWithoutStatement(error)); }
+    } catch (error) { logger.warn("[confirmations] change listener failed", reasonWithoutStatement(error)); }
   }
 
   const ensure = () => ensureConfirmationTables(sql);
@@ -539,7 +540,7 @@ export function createConfirmations(
           summary: `机器人权限：${BOT_PERMISSION_INFO[before.mode].label}${before.stored ? "" : "（沿用审批偏好）"} → ${BOT_PERMISSION_INFO[after.mode].label}`,
         },
       }).catch((error) =>
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "bot-permission-audit-failed",
             reason: reasonWithoutStatement(error),
@@ -989,7 +990,7 @@ export function createConfirmations(
       });
       try {
         onOpened?.(requestView(deferredRow));
-      } catch (error) { console.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
+      } catch (error) { logger.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
       return {
         ok: false,
         message: DEFERRED(CONFIRM_CATEGORY_INFO[input.category].label),
@@ -1009,7 +1010,7 @@ export function createConfirmations(
     });
     try {
       onOpened?.(requestView(row));
-    } catch (error) { console.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
+    } catch (error) { logger.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
     if (durable) {
       const continuation = approval;
       if (!continuation)
@@ -1114,7 +1115,7 @@ export function createConfirmations(
             text,
           }),
         ).catch((error) =>
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "confirm-demoted-worker-resume-failed",
               id,
@@ -1131,7 +1132,7 @@ export function createConfirmations(
           requestId: id,
           text,
         }).catch((error) =>
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "confirm-resume-failed",
               id,
@@ -1154,7 +1155,7 @@ export function createConfirmations(
         requestId: id,
         text,
       }).catch((error) =>
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "confirm-resume-failed",
             id,
@@ -1536,7 +1537,7 @@ export function createConfirmations(
       });
       try {
         onOpened?.(requestView(row));
-      } catch (error) { console.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
+      } catch (error) { logger.warn("[confirmations] opened listener failed", reasonWithoutStatement(error)); }
     },
     async closed(approvalId, decision, by) {
       const updated = await sql.unsafe<{ owner_user_id: string }[]>(
@@ -1830,7 +1831,7 @@ export function createConfirmations(
         return c.json({ error: error.message }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "confirm-error",
           error: error.name,

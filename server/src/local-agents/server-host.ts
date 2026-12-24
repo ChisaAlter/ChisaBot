@@ -10,8 +10,10 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import { SERVER_ENVIRONMENT_ID } from "../../../shared/agent-providers";
 import { defaultCapabilities } from "../../../shared/devices";
-import type { DeviceRecord } from "../devices/store";
 import { readServerAgentRootsRaw } from "../config";
+import type { DeviceRecord } from "../devices/store";
+
+import { logger } from "../lib/logger";
 
 const requireCjs = createRequire(import.meta.url);
 
@@ -132,7 +134,7 @@ export function createServerAgentHost(options: {
       return true;
     },
     log: (line) => {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "server-agent-host",
           message: line.slice(0, 300),

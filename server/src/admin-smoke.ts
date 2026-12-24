@@ -29,8 +29,8 @@ import {
   fallbackConnectionModel,
   type RuntimeModelConnection,
 } from "./conversation-runtime";
+import { logger } from "./lib/logger";
 import { withModelConnectionScope } from "./model-connection-context";
-
 export const SMOKE_TIMEOUT_MS = 45_000;
 const AGENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u;
 
@@ -119,7 +119,7 @@ export function createAdminSmokeRoutes(options: {
   log?: (line: string) => void;
 }) {
   const generate = options.generate ?? generateWithConnection;
-  const log = options.log ?? ((line: string) => console.info(line));
+  const log = options.log ?? ((line: string) => logger.info(line));
   const routes = new Hono<{ Variables: AppVariables }>();
 
   routes.use("*", options.requireUser);

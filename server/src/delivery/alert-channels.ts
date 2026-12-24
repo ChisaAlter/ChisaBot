@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import nodemailer from "nodemailer";
 
+import { logger } from "../lib/logger";
 export type AlertStatus = "firing" | "reminder" | "resolved";
 
 export type AlertMessage = {
@@ -137,7 +138,7 @@ export function createAlertChannels(options: {
   const statePath = options.statePath ?? defaultStatePath(env);
   const fetchImpl = options.fetchImpl ?? fetch;
   const sendMail = options.sendMail ?? defaultSendMail;
-  const log = options.log ?? ((line: string) => console.warn(line));
+  const log = options.log ?? ((line: string) => logger.warn(line));
 
   const channels: Array<{
     name: string;

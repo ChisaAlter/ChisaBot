@@ -30,6 +30,7 @@ import {
 import type { Database } from "./db/client";
 import { isPgliteUrl } from "./db/pglite-client";
 import { sweepCoreRetention } from "./db/retention";
+import { logger } from "./lib/logger";
 import {
   applyResolvedMessageTimestamps,
   collectMissingMessageTimestampIds,
@@ -1028,10 +1029,10 @@ export function startRetentionSweeps(
         .purge(FRAME_RETENTION_MS)
         .then((removed) => {
           if (removed === 0) return;
-          console.info(JSON.stringify({ type: "page-frames-swept", removed }));
+          logger.info(JSON.stringify({ type: "page-frames-swept", removed }));
         })
         .catch((error) => {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "page-frames-sweep-failed",
               note: "Old turn screenshots were not removed. Nothing is broken; the table is larger than it should be.",
@@ -1055,7 +1056,7 @@ export function startRetentionSweeps(
           ) {
             return;
           }
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "local-events-retention-swept",
               deleted: result.deleted,
@@ -1068,7 +1069,7 @@ export function startRetentionSweeps(
           );
         })
         .catch((error) => {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "local-events-retention-failed",
               note: "Archived intermediate conversation events were not pruned. Conversation history is intact.",
@@ -1087,12 +1088,12 @@ export function startRetentionSweeps(
         .then((result) => {
           const total = Object.values(result).reduce((sum, n) => sum + n, 0);
           if (total === 0) return;
-          console.info(
+          logger.info(
             JSON.stringify({ type: "core-retention-swept", ...result }),
           );
         })
         .catch((error) => {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "core-retention-failed",
               note: "Old conversation artifacts or usage events were not pruned.",
@@ -1109,7 +1110,7 @@ export function startRetentionSweeps(
       void pruneDshSessions(options.dshRoot, dshSessionDays)
         .then(({ removed }) => {
           if (removed === 0) return;
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "dsh-sessions-retention-swept",
               removed,
@@ -1118,7 +1119,7 @@ export function startRetentionSweeps(
           );
         })
         .catch((error) => {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "dsh-sessions-retention-failed",
               note: "Old DSH session directories were not pruned.",
@@ -1150,7 +1151,7 @@ export function startRetentionSweeps(
           ...(options.database ? { database: options.database } : {}),
         });
         if (deleted === null || deleted === 0) return;
-        console.info(
+        logger.info(
           JSON.stringify({
             type: "audit-retention-swept",
             deleted,
@@ -1159,7 +1160,7 @@ export function startRetentionSweeps(
         );
       })
       .catch((error) => {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "audit-retention-failed",
             note: "Old audit rows were not removed. The trail is intact; it is only larger than the policy asks for.",

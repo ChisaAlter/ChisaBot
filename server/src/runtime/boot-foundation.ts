@@ -40,6 +40,7 @@ import { isPgliteUrl } from "../db/pglite-client";
 import { createForegroundRegistry } from "../delivery/foreground-registry";
 import type { ReplyNotifier } from "../delivery/reply-notifier";
 import { createDeliveryStore } from "../delivery/store";
+import { logger } from "../lib/logger";
 import { createLocalConversations } from "../local-conversations";
 import {
   acquireSingleInstanceLease,
@@ -60,7 +61,6 @@ import {
 import { createUserInstructionsStore } from "../user-instructions";
 import { createWorkflowStore } from "../workflows/store";
 import type { ChisaBotServerHost } from "./host";
-
 /** Initializes database, identity, core stores, channel event hub, and tenant package. */
 export async function bootCoreFoundation(deps: {
   host: ChisaBotServerHost;
@@ -193,7 +193,7 @@ export async function bootCoreFoundation(deps: {
   const { gatewayRoleCoordinator, provisionGatewayUser } =
     createGatewayProvisioner(database);
   if (gatewaySecret)
-    console.info(JSON.stringify({ type: "gateway-identity", enabled: true }));
+    logger.info(JSON.stringify({ type: "gateway-identity", enabled: true }));
 
   let auth: AuthService | undefined;
   const identity = createActorIdentityResolvers({
@@ -259,7 +259,7 @@ export async function bootCoreFoundation(deps: {
   const sources = createSourceResolvers(database);
 
   process.on("unhandledRejection", (reason) => {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "unhandled-rejection",
         message: reason instanceof Error ? reason.message : String(reason),

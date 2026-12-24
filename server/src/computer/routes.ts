@@ -9,6 +9,7 @@ import type { AuditReader } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { currentActivityScope } from "./activity-recorder";
 import {
   activityScopeMiddleware,
@@ -42,7 +43,6 @@ import {
 import type { PageFrameStore } from "./page-frames";
 import { dryRunAgainstHistory, REPLAYABLE_EVENT_TYPES } from "./policy-dry-run";
 import { type PolicyStore, parseActionPolicy } from "./policy-store";
-
 /**
  * The Bot computer's surface, behind the same session guard as every other API route.
  *
@@ -256,7 +256,7 @@ export function createComputerRoutes(
   ) {
     if (!pageFrames) return;
     if (!toolCallId) {
-      console.warn(
+      logger.warn(
         `[computer] not keeping a frame of ${url}: the caller did not say which turn it was for.`,
       );
       return;
@@ -269,7 +269,7 @@ export function createComputerRoutes(
        */
       const status = await gateway.status(botId);
       if (status.state !== "ready") {
-        console.warn(
+        logger.warn(
           `[computer] not keeping a frame for ${toolCallId}: the computer is ${status.state}, and photographing it would wake it.`,
         );
         return;
@@ -277,7 +277,7 @@ export function createComputerRoutes(
       const shot = await captureScreenshotWithRetry(botId);
       const verdict = frameIsOfThisPage(shot.url, url);
       if (!verdict.ok) {
-        console.warn(
+        logger.warn(
           `[computer] not keeping a frame for ${toolCallId}: ${verdict.why} rather than ${url}.`,
         );
         return;
@@ -290,7 +290,7 @@ export function createComputerRoutes(
         frame: shot.base64,
       });
     } catch (error) {
-      console.warn(
+      logger.warn(
         `[computer] could not keep a frame of ${url}:`,
         reasonWithoutStatement(error),
       );

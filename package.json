@@ -35,7 +35,7 @@
     "record:data-format": "node scripts/record-data-format.mjs",
     "check:leak": "node scripts/scan.mjs",
     "test:scan": "bun test scripts/scan.test.ts",
-    "check": "bun run typecheck && bun run lint && bun run check:arch && bun run check:i18n && bun run check:versions && bun run check:leak && bun run check:data-format",
+    "check": "bun scripts/run-check.ts",
     "test:formal": "bun scripts/run-formal-tests.ts",
     "test:server": "bun scripts/run-server-tests.ts",
     "test:app": "bun test --preload ./app/tests/preload-dom.ts app/tests",

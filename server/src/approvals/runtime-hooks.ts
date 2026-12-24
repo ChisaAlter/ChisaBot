@@ -37,6 +37,7 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import { chisabotChannelMappings, responsibilityRuns } from "../db/schema";
 import type { DeliveryScope } from "../delivery/types";
 import type { ImService } from "../im/service";
+import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import type { SignInService } from "../passwords/service";
 import type { PluginStore } from "../plugins/store";
@@ -68,7 +69,6 @@ import {
 } from "./service";
 import { createApprovalStore } from "./store";
 import { ApprovalRefusedError, setDefaultApprovalGate } from "./types";
-
 export type DeliveryNotificationSender = (
   scope: DeliveryScope,
   input: {
@@ -785,7 +785,7 @@ export function createApprovalRuntimeLoops(deps: {
             });
             return;
           } catch (failure) {
-            console.error(
+            logger.error(
               JSON.stringify({
                 type: "approval-abandon-error",
                 error:
@@ -805,7 +805,7 @@ export function createApprovalRuntimeLoops(deps: {
         throw error;
       }
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "approval-resume-error",
           error: reasonWithoutStatement(error),

@@ -20,6 +20,7 @@ import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
@@ -28,7 +29,6 @@ import {
   notFoundPage,
   PAGE_TEMPLATE_GUIDE,
 } from "./template";
-
 /**
  * 页面（DESIGN.md §54）：机器人做的单页网页，发布在 /p/<随机串>/，不用登录就能看。
  *
@@ -838,7 +838,7 @@ export function createPages(
         return c.json({ error: error.message }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "pages-error",
           error: error.name,

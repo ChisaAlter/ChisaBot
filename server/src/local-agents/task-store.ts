@@ -40,6 +40,7 @@ import {
 import type { Database } from "../db/client";
 import { ensureLocalAgentTasksTable } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import type { LocalRunControl } from "../local-conversations";
 import type { ThreadInbox } from "../thread-inbox";
@@ -62,7 +63,6 @@ import {
   TASK_TIMEOUT_MS,
   type TaskRow,
 } from "./runtime-registry";
-
 export type TaskSummaryRow = Pick<
   TaskRow,
   | "id"
@@ -225,7 +225,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
     for (const fn of [...set]) {
       try {
         fn(row);
-      } catch (error) { console.warn("[local-agents] task listener failed", reasonWithoutStatement(error)); }
+      } catch (error) { logger.warn("[local-agents] task listener failed", reasonWithoutStatement(error)); }
     }
   }
 
@@ -532,7 +532,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
       for (const fn of [...subs]) {
         try {
           fn(event);
-        } catch (error) { console.warn("[local-agents] task subscriber failed", reasonWithoutStatement(error)); }
+        } catch (error) { logger.warn("[local-agents] task subscriber failed", reasonWithoutStatement(error)); }
       }
     }
     return event;
@@ -560,7 +560,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
       if (event.type === "terminal") sawTerminal = true;
       try {
         subOptions.onEvent(event);
-      } catch (error) { console.warn("[local-agents] task event listener failed", reasonWithoutStatement(error)); }
+      } catch (error) { logger.warn("[local-agents] task event listener failed", reasonWithoutStatement(error)); }
     };
 
     // 先原子挂载实时订阅器，再同步重放当前已缓冲事件；序号去重保证零遗漏、零重复。
@@ -744,7 +744,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
         },
       });
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "local-agent-delivery-queued",
           task: row.id,
@@ -870,7 +870,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
         !row.parent_task_id
       ) {
         await deliver(row).catch((error) =>
-          console.warn("local agent delivery failed", error),
+          logger.warn("local agent delivery failed", error),
         );
       }
       deliveredInline.delete(id);
@@ -1413,7 +1413,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
       "SELECT * FROM chisabot_local_agent_tasks WHERE status='starting' AND NOT capacity_active",
     )) {
       void dispatchQueued(row).catch((error) =>
-        console.warn(
+        logger.warn(
           "local agent capacity recovery pending",
           reasonWithoutStatement(error),
         ),

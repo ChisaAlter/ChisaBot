@@ -10,6 +10,7 @@ import {
   conversationAdmissionClosedAsync,
 } from "../conversations/maintenance";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { LocalConversationError } from "../local-conversations";
 import {
   buildWorkerDeliveryPayload,
@@ -122,7 +123,7 @@ export function createWorkerService(
     try {
       onChanged?.(userId);
     } catch (error) {
-      console.warn("[workers] change listener failed", reasonWithoutStatement(error));
+      logger.warn("[workers] change listener failed", reasonWithoutStatement(error));
     }
   };
   const emitStatusEvent = (
@@ -363,7 +364,7 @@ export function createWorkerService(
       pendingSettlements.delete(id);
       return settled;
     } catch (finishErr) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "worker-finish-deferred",
           worker: id,
@@ -397,7 +398,7 @@ export function createWorkerService(
         pendingSettlements.delete(id);
         if (settled && pending.shouldDeliver !== false) {
           void deliver(settled).catch((error) =>
-            console.warn("worker delivery failed", error),
+            logger.warn("worker delivery failed", error),
           );
         }
       } catch {
@@ -442,7 +443,7 @@ export function createWorkerService(
         forwardedProps: deliveryMeta.forwardedProps,
       });
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "worker-delivery-queued",
           worker: worker.id,
@@ -683,7 +684,7 @@ export function createWorkerService(
     if (waiting && !outcomeUnknownWaiting) await service.recover();
     if (finished) {
       await deliver(finished).catch((error) =>
-        console.warn("worker delivery failed", error),
+        logger.warn("worker delivery failed", error),
       );
     }
   };
@@ -703,7 +704,7 @@ export function createWorkerService(
         try {
           admissionClosed = await isAdmissionClosed();
         } catch (error) {
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "worker-admission-probe-failed",
               reason: reasonWithoutStatement(error),
@@ -769,7 +770,7 @@ export function createWorkerService(
             total++;
             launched = true;
             const runPromise = launch(worker, state)
-              .catch((error) => console.warn("worker launch failed", error))
+              .catch((error) => logger.warn("worker launch failed", error))
               .finally(() => void pump());
             state.done = runPromise.then(() => undefined);
           }
@@ -780,7 +781,7 @@ export function createWorkerService(
         }
       } while (repumpRequested);
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "worker-pump-failed",
           reason: reasonWithoutStatement(error),
@@ -934,7 +935,7 @@ export function createWorkerService(
             );
             if (settled) {
               await deliver(settled).catch((error) =>
-                console.warn("worker delivery failed", error),
+                logger.warn("worker delivery failed", error),
               );
             }
             continue;
@@ -992,7 +993,7 @@ export function createWorkerService(
                     if (finished) {
                       void pump();
                       await deliver(finished).catch((error) =>
-                        console.warn("worker delivery failed", error),
+                        logger.warn("worker delivery failed", error),
                       );
                     }
                     return;
@@ -1014,7 +1015,7 @@ export function createWorkerService(
                   await sleepRecovery(worker.id, pollDelayMs);
                 }
               } catch (error) {
-                console.warn(
+                logger.warn(
                   JSON.stringify({
                     type: "worker-recovery-pending",
                     worker: worker.id,
@@ -1290,7 +1291,7 @@ export function createWorkerService(
         ).then((settled) => {
           if (settled && terminalStatus !== "cancelled") {
             void deliver(settled).catch((error) =>
-              console.warn("worker delivery failed", error),
+              logger.warn("worker delivery failed", error),
             );
           }
         });
@@ -1469,7 +1470,7 @@ export function createWorkerService(
       void pump();
       if (announce && stopped) {
         void deliver(stopped).catch((error) =>
-          console.warn("worker stop notice failed", error),
+          logger.warn("worker stop notice failed", error),
         );
       }
       return {

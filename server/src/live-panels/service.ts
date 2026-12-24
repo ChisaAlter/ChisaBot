@@ -33,6 +33,7 @@ import { livePanelsSubprocessEnv, readLivePanelEnvFlags } from "../config";
 import { isTurnTainted } from "../confirmations/context";
 import type { RuntimeModelConnection } from "../conversation-runtime";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import type { MagpieStatus } from "../magpie";
 import type { ModelCatalogService } from "../model-catalog";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
@@ -52,7 +53,6 @@ import {
   MIN_REFRESH_MINUTES,
   normalizeRefreshAt,
 } from "./store";
-
 export type LivePanelDto = {
   id: string;
   botId: string;
@@ -568,7 +568,7 @@ export type { LivePanelCommandRunner, LivePanelRequestHttp };
 
 export function createLivePanelService(deps: LivePanelServiceDeps) {
   const { store } = deps;
-  const log = deps.log ?? ((event) => console.info(JSON.stringify(event)));
+  const log = deps.log ?? ((event) => logger.info(JSON.stringify(event)));
   const sourceRunner = createSourceRunner({ store, deps, log });
   const running = new Map<string, AbortController>();
   /** 正在刷新的面板属于哪个机器人（删机器人时停掉它的刷新）。 */

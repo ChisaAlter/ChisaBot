@@ -32,6 +32,7 @@ import { createPcReleaseWatcher } from "../devices/pc-release-watcher";
 import { createDeviceStore } from "../devices/store";
 import { createGithub } from "../github/service";
 import { runWithConcurrency } from "../lib/concurrency";
+import { logger } from "../lib/logger";
 import { createMemoryNotes } from "../memory-notes/service";
 import { createPages } from "../pages/service";
 import { createPersonalSources } from "../personal-sources/service";
@@ -52,7 +53,6 @@ import type {
   ConfirmationsService,
   ConversationInteractionsService,
 } from "./service-types";
-
 /**
  * Bootstraps device hub, browser companion, personal sources, pages, chat files, media pool,
  * speech, web search, skills, and notification delivery channels.
@@ -166,14 +166,11 @@ export async function createMediaAndToolsServices(deps: {
     try {
       const adopted = await deviceStore.adoptAskDefaults();
       if (adopted.length)
-        console.log(
-          JSON.stringify({
-            type: "device-defaults-ask",
-            count: adopted.length,
-          }),
+        logger.info(
+          JSON.stringify({ type: "device-defaults-ask", count: adopted.length }),
         );
     } catch (error) {
-      console.warn("adopting device ask defaults failed", error);
+      logger.warn("adopting device ask defaults failed", error);
     }
   }
 
@@ -248,7 +245,7 @@ export async function createMediaAndToolsServices(deps: {
             : "/approvals",
       });
     } catch {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "personal-notification",
           id: input.id,

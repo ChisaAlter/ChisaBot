@@ -18,6 +18,7 @@ import {
   defaultRuntimeEnvironment,
   readModelFallbackEnvTuning,
 } from "../config";
+import { logger } from "../lib/logger";
 import {
   filePartsToText,
   sanitizeCallOptionsForRetry,
@@ -569,7 +570,7 @@ export function fallbackLanguageModel<T>(
 ): T {
   if (!model || typeof model !== "object") return model;
   const now = deps.now ?? Date.now;
-  const log = deps.log ?? ((line) => console.log(JSON.stringify(line)));
+  const log = deps.log ?? ((line) => logger.info(JSON.stringify(line)));
   const target = model as unknown as Model;
   /**
    * 已经开始输出后流中途报错：给这个模型记一次连续失败（下一次真失败的退避更长一档），但不进冷却、
@@ -887,7 +888,7 @@ export function fallbackCandidates(
       const candidates = explicit.filter((id) => available.has(id));
       const skipped = explicit.filter((id) => !available.has(id));
       if (skipped.length)
-        console.info(
+        logger.info(
           JSON.stringify({
             type: "model-fallback",
             event: "unavailable-candidates",

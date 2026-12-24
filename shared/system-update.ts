@@ -18,6 +18,8 @@ export type BuildVersion = {
   apiVersion?: number;
   /** 服务端要求的最低客户端版本。 */
   minClientVersion?: string;
+  /** 服务端当前支持的 API 协议版本列表（docs/api-versioning.md）。 */
+  supportedApiVersions?: number[];
 };
 
 export const SYSTEM_UPDATE_ACTIONS = ["check", "update", "rollback", "magpie"] as const;

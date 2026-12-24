@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { sseEvent, sseHeaders } from "./lib/sse";
 
 // Google's OpenAI endpoint accepts API keys, not the desktop's user OAuth token.
 // Keep the local agents' Chat Completions contract while using the native API.
@@ -316,10 +317,9 @@ export async function googleResponse(
 ): Promise<Response> {
   const id = `chatcmpl-${randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
-  const headers = {
-    "content-type": stream ? "text/event-stream" : "application/json",
-    "cache-control": "no-store",
-  };
+  const headers = stream
+    ? sseHeaders()
+    : { "content-type": "application/json", "cache-control": "no-store" };
   if (!stream) {
     const native = parseNative(await response.json());
     const candidate = native.candidates?.[0];
@@ -369,7 +369,16 @@ export async function googleResponse(
     failed = true;
     controller.enqueue(
       encode.encode(
-        `data: ${JSON.stringify({ error: { message: "The Google model stream failed or ended early. Try again.", type: "provider_error", code: "incomplete_model_stream" } })}\n\n`,
+        sseEvent(
+          JSON.stringify({
+            error: {
+              message:
+                "The Google model stream failed or ended early. Try again.",
+              type: "provider_error",
+              code: "incomplete_model_stream",
+            },
+          }),
+        ),
       ),
     );
   };
@@ -380,7 +389,15 @@ export async function googleResponse(
   ) => {
     controller.enqueue(
       encode.encode(
-        `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`,
+        sseEvent(
+          JSON.stringify({
+            id,
+            object: "chat.completion.chunk",
+            created,
+            model,
+            choices: [{ index: 0, delta, finish_reason: finish }],
+          }),
+        ),
       ),
     );
   };
@@ -443,10 +460,19 @@ export async function googleResponse(
           if (includeUsage && metadata)
             controller.enqueue(
               encode.encode(
-                `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [], usage: usage(metadata) })}\n\n`,
+                sseEvent(
+                  JSON.stringify({
+                    id,
+                    object: "chat.completion.chunk",
+                    created,
+                    model,
+                    choices: [],
+                    usage: usage(metadata),
+                  }),
+                ),
               ),
             );
-          controller.enqueue(encode.encode("data: [DONE]\n\n"));
+          controller.enqueue(encode.encode(sseEvent("[DONE]")));
         },
       }),
     );

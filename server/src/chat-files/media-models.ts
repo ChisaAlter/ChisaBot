@@ -24,6 +24,7 @@ import type { AppVariables } from "../auth/guards";
 import { defaultRuntimeEnvironment } from "../config";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { createModelProviderFetch } from "../net/model-provider-fetch";
 import { assertPublicUrl } from "../web/tools";
@@ -889,7 +890,7 @@ export function createMediaModels(
         );
       } catch {
         // 存缓存失败（比如附件刚被删，外键不让写）不影响这一轮用描述。
-        console.error(
+        logger.error(
           JSON.stringify({ type: "image-description-cache-write-failed" }),
         );
       }
@@ -1046,7 +1047,7 @@ export function createMediaModels(
         return c.json({ error: `接口地址不能用：${error.message}` }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "media-models-error",
           error: error.name,

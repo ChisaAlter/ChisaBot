@@ -1,4 +1,5 @@
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import type { PersonalSourcesService } from "../personal-sources/service";
 import {
   type PersonalNotificationSource,
@@ -32,7 +33,7 @@ export function createPersonalNotifications(options: {
       publicOrigin = url.origin;
   }
   const report = (id: string, state: string) =>
-    console.warn(
+    logger.warn(
       JSON.stringify({
         type: "personal-notification",
         id,

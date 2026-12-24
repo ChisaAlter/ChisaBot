@@ -13,7 +13,7 @@ import {
   assertModelHolds,
   type StateModel,
 } from "../../shared/verification/model-checker";
-import { SseReplayBuffer } from "../src/conversations/sse-replay";
+import { SseReplayBuffer } from "../src/lib/sse";
 
 type ReplayModelState = {
   events: readonly number[];

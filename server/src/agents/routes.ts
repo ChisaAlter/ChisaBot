@@ -6,6 +6,7 @@ import type { AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import { hasPermission } from "../auth/permissions";
+import { logger } from "../lib/logger";
 import { testAgentConnection } from "./connection-test";
 import { canDeleteAgent, canManageAgent } from "./profile-policy";
 import {
@@ -285,7 +286,7 @@ export function createAgentRoutes(
             seededDefault = true;
           }
         } catch (error) {
-          console.error("[agents] default bot seeding failed", error);
+          logger.error("[agents] default bot seeding failed", error);
         }
       }
       // 多账号（CB-040）：管理员能管理所有机器人，但聊天列表里不出现朋友的私有机器人。

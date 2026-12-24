@@ -12,6 +12,7 @@
 import type { AuditInitiator } from "../audit";
 import { reasonWithoutStatement } from "../db/query-failure";
 
+import { logger } from "../lib/logger";
 export const HUMAN_CONTROL_ZH =
   "没有执行：这台计算机现在由用户接管着（右栏「计算机」标签上有琥珀色圆点）。用户点「交还」之前，命令、写文件和网页操作都会被拒绝，重试也没用。" +
   "用一句话如实告诉用户：请在右栏「计算机」里点「交还」，然后再让你继续；不要说已经完成或已经修好。";
@@ -69,6 +70,6 @@ export function notifyControlReleased(ownerUserId: string) {
   for (const listener of releaseListeners) {
     try {
       listener(ownerUserId);
-    } catch (error) { console.warn("[computer] release listener failed", reasonWithoutStatement(error)); }
+    } catch (error) { logger.warn("[computer] release listener failed", reasonWithoutStatement(error)); }
   }
 }

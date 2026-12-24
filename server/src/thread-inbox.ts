@@ -29,6 +29,7 @@ import type {
 import { stampMessageCreatedAt } from "../../shared/message-timestamp";
 import type { Database } from "./db/client";
 import { ensureThreadInboxHandoffColumns } from "./db/ensure-runtime-tables";
+import { logger } from "./lib/logger";
 import { toIsoString as iso } from "./lib/runtime-helpers";
 import { markUntrusted } from "./untrusted-content";
 import {
@@ -1769,7 +1770,7 @@ async function steer(options: unknown): Promise<unknown> {
     try {
       claimed = await session.claim();
     } catch (error) {
-      console.warn("thread inbox claim failed", error);
+      logger.warn("thread inbox claim failed", error);
     }
     if (claimed.length) {
       session.injections.push({

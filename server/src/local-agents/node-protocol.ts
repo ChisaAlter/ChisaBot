@@ -32,6 +32,7 @@ import {
 import { wrapSubagentOutputForParent } from "../agents/dsh-subagent-runner";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceRecord } from "../devices/store";
+import { logger } from "../lib/logger";
 import type { LocalAgentCoreDispatch } from "./core-dispatch";
 import {
   ANTIGRAVITY_INSTALL_STAGES,
@@ -57,7 +58,6 @@ import {
   type LocalAgentTaskStore,
 } from "./task-store";
 import type { LocalAgentWorkspaceAuth } from "./workspace-auth";
-
 export type NodeProtocolDeps = {
   registry: LocalAgentRuntimeRegistry;
   workspaceAuth: LocalAgentWorkspaceAuth;
@@ -1410,7 +1410,7 @@ export function createLocalAgentNodeProtocol(deps: NodeProtocolDeps) {
         message,
       );
     })().catch((err) => {
-      console.warn("server host message error", reasonWithoutStatement(err));
+      logger.warn("server host message error", reasonWithoutStatement(err));
     });
   };
 

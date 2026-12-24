@@ -4,6 +4,7 @@ import type { AgentCoreStore } from "../agents/core-store";
 import type { AuditInitiator } from "../audit";
 import { isCoreRoutedAgent } from "../conversation-runtime";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import type { LocalConversationBackend } from "../local-conversations";
 import { isGroupChatProps } from "../memory/tools";
 import { executionClass } from "./capacity";
@@ -54,7 +55,7 @@ export async function recoverConversations(options: {
     await options.journal
       .reconcileCorruptedCompletedRuns()
       .catch((error) => {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "dsh-corrupted-runs-reconcile-failed",
             reason: reasonWithoutStatement(error),
@@ -62,7 +63,7 @@ export async function recoverConversations(options: {
         );
       });
     await options.journal.reconcileSettled().catch((error) => {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "dsh-settled-runs-reconcile-failed",
           reason: reasonWithoutStatement(error),
@@ -81,7 +82,7 @@ export async function recoverConversations(options: {
     type: string,
     error: unknown,
   ) => {
-    console.warn(
+    logger.warn(
       JSON.stringify({
         type,
         runId: record.run_id,
@@ -214,7 +215,7 @@ export async function recoverConversations(options: {
         })
         .subscribe({
           error: (error) =>
-            console.warn(
+            logger.warn(
               JSON.stringify({
                 type: "capacity-recovery-pending",
                 runId: record.run_id,
@@ -223,7 +224,7 @@ export async function recoverConversations(options: {
             ),
         });
     } catch (error) {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "capacity-recovery-pending",
           runId: record.run_id,

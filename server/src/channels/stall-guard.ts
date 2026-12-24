@@ -46,9 +46,9 @@ import {
   type AuditStore,
   recordAuditEvent,
 } from "../audit";
-import { type StalledStream, TurnWatchdog } from "./turn-watchdog";
+import { logger } from "../lib/logger";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
-
+import { type StalledStream, TurnWatchdog } from "./turn-watchdog";
 /** The fetch an `HttpAgent` uses, as @ag-ui/client 0.0.57 declares it. */
 export type AgentFetch = (
   url: string,
@@ -208,7 +208,7 @@ export function createStallGuard(options: StallGuardOptions): StallGuard {
     if (!stream) return;
 
     const turn = turnOf(stream.requestBody);
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "agent-stream-stalled",
         bot: stream.bot.id,

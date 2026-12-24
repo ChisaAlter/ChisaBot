@@ -49,10 +49,11 @@ import {
   createEventLifecycles,
   createRunEventFinalizer,
 } from "../conversations/runner";
+import { logger } from "../lib/logger";
 import {
   capMessagesSnapshotEvent,
   stripWaitingContinuationMessages,
-} from "../conversations/wire-events";
+} from "../lib/wire-events";
 import {
   GENERIC_FAILURE,
   publicError,
@@ -106,7 +107,6 @@ import {
   STOP_GRACE_MS,
   stoppedTurnHasAnswer,
 } from "./run-support";
-
 export type RunExecutionHost = {
   readonly active: Map<string, ActiveRun>;
   readonly frontend: Map<string, FrontendRelay>;
@@ -255,7 +255,7 @@ export async function executeRun(
     if (!entry.stopped) return false;
     lateDropped += 1;
     if (lateDropped === 1)
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "local-run-late-output-dropped",
           threadId,
@@ -1109,7 +1109,7 @@ export async function executeRun(
       };
     }
     if (lateDropped)
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "local-run-late-output-dropped",
           threadId,
@@ -1635,7 +1635,7 @@ export async function executeRun(
     heartbeat = setInterval(() => {
       // Track B：墙钟到期 → 强制 stop，避免挂死 agent 靠续锁永久占频道。
       if (!entry.stopped && Date.now() - runStartedAt >= MAX_RUN_WALL_MS) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "conversation-run-wall-clock",
             thread: threadId,
@@ -2014,7 +2014,7 @@ export async function executeRun(
             mode:
               process.env.NODE_ENV === "production" ? "fail_closed" : "throw",
             onViolation: (payload) => {
-              console.error(JSON.stringify(payload));
+              logger.error(JSON.stringify(payload));
             },
           },
         );
@@ -2178,7 +2178,7 @@ export async function executeRun(
                 ? "finished"
                 : "closed",
       );
-      if (timing) console.info(JSON.stringify(timing));
+      if (timing) logger.info(JSON.stringify(timing));
     }
     if (streamError !== undefined) {
       entry.stream.error(streamError);

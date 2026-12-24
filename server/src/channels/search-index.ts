@@ -14,6 +14,7 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import { ensureChannelSearchIndexStateTable } from "../db/runtime-tables/channel-search";
 import { channelSearchMessages } from "../db/schema/conversations";
 
+import { logger } from "../lib/logger";
 /** 只有用户与助手可见对话消息在聊天列表中有 [data-message-id] 锚点，tool / system / activity / reasoning 绝不暴露进搜索结果。 */
 export const SEARCHABLE_MESSAGE_ROLES = new Set(["user", "assistant"]);
 
@@ -1351,7 +1352,7 @@ export function startChannelSearchBackfill(
           (summary.directMessagesUpserted > 0 ||
             summary.groupMessagesUpserted > 0)
         ) {
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "channel-search-backfilled",
               ...summary,
@@ -1367,7 +1368,7 @@ export function startChannelSearchBackfill(
         signal: controller.signal,
       });
       if (summary.completed && summary.directMessagesUpserted > 0) {
-        console.info(
+        logger.info(
           JSON.stringify({
             type: "session-search-unmapped-backfilled",
             ...summary,
@@ -1376,7 +1377,7 @@ export function startChannelSearchBackfill(
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        console.warn(
+        logger.warn(
           "[search] channel_search_messages background backfill failed:",
           reasonWithoutStatement(error),
         );

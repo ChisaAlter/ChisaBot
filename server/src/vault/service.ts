@@ -21,6 +21,7 @@ import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
@@ -629,7 +630,7 @@ export function createVault(
         return c.json({ error: error.message }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "vault-error",
           error: error.name,

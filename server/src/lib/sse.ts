@@ -1,6 +1,8 @@
 import type { BaseEvent } from "@ag-ui/client";
 import type { Observable, Subscription } from "rxjs";
 import { publicErrorMessage } from "../public-error";
+import { readRateLimitSettings } from "../rate-limit";
+import { logger } from "./logger";
 import { sanitizeWireEvent } from "./wire-events";
 
 const DEFAULT_MAX_EVENTS = 512;
@@ -9,7 +11,10 @@ const DEFAULT_RETENTION_MS = 60_000;
 const DEFAULT_MAX_HUBS = 128;
 const DEFAULT_MAX_LIFETIME_MS = 30 * 60_000;
 const DEFAULT_MAX_COALESCE_DELAY_MS = 50;
-const KEEPALIVE_INTERVAL_MS = 15_000;
+export const SSE_HEARTBEAT_MS = 15_000;
+export const SSE_KEEPALIVE = ": keepalive\n\n";
+export const SSE_CACHE_CONTROL = "no-cache, no-transform";
+const KEEPALIVE_INTERVAL_MS = SSE_HEARTBEAT_MS;
 
 export type SseReplayEvent = {
   id: number;
@@ -85,15 +90,31 @@ export function sseDeltaKey(event: BaseEvent): string | null {
   return null;
 }
 
-export function sseResponseHeaders(
+export function sseHeaders(
   extraHeaders?: Record<string, string>,
 ): Record<string, string> {
   return {
     "content-type": "text/event-stream",
-    "cache-control": "no-cache, no-transform",
+    "cache-control": SSE_CACHE_CONTROL,
     "x-accel-buffering": "no",
     ...extraHeaders,
   };
+}
+
+/** One SSE frame: optional id/event lines followed by one data line per input line. */
+export function sseEvent(
+  data: string,
+  options?: { id?: number | string; event?: string },
+): string {
+  let frame = "";
+  if (options?.id !== undefined) frame += `id: ${options.id}\n`;
+  if (options?.event) frame += `event: ${options.event}\n`;
+  for (const line of data.split(/\r?\n/)) frame += `data: ${line}\n`;
+  return `${frame}\n`;
+}
+
+export function sseComment(text: string): string {
+  return `: ${text}\n\n`;
 }
 
 export function sseResyncResponse(
@@ -105,17 +126,19 @@ export function sseResyncResponse(
     start(controller) {
       controller.enqueue(
         encoder.encode(
-          `data: ${JSON.stringify({
-            type: "CUSTOM",
-            name: "chisabot.resync_required",
-            value: { reason },
-          })}\n\n`,
+          sseEvent(
+            JSON.stringify({
+              type: "CUSTOM",
+              name: "chisabot.resync_required",
+              value: { reason },
+            }),
+          ),
         ),
       );
       controller.close();
     },
   });
-  return new Response(stream, { headers: sseResponseHeaders(extraHeaders) });
+  return new Response(stream, { headers: sseHeaders(extraHeaders) });
 }
 
 /** Bounded, monotonically numbered replay buffer for one SSE stream. */
@@ -245,7 +268,7 @@ export class SseReplaySubscriber {
       if (this.closed) return;
       if (this.isBackpressured) return;
       try {
-        this.controller.enqueue(this.encoder.encode(": keepalive\n\n"));
+        this.controller.enqueue(this.encoder.encode(SSE_KEEPALIVE));
       } catch {
         this.close();
       }
@@ -733,3 +756,261 @@ export class SseReplayRegistry {
     }
   }
 }
+
+export type SseStreamController = {
+  readonly closed: boolean;
+  readonly signal: AbortSignal;
+  writeRaw(text: string): boolean;
+  send(
+    data: string,
+    options?: { id?: number | string; event?: string },
+  ): boolean;
+  comment(text: string): boolean;
+  close(): void;
+  error(error: unknown): void;
+  onAbort(listener: () => void): () => void;
+};
+
+export type SseStreamOptions = {
+  signal?: AbortSignal;
+  heartbeatMs?: number;
+  heartbeatText?: string;
+  headers?: Record<string, string>;
+  onCancel?: (reason?: unknown) => void;
+  onClose?: () => void;
+  start: (stream: SseStreamController) => void | Promise<void>;
+};
+
+/**
+ * One shared SSE response builder: standard headers, heartbeat comments, abort/cancel cleanup.
+ * Routes supply the payload loop; the helper owns the stream lifecycle so no endpoint forgets
+ * to clear its timer or release resources when the client disconnects.
+ */
+export function createSseResponse(options: SseStreamOptions): Response {
+  const encoder = new TextEncoder();
+  const heartbeatMs = options.heartbeatMs ?? SSE_HEARTBEAT_MS;
+  const heartbeatText = options.heartbeatText ?? SSE_KEEPALIVE;
+  const abort = new AbortController();
+  let closed = false;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const abortListeners = new Set<() => void>();
+  let closeNotified = false;
+
+  const cleanup = (reason: unknown, cancelled: boolean) => {
+    if (closed) return;
+    closed = true;
+    if (heartbeat !== undefined) {
+      clearInterval(heartbeat);
+      heartbeat = undefined;
+    }
+    options.signal?.removeEventListener("abort", onExternalAbort);
+    if (cancelled) abort.abort(reason);
+    for (const listener of [...abortListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        logger.warn("sse abort listener failed", error);
+      }
+    }
+    abortListeners.clear();
+    if (!closeNotified) {
+      closeNotified = true;
+      try {
+        options.onClose?.();
+      } catch (error) {
+        logger.warn("sse close handler failed", error);
+      }
+    }
+    if (cancelled) {
+      try {
+        options.onCancel?.(reason);
+      } catch (error) {
+        logger.warn("sse cancel handler failed", error);
+      }
+    }
+  };
+
+  const onExternalAbort = () => {
+    cleanup(options.signal?.reason, true);
+    try {
+      streamController?.close();
+    } catch {
+      /* already closed */
+    }
+  };
+
+  const writeRaw = (text: string): boolean => {
+    if (closed || !streamController) return false;
+    try {
+      streamController.enqueue(encoder.encode(text));
+      return true;
+    } catch {
+      cleanup(undefined, true);
+      return false;
+    }
+  };
+
+  const controller: SseStreamController = {
+    get closed() {
+      return closed;
+    },
+    get signal() {
+      return abort.signal;
+    },
+    writeRaw,
+    send(data, sendOptions) {
+      return writeRaw(sseEvent(data, sendOptions));
+    },
+    comment(text) {
+      return writeRaw(sseComment(text));
+    },
+    close() {
+      if (closed) return;
+      cleanup(undefined, false);
+      try {
+        streamController?.close();
+      } catch {
+        /* already closed */
+      }
+    },
+    error(error) {
+      if (closed) return;
+      cleanup(error, true);
+      try {
+        streamController?.error(error);
+      } catch {
+        /* already closed */
+      }
+    },
+    onAbort(listener) {
+      if (closed || abort.signal.aborted) {
+        listener();
+        return () => {};
+      }
+      abortListeners.add(listener);
+      return () => abortListeners.delete(listener);
+    },
+  };
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(streamCtl) {
+      streamController = streamCtl;
+      if (options.signal?.aborted) {
+        onExternalAbort();
+        return;
+      }
+      options.signal?.addEventListener("abort", onExternalAbort, {
+        once: true,
+      });
+      if (heartbeatMs > 0) {
+        heartbeat = setInterval(() => {
+          if (closed || !streamController) return;
+          if (
+            streamController.desiredSize !== null &&
+            streamController.desiredSize <= 0
+          )
+            return;
+          try {
+            streamController.enqueue(encoder.encode(heartbeatText));
+          } catch {
+            cleanup(undefined, true);
+          }
+        }, heartbeatMs);
+        heartbeat.unref?.();
+      }
+      try {
+        const started = options.start(controller);
+        if (started instanceof Promise) {
+          started.catch((error) => {
+            logger.warn("sse stream failed", error);
+            controller.error(error);
+          });
+        }
+      } catch (error) {
+        logger.warn("sse stream failed", error);
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      cleanup(reason, true);
+      try {
+        streamController?.close();
+      } catch {
+        /* already closed */
+      }
+    },
+  });
+  return new Response(stream, { headers: sseHeaders(options.headers) });
+}
+
+export function createReplaySseResponse(options: {
+  hub: SseReplayHub;
+  lastEventId: number | null;
+  headers?: Record<string, string>;
+}): Response {
+  let subscriber: SseReplaySubscriber | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      subscriber = new SseReplaySubscriber(
+        options.hub,
+        controller,
+        options.lastEventId,
+      );
+    },
+    pull() {
+      subscriber?.pull();
+    },
+    cancel() {
+      subscriber?.cancel();
+    },
+  });
+  return new Response(stream, { headers: sseHeaders(options.headers) });
+}
+
+export type SseConnectionLimiter = {
+  tryAcquire(principal: string): (() => void) | null;
+  activeCount(principal?: string): number;
+  totalCount(): number;
+};
+
+export function createSseConnectionLimiter(options?: {
+  maxPerPrincipal?: number;
+  maxTotal?: number;
+}): SseConnectionLimiter {
+  const settings = readRateLimitSettings();
+  const maxPerPrincipal =
+    options?.maxPerPrincipal ?? settings.maxSsePerPrincipal;
+  const maxTotal = options?.maxTotal ?? settings.maxSseTotal;
+  const byPrincipal = new Map<string, number>();
+  let total = 0;
+  return {
+    tryAcquire(principal: string) {
+      if (maxPerPrincipal <= 0 && maxTotal <= 0) return () => {};
+      const key = principal.trim() || "anonymous";
+      const current = byPrincipal.get(key) ?? 0;
+      if (maxPerPrincipal > 0 && current >= maxPerPrincipal) return null;
+      if (maxTotal > 0 && total >= maxTotal) return null;
+      byPrincipal.set(key, current + 1);
+      total += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        total = Math.max(0, total - 1);
+        const next = (byPrincipal.get(key) ?? 1) - 1;
+        if (next <= 0) byPrincipal.delete(key);
+        else byPrincipal.set(key, next);
+      };
+    },
+    activeCount(principal?: string) {
+      if (principal === undefined) return total;
+      return byPrincipal.get(principal.trim() || "anonymous") ?? 0;
+    },
+    totalCount() {
+      return total;
+    },
+  };
+}
+
+export const sseConnections = createSseConnectionLimiter();

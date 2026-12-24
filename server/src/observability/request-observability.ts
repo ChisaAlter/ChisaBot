@@ -1,41 +1,32 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
 import type { MiddlewareHandler } from "hono";
+import { logger } from "../lib/logger";
 import { normalizeRoute, recordHttpRequest } from "./metrics";
+import {
+  bindRequestId,
+  currentRequestContext,
+  newRequestId,
+  type RequestContext,
+  requestIdFor,
+  runWithRequestContext,
+} from "./request-context";
 
-const requestIds = new WeakMap<Request, string>();
-
-export type RequestContext = {
-  requestId: string;
-  method: string;
-  path: string;
-  route: string;
-};
-
-const requestContext = new AsyncLocalStorage<RequestContext>();
-
-export function requestIdFor(request: Request): string | undefined {
-  return requestIds.get(request);
-}
-
-export function currentRequestContext(): RequestContext | undefined {
-  return requestContext.getStore();
-}
+export type { RequestContext };
+export { currentRequestContext, requestIdFor };
 
 export function createRequestObservabilityMiddleware(options?: {
   log?: (line: string) => void;
   now?: () => number;
 }): MiddlewareHandler {
   const now = options?.now ?? (() => performance.now());
-  const log = options?.log ?? ((line: string) => console.info(line));
+  const log = options?.log ?? ((line: string) => logger.info(line));
   return async (context, next) => {
     const start = now();
     const incoming = context.req.header("x-request-id");
     const requestId =
       incoming && /^[A-Za-z0-9._-]{8,128}$/.test(incoming)
         ? incoming
-        : randomUUID();
-    requestIds.set(context.req.raw, requestId);
+        : newRequestId();
+    bindRequestId(context.req.raw, requestId);
     context.header("x-request-id", requestId);
     const requestState: RequestContext = {
       requestId,
@@ -45,7 +36,7 @@ export function createRequestObservabilityMiddleware(options?: {
     };
     let failed = false;
     try {
-      await requestContext.run(requestState, () => next());
+      await runWithRequestContext(requestState, () => next());
     } catch (error) {
       failed = true;
       throw error;

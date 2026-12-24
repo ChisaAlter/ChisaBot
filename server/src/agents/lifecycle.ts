@@ -16,9 +16,10 @@
  */
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { Database } from "../db/client";
-import { botLifecycle, updateRoutingPreferences } from "../db/schema/lifecycle";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { botLifecycle, updateRoutingPreferences } from "../db/schema/lifecycle";
 
+import { logger } from "../lib/logger";
 /** The sentence every skipped dispatch records, so the trail and the run rows say the same thing. */
 export const BOT_PAUSED_REASON = "The Bot is paused, so it did not run.";
 
@@ -99,7 +100,7 @@ async function readPause(
       .limit(1);
     return Boolean(row?.pausedAt);
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "bot-pause-check-failed",
         agentId,
@@ -214,7 +215,7 @@ async function readPauses(
     }
     return pausedByKey;
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "bot-pause-check-failed",
         pairCount: pairs.length,
@@ -466,7 +467,7 @@ export async function resolveUpdateRoute(input: {
         notify && (transports === "all" || transports.includes(transport)),
     };
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "update-route-lookup-failed",
         error: reasonWithoutStatement(error),

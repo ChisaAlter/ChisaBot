@@ -13,6 +13,8 @@ import {
   skillTools,
 } from "./db/schema";
 
+import { logger } from "./lib/logger";
+
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type Executor = Database | Transaction;
 
@@ -116,7 +118,7 @@ export async function sweepPackageOrphans(
     grants: grants.length,
   };
   if (result.skills.length || result.channels.length || result.grants)
-    console.log(JSON.stringify(result));
+    logger.info(JSON.stringify(result));
   return result;
 }
 

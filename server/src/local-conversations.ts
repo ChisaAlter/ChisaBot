@@ -35,6 +35,7 @@ import {
 import type { Database } from "./db/client";
 import { ensureLocalRunsHandoffColumns } from "./db/ensure-runtime-tables";
 import { ensureLocalAgentTasksCapacityActiveColumn } from "./db/runtime-tables/local-agents";
+import { logger } from "./lib/logger";
 import { PostgresAgentRunner } from "./local-conversations/agent-runner";
 import { LocalConversationClient } from "./local-conversations/conversation-client";
 import {
@@ -288,7 +289,7 @@ export async function createLocalConversations(
     const journal = createDshRunJournal(database);
     const healed = await journal.reconcileCorruptedCompletedRuns();
     if (healed.repaired > 0) {
-      console.log(
+      logger.info(
         JSON.stringify({
           type: "dsh-corrupted-completed-runs-repaired",
           ...healed,
@@ -297,7 +298,7 @@ export async function createLocalConversations(
     }
     const reconciled = await journal.reconcileSettled();
     if (reconciled.settled > 0) {
-      console.log(
+      logger.info(
         JSON.stringify({
           type: "dsh-settled-runs-reconciled",
           ...reconciled,
@@ -305,7 +306,7 @@ export async function createLocalConversations(
       );
     }
   } catch (error) {
-    console.warn(
+    logger.warn(
       "reconciling settled/corrupted DSH runs on start failed",
       publicErrorMessage(error),
     );
@@ -318,14 +319,14 @@ export async function createLocalConversations(
         retained.map((run) => run.thread_id),
       );
       if (owed)
-        console.log(
+        logger.info(
           JSON.stringify({
             type: "thread-inbox-owed-after-restart",
             count: owed,
           }),
         );
     } catch (error) {
-      console.warn(
+      logger.warn(
         "releasing interrupted inbox items failed",
         publicErrorMessage(error),
       );
@@ -333,11 +334,11 @@ export async function createLocalConversations(
     try {
       const released = await client.releaseOrphanedLocks();
       if (released.threads || released.runs)
-        console.log(
+        logger.info(
           JSON.stringify({ type: "conversation-locks-released", ...released }),
         );
     } catch (error) {
-      console.warn(
+      logger.warn(
         "releasing orphaned conversation locks failed",
         publicErrorMessage(error),
       );
@@ -823,7 +824,7 @@ export async function createLocalConversations(
               .catch(() => {});
             runner.resolvePendingHandoff(threadId, pendingQueuedDrain.nextRunId);
           }
-          console.warn(
+          logger.warn(
             JSON.stringify({
               type: "queue-drain-dispatch-failed",
               threadId,
@@ -919,7 +920,7 @@ export async function createLocalConversations(
           await commands.status(threadId, nextRunId, "failed").catch(() => {});
           runner.resolvePendingHandoff(threadId, nextRunId);
         }
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "post-demote-launch-b-failed",
             threadId,

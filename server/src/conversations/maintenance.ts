@@ -7,6 +7,7 @@ import {
 import { access, readFile, stat, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { readDshMaintenanceRoot } from "../config";
+import { logger } from "../lib/logger";
 import { ConversationMaintenanceError, isQuiescing } from "../runtime/quiesce";
 
 export { ConversationMaintenanceError };
@@ -172,7 +173,7 @@ function logStaleRelease(
     reason: marker.reason ?? "stale",
     ageMs: marker.ageMs ?? null,
   });
-  (log ?? ((value: string) => console.warn(value)))(line);
+  (log ?? ((value: string) => logger.warn(value)))(line);
 }
 
 export async function readMaintenanceStatus(

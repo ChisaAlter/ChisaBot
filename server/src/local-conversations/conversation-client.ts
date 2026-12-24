@@ -5,6 +5,7 @@ import {
   reportCapacityState,
 } from "../conversations/capacity";
 import { createDshRunJournal } from "../conversations/run-journal";
+import { logger } from "../lib/logger";
 import {
   hasOrganizationMembersTable,
   organizationValueSql,
@@ -25,7 +26,6 @@ import {
   type LocalHistoryMessage,
   toLocalHistoryMessage,
 } from "./message-preparation";
-
 export class LocalConversationClient {
   constructor(private readonly store: ConversationStore) {}
 
@@ -166,7 +166,7 @@ export class LocalConversationClient {
         )
           closed++;
       } catch (error) {
-        console.warn(
+        logger.warn(
           "closing interrupted run failed",
           run.run_id,
           publicErrorMessage(error),
@@ -241,7 +241,7 @@ export class LocalConversationClient {
         )
           closed++;
       } catch (error) {
-        console.warn(
+        logger.warn(
           "closing swept interrupted run failed",
           run.run_id,
           publicErrorMessage(error),

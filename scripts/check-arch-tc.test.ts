@@ -8,6 +8,7 @@ import {
   collectStyleDebt,
   extractMarkdownLinks,
   FOCUS_VISIBLE_MATCHES_ALLOWLIST,
+  findBareConsoleViolations,
   findBuiltInThemeAccentContrastViolations,
   findChatDirAutoViolations,
   findClipboardBypassViolations,
@@ -1324,6 +1325,53 @@ describe("Rule 33: no silent empty catch blocks", () => {
       findSilentEmptyCatchViolations(
         parse("try { run(); } catch { return; }"),
         "app/src/example.ts",
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("Rule 34: server logging uses the shared logger", () => {
+  const parse = (source: string) =>
+    ts.createSourceFile(
+      "server/src/example.ts",
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+
+  test("flags bare console calls and references in server code", () => {
+    expect(
+      findBareConsoleViolations(
+        parse("console.warn(\"failed\", error);"),
+        "server/src/example.ts",
+      ),
+    ).toHaveLength(1);
+    expect(
+      findBareConsoleViolations(
+        parse("const sink = options.log ?? console;"),
+        "server/src/example.ts",
+      ),
+    ).toHaveLength(1);
+  });
+
+  test("allows the logger module, structured logger calls, and console in strings or comments", () => {
+    expect(
+      findBareConsoleViolations(
+        parse("console.error(line);"),
+        "server/src/lib/logger.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      findBareConsoleViolations(
+        parse("logger.warn(\"failed\", error);"),
+        "server/src/example.ts",
+      ),
+    ).toEqual([]);
+    expect(
+      findBareConsoleViolations(
+        parse("const text = \"console.log(x)\"; // console.warn(y)"),
+        "server/src/example.ts",
       ),
     ).toEqual([]);
   });

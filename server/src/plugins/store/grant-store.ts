@@ -8,6 +8,7 @@ import {
   skills,
   skillTools,
 } from "../../db/schema";
+import { logger } from "../../lib/logger";
 import type { McpEnhancementStore } from "../mcp-enhancements";
 import type { PluginAuditStore } from "./audit-store";
 import {
@@ -69,7 +70,7 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
     } catch (error) {
       if (now - autoGrantFailureLoggedAt > 30_000) {
         autoGrantFailureLoggedAt = now;
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "mcp-auto-grant-unreadable",
             error: error instanceof Error ? error.name : "unknown",

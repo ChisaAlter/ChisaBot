@@ -16,8 +16,8 @@ import {
 } from "../../shared/ops-counters";
 import { defaultRuntimeEnvironment, readOpsMetricsPath } from "./config";
 import { reasonWithoutStatement } from "./db/query-failure";
+import { logger } from "./lib/logger";
 import { atomicWriteFileUnique } from "./security/file-hygiene";
-
 export const DEFAULT_OPS_METRICS_PATH = "/workspace/.chisabot-ops/budgets.json";
 
 const FLUSH_DEBOUNCE_MS = 2_000;
@@ -54,7 +54,7 @@ function scheduleFlush(): void {
   flushTimer = setTimeout(() => {
     flushTimer = null;
     void flushOpsMetrics().catch((error) => {
-      console.warn(
+      logger.warn(
         `[ops-metrics] flush failed: ${reasonWithoutStatement(error)}`,
       );
     });
@@ -79,7 +79,7 @@ export async function loadOpsMetrics(
         ? String((error as { code: unknown }).code)
         : "";
     if (code !== "ENOENT") {
-      console.warn(
+      logger.warn(
         `[ops-metrics] load failed (${path}): ${reasonWithoutStatement(error)}`,
       );
     }

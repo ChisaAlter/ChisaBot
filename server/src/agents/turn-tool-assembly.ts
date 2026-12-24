@@ -72,6 +72,7 @@ import { deviceTools } from "../devices/tools";
 import { executeRenderUi, renderUiTools } from "../generative-ui/render-ui";
 import { type ImService, imConnectionOf } from "../im/service";
 import { runWithConcurrency } from "../lib/concurrency";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { LocalAgentService } from "../local-agents/service";
 import {
@@ -175,7 +176,6 @@ import type { AgentPurge } from "./purge";
 import type { CoworkerService } from "./service";
 import type { DeploymentToolCaller } from "./tool-call-route";
 import { type WakeUpStore, wakeUpTools } from "./wake-up";
-
 export const isUntrustedImThread = (
   threadId: string | undefined | null,
 ): boolean =>
@@ -468,7 +468,7 @@ export function createDeviceToolsLoader(deps: {
         ...(workspace ? { workspace } : {}),
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "device-tools-load-failed",
           error: error instanceof Error ? error.name : "UnknownError",
@@ -1163,7 +1163,7 @@ export function createTurnToolAndResolverAssembly(deps: {
         targetId: address,
         payload: { address, reason },
       }).catch((error) => {
-        console.error("Could not record a refused agent dial.", error);
+        logger.error("Could not record a refused agent dial.", error);
       });
     },
   });

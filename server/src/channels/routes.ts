@@ -30,6 +30,7 @@ import {
   channels,
   chisabotChannelMappings,
 } from "../db/schema";
+import { logger } from "../lib/logger";
 import { parsePageLimit } from "../paging";
 import { liveDisconnectWsClose } from "../security/http-hardening";
 import { mapPrimaryAgentError } from "../settings/primary-agent-routes";
@@ -62,7 +63,6 @@ import {
 import { upgradeWebSocket } from "./socket";
 import { oneLine } from "./text";
 import type { ThreadIdentity } from "./thread-identity";
-
 export type AgentChannel = {
   id: string;
   name: string;
@@ -1250,7 +1250,7 @@ export function createChannelRoutes(
         payload: { mechanism: "soft" },
       });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "channel-audit-write-failed",
           eventType: "channel.deleted",
@@ -1445,7 +1445,7 @@ export function createChannelRoutes(
       );
       return context.json({ hits });
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "channel-search-failed",
           error: reasonWithoutStatement(error).slice(0, 300),
@@ -1505,7 +1505,7 @@ export function createChannelRoutes(
       }
       return context.json(result);
     } catch (error) {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "channel-thread-search-failed",
           channelId,

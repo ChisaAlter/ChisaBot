@@ -2,9 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { ResponsibilityEvent, ResponsibilityEventResult } from "./types";
-
 export type GithubResponsibilityBinding = {
   ownerUserId: string;
   repository: string;
@@ -25,7 +25,7 @@ export function createGithubResponsibilityRoutes(options: {
   const routes = new Hono();
   routes.use("*", bodyLimit({ maxSize: 32 * 1024 }));
   routes.onError((error, context) => {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "github-responsibility-event-error",
         errorType: error.name,

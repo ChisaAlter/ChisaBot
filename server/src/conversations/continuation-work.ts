@@ -1,6 +1,7 @@
 import type { ContinuationView } from "../../../shared/confirmations";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import { publicErrorMessage } from "../public-error";
 import {
   DEFAULT_MAX_ATTEMPTS,
@@ -8,7 +9,6 @@ import {
   type WorkQueue,
 } from "../work/queue";
 import { ConversationMaintenanceError } from "./maintenance";
-
 export type ContinuationKind =
   | "conversation.confirmation-response"
   | "conversation.interaction-response";
@@ -191,7 +191,7 @@ export async function dispatchContinuationWork(
   // This observer remains attached after handoff; it does not launch another execution.
   void completed.catch((error) => {
     if (admitted && !(error instanceof HeadlessToolSuspension))
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "continuation-execution-failed",
           kind: item.kind,

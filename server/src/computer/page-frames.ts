@@ -8,6 +8,8 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { computerPageFrame } from "../db/schema";
 
+import { logger } from "../lib/logger";
+
 /**
  * A screenshot, and the ceiling on one.
  *
@@ -84,7 +86,7 @@ export function createPageFrameStore(database: Database): PageFrameStore {
          * its page, which looks exactly like a turn nobody photographed, so without this line a
          * deployment whose pages are all too big has no way to find that out.
          */
-        console.warn(
+        logger.warn(
           `[computer] a frame of ${input.url} was ${byteLength(input.frame)} bytes and was not kept; the limit is ${MAX_FRAME_BYTES}.`,
         );
         return;

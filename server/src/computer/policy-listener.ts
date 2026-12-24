@@ -18,8 +18,8 @@ import {
   createPostgresNotificationDriver,
   type DatabaseNotificationDriver,
 } from "../db/listener";
+import { logger } from "../lib/logger";
 import { ACTION_POLICY_TOPIC, type PolicyStore } from "./policy-store";
-
 export type PolicyListener = { stop: () => Promise<void> };
 
 export async function startPolicyListener(
@@ -37,7 +37,7 @@ export async function startPolicyListener(
    */
   const reread = () => {
     void store.refresh().catch((error) => {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "action-policy-refresh-failed",
           note: "This server was told the boundary changed and could not re-read it, so it is still enforcing the previous rules.",

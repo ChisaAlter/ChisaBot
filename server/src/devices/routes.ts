@@ -44,6 +44,7 @@ import { type AppVariables, requireAdmin } from "../auth/guards";
 import { sniffMimeType } from "../channels/attachment-mime";
 import { MAX_INLINED_BYTES_PER_RUN } from "../channels/attachment-parts";
 import { upgradeWebSocket } from "../channels/socket";
+import { logger } from "../lib/logger";
 import { sha256Hex } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
@@ -731,7 +732,7 @@ export function createDeviceRoutes(options: {
     try {
       await store.audit(input);
     } catch {
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "device-control-audit-failed",
           action: input.action,

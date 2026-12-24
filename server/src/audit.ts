@@ -13,6 +13,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Database } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
 import { auditEvents } from "./db/schema";
+import { logger } from "./lib/logger";
 import { parsePageLimit } from "./paging";
 
 const sensitiveKeys = new Set([
@@ -731,7 +732,7 @@ export async function insertTransactionalAuditEvent(
       try {
         tap(row);
       } catch (error) {
-        console.error(
+        logger.error(
           JSON.stringify({
             type: "audit-tap-failed",
             eventType: row.eventType,

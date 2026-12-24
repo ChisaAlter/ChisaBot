@@ -8,10 +8,14 @@ import {
   type RunAgentInput,
 } from "@ag-ui/client";
 import { Observable, type Subscription } from "rxjs";
+import { CHISABOT_WAITING_METADATA } from "../../../shared/conversations";
 import {
   authorityForInitiator,
   authorityFromForwardedProps,
 } from "../../../shared/provenance";
+
+export { CHISABOT_WAITING_METADATA };
+
 import type { AuditInitiator } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
 import {
@@ -30,8 +34,6 @@ type NativeRun = {
 };
 const nativeRuns = new AsyncLocalStorage<NativeRun>();
 
-/** Where a suspended run's waiting details ride on its AG-UI interrupt. */
-export const CHISABOT_WAITING_METADATA = "chisabotWaiting";
 
 export async function executeNativeApprovalTool<T>(
   name: string,

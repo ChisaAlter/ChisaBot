@@ -5,12 +5,13 @@ import {
   type PlanModelConfig,
 } from "../agents/plan-model";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
+import { createSseResponse, sseEvent } from "../lib/sse";
 import { QuotaExceededError, type QuotaReservation } from "../quotas/service";
 import {
   buildQuotaExceededResponse,
   type ModelProxyQuotaOptions,
 } from "./model-connection-proxy";
-
 export type PlanModelProxyOptions = {
   quota?: ModelProxyQuotaOptions;
   estimatePromptChars?: (bodyText: string) => number;
@@ -184,7 +185,7 @@ export function createPlanModelProxy(
           reservation: released,
         });
       } catch (error) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "quota-reservation-release-failed",
             userId: quota.userId,
@@ -209,7 +210,6 @@ export function createPlanModelProxy(
         throw error;
       }
     })();
-    const encoder = new TextEncoder();
     const id = crypto.randomUUID();
     const calls = new Map<string, number>();
     let outputChars = 0;
@@ -256,7 +256,7 @@ export function createPlanModelProxy(
         }),
       ).catch((error) => {
         // 异步记账失败不阻塞计划模型流式响应，但必须可观测。
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "quota-usage-record-failed",
             userId: quota.userId,
@@ -269,81 +269,86 @@ export function createPlanModelProxy(
     };
 
     let cancelled = false;
-    const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        const emit = (delta: unknown, finish_reason: string | null = null) =>
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: model.modelId, choices: [{ index: 0, delta, finish_reason }] })}\n\n`,
-            ),
-          );
-        try {
-          while (true) {
-            const { value: part, done } = await reader.read();
-            if (cancelled) return;
-            if (done) break;
-            if (part.type === "text-delta") {
-              outputChars += part.delta.length;
-              emit({ content: part.delta });
-            } else if (part.type === "tool-input-start") {
-              const index = calls.size;
-              calls.set(part.id, index);
-              outputChars += part.toolName.length;
-              emit({
-                tool_calls: [
-                  {
-                    index,
-                    id: part.id,
-                    type: "function",
-                    function: { name: part.toolName, arguments: "" },
-                  },
-                ],
-              });
-            } else if (part.type === "tool-input-delta") {
-              outputChars += part.delta.length;
-              emit({
-                tool_calls: [
-                  {
-                    index: calls.get(part.id),
-                    function: { arguments: part.delta },
-                  },
-                ],
-              });
-            } else if (part.type === "error") throw part.error;
-            else if (part.type === "finish") {
-              await recordOnce(part.usage);
-              if (cancelled) return;
-              emit(
-                {},
-                part.finishReason.unified === "tool-calls"
-                  ? "tool_calls"
-                  : "stop",
-              );
-              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-              controller.close();
-              return;
-            }
-          }
-          if (cancelled) return;
-          throw new Error("The plan model ended without a completion receipt.");
-        } catch (error) {
-          abort.abort();
-          await Promise.all([reader.cancel().catch(() => {}), recordOnce()]);
-          if (!cancelled) controller.error(error);
-        }
-      },
-      async cancel(reason) {
+    return createSseResponse({
+      signal: requestSignal,
+      heartbeatMs: 0,
+      onCancel: (reason) => {
         cancelled = true;
-        abort.abort();
+        abort.abort(reason);
         const cancelUpstream = reader.cancel(reason).catch(() => {});
         const settleUsage = recordOnce();
-        await Promise.all([cancelUpstream, settleUsage]);
+        void Promise.all([cancelUpstream, settleUsage]);
       },
-    });
-    return new Response(stream, {
-      headers: {
-        "content-type": "text/event-stream",
-        "cache-control": "no-store",
+      start(stream) {
+        const emit = (delta: unknown, finish_reason: string | null = null) => {
+          stream.writeRaw(
+            sseEvent(
+              JSON.stringify({
+                id,
+                object: "chat.completion.chunk",
+                created: Math.floor(Date.now() / 1000),
+                model: model.modelId,
+                choices: [{ index: 0, delta, finish_reason }],
+              }),
+            ),
+          );
+        };
+        void (async () => {
+          try {
+            while (true) {
+              const { value: part, done } = await reader.read();
+              if (cancelled || stream.closed) return;
+              if (done) break;
+              if (part.type === "text-delta") {
+                outputChars += part.delta.length;
+                emit({ content: part.delta });
+              } else if (part.type === "tool-input-start") {
+                const index = calls.size;
+                calls.set(part.id, index);
+                outputChars += part.toolName.length;
+                emit({
+                  tool_calls: [
+                    {
+                      index,
+                      id: part.id,
+                      type: "function",
+                      function: { name: part.toolName, arguments: "" },
+                    },
+                  ],
+                });
+              } else if (part.type === "tool-input-delta") {
+                outputChars += part.delta.length;
+                emit({
+                  tool_calls: [
+                    {
+                      index: calls.get(part.id),
+                      function: { arguments: part.delta },
+                    },
+                  ],
+                });
+              } else if (part.type === "error") throw part.error;
+              else if (part.type === "finish") {
+                await recordOnce(part.usage);
+                if (cancelled || stream.closed) return;
+                emit(
+                  {},
+                  part.finishReason.unified === "tool-calls"
+                    ? "tool_calls"
+                    : "stop",
+                );
+                stream.writeRaw("data: [DONE]\n\n");
+                stream.close();
+                return;
+              }
+            }
+            if (cancelled || stream.closed) return;
+            throw new Error("The plan model ended without a completion receipt.");
+          } catch (error) {
+            abort.abort();
+            await Promise.all([reader.cancel().catch(() => {}), recordOnce()]);
+            if (!cancelled && !stream.closed) stream.error(error);
+          }
+        })();
       },
     });
   };

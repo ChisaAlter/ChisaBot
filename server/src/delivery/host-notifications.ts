@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Database } from "../db/client";
+import { logger } from "../lib/logger";
 import type { AlertChannels, AlertMessage } from "./alert-channels";
 import type { createPersonalNotifications } from "./personal-notifications";
 
@@ -89,7 +90,7 @@ export function createHostNotifications(options: {
       try {
         await options.alerts.dispatch(alert);
       } catch (error) {
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "alert-channel",
             channel: "dispatch",

@@ -10,8 +10,8 @@ import {
   conversationAdmissionClosedAsync,
   readMaintenanceStatus,
 } from "../src/conversations/maintenance";
+import { createSseConnectionLimiter } from "../src/lib/sse";
 import {
-  createSseConnectionLimiter,
   createTurnConcurrencyLimiter,
 } from "../src/rate-limit";
 

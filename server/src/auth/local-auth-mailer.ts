@@ -1,6 +1,7 @@
 import nodemailer from "nodemailer";
 import type { LocalAuthConfig } from "../config";
 
+import { logger } from "../lib/logger";
 export type PendingAuthLinkKind = "reset" | "verify";
 
 type PendingLink = { url: string; expiresAt: number };
@@ -114,7 +115,7 @@ export function createLocalAuthMailer(
           url,
           Date.now() + expiresInSeconds * 1000,
         );
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "local-auth-mail-unconfigured",
             kind: "reset",
@@ -139,7 +140,7 @@ export function createLocalAuthMailer(
           url,
           Date.now() + expiresInSeconds * 1000,
         );
-        console.warn(
+        logger.warn(
           JSON.stringify({
             type: "local-auth-mail-unconfigured",
             kind: "verify",

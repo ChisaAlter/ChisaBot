@@ -12,6 +12,7 @@ import {
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
 import type { AppVariables } from "../auth/guards";
+import { logger } from "../lib/logger";
 import { score } from "../memory-notes/search";
 import { PluginRefusedError, type PluginStore } from "../plugins/store";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
@@ -23,7 +24,6 @@ import {
   SkillVersionError,
   type SkillVersionStore,
 } from "./version-store";
-
 /**
  * 技能（DESIGN.md §51）：用户自己写的「做某类事的方法」，机器人按需加载。
  *
@@ -66,7 +66,7 @@ export function enforceSkillSafety(
   const scan = scanSkillSafety(skill);
   if (scan.level === "block") {
     const blocked = scan.findings.filter((f) => f.severity === "block");
-    console.warn(
+    logger.warn(
       JSON.stringify({
         type: "chisa-skill-safety-blocked",
         slug: skill.slug ?? null,
@@ -80,7 +80,7 @@ export function enforceSkillSafety(
   }
   if (scan.level === "warn") {
     const warned = scan.findings.filter((f) => f.severity === "warn");
-    console.warn(
+    logger.warn(
       JSON.stringify({
         type: "chisa-skill-safety-warning",
         slug: skill.slug ?? null,
@@ -852,7 +852,7 @@ export function createChisaSkills(options: {
         return c.json({ error: error.message }, 400);
       if (error instanceof SkillVersionError)
         return c.json({ error: error.message }, error.status);
-      console.error(
+      logger.error(
         JSON.stringify({
           type: "chisa-skills-error",
           error: error.name,

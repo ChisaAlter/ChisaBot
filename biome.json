@@ -122,7 +122,8 @@
         "server/src/magpie.ts",
         "server/src/model-catalog.ts",
         "shared/devices.ts",
-        "shared/proxy-links.ts"
+        "shared/proxy-links.ts",
+        "server/src/chat-files/document-text.ts"
       ],
       "linter": {
         "rules": {
@@ -151,6 +152,26 @@
         "rules": {
           "suspicious": {
             "noRedundantUseStrict": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["server/src/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["server/src/lib/logger.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
           }
         }
       }

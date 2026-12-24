@@ -53,18 +53,23 @@ import { CoworkerUnavailableError } from "./agents/errors";
 import { guaranteeFinalAnswer } from "./agents/final-answer-guard";
 import { sanitizeSeededHistory } from "./agents/history-sanitize";
 import {
+  MAX_OUTPUT_CAP,
+  outputLimitLanguageModel,
+  type RuntimeModel,
+  resolveContextWindow,
+  resolveModelFileSupport,
+  resolveModelVisionSupport,
+  resolveOutputLimit,
+  resolveSummaryThreshold,
+} from "./agents/model-capabilities";
+import {
   type FallbackCatalog,
   fallbackCandidates,
   fallbackLanguageModel,
 } from "./agents/model-fallback";
 import type { ModelObservationService } from "./agents/model-observation";
 import { modelOverrideFromValue } from "./agents/model-selection";
-import {
-  PLAN_RUN_COMPLETED,
-  PlanModel,
-  type PlanModelConfig,
-  planModelForEnvironment,
-} from "./agents/plan-model";
+import { PLAN_RUN_COMPLETED, PlanModel } from "./agents/plan-model";
 import { FailFastTransport } from "./agents/pre-stream-failure";
 import type { AgentActor } from "./agents/profile-types";
 import {
@@ -92,7 +97,6 @@ import type { DeploymentConfig } from "./config";
 import {
   defaultRuntimeEnvironment,
   readConversationRuntimeEnvDefaults,
-  readMaxOutputTokens,
 } from "./config";
 import {
   currentConfirmTurn,
@@ -116,7 +120,6 @@ import {
   type LoadPersonalMemory,
   PersonalMemoryMiddleware,
 } from "./memory/tools";
-import { knownContextWindowOf } from "./model-catalog";
 import type { ModelConnectionPooledKeyRuntime } from "./model-settings";
 import { trustedEndpointFetch } from "./net/trusted-endpoint-fetch";
 import type { SelectableSkill, Selection } from "./plugins/selection";
@@ -139,6 +142,25 @@ import { steerLanguageModel } from "./thread-inbox";
 import { UNTRUSTED_GUIDANCE } from "./untrusted-content";
 import { WEB_GUIDANCE } from "./web/tools";
 
+export {
+  MAX_OUTPUT_CAP,
+  normalizeModelBaseUrls,
+  outputLimitLanguageModel,
+  type RuntimeModel,
+  resolveContextWindow,
+  resolveModelFileSupport,
+  resolveModelVisionSupport,
+  resolveOutputLimit,
+  resolveSummaryThreshold,
+  runtimeModelForEnvironment,
+  setModelContextWindowResolver,
+  setModelFileResolver,
+  setModelOutputLimitResolver,
+  setModelSummaryThresholdResolver,
+  setModelVisionResolver,
+} from "./agents/model-capabilities";
+
+import { logger } from "./lib/logger";
 /** Product model/tool assembly and the compatibility AG-UI mount. DSH owns new execution;
  * existing builtin bindings use the AI SDK adapter, and remote Bots retain their transports. */
 
@@ -230,15 +252,6 @@ export function standingRoleMessage(
     ].join("\n\n"),
   };
 }
-
-export type RuntimeModel = {
-  provider: "openai" | "anthropic";
-  defaultModel: string;
-  plan?: PlanModelConfig;
-  /** A saved connection's exact API base; scoped to this run rather than process.env. */
-  baseUrl?: string;
-  useApiKey?: boolean;
-};
 
 export type RuntimeModelPolicy = {
   pooledKeys?: readonly ModelConnectionPooledKeyRuntime[];
@@ -474,223 +487,6 @@ export function fallbackConnectionModel(
  * max_output_tokens）里有就用它，封顶 {@link MAX_OUTPUT_CAP}（CHISABOT_MAX_OUTPUT_TOKENS 可改）；
  * 目录里没有就不动，照旧由 SDK 决定。认得的 Claude 型号 SDK 自己会再压到它的真实上限。
  */
-export const MAX_OUTPUT_CAP = readMaxOutputTokens();
-type OutputLimitResolver = (modelId: string) => Promise<number | undefined>;
-let outputLimitFor: OutputLimitResolver = async () => undefined;
-/** index.ts 接上模型目录。 */
-export function setModelOutputLimitResolver(
-  resolver: OutputLimitResolver,
-): void {
-  outputLimitFor = resolver;
-}
-export async function resolveOutputLimit(
-  modelId: string,
-): Promise<number | undefined> {
-  try {
-    const limit = await Promise.race([
-      outputLimitFor(modelId),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), 1500).unref?.(),
-      ),
-    ]);
-    return typeof limit === "number" && limit > 0
-      ? Math.min(limit, MAX_OUTPUT_CAP)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-/**
- * 上下文窗口（模型目录的 context_window；index.ts 接上）。经 modelInfo 下发给内核，内核按它估算
- * 这一轮要发多少 token、决定要不要压缩前文。不知道窗口就不压缩。
- */
-type ContextWindowResolver = (modelId: string) => Promise<number | undefined>;
-let contextWindowFor: ContextWindowResolver = async () => undefined;
-export function setModelContextWindowResolver(
-  resolver: ContextWindowResolver,
-): void {
-  contextWindowFor = resolver;
-}
-export async function resolveContextWindow(
-  modelId: string,
-): Promise<number | undefined> {
-  try {
-    const window = await Promise.race([
-      contextWindowFor(modelId),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), 1500).unref?.(),
-      ),
-    ]);
-    if (typeof window === "number" && Number.isFinite(window) && window > 0)
-      return window;
-  } catch {
-    // Fall through to the known-window table.
-  }
-  // The settings catalog can be a different gateway than the one the runtime actually
-  // serves the model from (settings → MiniMax; the runtime → local Magpie). A miss there
-  // must not lose the declared window entirely (QA1104-01).
-  return knownContextWindowOf(modelId);
-}
-
-/** 管理员按模型覆写的长对话摘要触发阈值（Token；index.ts 接上）。 */
-type SummaryThresholdResolver = (
-  modelId: string,
-) => Promise<number | undefined>;
-let summaryThresholdFor: SummaryThresholdResolver = async () => undefined;
-export function setModelSummaryThresholdResolver(
-  resolver: SummaryThresholdResolver,
-): void {
-  summaryThresholdFor = resolver;
-}
-export async function resolveSummaryThreshold(
-  modelId: string,
-): Promise<number | undefined> {
-  try {
-    const threshold = await Promise.race([
-      summaryThresholdFor(modelId),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), 1500).unref?.(),
-      ),
-    ]);
-    if (
-      typeof threshold === "number" &&
-      Number.isFinite(threshold) &&
-      threshold > 0
-    ) {
-      return threshold;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-/**
- * 模型目录说这一轮模型能不能看图（DESIGN.md §59 supportsImages；index.ts 接上）。
- * 经 modelInfo 下发给内核，内核按它处理历史/当前消息里的图片与文档块（QA1102-14）：false → 文字占位，
- * undefined → 目录没说就当能看（和识图回退的判断一致），不下发标记。
- */
-type VisionResolver = (modelId: string) => Promise<boolean | undefined>;
-let visionFor: VisionResolver = async () => undefined;
-export function setModelVisionResolver(resolver: VisionResolver): void {
-  visionFor = resolver;
-}
-export async function resolveModelVisionSupport(
-  modelId: string,
-): Promise<boolean | undefined> {
-  try {
-    const value = await Promise.race([
-      visionFor(modelId),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), 1500).unref?.(),
-      ),
-    ]);
-    return typeof value === "boolean" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** 目录说这一轮模型能不能收 `file` 文档块（QA1102-14；index.ts 接上）。没说就当不能收。 */
-type FilesResolver = (modelId: string) => Promise<boolean | undefined>;
-let filesFor: FilesResolver = async () => undefined;
-export function setModelFileResolver(resolver: FilesResolver): void {
-  filesFor = resolver;
-}
-export async function resolveModelFileSupport(
-  modelId: string,
-): Promise<boolean | undefined> {
-  try {
-    const value = await Promise.race([
-      filesFor(modelId),
-      new Promise<undefined>((resolve) =>
-        setTimeout(() => resolve(undefined), 1500).unref?.(),
-      ),
-    ]);
-    return typeof value === "boolean" ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function outputLimitLanguageModel<T>(model: T, modelId: string): T {
-  if (!model || typeof model !== "object" || /^claude-/i.test(modelId))
-    return model;
-  const target = model as unknown as Record<string, unknown>;
-  const fill = async (options: unknown) => {
-    const call = options as { maxOutputTokens?: number } | undefined;
-    if (!call || call.maxOutputTokens != null) return options;
-    const limit = await resolveOutputLimit(modelId);
-    return limit ? { ...call, maxOutputTokens: limit } : options;
-  };
-  return new Proxy(model as unknown as object, {
-    get(object, property) {
-      if (
-        (property === "doStream" || property === "doGenerate") &&
-        typeof target[property] === "function"
-      ) {
-        const method = target[property] as (
-          options: unknown,
-        ) => Promise<unknown>;
-        return async (options: unknown) =>
-          method.call(object, await fill(options));
-      }
-      // 不传 receiver：模型类的私有字段只认它自己（同 meterLanguageModel）。
-      const value = Reflect.get(object, property);
-      return typeof value === "function" ? value.bind(object) : value;
-    },
-  }) as unknown as T;
-}
-
-/** Optional desktop environment values may be present but blank; SDKs treat them as URLs. */
-export function normalizeModelBaseUrls(
-  environment: Record<string, string | undefined> = defaultRuntimeEnvironment(),
-): void {
-  for (const key of ["OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"]) {
-    const value = environment[key]?.trim();
-    if (!value) {
-      delete environment[key];
-    } else if (key === "ANTHROPIC_BASE_URL") {
-      // The SDK appends only /messages; match the selector's versioned-base contract.
-      const base = value.replace(/\/+$/, "");
-      environment[key] = /\/v\d+$/.test(base) ? base : `${base}/v1`;
-    } else {
-      environment[key] = value;
-    }
-  }
-}
-
-export function runtimeModelForEnvironment(
-  packageModel: RuntimeModel,
-  environment: Record<string, string | undefined> = defaultRuntimeEnvironment(),
-): RuntimeModel {
-  const selectedModel = environment.BOT_MODEL?.trim();
-  const selectedProvider = environment.BOT_PROVIDER?.trim().toLowerCase();
-  // The desktop writes an empty provider when switching back to OpenAI. An absent
-  // choice leaves the tenant package authoritative.
-  const provider =
-    selectedProvider === "anthropic"
-      ? "anthropic"
-      : selectedProvider === "openai" || selectedProvider === ""
-        ? "openai"
-        : packageModel.provider;
-  const defaultModel =
-    provider === packageModel.provider
-      ? packageModel.defaultModel
-      : provider === "anthropic"
-        ? "claude-sonnet-4-5"
-        : "gpt-5.6-terra";
-  const selectedModelApplies =
-    provider === "anthropic" ||
-    ((!selectedProvider || selectedProvider === "openai") &&
-      !!environment.OPENAI_BASE_URL?.trim());
-  return {
-    provider,
-    plan: planModelForEnvironment(environment),
-    defaultModel:
-      selectedModelApplies && selectedModel ? selectedModel : defaultModel,
-  };
-}
-
 type RuntimeAgentRow = {
   id: string;
   name: string;
@@ -1045,7 +841,7 @@ export async function buildAgents(
       // Vendor guidance is best-effort: losing it must not prevent a run or change its grants.
       // Report once per build here, including failures from the production plugin-store loader.
       // Never log the thrown value: database errors can contain connection details or row contents.
-      console.error({
+      logger.error({
         error: "connected_vendor_lookup_failed",
         context: { operation: "loadVendors", agentCount: agents.length },
         timestamp: new Date().toISOString(),
@@ -1068,7 +864,7 @@ export async function buildAgents(
           .then((value) => value ?? null)
           .catch(() => {
             // Never log the thrown value: database errors can expose instructions or credentials.
-            console.error({
+            logger.error({
               error: "standing_instruction_read_failed",
               context: {
                 operation: "loadInstructions",
@@ -1488,7 +1284,7 @@ async function buildAgent(
           .then(() => selection.loadSkills(agent.id))
           .catch(() => {
             // Never log the thrown value: database errors can contain connection details or row contents.
-            console.error({
+            logger.error({
               error: "tool_selection_skill_read_failed",
               context: { operation: "loadSkills", agentId: agent.id },
               timestamp: new Date().toISOString(),
@@ -1505,7 +1301,7 @@ async function buildAgent(
       : undefined;
 
   const diagnoseRecordFailure = (chosen: Selection<GrantedTool>) => {
-    console.error({
+    logger.error({
       error: "tool_selection_record_failed",
       context: {
         operation: "record",

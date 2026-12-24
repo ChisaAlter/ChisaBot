@@ -24,6 +24,7 @@
 import { eq, sql } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { actionPolicy } from "../db/schema";
+import { logger } from "../lib/logger";
 import type { ActionPolicy } from "./policy";
 
 /** There is one boundary per deployment, so there is one row. */
@@ -189,7 +190,7 @@ async function announce(database: Pick<Database, "execute">): Promise<void> {
   try {
     await database.execute(sql`select pg_notify(${ACTION_POLICY_TOPIC}, '')`);
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "action-policy-notify-failed",
         note: "The boundary was saved but other servers were not told. They keep enforcing the previous rules until they restart.",

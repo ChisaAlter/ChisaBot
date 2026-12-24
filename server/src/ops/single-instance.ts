@@ -1,5 +1,6 @@
 import postgres from "postgres";
 
+import { logger } from "../lib/logger";
 export type SingleInstanceMode = "warn" | "reject" | "off";
 
 export type SingleInstanceLease = {
@@ -65,7 +66,7 @@ export async function acquireSingleInstanceLease(options: {
     release: () => Promise<void>;
   }>;
 }): Promise<SingleInstanceLease> {
-  const log = options.log ?? ((line: string) => console.warn(line));
+  const log = options.log ?? ((line: string) => logger.warn(line));
   const noop = async () => {};
   if (options.mode === "off") {
     return { acquired: true, mode: "off", release: noop };

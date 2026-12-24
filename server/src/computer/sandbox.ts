@@ -17,6 +17,7 @@
 import { readFile } from "node:fs/promises";
 import { readKubernetesClusterFromEnv } from "../config";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import type {
   ComputerLocation,
   ComputerProvider,
@@ -440,7 +441,7 @@ export function createSandboxComputerProvider(
          */
         if (isOutOfDate(existing)) {
           await replaceTemplate(botId, "Running");
-          console.info(
+          logger.info(
             JSON.stringify({
               type: "computer-sandbox-updated",
               botId,
@@ -557,7 +558,7 @@ export function createSandboxComputerProvider(
       lastRestart.set(botId, restarted);
       restarted
         .catch((error: unknown) => {
-          console.error(
+          logger.error(
             JSON.stringify({
               type: "computer-sandbox-update-resume-failed",
               botId,

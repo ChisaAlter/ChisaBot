@@ -1,6 +1,6 @@
 import { reasonWithoutStatement } from "../db/query-failure";
+import { logger } from "../lib/logger";
 import { redactPublicText } from "../public-error";
-
 export type ErrorTrackingContext = {
   requestId?: string;
   method?: string;
@@ -23,7 +23,7 @@ export function captureError(
     name: error instanceof Error ? error.name : "Error",
     message,
   };
-  console.error(JSON.stringify(payload));
+  logger.error(JSON.stringify(payload));
   const webhook = process.env.CHISABOT_ERROR_WEBHOOK_URL?.trim();
   if (!webhook) return;
   try {

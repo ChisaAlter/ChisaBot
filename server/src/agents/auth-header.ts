@@ -6,6 +6,7 @@ import {
   encryptSecret,
 } from "../credentials";
 
+import { logger } from "../lib/logger";
 /**
  * The key a customer's agent sits behind.
  *
@@ -143,7 +144,7 @@ export async function retireReplacedKey(
   try {
     await store.revoke(before, executor);
   } catch (error) {
-    console.error(
+    logger.error(
       JSON.stringify({
         type: "agent-key-revoke-failed",
         credentialId: before,

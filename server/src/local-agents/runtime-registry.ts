@@ -59,6 +59,7 @@ import {
   type DeviceStore,
   fullAccessActive,
 } from "../devices/store";
+import { logger } from "../lib/logger";
 import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { markUntrusted } from "../untrusted-content";
 import { createAgentInstancesStore, type InstanceRow } from "./instances-store";
@@ -68,7 +69,6 @@ import {
   parseEnvServerRoots,
   type ServerAgentHost,
 } from "./server-host";
-
 export const LOCAL_AGENT_LIMITS = readLocalAgentLimits();
 export const TASK_TIMEOUT_MS = LOCAL_AGENT_LIMITS.timeoutMs;
 export const PER_DEVICE_ACTIVE = 2;
@@ -1048,7 +1048,7 @@ export function createLocalAgentRuntimeRegistry(
   function triggerServerHostDetect() {
     if (serverHost) {
       void serverHost.detect().catch((err) => {
-        console.warn(
+        logger.warn(
           "server host initial detect failed",
           reasonWithoutStatement(err),
         );

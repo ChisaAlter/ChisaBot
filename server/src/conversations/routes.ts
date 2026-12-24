@@ -19,6 +19,15 @@ import {
 } from "../computer/headless-tools";
 import type { IdentifyActor } from "../conversation-runtime";
 import { localizeMessageForRequest } from "../i18n";
+import { logger } from "../lib/logger";
+import {
+  commandReplayKey,
+  createReplaySseResponse,
+  parseLastEventId,
+  SseReplayHub,
+  SseReplayRegistry,
+  sseResyncResponse,
+} from "../lib/sse";
 import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
 import {
@@ -29,15 +38,6 @@ import { admitCommandWithCorePin } from "./admit-with-core-pin";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
 import { getVerifiedConversationContext } from "./request-context";
-import {
-  commandReplayKey,
-  parseLastEventId,
-  SseReplayHub,
-  SseReplayRegistry,
-  SseReplaySubscriber,
-  sseResponseHeaders,
-  sseResyncResponse,
-} from "./sse-replay";
 import { resolveStopTarget } from "./stop-target";
 import {
   parseThreadTurnOverride,
@@ -45,7 +45,6 @@ import {
   withThreadTurnOverride,
 } from "./thread-turn-override";
 import type { ToolOperationStore } from "./tool-operations";
-
 /**
  * What a failed conversation may tell the browser or the log: never a raw `error.message`.
  * Delegates to the one shared redaction (public-error.ts).
@@ -158,19 +157,11 @@ export function eventStream(
       retainAfterLastSubscriber: false,
     });
   }
-  let subscriber: SseReplaySubscriber | undefined;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      subscriber = new SseReplaySubscriber(hub, controller, lastEventId);
-    },
-    pull() {
-      subscriber?.pull();
-    },
-    cancel() {
-      subscriber?.cancel();
-    },
+  return createReplaySseResponse({
+    hub,
+    lastEventId,
+    ...(extraHeaders ? { headers: extraHeaders } : {}),
   });
-  return new Response(stream, { headers: sseResponseHeaders(extraHeaders) });
 }
 
 /** AG-UI is retained at the wire boundary for Android and registered external agents. */
@@ -237,7 +228,7 @@ export function createConversationRoutes(options: {
       onSettled?.();
     };
     const logDispatchError = (error: unknown) => {
-      console.warn(
+      logger.warn(
         JSON.stringify({
           type: "conversation-dispatch-error",
           runId: record.run_id,
