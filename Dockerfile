@@ -191,6 +191,16 @@ RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
   && printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\n' \
     > /etc/apt/apt.conf.d/keep-cache \
+  # PINNED, BECAUSE EXISTING DATA VOLUMES CARRY THE OLD IMAGE'S NUMBERS. The prior image created
+  # `postgres` through postgresql-common's `adduser --system`, which took the first free system ids:
+  # uid 100, gid 102. The PGDG postgresql-common installed below uses `useradd --system` instead,
+  # which allocates from the top of the range (997:997), so a container upgraded over an existing
+  # `/var/lib/postgresql` volume (still owned by 100:102) could not read its cluster and PostgreSQL
+  # exited with "could not access the server configuration file". Creating the user before apt
+  # unpacks the package makes postinst keep it, pinning the contract deployed volumes depend on.
+  && groupadd --gid 102 postgres \
+  && useradd --uid 100 --gid 102 --system --no-create-home \
+      --home-dir /var/lib/postgresql --shell /usr/sbin/nologin postgres \
   && install -d /usr/share/postgresql-common/pgdg /etc/postgresql-common \
   && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
     -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
@@ -206,8 +216,10 @@ RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
       python3 python3-pip python3-venv python-is-python3 python3-openpyxl python3-docx \
       sudo \
   && rm -rf /var/lib/postgresql/17 /var/lib/postgresql/18 /etc/postgresql/17 /etc/postgresql/18 \
+  && test "$(id -u postgres)" = 100 \
+  && test "$(id -g postgres)" = 102 \
   && mkdir -p /var/lib/postgresql/data /var/run/postgresql \
-  && chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql \
+  && chown -R 100:102 /var/lib/postgresql /var/run/postgresql \
   && python -c 'import openpyxl, docx' \
   && printf '%s\n' \
     '#!/bin/sh' \
