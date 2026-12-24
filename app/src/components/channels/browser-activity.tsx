@@ -13,6 +13,7 @@ import {
 } from "@/components/computer/browser-live-card";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { useLiveToolCallArgsMap } from "@/lib/chat/session-client";
+import { type MessageKey, t } from "@/lib/i18n";
 import {
   type BrowserCompanionState,
   isBrowserCompanionOperation,
@@ -29,52 +30,52 @@ export type BrowserGroup = {
 export type TranscriptItem = VisibleChatItem | BrowserGroup;
 
 /** 双源浏览器工具集合（兼容云端 computer_* 与本机 Chrome 扩展 browser_*）。 */
-const BROWSER_TOOL_LABELS: Record<string, string> = {
+const BROWSER_TOOL_LABELS: Record<string, MessageKey> = {
   // 云端 agent-computer 浏览器工具
-  computer_navigate: "打开了页面",
-  computer_read: "读取了页面",
-  computer_snapshot: "检查了页面",
-  computer_click: "点击了页面",
-  computer_type: "填写了字段",
-  computer_key: "按下了按键",
-  computer_scroll: "滚动了页面",
-  computer_screenshot: "截取了画面",
-  computer_tabs: "管理了标签页",
+  computer_navigate: "browser.tool.computer_navigate",
+  computer_read: "browser.tool.computer_read",
+  computer_snapshot: "browser.tool.computer_snapshot",
+  computer_click: "browser.tool.computer_click",
+  computer_type: "browser.tool.computer_type",
+  computer_key: "browser.tool.computer_key",
+  computer_scroll: "browser.tool.computer_scroll",
+  computer_screenshot: "browser.tool.computer_screenshot",
+  computer_tabs: "browser.tool.computer_tabs",
   // 本机 Chrome / Edge 浏览器伴侣扩展工具
-  browser_navigate: "打开了页面",
-  browser_read: "读取了页面",
-  browser_snapshot: "检查了页面",
-  browser_click: "点击了页面",
-  browser_hover: "悬停查看元素",
-  browser_type: "填写了字段",
-  browser_key: "按下了按键",
-  browser_scroll: "滚动了页面",
-  browser_screenshot: "截取了画面",
-  browser_tabs: "管理了标签页",
-  browser_control: "切换了接管状态",
+  browser_navigate: "browser.tool.browser_navigate",
+  browser_read: "browser.tool.browser_read",
+  browser_snapshot: "browser.tool.browser_snapshot",
+  browser_click: "browser.tool.browser_click",
+  browser_hover: "browser.tool.browser_hover",
+  browser_type: "browser.tool.browser_type",
+  browser_key: "browser.tool.browser_key",
+  browser_scroll: "browser.tool.browser_scroll",
+  browser_screenshot: "browser.tool.browser_screenshot",
+  browser_tabs: "browser.tool.browser_tabs",
+  browser_control: "browser.tool.browser_control",
 };
 
-const ACTIVE_STEP_LABELS: Record<string, string> = {
-  computer_navigate: "正在打开页面",
-  computer_read: "正在阅读页面内容",
-  computer_snapshot: "正在分析页面结构与元素",
-  computer_click: "正在点击页面元素",
-  computer_type: "正在填写表单内容",
-  computer_key: "正在发送按键操作",
-  computer_scroll: "正在滚动浏览页面",
-  computer_screenshot: "正在捕获页面实时画面",
-  computer_tabs: "正在管理浏览器标签页",
-  browser_navigate: "正在打开页面",
-  browser_read: "正在阅读当前标签页",
-  browser_snapshot: "正在读取页面无障碍快照",
-  browser_click: "正在点击页面元素",
-  browser_hover: "正在悬停查看页面图表与提示",
-  browser_type: "正在填写输入框",
-  browser_key: "正在发送按键操作",
-  browser_scroll: "正在向下查看页面内容",
-  browser_screenshot: "正在捕获当前标签页画面",
-  browser_tabs: "正在查看或切换标签页",
-  browser_control: "正在同步浏览器接管状态",
+const ACTIVE_STEP_LABELS: Record<string, MessageKey> = {
+  computer_navigate: "browser.active.computer_navigate",
+  computer_read: "browser.active.computer_read",
+  computer_snapshot: "browser.active.computer_snapshot",
+  computer_click: "browser.active.computer_click",
+  computer_type: "browser.active.computer_type",
+  computer_key: "browser.active.computer_key",
+  computer_scroll: "browser.active.computer_scroll",
+  computer_screenshot: "browser.active.computer_screenshot",
+  computer_tabs: "browser.active.computer_tabs",
+  browser_navigate: "browser.active.browser_navigate",
+  browser_read: "browser.active.browser_read",
+  browser_snapshot: "browser.active.browser_snapshot",
+  browser_click: "browser.active.browser_click",
+  browser_hover: "browser.active.browser_hover",
+  browser_type: "browser.active.browser_type",
+  browser_key: "browser.active.browser_key",
+  browser_scroll: "browser.active.browser_scroll",
+  browser_screenshot: "browser.active.browser_screenshot",
+  browser_tabs: "browser.active.browser_tabs",
+  browser_control: "browser.active.browser_control",
 };
 
 export function isBrowserToolName(name: string | undefined): boolean {
@@ -156,74 +157,87 @@ function inferStepActionText(
   const elementName = nonEmptyString(elementObj?.name);
 
   if (name === "computer_navigate" || name === "browser_navigate") {
-    const target = title || host || "页面";
-    return pending ? `正在打开 ${target}` : `已打开 ${target}`;
+    const target = title || host || t("browser.page");
+    return pending
+      ? t("browser.step.openPending", { target })
+      : t("browser.step.openDone", { target });
   }
   if (name === "computer_scroll" || name === "browser_scroll") {
     const deltaY = typeof args.deltaY === "number" ? args.deltaY : 600;
-    if (deltaY < 0) return pending ? "正在向上滚动查看页面" : "已向上滚动页面";
-    return pending ? "正在向下滚动查看页面" : "已向下滚动查看页面";
+    if (deltaY < 0)
+      return pending
+        ? t("browser.step.scrollUpPending")
+        : t("browser.step.scrollUpDone");
+    return pending
+      ? t("browser.step.scrollDownPending")
+      : t("browser.step.scrollDownDone");
   }
   if (name === "browser_hover") {
     return elementName
       ? pending
-        ? `正在悬停查看「${elementName}」`
-        : `已悬停查看「${elementName}」`
+        ? t("browser.step.hoverPending", { name: elementName })
+        : t("browser.step.hoverDone", { name: elementName })
       : pending
-        ? "正在悬停查看页面元素"
-        : "已悬停查看页面元素";
+        ? t("browser.step.hoverGenericPending")
+        : t("browser.step.hoverGenericDone");
   }
   if (name === "computer_click" || name === "browser_click") {
     return elementName
       ? pending
-        ? `正在点击「${elementName}」`
-        : `已点击「${elementName}」`
+        ? t("browser.step.clickPending", { name: elementName })
+        : t("browser.step.clickDone", { name: elementName })
       : pending
-        ? "正在点击页面元素"
-        : "已点击页面元素";
+        ? t("browser.step.clickGenericPending")
+        : t("browser.step.clickGenericDone");
   }
   if (name === "computer_type" || name === "browser_type") {
     return elementName
       ? pending
-        ? `正在填写「${elementName}」`
-        : `已填写「${elementName}」`
+        ? t("browser.step.typePending", { name: elementName })
+        : t("browser.step.typeDone", { name: elementName })
       : pending
-        ? "正在填写输入框"
-        : "已填写表单字段";
+        ? t("browser.step.typeGenericPending")
+        : t("browser.step.typeGenericDone");
   }
   if (name === "computer_key" || name === "browser_key") {
     const keyName = nonEmptyString(args.key);
     return keyName
       ? pending
-        ? `正在按下 ${keyName}`
-        : `已按下 ${keyName}`
+        ? t("browser.step.keyPending", { key: keyName })
+        : t("browser.step.keyDone", { key: keyName })
       : pending
-        ? "正在按键"
-        : "已发送按键";
+        ? t("browser.step.keyGenericPending")
+        : t("browser.step.keyGenericDone");
   }
   if (name === "computer_tabs" || name === "browser_tabs") {
     const action = nonEmptyString(args.action);
     if (action === "new") {
       return host
         ? pending
-          ? `正在新标签页打开 ${host}`
-          : `已在新标签页打开 ${host}`
+          ? t("browser.step.newTabPending", { host })
+          : t("browser.step.newTabDone", { host })
         : pending
-          ? "正在新建标签页"
-          : "已新建标签页";
+          ? t("browser.step.newTabGenericPending")
+          : t("browser.step.newTabGenericDone");
     }
     if (action === "switch" || action === "activate") {
-      return pending ? "正在切换标签页" : "已切换标签页";
+      return pending
+        ? t("browser.step.switchTabPending")
+        : t("browser.step.switchTabDone");
     }
     if (action === "close") {
-      return pending ? "正在关闭标签页" : "已关闭标签页";
+      return pending
+        ? t("browser.step.closeTabPending")
+        : t("browser.step.closeTabDone");
     }
-    return pending ? "正在查看标签页列表" : "已查看标签页列表";
+    return pending
+      ? t("browser.step.listTabsPending")
+      : t("browser.step.listTabsDone");
   }
 
   return pending
-    ? (ACTIVE_STEP_LABELS[name] ?? "正在操作浏览器")
-    : (BROWSER_TOOL_LABELS[name] ?? "浏览器活动");
+    ? t(ACTIVE_STEP_LABELS[name] ?? "browser.step.acting")
+    : t(BROWSER_TOOL_LABELS[name] ?? "browser.activity");
 }
 
 export function browserStepDetails(step: BrowserStep) {
@@ -295,7 +309,7 @@ export function browserStepDetails(step: BrowserStep) {
         : result.awaitingApproval === true
           ? "awaiting_approval"
           : undefined;
-  const label = BROWSER_TOOL_LABELS[name] ?? "浏览器活动";
+  const label = t(BROWSER_TOOL_LABELS[name] ?? "browser.activity");
   const stepText = inferStepActionText(
     name,
     args,
@@ -388,10 +402,10 @@ export function projectBrowserGroup(
   const stepLabel =
     activeStep?.stepText ||
     (running
-      ? "正在操作浏览器…"
+      ? t("browser.actingEllipsis")
       : visitedPages > 0
-        ? `浏览了 ${visitedPages} 页`
-        : "浏览器活动");
+        ? t("browser.visitedPages", { count: visitedPages })
+        : t("browser.activity"));
 
   const host = hostLabelOf(latestUrl);
   const phaseBadge =
@@ -399,10 +413,10 @@ export function projectBrowserGroup(
     (latestTitle
       ? latestTitle.slice(0, 18)
       : host
-        ? `查看 ${host}`
+        ? t("browser.viewHost", { host })
         : source === "extension"
-          ? "操作本机浏览器"
-          : "浏览器任务");
+          ? t("browser.localBrowser")
+          : t("browser.task"));
 
   const steps: BrowserLiveStepItem[] = detailed.map((step) => ({
     id: step.id,
@@ -509,7 +523,10 @@ function BrowserActivityImpl({
     let changed = false;
     const steps = group.steps.map((step) => {
       const liveArgs = liveArgsMap.get(step.toolCall.id);
-      if (liveArgs === undefined || liveArgs === step.toolCall.function.arguments) {
+      if (
+        liveArgs === undefined ||
+        liveArgs === step.toolCall.function.arguments
+      ) {
         return step;
       }
       changed = true;

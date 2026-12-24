@@ -180,9 +180,9 @@ describe("ShareWithFriendsPage role gating", () => {
     const view = await renderSharePage("user");
 
     await waitFor(() => {
-      expect(view.getByText("路径二 · 一键 compose 自托管")).toBeTruthy();
+      expect(view.getByText("路径二 · 让朋友自己部署一份")).toBeTruthy();
     });
-    expect(view.queryByText("路径一 · 邀请进你的实例")).toBeNull();
+    expect(view.queryByText("路径一 · 邀请朋友加入你的实例")).toBeNull();
     expect(
       view.container.querySelector('a[href="/admin/accounts"]'),
     ).toBeNull();
@@ -192,7 +192,7 @@ describe("ShareWithFriendsPage role gating", () => {
     const view = await renderSharePage("admin");
 
     await waitFor(() => {
-      expect(view.getByText("路径一 · 邀请进你的实例")).toBeTruthy();
+      expect(view.getByText("路径一 · 邀请朋友加入你的实例")).toBeTruthy();
     });
     expect(
       view.container.querySelector('a[href="/admin/accounts"]'),

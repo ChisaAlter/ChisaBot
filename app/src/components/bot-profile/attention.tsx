@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useDocumentSync } from "@/hooks";
 import type { BotAttention } from "@/lib/bot-lifecycle/queries";
+import { t } from "@/lib/i18n";
 
 /** Questions, approvals and stalled hand-offs: the things only the person can move forward. */
 export function needsInput(bot: BotAttention): number {
@@ -10,11 +11,15 @@ export function needsInput(bot: BotAttention): number {
 /** What the badge says, in words, for the row's accessible name and its tooltip. */
 export function attentionSummary(bot: BotAttention): string {
   const parts: string[] = [];
-  if (bot.questions) parts.push(`${bot.questions} 个问题`);
-  if (bot.approvals) parts.push(`${bot.approvals} 项待审批操作`);
-  if (bot.handoffs) parts.push(`${bot.handoffs} 项等待处理的交接`);
-  if (bot.unread) parts.push(`${bot.unread} 条未读消息`);
-  return parts.join("，");
+  if (bot.questions)
+    parts.push(t("botProfile.attention.questions", { count: bot.questions }));
+  if (bot.approvals)
+    parts.push(t("botProfile.attention.approvals", { count: bot.approvals }));
+  if (bot.handoffs)
+    parts.push(t("botProfile.attention.handoffs", { count: bot.handoffs }));
+  if (bot.unread)
+    parts.push(t("botProfile.attention.unread", { count: bot.unread }));
+  return parts.join(t("botProfile.attention.separator"));
 }
 
 /**
@@ -43,7 +48,9 @@ export function useAttentionNotifications(bots: BotAttention[] | undefined) {
       if (bot.notify === "none" || now <= (previous.get(bot.agentId) ?? 0))
         continue;
       try {
-        new Notification(`${bot.name} 需要你处理`, {
+        new Notification(
+          t("botProfile.attention.notificationTitle", { name: bot.name }),
+          {
           body: attentionSummary(bot),
           tag: `chisabot-attention-${bot.agentId}`,
         });

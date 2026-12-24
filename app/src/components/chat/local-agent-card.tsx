@@ -38,6 +38,7 @@ import { useBoundedLookup } from "@/hooks/use-bounded-lookup";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { isComposing } from "@/lib/composing";
 import { formatElapsed } from "@/lib/conversations/workers";
+import { type MessageKey, useT } from "@/lib/i18n";
 import {
   decideDeviceApproval,
   localTaskQueryOptions,
@@ -53,13 +54,52 @@ import { cn } from "@/lib/utils";
 import {
   ACTIVE_LOCAL_TASK,
   LOCAL_AGENT_INFO,
-  LOCAL_TASK_STATUS_ZH,
   type LocalAgentLine,
   type LocalAgentPendingInput,
   type LocalAgentQuestion,
+  type LocalAgentTaskStatus,
   type LocalAgentTaskView,
-  profileLine,
 } from "../../../../shared/local-agents";
+
+const STATUS_KEYS: Record<LocalAgentTaskStatus, MessageKey> = {
+  pending_approval: "localAgent.status.pending_approval",
+  starting: "localAgent.status.starting",
+  running: "localAgent.status.running",
+  needs_input: "localAgent.status.needs_input",
+  done: "localAgent.status.done",
+  failed: "localAgent.status.failed",
+  cancelled: "localAgent.status.cancelled",
+};
+
+const PROFILE_KEYS: Record<LocalAgentTaskView["profile"], MessageKey> = {
+  readonly: "localAgent.profile.readonly",
+  workspace: "localAgent.profile.workspace",
+  full: "localAgent.profile.full",
+};
+
+const ISOLATION_KEYS: Record<LocalAgentTaskView["isolation"], MessageKey> = {
+  none: "localAgent.isolation.none",
+  worktree: "localAgent.isolation.worktree",
+  copy: "localAgent.isolation.copy",
+  bwrap: "localAgent.isolation.bwrap",
+  "sandbox-exec": "localAgent.isolation.sandbox-exec",
+  docker: "localAgent.isolation.docker",
+  podman: "localAgent.isolation.podman",
+  wsl: "localAgent.isolation.wsl",
+};
+
+function profileLineLabel(
+  task: Pick<LocalAgentTaskView, "profile" | "isolation" | "network">,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
+): string {
+  return [
+    t(PROFILE_KEYS[task.profile]),
+    task.isolation === "none" ? null : t(ISOLATION_KEYS[task.isolation]),
+    task.network ? null : t("localAgent.offline"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 /**
  * 本地子代理任务富节点（收编至 `TurnTimeline` + 阻塞交互走 `DecisionCard`）：
@@ -74,6 +114,7 @@ export function LocalAgentCard({
   taskId?: string;
   pendingTitle?: string;
 }) {
+  const t = useT();
   const chat = useConversationScope();
   const threadId = chat?.threadId;
   const tasks = useThreadLocalTasks(threadId);
@@ -85,7 +126,9 @@ export function LocalAgentCard({
   });
 
   if (lookup.status === "found") {
-    return <LocalAgentCardBody task={lookup.item} threadId={threadId ?? null} />;
+    return (
+      <LocalAgentCardBody task={lookup.item} threadId={threadId ?? null} />
+    );
   }
 
   if (lookup.status === "error" || lookup.status === "not-found") {
@@ -94,20 +137,20 @@ export function LocalAgentCard({
       isError && lookup.error instanceof Error && lookup.error.message
         ? lookup.error.message
         : isError
-          ? "未能加载任务状态，请检查连接后重试"
-          : "未找到该任务记录，可能已清理或尚未同步";
+          ? t("localAgent.loadError")
+          : t("localAgent.notFound");
     return (
       <InlineRecoveryBanner
         className="worker-card la-card"
         dataStatus={lookup.status}
         message={errorMessage}
         onRetry={lookup.retry}
-        retryAriaLabel="重试加载子代理任务"
-        retryLabel="重试"
+        retryAriaLabel={t("localAgent.retryLoadAria")}
+        retryLabel={t("common.retry")}
         retrying={tasks.isFetching}
         role={isError ? "alert" : "status"}
         testId="local-agent-card"
-        title={pendingTitle || "子代理任务"}
+        title={pendingTitle || t("localAgent.taskTitle")}
         tone="neutral"
       />
     );
@@ -126,15 +169,18 @@ export function LocalAgentCard({
           className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
         />
         <span className="truncate font-medium text-[var(--ink-1)]">
-          {pendingTitle || "子代理任务"}
+          {pendingTitle || t("localAgent.taskTitle")}
         </span>
-        <span className="tl-branch-badge shrink-0">{"正在交给子代理…"}</span>
+        <span className="tl-branch-badge shrink-0">
+          {t("localAgent.handingOff")}
+        </span>
       </div>
     </div>
   );
 }
 
 function OutputLines({ lines }: { lines: LocalAgentLine[] }) {
+  const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   useLayoutEffect(() => {
@@ -171,7 +217,7 @@ function OutputLines({ lines }: { lines: LocalAgentLine[] }) {
         ))
       ) : (
         <div className="la-line is-status text-[var(--ink-4)]">
-          {"还没有输出"}
+          {t("localAgent.noOutput")}
         </div>
       )}
     </div>
@@ -196,6 +242,7 @@ function classifyPatchLine(line: string): PatchLineKind {
 }
 
 function PatchViewer({ patch }: { patch: string }) {
+  const t = useT();
   const lines = useMemo(() => {
     const raw = patch.split("\n");
     const counts = new Map<string, number>();
@@ -212,7 +259,7 @@ function PatchViewer({ patch }: { patch: string }) {
 
   return (
     <section
-      aria-label="代码改动补丁"
+      aria-label={t("localAgent.patchAria")}
       className="la-patch tl-inset-output"
       data-testid="local-agent-patch"
     >
@@ -242,14 +289,19 @@ function DiffBlock({
   task: LocalAgentTaskView;
   threadId: string | null;
 }) {
+  const t = useT();
   const act = useLocalTaskAction(threadId);
   const apply = useAsyncAction(() => act(task.id, "apply"), {
     errorToast: (error) =>
-      `应用失败：${formatUserError(error, "暂时无法应用改动，请稍后重试。")}`,
+      t("localAgent.applyFailed", {
+        message: formatUserError(error, t("localAgent.applyFallback")),
+      }),
   });
   const discard = useAsyncAction(() => act(task.id, "discard"), {
     errorToast: (error) =>
-      `操作失败：${formatUserError(error, "暂时无法放弃改动，请稍后重试。")}`,
+      t("localAgent.discardFailed", {
+        message: formatUserError(error, t("localAgent.discardFallback")),
+      }),
   });
   const [all, setAll] = useState(false);
   const [patchOpen, setPatchOpen] = useState(false);
@@ -263,7 +315,7 @@ function DiffBlock({
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-medium text-[var(--ink-1)]">
-          {`改动 ${diff.files.length} 个文件`}
+          {t("localAgent.changedFiles", { count: diff.files.length })}
         </span>
         <span className="font-mono text-[var(--sem-success)]">
           {`+${diff.added}`}
@@ -273,12 +325,12 @@ function DiffBlock({
         </span>
         <span className="ml-auto text-[11.5px] text-[var(--ink-4)]">
           {diff.applied
-            ? "已应用到原文件夹"
+            ? t("localAgent.appliedToOriginal")
             : diff.discarded
-              ? "已放弃"
+              ? t("localAgent.discarded")
               : diff.pending
-                ? "在一次性副本里，还没应用"
-                : "已直接写入文件夹"}
+                ? t("localAgent.pendingCopy")
+                : t("localAgent.writtenToFolder")}
         </span>
       </div>
       {diff.files.length ? (
@@ -296,10 +348,10 @@ function DiffBlock({
                 )}
               >
                 {file.status === "added"
-                  ? "新"
+                  ? t("localAgent.fileAdded")
                   : file.status === "deleted"
-                    ? "删"
-                    : "改"}
+                    ? t("localAgent.fileDeleted")
+                    : t("localAgent.fileModified")}
               </span>
               <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--ink-2)]">
                 {file.path}
@@ -331,10 +383,10 @@ function DiffBlock({
                     )}
                   >
                     {file.status === "added"
-                      ? "新"
+                      ? t("localAgent.fileAdded")
                       : file.status === "deleted"
-                        ? "删"
-                        : "改"}
+                        ? t("localAgent.fileDeleted")
+                        : t("localAgent.fileModified")}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--ink-2)]">
                     {file.path}
@@ -354,7 +406,9 @@ function DiffBlock({
             onClick={() => setAll((value) => !value)}
             type="button"
           >
-            {all ? "收起" : `还有 ${diff.files.length - 6} 个文件`}
+            {all
+              ? t("localAgent.collapse")
+              : t("localAgent.moreFiles", { count: diff.files.length - 6 })}
           </button>
         </>
       ) : null}
@@ -373,7 +427,7 @@ function DiffBlock({
                 !patchOpen && "-rotate-90",
               )}
             />
-            {patchOpen ? "收起代码改动" : "查看代码改动"}
+            {patchOpen ? t("localAgent.hidePatch") : t("localAgent.showPatch")}
           </button>
           {patchOpen ? <PatchViewer patch={patch} /> : null}
         </div>
@@ -383,22 +437,22 @@ function DiffBlock({
           <Button
             data-testid="local-agent-apply"
             feedback={{
-              pending: "应用中…",
-              success: "已应用",
-              error: "应用失败",
+              pending: t("localAgent.applying"),
+              success: t("localAgent.applied"),
+              error: t("localAgent.applyError"),
             }}
             onClick={() => void apply.run()}
             size="sm"
             state={apply.state}
           >
             <IconGitMerge />
-            {"应用改动"}
+            {t("localAgent.applyChanges")}
           </Button>
           <Button
             feedback={{
-              pending: "放弃中…",
-              success: "已放弃",
-              error: "操作失败",
+              pending: t("localAgent.discarding"),
+              success: t("localAgent.discarded"),
+              error: t("localAgent.discardError"),
             }}
             onClick={() => void discard.run()}
             size="sm"
@@ -406,7 +460,7 @@ function DiffBlock({
             variant="outline"
           >
             <IconTrash />
-            {"放弃"}
+            {t("localAgent.discard")}
           </Button>
         </div>
       ) : null}
@@ -443,6 +497,7 @@ function PendingInputForm({
   pendingInput: LocalAgentPendingInput;
   threadId: string | null;
 }) {
+  const t = useT();
   const answerTask = useAnswerLocalTask(threadId);
   const [selectedMap, setSelectedMap] = useState<Record<string, string[]>>({});
   const [textMap, setTextMap] = useState<Record<string, string>>({});
@@ -453,7 +508,10 @@ function PendingInputForm({
         requestId: pendingInput.reqId,
         attempt,
       }),
-    { errorToast: (error) => `提交回答失败：${error.message}` },
+    {
+      errorToast: (error) =>
+        t("localAgent.submitAnswerFailed", { message: error.message }),
+    },
   );
 
   const toggleOption = (question: LocalAgentQuestion, label: string) => {
@@ -496,11 +554,11 @@ function PendingInputForm({
 
   return (
     <DecisionCard
-      ariaLabel={`子代理需要你补充信息：${taskTitle}`}
+      ariaLabel={t("localAgent.inputAria", { title: taskTitle })}
       icon={<IconHelpCircle className="size-4" />}
       originTaskTitle={taskTitle}
       testId="local-agent-input-card"
-      title="子代理需要你补充信息后继续"
+      title={t("localAgent.inputTitle")}
       tone="warn"
     >
       <form
@@ -548,7 +606,9 @@ function PendingInputForm({
                     setTextMap((prev) => ({ ...prev, [question.id]: value }));
                   }}
                   placeholder={
-                    hasOptions ? "或输入自定义补充说明…" : "请输入你的回答…"
+                    hasOptions
+                      ? t("localAgent.customAnswerPlaceholder")
+                      : t("localAgent.answerPlaceholder")
                   }
                   type="text"
                   value={text}
@@ -562,15 +622,15 @@ function PendingInputForm({
             data-testid="local-agent-input-submit"
             disabled={!canSubmit || submit.state === "pending"}
             feedback={{
-              pending: "提交中…",
-              success: "已提交",
-              error: "提交失败",
+              pending: t("localAgent.submitting"),
+              success: t("localAgent.submitted"),
+              error: t("localAgent.submitFailed"),
             }}
             size="sm"
             state={submit.state}
             type="submit"
           >
-            {"提交回答"}
+            {t("localAgent.submitAnswer")}
           </Button>
         </div>
       </form>
@@ -608,12 +668,16 @@ function ContinueBar({
   task: LocalAgentTaskView;
   threadId: string | null;
 }) {
+  const t = useT();
   const continueTask = useContinueLocalTask(threadId);
   const [prompt, setPrompt] = useState("");
   const submit = useAsyncAction(
     async (text: string) =>
       continueTask(task.id, { prompt: text, mode: "async" }),
-    { errorToast: (error) => `继续执行失败：${error.message}` },
+    {
+      errorToast: (error) =>
+        t("localAgent.continueFailed", { message: error.message }),
+    },
   );
 
   const active = ACTIVE_LOCAL_TASK.includes(task.status);
@@ -639,7 +703,7 @@ function ContinueBar({
       }}
     >
       <textarea
-        aria-label="继续追问指令"
+        aria-label={t("localAgent.continueAria")}
         className="min-h-8 min-w-[10rem] flex-1 resize-none rounded-lg border border-input bg-[var(--stage-bg)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] outline-none"
         data-testid="local-agent-continue-input"
         dir="auto"
@@ -651,7 +715,7 @@ function ContinueBar({
             triggerSubmit();
           }
         }}
-        placeholder="补充后续指令，在原上下文继续执行…"
+        placeholder={t("localAgent.continuePlaceholder")}
         rows={1}
         value={prompt}
       />
@@ -659,22 +723,23 @@ function ContinueBar({
         data-testid="local-agent-continue-submit"
         disabled={!trimmed || submit.state === "pending"}
         feedback={{
-          pending: "继续中…",
-          success: "已继续",
-          error: "续接失败",
+          pending: t("localAgent.continuing"),
+          success: t("localAgent.continued"),
+          error: t("localAgent.continueError"),
         }}
         size="sm"
         state={submit.state}
         type="submit"
       >
         <IconSend className="size-3.5" />
-        {"继续执行"}
+        {t("localAgent.continue")}
       </Button>
     </form>
   );
 }
 
 function ApprovalBar({ task }: { task: LocalAgentTaskView }) {
+  const t = useT();
   const approvalId = task.approvalId ?? "";
   const allow = useAsyncAction(
     () => decideDeviceApproval(approvalId, "approve"),
@@ -692,32 +757,42 @@ function ApprovalBar({ task }: { task: LocalAgentTaskView }) {
           <Button
             data-testid="local-agent-allow"
             disabled={busy && allow.state !== "pending"}
-            feedback={{ pending: "处理中…", success: "已允许", error: "失败" }}
+            feedback={{
+              pending: t("localAgent.processing"),
+              success: t("localAgent.allowed"),
+              error: t("localAgent.failed"),
+            }}
             onClick={() => void allow.run()}
             size="sm"
             state={allow.state}
           >
-            {"允许"}
+            {t("localAgent.allow")}
           </Button>
           <Button
             disabled={busy && deny.state !== "pending"}
-            feedback={{ pending: "处理中…", success: "已拒绝", error: "失败" }}
+            feedback={{
+              pending: t("localAgent.processing"),
+              success: t("localAgent.denied"),
+              error: t("localAgent.failed"),
+            }}
             onClick={() => void deny.run()}
             size="sm"
             state={deny.state}
             variant="outline"
           >
-            {"拒绝"}
+            {t("localAgent.deny")}
           </Button>
         </>
       }
-      ariaLabel={`子代理审批：${task.approvalSummary || "需要你批准"}`}
-      eyebrow="需要你批准 · 本地子代理"
+      ariaLabel={t("localAgent.approvalAria", {
+        summary: task.approvalSummary || t("localAgent.needsApproval"),
+      })}
+      eyebrow={t("localAgent.approvalEyebrow")}
       icon={<IconShieldCheck className="size-4" />}
       originTaskTitle={task.title}
       role="group"
       testId="local-agent-approval"
-      title={task.approvalSummary || "需要你批准"}
+      title={task.approvalSummary || t("localAgent.needsApproval")}
       tone="warn"
     />
   );
@@ -743,6 +818,7 @@ function LocalAgentCardBody({
   task: LocalAgentTaskView;
   threadId: string | null;
 }) {
+  const t = useT();
   const active = ACTIVE_LOCAL_TASK.includes(task.status);
   const now = useNow(active);
   const [outputOpen, setOutputOpen] = useState(true);
@@ -750,7 +826,8 @@ function LocalAgentCardBody({
   const [fullLog, setFullLog] = useState(false);
   const act = useLocalTaskAction(threadId);
   const stop = useAsyncAction(() => act(task.id, "stop"), {
-    errorToast: (error) => `停止失败：${error.message}`,
+    errorToast: (error) =>
+      t("localAgent.stopFailed", { message: error.message }),
   });
   const full = useQuery({
     ...localTaskQueryOptions(task.id),
@@ -771,17 +848,24 @@ function LocalAgentCardBody({
   const lines = fullLog && full.data ? full.data.transcript : task.lines;
 
   const summaryText = active
-    ? `${task.title} · ${task.step || "正在工作"}`
+    ? `${task.title} · ${task.step || t("localAgent.working")}`
     : `${task.title} · ${
         ok
           ? `${agentLabel}${
               task.diff?.files.length
-                ? ` · ${task.diff.files.length} 个文件 +${task.diff.added} −${task.diff.removed}${task.diff.applied ? " · 已应用" : ""}`
+                ? t("localAgent.fileCountSuffix", {
+                    count: task.diff.files.length,
+                    added: task.diff.added,
+                    removed: task.diff.removed,
+                    applied: task.diff.applied
+                      ? t("localAgent.appliedSuffix")
+                      : "",
+                  })
                 : task.summary
                   ? ` · ${task.summary.split("\n")[0]}`
-                  : " · 已完成"
+                  : ` · ${t("localAgent.done")}`
             }`
-          : task.error || LOCAL_TASK_STATUS_ZH[task.status]
+          : task.error || t(STATUS_KEYS[task.status])
       }`;
 
   return (
@@ -808,7 +892,7 @@ function LocalAgentCardBody({
               }}
               type="button"
             >
-              {"跳到结果"}
+              {t("localAgent.jumpToResult")}
             </button>
           ) : null
         }
@@ -838,7 +922,7 @@ function LocalAgentCardBody({
               )}
               data-testid="local-agent-status"
             >
-              {LOCAL_TASK_STATUS_ZH[task.status]}
+              {t(STATUS_KEYS[task.status])}
             </span>
           }
           state={localAgentAnchorState(task.status, active)}
@@ -854,8 +938,11 @@ function LocalAgentCardBody({
               <span>{"·"}</span>
               <IconTerminal2 aria-hidden="true" className="size-3.5 shrink-0" />
               <span>{agentLabel}</span>
-              <span className="min-w-0 break-all font-mono" data-testid="local-agent-profile">
-                {profileLine(task)}
+              <span
+                className="min-w-0 break-all font-mono"
+                data-testid="local-agent-profile"
+              >
+                {profileLineLabel(task, t)}
               </span>
             </div>
 
@@ -865,10 +952,10 @@ function LocalAgentCardBody({
               key={task.step ?? task.status}
             >
               {active
-                ? task.step || "正在工作"
+                ? task.step || t("localAgent.working")
                 : ok
-                  ? (task.summary?.split("\n")[0] ?? "已完成")
-                  : task.error || LOCAL_TASK_STATUS_ZH[task.status]}
+                  ? (task.summary?.split("\n")[0] ?? t("localAgent.done"))
+                  : task.error || t(STATUS_KEYS[task.status])}
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -885,7 +972,7 @@ function LocalAgentCardBody({
                       !outputOpen && "-rotate-90",
                     )}
                   />
-                  {`输出 ${task.lineCount} 行`}
+                  {t("localAgent.outputLines", { count: task.lineCount })}
                 </button>
                 {outputOpen && task.lineCount > task.lines.length ? (
                   <button
@@ -901,23 +988,23 @@ function LocalAgentCardBody({
                           aria-hidden="true"
                           className="size-3.5 shrink-0 animate-spin"
                         />
-                        {"正在加载全部…"}
+                        {t("localAgent.loadingAll")}
                       </>
                     ) : fullLog ? (
-                      "只看最近"
+                      t("localAgent.recentOnly")
                     ) : (
-                      "查看全部"
+                      t("localAgent.viewAll")
                     )}
                   </button>
                 ) : null}
               </div>
               {outputOpen && fullLog && full.isError ? (
                 <InlineRecoveryBanner
-                  message="完整日志加载失败，当前仍显示最近输出"
+                  message={t("localAgent.fullLogFailed")}
                   onRetry={() => void full.refetch()}
-                  retryAriaLabel="重试加载完整日志"
+                  retryAriaLabel={t("localAgent.retryFullLogAria")}
                   retrying={full.isFetching}
-                  retryLabel="重试加载"
+                  retryLabel={t("localAgent.retryFullLog")}
                   role="alert"
                   testId="local-agent-full-log-error"
                   tone="danger"
@@ -946,7 +1033,7 @@ function LocalAgentCardBody({
                   variant="outline"
                 >
                   <IconPlayerStopFilled />
-                  {"停止"}
+                  {t("localAgent.stop")}
                 </Button>
               </div>
             ) : null}
@@ -969,6 +1056,7 @@ export function LocalAgentResultRow({
   messageId: string;
   text: string;
 }) {
+  const t = useT();
   const parsed = parseLocalAgentResult(text);
   if (!parsed) return null;
   const ok = parsed.status === "done";
@@ -983,7 +1071,7 @@ export function LocalAgentResultRow({
       data-testid="local-agent-result"
     >
       <TurnTimeline
-        meta="查看结果"
+        meta={t("localAgent.viewResult")}
         summary={parsed.headline.replace(/。$/, "")}
         testId="local-agent-result-timeline"
         tone={ok ? "default" : stopped ? "warn" : "failed"}
@@ -991,9 +1079,12 @@ export function LocalAgentResultRow({
       >
         <TurnTimelineNode
           state={ok ? "done" : stopped ? "neutral" : "failed"}
-          title="子代理返回结果"
+          title={t("localAgent.resultTitle")}
         >
-          <div className="tl-inset-node whitespace-pre-wrap" data-surface="inset">
+          <div
+            className="tl-inset-node whitespace-pre-wrap"
+            data-surface="inset"
+          >
             {parsed.body}
           </div>
         </TurnTimelineNode>

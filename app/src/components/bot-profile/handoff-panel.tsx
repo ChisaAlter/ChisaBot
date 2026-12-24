@@ -10,6 +10,7 @@ import {
   agentHandoffQueryOptions,
   agentListQueryOptions,
 } from "@/lib/agents/queries";
+import { useT } from "@/lib/i18n";
 import { queryClient as sharedQueryClient } from "@/query-client";
 
 /**
@@ -21,6 +22,7 @@ import { queryClient as sharedQueryClient } from "@/query-client";
  * （见 `handoffRoster` 的说明，那是这条 join 当年踩过的坑）。
  */
 export function HandoffPanel({ agentId }: { agentId: string }) {
+  const t = useT();
   const handoff = useQuery(agentHandoffQueryOptions(agentId));
   const agents = useQuery(agentListQueryOptions());
   const hiddenAgents = useQuery(agentListQueryOptions(true));
@@ -44,20 +46,22 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
 
   return (
     <PageSection
-      description={
-        "这个机器人可以问谁，而不是谁可以问它。被问的机器人的回答会回到问它的对话里。改动只有管理员能做。"
+      description={t("botProfile.handoff.description")}
+      title={
+        total > 0
+          ? t("botProfile.handoff.titleCount", { granted, total })
+          : t("botProfile.handoff.title")
       }
-      title={`可询问的机器人${total > 0 ? ` · ${granted}/${total}` : ""}`}
     >
       <PageRows>
         {!enabled ? (
           <p className="px-5 py-4 text-muted-foreground text-sm">
-            {"此部署已关闭机器人互相询问；这些授权保留但不生效。"}
+            {t("botProfile.handoff.disabled")}
           </p>
         ) : null}
         {!grantable ? (
           <p className="px-5 py-4 text-muted-foreground text-sm">
-            {"这个机器人不能持有询问授权；它仍然可以被能询问的机器人问到。"}
+            {t("botProfile.handoff.notGrantable")}
           </p>
         ) : null}
         {setGrant.error ? (
@@ -67,7 +71,7 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
         ) : null}
         {candidates.length === 0 ? (
           <p className="px-5 py-4 text-muted-foreground text-sm">
-            {"没有别的机器人可以问。"}
+            {t("botProfile.handoff.empty")}
           </p>
         ) : (
           candidates.map((candidate, index) => (
@@ -77,7 +81,9 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
                 checked={reachable.includes(candidate.id)}
                 description={
                   candidate.hidden
-                    ? `${candidate.title} · 已从你的名册隐藏`
+                    ? t("botProfile.handoff.hiddenSuffix", {
+                        title: candidate.title,
+                      })
                     : candidate.title
                 }
                 disabled={!canGrant || setGrant.isPending}
@@ -93,7 +99,9 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
                 onCheckedChange={(next: boolean) =>
                   setGrant.mutate({ agentId, ref: candidate.id, granted: next })
                 }
-                switchLabel={`让这个机器人询问 ${candidate.name}`}
+                switchLabel={t("botProfile.handoff.switchLabel", {
+                  name: candidate.name,
+                })}
                 title={candidate.name}
               />
             </Fragment>
@@ -101,7 +109,7 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
         )}
         {!canGrant && candidates.length > 0 ? (
           <p className="px-5 py-3 text-muted-foreground text-xs">
-            {"管理员决定哪些机器人可以被询问。"}
+            {t("botProfile.handoff.adminOnly")}
           </p>
         ) : null}
       </PageRows>

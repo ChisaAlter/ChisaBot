@@ -7,7 +7,6 @@ import {
 import { useState, useSyncExternalStore } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
-import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Item,
   ItemActions,
@@ -16,6 +15,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { exportDiagnosticsBundle } from "@/lib/diagnostics/crash-recovery";
@@ -30,7 +30,7 @@ const CATEGORY_LABELS: Record<DiagnosticCategory, string> = {
   network: "网络",
   connection: "连接",
   bridge: "本机桥",
-  agent: "代理",
+  agent: "机器人",
   system: "系统",
 };
 

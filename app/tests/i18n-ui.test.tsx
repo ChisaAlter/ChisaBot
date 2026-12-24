@@ -248,13 +248,13 @@ describe("English rendering of core screens", () => {
     fireEvent.click(view.getByRole("button", { name: "Continue" }));
     expect(await view.findByText("Set up your first model")).toBeTruthy();
     expect(
-      view.getByRole("button", { name: "Set up later in Settings" }),
+      view.getByRole("button", { name: "Skip for now" }),
     ).toBeTruthy();
     expect(view.getByRole("button", { name: "Save and continue" })).toBeTruthy();
     expect(view.getByRole("button", { name: "Back" })).toBeTruthy();
 
     fireEvent.click(
-      view.getByRole("button", { name: "Set up later in Settings" }),
+      view.getByRole("button", { name: "Skip for now" }),
     );
     expect(
       await view.findByText("Pick a starter assistant, or jump right in"),
@@ -330,10 +330,10 @@ describe("English rendering of core screens", () => {
     expect(view.getByText("Scheduled tasks")).toBeTruthy();
     expect(view.getByText("Devices")).toBeTruthy();
     expect(view.getByText("Notifications")).toBeTruthy();
-    expect(view.getByText("Usage")).toBeTruthy();
+    expect(view.getByText("Quota & usage")).toBeTruthy();
     expect(view.getByText("Version & updates")).toBeTruthy();
     expect(view.getByText("Account & data")).toBeTruthy();
     expect(view.getByText("Help & about")).toBeTruthy();
-    expect(view.getByText("More settings")).toBeTruthy();
+    expect(view.getByText("Advanced")).toBeTruthy();
   });
 });

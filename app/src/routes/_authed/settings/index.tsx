@@ -63,6 +63,7 @@ export const Route = createFileRoute("/_authed/settings/")({
 });
 
 function RouteComponent() {
+  const t = useT();
   const locale = useLocale();
   const section = useRouterState({
     select: ({ location }) => generalSectionForHash(location.hash),
@@ -82,6 +83,12 @@ function RouteComponent() {
           <BusySendModePreference />
           <ShowThinkingPreference />
           <PrivacyMaskPreference />
+          <SettingsRow
+            description={t("settings.general.composerLink.description")}
+            kind="action"
+            linkProps={{ to: "/settings/composer" }}
+            title={t("settings.general.composerLink.title")}
+          />
         </PageRows>
       )}
     </PageShell>

@@ -36,13 +36,9 @@ import {
 } from "@/components/ui/liquid-glass";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { toast } from "@/components/ui/toast";
-import {
-  useDocumentEvent,
-  useExternalConnection,
-} from "@/hooks";
+import { useDocumentEvent, useExternalConnection } from "@/hooks";
 import {
   assignDistinctBusyExpressions,
-  BUSY_EXPRESSION_LABELS,
   type BusyExpression,
 } from "@/lib/agents/avatar-expressions";
 import {
@@ -79,17 +75,35 @@ import {
   ACTIVE_WORKER,
   formatElapsed,
   useOwnerWorkers,
-  WORKER_STATUS_ZH,
   type WorkerView,
   workerKeys,
   workersApi,
 } from "@/lib/conversations/workers";
+import { type MessageKey, useT } from "@/lib/i18n";
 import {
   type PendingActionItem,
   usePendingActionsData,
 } from "@/lib/pending-actions";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
+
+const WORKER_STATUS_KEYS: Record<WorkerView["status"], MessageKey> = {
+  queued: "crew.workerStatus.queued",
+  running: "crew.workerStatus.running",
+  waiting: "crew.workerStatus.waiting",
+  done: "crew.workerStatus.done",
+  failed: "crew.workerStatus.failed",
+  cancelled: "crew.workerStatus.cancelled",
+};
+
+const BUSY_EXPRESSION_KEYS: Record<BusyExpression, MessageKey> = {
+  reading: "crew.expression.reading",
+  typing: "crew.expression.typing",
+  thinking: "crew.expression.thinking",
+  scanning: "crew.expression.scanning",
+  focused: "crew.expression.focused",
+  nodding: "crew.expression.nodding",
+};
 
 /** 单胶囊内展开横向伙伴轨时的推荐上限常量，保留导出以兼容历史引用。 */
 export const WORKING_CREW_VISIBLE_LIMIT = 3;
@@ -133,7 +147,10 @@ export function computePortraitMaxCompactWidth({
     (typeof containerWidth === "number"
       ? resolvePortraitIslandMinGap(containerWidth)
       : PORTRAIT_ISLAND_MIN_GAP_PX);
-  return Math.max(0, Math.floor(rightOccupiedLeft - leftOccupiedRight - 2 * gap));
+  return Math.max(
+    0,
+    Math.floor(rightOccupiedLeft - leftOccupiedRight - 2 * gap),
+  );
 }
 
 /**
@@ -242,6 +259,7 @@ function auraForSeed(seed: string): string {
 function summarizePendingAction(
   item: PendingActionItem,
   agentNameById: Map<string, string>,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
 ): {
   botName: string;
   originLabel: string | null;
@@ -249,7 +267,7 @@ function summarizePendingAction(
   desc: string;
   attentionSummary: IslandAttentionSummary;
 } {
-  const botName = agentNameById.get(item.botId) ?? "助手";
+  const botName = agentNameById.get(item.botId) ?? t("crew.assistant");
   const originLabel = item.originTaskTitle?.trim() || null;
 
   if (item.kind === "request") {
@@ -257,7 +275,9 @@ function summarizePendingAction(
     return {
       botName,
       originLabel,
-      title: handOff ? `${botName} · 需要你亲自完成` : `${botName} · 等待审批 · ${what}`,
+      title: handOff
+        ? `${botName} · ${t("crew.needsYou")}`
+        : `${botName} · ${t("crew.waitingApproval")} · ${what}`,
       desc: target,
       attentionSummary: {
         kind: "request",
@@ -269,12 +289,16 @@ function summarizePendingAction(
   }
   if (item.kind === "confirm") {
     const target =
-      item.confirm.target?.trim() || item.confirm.title?.trim() || "敏感操作确认";
+      item.confirm.target?.trim() ||
+      item.confirm.title?.trim() ||
+      t("crew.sensitiveConfirm");
     return {
       botName,
       originLabel,
       title: `${botName} · ${item.confirm.title}`,
-      desc: [item.categoryLabel, item.confirm.target].filter(Boolean).join(" · "),
+      desc: [item.categoryLabel, item.confirm.target]
+        .filter(Boolean)
+        .join(" · "),
       attentionSummary: {
         kind: "confirm",
         categoryLabel: item.categoryLabel,
@@ -286,7 +310,7 @@ function summarizePendingAction(
   return {
     botName,
     originLabel,
-    title: `${botName} · 向你提问`,
+    title: `${botName} · ${t("crew.askingYou")}`,
     desc: item.question.question,
     attentionSummary: {
       kind: "question",
@@ -337,7 +361,10 @@ function renderCompactStatusIcon(islandState: IslandSummaryKind) {
       );
     case "error":
       return (
-        <IconAlertCircle aria-hidden className="dyn-error-ico size-3 shrink-0" />
+        <IconAlertCircle
+          aria-hidden
+          className="dyn-error-ico size-3 shrink-0"
+        />
       );
     case "done":
       return (
@@ -368,6 +395,7 @@ function CompactIslandContent({
   extraCount,
   pendingCount,
 }: CompactIslandContentProps) {
+  const t = useT();
   const isIdleSingle = layoutMode === "single";
   const avatarSize = isIdleSingle ? 18 : 14;
   const avatarExpression =
@@ -407,7 +435,7 @@ function CompactIslandContent({
         )}
       </span>
       <span className="dyn-name working-crew-name">
-        {heroBot ? heroBot.name : "待确认操作"}
+        {heroBot ? heroBot.name : t("crew.pendingAction")}
       </span>
     </div>
   );
@@ -437,7 +465,9 @@ function CompactIslandContent({
               className="dyn-inline-attn dyn-badge living-island-badge"
               data-testid="living-island-badge"
             >
-              <span className="dyn-inline-attn-label">{"待确认 "}</span>
+              <span className="dyn-inline-attn-label">
+                {t("crew.pendingPrefix")}
+              </span>
               {pendingCount}
             </span>
           </>
@@ -462,6 +492,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   className?: string;
   mode?: WorkingCrewStripMode;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const sidebar = useOptionalSidebar();
@@ -560,11 +591,11 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         seed: profile?.avatarSeed ?? botId,
         channelId: channelByBot.get(botId) ?? null,
         expression,
-        expressionLabel: BUSY_EXPRESSION_LABELS[expression],
+        expressionLabel: t(BUSY_EXPRESSION_KEYS[expression]),
         activeParallelCount: workersByBot.get(botId)?.length ?? 0,
       };
     });
-  }, [activeBotIds, agentsQuery.data, channelsQuery.data, workersByBot]);
+  }, [activeBotIds, agentsQuery.data, channelsQuery.data, workersByBot, t]);
 
   const idleBot = useMemo(() => {
     if (!currentBotChat) return null;
@@ -584,8 +615,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   }, [agentsQuery.data, channelsQuery.data, currentBotChat]);
 
   const agentNameById = useMemo(
-    () =>
-      new Map((agentsQuery.data ?? []).map((item) => [item.id, item.name])),
+    () => new Map((agentsQuery.data ?? []).map((item) => [item.id, item.name])),
     [agentsQuery.data],
   );
 
@@ -741,7 +771,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       ? Math.min(approvalIdx, pendingItems.length - 1)
       : 0;
   const topPendingItem = pendingItems[safeApprovalIdx] ?? null;
-  const review = topPendingItem?.kind === "request" ? approvalReview(topPendingItem.request) : null;
+  const review =
+    topPendingItem?.kind === "request"
+      ? approvalReview(topPendingItem.request)
+      : null;
 
   const fallbackAttentionBot = useMemo(() => {
     if (!topPendingItem) return null;
@@ -751,11 +784,11 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     const latest = latestChannelFor(topPendingItem.botId, channels);
     return {
       botId: topPendingItem.botId,
-      name: profile?.name ?? "助手",
+      name: profile?.name ?? t("crew.assistant"),
       seed: profile?.avatarSeed ?? topPendingItem.botId,
       channelId: latest?.id ?? null,
     };
-  }, [agentsQuery.data, channelsQuery.data, topPendingItem]);
+  }, [agentsQuery.data, channelsQuery.data, topPendingItem, t]);
 
   const errorHeroBot = useMemo(() => {
     if (!hasLiveError || !errorBotId) return null;
@@ -795,14 +828,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           seed: idleBot.seed,
           channelId: idleBot.channelId,
           expression: undefined,
-          expressionLabel: "在线待命",
+          expressionLabel: t("crew.onlineIdle"),
           activeParallelCount: 0,
         }
       : fallbackAttentionBot
         ? {
             ...fallbackAttentionBot,
             expression: undefined,
-            expressionLabel: "待确认",
+            expressionLabel: t("crew.pending"),
             activeParallelCount: 0,
           }
         : null);
@@ -812,7 +845,9 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
 
   // 三栏聊天在右侧展示执行过程，只有待处理事项和错误需要额外提示。
   const hasActiveAlert =
-    (mode !== "attention-only" && entries.length > 0) || hasLiveError || pendingCount > 0;
+    (mode !== "attention-only" && entries.length > 0) ||
+    hasLiveError ||
+    pendingCount > 0;
   const hasIsland =
     mode !== "full"
       ? hasActiveAlert
@@ -835,7 +870,9 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const islandState: IslandSummaryKind = hasLiveError
     ? "error"
     : primaryBusy
-      ? primaryWorkerCount >= 2 || entries.length > 1 || primaryWorkerCount === 1
+      ? primaryWorkerCount >= 2 ||
+        entries.length > 1 ||
+        primaryWorkerCount === 1
         ? "parallel"
         : primaryTelemetry?.phase === "streaming"
           ? "streaming"
@@ -873,9 +910,9 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const pendingCardSummary = useMemo(
     () =>
       topPendingItem
-        ? summarizePendingAction(topPendingItem, agentNameById)
+        ? summarizePendingAction(topPendingItem, agentNameById, t)
         : null,
-    [agentNameById, topPendingItem],
+    [agentNameById, topPendingItem, t],
   );
 
   const compactTelemetry = isBusyState
@@ -1051,7 +1088,9 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           .querySelector<HTMLElement>("[data-slot='detail-panel']")
           ?.getBoundingClientRect();
         const overlaps = (r: DOMRect | undefined) =>
-          Boolean(r && r.width > 0 && islandLeft < r.right && islandRight > r.left);
+          Boolean(
+            r && r.width > 0 && islandLeft < r.right && islandRight > r.left,
+          );
         if (overlaps(actionsRect) || overlaps(detailRect)) {
           const slotCenter = phRect.right - padRight / 2;
           const minCenter = phRect.left + islandW / 2;
@@ -1190,37 +1229,47 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       const { item, action } = vars;
       if (item.kind === "request") {
         const choice = approvalReview(item.request);
-        const decision = action === "deny" ? "deny"
-          : action === "always" && choice.canAllowAlways ? "allow_always"
-          : action === "session" && choice.canAllowSession ? "allow_session"
-          : action === "approve" ? choice.primary : null;
-        if (!decision) throw new Error("这项操作需要单独确认。");
+        const decision =
+          action === "deny"
+            ? "deny"
+            : action === "always" && choice.canAllowAlways
+              ? "allow_always"
+              : action === "session" && choice.canAllowSession
+                ? "allow_session"
+                : action === "approve"
+                  ? choice.primary
+                  : null;
+        if (!decision) throw new Error(t("crew.needsConfirm"));
         await decideApproval(item.id, decision);
-        if (decision === "handled") return "已标记为本人完成";
-        if (decision === "allow_session") return "已允许本次对话";
-        if (decision === "allow_always") return "已允许此范围";
-        return decision === "deny" ? "已拒绝本次操作" : "已允许本次操作";
+        if (decision === "handled") return t("crew.markedHandled");
+        if (decision === "allow_session") return t("crew.allowedSession");
+        if (decision === "allow_always") return t("crew.allowedScope");
+        return decision === "deny"
+          ? t("crew.deniedAction")
+          : t("crew.allowedAction");
       }
       if (item.kind === "confirm") {
         if (action === "retry") {
           await retryConfirmation(item.id);
-          return "已重新发起确认";
+          return t("crew.retriedConfirm");
         }
         await decideConfirmation(
           item.id,
           action === "deny" ? "deny" : "approve",
         );
-        return action === "deny" ? "已取消本次操作" : "已确认执行";
+        return action === "deny"
+          ? t("crew.cancelledAction")
+          : t("crew.confirmedAction");
       }
       await dismissPersonQuestion(item.id);
-      return "已关闭该提问";
+      return t("crew.closedQuestion");
     },
     onSuccess: (msg) => {
       invalidatePendingQueries();
       toast.success(msg);
     },
     onError: (err) => {
-      toast.error(formatUserError(err, "决定未能保存，请刷新待处理列表。"));
+      toast.error(formatUserError(err, t("crew.decisionSaveFailed")));
       invalidatePendingQueries();
     },
   });
@@ -1344,7 +1393,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     }
     if (stopped) {
       collapseExpanded(false);
-      toast.success(`已停止 ${focusedBusy.name}`);
+      toast.success(t("crew.stoppedBot", { name: focusedBusy.name }));
       return;
     }
     navigateToEntry(focusedBusy);
@@ -1365,21 +1414,20 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         : "ok";
   const heroBadgeText =
     islandState === "error"
-      ? "执行出错"
+      ? t("crew.stateError")
       : islandState === "interrupted"
-        ? "已停止"
+        ? t("crew.stateStopped")
         : islandState === "done"
-          ? "已完成"
+          ? t("crew.stateDone")
           : isBusyState
             ? pendingCount > 0
-              ? `运行 · 待确认 ${pendingCount}`
-              : "运行中"
+              ? t("crew.stateRunningPending", { count: pendingCount })
+              : t("crew.stateRunning")
             : pendingCount > 0
-              ? `待确认 ${pendingCount}`
-              : "在线待命";
+              ? t("crew.statePending", { count: pendingCount })
+              : t("crew.onlineIdle");
 
-  const hasMultiTaskControl =
-    entries.length > 1 || focusedWorkers.length >= 2;
+  const hasMultiTaskControl = entries.length > 1 || focusedWorkers.length >= 2;
   const elapsedStartedAt =
     isBusyState && focusedTelemetry?.startedAt
       ? focusedTelemetry.startedAt
@@ -1388,21 +1436,25 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         : null;
   const visibleSteps = focusedTelemetry?.recentSteps ?? [];
 
+  const heroName = heroBot?.name ?? t("crew.assistant");
   const compactAriaLabel = isBusyState
-    ? `${heroBot?.name ?? "助手"}（${compactSummary.compactLine}），点击展开更多控制`
+    ? t("crew.ariaBusy", { name: heroName, line: compactSummary.compactLine })
     : islandState === "done"
-      ? `${heroBot?.name ?? "助手"}（${compactSummary.compactLine}），点击查看详情`
+      ? t("crew.ariaDone", { name: heroName, line: compactSummary.compactLine })
       : islandState === "interrupted"
-        ? `${heroBot?.name ?? "助手"} 已停止本轮回答，点击处理`
+        ? t("crew.ariaInterrupted", { name: heroName })
         : islandState === "error"
-          ? `${heroBot?.name ?? "助手"} ${compactSummary.compactLine}，点击重试`
+          ? t("crew.ariaError", {
+              name: heroName,
+              line: compactSummary.compactLine,
+            })
           : islandState === "attention"
-            ? `${compactSummary.compactLine}，点击展开处理`
-            : `${heroBot?.name ?? "助手"} 在线待命，点击展开实时控制面`;
+            ? t("crew.ariaAttention", { line: compactSummary.compactLine })
+            : t("crew.ariaIdle", { name: heroName });
 
   return (
     <nav
-      aria-label="顶部灵动伙伴岛"
+      aria-label={t("crew.navAria")}
       className={cn(
         "working-crew-strip island-mount",
         expanded && "expanded",
@@ -1420,7 +1472,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       ref={rootRef}
     >
       <section
-        aria-label="实时活动灵动岛"
+        aria-label={t("crew.liveAria")}
         className={cn(
           "dyn-shell living-island-main",
           expanded && "expanded",
@@ -1526,20 +1578,27 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 <div className="dyn-ctrl-meta">
                   <span className="dyn-ctrl-title-row">
                     <strong className="dyn-ctrl-title">
-                      {heroBot ? heroBot.name : "待确认操作"}
+                      {heroBot ? heroBot.name : t("crew.pendingAction")}
                     </strong>
-                    <span className={cn("lg-badge dyn-hero-badge", heroBadgeTone)}>
+                    <span
+                      className={cn("lg-badge dyn-hero-badge", heroBadgeTone)}
+                    >
                       {heroBadgeText}
                     </span>
                   </span>
                   <span className="dyn-ctrl-sub">
                     {islandState === "attention"
-                      ? `第 ${safeApprovalIdx + 1} 项，共 ${pendingCount} 项待处理`
+                      ? t("crew.approvalProgress", {
+                          current: safeApprovalIdx + 1,
+                          total: pendingCount,
+                        })
                       : idleBot?.topicTitle
-                      ? `当前话题：${idleBot.topicTitle}`
-                      : heroBot
-                        ? islandState === "idle" ? "在线待命 · 随时开始对话" : expandedSummary.compactLine
-                        : `${pendingCount} 项操作等待你的确认`}
+                        ? t("crew.currentTopic", { topic: idleBot.topicTitle })
+                        : heroBot
+                          ? islandState === "idle"
+                            ? t("crew.idleReady")
+                            : expandedSummary.compactLine
+                          : t("crew.pendingCount", { count: pendingCount })}
                   </span>
                 </div>
               </button>
@@ -1557,10 +1616,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       type="button"
                     >
                       {armedSingleStop && canStopSingle
-                        ? "确认停止？"
+                        ? t("crew.confirmStop")
                         : canStopSingle
-                          ? "停止任务"
-                          : "进对话"}
+                          ? t("crew.stopTask")
+                          : t("crew.enterChat")}
                     </button>
                   </div>
                 ) : null}
@@ -1574,7 +1633,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   }}
                   type="button"
                 >
-                  {"收起"}
+                  {t("crew.collapse")}
                 </button>
               </div>
             </div>
@@ -1605,7 +1664,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       }}
                       type="button"
                     >
-                      {"进入对话"}
+                      {t("crew.enterChatFull")}
                     </button>
                   </div>
                 ) : null}
@@ -1615,10 +1674,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
             {islandState === "done" ||
             islandState === "interrupted" ||
             islandState === "error" ? (
-              <div
-                className="dyn-outcome-card"
-                data-outcome={islandState}
-              >
+              <div className="dyn-outcome-card" data-outcome={islandState}>
                 <div className="dyn-outcome-hint">
                   {expandedSummary.expandedLine}
                 </div>
@@ -1640,7 +1696,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       }}
                       type="button"
                     >
-                      {"立即重试"}
+                      {t("crew.retryNow")}
                     </button>
                   ) : null}
                   {islandState === "error" && heroBot ? (
@@ -1651,12 +1707,13 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                         event.stopPropagation();
                         clearBotError(heroBot.botId);
                         setErrorEntry(null);
-                        if (errorSignature) setDismissedErrorKey(errorSignature);
+                        if (errorSignature)
+                          setDismissedErrorKey(errorSignature);
                         collapseExpanded(false);
                       }}
                       type="button"
                     >
-                      {"忽略"}
+                      {t("crew.ignore")}
                     </button>
                   ) : null}
                   {heroBot ? (
@@ -1669,7 +1726,9 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       }}
                       type="button"
                     >
-                      {islandState === "done" ? "查看汇报" : "回到对话"}
+                      {islandState === "done"
+                        ? t("crew.viewReport")
+                        : t("crew.backToChat")}
                     </button>
                   ) : null}
                 </div>
@@ -1682,7 +1741,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 data-testid="living-island-idle-actions"
               >
                 <span className="dyn-idle-meta">
-                  {idleBot?.title || "当前对话伙伴 · 在线待命"}
+                  {idleBot?.title || t("crew.currentPartnerIdle")}
                 </span>
                 <div className="dyn-idle-btns">
                   <button
@@ -1695,7 +1754,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                     }}
                     type="button"
                   >
-                    {"进入对话"}
+                    {t("crew.enterChatFull")}
                   </button>
                   <button
                     className="lg-btn sm lg-surface"
@@ -1718,7 +1777,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                     }}
                     type="button"
                   >
-                    {"新建话题"}
+                    {t("crew.newTopic")}
                   </button>
                 </div>
               </div>
@@ -1737,7 +1796,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   data-testid="living-island-crew-rail"
                 >
                   <GlassTabs
-                    ariaLabel="并行工作伙伴切换"
+                    ariaLabel={t("crew.parallelSwitchAria")}
                     className="dyn-crew-rail"
                     items={crewTabItems}
                     onValueChange={(botId) => {
@@ -1766,7 +1825,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       </div>
                       <span className="dyn-worker-meta">
                         <span className="lg-badge">
-                          {WORKER_STATUS_ZH[worker.status]}
+                          {t(WORKER_STATUS_KEYS[worker.status])}
                         </span>
                       </span>
                     </div>
@@ -1792,10 +1851,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
               {hasMultiTaskControl ? (
                 <div data-testid="living-island-stop">
                   <GlassSlideToConfirm
-                    ariaLabel="滑动停止全部并行任务"
-                    busyLabel="正在安全停止…"
-                    doneLabel="✓ 已暂停全部任务"
-                    idleLabel="滑动停止全部并行任务"
+                    ariaLabel={t("crew.slideStopAria")}
+                    busyLabel={t("crew.slideStopBusy")}
+                    doneLabel={t("crew.slideStopDone")}
+                    idleLabel={t("crew.slideStopIdle")}
                     onConfirm={handleConfirmBatchStop}
                     variant="danger"
                   />
@@ -1826,7 +1885,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       </div>
                       <div className="dyn-approval-nav">
                         <button
-                          aria-label="上一条待确认"
+                          aria-label={t("crew.prevPendingAria")}
                           className="dyn-approval-nav-btn"
                           data-testid="living-island-approval-prev"
                           disabled={pendingItems.length <= 1}
@@ -1841,7 +1900,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                           <IconChevronLeft className="size-3.5" />
                         </button>
                         <button
-                          aria-label="下一条待确认"
+                          aria-label={t("crew.nextPendingAria")}
                           className="dyn-approval-nav-btn"
                           data-testid="living-island-approval-next"
                           disabled={pendingItems.length <= 1}
@@ -1865,7 +1924,13 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                       <span className="dyn-approval-desc">
                         {pendingCardSummary.desc}
                       </span>
-                      <DecisionDetails details={topPendingItem.kind === "confirm" ? topPendingItem.confirm.details : review?.details} />
+                      <DecisionDetails
+                        details={
+                          topPendingItem.kind === "confirm"
+                            ? topPendingItem.confirm.details
+                            : review?.details
+                        }
+                      />
                     </div>
 
                     <div className="dyn-approval-btns">
@@ -1877,11 +1942,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                             disabled={decideMutation.isPending}
                             onClick={(event) => {
                               event.stopPropagation();
-                              decideMutation.mutate({ item: topPendingItem, action: "approve" });
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "approve",
+                              });
                             }}
                             type="button"
                           >
-                            {review?.primaryLabel ?? "确认"}
+                            {review?.primaryLabel ?? t("crew.confirm")}
                           </button>
                           {review?.canAllowSession ? (
                             <button
@@ -1890,11 +1958,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                               disabled={decideMutation.isPending}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                decideMutation.mutate({ item: topPendingItem, action: "session" });
+                                decideMutation.mutate({
+                                  item: topPendingItem,
+                                  action: "session",
+                                });
                               }}
                               type="button"
                             >
-                              {"本次对话允许"}
+                              {t("crew.allowSession")}
                             </button>
                           ) : null}
                           <button
@@ -1903,11 +1974,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                             disabled={decideMutation.isPending}
                             onClick={(event) => {
                               event.stopPropagation();
-                              decideMutation.mutate({ item: topPendingItem, action: "deny" });
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "deny",
+                              });
                             }}
                             type="button"
                           >
-                            {review?.denyLabel ?? "取消"}
+                            {review?.denyLabel ?? t("crew.cancel")}
                           </button>
                           {review?.canAllowAlways ? (
                             <button
@@ -1916,11 +1990,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                               disabled={decideMutation.isPending}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                decideMutation.mutate({ item: topPendingItem, action: "always" });
+                                decideMutation.mutate({
+                                  item: topPendingItem,
+                                  action: "always",
+                                });
                               }}
                               type="button"
                             >
-                              {"始终允许此范围"}
+                              {t("crew.allowAlways")}
                             </button>
                           ) : null}
                         </>
@@ -1939,7 +2016,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                             }}
                             type="button"
                           >
-                            {"关闭"}
+                            {t("crew.close")}
                           </button>
                           <button
                             className="dyn-act-approve"
@@ -1951,7 +2028,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                             }}
                             type="button"
                           >
-                            {"去回答"}
+                            {t("crew.goAnswer")}
                           </button>
                         </>
                       )}
@@ -1961,10 +2038,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                   <>
                     <div className="dyn-approval-copy">
                       <span className="dyn-approval-title">
-                        {`有 ${pendingCount} 项待确认操作`}
+                        {t("crew.pendingActionsCount", { count: pendingCount })}
                       </span>
                       <span className="dyn-approval-desc">
-                        {"点击前往待处理中心查看并确认"}
+                        {t("crew.goPendingCenter")}
                       </span>
                     </div>
                     <div className="dyn-approval-btns">
@@ -1978,7 +2055,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                         }}
                         type="button"
                       >
-                        {"去处理"}
+                        {t("crew.goHandle")}
                       </button>
                     </div>
                   </>

@@ -1,6 +1,11 @@
 import { IconCircleCheck } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import * as React from "react";
 import useMeasure from "react-use-measure";
@@ -127,7 +132,7 @@ function LocalModelSetupStep({
   };
 
   return (
-    <div className="w-full flex flex-col items-center justify-center">
+    <div className="w-full flex flex-col items-center justify-center pb-28 sm:pb-0">
       <h1
         className="text-3xl font-semibold tracking-tight max-w-md text-center outline-none"
         data-onboarding-step-heading
@@ -177,7 +182,7 @@ function LocalModelSetupStep({
           </p>
         ) : null}
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+        <div className="mt-5 flex flex-wrap items-center justify-start gap-2">
           <Button
             className="rounded-full"
             disabled={busy || discovering}
@@ -187,6 +192,24 @@ function LocalModelSetupStep({
             variant="outline"
           >
             {testing ? t("onboarding.testing") : t("onboarding.testConnection")}
+          </Button>
+        </div>
+      </div>
+
+      <div
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static sm:mx-auto sm:mt-6 sm:w-full sm:max-w-lg sm:border-0 sm:bg-transparent sm:p-0"
+        data-testid="onboarding-model-actions"
+      >
+        <div className="mx-auto flex w-full max-w-lg flex-wrap items-center justify-between gap-2">
+          <Button
+            className="rounded-full"
+            disabled={busy}
+            onClick={onBack}
+            size="sm"
+            type="button"
+            variant="secondary"
+          >
+            {t("onboarding.back")}
           </Button>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -209,19 +232,6 @@ function LocalModelSetupStep({
             </Button>
           </div>
         </div>
-      </div>
-
-      <div className="mt-6 w-full max-w-lg">
-        <Button
-          className="w-full rounded-full"
-          disabled={busy}
-          onClick={onBack}
-          size="lg"
-          type="button"
-          variant="secondary"
-        >
-          {t("onboarding.back")}
-        </Button>
       </div>
     </div>
   );
@@ -265,11 +275,20 @@ function RosterStep({
           className="mb-5 w-full max-w-lg rounded-xl border border-border/70 bg-muted/35 p-3.5"
           data-testid="onboarding-public-bots"
         >
-          <p className="mb-2.5 text-xs font-medium text-muted-foreground">
-            {t("onboarding.publicBotsLabel")}
-          </p>
-          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {explore.slice(0, 2).map((a) => (
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-muted-foreground">
+              {t("onboarding.publicBotsLabel")}
+            </p>
+            <Link
+              className="shrink-0 text-xs font-medium text-primary underline-offset-4 hover:underline"
+              data-testid="onboarding-view-all-public-bots"
+              to="/bots"
+            >
+              {t("onboarding.viewAllPublicBots", { count: explore.length })}
+            </Link>
+          </div>
+          <ul className="grid max-h-64 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+            {explore.map((a) => (
               <li
                 className="flex items-center gap-2.5 rounded-lg border border-border/60 bg-background/60 px-3 py-2"
                 key={a.id}

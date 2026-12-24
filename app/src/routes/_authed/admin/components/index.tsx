@@ -62,7 +62,7 @@ function RouteComponent() {
           <EmptyHeader>
             <EmptyTitle>{"尚未有组件"}</EmptyTitle>
             <EmptyDescription className="text-pretty">
-              {"您的代理可以使用的组件将显示在这里。"}
+              {"您的机器人可以使用的组件将显示在这里。"}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

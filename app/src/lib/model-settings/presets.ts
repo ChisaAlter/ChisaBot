@@ -10,6 +10,8 @@ export type ModelProviderPresetCategory =
 export type ModelProviderPreset = {
   id: string;
   label: string;
+  /** Short note shown under the picker when this preset is active. */
+  description?: string;
   provider: ModelSettingsDraft["provider"];
   baseUrl: string;
   defaultModel: string;
@@ -164,7 +166,9 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: "ollama",
-    label: "本机 Ollama",
+    label: "服务器本机 Ollama（127.0.0.1）",
+    description:
+      "地址由服务器解析，不是你的浏览器电脑；仅当 Ollama 运行在 ChisaBot 服务器上时可用。",
     provider: "openai",
     baseUrl: "http://127.0.0.1:11434/v1",
     defaultModel: "qwen2.5:14b",
@@ -175,7 +179,9 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: "lmstudio",
-    label: "本机 LM Studio",
+    label: "服务器本机 LM Studio（127.0.0.1）",
+    description:
+      "地址由服务器解析，不是你的浏览器电脑；仅当 LM Studio 运行在 ChisaBot 服务器上时可用。",
     provider: "openai",
     baseUrl: "http://127.0.0.1:1234/v1",
     defaultModel: "",
@@ -185,7 +191,9 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   },
   {
     id: "magpie",
-    label: "Magpie 网关",
+    label: "Magpie 网关（Docker Compose）",
+    description:
+      "仅 Docker Compose 部署可用；地址由服务器解析为 compose 服务名 magpie。",
     provider: "openai",
     baseUrl: "http://magpie:3425/v1",
     defaultModel: "",

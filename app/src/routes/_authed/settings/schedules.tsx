@@ -71,7 +71,11 @@ import { agoText } from "@/lib/im";
 import { agentInstancesQueryOptions } from "@/lib/local-agents";
 import { useRetainedValue } from "@/lib/motion";
 import { pageHead } from "@/lib/page-title";
-import { type SchedulePresetInitial, scheduleZone } from "@/lib/schedule-edit";
+import {
+  detectLocalTimeZone,
+  type SchedulePresetInitial,
+  scheduleZone,
+} from "@/lib/schedule-edit";
 import {
   patchSchedule,
   purgeOrphanSchedules,
@@ -112,6 +116,7 @@ export const Route = createFileRoute("/_authed/settings/schedules")({
 /** 设置 → 定时任务（DESIGN.md §55）：机器人替你设的提醒和定时任务。 */
 function SchedulesPage() {
   const navigate = useNavigate();
+  const localTimeZone = detectLocalTimeZone();
   const list = useQuery(schedulesQueryOptions());
   const bots = useQuery(agentListQueryOptions());
   const hiddenBots = useQuery(agentListQueryOptions(true));
@@ -259,7 +264,7 @@ function SchedulesPage() {
             </Button>
           </div>
         }
-        description="结果会发回原对话。默认使用北京时间，也可以指定时区。"
+        description={`结果会发回原对话。默认使用你当前的时区（${localTimeZone}），也可以指定其他时区。`}
         title="定时任务"
       >
         {list.isPending ? (

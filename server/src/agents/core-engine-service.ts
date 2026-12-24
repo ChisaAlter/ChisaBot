@@ -774,14 +774,14 @@ export function createAgentCoreEngineService(
   ): Promise<BotCoreEngineStateView> {
     const profile = await profiles.get(actor, agentId);
     if (!profile) {
-      throw new AgentCoreError("找不到此 BOT。", 404);
+      throw new AgentCoreError("找不到此机器人。", 404);
     }
     const [agentRow] = await database
       .select({ type: agents.type, override: agents.override })
       .from(agents)
       .where(eq(agents.id, agentId));
     if (!agentRow) {
-      throw new AgentCoreError("找不到此 BOT。", 404);
+      throw new AgentCoreError("找不到此机器人。", 404);
     }
     const canManageBot = canManageBotProfile(actor, profile);
     if (agentRow.type !== "built_in") {
@@ -805,7 +805,7 @@ export function createAgentCoreEngineService(
         readiness: {
           status: "unavailable",
           ready: false,
-          message: "此 BOT 由外部 AG-UI 服务托管，核心引擎请在外部服务中配置。",
+          message: "此机器人由外部 AG-UI 服务托管，核心引擎请在外部服务中配置。",
         },
         options: [],
       };
@@ -904,10 +904,10 @@ export function createAgentCoreEngineService(
         .for("update");
 
       const profile = await profiles.getWithin(transaction, actor, agentId);
-      if (!profile) throw new AgentCoreError("找不到此 BOT。", 404);
+      if (!profile) throw new AgentCoreError("找不到此机器人。", 404);
       if (!canManageBotProfile(actor, profile)) {
         throw new AgentCoreError(
-          "您无权修改此 BOT 的共享默认核心，可改设个人覆盖。",
+          "您无权修改此机器人的共享默认核心，可改设个人覆盖。",
           403,
           "core_forbidden",
         );
@@ -918,7 +918,7 @@ export function createAgentCoreEngineService(
         .where(eq(agents.id, agentId));
       if (row?.type !== "built_in") {
         throw new AgentCoreError(
-          "此 BOT 在外部 AG-UI 服务运行，不能修改核心引擎。",
+          "此机器人在外部 AG-UI 服务运行，不能修改核心引擎。",
           409,
         );
       }
@@ -951,18 +951,18 @@ export function createAgentCoreEngineService(
     }
     const initial = await profiles.get(actor, agentId);
     if (!initial) {
-      throw new AgentCoreError("找不到此 BOT。", 404);
+      throw new AgentCoreError("找不到此机器人。", 404);
     }
     const [initialRow] = await database
       .select({ type: agents.type })
       .from(agents)
       .where(eq(agents.id, agentId));
     if (!initialRow) {
-      throw new AgentCoreError("找不到此 BOT。", 404);
+      throw new AgentCoreError("找不到此机器人。", 404);
     }
     if (initialRow.type !== "built_in") {
       throw new AgentCoreError(
-        "此 BOT 在外部 AG-UI 服务运行，不能修改核心引擎。",
+        "此机器人在外部 AG-UI 服务运行，不能修改核心引擎。",
         409,
       );
     }
@@ -973,7 +973,7 @@ export function createAgentCoreEngineService(
     // 先做作用域前置鉴权，绝不在 403 路径下误删个人覆盖！
     if (scope === "bot" && !canManage) {
       throw new AgentCoreError(
-        "您无权修改此 BOT 的共享默认核心，可改设个人覆盖。",
+        "您无权修改此机器人的共享默认核心，可改设个人覆盖。",
         403,
         "core_forbidden",
       );
@@ -1015,7 +1015,7 @@ export function createAgentCoreEngineService(
     } else {
       if (scope === "bot") {
         throw new AgentCoreError(
-          "共享 BOT 默认核心仅支持原生内核（DSH / ChisaBot 内置），个人实例仅可保存为您的个人核心覆盖。",
+          "共享机器人默认核心仅支持原生内核（DSH / ChisaBot 内置），个人实例仅可保存为您的个人核心覆盖。",
           400,
           "core_forbidden",
         );

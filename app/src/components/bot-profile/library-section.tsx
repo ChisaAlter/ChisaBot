@@ -21,6 +21,7 @@ import {
   MAX_BOT_LIBRARY_FILES,
   uploadBotLibraryFile,
 } from "@/lib/bot-library";
+import { useT } from "@/lib/i18n";
 import { agoText } from "@/lib/im";
 import { formatByteSize } from "../../../../shared/format-bytes";
 
@@ -32,6 +33,7 @@ import { formatByteSize } from "../../../../shared/format-bytes";
  */
 
 export function BotLibrarySection({ agentId }: { agentId: string }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const library = useQuery(botLibraryQueryOptions(agentId));
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -45,7 +47,7 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
   async function handleFileSelect(selected: File | undefined) {
     if (!selected || uploading) return;
     if (selected.size > MAX_BOT_LIBRARY_FILE_BYTES) {
-      toast.error("单个参考资料文件不能超过 20 MB。");
+      toast.error(t("botProfile.library.tooLarge"));
       return;
     }
     setUploading(true);
@@ -56,11 +58,16 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
       });
       toast.success(
         saved.chunkCount > 0
-          ? `已加入常驻资料库「${saved.name}」（已建索引 ${saved.chunkCount} 块）`
-          : `已加入常驻资料库「${saved.name}」`,
+          ? t("botProfile.library.addedIndexed", {
+              name: saved.name,
+              count: saved.chunkCount,
+            })
+          : t("botProfile.library.added", { name: saved.name }),
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "上传失败");
+      toast.error(
+        error instanceof Error ? error.message : t("botProfile.library.uploadFailed"),
+      );
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -70,9 +77,9 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
   async function handleRemove(file: BotLibraryFileView) {
     if (removingId) return;
     const ok = await confirmDialog({
-      title: `从常驻资料库移除「${file.name}」？`,
-      description: "移除后该机器人后续对话将不再看到这份参考资料。",
-      confirmLabel: "移除",
+      title: t("botProfile.library.removeTitle", { name: file.name }),
+      description: t("botProfile.library.removeDescription"),
+      confirmLabel: t("botProfile.library.removeConfirm"),
       destructive: true,
     });
     if (!ok) return;
@@ -82,9 +89,11 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
       await queryClient.invalidateQueries({
         queryKey: botLibraryKeys.forBot(agentId),
       });
-      toast.success(`已移除「${file.name}」`);
+      toast.success(t("botProfile.library.removed", { name: file.name }));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "移除失败");
+      toast.error(
+        error instanceof Error ? error.message : t("botProfile.library.removeFailed"),
+      );
     } finally {
       setRemovingId(null);
     }
@@ -117,12 +126,14 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
             variant="outline"
           >
             <IconUpload className="size-3.5" />
-            {uploading ? "上传中…" : "上传资料"}
+            {uploading
+              ? t("botProfile.library.uploading")
+              : t("botProfile.library.upload")}
           </Button>
         </div>
       }
-      description="持久化挂载给这个机器人的参考资料（单文件 ≤20 MB）。每轮仅注入只读清单，机器人按需调用 chat_file_search 分块检索。"
-      title="常驻参考资料库"
+      description={t("botProfile.library.description")}
+      title={t("botProfile.library.title")}
     >
       {library.isPending ? (
         <PageSkeleton rows={2} />
@@ -134,11 +145,11 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
               size="sm"
               variant="outline"
             >
-              {"重试"}
+              {t("common.retry")}
             </Button>
           }
           description={library.error.message}
-          title="无法加载常驻参考资料库"
+          title={t("botProfile.library.loadFailedTitle")}
         />
       ) : files.length === 0 ? (
         <Card
@@ -147,9 +158,7 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
         >
           <IconBook className="size-5 opacity-60" />
           <span>
-            {
-              "还没有常驻参考资料。上传 PDF、DOCX、Markdown 或纯文本文档后，该机器人在每次对话里都能按需检索。"
-            }
+{t("botProfile.library.empty")}
           </span>
         </Card>
       ) : (
@@ -172,8 +181,10 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
                     <span>{formatByteSize(file.size)}</span>
                     <span>
                       {file.chunkCount > 0
-                        ? `已建索引 ${file.chunkCount} 块`
-                        : "仅元数据"}
+                        ? t("botProfile.library.indexed", {
+                            count: file.chunkCount,
+                          })
+                        : t("botProfile.library.metadataOnly")}
                     </span>
                     <span>{agoText(file.createdAt)}</span>
                   </div>
@@ -181,17 +192,21 @@ export function BotLibrarySection({ agentId }: { agentId: string }) {
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <a
-                  aria-label={`打开「${file.name}」`}
+                  aria-label={t("botProfile.library.openAria", {
+                    name: file.name,
+                  })}
                   className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                   href={file.url}
                   rel="noopener noreferrer"
                   target="_blank"
-                  title="查看 / 下载原文件"
+                  title={t("botProfile.library.openTitle")}
                 >
                   <IconExternalLink className="size-4" />
                 </a>
                 <Button
-                  aria-label={`移除「${file.name}」`}
+                  aria-label={t("botProfile.library.removeAria", {
+                    name: file.name,
+                  })}
                   disabled={removingId === file.fileId}
                   onClick={() => void handleRemove(file)}
                   size="sm"

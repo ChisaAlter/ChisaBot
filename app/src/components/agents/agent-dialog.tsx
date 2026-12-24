@@ -555,8 +555,8 @@ function ManageSection({
             <ItemTitle>{profile.pinned ? "已固定" : "固定"}</ItemTitle>
             <ItemDescription>
               {profile.pinned
-                ? "在你的代理列表顶部。这对其他人没有任何影响。"
-                : "将其保持在您的代理列表顶部。这对其他人没有任何改变。"}
+                ? "在你的机器人列表顶部。这对其他人没有任何影响。"
+                : "将其保持在您的机器人列表顶部。这对其他人没有任何改变。"}
             </ItemDescription>
           </ItemContent>
           <ItemActions>
@@ -584,8 +584,8 @@ function ManageSection({
             <ItemTitle>{profile.hidden ? "隐藏" : "隐藏"}</ItemTitle>
             <ItemDescription>
               {profile.hidden
-                ? "从你的代理列表隐藏。这对其他人无影响"
-                : "将其从您的代理列表中移除。这对其他人没有任何影响。"}
+                ? "从你的机器人列表隐藏。这对其他人无影响"
+                : "将其从您的机器人列表中移除。这对其他人没有任何影响。"}
             </ItemDescription>
           </ItemContent>
           <ItemActions>

@@ -30,6 +30,7 @@ import {
 import { takePendingAuthLink } from "../auth/local-auth-mailer";
 import type { DeploymentConfig } from "../config";
 import type { Database } from "../db/client";
+import { localizeMessageForRequest } from "../i18n";
 import { MAGPIE_MOUNT, type MagpieService } from "../magpie";
 import { ModelCatalogError, type ModelCatalogService } from "../model-catalog";
 import {
@@ -109,7 +110,7 @@ export function createPlatformAdminRoutes(options: {
       if (denied) return denied;
       const local = localAuthAdmin();
       if (!local || !auth?.api.requestPasswordReset) {
-        return context.json({ error: "本地账号未启用。" }, 404);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "本地账号未启用。") }, 404);
       }
       const body = (await context.req.json().catch(() => undefined)) as
         | { email?: unknown }
@@ -117,7 +118,7 @@ export function createPlatformAdminRoutes(options: {
       const email =
         typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
       if (!EMAIL_PATTERN.test(email) || email.length > 320) {
-        return context.json({ error: "请填写有效的邮箱地址。" }, 400);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "请填写有效的邮箱地址。") }, 400);
       }
       await auth.api.requestPasswordReset({
         body: { email, redirectTo: `${local.appUrl}/reset-password` },
@@ -142,7 +143,7 @@ export function createPlatformAdminRoutes(options: {
       if (denied) return denied;
       const local = localAuthAdmin();
       if (!local || !auth?.api.sendVerificationEmail) {
-        return context.json({ error: "本地账号未启用。" }, 404);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "本地账号未启用。") }, 404);
       }
       const body = (await context.req.json().catch(() => undefined)) as
         | { email?: unknown }
@@ -150,7 +151,7 @@ export function createPlatformAdminRoutes(options: {
       const email =
         typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
       if (!EMAIL_PATTERN.test(email) || email.length > 320) {
-        return context.json({ error: "请填写有效的邮箱地址。" }, 400);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "请填写有效的邮箱地址。") }, 400);
       }
       await auth.api.sendVerificationEmail({
         body: { email, callbackURL: `${local.appUrl}/` },
@@ -247,14 +248,14 @@ export function createPlatformAdminRoutes(options: {
       if (denied) return denied;
       context.header("Cache-Control", "no-store");
       if (!database) {
-        return context.json({ error: "账号数据导出暂不可用。" }, 503);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "账号数据导出暂不可用。") }, 503);
       }
       const userId = context.req.param("userId").trim();
       if (!userId || userId.length > 128) {
-        return context.json({ error: "用户 ID 无效。" }, 400);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "用户 ID 无效。") }, 400);
       }
       const exported = await exportAccountData(database, userId);
-      if (!exported) return context.json({ error: "账号不存在。" }, 404);
+      if (!exported) return context.json({ error: localizeMessageForRequest(context.req.raw, "账号不存在。") }, 404);
       if (auditStore) {
         await recordAuditEvent(auditStore, {
           eventType: "account.data_exported",
@@ -279,7 +280,7 @@ export function createPlatformAdminRoutes(options: {
   routes.get("/api/models", requireUser, async (context) => {
     context.header("Cache-Control", "no-store");
     if (!modelCatalog)
-      return context.json({ error: "模型列表暂时不可用。" }, 503);
+      return context.json({ error: localizeMessageForRequest(context.req.raw, "模型列表暂时不可用。") }, 503);
     try {
       const refresh = context.req.query("refresh") === "1";
       const catalog = await modelCatalog.list({ refresh });
@@ -304,10 +305,12 @@ export function createPlatformAdminRoutes(options: {
     } catch (error) {
       return context.json(
         {
-          error:
+          error: localizeMessageForRequest(
+            context.req.raw,
             error instanceof ModelCatalogError
               ? error.message
-              : "模型列表暂时无法获取，请稍后重试。",
+              : "模型列表暂时无法获取，请重试。",
+          ),
         },
         503,
       );
@@ -327,7 +330,7 @@ export function createPlatformAdminRoutes(options: {
           reachable: false,
           providers: [],
           checkedAt: Date.now(),
-          error: "未配置 Magpie。",
+          error: localizeMessageForRequest(context.req.raw, "未配置 Magpie。"),
         };
     let connection: MagpieOverview["connection"] = null;
     try {
@@ -384,7 +387,10 @@ export function createPlatformAdminRoutes(options: {
     const denied = requireAdmin(context);
     if (denied) return denied;
     if (!magpie?.managementAvailable)
-      return context.text("Magpie 管理未在此部署配置。", 503);
+      return context.text(
+        localizeMessageForRequest(context.req.raw, "Magpie 管理未在此部署配置。"),
+        503,
+      );
     return magpie.proxy(
       context.req.raw,
       context.req.path.slice(MAGPIE_MOUNT.length) || "/",
@@ -396,12 +402,12 @@ export function createPlatformAdminRoutes(options: {
     requireUser,
     bodyLimit({
       maxSize: 2048,
-      onError: (context) => context.json({ error: "模型设置请求过大。" }, 413),
+      onError: (context) => context.json({ error: localizeMessageForRequest(context.req.raw, "模型设置请求过大。") }, 413),
     }),
     async (context) => {
       context.header("Cache-Control", "no-store");
       if (!agentModels)
-        return context.json({ error: "BOT 模型设置暂时不可用。" }, 503);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "机器人模型设置暂时不可用。") }, 503);
       const body: unknown = await context.req.json().catch(() => null);
       if (
         !body ||
@@ -415,7 +421,7 @@ export function createPlatformAdminRoutes(options: {
             body.model.length > 200 ||
             hasWhitespaceOrControlChar(body.model)))
       )
-        return context.json({ error: "请选择有效的模型。" }, 400);
+        return context.json({ error: localizeMessageForRequest(context.req.raw, "请选择有效的模型。") }, 400);
       try {
         return context.json(
           await agentModels.set(
@@ -426,11 +432,22 @@ export function createPlatformAdminRoutes(options: {
         );
       } catch (error) {
         if (error instanceof ModelSelectionError)
-          return context.json({ error: error.message }, error.status);
+          return context.json(
+            { error: localizeMessageForRequest(context.req.raw, error.message) },
+            error.status,
+          );
         if (error instanceof ModelCatalogError)
-          return context.json({ error: error.message }, 503);
+          return context.json(
+            { error: localizeMessageForRequest(context.req.raw, error.message) },
+            503,
+          );
         return context.json(
-          { error: "BOT 模型暂时无法保存，请稍后重试。" },
+          {
+            error: localizeMessageForRequest(
+              context.req.raw,
+              "机器人模型暂时无法保存，请重试。",
+            ),
+          },
           503,
         );
       }
@@ -440,15 +457,18 @@ export function createPlatformAdminRoutes(options: {
   routes.get("/api/agents/:agentId/model", requireUser, async (context) => {
     context.header("Cache-Control", "no-store");
     if (!agentModels)
-      return context.json({ error: "BOT 模型设置暂时不可用。" }, 503);
+      return context.json({ error: localizeMessageForRequest(context.req.raw, "机器人模型设置暂时不可用。") }, 503);
     try {
       return context.json(
         await agentModels.get(context.var.actor, context.req.param("agentId")),
       );
     } catch (error) {
       if (error instanceof ModelSelectionError)
-        return context.json({ error: error.message }, error.status);
-      return context.json({ error: "BOT 模型暂时无法读取，请稍后重试。" }, 503);
+        return context.json(
+          { error: localizeMessageForRequest(context.req.raw, error.message) },
+          error.status,
+        );
+      return context.json({ error: localizeMessageForRequest(context.req.raw, "机器人模型暂时无法读取，请重试。") }, 503);
     }
   });
 
@@ -459,7 +479,7 @@ export function createPlatformAdminRoutes(options: {
     bodyLimit({
       maxSize: 4096,
       onError: (context) =>
-        context.json({ error: "BOT 核心引擎请求过大。" }, 413),
+        context.json({ error: localizeMessageForRequest(context.req.raw, "机器人核心引擎请求过大。") }, 413),
     }),
     async (context) => handlePutBotCore(context, agentCoreService),
   );
@@ -487,7 +507,7 @@ export function createPlatformAdminRoutes(options: {
         if (denied) return denied;
         context.header("Cache-Control", "no-store");
         if (!modelSettings)
-          return context.json({ error: "模型设置暂时不可用。" }, 503);
+          return context.json({ error: localizeMessageForRequest(context.req.raw, "模型设置暂时不可用。") }, 503);
         try {
           if (action === "get")
             return context.json({ config: await modelSettings.get() });
@@ -501,9 +521,22 @@ export function createPlatformAdminRoutes(options: {
           return context.json({ config });
         } catch (error) {
           if (error instanceof ModelSettingsValidationError)
-            return context.json({ error: error.message }, 400);
+            return context.json(
+              {
+                error: localizeMessageForRequest(
+                  context.req.raw,
+                  error.message,
+                ),
+              },
+              400,
+            );
           return context.json(
-            { error: "模型配置暂时无法读取或保存，请稍后重试。" },
+            {
+              error: localizeMessageForRequest(
+                context.req.raw,
+                "模型配置暂时无法读取或保存，请重试。",
+              ),
+            },
             503,
           );
         }

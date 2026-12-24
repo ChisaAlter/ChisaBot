@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { botChatFilesQueryOptions, fetchBotChatFiles } from "@/lib/chat-files";
+import { type MessageKey, useT } from "@/lib/i18n";
 import { agoText } from "@/lib/im";
 import { pagesQueryOptions } from "@/lib/pages";
 import { formatUserError } from "@/lib/user-error";
@@ -35,28 +36,42 @@ export type ArtifactBucket = {
 
 const PAGE_SIZE = 30;
 
+const BUCKET_KEYS: Record<ArtifactBucketLabel, MessageKey> = {
+  今天: "botProfile.files.bucket.today",
+  本周: "botProfile.files.bucket.week",
+  更早: "botProfile.files.bucket.earlier",
+};
+
 /** 按本地日历把文件与页面归入「今天 / 本周（近 7 天） / 更早」，每组内按时间倒序。 */
 export function groupArtifactsByBucket(
   files: readonly ChatFileView[],
   pages: readonly PageView[],
   now: Date = new Date(),
 ): ArtifactBucket[] {
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
   const startOfWeekWindow = startOfToday - 6 * 24 * 60 * 60 * 1000;
 
   const combined: BotArtifactItem[] = [
-    ...files.map((file): BotArtifactItem => ({
-      kind: "file",
-      id: `file:${file.id}`,
-      timestamp: file.createdAt,
-      file,
-    })),
-    ...pages.map((page): BotArtifactItem => ({
-      kind: "page",
-      id: `page:${page.id}`,
-      timestamp: page.updatedAt || page.createdAt,
-      page,
-    })),
+    ...files.map(
+      (file): BotArtifactItem => ({
+        kind: "file",
+        id: `file:${file.id}`,
+        timestamp: file.createdAt,
+        file,
+      }),
+    ),
+    ...pages.map(
+      (page): BotArtifactItem => ({
+        kind: "page",
+        id: `page:${page.id}`,
+        timestamp: page.updatedAt || page.createdAt,
+        page,
+      }),
+    ),
   ];
 
   combined.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
@@ -85,7 +100,10 @@ export function groupArtifactsByBucket(
 }
 
 export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
-  const initialFiles = useQuery(botChatFilesQueryOptions(agentId, PAGE_SIZE + 1));
+  const t = useT();
+  const initialFiles = useQuery(
+    botChatFilesQueryOptions(agentId, PAGE_SIZE + 1),
+  );
   const allPages = useQuery(pagesQueryOptions());
   const firstBatch = initialFiles.data ?? [];
   const resetKey = `${agentId}:${firstBatch.length}`;
@@ -111,11 +129,10 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
     setLoadingMore(false);
   }
 
-  const files = [
-    ...firstBatch.slice(0, PAGE_SIZE),
-    ...extraFiles,
-  ];
-  const pages = (allPages.data ?? []).filter((page) => page.agentId === agentId);
+  const files = [...firstBatch.slice(0, PAGE_SIZE), ...extraFiles];
+  const pages = (allPages.data ?? []).filter(
+    (page) => page.agentId === agentId,
+  );
   const buckets = groupArtifactsByBucket(files, pages);
 
   if (buckets.length === 0) return null;
@@ -144,7 +161,9 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
         activeAgentIdRef.current === requestedAgentId &&
         loadEpochRef.current === epoch
       ) {
-        toast.error(formatUserError(error, "加载更多文件失败，请稍后重试。"));
+        toast.error(
+          formatUserError(error, t("botProfile.files.loadMoreFailed")),
+        );
       }
     } finally {
       if (
@@ -157,11 +176,11 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
   };
 
   return (
-    <PageSection title={"文件与页面"}>
+    <PageSection title={t("botProfile.files.title")}>
       <Card className="bp-card" data-testid="bot-files-and-pages">
         {buckets.map((bucket) => (
           <Fragment key={bucket.label}>
-            <div className="bp-group">{bucket.label}</div>
+            <div className="bp-group">{t(BUCKET_KEYS[bucket.label])}</div>
             <div className="bp-files">
               {bucket.items.map((item) =>
                 item.kind === "file" ? (
@@ -187,9 +206,13 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
                       <span className="rp-file-name">{item.page.title}</span>
                       <span className="rp-file-meta">
                         {[
-                          "页面",
-                          `第 ${item.page.version} 版`,
-                          item.page.published ? "已发布" : "已下线",
+                          t("botProfile.files.page"),
+                          t("botProfile.files.version", {
+                            version: item.page.version,
+                          }),
+                          item.page.published
+                            ? t("botProfile.files.published")
+                            : t("botProfile.files.unpublished"),
                           agoText(item.timestamp),
                         ]
                           .filter(Boolean)
@@ -198,12 +221,14 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
                     </Link>
                     {item.page.published ? (
                       <a
-                        aria-label={`打开 ${item.page.title}`}
+                        aria-label={t("botProfile.files.openAria", {
+                          title: item.page.title,
+                        })}
                         className="rp-file-dl"
                         href={item.page.path}
                         rel="noopener noreferrer"
                         target="_blank"
-                        title="在新标签页打开"
+                        title={t("botProfile.files.openNewTab")}
                       >
                         <IconArrowUpRight className="size-4" />
                       </a>
@@ -223,7 +248,9 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
               size="sm"
               variant="ghost"
             >
-              {loadingMore ? "正在加载…" : "加载更多"}
+              {loadingMore
+                ? t("botProfile.files.loading")
+                : t("botProfile.files.loadMore")}
             </Button>
           </div>
         ) : null}

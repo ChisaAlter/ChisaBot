@@ -691,6 +691,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     sub: "快捷短语、输入候选与学习习惯",
     icon: IconKeyboard,
     to: "/settings/composer",
+    /* 已并入「常规」页的输入偏好入口，左栏不重复列；保留路由与搜索。 */
+    nav: false,
     keywords: [
       "srzs",
       "shuru",
@@ -846,7 +848,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "permissions",
     group: "bots",
-    title: "权限",
+    title: "权限与审批",
     sub: "每个机器人的权限、哪些事先问你",
     icon: IconShieldCheck,
     to: "/settings/approvals",
@@ -958,10 +960,12 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "import-history",
     group: "connections",
-    title: "导入记录",
+    title: "导入聊天记录",
     sub: "从 ChatGPT、Open WebUI、LobeChat 或 Cherry Studio 导入历史对话",
     icon: IconUpload,
     to: "/settings/import-history",
+    /* 已并入「账号与数据」页的数据导入入口，左栏不重复列；保留路由与搜索。 */
+    nav: false,
     keywords: [
       "dr",
       "drltjl",
@@ -1381,7 +1385,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "agent-providers",
     group: "connections",
-    title: "智能体",
+    title: "智能体提供方",
     sub: "DSH、Codex、Claude、Antigravity 与子代理",
     icon: IconRobot,
     to: "/settings/agent-providers",
@@ -1740,7 +1744,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "quota",
     group: "models",
-    title: "用量",
+    title: "配额与用量",
     sub: "Token 与请求消耗统计",
     icon: IconListDetails,
     to: "/settings/quota",
@@ -1953,8 +1957,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "share",
     group: "bots",
-    title: "分享与部署",
-    sub: "导出 Bot 配方、一键 compose 自托管或邀请好友进实例",
+    title: "分享给朋友",
+    sub: "邀请朋友加入，或分享机器人配置与部署方式",
     icon: IconUserPlus,
     to: "/settings/share",
     keywords: [
@@ -1971,22 +1975,24 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     items: [
       {
         id: "share-invite",
-        title: "邀请进你的实例",
-        description: "多账号邀请链接",
+        title: "邀请朋友加入",
+        description: "发一个一次性邀请链接",
         find: "路径一",
         admin: true,
+        keywords: ["邀请进你的实例", "邀请朋友", "邀请", "invite", "friend"],
       },
       {
         id: "share-pack",
-        title: "一键 compose 自托管",
-        description: "friend-up.sh 好友可装包",
+        title: "让朋友自己部署",
+        description: "一键安装脚本与部署说明",
         find: "路径二",
       },
       {
         id: "share-recipes",
-        title: "Bot 配方与多文件技能包",
-        description: "脱敏导出 ZIP、记忆逐条勾选与断点续导",
+        title: "分享机器人配置与技能包",
+        description: "脱敏导出、记忆逐条勾选与断点续导",
         find: "路径三",
+        keywords: ["Bot 配方", "Bot", "配方", "技能包", "zip", "recipe"],
       },
     ],
   },
@@ -2110,6 +2116,29 @@ export function visibleGroups(
     group,
     pages: pages.filter((page) => page.group === group.id),
   })).filter((entry) => entry.pages.length > 0);
+}
+
+/** 左栏「常用」层的页面顺序；其余可见页收进「高级」折叠组。 */
+export const COMMON_SETTINGS_PAGE_IDS = [
+  "models",
+  "agent-providers",
+  "memory",
+  "skills",
+  "schedules",
+  "notifications",
+  "devices",
+  "connected-accounts",
+  "permissions",
+  "quota",
+  "updates",
+] as const;
+
+export type SettingsPageTier = "common" | "advanced";
+
+export function settingsPageTier(id: string): SettingsPageTier {
+  return (COMMON_SETTINGS_PAGE_IDS as readonly string[]).includes(id)
+    ? "common"
+    : "advanced";
 }
 
 /** 左栏用的分组：可见的页里去掉 `nav: false` 的，一项不剩的组不显示。 */

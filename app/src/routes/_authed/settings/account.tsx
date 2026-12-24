@@ -163,6 +163,20 @@ function AccountDataPage() {
         </PageSection>
 
         <PageSection
+          description={t("settings.account.importHistory.description")}
+          id="account-import-history"
+          settingItem="account.import-history"
+          title={t("settings.account.importHistory.title")}
+        >
+          <SettingsRow
+            description={t("settings.account.importHistory.rowDescription")}
+            kind="action"
+            linkProps={{ to: "/settings/import-history" }}
+            title={t("settings.account.importHistory.rowTitle")}
+          />
+        </PageSection>
+
+        <PageSection
           description={t("settings.account.retention.description")}
           id="account-retention"
           settingItem="account.retention"

@@ -25,8 +25,9 @@ export const Route = createFileRoute("/_authed/settings/share")({
 });
 
 /**
- * 设置 → 分享给朋友（Track D / PRD-P2-04）：两条路径用同一套 ChisaBot 卡片语言说明——
- * 邀请进你的实例，或让朋友自己一键 compose 装一份。
+ * 设置 → 分享给朋友（Track D / PRD-P2-04）：用日常语言说明三条路径——
+ * 邀请朋友加入、让朋友自己部署一份，或分享机器人配置与技能包。
+ * 命令、端口和文件格式等开发者细节收进折叠区，需要时再展开。
  */
 function ShareWithFriendsPage() {
   const { data: currentUser } = useQuery(currentUserQueryOptions());
@@ -39,8 +40,8 @@ function ShareWithFriendsPage() {
     <PageShell
       description={
         isAdmin
-          ? "邀请朋友加入，或分享部署方式和机器人配置。"
-          : "分享机器人配置、技能包或独立部署方式。"
+          ? "邀请朋友加入，或把机器人配置分享给朋友。"
+          : "把机器人配置、技能包分享给朋友，或让朋友自己部署一份。"
       }
       title="分享给朋友"
     >
@@ -48,7 +49,7 @@ function ShareWithFriendsPage() {
         <PageSection
           description="每个账号的机器人、对话、记忆、密钥和设备都是分开的。"
           settingItem="share.share-invite"
-          title="路径一 · 邀请进你的实例"
+          title="路径一 · 邀请朋友加入你的实例"
         >
           <PageRows>
             <Item size="sm">
@@ -82,9 +83,9 @@ function ShareWithFriendsPage() {
       ) : null}
 
       <PageSection
-        description={<>在朋友的服务器上运行，默认仅允许本机访问。<a className="underline" href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/deploy.md" target="_blank" rel="noreferrer">查看部署与公网配置</a></>}
+        description={<>在朋友自己的服务器上运行，默认只有本机能访问。<a className="underline" href="https://github.com/ChisaAlter/ChisaBot/blob/main/docs/deploy.md" target="_blank" rel="noreferrer">查看部署与公网配置</a></>}
         settingItem="share.share-pack"
-        title="路径二 · 一键 compose 自托管"
+        title="路径二 · 让朋友自己部署一份"
       >
         <PageRows>
           <Item size="sm">
@@ -92,9 +93,9 @@ function ShareWithFriendsPage() {
               <IconRocket className="size-4" />
             </ItemMedia>
             <ItemContent>
-              <ItemTitle>{"好友可装包"}</ItemTitle>
-              <ItemDescription className="font-mono text-xs">
-                {install}
+              <ItemTitle>{"一键安装脚本"}</ItemTitle>
+              <ItemDescription>
+                {"在朋友的服务器上运行一条命令即可安装。"}
               </ItemDescription>
             </ItemContent>
             <ItemActions className="shrink-0">
@@ -109,12 +110,26 @@ function ShareWithFriendsPage() {
               <IconLink className="size-4" />
             </ItemMedia>
             <ItemContent>
-              <ItemTitle>{"安全默认已写进脚本"}</ItemTitle>
+              <ItemTitle>{"默认只允许本机访问"}</ItemTitle>
               <ItemDescription>
-                {"公网请走 deploy/public，禁止把 :3001 绑到 0.0.0.0"}
+                {"需要让公网访问时，请按部署文档配置反向代理和访问控制。"}
               </ItemDescription>
             </ItemContent>
           </Item>
+          <details
+            className="px-4 pb-3 text-muted-foreground text-xs"
+            data-testid="share-deploy-details"
+          >
+            <summary className="cursor-pointer select-none font-medium">
+              {"技术细节"}
+            </summary>
+            <div className="mt-2 flex flex-col gap-1.5">
+              <p className="font-mono text-[11px]">{install}</p>
+              <p>
+                {"公网请走 deploy/public，禁止把 :3001 绑到 0.0.0.0"}
+              </p>
+            </div>
+          </details>
         </PageRows>
       </PageSection>
 

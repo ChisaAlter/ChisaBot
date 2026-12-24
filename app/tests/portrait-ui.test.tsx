@@ -299,7 +299,7 @@ describe("portrait-mode UI & narrow pill composer", () => {
           compact: false,
           portrait: false,
         }),
-      ).toBe("有什么想让 BOT 帮你做的？用 @ 指定 BOT");
+      ).toBe("有什么想让机器人帮你做的？用 @ 指定机器人");
 
       expect(
         resolveComposerPlaceholder({
