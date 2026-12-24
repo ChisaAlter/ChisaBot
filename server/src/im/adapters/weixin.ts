@@ -306,7 +306,7 @@ export class WeixinAdapter extends LoopAdapter {
           },
           8000,
         );
-    } catch {}
+    } catch { /* ignore: best-effort typing indicator */ }
   }
 
   async send(reply: ImReply): Promise<undefined> {

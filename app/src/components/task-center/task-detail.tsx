@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
+import { pollingInterval } from "@/lib/polling";
 import {
   type TaskControl,
   taskCenterApi,
@@ -560,7 +561,8 @@ function TaskTracePanel({ task }: { task: TaskCenterTask }) {
   const running = ACTIVE_STATUSES.includes(task.status);
   const trace = useQuery({
     ...taskTraceOptions(task.id),
-    refetchInterval: running ? 30_000 : false,
+    refetchInterval: pollingInterval({ intervalMs: running ? 30_000 : false }),
+    refetchIntervalInBackground: false,
   });
   const threads = trace.data?.threads ?? [];
   return (

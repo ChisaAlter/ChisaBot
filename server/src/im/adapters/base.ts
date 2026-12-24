@@ -45,7 +45,7 @@ export abstract class LoopAdapter implements ImAdapter {
     this.stopped = true;
     try {
       this.socket?.close(1000, "stop");
-    } catch {}
+    } catch { /* ignore: socket already closed */ }
     this.socket = null;
     this.onStop();
     this.wake?.();
@@ -193,13 +193,13 @@ export abstract class LoopAdapter implements ImAdapter {
       const handshake = setTimeout(() => {
         try {
           socket.close();
-        } catch {}
+        } catch { /* ignore: socket already closed */ }
         finish(new Error("连接超时（20 秒没有握手成功）"));
       }, 20_000);
       const fail = (error: unknown) => {
         try {
           socket.close(4000, "error");
-        } catch {}
+        } catch { /* ignore: socket already closed */ }
         finish(error);
       };
       socket.onopen = () => {

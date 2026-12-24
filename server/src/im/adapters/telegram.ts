@@ -206,7 +206,7 @@ export class TelegramAdapter extends LoopAdapter {
       let parsed: JsonRecord = {};
       try {
         parsed = parseJsonRecord(rawBody);
-      } catch {}
+      } catch { /* ignore: non-JSON response body falls back to empty object */ }
       if (!response.ok || !parsed.ok) {
         if (response.status === 409)
           throw new Error(
@@ -329,7 +329,7 @@ export class TelegramAdapter extends LoopAdapter {
         { chat_id: inbound.chatId, action: "typing" },
         8000,
       );
-    } catch {}
+    } catch { /* ignore: best-effort typing indicator */ }
   }
 
   private async sendChunk(

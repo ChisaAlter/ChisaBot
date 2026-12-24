@@ -196,7 +196,7 @@ export function createApprovalRoutes(
           );
           try {
             controller.close();
-          } catch {}
+          } catch { /* ignore: stream already closed */ }
         });
       },
       cancel(reason) {

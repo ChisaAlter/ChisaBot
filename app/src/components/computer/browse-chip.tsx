@@ -28,7 +28,7 @@ export function BrowseChip({
           ? `工作区 · ${decodeURIComponent(u.pathname.slice(1))}`
           : u.hostname.replace(/^www\./, "");
     }
-  } catch {}
+  } catch { /* ignore: invalid URL falls back to raw text */ }
   const label =
     state === "running"
       ? `正在打开 ${host || "网页"}…`

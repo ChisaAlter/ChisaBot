@@ -139,7 +139,7 @@ function filePartToText(part: unknown): unknown {
           text: `Attached file${name ? ` "${name}"` : ""}:\n\n${body}`,
         };
       }
-    } catch {}
+    } catch { /* ignore: undecodable attachment falls back to placeholder text */ }
   }
   const label = `document${name ? ` "${name}"` : ""}`;
   return { type: "text", text: `[${label} — this model cannot receive files]` };

@@ -12,6 +12,7 @@ import {
   selectGrantedComponentNames,
 } from "@/lib/conversations/gallery-tools";
 import { useBotOnScreen, useKeptVisibility } from "@/lib/kept-visible";
+import { pollingInterval } from "@/lib/polling";
 import {
   type PublishedSandboxed,
   publishedSandboxedQueryOptions,
@@ -38,19 +39,19 @@ export function SandboxedTools() {
   declaredOnScreenRef.current = declaredOnScreen;
   const { data: published } = useQuery({
     ...publishedSandboxedQueryOptions(),
-    refetchInterval: () =>
-      visibility.get() && declaredOnScreenRef.current
-        ? PUBLISHED_SANDBOXED_POLL_MS
-        : false,
+    refetchInterval: pollingInterval({
+      intervalMs: PUBLISHED_SANDBOXED_POLL_MS,
+      enabled: () => visibility.get() && declaredOnScreenRef.current,
+    }),
     refetchIntervalInBackground: false,
   });
   const { data: grantedNames } = useQuery({
     ...agentComponentsQueryOptions(declared),
     select: selectGrantedComponentNames,
-    refetchInterval: () =>
-      visibility.get() && declaredOnScreenRef.current
-        ? AGENT_COMPONENTS_POLL_MS
-        : false,
+    refetchInterval: pollingInterval({
+      intervalMs: AGENT_COMPONENTS_POLL_MS,
+      enabled: () => visibility.get() && declaredOnScreenRef.current,
+    }),
     refetchIntervalInBackground: false,
   });
 

@@ -10,6 +10,7 @@
  * 面板刷新在这里记一笔，刷新服务据此把卡片标成「等你交还」并很快重试，而不是算作失败。
  */
 import type { AuditInitiator } from "../audit";
+import { reasonWithoutStatement } from "../db/query-failure";
 
 export const HUMAN_CONTROL_ZH =
   "没有执行：这台计算机现在由用户接管着（右栏「计算机」标签上有琥珀色圆点）。用户点「交还」之前，命令、写文件和网页操作都会被拒绝，重试也没用。" +
@@ -68,6 +69,6 @@ export function notifyControlReleased(ownerUserId: string) {
   for (const listener of releaseListeners) {
     try {
       listener(ownerUserId);
-    } catch {}
+    } catch (error) { console.warn("[computer] release listener failed", reasonWithoutStatement(error)); }
   }
 }

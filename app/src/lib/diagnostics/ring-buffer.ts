@@ -166,7 +166,7 @@ export function createDiagnosticsRingBuffer(options?: {
     for (const listener of listeners) {
       try {
         listener();
-      } catch {}
+      } catch { /* ignore: diagnostic listeners must not break the buffer */ }
     }
   }
 

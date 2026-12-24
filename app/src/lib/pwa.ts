@@ -81,7 +81,7 @@ async function registerServiceWorker() {
   let off = false;
   try {
     off = window.localStorage.getItem(SW_OFF_KEY) === "off";
-  } catch {}
+  } catch { /* ignore: storage may be unavailable */ }
   if (off || isNativeClient()) {
     // 退路：关掉时把已经装上的注销（PC / 安卓客户端里也不留）。
     const registrations = await navigator.serviceWorker.getRegistrations().catch(() => []);
@@ -116,7 +116,7 @@ function sizeDesktopWindow() {
     const left = ((window.screen as { availLeft?: number }).availLeft ?? 0) + Math.round((availW - width) / 2);
     const top = ((window.screen as { availTop?: number }).availTop ?? 0) + Math.round((availH - height) / 2);
     window.moveTo(left, top);
-  } catch {}
+  } catch { /* ignore: window move may be blocked by the browser */ }
 }
 
 let started = false;

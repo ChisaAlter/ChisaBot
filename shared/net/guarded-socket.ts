@@ -497,7 +497,7 @@ class PinnedSocket implements GuardedSocketLike {
           this.closeSent = true;
           try {
             this.stream.write(encodeFrame(0x8, payload));
-          } catch {}
+          } catch { /* ignore: socket may already be closed */ }
         }
         this.stream?.destroy();
         this.emitClose(code === 1005 ? 1006 : code, reason);
@@ -506,7 +506,7 @@ class PinnedSocket implements GuardedSocketLike {
       case 0x9: {
         try {
           this.stream?.write(encodeFrame(0xa, payload));
-        } catch {}
+        } catch { /* ignore: socket may already be closed */ }
         return;
       }
       case 0xa:
@@ -602,7 +602,7 @@ class PinnedSocket implements GuardedSocketLike {
         : Buffer.from(data);
     try {
       this.stream.write(encodeFrame(isText ? 0x1 : 0x2, payload));
-    } catch {}
+    } catch { /* ignore: socket may already be closed */ }
   }
 
   close(code = 1000, reason = ""): void {
@@ -617,7 +617,7 @@ class PinnedSocket implements GuardedSocketLike {
       reasonBytes.copy(payload, 2);
       try {
         this.stream?.write(encodeFrame(0x8, payload));
-      } catch {}
+      } catch { /* ignore: socket may already be closed */ }
       // 对方 1 秒内不回 close 帧就直接断开。
       this.closeWait = setTimeout(() => this.emitClose(1000), 1000);
       return;

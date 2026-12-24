@@ -2244,7 +2244,7 @@ async function executeAction(
               try {
                 dp.datepicker("update", value);
                 dp.datepicker("hide");
-              } catch {}
+              } catch { /* ignore: datepicker widget may be detached */ }
             }
             if (el.value !== value) {
               el.value = value;

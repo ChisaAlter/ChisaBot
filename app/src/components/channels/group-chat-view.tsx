@@ -44,7 +44,6 @@ import {
 import { PageSkeleton } from "@/components/layout/page-shell";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { Label } from "@/components/ui/label";
 import {
   Message,
@@ -91,10 +90,12 @@ import {
   wasJustSent,
 } from "@/lib/chat/ui-memory";
 import { splitVirtualTail } from "@/lib/chat/virtual-transcript";
+import { canWriteClipboard, writeClipboard } from "@/lib/clipboard";
 import { isComposing } from "@/lib/composing";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
 import { newId } from "@/lib/new-id";
+import { pollingInterval } from "@/lib/polling";
 import { formatMessageTime, useRelativeNow } from "@/lib/relative-time";
 import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
@@ -747,14 +748,16 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
 
   const groupQuery = useQuery({
     ...groupDetailQueryOptions(channel.id),
-    refetchInterval: (query) => {
-      if (!keptVisible) return false;
-      if (query.state.status === "error") return false;
-      const active = query.state.data?.messages.some(
-        (msg) => msg.status === "queued" || msg.status === "running",
-      );
-      return active ? 1000 : 4000;
-    },
+    refetchInterval: pollingInterval<{ messages: { status: string }[] }>({
+      intervalMs: (query) => {
+        if (query.state.status === "error") return false;
+        const active = query.state.data?.messages.some(
+          (msg) => msg.status === "queued" || msg.status === "running",
+        );
+        return active ? 1000 : 4000;
+      },
+      enabled: () => keptVisible,
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: keptVisible,
   });

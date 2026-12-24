@@ -1,5 +1,6 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { type ClientOptions, client, tryClient } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type {
   BoardCardCreateInput,
   BoardCardUpdateInput,
@@ -290,7 +291,7 @@ export function taskListOptions(filter: TaskListFilter, enabled = true) {
       taskCenterApi.tasks({ ...filter, offset: pageParam }, signal),
     initialPageParam: 0,
     getNextPageParam: (page) => page.nextOffset,
-    refetchInterval: 5_000,
+    refetchInterval: pollingInterval({ intervalMs: 5_000 }),
     refetchIntervalInBackground: false,
     enabled,
   });
@@ -305,7 +306,7 @@ export function decisionListOptions(
       taskCenterApi.decisions(status, pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: (page) => page.nextOffset,
-    refetchInterval: 5_000,
+    refetchInterval: pollingInterval({ intervalMs: 5_000 }),
     refetchIntervalInBackground: false,
     enabled,
   });
@@ -357,15 +358,13 @@ export function taskCenterSnapshotOptions(options?: {
   return queryOptions({
     queryKey: taskCenterKeys.snapshot,
     queryFn: ({ signal }) => taskCenterApi.snapshot(signal),
-    refetchInterval:
-      poll === false
-        ? false
-        : (query) => {
-            if (typeof poll === "function" && !poll()) return false;
-            return hasActiveTaskCenterWork(query.state.data)
-              ? TASK_CENTER_ACTIVE_POLL_MS
-              : TASK_CENTER_IDLE_POLL_MS;
-          },
+    refetchInterval: pollingInterval<TaskCenterSnapshot>({
+      intervalMs: (query) =>
+        hasActiveTaskCenterWork(query.state.data)
+          ? TASK_CENTER_ACTIVE_POLL_MS
+          : TASK_CENTER_IDLE_POLL_MS,
+      enabled: poll,
+    }),
     refetchIntervalInBackground: false,
   });
 }
@@ -373,12 +372,14 @@ export function taskCenterDetailOptions(id: string) {
   return queryOptions({
     queryKey: taskCenterKeys.detail(id),
     queryFn: ({ signal }) => taskCenterApi.detail(id, signal),
-    refetchInterval: (query) =>
-      ["succeeded", "failed", "cancelled"].includes(
-        query.state.data?.task.status ?? "",
-      )
-        ? false
-        : 3_000,
+    refetchInterval: pollingInterval<TaskDetail>({
+      intervalMs: (query) =>
+        ["succeeded", "failed", "cancelled"].includes(
+          query.state.data?.task.status ?? "",
+        )
+          ? false
+          : 3_000,
+    }),
     refetchIntervalInBackground: false,
     enabled: Boolean(id),
   });
@@ -437,7 +438,7 @@ export function taskCenterBoardViewOptions(boardId: string) {
     queryKey: taskCenterKeys.boardView(boardId),
     queryFn: ({ signal }) => taskCenterApi.boardView(boardId, signal),
     enabled: Boolean(boardId),
-    refetchInterval: 4_000,
+    refetchInterval: pollingInterval({ intervalMs: 4_000 }),
     refetchIntervalInBackground: false,
   });
 }
@@ -448,7 +449,7 @@ export function taskCenterBoardDocOptions(boardId: string, relFile: string) {
     queryFn: ({ signal }) =>
       taskCenterApi.readBoardDoc(boardId, relFile, signal),
     enabled: Boolean(boardId && relFile),
-    refetchInterval: 6_000,
+    refetchInterval: pollingInterval({ intervalMs: 6_000 }),
     refetchIntervalInBackground: false,
   });
 }

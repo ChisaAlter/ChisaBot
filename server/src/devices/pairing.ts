@@ -292,7 +292,7 @@ export function discoverAlternateOrigins(options?: {
       }
       port = parsed.port;
       requestHost = parsed.hostname.toLowerCase();
-    } catch {}
+    } catch { /* ignore: invalid URL falls back to raw host */ }
   }
 
   const ifaces = (options?.networkInterfaces ?? os.networkInterfaces)();

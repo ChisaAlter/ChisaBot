@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type { VaultRequestView, VaultSecretView } from "../../../shared/vault";
 
 /** 密钥保险箱（DESIGN.md §52）。值只往服务器送，从不读回来。 */
@@ -18,7 +19,8 @@ export function vaultRequestQueryOptions(name: string, poll: boolean) {
     queryKey: vaultKeys.request(name),
     queryFn: ({ signal }): Promise<VaultRequestView | null> =>
       client(`/api/vault/requests?name=${encodeURIComponent(name)}`, "request", { fallback: "无法读取请求", signal }),
-    refetchInterval: poll ? 1500 : false,
+    refetchInterval: pollingInterval({ intervalMs: 1_500, enabled: poll }),
+    refetchIntervalInBackground: false,
     enabled: Boolean(name),
   });
 }

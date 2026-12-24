@@ -225,7 +225,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
     for (const fn of [...set]) {
       try {
         fn(row);
-      } catch {}
+      } catch (error) { console.warn("[local-agents] task listener failed", reasonWithoutStatement(error)); }
     }
   }
 
@@ -532,7 +532,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
       for (const fn of [...subs]) {
         try {
           fn(event);
-        } catch {}
+        } catch (error) { console.warn("[local-agents] task subscriber failed", reasonWithoutStatement(error)); }
       }
     }
     return event;
@@ -560,7 +560,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
       if (event.type === "terminal") sawTerminal = true;
       try {
         subOptions.onEvent(event);
-      } catch {}
+      } catch (error) { console.warn("[local-agents] task event listener failed", reasonWithoutStatement(error)); }
     };
 
     // 先原子挂载实时订阅器，再同步重放当前已缓冲事件；序号去重保证零遗漏、零重复。
@@ -910,7 +910,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
             let input: unknown = {};
             try {
               input = JSON.parse(part.input || "{}");
-            } catch {}
+            } catch { /* ignore: malformed tool input falls back to empty object */ }
             return {
               type: "tool-call",
               toolCallId: part.toolCallId,

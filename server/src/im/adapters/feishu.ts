@@ -143,7 +143,7 @@ export function parseFeishuMessage(
   let content: JsonRecord = {};
   try {
     content = parseJsonRecord(asString(message.content) ?? "{}");
-  } catch {}
+  } catch { /* ignore: malformed content falls back to empty object */ }
   const mentions = asJsonArray(message.mentions);
   let text = "";
   const attachments: ImInbound["attachments"] = [];
@@ -457,7 +457,7 @@ export class FeishuAdapter extends LoopAdapter {
           method: 0,
           headers: [{ key: "type", value: "ping" }],
         });
-      } catch {}
+      } catch { /* ignore: ping failure is handled by reconnect */ }
       this.schedulePing();
     }, this.pingInterval);
   }
@@ -479,7 +479,7 @@ export class FeishuAdapter extends LoopAdapter {
           );
           if (Number(config.PingInterval))
             this.pingInterval = Number(config.PingInterval) * 1000;
-        } catch {}
+        } catch { /* ignore: malformed config falls back to defaults */ }
       }
       return;
     }
@@ -782,7 +782,7 @@ export class FeishuAdapter extends LoopAdapter {
           headers: { Authorization: `Bearer ${await this.tenantToken()}` },
         },
       );
-    } catch {}
+    } catch { /* ignore: best-effort reaction removal */ }
   }
 
   async typing(inbound: ImInbound): Promise<void> {
@@ -820,7 +820,7 @@ export class FeishuAdapter extends LoopAdapter {
           record.reactionId = reactionId;
         }
       }
-    } catch {}
+    } catch { /* ignore: best-effort typing reaction */ }
   }
 
   async beginStream(inbound: ImInbound): Promise<ImStreamSession> {

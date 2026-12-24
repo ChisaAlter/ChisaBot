@@ -19,6 +19,7 @@ import type { ToolRenderProps } from "@/lib/chat/renderers";
 import { client } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import { pollingInterval } from "@/lib/polling";
 import { useComputerToolRenderer } from "./approval-tools";
 
 type Outcome = {
@@ -74,8 +75,10 @@ function SignInCall({
   const requests = useQuery({
     queryKey: ["passwords", "pending"],
     enabled: result === undefined,
-    refetchInterval: () =>
-      result === undefined && visibility.get() ? 1500 : false,
+    refetchInterval: pollingInterval({
+      intervalMs: 1500,
+      enabled: () => result === undefined && visibility.get(),
+    }),
     refetchIntervalInBackground: false,
     queryFn: async () =>
       (await client("/api/sign-in-requests")).json() as Promise<{

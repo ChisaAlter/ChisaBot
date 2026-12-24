@@ -1,6 +1,7 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import {
   ACTIVE_LOCAL_TASK,
   LOCAL_AGENT_RESULT_MARKER,
@@ -19,12 +20,15 @@ export function useThreadLocalTasks(threadId: string | null | undefined) {
         "tasks",
         { fallback: LOCAL_AGENT_FALLBACK, signal },
       ),
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((task) =>
-        ACTIVE_LOCAL_TASK.includes(task.status),
-      )
-        ? 1200
-        : false,
+    refetchInterval: pollingInterval<LocalAgentTaskView[]>({
+      intervalMs: (query) =>
+        (query.state.data ?? []).some((task) =>
+          ACTIVE_LOCAL_TASK.includes(task.status),
+        )
+          ? 1200
+          : false,
+    }),
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     staleTime: 800,
     meta: { silentError: true },

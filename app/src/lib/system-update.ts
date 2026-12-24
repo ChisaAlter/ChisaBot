@@ -1,8 +1,9 @@
 import { queryOptions } from "@tanstack/react-query";
 import { useState } from "react";
 import { useInterval } from "@/hooks";
-import type { SystemUpdateAction, SystemUpdateOverview } from "../../../shared/system-update";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
+import type { SystemUpdateAction, SystemUpdateOverview } from "../../../shared/system-update";
 
 /** 管理后台 → 系统更新（docs/online-update.md）。 */
 export const systemUpdateKeys = { overview: ["system-update", "overview"] as const };
@@ -21,16 +22,19 @@ export function systemUpdateQueryOptions() {
     queryFn: ({ signal }) => loadSystemUpdate(signal),
     staleTime: 2_000,
     // 有任务在跑时每 2 秒看一次进度，平时每 30 秒。
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      const active =
-        !!data &&
-        (data.pending.length > 0 ||
-          data.externalBusy ||
-          data.job?.status === "running" ||
-          data.job?.status === "queued");
-      return active ? 2_000 : 30_000;
-    },
+    refetchInterval: pollingInterval<SystemUpdateOverview>({
+      intervalMs: (query) => {
+        const data = query.state.data;
+        const active =
+          !!data &&
+          (data.pending.length > 0 ||
+            data.externalBusy ||
+            data.job?.status === "running" ||
+            data.job?.status === "queued");
+        return active ? 2_000 : 30_000;
+      },
+    }),
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
 }

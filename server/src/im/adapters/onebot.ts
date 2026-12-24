@@ -187,7 +187,7 @@ export class OneBotAdapter extends LoopAdapter {
     if (this.socket && this.socket !== socket) {
       try {
         this.socket.close(1000, "replaced");
-      } catch {}
+      } catch { /* ignore: socket already closed */ }
     }
     this.socket = socket;
     if (selfIdHeader) this.selfId = selfIdHeader;
@@ -369,7 +369,7 @@ export async function testOneBot(
         ok: true,
         detail: `连接正常，登录的是 ${String(info?.nickname ?? "")}（QQ ${String(info?.user_id ?? "?")}）`,
       };
-    } catch {}
+    } catch { /* ignore: probe failure falls back to disconnected status */ }
   }
   // 临时连一次，问一下登录信息。
   const probe = new OneBotAdapter({
@@ -433,7 +433,7 @@ export async function testOneBot(
             detail: `连接正常，登录的是 ${String(data?.nickname ?? "")}（QQ ${String(data?.user_id ?? "?")}）`,
           });
         }
-      } catch {}
+      } catch { /* ignore: probe failure falls back to disconnected status */ }
     };
     socket.onerror = () => {};
     socket.onclose = (event) => {

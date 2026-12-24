@@ -59,7 +59,7 @@ export function cleanSources(
     let url: URL | null = null;
     try {
       url = s.url ? new URL(s.url) : null;
-    } catch {}
+    } catch { /* ignore: invalid URL is treated as non-linkable */ }
     const linkable =
       url &&
       (url.protocol === "http:" || url.protocol === "https:") &&

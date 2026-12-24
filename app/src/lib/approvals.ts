@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import {
   canApprovalAllowAlways,
   canApprovalAllowSession,
@@ -293,15 +294,13 @@ export const approvalInboxOptions = (options?: {
       } while (cursor);
       return { ...first, requests: [...requests.values()] };
     },
-    refetchInterval:
-      poll === false
-        ? false
-        : (query) => {
-            if (typeof poll === "function" && !poll()) return false;
-            return hasPendingApprovals(query.state.data)
-              ? APPROVALS_ACTIVE_POLL_MS
-              : APPROVALS_IDLE_POLL_MS;
-          },
+    refetchInterval: pollingInterval<ApprovalInboxData>({
+      intervalMs: (query) =>
+        hasPendingApprovals(query.state.data)
+          ? APPROVALS_ACTIVE_POLL_MS
+          : APPROVALS_IDLE_POLL_MS,
+      enabled: poll,
+    }),
     refetchIntervalInBackground: false,
   });
 };

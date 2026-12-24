@@ -588,7 +588,7 @@ export function createLocalAgentNodeProtocol(deps: NodeProtocolDeps) {
         if (decoded && typeof decoded === "object") {
           parsed = decoded as typeof parsed;
         }
-      } catch {}
+      } catch { /* ignore: malformed payload falls back to default */ }
       const state = liveOf(taskId);
       state.resumeFailed = true;
       // 安全 fail-closed：仅当驱动显式给出结构化 `promptSubmitted === false` 才认定未提交；缺省一律按 true 处理。

@@ -6,6 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type {
   AgentProbeState,
   AntigravityInstallJobView,
@@ -68,8 +69,11 @@ export function antigravityRuntimeQueryOptions(
     queryKey: localAgentKeys.antigravityRuntime(envId),
     queryFn: ({ signal }): Promise<AntigravityRuntimeState> =>
       fetchAntigravityRuntime(envId, checkLatest, signal),
-    refetchInterval: (query) =>
-      query.state.data?.installJob?.status === "running" ? 1000 : false,
+    refetchInterval: pollingInterval<AntigravityRuntimeState>({
+      intervalMs: (query) =>
+        query.state.data?.installJob?.status === "running" ? 1000 : false,
+    }),
+    refetchIntervalInBackground: false,
     staleTime: 3000,
   });
 }
@@ -154,10 +158,13 @@ export function antigravityLoginQueryOptions(instanceId: string) {
     queryKey: localAgentKeys.antigravityLogin(instanceId),
     queryFn: ({ signal }): Promise<AntigravityLoginSessionView | null> =>
       fetchAntigravityLogin(instanceId, signal),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "running" || status === "awaiting_auth" ? 1200 : false;
-    },
+    refetchInterval: pollingInterval<AntigravityLoginSessionView | null>({
+      intervalMs: (query) => {
+        const status = query.state.data?.status;
+        return status === "running" || status === "awaiting_auth" ? 1200 : false;
+      },
+    }),
+    refetchIntervalInBackground: false,
     staleTime: 1000,
   });
 }

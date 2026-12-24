@@ -764,7 +764,7 @@ export function createImService(options: ImServiceOptions) {
         if (!value) continue;
         try {
           hosts.add(new URL(value).hostname.toLowerCase());
-        } catch {}
+        } catch { /* ignore: invalid URL is skipped */ }
       }
     }
     const hostOf = (raw: string) => {

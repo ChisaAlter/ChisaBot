@@ -212,7 +212,7 @@ export class QqOfficialAdapter extends LoopAdapter {
         this.heartbeat = setInterval(() => {
           try {
             this.sendJson({ op: 1, d: this.seq });
-          } catch {}
+          } catch { /* ignore: heartbeat send failure is handled by socket close */ }
         }, interval);
         const token = await this.accessToken();
         if (this.sessionId && this.seq != null)
@@ -288,7 +288,7 @@ export class QqOfficialAdapter extends LoopAdapter {
     let parsed: JsonRecord = {};
     try {
       parsed = parseJsonRecord(text);
-    } catch {}
+    } catch { /* ignore: non-JSON response body falls back to empty object */ }
     if (!response.ok || (parsed.code && parsed.code !== 0 && !parsed.id)) {
       const codeStr = parsed.code != null ? String(parsed.code) : "";
       const msgStr = asString(parsed.message) ?? text.slice(0, 160);

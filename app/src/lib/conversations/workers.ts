@@ -4,6 +4,7 @@ import { useExternalConnection } from "@/hooks";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import { pollingInterval } from "@/lib/polling";
 import type { WorkerOriginKind } from "../../../../shared/interaction-protocol";
 
 /**
@@ -82,13 +83,15 @@ export function useThreadWorkers(threadId: string | null | undefined) {
         ((await response.json()) as { workers?: WorkerView[] }).workers ?? []
       );
     },
-    refetchInterval: (state) =>
-      visibility.get() &&
-      (state.state.data ?? []).some((worker) =>
-        ACTIVE_WORKER.includes(worker.status),
-      )
-        ? 1500
-        : false,
+    refetchInterval: pollingInterval<WorkerView[]>({
+      intervalMs: (state) =>
+        (state.state.data ?? []).some((worker) =>
+          ACTIVE_WORKER.includes(worker.status),
+        )
+          ? 1500
+          : false,
+      enabled: () => visibility.get(),
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     staleTime: 1000,
@@ -206,18 +209,20 @@ export function useOwnerWorkers(active = true) {
         ((await response.json()) as { workers?: WorkerView[] }).workers ?? []
       );
     },
-    refetchInterval: (query) => {
-      if (!active || !visibility.get()) return false;
-      const failed =
-        query.state.status === "error" ||
-        (query.state.data === undefined && query.state.errorUpdateCount > 0);
-      if (failed) return 5_000;
-      return (query.state.data ?? []).some((worker) =>
-        ACTIVE_WORKER.includes(worker.status),
-      )
-        ? 1500
-        : false;
-    },
+    refetchInterval: pollingInterval<WorkerView[]>({
+      intervalMs: (query) => {
+        const failed =
+          query.state.status === "error" ||
+          (query.state.data === undefined && (query.state.errorUpdateCount ?? 0) > 0);
+        if (failed) return 5_000;
+        return (query.state.data ?? []).some((worker) =>
+          ACTIVE_WORKER.includes(worker.status),
+        )
+          ? 1500
+          : false;
+      },
+      enabled: () => active && visibility.get(),
+    }),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     staleTime: 1000,

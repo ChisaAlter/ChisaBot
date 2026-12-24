@@ -24,8 +24,10 @@ import {
 } from "@/lib/passwords/mutations";
 import {
   FINAL_SIGN_IN,
+  type SignInStatus,
   signInRequestQueryOptions,
 } from "@/lib/passwords/queries";
+import { pollingInterval } from "@/lib/polling";
 import { queryClient } from "@/query-client";
 
 /**
@@ -42,10 +44,13 @@ export function SignInForm({ requestId }: { requestId: string }) {
   const request = useQuery({
     ...signInRequestQueryOptions(requestId),
     // Polled so a takeover finishing elsewhere, or the request expiring, shows here.
-    refetchInterval: (query) =>
-      query.state.data && FINAL_SIGN_IN.includes(query.state.data.status)
-        ? false
-        : 3_000,
+    refetchInterval: pollingInterval<{ status: SignInStatus }>({
+      intervalMs: (query) =>
+        query.state.data && FINAL_SIGN_IN.includes(query.state.data.status)
+          ? false
+          : 3_000,
+    }),
+    refetchIntervalInBackground: false,
   });
   const submit = useMutation(submitSignInMutationOptions(queryClient));
   const confirmSaved = useMutation(

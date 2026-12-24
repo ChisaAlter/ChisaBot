@@ -121,7 +121,8 @@ export function createWorkerService(
     if (!userId) return;
     try {
       onChanged?.(userId);
-    } catch {
+    } catch (error) {
+      console.warn("[workers] change listener failed", reasonWithoutStatement(error));
     }
   };
   const emitStatusEvent = (

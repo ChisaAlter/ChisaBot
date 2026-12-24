@@ -18,6 +18,7 @@ import {
   buildIndexedSessionMessageQuery,
   buildIndexedSessionTitleQuery,
   createSessionSearchTools,
+  LEGACY_SESSION_SEARCH_PAGE_SIZE,
   type SessionSearchHit,
   tokenizeSearchQuery,
 } from "../src/conversations/session-search";
@@ -459,6 +460,184 @@ describe("session_search GIN index & unmapped thread indexing (PGlite)", () => {
       String(await tool?.execute({ query: "极光观测站 staging_deploy_token" })),
     ) as { total: number; results: SessionSearchHit[] };
     expect(out.results.map((r) => r.threadId)).toEqual(["th-session-bench-007"]);
+  });
+
+  test("legacy fallback pages through threads in bounded keyset batches instead of loading all messages at once", async () => {
+    const legacyHandle = await createPgliteDatabase("pglite://memory", {
+      migrationsDir: MIGRATIONS_DIR,
+    });
+    try {
+      const db = legacyHandle.db;
+      await ensureAllRuntimeTables(db.$client);
+      await db.$client.unsafe(
+        `INSERT INTO users (id, email, name) VALUES ('user-legacy-page', 'legacy-page@example.com', 'LegacyPage')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO agents (id, name, type, configuration) VALUES ('agent-legacy-page', '分页助手', 'built_in', '{}'::jsonb)`,
+      );
+      const totalThreads = LEGACY_SESSION_SEARCH_PAGE_SIZE * 2 + 5;
+      for (let index = 0; index < totalThreads; index += 1) {
+        const keyword =
+          index === 0 || index === 25 || index === totalThreads - 1
+            ? " legacy_page_canary"
+            : "";
+        const messages = [
+          {
+            id: `m-page-${index}`,
+            role: "user",
+            content: `分页检索线程 ${index}${keyword}`,
+          },
+        ];
+        await db.$client.unsafe(
+          `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, name, messages, thread_kind, updated_at)
+           VALUES ($1, 'user-legacy-page', 'agent-legacy-page', $2, $3::text::jsonb, 'primary', now() - ($4 || ' minutes')::interval)`,
+          [
+            `thread-legacy-page-${String(index).padStart(3, "0")}`,
+            `分页对话 ${index}`,
+            JSON.stringify(messages),
+            String(index),
+          ],
+        );
+      }
+
+      const observed: { sql: string; params: unknown[] }[] = [];
+      const realUnsafe = db.$client.unsafe.bind(db.$client);
+      const spiedDb = {
+        ...db,
+        $client: {
+          ...db.$client,
+          unsafe<T>(sqlText: string, params?: unknown[]) {
+            observed.push({ sql: sqlText, params: params ?? [] });
+            return realUnsafe<T>(sqlText, params);
+          },
+        },
+      } as typeof db;
+
+      const [tool] = createSessionSearchTools({
+        database: spiedDb,
+        ownerUserId: "user-legacy-page",
+      });
+      const out = JSON.parse(
+        String(await tool?.execute({ query: "legacy_page_canary" })),
+      ) as { total: number; results: SessionSearchHit[] };
+      expect(out.results.map((r) => r.threadId)).toEqual([
+        "thread-legacy-page-000",
+        "thread-legacy-page-025",
+        `thread-legacy-page-${String(totalThreads - 1).padStart(3, "0")}`,
+      ]);
+
+      const threadQueries = observed.filter(
+        (entry) =>
+          entry.sql.includes("FROM chisabot_local_threads") &&
+          entry.sql.includes("messages"),
+      );
+      expect(threadQueries.length).toBeGreaterThanOrEqual(3);
+      for (const entry of threadQueries) {
+        expect(entry.sql).toContain("ORDER BY updated_at DESC, id DESC");
+        expect(entry.sql).toContain("LIMIT $");
+        const pageSize = Number(entry.params[entry.params.length - 1]);
+        expect(pageSize).toBeGreaterThan(0);
+        expect(pageSize).toBeLessThanOrEqual(LEGACY_SESSION_SEARCH_PAGE_SIZE);
+      }
+      expect(threadQueries[0]?.sql).not.toContain("(updated_at, id) <");
+      expect(threadQueries[1]?.sql).toContain("(updated_at, id) <");
+    } finally {
+      await legacyHandle.close();
+    }
+  });
+
+  test("syncDirectThreadSearchMessages diffs with md5 hashes and only upserts changed rows", async () => {
+    const db = handle.db;
+    await markSessionSearchBackfillComplete(db.$client);
+    const threadId = "thread-hash-diff-1";
+    await db.$client.unsafe(
+      `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, name, messages, thread_kind, updated_at)
+       VALUES ($1, 'user-alice', 'agent-alpha', '哈希差异线程', '[]'::jsonb, 'primary', now())`,
+      [threadId],
+    );
+    const firstMessage = {
+      id: "m-hash-1",
+      role: "user",
+      content: "哈希差异测试第一条 hash_diff_canary",
+    };
+    const secondMessage = {
+      id: "m-hash-2",
+      role: "assistant",
+      content: "哈希差异测试第二条",
+    };
+    const messages = [firstMessage, secondMessage];
+    const fallbackTimestamp = new Date("2026-12-24T00:00:00.000Z");
+    const sync = (next: typeof messages, fallback = fallbackTimestamp) =>
+      syncDirectThreadSearchMessages(db.$client, {
+        threadId,
+        ownerUserId: "user-alice",
+        channelId: "",
+        agentId: "agent-alpha",
+        messages: next,
+        fallbackTimestamp: fallback,
+      });
+
+    expect(await sync(messages)).toEqual({ upserted: 2, deleted: 0 });
+
+    const observed: string[] = [];
+    const realUnsafe = db.$client.unsafe.bind(db.$client);
+    const spiedDb = {
+      ...db,
+      $client: {
+        ...db.$client,
+        unsafe<T>(sqlText: string, params?: unknown[]) {
+          observed.push(sqlText);
+          return realUnsafe<T>(sqlText, params);
+        },
+      },
+    } as typeof db;
+    const syncSpied = (next: typeof messages, fallback = fallbackTimestamp) =>
+      syncDirectThreadSearchMessages(spiedDb.$client, {
+        threadId,
+        ownerUserId: "user-alice",
+        channelId: "",
+        agentId: "agent-alpha",
+        messages: next,
+        fallbackTimestamp: fallback,
+      });
+
+    expect(await syncSpied(messages)).toEqual({ upserted: 0, deleted: 0 });
+    // A later finalize advances the thread fallback timestamp; messages without explicit
+    // timestamps must not be re-upserted just because the fallback moved.
+    expect(
+      await syncSpied(messages, new Date("2026-12-24T01:00:00.000Z")),
+    ).toEqual({ upserted: 0, deleted: 0 });
+    const existingQuery = observed.find((sqlText) =>
+      sqlText.includes("SELECT channel_id, message_id"),
+    );
+    expect(existingQuery).toContain("md5(body_text) AS body_hash");
+    expect(existingQuery).not.toContain(", body_text");
+
+    const editedFirst = {
+      id: "m-hash-1",
+      role: "user",
+      content: "哈希差异测试第一条已修改 hash_diff_canary",
+    };
+    const edited = [editedFirst, secondMessage];
+    expect(await syncSpied(edited)).toEqual({ upserted: 1, deleted: 0 });
+
+    const rows = await db.$client.unsafe<{ message_id: string; body_text: string }[]>(
+      `SELECT message_id, body_text FROM channel_search_messages
+       WHERE source_kind = 'direct' AND thread_id = $1 ORDER BY message_id`,
+      [threadId],
+    );
+    expect(Array.from(rows)).toEqual([
+      { message_id: "m-hash-1", body_text: "哈希差异测试第一条已修改 hash_diff_canary" },
+      { message_id: "m-hash-2", body_text: "哈希差异测试第二条" },
+    ]);
+
+    expect(await syncSpied([editedFirst])).toEqual({ upserted: 0, deleted: 1 });
+    const remaining = await db.$client.unsafe<{ message_id: string }[]>(
+      `SELECT message_id FROM channel_search_messages
+       WHERE source_kind = 'direct' AND thread_id = $1`,
+      [threadId],
+    );
+    expect(Array.from(remaining)).toEqual([{ message_id: "m-hash-1" }]);
   });
 
   test("upgraded database with legacy channel_search_messages marker falls back until startChannelSearchBackfill backfills unmapped/imported threads", async () => {

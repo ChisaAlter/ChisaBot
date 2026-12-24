@@ -1,4 +1,4 @@
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { client, tryClient } from "@/lib/client";
 
 /**
@@ -97,7 +97,7 @@ export function siteMonogram(title: string, url: string): { letter: string; colo
   let host = "";
   try {
     host = new URL(url).host;
-  } catch {}
+  } catch { /* ignore: invalid URL falls back to raw link */ }
   const known: Record<string, [string, string]> = {
     "www.bing.com": ["B", "#0f7bd8"],
     "www.baidu.com": ["百", "#2b5bd7"],

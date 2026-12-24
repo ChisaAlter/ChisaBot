@@ -64,6 +64,7 @@ import {
 } from "@/lib/chat/tool-activity";
 import { ClientError } from "@/lib/client";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
+import { pollingInterval } from "@/lib/polling";
 import { runtimeKernelQueryOptions } from "@/lib/runtime-kernel";
 import {
   durationText,
@@ -208,17 +209,20 @@ export function UpdatesScreen() {
   const overview = useQuery({
     ...baseSystemUpdateOptions,
     enabled: showCloudServerUpdate,
-    refetchInterval: (query) => {
-      if (
-        !query.state.data &&
-        isTransientSystemUpdateError(query.state.error)
-      ) {
-        return 2_000;
-      }
-      return typeof baseSystemUpdateOptions.refetchInterval === "function"
-        ? baseSystemUpdateOptions.refetchInterval(query)
-        : baseSystemUpdateOptions.refetchInterval;
-    },
+    refetchInterval: pollingInterval<SystemUpdateOverview>({
+      intervalMs: (query) => {
+        if (
+          !query.state.data &&
+          isTransientSystemUpdateError(
+            (query.state as { error?: unknown }).error,
+          )
+        ) {
+          return 2_000;
+        }
+        return isActive(query.state.data) ? 2_000 : 30_000;
+      },
+    }),
+    refetchIntervalInBackground: false,
   });
   const data = overview.data;
 

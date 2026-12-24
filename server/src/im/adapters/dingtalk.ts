@@ -134,7 +134,7 @@ export class DingtalkAdapter extends LoopAdapter {
       try {
         data =
           typeof frame.data === "string" ? JSON.parse(frame.data) : frame.data;
-      } catch {}
+      } catch { /* ignore: malformed frame is ignored */ }
       const inbound = parseDingtalkMessage(data);
       if (inbound) this.emit(inbound);
       return;

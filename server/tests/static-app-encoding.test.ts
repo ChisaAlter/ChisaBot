@@ -67,3 +67,93 @@ test("direct serving negotiates the final gzip variant, compresses HTML, and ans
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("identity assets, HEAD, service worker, manifest, and direct index.html all expose ETag/304", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cb-etag-"));
+  try {
+    await mkdir(join(dir, "assets"));
+    const source = "console.log('hi');\n".repeat(100);
+    await writeFile(join(dir, "assets", "main.js"), source);
+    await writeFile(
+      join(dir, "sw.js"),
+      "self.addEventListener('fetch', () => {});\n".repeat(20),
+    );
+    await writeFile(
+      join(dir, "manifest.webmanifest"),
+      JSON.stringify({ name: "x".repeat(200) }),
+    );
+    const html = `<html><head></head><body>${"app ".repeat(400)}</body></html>`;
+    await writeFile(join(dir, "index.html"), html);
+    const app = new Hono<{ Variables: AppVariables }>();
+    mountStaticApp(app, dir);
+
+    const identity = await app.request("/assets/main.js");
+    expect(identity.headers.get("content-encoding")).toBeNull();
+    const identityEtag = identity.headers.get("etag");
+    expect(identityEtag).toBeTruthy();
+    expect(identity.headers.get("last-modified")).toBeTruthy();
+    expect(
+      (
+        await app.request("/assets/main.js", {
+          headers: { "if-none-match": identityEtag ?? "" },
+        })
+      ).status,
+    ).toBe(304);
+    expect(
+      (
+        await app.request("/assets/main.js", {
+          headers: { "if-none-match": (identityEtag ?? "").replace(/^W\//, "") },
+        })
+      ).status,
+    ).toBe(304);
+    expect(
+      (
+        await app.request("/assets/main.js", {
+          headers: { "if-none-match": "*" },
+        })
+      ).status,
+    ).toBe(304);
+    expect(
+      (
+        await app.request("/assets/main.js", {
+          method: "HEAD",
+          headers: { "if-none-match": identityEtag ?? "" },
+        })
+      ).status,
+    ).toBe(304);
+
+    for (const path of ["/sw.js", "/manifest.webmanifest"]) {
+      const res = await app.request(path);
+      expect(res.headers.get("cache-control")).toBe("no-cache");
+      const etag = res.headers.get("etag");
+      expect(etag).toBeTruthy();
+      expect(
+        (
+          await app.request(path, {
+            headers: { "if-none-match": etag ?? "" },
+          })
+        ).status,
+      ).toBe(304);
+    }
+
+    const directHtml = await app.request("/index.html", {
+      headers: { "accept-encoding": "gzip" },
+    });
+    expect(directHtml.headers.get("content-encoding")).toBe("gzip");
+    expect(directHtml.headers.get("cache-control")).toBe("no-cache");
+    const directEtag = directHtml.headers.get("etag");
+    expect(directEtag).toBeTruthy();
+    expect(
+      (
+        await app.request("/index.html", {
+          headers: {
+            "accept-encoding": "gzip",
+            "if-none-match": directEtag ?? "",
+          },
+        })
+      ).status,
+    ).toBe(304);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

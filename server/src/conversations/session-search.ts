@@ -24,6 +24,8 @@ import { markUntrusted, withUntrustedNotice } from "../untrusted-content";
  */
 
 const MAX_THREADS_SCANNED = 200;
+/** 旧路径（索引尚未补建完成时）每页读取的线程数，避免一次把 200 个线程的完整 messages JSONB 读进内存。 */
+export const LEGACY_SESSION_SEARCH_PAGE_SIZE = 20;
 const DEFAULT_SEARCH_LIMIT = 5;
 const MAX_SEARCH_LIMIT = 20;
 const MAX_EXCERPT_CHARS = 280;
@@ -908,39 +910,69 @@ async function querySessionSearchLegacy(
     limit: number;
   },
 ): Promise<SessionSearchHit[]> {
-  const rows = options.currentThreadId
-    ? await sql.unsafe<SessionThreadRow[]>(
-        `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
-                (state->'chisabotImport' IS NOT NULL) AS is_imported
-         FROM chisabot_local_threads
-         WHERE owner_user_id = $1
-           AND COALESCE(thread_kind, 'primary') = 'primary'
-           AND id NOT LIKE 'worker-%'
-           AND id <> $2
-         ORDER BY updated_at DESC
-         LIMIT ${MAX_THREADS_SCANNED}`,
-        [options.ownerUserId, options.currentThreadId],
-      )
-    : await sql.unsafe<SessionThreadRow[]>(
-        `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
-                (state->'chisabotImport' IS NOT NULL) AS is_imported
-         FROM chisabot_local_threads
-         WHERE owner_user_id = $1
-           AND COALESCE(thread_kind, 'primary') = 'primary'
-           AND id NOT LIKE 'worker-%'
-         ORDER BY updated_at DESC
-         LIMIT ${MAX_THREADS_SCANNED}`,
-        [options.ownerUserId],
-      );
+  const tokens = tokenizeSearchQuery(options.query);
+  if (!tokens.phrase) return [];
 
-  return rankSessionRowsAsync(rows, {
-    ownerUserId: options.ownerUserId,
-    ...(options.currentThreadId
-      ? { currentThreadId: options.currentThreadId }
-      : {}),
-    query: options.query,
-    limit: options.limit,
-  });
+  const scored: ScoredSessionHit[] = [];
+  let scanned = 0;
+  let cursor: { updatedAt: string; id: string } | null = null;
+
+  while (scanned < MAX_THREADS_SCANNED) {
+    const pageSize = Math.min(
+      LEGACY_SESSION_SEARCH_PAGE_SIZE,
+      MAX_THREADS_SCANNED - scanned,
+    );
+    const params: unknown[] = [options.ownerUserId];
+    let filters = "";
+    if (options.currentThreadId) {
+      params.push(options.currentThreadId);
+      filters += `\n           AND id <> $${params.length}`;
+    }
+    if (cursor) {
+      params.push(cursor.updatedAt, cursor.id);
+      filters += `\n           AND (updated_at, id) < ($${params.length - 1}::timestamptz, $${params.length})`;
+    }
+    params.push(pageSize);
+
+    const rows = await sql.unsafe<SessionThreadRow[]>(
+      `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
+              (state->'chisabotImport' IS NOT NULL) AS is_imported
+       FROM chisabot_local_threads
+       WHERE owner_user_id = $1
+         AND COALESCE(thread_kind, 'primary') = 'primary'
+         AND id NOT LIKE 'worker-%'${filters}
+       ORDER BY updated_at DESC, id DESC
+       LIMIT $${params.length}`,
+      params,
+    );
+    if (rows.length === 0) break;
+
+    for (const row of rows) {
+      if (!row) continue;
+      const entry = scoreSessionRow(row, tokens, {
+        ownerUserId: options.ownerUserId,
+        ...(options.currentThreadId
+          ? { currentThreadId: options.currentThreadId }
+          : {}),
+      });
+      if (entry) scored.push(entry);
+    }
+
+    scanned += rows.length;
+    if (rows.length < pageSize) break;
+    const last = rows[rows.length - 1];
+    if (!last) break;
+    const updatedDate = new Date(last.updated_at);
+    cursor = {
+      updatedAt: Number.isFinite(updatedDate.getTime())
+        ? updatedDate.toISOString()
+        : new Date(0).toISOString(),
+      id: last.id,
+    };
+    await yieldToEventLoop();
+  }
+
+  return finalizeScoredHits(scored, options.limit);
 }
 
 /** 创建跨会话检索工具（按 ownerUserId 严格隔离，仅检索主会话）。 */

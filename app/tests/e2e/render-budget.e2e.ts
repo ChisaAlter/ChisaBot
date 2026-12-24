@@ -868,7 +868,7 @@ function startStaticMockServer(distDir: string): Promise<{
             for (const resp of openResponses) {
               try {
                 resp.end();
-              } catch {}
+              } catch { /* ignore: response already closed */ }
             }
             openResponses.clear();
             server.close(() => done());
@@ -1542,7 +1542,7 @@ export async function runRenderBudgetSuite(
       await streamPage.addInitScript(() => {
         try {
           localStorage.setItem("chisabot.perf", "1");
-        } catch {}
+        } catch { /* ignore: storage may be unavailable */ }
       });
       // Warm up Shiki and KaTeX lazy chunks in the same JS realm before measuring Scenario E.
       // ch-code has 2 messages (< VIRTUAL_TAIL_ROWS=3), so its rows render in tailNodes outside virtual-transcript.

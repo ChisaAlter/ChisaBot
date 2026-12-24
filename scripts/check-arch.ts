@@ -625,7 +625,7 @@ function checkDocsLinks(): void {
       let decoded = cleanPath;
       try {
         decoded = decodeURIComponent(cleanPath);
-      } catch {}
+      } catch { /* ignore: malformed percent-encoding falls back to the raw path */ }
       const resolved = decoded.startsWith("/")
         ? path.join(ROOT, decoded.slice(1))
         : path.resolve(baseDir, decoded);
@@ -6908,6 +6908,82 @@ export function findComposerSlotViolations(
   return found;
 }
 
+/* ── Rule 33: no silent empty catch blocks ── */
+
+function hasCommentTrivia(text: string, start: number, end: number): boolean {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    text.slice(start, end),
+  );
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    if (
+      token === ts.SyntaxKind.SingleLineCommentTrivia ||
+      token === ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      const body = scanner
+        .getTokenText()
+        .replace(/^\/\/|^\/\*|\*\/$/g, "")
+        .trim();
+      if (Array.from(body).length >= 2) return true;
+    }
+  }
+  return false;
+}
+
+export function findSilentEmptyCatchViolations(
+  sf: ts.SourceFile,
+  file: string,
+): Violation[] {
+  const violations: Violation[] = [];
+  const text = sf.getFullText();
+  const visit = (node: ts.Node) => {
+    if (ts.isCatchClause(node)) {
+      const meaningful = node.block.statements.filter((statement) => {
+        if (ts.isEmptyStatement(statement)) return false;
+        if (
+          ts.isExpressionStatement(statement) &&
+          ts.isVoidExpression(statement.expression) &&
+          ts.isIdentifier(statement.expression.expression)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (meaningful.length === 0) {
+        const start = node.block.getStart(sf) + 1;
+        const end = node.block.getEnd() - 1;
+        if (!hasCommentTrivia(text, start, end)) {
+          violations.push({
+            rule: "Rule 33 (no-silent-empty-catch)",
+            file,
+            line: lineOf(sf, node),
+            message:
+              "Empty catch block must log the error or document why ignoring it is safe (e.g. /* ignore: reason */)",
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return violations;
+}
+
+function checkNoSilentEmptyCatch(): void {
+  const files = collectFiles(ROOT, (name) =>
+    SOURCE_EXTS.has(path.extname(name)),
+  );
+  for (const file of files) {
+    const rel = relPath(file);
+    const { sf } = parseSource(file);
+    for (const violation of findSilentEmptyCatchViolations(sf, rel)) {
+      violations.push(violation);
+    }
+  }
+}
+
 function checkDesignGuards(): void {
   const appSrc = path.join(ROOT, "app", "src");
   const sourceFiles = collectFiles(appSrc, (name) =>
@@ -7028,6 +7104,7 @@ if (import.meta.main) {
   checkFullMatrixContrast();
   checkStyleDebtRatchet();
   checkDesignGuards();
+  checkNoSilentEmptyCatch();
 
   if (violations.length > 0) {
     console.error(
@@ -7040,5 +7117,5 @@ if (import.meta.main) {
     }
     process.exit(1);
   }
-  console.log("OK: AST architecture guard passed (all 32 rules clean).");
+  console.log("OK: AST architecture guard passed (all 33 rules clean).");
 }

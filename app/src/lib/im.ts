@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { pollingInterval } from "@/lib/polling";
 import type { ImConnectionView, ImLogEntry } from "../../../shared/im";
 
 /** 设置 → IM 接入（DESIGN.md §49，docs/im.md）。列表每 5 秒刷新：状态和「最后消息」几乎实时。 */
@@ -15,7 +16,8 @@ export function imConnectionsQueryOptions() {
     queryKey: imKeys.list,
     queryFn: ({ signal }): Promise<ImConnectionView[]> =>
       client("/api/im/connections", "connections", { fallback: "无法加载 IM 连接", signal }),
-    refetchInterval: 5_000,
+    refetchInterval: pollingInterval({ intervalMs: 5_000 }),
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });
 }
@@ -25,7 +27,8 @@ export function imLogsQueryOptions(id: string) {
     queryKey: imKeys.logs(id),
     queryFn: ({ signal }): Promise<ImLogEntry[]> =>
       client(`/api/im/connections/${encodeURIComponent(id)}/logs`, "logs", { fallback: "无法加载日志", signal }),
-    refetchInterval: 4_000,
+    refetchInterval: pollingInterval({ intervalMs: 4_000 }),
+    refetchIntervalInBackground: false,
   });
 }
 
