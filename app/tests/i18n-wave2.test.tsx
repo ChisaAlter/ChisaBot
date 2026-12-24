@@ -161,7 +161,8 @@ describe("chat main UI i18n", () => {
     expect(t("msg.edit")).toBe("Edit");
     expect(t("msg.withdraw")).toBe("Withdraw");
     expect(t("msg.regenerate")).toBe("Regenerate");
-    expect(t("work.done.steps", { count: 1 })).toBe("Took 1 steps");
+    expect(t("work.done.steps", { count: 1 })).toBe("Took 1 step");
+    expect(t("work.done.steps", { count: 2 })).toBe("Took 2 steps");
     expect(t("work.seconds", { count: 25 })).toBe("25s");
     expect(t("group.backToBottom")).toBe("Back to bottom");
   });

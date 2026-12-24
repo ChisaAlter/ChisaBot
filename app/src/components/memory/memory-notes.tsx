@@ -51,6 +51,7 @@ import { toast } from "@/components/ui/toast";
 import { useGuardedOpenChange } from "@/components/ui/unsaved-guard";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { tryClient } from "@/lib/client";
+import { type MessageKey, t, useT } from "@/lib/i18n";
 import { agoText } from "@/lib/im";
 import {
   chunkMemoryNoteIds,
@@ -64,12 +65,15 @@ import {
 import { formDirty } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 import {
-  MEMORY_KIND_LABELS,
   MEMORY_KINDS,
   type MemoryKind,
   type MemoryNoteView,
   SUBJECT_KINDS,
 } from "../../../../shared/memory-notes";
+
+export function memoryKindLabel(kind: MemoryKind): string {
+  return t(`memoryKind.${kind}` as MessageKey);
+}
 
 /**
  * 设置 → 记忆（DESIGN.md §50）。按种类分组的笔记列表 + 搜索 + 编辑 / 删除（撤销）+ 每个机器人的开关。
@@ -117,6 +121,7 @@ export function NoteRow({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const t = useT();
   const title = note.subject ?? (note.content.split("\n")[0] ?? "");
   const body = note.subject
     ? note.content
@@ -124,18 +129,19 @@ export function NoteRow({
   const isKnowledge = Boolean(
     note.subject?.startsWith("[知识库]") ||
       note.subject?.startsWith("📚") ||
-      note.context?.includes("知识库"),
+      note.context?.includes("知识库") ||
+      note.context?.toLowerCase().includes("knowledge base"),
   );
   const readOnly = Boolean(note.shared && !isAdmin);
   const titleNode = (
     <span className="flex flex-wrap items-center gap-2">
       <span>{title}</span>
-      {note.shared ? <StatusPill tone="accent">{"🌐 公共知识库"}</StatusPill> : null}
+      {note.shared ? <StatusPill tone="accent">{t("memoryNotes.sharedBadge")}</StatusPill> : null}
       {isKnowledge && !note.shared ? (
-        <StatusPill tone="neutral">{"📚 个人知识库"}</StatusPill>
+        <StatusPill tone="neutral">{t("memoryNotes.personalBadge")}</StatusPill>
       ) : null}
       {note.context ? (
-        <StatusPill tone="neutral">{`情境：${note.context}`}</StatusPill>
+        <StatusPill tone="neutral">{t("memoryNotes.contextBadge", { context: note.context })}</StatusPill>
       ) : null}
     </span>
   );
@@ -148,16 +154,16 @@ export function NoteRow({
       ) : null}
       <span className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
         {note.shared ? (
-          "管理员共享"
+          t("memoryNotes.sharedByAdmin")
         ) : note.author === "bot" ? (
           <>
             <IconRobot aria-hidden className="size-3.5" />
-            {botName ?? "机器人"}
+            {botName ?? t("memoryNotes.botFallback")}
           </>
         ) : (
-          "你写的"
+          t("memoryNotes.writtenByYou")
         )}
-        {` · ${agoText(note.updatedAt)}更新`}
+        {t("memoryNotes.updatedSuffix", { ago: agoText(note.updatedAt) ?? "" })}
       </span>
     </>
   );
@@ -190,15 +196,15 @@ export function NoteRow({
       </ItemContent>
       <ItemActions className="shrink-0">
         {readOnly ? (
-          <StatusPill tone="neutral">{"只读"}</StatusPill>
+          <StatusPill tone="neutral">{t("memoryNotes.readOnly")}</StatusPill>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <Button
-                  aria-label={`「${title}」的更多操作`}
+                  aria-label={t("memoryNotes.moreAria", { title })}
                   size="icon-sm"
-                  title={"更多操作"}
+                  title={t("memoryNotes.moreTitle")}
                   type="button"
                   variant="ghost"
                 />
@@ -212,12 +218,12 @@ export function NoteRow({
             >
               <DropdownMenuItem className="glass-mi" onClick={onEdit}>
                 <IconPencil className="size-[18px] shrink-0 opacity-80" />
-                <span className="min-w-0 flex-1">{"编辑…"}</span>
+                <span className="min-w-0 flex-1">{t("memoryNotes.edit")}</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator className="glass-sep" />
               <DropdownMenuItem className="glass-mi is-danger" onClick={onDelete}>
                 <IconTrash className="size-[18px] shrink-0 opacity-80" />
-                <span className="min-w-0 flex-1">{"删除"}</span>
+                <span className="min-w-0 flex-1">{t("common.delete")}</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -282,6 +288,7 @@ export function NoteDialog({
   isAdmin?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const needsSubject = SUBJECT_KINDS.includes(form.kind);
   const save = useAsyncAction(
@@ -327,10 +334,10 @@ export function NoteDialog({
       className="max-w-lg"
       description={
         form.shared
-          ? "公共知识库条目对本实例中所有成员与所有机器人可见（普通成员只读），适合存放团队规范、公共文档与共享参考资料。"
+          ? t("memoryNotes.dialogSharedDesc")
           : isKnowledgePreset
-            ? "将网页摘录、工作规范、读书笔记或重要参考资料存入知识库，所有机器人均可通过 knowledge_search 检索引用。"
-            : "你的所有机器人都会看到这条（关掉记忆的机器人除外）。"
+            ? t("memoryNotes.dialogKnowledgeDesc")
+            : t("memoryNotes.dialogDefaultDesc")
       }
       dirty={dirty}
       footer={
@@ -341,7 +348,7 @@ export function NoteDialog({
             type="button"
             variant="ghost"
           >
-            {"取消"}
+            {t("common.cancel")}
           </Button>
           <Button
             disabled={!valid}
@@ -349,7 +356,7 @@ export function NoteDialog({
             state={save.state}
             type="submit"
           >
-            {"保存"}
+            {t("common.save")}
           </Button>
         </>
       }
@@ -366,18 +373,18 @@ export function NoteDialog({
       testId="memory-note-dialog"
       title={
         note
-          ? "编辑记忆"
+          ? t("memoryNotes.editTitle")
           : isKnowledgePreset
             ? form.shared
-              ? "🌐 录入公共知识库"
-              : "📚 录入个人知识库"
-            : "添加记忆"
+              ? t("memoryNotes.addSharedTitle")
+              : t("memoryNotes.addPersonalTitle")
+            : t("memoryNotes.addTitle")
       }
     >
       <FieldGroup>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="mem-kind">{"种类"}</FieldLabel>
+            <FieldLabel htmlFor="mem-kind">{t("memoryNotes.kindLabel")}</FieldLabel>
             <Select
               onValueChange={(next) =>
                 onFormChange({ ...form, kind: String(next) as MemoryKind })
@@ -385,13 +392,13 @@ export function NoteDialog({
               value={form.kind}
             >
               <SelectTrigger className="w-full" id="mem-kind">
-                <SelectValue>{MEMORY_KIND_LABELS[form.kind]}</SelectValue>
+                <SelectValue>{memoryKindLabel(form.kind)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
                   {MEMORY_KINDS.map((kind) => (
                     <SelectItem key={kind} value={kind}>
-                      {MEMORY_KIND_LABELS[kind]}
+                      {memoryKindLabel(kind)}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -400,9 +407,9 @@ export function NoteDialog({
           </Field>
           <Field>
             <FieldLabel htmlFor="mem-subject">
-              {form.kind === "daily" ? "日期" : "主题"}
+              {form.kind === "daily" ? t("memoryNotes.dateLabel") : t("memoryNotes.subjectLabel")}
               <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-                {needsSubject ? "必填" : "可选"}
+                {needsSubject ? t("memoryNotes.required") : t("memoryNotes.optional")}
               </span>
             </FieldLabel>
             <Input
@@ -413,14 +420,14 @@ export function NoteDialog({
               }
               placeholder={
                 form.kind === "person"
-                  ? "名字或称呼"
+                  ? t("memoryNotes.subjectPersonPlaceholder")
                   : form.kind === "place"
-                    ? "地名"
+                    ? t("memoryNotes.subjectPlacePlaceholder")
                     : form.kind === "project"
-                      ? "项目名"
+                      ? t("memoryNotes.subjectProjectPlaceholder")
                       : form.kind === "daily"
-                        ? "YYYY-MM-DD，留空 = 今天"
-                        : "留空也行"
+                        ? t("memoryNotes.subjectDailyPlaceholder")
+                        : t("memoryNotes.subjectDefaultPlaceholder")
               }
               value={form.subject}
             />
@@ -428,9 +435,9 @@ export function NoteDialog({
         </div>
         <Field>
           <FieldLabel htmlFor="mem-content">
-            {"内容"}
+            {t("memoryNotes.contentLabel")}
             <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-              {"必填"}
+              {t("memoryNotes.required")}
             </span>
           </FieldLabel>
           <Textarea
@@ -445,9 +452,9 @@ export function NoteDialog({
         </Field>
         <Field>
           <FieldLabel htmlFor="mem-context">
-            {"情境"}
+            {t("memoryNotes.contextLabel")}
             <span className="ml-1.5 font-normal text-xs text-muted-foreground">
-              {"可选"}
+              {t("memoryNotes.optional")}
             </span>
           </FieldLabel>
           <Input
@@ -456,21 +463,21 @@ export function NoteDialog({
             onChange={(event) =>
               onFormChange({ ...form, context: event.target.value })
             }
-            placeholder={"什么时候成立，比如「工作日在公司午饭」"}
+            placeholder={t("memoryNotes.contextPlaceholder")}
             value={form.context}
           />
         </Field>
         {isAdmin ? (
           <Item size="sm" variant="muted">
             <ItemContent>
-              <ItemTitle>{"设为公共知识库（全员共享）"}</ItemTitle>
+              <ItemTitle>{t("memoryNotes.sharedToggleTitle")}</ItemTitle>
               <ItemDescription>
-                {"开启后，所有成员的机器人都可检索并引用该条目，普通成员只读。"}
+                {t("memoryNotes.sharedToggleDesc")}
               </ItemDescription>
             </ItemContent>
             <ItemActions>
               <Switch
-                aria-label={"设为公共知识库（全员共享）"}
+                aria-label={t("memoryNotes.sharedToggleTitle")}
                 checked={form.shared}
                 onCheckedChange={(checked) =>
                   onFormChange({ ...form, shared: Boolean(checked) })
@@ -486,6 +493,7 @@ export function NoteDialog({
 
 /** 每个机器人一行：开着 = 读写共用记忆。 */
 export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const bots = useQuery(agentListQueryOptions());
   const [local, setLocal] = useState<Record<string, boolean>>({});
@@ -509,13 +517,15 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
               <ItemContent>
                 <ItemTitle>{bot.name}</ItemTitle>
                 <ItemDescription>
-                  {on ? "读写共用记忆" : "不读也不写"}
+                  {on ? t("memoryNotes.botOn") : t("memoryNotes.botOff")}
                 </ItemDescription>
               </ItemContent>
               <ItemActions>
                 <Switch
                   aria-label={
-                    on ? `关掉「${bot.name}」的记忆` : `打开「${bot.name}」的记忆`
+                    on
+                      ? t("memoryNotes.botDisableAria", { name: bot.name })
+                      : t("memoryNotes.botEnableAria", { name: bot.name })
                   }
                   checked={on}
                   disabled={pending}
@@ -534,7 +544,7 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
                       });
                     } catch (error) {
                       toast.error(
-                        error instanceof Error ? error.message : "保存失败",
+                        error instanceof Error ? error.message : t("memoryNotes.saveFailed"),
                       );
                     } finally {
                       setLocal((current) => {
@@ -613,20 +623,20 @@ export function deleteErrorText(error: unknown) {
     error instanceof TypeError ||
     (typeof navigator !== "undefined" && navigator.onLine === false)
   )
-    return "网络连不上，这条记忆没删";
-  return error instanceof Error && error.message ? error.message : "删除失败";
+    return t("memoryNotes.deleteNetworkError");
+  return error instanceof Error && error.message ? error.message : t("memoryNotes.deleteFailed");
 }
 
 /** 撤销提示文案：带上记忆标题（主题，没有就用正文），太长截断。 */
 export function undoToastText(notes: MemoryNoteView[]) {
-  if (notes.length !== 1) return `已删除 ${notes.length} 条记忆`;
+  if (notes.length !== 1) return t("memoryNotes.deletedCount", { count: notes.length });
   const raw = (notes[0]?.subject || notes[0]?.content || "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!raw) return "已删除 1 条记忆";
+  if (!raw) return t("memoryNotes.deletedOne");
   const title =
     [...raw].length > 16 ? `${[...raw].slice(0, 16).join("")}…` : raw;
-  return `已删除记忆「${title}」`;
+  return t("memoryNotes.deletedTitle", { title });
 }
 
 /** 界面上要隐藏的记忆 id（待删除 + 正在删）。配合 useSyncExternalStore。 */
@@ -774,7 +784,7 @@ function syncMergedToast() {
     mergedToastId = 0;
     return;
   }
-  const text = `已删除 ${count} 条记忆`;
+  const text = t("memoryNotes.deletedCount", { count });
   if (mergedToastId && toast.isOpen(mergedToastId)) {
     toast.update(mergedToastId, text);
     return;
@@ -783,7 +793,7 @@ function syncMergedToast() {
   let id = 0;
   id = toast.action(
     text,
-    "全部撤销",
+    t("memoryNotes.undoAll"),
     () => {
       // 先把合并的 key 全拿出来再逐个撤销：否则每撤一条都会 syncMergedToast，
       // 而 mergedToastId 已清零，会新建一条「已删除 N 条记忆」又马上收掉（闪烁，CB-111 QA）。
@@ -801,18 +811,20 @@ function syncMergedToast() {
 export async function confirmNoteDelete(note: MemoryNoteView) {
   const title = note.subject ?? note.content.split("\n")[0] ?? "";
   return confirmDialog({
-    title: `删除记忆「${title.length > 40 ? `${title.slice(0, 40)}…` : title}」？`,
-    description: "所有机器人都不会再记得这条内容。删除后 8 秒内可以撤销。",
-    confirmLabel: "删除",
+    title: t("memoryNotes.deleteConfirmTitle", {
+      title: title.length > 40 ? `${title.slice(0, 40)}…` : title,
+    }),
+    description: t("memoryNotes.deleteConfirmDesc"),
+    confirmLabel: t("common.delete"),
     destructive: true,
   });
 }
 
 export async function confirmBulkDelete(count: number, query: string) {
   return confirmDialog({
-    title: `删除和「${query}」有关的 ${count} 条记忆？`,
-    description: "所有机器人都不会再记得这些内容。删除后 8 秒内可以撤销。",
-    confirmLabel: "删除",
+    title: t("memoryNotes.bulkDeleteTitle", { query, count }),
+    description: t("memoryNotes.bulkDeleteDesc"),
+    confirmLabel: t("common.delete"),
     destructive: true,
   });
 }
@@ -820,12 +832,14 @@ export async function confirmBulkDelete(count: number, query: string) {
 export function SearchBox({
   value,
   onChange,
-  placeholder = "搜索记忆",
+  placeholder,
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
 }) {
+  const t = useT();
+  const resolvedPlaceholder = placeholder ?? t("memoryNotes.searchPlaceholder");
   return (
     <div className="relative min-w-[180px] flex-1 sm:max-w-[240px]">
       <IconSearch
@@ -833,10 +847,10 @@ export function SearchBox({
         className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
       />
       <Input
-        aria-label={placeholder}
+        aria-label={resolvedPlaceholder}
         className="pl-8"
         onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         type="search"
         value={value}
       />

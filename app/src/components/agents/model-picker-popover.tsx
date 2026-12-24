@@ -26,6 +26,7 @@ import {
   THREAD_REASONING_EFFORT_OPTIONS,
   type ThreadReasoningEffort,
 } from "@/lib/chat/thread-reasoning-overrides";
+import { useT } from "@/lib/i18n";
 import { useModelCatalogRefresh } from "@/lib/model-selection/hooks";
 import { saveAgentModelMutationOptions } from "@/lib/model-selection/mutations";
 import { modelSelectionKeys } from "@/lib/model-selection/queries";
@@ -130,6 +131,7 @@ export function ModelPickerPopover({
   accountId,
   reasoningEffort,
 }: ModelPickerPopoverProps) {
+  const t = useT();
   const queryClient = useQueryClient();
   const save = useMutation(saveAgentModelMutationOptions(queryClient, agentId));
   const { isAdmin, refresh, refreshing, activeRefreshError, catalogBanner } =
@@ -271,7 +273,7 @@ export function ModelPickerPopover({
         save.mutate(next.id, {
           onError: (err) =>
             toast.error(
-              err instanceof Error ? err.message : "模型没保存上，请重试。",
+              err instanceof Error ? err.message : t("modelPicker.saveFailed"),
             ),
         });
         onOpenChange(false);
@@ -280,7 +282,7 @@ export function ModelPickerPopover({
       value={selected}
     >
       <ComboboxPrimitive.Trigger
-        aria-label="模型选择"
+        aria-label={t("modelPicker.aria")}
         className={pillClassName}
         title={pillTitle}
         type="button"
@@ -311,10 +313,10 @@ export function ModelPickerPopover({
               <div className="model-popover-search">
                 <IconSearch className="size-[var(--icon-sm)] shrink-0 opacity-50" />
                 <ComboboxPrimitive.Input
-                  aria-label="搜索模型"
+                  aria-label={t("modelPicker.searchModels")}
                   autoFocus
                   className="model-popover-input"
-                  placeholder="搜索模型或提供方"
+                  placeholder={t("modelPicker.searchPlaceholder")}
                 />
                 {refreshButton}
               </div>
@@ -429,7 +431,7 @@ export function ModelPickerPopover({
                           toast.error(
                             err instanceof Error
                               ? err.message
-                              : "模型没保存上，请重试。",
+                              : t("modelPicker.saveFailed"),
                           ),
                       });
                       onOpenChange(false);

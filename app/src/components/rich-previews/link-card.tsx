@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useDocumentEvent } from "@/hooks";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import { useT } from "@/lib/i18n";
 import {
   cleanLinkTitle,
   type GivenLinkFields,
@@ -430,6 +431,7 @@ export function LinkCard({
   toolCallId,
   ...rest
 }: LinkCardProps) {
+  const t = useT();
   const given: GivenLinkFields = {
     ...rest,
     siteName: rest.siteName ?? site ?? null,
@@ -604,7 +606,7 @@ export function LinkCard({
       {followup ? (
         // 「追问」是链接的兄弟元素，不嵌在 <a> 里（读屏不会读成链接的一部分；看不见的时候也接不住点击，见 CSS）。
         <button
-          aria-label={`追问 ${title}`}
+          aria-label={t("bubbles.followupAria", { title })}
           className="lc-followup"
           data-testid="card-followup-btn"
           onClick={(event) => {
@@ -615,11 +617,11 @@ export function LinkCard({
               source: `链接 · ${line}`,
             });
           }}
-          title={`针对「${title}」继续追问`}
+          title={t("bubbles.followupTitle", { title })}
           type="button"
         >
           <IconMessageReply aria-hidden="true" className="size-3.5" />
-          <span>{"追问"}</span>
+          <span>{t("bubbles.followup")}</span>
         </button>
       ) : null}
     </div>

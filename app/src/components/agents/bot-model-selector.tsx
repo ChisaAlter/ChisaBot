@@ -15,6 +15,7 @@ import {
   ComboboxList,
   ComboboxTrigger,
 } from "@/components/ui/combobox";
+import { useT } from "@/lib/i18n";
 import {
   shouldRefetchCatalogOnOpen,
   useModelCatalogRefresh,
@@ -74,6 +75,7 @@ function BotModelSettingsRow({
   disabled?: boolean;
   bare?: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const state = useQuery(agentModelQueryOptions(agentId));
@@ -227,7 +229,7 @@ function BotModelSettingsRow({
           value={selected}
         >
           <Button
-            aria-label="模型选择"
+            aria-label={t("modelPicker.aria")}
             className="min-w-0 flex-1 justify-between"
             disabled={selectorDisabled}
             nativeButton
@@ -238,7 +240,7 @@ function BotModelSettingsRow({
             variant="outline"
           >
             <span className="truncate">
-              {state.data.available ? selectedLabel : "外部机器人"}
+              {state.data.available ? selectedLabel : t("modelPicker.externalBot")}
             </span>
           </Button>
           <ComboboxContent
@@ -246,9 +248,9 @@ function BotModelSettingsRow({
             side="top"
           >
             <ComboboxInput
-              aria-label="搜索模型"
+              aria-label={t("modelPicker.searchModels")}
               className="w-full"
-              placeholder="搜索模型名称…"
+              placeholder={t("modelPicker.searchPlaceholder")}
               showTrigger={false}
             />
             {!catalog.data && (catalog.isFetching || refreshing) ? (
@@ -344,7 +346,7 @@ function BotModelSettingsRow({
       ) : null}
       {!state.data.available ? (
         <p className="pt-1 text-xs text-muted-foreground">
-          此外部机器人的模型由其服务管理。
+          {t("modelPicker.externalManaged")}
         </p>
       ) : !saving && !bare ? (
         <p className="pt-1 text-xs text-muted-foreground">

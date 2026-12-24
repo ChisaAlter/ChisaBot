@@ -4,7 +4,7 @@ import { useAsyncAction } from "@/components/ui/async-action";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { useExternalConnection, useTimeout } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import {
   formatAbsoluteTime,
   formatMessageTime,
@@ -29,6 +29,7 @@ function MessageTimestampText({
   absolute: string;
   createdAt: string;
 }) {
+  useLocale();
   const now = useRelativeNow();
   const label = formatMessageTime(createdAt, now);
   return (
@@ -64,6 +65,7 @@ export const MessageTimestamp = memo(function MessageTimestamp({
   createdAt?: string | undefined;
   label?: string | undefined;
 }) {
+  useLocale();
   if (label !== undefined) {
     if (!label) return null;
     if (createdAt) {

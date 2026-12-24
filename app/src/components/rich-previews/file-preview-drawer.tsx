@@ -44,6 +44,7 @@ import {
   useFilePreviewState,
 } from "@/lib/file-preview-store";
 import { markKeyboardFocus } from "@/lib/focus-modality";
+import { useT } from "@/lib/i18n";
 import { markdownComponents } from "@/lib/markdown";
 import { formatBytes } from "@/lib/rich-previews/extract";
 import { remoteFileSizeQueryOptions } from "@/lib/rich-previews/files";
@@ -399,6 +400,7 @@ export function FilePreviewDrawer({
   scopeKey?: string | null | undefined;
   store?: FilePreviewStore | undefined;
 }) {
+  const t = useT();
   const baseId = useId();
   const declaredBotId = useDeclaredBotId();
   const { state, selectTab, closeTab, closeAll } = useFilePreviewState(
@@ -764,7 +766,7 @@ export function FilePreviewDrawer({
             </CopyButton>
           ) : null}
           <button
-            aria-label={`在对话中追问 ${activeTab.name}`}
+            aria-label={t("filePreview.askAria", { name: activeTab.name })}
             className="relative target-min-24 inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted/60 hover:text-foreground"
             data-testid="drawer-followup-btn"
             onClick={() => {
@@ -775,11 +777,11 @@ export function FilePreviewDrawer({
                 source: `文件 · ${activeTab.name}`,
               });
             }}
-            title={`针对「${activeTab.name}」在对话中追问`}
+            title={t("filePreview.askTitle", { name: activeTab.name })}
             type="button"
           >
             <IconMessageReply aria-hidden="true" className="size-3.5" />
-            <span>{"追问"}</span>
+            <span>{t("bubbles.followup")}</span>
           </button>
           <a
             aria-label={`下载 ${activeTab.name}`}

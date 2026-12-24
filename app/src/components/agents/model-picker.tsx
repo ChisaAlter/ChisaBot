@@ -30,6 +30,7 @@ import {
   type ThreadReasoningEffort,
   useThreadReasoningOverride,
 } from "@/lib/chat/thread-reasoning-overrides";
+import { t as translate, useT } from "@/lib/i18n";
 import {
   shouldRefetchCatalogOnOpen,
   useModelCatalogRefreshing,
@@ -83,11 +84,12 @@ function PillFallbackButton({
   reasoningEffort?: ThreadReasoningEffort;
   onOpen?: () => void;
 }) {
+  const t = useT();
   return (
     <button
       aria-expanded={false}
       aria-haspopup="listbox"
-      aria-label="模型选择"
+      aria-label={t("modelPicker.aria")}
       className={className}
       disabled={disabled}
       onClick={onOpen}
@@ -156,10 +158,10 @@ const LazyModelPickerPopover = lazyPart<ModelPickerPopoverProps>(
     onError: (_error, retry, props) => {
       toast.error(
         retry
-          ? "模型选择器加载失败，请点击重试或刷新页面"
-          : "页面已更新，请刷新页面以加载模型选择器",
+          ? translate("modelPicker.loadFailed")
+          : translate("modelPicker.pageUpdated"),
         {
-          label: "刷新页面",
+          label: translate("modelPicker.refreshPage"),
           onClick: () => window.location.reload(),
         },
       );
@@ -174,7 +176,7 @@ const LazyModelPickerPopover = lazyPart<ModelPickerPopoverProps>(
               retry();
             }
           : () => window.location.reload(),
-        retry ? undefined : "页面已更新，点击刷新页面",
+        retry ? undefined : translate("modelPicker.pageUpdatedClick"),
       ),
   },
 );
@@ -190,6 +192,7 @@ function ModelPickerImpl({
   agentId: string;
   disabled?: boolean;
 }) {
+  const t = useT();
   const queryClient = useQueryClient();
   const currentUser = queryClient.getQueryData<AuthenticatedUser>(
     authKeys.currentUser(),
@@ -285,8 +288,15 @@ function ModelPickerImpl({
 
   if (modelMode.kind === "provider_managed") {
     const displayLabel =
-      modelMode.providerModelLabel || "提供方默认模型";
-    const tooltipText = `模型由「${modelMode.effectiveName}」提供方管理${modelMode.providerModelLabel ? `（${modelMode.providerModelLabel}）` : ""}，点击前往提供方设置`;
+      modelMode.providerModelLabel || t("modelPicker.providerDefault");
+    const tooltipText = t("modelPicker.providerManagedTooltip", {
+      name: modelMode.effectiveName,
+      detail: modelMode.providerModelLabel
+        ? t("modelPicker.providerManagedDetail", {
+            label: modelMode.providerModelLabel,
+          })
+        : "",
+    });
     return (
       <Tooltip>
         <TooltipTrigger
@@ -313,7 +323,7 @@ function ModelPickerImpl({
   if (state.isPending) {
     return (
       <span
-        aria-label="正在加载模型"
+        aria-label={t("modelPicker.loading")}
         className="model-pill model-pill-loading"
         role="status"
       >
@@ -326,10 +336,10 @@ function ModelPickerImpl({
       <button
         className="model-pill model-pill-warn"
         onClick={() => void state.refetch()}
-        title={state.error?.message ?? "无法加载模型设置"}
+        title={state.error?.message ?? t("modelPicker.loadSettingsFailed")}
         type="button"
       >
-        <span className="truncate">模型加载失败 · 重试</span>
+        <span className="truncate">{t("modelPicker.loadFailedRetry")}</span>
       </button>
     );
   }
@@ -337,10 +347,10 @@ function ModelPickerImpl({
     return (
       <span
         className="model-pill model-pill-static"
-        title="此外部机器人的模型由其服务管理。"
+        title={t("modelPicker.externalManaged")}
       >
         <ProviderMark provider="" />
-        <span className="model-pill-name truncate">外部服务模型</span>
+        <span className="model-pill-name truncate">{t("modelPicker.externalModel")}</span>
       </span>
     );
   }

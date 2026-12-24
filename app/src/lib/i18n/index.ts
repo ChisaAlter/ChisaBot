@@ -128,7 +128,14 @@ export function t(
   locale: Locale = currentLocale,
 ): string {
   const table = MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE];
-  const template = table[key] || MESSAGES[DEFAULT_LOCALE][key] || key;
+  const pluralKey = (
+    params?.count === 1 ? `${key}.one` : key
+  ) as MessageKey;
+  const resolved =
+    table[pluralKey] && MESSAGES[DEFAULT_LOCALE][pluralKey]
+      ? pluralKey
+      : key;
+  const template = table[resolved] || MESSAGES[DEFAULT_LOCALE][resolved] || key;
   if (!params) return template;
   return template.replace(/\{(\w+)\}/g, (match, name: string) => {
     const value = params[name];

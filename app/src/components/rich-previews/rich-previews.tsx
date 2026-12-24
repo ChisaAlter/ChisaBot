@@ -60,6 +60,7 @@ import {
   useFilePreviewOpener,
 } from "@/lib/file-preview-store";
 import { markKeyboardFocus } from "@/lib/focus-modality";
+import { useT } from "@/lib/i18n";
 import { readImageDims } from "@/lib/image-dims";
 import { markdownComponents } from "@/lib/markdown";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
@@ -1403,6 +1404,7 @@ function FileCardInner({
   /** 可选显式工作区路径（如 `/workspace/src/main.ts`），参与侧边多标签去重与右键复制。 */
   workspacePath?: string;
 }) {
+  const t = useT();
   const label = name || lastSegment(url) || "未命名文件";
   const ext = (
     extensionOf(label) ||
@@ -1629,7 +1631,7 @@ function FileCardInner({
         <IconCopy className="size-4" />
       </button>
       <button
-        aria-label={`追问 ${label}`}
+        aria-label={t("bubbles.followupAria", { title: label })}
         className="rp-file-dl relative target-min-24"
         data-testid="card-followup-btn"
         onClick={(e) => {
@@ -1639,7 +1641,7 @@ function FileCardInner({
             source: `文件 · ${label}`,
           });
         }}
-        title={`针对「${label}」继续追问`}
+        title={t("bubbles.followupTitle", { title: label })}
         type="button"
       >
         <IconMessageReply className="size-4" />
@@ -1680,11 +1682,11 @@ function FileCardInner({
               </div>
               <div className="chat-doc-dialog-actions mr-7">
                 <button
-                  aria-label={`追问 ${label}`}
+                  aria-label={t("bubbles.followupAria", { title: label })}
                   className="rp-file-dl relative target-min-24"
                   data-testid="pdf-dialog-followup-btn"
                   onClick={triggerFileFollowup}
-                  title={`针对「${label}」继续追问`}
+                  title={t("bubbles.followupTitle", { title: label })}
                   type="button"
                 >
                   <IconMessageReply className="size-4" />
@@ -1719,11 +1721,11 @@ function FileCardInner({
               </div>
               <div className="chat-doc-dialog-actions mr-7">
                 <button
-                  aria-label={`追问 ${label}`}
+                  aria-label={t("bubbles.followupAria", { title: label })}
                   className="rp-file-dl relative target-min-24"
                   data-testid="docx-dialog-followup-btn"
                   onClick={triggerFileFollowup}
-                  title={`针对「${label}」继续追问`}
+                  title={t("bubbles.followupTitle", { title: label })}
                   type="button"
                 >
                   <IconMessageReply className="size-4" />
@@ -1768,11 +1770,11 @@ function FileCardInner({
                   </CopyButton>
                 ) : null}
                 <button
-                  aria-label={`追问 ${label}`}
+                  aria-label={t("bubbles.followupAria", { title: label })}
                   className="rp-file-dl relative target-min-24"
                   data-testid="text-dialog-followup-btn"
                   onClick={triggerFileFollowup}
-                  title={`针对「${label}」继续追问`}
+                  title={t("bubbles.followupTitle", { title: label })}
                   type="button"
                 >
                   <IconMessageReply className="size-4" />

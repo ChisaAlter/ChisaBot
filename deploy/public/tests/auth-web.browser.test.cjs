@@ -154,6 +154,9 @@ test("login page follows browser language and stored locale", async (t) => {
       .trim(),
     "ChisaBot Workspace Terms of Service Privacy Policy Help",
   );
+  const noscript = await enPage.locator("noscript").textContent();
+  assert.ok(noscript.includes("请启用浏览器的 JavaScript 后登录。"));
+  assert.ok(noscript.includes("Enable JavaScript in your browser to sign in."));
 
   const zhPage = await openPage(t, 768, 1024, { locale: "zh-CN" });
   await zhPage.addInitScript(() => {

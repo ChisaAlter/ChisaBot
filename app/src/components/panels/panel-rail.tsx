@@ -60,6 +60,7 @@ import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import { currentDraftFileAccount, setBotUi } from "@/lib/chat/ui-memory";
 import { desktopWindow } from "@/lib/desktop-window";
 import { matchesHotkey } from "@/lib/hotkeys/hotkeys";
+import { useT } from "@/lib/i18n";
 import { KeptVisibleContext, useKeptVisible } from "@/lib/kept-visible";
 import {
   lastHistoryEventWasPop,
@@ -524,6 +525,7 @@ function storedWidth() {
  * edge; the width is kept in localStorage.
  */
 export function PanelRail({ className }: { className?: string }) {
+  const t = useT();
   const [width, setWidth] = useState(storedWidth);
   const [dragging, setDragging] = useState(false);
   const open = usePanelRailOpen();
@@ -784,7 +786,7 @@ export function PanelRail({ className }: { className?: string }) {
     <ScopedErrorBoundary
       resetKey={railBotId ?? ""}
       scope="sidebar"
-      title="右栏暂时无法显示"
+      title={t("panelRail.errorTitle")}
       variant="sidebar"
     >
       <PanelRailBody
@@ -817,10 +819,10 @@ export function PanelRail({ className }: { className?: string }) {
           style={{ width: cardWidth }}
         >
           <SheetTitle className="sr-only">
-            {computerOn ? computerTitle : "动态与面板"}
+            {computerOn ? computerTitle : t("panelRail.title")}
           </SheetTitle>
           <SheetDescription className="sr-only">
-            {"当前机器人的执行动态、任务与自定义面板"}
+            {t("panelRail.description")}
           </SheetDescription>
           {panelBody}
         </SheetContent>
@@ -833,7 +835,7 @@ export function PanelRail({ className }: { className?: string }) {
   return (
     <aside
       aria-hidden={open ? undefined : true}
-      aria-label={"动态与面板"}
+      aria-label={t("panelRail.title")}
       className={cn(
         "glass-rail a-rail relative flex h-full min-h-0 shrink-0 flex-col",
         dragging && "select-none is-dragging",
@@ -853,7 +855,7 @@ export function PanelRail({ className }: { className?: string }) {
     >
       {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter has no native element. */}
       <div
-        aria-label={"拖动调整面板栏宽度"}
+        aria-label={t("panelRail.resizeAria")}
         aria-orientation="vertical"
         aria-valuemax={MAX_WIDTH}
         aria-valuemin={MIN_WIDTH}

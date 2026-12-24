@@ -101,7 +101,7 @@ import {
   usePendingBot,
 } from "@/lib/chat/pending-switch";
 import { botUi } from "@/lib/chat/ui-memory";
-import { t, useT } from "@/lib/i18n";
+import { t, useLocale, useT } from "@/lib/i18n";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
@@ -285,6 +285,7 @@ function ChannelRow({
   emphasis: MessageListEmphasis;
 }) {
   const shouldReduceMotion = useSharedReducedMotion();
+  useLocale();
   const now = useRelativeNow();
   // Whether this row is unread, as a boolean, for the same reason `Channel` computes `isOpen`
   // that way: navigating re-renders the rows whose answer changed, not the whole roster.
