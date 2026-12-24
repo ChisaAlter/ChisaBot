@@ -60,6 +60,12 @@ import { mountDesktopConnectionFailure } from "./desktop-connection-failure";
 import { createTranscriptionProvider } from "./dictation/provider";
 import { createDictationRoutes } from "./dictation/routes";
 import { markEventStreamUnbuffered } from "./event-stream-headers";
+import { createExternalMcpRoutes } from "./external-api/mcp";
+import {
+  createApiTokenRoutes,
+  createExternalApiRoutes,
+} from "./external-api/routes";
+import { createApiTokenStore } from "./external-api/token-store";
 import { localizeMessageForRequest } from "./i18n";
 import { logger } from "./lib/logger";
 import { sseConnections } from "./lib/sse";
@@ -108,6 +114,7 @@ import {
 import { mountStaticApp } from "./runtime/static-app";
 import {
   applySecurityHeaders,
+  createPrincipalRateLimiter,
   requestIsHttps,
 } from "./security/http-hardening";
 import { createSandboxRenderRoutes } from "./security/sandbox-render";
@@ -759,6 +766,39 @@ export function createApp(
       createLocalMigrationRoutes(options.localMigration, requireUser),
     );
   }
+
+  const externalApiTokenStore = attachmentDatabase
+    ? createApiTokenStore(attachmentDatabase)
+    : undefined;
+  app.route(
+    "/api/settings/api-tokens",
+    createApiTokenRoutes({
+      config,
+      database: attachmentDatabase,
+      requireUser,
+      ...(auditStore ? { auditStore } : {}),
+    }),
+  );
+  const externalApiRateLimiter =
+    config.externalApi.rateLimitPerMinute > 0
+      ? createPrincipalRateLimiter({
+          limit: config.externalApi.rateLimitPerMinute,
+          windowMs: 60_000,
+        })
+      : null;
+  const externalApiDeps = {
+    config,
+    database: attachmentDatabase,
+    limiter: externalApiRateLimiter,
+    ...(externalApiTokenStore ? { tokenStore: externalApiTokenStore } : {}),
+    ...(auditStore ? { auditStore } : {}),
+    ...(roleRepository ? { roleRepository } : {}),
+    ...(conversationHandler ? { conversationHandler } : {}),
+    ...(localBackend ? { localBackend } : {}),
+    ...(agentProfileStore ? { agentProfileStore } : {}),
+  };
+  app.route("/api/v1", createExternalApiRoutes(externalApiDeps));
+  app.route("/api/mcp", createExternalMcpRoutes(externalApiDeps));
 
   for (const [path, routes] of options.extraRoutes?.({ requireUser }) ?? []) {
     app.route(path, routes);

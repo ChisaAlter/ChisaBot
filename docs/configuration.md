@@ -40,6 +40,8 @@
 | `CHISABOT_ALLOW_FAKE_IP` | 关 | 服务端 | 允许 Fake-IP/Tailscale 地址解析（配合网络守卫） |
 | `CHISABOT_ACCOUNTS_UI` | 自动 | 服务端 | 是否显示账号管理 UI |
 | `CHISABOT_EXTRAS` | 空 | 服务端 | 启用的可选功能模块（逗号分隔） |
+| `CHISABOT_EXTERNAL_API` | 关 | 服务端 | 开启 `/api/v1/*` REST/SSE 与 `/api/mcp` MCP server（详见 [external-api.md](external-api.md)） |
+| `CHISABOT_EXTERNAL_API_RATE_LIMIT_PER_MINUTE` | `120` | 服务端 | 每枚外部 API 令牌每分钟请求上限；`0` 关闭令牌级限流 |
 | `CHISABOT_ACCESSIBILITY_DISABLED` | 关 | 服务端 | 关闭无障碍相关分析/辅助行为 |
 | `CHISABOT_ORGANIZATION_AUTH_URL` | 空 | 服务端 | 组织认证服务地址 |
 | `CHISABOT_GATEWAY_SECRET` / `CHISABOT_GATEWAY_SECRET_FILE` | 空 | 网关 | 认证网关共享密钥 |

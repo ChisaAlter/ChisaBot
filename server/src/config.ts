@@ -1,6 +1,7 @@
 /** Runtime storage is chosen explicitly at the boot boundary. */
 
 import { selectedAgentKernel } from "../../shared/agent-kernel";
+import { EXTERNAL_API_DEFAULT_RATE_LIMIT_PER_MINUTE } from "../../shared/external-api";
 import { useSecureCookies as decideSecureCookies } from "../../shared/secure-cookies";
 import { type SpeechConfig, speechConfigFromEnv } from "./audio/speech-service";
 import {
@@ -384,6 +385,16 @@ export type DeploymentConfig = {
    * 工作流也不再给机器人工具。代码、接口和数据都保留，打开即恢复。
    */
   extras?: readonly ChisabotExtra[];
+  /**
+   * External REST/SSE API, MCP server and CLI access (CHISABOT_EXTERNAL_API=1).
+   *
+   * Off by default. When off, `/api/v1/*` and `/api/mcp` answer 404 and no token can be used;
+   * token management in Settings stays available so tokens can be prepared in advance.
+   */
+  externalApi: {
+    enabled: boolean;
+    rateLimitPerMinute: number;
+  };
   /**
    * Where the built app is, when this process serves it.
    *
@@ -2101,6 +2112,25 @@ export function loadConfig(
       (optional(environment, "CHISABOT_ACCOUNTS_UI") ?? "").toLowerCase(),
     ),
     extras: parseChisabotExtras(optional(environment, "CHISABOT_EXTRAS")),
+    externalApi: {
+      enabled: booleanFlag(environment, "CHISABOT_EXTERNAL_API", false),
+      rateLimitPerMinute: (() => {
+        const raw = optional(
+          environment,
+          "CHISABOT_EXTERNAL_API_RATE_LIMIT_PER_MINUTE",
+        );
+        if (raw === undefined) {
+          return EXTERNAL_API_DEFAULT_RATE_LIMIT_PER_MINUTE;
+        }
+        const value = Number(raw);
+        if (!Number.isSafeInteger(value) || value < 0) {
+          throw new Error(
+            "CHISABOT_EXTERNAL_API_RATE_LIMIT_PER_MINUTE must be a non-negative integer",
+          );
+        }
+        return value;
+      })(),
+    },
     ...(optional(environment, "APP_DIST_DIR")
       ? { appDistDir: optional(environment, "APP_DIST_DIR") as string }
       : {}),

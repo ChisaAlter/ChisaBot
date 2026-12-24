@@ -61,7 +61,8 @@
     "prepare": "bun -e \"if(await Bun.file('scripts/setup-githooks.ts').exists())(await import('./scripts/setup-githooks.ts')).configureGitHooksIfUnset()\"",
     "audit": "bun audit --audit-level=high",
     "license:report": "node scripts/license-report.mjs",
-    "check:licenses": "node scripts/check-licenses.mjs"
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "cli": "bun scripts/chisabot.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
@@ -105,5 +106,8 @@
   },
   "patchedDependencies": {
     "prompt-area@0.7.1": "patches/prompt-area@0.7.1.patch"
+  },
+  "bin": {
+    "chisabot": "./bin/chisabot"
   }
 }

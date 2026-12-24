@@ -45,6 +45,10 @@ export const REFUSED_EVENT_TYPES = [
   "credential.rotation_refused",
   /** A revoked person still holding a bookmark, or an address outside the deployment. */
   "session.refused",
+  /** An external API caller with a missing, invalid, expired or revoked bearer token. */
+  "external_api.auth_failed",
+  /** An external API caller over its per-token rate limit. */
+  "external_api.rate_limited",
 ] as const;
 
 /**

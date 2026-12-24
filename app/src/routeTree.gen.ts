@@ -36,6 +36,7 @@ import { Route as AuthedAdminSystemUpdateRouteImport } from './routes/_authed/ad
 import { Route as AuthedSettingsIndexRouteImport } from './routes/_authed/settings/index'
 import { Route as AuthedSettingsAccountRouteImport } from './routes/_authed/settings/account'
 import { Route as AuthedSettingsAgentProvidersRouteImport } from './routes/_authed/settings/agent-providers'
+import { Route as AuthedSettingsApiTokensRouteImport } from './routes/_authed/settings/api-tokens'
 import { Route as AuthedSettingsApprovalsRouteImport } from './routes/_authed/settings/approvals'
 import { Route as AuthedSettingsComposerRouteImport } from './routes/_authed/settings/composer'
 import { Route as AuthedSettingsConnectionRouteImport } from './routes/_authed/settings/connection'
@@ -213,6 +214,11 @@ const AuthedSettingsAgentProvidersRoute =
     path: '/agent-providers',
     getParentRoute: () => AuthedSettingsRouteRoute,
   } as any)
+const AuthedSettingsApiTokensRoute = AuthedSettingsApiTokensRouteImport.update({
+  id: '/api-tokens',
+  path: '/api-tokens',
+  getParentRoute: () => AuthedSettingsRouteRoute,
+} as any)
 const AuthedSettingsApprovalsRoute = AuthedSettingsApprovalsRouteImport.update({
   id: '/approvals',
   path: '/approvals',
@@ -461,6 +467,7 @@ export interface FileRoutesByFullPath {
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
   '/settings/account': typeof AuthedSettingsAccountRoute
   '/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
+  '/settings/api-tokens': typeof AuthedSettingsApiTokensRoute
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
@@ -527,6 +534,7 @@ export interface FileRoutesByTo {
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
   '/settings/account': typeof AuthedSettingsAccountRoute
   '/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
+  '/settings/api-tokens': typeof AuthedSettingsApiTokensRoute
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
@@ -597,6 +605,7 @@ export interface FileRoutesById {
   '/_authed/admin/system-update': typeof AuthedAdminSystemUpdateRoute
   '/_authed/settings/account': typeof AuthedSettingsAccountRoute
   '/_authed/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
+  '/_authed/settings/api-tokens': typeof AuthedSettingsApiTokensRoute
   '/_authed/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/_authed/settings/composer': typeof AuthedSettingsComposerRoute
   '/_authed/settings/connection': typeof AuthedSettingsConnectionRoute
@@ -668,6 +677,7 @@ export interface FileRouteTypes {
     | '/admin/system-update'
     | '/settings/account'
     | '/settings/agent-providers'
+    | '/settings/api-tokens'
     | '/settings/approvals'
     | '/settings/composer'
     | '/settings/connection'
@@ -734,6 +744,7 @@ export interface FileRouteTypes {
     | '/admin/system-update'
     | '/settings/account'
     | '/settings/agent-providers'
+    | '/settings/api-tokens'
     | '/settings/approvals'
     | '/settings/composer'
     | '/settings/connection'
@@ -803,6 +814,7 @@ export interface FileRouteTypes {
     | '/_authed/admin/system-update'
     | '/_authed/settings/account'
     | '/_authed/settings/agent-providers'
+    | '/_authed/settings/api-tokens'
     | '/_authed/settings/approvals'
     | '/_authed/settings/composer'
     | '/_authed/settings/connection'
@@ -1045,6 +1057,13 @@ declare module '@tanstack/react-router' {
       path: '/agent-providers'
       fullPath: '/settings/agent-providers'
       preLoaderRoute: typeof AuthedSettingsAgentProvidersRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
+    '/_authed/settings/api-tokens': {
+      id: '/_authed/settings/api-tokens'
+      path: '/api-tokens'
+      fullPath: '/settings/api-tokens'
+      preLoaderRoute: typeof AuthedSettingsApiTokensRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/approvals': {
@@ -1391,6 +1410,7 @@ const AuthedAdminRouteRouteWithChildren =
 interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsAccountRoute: typeof AuthedSettingsAccountRoute
   AuthedSettingsAgentProvidersRoute: typeof AuthedSettingsAgentProvidersRoute
+  AuthedSettingsApiTokensRoute: typeof AuthedSettingsApiTokensRoute
   AuthedSettingsApprovalsRoute: typeof AuthedSettingsApprovalsRoute
   AuthedSettingsComposerRoute: typeof AuthedSettingsComposerRoute
   AuthedSettingsConnectionRoute: typeof AuthedSettingsConnectionRoute
@@ -1419,6 +1439,7 @@ interface AuthedSettingsRouteRouteChildren {
 const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsAccountRoute: AuthedSettingsAccountRoute,
   AuthedSettingsAgentProvidersRoute: AuthedSettingsAgentProvidersRoute,
+  AuthedSettingsApiTokensRoute: AuthedSettingsApiTokensRoute,
   AuthedSettingsApprovalsRoute: AuthedSettingsApprovalsRoute,
   AuthedSettingsComposerRoute: AuthedSettingsComposerRoute,
   AuthedSettingsConnectionRoute: AuthedSettingsConnectionRoute,

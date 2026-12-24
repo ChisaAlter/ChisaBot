@@ -108,6 +108,7 @@ bun run check:licenses
 | [配置参考](docs/configuration.md) | 环境变量、默认值、作用域与安全建议 |
 | [系统架构](docs/architecture.md) | Web、服务端、DSH 插件、设备节点与 Android 的依赖边界 |
 | [IM 接入](docs/im.md) · [自动化](docs/automation.md) | 接入消息渠道，配置定时任务、事件触发器和工作流 |
+| [外部 API / MCP / CLI](docs/external-api.md) | 默认关闭的外部 REST/SSE API、MCP Streamable HTTP 与 `chisabot` CLI（Bearer 令牌、scope、限流与审计） |
 | [在线更新](docs/online-update.md) · [升级指南](docs/upgrade.md) | 检查当前版本，判断网页刷新、客户端安装和服务端更新的区别 |
 | [部署手册](docs/deploy.md) | 容器化部署（Docker + s6）、PostgreSQL / PGlite 迁移、DSH 运行时、公网网关、备份与回滚 |
 | [数据保留](docs/data-retention.md) | 会话、事件、审计、附件与账号删除的保留策略 |
