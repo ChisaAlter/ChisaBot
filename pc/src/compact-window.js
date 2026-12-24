@@ -132,6 +132,8 @@ function createCompactController({ screen, onChange, animate }) {
   const states = new WeakMap();
   /** 小窗里最大化/全屏离开小窗时记下进入小窗前的位置，还原/退出全屏时放回宽屏，避免窗口停在小窗尺寸却不再算小窗。 */
   const pendingRestore = new WeakMap();
+  /** 最近一次进入小窗前的宽屏位置：Windows 最大化时 resize 先于 maximize 触发，离开小窗后仍要能补记 pendingRestore。 */
+  const lastCompactRestore = new WeakMap();
   /** 进行中的窗口动画：enter/leave 互相打断、窗口关闭时取消。 */
   const anims = new WeakMap();
   /** 同步执行 enter/leave 几何变更期间置位，用于屏蔽中间态 unmaximize/maximize 触发的冗余 IPC。 */
@@ -193,7 +195,10 @@ function createCompactController({ screen, onChange, animate }) {
     const state = states.get(win);
     if (!state) return;
     states.delete(win);
-    if (restore) pendingRestore.delete(win);
+    if (restore) {
+      pendingRestore.delete(win);
+      lastCompactRestore.delete(win);
+    }
     // 进入动画还在跑就打断——窗口已经不算小窗了，别再把它往小窗里拉。
     cancelAnim(win);
     if (!win.isDestroyed()) {
@@ -245,6 +250,7 @@ function createCompactController({ screen, onChange, animate }) {
     const restoreBounds =
       pending ??
       (maximized || fullScreen ? win.getNormalBounds() : currentBounds);
+    lastCompactRestore.set(win, restoreBounds);
     const display = screen.getDisplayMatching(currentBounds);
     const area = display.workArea;
     const [minWidth, minHeight] = win.getMinimumSize();
@@ -309,14 +315,16 @@ function createCompactController({ screen, onChange, animate }) {
     const bail = () => {
       clearResizeThrottle();
       const state = states.get(win);
-      if (!state) return;
-      if (!win.isDestroyed?.()) pendingRestore.set(win, state.restore.bounds);
-      leave(win, { restore: false });
+      const restoreBounds = state?.restore.bounds ?? lastCompactRestore.get(win);
+      if (!restoreBounds) return;
+      if (!win.isDestroyed?.()) pendingRestore.set(win, restoreBounds);
+      if (state) leave(win, { restore: false });
     };
     const restorePending = () => {
       const bounds = pendingRestore.get(win);
       if (!bounds) return;
       pendingRestore.delete(win);
+      lastCompactRestore.delete(win);
       if (win.isDestroyed?.() || isCompact(win)) return;
       if (win.isMaximized?.() || win.isFullScreen?.()) return;
       const current = win.getBounds();
@@ -330,6 +338,9 @@ function createCompactController({ screen, onChange, animate }) {
       if (!state || state.applying || win.isDestroyed?.()) return;
       if (win.getBounds().width > LEAVE_WIDTH) {
         clearResizeThrottle();
+        if (win.isMaximized?.() || win.isFullScreen?.()) {
+          pendingRestore.set(win, state.restore.bounds);
+        }
         leave(win, { restore: false });
       }
     };
@@ -361,6 +372,7 @@ function createCompactController({ screen, onChange, animate }) {
       restoring.delete(win);
       states.delete(win);
       pendingRestore.delete(win);
+      lastCompactRestore.delete(win);
     });
   }
 

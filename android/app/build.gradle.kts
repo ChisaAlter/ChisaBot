@@ -81,8 +81,8 @@ android {
         applicationId = "cn.ayase.chisabot"
         minSdk = if (enableNshNative) 26 else 24
         targetSdk = 36
-        versionCode = 405        // 只增不减（已安装的 Android 按它判断更新）；2026-10-12 版本号重置为 0.1.0 时从 206 接着往上
-        versionName = "0.1.225"
+        versionCode = 406        // 只增不减（已安装的 Android 按它判断更新）；2026-10-12 版本号重置为 0.1.0 时从 206 接着往上
+        versionName = "0.1.226"
         buildConfigField("String", "DEFAULT_SERVER", quoted(defaultServer))
         buildConfigField("String", "UPDATE_FEED", quoted(updateFeed))
         buildConfigField("boolean", "NSH_ENABLED", enableNshNative.toString())

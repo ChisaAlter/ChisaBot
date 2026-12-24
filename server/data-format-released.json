@@ -1,5 +1,10 @@
 {
-  "version": "0.1.225",
+  "version": "0.1.226",
   "writes": 1,
-  "reads": 1
+  "reads": 1,
+  "previous": {
+    "version": "0.1.225",
+    "writes": 1,
+    "reads": 1
+  }
 }

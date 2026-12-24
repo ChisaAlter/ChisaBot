@@ -875,7 +875,21 @@ describe("window-bounds debounce & compact-window resize throttle", () => {
       onChange: () => {},
     });
     ctrl.watch(win);
-    return { win, ctrl, bounds: () => ({ ...bounds }) };
+    return {
+      win,
+      ctrl,
+      bounds: () => ({ ...bounds }),
+      emit,
+      setBounds: (next) => {
+        bounds = { ...next };
+      },
+      setMaximized: (value) => {
+        maximized = value;
+      },
+      setFullScreenFlag: (value) => {
+        fullScreen = value;
+      },
+    };
   }
 
   it("restores pre-compact bounds when unmaximizing after maximizing from compact", () => {
@@ -901,6 +915,56 @@ describe("window-bounds debounce & compact-window resize throttle", () => {
     assert.equal(ctrl.isCompact(win), false);
     win.setFullScreen(false);
     assert.deepEqual(bounds(), wide);
+  });
+
+  it("restores pre-compact bounds when Windows emits resize before maximize/unmaximize", () => {
+    const wide = { x: 100, y: 100, width: 1280, height: 840 };
+    const compact = { x: 1480, y: 100, width: 420, height: 860 };
+    const maximizedBounds = { x: 0, y: 0, width: 1920, height: 1080 };
+    const {
+      win,
+      ctrl,
+      bounds,
+      emit,
+      setBounds,
+      setMaximized,
+      setFullScreenFlag,
+    } = createCompactFakeWindow(wide);
+    ctrl.toggle(win);
+    assert.equal(ctrl.isCompact(win), true);
+    assert.ok(bounds().width <= 640);
+
+    // Windows 最大化：resize（此时 isMaximized() 已为 true）先于 maximize 事件。
+    setMaximized(true);
+    setBounds(maximizedBounds);
+    emit("resize");
+    emit("maximize");
+    assert.equal(ctrl.isCompact(win), false);
+    assert.equal(win.isMaximized(), true);
+
+    // 还原时同样先 resize 回小窗尺寸，再触发 unmaximize。
+    setMaximized(false);
+    setBounds(compact);
+    emit("resize");
+    emit("unmaximize");
+    assert.equal(win.isMaximized(), false);
+    assert.deepEqual(bounds(), wide);
+    assert.equal(ctrl.isCompact(win), false);
+
+    // 全屏路径保持同样的恢复行为。
+    ctrl.toggle(win);
+    assert.equal(ctrl.isCompact(win), true);
+    setFullScreenFlag(true);
+    setBounds(maximizedBounds);
+    emit("resize");
+    emit("enter-full-screen");
+    assert.equal(ctrl.isCompact(win), false);
+    setFullScreenFlag(false);
+    setBounds(compact);
+    emit("resize");
+    emit("leave-full-screen");
+    assert.deepEqual(bounds(), wide);
+    assert.equal(ctrl.isCompact(win), false);
   });
 
   it("keeps pre-compact bounds when entering compact again while maximized after compact", () => {
