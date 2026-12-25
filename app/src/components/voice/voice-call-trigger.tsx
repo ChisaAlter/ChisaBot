@@ -1,6 +1,7 @@
 import { IconPhoneCall } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { memo } from "react";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { voiceStatusQueryOptions } from "@/lib/voice/call-client";
 
@@ -16,6 +17,7 @@ export const VoiceCallTriggerButton = memo(function VoiceCallTriggerButton({
   disabled?: boolean;
   onOpen: () => void;
 }) {
+  const t = useT();
   const voiceStatus = useQuery(voiceStatusQueryOptions());
   if (!voiceStatus.data?.ready) {
     return null;
@@ -23,7 +25,7 @@ export const VoiceCallTriggerButton = memo(function VoiceCallTriggerButton({
 
   return (
     <button
-      aria-label="发起实时语音通话"
+      aria-label={t("voice.trigger.aria")}
       className={cn(
         "perm-chip inline-flex items-center gap-1.5 text-foreground/80 transition-colors hover:text-foreground",
         disabled && "pointer-events-none opacity-50",
@@ -31,11 +33,11 @@ export const VoiceCallTriggerButton = memo(function VoiceCallTriggerButton({
       data-testid="voice-call-trigger"
       disabled={disabled}
       onClick={onOpen}
-      title="与当前机器人发起双向实时语音通话（支持随时插话打断）"
+      title={t("voice.trigger.title")}
       type="button"
     >
       <IconPhoneCall className="size-3.5" />
-      <span className="perm-chip-label">{"语音通话"}</span>
+      <span className="perm-chip-label">{t("voice.trigger.label")}</span>
     </button>
   );
 });

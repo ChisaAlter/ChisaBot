@@ -60,7 +60,7 @@ import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import { currentDraftFileAccount, setBotUi } from "@/lib/chat/ui-memory";
 import { desktopWindow } from "@/lib/desktop-window";
 import { matchesHotkey } from "@/lib/hotkeys/hotkeys";
-import { useT } from "@/lib/i18n";
+import { type MessageKey, t, useT } from "@/lib/i18n";
 import { KeptVisibleContext, useKeptVisible } from "@/lib/kept-visible";
 import {
   lastHistoryEventWasPop,
@@ -456,58 +456,64 @@ export type PanelPreset = {
 };
 
 /** 右栏「新建面板」中的推荐预设，支持按页轮换。 */
-export const PANEL_PRESETS: readonly PanelPreset[] = [
+const PANEL_PRESET_KEYS: readonly {
+  label: MessageKey;
+  prompt: MessageKey;
+}[] = [
   {
-    label: "☀️ 今日晨报看板",
-    prompt:
-      "请帮我创建一个「今日晨报与待办概览」右侧实时面板，汇总天气、今日日程与待办事项",
+    label: "panelRail.preset.morningBrief.label",
+    prompt: "panelRail.preset.morningBrief.prompt",
   },
   {
-    label: "📈 BTC 与黄金行情",
-    prompt:
-      "请帮我创建一个「比特币与黄金实时价格」右侧面板，每 15 分钟自动刷新",
+    label: "panelRail.preset.btcGold.label",
+    prompt: "panelRail.preset.btcGold.prompt",
   },
   {
-    label: "🌤️ 天气与汇率",
-    prompt: "请帮我创建一个「城市实时天气与主要汇率」右侧面板",
+    label: "panelRail.preset.weatherRates.label",
+    prompt: "panelRail.preset.weatherRates.prompt",
   },
   {
-    label: "🖥️ 服务器状态监控",
-    prompt: "请帮我创建一个「服务器 CPU / 内存 / 磁盘负载」右侧实时监控面板",
+    label: "panelRail.preset.serverStatus.label",
+    prompt: "panelRail.preset.serverStatus.prompt",
   },
   {
-    label: "📰 科技热点速览",
-    prompt:
-      "请帮我创建一个「今日 AI 与科技头条」右侧面板，每小时自动刷新最新要闻",
+    label: "panelRail.preset.techNews.label",
+    prompt: "panelRail.preset.techNews.prompt",
   },
   {
-    label: "📦 GitHub 仓库动态",
-    prompt: "请帮我创建一个「GitHub 关注仓库最新提交与 Issue」右侧面板",
+    label: "panelRail.preset.githubActivity.label",
+    prompt: "panelRail.preset.githubActivity.prompt",
   },
   {
-    label: "⏱️ 倒计时与纪念日",
-    prompt: "请帮我创建一个「重要截止日与项目里程碑倒计时」右侧面板",
+    label: "panelRail.preset.countdown.label",
+    prompt: "panelRail.preset.countdown.prompt",
   },
   {
-    label: "📬 邮件与日程摘要",
-    prompt: "请帮我创建一个「今日未读重要邮件与接下来日程」右侧实时面板",
+    label: "panelRail.preset.mailDigest.label",
+    prompt: "panelRail.preset.mailDigest.prompt",
   },
   {
-    label: "💹 美股与指数看板",
-    prompt: "请帮我创建一个「纳斯达克、标普 500 与热门科技股行情」右侧面板",
+    label: "panelRail.preset.usStocks.label",
+    prompt: "panelRail.preset.usStocks.prompt",
   },
 ];
 
 export function panelPresetBatch(
   batchIndex: number,
   pageSize = 3,
+  translate: (key: MessageKey) => string = t,
 ): PanelPreset[] {
-  const total = PANEL_PRESETS.length;
+  const total = PANEL_PRESET_KEYS.length;
   if (total === 0 || pageSize <= 0) return [];
   const batches = Math.ceil(total / pageSize);
   const normalized = ((batchIndex % batches) + batches) % batches;
   const start = normalized * pageSize;
-  return PANEL_PRESETS.slice(start, start + pageSize);
+  return PANEL_PRESET_KEYS.slice(start, start + pageSize).map(
+    ({ label, prompt }) => ({
+      label: translate(label),
+      prompt: translate(prompt),
+    }),
+  );
 }
 
 function clampRailWidth(raw: number): number | null {
@@ -733,7 +739,9 @@ export function PanelRail({ className }: { className?: string }) {
   // 浏览器深链接和手动接管共用 watch。退出后回到之前的动态或面板。
   const chat = useCurrentBotChat();
   const computerOn = Boolean(chat?.computerOpen);
-  const computerTitle = chat?.canComputer ? "浏览器与文件" : "操作记录";
+  const computerTitle = chat?.canComputer
+    ? t("panelRail.computerTitle.browserFiles")
+    : t("panelRail.computerTitle.activity");
   /*
    * 窄屏抽屉的状态模型（CB-098 QA 第三轮）：
    *  - 抽屉只占一条历史记录（overlay-back 的标记）；抽屉里切标签一律 replace。
@@ -919,6 +927,7 @@ const PanelRailBody = memo(function PanelRailBody({
   /** 窄窗口抽屉：面板看板永远单列。 */
   drawer: boolean;
 }) {
+  const t = useT();
   const { botId } = usePanelBot();
   // CB-100c：机器人名单还在加载时不说「还没有可用的机器人」（首屏会闪一下这句假话）。
   const rosterPending = useQuery(agentListQueryOptions()).isPending;
@@ -978,9 +987,9 @@ const PanelRailBody = memo(function PanelRailBody({
   const headActions = (
     <div className="rail-head-actions">
       {tab === "activity" && chat?.canComputer && !chat.needsYou ? (
-        <ToggleTip label="浏览器与工作区文件" side="bottom">
+        <ToggleTip label={t("panelRail.openComputer")} side="bottom">
           <button
-            aria-label="浏览器与工作区文件"
+            aria-label={t("panelRail.openComputer")}
             className="rail-head-icon"
             data-testid="rail-tab-computer"
             onClick={chat.toggleComputer}
@@ -991,12 +1000,14 @@ const PanelRailBody = memo(function PanelRailBody({
         </ToggleTip>
       ) : null}
       {tab !== "tasks" && botId && (drawer || tasksSummary.badgeCount > 0) ? (
-        <ToggleTip label="任务" side="bottom">
+        <ToggleTip label={t("panelRail.tasks")} side="bottom">
           <button
             aria-label={
               tasksSummary.badgeCount
-                ? `任务，${tasksSummary.badgeCount} 项待处理`
-                : "任务"
+                ? t("panelRail.tasksAriaWithCount", {
+                    count: tasksSummary.badgeCount,
+                  })
+                : t("panelRail.tasks")
             }
             className="rail-head-icon relative"
             data-testid="rail-tab-tasks"
@@ -1027,13 +1038,15 @@ const PanelRailBody = memo(function PanelRailBody({
       ) : null}
       <ToggleTip
         keys={showHotkey ? PANEL_RAIL_HOTKEY_LABEL : undefined}
-        label={drawer ? "关闭面板" : "收起工作台"}
+        label={drawer ? t("panelRail.closeDrawer") : t("panelRail.collapse")}
         side="bottom"
       >
         <button
           aria-controls={controlsId}
           aria-expanded={true}
-          aria-label={drawer ? "关闭面板" : "收起工作台"}
+          aria-label={
+            drawer ? t("panelRail.closeDrawer") : t("panelRail.collapse")
+          }
           className="rail-head-icon"
           data-testid={drawer ? "panel-sheet-close" : "panel-rail-close"}
           onClick={onCollapse}
@@ -1058,35 +1071,43 @@ const PanelRailBody = memo(function PanelRailBody({
           >
             <IconArrowLeft aria-hidden className="size-4" stroke={1.8} />
             {tab === "tasks"
-              ? "任务"
+              ? t("panelRail.tasks")
               : chat?.canComputer
                 ? drawer
-                  ? "浏览器与文件"
-                  : "浏览器"
-                : "操作记录"}
+                  ? t("panelRail.computerTitle.browserFiles")
+                  : t("panelRail.browser")
+                : t("panelRail.computerTitle.activity")}
           </button>
         ) : (
           <GlassTabs
-            ariaLabel="右栏内容"
+            ariaLabel={t("panelRail.tabsAria")}
             className="rail-tabs"
             items={[
               {
                 value: "activity",
                 label: (
                   <>
-                    动态
+                    {t("panelRail.tab.activity")}
                     {chat?.needsYou || (tab !== "activity" && inProgress) ? (
                       <span
                         className="rail-tabs-dot"
                         role="img"
-                        aria-label={chat?.needsYou ? "需要你" : "执行中"}
+                        aria-label={
+                          chat?.needsYou
+                            ? t("panelRail.tab.needsYou")
+                            : t("panelRail.tab.inProgress")
+                        }
                       />
                     ) : null}
                   </>
                 ),
                 testId: "rail-tab-activity",
               },
-              { value: "panels", label: "面板", testId: "rail-tab-panels" },
+              {
+                value: "panels",
+                label: t("panelRail.tab.panels"),
+                testId: "rail-tab-panels",
+              },
             ]}
             onValueChange={choose}
             role="radiogroup"
@@ -1113,7 +1134,7 @@ const PanelRailBody = memo(function PanelRailBody({
               type="button"
             >
               <IconBrowser aria-hidden className="size-4" />
-              {"需要你操作 · 查看浏览器"}
+              {t("panelRail.handoff")}
             </button>
           ) : null}
           <div className="glass-rail-scroll rail-log-scroll">
@@ -1127,10 +1148,10 @@ const PanelRailBody = memo(function PanelRailBody({
             <p className="rail-log-empty">
               <IconActivity aria-hidden size={25} stroke={1.6} />
               {rosterPending
-                ? "正在加载…"
+                ? t("panelRail.loading")
                 : chat?.freshTopic
-                  ? "等待第一条消息"
-                  : "当前话题暂无动态"}
+                  ? t("panelRail.waitingFirstMessage")
+                  : t("panelRail.emptyActivity")}
             </p>
           </div>
         </div>
@@ -1148,7 +1169,9 @@ const PanelRailBody = memo(function PanelRailBody({
         <div className="glass-rail-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           {!botId ? (
             <RailNote>
-              {rosterPending ? "正在加载机器人…" : "还没有可用的机器人。"}
+              {rosterPending
+                ? t("panelRail.loadingBots")
+                : t("panelRail.noBots")}
             </RailNote>
           ) : (
             <>
@@ -1198,17 +1221,19 @@ const PanelRailBody = memo(function PanelRailBody({
                       type="button"
                       variant="outline"
                     >
-                      {liveList.isFetching ? "重试中…" : "重试"}
+                      {liveList.isFetching
+                        ? t("panelRail.retrying")
+                        : t("common.retry")}
                     </Button>
                   }
                   className="m-1"
-                  description={"刷新一下再试；不会影响聊天和已有对话。"}
+                  description={t("panelRail.loadErrorDescription")}
                   detail={
                     liveList.error instanceof Error
                       ? liveList.error.message
                       : undefined
                   }
-                  title={"面板暂时无法加载"}
+                  title={t("panelRail.loadErrorTitle")}
                 />
               ) : liveList.isSuccess &&
                 !personal.items.length &&
@@ -1220,11 +1245,11 @@ const PanelRailBody = memo(function PanelRailBody({
                   <span aria-hidden className="rail-empty-emblem">
                     <IconLayoutGrid className="size-5" stroke={1.65} />
                   </span>
-                  <div className="rail-empty-title">{"还没有面板"}</div>
+                  <div className="rail-empty-title">
+                    {t("panelRail.emptyTitle")}
+                  </div>
                   <p className="rail-empty-desc">
-                    {
-                      "点右上角「＋」添加面板，或在对话里告诉 Bot 你想持续关注什么。"
-                    }
+                    {t("panelRail.emptyDescription")}
                   </p>
                 </div>
               ) : null}
@@ -1257,8 +1282,12 @@ const PanelRailBody = memo(function PanelRailBody({
         />
       ) : active && chat?.computerOpen ? (
         <div className="rail-pane glass-rail-scroll" data-active="true">
-          <RailNote>{"云端浏览器未启用，可查看已保存的操作记录。"}</RailNote>
-          <ActivityArchive computerId={chat.agentId} historyOnly key={chat.agentId} />
+          <RailNote>{t("panelRail.cloudBrowserDisabled")}</RailNote>
+          <ActivityArchive
+            computerId={chat.agentId}
+            historyOnly
+            key={chat.agentId}
+          />
         </div>
       ) : null}
     </>
@@ -1400,19 +1429,20 @@ function RailAddPanelMenu({
   onCloseDrawer?: () => void;
   onAddPersonal?: (() => void) | undefined;
 }) {
+  const t = useT();
   const [batch, setBatch] = useState(0);
-  const presets = panelPresetBatch(batch);
+  const presets = panelPresetBatch(batch, 3, t);
   const prefill = (prompt: string) => {
     dispatchComposerPrefill(prompt);
     if (drawer && onCloseDrawer) onCloseDrawer();
   };
   return (
     <DropdownMenu>
-      <ToggleTip label={"新建面板"} side="bottom">
+      <ToggleTip label={t("panelRail.addPanel")} side="bottom">
         <DropdownMenuTrigger
           render={
             <button
-              aria-label={"新建面板"}
+              aria-label={t("panelRail.addPanel")}
               className="rail-head-icon ch-content-enter"
               data-testid="rail-add-panel-btn"
               type="button"
@@ -1427,15 +1457,15 @@ function RailAddPanelMenu({
           <>
             <DropdownMenuItem className="glass-mi" onClick={onAddPersonal}>
               <IconLayoutGrid className="size-4" />
-              {"添加个人面板…"}
+              {t("panelRail.addPersonal")}
             </DropdownMenuItem>
             <DropdownMenuSeparator className="glass-sep" />
           </>
         ) : null}
         <div className="flex items-center justify-between px-2.5 py-1 text-xs text-muted-foreground">
-          <span>{"选择模板，填入聊天框"}</span>
+          <span>{t("panelRail.presetHint")}</span>
           <button
-            aria-label={"换一批预设"}
+            aria-label={t("panelRail.shuffleAria")}
             className="ch-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground/80 transition-colors duration-100 hover:bg-muted"
             data-testid="rail-preset-shuffle"
             onClick={(event) => {
@@ -1446,7 +1476,7 @@ function RailAddPanelMenu({
             type="button"
           >
             <IconRefresh className="size-3" />
-            {"换一批"}
+            {t("panelRail.shuffle")}
           </button>
         </div>
         <DropdownMenuSeparator className="glass-sep" />
@@ -1466,9 +1496,11 @@ function RailAddPanelMenu({
         <DropdownMenuItem
           className="glass-mi text-muted-foreground"
           data-testid="rail-add-custom"
-          onClick={() => prefill("请帮我创建一个右侧实时面板：")}
+          onClick={() => prefill(t("panelRail.customPrompt"))}
         >
-          <span className="min-w-0 flex-1 truncate">{"✍️ 自定义面板要求…"}</span>
+          <span className="min-w-0 flex-1 truncate">
+            {t("panelRail.custom")}
+          </span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
