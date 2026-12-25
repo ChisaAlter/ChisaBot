@@ -9,6 +9,7 @@ import {
   IconWaveSine,
 } from "@tabler/icons-react";
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import type { AIState } from "@/components/agents/orb/ai-core";
 import { Button } from "@/components/ui/button";
@@ -116,7 +117,8 @@ export function VoiceCallSheet({
   const shownError = useRetainedValue(call.error || null);
 
   if (open && minimized) {
-    return (
+    // 浮舱挂在 body 上，脱离聊天区的 isolate 堆叠上下文，避免被右侧面板盖住。
+    return createPortal(
       <VoiceCallPod
         botName={botName}
         canInterrupt={canInterrupt}
@@ -129,7 +131,8 @@ export function VoiceCallSheet({
         onReconnect={() => void call.start()}
         onToggleMute={call.toggleMute}
         state={call.state}
-      />
+      />,
+      document.body,
     );
   }
 
