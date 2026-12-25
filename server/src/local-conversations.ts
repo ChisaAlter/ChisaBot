@@ -551,7 +551,9 @@ export async function createLocalConversations(
             ? "unavailable"
             : fallback.reason === "rejected"
               ? "rejected"
-              : "quota";
+              : fallback.reason === "refused"
+                ? "refused"
+                : "quota";
         if (!turns.has(message.id))
           turns.set(message.id, {
             userMessageId: message.id,

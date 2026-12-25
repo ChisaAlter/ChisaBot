@@ -4,8 +4,10 @@ import type { Database } from "./db/client";
 import {
   ensureBranchTables,
   pruneWithdrawnBranchSubtree,
+  reattachBranchNodes,
   syncBranchNodesFromMessages,
 } from "./thread-branches";
+import { textOfMessage, WORKER_RESULT_MARKER } from "./thread-inbox";
 
 /**
  * 重新生成 / 编辑后重发（DESIGN.md §67，CB-042）：把一段对话从某条用户消息起截掉。
@@ -228,6 +230,58 @@ function collectToolCallIds(messages: readonly Message[]): string[] {
 }
 
 /**
+ * 从被截掉的尾部里找出「这一轮中途插进来的用户消息」（收件箱里 delivery_mode 不是 queue 的
+ * 普通消息）。遇到下一条非中途插话的用户消息就停：那是下一轮的开头，不属于要重试的这一轮。
+ * 后台任务结果这类交付消息跳过，不打断收集。
+ */
+async function preservedSteeredMessages(
+  transaction: DshTxExecutor,
+  threadId: string,
+  ownerUserId: string,
+  displaced: readonly Message[],
+): Promise<Message[]> {
+  if (!displaced.length) return [];
+  const [tables] = await transaction.unsafe<{ inbox: boolean }[]>(
+    `SELECT to_regclass('public.chisabot_thread_inbox') IS NOT NULL AS inbox`,
+  );
+  if (!tables?.inbox) return [];
+  const rows = await transaction.unsafe<
+    { id: string; kind: string; delivery_mode: string | null; status: string }[]
+  >(
+    `SELECT id, kind, delivery_mode, status FROM chisabot_thread_inbox
+     WHERE thread_id=$1 AND owner_user_id=$2 AND id = ANY($3::text[])`,
+    [threadId, ownerUserId, displaced.map((message) => message.id)],
+  );
+  const steered = new Set(
+    rows
+      .filter(
+        (row) =>
+          row.kind === "message" &&
+          row.delivery_mode !== "queue" &&
+          row.status !== "withdrawn",
+      )
+      .map((row) => row.id),
+  );
+  const preserved: Message[] = [];
+  for (const message of displaced) {
+    if (message.role !== "user") continue;
+    if (steered.has(message.id)) {
+      preserved.push(message);
+      continue;
+    }
+    const text = textOfMessage(message);
+    if (
+      text.startsWith(WORKER_RESULT_MARKER) ||
+      text.startsWith("⟦chisabot:local-agent-result:")
+    )
+      continue;
+    // 定时任务 / 确认后接着做开启的是下一轮，不属于要重试的这一轮。
+    break;
+  }
+  return preserved;
+}
+
+/**
  * 截断或分支（事务里锁住这一行再做）。调用方已确认是本人的对话、且本进程里没在跑。
  * - `edit` / `regenerate`：非破坏性分支——保留所有旧消息、事件与运行记录在分支树中，仅推进活动路径指针与版本。
  * - `withdraw` / `resend`：破坏性截断——删除该轮及后续消息/事件并写入墓碑。
@@ -312,6 +366,20 @@ export async function truncateThread(
       const displacedIds = displaced.map((message) => message.id);
       const removedToolCalls = collectToolCallIds(displaced);
 
+      // Regenerate keeps the steered messages that joined this turn: they stay in the active path
+      // (after the kept prefix) and go back to the inbox as queued steers for the retried turn.
+      const preservedMessages =
+        input.mode === "regenerate"
+          ? await preservedSteeredMessages(
+              transaction,
+              input.threadId,
+              input.ownerUserId,
+              displaced,
+            )
+          : [];
+      const preservedIds = preservedMessages.map((message) => message.id);
+      const preservedSet = new Set(preservedIds);
+
       // Persist the entire current active path into the branch tree before switching to the fork prefix.
       await syncBranchNodesFromMessages(
         transaction,
@@ -320,16 +388,25 @@ export async function truncateThread(
       );
 
       const keptMessages = row.messages.slice(0, keepCount);
+      const activeMessages = [...keptMessages, ...preservedMessages];
       await transaction.unsafe(
         `UPDATE chisabot_local_threads SET messages = $2::text::jsonb,
          snapshot_sequence = (SELECT coalesce(max(sequence), 0) FROM chisabot_local_events WHERE thread_id = $1),
          updated_at = now() WHERE id = $1`,
-        [input.threadId, JSON.stringify(keptMessages)],
+        [input.threadId, JSON.stringify(activeMessages)],
       );
+      if (preservedIds.length) {
+        await reattachBranchNodes(
+          transaction,
+          input.threadId,
+          activeMessages,
+          preservedIds,
+        );
+      }
       await syncDirectThreadSearchMessages(transaction, {
         threadId: input.threadId,
         ownerUserId: input.ownerUserId,
-        messages: keptMessages,
+        messages: activeMessages,
         cacheKey: database.$client,
       });
 
@@ -353,13 +430,24 @@ export async function truncateThread(
         input.ownerUserId,
         removedToolCalls,
       );
+      if (preservedIds.length) {
+        // revokeDshExecutionState withdrew pending inbox rows; put the preserved steered
+        // messages back as queued steers so the retried turn reads them again.
+        await transaction.unsafe(
+          `UPDATE chisabot_thread_inbox
+           SET status='queued', delivery_mode='steer', hold_reason=NULL, run_id=NULL, read_at=NULL, updated_at=now()
+           WHERE thread_id=$1 AND owner_user_id=$2 AND id = ANY($3::text[]) AND kind='message'`,
+          [input.threadId, input.ownerUserId, preservedIds],
+        );
+      }
 
       const revision = await transaction.unsafe<{ n: string }[]>(
         "SELECT count(*)::text AS n FROM chisabot_thread_truncations WHERE thread_id = $1",
         [input.threadId],
       );
       return {
-        removed: displacedIds,
+        removed: displacedIds.filter((id) => !preservedSet.has(id)),
+        preserved: preservedIds,
         removedToolCalls,
         kept: keepCount,
         revision: revision[0]?.n ?? "1",
@@ -530,6 +618,7 @@ export async function truncateThread(
     );
     return {
       removed,
+      preserved: [] as string[],
       removedToolCalls: plan.removedToolCalls,
       kept: plan.index,
       revision: revision[0]?.n ?? "1",

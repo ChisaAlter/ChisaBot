@@ -172,6 +172,18 @@ export function createConversationCommands(database: Database) {
       );
       return row;
     },
+    /** 客户端只知道命令的 run_id 时，找到真正执行这一轮的 execution_run_id。 */
+    async resolveExecutionRunId(threadId: string, runId: string) {
+      const [row] = await sql.unsafe<
+        { run_id: string; execution_run_id: string | null }[]
+      >(
+        `SELECT run_id,execution_run_id FROM chisabot_conversation_commands
+         WHERE thread_id=$1 AND (run_id=$2 OR execution_run_id=$2)
+         ORDER BY (execution_run_id=$2) DESC, updated_at DESC LIMIT 1`,
+        [threadId, runId],
+      );
+      return row ? (row.execution_run_id ?? row.run_id) : null;
+    },
     async pending() {
       return sql.unsafe<
         ConversationCommandRecord[]

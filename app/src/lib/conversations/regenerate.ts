@@ -98,7 +98,7 @@ export async function truncateConversation(
   threadId: string,
   fromMessageId: string,
   mode: TruncateMode,
-): Promise<{ removed: string[]; revision: string }> {
+): Promise<{ removed: string[]; preserved: string[]; revision: string }> {
   let response: Response;
   try {
     response = await tryClient(
@@ -113,6 +113,7 @@ export async function truncateConversation(
   }
   const body = (await response.json().catch(() => null)) as {
     removed?: unknown;
+    preserved?: unknown;
     revision?: unknown;
     error?: unknown;
   } | null;
@@ -130,6 +131,8 @@ export async function truncateConversation(
     throw new TruncateFailed(reason ?? "没能重发，稍后再试。");
   }
   const removed = body && Array.isArray(body.removed) ? body.removed.map(String) : [];
+  const preserved =
+    body && Array.isArray(body.preserved) ? body.preserved.map(String) : [];
   const revision =
     typeof body?.revision === "string"
       ? body.revision
@@ -143,7 +146,7 @@ export async function truncateConversation(
         detail: { threadId, removed },
       }),
     );
-  return { removed, revision };
+  return { removed, preserved, revision };
 }
 
 /** 切换到包含 `messageId` 的同级分支。失败时抛 TruncateFailed（带中文原因）。 */

@@ -354,6 +354,63 @@ export async function syncBranchNodesFromMessages(
 }
 
 /**
+ * Reattach branch nodes that were moved to a different position in the active path (for example a
+ * steered user message kept with its turn when the turn is regenerated). Existing nodes keep their
+ * parent unless they are listed here; stale active_child_id pointers to moved nodes are cleared
+ * first so the old branch ends where the moved message left it.
+ */
+export async function reattachBranchNodes(
+  sql: SqlExecutor,
+  threadId: string,
+  messages: readonly Message[],
+  movedIds: readonly string[],
+): Promise<void> {
+  if (!movedIds.length) return;
+  const moved = new Set(movedIds);
+  const rows = await sql.unsafe<
+    { message_id: string; parent_message_id: string | null; sibling_order: number }[]
+  >(
+    `SELECT message_id, parent_message_id, sibling_order
+     FROM chisabot_thread_branch_nodes WHERE thread_id = $1`,
+    [threadId],
+  );
+  const maxOrderByParent = new Map<string, number>();
+  for (const row of rows) {
+    const key = row.parent_message_id ?? "__ROOT__";
+    const prev = maxOrderByParent.get(key) ?? -1;
+    if (Number(row.sibling_order) > prev)
+      maxOrderByParent.set(key, Number(row.sibling_order));
+  }
+  await sql.unsafe(
+    `UPDATE chisabot_thread_branch_nodes SET active_child_id = NULL, updated_at = now()
+     WHERE thread_id = $1 AND active_child_id = ANY($2::text[])`,
+    [threadId, movedIds],
+  );
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (!message?.id || !moved.has(message.id)) continue;
+    const parentId = i > 0 ? (messages[i - 1]?.id ?? null) : null;
+    const nextId = i + 1 < messages.length ? (messages[i + 1]?.id ?? null) : null;
+    const key = parentId ?? "__ROOT__";
+    const order = (maxOrderByParent.get(key) ?? -1) + 1;
+    maxOrderByParent.set(key, order);
+    await sql.unsafe(
+      `UPDATE chisabot_thread_branch_nodes
+       SET parent_message_id = $3, sibling_order = $4, active_child_id = $5, updated_at = now()
+       WHERE thread_id = $1 AND message_id = $2`,
+      [threadId, message.id, parentId, order, nextId],
+    );
+    if (parentId) {
+      await sql.unsafe(
+        `UPDATE chisabot_thread_branch_nodes SET active_child_id = $3, updated_at = now()
+         WHERE thread_id = $1 AND message_id = $2`,
+        [threadId, parentId, message.id],
+      );
+    }
+  }
+}
+
+/**
  * Pure tree path reconstruction from a set of branch nodes targeting `selectedMessageId`.
  * Walks ancestors up to the root, then follows `active_child_id` (falling back to the last
  * sibling by `sibling_order`) downward from `selectedMessageId`.
@@ -436,20 +493,23 @@ export function resolveActiveBranchPath(
  * Pure computation of `MessageBranchInfo` for each message ID given all nodes in a thread.
  */
 export function buildBranchInfoMap(
-  nodes: readonly Pick<
+  nodes: readonly (Pick<
     BranchNodeRow,
     "message_id" | "parent_message_id" | "sibling_order"
-  >[],
+  > & { role?: string | null })[],
+  options?: { groupByRole?: boolean },
 ): Map<string, MessageBranchInfo> {
   const siblingsByParent = new Map<
     string,
     { messageId: string; order: number; parentId: string | null }[]
   >();
-  const keyOf = (parentId: string | null) =>
-    parentId === null ? "__ROOT__" : parentId;
+  const keyOf = (parentId: string | null, role?: string | null) => {
+    const base = parentId === null ? "__ROOT__" : parentId;
+    return options?.groupByRole ? `${base}\0${role ?? ""}` : base;
+  };
 
   for (const node of nodes) {
-    const key = keyOf(node.parent_message_id);
+    const key = keyOf(node.parent_message_id, node.role);
     const list = siblingsByParent.get(key) ?? [];
     list.push({
       messageId: node.message_id,
@@ -497,12 +557,16 @@ export async function annotateMessagesWithBranches<T>(
       message_id: string;
       parent_message_id: string | null;
       sibling_order: number;
+      role: string;
     }[]
   >(
-    "SELECT message_id, parent_message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+    "SELECT message_id, parent_message_id, sibling_order, role FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
     [threadId],
   );
-  return applyBranchInfo(messages, buildBranchInfoMap(nodes));
+  return applyBranchInfo(
+    messages,
+    buildBranchInfoMap(nodes, { groupByRole: true }),
+  );
 }
 
 function applyBranchInfo<T>(
@@ -796,7 +860,10 @@ export async function selectThreadBranch(
     return {
       revision: revisionRows[0]?.n ?? "1",
       // Use the tree from this revision, without a second post-commit read.
-      messages: applyBranchInfo(resolved.messages, buildBranchInfoMap(nodes)),
+      messages: applyBranchInfo(
+        resolved.messages,
+        buildBranchInfoMap(nodes, { groupByRole: true }),
+      ),
       inactiveMessageIds,
       removedToolCalls,
     };

@@ -420,6 +420,47 @@ export class BotPermissionError extends Error {
   }
 }
 
+/**
+ * Stop 时关闭这一轮还挂着的审批卡：进程已经不在了也要关，否则卡片会一直显示到 24 小时过期。
+ * - 指定 runId：关闭 continuation.runId 匹配的卡片；includeUnscoped 时也关闭这一轮创建的
+ *   非持久卡片（continuation 为空，created_at 不早于 since）。
+ * - 不指定 runId（整线程停止）：关闭所有带 continuation 的待确认卡片，保留定时任务留下的
+ *   延迟确认卡（continuation 为空）。
+ */
+export async function cancelPendingConfirmations(
+  database: Database,
+  threadId: string,
+  options: {
+    runId?: string;
+    includeUnscoped?: boolean;
+    since?: Date | string | null;
+  } = {},
+): Promise<number> {
+  const sql = database.$client;
+  const [tables] = await sql.unsafe<{ confirmations: boolean }[]>(
+    `SELECT to_regclass('public.chisabot_confirm_requests') IS NOT NULL AS confirmations`,
+  );
+  if (!tables?.confirmations) return 0;
+  const rows = await sql.unsafe<{ id: string }[]>(
+    `UPDATE chisabot_confirm_requests
+     SET status='cancelled', decided_at=coalesce(decided_at, now())
+     WHERE thread_id=$1 AND status='pending'
+       AND (
+         ($2::text IS NOT NULL AND continuation->>'runId' = $2)
+         OR ($2::text IS NULL AND continuation IS NOT NULL)
+         OR ($3::boolean AND continuation IS NULL AND ($4::timestamptz IS NULL OR created_at >= $4))
+       )
+     RETURNING id`,
+    [
+      threadId,
+      options.runId ?? null,
+      options.includeUnscoped ?? false,
+      options.since ?? null,
+    ],
+  );
+  return rows.length;
+}
+
 export function createConfirmations(
   database: Database,
   options: { auditStore?: AuditStore } = {},
