@@ -50,3 +50,5 @@ macOS 客户端在**已使用开发者证书签名**且更新源提供 `SHA256SU
 ## 3. 服务器
 
 管理后台将请求放入队列。宿主机更新器负责拉取 main、比较构建依赖、备份和切换镜像，应用容器无需挂载 Docker 套接字。发起请求后查看任务的最终结果，再核对当前提交。具体操作见[部署手册](deploy.md)，客户端打包见[发版流程](release.md)。
+
+发布后可选启用健康门（`deploy/updater/release-gate.sh`）：在观察窗口内采样容器健康、`/health`、`/api/version` 与聚合健康，给出 `GO` / `HOLD` / `WAIT`。默认关闭且不阻塞更新流程；在 `config.env` 设置 `CHISABOT_RELEASE_GATE=1` 启用，设置 `CHISABOT_RELEASE_GATE_ENFORCE=1` 时 `HOLD` 会自动回滚。详见[部署手册 5.4](deploy.md#54-发布后健康门deployupdaterrelease-gatesh)。

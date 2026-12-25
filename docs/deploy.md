@@ -259,6 +259,35 @@ sudo ACTOR=ops sh /opt/chisabot-updater/request.sh rollback
 
 回滚过程中会自动验证目标镜像兼容现有 DSH 历史（`dsh_require_compatible_image`）、恢复上线前的 `compose.yaml` / 镜像标签、验证健康检查并重新应用 `isolate-sidecar-app.sh --apply` 侧车隔离规则。
 
+### 5.4 发布后健康门（[deploy/updater/release-gate.sh](../deploy/updater/release-gate.sh)）
+
+发布后观察窗口内按间隔采样健康指标，给出 `GO` / `HOLD` / `WAIT` 结论：
+
+- **GO**：观察窗口结束、采样数达到下限，且所有样本健康。
+- **HOLD**：任一样本失败（容器不健康/未运行/重启次数非 0、`/health` 非 200 或缺少 `status=ok`、`/api/version` 缺少版本或构建号不匹配、`/api/admin/health` 聚合不健康或带 Local-Caller 仍被拒绝）。
+- **WAIT**：尚未发现失败，但观察未完成（`--once` 单次采样、窗口未结束或样本数不足）。
+
+默认参数：窗口 300 秒（5 分钟，可配到 15 分钟或更长）、间隔 30 秒、至少 2 个样本；退出码 `0=GO`、`1=HOLD`、`2=WAIT`、`64=参数错误`。每次运行把最近一次结论写入 `spool/state/release-gate.json`，并输出 `::gate:: <结论>`。
+
+**默认不阻塞现有更新流程**：`update.sh` 只在 `CHISABOT_RELEASE_GATE=1` 时调用健康门；即使结论为 `HOLD`，也只有 `CHISABOT_RELEASE_GATE_ENFORCE=1` 才会自动回滚，否则只记录日志并继续完成更新。独立运行可用于发布后观察：
+
+```sh
+# 单次快速检查（健康时返回 WAIT，表示还需继续观察）
+sudo bash /opt/chisabot-updater/release-gate.sh --build auto-202612250000-abcdef0 --once
+
+# 完整观察窗口（默认 300 秒）
+sudo bash /opt/chisabot-updater/release-gate.sh --build auto-202612250000-abcdef0
+
+# 在 config.env 中启用更新器内嵌健康门（HOLD 时自动回滚）
+# CHISABOT_RELEASE_GATE=1
+# CHISABOT_RELEASE_GATE_ENFORCE=1
+# CHISABOT_RELEASE_GATE_WINDOW=300
+# CHISABOT_RELEASE_GATE_INTERVAL=30
+# CHISABOT_RELEASE_GATE_MIN_SAMPLES=2
+```
+
+测试脚本 [deploy/updater/tests/release-gate.sh](../deploy/updater/tests/release-gate.sh) 覆盖 GO/HOLD/WAIT 与更新器回滚集成，已包含在 `bun run test:updater` 中。
+
 ---
 
 ## 6. 可观测性与指标
