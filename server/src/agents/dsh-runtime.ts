@@ -27,7 +27,10 @@ import {
   scenarioRouteOverrides,
 } from "../../../shared/model-scenario-routing";
 import { isStoppedEmptyReplyId } from "../../../shared/stopped-reply";
-import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
 import type { ApprovalContinuation } from "../approvals/types";
 import type { HeadlessTool } from "../computer/headless-tools";
@@ -68,11 +71,13 @@ import type { DshRunJournal } from "../conversations/run-journal";
 import { createEventLifecycles } from "../conversations/runner";
 import type { createDshToolGateway } from "../conversations/tool-gateway";
 import type { ToolImagePart } from "../conversations/tool-images";
-import {
-  collectImportedHistoryMessages,
-} from "../imported-history";
+import { collectImportedHistoryMessages } from "../imported-history";
 import { sha256Hex } from "../lib/runtime-helpers";
 import type { ModelConnectionPooledKeyRuntime } from "../model-settings";
+import {
+  createMcpLazyRequestTransform,
+  foldMcpToolsForModel,
+} from "../plugins/mcp-lazy";
 import type { GrantedTool } from "../plugins/tools";
 import {
   applyWorkbenchParentSlot,
@@ -125,7 +130,6 @@ import {
 } from "./reply-gate";
 import { markRunStage } from "./run-timing";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
-
 
 export type { DshRuntimeTarget };
 export { migrationContext };
@@ -265,12 +269,13 @@ export class DshRuntimeAgent
   implements ExecutionSettlementParticipant, MidTurnControlParticipant
 {
   private dshSettled = false;
-  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
-    kind: "persistent_kernel",
-    kernel: "dsh",
-    acknowledgesStop: true,
-    settled: this.dshSettled,
-  });
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] =
+    (): ExecutionSettlementSnapshot => ({
+      kind: "persistent_kernel",
+      kernel: "dsh",
+      acknowledgesStop: true,
+      settled: this.dshSettled,
+    });
   readonly [MID_TURN_CONTROL_PROTOCOL] = (): MidTurnControlCapability => ({
     kernel: "dsh",
     inspectExecutionPhase: () => this.inspectExecutionPhase(),
@@ -345,6 +350,12 @@ export class DshRuntimeAgent
           return typeof value === "string" ? value : JSON.stringify(value);
         },
       });
+    }
+    const folded = foldMcpToolsForModel([...tools.values()]);
+    if (folded.active) {
+      if (folded.searchTool)
+        tools.set(folded.searchTool.name, folded.searchTool);
+      if (folded.callTool) tools.set(folded.callTool.name, folded.callTool);
     }
     return tools;
   }
@@ -590,7 +601,9 @@ export class DshRuntimeAgent
         const reusedRun =
           recovered ?? (continuingSegment ? previousRun : undefined);
         const resolveLedgerFingerprint = () => {
-          const promptHash = sha256Hex(this.configuration.prompt(this.configuration.tools));
+          const promptHash = sha256Hex(
+            this.configuration.prompt(this.configuration.tools),
+          );
           return (
             this.configuration.coreConfigFingerprint ??
             computeCoreConfigFingerprint({
@@ -776,6 +789,7 @@ export class DshRuntimeAgent
           contributed,
           !recovered,
         );
+        const foldedMcp = foldMcpToolsForModel([...tools.values()]);
         markRunStage("assembled");
         const rawPreparedInput = this.configuration.prepareInput
           ? await this.configuration.prepareInput(input)
@@ -985,6 +999,12 @@ export class DshRuntimeAgent
                   ? { poolId: this.configuration.poolId }
                   : {}),
                 ...(quotaOptions ? { quota: quotaOptions } : {}),
+                ...(foldedMcp.active
+                  ? {
+                      transformRequest:
+                        createMcpLazyRequestTransform(foldedMcp),
+                    }
+                  : {}),
                 ...(routedEffort !== "default"
                   ? { reasoningEffort: routedEffort }
                   : {}),
@@ -1082,7 +1102,9 @@ export class DshRuntimeAgent
             forwardedProps: input.forwardedProps,
           });
         const turnPrompt = this.configuration.promptWorkbench
-          ? await this.configuration.promptWorkbench.snapshot().catch(() => null)
+          ? await this.configuration.promptWorkbench
+              .snapshot()
+              .catch(() => null)
           : null;
         const dynamicNames = new Set(
           contributed.map((surface) => surface.definition.name),
