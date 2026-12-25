@@ -34,10 +34,6 @@ import { cn } from "@/lib/utils";
 
 export { requestSettingsSearchFocus };
 
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad/.test(navigator.platform);
-
 const SETTINGS_FOCUSABLE_SELECTOR = [
   'input:not([type="hidden"]):not(:disabled)',
   "button:not(:disabled)",
@@ -328,7 +324,7 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
         </button>
       ) : (
         <kbd aria-hidden className="settings-search-kbd">
-          {isMac ? "⌘K" : "Ctrl K"}
+          /
         </kbd>
       )}
     </div>

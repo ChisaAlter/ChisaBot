@@ -1,4 +1,5 @@
 import {
+  IconArrowsMinimize,
   IconHandStop,
   IconMicrophone,
   IconMicrophoneOff,
@@ -7,7 +8,7 @@ import {
   IconTool,
   IconWaveSine,
 } from "@tabler/icons-react";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import type { AIState } from "@/components/agents/orb/ai-core";
 import { Button } from "@/components/ui/button";
@@ -23,12 +24,16 @@ import {
 } from "@/components/ui/motion-primitives";
 import { useExternalConnection } from "@/hooks";
 import { useVoiceCall } from "@/hooks/use-voice-call";
+import { useT } from "@/lib/i18n";
 import { useRetainedValue } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import type {
-  VoiceAudioProcessing,
-  VoiceCallState,
-} from "../../../../shared/voice-call";
+import type { VoiceCallState } from "../../../../shared/voice-call";
+import {
+  formatVoiceDuration,
+  voiceAecLabelKey,
+  voiceStateLabelKey,
+} from "./voice-call-labels";
+import { VoiceCallPod } from "./voice-call-pod";
 
 function mapCallStateToOrbState(state: VoiceCallState): AIState {
   switch (state) {
@@ -46,40 +51,6 @@ function mapCallStateToOrbState(state: VoiceCallState): AIState {
   }
 }
 
-function formatDuration(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
-function stateLabel(state: VoiceCallState): string {
-  switch (state) {
-    case "connecting":
-      return "连接中…";
-    case "listening":
-      return "正在聆听";
-    case "thinking":
-      return "思考中";
-    case "speaking":
-      return "正在播报";
-    case "error":
-      return "连接异常";
-    default:
-      return "待机";
-  }
-}
-
-function aecBadgeLabel(mode: VoiceAudioProcessing): string {
-  switch (mode) {
-    case "native-aec3-v1":
-      return "硬件 AEC3 · 全双工";
-    case "web-aec-v1":
-      return "Web AEC · 全双工";
-    default:
-      return "半双工保护";
-  }
-}
-
 export type VoiceCallSheetProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -93,7 +64,8 @@ export type VoiceCallSheetProps = {
  * 沉浸式双向实时语音通话浮层：
  * - 真正激活 `AgentOrb` 的实时 `amplitude` 声波共振与状态动效；
  * - 实时滚动展示用户与机器人字幕，并明确标识工具调用与被打断未播完草稿；
- * - 提供静音、随时手动打断与挂断控制。
+ * - 提供静音、随时手动打断与挂断控制；
+ * - 可最小化为右下角非阻塞浮舱（`VoiceCallPod`），通话继续时聊天 / 文件 / 终端照常可交互。
  */
 export function VoiceCallSheet({
   open,
@@ -103,6 +75,8 @@ export function VoiceCallSheet({
   channelId,
   onCallEnded,
 }: VoiceCallSheetProps) {
+  const t = useT();
+  const [minimized, setMinimized] = useState(false);
   const call = useVoiceCall({
     botId,
     ...(channelId ? { channelId } : {}),
@@ -117,9 +91,14 @@ export function VoiceCallSheet({
     };
   });
 
+  useEffect(() => {
+    if (!open) setMinimized(false);
+  }, [open]);
+
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
       if (!nextOpen) {
+        setMinimized(false);
         call.hangUp();
       }
       onOpenChange(nextOpen);
@@ -136,6 +115,24 @@ export function VoiceCallSheet({
     call.state === "speaking";
   const shownError = useRetainedValue(call.error || null);
 
+  if (open && minimized) {
+    return (
+      <VoiceCallPod
+        botName={botName}
+        canInterrupt={canInterrupt}
+        durationSeconds={call.durationSeconds}
+        isLive={isLive}
+        muted={call.muted}
+        onExpand={() => setMinimized(false)}
+        onHangUp={() => handleOpenChange(false)}
+        onInterrupt={call.interrupt}
+        onReconnect={() => void call.start()}
+        onToggleMute={call.toggleMute}
+        state={call.state}
+      />
+    );
+  }
+
   return (
     <Dialog onOpenChange={handleOpenChange} open={open}>
       <DialogContent
@@ -146,8 +143,22 @@ export function VoiceCallSheet({
           <div className="flex items-center justify-between gap-2">
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
               <IconWaveSine className="size-4 text-primary" />
-              <span>{botName ? `与 ${botName} 语音通话` : "实时语音通话"}</span>
+              <span>
+                {botName
+                  ? t("voice.sheet.titleWithBot", { name: botName })
+                  : t("voice.sheet.title")}
+              </span>
             </DialogTitle>
+            <Button
+              aria-label={t("voice.sheet.minimizeAria")}
+              className="shrink-0"
+              onClick={() => setMinimized(true)}
+              size="icon-sm"
+              type="button"
+              variant="ghost"
+            >
+              <IconArrowsMinimize aria-hidden className="size-4" />
+            </Button>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span
@@ -168,14 +179,14 @@ export function VoiceCallSheet({
                   call.state === "idle" && "bg-muted-foreground/50",
                 )}
               />
-              {stateLabel(call.state)}
+              {t(voiceStateLabelKey(call.state))}
             </span>
             <span className="rounded-full bg-muted/50 px-2 py-0.5">
-              {aecBadgeLabel(call.audioProcessing)}
+              {t(voiceAecLabelKey(call.audioProcessing))}
             </span>
             {isLive ? (
               <span className="tabular-nums">
-                {formatDuration(call.durationSeconds)}
+                {formatVoiceDuration(call.durationSeconds)}
               </span>
             ) : null}
           </div>
@@ -207,7 +218,9 @@ export function VoiceCallSheet({
                 role="status"
               >
                 <IconTool className="size-3.5 text-amber-500 motion-safe:animate-pulse" />
-                <span>{`正在调用工具：${call.activeToolName}`}</span>
+                <span>
+                  {t("voice.sheet.tool", { name: call.activeToolName })}
+                </span>
               </div>
             ) : call.statusDetail ? (
               <p
@@ -219,10 +232,10 @@ export function VoiceCallSheet({
             ) : (
               <p className="text-center text-xs text-muted-foreground">
                 {call.state === "speaking"
-                  ? "直接开口即可随时打断播报"
+                  ? t("voice.sheet.hintSpeaking")
                   : call.state === "listening"
-                    ? "请说话，停顿片刻自动发送"
-                    : "准备就绪"}
+                    ? t("voice.sheet.hintListening")
+                    : t("voice.sheet.hintReady")}
               </p>
             )}
           </ContentEnter>
@@ -236,7 +249,7 @@ export function VoiceCallSheet({
         >
           {call.subtitles.length === 0 ? (
             <p className="my-auto text-center text-muted-foreground">
-              {"实时对话字幕将显示在这里"}
+              {t("voice.sheet.subtitlesEmpty")}
             </p>
           ) : (
             call.subtitles.map((entry) => (
@@ -248,8 +261,12 @@ export function VoiceCallSheet({
                 key={entry.id}
               >
                 <span className="text-[10px] text-muted-foreground">
-                  {entry.role === "user" ? "你" : (botName ?? "机器人")}
-                  {entry.interrupted ? " · 已打断" : ""}
+                  {entry.role === "user"
+                    ? t("voice.sheet.you")
+                    : (botName ?? t("voice.sheet.bot"))}
+                  {entry.interrupted
+                    ? ` · ${t("voice.sheet.interrupted")}`
+                    : ""}
                 </span>
                 <div
                   className={cn(
@@ -262,7 +279,7 @@ export function VoiceCallSheet({
                   <span>{entry.text}</span>
                   {entry.draftText ? (
                     <span className="mt-1 block border-t border-border/40 pt-1 text-[11px] text-muted-foreground line-through">
-                      {`未播完草稿：${entry.draftText}`}
+                      {t("voice.sheet.draft", { text: entry.draftText })}
                     </span>
                   ) : null}
                 </div>
@@ -285,7 +302,11 @@ export function VoiceCallSheet({
         {/* 底部控制栏 */}
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1 sm:gap-3">
           <Button
-            aria-label={call.muted ? "已静音，点击取消静音" : "静音麦克风"}
+            aria-label={
+              call.muted
+                ? t("voice.sheet.unmuteAria")
+                : t("voice.sheet.muteAria")
+            }
             aria-pressed={call.muted}
             disabled={!isLive}
             onClick={call.toggleMute}
@@ -301,11 +322,13 @@ export function VoiceCallSheet({
             ) : (
               <IconMicrophone aria-hidden="true" className="size-4" />
             )}
-            <span>{call.muted ? "已静音" : "静音"}</span>
+            <span>
+              {call.muted ? t("voice.sheet.muted") : t("voice.sheet.mute")}
+            </span>
           </Button>
 
           <Button
-            aria-label="打断当前回复"
+            aria-label={t("voice.sheet.interruptAria")}
             disabled={!canInterrupt}
             onClick={call.interrupt}
             size="sm"
@@ -313,30 +336,30 @@ export function VoiceCallSheet({
             variant="outline"
           >
             <IconHandStop className="size-4" />
-            <span>{"打断"}</span>
+            <span>{t("voice.sheet.interrupt")}</span>
           </Button>
 
           {isLive ? (
             <Button
-              aria-label="挂断语音通话"
+              aria-label={t("voice.sheet.hangUpAria")}
               onClick={() => handleOpenChange(false)}
               size="sm"
               type="button"
               variant="destructive"
             >
               <IconPhoneOff className="size-4" />
-              <span>{"挂断"}</span>
+              <span>{t("voice.sheet.hangUp")}</span>
             </Button>
           ) : (
             <Button
-              aria-label="重新连接语音通话"
+              aria-label={t("voice.sheet.reconnectAria")}
               onClick={() => void call.start()}
               size="sm"
               type="button"
               variant="default"
             >
               <IconPhoneCall className="size-4" />
-              <span>{"重新连接"}</span>
+              <span>{t("voice.sheet.reconnect")}</span>
             </Button>
           )}
         </div>
