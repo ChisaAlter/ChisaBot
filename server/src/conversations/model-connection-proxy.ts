@@ -78,6 +78,8 @@ export type ModelConnectionProxyOptions = {
   autoCacheControl?: boolean;
   /** 流式响应逐分片空闲超时（毫秒；默认 90_000，设 0 禁用）。 */
   streamIdleTimeoutMs?: number;
+  /** 工具名校验之后、厂商参数与缓存断点处理之前的请求体变换（如 MCP schema 按需折叠）。 */
+  transformRequest?: (body: Record<string, unknown>) => Record<string, unknown>;
 };
 
 const RETRYABLE_KEY_STATUSES = new Set([429, 402, 401, 403]);
@@ -314,7 +316,8 @@ export function applyAnthropicCacheControl(
   }
 
   // 4. 若仍有断点余量且存在内置工具与 mcp_ 工具分界点，在最后一个非 mcp_ 工具处补断点
-  const activeTools = nextTools ?? (Array.isArray(body.tools) ? body.tools : undefined);
+  const activeTools =
+    nextTools ?? (Array.isArray(body.tools) ? body.tools : undefined);
   if (remaining > 0 && activeTools && activeTools.length >= 2) {
     const tailIdx = activeTools.length - 1;
     let lastBuiltinIdx = -1;
@@ -912,6 +915,9 @@ export function createModelConnectionProxy(
           )
         : {};
     let outboundBody: Record<string, unknown> = body as Record<string, unknown>;
+    if (options?.transformRequest) {
+      outboundBody = options.transformRequest(outboundBody);
+    }
     const effortKeys = Object.keys(effortParams);
     if (effortKeys.length > 0) {
       const merged = { ...outboundBody };
@@ -1269,9 +1275,7 @@ export function createModelConnectionProxy(
       const upstreamReader = response.body.getReader();
       const effectiveChunkIdleMs = isStreamResponse ? idleTimeoutMs : 0;
 
-      type UpstreamReadResult = Awaited<
-        ReturnType<typeof upstreamReader.read>
-      >;
+      type UpstreamReadResult = Awaited<ReturnType<typeof upstreamReader.read>>;
       const readNextChunk = async (): Promise<UpstreamReadResult> => {
         if (effectiveChunkIdleMs <= 0) {
           return upstreamReader.read();

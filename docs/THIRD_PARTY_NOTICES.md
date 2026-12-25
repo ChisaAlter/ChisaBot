@@ -46,6 +46,7 @@ IM 接入（`server/src/im/`，原参考 `im.md`）参考了以下项目的设�
 - **Chrome DevTools**（BSD-3-Clause）：`agent-computer/src/screencast.ts`、`app/src/components/computer/live-screen.tsx` 的 CDP 帧处理参考。许可证文本：https://chromium.googlesource.com/chromium/src/+/main/LICENSE
 - **DS-Bot / Hermes**：`app/src/components/channels/chat-messages.ts` 的 `visibleReasoning` 展示与 `runtime/dsh/src/action-promise.mjs` 的 Hermes adapter 思路参考；未复制受限代码。
 - **DS-Bot**（Apache-2.0，https://github.com/Fei-Craft/DS-Bot）：`android/app/src/main/java/cn/ayase/chisabot/UnifiedPushReceiver.kt`、`UnifiedPushClient.kt`、`PushNotifications.kt` 的 UnifiedPush 接收器/通知通道/后台策略，以及 `pc/src/mac-update.js` 的 macOS 原地更新（SHA256SUMS、ditto、Info.plist/codesign 校验、原子交换与回滚）参考并改编自 DS-Bot 的 Android 原生通知模块与 `app/src/mac-updater.mjs`。许可证文本：https://www.apache.org/licenses/LICENSE-2.0
+- **DS-Bot**（Apache-2.0）：`server/src/plugins/mcp-lazy.ts`、`server/src/plugins/tool-schema-compact.ts`、`server/src/plugins/tool-result-normalize.ts` 的 MCP 工具 schema 按需加载（`mcp_search`/`mcp_call`）、无损 schema 压缩与工具结果归一化思路参考 DS-Bot #4493/#4521/#4522；未复制代码。许可证文本：https://www.apache.org/licenses/LICENSE-2.0
 - **T3 Code**：`pc/src/agent-runtime/shadow-home.js` 的 shadow home 思路参考。
 - **LoopForge**：`server/src/workflows/tools.ts` 的工作流工具设计参考。
 - **DoroBot**：`server/src/plugins/mcp-shape.ts` 仅借鉴 MCP 形态思路，未复制 MITNC 代码。

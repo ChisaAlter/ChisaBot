@@ -11,11 +11,15 @@ import {
   type ModelMessage,
   stepCountIs,
   streamText,
+  type ToolCallRepairFunction,
   type ToolSet,
 } from "ai";
 import { Observable } from "rxjs";
 import type { z } from "zod";
-import type { ActiveToolSummary, TriageExecutionPhase } from "../../../shared/interaction-protocol";
+import type {
+  ActiveToolSummary,
+  TriageExecutionPhase,
+} from "../../../shared/interaction-protocol";
 import { buildLengthTruncationContinuation } from "../../../shared/model-routing";
 import { meterLanguageModel } from "../context-usage";
 import {
@@ -29,7 +33,10 @@ import {
   compileParentPromptWithWorkbench,
   type PromptWorkbenchStore,
 } from "../prompts/workbench-store";
-import type { ModelCallContext, ModelCallMeter } from "../quotas/model-call-meter";
+import type {
+  ModelCallContext,
+  ModelCallMeter,
+} from "../quotas/model-call-meter";
 import { currentTimeContext } from "./current-date";
 import { prunePriorTurnPreambles } from "./preamble-prune";
 import type { CompiledTurnPrompt } from "./prompt-compiler";
@@ -47,6 +54,8 @@ export type ClassicAgentConfiguration =
       /** PERF-04：builtin kernel 的模型调用统一走配额与用量账本。 */
       meter?: ModelCallMeter;
       meterContext?: Omit<ModelCallContext, "model">;
+      /** 折叠 MCP schema 后，把模型直接调用的 mcp__* 名称修复为 mcp_call。 */
+      repairToolCall?: ToolCallRepairFunction<ToolSet>;
       tools?: {
         name: string;
         description: string;
@@ -461,10 +470,7 @@ export class ClassicRuntimeAgent
                 if (activeState.recentTools.length > 5) {
                   activeState.recentTools.length = 5;
                 }
-                if (
-                  activeState.demotePending &&
-                  !this.hasActiveWriteTool()
-                ) {
+                if (activeState.demotePending && !this.hasActiveWriteTool()) {
                   queueMicrotask(() => {
                     if (
                       this.activeState === activeState &&
@@ -501,7 +507,8 @@ export class ClassicRuntimeAgent
 
         if (this.config.compiledPrompt) {
           effectivePrompt = this.config.compiledPrompt.systemPrompt;
-          extraDynamicMessages = this.config.compiledPrompt.dynamicSystemMessages;
+          extraDynamicMessages =
+            this.config.compiledPrompt.dynamicSystemMessages;
         } else if (this.config.compilePrompt) {
           const compiled = turnPrompt
             ? compileParentPromptWithWorkbench({
@@ -565,6 +572,9 @@ export class ClassicRuntimeAgent
           messages,
           system,
           tools,
+          ...(this.config.repairToolCall
+            ? { experimental_repairToolCall: this.config.repairToolCall }
+            : {}),
           stopWhen: stepCountIs(this.config.maxSteps ?? 1),
           abortSignal: controller.signal,
         });

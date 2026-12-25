@@ -25,6 +25,7 @@ import {
   validateMcpImageBlock,
 } from "./mcp-enhancements";
 import { DEFAULT_RESULT_BUDGET, shapeMcpResult } from "./mcp-shape";
+import { normalizeToolResultText } from "./tool-result-normalize";
 
 /**
  * The only place in this deployment that speaks MCP to somebody else's server.
@@ -736,18 +737,19 @@ export async function callTool(
         "structuredContent" in result ? result.structuredContent : undefined,
         Number.POSITIVE_INFINITY,
       );
-      let text = full.text;
+      const normalized = normalizeToolResultText(full.text);
+      let text = normalized;
       let truncated = false;
-      if (full.text.length > DEFAULT_RESULT_BUDGET) {
-        const shaped = shapeMcpResult(full.text, {
+      if (normalized.length > DEFAULT_RESULT_BUDGET) {
+        const shaped = shapeMcpResult(normalized, {
           botId: connection.botId ?? "",
           actorId: connection.scopeActorId ?? connection.actorId ?? "",
         });
         if (shaped.held) {
           text = shaped.text;
           truncated = true;
-        } else if (full.text.length > MAX_RESULT_CHARS) {
-          text = `${cutAtCodeUnits(full.text, MAX_RESULT_CHARS)}\n\n[truncated: the tool returned ${full.text.length} characters]`;
+        } else if (normalized.length > MAX_RESULT_CHARS) {
+          text = `${cutAtCodeUnits(normalized, MAX_RESULT_CHARS)}\n\n[truncated: the tool returned ${normalized.length} characters]`;
           truncated = true;
         }
       }
@@ -804,10 +806,7 @@ export function formatResourceContents(contents: unknown): McpResourceResult {
     if (typeof item.blob === "string") {
       const looksLikeImage = mimeType.toLowerCase().startsWith("image/");
       if (images.length < MAX_MCP_IMAGES_PER_RESULT) {
-        const checked = validateMcpImageBlock(
-          item.blob,
-          mimeType || undefined,
-        );
+        const checked = validateMcpImageBlock(item.blob, mimeType || undefined);
         if (checked.ok) {
           images.push(checked.part);
           textParts.push("[image]");
@@ -834,9 +833,7 @@ export function formatResourceContents(contents: unknown): McpResourceResult {
   let joined = textParts.join("\n");
   if (joined.trim() === "") {
     joined =
-      images.length > 0
-        ? "[image]"
-        : "The resource returned no content.";
+      images.length > 0 ? "[image]" : "The resource returned no content.";
   }
 
   let truncated = false;

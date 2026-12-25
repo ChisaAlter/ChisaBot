@@ -24,6 +24,9 @@ Key attributions:
 - Desktop agent runtime includes code inspired by T3 Code (see notices).
 - Workflow tooling includes code inspired by LoopForge (see notices).
 - Plugin MCP shape includes ideas from DoroBot (no MITNC code copied).
+- MCP tool schema lazy loading, lossless schema compaction, and tool-result
+  normalization include ideas from DS-Bot (Apache-2.0); see
+  docs/THIRD_PARTY_NOTICES.md.
 - Fonts: Sora (SIL Open Font License 1.1).
 - The ChisaBot name, logo, and brand assets are not licensed under the MIT
   License and may not be used to imply endorsement without permission.

@@ -122,6 +122,10 @@ import {
 } from "./memory/tools";
 import type { ModelConnectionPooledKeyRuntime } from "./model-settings";
 import { trustedEndpointFetch } from "./net/trusted-endpoint-fetch";
+import {
+  createMcpDirectCallRepair,
+  foldMcpToolsForModel,
+} from "./plugins/mcp-lazy";
 import type { SelectableSkill, Selection } from "./plugins/selection";
 import {
   latestUserText,
@@ -135,7 +139,10 @@ import {
   toolCarriedGuidance,
 } from "./plugins/tools";
 import type { PromptWorkbenchStore } from "./prompts/workbench-store";
-import type { ModelCallContext, ModelCallMeter } from "./quotas/model-call-meter";
+import type {
+  ModelCallContext,
+  ModelCallMeter,
+} from "./quotas/model-call-meter";
 import { createModelCallMeter } from "./quotas/model-call-meter";
 import type { UsageBreakdownService } from "./quotas/usage-breakdown";
 import { steerLanguageModel } from "./thread-inbox";
@@ -618,7 +625,9 @@ export function builtInAgentConfiguration(
     };
   }
 
-  const allTools = [...tools];
+  const folded = foldMcpToolsForModel(tools);
+  const modelTools = folded.offered;
+  const allTools = [...modelTools];
   const deviceGuidance = toolCarriedGuidance(tools).join("\n\n").trim();
   const compiled = compileTurnPrompt({
     targetCore,
@@ -634,7 +643,7 @@ export function builtInAgentConfiguration(
     },
     standingInstructions,
     actorIsAdmin: audience?.isAdmin,
-    tools: tools.map((tool) => ({
+    tools: modelTools.map((tool) => ({
       name: tool.name,
       description: tool.description,
       parameters: tool.parameters,
@@ -643,14 +652,16 @@ export function builtInAgentConfiguration(
     capabilities: {
       hasComputer: Boolean(computerGuidance),
       computerGuidance,
-      ...(tools.some((tool) => tool.name === "web_search")
+      ...(modelTools.some((tool) => tool.name === "web_search")
         ? { webGuidance: WEB_GUIDANCE }
         : {}),
-      ...(tools.some((tool) => tool.name === "panel_create")
+      ...(modelTools.some((tool) => tool.name === "panel_create")
         ? { livePanelGuidance: LIVE_PANEL_GUIDANCE }
         : {}),
       ...(deviceGuidance ? { deviceGuidance } : {}),
-      grantedToolGuidance: grantedToolGuidance(tools, connectedVendors),
+      grantedToolGuidance: grantedToolGuidance(tools, connectedVendors, {
+        mcpLazy: folded.active,
+      }),
       connectedVendors,
     },
   });
@@ -674,6 +685,9 @@ export function builtInAgentConfiguration(
           )
         : `${model.provider}/${model.defaultModel}`,
     prompt: compiled.systemPrompt,
+    ...(folded.active
+      ? { repairToolCall: createMcpDirectCallRepair(folded) }
+      : {}),
     ...(meter ? { meter } : {}),
     ...(meterContext ? { meterContext } : {}),
     ...(planModel ? {} : { apiKey: apiKey ?? undefined }),
@@ -710,7 +724,7 @@ export function builtInAgentConfiguration(
                     tool.name,
                     args,
                     execution?.toolCallId,
-                    tools.find((granted) => granted.name === tool.name)
+                    modelTools.find((granted) => granted.name === tool.name)
                       ?.initiator,
                     () => tool.execute(args, signal ? { signal } : undefined),
                   ),
@@ -1816,8 +1830,10 @@ function remoteAgentWithStandingRole(
    * Built from the tools this run was offered rather than from everything granted, so a narrowed
    * run is never told it holds a system it cannot reach on this turn.
    */
-  const holdingsMessageFor = (offered: GrantedTool[]) => {
-    const holdings = grantedToolGuidance(offered, connectedVendors);
+  const holdingsMessageFor = (offered: GrantedTool[], mcpLazy = false) => {
+    const holdings = grantedToolGuidance(offered, connectedVendors, {
+      mcpLazy,
+    });
     return holdings
       ? {
           id: `granted-tools:${agent.id}`,
@@ -1835,7 +1851,9 @@ function remoteAgentWithStandingRole(
     markRunStage("assembled");
     if (!input.resume?.length)
       void resetContinuationGuardForThread(input.threadId).catch(() => {});
-    const holdingsMessage = holdingsMessageFor(tools);
+    const folded = foldMcpToolsForModel(tools);
+    const offeredTools = folded.offered;
+    const holdingsMessage = holdingsMessageFor(tools, folded.active);
     const runAssertion = signRun
       ? signRun(
           agent.id,
@@ -1846,13 +1864,25 @@ function remoteAgentWithStandingRole(
       : undefined;
     // Governed vendor/host calls use the actual AG-UI client lifecycle, so approvals capture
     // the provider's toolCallId, messages and state. Coordination retains its signed callback.
-    const clientTools = tools.filter(
-      (tool) =>
-        typeof tool.execute === "function" &&
-        tool.name !== "message_bot" &&
-        tool.name !== "ask_person",
+    // Folded MCP tools stay executable as hidden client tools so a remembered direct call works.
+    const clientToolEntries = [
+      ...offeredTools
+        .filter(
+          (tool) =>
+            typeof tool.execute === "function" &&
+            tool.name !== "message_bot" &&
+            tool.name !== "ask_person",
+        )
+        .map((tool) => ({ tool, hidden: false })),
+      ...(folded.active
+        ? folded.folded
+            .filter((tool) => typeof tool.execute === "function")
+            .map((tool) => ({ tool, hidden: true }))
+        : []),
+    ];
+    const clientNames = new Set(
+      clientToolEntries.map((entry) => entry.tool.name),
     );
-    const clientNames = new Set(clientTools.map((tool) => tool.name));
     const deploymentTools = tools
       .filter((tool) => !clientNames.has(tool.name))
       .map((tool) => tool.name);
@@ -1948,7 +1978,7 @@ function remoteAgentWithStandingRole(
            */
           tools: [
             ...(input.tools ?? []),
-            ...tools.map((tool) => ({
+            ...offeredTools.map((tool) => ({
               name: tool.name,
               description: tool.description,
               parameters: z.toJSONSchema(tool.parameters) as Record<
@@ -1962,9 +1992,9 @@ function remoteAgentWithStandingRole(
           forwardedProps,
         };
         markRunStage("sent");
-        if (clientTools.length === 0) return next.run(prepared);
+        if (clientToolEntries.length === 0) return next.run(prepared);
         return new HeadlessToolsMiddleware(
-          clientTools.map((tool) => ({
+          clientToolEntries.map(({ tool, hidden }) => ({
             definition: {
               name: tool.name,
               description: tool.description,
@@ -1973,6 +2003,7 @@ function remoteAgentWithStandingRole(
                 unknown
               >,
             },
+            ...(hidden ? { hidden: true } : {}),
             execute: (args, context) =>
               tool.execute(args, { signal: context.signal }),
           })),

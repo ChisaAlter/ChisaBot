@@ -152,9 +152,7 @@ function resolveLocalSchemaRef(
   const canonicalSegments: string[] = [];
   for (const rawPart of pointer.slice(1).split("/")) {
     const part = decodePointerSegment(rawPart);
-    canonicalSegments.push(
-      part.replace(/~/g, "~0").replace(/\//g, "~1"),
-    );
+    canonicalSegments.push(part.replace(/~/g, "~0").replace(/\//g, "~1"));
     if (isPlainRecord(current)) {
       if (!Object.hasOwn(current, part)) return null;
       current = current[part];
@@ -211,7 +209,9 @@ function makeSchemaNullable(
       if (k === "type" || k === "nullable") continue;
       next[k] = v;
     }
-    next.enum = node.enum.includes(null) ? [...node.enum] : [...node.enum, null];
+    next.enum = node.enum.includes(null)
+      ? [...node.enum]
+      : [...node.enum, null];
     return next;
   }
 
@@ -514,7 +514,9 @@ export function parametersFor(inputSchema: Record<string, unknown>): z.ZodType {
     const normalized = normalizeMcpJsonSchema(inputSchema);
     const converted = z.fromJSONSchema(normalized as never);
     if (converted instanceof z.ZodObject) return converted;
-  } catch { /* ignore: unsupported JSON schema falls back to permissive object */ }
+  } catch {
+    /* ignore: unsupported JSON schema falls back to permissive object */
+  }
   return z.object({}).catchall(z.unknown());
 }
 
@@ -547,7 +549,7 @@ const BUILTIN_TOOL_REF_PREFIXES = new Set([
   "app-builder",
 ]);
 
-function parseExternalConnectorTool(
+export function parseExternalConnectorTool(
   tool: Pick<GrantedTool, "name" | "ref">,
 ): { system: string; toolName: string } | null {
   const ref = typeof tool.ref === "string" ? tool.ref : "";
@@ -572,7 +574,17 @@ export function grantedToolGuidance(
   tools: GrantedTool[],
   /** 当前部署已连接但该机器人未获授权的外部系统列表。 */
   connectedButNotHeld: readonly string[] = [],
+  options: {
+    /** MCP 工具 schema 已按需折叠：目录按服务器排序、每服务器最多列 12 个并提示 mcp_search/mcp_call。 */
+    mcpLazy?: boolean;
+    maxToolsPerServer?: number;
+  } = {},
 ): string {
+  const mcpLazy = options.mcpLazy === true;
+  const maxToolsPerServer = Math.max(
+    1,
+    Math.floor(options.maxToolsPerServer ?? 12),
+  );
   const bySystem = new Map<string, string[]>();
   const externalTools: GrantedTool[] = [];
   for (const tool of tools) {
@@ -605,13 +617,27 @@ export function grantedToolGuidance(
       )
     : [];
 
+  const entries = [...bySystem.entries()];
+  if (mcpLazy) entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const catalogLines = entries.map(([system, rawNames]) => {
+    const names = mcpLazy ? [...rawNames].sort() : rawNames;
+    if (!mcpLazy || names.length <= maxToolsPerServer) {
+      return `- ${system}: ${names.join(", ")}`;
+    }
+    const shown = names.slice(0, maxToolsPerServer).join(", ");
+    return `- ${system}: ${shown} (+${names.length - maxToolsPerServer} more)`;
+  });
+
   return [
     ...(externalTools.length > 0
       ? [
           "以下外部系统已通过用户授权连接，可直接调用对应连接器工具（以提问用户身份访问其自身权限）：",
-          ...[...bySystem.entries()].map(
-            ([system, names]) => `- ${system}: ${names.join(", ")}`,
-          ),
+          ...catalogLines,
+          ...(mcpLazy
+            ? [
+                "已按需折叠 MCP 工具 schema：用 mcp_search 按服务器/关键词/精确名称查签名，用 mcp_call 调用；也可直接调用已记住的 mcp__<server>__<tool> 名称。",
+              ]
+            : []),
           "涉及上述已连接系统时优先用这些工具，勿改用浏览器打开其登录页；若缺少所需具体操作，如实说明缺少该连接器授权（可由管理员补充），勿向用户索要密码。此约束仅针对上述连接器，不影响正常公网检索与网页查证。",
         ]
       : []),
@@ -760,7 +786,8 @@ export async function grantedTools(options: {
           args && typeof args === "object" && !Array.isArray(args)
             ? (args as Record<string, unknown>)
             : {};
-        const serverId = typeof obj.serverId === "string" ? obj.serverId.trim() : "";
+        const serverId =
+          typeof obj.serverId === "string" ? obj.serverId.trim() : "";
         const uri = typeof obj.uri === "string" ? obj.uri.trim() : "";
         if (!serverId || !uri) {
           return `${REFUSAL_MARKER} Both serverId and uri must be non-empty strings.`;
