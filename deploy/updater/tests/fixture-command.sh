@@ -22,7 +22,29 @@ case "${0##*/}" in
     esac ;;
   flock)
     case "$SCENARIO:$*" in 'locked:-n 9'|'deploy-lock:-w 60 8'|'manual-lock:-w 60 8') exit 1 ;; esac ;;
-  curl) exit 0 ;;
+  curl)
+    if [[ "${SCENARIO:-}" = gate-* ]]; then
+      out=""
+      url=""
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          -o) out="$2"; shift 2 ;;
+          -H|--max-time|-w) shift 2 ;;
+          -s|-sS|-fsS|-fs|-f) shift ;;
+          *) url="$1"; shift ;;
+        esac
+      done
+      case "$url" in
+        */api/admin/health) body='{"ok":true}'; code=200 ;;
+        */api/version) body='{"version":"1.2.3","buildId":"new"}'; code=200 ;;
+        */health) body='{"status":"ok"}'; code=200 ;;
+        *) body=''; code=200 ;;
+      esac
+      [ -z "$out" ] || printf '%s' "$body" > "$out"
+      printf '%s' "$code"
+      exit 0
+    fi
+    exit 0 ;;
   chown)
     echo held > "$U/held"
     if [ "$SCENARIO" = replaced ]; then echo other-job > "$U/dsh/.maintenance"; exit 1; fi
@@ -66,6 +88,9 @@ case "${0##*/}" in
         case "$3" in
           *Mounts*) echo "$U/volume" ;;
           *Config.Image*) cat "$U/running" ;;
+          *Health.Status*) if [ "$SCENARIO" = gate-hold ]; then echo unhealthy; else echo healthy; fi ;;
+          *State.Running*) echo true ;;
+          *RestartCount*) if [ "$SCENARIO" = gate-hold ]; then echo 1; else echo 0; fi ;;
           *) exit 94 ;;
         esac ;;
       exec)

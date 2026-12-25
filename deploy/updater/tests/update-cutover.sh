@@ -31,7 +31,7 @@ check() {
   local scenario=$1 expected=$2 marker=$3 service=$4 result=$5 mode=${6:-compose} rc=0
   local U="$ROOT/$scenario" S="$ROOT/$scenario/compose"
   mkdir -p "$U"/{deps/node_modules,dsh,source,build,backups,jobs,volume,compose,image/browser-extension/dist}
-  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,pg-compat.sh,rollback.template.sh,Dockerfile.update,verify-release.sh,verify-release.mjs} "$U/"
+  cp "$UPDATER"/{update.sh,rollback.sh,compose-image.sh,dsh-release.sh,pg-compat.sh,rollback.template.sh,Dockerfile.update,verify-release.sh,verify-release.mjs,release-gate.sh} "$U/"
   echo 'test@example.invalid ssh-ed25519 AAAA' > "$U/allowed_signers"
   printf 'prior\n' > "$U/image/browser-extension/dist/$ZIP"
   touch "$U/image/browser-extension/dist/old-only.js" "$U/build/in-use"
@@ -90,8 +90,13 @@ HEALTH
     command=(bash "$U/rollback.sh" --job job1)
     rm "$U/build/in-use"; rmdir "$U/build"
   fi
+  local -a gate_env=()
+  case "$scenario" in
+    gate-*) gate_env=(CHISABOT_RELEASE_GATE=1 CHISABOT_RELEASE_GATE_ENFORCE=1 CHISABOT_RELEASE_GATE_WINDOW=0 CHISABOT_RELEASE_GATE_INTERVAL=1 CHISABOT_RELEASE_GATE_MIN_SAMPLES=1) ;;
+  esac
   env -i PATH="$ROOT/bin:/usr/bin:/bin" TMPDIR="$ROOT" CHISABOT_UPDATER_HOME="$U" \
     CHISABOT_DSH_ROOT="$U/dsh" CANDIDATE="$ROOT/extension" SCENARIO="$scenario" REVISION="$TARGET" \
+    ${gate_env[@]+"${gate_env[@]}"} \
     "${command[@]}" > "$U/log" 2>&1 || rc=$?
   if [[ $scenario = manual-* ]]; then [ -e "$U/held" ] || fail 'did not exercise held fence'; fi
   [ "$rc" = "$expected" ] || fail "exit $rc, expected $expected"
@@ -129,7 +134,7 @@ HEALTH
       [ -e "$U/held" ] || fail 'did not exercise held fence'
       [ "$(cat "$S/rollback-to-old.sh")" = 'prior rollback' ] || fail 'replaced usable rollback'
       if compgen -G "$S/rollback-to-old.sh.*" >/dev/null; then fail 'leaked partial rollback'; fi ;;
-    success)
+    success|gate-go)
       cmp "$U/image/browser-extension/dist/$ZIP" "$ROOT/extension/$ZIP" || fail 'delivered stale ZIP'
       cmp "$U/image/browser-extension/dist/manifest.json" "$ROOT/extension/manifest.json" || fail 'delivered stale manifest'
       [ ! -e "$U/image/browser-extension/dist/old-only.js" ] || fail 'retained obsolete extension file'
@@ -145,12 +150,15 @@ HEALTH
       [ ! -e "$U/dsh/.maintenance" ] || fail 'generated rollback left admission paused'
       grep -Fxq '    image: local/fake:new' "$S/compose.yaml" || fail 'generated rollback changed compose before checking reader'
       ;;
-    health|up)
+    health|up|gate-hold)
       grep -Fxq ROLLBACK_DONE "$U/log" || fail 'rollback did not run'
       [ "$(cat "$S/public/auth-web/login.html")" = 'old login' ] || fail 'did not restore auth-web after rollback'
       [ "$(cat "$S/public/auth-web/config.json")" = '{"keep":true}' ] || fail 'lost deployment auth-web file on rollback'
       ;;
   esac
+  if [[ $scenario = gate-* ]]; then
+    [ -f "$U/spool/state/release-gate.json" ] || fail 'missing release gate state'
+  fi
   printf 'PASS %-12s exit=%s result=%s active=%s fence=%s\n' "$scenario" "$rc" "$result" "$service" "$marker"
 }
 POSIX_SH=
@@ -255,4 +263,6 @@ check up        3 none old rolled_back
 check health    3 none old rolled_back env
 check rollback  4 job1 new failed
 check unhealthy 4 job1 old failed
+check gate-go   0 none new succeeded
+check gate-hold 3 none old rolled_back
 check success   0 none new succeeded

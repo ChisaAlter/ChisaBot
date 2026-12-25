@@ -599,6 +599,33 @@ if [ "$OK" != 1 ]; then
   exit 4
 fi
 
+# ---------- release gate（可选，默认关闭且不阻塞） ----------
+if [ "${CHISABOT_RELEASE_GATE:-0}" = 1 ]; then
+  if [ -f "$U/release-gate.sh" ]; then
+    echo "[$(date '+%H:%M:%S')] 发布后健康观察（${CHISABOT_RELEASE_GATE_WINDOW:-300} 秒）"
+    GATE_LOG="$U/jobs/$JOB.gate.log"
+    bash "$U/release-gate.sh" --build "$TAG" 2>&1 | tee "$GATE_LOG" | sed 's/^/发布健康门 | /'
+    GATE_RC=${PIPESTATUS[0]}
+    GATE_RESULT=$(sed -n 's/^::gate:: //p' "$GATE_LOG" | tail -n 1)
+    if [ "$GATE_RESULT" = HOLD ] && [ "${CHISABOT_RELEASE_GATE_ENFORCE:-0}" = 1 ]; then
+      echo "::error:: 发布后健康门 HOLD（退出码 ${GATE_RC}）；回滚到 $CUR_IMAGE"
+      if sh "$RB" && bash "$U/health.sh" "$CUR_IMAGE" ""; then
+        SWAP_PHASE=healthy
+        echo "已回滚到 $CUR_IMAGE"
+        RESULT=rolled_back
+        exit 3
+      fi
+      echo "::error:: 自动回滚被兼容门槛阻止或未恢复健康；保持接纳暂停，使用兼容当前读取器的镜像恢复（回滚脚本 ${RB}，备份 ${BK:-无}）"
+      exit 4
+    fi
+    if [ "$GATE_RESULT" != GO ]; then
+      echo "发布后健康门结果 ${GATE_RESULT:-未知}（非阻塞；设置 CHISABOT_RELEASE_GATE_ENFORCE=1 可在 HOLD 时自动回滚）"
+    fi
+  else
+    echo "警告：CHISABOT_RELEASE_GATE=1 但 $U/release-gate.sh 未安装，跳过发布后健康观察"
+  fi
+fi
+
 if [ -f "$U/isolate-sidecar-app.sh" ]; then
   CHISABOT_APP_CONTAINER="$CONTAINER" sh "$U/isolate-sidecar-app.sh" --apply \
     || echo "警告：侧车隔离规则重刷失败，请手动执行 sh $U/isolate-sidecar-app.sh --apply" >&2
