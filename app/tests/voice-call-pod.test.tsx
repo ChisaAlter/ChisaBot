@@ -169,7 +169,8 @@ describe("VoiceCallPod", () => {
     const status = pod.querySelector('[role="status"]');
     expect(status?.getAttribute("aria-live")).toBe("polite");
     expect(status?.textContent).toContain("正在播报");
-    expect(status?.textContent).toContain("01:15");
+    expect(status?.textContent).not.toContain("01:15");
+    expect(pod.textContent).toContain("01:15");
 
     fireEvent.click(view.getByRole("button", { name: "静音麦克风" }));
     fireEvent.click(view.getByRole("button", { name: "打断当前回复" }));
@@ -215,6 +216,75 @@ describe("VoiceCallPod", () => {
     expect(mute.hasAttribute("disabled")).toBe(true);
     fireEvent.click(view.getByRole("button", { name: "Reconnect voice call" }));
     expect(reconnects).toBe(1);
+  });
+});
+
+describe("computePodLift", () => {
+  const pod = { width: 258, height: 44 };
+
+  test("keeps the pod at bottom-right when it does not overlap the composer", () => {
+    expect(
+      podMod.computePodLift({
+        pod,
+        composer: {
+          left: 335,
+          right: 1079,
+          top: 732,
+          bottom: 882,
+          width: 744,
+          height: 150,
+        },
+        viewport: { width: 1440, height: 900 },
+      }),
+    ).toBe(0);
+  });
+
+  test("lifts the pod above the composer on narrow windows", () => {
+    const lift = podMod.computePodLift({
+      pod,
+      composer: {
+        left: 26,
+        right: 694,
+        top: 634,
+        bottom: 784,
+        width: 668,
+        height: 150,
+      },
+      viewport: { width: 720, height: 800 },
+    });
+    expect(lift).toBe(800 - 634 + 12);
+    expect(800 - lift - pod.height).toBeLessThan(634);
+  });
+
+  test("lifts on phone width and ignores hidden composers", () => {
+    expect(
+      podMod.computePodLift({
+        pod,
+        composer: {
+          left: 22,
+          right: 368,
+          top: 668,
+          bottom: 828,
+          width: 346,
+          height: 160,
+        },
+        viewport: { width: 390, height: 844 },
+      }),
+    ).toBe(844 - 668 + 12);
+    expect(
+      podMod.computePodLift({
+        pod,
+        composer: {
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+        },
+        viewport: { width: 390, height: 844 },
+      }),
+    ).toBe(0);
   });
 });
 
@@ -287,5 +357,35 @@ describe("VoiceCallSheet non-blocking minimize", () => {
       expect(openChanges).toEqual([false]);
     });
     expect(callMock.hangUpCalls).toBe(1);
+  });
+
+  test("portals the minimized pod to document.body so it escapes the chat stacking context", async () => {
+    const view = render(
+      h(sheetMod.VoiceCallSheet, {
+        botId: "bot-1",
+        botName: "Chisa",
+        onOpenChange: () => {},
+        open: true,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="voice-call-sheet"]'),
+      ).not.toBeNull();
+    });
+
+    fireEvent.click(
+      view.getByRole("button", { name: "最小化为悬浮窗，继续聊天" }),
+    );
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-testid="voice-call-pod"]'),
+      ).not.toBeNull();
+    });
+
+    const pod = document.querySelector('[data-testid="voice-call-pod"]');
+    expect(pod?.parentElement).toBe(document.body);
+    expect(view.container.contains(pod)).toBe(false);
   });
 });

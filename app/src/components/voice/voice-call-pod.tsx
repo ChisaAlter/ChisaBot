@@ -6,6 +6,7 @@ import {
   IconPhoneCall,
   IconPhoneOff,
 } from "@tabler/icons-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -15,6 +16,51 @@ import {
   voiceStateDotClass,
   voiceStateLabelKey,
 } from "./voice-call-labels";
+
+export type PodLiftInput = {
+  pod: { width: number; height: number };
+  composer: {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+    width: number;
+    height: number;
+  } | null;
+  viewport: { width: number; height: number };
+  margin?: number;
+  gap?: number;
+};
+
+/**
+ * 窄窗下浮舱默认的右下角位置会压住输入框与发送键：与输入框相交时抬到输入框上方，
+ * 宽窗（输入框居中、浮舱在右侧面板上方）保持贴底。
+ */
+export function computePodLift({
+  pod,
+  composer,
+  viewport,
+  margin = 16,
+  gap = 12,
+}: PodLiftInput): number {
+  if (!composer || composer.width <= 0 || composer.height <= 0) return 0;
+  if (pod.width <= 0 || pod.height <= 0) return 0;
+  const baseLeft = viewport.width - margin - pod.width;
+  const baseRight = viewport.width - margin;
+  const baseBottom = viewport.height - margin;
+  const baseTop = baseBottom - pod.height;
+  const overlaps =
+    baseLeft < composer.right &&
+    baseRight > composer.left &&
+    baseTop < composer.bottom &&
+    baseBottom > composer.top;
+  if (!overlaps) return 0;
+  const lift = Math.round(viewport.height - composer.top + gap);
+  return Math.min(
+    Math.max(0, lift),
+    Math.max(0, viewport.height - pod.height - margin),
+  );
+}
 
 export type VoiceCallPodProps = {
   state: VoiceCallState;
@@ -48,12 +94,55 @@ export function VoiceCallPod({
   onReconnect,
 }: VoiceCallPodProps) {
   const t = useT();
+  const podRef = useRef<HTMLElement | null>(null);
+  const [lifted, setLifted] = useState(0);
+
+  useEffect(() => {
+    const measure = () => {
+      const pod = podRef.current;
+      if (!pod) return;
+      const rect = pod.getBoundingClientRect();
+      const composer = document.querySelector(".glass-composer");
+      const composerRect = composer?.getBoundingClientRect() ?? null;
+      setLifted(
+        computePodLift({
+          pod: { width: rect.width, height: rect.height },
+          composer: composerRect
+            ? {
+                left: composerRect.left,
+                right: composerRect.right,
+                top: composerRect.top,
+                bottom: composerRect.bottom,
+                width: composerRect.width,
+                height: composerRect.height,
+              }
+            : null,
+          viewport: { width: window.innerWidth, height: window.innerHeight },
+        }),
+      );
+    };
+    measure();
+    const composer = document.querySelector(".glass-composer");
+    const observer =
+      typeof ResizeObserver !== "undefined" && composer
+        ? new ResizeObserver(measure)
+        : null;
+    if (observer && composer) observer.observe(composer);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
   return (
     <section
       aria-label={t("voice.pod.aria")}
       className="fixed right-4 bottom-4 z-island flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border border-border bg-popover/95 py-1.5 pr-2 pl-3 text-sm text-popover-foreground shadow-lg"
       data-surface="elevated"
       data-testid="voice-call-pod"
+      ref={podRef}
+      style={lifted > 0 ? { bottom: lifted } : undefined}
     >
       <span
         aria-hidden
@@ -68,14 +157,18 @@ export function VoiceCallPod({
             ? t("voice.pod.withBot", { name: botName })
             : t("voice.pod.title")}
         </span>
-        <span
-          aria-atomic="true"
-          aria-live="polite"
-          className="text-[11px] text-muted-foreground"
-          role="status"
-        >
-          {t(voiceStateLabelKey(state))}
-          {isLive ? ` · ${formatVoiceDuration(durationSeconds)}` : ""}
+        <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <span aria-atomic="true" aria-live="polite" role="status">
+            {t(voiceStateLabelKey(state))}
+          </span>
+          {isLive ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {formatVoiceDuration(durationSeconds)}
+              </span>
+            </>
+          ) : null}
         </span>
       </span>
       <div className="ml-1 flex items-center gap-1">
