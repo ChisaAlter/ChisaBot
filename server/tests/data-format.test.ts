@@ -213,7 +213,8 @@ describe("data format marker", () => {
     const root = join(import.meta.dir, "..", "..");
     const dir = tempDir();
     try {
-      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", "0.1.226");
+      const base = readPackageVersion(root);
+      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", bumpPatch(base));
       const releasedPath = join(dir, "server", "data-format-released.json");
       const before = readFileSync(releasedPath, "utf8");
       const result = spawnRecordScript(dir);
@@ -229,31 +230,34 @@ describe("data format marker", () => {
     const root = join(import.meta.dir, "..", "..");
     const dir = tempDir();
     try {
-      prepareRecordFixture(root, dir, "{ writes: 1, reads: 2 }", "0.1.226");
+      const base = readPackageVersion(root);
+      const next = bumpPatch(base);
+      prepareRecordFixture(root, dir, "{ writes: 1, reads: 2 }", next);
       const first = spawnRecordScript(dir);
       expect(first.status).toBe(0);
       const firstRecord = JSON.parse(
         readFileSync(join(dir, "server", "data-format-released.json"), "utf8"),
       );
       expect(firstRecord).toMatchObject({
-        version: "0.1.226",
+        version: next,
         writes: 1,
         reads: 2,
-        previous: { version: "0.1.225", writes: 1, reads: 1 },
+        previous: { version: base, writes: 1, reads: 1 },
       });
       expect(spawnRecordScript(dir, ["--check"]).status).toBe(0);
 
-      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", "0.1.227");
+      const after = bumpPatch(base, 2);
+      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", after);
       const second = spawnRecordScript(dir);
       expect(second.status).toBe(0);
       const secondRecord = JSON.parse(
         readFileSync(join(dir, "server", "data-format-released.json"), "utf8"),
       );
       expect(secondRecord).toMatchObject({
-        version: "0.1.227",
+        version: after,
         writes: 2,
         reads: 2,
-        previous: { version: "0.1.226", writes: 1, reads: 2 },
+        previous: { version: next, writes: 1, reads: 2 },
       });
       expect(spawnRecordScript(dir, ["--check"]).status).toBe(0);
     } finally {
@@ -265,7 +269,12 @@ describe("data format marker", () => {
     const root = join(import.meta.dir, "..", "..");
     const dir = tempDir();
     try {
-      prepareRecordFixture(root, dir, "{ writes: 1, reads: 2 }", "0.1.225");
+      prepareRecordFixture(
+        root,
+        dir,
+        "{ writes: 1, reads: 2 }",
+        readPackageVersion(root),
+      );
       const result = spawnRecordScript(dir);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("without bumping");
@@ -278,14 +287,16 @@ describe("data format marker", () => {
     const root = join(import.meta.dir, "..", "..");
     const dir = tempDir();
     try {
-      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", "0.1.226");
+      const base = readPackageVersion(root);
+      const next = bumpPatch(base);
+      prepareRecordFixture(root, dir, "{ writes: 2, reads: 2 }", next);
       writeFileSync(
         join(dir, "server", "data-format-released.json"),
         JSON.stringify({
-          version: "0.1.226",
+          version: next,
           writes: 2,
           reads: 2,
-          previous: { version: "0.1.225", writes: 1, reads: 1 },
+          previous: { version: base, writes: 1, reads: 1 },
         }),
       );
       const result = spawnRecordScript(dir, ["--check"]);
@@ -296,6 +307,22 @@ describe("data format marker", () => {
     }
   }, 60_000);
 });
+
+function readPackageVersion(root: string): string {
+  const pkg = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  ) as { version: string };
+  return pkg.version;
+}
+
+function bumpPatch(version: string, steps = 1): string {
+  const parts = version.split(".").map(Number);
+  if (parts.length !== 3 || parts.some((part) => !Number.isSafeInteger(part))) {
+    throw new Error(`unsupported package version: ${version}`);
+  }
+  parts[2] += steps;
+  return parts.join(".");
+}
 
 function prepareRecordFixture(
   root: string,
@@ -315,9 +342,23 @@ function prepareRecordFixture(
   );
   const releasedPath = join(dir, "server", "data-format-released.json");
   if (!existsSync(releasedPath)) {
-    copyFileSync(
-      join(root, "server", "data-format-released.json"),
+    const base = readPackageVersion(root);
+    writeFileSync(
       releasedPath,
+      `${JSON.stringify(
+        {
+          version: base,
+          writes: 1,
+          reads: 1,
+          previous: {
+            version: bumpPatch(base, -1),
+            writes: 1,
+            reads: 1,
+          },
+        },
+        null,
+        2,
+      )}\n`,
     );
   }
   const pkg = JSON.parse(
