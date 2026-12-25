@@ -61,12 +61,14 @@ export const ROUTE_PRELOAD_BUDGETS: Readonly<
  * Combined first-screen gzip budgets (entry + global preloads + route preloads + CSS + HTML).
  * compose/settings/admin/approvals were raised in Wave 3 to absorb the expanded shared i18n
  * dictionary while keeping ~3% headroom; chat/tasks/workflows/bots budgets are unchanged.
+ * Wave 4 added the command palette and voice call sheet/pod keys (~80 keys in both dictionaries),
+ * so settings/admin were raised once more to keep the same headroom.
  */
 export const FIRST_SCREEN_GZIP_BUDGETS: Readonly<Record<string, number>> = {
   compose: 960_000,
   chat: 1_330_000,
-  settings: 715_000,
-  admin: 715_000,
+  settings: 730_000,
+  admin: 730_000,
   tasks: 1_175_000,
   workflows: 1_175_000,
   approvals: 810_000,

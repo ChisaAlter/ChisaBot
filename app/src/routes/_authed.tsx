@@ -37,6 +37,11 @@ const loadMotionFeatures = () =>
 const QuickSpotlight = lazyPart(() =>
   import("../components/chat/quick-spotlight").then((m) => m.QuickSpotlight),
 );
+const CommandPalette = lazyPart(() =>
+  import("../components/command-palette/command-palette").then(
+    (m) => m.CommandPalette,
+  ),
+);
 const ScheduleNotifier = lazyPart(() =>
   import("../components/schedules/notifier").then((m) => m.ScheduleNotifier),
 );
@@ -107,6 +112,18 @@ function AuthedLayout() {
           <AppHotkeys />
           <AccountDialogsHost />
           <AuthedShell />
+          <AfterIdle>
+            <ScopedErrorBoundary
+              description="命令面板渲染出现异常，不影响主工作区使用。"
+              region="overlay-command-palette"
+              routePath="overlay:command-palette"
+              scope="overlay"
+              title="命令面板暂时不可用"
+              variant="overlay"
+            >
+              <CommandPalette />
+            </ScopedErrorBoundary>
+          </AfterIdle>
           {!desktopWindow()?.settingsWindow && (
             <AfterIdle>
               <ScopedErrorBoundary

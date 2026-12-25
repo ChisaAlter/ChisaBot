@@ -19,11 +19,11 @@ import { ShellBoundary } from "@/components/startup-status";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { useExternalConnection, useWindowEvent } from "@/hooks";
+import { toggleCommandPalette } from "@/lib/command-palette/open-state";
 import { desktopWindow } from "@/lib/desktop-window";
 import { KeptVisibleContext } from "@/lib/kept-visible";
 import { usePanelRailOpen, useWideForRail } from "@/lib/panels/rail-open";
 import { usePresenceFlag } from "@/lib/presence-flag";
-import { requestSettingsSearchFocus } from "@/lib/settings/search-focus";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
 import { cn } from "@/lib/utils";
 import type { ShellScope } from "./roster-scope";
@@ -216,8 +216,8 @@ function CloseDrawerOnScope({ scope }: { scope: ShellScope }) {
 }
 
 /**
- * Ctrl K / ⌘K：按当前区域统一分发到当前左栏顶部搜索框（聊天 → 搜索会话，设置/管理 → 搜索设置）；
- * 若左栏收起或窄屏抽屉未开，先展开再聚焦，消除设置页 capture 劫持冲突。
+ * Ctrl K / ⌘K：聊天里聚焦左栏会话搜索（左栏收起或窄屏抽屉未开时先展开）；
+ * 设置 / 管理里打开设置命令面板（模糊搜索设置页、设置项与常用操作）。
  */
 function SearchHotkey({ scope }: { scope: ShellScope }) {
   const sidebar = useOptionalSidebar();
@@ -226,12 +226,12 @@ function SearchHotkey({ scope }: { scope: ShellScope }) {
       return;
     if (event.key.toLowerCase() !== "k") return;
     event.preventDefault();
-    if (sidebar?.isMobile) sidebar.setOpenMobile(true);
-    else if (sidebar && !sidebar.open) sidebar.setOpen(true);
     if (scope === "app") {
+      if (sidebar?.isMobile) sidebar.setOpenMobile(true);
+      else if (sidebar && !sidebar.open) sidebar.setOpen(true);
       requestSidebarSearchFocus();
     } else {
-      requestSettingsSearchFocus();
+      toggleCommandPalette();
     }
   });
   return null;

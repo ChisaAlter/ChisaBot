@@ -29,7 +29,23 @@ export type SettingsHit = {
 
 const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
-function fieldScore(token: string, title: string, keywords: readonly string[], description: string, group: string): number {
+/** 子序列模糊匹配（`thm` → `theme`）：只在直接匹配都没中时兜底，分数低于任何直接命中。 */
+export function fuzzySubsequenceScore(token: string, text: string): number {
+  if (token.length < 2 || token.length > text.length) return 0;
+  let ti = 0;
+  let gaps = 0;
+  let last = -1;
+  for (let i = 0; i < text.length && ti < token.length; i += 1) {
+    if (text[i] !== token[ti]) continue;
+    if (last >= 0) gaps += i - last - 1;
+    last = i;
+    ti += 1;
+  }
+  if (ti < token.length) return 0;
+  return Math.max(8, 25 - gaps);
+}
+
+export function fieldScore(token: string, title: string, keywords: readonly string[], description: string, group: string): number {
   const t = norm(title);
   if (t === token) return 100;
   if (t.startsWith(token)) return 80;
@@ -40,6 +56,15 @@ function fieldScore(token: string, title: string, keywords: readonly string[], d
   if (keys.some((k) => k.includes(token))) return 30;
   if (norm(description).includes(token)) return 20;
   if (group && norm(group).includes(token)) return 10;
+  const fuzzyTitle = fuzzySubsequenceScore(token, t);
+  if (fuzzyTitle) return fuzzyTitle;
+  const fuzzyKey = keys.reduce(
+    (best, key) => Math.max(best, fuzzySubsequenceScore(token, key)),
+    0,
+  );
+  if (fuzzyKey) return Math.min(18, fuzzyKey);
+  const fuzzyDescription = fuzzySubsequenceScore(token, norm(description));
+  if (fuzzyDescription) return Math.min(12, fuzzyDescription);
   return 0;
 }
 
