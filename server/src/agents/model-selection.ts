@@ -6,6 +6,7 @@ import {
 import type { Database } from "../db/client";
 import { agentProfiles, agents } from "../db/schema";
 import type { ModelCatalogService } from "../model-catalog";
+import { clearModelRefusalHold } from "./model-fallback";
 import type { AgentProfileStore } from "./profile-store";
 import type { AgentActor, AgentProfile } from "./profile-types";
 
@@ -222,6 +223,8 @@ export function createAgentModelService(options: {
           .update(agents)
           .set({ override, updatedAt: new Date() })
           .where(eq(agents.id, id));
+        // 用户手动选择模型（或恢复默认）时解除该模型的拒绝熔断，下一次立刻尝试。
+        clearModelRefusalHold(model ?? undefined);
         const current = state(id, override, defaultModel, actor, profile);
         return missing ? { ...current, missingCredential: true } : current;
       });

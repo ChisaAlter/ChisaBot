@@ -27,11 +27,12 @@ import {
 type Model = Record<string, unknown> & { modelId?: string };
 
 /**
- * 为什么换了模型：额度 / 限流（quota），模型服务 5xx / 过载（unavailable），或者
+ * 为什么换了模型：额度 / 限流（quota），模型服务 5xx / 过载（unavailable），
  * 主模型拒绝了这一次请求本身（rejected：400/413/422 参数非法、上下文过长——模型没病，
- * 是这份历史 / 参数它不接收，QA1102-14）。
+ * 是这份历史 / 参数它不接收，QA1102-14），或者服务商明确拒绝了这个模型（refused：
+ * 404 / model not found / model not supported 等——模型本身不可用，连续两次后长期熔断）。
  */
-export type FallbackReason = "quota" | "unavailable" | "rejected";
+export type FallbackReason = "quota" | "unavailable" | "rejected" | "refused";
 export type FallbackUse = { from: string; to: string; reason: FallbackReason };
 type FallbackListener = (use: FallbackUse) => void;
 
@@ -376,11 +377,59 @@ const failures = new Map<string, number>();
 const PLAN_UNAVAILABLE_TTL_MS = 30 * 60_000;
 const planUnavailable = new Map<string, number>();
 
+/**
+ * 服务商拒绝模型（refused）的熔断：第一次拒绝冷却 10 分钟；冷却结束后再被拒绝一次，
+ * 说明这个模型确实不可用，改为无限期 hold，直到主模型成功回答一轮、用户手动选择该模型
+ * 或进程重启（resetModelCooldowns）。同一轮并发请求在首次 hold 期间再次被拒，保持原来的
+ * 10 分钟，不升级为无限期。
+ */
+export const REFUSAL_HOLD_MS = 10 * 60_000;
+const refusalCounts = new Map<string, number>();
+const refusalHolds = new Map<string, number>();
+
 export function resetModelCooldowns() {
   cooldown.clear();
   cooledReason.clear();
   failures.clear();
   planUnavailable.clear();
+  refusalCounts.clear();
+  refusalHolds.clear();
+}
+
+/** 用户手动选择模型（或恢复默认）时解除该模型的拒绝熔断；不传 modelId 时全部解除。 */
+export function clearModelRefusalHold(modelId?: string) {
+  if (modelId === undefined) {
+    refusalCounts.clear();
+    refusalHolds.clear();
+    for (const [id, reason] of cooledReason) {
+      if (reason !== "refused") continue;
+      cooledReason.delete(id);
+      cooldown.delete(id);
+    }
+    return;
+  }
+  refusalCounts.delete(modelId);
+  refusalHolds.delete(modelId);
+  if (cooledReason.get(modelId) === "refused") {
+    cooledReason.delete(modelId);
+    cooldown.delete(modelId);
+  }
+}
+
+/** 这个模型是否处于拒绝熔断中（测试与诊断用）。 */
+export function isModelRefusalHeld(modelId: string, now = Date.now()): boolean {
+  const until = refusalHolds.get(modelId);
+  if (until === undefined) return false;
+  if (until <= now) {
+    refusalHolds.delete(modelId);
+    return false;
+  }
+  return true;
+}
+
+/** 拒绝熔断是否无限期（连续两次被拒后）。 */
+export function isModelRefusalHoldIndefinite(modelId: string): boolean {
+  return refusalHolds.get(modelId) === Number.POSITIVE_INFINITY;
 }
 
 export function clearModelPlanUnavailable(modelId?: string) {
@@ -480,9 +529,31 @@ export function isSubscriptionError(error: unknown): boolean {
 const UNAVAILABLE_TEXT =
   /overloaded|service unavailable|bad gateway|upstream (error|request failed)|temporarily unavailable/i;
 
+const MODEL_REFUSAL_TEXT =
+  /model[_\s-]*(?:not[_\s-]*found|not[_\s-]*supported|not[_\s-]*available|does[_\s-]*not[_\s-]*exist|is[_\s-]*not[_\s-]*(?:available|supported|found|offered)|unavailable)|(?:unknown|invalid|unsupported|unavailable|missing)[_\s-]*model|no such model|model_not_found|not offered|does not have access to (?:this |the )?model|model access denied|模型不存在|模型不可用|不支持(?:该|此)?模型|无权使用(?:该|此)?模型/i;
+
+/**
+ * 服务商明确拒绝了这个模型（404 / model not found / model not supported / 无权使用等）：
+ * 换一个模型有意义，而且连续两次后应长期停用这个模型，避免每轮都先撞一次墙。
+ */
+export function isModelRefusalError(error: unknown): boolean {
+  if (isQuotaError(error) || isSubscriptionError(error)) return false;
+  const { status, text } = errorParts(error);
+  if (
+    status !== undefined &&
+    status !== 404 &&
+    status !== 400 &&
+    status !== 403 &&
+    status !== 422
+  )
+    return false;
+  return MODEL_REFUSAL_TEXT.test(text);
+}
+
 /**
  * 这个错误值不值得换模型：额度 / 限流 → quota；模型服务 5xx / 529 过载 → unavailable；
- * 其它（400 参数错、401 密钥错、网络断）→ null，照常报错（换模型也救不了，或者会掩盖配置问题）。
+ * 服务商拒绝该模型 → refused；其它（400 参数错、401 密钥错、网络断）→ null，照常报错
+ * （换模型也救不了，或者会掩盖配置问题）。
  */
 export function fallbackReason(error: unknown): FallbackReason | null {
   if (isQuotaError(error)) return "quota";
@@ -506,6 +577,7 @@ export function fallbackReason(error: unknown): FallbackReason | null {
     UNAVAILABLE_TEXT.test(text)
   )
     return "unavailable";
+  if (isModelRefusalError(error)) return "refused";
   // 400/413/422 是「这一次请求本身被拒」（invalid input、context too long）：不算模型不可用。
   if (status === 400 || status === 413 || status === 422) return "rejected";
   return null;
@@ -543,12 +615,31 @@ const BROKEN_CANDIDATE_MS = 30 * 60_000;
  * 记一次模型失败并放进冷却，返回冷却毫秒数：额度类按错误里写的恢复时间；不可用 / 超时
  * 按连续失败次数指数退避（UNAVAILABLE_COOLDOWN_MS 起步、MAX_COOLDOWN_MS 封顶）。
  */
+function holdRefusal(modelId: string, now: number): number {
+  const existing = refusalHolds.get(modelId);
+  if (existing !== undefined && existing > now) {
+    // 首次 hold 期间（例如两个会话同时启动）再次被拒：保持原来的 hold，不升级为无限期。
+    cooldown.set(modelId, existing);
+    cooledReason.set(modelId, "refused");
+    return existing - now;
+  }
+  const consecutive = (refusalCounts.get(modelId) ?? 0) + 1;
+  refusalCounts.set(modelId, consecutive);
+  const until =
+    consecutive >= 2 ? Number.POSITIVE_INFINITY : now + REFUSAL_HOLD_MS;
+  refusalHolds.set(modelId, until);
+  cooldown.set(modelId, until);
+  cooledReason.set(modelId, "refused");
+  return until === Number.POSITIVE_INFINITY ? until : until - now;
+}
+
 function cool(
   modelId: string,
   reason: FallbackReason,
   error: unknown,
   now: number,
 ): number {
+  if (reason === "refused") return holdRefusal(modelId, now);
   const consecutive = (failures.get(modelId) ?? 0) + 1;
   failures.set(modelId, consecutive);
   const ms =
@@ -635,8 +726,10 @@ export function fallbackLanguageModel<T>(
                   midStreamFailure(primaryId),
                 )
               : rawResult;
-          // 主模型答上了：探测恢复，连续失败计数清零。
+          // 主模型答上了：探测恢复，连续失败计数与拒绝熔断清零。
           failures.delete(primaryId);
+          refusalCounts.delete(primaryId);
+          refusalHolds.delete(primaryId);
           return result;
         } catch (error) {
           if (parentSignal?.aborted) throw error;
@@ -690,6 +783,8 @@ export function fallbackLanguageModel<T>(
                     )
                   : rawRetryResult;
               failures.delete(primaryId);
+              refusalCounts.delete(primaryId);
+              refusalHolds.delete(primaryId);
               return result;
             } catch (retryError) {
               if (parentSignal?.aborted) throw retryError;
@@ -710,10 +805,19 @@ export function fallbackLanguageModel<T>(
                   ? "primary-timeout"
                   : why === "quota"
                     ? "primary-quota"
-                    : "primary-unavailable",
+                    : why === "refused"
+                      ? "primary-refused"
+                      : "primary-unavailable",
               model: primaryId,
-              cooldownSeconds: Math.round(ms / 1000),
-              consecutiveFailures: failures.get(primaryId),
+              cooldownSeconds: Number.isFinite(ms)
+                ? Math.round(ms / 1000)
+                : null,
+              ...(why === "refused"
+                ? {
+                    refusalHold: Number.isFinite(ms) ? "timed" : "indefinite",
+                    consecutiveRefusals: refusalCounts.get(primaryId),
+                  }
+                : { consecutiveFailures: failures.get(primaryId) }),
               error:
                 error instanceof FirstOutputTimeout
                   ? error.message
@@ -729,10 +833,10 @@ export function fallbackLanguageModel<T>(
           event: "skip-primary",
           model: primaryId,
           reason,
-          cooldownRemainingSeconds: Math.max(
-            0,
-            Math.round((until - now()) / 1000),
-          ),
+          cooldownRemainingSeconds: Number.isFinite(until)
+            ? Math.max(0, Math.round((until - now()) / 1000))
+            : null,
+          ...(until === Number.POSITIVE_INFINITY ? { indefinite: true } : {}),
         });
       }
       for (const id of list) {
@@ -810,7 +914,9 @@ export function fallbackLanguageModel<T>(
             model: primaryId,
             fallback: id,
             reason: why ?? (subError ? "plan-unavailable" : "broken"),
-            cooldownSeconds: Math.round(ms / 1000),
+            cooldownSeconds: Number.isFinite(ms)
+              ? Math.round(ms / 1000)
+              : null,
             error: errorSnippet(error),
           });
         }
@@ -920,5 +1026,7 @@ export function fallbackNotice(
     ? `主模型暂时不可用，已改用 ${short}`
     : use.reason === "rejected"
       ? `请求被主模型拒绝，已改用 ${short}`
-      : `主模型额度用完，已改用 ${short}`;
+      : use.reason === "refused"
+        ? `服务商拒绝了这个模型，已改用 ${short}`
+        : `主模型额度用完，已改用 ${short}`;
 }

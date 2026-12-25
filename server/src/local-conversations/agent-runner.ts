@@ -1,8 +1,4 @@
-import {
-  type BaseEvent,
-  EventType,
-  type Message,
-} from "@ag-ui/client";
+import { type BaseEvent, EventType, type Message } from "@ag-ui/client";
 import { Observable, ReplaySubject, Subject } from "rxjs";
 import { concatMap, take } from "rxjs/operators";
 import {
@@ -17,6 +13,7 @@ import type {
 } from "../../../shared/interaction-protocol";
 import { RunTimer } from "../agents/run-timing";
 import { buildStopSummaryFromDb } from "../agents/stop-summary";
+import { cancelPendingConfirmations } from "../confirmations/service";
 import {
   CAPACITY_WAIT_MESSAGE,
   createExecutionCapacity,
@@ -199,7 +196,9 @@ export class PostgresAgentRunner implements ConversationRunner {
     activateStagingWorkerInTx?: NonNullable<
       RunExecutionHost["activateStagingWorkerInTx"]
     >;
-    discardStagingWorker?: NonNullable<RunExecutionHost["discardStagingWorker"]>;
+    discardStagingWorker?: NonNullable<
+      RunExecutionHost["discardStagingWorker"]
+    >;
   };
   private queueDrainHooks?: {
     prepareQueuedDrain?: NonNullable<RunExecutionHost["prepareQueuedDrain"]>;
@@ -416,8 +415,7 @@ export class PostgresAgentRunner implements ConversationRunner {
         this.queueDrainHooks?.prepareQueuedDrain
           ? this.queueDrainHooks.prepareQueuedDrain(threadId, ownerUserId)
           : Promise.resolve(null),
-      hasQueueDrainer: () =>
-        Boolean(this.queueDrainHooks?.hasQueueDrainer?.()),
+      hasQueueDrainer: () => Boolean(this.queueDrainHooks?.hasQueueDrainer?.()),
       clearFrontend: (threadId) => this.clearFrontend(threadId),
       closeFrontend: (threadId, relay, outcome, recordStop) =>
         this.closeFrontend(threadId, relay, outcome, recordStop),
@@ -1641,26 +1639,50 @@ export class PostgresAgentRunner implements ConversationRunner {
       (runId === undefined ||
         current.runId === runId ||
         this.serverDispatchedRuns.has(current.runId));
+    // 服务端排队的续跑（队列续跑 / 降级交接 / worker 投递）用新的 runId 执行，客户端手里的
+    // 还是原来那一轮的 runId；Stop 必须落到真正在跑的那个进程上。
+    const targetRunId = claimed ? current.runId : runId;
     if (claimed) {
       current.stopped = true;
       current.freezeStopped?.();
     }
     const queued = await createExecutionCapacity(this.store.database).stop(
       threadId,
-      runId,
+      targetRunId,
     );
     const persistent = await createDshRunJournal(this.store.database).stop(
       threadId,
-      runId,
+      targetRunId,
     );
     await createConversationInteractions(this.store.database).cancel(
       threadId,
-      runId,
+      targetRunId,
     );
+    const relay = this.frontend.get(threadId);
+    const runStartedAt = targetRunId
+      ? await this.store.database.$client
+          .unsafe<{ created_at: Date | string }[]>(
+            "SELECT created_at FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2",
+            [threadId, targetRunId],
+          )
+          .then((rows) => rows[0]?.created_at ?? null)
+          .catch(() => null)
+      : null;
+    const includeUnscoped =
+      claimed ||
+      (targetRunId !== undefined &&
+        !current &&
+        (!relay || relay.runId === targetRunId) &&
+        runStartedAt !== null);
+    await cancelPendingConfirmations(this.store.database, threadId, {
+      ...(targetRunId !== undefined ? { runId: targetRunId } : {}),
+      includeUnscoped,
+      since: runStartedAt,
+    }).catch(() => {});
     const entry = this.active.get(threadId);
     if (!entry) {
       if (persistent) {
-        await this.inbox.pause(threadId, runId);
+        await this.inbox.pause(threadId, targetRunId);
         // 在开事务锁前预计算规则停止摘要，避免持锁期间执行额外聚合查询。
         const candidateRuns = await this.store.database.$client
           .unsafe<{ run_id: string }[]>(
@@ -1669,7 +1691,7 @@ export class PostgresAgentRunner implements ConversationRunner {
              JOIN chisabot_dsh_runs d ON d.thread_id=r.thread_id AND d.run_id=r.run_id
              WHERE d.thread_id=$1 AND ($2::text IS NULL OR d.run_id=$2)
                AND d.stop_requested AND d.status='settled' AND r.status<>'stopped'`,
-            [threadId, runId ?? null],
+            [threadId, targetRunId ?? null],
           )
           .catch(() => []);
         const summaryByRunId = new Map<string, string>();
@@ -1689,7 +1711,7 @@ export class PostgresAgentRunner implements ConversationRunner {
             FROM chisabot_dsh_runs d WHERE d.thread_id=$1 AND d.thread_id=r.thread_id AND d.run_id=r.run_id
               AND ($2::text IS NULL OR d.run_id=$2)
               AND d.stop_requested AND d.status='settled' AND r.status<>'stopped' RETURNING r.run_id`,
-            [threadId, runId ?? null],
+            [threadId, targetRunId ?? null],
           );
           for (const run of stopped) {
             await tx.unsafe(
@@ -1713,16 +1735,23 @@ export class PostgresAgentRunner implements ConversationRunner {
         });
         return true;
       }
-      const relay = this.frontend.get(threadId);
-      if (relay && runId !== undefined && relay.runId !== runId) return false;
-      if (relay) {
-        await this.closeFrontend(threadId, relay, "stopped", true);
+      const activeRelay = this.frontend.get(threadId);
+      if (
+        activeRelay &&
+        targetRunId !== undefined &&
+        activeRelay.runId !== targetRunId
+      )
+        return false;
+      if (activeRelay) {
+        await this.closeFrontend(threadId, activeRelay, "stopped", true);
         return true;
       }
       // Stop in a browser tool/idle gap still durably holds unseen supplements.
       // pause() itself refuses to re-pause a successor run that already claimed the thread.
-      await this.inbox.pause(threadId, runId);
-      return (await this.client.releaseOrphanedLock(threadId, runId)) || queued;
+      await this.inbox.pause(threadId, targetRunId);
+      return (
+        (await this.client.releaseOrphanedLock(threadId, targetRunId)) || queued
+      );
     }
     if (!claimed || entry !== current) return queued;
     entry.abort.abort();

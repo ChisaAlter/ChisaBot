@@ -331,6 +331,7 @@ export async function handleThreadTruncateRoute(
     return Response.json({
       ok: true,
       removed: result.removed,
+      preserved: result.preserved,
       kept: result.kept,
       revision: result.revision,
     });

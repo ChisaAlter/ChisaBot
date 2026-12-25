@@ -600,6 +600,21 @@ describe("F10 · recovery contract, handoffs, retry source id, dispatch guard", 
     expect(mod.turnHandoffsFor("t-trunc").size).toBe(0);
   });
 
+  test("truncateConversation returns the steered messages the server preserved", async () => {
+    responder = () =>
+      json({ removed: ["asst-1"], preserved: ["u-steer"], revision: "rev-3" });
+    const result = await mod.truncateConversation(
+      "t-trunc-preserved",
+      "asst-1",
+      "regenerate",
+    );
+    expect(result).toEqual({
+      removed: ["asst-1"],
+      preserved: ["u-steer"],
+      revision: "rev-3",
+    });
+  });
+
   test("SSE turn.handoff event carries restore fields and worker id", () => {
     const record = mod.turnHandoffRecordFromEvent({
       kind: "interrupted",

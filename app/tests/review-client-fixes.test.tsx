@@ -1329,6 +1329,85 @@ describe("HOME-397 P2 · retry, dispatch, clear_held, stopping and triage cleanu
     view.unmount();
   });
 
+  test("regenerate keeps a steered message that the server preserved with the retried turn", async () => {
+    const agent = {
+      messages: [
+        userMsg("u-1", "第一问"),
+        { id: "a-1", role: "assistant", content: "第一答" } as Message,
+        userMsg("u-steer", "插话"),
+        { id: "a-2", role: "assistant", content: "第二答" } as Message,
+      ],
+      isRunning: false,
+      setMessages: (next: Message[]) => {
+        agent.messages = next;
+      },
+      captureStop: () => ({
+        current: () => false,
+        send: async () => ({ stopped: true }),
+        detach: () => {},
+      }),
+    };
+    const said: unknown[][] = [];
+    responder = (_url, method) => {
+      if (method === "POST")
+        return json({
+          removed: ["a-1", "a-2"],
+          preserved: ["u-steer"],
+          revision: "rev-keep",
+        });
+      return json({ running: false, items: [] });
+    };
+    const view = renderHook(() =>
+      mod.useChannelStopResend({
+        agentRef: { current: agent } as never,
+        awaitingReply: { current: false },
+        channel: {
+          id: "ch-1",
+          name: "bot",
+          agentIds: ["a"],
+          threadId: "t-regenerate-keep",
+          active: true,
+          lastMessageAt: null,
+        },
+        modelQueryClient: createTestClient(),
+        resendingRef: { current: false } as never,
+        runtimeAgentId: "a",
+        sayRef: {
+          current: async (...args: unknown[]) => {
+            said.push(args);
+            return "ok";
+          },
+        } as never,
+        setRunError: () => {},
+        stopRequestedRef: { current: false },
+        syncControl: {
+          current: {
+            yieldForSend: async () => {},
+            idleJoinInFlight: () => false,
+          },
+        } as never,
+        turnFailure: { current: null },
+        turnsRef: { current: 0 },
+      }),
+    );
+    await act(async () => {
+      await view.result.current.regenerate("a-1");
+    });
+    const truncate = fetchLogs.find((log) => log.url.includes("/truncate"));
+    expect(truncate?.body).toMatchObject({
+      fromMessageId: "a-1",
+      mode: "regenerate",
+    });
+    expect(agent.messages.map((message) => message.id)).toEqual([
+      "u-1",
+      "u-steer",
+    ]);
+    expect(said).toHaveLength(1);
+    expect(said[0]?.[0]).toBe("第一问");
+    expect(said[0]?.[6]).toEqual({ parentId: "u-1", revision: "rev-keep" });
+    view.unmount();
+  });
+
   test("chisabot-send-paused forwards resolved skill instructions", async () => {
     mod.applyInboxState("t-skill", {
       running: true,

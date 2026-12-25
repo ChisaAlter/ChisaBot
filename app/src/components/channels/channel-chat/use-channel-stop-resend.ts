@@ -176,6 +176,7 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
     fromMessageId: string;
     mode: TruncateMode;
     revision: string;
+    preserved: string[];
   } | null>(null);
 
   /*
@@ -231,15 +232,15 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
       serverTruncation.current?.fromMessageId !== fromMessageId ||
       serverTruncation.current.mode !== mode
     ) {
-      const { revision } = await truncateConversation(
+      const { revision, preserved } = await truncateConversation(
         channel.threadId,
         fromMessageId,
         mode,
       );
-      serverTruncation.current = { fromMessageId, mode, revision };
+      serverTruncation.current = { fromMessageId, mode, revision, preserved };
       void restoreQueue(channel.threadId);
     }
-    const { revision } = serverTruncation.current;
+    const { revision, preserved } = serverTruncation.current;
     // 重发接纳与本地历史替换共享同一提交边界：截断期间若核心切换在途或已失败，
     // 先等待并校验通过再替换本地回合，失败时完整保留原用户消息与重试入口并明确提示原因。
     try {
@@ -268,10 +269,15 @@ export function useChannelStopResend(params: UseChannelStopResendParams) {
         (message) => message.id === fromMessageId,
       );
     }
-    if (sliceEnd >= 0)
-      target.setMessages(
-        previousMessages.slice(0, sliceEnd) as typeof target.messages,
-      );
+    if (sliceEnd >= 0) {
+      // 重试保留这一轮中途插进来的消息：服务器把它们留在活动路径里，本机也留在同一位置。
+      const preservedSet = new Set(preserved);
+      const kept = previousMessages.slice(0, sliceEnd);
+      const keptPreserved = previousMessages
+        .slice(sliceEnd)
+        .filter((message) => preservedSet.has(message.id));
+      target.setMessages([...kept, ...keptPreserved] as typeof target.messages);
+    }
     setRunError(null);
     markStopped(keepUserMessageId ?? fromMessageId, false);
     // 发送失败时若尚未进入 run（例如面板读取期再次核心切换失败），还原原始回合保留重试入口。

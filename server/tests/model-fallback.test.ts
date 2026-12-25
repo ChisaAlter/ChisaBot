@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   clearModelPlanUnavailable,
+  clearModelRefusalHold,
   cooldownMs,
   coolingDown,
   type FallbackUse,
@@ -9,9 +10,13 @@ import {
   fallbackNotice,
   fallbackReason,
   isModelPlanUnavailable,
+  isModelRefusalError,
+  isModelRefusalHeld,
+  isModelRefusalHoldIndefinite,
   isQuotaError,
   isSubscriptionError,
   markModelPlanUnavailable,
+  REFUSAL_HOLD_MS,
   resetModelCooldowns,
   withFallbackListener,
 } from "../src/agents/model-fallback";
@@ -454,5 +459,229 @@ describe("model-fallback", () => {
     expect(
       fallbackNotice({ to: "prov/c", reason: "rejected" }),
     ).toBe("请求被主模型拒绝，已改用 c");
+    expect(
+      fallbackNotice({ to: "prov/d", reason: "refused" }),
+    ).toBe("服务商拒绝了这个模型，已改用 d");
+  });
+
+  test("classifies provider model refusals separately from request rejections", () => {
+    const notFound = Object.assign(
+      new Error("404 model_not_found: The model `prov/gone` does not exist"),
+      { statusCode: 404 },
+    );
+    expect(isModelRefusalError(notFound)).toBe(true);
+    expect(fallbackReason(notFound)).toBe("refused");
+
+    const notSupported = Object.assign(
+      new Error("model not supported for this endpoint"),
+      { statusCode: 400 },
+    );
+    expect(fallbackReason(notSupported)).toBe("refused");
+
+    const denied = Object.assign(new Error("model access denied"), {
+      statusCode: 403,
+    });
+    expect(fallbackReason(denied)).toBe("refused");
+
+    const genericNotFound = Object.assign(new Error("Not Found"), {
+      statusCode: 404,
+    });
+    expect(isModelRefusalError(genericNotFound)).toBe(false);
+    expect(fallbackReason(genericNotFound)).toBeNull();
+
+    const badRequest = Object.assign(
+      new Error("Invalid parameter: messages"),
+      { statusCode: 400 },
+    );
+    expect(fallbackReason(badRequest)).toBe("rejected");
+
+    const quota = Object.assign(new Error("Rate limit exceeded"), {
+      statusCode: 429,
+    });
+    expect(fallbackReason(quota)).toBe("quota");
+  });
+
+  test("holds a refused primary for 10 minutes, then indefinitely after a second refusal, until reset or manual selection", async () => {
+    let clock = 1_000_000;
+    let primaryCalls = 0;
+    let primaryMode: "refuse" | "ok" = "refuse";
+    const logs: Array<Record<string, unknown>> = [];
+
+    const primary: MockModel = {
+      modelId: "prov/refused-primary",
+      doGenerate: async () => {
+        primaryCalls += 1;
+        if (primaryMode === "refuse") {
+          throw Object.assign(
+            new Error("404 model_not_found: The model does not exist"),
+            { statusCode: 404 },
+          );
+        }
+        return { text: "from-primary" };
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "ok" }]),
+      }),
+    };
+    const backup: MockModel = {
+      modelId: "prov/refused-backup",
+      doGenerate: async () => ({ text: "from-backup" }),
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "backup" }]),
+      }),
+    };
+
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => [backup.modelId],
+      build: () => backup,
+      now: () => clock,
+      firstOutputMs: 0,
+      log: (entry) => logs.push(entry),
+    });
+
+    // First refusal: 10 minute hold, fall back to backup.
+    expect(await wrapped.doGenerate({})).toEqual({ text: "from-backup" });
+    expect(primaryCalls).toBe(1);
+    expect(coolingDown(primary.modelId, clock)).toBe(true);
+    expect(isModelRefusalHeld(primary.modelId, clock)).toBe(true);
+    expect(isModelRefusalHoldIndefinite(primary.modelId)).toBe(false);
+    const firstRefusal = logs.find((entry) => entry.event === "primary-refused");
+    expect(firstRefusal?.cooldownSeconds).toBe(
+      Math.round(REFUSAL_HOLD_MS / 1000),
+    );
+    expect(firstRefusal?.refusalHold).toBe("timed");
+    expect(firstRefusal?.consecutiveRefusals).toBe(1);
+
+    // Still inside the hold: primary is skipped without being called.
+    clock += REFUSAL_HOLD_MS - 1_000;
+    expect(await wrapped.doGenerate({})).toEqual({ text: "from-backup" });
+    expect(primaryCalls).toBe(1);
+
+    // Hold expired: primary is probed again and refused a second time -> indefinite hold.
+    clock += 2_000;
+    expect(await wrapped.doGenerate({})).toEqual({ text: "from-backup" });
+    expect(primaryCalls).toBe(2);
+    expect(isModelRefusalHoldIndefinite(primary.modelId)).toBe(true);
+    const secondRefusal = logs
+      .filter((entry) => entry.event === "primary-refused")
+      .at(-1);
+    expect(secondRefusal?.cooldownSeconds).toBeNull();
+    expect(secondRefusal?.refusalHold).toBe("indefinite");
+    expect(secondRefusal?.consecutiveRefusals).toBe(2);
+
+    // Far past any timed hold: primary stays skipped.
+    clock += 365 * 24 * 3600_000;
+    expect(await wrapped.doGenerate({})).toEqual({ text: "from-backup" });
+    expect(primaryCalls).toBe(2);
+
+    // Manual selection clears the hold and tries the model at once.
+    primaryMode = "ok";
+    clearModelRefusalHold(primary.modelId);
+    expect(isModelRefusalHeld(primary.modelId, clock)).toBe(false);
+    expect(await wrapped.doGenerate({})).toEqual({ text: "from-primary" });
+    expect(primaryCalls).toBe(3);
+    expect(coolingDown(primary.modelId, clock)).toBe(false);
+  });
+
+  test("a successful primary turn clears the refusal streak so a later refusal starts at 10 minutes again", async () => {
+    let clock = 5_000_000;
+    let primaryMode: "refuse" | "ok" = "refuse";
+    let primaryCalls = 0;
+    const primary: MockModel = {
+      modelId: "prov/refusal-streak",
+      doGenerate: async () => {
+        primaryCalls += 1;
+        if (primaryMode === "refuse") {
+          throw Object.assign(new Error("model not available"), {
+            statusCode: 404,
+          });
+        }
+        return { text: "ok" };
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "ok" }]),
+      }),
+    };
+    const backup: MockModel = {
+      modelId: "prov/refusal-streak-backup",
+      doGenerate: async () => ({ text: "backup" }),
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "backup" }]),
+      }),
+    };
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => [backup.modelId],
+      build: () => backup,
+      now: () => clock,
+      firstOutputMs: 0,
+      log: () => {},
+    });
+
+    await wrapped.doGenerate({});
+    expect(isModelRefusalHoldIndefinite(primary.modelId)).toBe(false);
+
+    // Hold expires, primary succeeds -> refusal state cleared.
+    clock += REFUSAL_HOLD_MS + 1_000;
+    primaryMode = "ok";
+    expect(await wrapped.doGenerate({})).toEqual({ text: "ok" });
+    expect(isModelRefusalHeld(primary.modelId, clock)).toBe(false);
+
+    // A later refusal is a fresh first refusal, not an indefinite hold.
+    primaryMode = "refuse";
+    expect(await wrapped.doGenerate({})).toEqual({ text: "backup" });
+    expect(isModelRefusalHoldIndefinite(primary.modelId)).toBe(false);
+    expect(coolingDown(primary.modelId, clock)).toBe(true);
+    expect(primaryCalls).toBe(3);
+  });
+
+  test("concurrent refusals during the first hold keep the 10 minute hold instead of escalating", async () => {
+    let clock = 9_000_000;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let primaryCalls = 0;
+    const primary: MockModel = {
+      modelId: "prov/concurrent-refused",
+      doGenerate: async () => {
+        primaryCalls += 1;
+        await gate;
+        throw Object.assign(new Error("model_not_found"), { statusCode: 404 });
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "ok" }]),
+      }),
+    };
+    const backup: MockModel = {
+      modelId: "prov/concurrent-backup",
+      doGenerate: async () => ({ text: "backup" }),
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "backup" }]),
+      }),
+    };
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => [backup.modelId],
+      build: () => backup,
+      now: () => clock,
+      firstOutputMs: 0,
+      log: () => {},
+    });
+
+    const first = wrapped.doGenerate({});
+    const second = wrapped.doGenerate({});
+    await Promise.resolve();
+    await Promise.resolve();
+    release?.();
+    expect(await Promise.all([first, second])).toEqual([
+      { text: "backup" },
+      { text: "backup" },
+    ]);
+    expect(primaryCalls).toBe(2);
+    expect(isModelRefusalHeld(primary.modelId, clock)).toBe(true);
+    expect(isModelRefusalHoldIndefinite(primary.modelId)).toBe(false);
+
+    // After the 10 minute hold, primary is probed again.
+    clock += REFUSAL_HOLD_MS + 1_000;
+    expect(coolingDown(primary.modelId, clock)).toBe(false);
   });
 });
