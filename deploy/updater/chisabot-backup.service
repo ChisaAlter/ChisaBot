@@ -11,3 +11,7 @@ ExecStart=/bin/bash @U@/complete-backup.sh
 Nice=10
 IOSchedulingClass=best-effort
 TimeoutStartSec=3600
+# 备份只在后台跑一会，内存失控时先死它，不许拖累容器或触发宿主 OOM 误杀主服务（借鉴 OpenBot #41630）。
+MemoryHigh=1G
+MemoryMax=2G
+OOMScoreAdjust=500

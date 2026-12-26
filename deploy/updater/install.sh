@@ -65,7 +65,7 @@ done
 [ -z "$CHANGED" ] || echo "updated:$CHANGED"
 # 一键安装 Magpie（magpie.sh do_install）用的 compose 模板，和装完给新容器补隔离规则的脚本。
 # 跟着版本走：模板在 deploy/，隔离脚本在 scripts/ops/，都不在本目录，所以单独拷。
-for pair in "../magpie.compose.yaml:magpie.compose.yaml:0644" "../../scripts/ops/isolate-sidecar-app.sh:isolate-sidecar-app.sh:0755" "../../scripts/ops/monitor-instance.mjs:monitor-instance.mjs:0755"; do
+for pair in "../magpie.compose.yaml:magpie.compose.yaml:0644" "../../scripts/ops/isolate-sidecar-app.sh:isolate-sidecar-app.sh:0755" "../../scripts/ops/monitor-instance.mjs:monitor-instance.mjs:0755" "../../scripts/ops/install-memory-guard.sh:install-memory-guard.sh:0755"; do
   src="$HERE/${pair%%:*}"; rest="${pair#*:}"; dest="$U/${rest%%:*}"; mode="${rest#*:}"
   [ -f "$src" ] || continue
   if ! cmp -s "$src" "$dest"; then
@@ -152,6 +152,16 @@ configure_observer_timer() {
   fi
 }
 
+install_memory_guard() {
+  # 宿主内存护卫：cron.service 等系统任务失控时先死它们，不能拖 chisabot 容器或 updater（OpenBot #41630）。
+  # 失败只警告，不阻塞安装。
+  if [ -x "$U/install-memory-guard.sh" ]; then
+    sh "$U/install-memory-guard.sh" >/dev/null 2>&1 \
+      && echo "cron memory guard installed" \
+      || echo "warning: install-memory-guard.sh failed; skipping cron memory guard" >&2
+  fi
+}
+
 if [ "$SCRIPTS_ONLY" = 1 ]; then
   # Called from inside update.sh (which holds update.lock). No restart: the daemon notices its new file and
   # re-execs itself once the job is finished; a changed unit only needs daemon-reload.
@@ -159,6 +169,7 @@ if [ "$SCRIPTS_ONLY" = 1 ]; then
   [ ! -f "$U/config.env" ] || . "$U/config.env"
   configure_backup_timer
   configure_observer_timer
+  install_memory_guard
   exit 0
 fi
 
@@ -198,3 +209,4 @@ systemctl restart chisabot-updater
 systemctl --no-pager status chisabot-updater | head -n 5 || true
 configure_backup_timer
 configure_observer_timer
+install_memory_guard

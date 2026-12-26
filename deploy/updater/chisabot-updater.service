@@ -14,6 +14,10 @@ KillMode=process
 User=root
 WorkingDirectory=/opt/chisabot-updater
 Nice=5
+# 主守护进程自己只吃很少的内存（python + 状态文件）；构建内存通过 docker buildx 的 builder 限，
+# 这里只防 python 本身失控（借鉴 OpenBot #41630：OOM 要按「谁吃内存谁死」）。
+MemoryHigh=512M
+MemoryMax=1G
 
 [Install]
 WantedBy=multi-user.target
