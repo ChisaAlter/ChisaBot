@@ -501,7 +501,7 @@ describe("channel_search_messages PGlite integration", () => {
 
   test("idempotent bounded-batch backfill populates channel_search_messages from existing data", async () => {
     const db = handle.db;
-    await db.$client.unsafe("DELETE FROM channel_search_messages");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM channel_search_messages");
 
     const first = await backfillChannelSearchMessages(db, { batchSize: 1 });
     expect(first.threadsProcessed).toBeGreaterThanOrEqual(1);

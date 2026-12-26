@@ -65,7 +65,7 @@ describe("HOME-395 final retest · Bug F in-place question dismissal waits for r
   });
 
   test("stopping or failing the new run keeps the previous question open; a finished run closes it", async () => {
-    await handle.db.$client.unsafe("DELETE FROM work_items");
+    await handle.db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM work_items");
     const questions = createApprovalQuestions(handle.db, async () => {});
     const threadId = "th-bug-f";
     const runId = "run-bug-f-new";
@@ -111,7 +111,7 @@ describe("HOME-395 final retest · Bug B answering a question unpauses the threa
   });
 
   test("answerQuestion clears the thread pause before returning queued", async () => {
-    await handle.db.$client.unsafe("DELETE FROM work_items");
+    await handle.db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM work_items");
     const threadId = "th-bug-b-paused";
     const key = "q-bug-b-paused";
     await insertQuestion(handle, key, threadId);

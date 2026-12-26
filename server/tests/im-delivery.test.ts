@@ -63,8 +63,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await handle.db.$client.unsafe("DELETE FROM chisabot_im_outbox");
-  await handle.db.$client.unsafe("DELETE FROM chisabot_im_inbox");
+  await handle.db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_im_outbox");
+  await handle.db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_im_inbox");
 });
 
 describe("createImDelivery (PGlite)", () => {

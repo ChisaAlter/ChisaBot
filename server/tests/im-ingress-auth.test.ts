@@ -115,7 +115,7 @@ describe("im/service ingress authorization, takeover, approvals, and OneBot reve
       "chisabot_im_chats",
       "chisabot_im_connections",
     ]) {
-      await sql.unsafe(`DELETE FROM ${table}`).catch(() => {});
+      await sql.unsafe(`/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM ${table}`).catch(() => {});
     }
   }
 

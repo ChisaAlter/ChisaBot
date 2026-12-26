@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createPgliteDatabase, type PgliteDatabaseHandle } from "../src/db/pglite-client";
-import { usageLedger, userQuotas } from "../src/db/schema/admin";
 import {
   aggregateUsageRows,
   createMemoryQuotaStorage,
@@ -520,8 +519,12 @@ registerQuotaBehaviorSuite("pglite", {
   },
   createStorage: async () => {
     if (!pgHandle) throw new Error("PGlite handle not initialized");
-    await pgHandle.db.delete(usageLedger);
-    await pgHandle.db.delete(userQuotas);
+    await pgHandle.db.$client.unsafe(
+      "/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_usage_ledger",
+    );
+    await pgHandle.db.$client.unsafe(
+      "/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_user_quotas",
+    );
     return createPgQuotaStorage(pgHandle.db);
   },
 });

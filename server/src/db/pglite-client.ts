@@ -16,6 +16,7 @@ import { sha256Hex } from "../lib/runtime-helpers";
 import type { Database } from "./client";
 import { ensureAllRuntimeTables } from "./ensure-runtime-tables";
 import * as schema from "./schema";
+import { assertWriteHasWhere } from "./write-guard";
 
 const PGLITE_SCHEME = "pglite://";
 const STATEMENT_BREAKPOINT = "--> statement-breakpoint";
@@ -223,6 +224,9 @@ async function executeUnsafe<T>(
     heldByHandle?: Set<string>;
   },
 ): Promise<T & { count: number }> {
+  // Structural write guard: a shared-table UPDATE/DELETE without a real WHERE must never reach
+  // the database, however it was constructed. See db/write-guard.ts.
+  assertWriteHasWhere(sqlText);
   if (advisoryState) {
     const lockMatch = TRY_ADVISORY_LOCK_RE.exec(sqlText);
     if (lockMatch) {
@@ -287,6 +291,9 @@ function wrapDrizzleTarget(
     params?: unknown[],
     options?: QueryOptions,
   ): Promise<Results<T>> => {
+    // Same write guard as executeUnsafe, covering drizzle query-builder writes
+    // (which flow through `query`, not `unsafe`) on the PGlite path.
+    assertWriteHasWhere(query);
     const normalized = normalizeParams(params);
     const result = await target.query<T>(query, normalized, options);
     if (options?.rowMode === "array") {

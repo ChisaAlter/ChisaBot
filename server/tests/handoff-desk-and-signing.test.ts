@@ -272,9 +272,9 @@ describe("handoff desk, tool, and coordination authority (PGlite)", () => {
 
   beforeEach(async () => {
     configureBotLifecycle({ database: undefined as unknown as Database });
-    await db.$client.unsafe("DELETE FROM work_items");
-    await db.$client.unsafe("DELETE FROM bot_lifecycle");
-    await db.$client.unsafe("DELETE FROM chisabot_dsh_runs");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM work_items");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM bot_lifecycle");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_dsh_runs");
   });
 
   afterAll(async () => {

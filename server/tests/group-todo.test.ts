@@ -44,10 +44,10 @@ describe("group shared todo (PGlite)", () => {
 
   beforeEach(async () => {
     setDefaultApprovalGate(undefined);
-    await db.$client.unsafe("DELETE FROM group_todos");
-    await db.$client.unsafe("DELETE FROM group_bot_threads");
-    await db.$client.unsafe("DELETE FROM channels");
-    await db.$client.unsafe("DELETE FROM users");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM group_todos");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM group_bot_threads");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM channels");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM users");
     await db.$client.unsafe(
       `INSERT INTO users (id, email, name) VALUES ('user-1', 'u1@example.com', 'User 1')`,
     );
