@@ -255,6 +255,9 @@ describe("pc/src/local-server/manager.js childEnv isolation & NO_PROXY", () => {
       SERVER_PORT: "3001",
       server_port: "3002",
       node_env: "development",
+      NODE_OPTIONS: "--permission",
+      ld_preload: "/tmp/evil.so",
+      DYLD_INSERT_LIBRARIES: "/tmp/evil.dylib",
       NO_PROXY: ".internal.corp,localhost",
     };
 
@@ -298,6 +301,12 @@ describe("pc/src/local-server/manager.js childEnv isolation & NO_PROXY", () => {
       "CHISABOT_DESKTOP_LOCAL_TOKEN",
       "DSH_HOME",
       "SERVER_PORT",
+      // 运行时注入面（release 形态崩溃根因，DS-Bot #4694 同类）：
+      // NODE_OPTIONS=--permission 等宿主注入在打包形态下使 ESM/fs 解析立即抛错，
+      // dev 机器通常不设这些变量所以测不到，必须在 fork 边界剥离。
+      "NODE_OPTIONS",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
     ]) {
       assert.equal(keysUpper.has(forbidden), false, `expected ${forbidden} to be stripped`);
     }
