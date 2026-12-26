@@ -13,7 +13,13 @@
  * of every action, which is where policy per Bot belongs; this is the floor that holds even without it.
  */
 
-import { expandIpv6, v4FromGroups } from "../../../shared/net/ssrf";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import {
+  expandIpv6,
+  isBlockedAddress,
+  v4FromGroups,
+} from "../../../shared/net/ssrf";
 
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -278,4 +284,68 @@ export function checkNavigationTarget(
   }
 
   return { allowed: true, url: url.toString() };
+}
+
+/**
+ * Where a host name's addresses come from when deciding whether a navigation may be opened.
+ *
+ * Injectable so a test can say "this name resolves to 127.0.0.1" without touching DNS, and so a
+ * deployment that already has a resolver can hand it in.
+ */
+export type NavigationResolver = (hostname: string) => Promise<readonly string[]>;
+
+const defaultNavigationResolver: NavigationResolver = async (hostname) => {
+  const results = await lookup(hostname, { all: true, verbatim: true });
+  return results.map((entry) => entry.address);
+};
+
+/**
+ * The navigation check with DNS in front of it.
+ *
+ * `checkNavigationTarget` only reads the literal host, so `http://files.example.com` passes and then
+ * DNS answers 127.0.0.1 or 10.0.0.5 — the same SSRF the literal list exists to stop, reached one
+ * step later. This resolves the name and refuses when any answer is an address the literal check
+ * would have refused (loopback, private ranges, link-local and cloud metadata, via `ssrf.ts`), so a
+ * name that points at the deployment's own network cannot be opened.
+ *
+ * A name that does not resolve stays allowed here: the browser will fail its own lookup and say so,
+ * which is the honest answer, and there is no address to judge. Every resolved address is checked
+ * (not just the first) because a name may resolve to several and the browser may pick any of them.
+ */
+export async function checkNavigationTargetResolved(
+  raw: string,
+  options: {
+    allowPrivateHosts?: boolean;
+    resolve?: NavigationResolver;
+  } = {},
+): Promise<TargetVerdict> {
+  const verdict = checkNavigationTarget(raw, options);
+  if (!verdict.allowed || options.allowPrivateHosts) return verdict;
+
+  let hostname: string;
+  try {
+    hostname = canonicalHostname(new URL(verdict.url).hostname.toLowerCase());
+  } catch {
+    return verdict;
+  }
+  if (isIP(hostname) !== 0) return verdict;
+
+  const resolve = options.resolve ?? defaultNavigationResolver;
+  let addresses: readonly string[];
+  try {
+    addresses = await resolve(hostname);
+  } catch {
+    return verdict;
+  }
+  const refused = addresses.find(
+    (address) => isNeverAllowedHostname(address) || isBlockedAddress(address),
+  );
+  if (refused !== undefined) {
+    return {
+      allowed: false,
+      reason:
+        "That address is inside this deployment's own network, so the assistant is not allowed to open it.",
+    };
+  }
+  return verdict;
 }

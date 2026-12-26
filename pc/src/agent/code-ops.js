@@ -146,6 +146,23 @@ const PS_PREFIX =
   "$ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue';" +
   "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;";
 
+/**
+ * 每次 bash/zsh 启动先做的硬化：清掉别名和导出的 shell 函数，再执行命令。
+ *
+ * 审计里写的是 `rm foo`，实际跑的却可能是 `alias rm='rm -i'`（在非交互 shell 里等一个没人回答的
+ * 问题，直接挂住）或从环境继承的 `BASH_FUNC_rm%%=() { ...; }`。bash 会从环境导入这类导出函数，
+ * 所以只靠 `-c` 不展开别名不够。`unalias -a` 清别名；`compgen -A function` 列出的函数逐个
+ * `unset -f`；`BASH_ENV` / `ENV` 是 `-c` 会 source 的文件，也一并 unset。每步都容错，不会让命令失败。
+ */
+const POSIX_SHELL_HARDENING = [
+  "unalias -a 2>/dev/null || true",
+  'if [ -n "$BASH_VERSION" ]; then',
+  '  for __chisabot_fn in $(compgen -A function 2>/dev/null); do unset -f "$__chisabot_fn" 2>/dev/null || true; done',
+  "  unset BASH_ENV ENV 2>/dev/null || true",
+  "fi",
+  "unset __chisabot_fn 2>/dev/null || true",
+].join("\n");
+
 function shellArgv(script, platform = process.platform) {
   const sh = preferredShell(platform);
   if (sh.kind === "powershell")
@@ -162,7 +179,11 @@ function shellArgv(script, platform = process.platform) {
         encodePowerShell(PS_PREFIX + script),
       ],
     };
-  return { sh, file: sh.file, args: ["-c", script] };
+  return {
+    sh,
+    file: sh.file,
+    args: ["-c", `${POSIX_SHELL_HARDENING}\n${script}`],
+  };
 }
 
 function capBuffer(buffer, cap = OUT_CAP) {
@@ -2159,6 +2180,7 @@ module.exports = {
   gitIsRead,
   globToRegExp,
   preferredShell,
+  POSIX_SHELL_HARDENING,
   looksBinary,
   mapSafeFsError,
   PS_PREFIX,

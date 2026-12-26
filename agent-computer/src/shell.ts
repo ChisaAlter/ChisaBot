@@ -249,6 +249,36 @@ function clamp(text: string): { text: string; truncated: boolean } {
   return { text: kept, truncated: true };
 }
 
+/**
+ * Startup hardening prepended to every command.
+ *
+ * A shell is more than `PATH` and binaries: an alias or a function named `rm` (or `cp`, `mv`, `ls`,
+ * `cat`) replaces the command a person reads in the audit row with whatever someone else wrote —
+ * and `rm -i` in a non-interactive shell waits forever for an answer nobody will give. `bash -c` is
+ * not interactive so aliases are not expanded by default, but exported bash functions
+ * (`BASH_FUNC_<name>%%` in the environment) are imported by every bash, and `BASH_ENV` names a file
+ * bash sources before `-c`.
+ *
+ * The allow-listed environment above already excludes all of those; this is the floor under it, so
+ * a future change to that list cannot quietly reopen the door. `unalias -a` first, then every
+ * imported function is removed, then the two startup variables. Nothing here can fail a command:
+ * each step tolerates a non-bash shell and a missing name.
+ */
+export const SHELL_HARDENING = [
+  "unalias -a 2>/dev/null",
+  'if [ -n "$BASH_VERSION" ]; then',
+  '  for __chisabot_fn in $(compgen -A function 2>/dev/null); do unset -f "$__chisabot_fn" 2>/dev/null; done',
+  "  unset BASH_ENV ENV 2>/dev/null",
+  "fi",
+  "unset __chisabot_fn 2>/dev/null",
+  "true",
+].join("\n");
+
+/** The command a hardened shell runs: hardening first, then exactly what the caller asked for. */
+export function hardenCommand(command: string): string {
+  return `${SHELL_HARDENING}\n${command}`;
+}
+
 export function createShell(
   workspaceDir: string,
   sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -306,17 +336,21 @@ export function createShell(
        * runs on and the caller waits for the transport to give up instead. Killing the negative pid
        * signals the whole group.
        */
-      const child = spawn("/bin/bash", ["-c", input.command], {
-        cwd: workspaceDir,
-        // The egress filter's address last, so a command cannot be pointed around it.
-        env: {
-          ...environmentForCommand(sourceEnv, workspaceDir),
-          ...(input.botId
-            ? egressShellEnvironmentForBot(input.botId)
-            : egressShellEnvironment()),
+      const child = spawn(
+        "/bin/bash",
+        ["--noprofile", "--norc", "-c", hardenCommand(input.command)],
+        {
+          cwd: workspaceDir,
+          // The egress filter's address last, so a command cannot be pointed around it.
+          env: {
+            ...environmentForCommand(sourceEnv, workspaceDir),
+            ...(input.botId
+              ? egressShellEnvironmentForBot(input.botId)
+              : egressShellEnvironment()),
+          },
+          detached: true,
         },
-        detached: true,
-      });
+      );
 
       let timedOut = false;
 

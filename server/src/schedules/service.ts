@@ -164,8 +164,47 @@ export type TurnRunner = (input: {
   replyText: string;
   /** M1：这一轮失败的工具结果（运行器能给就给）。失败只按这个和运行器异常判，不扫正文。 */
   toolErrors?: string[];
+  /**
+   * 运行器（createTurnRunner）实际回传的工具统计。高层的 `toolErrors` 只是它的 `errors` 的别名；
+   * 有些运行器只给 `toolStats`，所以两处都读。`incomplete` 是已开始却没有工具结果、计划没跑完的调用数。
+   */
+  toolStats?: {
+    attempted?: number;
+    succeeded?: number;
+    failed?: number;
+    incomplete?: number;
+    errors?: string[];
+  };
   silent?: boolean;
 }>;
+
+/**
+ * 一轮执行里的工具失败，汇总成给 `classifyScheduleReply` 的失败列表。
+ *
+ * 只看运行器给的结构化结果（工具失败、没跑完的调用），不扫模型正文——M1 纪律。以前这里读的
+ * `result.toolErrors` 实际运行器从来不填，于是「工具有失败 / 计划没执行完」会被静默标成成功。
+ */
+export function toolFailureMessages(result: {
+  replyText?: string;
+  toolErrors?: string[];
+  toolStats?: {
+    attempted?: number;
+    succeeded?: number;
+    failed?: number;
+    incomplete?: number;
+    errors?: string[];
+  };
+}): string[] {
+  const messages: string[] = [];
+  for (const entry of result.toolErrors ?? result.toolStats?.errors ?? []) {
+    if (entry.trim()) messages.push(entry);
+  }
+  const incomplete = result.toolStats?.incomplete ?? 0;
+  if (incomplete > 0) {
+    messages.push(`本次有 ${incomplete} 个工具调用没有结果，计划没有执行完。`);
+  }
+  return messages;
+}
 
 type Row = {
   id: string;
@@ -1875,9 +1914,8 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                     },
                   });
             const rawText = result.replyText?.trim() ?? "";
-            const hasToolErr = Boolean(
-              result.toolErrors?.some((entry) => entry.trim().length > 0),
-            );
+            const toolFailures = toolFailureMessages(result);
+            const hasToolErr = toolFailures.length > 0;
             const resultSilent = "silent" in result && result.silent === true;
             const gateDecision = resultSilent
               ? hasToolErr
@@ -1906,7 +1944,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                 ? gateDecision.text.trim() || "（机器人这次没有文字回复）"
                 : rawText || "（机器人这次没有文字回复）";
             const replyStatus = classifyScheduleReply(text, {
-              toolErrors: result.toolErrors,
+              toolErrors: toolFailures,
             });
             // 静默只适用于成功巡检：工具失败后模型仍可能返回静默标记，不能据此删记录并报成功。
             const silent =
@@ -1948,7 +1986,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             }
             // M1：失败只看工具结果 / 运行器错误（及运行器固定前缀），不扫模型正文。
             const status = classifyScheduleReply(text, {
-              toolErrors: result.toolErrors,
+              toolErrors: toolFailures,
               runnerError,
             });
             if (status === "failed") {

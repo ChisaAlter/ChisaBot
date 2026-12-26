@@ -25,8 +25,8 @@ import {
   WAKE_UP_KIND,
   type WakeUpStore,
 } from "../src/agents/wake-up";
-import type { AppVariables } from "../src/auth/guards";
 import { PERSON_INITIATOR } from "../src/audit";
+import type { AppVariables } from "../src/auth/guards";
 import {
   createGroupConversations,
   type GroupMessage,
@@ -714,6 +714,7 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
       seedOrder: async () => {},
       order: async () => ["bot-a", "bot-b"],
       waitingFor: async () => null,
+      resetWaiting: async () => 0,
       threadRow: async () => null,
       append: async () => false,
       addMember: async () => ({ userId: "u-owner" }),
