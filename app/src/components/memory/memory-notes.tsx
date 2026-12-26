@@ -6,6 +6,7 @@ import {
   IconMapPin,
   IconNote,
   IconPencil,
+  IconPin,
   IconRobot,
   IconSearch,
   IconTrash,
@@ -114,12 +115,14 @@ export function NoteRow({
   isAdmin = false,
   onEdit,
   onDelete,
+  onToggleEssential,
 }: {
   note: MemoryNoteView;
   botName: string | null;
   isAdmin?: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  onToggleEssential?: (essential: boolean) => void;
 }) {
   const t = useT();
   const title = note.subject ?? (note.content.split("\n")[0] ?? "");
@@ -136,6 +139,9 @@ export function NoteRow({
   const titleNode = (
     <span className="flex flex-wrap items-center gap-2">
       <span>{title}</span>
+      {note.essential ? (
+        <StatusPill tone="accent">{t("memoryNotes.essentialBadge")}</StatusPill>
+      ) : null}
       {note.shared ? <StatusPill tone="accent">{t("memoryNotes.sharedBadge")}</StatusPill> : null}
       {isKnowledge && !note.shared ? (
         <StatusPill tone="neutral">{t("memoryNotes.personalBadge")}</StatusPill>
@@ -220,6 +226,19 @@ export function NoteRow({
                 <IconPencil className="size-[18px] shrink-0 opacity-80" />
                 <span className="min-w-0 flex-1">{t("memoryNotes.edit")}</span>
               </DropdownMenuItem>
+              {onToggleEssential ? (
+                <DropdownMenuItem
+                  className="glass-mi"
+                  onClick={() => onToggleEssential(!note.essential)}
+                >
+                  <IconPin className="size-[18px] shrink-0 opacity-80" />
+                  <span className="min-w-0 flex-1">
+                    {note.essential
+                      ? t("memoryNotes.unpin")
+                      : t("memoryNotes.pin")}
+                  </span>
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuSeparator className="glass-sep" />
               <DropdownMenuItem className="glass-mi is-danger" onClick={onDelete}>
                 <IconTrash className="size-[18px] shrink-0 opacity-80" />

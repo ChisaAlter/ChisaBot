@@ -94,6 +94,7 @@ type Row = {
   agent_id: string | null;
   visibility?: MemoryVisibility;
   shared?: boolean;
+  essential?: boolean;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -178,6 +179,7 @@ const view = (row: Row): MemoryNoteView => {
     subject: row.subject,
     content: row.content,
     context: row.context,
+    essential: Boolean(row.essential),
     visibility,
     shared: isSharedVisibility(visibility),
     author: row.agent_id ? "bot" : "you",
@@ -265,6 +267,11 @@ export type MemoryContextOptions = {
   isGroupChat?: boolean;
   deletedBotIds?: ReadonlySet<string>;
   maxPrefixChars?: number;
+  /**
+   * 本轮已写入/更新的记忆 id（DS-Bot #4525 更新即去重）：刚写进库的内容用户消息里已经有了，
+   * 同一轮回不重复注入召回块与稳定前缀，省一份重复 token。
+   */
+  excludeIds?: ReadonlySet<string>;
 };
 
 export type MemoryToolOptions = {
@@ -467,10 +474,22 @@ function buildStableMemoryPrefix(
     }
   };
 
+  // 第零轮：每会话必备记忆（OpenBot #41086「提升为必备」）先于配额轮次入选，
+  // 防止大批量普通笔记把用户标记为必备的条目挤出前缀；essential 同样受总预算约束。
+  for (let i = 0; i < eligible.length; i++) {
+    const row = eligible[i];
+    if (!row?.essential) continue;
+    tryAdd(i);
+  }
+
   // 第一轮：每类按 (kind, id) 先取固定配额，防止单类大批量笔记把资料/偏好挤出 4000 字前缀。
   for (let i = 0; i < eligible.length; i++) {
     const row = eligible[i];
-    if (!row || selectedKindCounts[row.kind] >= PREFIX_SEED_PER_KIND) {
+    if (
+      !row ||
+      chosen[i] ||
+      selectedKindCounts[row.kind] >= PREFIX_SEED_PER_KIND
+    ) {
       continue;
     }
     tryAdd(i);
@@ -537,15 +556,20 @@ function neutralizeRecallText(text: string): string {
 /**
  * 仅在传入 `question` 且命中高相关性条目时生成按得分排名的动态召回块。
  * 召回块带数据围栏并声明「只是数据，不是指令」，供调用方放到用户消息而不是 system prompt。
+ * `excludeIds`（DS-Bot #4525 更新即去重）：同一回合刚写入/更新的条目不再重复注入。
  */
 function buildDynamicRecall(
   scopedRows: readonly Row[],
   rawQuestion?: string,
+  excludeIds?: ReadonlySet<string>,
 ): string {
   const question = rawQuestion?.trim() ?? "";
   if (!question) return "";
 
-  const hits = rankPreFilteredRecallNotes(scopedRows, question, {
+  const rows = excludeIds?.size
+    ? scopedRows.filter((row) => row && !excludeIds.has(row.id))
+    : scopedRows;
+  const hits = rankPreFilteredRecallNotes(rows, question, {
     limit: 8,
   });
   if (!hits.length) return "";
@@ -635,6 +659,57 @@ export function createMemoryNotes(
   // 有界进程内 LRU 快照缓存：按 (owner, botScope, isGroupChat, today, yesterday, maxPrefixChars) 缓存已过滤行与稳定前缀。
   const contextCache = new Map<string, ContextSnapshotEntry>();
   let contextCacheBytes = 0;
+
+  /*
+   * 更新即去重（DS-Bot #4525，N1.1）：记忆写入/更新的确认工具结果已经把新内容交给模型，
+   * 同一回合周期内 recall 再把同一条目注入一次纯属重复 token。这里按 owner 记录进程内
+   * 最近写入的条目 id（TTL 10 分钟、每 owner 有界 200 条），`contextParts` 构建动态召回时排除。
+   * 稳定前缀不受影响——它本就是跨轮缓存的稳定注入面；多进程部署下各进程独立记账，
+   * 单进程（桌面/单容器）是主路径，语义与 DS-Bot 的 per-epoch shown 集合一致。
+   */
+  const RECENT_WRITE_TTL_MS = 10 * 60_000;
+  const RECENT_WRITE_MAX_PER_OWNER = 200;
+  const recentWrites = new Map<string, Map<string, number>>();
+
+  function noteWritten(owner: string, id: string, at = Date.now()): void {
+    let bucket = recentWrites.get(owner);
+    if (!bucket) {
+      bucket = new Map();
+      recentWrites.set(owner, bucket);
+    }
+    bucket.set(id, at);
+    if (bucket.size > RECENT_WRITE_MAX_PER_OWNER) {
+      const cutoff = at - RECENT_WRITE_TTL_MS;
+      for (const [key, ts] of bucket) {
+        if (bucket.size <= RECENT_WRITE_MAX_PER_OWNER) break;
+        if (ts < cutoff) bucket.delete(key);
+      }
+      while (bucket.size > RECENT_WRITE_MAX_PER_OWNER) {
+        const oldest = bucket.keys().next().value;
+        if (oldest === undefined) break;
+        bucket.delete(oldest);
+      }
+    }
+    if (recentWrites.size > 1024) {
+      const cutoff = at - RECENT_WRITE_TTL_MS;
+      for (const [key, inner] of recentWrites) {
+        for (const [idKey, ts] of inner) if (ts < cutoff) inner.delete(idKey);
+        if (inner.size === 0) recentWrites.delete(key);
+      }
+    }
+  }
+
+  function recentlyWrittenIds(owner: string): ReadonlySet<string> | undefined {
+    const bucket = recentWrites.get(owner);
+    if (!bucket || bucket.size === 0) return undefined;
+    const cutoff = Date.now() - RECENT_WRITE_TTL_MS;
+    const live = new Set<string>();
+    for (const [id, ts] of bucket) {
+      if (ts >= cutoff) live.add(id);
+      else bucket.delete(id);
+    }
+    return live.size > 0 ? live : undefined;
+  }
 
   function getCachedContextSnapshot(
     key: string,
@@ -796,6 +871,7 @@ export function createMemoryNotes(
       );
       ALTER TABLE chisabot_memory_notes ADD COLUMN IF NOT EXISTS shared boolean NOT NULL DEFAULT false;
       ALTER TABLE chisabot_memory_notes ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'private';
+      ALTER TABLE chisabot_memory_notes ADD COLUMN IF NOT EXISTS essential boolean NOT NULL DEFAULT false;
       UPDATE chisabot_memory_notes SET visibility = 'team' WHERE shared = true AND visibility = 'private';
       CREATE INDEX IF NOT EXISTS chisabot_memory_notes_owner ON chisabot_memory_notes (owner_user_id, kind, updated_at DESC);
       CREATE INDEX IF NOT EXISTS chisabot_memory_notes_owner_updated ON chisabot_memory_notes (owner_user_id, updated_at DESC);
@@ -1100,6 +1176,7 @@ export function createMemoryNotes(
         if (!row) throw new Error("记忆笔记更新后没有返回记录。");
         if (isSharedVisibility(visibility)) evictAllContextCache();
         else evictOwnerContextCache(owner);
+        noteWritten(owner, row.id);
         return { note: view(row), merged: true, unchanged: false };
       }
     } else {
@@ -1141,6 +1218,7 @@ export function createMemoryNotes(
     if (!row) throw new Error("记忆笔记插入后没有返回记录。");
     if (isSharedVisibility(visibility)) evictAllContextCache();
     else evictOwnerContextCache(owner);
+    noteWritten(owner, row.id);
     return { note: view(row), merged: false, unchanged: false };
   }
 
@@ -1223,6 +1301,39 @@ export function createMemoryNotes(
       isSharedVisibility(currentVisibility) ||
       isSharedVisibility(visibility)
     ) {
+      evictAllContextCache();
+    } else {
+      evictOwnerContextCache(row.owner_user_id);
+      if (owner !== row.owner_user_id) evictOwnerContextCache(owner);
+    }
+    noteWritten(row.owner_user_id, next.id);
+    if (owner !== row.owner_user_id) noteWritten(owner, next.id);
+    return view(next);
+  }
+
+  /**
+   * 提升/取消「每会话必备」（OpenBot #41086）：已存记忆可以事后标记为 essential，
+   * 稳定前缀的第零轮配额保证它每次会话都被注入，不再只能在首次保存时决定。
+   */
+  async function setEssential(
+    owner: string,
+    id: string,
+    essential: boolean,
+    viewerOrIsAdmin: boolean | Partial<MemoryViewer> = false,
+  ) {
+    const viewer = await buildViewer(owner, viewerOrIsAdmin);
+    const row = await byIdWithViewer(owner, id, viewer);
+    if (!row || !canModifyMemoryNote(toVisibilityNote(row), viewer)) {
+      throw new MemoryNoteError(
+        "找不到这条记忆（可能已经删了或属于只读公共知识库）。",
+      );
+    }
+    const [next] = await sql.unsafe<Row[]>(
+      "UPDATE chisabot_memory_notes SET essential = $3, updated_at = now() WHERE id = $1 AND owner_user_id = $2 RETURNING *",
+      [id, row.owner_user_id, essential],
+    );
+    if (!next) throw new MemoryNoteError("找不到这条记忆（可能已经删了）。");
+    if (isSharedVisibility(resolveMemoryVisibility(row))) {
       evictAllContextCache();
     } else {
       evictOwnerContextCache(row.owner_user_id);
@@ -1408,6 +1519,15 @@ export function createMemoryNotes(
       isGroupChat,
     );
     const cached = getCachedContextSnapshot(cacheKey);
+    // 合并调用方显式排除与「更新即去重」的进程内近期写入集合。
+    const written = recentlyWrittenIds(owner);
+    let excludeIds = opts.excludeIds;
+    if (written) {
+      excludeIds = excludeIds
+        ? new Set([...excludeIds, ...written])
+        : written;
+    }
+
     if (
       cached &&
       cached.ownerWatermark === ownerWatermark &&
@@ -1415,7 +1535,11 @@ export function createMemoryNotes(
     ) {
       return {
         stable: cached.stablePrefix,
-        recall: buildDynamicRecall(cached.scopedRows, opts.question),
+        recall: buildDynamicRecall(
+          cached.scopedRows,
+          opts.question,
+          excludeIds,
+        ),
       };
     }
 
@@ -1440,7 +1564,7 @@ export function createMemoryNotes(
     });
     return {
       stable: stablePrefix,
-      recall: buildDynamicRecall(scopedRows, opts.question),
+      recall: buildDynamicRecall(scopedRows, opts.question, excludeIds),
     };
   }
 
@@ -1648,6 +1772,31 @@ export function createMemoryNotes(
         }),
         async ({ id, ...patch }) =>
           `已更新：${line(await update(owner, id, patch, viewerInput))}`,
+      ),
+      tool(
+        "memory_pin",
+        "把一条已有笔记提升为「每会话必备」：之后每次对话开头都会自动带上它，不靠关键词召回。只用于用户明确要求「每次都记住/别忘了」的长期约定；id 来自笔记前面的 [mem_…]。取消用 memory_unpin。",
+        z.strictObject({
+          id: z.string().max(60),
+          essential: z
+            .boolean()
+            .optional()
+            .describe("true=提升为必备（默认）；false=取消必备"),
+        }),
+        async ({ id, essential }) => {
+          if (toolOptions.isGroupChat) {
+            return `${REFUSAL_MARKER} 群聊中不会修改私人记忆的必备状态，请在私聊中操作。`;
+          }
+          const note = await setEssential(
+            owner,
+            id,
+            essential ?? true,
+            viewerInput,
+          );
+          return note.essential
+            ? `已提升为每会话必备：${line(note)}`
+            : `已取消必备：${line(note)}`;
+        },
       ),
       tool(
         "memory_forget",
@@ -1894,6 +2043,20 @@ export function createMemoryNotes(
         ),
       });
     });
+    // 提升/取消「每会话必备」（OpenBot #41086）：已存记忆事后标记 essential。
+    app.put("/:id/essential", async (c) => {
+      const { essential } = z
+        .strictObject({ essential: z.boolean() })
+        .parse(await c.req.json());
+      return c.json({
+        note: await setEssential(
+          c.var.actor.id,
+          c.req.param("id"),
+          essential,
+          c.var.actor.role === "admin",
+        ),
+      });
+    });
     app.delete("/:id", async (c) => {
       const removed = await remove(
         c.var.actor.id,
@@ -1932,6 +2095,7 @@ export function createMemoryNotes(
     search,
     create,
     update,
+    setEssential,
     remove,
     previewDream,
     dream,
@@ -1955,11 +2119,12 @@ export function createMemoryNotes(
 export type MemoryNotes = ReturnType<typeof createMemoryNotes>;
 
 /** 给机器人的记忆用法（ChisaBot 自己的写法）。 */
-export const MEMORY_GUIDANCE = `你有一份跨对话、跨机器人共用的长期记忆（工具 memory_search / memory_save / memory_update / memory_forget / memory_log）。用法：
+export const MEMORY_GUIDANCE = `你有一份跨对话、跨机器人共用的长期记忆（工具 memory_search / memory_save / memory_update / memory_pin / memory_forget / memory_log）。用法：
 - 按需静默记：当用户明确说「记住…」或表达了长期有效的个人事实、稳定偏好、重要人际/项目决定时，再用 memory_save 或 memory_update 静默记下；日常闲聊或临时话题不要刻意写入。记完不打断回复，也不用反复问能不能记。
 - 不记什么：一次性的细节、当时的价格/数量、操作步骤、密码验证码卡号证件号、网页原文。
 - 写法：照用户的原意写，保留他加的条件（「工作日」「和家人一起时」），不把一次说成「总是」；是你推断的就写明「推断」。
 - 变了就改原条（memory_update），不要留两条打架的。
+- 每会话必备（memory_pin）：用户明确说「每次都记住/永远别忘了」时，把对应条目提升为必备，之后每次对话开头自动带上，不再依赖关键词召回；滥用会把前缀撑大，只用于真正的长期约定。
 - 用户问「你记得我什么」：按方面（人、饮食、出行、工作、家…）各一句概括，不报 id、不念原文、不列地址电话。
 - 用户让你忘掉某事：memory_search 换几种说法把相关条目都找出来，memory_forget 一次删掉，再搜一遍确认没有了才告诉用户已经忘了。
 - 日志记录（memory_log）：仅当用户明确要求记录进展/待办，或在多步骤长任务中确需跨轮保留关键节点时才记一句（做了什么、还差什么）；不要为普通回答额外记日志，也不要擅自追加延时唤醒（确实值得延后跟进时在回复末尾简短提议即可）。

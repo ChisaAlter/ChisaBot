@@ -89,6 +89,22 @@ export function updateMemoryNote(
   });
 }
 
+/** 提升/取消「每会话必备」（OpenBot #41086）：已存记忆事后标记 essential。 */
+export function setMemoryNoteEssential(
+  id: string,
+  essential: boolean,
+): Promise<MemoryNoteView> {
+  return client(
+    `/api/memory-notes/${encodeURIComponent(id)}/essential`,
+    "note",
+    {
+      method: "PUT",
+      body: { essential },
+      fallback: "保存失败，请重试",
+    },
+  );
+}
+
 export const MEMORY_FORGET_BATCH_SIZE = 500;
 
 export function chunkMemoryNoteIds(
