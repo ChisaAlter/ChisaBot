@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS chisabot_memory_review_batches (
 CREATE INDEX IF NOT EXISTS chisabot_memory_review_batches_owner
   ON chisabot_memory_review_batches (owner_user_id, created_at DESC);
 ALTER TABLE chisabot_memory_review_state ADD COLUMN IF NOT EXISTS signal_carry jsonb;
+ALTER TABLE chisabot_memory_review_settings ADD COLUMN IF NOT EXISTS instruction_fingerprint text;
 `;
 
 export async function ensureMemoryReviewTables(
