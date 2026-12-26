@@ -48,6 +48,32 @@ export function withFallbackListener<T>(
 ): T {
   return listeners.run(listener, run);
 }
+/**
+ * 串联监听：外层（meterRun）已包了一层时，内层消费者（headless turn 的 IM/例程可见性）用串联
+ * 而不是覆盖——两边的 listener 都收到同一次切换（R3-2.1：failover 可见性覆盖所有 surface）。
+ */
+export function chainFallbackListener<T>(
+  listener: FallbackListener,
+  run: () => T,
+): T {
+  const outer = listeners.getStore();
+  if (!outer) return withFallbackListener(listener, run);
+  return withFallbackListener(
+    (use) => {
+      try {
+        listener(use);
+      } catch {
+        // 内层记录失败不影响外层与回答。
+      }
+      try {
+        outer(use);
+      } catch {
+        // 外层记录失败不影响回答。
+      }
+    },
+    run,
+  );
+}
 function announce(use: FallbackUse) {
   try {
     listeners.getStore()?.(use);
@@ -588,12 +614,11 @@ const LONG_QUOTA_TEXT =
   /quota|daily|free (tier|limit)|limit reached|insufficient|exceeded|额度|限额|余额/i;
 
 /**
- * 「Try again in 19h 51m」/「retry after 30s」→ 毫秒；读不出来时：写着额度 / 每日限额的 10 分钟，
- * 只是一时限流（429 没说原因，DESIGN.md §101）的 1 分钟——以前一律 10 分钟，主模型偶尔一次 429，
- * 后面 10 分钟的每一轮都只能用备用模型，备用模型又下线了，整整 10 分钟什么都做不了（2026-10-18 生产）。
+ * 「Try again in 19h 51m」/「retry after 30s」→ 毫秒；读不出来返回 0（调用方按连续失败次数退避）。
  * 最多 24 小时。
  */
-export function cooldownMs(error: unknown): number {
+/** 错误里明说的恢复时间（「Try again in 19h 51m」/ Retry-After 头）→ 毫秒；没写返回 0。 */
+function statedCooldownMs(error: unknown): number {
   const { text } = errorParts(error);
   const m =
     /(?:try again|retry)[^0-9]{0,20}(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*(?:(\d+)\s*s)?/i.exec(
@@ -605,7 +630,44 @@ export function cooldownMs(error: unknown): number {
       1000;
     if (ms > 0) return Math.min(ms, 24 * 3600_000);
   }
+  // Retry-After 响应头（秒）：服务商明说的恢复时间（R3-2.3：观测状态优先于固定计时器）。
+  const headers = (error as { responseHeaders?: Record<string, unknown> })
+    ?.responseHeaders;
+  const retryAfter = headers?.["retry-after"] ?? headers?.["Retry-After"];
+  if (retryAfter !== undefined) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0)
+      return Math.min(seconds * 1000, 24 * 3600_000);
+  }
+  return 0;
+}
+
+/**
+ * 「Try again in 19h 51m」/「retry after 30s」→ 毫秒；读不出来时：写着额度 / 每日限额的 10 分钟，
+ * 只是一时限流（429 没说原因，DESIGN.md §101）的 1 分钟——以前一律 10 分钟，主模型偶尔一次 429，
+ * 后面 10 分钟的每一轮都只能用备用模型，备用模型又下线了，整整 10 分钟什么都做不了（2026-10-18 生产）。
+ * 最多 24 小时。
+ */
+export function cooldownMs(error: unknown): number {
+  const stated = statedCooldownMs(error);
+  if (stated > 0) return stated;
+  const { text } = errorParts(error);
   return LONG_QUOTA_TEXT.test(text) ? 10 * 60_000 : 60_000;
+}
+
+/**
+ * 额度错误没有写明恢复时间时，按这个模型的连续失败次数指数退避（竞品借鉴 R3-2.3：用量读满而
+ * 恢复时间未知时，固定几分钟一试只会反复刷「已切换」且排队——改成越失败等得越久）：
+ * 写着额度 / 每日限额的从 10 分钟起步，一时限流（429 没说原因，DESIGN.md §101）从 1 分钟起步，
+ * 每次连续失败翻倍，封顶 24 小时。
+ */
+export function quotaBackoffMs(error: unknown, consecutive: number): number {
+  const stated = statedCooldownMs(error);
+  if (stated > 0) return stated;
+  const { text } = errorParts(error);
+  const base = LONG_QUOTA_TEXT.test(text) ? 10 * 60_000 : 60_000;
+  const exponent = Math.max(0, consecutive - 1);
+  return Math.min(base * 2 ** exponent, 24 * 3600_000);
 }
 
 /** 备用模型自己坏了（不存在 / 参数不收 / 密钥不对）：这么久之内不再试它。 */
@@ -644,7 +706,7 @@ function cool(
   failures.set(modelId, consecutive);
   const ms =
     reason === "quota"
-      ? cooldownMs(error)
+      ? quotaBackoffMs(error, consecutive)
       : Math.min(
           UNAVAILABLE_COOLDOWN_MS * 2 ** (consecutive - 1),
           MAX_COOLDOWN_MS,
@@ -652,6 +714,83 @@ function cool(
   cooldown.set(modelId, now + ms);
   cooledReason.set(modelId, reason);
   return ms;
+}
+
+/**
+ * 主模型失败、备用链也没接上时的错误（竞品借鉴 R3-2.2：没有 backup 接管必须说清原因，否则用户
+ * 以为在原模型跑、或看到一个没头没尾的额度错）。message 带「fallback model call failed:」前缀，
+ * 客户端 friendly-error 按它匹配；`skipped` 逐个候选给出没接管的原因分类，原因是分类而不是原始
+ * 错误文本——原始文本可能带内网地址 / 凭据，不出这个进程。
+ */
+export type FallbackSkipReason =
+  | "quota" // 额度 / 限流冷却中，或自己这次也撞额度
+  | "unavailable" // 服务不可用 / 超时冷却中
+  | "rejected" // 请求被它拒绝（参数 / 上下文）
+  | "refused" // 服务商拒绝这个模型
+  | "plan-unavailable" // 不在当前订阅套餐内
+  | "broken"; // 模型本身坏了（404 / 密钥 / 参数不收）
+
+export class FallbackExhaustedError extends Error {
+  readonly code = "fallback_exhausted";
+  readonly skipped: { model: string; reason: FallbackSkipReason }[];
+  readonly hadCandidates: boolean;
+
+  constructor(
+    cause: unknown,
+    primaryId: string,
+    skipped: { model: string; reason: FallbackSkipReason }[],
+    hadCandidates: boolean,
+  ) {
+    const short = (id: string) => id.split("/").filter(Boolean).pop() || id;
+    const summary = skipped.length
+      ? skipped
+          .slice(0, 4)
+          .map((row) => `${short(row.model)}（${skipReasonText(row.reason)}）`)
+          .join("、")
+      : "";
+    const detail = hadCandidates
+      ? summary
+        ? `备用模型也没能接管：${summary}${skipped.length > 4 ? ` 等 ${skipped.length} 个` : ""}。`
+        : "没有备用模型能接管。"
+      : "没有配置备用模型。";
+    const causeMessage =
+      cause instanceof Error ? cause.message : String(cause ?? "");
+    super(`fallback model call failed: ${detail}${causeMessage ? ` ${causeMessage}` : ""}`.trim());
+    this.name = "FallbackExhaustedError";
+    this.cause = cause;
+    this.skipped = skipped;
+    this.hadCandidates = hadCandidates;
+    void primaryId;
+  }
+}
+
+function skipReasonText(reason: FallbackSkipReason): string {
+  switch (reason) {
+    case "quota":
+      return "额度或限流冷却中";
+    case "unavailable":
+      return "服务暂不可用";
+    case "rejected":
+      return "拒绝了这份请求";
+    case "refused":
+      return "服务商拒绝该模型";
+    case "plan-unavailable":
+      return "不在订阅套餐内";
+    default:
+      return "模型不可用";
+  }
+}
+
+function categorizeCandidateFailure(
+  reason: FallbackReason | null,
+  subscription: boolean,
+): FallbackSkipReason {
+  if (subscription) return "plan-unavailable";
+  if (reason === "quota") return "quota";
+  if (reason === "refused") return "refused";
+  if (reason === "rejected") return "rejected";
+  if (reason === "unavailable") return "unavailable";
+  return "broken";
 }
 
 export function fallbackLanguageModel<T>(
@@ -839,14 +978,21 @@ export function fallbackLanguageModel<T>(
           ...(until === Number.POSITIVE_INFINITY ? { indefinite: true } : {}),
         });
       }
+      const skipped: { model: string; reason: FallbackSkipReason }[] = [];
       for (const id of list) {
         parentSignal?.throwIfAborted();
-        if (
-          id === primaryId ||
-          coolingDown(id, now()) ||
-          isModelPlanUnavailable(id, now())
-        )
+        if (id === primaryId) continue;
+        if (isModelPlanUnavailable(id, now())) {
+          skipped.push({ model: id, reason: "plan-unavailable" });
           continue;
+        }
+        if (coolingDown(id, now())) {
+          skipped.push({
+            model: id,
+            reason: cooledReason.get(id) ?? "unavailable",
+          });
+          continue;
+        }
         const other = deps.build(id) as Model | null;
         const call =
           other && typeof other[property] === "function"
@@ -908,6 +1054,10 @@ export function fallbackLanguageModel<T>(
             cooldown.set(id, now() + ms);
           }
           cooledReason.set(id, why ?? "unavailable");
+          skipped.push({
+            model: id,
+            reason: categorizeCandidateFailure(why, subError),
+          });
           log({
             type: "model-fallback",
             event: subError ? "plan-unavailable" : "candidate-failed",
@@ -922,8 +1072,41 @@ export function fallbackLanguageModel<T>(
         }
       }
       // 这一次主模型是因为冷却被跳过的（没真的试）：候选都不行就再试一次主模型，它可能已经恢复了。
-      if (!firstError) return primaryCall(primaryOptions);
-      throw firstError;
+      if (!firstError) {
+        try {
+          return await primaryCall(primaryOptions);
+        } catch (probeError) {
+          if (parentSignal?.aborted) throw probeError;
+          // 探测也失败：主模型与所有候选都不可用，同样按链式兜底耗尽给出原因（R3-2.2）。
+          log({
+            type: "model-fallback",
+            event: "exhausted",
+            model: primaryId,
+            probe: true,
+            skipped: skipped.map((row) => ({
+              model: row.model,
+              reason: row.reason,
+            })),
+            candidatesConfigured: list.length > 0,
+          });
+          throw new FallbackExhaustedError(
+            probeError,
+            primaryId,
+            skipped,
+            list.length > 0,
+          );
+        }
+      }
+      // 链式兜底全部失败：把「为什么没有一个 backup 接管」讲清楚（R3-2.2），原因按分类给，
+      // 原始错误作为 cause 留在进程内日志里，message 只带脱敏后的摘要。
+      log({
+        type: "model-fallback",
+        event: "exhausted",
+        model: primaryId,
+        skipped: skipped.map((row) => ({ model: row.model, reason: row.reason })),
+        candidatesConfigured: list.length > 0,
+      });
+      throw new FallbackExhaustedError(firstError, primaryId, skipped, list.length > 0);
     };
   return new Proxy(model as unknown as object, {
     get(object, property) {

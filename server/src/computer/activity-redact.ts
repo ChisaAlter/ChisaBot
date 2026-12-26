@@ -1051,8 +1051,72 @@ export function redactUserinfo(value: string): string {
 }
 
 /** 文本（命令、输出）打码：像密钥的串换成 ••••；其中能解析的 URL 也按 redactUrl 处理。 */
+/**
+ * PEM / OpenSSH / PGP 私钥块：从 `-----BEGIN …-----` 到匹配的 `-----END …-----` 整段打码。
+ * 只认 PRIVATE KEY / RSA/EC/DSA/OPENSSH/ENCRYPTED/PGP 私钥这类敏感块；公钥证书（CERTIFICATE）不敏感，
+ * 原样保留。线性扫描，不依赖回溯正则（诊断脱敏审查 R3-5.2：PEM block 必须整体隐藏）。
+ */
+const PEM_SENSITIVE_LABEL =
+  /^(?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?$/i;
+
+function redactPemBlocks(value: string): string {
+  const BEGIN = /-{2,}BEGIN ([A-Z ]+)-{2,}/g;
+  let out = "";
+  let last = 0;
+  BEGIN.lastIndex = 0;
+  for (let m = BEGIN.exec(value); m; m = BEGIN.exec(value)) {
+    const label = (m[1] ?? "").trim();
+    if (!PEM_SENSITIVE_LABEL.test(label)) continue;
+    const endRe = new RegExp(
+      `-{2,}END ${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-{2,}`,
+    );
+    endRe.lastIndex = 0;
+    const rest = value.slice(BEGIN.lastIndex);
+    const end = endRe.exec(rest);
+    const blockEnd = end
+      ? BEGIN.lastIndex + end.index + end[0].length
+      : value.length;
+    out += `${value.slice(last, m.index)}${MASK}`;
+    last = blockEnd;
+    BEGIN.lastIndex = blockEnd;
+  }
+  return last === 0 ? value : out + value.slice(last);
+}
+
+/** `Cookie:` / `Set-Cookie:` 头整行打码：每个 `name=value` 对的 value 都隐藏（R3-5.2 cookie 脱敏）。 */
+const COOKIE_HEADER_LINE =
+  /(^|[\r\n\s])(set-cookie|cookie)(\s*:\s*)([^\r\n]*)/gim;
+
+function redactCookieHeaders(value: string): string {
+  return value.replace(
+    COOKIE_HEADER_LINE,
+    (_whole, lead: string, header: string, colon: string, body: string) => {
+      const masked = body
+        .split(";")
+        .map((part) => {
+          const eq = part.indexOf("=");
+          if (eq < 0) return part;
+          // Cookie 属性（Path/Domain/HttpOnly/Secure/SameSite/Max-Age/Expires）不是凭据，保留；
+          // 但它们没有 = 以外的值需要隐藏，只有 name=value 里的第一个对才是 cookie 本体。
+          const name = part.slice(0, eq).trim().toLowerCase();
+          if (
+            ["path", "domain", "max-age", "expires", "samesite", "priority", "partitioned"].includes(
+              name,
+            )
+          )
+            return part;
+          return `${part.slice(0, eq + 1)}${MASK}`;
+        })
+        .join(";");
+      return `${lead}${header}${colon}${masked}`;
+    },
+  );
+}
+
 export function redactText(value: string): string {
-  const out = redactCommands(value);
+  const pemMasked = redactPemBlocks(value);
+  const cookieMasked = redactCookieHeaders(pemMasked);
+  const out = redactCommands(cookieMasked);
   return redactPlain(
     redactUserinfo(
       out.replace(/https?:\/\/[^\s"'<>]+/g, (url) => redactUrl(url)),

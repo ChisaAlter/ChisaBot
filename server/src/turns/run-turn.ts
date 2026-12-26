@@ -18,6 +18,11 @@ import {
 import { sanitizeSeededHistory } from "../agents/history-sanitize";
 import { guardBotTurn } from "../agents/lifecycle";
 import {
+  chainFallbackListener,
+  type FallbackUse,
+  fallbackNotice,
+} from "../agents/model-fallback";
+import {
   canFlushStreamingPrefix,
   defaultTurnRetryClaimLedger,
   evaluateReplyGate,
@@ -298,25 +303,28 @@ export function createTurnRunner(options: {
     checkQuota,
   } = options;
 
-  const run: TurnRunner = async ({
-    ownerUserId,
-    routineId,
-    agentId,
-    threadId,
-    instruction,
-    initiator: suppliedInitiator,
-    authority,
-    continuation,
-    signal,
-    userMessage,
-    runId: suppliedRunId,
-    depth,
-    onText,
-    onAdmitted,
-    forwardedProps: suppliedForwardedProps,
-    model,
-    modelFallback,
-  }) => {
+  const run = async (
+    {
+      ownerUserId,
+      routineId,
+      agentId,
+      threadId,
+      instruction,
+      initiator: suppliedInitiator,
+      authority,
+      continuation,
+      signal,
+      userMessage,
+      runId: suppliedRunId,
+      depth,
+      onText,
+      onAdmitted,
+      forwardedProps: suppliedForwardedProps,
+      model,
+      modelFallback,
+    }: Parameters<TurnRunner>[0],
+    usedFallbacks: FallbackUse[] = [],
+  ): ReturnType<TurnRunner> => {
     if (signal?.aborted) throw new Error("The headless turn was cancelled.");
     // Paused Bots do not start; a pause while running aborts this signal. See agents/lifecycle.ts.
     signal = await guardBotTurn({ ownerUserId, agentId, signal });
@@ -946,9 +954,35 @@ export function createTurnRunner(options: {
 
     const publishedText =
       gateDecision.kind === "publish" ? gateDecision.text : replyText;
+    /*
+     * failover 可见性（竞品借鉴 R3-2.1）：IM / 例程这些没有对话转录淡色小字的 surface，
+     * 换了备用模型要在回答末尾明说一行——否则用户以为还在原模型上跑。web surface 已由
+     * RUN_FINISHED 的 metadata.modelFallback 覆盖，这里不重复。
+     */
+    const fallbackUse = usedFallbacks[0];
+    const noticeNeeded =
+      fallbackUse !== undefined &&
+      turnContext.kind === "conversation" &&
+      turnContext.surface === "im";
+    const finalText = noticeNeeded
+      ? `${publishedText}\n\n（${fallbackNotice({ to: fallbackUse.to, reason: fallbackUse.reason })}）`
+      : publishedText;
     return drawn.length > 0
-      ? { replyText: publishedText, components: drawn, toolStats }
-      : { replyText: publishedText, toolStats };
+      ? { replyText: finalText, components: drawn, toolStats }
+      : { replyText: finalText, toolStats };
   };
-  return (input) => withModelConnectionScope(() => run(input));
+  const runWithFallbackCapture = (
+    input: Parameters<TurnRunner>[0],
+    usedFallbacks: FallbackUse[],
+  ) => run(input, usedFallbacks);
+  return (input) =>
+    withModelConnectionScope(() => {
+      const usedFallbacks: FallbackUse[] = [];
+      return chainFallbackListener(
+        (use) => {
+          if (usedFallbacks.length < 4) usedFallbacks.push(use);
+        },
+        () => runWithFallbackCapture(input, usedFallbacks),
+      );
+    });
 }

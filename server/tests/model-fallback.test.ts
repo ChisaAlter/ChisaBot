@@ -685,3 +685,184 @@ describe("model-fallback", () => {
     expect(coolingDown(primary.modelId, clock)).toBe(false);
   });
 });
+
+describe("fallback exhaustion visibility and quota backoff (R3-2.2 / R3-2.3)", () => {
+  beforeEach(() => {
+    resetModelCooldowns();
+  });
+  afterEach(() => {
+    resetModelCooldowns();
+  });
+
+  test("exhaustion error names why no backup took over, per candidate", async () => {
+    const { FallbackExhaustedError } = await import(
+      "../src/agents/model-fallback"
+    );
+    const primary: MockModel = {
+      modelId: "prov/primary",
+      doGenerate: async () => {
+        throw Object.assign(new Error("Daily limit reached"), {
+          statusCode: 429,
+        });
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "x" }]),
+      }),
+    };
+    const backupQuota: MockModel = {
+      modelId: "prov/backup-quota",
+      doGenerate: async () => {
+        throw Object.assign(new Error("insufficient balance"), {
+          statusCode: 402,
+        });
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "x" }]),
+      }),
+    };
+    const backupBroken: MockModel = {
+      modelId: "prov/backup-broken",
+      doGenerate: async () => {
+        throw new Error("weird transport error");
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "x" }]),
+      }),
+    };
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => ["prov/backup-quota", "prov/backup-broken"],
+      build: (id) =>
+        id === "prov/backup-quota"
+          ? backupQuota
+          : id === "prov/backup-broken"
+            ? backupBroken
+            : null,
+      firstOutputMs: 0,
+      log: () => {},
+    });
+    const failure = await wrapped
+      .doGenerate({ prompt: [] })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(FallbackExhaustedError);
+    const exhausted = failure as InstanceType<typeof FallbackExhaustedError>;
+    expect(exhausted.code).toBe("fallback_exhausted");
+    expect(exhausted.message).toContain("fallback model call failed:");
+    expect(exhausted.message).toContain("backup-quota");
+    expect(exhausted.skipped).toEqual([
+      { model: "prov/backup-quota", reason: "quota" },
+      { model: "prov/backup-broken", reason: "broken" },
+    ]);
+    expect(exhausted.cause).toBeInstanceOf(Error);
+    // 原始错误的内文（可能含敏感细节）不被吞掉：仍能在 cause 上拿到，message 只带摘要。
+    expect((exhausted.cause as Error).message).toContain("Daily limit");
+  });
+
+  test("exhaustion error with no configured candidates says so plainly", async () => {
+    const { FallbackExhaustedError } = await import(
+      "../src/agents/model-fallback"
+    );
+    const primary: MockModel = {
+      modelId: "prov/solo",
+      doGenerate: async () => {
+        throw Object.assign(new Error("quota"), { statusCode: 429 });
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "x" }]),
+      }),
+    };
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => [],
+      build: () => null,
+      firstOutputMs: 0,
+      log: () => {},
+    });
+    const failure = await wrapped
+      .doGenerate({ prompt: [] })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(FallbackExhaustedError);
+    expect((failure as Error).message).toContain("没有配置备用模型");
+  });
+
+  test("a candidate already in cooldown is reported with its cooldown reason", async () => {
+    const { FallbackExhaustedError } = await import(
+      "../src/agents/model-fallback"
+    );
+    let clock = 5_000_000;
+    let backupCalls = 0;
+    const quota = () =>
+      Object.assign(new Error("Daily limit reached"), { statusCode: 429 });
+    const primary: MockModel = {
+      modelId: "prov/p",
+      doGenerate: async () => {
+        throw quota();
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "x" }]),
+      }),
+    };
+    const backup: MockModel = {
+      modelId: "prov/b",
+      doGenerate: async () => {
+        backupCalls += 1;
+        throw Object.assign(new Error("503 overloaded"), { statusCode: 503 });
+      },
+      doStream: async () => ({
+        stream: makeStream([{ type: "text-delta", delta: "x" }]),
+      }),
+    };
+    const wrapped = fallbackLanguageModel(primary, primary.modelId, {
+      candidates: async () => ["prov/b"],
+      build: () => backup,
+      now: () => clock,
+      firstOutputMs: 0,
+      log: () => {},
+    });
+    // first call: backup tried, fails 503 → unavailable cooldown
+    await wrapped.doGenerate({ prompt: [] }).catch(() => {});
+    expect(backupCalls).toBe(1);
+    // second call within cooldown: backup is skipped without a new call, and the
+    // exhaustion error explains it as service-unavailable cooldown, not a fresh failure.
+    clock += 5_000;
+    const failure = await wrapped
+      .doGenerate({ prompt: [] })
+      .catch((error: unknown) => error);
+    expect(backupCalls).toBe(1);
+    expect(failure).toBeInstanceOf(FallbackExhaustedError);
+    const exhausted = failure as InstanceType<typeof FallbackExhaustedError>;
+    expect(exhausted.skipped).toEqual([{ model: "prov/b", reason: "unavailable" }]);
+  });
+
+  test("quota cooldown escalates per consecutive failure when reset time is unknown", async () => {
+    const { quotaBackoffMs } = await import("../src/agents/model-fallback");
+    const err = Object.assign(new Error("Daily free limit reached"), {
+      statusCode: 429,
+    });
+    const first = quotaBackoffMs(err, 1);
+    const second = quotaBackoffMs(err, 2);
+    const third = quotaBackoffMs(err, 3);
+    expect(first).toBe(10 * 60_000);
+    expect(second).toBe(20 * 60_000);
+    expect(third).toBe(40 * 60_000);
+    // 封顶 24h
+    expect(quotaBackoffMs(err, 20)).toBeLessThanOrEqual(24 * 3600_000);
+    // 429 without quota wording: 1 分钟起步同样翻倍
+    const bare = Object.assign(new Error("rate limited"), { statusCode: 429 });
+    expect(quotaBackoffMs(bare, 1)).toBe(60_000);
+    expect(quotaBackoffMs(bare, 3)).toBe(4 * 60_000);
+  });
+
+  test("provider-stated reset time wins over the escalating backoff", async () => {
+    const { quotaBackoffMs } = await import("../src/agents/model-fallback");
+    const hinted = Object.assign(
+      new Error("Daily free limit reached. Try again in 2h 30m"),
+      { statusCode: 429 },
+    );
+    expect(quotaBackoffMs(hinted, 1)).toBe((2 * 60 + 30) * 60_000);
+    expect(quotaBackoffMs(hinted, 5)).toBe((2 * 60 + 30) * 60_000);
+    const headered = Object.assign(new Error("rate limited"), {
+      statusCode: 429,
+      responseHeaders: { "retry-after": "90" },
+    });
+    expect(quotaBackoffMs(headered, 4)).toBe(90_000);
+  });
+});

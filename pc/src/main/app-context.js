@@ -58,6 +58,7 @@ function createAppContext({
 }) {
   const { app, session, net, systemPreferences } = electron;
   const { createPermissionPolicy } = require("./permission-policy");
+  const { createStorageFlushController } = require("../storage-flush");
   const {
     pkg,
     desktopPrefs,
@@ -422,6 +423,18 @@ function createAppContext({
 
     isLoopbackUrl,
     formatProbeOfflineReason,
+
+    /**
+     * 崩溃安全的草稿落盘（localStorage flush）：周期性把已配置会话分区的存储写盘，
+     * 崩溃 / 强杀时最多丢一个 flush 间隔内的输入，而不是 Chromium 默认的最长一分钟。
+     */
+    storageFlush: createStorageFlushController({
+      session,
+      resolvePartitions: () => [...configuredPartitions],
+      diagnosticsLog: {
+        record: (entry) => ctx.diagnosticsLog?.record?.(entry),
+      },
+    }),
 
     async proxyAgentFor(url) {
       if (isLoopbackUrl(url)) {

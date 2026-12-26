@@ -63,6 +63,12 @@ export type TurnRunner = (input: {
     incomplete?: number;
     errors: string[];
   };
+  /**
+   * The turn deliberately produced no reply (reply gate or the agent declined to answer);
+   * the surface must not deliver anything. `silentReason` is diagnostic-only.
+   */
+  silent?: boolean;
+  silentReason?: string;
 }>;
 
 /** A display component the Bot drew in a turn and the server allowed, with the props it drew. */

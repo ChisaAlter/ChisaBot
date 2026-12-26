@@ -350,6 +350,8 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     ctx.refreshEgressPolicy();
     ctx.ensureSessionConfigured(ctx.activePartition());
     ctx.config.onChange(() => ctx.refreshEgressPolicy());
+    // 崩溃安全的草稿落盘：周期性 flush localStorage，崩溃 / 强杀只丢几秒内的输入。
+    ctx.storageFlush?.start?.();
 
     const appearance = ctx.config.peek().appearance || {};
     nativeTheme.themeSource =

@@ -802,6 +802,7 @@ function createUpdateController(ctx, options = {}) {
   function stopTimersForQuit() {
     clearChatUpdateProgressTimer();
     ctx.updater?.stop?.();
+    ctx.storageFlush?.stop?.();
     if (updateRemindTimer) {
       clearInterval(updateRemindTimer);
       updateRemindTimer = null;
