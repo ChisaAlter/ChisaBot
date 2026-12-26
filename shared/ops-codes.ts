@@ -34,6 +34,31 @@ export const OPS_CODES = {
 
 export type OpsCode = (typeof OPS_CODES)[keyof typeof OPS_CODES];
 
+const SENSITIVE_KEY_PARTS = [
+  "token",
+  "secret",
+  "password",
+  "apikey",
+  "api_key",
+  "authorization",
+  "cookie",
+] as const;
+const MAX_FIELD_LENGTH = 512;
+const TRUNCATION_SUFFIX = "…[truncated]";
+
+function isSensitiveKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return SENSITIVE_KEY_PARTS.some((part) => lower.includes(part));
+}
+
+function sanitizeStringField(key: string, value: string): string {
+  if (isSensitiveKey(key) && value.length > 0) return "[REDACTED]";
+  if (value.length > MAX_FIELD_LENGTH) {
+    return `${value.slice(0, MAX_FIELD_LENGTH)}${TRUNCATION_SUFFIX}`;
+  }
+  return value;
+}
+
 /** One greppable JSON line for ops dashboards. Never put secrets or SQL in `fields`. */
 export function opsLogLine(
   code: OpsCode,
@@ -41,7 +66,8 @@ export function opsLogLine(
 ): string {
   const body: Record<string, unknown> = { type: "ops", code };
   for (const [key, value] of Object.entries(fields)) {
-    if (value !== undefined) body[key] = value;
+    if (value === undefined) continue;
+    body[key] = typeof value === "string" ? sanitizeStringField(key, value) : value;
   }
   return JSON.stringify(body);
 }

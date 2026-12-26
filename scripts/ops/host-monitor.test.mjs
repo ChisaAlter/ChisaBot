@@ -21,6 +21,8 @@ async function runHostMonitor({
   signals,
   signalsExit = 0,
   backupJson = '{"ok":true,"local":"ready","offsite":"ready"}',
+  curlCode = "200",
+  dockerState = null,
 }) {
   const root = await mkdtemp(join(tmpdir(), "cb-host-monitor-"));
   try {
@@ -67,15 +69,23 @@ case '${backupJson}' in *'"ok":false'*) exit 1 ;; esac
     await writeFile(
       join(bin, "curl"),
       `#!/bin/sh
-printf '200'
+printf '%s' '${curlCode}'
 `,
     );
-    await writeFile(
-      join(bin, "docker"),
-      `#!/bin/sh
+    const dockerStub = dockerState
+      ? `#!/bin/sh
+if [ "$1" = "inspect" ]; then
+  case "$3" in
+    *StartedAt*) printf '%s\\n' '${dockerState.startedAt}' ;;
+    *Status*) printf '%s\\n' '${dockerState.status}' ;;
+  esac
+fi
 exit 0
-`,
-    );
+`
+      : `#!/bin/sh
+exit 0
+`;
+    await writeFile(join(bin, "docker"), dockerStub);
     await chmod(join(bin, "curl"), 0o755);
     await chmod(join(bin, "docker"), 0o755);
     const nodeDir = dirname(process.execPath);
@@ -166,4 +176,43 @@ test("stale backup enters the incident while a fresh install does not", async ()
     backupJson: '{"ok":false,"local":"missing","offsite":"missing"}',
   });
   assert.equal(fresh.state.incident, null);
+});
+
+test("startup stall surfaces when the container runs long without health", async () => {
+  // 容器已经 running 20 分钟、health 仍 000：startup-stall 必须出现并失败（OpenBot #41615 借鉴）。
+  const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+  const { result, rows } = await runHostMonitor({
+    dshEnabled: false,
+    curlCode: "000",
+    dockerState: { startedAt: twentyMinutesAgo, status: "running" },
+  });
+  assert.equal(result.status, 1);
+  const stall = rows.find((row) => row.check === "startup-stall");
+  assert.ok(stall, "expected a startup-stall row");
+  assert.equal(stall.ok, false);
+  assert.equal(stall.state, "stuck");
+  assert.ok(stall.runningSeconds >= 19 * 60);
+});
+
+test("no startup-stall when health is reachable", async () => {
+  const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+  const { rows } = await runHostMonitor({
+    dshEnabled: false,
+    curlCode: "200",
+    dockerState: { startedAt: twentyMinutesAgo, status: "running" },
+  });
+  const stall = rows.find((row) => row.check === "startup-stall");
+  assert.equal(stall, undefined);
+});
+
+test("no startup-stall for a freshly started container still booting", async () => {
+  // 容器刚起 1 分钟还没 listen：正常，不算卡死。
+  const oneMinuteAgo = new Date(Date.now() - 60 * 1000).toISOString();
+  const { rows } = await runHostMonitor({
+    dshEnabled: false,
+    curlCode: "000",
+    dockerState: { startedAt: oneMinuteAgo, status: "running" },
+  });
+  const stall = rows.find((row) => row.check === "startup-stall");
+  assert.equal(stall, undefined);
 });

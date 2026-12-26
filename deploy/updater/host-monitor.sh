@@ -35,7 +35,26 @@ HTTP=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "${LOCAL_URL:-http://
 AGG_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "${HDR_CALLER[@]:0}" "${LOCAL_URL:-http://127.0.0.1:3001}/api/admin/health" 2>/dev/null) || AGG_CODE=000
 AGG_OK=0
 case "$AGG_CODE" in 200) AGG_OK=1 ;; 401|403) AGG_OK=1 ;; esac
-if [ "$HTTP" = 200 ] && [ "$AGG_OK" = 1 ]; then emit app true ready; else emit app false unavailable; fi
+if [ "$HTTP" = 200 ] && [ "$AGG_OK" = 1 ]; then
+  emit app true ready
+else
+  emit app false unavailable
+  # 启动卡死识别（借鉴 OpenBot #41615）：容器已经在跑、但监听口超时没起来 —— 说明不是
+  # 「服务挂了」而是「启动中卡住」（典型：迁移在主线程跑、内部回填卡锁）。区分这两者对诊断很重要，
+  # 因为「正在 running 但端口一直没起」的容器，docker 的 restart=unless-stopped 不会重启它；
+  # 进程内的 startup watchdog（server/src/index.ts，默认 5 分钟）到点会 exit 7，让重启链路动起来。
+  STARTED_AT=$(docker inspect -f '{{.State.StartedAt}}' "${CONTAINER:-chisabot-zh}" 2>/dev/null || echo "")
+  STATE_STATUS=$(docker inspect -f '{{.State.Status}}' "${CONTAINER:-chisabot-zh}" 2>/dev/null || echo "")
+  if [ "$STATE_STATUS" = "running" ] && [ -n "$STARTED_AT" ]; then
+    STARTED_SEC=$(date -u -d "$STARTED_AT" +%s 2>/dev/null || echo 0)
+    NOW_SEC=$(date -u +%s)
+    STALL_LIMIT=${CHISABOT_MONITOR_STARTUP_STALL_SEC:-600}
+    if [ "$STARTED_SEC" -gt 0 ] && [ $((NOW_SEC - STARTED_SEC)) -gt "$STALL_LIMIT" ]; then
+      record "$(printf '{"type":"host-monitor","check":"startup-stall","ok":false,"state":"stuck","runningSeconds":%s,"limitSeconds":%s}' "$((NOW_SEC - STARTED_SEC))" "$STALL_LIMIT")"
+      RESULT=1
+    fi
+  fi
+fi
 
 # A persisted reader marks an established DSH deployment even if the API container is stopped.
 if [ -s "${COMPOSE_DIR:-}/.dsh-reader.json" ]; then DSH=1
