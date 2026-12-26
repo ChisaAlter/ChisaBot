@@ -764,7 +764,7 @@ export function ConnectionDialog({
                     </Item>
                   ) : null}
                 </ImDisclosure>
-                <p className="text-muted-foreground text-xs">{`群聊：${info.groupNote} 在平台里发 /new 开始新话题，/id 查看自己的 id。`}</p>
+                <p className="text-muted-foreground text-xs">{`群聊：${info.groupNote} 在平台里发 /new 开始新话题，/id 查看自己的 id，/status 查看状态，/help 查看全部指令。机器人忙碌时发消息默认即时插进当前回合，用 /queue 开头可改为排队。`}</p>
                 {testResult ? (
                   <div className={cn("im-test", testResult.ok ? "is-ok" : "is-bad")} role="status">
                     {testResult.ok ? <IconCheck className="size-4 shrink-0" /> : <IconAlertTriangle className="size-4 shrink-0" />}

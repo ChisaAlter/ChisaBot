@@ -9,10 +9,13 @@ import {
   getMemoryReviewThreadState,
   listEnabledMemoryReviewOwners,
   loadReviewNotes,
+  mergeSignalCarry,
+  nextSignalCarry,
   parseMemoryReviewActions,
   type ReviewMessage,
   recordMemoryReviewFailure,
   recordMemoryReviewSuccess,
+  transcriptSignals,
 } from "./review";
 import type { TidySql } from "./tidy";
 
@@ -57,6 +60,8 @@ export type MemoryReviewSweepReport = {
   reviewed: string[];
   applied: string[];
   failed: string[];
+  /** 零 token 门禁拦下的窗口（无新信号直接跳过 LLM 调用，DS-Bot #4184）。 */
+  gated: string[];
 };
 
 export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
@@ -81,6 +86,7 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
       reviewed: [],
       applied: [],
       failed: [],
+      gated: [],
     };
     let processed = 0;
     for (const owner of owners) {
@@ -112,18 +118,48 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
             continue;
           }
         }
-        const { transcript, nextIndex } = buildReviewTranscript(
+        const { transcript: rawTranscript, nextIndex } = buildReviewTranscript(
           messages,
           fromIndex,
         );
-        if (!transcript) {
+        if (!rawTranscript) {
           await recordMemoryReviewSuccess(options.sql, {
             ownerUserId: owner.ownerUserId,
             threadId: thread.id,
             agentId: thread.agentId,
             reviewedMessageCount: nextIndex,
             at: new Date(nowMs),
+            signalCarry: state?.signalCarry ?? null,
           });
+          continue;
+        }
+        /*
+         * 零 token 门禁（DS-Bot #4184「无信号不学习」）：新增窗口里没有任何摩擦/纠正/失败/
+         * 可复用指令信号，且没有上一窗口携带下来的未消费证据时，直接推进水位线跳过 LLM 调用——
+         * 一次纯闲聊不值得一次模型调用。有携带证据时并进来一起复盘（signalCarry 跨窗口携带）。
+         */
+        const merged = mergeSignalCarry({
+          transcript: rawTranscript,
+          signals: transcriptSignals(rawTranscript),
+          carry: state?.signalCarry ?? null,
+        });
+        if (merged.signals.length === 0) {
+          await recordMemoryReviewSuccess(options.sql, {
+            ownerUserId: owner.ownerUserId,
+            threadId: thread.id,
+            agentId: thread.agentId,
+            reviewedMessageCount: nextIndex,
+            at: new Date(nowMs),
+            signalCarry: null,
+          });
+          report.gated.push(thread.id);
+          options.log?.(
+            JSON.stringify({
+              type: "memory-review-gated",
+              threadId: thread.id,
+              reason: "no_signal",
+            }),
+          );
           continue;
         }
         processed += 1;
@@ -132,7 +168,10 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
           owner.ownerUserId,
           thread.agentId,
         );
-        const prompt = buildMemoryReviewPrompt({ notes, transcript });
+        const prompt = buildMemoryReviewPrompt({
+          notes,
+          transcript: merged.transcript,
+        });
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -156,12 +195,21 @@ export function createMemoryReviewSweep(options: MemoryReviewSweepOptions) {
               actions,
             });
           }
+          // signalCarry：本窗口有信号但没产出任何动作时把证据攒到下一窗口（最多滚 3 窗）；
+          // 产出了动作 = 证据已消费，清空。
+          const carry = nextSignalCarry({
+            signals: merged.signals,
+            transcript: merged.transcript,
+            producedActions: actions.length > 0,
+            prior: null,
+          });
           await recordMemoryReviewSuccess(options.sql, {
             ownerUserId: owner.ownerUserId,
             threadId: thread.id,
             agentId: thread.agentId,
             reviewedMessageCount: nextIndex,
             at: new Date(now()),
+            signalCarry: carry,
           });
           report.reviewed.push(thread.id);
           if (batch) report.applied.push(batch.batchId);
