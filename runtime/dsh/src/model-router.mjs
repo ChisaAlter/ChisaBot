@@ -1,8 +1,26 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { LlmAdapter, LlmError } from "@deepseek-ai/dsh-llm";
 import { appendPluginRecord } from "@deepseek-ai/dsh-session";
+import { isCombinedInputOutputOverflow } from "./overflow-classify.mjs";
 import { stripPriorTurnPreambles } from "./preamble-prune.mjs";
 import { redactFailureText } from "./redact.mjs";
+
+/**
+ * A 400 that reports input plus reserved output crossing the model's real token ceiling
+ * is a context overflow even when the wording never says "context": recovery belongs to
+ * compaction, not to fallback models that would reject the same oversized history.
+ * Reclassified before both fallback routing and session recording, so the upstream
+ * compaction overflow listener (`agent/request-error` + CONTEXT_WINDOW_EXCEEDED) fires.
+ */
+function reclassifyCombinedOverflow(failure) {
+  if (
+    (failure.code === "INVALID_REQUEST" || failure.code === "PI_AI_ERROR") &&
+    isCombinedInputOutputOverflow(failure.message)
+  ) {
+    return { ...failure, code: "CONTEXT_WINDOW_EXCEEDED" };
+  }
+  return failure;
+}
 
 const fallbackCodes = new Set([
   "QUOTA",
@@ -168,9 +186,10 @@ function routeFailure(failure, choice, index) {
     );
   // LlmFailure's other fields are structured (status, retry-after, request id, offload count);
   // the upstream text is masked and capped (QA510 P3): this object is what the session stores.
+  const reclassified = reclassifyCombinedOverflow(failure);
   return {
-    ...failure,
-    code: missing ? "UNKNOWN_MODEL" : failure.code,
+    ...reclassified,
+    code: missing ? "UNKNOWN_MODEL" : reclassified.code,
     message: `${index ? "备用模型" : "主模型"}「${choice.model}」请求失败：${redactFailureText(failure.message)}`,
   };
 }
@@ -531,6 +550,21 @@ export class ChisaModelRouter extends LlmAdapter {
                 }
               } else yield chunk;
             }
+          } catch (error) {
+            // Thrown LlmErrors bypass the finish-chunk path but face the same dead zone:
+            // upgrade combined input+output 400s before retry policy and the session see them.
+            if (error instanceof LlmError) {
+              const reclassified = reclassifyCombinedOverflow({
+                code: error.code,
+                message: error.message,
+              });
+              if (reclassified.code !== error.code) {
+                throw new LlmError(error.message, reclassified.code, {
+                  cause: error,
+                });
+              }
+            }
+            throw error;
           } finally {
             clearTimeout(timer);
             options.signal?.removeEventListener("abort", relay);
