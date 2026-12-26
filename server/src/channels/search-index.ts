@@ -267,6 +267,22 @@ async function isBackfillStateComplete(
   return completed;
 }
 
+/**
+ * Best-effort ANALYZE of the search table. A freshly backfilled table has no planner
+ * statistics yet, so PostgreSQL can pick a sequential scan over the GIN index — measured on
+ * a 10k-row PGlite dataset: 29.9ms unanalyzed vs 0.83ms analyzed for the same indexed query.
+ */
+export async function analyzeChannelSearchMessages(
+  target: Database | SearchIndexSqlClient,
+): Promise<void> {
+  const sql = sqlClientOf(target);
+  try {
+    await sql.unsafe("ANALYZE channel_search_messages");
+  } catch {
+    // ANALYZE is an optimization only; a permission/table hiccup must not fail the backfill.
+  }
+}
+
 async function markBackfillStateComplete(
   target: Database | SearchIndexSqlClient,
   stateKey: string,
@@ -276,14 +292,19 @@ async function markBackfillStateComplete(
   const sql = sqlClientOf(target);
   const key = cacheKey ?? sql;
   await ensureChannelSearchIndexStateTable(sql);
-  await sql.unsafe(
+  const upserted = await queryRows<{ key: string }>(
+    sql,
     `INSERT INTO channel_search_index_state (key, completed_at, updated_at)
      VALUES ($1, now(), now())
      ON CONFLICT (key) DO UPDATE SET
        completed_at = COALESCE(channel_search_index_state.completed_at, now()),
-       updated_at = now()`,
+       updated_at = now()
+     RETURNING key`,
     [stateKey],
   );
+  if (upserted.length > 0) {
+    await analyzeChannelSearchMessages(sql);
+  }
   cache.set(key, true);
 }
 
