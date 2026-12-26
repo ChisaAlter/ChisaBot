@@ -1802,7 +1802,7 @@ export const en: MessageDictionary = {
     'Click "Switch model" below, or expand the composer toolbar at the bottom left and click the model name to pick another model, or click "Withdraw this message" and describe it in text.',
   "friendly.r3.title": "The fallback model also failed to answer",
   "friendly.r3.hint":
-    "The primary model could not continue, and the fallback model failed too. Retry or switch models; admins can check the fallback model in model settings.",
+    "The primary model could not continue and no backup could take over — the error details list why for each one (quota cooldown, service unavailable, not in plan, or retired). Retry accordingly or switch models; when no backup is configured or all are unavailable, admins can configure or check fallbacks in model settings.",
   "friendly.r4.title": "Could not confirm the result of this step",
   "friendly.r4.hint":
     "The tool connection dropped or this turn's authorization ended. The action may already have run; check the result before retrying.",

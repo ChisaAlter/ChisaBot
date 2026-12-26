@@ -17,10 +17,38 @@ const REDACTED = "[REDACTED]";
 const SENSITIVE_KEY_RE =
   /(authorization|proxy-authorization|cookie|set-cookie|token|secret|password|passwd|api[-_]?key|access[-_]?key|session[-_]?id|credential|private[-_]?key)/i;
 
-/** 对任意纯文本中的常见凭据、请求头、JSON 敏感字段、Cookie、URL 凭据与 JWT 做原地脱敏。 */
+/** PEM / OpenSSH / PGP 私钥块整段脱敏（BEGIN … END 配对；未闭合的块打码到结尾）。 */
+const PEM_SENSITIVE_LABEL =
+  /^(?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?$/i;
+
+function redactPemBlocks(value) {
+  const BEGIN = /-{2,}BEGIN ([A-Z ]+)-{2,}/g;
+  let out = "";
+  let last = 0;
+  BEGIN.lastIndex = 0;
+  for (let m = BEGIN.exec(value); m; m = BEGIN.exec(value)) {
+    const label = String(m[1] || "").trim();
+    if (!PEM_SENSITIVE_LABEL.test(label)) continue;
+    const endRe = new RegExp(
+      `-{2,}END ${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-{2,}`,
+    );
+    const rest = value.slice(BEGIN.lastIndex);
+    const end = endRe.exec(rest);
+    const blockEnd = end
+      ? BEGIN.lastIndex + end.index + end[0].length
+      : value.length;
+    out += `${value.slice(last, m.index)}${REDACTED}`;
+    last = blockEnd;
+    BEGIN.lastIndex = blockEnd;
+  }
+  return last === 0 ? value : out + value.slice(last);
+}
+
+/** 对任意纯文本中的常见凭据、请求头、JSON 敏感字段、Cookie、URL 凭据、PEM 私钥块与 JWT 做原地脱敏。 */
 function redactDiagnosticString(input) {
   let text = String(input ?? "");
   if (!text) return text;
+  text = redactPemBlocks(text);
   // JSON 引号键值对（如 "cookie":"a=1; sid=SECRET" / "x-api-key":"..."）
   text = text.replace(
     /("(?:authorization|proxy-authorization|cookie|set-cookie|x-device-token|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|token|secret|password|passwd|session[-_]?id|credential|private[-_]?key)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
