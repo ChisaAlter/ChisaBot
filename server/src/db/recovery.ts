@@ -1,6 +1,7 @@
 import { SQL } from "bun";
 import { logger } from "../lib/logger";
 import { currentRequestContext } from "../observability/request-observability";
+import { assertWriteHasWhere } from "./write-guard";
 /** Includes acquiring a pooled connection, receiving its response, and transaction finalization. */
 export const DATABASE_TIMEOUT_MS = 30_000;
 
@@ -333,6 +334,21 @@ export function recoveringSql(
     // The target preserves Bun's callable SQL/SQLHelper surface; the live pool is selected per call.
     const proxy = new Proxy((..._args: unknown[]) => {}, {
       apply(_target, _thisArg, args) {
+        // Structural write guard (db/write-guard.ts): refuse shared-table UPDATE/DELETE
+        // without a real WHERE before the statement reaches the database. The tagged-template
+        // form `sql`UPDATE ... `` carries the full statement in args[0] as raw strings.
+        const first = args[0];
+        if (
+          typeof first === "string" ||
+          (Array.isArray(first) &&
+            (first as unknown as { raw?: unknown }).raw !== undefined)
+        ) {
+          assertWriteHasWhere(
+            typeof first === "string"
+              ? first
+              : (first as unknown as TemplateStringsArray).join(""),
+          );
+        }
         const { pool, client } = choose();
         return wrapResult(
           Reflect.apply(client, client, args),
@@ -463,6 +479,13 @@ export function recoveringSql(
               key === Symbol.asyncDispose)
           ) {
             scope.open = false;
+          }
+          // Structural write guard (db/write-guard.ts) at the same boundary as the
+          // tagged-template path in `apply`: drizzle query-builder writes and hand-written
+          // SQL both reach PostgreSQL through `unsafe`, so refusing here covers every write
+          // that never passes through the template tag.
+          if (key === "unsafe" && typeof args[0] === "string") {
+            assertWriteHasWhere(args[0]);
           }
           return wrapResult(
             Reflect.apply(method, client, args),

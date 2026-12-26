@@ -212,7 +212,8 @@ export function createPgExecutionNodeStorage(
 
     async setActive(id) {
       await sql.unsafe(
-        `UPDATE chisabot_execution_nodes
+        `/* whereless write intended: single-active-flag flip across a tiny operator-managed config table, the CASE keeps every other row false */
+         UPDATE chisabot_execution_nodes
          SET is_active = CASE WHEN id = $1 THEN true ELSE false END,
              updated_at = now()`,
         [id ?? ""],

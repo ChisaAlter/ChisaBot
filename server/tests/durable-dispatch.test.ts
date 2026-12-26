@@ -44,7 +44,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await handle.db.$client.unsafe("DELETE FROM test_durable_dispatch");
+  await handle.db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM test_durable_dispatch");
 });
 
 async function insertRow(

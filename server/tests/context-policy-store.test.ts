@@ -24,7 +24,7 @@ describe("context policy store case-insensitive consistency (PGlite)", () => {
 
   beforeEach(async () => {
     await handle.db.$client.unsafe(
-      "DELETE FROM chisabot_model_context_overrides",
+      "/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_model_context_overrides",
     );
     store.invalidate();
   });

@@ -305,8 +305,8 @@ describe("delegated approval level in handoff (PGlite)", () => {
 
   beforeEach(async () => {
     configureBotLifecycle({ database: undefined as unknown as Database });
-    await db.$client.unsafe("DELETE FROM work_items");
-    await db.$client.unsafe("DELETE FROM bot_lifecycle");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM work_items");
+    await db.$client.unsafe("/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM bot_lifecycle");
   }, 60_000);
 
   afterAll(async () => {

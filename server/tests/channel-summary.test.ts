@@ -63,9 +63,15 @@ describe("channel summary sweep", () => {
   afterAll(async () => close());
 
   beforeEach(async () => {
-    await db.delete(workItems);
-    await db.delete(channels);
-    await db.delete(localThreads);
+    await db.$client.unsafe(
+      "/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM work_items",
+    );
+    await db.$client.unsafe(
+      "/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM channels",
+    );
+    await db.$client.unsafe(
+      "/* whereless write intended: test fixture wiping a private in-memory PGlite table between cases */ DELETE FROM chisabot_local_threads",
+    );
     excerpts = [];
     options = {
       database: db,
@@ -154,13 +160,16 @@ describe("channel summary sweep", () => {
       messages: [attachment],
     });
     expect((await offerChannelsAwaitingSummary(options)).offered).toEqual([]);
-    await db.update(localThreads).set({
-      messages: [
-        attachment,
-        { role: "assistant", content: "unrelated answer" },
-        { role: "user", content: [{ type: "text", text: "分析这张图" }] },
-      ],
-    });
+    await db
+      .update(localThreads)
+      .set({
+        messages: [
+          attachment,
+          { role: "assistant", content: "unrelated answer" },
+          { role: "user", content: [{ type: "text", text: "分析这张图" }] },
+        ],
+      })
+      .where(eq(localThreads.id, "parts"));
     expect((await offerChannelsAwaitingSummary(options)).offered).toEqual([
       "parts",
     ]);
@@ -276,12 +285,16 @@ describe("channel summary sweep", () => {
       new LocalConversationError("Thread not found", 404),
     );
     expect(missing.skipped[0]?.reason).toBe("not readable yet");
-    await db.update(workItems).set({ runAt: sql`now()` });
+    await db.$client.unsafe(
+      "/* whereless write intended: test fixture resetting every work item's run_at between cases */ UPDATE work_items SET run_at = now()",
+    );
     const outage = await fail(
       new LocalConversationError("database unavailable", 500),
     );
     expect(outage.skipped[0]?.reason).toBe("database unavailable");
-    await db.update(workItems).set({ runAt: sql`now()` });
+    await db.$client.unsafe(
+      "/* whereless write intended: test fixture resetting every work item's run_at between cases */ UPDATE work_items SET run_at = now()",
+    );
     expect((await summariseClaimedChannels(options)).written).toEqual(["race"]);
     expect((await db.select().from(channels))[0]?.summary).toBe("季度计划");
   });
@@ -294,15 +307,17 @@ describe("channel summary sweep", () => {
     const report = await summariseClaimedChannels({
       ...options,
       title: async () => {
-        await db
-          .update(chisabotChannelMappings)
-          .set({ threadId: "new-thread" });
+        await db.$client.unsafe(
+          "/* whereless write intended: test fixture remapping every channel mapping mid-run */ UPDATE chisabot_channel_mappings SET thread_id = 'new-thread'",
+        );
         return "private title";
       },
     });
     expect(report.written).toEqual([]);
     expect((await db.select().from(channels))[0]?.summary).toBeNull();
-    await db.update(workItems).set({ runAt: sql`now()` });
+    await db.$client.unsafe(
+      "/* whereless write intended: test fixture resetting every work item's run_at between cases */ UPDATE work_items SET run_at = now()",
+    );
     expect((await summariseClaimedChannels(options)).written).toEqual([
       "remapped",
     ]);
