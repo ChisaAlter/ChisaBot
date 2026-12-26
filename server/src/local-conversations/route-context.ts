@@ -113,6 +113,16 @@ export type ThreadRoutesContext = {
   getBusySendMode?(actorId: string): Promise<BusySendMode>;
   publishInboxChanged?(actorId: string): void;
   dispatchServerTurn?(input: ServerQueuedTurnDispatchInput): Promise<void>;
+  /**
+   * 删除线程时穿透清理执行内核侧会话副本（OpenBot #42007 借鉴）：对删行之前收集到的
+   * DSH session 引用走控制面 dispose + 冷路径目录删除。未接线时删除行为与以前一致
+   * （只删库内行）；实现必须 best-effort，绝不阻断删除本身。
+   */
+  cascadeDeleteThreadSessions?(input: {
+    threadId: string;
+    ownerUserId: string;
+    refs: readonly { sessionId: string; runtimeId: string | null }[];
+  }): Promise<unknown>;
 };
 
 export type ThreadRouteInput = {

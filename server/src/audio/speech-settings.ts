@@ -9,9 +9,10 @@ import {
 } from "../../../shared/speech";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { assertNotRedactedWriteback } from "../lib/redacted-writeback-guard";
 import {
-  secretLast4Hint as keyHintOf,
   toIsoString as iso,
+  secretLast4Hint as keyHintOf,
 } from "../lib/runtime-helpers";
 import type {
   SpeechAsrConfig,
@@ -497,6 +498,12 @@ export function createSpeechSettingsStore(
       asrSealed = null;
       asrKeyHint = "";
     } else if (nextAsrKey) {
+      // OpenBot #41957 借鉴：拒绝把视图回显的末四位 hint 或过短的值当真密钥覆盖已存密钥。
+      assertNotRedactedWriteback(
+        nextAsrKey,
+        canKeepSavedAsrKey ? asrKeyHint : "",
+        "ASR 语音识别的 API 密钥",
+      );
       asrSealed = await encryptSecret(options.encryptionKey, nextAsrKey);
       asrKeyHint = keyHintOf(nextAsrKey);
     }
@@ -511,6 +518,11 @@ export function createSpeechSettingsStore(
       ttsSealed = null;
       ttsKeyHint = "";
     } else if (nextTtsKey) {
+      assertNotRedactedWriteback(
+        nextTtsKey,
+        canKeepSavedTtsKey ? ttsKeyHint : "",
+        "TTS 语音合成的 API 密钥",
+      );
       ttsSealed = await encryptSecret(options.encryptionKey, nextTtsKey);
       ttsKeyHint = keyHintOf(nextTtsKey);
     }

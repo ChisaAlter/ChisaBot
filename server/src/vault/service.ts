@@ -22,6 +22,10 @@ import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { logger } from "../lib/logger";
+import {
+  assertNotRedactedWriteback,
+  RedactedWritebackError,
+} from "../lib/redacted-writeback-guard";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
@@ -211,6 +215,14 @@ export function createVault(
     let sealed: string;
     let hint: string;
     if (value) {
+      // OpenBot #41957 借鉴：拒绝把视图回显的末四位 hint 当真密钥覆盖已存密钥。
+      // 保险箱可存任意长度的密码，跳过最小长度校验，仅靠 hint 碰撞防护。
+      assertNotRedactedWriteback(
+        value,
+        existing?.hint ?? "",
+        `密钥「${label}」的值`,
+        { minLength: false },
+      );
       sealed = await encryptSecret(options.encryptionKey, value);
       hint = hintOf(value);
     } else if (existing) {
@@ -507,6 +519,8 @@ export function createVault(
           if (signal?.aborted) return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
           if (error instanceof VaultError)
             return `${REFUSAL_MARKER} ${error.message}`;
+          if (error instanceof RedactedWritebackError)
+            return `${REFUSAL_MARKER} ${error.message}`;
           if (error instanceof z.ZodError)
             return `${REFUSAL_MARKER} ${error.issues[0]?.message ?? "参数不对。"}`;
           if (error instanceof Error && /网址|内网|http/.test(error.message))
@@ -627,6 +641,8 @@ export function createVault(
     app.use("*", requireUser, bodyLimit({ maxSize: 32_768 }));
     app.onError((error, c) => {
       if (error instanceof VaultError)
+        return c.json({ error: error.message }, 400);
+      if (error instanceof RedactedWritebackError)
         return c.json({ error: error.message }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);

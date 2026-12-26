@@ -60,6 +60,7 @@ import {
 } from "../testing/hermetic-replay-model";
 import { createUserInstructionsStore } from "../user-instructions";
 import { createWorkflowStore } from "../workflows/store";
+import { resolveDshRoot } from "./agent-core-wiring";
 import type { ChisaBotServerHost } from "./host";
 /** Initializes database, identity, core stores, channel event hub, and tenant package. */
 export async function bootCoreFoundation(deps: {
@@ -100,6 +101,15 @@ export async function bootCoreFoundation(deps: {
   }
   const localBackend = await createLocalConversations(database, {
     releaseLocksOnStart: config.releaseLocksOnStart,
+    deletionCascade: {
+      // 与 createDshCoreInfrastructure 解析出的根是同一套纯配置逻辑（resolveDshRoot 无状态），
+      // 提前解析用于删除穿透；targetsFile 静态部署解析为 undefined 时穿透退化为仅库内删除。
+      dshRoot: resolveDshRoot(
+        config,
+        config.dshKernel?.targetsFile ??
+          (config.environment.CHISABOT_DSH_TARGETS_FILE?.trim() || undefined),
+      ),
+    },
   });
   configureBotLifecycle({ database });
   await initializeDevActorUser(database, config.singleUser);

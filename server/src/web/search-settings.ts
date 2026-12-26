@@ -24,6 +24,7 @@ import {
 } from "../../../shared/web-search";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { assertNotRedactedWriteback } from "../lib/redacted-writeback-guard";
 import {
   toIsoString as iso,
   secretLast4Hint as keyHintOf,
@@ -617,7 +618,8 @@ export function createWebSearchSettingsStore(
 
     return {
       defaultProvider: normalizeProviderKind(row?.default_provider),
-      fallbackToBuiltin: row === null ? false : Boolean(row.fallback_to_builtin),
+      fallbackToBuiltin:
+        row === null ? false : Boolean(row.fallback_to_builtin),
       timeoutMs: normalizeTimeoutMs(row?.timeout_ms),
       maxResults: normalizeMaxResults(row?.max_results),
       providers,
@@ -699,6 +701,12 @@ export function createWebSearchSettingsStore(
         encryptedApiKey = null;
         keyHint = "";
       } else if (typedKey) {
+        // OpenBot #41957 借鉴：拒绝把视图回显的末四位 hint 或过短的值当真密钥覆盖已存密钥。
+        assertNotRedactedWriteback(
+          typedKey,
+          canKeepSavedKey ? keyHint : "",
+          `${preset.label} 的 API 密钥`,
+        );
         encryptedApiKey = await encryptSecret(options.encryptionKey, typedKey);
         keyHint = keyHintOf(typedKey);
       }

@@ -135,6 +135,9 @@ export class DshHostClient {
   dispose(sessionId, runId, signal) {
     return this.request("dispose", { sessionId, runId }, signal);
   }
+  disposeThreadSessions(sessionId, threadId, signal) {
+    return this.request("dispose", { sessionId, threadId }, signal);
+  }
   checkpoint(sessionId, signal) {
     return this.request("checkpoint", { sessionId }, signal);
   }

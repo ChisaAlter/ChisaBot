@@ -92,9 +92,10 @@ export function createDisposableSessionRegistry(ctx, config) {
         throw new Error("Invalid disposable session registry.");
       for (const entry of Object.values(raw)) {
         if (
-          entry?.purpose !== "disposable" ||
+          (entry?.purpose !== "disposable" && entry?.purpose !== "thread") ||
           typeof entry.runId !== "string" ||
-          typeof entry.ownerUserId !== "string"
+          typeof entry.ownerUserId !== "string" ||
+          (entry.purpose === "thread" && typeof entry.threadId !== "string")
         ) {
           throw new Error("Invalid disposable session binding.");
         }
@@ -164,10 +165,32 @@ export function createDisposableSessionRegistry(ctx, config) {
       purpose: "disposable",
       sessionId: binding.sessionId,
       runId: binding.runId,
+      ...(typeof binding.threadId === "string"
+        ? { threadId: binding.threadId }
+        : {}),
       ownerUserId: binding.actorId,
       sessionDirReal,
       dirDev,
       dirIno,
+      recordedAt: Date.now(),
+    });
+    await persist();
+  };
+
+  /**
+   * 线程会话归属记录：线程删除级联的冷路径依据。
+   * 与 disposable 登记不同，这条记录会话属于哪个线程而非哪个 run，永不因 run 结束而清除；
+   * 销毁或线程删除时装订解除。登记失败不阻断 bind（best-effort），因为 dispose 时还有
+   * 内存态与 journal 事件两条归属核验路径兜底。
+   */
+  const recordThreadBinding = async (binding) => {
+    await ensureLoaded();
+    registry.set(binding.sessionId, {
+      purpose: "thread",
+      sessionId: binding.sessionId,
+      runId: binding.runId,
+      threadId: binding.threadId,
+      ownerUserId: binding.actorId,
       recordedAt: Date.now(),
     });
     await persist();
@@ -182,6 +205,7 @@ export function createDisposableSessionRegistry(ctx, config) {
   const disposeSession = async ({
     sessionId,
     runId,
+    threadId,
     sessions,
     router,
     credentials,
@@ -189,6 +213,9 @@ export function createDisposableSessionRegistry(ctx, config) {
   }) => {
     const sessionsRoot = resolve(config.home, "sessions");
     await ensureLoaded();
+    // 线程删除级联（OpenBot #42007 借鉴）：以 threadId 归属销毁时不要求 runId 匹配——
+    // 线程级会话在多个 run 之间复用，删除线程意味着这个线程的全部副本都必须消失。
+    const threadCascade = typeof threadId === "string" && threadId.trim() !== "";
 
     const inspectPersistedDir = async () => {
       if (typeof ctx.sessionPersistence?.stat !== "function") {
@@ -222,14 +249,26 @@ export function createDisposableSessionRegistry(ctx, config) {
         stored = await ctx.sessionPersistence.open(sessionId, "read");
         const data = await stored.read();
         const events = Array.isArray(data?.events) ? data.events : [];
-        return events.some(
-          (ev) =>
+        return events.some((ev) => {
+          if (
+            ev?.data?.sessionId !== sessionId ||
+            ev?.data?.ownerUserId !== config.ownerUserId
+          )
+            return false;
+          if (
+            ev?.type === "plugin:chisabot/thread-session" &&
+            ev?.data?.threadId &&
+            threadCascade
+          )
+            return ev.data.threadId === threadId;
+          return (
             ev?.type === "plugin:chisabot/disposable-session" &&
             ev?.data?.purpose === "disposable" &&
-            ev?.data?.sessionId === sessionId &&
-            ev?.data?.runId === runId &&
-            ev?.data?.ownerUserId === config.ownerUserId,
-        );
+            (threadCascade
+              ? ev?.data?.threadId === threadId
+              : ev?.data?.runId === runId)
+          );
+        });
       } catch (error) {
         if (error?.code === "ENOENT") return false;
         throw error;
@@ -243,13 +282,21 @@ export function createDisposableSessionRegistry(ctx, config) {
     let ownershipVerified = false;
 
     if (state) {
-      if (
+      if (threadCascade) {
+        if (
+          state.binding.threadId !== threadId ||
+          state.binding.actorId !== config.ownerUserId
+        ) {
+          throw new Error("The requested thread does not own this session.");
+        }
+      } else if (
         state.binding.runId !== runId ||
         state.binding.actorId !== config.ownerUserId
       ) {
         throw new Error("The requested run does not own this session.");
       }
       if (
+        !threadCascade &&
         state.binding.disposable !== true &&
         regEntry?.purpose !== "disposable"
       ) {
@@ -287,12 +334,15 @@ export function createDisposableSessionRegistry(ctx, config) {
     if (!ownershipVerified) {
       if (regEntry) {
         if (
-          regEntry.purpose !== "disposable" ||
           regEntry.ownerUserId !== config.ownerUserId ||
-          regEntry.runId !== runId
+          (threadCascade
+            ? regEntry.threadId !== threadId
+            : regEntry.purpose !== "disposable" || regEntry.runId !== runId)
         ) {
           throw new Error(
-            "The requested run does not own this disposable session.",
+            threadCascade
+              ? "The requested thread does not own this disposable session."
+              : "The requested run does not own this disposable session.",
           );
         }
         ownershipVerified = true;
@@ -375,6 +425,7 @@ export function createDisposableSessionRegistry(ctx, config) {
 
   return {
     recordBinding,
+    recordThreadBinding,
     disposeSession,
   };
 }

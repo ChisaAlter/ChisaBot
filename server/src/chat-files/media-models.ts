@@ -25,6 +25,10 @@ import { defaultRuntimeEnvironment } from "../config";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 import { logger } from "../lib/logger";
+import {
+  assertNotRedactedWriteback,
+  RedactedWritebackError,
+} from "../lib/redacted-writeback-guard";
 import { toIsoString as iso, sha256Hex } from "../lib/runtime-helpers";
 import { createModelProviderFetch } from "../net/model-provider-fetch";
 import { assertPublicUrl } from "../web/tools";
@@ -94,7 +98,11 @@ export type EffectiveVision =
   /** 主模型看不了图，也没有识图模型。 */
   | { kind: "none" };
 
-export type MediaFetchKind = "probe-image" | "probe-vision" | "vision" | "image";
+export type MediaFetchKind =
+  | "probe-image"
+  | "probe-vision"
+  | "vision"
+  | "image";
 
 const MEDIA_FETCH_LIMITS: Record<
   MediaFetchKind,
@@ -118,8 +126,9 @@ export const httpUrl = z
   );
 
 export function modelKeyOf(config: { baseUrl: string; model: string }) {
-  return sha256Hex(`${config.baseUrl.trim().replace(/\/+$/, "")}\n${config.model.trim()}`)
-    .slice(0, 24);
+  return sha256Hex(
+    `${config.baseUrl.trim().replace(/\/+$/, "")}\n${config.model.trim()}`,
+  ).slice(0, 24);
 }
 
 /** 描述缓存里只认这么新的图片（老对话里的图第一次遇到时不批量描述，避免一轮里几十次调用）。 */
@@ -384,6 +393,14 @@ export function createMediaModels(
     let keyHint = row?.key_hint ?? "";
     if (input.apiKey !== undefined) {
       const key = input.apiKey.trim();
+      // OpenBot #41957 借鉴：拒绝把视图回显的末四位 hint 或过短的值当真密钥覆盖已存密钥。
+      if (key) {
+        assertNotRedactedWriteback(
+          key,
+          row?.api_key ? keyHint : "",
+          "图像默认模型的 API 密钥",
+        );
+      }
       sealed = key ? await encryptSecret(options.encryptionKey, key) : null;
       keyHint = hint(key);
     }
@@ -436,6 +453,14 @@ export function createMediaModels(
     let keyHint = row?.key_hint ?? "";
     if (input.apiKey !== undefined) {
       const key = input.apiKey.trim();
+      // OpenBot #41957 借鉴：拒绝把视图回显的末四位 hint 或过短的值当真密钥覆盖已存密钥。
+      if (key) {
+        assertNotRedactedWriteback(
+          key,
+          row?.api_key ? keyHint : "",
+          "媒体模型的 API 密钥",
+        );
+      }
       sealed = key ? await encryptSecret(options.encryptionKey, key) : null;
       keyHint = hint(key);
     }
@@ -1042,6 +1067,8 @@ export function createMediaModels(
     app.use("*", requireUser);
     app.onError((error, c) => {
       if (error instanceof MediaModelsError)
+        return c.json({ error: error.message }, 400);
+      if (error instanceof RedactedWritebackError)
         return c.json({ error: error.message }, 400);
       if (error instanceof BlockedUrlError)
         return c.json({ error: `接口地址不能用：${error.message}` }, 400);

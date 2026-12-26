@@ -170,7 +170,10 @@ export async function apply(ctx, config) {
     runner.serialized(requiredText(input.sessionId, "sessionId"), async () =>
       disposableSessions.disposeSession({
         sessionId: input.sessionId,
-        runId: requiredText(input.runId, "runId"),
+        runId: input.threadId ? undefined : requiredText(input.runId, "runId"),
+        ...(typeof input.threadId === "string" && input.threadId
+          ? { threadId: input.threadId }
+          : {}),
         sessions: runner.sessions,
         router,
         credentials,
