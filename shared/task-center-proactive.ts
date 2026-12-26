@@ -28,6 +28,17 @@ export const WATCH_ITEM_STATUSES = [
   "promoted",
   "resolved",
   "dismissed",
+  /**
+   * Pushed out of the active set because the capacity filled up: never checked, never lost.
+   *
+   * THE OVERFLOW STATUS. Capacity has to mean something, and what it used to mean was the hundredth
+   * item existing and the hundred-and-first being refused — silent loss for everything after,
+   * exactly the failure a bounded queue exists to prevent becoming invisible. An overflowed item is
+   * the degradation instead: out of the checking loop but still on record, still listed, and one
+   * click from watching again once something else closes. It never comes back on its own — quiet
+   * re-promotion would refill the capacity the overflow was meant to relieve.
+   */
+  "overflowed",
 ] as const;
 export type TaskWatchItemStatus = (typeof WATCH_ITEM_STATUSES)[number];
 

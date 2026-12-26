@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHandoffIndex } from "./agents/handoff-index";
 import {
   createRuntimeToolBinding,
   createTurnToolAndResolverAssembly,
@@ -291,6 +292,14 @@ export async function startChisaBotServer(
   deliveryNotificationsRef = mediaTools.deliveryNotifications;
   personalNotificationSweepRef = mediaTools.personalNotificationSweep;
 
+  /*
+   * What delivered handoff hops asked, one index shared by the desk and the runner: the runner
+   * remembers each forward hop it delivers, and the desk reads it back when a relaying run tries to
+   * hand the answered ask back to the Bot that just answered it. Per process, which is the honest
+   * scope — a hop delivered on another pod is simply absent, and the chain cap bounds that case.
+   */
+  const handoffIndex = createHandoffIndex();
+
   const botDomain = createBotDomainServices({
     config,
     database,
@@ -305,6 +314,7 @@ export async function startChisaBotServer(
     computerGateway: infra.computerGateway,
     getWorkerService: () => workerServiceRef,
     getLivePanelService: () => livePanelServiceRef,
+    handoffIndex,
   });
 
   const assembly = createTurnToolAndResolverAssembly({
@@ -604,6 +614,7 @@ export async function startChisaBotServer(
     sourceForCoordinationRun: sources.sourceForCoordinationRun,
     getDeliveryNotifications: () => deliveryNotificationsRef,
     getPersonalNotificationSweep: () => personalNotificationSweepRef,
+    handoffIndex,
     ...modelStack,
   });
   responsibilityEngineRef = sweeps.responsibilityEngine;

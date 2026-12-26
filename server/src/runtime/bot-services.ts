@@ -1,5 +1,6 @@
 import { canUseComputer } from "../agents/computer-access";
 import { createHandoffDesk } from "../agents/handoff";
+import type { HandoffIndex } from "../agents/handoff-index";
 import { createBotLifecycleStore } from "../agents/lifecycle";
 import type { BotReset } from "../agents/lifecycle-reset";
 import { createPrimaryAgentService } from "../agents/primary-agent-service";
@@ -8,8 +9,11 @@ import type { AgentActor } from "../agents/profile-types";
 import { createAgentPurge } from "../agents/purge";
 import type { createRuntimeAgentLoader } from "../agents/runtime-agents";
 import { createCoworkerService } from "../agents/service";
-import { isApprovalRecheck, type ApprovalService } from "../approvals/service";
-import { ApprovalRefusedError, currentApprovalContext } from "../approvals/types";
+import { type ApprovalService, isApprovalRecheck } from "../approvals/service";
+import {
+  ApprovalRefusedError,
+  currentApprovalContext,
+} from "../approvals/types";
 import type { AuditStore } from "../audit";
 import type { ComponentStore } from "../components/store";
 import type { ComputerGateway } from "../computer/gateway";
@@ -23,8 +27,8 @@ import {
 import type { Database } from "../db/client";
 import { createFleetAudit } from "../fleet-audit/service";
 import type { LocalConversationBackend } from "../local-conversations";
-import type { PluginStore } from "../plugins/store";
 import type { SignInService } from "../passwords/service";
+import type { PluginStore } from "../plugins/store";
 import { createTurnRunner } from "../turns/run-turn";
 import { createUserPreferencesStore } from "../user-preferences";
 import { createWorkQueue } from "../work/queue";
@@ -75,6 +79,8 @@ export function createBotDomainServices(deps: {
   computerGateway: ComputerGateway;
   getWorkerService: () => WorkerService | undefined;
   getLivePanelService: () => LivePanelService | undefined;
+  /** What delivered hops asked, shared with the runner so the lifecycle refusal has entries. */
+  handoffIndex?: HandoffIndex;
 }) {
   const {
     config,
@@ -97,11 +103,16 @@ export function createBotDomainServices(deps: {
     profiles: agentProfileStore,
     mayAddress: async (fromBotId, toBotId) =>
       (
-        await pluginStore.botsReachableFrom(fromBotId).catch(() => [] as string[])
+        await pluginStore
+          .botsReachableFrom(fromBotId)
+          .catch(() => [] as string[])
       ).includes(toBotId),
     actorFor: (userId) => actorFor(userId).catch(() => null),
     auditStore,
     caps: config.handoff,
+    ...(deps.handoffIndex
+      ? { relayedTaskOf: deps.handoffIndex.relayedTaskOf }
+      : {}),
   });
 
   const fleetAudit = createFleetAudit({

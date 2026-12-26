@@ -67,6 +67,11 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
     onSuccess: invalidateRelated,
   });
 
+  const reopenMutation = useMutation({
+    mutationFn: (id: string) => taskCenterApi.reopenWatchItem(id),
+    onSuccess: invalidateRelated,
+  });
+
   const resolveMutation = useMutation({
     mutationFn: ({
       id,
@@ -86,14 +91,18 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
     createMutation.mutate({ title: cleanTitle, reason: cleanReason });
   };
 
-  const watchItems: TaskWatchItem[] = (
-    watchItemsQuery.data?.watchItems ?? []
-  ).filter((item) => item.status === "watching");
+  const allItems: TaskWatchItem[] = watchItemsQuery.data?.watchItems ?? [];
+  const watchItems = allItems.filter((item) => item.status === "watching");
+  // Pushed out by capacity rather than decided on: still on record, still shown, one click back.
+  const overflowedItems = allItems.filter(
+    (item) => item.status === "overflowed",
+  );
 
   const activeError =
     watchItemsQuery.error ??
     createMutation.error ??
     promoteMutation.error ??
+    reopenMutation.error ??
     resolveMutation.error;
 
   return (
@@ -289,6 +298,55 @@ export function WatchItemsSection({ onChanged }: { onChanged?: () => void }) {
           暂无暂缓观察项；后台研判决定先观察的事项或手动添加的线索会显示在这里。
         </p>
       )}
+
+      {overflowedItems.length ? (
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <h4 className="text-sm font-medium text-muted-foreground">
+              已挤出的关注项（{overflowedItems.length}）
+            </h4>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              观察列表满了时被移到这里的线索：不再自动核实，但没有被丢弃；恢复任意一条即可重新开始观察。
+            </p>
+          </div>
+          <div className="divide-y divide-border rounded-2xl border border-border opacity-90">
+            {overflowedItems.map((item) => {
+              const reopening =
+                reopenMutation.isPending &&
+                reopenMutation.variables === item.id;
+              return (
+                <div
+                  className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 sm:px-5"
+                  key={item.id}
+                >
+                  <div className="min-w-0 flex-[1_1_14rem] space-y-1">
+                    <p className="break-words text-sm font-medium [overflow-wrap:anywhere]">
+                      {item.title}
+                    </p>
+                    <p className="break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                      {item.reason}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      已核实 {item.checkCount} 次 · 已暂停观察
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      disabled={reopening}
+                      onClick={() => reopenMutation.mutate(item.id)}
+                      size="sm"
+                      state={reopening ? "pending" : "idle"}
+                      variant="outline"
+                    >
+                      恢复观察
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

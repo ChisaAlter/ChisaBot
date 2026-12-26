@@ -81,7 +81,15 @@ export function handoffDeliveryRunAssertion(
     threadId: work.threadId,
     depth: work.depth,
     ...(work.initiator ? { initiator: work.initiator } : {}),
-    ...(claim ? { handoff: claim } : {}),
+    ...(claim
+      ? {
+          handoff: {
+            ...claim,
+            ...(work.chainDepth ? { chainDepth: work.chainDepth } : {}),
+            ...(work.relayFor ? { relayFor: work.relayFor } : {}),
+          },
+        }
+      : {}),
   };
 }
 

@@ -121,6 +121,26 @@ export type RunAssertion = {
     owner: string;
     sourceThreadId?: string;
     executionRunId?: string;
+    /**
+     * How deep the chain this run answers to already is: one for a direct hop to the original
+     * asker, two when that asker was itself answering somebody else's ask.
+     *
+     * THE REQUEST LIFECYCLE NUMBER. An answered relay closes the ask it answers, and the asker —
+     * when it relays that answer on — closes the ask above it in turn. What must not happen is the
+     * middle of the chain being treated as the end of it: a relaying Bot that hands the answer to
+     * a third Bot instead of relaying it itself has NOT completed the original request, and its
+     * depth here is what lets the handoff desk tell a legitimate deeper ask from a forwarded one.
+     */
+    chainDepth?: number;
+    /**
+     * The hop this run is the relay for, when it is one.
+     *
+     * Present exactly when this run exists to carry an answer back, and naming the forward hop it
+     * answers. The desk refuses a relaying run that hands the same work to a third Bot: the answer
+     * belongs with whoever asked, not with another worker, and forwarding it would leave the
+     * original asker waiting on a request everybody considers finished.
+     */
+    relayFor?: string;
   };
 };
 

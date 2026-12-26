@@ -268,7 +268,7 @@ export function createTaskCenterProactiveGate(
       title text NOT NULL,
       topic_key text NOT NULL,
       reason text NOT NULL,
-      status text NOT NULL DEFAULT 'watching' CHECK (status IN ('watching','promoted','resolved','dismissed')),
+      status text NOT NULL DEFAULT 'watching' CHECK (status IN ('watching','promoted','resolved','dismissed','overflowed')),
       check_count integer NOT NULL DEFAULT 1,
       next_check_at timestamptz,
       last_checked_at timestamptz,
@@ -282,6 +282,18 @@ export function createTaskCenterProactiveGate(
     await sql.unsafe(
       "CREATE INDEX IF NOT EXISTS chisabot_task_center_watch_owner_status ON chisabot_task_center_watch_items(owner_user_id, status, next_check_at ASC, updated_at DESC)",
     );
+    /*
+     * Existing deployments carry the CHECK without `overflowed`. Postgres cannot widen a CHECK in
+     * place, so the constraint is dropped and re-added; a failure means an older shape of the table
+     * and is safe to ignore because the writes below name every status explicitly and a missing
+     * constraint constrains nothing the code does not already enforce.
+     */
+    await sql.unsafe(
+      "ALTER TABLE chisabot_task_center_watch_items DROP CONSTRAINT IF EXISTS chisabot_task_center_watch_items_status_check",
+    ).catch(() => {});
+    await sql.unsafe(
+      "ALTER TABLE chisabot_task_center_watch_items ADD CONSTRAINT chisabot_task_center_watch_items_status_check CHECK (status IN ('watching','promoted','resolved','dismissed','overflowed'))",
+    ).catch(() => {});
   }
 
   async function listSuppressions(
@@ -636,12 +648,43 @@ export function createTaskCenterProactiveGate(
     return rows.map(triageLogView);
   }
 
-  async function assertWatchItemCapacity(owner: string, dbTx: Sql) {
+  /**
+   * Make room for one more watching item, demoting rather than dropping when capacity is full.
+   *
+   * THE OVERFLOW RULE. Capacity is real — a hundred items each checked on a schedule is a hundred
+   * model-adjacent wakes a day — but what happens at the boundary is a choice, and refusing the
+   * new item was the worst of the three options: the newest signal, the one that just now looked
+   * worth watching, was the thing lost, and nothing anywhere said so. Demoting the oldest quiet
+   * item instead keeps both: the new signal is watched, the displaced one is still on record as
+   * `overflowed` — out of the checking loop, still listed, one click from watching again. Nothing
+   * is ever silently gone, which is the whole point of the status existing.
+   *
+   * "Oldest quiet" is the watching item whose evidence is stalest: the one longest without a check
+   * or an update. Rechecking the same item forever while newer signals queue behind it is how a
+   * watch list dies of inertia, so the item that has said nothing longest is the one that steps
+   * aside.
+   */
+  async function makeRoomForWatchItem(owner: string, dbTx: Sql) {
     const [countRow] = await dbTx.unsafe<{ count: number }[]>(
       "SELECT count(*)::int AS count FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 AND status='watching'",
       [owner],
     );
-    if ((countRow?.count ?? 0) >= MAX_WATCH_ITEMS_PER_OWNER) {
+    if ((countRow?.count ?? 0) < MAX_WATCH_ITEMS_PER_OWNER) return;
+    const demoted = await dbTx.unsafe<{ id: string }[]>(
+      `UPDATE chisabot_task_center_watch_items
+       SET status='overflowed', next_check_at=NULL, updated_at=now()
+       WHERE id = (
+         SELECT id FROM chisabot_task_center_watch_items
+         WHERE owner_user_id=$1 AND status='watching'
+         ORDER BY COALESCE(last_checked_at, updated_at) ASC, updated_at ASC, id ASC
+         LIMIT 1
+       )
+       RETURNING id`,
+      [owner],
+    );
+    if (!demoted.length) {
+      // The count said full and the demotion found nothing: both cannot be true, and continuing
+      // would write past the cap. Refusing loudly beats either silent loss or silent overflow.
       throw new TaskCenterError(
         `暂缓观察关注项最多保留 ${MAX_WATCH_ITEMS_PER_OWNER} 条，请先清理或转入现有关注项。`,
         400,
@@ -688,7 +731,7 @@ export function createTaskCenterProactiveGate(
           [owner, sourceId, sourceRef],
         );
         if (!existing.length) {
-          await assertWatchItemCapacity(owner, dbTx);
+          await makeRoomForWatchItem(owner, dbTx);
         }
         const [row] = await dbTx.unsafe<WatchItemRow[]>(
           `INSERT INTO chisabot_task_center_watch_items
@@ -727,7 +770,7 @@ export function createTaskCenterProactiveGate(
         return watchItemView(row);
       }
 
-      await assertWatchItemCapacity(owner, dbTx);
+      await makeRoomForWatchItem(owner, dbTx);
       const [row] = await dbTx.unsafe<WatchItemRow[]>(
         `INSERT INTO chisabot_task_center_watch_items
          (id,owner_user_id,source_id,source_ref,title,topic_key,reason,status,check_count,next_check_at,last_checked_at,promoted_task_id,created_at,updated_at)
@@ -771,7 +814,7 @@ export function createTaskCenterProactiveGate(
     const ts = now().toISOString();
 
     const run = async (dbTx: Sql) => {
-      await assertWatchItemCapacity(owner, dbTx);
+      await makeRoomForWatchItem(owner, dbTx);
       const [row] = await dbTx.unsafe<WatchItemRow[]>(
         `INSERT INTO chisabot_task_center_watch_items
          (id,owner_user_id,source_id,source_ref,title,topic_key,reason,status,check_count,next_check_at,last_checked_at,promoted_task_id,created_at,updated_at)
@@ -936,6 +979,54 @@ export function createTaskCenterProactiveGate(
     return tx ? run(tx) : sql.begin(run);
   }
 
+  /**
+   * Bring an overflowed item back into the watching set, making room the same way its addition did.
+   *
+   * Only `overflowed` items come back, and deliberately: a resolved or dismissed one was closed by
+   * a decision, and reopening it would undo the decision without the decider. An overflowed one was
+   * never decided on — it stepped aside for capacity, so capacity is what its return also respects:
+   * if the list is full again, the oldest quiet item steps aside exactly as it did for any other
+   * addition. What a person reopens is never silently dropped either, because the demotion path is
+   * the same one.
+   */
+  async function reopenWatchItem(
+    owner: string,
+    id: string,
+    tx?: Sql,
+  ): Promise<TaskWatchItem> {
+    const ts = now().toISOString();
+    const run = async (dbTx: Sql) => {
+      const [row] = await dbTx.unsafe<WatchItemRow[]>(
+        "SELECT * FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 AND id=$2 FOR UPDATE",
+        [owner, id],
+      );
+      if (!row) {
+        throw new TaskCenterError("找不到这个关注项。", 404);
+      }
+      if (row.status !== "overflowed") {
+        throw new TaskCenterError(
+          row.status === "watching"
+            ? "这个关注项已经在观察中。"
+            : "只有被挤出的关注项才能恢复观察；已处理或已关闭的请重新添加。",
+          409,
+        );
+      }
+      await makeRoomForWatchItem(owner, dbTx);
+      const [updated] = await dbTx.unsafe<WatchItemRow[]>(
+        `UPDATE chisabot_task_center_watch_items
+         SET status='watching', next_check_at=$3, updated_at=$3
+         WHERE owner_user_id=$1 AND id=$2 AND status='overflowed'
+         RETURNING *`,
+        [owner, id, ts],
+      );
+      if (!updated) {
+        throw new TaskCenterError("恢复关注项失败，请重试。", 409);
+      }
+      return watchItemView(updated);
+    };
+    return tx ? run(tx) : sql.begin(run);
+  }
+
   return {
     now,
     ensure,
@@ -962,6 +1053,7 @@ export function createTaskCenterProactiveGate(
     markWatchItemPromotedBySource,
     markWatchItemDismissedBySource,
     resolveWatchItem,
+    reopenWatchItem,
   };
 }
 
