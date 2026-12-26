@@ -9,6 +9,9 @@
  *   3. `node pc/scripts/stage-local-server.js --target <dir> [--extension-dir <path>]`
  *   4. `node pc/scripts/stage-local-server.js --verify-dir <dir> --target-platform <p> --target-arch <a>`
  *   5. Boot the native staged server through a linked resources directory.
+ *   6. `node pc/scripts/smoke-packaged-runtime.js`（打包产物形态冒烟：asar + ELECTRON_RUN_AS_NODE
+ *      下的 ESM/CJS 解析链 + NODE_OPTIONS 宿主注入对照，dev 测不到、release 才崩的那类崩溃）；
+ *      Electron 二进制缺失（ELECTRON_SKIP_BINARY_DOWNLOAD）时自动跳过。
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -159,9 +162,13 @@ async function verifyLinkedStartup(targetDir) {
   });
   try {
     fs.cpSync(path.join(targetDir, "core"), localServer, { recursive: true });
-    fs.cpSync(path.join(targetDir, "server-deps"), path.join(localServer, "node_modules"), {
-      recursive: true,
-    });
+    fs.cpSync(
+      path.join(targetDir, "server-deps"),
+      path.join(localServer, "node_modules"),
+      {
+        recursive: true,
+      },
+    );
     fs.cpSync(
       path.join(targetDir, "dsh-deps"),
       path.join(localServer, "runtime", "dsh", "node_modules"),
@@ -261,6 +268,36 @@ async function main() {
     if (targetPlatform === process.platform && targetArch === process.arch) {
       console.log("\n==> 5/5 Start linked desktop server");
       await verifyLinkedStartup(targetDir);
+    }
+
+    // 6. Packaged-shape smoke: asar + ELECTRON_RUN_AS_NODE ESM/CJS resolution chain
+    //    plus the NODE_OPTIONS host-injection counterexample. Skipped when the Electron
+    //    binary is absent (CI pc-build skips the binary download).
+    const packagedSmoke = path.join(
+      REPO_ROOT,
+      "pc",
+      "scripts",
+      "smoke-packaged-runtime.js",
+    );
+    const { resolveElectronBinary } = await import(
+      pathToFileURL(packagedSmoke).href
+    );
+    let electronAvailable = false;
+    try {
+      electronAvailable = fs.existsSync(resolveElectronBinary());
+    } catch {
+      electronAvailable = false;
+    }
+    if (electronAvailable) {
+      runStep(
+        "6/6 Packaged-shape runtime smoke (asar + Electron Node mode)",
+        process.execPath,
+        [packagedSmoke],
+      );
+    } else {
+      console.log(
+        "\n==> 6/6 Packaged-shape runtime smoke skipped (Electron binary not installed)",
+      );
     }
   } finally {
     if (shouldCleanup && tempRoot) {

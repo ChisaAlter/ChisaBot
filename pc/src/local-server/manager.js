@@ -7,7 +7,10 @@
  *  2. 密钥（KEY_ENCRYPTION_KEY）与本机会话令牌（localSessionToken）一律只经 IPC `init` 消息下发，
  *     绝不放进 CLI argv 或落盘文件；
  *  3. 仅监听 127.0.0.1 回环地址，优先确定性端口 18431（18432..18460 顺延，最后交 OS 分配）；
- *  4. 有界崩溃自重启（最多 3 次，稳定运行 30s 清零计数）；优雅关闭先发 IPC `shutdown` 等待 PGlite 落盘。
+ *  4. 有界崩溃自重启（最多 3 次，稳定运行 30s 清零计数）；优雅关闭先发 IPC `shutdown` 等待 PGlite 落盘；
+ *  5. 宿主 NODE_OPTIONS / LD_PRELOAD / DYLD_INSERT_LIBRARIES 绝不透传给子进程：这些运行时注入
+ *     在打包形态（ELECTRON_RUN_AS_NODE + Node 24）下可直接改变模块解析语义（如 `--permission`
+ *     使 ESM/fs 解析立即抛 ERR_ACCESS_DENIED），而 dev 机器通常不设、只有真实用户环境才暴露。
  */
 const { fork } = require("node:child_process");
 const crypto = require("node:crypto");
@@ -91,6 +94,10 @@ const STRIPPED_HOST_ENV_EXACT = new Set([
   "PORT",
   "SERVER_PORT",
   "NODE_ENV",
+  "NODE_OPTIONS",
+  "LD_PRELOAD",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_FALLBACK_LIBRARY_PATH",
   "ELECTRON_RUN_AS_NODE",
   "BETTER_AUTH_SECRET",
   "BETTER_AUTH_URL",
