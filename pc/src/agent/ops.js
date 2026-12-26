@@ -16,7 +16,11 @@ const {
   PS_PREFIX,
 } = require("./code-ops");
 const { classifyOpenTarget } = require("./open-target");
-const { callLocalMcp, discoverLocalMcpConfigs } = require("./mcp-host");
+const {
+  callLocalMcp,
+  discoverLocalMcpConfigs,
+  drainSharedMcpSessions,
+} = require("./mcp-host");
 const {
   createPathLockQueue,
   hasControlChar,
@@ -1066,6 +1070,7 @@ function createOps(options = {}) {
       return getAccessibilityBridge();
     },
     stopAll: (reason) => {
+      drainSharedMcpSessions();
       code.stopAll(reason);
       accessibilityBridgeInstance?.authorizer?.revokeAll?.();
       accessibilityBridgeInstance?.clearSnapshots?.();

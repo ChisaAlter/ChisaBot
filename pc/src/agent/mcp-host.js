@@ -360,7 +360,367 @@ function stopChildProcessTree(child, platform, hasCustomSpawn) {
 }
 
 /**
+ * 本地 stdio MCP 会话复用池（OpenBot #39596 思路借鉴，不复制代码）：
+ * 同一 command/args/cwd/env 的本地 MCP 进程在空闲窗口内复用，避免每次调用都重新
+ * spawn + initialize + 立刻 SIGKILL（低速 MCP 每次调用都付出整段启动成本）。
+ * 会话只在最后一次使用后的 idleTimeoutMs 内保留；超时即回收，绝不常驻内存。
+ */
+const MCP_SESSION_IDLE_TIMEOUT_DEFAULT_MS = 2 * 60_000;
+const MCP_SESSION_CLOSE_GRACE_MS = 800;
+
+function stableStringify(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function hashSessionKey(text) {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function mcpSessionKeyOf({ file, argv, cwd, sanitizedEnv }) {
+  const envFingerprint = hashSessionKey(stableStringify(sanitizedEnv));
+  return [
+    file,
+    stableStringify(argv),
+    cwd || "",
+    envFingerprint,
+  ].join("\u0000");
+}
+
+function closePooledChild(child, platform) {
+  if (!child) return;
+  try {
+    child.stdin?.end();
+  } catch {}
+  const forceKill = () => {
+    try {
+      if (child.exitCode === null && child.pid) {
+        if (platform === "win32") {
+          const killer = spawn(
+            "taskkill",
+            ["/PID", String(child.pid), "/T", "/F"],
+            { windowsHide: true, stdio: "ignore" },
+          );
+          killer.on?.("error", () => {});
+        } else {
+          process.kill(-child.pid, "SIGKILL");
+        }
+      }
+    } catch {}
+    try {
+      child.kill?.("SIGKILL");
+    } catch {}
+  };
+  if (child.exitCode !== null || child.killed) {
+    forceKill();
+    return;
+  }
+  child.once("close", () => {});
+  setTimeout(forceKill, MCP_SESSION_CLOSE_GRACE_MS).unref?.();
+}
+
+class McpSessionPool {
+  constructor({ idleTimeoutMs = MCP_SESSION_IDLE_TIMEOUT_DEFAULT_MS } = {}) {
+    this.idleTimeoutMs = Math.max(
+      1_000,
+      Math.floor(Number(idleTimeoutMs) || MCP_SESSION_IDLE_TIMEOUT_DEFAULT_MS),
+    );
+    this.sessions = new Map();
+    this.creates = new Map();
+  }
+
+  async get(key, factory) {
+    const existing = this.sessions.get(key);
+    if (existing?.alive) {
+      this.touch(existing);
+      return existing;
+    }
+    if (existing) this.destroy(key, existing);
+    let creating = this.creates.get(key);
+    if (!creating) {
+      creating = Promise.resolve()
+        .then(factory)
+        .then((session) => {
+          this.creates.delete(key);
+          if (!session.alive) {
+            throw new Error("本地 MCP 服务启动后立即退出。");
+          }
+          this.sessions.set(key, session);
+          this.touch(session);
+          return session;
+        })
+        .catch((error) => {
+          this.creates.delete(key);
+          throw error;
+        });
+      this.creates.set(key, creating);
+    }
+    return creating;
+  }
+
+  touch(session) {
+    session.lastUsedAt = Date.now();
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    const timer = setTimeout(() => {
+      if (session.inFlight === 0) {
+        this.destroy(session.key, session);
+      } else {
+        this.touch(session);
+      }
+    }, this.idleTimeoutMs);
+    timer.unref?.();
+    session.idleTimer = timer;
+  }
+
+  destroy(key, session) {
+    const pooled = this.sessions.get(key);
+    if (pooled === session) this.sessions.delete(key);
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+    session.alive = false;
+    session.close();
+  }
+
+  destroyIfMatches(key, session) {
+    if (this.sessions.get(key) === session) {
+      this.destroy(key, session);
+    }
+  }
+
+  drain() {
+    for (const [key, session] of [...this.sessions]) {
+      this.destroy(key, session);
+    }
+    this.sessions.clear();
+  }
+}
+
+const sharedMcpSessionPool = new McpSessionPool();
+
+function createPooledMcpSession({
+  key,
+  pool,
+  file,
+  argv,
+  cwd,
+  sanitizedEnv,
+  runner,
+  platform,
+}) {
+  return new Promise((resolve, reject) => {
+    const stderrRing = new StderrRingBuffer(MAX_STDERR_BYTES);
+    const child = runner(file, argv, {
+      shell: false,
+      windowsHide: true,
+      ...(cwd ? { cwd } : {}),
+      env: sanitizedEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: platform !== "win32",
+    });
+
+    let nextId = 1;
+    let initialized = false;
+    let lineBuffer = "";
+    const pending = new Map();
+    let stdoutBytes = 0;
+
+    const session = {
+      key,
+      child,
+      alive: true,
+      inFlight: 0,
+      lastUsedAt: Date.now(),
+      idleTimer: null,
+      close() {
+        closePooledChild(child, platform);
+      },
+      writeRpc(payload) {
+        if (!child.stdin || child.stdin.destroyed) return false;
+        try {
+          child.stdin.write(`${JSON.stringify(payload)}\n`);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      request(method, params, { timeoutMs, signal }) {
+        if (!session.alive || !initialized) {
+          return Promise.reject(new Error("本地 MCP 会话尚未就绪或已回收。"));
+        }
+        if (signal?.aborted) {
+          return Promise.reject(new Error("本地 MCP 调用已取消。"));
+        }
+        const id = nextId;
+        nextId += 1;
+        session.inFlight += 1;
+        return new Promise((resolveRequest, rejectRequest) => {
+          let settledRequest = false;
+          const settle = (fn, value) => {
+            if (settledRequest) return;
+            settledRequest = true;
+            pending.delete(id);
+            clearTimeout(timer);
+            if (signal && onAbort) {
+              signal.removeEventListener?.("abort", onAbort);
+            }
+            fn(value);
+          };
+          const timer = setTimeout(() => {
+            settle(
+              rejectRequest,
+              new Error(`调用本地 MCP 服务超时（${timeoutMs}ms）。`),
+            );
+          }, timeoutMs);
+          timer.unref?.();
+          const onAbort =
+            signal && typeof signal.addEventListener === "function"
+              ? () => settle(rejectRequest, new Error("本地 MCP 调用已取消。"))
+              : null;
+          if (signal && onAbort) {
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
+          pending.set(id, {
+            resolve: (value) => settle(resolveRequest, value),
+            reject: (error) => settle(rejectRequest, error),
+          });
+          if (!session.writeRpc({ jsonrpc: "2.0", id, method, params })) {
+            settle(
+              rejectRequest,
+              new Error("本地 MCP 服务 stdin 不可写。"),
+            );
+          }
+        }).finally(() => {
+          session.inFlight = Math.max(0, session.inFlight - 1);
+        });
+      },
+    };
+
+    const failAll = (error) => {
+      session.alive = false;
+      for (const [, entry] of [...pending]) {
+        entry.reject(error);
+      }
+    };
+
+    const handleJsonLine = (rawLine) => {
+      const line = rawLine.trim();
+      if (!line) return;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.id === 1 && !initialized) {
+        if (msg.error) {
+          const initError = new Error(
+            msg.error.message || JSON.stringify(msg.error),
+          );
+          failAll(initError);
+          session.close();
+          reject(initError);
+          return;
+        }
+        initialized = true;
+        session.writeRpc({ jsonrpc: "2.0", method: "notifications/initialized" });
+        resolve(session);
+        return;
+      }
+      if (typeof msg.id === "number" && pending.has(msg.id)) {
+        const entry = pending.get(msg.id);
+        if (msg.error) {
+          entry.reject(
+            new Error(msg.error.message || JSON.stringify(msg.error)),
+          );
+        } else {
+          entry.resolve(msg.result);
+        }
+      }
+    };
+
+    child.stdout?.on?.("data", (chunk) => {
+      const text =
+        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      stdoutBytes += Buffer.byteLength(text, "utf8");
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
+        failAll(new Error("本地 MCP 服务 stdout 输出超过安全上限。"));
+        session.close();
+        return;
+      }
+      lineBuffer += text;
+      if (Buffer.byteLength(lineBuffer, "utf8") > MAX_LINE_BYTES) {
+        failAll(new Error("本地 MCP 服务单行输出超过安全上限。"));
+        session.close();
+        return;
+      }
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? "";
+      for (const line of lines) handleJsonLine(line);
+    });
+
+    child.stderr?.on?.("data", (chunk) => stderrRing.append(chunk));
+    child.stdin?.on?.("error", () => {});
+    child.on?.("error", (error) => {
+      failAll(error);
+      if (!initialized) reject(error);
+    });
+    child.on?.("close", (code) => {
+      session.alive = false;
+      pool.destroyIfMatches(key, session);
+      const rawStderr = stderrRing.toString().trim();
+      const detail = rawStderr
+        ? `：${rawStderr.length > 400 ? `…${rawStderr.slice(-400)}` : rawStderr}`
+        : "";
+      failAll(
+        new Error(
+          `本地 MCP 服务未返回响应即退出（code=${String(code ?? "null")}）${detail}`,
+        ),
+      );
+      if (!initialized) {
+        reject(
+          new Error(
+            `本地 MCP 服务未返回响应即退出（code=${String(code ?? "null")}）${detail}`,
+          ),
+        );
+      }
+    });
+
+    if (!session.writeRpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "chisabot-pc", version: "1.0.0" },
+      },
+    })) {
+      session.close();
+      reject(new Error("本地 MCP 服务 stdin 不可写。"));
+    }
+  });
+}
+
+/**
  * 通过 stdio JSON-RPC 2.0 在沙盒进程中调用本地 MCP 服务（initialize -> initialized -> tools/list | tools/call）。
+ *
+ * 真实 spawn 的调用复用进程池中的 MCP 会话（同一命令/参数/目录/环境），避免每次调用
+ * 都重复 spawn + initialize + SIGKILL；会话在空闲 idleTimeoutMs（默认 2 分钟，可用
+ * CHISABOT_MCP_SESSION_IDLE_MS 调整）后自动回收。测试注入 spawnImpl 时仍使用一次性进程。
  */
 async function callLocalMcp({
   command,
@@ -374,6 +734,8 @@ async function callLocalMcp({
   signal,
   spawnImpl,
   platform = process.platform,
+  sessionPool = sharedMcpSessionPool,
+  reuseSession,
 }) {
   if (action !== "list_tools" && action !== "call_tool") {
     throw new Error(`不支持的 MCP action：${String(action)}`);
@@ -394,6 +756,64 @@ async function callLocalMcp({
   );
   const hasCustomSpawn = typeof spawnImpl === "function";
   const runner = hasCustomSpawn ? spawnImpl : spawn;
+  const configuredIdleMs = Number(process.env.CHISABOT_MCP_SESSION_IDLE_MS);
+  const pool =
+    sessionPool ??
+    new McpSessionPool({
+      idleTimeoutMs:
+        Number.isFinite(configuredIdleMs) && configuredIdleMs > 0
+          ? configuredIdleMs
+          : MCP_SESSION_IDLE_TIMEOUT_DEFAULT_MS,
+    });
+  const shouldReuse =
+    !hasCustomSpawn &&
+    (reuseSession ?? true) &&
+    pool &&
+    typeof pool.get === "function";
+
+  if (shouldReuse) {
+    const key = mcpSessionKeyOf({ file, argv, cwd, sanitizedEnv });
+    const session = await pool.get(key, () =>
+      createPooledMcpSession({
+        key,
+        pool,
+        file,
+        argv,
+        cwd,
+        sanitizedEnv,
+        runner,
+        platform,
+      }),
+    );
+    try {
+      const method = action === "list_tools" ? "tools/list" : "tools/call";
+      const params =
+        action === "list_tools"
+          ? {}
+          : {
+              name: cleanToolName,
+              arguments:
+                toolArgs &&
+                typeof toolArgs === "object" &&
+                !Array.isArray(toolArgs)
+                  ? toolArgs
+                  : {},
+            };
+      const result = await session.request(method, params, {
+        timeoutMs: effectiveTimeoutMs,
+        signal,
+      });
+      pool.touch(session);
+      return result;
+    } catch (error) {
+      if (!session.alive) {
+        pool.destroyIfMatches(key, session);
+      } else {
+        pool.touch(session);
+      }
+      throw error;
+    }
+  }
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -574,6 +994,10 @@ async function callLocalMcp({
       },
     });
   });
+}
+
+function drainSharedMcpSessions() {
+  sharedMcpSessionPool.drain();
 }
 
 function redactHttpUrl(rawUrl) {
@@ -1126,10 +1550,12 @@ module.exports = {
   MAX_STDERR_BYTES,
   SHELL_METACHAR_ERROR,
   StderrRingBuffer,
+  McpSessionPool,
   stripJsonCommentsAndBom,
   extractEntriesFromConfig,
   parseCommandArgs,
   sanitizeMcpEnv,
   callLocalMcp,
   discoverLocalMcpConfigs,
+  drainSharedMcpSessions,
 };
