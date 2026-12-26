@@ -6,6 +6,7 @@ import { readRunAssertion } from "../agents/callback-token";
 import { HANDOFF_KIND } from "../agents/handoff";
 import { createHandoffDelivery } from "../agents/handoff-delivery";
 import { createHandoffExecutions } from "../agents/handoff-execution";
+import type { HandoffIndex } from "../agents/handoff-index";
 import { createHandoffRunner } from "../agents/handoff-runner";
 import { signHandoffDeliveryRun } from "../agents/handoff-signing";
 import type { ScenarioRoutingService } from "../agents/model-scenario-routing";
@@ -60,6 +61,8 @@ export async function startHandoffAndSummarySweeps(deps: {
   resolveRuntimeConnection: () => Promise<RuntimeModelConnection>;
   scenarioRouting: ScenarioRoutingService;
   logScenarioRouteEvent: (event: ScenarioRouteEventInput) => Promise<void>;
+  /** What delivered hops asked, shared with the desk so the lifecycle refusal has entries. */
+  handoffIndex?: HandoffIndex;
 }) {
   const {
     config,
@@ -95,6 +98,9 @@ export async function startHandoffAndSummarySweeps(deps: {
           }),
       ),
       auditStore,
+      ...(deps.handoffIndex
+        ? { rememberHop: deps.handoffIndex.remember }
+        : {}),
       sign: (work, claim) =>
         signHandoffDeliveryRun(work, config.keyEncryptionKey, undefined, claim),
       delivery: createHandoffDelivery({

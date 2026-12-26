@@ -172,6 +172,11 @@ export const taskCenterApi = {
       `/watch-items/${encodeURIComponent(id)}/resolve`,
       { method: "POST", body: input },
     ),
+  reopenWatchItem: (id: string) =>
+    request<{ watchItem: TaskWatchItem }>(
+      `/watch-items/${encodeURIComponent(id)}/reopen`,
+      { method: "POST" },
+    ),
   createSource: (input: TaskSourceInput) =>
     request<{ source: TaskCenterSource }>("/sources", {
       method: "POST",
@@ -420,7 +425,9 @@ export function taskCenterBudgetOptions() {
 export function taskCenterWatchItemsOptions(enabled = true) {
   return queryOptions({
     queryKey: taskCenterKeys.watchItems,
-    queryFn: ({ signal }) => taskCenterApi.listWatchItems(signal),
+    // Closed items ride along so overflowed ones — pushed out by capacity, never decided on — stay
+    // visible with their way back. The watching set is the same rows either way.
+    queryFn: ({ signal }) => taskCenterApi.listWatchItems(signal, true),
     enabled,
   });
 }

@@ -5,6 +5,7 @@ import { buildResponsibilityTurn } from "../../../shared/responsibility-turn";
 import { workOwner } from "../../../shared/work-owner";
 import { canUseComputer } from "../agents/computer-access";
 import type { AgentCoreStore } from "../agents/core-store";
+import type { HandoffIndex } from "../agents/handoff-index";
 import type { ScenarioRoutingService } from "../agents/model-scenario-routing";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
@@ -140,6 +141,8 @@ export async function startBackgroundSweeps(deps: {
   resolveRuntimeConnection: () => Promise<RuntimeModelConnection>;
   scenarioRouting: ScenarioRoutingService;
   logScenarioRouteEvent: (event: ScenarioRouteEventInput) => Promise<void>;
+  /** What delivered hops asked, shared with the desk so the lifecycle refusal has entries. */
+  handoffIndex?: HandoffIndex;
 }) {
   const {
     config,
@@ -678,6 +681,7 @@ export async function startBackgroundSweeps(deps: {
       resolveRuntimeConnection,
       scenarioRouting,
       logScenarioRouteEvent,
+      ...(deps.handoffIndex ? { handoffIndex: deps.handoffIndex } : {}),
     });
 
   const mcpHealthSweep = mcpHealthStore

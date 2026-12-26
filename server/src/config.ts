@@ -189,6 +189,11 @@ export type HandoffCaps = {
   maxDepth: number;
   /** How many other Bots one run may address. */
   maxPerRun: number;
+  /**
+   * How many relays deep an answer chain may go before the relaying run must speak itself.
+   * Defaults to `maxDepth` when unset or zero — the same question asked of the answer path.
+   */
+  maxChain?: number;
 };
 
 /**
@@ -861,6 +866,7 @@ function handoffCaps(environment: Environment): HandoffCaps {
     // Default depth is 6 (bounded by GROUP_RELAY_MAX_DEPTH and loop guards); BOT_HANDOFF_MAX_DEPTH=0 disables handoffs.
     maxDepth: wholeNumber(environment, "BOT_HANDOFF_MAX_DEPTH", 6),
     maxPerRun: wholeNumber(environment, "BOT_HANDOFF_MAX_PER_RUN", 3),
+    maxChain: wholeNumber(environment, "BOT_HANDOFF_MAX_CHAIN", 6),
   };
 }
 

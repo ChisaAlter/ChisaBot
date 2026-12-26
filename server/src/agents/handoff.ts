@@ -56,6 +56,16 @@ export type HandoffCaps = {
   maxDepth: number;
   /** How many other Bots one run may address. */
   maxPerRun: number;
+  /**
+   * How many relays deep an answer chain may go.
+   *
+   * DEFAULTED TO `maxDepth` WHEN ABSENT, because the two are the same question asked of the two
+   * directions a request travels: forward asks are bounded by depth, and the answers coming home
+   * are bounded by this. A chain cap of zero falls back the same way rather than forbidding every
+   * relaying run from coordinating anything, because `maxDepth: 0` already forbids handoffs
+   * outright at the depth check.
+   */
+  maxChain?: number;
 };
 
 export type HandoffOutcome =
@@ -77,11 +87,49 @@ export type HandoffDesk = {
   }) => Promise<HandoffOutcome>;
 };
 
+/**
+ * How much of one task text is the other, as a rough word overlap.
+ *
+ * TOKEN OVERLAP, NOT EQUALITY, because the model paraphrases: a relaying run forwarding the ask it
+ * is answering rarely copies it word for word, and an exact-match check would be a rule the failure
+ * it exists for never trips. Half the words of the shorter text appearing in the longer is the line
+ * chosen: below it a task is genuinely new work, above it the same ask in different words. This is
+ * a heuristic aimed at one refusal, not a classifier — its only false positive is a relaying run
+ * made to say the answer itself, which is what it should have been doing anyway.
+ */
+export function taskOverlap(a: string, b: string): number {
+  const words = (text: string) =>
+    new Set(
+      text
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length >= 2),
+    );
+  const left = words(a);
+  const right = words(b);
+  if (left.size === 0 || right.size === 0) return 0;
+  const [smaller, larger] = left.size <= right.size ? [left, right] : [right, left];
+  let shared = 0;
+  for (const word of smaller) if (larger.has(word)) shared += 1;
+  return shared / smaller.size;
+}
+
 export function createHandoffDesk(options: {
   queue: WorkQueue;
   profiles: AgentProfileStore;
   /** Whether the asking Bot has been granted the Bot it is addressing. Read per hop, never cached. */
   mayAddress: (fromBotId: string, toBotId: string) => Promise<boolean>;
+  /**
+   * What one forward hop asked, looked up by its queue key.
+   *
+   * Feeds the request-lifecycle refusal: a relaying run handing the answered ask back to the Bot
+   * that asked it is recognised by comparing against what that hop asked. Best-effort — the runner
+   * on each pod keeps the index for the hops it delivered, so a hop delivered elsewhere or before
+   * a restart simply is not in it, and the chain cap is what bounds that case.
+   */
+  relayedTaskOf?: (
+    key: string,
+  ) => { fromBotId: string; toBotId: string; task: string } | undefined;
   /**
    * Who the person is, as the roster is decided for them. Null when that cannot be established.
    *
@@ -169,6 +217,28 @@ export function createHandoffDesk(options: {
           caps.maxDepth === 0
             ? "This deployment does not let one Bot hand work to another."
             : `This is already ${depth} ${depth === 1 ? "Bot" : "Bots"} deep, which is as far as this deployment allows. Answer with what you have, or ask the person.`,
+        );
+      }
+
+      /*
+       * The chain cap, on answers going home the way the depth cap is on asks going out.
+       *
+       * An answer that keeps being handed on instead of relayed is the same loop as asks going
+       * round, one hop removed: A asks B, B asks C, C's answer comes back to B, and B hands the
+       * relaying of it to D rather than saying it. Without a cap on the chain the answer path can
+       * spend money going round exactly the way the depth cap exists to stop. Once the cap is
+       * reached the relaying run's only honest moves are relaying the answer itself or asking the
+       * person, and coordinating onward is refused with that said plainly.
+       */
+      const chainDepth = from.handoff?.chainDepth ?? 0;
+      const maxChain =
+        caps.maxChain && caps.maxChain > 0 ? caps.maxChain : caps.maxDepth;
+      if (chainDepth >= maxChain) {
+        return refuse(
+          from,
+          target,
+          "chain_cap",
+          "This answer has already passed through too many Bots on its way back. Say it yourself, or ask the person.",
         );
       }
 
@@ -264,6 +334,42 @@ export function createHandoffDesk(options: {
           "self",
           "A Bot cannot hand work to itself. Do it, or ask the person.",
         );
+      }
+
+      /*
+       * A run answering an ask does not get to hand that same ask back to the Bot it came from.
+       *
+       * THE REQUEST LIFECYCLE RULE. A relaying run exists to close one hop: the Bot it speaks for
+       * asked somebody something, the answer has come back, and this run carries it home. What it
+       * must not do is send the question round again: handing the ask it is answering back to the
+       * Bot that just answered it re-opens a loop the answer just closed — A asks B, B's answer
+       * comes home, and the relaying run hands the same question straight back to B, so the answer
+       * never reaches the person while every Bot in the middle considers the request finished. The
+       * original task text reaches the desk through the hop index the runner feeds it, so what is
+       * refused is precisely that: a near-copy of the answered task, aimed back at the Bot the
+       * answer just came from. Genuinely new work the answer raised — a different task, or a
+       * different Bot — is still a legitimate hop, which is why this compares rather than blocking
+       * wholesale.
+       *
+       * The index is best-effort: populated by the runner on the same pod, it misses hops that were
+       * delivered elsewhere or before a restart. A miss degrades this rule to the chain cap above,
+       * which still bounds the loop — this refusal is the early, precise version of it.
+       */
+      const relayFor = from.handoff?.relayFor;
+      if (relayFor) {
+        const original = options.relayedTaskOf?.(relayFor);
+        if (
+          original &&
+          original.toBotId === found.id &&
+          taskOverlap(original.task, task) >= 0.5
+        ) {
+          return refuse(
+            from,
+            target,
+            "relay_forwarded",
+            "You are answering a question another Bot asked you, and this sends that same question back to the Bot that asked it. Passing the question round again does not answer it: the person is waiting on you, and nothing will ever close the request. Answer with what came back, or ask the person.",
+          );
+        }
       }
 
       // Read per hop and never held, so revoking a grant applies to the next hop rather than after a

@@ -272,6 +272,15 @@ export function createTaskCenterRoutes(
       await service.resolveWatchItem(context.var.actor.id, id, input),
     );
   });
+  app.post("/watch-items/:id/reopen", async (context) => {
+    const id = resourceId.parse(context.req.param("id"));
+    return context.json({
+      watchItem: await proactiveGate().reopenWatchItem(
+        context.var.actor.id,
+        id,
+      ),
+    });
+  });
 
   const assertAdminForHostAccess = (context: {
     var: { actor: { role: string } };

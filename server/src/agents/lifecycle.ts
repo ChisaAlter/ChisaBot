@@ -17,6 +17,7 @@
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
+import { agentProfiles } from "../db/schema/coworker";
 import { botLifecycle, updateRoutingPreferences } from "../db/schema/lifecycle";
 
 import { logger } from "../lib/logger";
@@ -123,6 +124,47 @@ export async function isBotPaused(
   const database = state.database;
   if (!database) return false;
   return (await readPause(database, ownerUserId, agentId)) ?? true;
+}
+
+/** The sentence recorded when work is skipped because the Bot no longer exists. */
+export const BOT_GONE_REASON = "The Bot no longer exists, so it did not run.";
+
+/**
+ * Whether this Bot is gone for everyone: deleted outright, or soft-deleted past the point of return.
+ *
+ * THE PENDING-CLEANUP QUESTION. Pausing is a person's decision and reversible, so paused work waits;
+ * deletion is neither, and work that waits on a deleted Bot is the orphan the request lifecycle
+ * leaves behind: a hop retried to its attempt cap for an answer that was never possible, a relay
+ * that wakes the asking Bot to parrot a notice about a Bot the person just finished deleting. This
+ * is the check the runners ask instead, one row read where the pause check already reads one.
+ *
+ * Tombstones count as gone. A soft-deleted Bot kept as a tombstone for a shared conversation is
+ * readable history but cannot run, cannot be built, and cannot answer — so for everything that
+ * would start work, gone is gone. Fails closed like the pause check, for the same reason: work that
+ * might have been cancelled must not start on a guess.
+ */
+export async function isBotGone(agentId: string): Promise<boolean> {
+  const database = state.database;
+  if (!database) return false;
+  try {
+    const [row] = await database
+      .select({ deletedAt: agentProfiles.deletedAt })
+      .from(agentProfiles)
+      .where(eq(agentProfiles.agentId, agentId))
+      .limit(1);
+    // No row at all is the purest form of gone: purged outright.
+    if (!row) return true;
+    return row.deletedAt !== null;
+  } catch (error) {
+    logger.error(
+      JSON.stringify({
+        type: "bot-gone-check-failed",
+        agentId,
+        error: reasonWithoutStatement(error),
+      }),
+    );
+    return true;
+  }
 }
 
 /**

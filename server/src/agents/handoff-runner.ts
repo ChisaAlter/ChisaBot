@@ -29,7 +29,12 @@ import { DEFAULT_MAX_ATTEMPTS, type WorkQueue } from "../work/queue";
 import { HANDOFF_KIND } from "./handoff";
 import { ThreadBusyError } from "./handoff-delivery";
 import type { HandoffExecution, HandoffExecutions } from "./handoff-execution";
-import { BOT_PAUSED_REASON, isBotPaused } from "./lifecycle";
+import {
+  BOT_GONE_REASON,
+  BOT_PAUSED_REASON,
+  isBotGone,
+  isBotPaused,
+} from "./lifecycle";
 /** What a hop carries, as `handoff.ts` wrote it. */
 export type HandoffWork = {
   fromBotId: string;
@@ -58,6 +63,25 @@ export type HandoffWork = {
    * the asking Bot, which is why it can speak in it at all.
    */
   answerIn?: string;
+  /**
+   * How many relays deep the chain this hop answers to is, when it answers one.
+   *
+   * Zero or absent for a fresh ask. A relay hop carries one more than the hop it answers, and the
+   * forward hops a relaying run offers are refused once this reaches the chain cap — at which point
+   * the only honest moves left are relaying the answer itself or asking the person. The cap is what
+   * keeps an answer bouncing between Bots from spending money going round: exactly the loop the
+   * depth cap already stops for forward asks, arriving one hop later through the answer path.
+   */
+  chainDepth?: number;
+  /**
+   * The forward hop this hop is the answer to, when it is one.
+   *
+   * Written into the relaying run's signed assertion, where the desk reads it: a run answering one
+   * ask may not simply forward the whole thing to a third Bot, because nothing then closes the ask
+   * it is answering — the original requester watches a request that every Bot in the middle
+   * considers finished, and the answer never comes home.
+   */
+  relayFor?: string;
   execution?: HandoffExecution;
 };
 
@@ -128,6 +152,18 @@ export function createHandoffRunner(options: {
   sign: (work: HandoffWork, claim: { key: string; owner: string }) => string;
   auditStore: AuditStore;
   executions?: HandoffExecutions;
+  /**
+   * Remember what one delivered forward hop asked, keyed by its queue key.
+   *
+   * Feeds the desk's request-lifecycle refusal: a relaying run handing the answered ask back to the
+   * Bot that asked it is recognised by what this hop asked. Absent in tests that exercise the queue
+   * alone; the refusal simply never has an entry to compare against, which is the same posture as a
+   * hop delivered on another pod.
+   */
+  rememberHop?: (
+    key: string,
+    entry: { fromBotId: string; toBotId: string; task: string },
+  ) => void;
   /** How long a claim lasts before anything may take it back. */
   leaseMs?: number;
   /** How many hops one sweep will take. */
@@ -194,6 +230,10 @@ export function createHandoffRunner(options: {
         depth: work.depth,
         ...(work.initiator ? { initiator: work.initiator } : {}),
         answerIn: work.threadId,
+        // One deeper than the hop being answered: this relay closes it, and whatever it does with
+        // the answer — including relaying it on to its own asker — is part of the chain above.
+        chainDepth: (work.chainDepth ?? 0) + 1,
+        relayFor: key,
         task: `You asked ${work.toName ?? work.toBotId} to help with this: ${work.task}\n\nIt answered:\n\n${clip(answer)}\n\nGive the person the outcome. Keep what matters, drop the pleasantries, and say it came from ${work.toName ?? work.toBotId}.`,
       } as unknown as Record<string, unknown>,
     });
@@ -225,6 +265,10 @@ export function createHandoffRunner(options: {
         depth: work.depth,
         ...(work.initiator ? { initiator: work.initiator } : {}),
         answerIn: work.threadId,
+        // The same chain accounting as the relay above: a failure notice also closes the hop it
+        // answers, and is part of the chain above it.
+        chainDepth: (work.chainDepth ?? 0) + 1,
+        relayFor: key,
         task: `You asked ${work.toBotId} to help with this and it never answered: ${forThePerson(reason)}. Tell the person plainly that it did not come back, say what you had asked it for, and offer what you can do yourself.`,
       } as unknown as Record<string, unknown>,
     });
@@ -315,6 +359,49 @@ export function createHandoffRunner(options: {
             await queue.finish({ kind: HANDOFF_KIND, key: item.key, owner });
             ours.delete(item.key);
             report.skipped.push({ key: item.key, reason: BOT_PAUSED_REASON });
+            continue;
+          }
+
+          /*
+           * A hop to a Bot that no longer exists ends here, with the asking side told.
+           *
+           * THE DELETED-ENTITY CLEANUP. Paused work waits because a pause is reversible; deleted
+           * work cannot, because the Bot it addresses will never run again and every retry is a
+           * model-call-priced wait for an answer that was never possible. Ending the hop here —
+           * terminally, not released — is what lets the failure notice below close the asking
+           * side's request while the deletion is still fresh, rather than at the attempt cap
+           * minutes later. The notice is only for forward hops, as everywhere else in this sweep:
+           * a relay or a notice that itself goes missing announces nothing, because the deletion
+           * the person just performed is the announcement.
+           */
+          if (await isBotGone(work.toBotId)) {
+            if (!work.answerIn) {
+              await tell(work, item.key, BOT_GONE_REASON).catch((failure) => {
+                logger.warn(
+                  "Could not queue the notice for a hop whose Bot was deleted.",
+                  failure,
+                );
+              });
+            }
+            await queue.finish({ kind: HANDOFF_KIND, key: item.key, owner });
+            ours.delete(item.key);
+            report.skipped.push({ key: item.key, reason: BOT_GONE_REASON });
+            await recordAuditEvent(auditStore, {
+              eventType: "agent.handoff_failed",
+              targetType: "agent",
+              targetId: work.toBotId,
+              ...(work.actorId ? { actorUserId: work.actorId } : {}),
+              initiator: { kind: "handoff", id: work.fromBotId },
+              payload: {
+                bot: work.fromBotId,
+                from: work.fromBotId,
+                to: work.toBotId,
+                run: work.runId,
+                attempt: item.attempts,
+                reason: BOT_GONE_REASON,
+                ms: 0,
+              },
+            });
             continue;
           }
 
@@ -439,6 +526,17 @@ export function createHandoffRunner(options: {
                 current.error ??
                   "The original handoff execution failed; it will not be executed again.",
               );
+            /*
+             * Remember what this hop asked before queuing its relay, so the desk's lifecycle refusal
+             * has the entry the relay's key points at. A forward hop only — a relay or a notice is
+             * an answer going home, and indexing it would let a chain of relays refuse each other.
+             */
+            if (!work.answerIn && work.task)
+              options.rememberHop?.(item.key, {
+                fromBotId: work.fromBotId,
+                toBotId: work.toBotId,
+                task: work.task,
+              });
             // Queue the idempotent relay before finishing its source. A crash between these writes
             // recovers the same durable answer and collides with the already queued relay.
             if (!work.answerIn && answer) await relay(work, item.key, answer);
