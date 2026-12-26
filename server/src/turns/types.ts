@@ -59,6 +59,8 @@ export type TurnRunner = (input: {
     attempted: number;
     succeeded: number;
     failed: number;
+    /** Calls started that never produced a result (interrupted, or the run ended first). */
+    incomplete?: number;
     errors: string[];
   };
 }>;

@@ -6,7 +6,7 @@ import {
 import { computerHeaders } from "../../../shared/protocol-headers";
 import type { ExecutionNodeDnsResolver } from "./execution-node-net";
 import type { NavigateResult } from "./schema";
-import { checkNavigationTarget } from "./target";
+import { checkNavigationTargetResolved } from "./target";
 
 /** The computer did not accept or answer a request. */
 export class ComputerUnavailableError extends Error {
@@ -468,7 +468,7 @@ export function createComputerTransport(
       typeof options.allowPrivateHosts === "function"
         ? options.allowPrivateHosts()
         : options.allowPrivateHosts;
-    const verdict = checkNavigationTarget(url, {
+    const verdict = await checkNavigationTargetResolved(url, {
       allowPrivateHosts,
     });
     if (!verdict.allowed) {

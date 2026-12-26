@@ -900,6 +900,7 @@ export function createTurnRunner(options: {
       attempted: executedToolCount,
       succeeded: successfulToolCalls,
       failed: toolErrors.length,
+      incomplete: Math.max(0, executedToolCount - successfulToolCalls - toolErrors.length),
       errors: toolErrors,
     };
     if (silentOutcome.value) {

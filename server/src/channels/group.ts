@@ -305,6 +305,12 @@ export type GroupStore = {
   order(channelId: string): Promise<string[]>;
   /** The waiting row a paused approval belongs to, if it is a group turn's. */
   waitingFor(approvalId: string): Promise<GroupMessage | null>;
+  /**
+   * Clear every waiting row in a channel, marking it failed. A row waits for a confirmation or a
+   * sub-task that may have been stopped or dropped; without this the transcript stayed "waiting for
+   * your response" forever and the channel could not be reset.
+   */
+  resetWaiting(channelId: string): Promise<number>;
   /** Which group thread a thread id is, for relaying an answer into the shared transcript. */
   threadRow(threadId: string): Promise<{
     ownerUserId: string;
@@ -505,6 +511,22 @@ export function createGroupStore(
         )
         .limit(1);
       return row ?? null;
+    },
+    async resetWaiting(channelId) {
+      const rows = await database
+        .update(groupMessages)
+        .set({
+          status: "failed",
+          text: "This wait was reset: the confirmation or sub-task it was waiting on is no longer running.",
+        })
+        .where(
+          and(
+            eq(groupMessages.channelId, channelId),
+            eq(groupMessages.status, "waiting"),
+          ),
+        )
+        .returning({ id: groupMessages.id });
+      return rows.length;
     },
     async threadRow(threadId) {
       const [row] = await database
@@ -1467,6 +1489,16 @@ export function createGroupConversations(deps: {
       await deps.store.removeMember(channel, userId);
     },
     /**
+     * Reset this group's waiting rows: the confirmation or sub-task a Bot was waiting on was stopped
+     * and nothing will resume it. The row becomes failed with a sentence saying so, and the channel
+     * works again.
+     */
+    async resetWaiting(owner: string, channel: string) {
+      await roster(owner, channel);
+      const reset = await deps.store.resetWaiting(channel);
+      return { reset };
+    },
+    /**
      * An approval that paused a group turn was decided: run the continuation, then write what the Bot
      * said into the transcript row that was waiting. Not a group turn's approval: just runs it.
      */
@@ -1965,6 +1997,14 @@ export function createGroupRoutes(
   routes.get("/:channelId", async (context) =>
     context.json(
       await service.list(context.var.actor.id, context.req.param("channelId")),
+    ),
+  );
+  routes.post("/:channelId/reset", async (context) =>
+    context.json(
+      await service.resetWaiting(
+        context.var.actor.id,
+        context.req.param("channelId"),
+      ),
     ),
   );
   routes.post("/:channelId", async (context) =>
