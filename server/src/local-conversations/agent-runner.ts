@@ -70,6 +70,8 @@ import {
 } from "./run-support";
 
 const PENDING_HANDOFF_TTL_MS = 5_000;
+/** 中途接入时补看的在途回合步骤事件上限（借鉴 OpenBot #41325；只回放步骤类小事件）。 */
+const CONNECT_RUN_HISTORY_EVENT_LIMIT = 200;
 
 type PendingHandoffWaiter = {
   nextRunId: string;
@@ -1549,6 +1551,105 @@ export class PostgresAgentRunner implements ConversationRunner {
           );
           for (const item of before) lifecycles.accept(item.event);
           for (const opening of lifecycles.openings()) subscriber.next(opening);
+          /*
+           * 借鉴 OpenBot #41325（只借思路）：中途接入的客户端应能补看本轮已经跑过的步骤，
+           * 否则只看到「Live · 0 steps」像卡死。MESSAGES_SNAPSHOT 的存档是快照水位线之前的
+           * 权威记录，但本轮快照水位线之后、且已被 checkpoint 覆盖的事件并不会逐条重放
+           * （check() 只发 sequence>lastSequence 的）。这里把本轮在快照水位线之内的
+           * 步骤类事件（工具/步骤/子代理生命周期，跳过大体积增量）有界回放一遍，
+           * 让接入方还原「已经做了什么」；上限防止长回合回放拖住 connect。
+           */
+          if (entry && !entry.settled) {
+            const history = await this.store.database.$client.unsafe<
+              { event: BaseEvent }[]
+            >(
+              `SELECT event FROM chisabot_local_events
+               WHERE thread_id=$1 AND run_id=$2 AND sequence<=$3::bigint
+                 AND event->>'type' IN (
+                   'TOOL_CALL_START','TOOL_CALL_END','TOOL_CALL_RESULT',
+                   'STEP_STARTED','STEP_FINISHED',
+                   'SUBAGENT_STARTED','SUBAGENT_FINISHED','SUBAGENT_ERROR'
+                 )
+               ORDER BY sequence DESC LIMIT $4`,
+              [
+                request.threadId,
+                observedRunId,
+                String(lastSequence),
+                CONNECT_RUN_HISTORY_EVENT_LIMIT,
+              ],
+            );
+            const steps: {
+              toolCallId: string;
+              toolCallName: string;
+              status: "done" | "running";
+            }[] = [];
+            const order: string[] = [];
+            const byId = new Map<
+              string,
+              { toolCallName: string; status: "done" | "running" }
+            >();
+            let stepEvents = 0;
+            let subagentEvents = 0;
+            // Rows arrive newest-first; walk them oldest-first to reconstruct step order.
+            for (const row of history.reverse()) {
+              const event = row.event as BaseEvent & {
+                toolCallId?: unknown;
+                toolCallName?: unknown;
+              };
+              if (
+                event.type === EventType.STEP_STARTED ||
+                event.type === EventType.STEP_FINISHED
+              ) {
+                stepEvents += 1;
+                continue;
+              }
+              if (
+                event.type === EventType.SUBAGENT_STARTED ||
+                event.type === EventType.SUBAGENT_FINISHED ||
+                event.type === EventType.SUBAGENT_ERROR
+              ) {
+                subagentEvents += 1;
+                continue;
+              }
+              const toolCallId =
+                typeof event.toolCallId === "string" ? event.toolCallId : "";
+              if (!toolCallId) continue;
+              if (event.type === EventType.TOOL_CALL_START) {
+                const toolCallName =
+                  typeof event.toolCallName === "string"
+                    ? event.toolCallName
+                    : "tool";
+                if (!byId.has(toolCallId)) order.push(toolCallId);
+                byId.set(toolCallId, { toolCallName, status: "running" });
+              } else if (event.type === EventType.TOOL_CALL_RESULT) {
+                // 只有 RESULT 代表这一步真的执行完；END 只是参数流收尾，执行可能仍在途。
+                const existing = byId.get(toolCallId);
+                if (existing) existing.status = "done";
+              }
+            }
+            for (const toolCallId of order) {
+              const step = byId.get(toolCallId);
+              if (step) steps.push({ toolCallId, ...step });
+            }
+            if (steps.length > 0 || stepEvents > 0 || subagentEvents > 0) {
+              subscriber.next({
+                type: EventType.CUSTOM,
+                name: "chisabot.run_history",
+                value: {
+                  threadId: request.threadId,
+                  runId: observedRunId,
+                  steps,
+                  counts: {
+                    tools: steps.length,
+                    steps: stepEvents,
+                    subagents: subagentEvents,
+                  },
+                  truncated:
+                    history.length >= CONNECT_RUN_HISTORY_EVENT_LIMIT,
+                },
+              } as BaseEvent);
+            }
+          }
         }
         // Fill the snapshot suffix before releasing buffered live frames.
         await check();

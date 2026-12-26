@@ -79,6 +79,8 @@ rl.on("line", (line) => {
           tools: [
             { name: "slow", description: "slow", inputSchema: { type: "object" } },
             { name: "crash", description: "crash", inputSchema: { type: "object" } },
+            { name: "oom_crash", description: "oom_crash", inputSchema: { type: "object" } },
+            { name: "flood_stdout", description: "flood_stdout", inputSchema: { type: "object" } },
           ],
         },
       });
@@ -129,6 +131,25 @@ rl.on("line", (line) => {
     }
     if (name === "crash") {
       process.exit(1);
+    }
+    if (name === "oom_crash") {
+      // 模拟 V8 内存上限回收：stderr 留下 heap OOM 证据后异常退出（OpenBot #41067 场景）。
+      process.stderr.write("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\\n");
+      setTimeout(() => process.exit(1), 20);
+      return;
+    }
+    if (name === "flood_stdout") {
+      // 持续写非 JSON 行占满 stdout 未决缓冲，触发宿主机防 OOM 强制终止。
+      const junk = "x".repeat(4096);
+      const timer = setInterval(() => {
+        try {
+          process.stdout.write(junk);
+        } catch {
+          clearInterval(timer);
+        }
+      }, 1);
+      setTimeout(() => clearInterval(timer), 10_000).unref?.();
+      return;
     }
   }
 });
@@ -362,6 +383,8 @@ describe("plugins/app-sandbox-runner real stdio subprocess isolation and lifecyc
         "inspect_env",
         "slow",
         "crash",
+        "oom_crash",
+        "flood_stdout",
       ]);
 
       // 3. Concurrency cap (maxConcurrentCallsPerApp = 1) rejects concurrent 2nd call
@@ -415,6 +438,57 @@ describe("plugins/app-sandbox-runner real stdio subprocess isolation and lifecyc
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(runner.getDiagnostics("app-2")).toBeNull();
       expect(existsSync(app2Root)).toBe(false);
+
+      // 8. OpenBot #41067 borrow: heap-OOM kill must name the resource reclamation, not a mystery timeout.
+      putApp("app-oom");
+      const oomed = await runner.callTool("app-oom", "oom_crash", {});
+      expect(oomed.isError).toBe(true);
+      expect(oomed.text).toContain("内存不足");
+      expect(oomed.text).toContain("资源上限回收");
+      expect(oomed.text).toContain("不要再自动重试");
+    } finally {
+      await runner.shutdown();
+    }
+  }, 30_000);
+
+  test("stdout flood forced kill names the buffer-cap reclamation reason to the agent", async () => {
+    const pkg = makePackage("app-flood", { packageDigest: "digest-app-flood-1" });
+    const snapshots = new Map<string, AppRuntimeAuthorizationSnapshot>([
+      [
+        "app-flood",
+        {
+          appId: "app-flood",
+          digest: "digest-app-flood-1",
+          pkg,
+          config: {},
+          nonSecretConfig: {},
+          authHeaders: {},
+          authFingerprint: "fp-flood",
+        },
+      ],
+    ]);
+    const store = {
+      async getRuntimeSnapshot(appId: string) {
+        const snap = snapshots.get(appId);
+        if (!snap) throw new AppPackageError("missing", 404);
+        return snap;
+      },
+    } as unknown as AppPackageStore;
+    const runner = createAppSandboxRunner({
+      store,
+      tempRootDir: tempRoot,
+      maxActiveSessions: 4,
+      maxConcurrentCallsPerApp: 2,
+      idleTimeoutMs: 60_000,
+      connectTimeoutMs: 5_000,
+      maxStdoutBufferBytes: 64 * 1024,
+    });
+    try {
+      const flooded = await runner.callTool("app-flood", "flood_stdout", {});
+      expect(flooded.isError).toBe(true);
+      expect(flooded.text).toContain("stdout");
+      expect(flooded.text).toContain("强制终止");
+      expect(flooded.text).toContain("资源上限回收");
     } finally {
       await runner.shutdown();
     }

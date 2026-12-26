@@ -179,6 +179,11 @@ class SandboxedStdioTransport implements Transport {
   private readonly maxStdoutBufferBytes: number;
   private stderrText = "";
   private closed = false;
+  /**
+   * 资源回收/强制终止原因（借鉴 OpenBot #41067）：超 stdout 缓冲上限等强制 kill 必须让
+   * agent/用户知道真正原因，而不是只剩一句莫名超时。close() 是正常回收，不改写此字段。
+   */
+  private killReason: string | null = null;
 
   onmessage?: (message: JSONRPCMessage) => void;
   onerror?: (error: Error) => void;
@@ -203,6 +208,18 @@ class SandboxedStdioTransport implements Transport {
 
   get recentStderr(): string {
     return this.stderrText;
+  }
+
+  /**
+   * 进程非正常退出/被强制回收的原因说明（若有）：优先显式 killReason，
+   * 其次 stderr 里的 V8 内存不足证据；正常 close() 返回 null。
+   */
+  get terminationNotice(): string | null {
+    if (this.killReason) return this.killReason;
+    if (/heap out of memory|out of memory|JavaScript heap|allocation failed/i.test(this.stderrText)) {
+      return "沙箱微应用子进程因内存不足（V8 heap out of memory）退出，属于资源上限强制回收";
+    }
+    return null;
   }
 
   async start(): Promise<void> {
@@ -261,6 +278,7 @@ class SandboxedStdioTransport implements Transport {
       child.stdout.on("data", (chunk: Buffer) => {
         try {
           if (this.pendingStdoutBytes + chunk.length > this.maxStdoutBufferBytes) {
+            this.killReason = `沙箱微应用子进程 stdout 未决缓冲超过上限（${this.maxStdoutBufferBytes} 字节），已被强制终止（防 OOM 资源回收）`;
             throw new Error(
               `沙箱子进程 stdout 未决缓冲超过上限（${this.maxStdoutBufferBytes} 字节），已强制终止防 OOM。`,
             );
@@ -952,8 +970,13 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
               await destroySession(session);
             }
           });
+          // 借鉴 OpenBot #41067：资源回收（OOM / stdout 缓冲上限）导致的进程终止必须明确
+          // 告知 agent 真正原因，否则下游只剩「为什么突然失败」的谜之报错。
+          const notice = session.transport.terminationNotice;
           return {
-            text: `沙箱微应用工具调用超时或进程中断（${msg}）。外部操作可能已产生副作用，请不要自动重试，请先核查外部状态。`,
+            text: notice
+              ? `沙箱微应用工具调用中断：${notice}。请如实告知用户该应用被资源上限回收、不要再自动重试同一调用；若任务仍需完成，请减小输出体量或改用分页/流式方式后重新发起。`
+              : `沙箱微应用工具调用超时或进程中断（${msg}）。外部操作可能已产生副作用，请不要自动重试，请先核查外部状态。`,
             isError: true,
             truncated: false,
           };

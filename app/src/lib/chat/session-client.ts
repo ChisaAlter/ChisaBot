@@ -1650,6 +1650,31 @@ export class ConversationSession extends HttpAgent {
         if (event.name === "chisabot.worker.status" && this.threadId) {
           notifyWorkerStatusSignal(this.threadId);
         }
+        if (event.name === "chisabot.run_history" && event.value) {
+          /*
+           * 中途接入补看的在途回合历史步骤（OpenBot #41325 借鉴）：已完成的步骤若在本地还
+           * 挂着「执行中」的实时行，立即按完成收尾，不再空转；仍在跑的步骤保持实时订阅。
+           */
+          const val = event.value as {
+            steps?: { toolCallId?: unknown; status?: unknown }[];
+          };
+          if (this.threadId && Array.isArray(val.steps)) {
+            for (const step of val.steps) {
+              if (
+                typeof step.toolCallId === "string" &&
+                step.status === "done" &&
+                this.activeLiveToolCallIds.has(step.toolCallId)
+              ) {
+                this.activeLiveToolCallIds.delete(step.toolCallId);
+                finishLiveToolCallArgs(this.threadId, step.toolCallId);
+              }
+            }
+            if (val.steps.length > 0) {
+              this.noteInboundActivity(true);
+              flushThreadNow(this.threadId);
+            }
+          }
+        }
       },
     });
   }
